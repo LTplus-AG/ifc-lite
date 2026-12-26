@@ -81,7 +81,7 @@ export function renamePropertyOverlay(
       const prior = readPropertyMutation(ctx.propertyMutations, id, source.name, p.name);
       if (prior?.blindFrom) blindOrigins.set(p.name, { from: prior.blindFrom, detached: prior.blindDetached });
     }
-    const detachedAtRename = source.blindRename ? source.blindDetached : detachedFor(source.name);
+    const detachedAtRename = source.blindRename || source.blindCreated ? source.blindDetached : detachedFor(source.name);
     deletePropertySetOverlay(ctx, id, source.name).renamedPath = renamedPath;
     createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
       name: source.renamedFrom ?? baseSets[0]?.name ?? blind, origins, maskBase: base.some(set => set.name === to.psetName),
@@ -107,7 +107,7 @@ export function renamePropertyOverlay(
   // Write first so a one-member in-session set keeps its identity when
   // renaming in place. Replacing a previously deleted set needs a new row.
   const blindFrom = sourcePrior?.blindFrom ?? (!ctx.hasPropertyBase() && !original && !ctx.deletedPsets.has(`${id}:${source.name}`) ? [source.name, property.name] as const : undefined);
-  const blindDetached = sourcePrior?.blindFrom ? sourcePrior.blindDetached : (blindFrom ? detachedFor(source.name) : undefined);
+  const blindDetached = sourcePrior?.blindFrom ? sourcePrior.blindDetached : (blindFrom ? (source.blindRename || source.blindCreated ? source.blindDetached : detachedFor(source.name)) : undefined);
   const blindProp = !ctx.hasPropertyBase() || sourcePrior?.blindRename === true || blindFrom !== undefined;
   if (!target && ctx.deletedPsets.has(`${id}:${to.psetName}`)) {
     createPropertySetOverlay(ctx, id, to.psetName, [{ ...property, name: to.propName }], {

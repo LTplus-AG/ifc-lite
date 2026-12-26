@@ -10,8 +10,8 @@
  */
 
 import type { PropertySet } from '@ifc-lite/data';
-import { attached } from './detached-sets.js';
-import { historyForMemberBefore } from './indexed-mutation-history.js';
+import { attached, liveJournal } from './detached-sets.js';
+import { historyForEntity, historyForMemberBefore } from './indexed-mutation-history.js';
 import { readPropertyMutation, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { removedMemberIds } from './rename-member-visibility.js';
 import { setPropertyMutations } from './same-name-set-claims.js';
@@ -57,6 +57,7 @@ export function keepDeletion(history: Mutation[], context: () => Overlay, member
 /** The state of one element that `refuseBlindEdits` reads. */
 type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets' | 'propertyKeysByEntity' | 'deletedPsets' | 'newPsets' | 'detachedSets'> & {
   blindPropertyEntities?: ReadonlySet<number>;
+  mutationHistory?: Mutation[];
 };
 
 function hasBlindEdits(ctx: Rows, entityId: number): boolean {
@@ -87,14 +88,16 @@ export function refuseBlindEdits(
   const created = ctx.newPsets.get(entityId);
   const ordinary = attached(ctx.detachedSets, entityId, 'property', [...base], () => [...base]).filter(set => !set.predefined);
   const ordinaryNames = new Set(ordinary.map(set => set.name));
-  for (const name of new Set([...base.filter(set => set.predefined).map(set => set.name), ...predefined])) {
+  const predefinedSet = new Set([...base.filter(set => set.predefined).map(set => set.name), ...predefined]);
+  for (const name of predefinedSet) {
     if (ordinaryNames.has(name) || !(created?.has(name) || masked(name) || rowsOf(name).length)) continue;
     throw new Error(`Cannot export the edit of "${name}" on #${entityId}: it is a predefined property set (its values are attributes of the IFC record), which is read-only.`);
   }
 
-  const refuseRename = (subject: string, reason: string) => {
+  const refuseRename = (subject: string, reason: string): never => {
     throw new Error(`Cannot export the rename of ${subject} on #${entityId}: the session had no property reader, ${reason}. Set one with setOnDemandExtractor before the first edit.`);
   };
+  refuseBlindJournalConflicts(ctx, entityId, base, predefinedSet, created, refuseRename);
   // Every place that a rename wrote. A view with a reader names the file's property there, a blind one cannot.
   const targets = new Set([...ctx.propertyKeysByEntity.get(entityId) ?? []].map(key => ctx.propertyTargets.get(key)?.[0]));
   const written = [...targets].flatMap(set => set === undefined ? [] : rowsOf(set).map(([, row]) => row))
@@ -140,4 +143,99 @@ export function refuseBlindEdits(
       }
     }
   }
+}
+
+/**
+ * Walk live (non-undone) records for `entityId` chronologically to catch blind
+ * mixes whose intermediate state was later masked or emptied:
+ * - a set edited while attached, then detached by GlobalId, then renamed or rewritten;
+ * - a blind rename targeting/sourcing an ambiguous duplicate base set, an already
+ *   existing base set (including empty ones or targets later deleted), or an existing property.
+ * Undoing the mixed steps removes them from the live journal and lifts the refusal.
+ */
+function refuseBlindJournalConflicts(
+  ctx: Rows, entityId: number, base: readonly PropertySet[], predefinedSet: ReadonlySet<string>,
+  created: ReadonlyMap<string, PropertySet> | undefined,
+  refuseRename: (subject: string, reason: string) => never,
+): void {
+  const history = ctx.mutationHistory;
+  if (!history?.length) return;
+  const live = liveJournal(historyForEntity(history, entityId), ctx.detachedSets);
+  const maskedSets = new Set<string>();
+  const detachedGuids = new Set<string>();
+  const deletedProps = new Set<string>();
+  const editedWhileAttached = new Set<string>();
+  const writtenWhileAttached = new Set<string>();
+  const detachedAfterEdit = new Set<string>();
+  const hiddenByRewrite = new Set<string>();
+  const renamedFromNonEmpty = new Map<string, readonly PropertySet[]>();
+  const seenRenames = new Set<string>();
+  const attachedBase = (name: string) => maskedSets.has(name) ? []
+    : base.filter(set => !set.predefined && set.name === name && !(set.globalId && detachedGuids.has(`${name}\0${set.globalId}`)));
+  const refusePredefined = (set: string): never => {
+    throw new Error(`Cannot export the edit of "${set}" on #${entityId}: it is a predefined property set (its values are attributes of the IFC record), which is read-only.`);
+  };
+  const refuseDetachedMix = (set: string): never => {
+    throw new Error(`Cannot export the edit of "${set}" on #${entityId}: the session had no property reader when it was edited, and a source set of that name was later detached. Set one with setOnDemandExtractor before the first edit.`);
+  };
+
+  for (const row of live) {
+    if (row.undone) continue;
+    if (row.renamedPath) {
+      const { from, to, operation } = row.renamedPath;
+      if (seenRenames.has(operation)) continue;
+      seenRenames.add(operation);
+      for (const set of [from.psetName, to.psetName]) {
+        if (predefinedSet.has(set) && !attachedBase(set).length) refusePredefined(set);
+        if (detachedAfterEdit.has(set)) refuseDetachedMix(set);
+        if (hiddenByRewrite.has(set)) refuseRename(`"${set}"`, 'so earlier properties on that set were not seen');
+      }
+      const fromBase = attachedBase(from.psetName), toBase = attachedBase(to.psetName);
+      if (fromBase.length > 1) refuseRename(`"${from.psetName}"`, `and the file has multiple "${from.psetName}" sets`);
+      if (toBase.length > 1) refuseRename(`to "${to.psetName}"`, `and the file has multiple "${to.psetName}" sets`);
+      if (from.propName === undefined || to.propName === undefined) {
+        if (toBase.length > 0 || renamedFromNonEmpty.has(to.psetName)) {
+          refuseRename(`"${from.psetName}"`, `and the file has a set "${to.psetName}" too`);
+        }
+        const nonEmpty = fromBase.filter(set => set.properties.length > 0);
+        if (nonEmpty.length) renamedFromNonEmpty.set(to.psetName, nonEmpty);
+        else if (renamedFromNonEmpty.has(from.psetName)) renamedFromNonEmpty.set(to.psetName, renamedFromNonEmpty.get(from.psetName)!);
+        renamedFromNonEmpty.delete(from.psetName);
+        maskedSets.add(from.psetName);
+      } else {
+        const missingAtTarget = renamedFromNonEmpty.get(to.psetName) ?? [];
+        if ([...toBase, ...missingAtTarget].some(set => set.properties.some(p => p.name === to.propName)) && !deletedProps.has(`${to.psetName}\0${to.propName}`)) {
+          refuseRename(`a property to "${to.psetName}.${to.propName}"`, 'and the file has a property of that name too');
+        }
+        deletedProps.add(`${from.psetName}\0${from.propName}`);
+        deletedProps.delete(`${to.psetName}\0${to.propName}`);
+        if (toBase.length > 0) writtenWhileAttached.add(to.psetName);
+      }
+      continue;
+    }
+    const name = row.psetName;
+    if (name === undefined) continue;
+    if (predefinedSet.has(name) && !row.besidePredefined && !attachedBase(name).length) refusePredefined(name);
+    if (row.type === 'DETACH_PROPERTY_SET' && row.setGlobalId !== undefined) {
+      const had = attachedBase(name);
+      detachedGuids.add(`${name}\0${row.setGlobalId}`);
+      if (editedWhileAttached.has(name) && had.some(set => set.globalId === row.setGlobalId) && attachedBase(name).length === 0) {
+        detachedAfterEdit.add(name);
+      }
+    } else if (row.type === 'DELETE_PROPERTY_SET') {
+      maskedSets.add(name);
+      renamedFromNonEmpty.delete(name);
+    } else if (row.type === 'DELETE_PROPERTY' && row.propName !== undefined) {
+      deletedProps.add(`${name}\0${row.propName}`);
+    } else if (row.type === 'CREATE_PROPERTY' || row.type === 'UPDATE_PROPERTY' || row.type === 'CREATE_PROPERTY_SET') {
+      if (detachedAfterEdit.has(name)) refuseDetachedMix(name);
+      if (row.propName !== undefined) deletedProps.delete(`${name}\0${row.propName}`);
+      if (attachedBase(name).length > 0) {
+        if (row.type === 'CREATE_PROPERTY_SET' && writtenWhileAttached.has(name)) hiddenByRewrite.add(name);
+        if (row.type !== 'CREATE_PROPERTY_SET') editedWhileAttached.add(name);
+        writtenWhileAttached.add(name);
+      }
+    }
+  }
+  for (const name of detachedAfterEdit) if (created?.has(name)) refuseDetachedMix(name);
 }

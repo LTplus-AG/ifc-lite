@@ -158,7 +158,6 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
 
   let totalRefused = 0;
   let totalMatched = 0;
-  let totalDiverged = 0;
   const failures: string[] = [];
 
   for (let seq = 0; seq < sequences; seq++) {
@@ -170,7 +169,6 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
     // ~25% never attach before export, ~75% attach mid-sequence
     const attachAt = rand() < 0.25 ? steps + 1 : 1 + Math.floor(rand() * (steps - 1));
     let attached = false;
-    let refDivergedByRefusal = false;
     const undoStack: Array<{ blindCount: number; refCount: number }> = [];
     const redoStack: Array<{ blindRows: Mutation[]; refRows: Mutation[] }> = [];
     const trace: string[] = [];
@@ -186,13 +184,11 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
       trace.push(label);
       const rBefore = ref.getMutationCount();
       let rAdded = 0;
-      if (!refDivergedByRefusal) {
-        try {
-          fn(ref);
-          rAdded = ref.getMutationCount() - rBefore;
-        } catch {
-          refDivergedByRefusal = true;
-        }
+      try {
+        fn(ref);
+        rAdded = ref.getMutationCount() - rBefore;
+      } catch {
+        trace[trace.length - 1] += '[ref-threw]';
       }
       if (bAdded > 0) {
         undoStack.push({ blindCount: bAdded, refCount: rAdded });
@@ -275,11 +271,11 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
           continue;
         }
         let refRows: Mutation[] = [];
-        if (!refDivergedByRefusal && frame.refCount > 0) {
+        if (frame.refCount > 0) {
           try {
             refRows = undoLastOp(ref, frame.refCount);
           } catch {
-            refDivergedByRefusal = true;
+            // swallow-ok: reader-first replay may reject an undo of a predefined set edit
           }
         }
         redoStack.push({ blindRows, refRows });
@@ -292,11 +288,11 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
         } catch {
           continue;
         }
-        if (!refDivergedByRefusal && frame.refRows.length > 0) {
+        if (frame.refRows.length > 0) {
           try {
             redoOp(ref, frame.refRows);
           } catch {
-            refDivergedByRefusal = true;
+            // swallow-ok: reader-first replay may reject a redo of a predefined set edit
           }
         }
         undoStack.push({ blindCount: frame.blindRows.length, refCount: frame.refRows.length });
@@ -332,21 +328,17 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
       continue;
     }
 
-    if (refDivergedByRefusal) {
-      totalDiverged++;
-    } else {
-      const refCanon = canonical(ref);
-      if (JSON.stringify(blindCanon) !== JSON.stringify(refCanon)) {
-        if (failures.length < 25) {
-          failures.push(`[MISMATCH] seq=${seq} trace=${trace.join(' -> ')}\n  blind=${JSON.stringify(blindCanon)}\n  ref  =${JSON.stringify(refCanon)}`);
-        }
-      } else {
-        totalMatched++;
+    const refCanon = canonical(ref);
+    if (JSON.stringify(blindCanon) !== JSON.stringify(refCanon)) {
+      if (failures.length < 25) {
+        failures.push(`[MISMATCH] seq=${seq} trace=${trace.join(' -> ')}\n  blind=${JSON.stringify(blindCanon)}\n  ref  =${JSON.stringify(refCanon)}`);
       }
+    } else {
+      totalMatched++;
     }
   }
 
-  expect(failures, `Found ${failures.length} failures (matched=${totalMatched}, refused=${totalRefused}, diverged=${totalDiverged}):\n${failures.join('\n')}`).toEqual([]);
+  expect(failures, `Found ${failures.length} failures (matched=${totalMatched}, refused=${totalRefused}):\n${failures.join('\n')}`).toEqual([]);
   expect(totalRefused).toBeGreaterThan(50);
   expect(totalMatched).toBeGreaterThan(50);
 }
@@ -471,4 +463,210 @@ describe('blind edits + late reader fixed-seed fuzz (#14977)', () => {
 
     expect(failures, `Found ${failures.length} false refusals or mismatches:\n${failures.join('\n')}`).toEqual([]);
   }, 60_000);
+
+  it('matches reader-first oracle or refuses across 5,000 equal-weight sequences covering all orders of blind write, detach, delete, rename, rewrite, attach, snapshot, undo, redo', () => {
+    const plainBase = (): PropertySet[] => [
+      ...baseSets(),
+      { name: 'Pset_Empty', globalId: 'g-empty', properties: [] },
+    ];
+    const attachPlain = (v: MutablePropertyView) => {
+      v.setOnDemandExtractor(() => plainBase());
+      v.setPredefinedSetNames(() => [...PREDEFINED_NAMES]);
+    };
+    const canonicalPlain = (v: MutablePropertyView) => v.getForEntity(ENTITY, () => plainBase())
+      .map(set => ({
+        name: set.name,
+        predefined: Boolean(set.predefined),
+        properties: [...set.properties]
+          .map(p => ({ name: p.name, value: p.value, type: p.type, dataType: p.dataType ?? null, unit: p.unit ?? null }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name) || Number(a.predefined) - Number(b.predefined) || JSON.stringify(a.properties).localeCompare(JSON.stringify(b.properties)));
+
+    const sets = ['Pset_X', 'Pset_Y', 'Pset_Z', 'Pset_Other', 'Pset_Dup', 'Pset_Empty', 'Lining'] as const;
+    const props = ['A', 'B', 'B2', 'Depth', 'K', 'D', 'N'] as const;
+    const detaches: ReadonlyArray<readonly [string, string]> = [...DETACH_TARGETS, ['Pset_Empty', 'g-empty']];
+    const rand = mulberry32(0x149770);
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(rand() * items.length)]!;
+
+    let refused = 0;
+    let matched = 0;
+    const failures: string[] = [];
+
+    for (let seq = 0; seq < 5000; seq++) {
+      let blind = new MutablePropertyView(null, 'm');
+      let ref = new MutablePropertyView(null, 'm');
+      attachPlain(ref);
+      const steps = 4 + Math.floor(rand() * 8);
+      let attached = false;
+      const undoStack: Array<{ blindCount: number; refCount: number }> = [];
+      const redoStack: Array<{ blindRows: Mutation[]; refRows: Mutation[] }> = [];
+      const trace: string[] = [];
+
+      const runOp = (label: string, fn: (v: MutablePropertyView) => boolean | void) => {
+        const bBefore = blind.getMutationCount();
+        try { if (fn(blind) === false) return; } catch { return; }
+        const bAdded = blind.getMutationCount() - bBefore;
+        trace.push(label);
+        const rBefore = ref.getMutationCount();
+        let rAdded = 0;
+        try { fn(ref); rAdded = ref.getMutationCount() - rBefore; } catch { trace[trace.length - 1] += '[ref-threw]'; }
+        if (bAdded > 0) { undoStack.push({ blindCount: bAdded, refCount: rAdded }); redoStack.length = 0; }
+      };
+
+      for (let s = 0; s < steps; s++) {
+        const vis = blind.getForEntity(ENTITY).filter(set => !set.predefined);
+        const kind = Math.floor(rand() * 9);
+        if (kind === 0) {
+          const set = vis.length && rand() < 0.4 ? pick(vis).name : pick(sets);
+          const prop = pick(props), val = pick(VALS);
+          runOp(`set(${set}.${prop}=${val})`, v => { v.setProperty(ENTITY, set, prop, val, PropertyValueType.Label); });
+        } else if (kind === 1) {
+          if (!attached) { attachPlain(blind); attached = true; trace.push('ATTACH_READER'); }
+        } else if (kind === 2) {
+          const [set, gid] = pick(detaches);
+          runOp(`detach(${set}#${gid})`, v => { v.deletePropertySet(ENTITY, set, { globalId: gid }); });
+        } else if (kind === 3) {
+          const set = vis.length && rand() < 0.5 ? pick(vis).name : pick(sets);
+          runOp(`delSet(${set})`, v => { v.deletePropertySet(ENTITY, set); });
+        } else if (kind === 4) {
+          const src = vis.length && rand() < 0.85 ? pick(vis) : undefined;
+          const fromSet = src ? src.name : pick(sets), toSet = pick(sets);
+          const fromProp = src && src.properties.length ? pick(src.properties).name : pick(props), toProp = pick(props);
+          const mode = rand();
+          const from = mode < 0.4 ? { psetName: fromSet } : { psetName: fromSet, propName: fromProp };
+          const to = mode < 0.4 ? { psetName: toSet } : mode < 0.7 ? { psetName: fromSet, propName: toProp } : { psetName: toSet, propName: toProp };
+          runOp(`rename(${from.psetName}${from.propName ? '.' + from.propName : ''}->${to.psetName}${to.propName ? '.' + to.propName : ''})`,
+            v => { v.renameProperty([ENTITY], from, to); });
+        } else if (kind === 5) {
+          const set = pick(sets), prop = pick(props), val = pick(VALS);
+          runOp(`createSet(${set}[${prop}=${val}])`, v => { v.createPropertySet(ENTITY, set, [{ name: prop, value: val, type: PropertyValueType.Label }]); });
+        } else if (kind === 6) {
+          const src = vis.length && rand() < 0.85 ? pick(vis) : undefined;
+          const set = src ? src.name : pick(sets);
+          const prop = src && src.properties.length ? pick(src.properties).name : pick(props);
+          runOp(`delProp(${set}.${prop})`, v => v.deleteProperty(ENTITY, set, prop) !== null);
+        } else if (kind === 7) {
+          const frame = undoStack.pop();
+          if (!frame) continue;
+          let blindRows: Mutation[] = [], refRows: Mutation[] = [];
+          try { blindRows = undoLastOp(blind, frame.blindCount); } catch { continue; }
+          if (frame.refCount > 0) {
+            try { refRows = undoLastOp(ref, frame.refCount); } catch {
+              // swallow-ok: reader-first replay may reject undoing a predefined edit
+            }
+          }
+          trace.push(`undo(${frame.blindCount}/${frame.refCount})`);
+          redoStack.push({ blindRows, refRows });
+        } else if (rand() < 0.5 && redoStack.length) {
+          const frame = redoStack.pop()!;
+          try { redoOp(blind, frame.blindRows); } catch { continue; }
+          if (frame.refRows.length > 0) {
+            try { redoOp(ref, frame.refRows); } catch {
+              // swallow-ok: reader-first replay may reject redoing a predefined edit
+            }
+          }
+          trace.push(`redo(${frame.blindRows.length}/${frame.refRows.length})`);
+          undoStack.push({ blindCount: frame.blindRows.length, refCount: frame.refRows.length });
+        } else {
+          const withReader = attached || rand() < 0.5;
+          const sb = snapshotOverlay(blind, { sourceContentHash: SOURCE_HASH });
+          blind = new MutablePropertyView(null, 'm');
+          if (withReader) { attachPlain(blind); attached = true; }
+          restoreOverlay(blind, sb, { sourceContentHash: SOURCE_HASH });
+          const sr = snapshotOverlay(ref, { sourceContentHash: SOURCE_HASH });
+          ref = new MutablePropertyView(null, 'm');
+          attachPlain(ref);
+          restoreOverlay(ref, sr, { sourceContentHash: SOURCE_HASH });
+          trace.push(`snap(r=${withReader})`);
+        }
+      }
+
+      let isRefused = false;
+      try {
+        blind.refuseBlindEdits(ENTITY, () => plainBase(), () => [...PREDEFINED_NAMES]);
+      } catch (err) {
+        isRefused = true;
+        expect(String(err)).toMatch(/Cannot export/);
+      }
+      if (isRefused) { refused++; continue; }
+
+      const bc = canonicalPlain(blind), rc = canonicalPlain(ref);
+      if (JSON.stringify(bc) !== JSON.stringify(rc)) {
+        if (failures.length < 25) failures.push(`[MISMATCH] seq=${seq} trace=${trace.join(' -> ')}\n  blind=${JSON.stringify(bc)}\n  ref  =${JSON.stringify(rc)}`);
+      } else {
+        matched++;
+      }
+    }
+
+    expect(failures, `Found ${failures.length} failures (matched=${matched}, refused=${refused}):\n${failures.join('\n')}`).toEqual([]);
+    expect(refused).toBeGreaterThan(200);
+    expect(matched).toBeGreaterThan(2000);
+  }, 60_000);
+
+  it('refuses blind write -> GlobalId detach -> rename (all 5 orders, including non-file member and late reader before rename) and lifts refusal on undo', () => {
+    const fileBase = (): PropertySet[] => [{
+      name: 'S', globalId: 'g1', properties: [
+        { name: 'A', value: 'a', type: PropertyValueType.Label },
+        { name: 'K', value: 'k', type: PropertyValueType.Label },
+      ],
+    }];
+    const cases: Array<[string, (v: MutablePropertyView, attach: () => void) => void]> = [
+      ['set S.A, detach g1, set S.B, rename S->Y', (v, attach) => {
+        v.setProperty(1, 'S', 'A', 'old', PropertyValueType.Label);
+        v.deletePropertySet(1, 'S', { globalId: 'g1' });
+        attach();
+        v.setProperty(1, 'S', 'B', 'new', PropertyValueType.Label);
+        v.renameProperty([1], { psetName: 'S' }, { psetName: 'Y' });
+      }],
+      ['set S.A, detach g1, rename S.A->Y.B', (v, attach) => {
+        v.setProperty(1, 'S', 'A', 'old', PropertyValueType.Label);
+        v.deletePropertySet(1, 'S', { globalId: 'g1' });
+        attach();
+        v.renameProperty([1], { psetName: 'S', propName: 'A' }, { psetName: 'Y', propName: 'B' });
+      }],
+      ['set S.A, detach g1, rename S->Y', (v, attach) => {
+        v.setProperty(1, 'S', 'A', 'old', PropertyValueType.Label);
+        v.deletePropertySet(1, 'S', { globalId: 'g1' });
+        attach();
+        v.renameProperty([1], { psetName: 'S' }, { psetName: 'Y' });
+      }],
+      ['set S.N (non-file), detach g1, set S.B, rename S->Y', (v, attach) => {
+        v.setProperty(1, 'S', 'N', 'old', PropertyValueType.Label);
+        v.deletePropertySet(1, 'S', { globalId: 'g1' });
+        attach();
+        v.setProperty(1, 'S', 'B', 'new', PropertyValueType.Label);
+        v.renameProperty([1], { psetName: 'S' }, { psetName: 'Y' });
+      }],
+      ['set S.N (non-file), detach g1, rename S.N->Y.B', (v, attach) => {
+        v.setProperty(1, 'S', 'N', 'old', PropertyValueType.Label);
+        v.deletePropertySet(1, 'S', { globalId: 'g1' });
+        attach();
+        v.renameProperty([1], { psetName: 'S', propName: 'N' }, { psetName: 'Y', propName: 'B' });
+      }],
+    ];
+    for (const attachBeforeRename of [false, true]) {
+      for (const [label, run] of cases) {
+        const v = new MutablePropertyView(null, 'm');
+        run(v, attachBeforeRename ? () => v.setOnDemandExtractor(fileBase) : () => {});
+        v.setOnDemandExtractor(fileBase);
+        expect(() => v.refuseBlindEdits(1), `${label} (attachBeforeRename=${attachBeforeRename})`).toThrow(/Cannot export/);
+      }
+    }
+
+    // Undoing the mixed rename + detach lifts the refusal and leaves S with its edited/added member intact.
+    const v = new MutablePropertyView(null, 'm');
+    v.setProperty(1, 'S', 'N', 'old', PropertyValueType.Label);
+    const det = v.deletePropertySet(1, 'S', { globalId: 'g1' });
+    v.renameProperty([1], { psetName: 'S', propName: 'N' }, { psetName: 'Y', propName: 'B' });
+    const renameRows = v.getMutations().slice(-2);
+    v.setOnDemandExtractor(fileBase);
+    expect(() => v.refuseBlindEdits(1)).toThrow(/Cannot export/);
+    for (const m of [...renameRows].reverse()) replayPropertyMutation(v, m, 'undo', true);
+    v.replayRecord(det, 'undo', () => v.restoreSetOverlay(det.setOverlay!.before));
+    expect(() => v.refuseBlindEdits(1)).not.toThrow();
+    expect(v.getForEntity(1).map(s => [s.name, s.properties.map(p => [p.name, p.value])])).toEqual([
+      ['S', [['A', 'a'], ['K', 'k'], ['N', 'old']]],
+    ]);
+  });
 });

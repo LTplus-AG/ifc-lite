@@ -91,7 +91,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
   // so bumping it is a deliberate act: add the new name to the list below as
   // well, or the count alone would pass while asserting nothing about identity.
   const names = expandJobNames(readFileSync(join(REPO_ROOT, '.github/workflows/test.yml'), 'utf8'));
-  for (const observed of [
+  const expected = [
     'Detect changes',
     'Build packages + WASM',
     // The checks that read the build but no test lane needs, beside the lanes.
@@ -113,6 +113,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // CI redesign step 5: the feature legs of the Rust lane, off the PR and
     // judged in the merge queue. On a PR its check run is `skipped`.
     'Rust tests (feature builds)',
+    'Rust tests (feature builds (geometry))',
     // CI redesign step 4: provenance's 353 s merge battery in its own job,
     // and the viewer suite at eight shards instead of four.
     'Provenance tests',
@@ -134,6 +135,8 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // The silent-revert guard (#8377): git only, judged by the required aggregate.
     'Silent revert guard',
     'Build + WASM + Rust + Node',
+    'Geometry watertightness census',
+    'Plato clash-math freshness',
     // #3878: each CSG feature combination has its own check.
     'CSG accept gates (manifold)',
     'CSG accept gates (topology)',
@@ -168,10 +171,11 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // Moved in from its own optional workflow (#13305); `skipped` unless the
     // PR touches the canary's package closure.
     'SDK canary bundles',
-  ]) {
+  ];
+  for (const observed of expected) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 77);
+  assert.equal(names.length, new Set(expected).size);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

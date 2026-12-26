@@ -3881,8 +3881,9 @@ jobs:
     name: Rust tests (${{ matrix.lane }})
     needs: changes
     strategy:
+      fail-fast: false
       matrix:
-        lane: ['feature builds']
+        lane: ['feature builds', 'feature builds (geometry)']
     if: needs.changes.outputs.rust == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.batch == 'true') && needs.changes.outputs.replay_queue != 'true'
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
@@ -3901,7 +3902,7 @@ jobs:
       - name: Cargo cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          prefix-key: ci-rust-full
+          prefix-key: ${{ matrix.lane == 'feature builds' && 'ci-rust-full' || 'ci-rust-full-geometry' }}
           shared-key: main
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache test fixtures
@@ -3933,6 +3934,7 @@ jobs:
       # anything added later and make an unrelated feature's breakage read as
       # this one's.
       - name: Rust tests (parquet-bos feature)
+        if: matrix.lane == 'feature builds'
         env:
           IFC_LITE_REQUIRE_FIXTURES: "1"
         run: cargo test -p ifc-lite-export --features parquet-bos
@@ -3942,6 +3944,7 @@ jobs:
       # workspace test and clippy runs. The test names the bin, so a rename
       # or removal fails the step instead of matching nothing (#13842).
       - name: Rust tests (semantic-wasm meter-cli feature)
+        if: matrix.lane == 'feature builds'
         run: cargo test --locked -p ifc-lite-semantic-wasm --features meter-cli --bin meter-semantic-wasm
 
       # #7955 H1: the opt-in `retained-browser` feature of ifc-lite-wasm keeps
@@ -3950,6 +3953,7 @@ jobs:
       # (native bookkeeping; the wasm32 actual-Worker tests run in
       # geometry-platform.yml, which has the SDK).
       - name: Rust tests and Clippy (ifc-lite-wasm retained-browser feature)
+        if: matrix.lane == 'feature builds'
         run: |
           cargo test -p ifc-lite-wasm --lib --features retained-browser retained_browser
           cargo clippy -p ifc-lite-wasm --features retained-browser --all-targets -- -D warnings
@@ -3959,6 +3963,7 @@ jobs:
       # test includes the source file, so its unit tests run here as well; the
       # name makes a rename or removal fail the step (#14214).
       - name: Rust tests and Clippy (ifc-lite-wasm ifcx-param-slice feature)
+        if: matrix.lane == 'feature builds'
         run: |
           cargo test --locked -p ifc-lite-wasm --features ifcx-param-slice --test ifcx_param_slice
           cargo clippy --locked -p ifc-lite-wasm --features ifcx-param-slice --all-targets -- -D warnings
@@ -3967,12 +3972,15 @@ jobs:
       # `cargo test --workspace` never runs its unit tests (finite_json, rebar
       # schedule, ...) and the wheel workflow only runs pytest (#7770).
       - name: Rust tests (rust/python, outside the workspace)
+        if: matrix.lane == 'feature builds'
         run: cargo test --manifest-path rust/python/Cargo.toml
 
       - name: Clippy (parquet-bos feature)
+        if: matrix.lane == 'feature builds'
         run: cargo clippy -p ifc-lite-export --features parquet-bos --all-targets -- -D warnings
 
       - name: Clippy (semantic-wasm meter-cli feature)
+        if: matrix.lane == 'feature builds'
         run: cargo clippy --locked -p ifc-lite-semantic-wasm --features meter-cli --all-targets -- -D warnings
 
       # Same rule, same reason (#3440). `csg_manifold_gate` is off by default
@@ -3991,13 +3999,13 @@ jobs:
       - name: Rust tests (csg_manifold_gate feature)
         # Geometry changes run this feature in csg-accept-gates, which the
         # required aggregate also judges. Other Rust changes keep it here.
-        if: needs.changes.outputs.geometry != 'true'
+        if: matrix.lane == 'feature builds (geometry)' && needs.changes.outputs.geometry != 'true'
         env:
           IFC_LITE_REQUIRE_FIXTURES: "1"
         run: cargo test -p ifc-lite-geometry --features csg_manifold_gate
 
       - name: Clippy (csg_manifold_gate feature)
-        if: needs.changes.outputs.geometry != 'true'
+        if: matrix.lane == 'feature builds (geometry)' && needs.changes.outputs.geometry != 'true'
         run: cargo clippy -p ifc-lite-geometry --features csg_manifold_gate --all-targets -- -D warnings
 
       # --all-features, and the catch-all is the point. The two steps above name
@@ -4020,6 +4028,7 @@ jobs:
       # parallelism-bound, so expect roughly 8-15s on a standard runner. The
       # conclusion holds either way.
       - name: Clippy (all features, so an off-by-default one cannot rot)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo clippy -p ifc-lite-geometry --all-features --all-targets -- -D warnings
 
       # Clippy above COMPILES `--all-targets` and executes nothing, so it proves
@@ -4029,6 +4038,7 @@ jobs:
       # manifold and topology gate suites in COMBINATION, a pairing no lane runs
       # today and not something to introduce in a hotfix.
       - name: Rust tests (csg_capture feature)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo test -p ifc-lite-geometry --features csg_capture
 
       # #6537 diagnostic work must be tested with its opt-in counters present.
@@ -4037,21 +4047,26 @@ jobs:
       # to tell "the prepass never fired" from "it fired and was refused"; both
       # filters are passed to the harness, which ORs them.
       - name: Rust tests (opening work counters)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo test -p ifc-lite-geometry --features opening-perf-trace --lib -- csg::consolidate::ring_ops::tests kernel::abutting::tests
 
       - name: Rust tests (opening work diagnostic output guard)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo test -p ifc-lite-processing --features opening-perf-trace --example opening_work_probe
 
       - name: Clippy (canonical opening work diagnostic)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo clippy -p ifc-lite-processing --features opening-perf-trace --example opening_work_probe -- -D warnings
 
       # `csg_scaling_bench` requires `csg-capture`, which no other lane turns
       # on for this crate, so `--all-targets` never compiled it. Its sweep
       # arithmetic is tested without the feature (tests/csg_scaling_bench_sweep.rs).
       - name: Clippy (CSG scaling bench example)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo clippy -p ifc-lite-processing --features csg-capture --example csg_scaling_bench -- -D warnings
 
       - name: Rust tests (precise native probe phases)
+        if: matrix.lane == 'feature builds (geometry)'
         run: cargo test --locked -p ifc-lite-processing --features probe-phase-timings --test probe_phase_timings --example perf_probe
       - name: Disk left on the runner
         if: always()

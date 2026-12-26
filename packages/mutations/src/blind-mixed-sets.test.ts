@@ -58,15 +58,26 @@ describe('mixed edits before properties and quantities load (#14977)', () => {
             const view = when === 'before restore' ? original : reopen(original);
             if (edit === 'update') view.setProperty(id, 'Lining', 'B', 'b2');
             if (edit === 'delete') view.deleteProperty(id, 'Lining', 'B');
-            if (edit === 'move') view.renameProperty([id], { psetName: 'Lining', propName: 'B' }, { psetName: 'Other', propName: 'C' });
-            if (edit === 'rename set') view.renameProperty([id], { psetName: 'Lining' }, { psetName: 'Other' });
+            if (edit === 'move' || edit === 'rename set') {
+              const rename = () => edit === 'move'
+                ? view.renameProperty([id], { psetName: 'Lining', propName: 'B' }, { psetName: 'Other', propName: 'C' })
+                : view.renameProperty([id], { psetName: 'Lining' }, { psetName: 'Other' });
+              // A connected reader already rejects an ambiguous source or a whole-set delete by name.
+              if (when === 'before restore' && (visible || edit === 'rename set')) {
+                expect(rename).toThrow(visible ? /Ambiguous property set/ : /predefined property set/);
+                return;
+              }
+              rename();
+            }
             const current = when === 'before restore' ? reopen(view) : view;
             if (when === 'before attach') attach(current);
             expect(() => current.refuseBlindEdits(id, when === 'before attach' ? base : base(), ['Lining'])).not.toThrow();
             const sets = current.getForEntity(id, base);
             expect(sets.filter(s => s.predefined)).toEqual(base());
             const members = sets.filter(s => !s.predefined).flatMap(s => s.properties.map(p => [s.name, p.name, p.value]));
-            expect(members).toEqual(edit === 'delete' ? [] : [[edit === 'update' ? 'Lining' : 'Other', edit === 'move' ? 'C' : 'B', edit === 'update' ? 'b2' : 'b']]);
+            expect(members).toEqual({
+              delete: [], update: [['Lining', 'B', 'b2']], move: [['Other', 'C', 'b']], 'rename set': [['Other', 'B', 'b']],
+            }[edit]);
           });
         }
       }

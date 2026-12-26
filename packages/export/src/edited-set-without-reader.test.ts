@@ -692,7 +692,8 @@ describe('an edited property set of a view without a property reader (#14977)', 
   });
 
   for (const owner of [TYPE, DOOR]) {
-    it(`keeps both Lining sets on #${owner} after restoring and editing another set before loading (#14977)`, async () => {
+    const edits = ['other', 'before restore', 'after restore', 'move', 'rename set'] as const;
+    it.each(edits)(`keeps the predefined Lining on #${owner} alongside ordinary edits (%s, #14977)`, async edit => {
       const store = await parse(owner === TYPE ? SOURCE : SOURCE.replace(
         '#41=IFCRELDEFINESBYTYPE(',
         `#42=IFCRELDEFINESBYPROPERTIES('${guid(42)}',$,$,$,(#40),#34);\n#41=IFCRELDEFINESBYTYPE(`,
@@ -700,18 +701,24 @@ describe('an edited property set of a view without a property reader (#14977)', 
       const hash = { sourceContentHash: 'a'.repeat(64) };
       const original = makeView(store, 'reader');
       original.createPropertySet(owner, 'Lining', [{ name: 'B', value: 'b', type: PropertyValueType.Label }], true);
+      if (edit === 'before restore') original.setProperty(owner, 'Lining', 'B', 'b2');
       const view = makeView(store, 'none');
       restoreOverlay(view, snapshotOverlay(original, hash), hash);
       view.setProperty(owner, 'Other', 'C', 'c');
-      view.setOnDemandExtractor((id, current = view, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
+      if (edit === 'after restore') view.setProperty(owner, 'Lining', 'B', 'b2');
+      if (edit === 'move') view.renameProperty([owner], { psetName: 'Lining', propName: 'B' }, { psetName: 'Moved', propName: 'B' });
+      if (edit === 'rename set') view.renameProperty([owner], { psetName: 'Lining' }, { psetName: 'Moved' });
+      if (edit !== 'before restore') view.setOnDemandExtractor((id, current = view, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
       const reopened = await parse(step(store, view));
       const reader = makeView(reopened, 'reader');
       // Occurrences expose predefined records through the name lookup, types also show their values.
       expect(extractPredefinedPropertySetNames(reopened, owner, reader)).toEqual(['Lining']);
       const sets = extractPropertiesOnDemand(reopened, owner, reader);
       if (owner === TYPE) expect(sets.find(s => s.predefined)?.properties).toMatchObject([{ name: 'LiningDepth', value: 50 }]);
+      const name = edit === 'move' || edit === 'rename set' ? 'Moved' : 'Lining';
+      const value = edit === 'before restore' || edit === 'after restore' ? 'b2' : 'b';
+      expect(sets.filter(s => !s.predefined).flatMap(s => s.properties.filter(p => p.name === 'B').map(p => [s.name, p.value]))).toEqual([[name, value]]);
       expect(sets.filter(s => !s.predefined)).toEqual(expect.arrayContaining([
-        expect.objectContaining({ name: 'Lining', properties: [expect.objectContaining({ name: 'B', value: 'b' })] }),
         expect.objectContaining({ name: 'Other', properties: [expect.objectContaining({ name: 'C', value: 'c' })] }),
       ]));
     });

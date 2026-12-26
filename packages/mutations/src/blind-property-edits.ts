@@ -195,6 +195,10 @@ function refuseBlindJournalConflicts(
   const hiddenByRewrite = new Set<string>();
   const renamedFromNonEmpty = new Map<string, readonly PropertySet[]>();
   const seenRenames = new Set<string>();
+  // Only members of an explicitly created ordinary namesake can be edited
+  // without claiming a property of the predefined record. Follow live rows
+  // in order so a removal or rename ends that ownership.
+  const beside = new Map<string, Set<string>>();
   const attachedBase = (name: string) => maskedSets.has(name) ? []
     : base.filter(set => !set.predefined && set.name === name && !(set.globalId && detachedGuids.has(`${name}\0${set.globalId}`)));
   const refuseDetachedMix = (set: string): never => {
@@ -207,8 +211,11 @@ function refuseBlindJournalConflicts(
       const { from, to, operation } = row.renamedPath;
       if (seenRenames.has(operation)) continue;
       seenRenames.add(operation);
-      for (const set of [from.psetName, to.psetName]) {
-        if (isBlind && predefinedSet.has(set) && !attachedBase(set).length) refusePredefined(entityId, set);
+      for (const path of [from, to]) {
+        const set = path.psetName;
+        const members = beside.get(set);
+        const ordinarySource = path === from && (path.propName === undefined ? members?.size : members?.has(path.propName));
+        if (isBlind && predefinedSet.has(set) && !ordinarySource && !attachedBase(set).length) refusePredefined(entityId, set);
         if (detachedAfterEdit.has(set)) refuseDetachedMix(set);
         if (hiddenByRewrite.has(set)) refuseRename(`"${set}"`, 'so earlier properties on that set were not seen');
       }
@@ -224,7 +231,9 @@ function refuseBlindJournalConflicts(
         else if (renamedFromNonEmpty.has(from.psetName)) renamedFromNonEmpty.set(to.psetName, renamedFromNonEmpty.get(from.psetName)!);
         renamedFromNonEmpty.delete(from.psetName);
         maskedSets.add(from.psetName);
+        beside.delete(from.psetName);
       } else {
+        beside.get(from.psetName)?.delete(from.propName);
         const missingAtTarget = renamedFromNonEmpty.get(to.psetName) ?? [];
         const targetSets = isBlind ? [...toBase, ...missingAtTarget] : missingAtTarget;
         if (targetSets.some(set => set.properties.some(p => p.name === to.propName)) && !deletedProps.has(`${to.psetName}\0${to.propName}`)) {
@@ -238,7 +247,15 @@ function refuseBlindJournalConflicts(
     }
     const name = row.psetName;
     if (name === undefined) continue;
-    if (isBlind && predefinedSet.has(name) && !row.besidePredefined && !attachedBase(name).length) refusePredefined(entityId, name);
+    if (predefinedSet.has(name)) {
+      const members = beside.get(name);
+      const owned = row.propName !== undefined && members?.has(row.propName);
+      if (isBlind && !row.besidePredefined && !owned && !attachedBase(name).length) refusePredefined(entityId, name);
+      if (row.type === 'CREATE_PROPERTY_SET' && row.besidePredefined && row.setOverlay?.after.kind === 'property') {
+        beside.set(name, new Set(row.setOverlay.after.created?.properties.map(property => property.name)));
+      } else if (row.type === 'DELETE_PROPERTY_SET') beside.delete(name);
+      else if (row.type === 'DELETE_PROPERTY' && row.propName !== undefined) members?.delete(row.propName);
+    }
     if (row.type === 'DETACH_PROPERTY_SET' && row.setGlobalId !== undefined) {
       const had = attachedBase(name);
       detachedGuids.add(`${name}\0${row.setGlobalId}`);

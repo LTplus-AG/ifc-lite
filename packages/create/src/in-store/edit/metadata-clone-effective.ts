@@ -26,14 +26,17 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   // Whole-set additions group their members in the change list. A prior copy
   // can still carry DELETE overrides against its saved definitions (#9352).
   // Read those definitions, then consult current overrides rather than history.
-  for (const set of extractPropertiesOnDemand(store, view.resolveBaseEntityId(source), view, source)) {
+  const baseId = view.resolveBaseEntityId(source);
+  const savedProperties = extractPropertiesOnDemand(store, baseId, view, source);
+  const savedQuantities = extractQuantitiesOnDemand(store, baseId, view);
+  for (const set of savedProperties) {
     if (!propertyNames.has(set.name)) continue;
     for (const member of set.properties) if (view.getPropertyMutation(source, set.name, member.name)?.operation === 'DELETE'
       && !changes.some(row => row.kind === 'property' && row.setName === set.name && row.name === member.name)) {
       changes.push({ entityId: source, kind: 'property', setName: set.name, name: member.name, deleted: true });
     }
   }
-  for (const set of extractQuantitiesOnDemand(store, view.resolveBaseEntityId(source), view)) {
+  for (const set of savedQuantities) {
     if (!quantityNames.has(set.name)) continue;
     for (const member of set.quantities) if (view.getQuantityMutation(source, set.name, member.name)?.operation === 'DELETE'
       && !changes.some(row => row.kind === 'quantity' && row.setName === set.name && row.name === member.name)) {
@@ -45,9 +48,18 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   for (const change of changes) if (change.kind === 'property' && change.deleted && change.setName !== undefined && change.name !== undefined) {
     deletedProperties.add(pathOf(change.setName, change.name));
   }
-  const properties = namedMembers(view.getForEntity(source).filter(set => propertyNames.has(set.name)), set => set.properties)
+  // A readerless view sees only its own writes. Project them over the saved
+  // members before deciding that a deletion emptied the entire set (#14977).
+  const sourceProperties = view.getForEntity(source, view.hasPropertyBase?.() === false
+    ? () => savedProperties.map(set => ({
+      ...set, globalId: set.globalId ?? '',
+      // A detach follows the native record even when its GlobalId changes.
+      ...('expressId' in set && { expressId: set.expressId }),
+    })) : undefined);
+  const sourceQuantities = view.getQuantitiesForEntity(source, view.hasQuantityBase?.() === false ? () => savedQuantities : undefined);
+  const properties = namedMembers(sourceProperties.filter(set => !set.predefined && propertyNames.has(set.name)), set => set.properties)
     .map(set => ({ ...set, members: set.members.map(property => ({ ...property, value: unroundedPropertyValue(store, view, source, set.name, property) })) }));
-  const quantities = namedMembers(view.getQuantitiesForEntity(source).filter(set => quantityNames.has(set.name)), set => set.quantities).filter(set => set.members.length > 0);
+  const quantities = namedMembers(sourceQuantities.filter(set => quantityNames.has(set.name)), set => set.quantities).filter(set => set.members.length > 0);
   const writes = targets.length * (properties.reduce((sum, set) => sum + 1 + set.members.length
     + set.members.filter(property => property.dataType !== undefined).length, 0)
     + quantities.reduce((sum, set) => sum + 1 + set.members.length

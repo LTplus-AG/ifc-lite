@@ -66,6 +66,47 @@ export function isFinitePlan(t: PlanTransform2D): boolean {
 }
 
 /** Collect every non-zero owner in `flat` with its 2D bounding box `[minX, minY, maxX, maxY]`. */
+/** Inverse of an orthonormal rigid 4x4 (handles det = ±1, including inverted storeys). */
+export function invertRigid4x4(m: readonly number[]): number[] {
+  const tx = m[3]!, ty = m[7]!, tz = m[11]!;
+  return [
+    m[0]!, m[4]!, m[8]!, -(m[0]! * tx + m[4]! * ty + m[8]! * tz),
+    m[1]!, m[5]!, m[9]!, -(m[1]! * tx + m[5]! * ty + m[9]! * tz),
+    m[2]!, m[6]!, m[10]!, -(m[2]! * tx + m[6]! * ty + m[10]! * tz),
+    0, 0, 0, 1,
+  ];
+}
+
+export function shiftTranslation(m: readonly number[], unitScale: number, rx: number, ry: number, rz: number): number[] {
+  const out = m.slice();
+  out[3] = m[3]! * unitScale - rx;
+  out[7] = m[7]! * unitScale - ry;
+  out[11] = m[11]! * unitScale - rz;
+  return out;
+}
+
+export function planTransformToIfcDelta(t: PlanTransform2D, dx: number, dy: number, scale: number): number[] {
+  return [
+    t.m00, -t.m01, 0, (t.tx + (t.m00 - 1) * dx - t.m01 * dy) / scale,
+    -t.m10, t.m11, 0, (-t.ty - t.m10 * dx + (t.m11 - 1) * dy) / scale,
+    0, 0, 1, t.worldY / scale,
+    0, 0, 0, 1,
+  ];
+}
+
+export function mergeBounds(
+  map: Map<number, [number, number, number, number]>,
+  id: number,
+  b: readonly [number, number, number, number],
+): void {
+  const e = map.get(id);
+  if (!e) { map.set(id, [b[0], b[1], b[2], b[3]]); return; }
+  if (b[0] < e[0]) e[0] = b[0];
+  if (b[1] < e[1]) e[1] = b[1];
+  if (b[2] > e[2]) e[2] = b[2];
+  if (b[3] > e[3]) e[3] = b[3];
+}
+
 export function collectOwnersAndBounds(flat: FlatSymbolic): Map<number, [number, number, number, number]> {
   const bounds = new Map<number, [number, number, number, number]>();
   const include = (owner: number, x: number, y: number) => {

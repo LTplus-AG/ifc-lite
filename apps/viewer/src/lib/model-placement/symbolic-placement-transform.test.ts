@@ -713,5 +713,52 @@ describe('2D plan symbolic rotation across placement chains (#14913)', () => {
       assert.ok(Math.hypot(a[0], a[1]) < 100 && Math.hypot(b[0], b[1]) < 100,
         `legacy far room window must stay near plan, got (${a[0]}, ${a[1]})..(${b[0]}, ${b[1]})`);
     }
+
+    // Native placement caller (no bounds) keeps the exact STEP wall pivot (2600003, 1200003) instead of orbiting world zero.
+    const wallLtw = resolvePlacementLocalToWorld(farRoomStore, 150, new Map(), null);
+    assert.ok(wallLtw, 'far-room wall localToWorld resolves');
+    assert.ok(Math.abs(wallLtw[3]! - 2_600_003) < 1e-3 && Math.abs(wallLtw[11]! - (-1_200_003)) < 1e-3,
+      `wall origin must stay fixed at (2600003, -1200003), got (${wallLtw[3]}, ${wallLtw[11]})`);
+  });
+
+  it('rotates multiple children of a linework-less carrier around one shared pivot in a legacy far-away room', async () => {
+    // Omit wall #50 Plan rep (#58) and add a second window #710 at x=4 along the wall (2m east of #70 at x=2).
+    const twoWinStep = makePlanFixture({ siteOffset: [2_600_000, 1_200_000, 0] })
+      .replace('#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#56,#58));', '#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#56));')
+      .replace('ENDSEC;\nEND-ISO-10303-21;', [
+        '#610=IFCOPENINGELEMENT(\'0000000000000000000610\',$,\'Open2\',$,$,#611,$,$);',
+        '#611=IFCLOCALPLACEMENT(#51,#612);',
+        '#612=IFCAXIS2PLACEMENT3D(#613,#64,#65);',
+        '#613=IFCCARTESIANPOINT((4.,0.,0.9));',
+        '#710=IFCWINDOW(\'0000000000000000000710\',$,\'Win2\',$,$,#711,#715,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$);',
+        '#711=IFCLOCALPLACEMENT(#611,#72);',
+        '#715=IFCPRODUCTDEFINITIONSHAPE($,$,(#718));',
+        '#718=IFCSHAPEREPRESENTATION(#18,\'Plan\',\'Curve2D\',(#781));',
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+      ].join('\n'));
+    const bytes = new TextEncoder().encode(twoWinStep);
+    const portable = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const roomStore = { source: new Uint8Array(0) } as unknown as IfcDataStore;
+    registerRoomSymbolicSource(roomStore, {
+      dataStore: portable,
+      source: portable.source,
+      seededIds: new Set([40, 50, 70, 710]),
+      ownerIds: new Map([[40, 140], [50, 150], [70, 170], [710, 1710]]),
+      placements: new Map([[50, { location: [0, 0, 0], refDirection: [0, 1, 0] }]]),
+      baselines: new Map([[50, { location: [0, 0, 0], refDirection: [1, 0, 0] }]]),
+      structuredPsets: new Map(), structuredQuantities: new Map(), structuredAttributes: new Map(),
+    });
+    const sym = await roomDrawingSymbolic(roomStore);
+    const centerOf = (segs: Segment[]): [number, number] => {
+      const pts = segs.flat();
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+    };
+    const c1 = centerOf(segmentsOf(sym.lines, 170));
+    const c2 = centerOf(segmentsOf(sym.lines, 1710));
+    // After +90° CCW wall turn around one shared pivot, centers originally 2m apart along +X must be 2m apart along -Y.
+    assert.ok(Math.abs(c2[0] - c1[0]) < 1e-2 && Math.abs((c2[1] - c1[1]) - (-2)) < 1e-2,
+      `children of linework-less carrier must share one pivot; got delta (${c2[0] - c1[0]}, ${c2[1] - c1[1]})`);
   });
 });

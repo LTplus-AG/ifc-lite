@@ -78,6 +78,7 @@ export function placedConstructionProfiles(
   profiles: ProfileEntry[],
   source: Pick<IfcDataStore, 'source'> | null,
   state: ViewerState = useViewerStore.getState(),
+  extractionShift?: { readonly x: number; readonly y: number; readonly z: number },
 ): ProfileEntry[] {
   if (!source || profiles.length === 0) return profiles;
   const entry = [...state.models].find(([, model]) => model.ifcDataStore === source);
@@ -97,8 +98,9 @@ export function placedConstructionProfiles(
   const liveCi = entry?.[1].geometryResult?.coordinateInfo ?? state.geometryResult?.coordinateInfo;
   const nativeCi = entry ? overlaySourceCoordinateInfo(entry[1]) : liveCi;
   const liveShift = liveCi ? drawingRenderShift(liveCi) : { x: 0, y: 0, z: 0 };
-  const nativeShift = nativeCi ? drawingRenderShift(nativeCi) : liveShift;
-  const rtcIfc: [number, number, number] = [liveShift.x, -liveShift.z, liveShift.y];
+  const sourceShift = extractionShift ?? liveShift;
+  const nativeShift = nativeCi ? drawingRenderShift(nativeCi) : sourceShift;
+  const rtcIfc: [number, number, number] = [sourceShift.x, -sourceShift.z, sourceShift.y];
   const resolveDelta = createEffectivePlacementDeltaResolver(
     store,
     mutationView,
@@ -107,9 +109,9 @@ export function placedConstructionProfiles(
   );
   if (!modelTransform && !resolveDelta) return profiles;
   const frameOffset: [number, number, number] = [
-    liveShift.x - nativeShift.x,
-    liveShift.y - nativeShift.y,
-    liveShift.z - nativeShift.z,
+    sourceShift.x - nativeShift.x,
+    sourceShift.y - nativeShift.y,
+    sourceShift.z - nativeShift.z,
   ];
   const out: ProfileEntry[] = [];
   for (const profile of profiles) {

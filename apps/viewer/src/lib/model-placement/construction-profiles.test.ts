@@ -190,3 +190,35 @@ it('rotates construction projection profile when ObjectPlacement is relinked via
   const ysRelink = relinkLines.flatMap((line) => [line.line.start.y, line.line.end.y]);
   assert.ok(Math.abs(Math.min(...ysRelink) - (-10)) < 1e-4, `@5 ObjectPlacement relink must rotate profile, got minY=${Math.min(...ysRelink)}`);
 });
+
+it('uses retained extraction shift after live RTC rebase with unchanged native frame (#14913)', async () => {
+  const bytes = new TextEncoder().encode(WALL_STEP);
+  const dataStore = await new IfcParser().parseColumnar(bytes.buffer);
+  const zeroInfo = {
+    originShift: { x: 0, y: 0, z: 0 },
+    originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 3, z: 0.1 } },
+    shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 3, z: 0.1 } },
+    hasLargeCoordinates: false,
+  };
+  const rebasedInfo = {
+    ...zeroInfo,
+    originShift: { x: 100, y: 0, z: 0 },
+  };
+  const rebasedModel = {
+    ...fixtureModel('rebased-model'),
+    ifcDataStore: dataStore,
+    nativeCoordinateInfo: zeroInfo,
+    geometryResult: { meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo: rebasedInfo },
+  };
+  useViewerStore.setState({
+    ...fixtureModels(rebasedModel),
+    modelPlacement: emptyPlacementState(),
+    mutationViews: new Map(),
+  });
+  // Cached profile was extracted before live rebase (extractionShift = 0,0,0).
+  const placed = placedConstructionProfiles([wallProfile()], dataStore, undefined, { x: 0, y: 0, z: 0 });
+  const lines = projectProfiles(placed, PLAN_PLANE, PLAN_BANDS);
+  const xs = lines.flatMap((line) => [line.line.start.x, line.line.end.x]);
+  assert.ok(Math.abs(Math.min(...xs) - (-100)) < 1e-4 && Math.abs(Math.max(...xs) - (-90)) < 1e-4,
+    `rebased cached profile must shift -100m onto rebased mesh, got [${Math.min(...xs)}, ${Math.max(...xs)}]`);
+});

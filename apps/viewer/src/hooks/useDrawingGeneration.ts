@@ -180,10 +180,12 @@ export function useDrawingGeneration({
     // ── Construction projection profiles (issue #979) ────────────────────────
     const profilesNeeded = projectionOn && !boundedProjection && sectionPlane.axis === 'down';
     let profiles: ProfileEntry[] = [];
+    let profileShift: { x: number; y: number; z: number } | undefined;
     if (profilesNeeded && ifcDataStore?.source && modelCacheKey !== null) {
       const pcache = profileCacheRef.current;
       if (pcache && pcache.sourceId === modelCacheKey) {
         profiles = pcache.profiles;
+        profileShift = pcache.shift;
       } else {
         if (!isRegenerate) {
           setDrawingProgress(10, 'Extracting profiles...');
@@ -203,7 +205,8 @@ export function useDrawingGeneration({
           const ci = geometryResult.coordinateInfo;
           const shift = drawingRenderShift(ci);
           profiles = buildProfileEntries(flat, shift, 0);
-          profileCacheRef.current = { profiles, sourceId: modelCacheKey };
+          profileShift = shift;
+          profileCacheRef.current = { profiles, sourceId: modelCacheKey, shift };
           warnAboutSkippedProfiles(flat); // #3691-class silent-drop signal, one layer over
         } catch (error) {
           // Degrade gracefully: the drawing still renders without projection.
@@ -215,7 +218,7 @@ export function useDrawingGeneration({
       profileCacheRef.current = null;
     }
 
-    profiles = placedConstructionProfiles(profiles, ifcDataStore);
+    profiles = placedConstructionProfiles(profiles, ifcDataStore, undefined, profileShift);
 
     let generator: Drawing2DGenerator | null = null;
     try {

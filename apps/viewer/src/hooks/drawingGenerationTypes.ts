@@ -90,6 +90,8 @@ export interface DrawingSymbolicCacheEntry {
 export interface DrawingProfileCacheEntry {
   profiles: ProfileEntry[];
   sourceId: string | null;
+  /** Exact Y-up render shift subtracted when these entries were extracted. */
+  shift: { x: number; y: number; z: number };
 }
 
 export interface DrawingStoreyFloorsCacheEntry {

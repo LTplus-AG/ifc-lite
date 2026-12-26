@@ -34,9 +34,13 @@ import {
   collectOwnersAndBounds,
   composePlanTransform2D,
   IDENTITY_PLAN,
+  invertRigid4x4,
   isFinitePlan,
   isIdentityPlan,
+  mergeBounds,
+  planTransformToIfcDelta,
   rotationTransform2D,
+  shiftTranslation,
   type PlanTransform2D,
 } from './plan-transform-2d';
 
@@ -93,25 +97,6 @@ export function composeWorldPlacementWithView(
   const placementId = asRef(attributesOf(store, localId, view)?.[5]);
   if (placementId === undefined) return undefined;
   return composeChainWithView(store, placementId, view, cache) ?? undefined;
-}
-
-/** Inverse of an orthonormal rigid 4x4 (handles det = ±1, including inverted storeys). */
-function invertRigid4x4(m: readonly number[]): number[] {
-  const tx = m[3]!, ty = m[7]!, tz = m[11]!;
-  return [
-    m[0]!, m[4]!, m[8]!, -(m[0]! * tx + m[4]! * ty + m[8]! * tz),
-    m[1]!, m[5]!, m[9]!, -(m[1]! * tx + m[5]! * ty + m[9]! * tz),
-    m[2]!, m[6]!, m[10]!, -(m[2]! * tx + m[6]! * ty + m[10]! * tz),
-    0, 0, 0, 1,
-  ];
-}
-
-function shiftTranslation(m: readonly number[], unitScale: number, rx: number, ry: number, rz: number): number[] {
-  const out = m.slice();
-  out[3] = m[3]! * unitScale - rx;
-  out[7] = m[7]! * unitScale - ry;
-  out[11] = m[11]! * unitScale - rz;
-  return out;
 }
 
 /**
@@ -251,12 +236,11 @@ function buildRoomChainContext(source: RoomSymbolicSource): RoomChainContext | n
   return { hasStep, unitScale, baseCache, activeByOwner, activeByPlacement, rtcX, rtcY, knownRtc };
 }
 
-function composeRoomOwnerTransform(
+function carrierChainOf(
   owner: number,
   source: RoomSymbolicSource,
   ctx: RoomChainContext,
-  bounds?: ReadonlyMap<number, [number, number, number, number]>,
-): PlanTransform2D | null {
+): Array<{ owner: number; placementId: number | undefined; delta: CarrierDelta }> {
   const chain: Array<{ owner: number; placementId: number | undefined; delta: CarrierDelta }> = [];
   const ownPid = ctx.hasStep ? asRef(attributesOf(source.dataStore, owner)?.[5]) : undefined;
   const ownDelta = ctx.activeByOwner.get(owner);
@@ -271,6 +255,17 @@ function composeRoomOwnerTransform(
       parent = parentPlacementOf(source.dataStore, parent);
     }
   }
+  return chain;
+}
+
+function composeRoomOwnerTransform(
+  owner: number,
+  source: RoomSymbolicSource,
+  ctx: RoomChainContext,
+  bounds?: ReadonlyMap<number, [number, number, number, number]>,
+  carrierBounds?: ReadonlyMap<number, [number, number, number, number]>,
+): PlanTransform2D | null {
+  const chain = carrierChainOf(owner, source, ctx);
   if (chain.length === 0) return null;
 
   const pivotOf = (carrierOwner: number, placementId: number | undefined): [number, number] => {
@@ -279,12 +274,12 @@ function composeRoomOwnerTransform(
       if (world) {
         const px = world[3]! * ctx.unitScale - ctx.rtcX;
         const py = -(world[7]! * ctx.unitScale - ctx.rtcY);
-        if (ctx.knownRtc || Math.hypot(px, py) <= 1000) return [px, py];
+        if (!bounds || ctx.knownRtc || Math.hypot(px, py) <= 1000) return [px, py];
       }
     }
     const pt = source.points?.get(carrierOwner);
     if (pt) return [pt[0], pt[2]];
-    const b = bounds?.get(carrierOwner) ?? bounds?.get(owner);
+    const b = bounds?.get(carrierOwner) ?? carrierBounds?.get(carrierOwner);
     return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [0, 0];
   };
 
@@ -309,9 +304,16 @@ export function placeRoomChainSymbolic(flat: FlatSymbolic, source: RoomSymbolicS
   if (!ctx) return flat;
   const bounds = collectOwnersAndBounds(flat);
   if (bounds.size === 0) return flat;
+  let carrierBounds: Map<number, [number, number, number, number]> | undefined;
+  if (!ctx.knownRtc) {
+    carrierBounds = new Map();
+    for (const [owner, b] of bounds) {
+      for (const c of carrierChainOf(owner, source, ctx)) mergeBounds(carrierBounds, c.owner, b);
+    }
+  }
   const transforms = new Map<number, PlanTransform2D>();
   for (const owner of bounds.keys()) {
-    const t = composeRoomOwnerTransform(owner, source, ctx, bounds);
+    const t = composeRoomOwnerTransform(owner, source, ctx, bounds, carrierBounds);
     if (t) transforms.set(owner, t);
   }
   return applyPlanTransforms(flat, transforms);
@@ -327,15 +329,6 @@ function sourceIdForRoom(source: RoomSymbolicSource, roomExpressId: number): num
     roomToSourceIds.set(source, inverse);
   }
   return inverse.get(roomExpressId);
-}
-
-function planTransformToIfcDelta(t: PlanTransform2D, dx: number, dy: number, scale: number): number[] {
-  return [
-    t.m00, -t.m01, 0, (t.tx + (t.m00 - 1) * dx - t.m01 * dy) / scale,
-    -t.m10, t.m11, 0, (-t.ty - t.m10 * dx + (t.m11 - 1) * dy) / scale,
-    0, 0, 1, t.worldY / scale,
-    0, 0, 0, 1,
-  ];
 }
 
 const roomCtxByPass = new WeakMap<WorldPlacementCache, Map<RoomSymbolicSource, RoomChainContext | null>>();

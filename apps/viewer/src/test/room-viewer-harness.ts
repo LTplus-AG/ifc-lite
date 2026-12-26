@@ -81,10 +81,12 @@ function ownerModel(own: IfcDataStore, owners: RoomDoc) {
 }
 
 /** The viewer store in a room where `file` was shared: as someone who joined, or with the file itself open, as the owner. */
-export async function joinRoom(file: string, { owner = false, schema = 'IFC4', shared = file, beforeJoin, changeRoom }: {
+export async function joinRoom(file: string, { owner = false, schema = 'IFC4', shared = file, initialDoc, beforeJoin, changeRoom }: {
   owner?: boolean; schema?: 'IFC2X3' | 'IFC4' | 'IFC4X3';
   /** What the room got of the file, when the owner had edited it before. */
   shared?: string;
+  /** Existing room state to attach to instead of seeding a new room. */
+  initialDoc?: Uint8Array;
   /** Extra room state present before this viewer joins. */
   beforeJoin?: (doc: RoomDoc) => void;
   /** Changes the room after the file was shared and before anyone joins. */
@@ -93,6 +95,7 @@ export async function joinRoom(file: string, { owner = false, schema = 'IFC4', s
   // The store the viewer itself takes without a server, so that it finds what the owner uploads.
   const blobs = await collab.createIndexedDbBlobStore();
   const own = await parseStep(file), seeded = shared === file ? own : await parseStep(shared), owners: RoomDoc = collab.createCollabDoc();
+  if (initialDoc) roomYjs.applyUpdate(owners, initialDoc);
   for (const store of new Set([own, seeded])) registerStoreSlot(store, SLOT);
   await ownerShare(owners, blobs, [{
     modelId: 'owner', name: 'walls.ifc', store: seeded, isIfcx: false, meshes: [], idOffset: 0,

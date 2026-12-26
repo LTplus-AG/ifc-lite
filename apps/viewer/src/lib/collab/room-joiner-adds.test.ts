@@ -19,10 +19,12 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { evaluateFilterGroupsFederated } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
+import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import type { AuthoredElement } from '@/store/slices/authoredElement.js';
+import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
 import { editsLostByLeaving } from '@/store/slices/unsent-edit-leave.js';
-import { ownerShare, type RoomDoc } from '@/test/collab-room-harness.js';
+import { ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, parseStep, roomPath, stepFile } from '@/test/room-viewer-harness.js';
 import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { entityForPath, pathForEntity } from './entity-paths.js';
@@ -190,6 +192,96 @@ describe('someone who joined a shared room adds an element (#14903)', () => {
     await room.rebuilt();
     await add(room, COLUMN, PLACED);
     assert.deepEqual(yRangeOf(room), [7, 10]);
+  });
+
+  const remoteDelta = (baseDoc: RoomDoc, edit: (peer: RoomDoc) => void): Uint8Array => {
+    const peer = collab.createCollabDoc();
+    try {
+      roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(baseDoc));
+      peer.transact(() => edit(peer));
+      return roomYjs.encodeStateAsUpdate(peer);
+    } finally {
+      peer.destroy();
+    }
+  };
+
+  const waitForGeometryRef = async (doc: RoomDoc, path: string): Promise<boolean> => {
+    for (const end = Date.now() + 2_000; Date.now() < end;) {
+      if (collab.getGeometryRef(doc, path)) return true;
+      await new Promise((next) => setTimeout(next, 15));
+    }
+    return Boolean(collab.getGeometryRef(doc, path));
+  };
+
+  it('applies a remote Storey Manager height edit (3 m -> 7 m) to the owner export and to a joiner adding immediately before rebuild', async () => {
+    const file = fileOf().replace('ELEMENT.,6.000000);', 'ELEMENT.,10.000000);');
+    const author = await joinRoom(file, { owner: true });
+    const initialDoc = roomYjs.encodeStateAsUpdate(author.doc);
+    const outcome = commitStoreyOp(useViewerStore, author.modelId, {
+      kind: 'level', edit: { kind: 'elevation', storeyId: 41, Elevation: 7 },
+    });
+    assert.equal(outcome.ok, true, JSON.stringify(outcome));
+    const delta = roomYjs.encodeStateAsUpdate(author.doc);
+    leaveRoom();
+
+    const owner = await joinRoom(file, { owner: true, initialDoc });
+    roomYjs.applyUpdate(owner.doc, delta);
+    assert.equal(state().collabGeometryNotice, null);
+    const ownerFrame = storeyAuthoringFrame(owner.store(), 41, undefined, state().mutationViews.get(owner.modelId));
+    assert.equal(ownerFrame.unavailable, undefined);
+    assert.equal(ownerFrame.elevation, 7);
+    const exported = await owner.file();
+    assert.equal(exported.getEntity(41)?.attributes[9], 7);
+    const placementId = Number(exported.getEntity(41)?.attributes[5]);
+    const axisId = Number(exported.getEntity(placementId)?.attributes[1]);
+    const pointId = Number(exported.getEntity(axisId)?.attributes[0]);
+    assert.deepEqual(exported.getEntity(pointId)?.attributes[0], [0, 0, 7]);
+    leaveRoom();
+
+    const joined = await joinRoom(file, { initialDoc });
+    roomYjs.applyUpdate(joined.doc, delta);
+    assert.equal(state().collabGeometryNotice, null);
+    // Add immediately BEFORE rebuild: the joiner draws at 7..10 m and publishes its mesh ref to the room.
+    const guid = await add(joined, COLUMN, PLACED);
+    assert.deepEqual(yRangeOf(joined), [7, 10]);
+    assert.equal(await waitForGeometryRef(joined.doc, roomPath(guid)), true, 'geometry ref reaches the room');
+  });
+
+  it('applies a remote shared-point Coordinates edit (3 m -> 7 m) to the owner export and to a joiner adding immediately before rebuild', async () => {
+    const owner = await joinRoom(fileOf(), { owner: true });
+    const initialDoc = roomYjs.encodeStateAsUpdate(owner.doc);
+    const delta = remoteDelta(owner.doc, (peer) => {
+      collab.setAttribute(peer, roomPath('ifc-lite-ref-13'), 'bsi::ifc::prop::Coordinates', [0, 0, 7]);
+    });
+    roomYjs.applyUpdate(owner.doc, delta);
+    assert.equal(state().collabGeometryNotice, null);
+    const ownerFrame = storeyAuthoringFrame(owner.store(), 41, undefined, state().mutationViews.get(owner.modelId));
+    assert.equal(ownerFrame.unavailable, undefined);
+    assert.equal(ownerFrame.elevation, 7);
+    const exported = await owner.file();
+    assert.deepEqual(exported.getEntity(13)?.attributes[0], [0, 0, 7]);
+    leaveRoom();
+
+    const joined = await joinRoom(fileOf(), { initialDoc });
+    roomYjs.applyUpdate(joined.doc, delta);
+    assert.equal(state().collabGeometryNotice, null);
+    // Add immediately BEFORE rebuild: the joiner draws at 7..10 m and publishes its mesh ref to the room.
+    const guid = await add(joined, COLUMN, PLACED);
+    assert.deepEqual(yRangeOf(joined), [7, 10]);
+    assert.equal(await waitForGeometryRef(joined.doc, roomPath(guid)), true, 'geometry ref reaches the room');
+  });
+
+  it('notifies the owner and keeps the valid source placement when a malformed remote ObjectPlacement arrives live', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const owner = await joinRoom(fileOf(), { owner: true });
+    const delta = remoteDelta(owner.doc, (peer) => {
+      collab.setAttribute(peer, roomPath(PLACED), 'bsi::ifc::prop::ObjectPlacement', '[object Object]');
+    });
+    roomYjs.applyUpdate(owner.doc, delta);
+    assert.match(String(state().collabGeometryNotice), /expected IFC references in this room attribute/);
+    const exported = await owner.file();
+    assert.equal(exported.getEntity(41)?.attributes[5], 17);
+    assert.deepEqual(exported.getEntity(13)?.attributes[0], [0, 0, 3]);
   });
 
   it('gives a storey that has no placement in the file one, as the owner does', async () => {

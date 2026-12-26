@@ -4,11 +4,12 @@
 
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { getWholeSourceForWorker, parseSymbolicFlat } from '@/lib/overlay-parse';
+import { getWholeSourceForWorker, parseSymbolicFlatWithOutcome } from '@/lib/overlay-parse';
 import type { FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import { buildSymbolicDrawingLines } from '@/lib/overlay-parse/symbolic-drawing-lines';
 import { tagGridAxisLines } from '@/lib/overlay-parse/grid-axes-from-flat';
 import { placeMutatedSymbolic, placementMutationKey } from '@/lib/model-placement/symbolic-placement-transform';
+import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 import { useViewerStore } from '@/store';
 import { placeRoomSymbolic, roomSymbolicSource } from './room-symbolic-source';
 import {
@@ -36,30 +37,32 @@ function mutationViewForStore(store: object): MutablePropertyView | null {
   for (const [modelId, model] of state.models) {
     if (model.ifcDataStore === store) return state.mutationViews.get(modelId) ?? null;
   }
-  if (state.ifcDataStore === store) return state.mutationViews.get('__legacy__') ?? null;
+  if (state.ifcDataStore === store) return getLegacySourceMutationView(state);
   return null;
 }
 
 async function cachedBaseDrawingFlat(
   source: IfcSourceBytes,
   rtc: Exclude<OverlayRtcContext, { mode: 'pending' }>,
-): Promise<FlatSymbolic> {
+): Promise<{ kind: 'success' | 'failure'; flat: FlatSymbolic }> {
   const byKey = BASE_DRAWING_FLAT_CACHE.get(source);
   const cached = byKey?.get(rtc.key);
-  if (cached) return cached;
-  const flat = await parseSymbolicFlat(
+  if (cached) return { kind: 'success', flat: cached };
+  const outcome = await parseSymbolicFlatWithOutcome(
     getWholeSourceForWorker({ source }),
     false,
     'all',
     rtc.frame,
   );
-  let entries = byKey;
-  if (!entries) {
-    entries = new Map();
-    BASE_DRAWING_FLAT_CACHE.set(source, entries);
+  if (outcome.kind === 'success') {
+    let entries = byKey;
+    if (!entries) {
+      entries = new Map();
+      BASE_DRAWING_FLAT_CACHE.set(source, entries);
+    }
+    entries.set(rtc.key, outcome.flat);
   }
-  entries.set(rtc.key, flat);
-  return flat;
+  return outcome;
 }
 
 /** Parse native symbolic rows for the current room or mutated local binding into 2D drawing lines. */
@@ -71,7 +74,8 @@ export async function roomDrawingSymbolic(
   if (rtc.mode === 'pending') {
     throw new Error('RTC frame is still pending');
   }
-  let flat = await cachedBaseDrawingFlat(roomSource?.source ?? store.source, rtc);
+  const outcome = await cachedBaseDrawingFlat(roomSource?.source ?? store.source, rtc);
+  let flat = outcome.flat;
   if (roomSource) {
     flat = placeRoomSymbolic(flat, roomSource);
   } else {
@@ -82,7 +86,7 @@ export async function roomDrawingSymbolic(
   }
   const drawing = buildSymbolicDrawingLines(flat, 0);
   tagGridAxisLines(flat, drawing.lines);
-  return drawing;
+  return { ...drawing, complete: outcome.kind === 'success' };
 }
 
 /** Snapshot the source/frame authority once for both a drawing key and parse. */

@@ -33,6 +33,11 @@ DATA;
 #18=IFCAXIS2PLACEMENT3D(#15,#16,#17);
 #19=IFCLOCALPLACEMENT(#14,#18);
 #20=IFCWALL('1',$,'Wall',$,$,#19,$,$,$);
+#21=IFCCARTESIANPOINT((0.,0.,0.));
+#22=IFCDIRECTION((0.,0.,1.));
+#23=IFCDIRECTION((0.,1.,0.));
+#24=IFCAXIS2PLACEMENT3D(#21,#22,#23);
+#25=IFCLOCALPLACEMENT(#14,#24);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -95,4 +100,93 @@ it('rotates construction projection profiles with own and parent placement mutat
   useViewerStore.getState().undo('wall-model');
   const afterUndo = placedConstructionProfiles([profile], dataStore);
   assert.strictEqual(afterUndo[0], profile, 'undone mutation returns the cached baseline profile');
+});
+
+function wallProfile(): ProfileEntry {
+  return {
+    expressId: 20, ifcType: 'IfcWall', modelIndex: 0,
+    outerPoints: new Float32Array([0, 0, 10, 0, 10, 0.1, 0, 0.1]),
+    holeCounts: new Uint32Array(), holePoints: new Float32Array(),
+    transform: new Float32Array([1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1]),
+    extrusionDir: new Float32Array([0, 1, 0]), extrusionDepth: 3,
+  };
+}
+
+const PLAN_PLANE = { axis: 'y' as const, position: 1.5, flipped: false };
+const PLAN_BANDS = { below: 5, above: 5 };
+
+it('composes host +90° turn with model +90° rotation and federation alignment (#14913)', async () => {
+  const bytes = new TextEncoder().encode(WALL_STEP);
+  const dataStore = await new IfcParser().parseColumnar(bytes.buffer);
+  const profile = wallProfile();
+
+  // 1. Turn host +90° (so +X -> -Z), then turn model +90° (so -Z -> -X, matching placed symbols).
+  const model = { ...fixtureModel('rot-model'), ifcDataStore: dataStore };
+  const view = new MutablePropertyView(null, 'rot-model');
+  view.setPositionalAttribute(12, 0, [0, 1, 0]);
+  useViewerStore.setState({
+    ...fixtureModels(model),
+    editEnabled: true,
+    modelPlacement: importPlacements(emptyPlacementState(), new Map([
+      ['rot-model', { translation: [0, 0, 0], rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] }, locked: false }],
+    ])),
+    mutationViews: new Map([['rot-model', view]]),
+  });
+  const bothTurned = projectProfiles(placedConstructionProfiles([profile], dataStore), PLAN_PLANE, PLAN_BANDS);
+  const xs1 = bothTurned.flatMap((line) => [line.line.start.x, line.line.end.x]);
+  const ys1 = bothTurned.flatMap((line) => [line.line.start.y, line.line.end.y]);
+  assert.ok(Math.abs(Math.min(...xs1) - (-10)) < 1e-4 && Math.abs(Math.max(...xs1) - 0) < 1e-4, `expected X in [-10,0], got [${Math.min(...xs1)}, ${Math.max(...xs1)}]`);
+  assert.ok(Math.abs(Math.min(...ys1) - 0) < 1e-4 && Math.abs(Math.max(...ys1) - 0.1) < 1e-4, `expected Y in [0,0.1], got [${Math.min(...ys1)}, ${Math.max(...ys1)}]`);
+
+  // 2. Federation instanceAlignment maps the host-turned profile cleanly.
+  const alignedModel = {
+    ...fixtureModel('aligned-model'),
+    ifcDataStore: dataStore,
+    instanceAlignment: {
+      frame: {
+        // +90° CW around Y in render space + translate (+5, 0, +2): (x,y,z) -> (z+5, y, -x+2)
+        map: (x: number, y: number, z: number): [number, number, number] => [z + 5, y, -x + 2],
+      },
+      oversized: new Set<number>(),
+    },
+  };
+  useViewerStore.setState({
+    ...fixtureModels(alignedModel),
+    modelPlacement: emptyPlacementState(),
+    mutationViews: new Map([['aligned-model', view]]),
+  });
+  const alignedLines = projectProfiles(placedConstructionProfiles([profile], dataStore), PLAN_PLANE, PLAN_BANDS);
+  const xsAlign = alignedLines.flatMap((line) => [line.line.start.x, line.line.end.x]);
+  assert.ok(Math.abs(Math.min(...xsAlign) - (-5)) < 1e-4 && Math.abs(Math.max(...xsAlign) - 5) < 1e-4, `expected aligned X in [-5,5], got [${Math.min(...xsAlign)}, ${Math.max(...xsAlign)}]`);
+});
+
+it('rotates construction projection profile for a legacy single-model (__legacy__) store (#14913)', async () => {
+  const bytes = new TextEncoder().encode(WALL_STEP);
+  const dataStore = await new IfcParser().parseColumnar(bytes.buffer);
+  const legacyView = new MutablePropertyView(null, '__legacy__');
+  legacyView.setPositionalAttribute(12, 0, [0, 1, 0]);
+  useViewerStore.setState({
+    models: new Map(),
+    ifcDataStore: dataStore,
+    modelPlacement: emptyPlacementState(),
+    mutationViews: new Map([['__legacy__', legacyView]]),
+  });
+  const legacyLines = projectProfiles(placedConstructionProfiles([wallProfile()], dataStore), PLAN_PLANE, PLAN_BANDS);
+  const ysLegacy = legacyLines.flatMap((line) => [line.line.start.y, line.line.end.y]);
+  assert.ok(Math.abs(Math.min(...ysLegacy) - (-10)) < 1e-4, `legacy __legacy__ profile must rotate, got minY=${Math.min(...ysLegacy)}`);
+});
+
+it('rotates construction projection profile when ObjectPlacement is relinked via positional @5 (#14913)', async () => {
+  const bytes = new TextEncoder().encode(WALL_STEP);
+  const dataStore = await new IfcParser().parseColumnar(bytes.buffer);
+  const relinkView = new MutablePropertyView(null, 'relink-model');
+  relinkView.setPositionalAttribute(20, 5, '#25');
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel('relink-model'), ifcDataStore: dataStore }),
+    modelPlacement: emptyPlacementState(),
+    mutationViews: new Map([['relink-model', relinkView]]),
+  });
+  const relinkLines = projectProfiles(placedConstructionProfiles([wallProfile()], dataStore), PLAN_PLANE, PLAN_BANDS);
+  const ysRelink = relinkLines.flatMap((line) => [line.line.start.y, line.line.end.y]);
+  assert.ok(Math.abs(Math.min(...ysRelink) - (-10)) < 1e-4, `@5 ObjectPlacement relink must rotate profile, got minY=${Math.min(...ysRelink)}`);
 });

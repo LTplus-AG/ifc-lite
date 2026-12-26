@@ -9,11 +9,14 @@
 
 import { RelationshipType } from '@ifc-lite/data';
 import type { Drawing2D, DrawingMeshSource, EntityKey, PlanOpeningInfo } from '@ifc-lite/drawing-2d';
+import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import { effectiveMetadataRecord, type EffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import type { PlacementComposeCache } from '@/lib/compare/worldPlacement';
 import type { PlacementMutationOverlay } from '@/lib/compare/worldPlacementAxis';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
+import { buildRenderPointTransform, overlayAlignmentMap, overlaySourceCoordinateInfo } from '@/lib/model-placement/render-point-transform';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { resolveEffectiveWorldPlacement } from '@/lib/model-placement/symbolic-placement-transform';
 import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
 import { drawingEntityOf } from './drawing-geometry-context';
@@ -32,18 +35,53 @@ function conjugateZupToYup(m: readonly number[], unitScale: number): number[] {
   ];
 }
 
+function applyModelPlacementToRowMajor(
+  m: number[],
+  store: IfcDataStore,
+  modelId?: string,
+): number[] | undefined {
+  const state = useViewerStore.getState();
+  const entry = modelId && modelId !== 'legacy'
+    ? (state.models.has(modelId) ? ([modelId, state.models.get(modelId)!] as const) : undefined)
+    : [...state.models].find(([, model]) => model.ifcDataStore === store);
+  if (!entry) return m;
+  const [ownerId, model] = entry;
+  const transform = buildRenderPointTransform({
+    alignmentMap: overlayAlignmentMap(model),
+    rotation: placementFor(state.modelPlacement, ownerId).rotation,
+    translation: displayedTranslation(state.modelPlacement, ownerId),
+  });
+  if (!transform) return m;
+  const shift = totalYupOffset(overlaySourceCoordinateInfo(model));
+  const ox = m[3]! - shift.x, oy = m[7]! - shift.y, oz = m[11]! - shift.z;
+  const o = transform(ox, oy, oz);
+  if (!o) return undefined;
+  const c0 = transform(ox + m[0]!, oy + m[4]!, oz + m[8]!);
+  const c1 = transform(ox + m[1]!, oy + m[5]!, oz + m[9]!);
+  const c2 = transform(ox + m[2]!, oy + m[6]!, oz + m[10]!);
+  if (!c0 || !c1 || !c2) return undefined;
+  return [
+    c0[0] - o[0], c1[0] - o[0], c2[0] - o[0], o[0],
+    c0[1] - o[1], c1[1] - o[1], c2[1] - o[1], o[1],
+    c0[2] - o[2], c1[2] - o[2], c2[2] - o[2], o[2],
+    0, 0, 0, 1,
+  ];
+}
+
 export function resolvePlacementLocalToWorld(
   store: IfcDataStore,
   expressId: number,
   caches: Map<IfcDataStore, PlacementComposeCache>,
   view?: PlacementMutationOverlay | null,
+  modelId?: string,
 ): number[] | undefined {
   let cache = caches.get(store);
   if (!cache) { cache = new Map(); caches.set(store, cache); }
   const roomSource = roomSymbolicSource(store);
   const placed = resolveEffectiveWorldPlacement(store, expressId, view, roomSource, cache);
+  if (!placed) return undefined;
   const unitScale = (roomSource ? roomSource.dataStore.lengthUnitScale : store.lengthUnitScale) ?? 1;
-  return placed ? conjugateZupToYup(placed, unitScale) : undefined;
+  return applyModelPlacementToRowMajor(conjugateZupToYup(placed, unitScale), store, modelId);
 }
 
 /** Resolve the current `IfcRelDefinesByType` target through the mutation overlay. */

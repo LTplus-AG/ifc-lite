@@ -43,12 +43,11 @@ import {
 export type WorldPlacementCache = Map<number, readonly number[] | null>;
 
 const EPS = 1e-12;
+const PLACEMENT_MUTATION_TYPES = new Set([
+  'UPDATE_ATTRIBUTE', 'UPDATE_POSITIONAL_ATTRIBUTE', 'UPDATE_ENTITY_TYPE', 'CREATE_ENTITY', 'DELETE_ENTITY',
+]);
 const PLACEMENT_ENTITY_TYPES = new Set([
-  'IFCLOCALPLACEMENT',
-  'IFCAXIS2PLACEMENT3D',
-  'IFCAXIS2PLACEMENT2D',
-  'IFCCARTESIANPOINT',
-  'IFCDIRECTION',
+  'IFCLOCALPLACEMENT', 'IFCAXIS2PLACEMENT3D', 'IFCAXIS2PLACEMENT2D', 'IFCCARTESIANPOINT', 'IFCDIRECTION',
 ]);
 
 /** Compose an `IfcLocalPlacement` chain in native IFC Z-up units, optionally overlaying `view`. */
@@ -124,8 +123,8 @@ export function placementMutationKey(store: IfcDataStore, view: MutablePropertyV
   if (!view || !view.hasPendingChanges()) return '0';
   const ids: string[] = [];
   for (const m of view.getMutations()) {
-    if (m.undone) continue;
-    if (m.attributeName === 'ObjectPlacement') {
+    if (m.undone || !PLACEMENT_MUTATION_TYPES.has(m.type)) continue;
+    if (m.attributeName === 'ObjectPlacement' || m.attributeName === '@5') {
       ids.push(m.id);
       continue;
     }
@@ -190,6 +189,7 @@ interface RoomChainContext {
   activeByPlacement: Map<number, { owner: number; delta: CarrierDelta }>;
   rtcX: number;
   rtcY: number;
+  knownRtc: boolean;
 }
 
 function parentPlacementOf(store: IfcDataStore, placementId: number): number | undefined {
@@ -225,6 +225,7 @@ function buildRoomChainContext(source: RoomSymbolicSource): RoomChainContext | n
 
   let rtcX = source.rtcFrame?.needsShift ? source.rtcFrame.x : 0;
   let rtcY = source.rtcFrame?.needsShift ? source.rtcFrame.y : 0;
+  let knownRtc = Boolean(source.rtcFrame);
   if (!source.rtcFrame?.needsShift && hasStep && source.points?.size) {
     for (const [id, pt] of source.points) {
       const ownPid = asRef(attributesOf(store, id)?.[5]);
@@ -242,11 +243,12 @@ function buildRoomChainContext(source: RoomSymbolicSource): RoomChainContext | n
       if (world) {
         rtcX = world[3]! * unitScale - pt[0];
         rtcY = world[7]! * unitScale + pt[2];
+        knownRtc = true;
         break;
       }
     }
   }
-  return { hasStep, unitScale, baseCache, activeByOwner, activeByPlacement, rtcX, rtcY };
+  return { hasStep, unitScale, baseCache, activeByOwner, activeByPlacement, rtcX, rtcY, knownRtc };
 }
 
 function composeRoomOwnerTransform(
@@ -274,11 +276,15 @@ function composeRoomOwnerTransform(
   const pivotOf = (carrierOwner: number, placementId: number | undefined): [number, number] => {
     if (ctx.hasStep && placementId !== undefined) {
       const world = composeChainWithView(source.dataStore, placementId, null, ctx.baseCache);
-      if (world) return [world[3]! * ctx.unitScale - ctx.rtcX, -(world[7]! * ctx.unitScale - ctx.rtcY)];
+      if (world) {
+        const px = world[3]! * ctx.unitScale - ctx.rtcX;
+        const py = -(world[7]! * ctx.unitScale - ctx.rtcY);
+        if (ctx.knownRtc || Math.hypot(px, py) <= 1000) return [px, py];
+      }
     }
     const pt = source.points?.get(carrierOwner);
     if (pt) return [pt[0], pt[2]];
-    const b = bounds?.get(carrierOwner);
+    const b = bounds?.get(carrierOwner) ?? bounds?.get(owner);
     return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : [0, 0];
   };
 
@@ -332,6 +338,18 @@ function planTransformToIfcDelta(t: PlanTransform2D, dx: number, dy: number, sca
   ];
 }
 
+const roomCtxByPass = new WeakMap<WorldPlacementCache, Map<RoomSymbolicSource, RoomChainContext | null>>();
+
+function roomChainContextFor(source: RoomSymbolicSource, cache?: WorldPlacementCache): RoomChainContext | null {
+  if (!cache) return buildRoomChainContext(source);
+  let bySource = roomCtxByPass.get(cache);
+  if (!bySource) { bySource = new Map(); roomCtxByPass.set(cache, bySource); }
+  if (bySource.has(source)) return bySource.get(source)!;
+  const ctx = buildRoomChainContext(source);
+  bySource.set(source, ctx);
+  return ctx;
+}
+
 /** Effective world placement (row-major 4x4, native IFC Z-up units) for synthetic opening symbols. */
 export function resolveEffectiveWorldPlacement(
   store: IfcDataStore, expressId: number, view: PlacementMutationOverlay | null | undefined,
@@ -342,7 +360,7 @@ export function resolveEffectiveWorldPlacement(
   if (sourceId === undefined) return undefined;
   const base = composeWorldPlacementWithView(roomSource.dataStore, sourceId, null, cache);
   if (!base) return undefined;
-  const ctx = buildRoomChainContext(roomSource);
+  const ctx = roomChainContextFor(roomSource, cache);
   const t = ctx ? composeRoomOwnerTransform(sourceId, roomSource, ctx) : null;
   if (!ctx || !t) return base;
   return multiply(planTransformToIfcDelta(t, -ctx.rtcX, -ctx.rtcY, ctx.unitScale || 1), base);

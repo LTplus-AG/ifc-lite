@@ -14,7 +14,7 @@ import type { Drawing2D, ProfileEntry } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import type { SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines.js';
-import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
+import { roomDrawingContextKey, roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
 
 export interface DrawingSectionPlaneInput {
   axis: 'down' | 'front' | 'side';
@@ -144,12 +144,14 @@ export async function resolveCachedSymbolicLines(params: {
         const symbolic = await roomDrawingSymbolic(symbolicStore!, drawingRtcContext!);
         symbolicLines = symbolic.lines;
         entitiesWithSymbols = symbolic.entities;
-        symbolicCacheRef.current = {
-          lines: symbolicLines,
-          entities: entitiesWithSymbols,
-          sourceId: modelCacheKey,
-          useSymbolic,
-        };
+        if (symbolic.complete && roomDrawingContextKey(symbolicStore!, drawingRtcContext!) === modelCacheKey) {
+          symbolicCacheRef.current = {
+            lines: symbolicLines,
+            entities: entitiesWithSymbols,
+            sourceId: modelCacheKey,
+            useSymbolic,
+          };
+        }
       } catch (error) {
         console.warn('Symbolic parsing failed:', error);
         symbolicLines = [];

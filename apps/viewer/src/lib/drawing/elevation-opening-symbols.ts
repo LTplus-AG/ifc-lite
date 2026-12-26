@@ -14,6 +14,7 @@ import { buildElevationOpeningLines, makeEntityKey, boundsExtendLine, type Entit
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { PlacementComposeCache } from '@/lib/compare/worldPlacement';
 import { useViewerStore } from '@/store';
+import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 import { drawingEntityOf } from './drawing-geometry-context';
 import {
   addMeshToElevationSummary, elevationSummaryToMesh, newElevationSummary, type ElevationSummary,
@@ -48,8 +49,8 @@ export function elevationOpeningSymbols(config: SectionConfig): PlanOpeningSymbo
                   const ref = drawingEntityOf(state, mesh.expressId);
                   const legacy = ref?.modelId === 'legacy';
                   const store = legacy ? state.ifcDataStore : ref && state.models.get(ref.modelId)?.ifcDataStore;
-                  const view = ref ? state.mutationViews.get(legacy ? '__legacy__' : ref.modelId) : undefined;
-                  if (ref && store) localToWorld = resolvePlacementLocalToWorld(store, ref.expressId, placementCaches, view);
+                  const view = ref ? (legacy ? getLegacySourceMutationView(state) : state.mutationViews.get(ref.modelId)) : undefined;
+                  if (ref && store) localToWorld = resolvePlacementLocalToWorld(store, ref.expressId, placementCaches, view, ref.modelId);
                 }
                 const created = newElevationSummary(mesh, localToWorld, axis);
                 if (!created) { skipped.add(key); continue; }

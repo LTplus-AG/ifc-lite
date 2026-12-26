@@ -26,7 +26,7 @@ import { createEmptyFlatSymbolic, type FlatSymbolic } from '../lib/overlay-parse
 import { OVERLAY_OWNER_TYPE_NAMES } from '../lib/overlay-parse/overlay-channels.js';
 import { placeMutatedSymbolic } from '@/lib/model-placement/symbolic-placement-transform';
 import { placeRoomSymbolic, roomSymbolicSource, type RoomSymbolicSource } from '@/lib/collab/room-symbolic-source';
-import { overlayRtcContextFor, type OverlayRtcContext } from '../lib/overlay-parse/rtc-context.js';
+import { overlayRtcContextFor, overlayRtcContextForFrame, type OverlayRtcContext } from '../lib/overlay-parse/rtc-context.js';
 import type { RtcFrame } from '@ifc-lite/geometry';
 import { resetSpatialBucketSnapshotsForTests, sourceFlatKey, spatialBucketSnapshotFor, type SpatialBucketSnapshot } from './symbolic-parse-cache-keys.js';
 import { PARSE_CACHE, PARSE_INFLIGHT, cacheParseResult, cacheRoomParseResult } from './symbolic-parse-result-cache.js';
@@ -143,26 +143,35 @@ function sourceFlatFor(
 // source-space worker output once, then remap owners for each current binding.
 // Binding-specific results live under weak keys, so repeated edits do not grow
 // the module cache after their reconstructed stores become unreachable.
-let ROOM_FLAT_CACHE = new WeakMap<IfcDataStore, FlatSymbolic>();
-let ROOM_FLAT_INFLIGHT = new WeakMap<IfcDataStore, Promise<FlatSymbolic>>();
+const rtcContextFor = (store: IfcDataStore, roomSource = roomSymbolicSource(store)): OverlayRtcContext =>
+  roomSource ? overlayRtcContextForFrame(roomSource.rtcFrame) : overlayRtcContextFor(store);
+const weakBucket = <K extends object, V>(map: WeakMap<K, Map<string, V>>, key: K): Map<string, V> => {
+  let entries = map.get(key);
+  if (!entries) { entries = new Map(); map.set(key, entries); }
+  return entries;
+};
+
+let ROOM_FLAT_CACHE = new WeakMap<IfcDataStore, Map<string, FlatSymbolic>>();
+let ROOM_FLAT_INFLIGHT = new WeakMap<IfcDataStore, Map<string, Promise<FlatSymbolic>>>();
 let ROOM_PARSE_CACHE = new WeakMap<RoomSymbolicSource, Map<string, ParseResult>>();
 let ROOM_PARSE_INFLIGHT = new WeakMap<RoomSymbolicSource, Map<string, Promise<void>>>();
 
-function roomFlat(roomSource: RoomSymbolicSource): Promise<FlatSymbolic> {
+function roomFlat(
+  roomSource: RoomSymbolicSource,
+  rtc: Exclude<OverlayRtcContext, { mode: 'pending' }>,
+): Promise<FlatSymbolic> {
   const key = roomSource.dataStore;
-  const cached = ROOM_FLAT_CACHE.get(key);
+  const cached = ROOM_FLAT_CACHE.get(key)?.get(rtc.key);
   if (cached) return Promise.resolve(cached);
-  const existing = ROOM_FLAT_INFLIGHT.get(key);
+  const existing = ROOM_FLAT_INFLIGHT.get(key)?.get(rtc.key);
   if (existing) return existing;
-  // Portable room STEP bytes are a different source from the reconstructed
-  // model and carry no producer-frame provenance of their own.
-  const promise = parseFlatAnnotations(roomSource.dataStore, roomSource.source)
+  const promise = parseFlatAnnotations(roomSource.dataStore, roomSource.source, rtc.frame)
     .then((flat) => {
-      ROOM_FLAT_CACHE.set(key, flat);
+      if (flatParseCompletion(flat)?.kind !== 'failure') weakBucket(ROOM_FLAT_CACHE, key).set(rtc.key, flat);
       return flat;
     })
-    .finally(() => ROOM_FLAT_INFLIGHT.delete(key));
-  ROOM_FLAT_INFLIGHT.set(key, promise);
+    .finally(() => ROOM_FLAT_INFLIGHT.get(key)?.delete(rtc.key));
+  weakBucket(ROOM_FLAT_INFLIGHT, key).set(rtc.key, promise);
   return promise;
 }
 
@@ -170,40 +179,29 @@ function ensureRoomParse(
   store: IfcDataStore,
   roomSource: RoomSymbolicSource,
   key: string,
+  rtc: Exclude<OverlayRtcContext, { mode: 'pending' }>,
   elevationRebase: ElevationRebase,
   spatial: SpatialBucketSnapshot,
 ): Promise<void> | null {
-  const cached = ROOM_PARSE_CACHE.get(roomSource);
-  if (cached?.has(key)) return null;
-  const inflight = ROOM_PARSE_INFLIGHT.get(roomSource);
-  const existing = inflight?.get(key);
+  if (ROOM_PARSE_CACHE.get(roomSource)?.has(key)) return null;
+  const existing = ROOM_PARSE_INFLIGHT.get(roomSource)?.get(key);
   if (existing) return existing;
 
   const parseOrder = ++parseStarts;
   const promise = (async () => {
     let result: ParseResult;
     try {
-      result = await parseAnnotations(store, elevationRebase, undefined, await roomFlat(roomSource), spatial);
-      recordLastParse(store, frameOf('standalone', elevationRebase), result, parseOrder);
+      result = await parseAnnotations(store, elevationRebase, rtc.frame, await roomFlat(roomSource, rtc), spatial);
+      recordLastParse(store, frameOf(rtc.key, elevationRebase), result, parseOrder);
     } catch (error) {
       console.warn('[useSymbolicAnnotations] room parse failed:', error);
       result = completeSymbolicParse(createEmptyParseResult(), { kind: 'failure' });
     }
-    let entries = ROOM_PARSE_CACHE.get(roomSource);
-    if (!entries) {
-      entries = new Map();
-      ROOM_PARSE_CACHE.set(roomSource, entries);
-    }
-    cacheRoomParseResult(entries, key, result);
+    cacheRoomParseResult(weakBucket(ROOM_PARSE_CACHE, roomSource), key, result);
     notifyCacheChange();
   })().finally(() => ROOM_PARSE_INFLIGHT.get(roomSource)?.delete(key));
 
-  let entries = inflight;
-  if (!entries) {
-    entries = new Map();
-    ROOM_PARSE_INFLIGHT.set(roomSource, entries);
-  }
-  entries.set(key, promise);
+  weakBucket(ROOM_PARSE_INFLIGHT, roomSource).set(key, promise);
   return promise;
 }
 
@@ -241,16 +239,14 @@ export function ensureParseFor(stores: Array<IfcDataStore | SymbolicParseStoreBi
     // One read, used for both the key and the parse: see `sourceKey`.
     const elevationRebase = elevationRebaseFor(store);
     const roomSource = roomSymbolicSource(store);
-    const rtc = roomSource
-      ? { mode: 'standalone' as const, key: 'standalone' as const, frame: undefined }
-      : overlayRtcContextFor(store);
+    const rtc = rtcContextFor(store, roomSource);
     if (rtc.mode === 'pending') continue;
     const spatial = spatialBucketSnapshotFor(store, mutationVersion, mutationView);
     const key = sourceKey(store, elevationRebase, rtc, spatial);
     if (!key) continue;
     observeSymbolicBinding({ store, mutationView, mutationVersion, roomSource, rtc, elevationRebase, key });
     if (roomSource) {
-      const promise = ensureRoomParse(store, roomSource, key, elevationRebase, spatial);
+      const promise = ensureRoomParse(store, roomSource, key, rtc, elevationRebase, spatial);
       if (promise) started.push(promise);
       continue;
     }
@@ -301,7 +297,7 @@ export function __resetSymbolicAnnotationsCacheForTests(): void {
 
 /** @internal test-only probe for one weakly retained portable STEP parse. */
 export function __symbolicAnnotationsRoomFlatCacheHasForTests(store: IfcDataStore): boolean {
-  return ROOM_FLAT_CACHE.has(store);
+  return (ROOM_FLAT_CACHE.get(store)?.size ?? 0) > 0;
 }
 
 /**
@@ -314,9 +310,7 @@ export function __symbolicAnnotationsSourceKeyForTests(
   rebase?: ElevationRebase,
 ): string | null {
   if (!store) return null;
-  const rtc = roomSymbolicSource(store)
-    ? { mode: 'standalone' as const, key: 'standalone' as const, frame: undefined }
-    : overlayRtcContextFor(store);
+  const rtc = rtcContextFor(store);
   if (rtc.mode === 'pending') return null;
   const mutationVersion = useViewerStore.getState().mutationVersion ?? 0;
   return sourceKey(store, rebase ?? elevationRebaseFor(store), rtc, spatialBucketSnapshotFor(store, mutationVersion));
@@ -338,15 +332,13 @@ export function __symbolicAnnotationsCacheHasForTests(key: string): boolean {
 export function getParseFor(value: IfcDataStore | SymbolicParseStoreBinding | null | undefined): ParseResult | undefined {
   if (!value) return undefined;
   const { store, mutationView } = bindingOf(value);
-  const rtc = roomSymbolicSource(store)
-    ? { mode: 'standalone' as const, key: 'standalone' as const, frame: undefined }
-    : overlayRtcContextFor(store);
+  const roomSource = roomSymbolicSource(store);
+  const rtc = rtcContextFor(store, roomSource);
   if (rtc.mode === 'pending') return undefined;
   const mutationVersion = useViewerStore.getState().mutationVersion ?? 0;
   const spatial = spatialBucketSnapshotFor(store, mutationVersion, mutationView);
   const key = sourceKey(store, elevationRebaseFor(store), rtc, spatial);
   if (key === null) return undefined;
-  const roomSource = roomSymbolicSource(store);
   return roomSource ? ROOM_PARSE_CACHE.get(roomSource)?.get(key) : PARSE_CACHE.get(key);
 }
 
@@ -359,7 +351,7 @@ export function getDisplayParseFor(value: IfcDataStore | SymbolicParseStoreBindi
   const exact = getParseFor(value);
   if (exact || !value) return exact;
   const { store } = bindingOf(value);
-  const rtc = roomSymbolicSource(store) ? { mode: 'standalone' as const, key: 'standalone' } : overlayRtcContextFor(store);
+  const rtc = rtcContextFor(store);
   if (rtc.mode === 'pending') return undefined;
   const last = LAST_PARSE.get(store);
   return last && last.frame === frameOf(rtc.key, elevationRebaseFor(store)) ? last.result : undefined;
@@ -387,7 +379,7 @@ installSymbolicParseOutcomeReader({
   epoch: symbolicCompletionEpoch,
   read: (store, mutationView, mutationVersion) => {
     const roomSource = roomSymbolicSource(store);
-    const rtc = roomSource ? { mode: 'standalone' as const, key: 'standalone' as const, frame: undefined } : overlayRtcContextFor(store);
+    const rtc = rtcContextFor(store, roomSource);
     return readObservedSymbolicParse(
       { store, mutationView, mutationVersion, roomSource, rtc, elevationRebase: elevationRebaseFor(store) },
       (key) => ({

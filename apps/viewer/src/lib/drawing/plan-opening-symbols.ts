@@ -31,6 +31,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import type { PlacementComposeCache } from '@/lib/compare/worldPlacement';
+import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 import { drawingEntityOf } from './drawing-geometry-context';
 import { elevationOpeningSymbols } from './elevation-opening-symbols';
 import { hi, lo, updateMax, updateMin, type Extremum, type Vec3Tuple } from './elevation-opening-summary';
@@ -212,8 +213,8 @@ export function planOpeningSymbols(config: SectionConfig): PlanOpeningSymbols {
                   const ref = drawingEntityOf(state, mesh.expressId);
                   const legacy = ref?.modelId === 'legacy';
                   const store = legacy ? state.ifcDataStore : ref && state.models.get(ref.modelId)?.ifcDataStore;
-                  const view = ref ? state.mutationViews.get(legacy ? '__legacy__' : ref.modelId) : undefined;
-                  if (ref && store) localToWorld = resolvePlacementLocalToWorld(store, ref.expressId, placementCaches, view);
+                  const view = ref ? (legacy ? getLegacySourceMutationView(state) : state.mutationViews.get(ref.modelId)) : undefined;
+                  if (ref && store) localToWorld = resolvePlacementLocalToWorld(store, ref.expressId, placementCaches, view, ref.modelId);
                 }
                 const axes = localToWorld ? planPlacementAxes(localToWorld, config.plane) : null;
                 const singular = localToWorld !== undefined && axes === null;

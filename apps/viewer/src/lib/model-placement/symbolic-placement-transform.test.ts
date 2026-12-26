@@ -9,7 +9,10 @@ import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult, RtcFrame } from '@ifc-lite/geometry';
 import { installInProcessOverlayWorker } from '@/test/overlay-worker-shim.js';
+import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse/index.js';
 import { roomDrawingContextKey, roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic.js';
+import { resolveCachedSymbolicLines, type DrawingSymbolicCacheEntry } from '@/hooks/drawingGenerationTypes.js';
+import { emptyPlacementState, importPlacements } from './state.js';
 import {
   placeRoomSymbolic,
   registerRoomSymbolicSource,
@@ -19,6 +22,7 @@ import { composeHybridDrawing } from '@/hooks/drawingHybridCompose.js';
 import { resolvePlacementLocalToWorld } from '@/lib/drawing/opening-infos.js';
 import {
   __resetSymbolicAnnotationsCacheForTests,
+  __symbolicAnnotationsSourceKeyForTests,
   ensureParseFor,
   getParseFor,
 } from '@/hooks/symbolic-parse-cache.js';
@@ -504,5 +508,210 @@ describe('2D plan symbolic rotation across placement chains (#14913)', () => {
     assertSegmentsNear(segmentsOf(guestWallTurn.lines, 150), [[[3, -3], [3, -7]]], 'guest-originated wall turn rotates wall in 2D');
     assertSegmentsNear(segmentsOf(guestWallTurn.lines, 170), [[[3, -4.5], [3, -5.5]], [[3, -5.5], [2.7, -5.5]]], 'guest-originated wall turn rotates window in 2D');
     assertSegmentsNear(segmentsOf(guestWallTurn.lines, 180), [[[2.8, -5.5], [2.8, -5.9]]], 'guest-originated wall turn rotates handle in 2D');
+  });
+
+  it('composes host +90° turn with model +90° rotation in fallback opening localToWorld', async () => {
+    const raw = makePlanFixture();
+    const bytes = new TextEncoder().encode(raw);
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(null, 'm-rot');
+    view.setPositionalAttribute(59, 0, [0, 1, 0]);
+    const modelEntry = {
+      id: 'm-rot', name: 'rot.ifc', ifcDataStore: store, geometryResult: { meshes: [] },
+      visible: true, collapsed: false, schemaVersion: 'IFC4', fileSize: bytes.byteLength, loadedAt: 0, idOffset: 0, maxExpressId: 200,
+    } as unknown as FederatedModel;
+    useViewerStore.setState({
+      models: new Map([['m-rot', modelEntry]]),
+      mutationViews: new Map([['m-rot', view]]),
+      modelPlacement: importPlacements(emptyPlacementState(), new Map([
+        ['m-rot', { translation: [0, 0, 0], rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] }, locked: false }],
+      ])),
+      editEnabled: true,
+    });
+    const ltw = resolvePlacementLocalToWorld(store, 70, new Map(), view, 'm-rot');
+    assert.ok(ltw, 'fallback opening localToWorld resolves');
+    // Host +90° turns +X -> -Z; model +90° turns -Z -> -X: column 0 = [ltw[0], ltw[4], ltw[8]] = [-1, 0, 0].
+    assert.ok(Math.abs(ltw[0]! - (-1)) < 1e-4 && Math.abs(ltw[4]!) < 1e-4 && Math.abs(ltw[8]!) < 1e-4, `expected -X axis, got [${ltw[0]}, ${ltw[4]}, ${ltw[8]}]`);
+  });
+
+  it('invalidates key and rotates symbolic plan when ObjectPlacement is relinked via @5', async () => {
+    const rtc = { mode: 'standalone' as const, key: 'standalone' as const, frame: undefined };
+    const relinkStep = makePlanFixture().replace('ENDSEC;\nEND-ISO-10303-21;', [
+      '#990=IFCCARTESIANPOINT((2.,1.,0.));',
+      '#991=IFCDIRECTION((0.,0.,1.));',
+      '#992=IFCDIRECTION((0.,1.,0.));',
+      '#993=IFCAXIS2PLACEMENT3D(#990,#991,#992);',
+      '#994=IFCLOCALPLACEMENT(#41,#993);',
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n'));
+    const relinkBytes = new TextEncoder().encode(relinkStep);
+    const relinkStore = await new IfcParser().parseColumnar(relinkBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const relinkView = new MutablePropertyView(null, 'm-relink');
+    useViewerStore.setState({
+      models: new Map([['m-relink', {
+        id: 'm-relink', name: 'relink.ifc', ifcDataStore: relinkStore, geometryResult: { meshes: [] },
+        visible: true, collapsed: false, schemaVersion: 'IFC4', fileSize: relinkBytes.byteLength, loadedAt: 0, idOffset: 0, maxExpressId: 1000,
+      } as unknown as FederatedModel]]),
+      mutationViews: new Map([['m-relink', relinkView]]),
+      modelPlacement: emptyPlacementState(),
+    });
+    const beforeRelinkKey = roomDrawingContextKey(relinkStore, rtc);
+    relinkView.setPositionalAttribute(50, 5, '#994');
+    const afterRelinkKey = roomDrawingContextKey(relinkStore, rtc);
+    assert.notEqual(afterRelinkKey, beforeRelinkKey, '@5 positional ObjectPlacement relink must change drawing cache key');
+    const relinkSym = await roomDrawingSymbolic(relinkStore, rtc);
+    assertSegmentsNear(segmentsOf(relinkSym.lines, 50), [[[3, -3], [3, -7]]], '@5 relink rotates the relinked wall');
+  });
+
+  it('parses and keys room IfcAnnotation overlay in explicit source.rtcFrame', async () => {
+    __resetSymbolicAnnotationsCacheForTests();
+    const offsetBytes = new TextEncoder().encode(makePlanFixture({ siteOffset: [500_000, 0, 0] }));
+    const offsetPortable = await new IfcParser().parseColumnar(offsetBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const overlayRoomStore = {
+      source: new Uint8Array(0),
+      entities: { count: 0 },
+      spatialHierarchy: { storeyElevations: new Map(), elementToStorey: new Map() },
+    } as unknown as IfcDataStore;
+    const rtcFrameA: RtcFrame = { x: 500_010, y: 0, z: 0, needsShift: true };
+    const rtcFrameB: RtcFrame = { x: 500_000, y: 0, z: 0, needsShift: true };
+    const makeOverlayRoom = (rtcFrame: RtcFrame): RoomSymbolicSource => ({
+      dataStore: offsetPortable,
+      source: offsetPortable.source,
+      seededIds: new Set([40, 50, 70, 80, 850]),
+      ownerIds: new Map([[40, 140], [50, 150], [70, 170], [80, 180], [850, 1850]]),
+      placements: new Map([[50, { location: [0, 0, 0], refDirection: [0, 1, 0] }]]),
+      baselines: new Map([[50, { location: [0, 0, 0], refDirection: [1, 0, 0] }]]),
+      rtcFrame,
+      structuredPsets: new Map(), structuredQuantities: new Map(), structuredAttributes: new Map(),
+    });
+    registerRoomSymbolicSource(overlayRoomStore, makeOverlayRoom(rtcFrameA));
+    const keyA = __symbolicAnnotationsSourceKeyForTests(overlayRoomStore);
+    await Promise.all(ensureParseFor([overlayRoomStore]));
+    const parsedA = getParseFor(overlayRoomStore);
+    assert.ok(parsedA, 'room annotation overlay parses in explicit rtcFrame');
+    const roomNoteLines = [...parsedA.byStorey.values(), { lines: parsedA.loose }]
+      .flatMap((b) => b.lines)
+      .filter((l) => l.ownerId === 1850)
+      .map((l): Segment => [[l.line.start.x, l.line.start.y], [l.line.end.x, l.line.end.y]]);
+    assertSegmentsNear(roomNoteLines, [[[-7.5, -5], [-7.5, -6]]], 'room annotation overlay rotates around producer-frame pivot');
+    registerRoomSymbolicSource(overlayRoomStore, makeOverlayRoom(rtcFrameB));
+    const keyB = __symbolicAnnotationsSourceKeyForTests(overlayRoomStore);
+    assert.notEqual(keyB, keyA, 'room annotation cache key must vary with explicit rtcFrame');
+  });
+
+  it('does not cache worker failure or turned geometry under a stale pre-edit key', async () => {
+    const rtc = { mode: 'standalone' as const, key: 'standalone' as const, frame: undefined };
+    const freshBytes = new TextEncoder().encode(makePlanFixture());
+    const freshStore = await new IfcParser().parseColumnar(freshBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const prevFactory = __setOverlayWorkerFactoryForTest(() => {
+      const worker = {
+        onmessage: null as ((event: MessageEvent) => void) | null,
+        onerror: null as ((event: ErrorEvent) => void) | null,
+        onmessageerror: null as (() => void) | null,
+        postMessage() { queueMicrotask(() => worker.onerror?.({ message: 'simulated worker failure' } as ErrorEvent)); },
+        terminate() {},
+      };
+      return worker as unknown as Worker;
+    });
+    const failedSym = await roomDrawingSymbolic(freshStore, rtc);
+    assert.equal(failedSym.lines.length, 0);
+    __setOverlayWorkerFactoryForTest(prevFactory);
+    const recoveredSym = await roomDrawingSymbolic(freshStore, rtc);
+    assert.ok(recoveredSym.lines.length > 0, 'worker failure must not permanently poison drawing flat cache');
+
+    const raceBytes = new TextEncoder().encode(makePlanFixture());
+    const raceStore = await new IfcParser().parseColumnar(raceBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const raceView = new MutablePropertyView(null, 'm-race');
+    useViewerStore.setState({
+      models: new Map([['m-race', {
+        id: 'm-race', name: 'race.ifc', ifcDataStore: raceStore, geometryResult: { meshes: [] },
+        visible: true, collapsed: false, schemaVersion: 'IFC4', fileSize: raceBytes.byteLength, loadedAt: 0, idOffset: 0, maxExpressId: 1000,
+      } as unknown as FederatedModel]]),
+      mutationViews: new Map([['m-race', raceView]]),
+      modelPlacement: emptyPlacementState(),
+    });
+    const preEditKey = roomDrawingContextKey(raceStore, rtc)!;
+    const symbolicCacheRef: { current: DrawingSymbolicCacheEntry | null } = { current: null };
+    let releaseWorker!: () => void;
+    const workerPaused = new Promise<void>((resolve) => { releaseWorker = resolve; });
+    const realFactory = __setOverlayWorkerFactoryForTest(() => {
+      const inner = realFactory!();
+      const origPost = inner.postMessage.bind(inner);
+      inner.postMessage = ((req: unknown) => {
+        void workerPaused.then(() => origPost(req));
+      }) as typeof inner.postMessage;
+      return inner;
+    });
+    try {
+      const pendingLoad = resolveCachedSymbolicLines({
+        symbolicCacheRef,
+        modelCacheKey: preEditKey,
+        useSymbolic: true,
+        symbolicStore: raceStore,
+        drawingRtcContext: rtc,
+        isRegenerate: false,
+        setDrawingProgress: () => {},
+      });
+      raceView.setPositionalAttribute(59, 0, [0, 1, 0]);
+      releaseWorker();
+      await pendingLoad;
+      assert.equal(symbolicCacheRef.current, null, 'turned geometry must not be cached under stale pre-edit key');
+    } finally {
+      __setOverlayWorkerFactoryForTest(realFactory);
+    }
+  });
+
+  it('reuses one RoomChainContext across fallback openings in a geometry pass', async () => {
+    const bytes = new TextEncoder().encode(makePlanFixture());
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    let placementScans = 0;
+    const rawPlacements = new Map<number, { location: [number, number, number]; refDirection?: [number, number, number] }>([
+      [50, { location: [0, 0, 0], refDirection: [1, 0, 0] }],
+    ]);
+    const countedPlacements = new Proxy(rawPlacements, {
+      get(target, prop, receiver) {
+        if (prop === Symbol.iterator) {
+          return () => { placementScans++; return target[Symbol.iterator](); };
+        }
+        const val = Reflect.get(target, prop, receiver);
+        return typeof val === 'function' ? val.bind(target) : val;
+      },
+    });
+    const scanRoomStore = { source: new Uint8Array(0) } as unknown as IfcDataStore;
+    registerRoomSymbolicSource(scanRoomStore, {
+      dataStore: store,
+      source: store.source,
+      seededIds: new Set([50, 70]),
+      ownerIds: new Map([[50, 150], [70, 170]]),
+      placements: countedPlacements,
+      baselines: new Map([[50, { location: [0, 0, 0], refDirection: [1, 0, 0] }]]),
+      structuredPsets: new Map(), structuredQuantities: new Map(), structuredAttributes: new Map(),
+    });
+    const passCaches = new Map();
+    for (let i = 0; i < 5; i++) resolvePlacementLocalToWorld(scanRoomStore, 170, passCaches, null);
+    assert.equal(placementScans, 1, `expected room placements scanned once per geometry pass, got ${placementScans}`);
+  });
+
+  it('keeps legacy far-away room symbols on the plan when rtcFrame and points are absent', async () => {
+    const farBytes = new TextEncoder().encode(makePlanFixture({ siteOffset: [2_600_000, 1_200_000, 0] }));
+    const farPortable = await new IfcParser().parseColumnar(farBytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const farRoomStore = { source: new Uint8Array(0) } as unknown as IfcDataStore;
+    registerRoomSymbolicSource(farRoomStore, {
+      dataStore: farPortable,
+      source: farPortable.source,
+      seededIds: new Set([40, 50, 70]),
+      ownerIds: new Map([[40, 140], [50, 150], [70, 170]]),
+      placements: new Map([[50, { location: [0, 0, 0], refDirection: [0, 1, 0] }]]),
+      baselines: new Map([[50, { location: [0, 0, 0], refDirection: [1, 0, 0] }]]),
+      structuredPsets: new Map(), structuredQuantities: new Map(), structuredAttributes: new Map(),
+    });
+    const farSym = await roomDrawingSymbolic(farRoomStore);
+    const farWinSegs = segmentsOf(farSym.lines, 170);
+    assert.ok(farWinSegs.length > 0, 'legacy far room still renders window lines');
+    for (const [a, b] of farWinSegs) {
+      assert.ok(Math.hypot(a[0], a[1]) < 100 && Math.hypot(b[0], b[1]) < 100,
+        `legacy far room window must stay near plan, got (${a[0]}, ${a[1]})..(${b[0]}, ${b[1]})`);
+    }
   });
 });

@@ -5,10 +5,16 @@ import type { ProfileEntry } from '@ifc-lite/drawing-2d';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { drawingRenderShift } from '@/hooks/drawingRenderShift';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
+import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 import { useViewerStore, type ViewerState } from '@/store';
-import { displayedTranslation } from './state';
+import {
+  buildRenderPointTransform,
+  overlayAlignmentMap,
+  overlaySourceCoordinateInfo,
+  type RenderPointTransform,
+} from './render-point-transform';
+import { displayedTranslation, placementFor } from './state';
 import { createEffectivePlacementDeltaResolver } from './symbolic-placement-transform';
-import { toRenderTranslation } from './translation';
 
 /** Convert a row-major IFC Z-up delta `D_ifc` into column-major WebGL Y-up `S * D_ifc * S^-1`. */
 function ifcDeltaToRenderColMajor(d: readonly number[]): Float64Array {
@@ -40,9 +46,34 @@ function rotateExtrusionDir(a: Float64Array, dir: Float32Array): Float32Array {
   ]);
 }
 
+function applyModelRenderTransform(
+  m: Float32Array,
+  ext: Float32Array,
+  transform: RenderPointTransform,
+  offset: readonly [number, number, number],
+): { transform: Float32Array; extrusionDir: Float32Array } | null {
+  const ox = m[12]! + offset[0], oy = m[13]! + offset[1], oz = m[14]! + offset[2];
+  const o = transform(ox, oy, oz);
+  if (!o) return null;
+  const c0 = transform(ox + m[0]!, oy + m[1]!, oz + m[2]!);
+  const c1 = transform(ox + m[4]!, oy + m[5]!, oz + m[6]!);
+  const c2 = transform(ox + m[8]!, oy + m[9]!, oz + m[10]!);
+  const e = transform(ox + ext[0]!, oy + ext[1]!, oz + ext[2]!);
+  if (!c0 || !c1 || !c2 || !e) return null;
+  return {
+    transform: new Float32Array([
+      c0[0] - o[0], c0[1] - o[1], c0[2] - o[2], 0,
+      c1[0] - o[0], c1[1] - o[1], c1[2] - o[2], 0,
+      c2[0] - o[0], c2[1] - o[1], c2[2] - o[2], 0,
+      o[0], o[1], o[2], 1,
+    ]),
+    extrusionDir: new Float32Array([e[0] - o[0], e[1] - o[1], e[2] - o[2]]),
+  };
+}
+
 /** Keep cached IFC profiles in their source frame. Projection consumes a placed
- * matrix just like body geometry, including moves across projection bands and
- * per-element placement mutations / room placement chains (#14913). */
+ * matrix just like body geometry, including federation alignment, manual model
+ * rotation/translation, and per-element placement mutations / room chains (#14913). */
 export function placedConstructionProfiles(
   profiles: ProfileEntry[],
   source: Pick<IfcDataStore, 'source'> | null,
@@ -50,38 +81,57 @@ export function placedConstructionProfiles(
 ): ProfileEntry[] {
   if (!source || profiles.length === 0) return profiles;
   const entry = [...state.models].find(([, model]) => model.ifcDataStore === source);
-  const owner = entry?.[0] ?? (state.models.size === 0 && state.ifcDataStore === source ? 'legacy' : undefined);
-  if (!owner) return profiles;
-  const modelDelta = entry
-    ? toRenderTranslation(displayedTranslation(state.modelPlacement, owner))
-    : ([0, 0, 0] as const);
-  const hasModelDelta = modelDelta.some((value) => value !== 0);
+  const legacyMatch = !entry && state.ifcDataStore === source;
+  if (!entry && !legacyMatch) return profiles;
+  const mutationView = entry
+    ? state.mutationViews.get(entry[0])
+    : getLegacySourceMutationView(state);
+  const modelTransform = entry
+    ? buildRenderPointTransform({
+      alignmentMap: overlayAlignmentMap(entry[1]),
+      rotation: placementFor(state.modelPlacement, entry[0]).rotation,
+      translation: displayedTranslation(state.modelPlacement, entry[0]),
+    })
+    : null;
   const store = source as IfcDataStore;
-  const ci = entry?.[1].geometryResult?.coordinateInfo ?? state.geometryResult?.coordinateInfo;
-  const shift = ci ? drawingRenderShift(ci) : { x: 0, y: 0, z: 0 };
-  const rtcIfc: [number, number, number] = [shift.x, -shift.z, shift.y];
+  const liveCi = entry?.[1].geometryResult?.coordinateInfo ?? state.geometryResult?.coordinateInfo;
+  const nativeCi = entry ? overlaySourceCoordinateInfo(entry[1]) : liveCi;
+  const liveShift = liveCi ? drawingRenderShift(liveCi) : { x: 0, y: 0, z: 0 };
+  const nativeShift = nativeCi ? drawingRenderShift(nativeCi) : liveShift;
+  const rtcIfc: [number, number, number] = [liveShift.x, -liveShift.z, liveShift.y];
   const resolveDelta = createEffectivePlacementDeltaResolver(
     store,
-    state.mutationViews.get(owner),
+    mutationView,
     roomSymbolicSource(store),
     rtcIfc,
   );
-  if (!hasModelDelta && !resolveDelta) return profiles;
-  return profiles.map((profile) => {
+  if (!modelTransform && !resolveDelta) return profiles;
+  const frameOffset: [number, number, number] = [
+    liveShift.x - nativeShift.x,
+    liveShift.y - nativeShift.y,
+    liveShift.z - nativeShift.z,
+  ];
+  const out: ProfileEntry[] = [];
+  for (const profile of profiles) {
     const deltaIfc = resolveDelta?.(profile.expressId) ?? null;
-    if (!deltaIfc && !hasModelDelta) return profile;
-    let transform: Float32Array;
+    if (!deltaIfc && !modelTransform) {
+      out.push(profile);
+      continue;
+    }
+    let transform = profile.transform;
     let extrusionDir = profile.extrusionDir;
     if (deltaIfc) {
       const renderDelta = ifcDeltaToRenderColMajor(deltaIfc);
-      transform = leftMulColMajor4x4(renderDelta, profile.transform);
-      extrusionDir = rotateExtrusionDir(renderDelta, profile.extrusionDir);
-    } else {
-      transform = profile.transform.slice();
+      transform = leftMulColMajor4x4(renderDelta, transform);
+      extrusionDir = rotateExtrusionDir(renderDelta, extrusionDir);
     }
-    if (hasModelDelta) {
-      for (let axis = 0; axis < 3; axis++) transform[12 + axis] += modelDelta[axis]!;
+    if (modelTransform) {
+      const mapped = applyModelRenderTransform(transform, extrusionDir, modelTransform, frameOffset);
+      if (!mapped) continue;
+      transform = mapped.transform;
+      extrusionDir = mapped.extrusionDir;
     }
-    return { ...profile, transform, extrusionDir };
-  });
+    out.push({ ...profile, transform, extrusionDir });
+  }
+  return out;
 }

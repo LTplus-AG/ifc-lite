@@ -11,7 +11,7 @@ import { opening, tell } from './state.js';
 const reading = (p: number, aspect: number) => {
   const state = opening(0, 'high');
   tell(state, { layer: () => ({ level: { look: { exposure: 1, ink: 'light', background: new Color(0) } } }), isReal: () => true, progress: () => 1 },
-    { p, aspect, height: 900, laps: 0, mode: 'render', shown: 'render', refine: 0, start: 0 });
+    { p, aspect, height: 900, laps: 0, mode: 'render', refine: 0, start: 0 });
   return state;
 };
 

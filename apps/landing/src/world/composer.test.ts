@@ -109,10 +109,9 @@ test('the still that takes the place of the photograph at rest covers no drawing
   assert.deepEqual(over(5, [5], { refine: 0.7 }), [{ alpha: 0.7, instead: 0, feather: 0.2 }]);
 });
 
-test('the nearest stop counts as a photograph only where its still stands in', () => {
+test('a picture counts as a photograph where a still stands in for the nearest stop, or for the other one if that has nothing', () => {
   const as = (p: number, levels: number[], stills: number[], mode: View['modeTo']): string => new Composer(
     { layer: (k: number) => (levels.includes(k) ? layerWith({}) : null) }, { get: (k: number) => (stills.includes(k) ? still : null), view: () => null }).shownAs(p, mode);
   assert.deepEqual([as(5.4, [5], [5], 'mesh'), as(5.4, [6], [5], 'mesh'), as(5.6, [5], [6], 'drawing'), as(5.4, [], [5], 'render')], ['mesh', 'render', 'render', 'render']);
-  // Without a still the last picture stays, or there is only paper.
-  assert.equal(as(5.4, [], [], 'drawing'), 'drawing');
+  assert.deepEqual([as(5.6, [], [5], 'drawing'), as(5.6, [5], [], 'drawing'), as(5.4, [6], [], 'drawing'), as(9.8, [], [9], 'mesh')], ['render', 'drawing', 'drawing', 'render']);
 });

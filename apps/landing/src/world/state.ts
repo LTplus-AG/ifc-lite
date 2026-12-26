@@ -22,7 +22,6 @@ export interface Moment {
   height: number;
   laps: number;
   mode: Mode;
-  shown: Mode;
   refine: number;
   start: number;
 }
@@ -34,8 +33,8 @@ export interface Loaded {
   progress(start: number): number;
 }
 
-/** Brings the state up to date in place. Luminance and quality have their own sources. */
-export function tell(state: WorldState, streamer: Loaded, { p, aspect, height, laps, mode, shown, refine, start }: Moment): void {
+/** Brings the state up to date in place. Luminance and quality have their own sources, and so has what is on the canvas. */
+export function tell(state: WorldState, streamer: Loaded, { p, aspect, height, laps, mode, refine, start }: Moment): void {
   const near = Math.round(p);
   const pose = poseIn(near, p, aspect);
   state.stop = wrap(near);
@@ -44,12 +43,19 @@ export function tell(state: WorldState, streamer: Loaded, { p, aspect, height, l
   state.lap = laps + Math.floor(near / COUNT);
   state.metresPerPixel = (pose.distance * STOPS[state.stop].unit * 2 * halfHeight(pose.fov, aspect)) / height;
   state.scaleDenominator = (state.metresPerPixel * 96) / 0.0254;
-  state.ink = shown === 'drawing' ? 'dark' : shown === 'mesh' ? 'light' : streamer.layer(near)?.level.look.ink ?? 'light';
   state.ready = streamer.isReal(near);
   state.progress = Math.max(state.progress, streamer.progress(start));
   state.resting = refine === 1;
   state.mode = mode;
+}
+
+/**
+ * What is on the canvas, told apart from the place: only with a picture. Where none is drawn the last one stays, and with
+ * it what was said of it. Also for an empty canvas, where the page puts its own still: a photograph.
+ */
+export function show(state: WorldState, shown: Mode, look?: Pick<Level['look'], 'ink'>): void {
   state.shown = shown;
+  state.ink = shown === 'drawing' ? 'dark' : shown === 'mesh' ? 'light' : look?.ink ?? 'light';
 }
 
 /** The page's own callbacks, as long as it is open: whatever still comes in after that, nobody hears of it. */

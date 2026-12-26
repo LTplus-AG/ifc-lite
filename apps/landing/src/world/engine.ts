@@ -22,7 +22,7 @@ import type { Plates } from './plates.js';
 import { COUNT, wrap } from './route.js';
 import { leanTo } from './scene.js';
 import { ScrollDriver, wayTo } from './scroll.js';
-import { opening, tell, whileOpen } from './state.js';
+import { opening, show, tell, whileOpen } from './state.js';
 
 /** Milliseconds of loading work allowed inside one animation frame. */
 const WORK = 3.5;
@@ -115,6 +115,8 @@ export class Engine implements World {
         this.lost = true;
         // Everything on the GPU is gone already; let go of it while deleting is still a no-op.
         this.parts.dispose();
+        show(this.state, 'render');
+        if (this.opened) this.options.onFrame?.(this.state);
       },
       back: () => {
         // Start over with what is in the browser cache.
@@ -265,15 +267,13 @@ export class Engine implements World {
 
   private tell(p: number): void {
     const { width, height } = this.size;
-    const { streamer, composer } = this.parts;
-    tell(this.state, streamer, {
-      p, height, aspect: width / height, laps: this.laps, mode: this.modes.chosen, shown: composer.shownAs(p, this.modes.to), refine: this.refine, start: this.options.start ?? 0,
+    tell(this.state, this.parts.streamer, {
+      p, height, aspect: width / height, laps: this.laps, mode: this.modes.chosen, refine: this.refine, start: this.options.start ?? 0,
     });
   }
 
   private draw(p: number, dt: number): void {
-    const { pipeline, composer } = this.parts;
-    const { width, height } = this.size;
+    const { parts: { pipeline, composer, streamer }, size: { width, height } } = this;
     this.tell(p);
     // With nothing to show, the page keeps its poster at first and the last picture later on. A new size would wipe it.
     Object.assign(pipeline.effects, this.governor.effects);
@@ -293,6 +293,7 @@ export class Engine implements World {
       lap: this.state.lap,
       wipe: ramp(0, 1, wipe),
     };
+    show(this.state, composer.shownAs(p, modeTo), streamer.layer(Math.round(p))?.level.look);
     pipeline.render(composer.compose(view), this.moment(p));
     this.pictured();
     // Only now is there a picture on the canvas: the page takes its poster away at the first call.

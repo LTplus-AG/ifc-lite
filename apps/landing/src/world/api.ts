@@ -18,7 +18,7 @@ export interface WorldState {
   metresPerPixel: number;
   /** N in "1:N" on a 96 dpi screen. Below 1 the picture is larger than life. */
   scaleDenominator: number;
-  /** Colour of text over the picture. It switches once, half way between two stops. */
+  /** Colour of text over the picture that is there. It switches once, half way between two stops. */
   ink: 'dark' | 'light';
   /** Mean brightness of what is on screen, 0 to 1, a few frames old. */
   luminance: number;
@@ -31,8 +31,8 @@ export interface WorldState {
   /** The way of drawing that was chosen. It goes back if that one cannot be had. */
   mode: Mode;
   /**
-   * The one the picture shows at the nearest stop, or turns to now. Not `mode` while the shaders for that are built, nor
-   * where the still of a level stands in: that is a photograph.
+   * The one the last picture shows at its nearest stop, or turns to now. Not `mode` while the shaders for that are built,
+   * nor where the still of a level stands in: that is a photograph. It stays, as `ink` does, where nothing new is drawn.
    */
   shown: Mode;
   quality: Quality;

@@ -128,11 +128,17 @@ export class Composer {
     return p - base >= 1 + STILL_IN[1] && plates.get(wrap(base + 1)) !== null;
   }
 
-  /** How the nearest stop is on screen when the picture is drawn in this mode: a photograph where its still stands in. */
+  /**
+   * How a picture at p looks when it is drawn in this mode: a photograph where the still of the nearest stop stands in,
+   * or that of the other stop where the nearest has nothing at all. Only for a place that has a picture.
+   */
   shownAs(p: number, mode: Mode): Mode {
-    const near = Math.round(p);
-    const there = mode === 'render' || this.layer(near, { modeFrom: mode, modeTo: mode, wipe: 1 });
-    return there || !this.plates.get(wrap(near)) ? mode : 'render';
+    const [near, base] = [Math.round(p), Math.floor(p)];
+    for (const k of [near, near === base ? base + 1 : base]) {
+      if (this.layer(k, { modeFrom: mode, modeTo: mode, wipe: 1 })) return mode;
+      if (this.plates.get(wrap(k))) return 'render';
+    }
+    return mode;
   }
 
   compose(asked: View): Shot {

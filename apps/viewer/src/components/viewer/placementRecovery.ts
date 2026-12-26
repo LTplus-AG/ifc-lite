@@ -14,7 +14,7 @@ export function clearPlacementRecovery() {
   if (open) dismiss(open.id);
 }
 
-type Save = (state: ViewerState, discarded?: UnreadablePlacements) => void;
+type Save = (state: ViewerState, discarded?: UnreadablePlacements) => (live: ViewerState) => void;
 
 function unavailable() {
   toast.error(translate('notices.placement.noLock'), key);
@@ -23,10 +23,21 @@ function unavailable() {
 /** Share one exclusive lock across tabs and legacy keys. Without Web Locks, compare and write
  * synchronously. Two tabs can still race in the gap between the last read and the write. */
 export function writePlacements(save: Save, problem?: UnreadablePlacements) {
-  const frame = placementFrameKey(useViewerStore.getState());
+  const initial = useViewerStore.getState();
+  const frame = placementFrameKey(initial);
+  let flush: ReturnType<Save>;
+  try { flush = save(initial, problem); }
+  catch (error) {
+    console.warn('[Reposition] Position preparation failed', error);
+    toast.error(translate('notices.placement.notSaved'));
+    return;
+  }
   const commit = () => {
     const state = useViewerStore.getState();
-    if (!state.models.size || placementFrameKey(state) !== frame) return;
+    // Discard is tied to the visible warning. Ordinary edits still belong to the
+    // frame and sources captured at Apply, even if none of them are open now.
+    const active = state.models.size > 0 && placementFrameKey(state) === frame;
+    if (problem && !active) return;
     try {
       if (problem) {
         if (!discardUnreadablePlacements(localStorage, state, problem)) {
@@ -36,9 +47,9 @@ export function writePlacements(save: Save, problem?: UnreadablePlacements) {
         clearPlacementRecovery();
       }
       // Retry before releasing the lock, when available.
-      save(state, problem);
+      flush(state);
     } catch (error) {
-      if (error instanceof UnreadablePlacements) return showPlacementRecovery(error, save);
+      if (active && error instanceof UnreadablePlacements) return showPlacementRecovery(error, save);
       console.warn('[Reposition] Position save failed', error);
       toast.error(translate('notices.placement.notSaved'));
     }

@@ -9,7 +9,7 @@ import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import type { FederatedModel, ViewerState } from '@/store';
 import { selectAnchorGeoref } from '@/lib/geo/select-anchor-georef';
 import { makePlacementManifest, pivotFrameOffset, pivotFrom, resolvePlacementManifest, type PlacementManifest, type PlacementManifestEntry, type PlacementSource } from './manifest.js';
-import { placementText, readSavedPlacements, type SavedPlacements, type UnreadablePlacements } from './saved-placements.js';
+import { mergedPlacementText, placementText, readSavedPlacements, type SavedPlacements, type UnreadablePlacements } from './saved-placements.js';
 import { frameUnknown, isLoading, withPivotOffset, type RecordFrames } from './old-records.js';
 import { placementFor, rebasePlacementPivots, type ModelPlacement, type PlacementState } from './state.js';
 import { equalTranslation, subtractTranslation, ZERO_TRANSLATION, type Translation } from './translation.js';
@@ -217,49 +217,45 @@ const PREFIX = 'ifc-lite:placements:v1:';
 const recordText = ({ translation, rotation, pivotOffset, locked }: PlacementManifestEntry): string =>
   JSON.stringify([translation, rotation?.angle ?? 0, rotation?.pivot ?? ZERO_TRANSLATION, pivotOffset, locked]);
 
-/**
- * Saves the places of this session and returns the models whose record was written, each with its record. The other
- * records stay as they are, or a place would be lost that this session has not read, or that was saved since (#14889).
- * That goes for a model that
- *  - has no place: it was never moved, turned, locked or restored (undo and reset leave a zero place);
- *  - `asSaved` says so of, given what is saved: its place was only read or is saved already. A missing record can mean another
- *    tab discarded the position, so ask even then;
- *  - was read from a record that can be from either of two frames, until a new rotation is set;
- *  - is one of several copies of its source, which cannot be told apart.
- * Throws, and writes nothing, when what is saved is no record this viewer can read.
- */
-export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState, asSaved: (id: string, record?: string) => boolean = () => false): ReadonlyMap<string, string> {
-  const frame = placementFrameKey(state), hashes = [...state.models.values()].map((model) => model.sourceContentHash), { placements } = state.modelPlacement;
+function placementKeys(state: ViewerState) {
+  return { frame: placementFrameKey(state), legacy: state.modelPlacement.realignedFrameKey ? undefined : legacyGeoreferencedFrameKey(state) };
+}
+
+/** Freeze the committed positions and their source identities before waiting for the lock.
+ * Closing a model or rebasing the workspace must not redirect the pending write. */
+export function preparePlacementSave(state: ViewerState) {
+  const keys = placementKeys(state);
+  const hashes = [...state.models.values()].map(model => model.sourceContentHash);
+  const { placements } = state.modelPlacement;
   const placed = [...state.models].filter(([id, { sourceContentHash: hash }]) => {
     const placement = placements.get(id);
     return placement && !placement.unread && hash && hashes.indexOf(hash) === hashes.lastIndexOf(hash);
   });
-  if (placed.length === 0) return new Map();
-  const previous = savedManifest(storage, state);
-  const old = previous ? readSavedPlacements(previous, checkStoredPivot(state)).models : [];
-  const stored = new Map(old.map((entry) => [entry.sourceContentHash, entry]));
-  const written = new Map(placed.filter(([id, model]) => {
-    const entry = stored.get(model.sourceContentHash ?? null);
+  const manifest = workspacePlacementManifest({ ...state, models: new Map(placed) }, keys.frame, state);
+  return { keys, manifest, placements };
+}
+
+/** Read the latest saved records under the lock. Only merge this tab's edits (#14889). */
+export function saveWorkspacePlacements(
+  storage: Pick<Storage, 'getItem' | 'setItem'>, state: ViewerState,
+  asSaved: (id: string, record?: string) => boolean = () => false,
+  pending = preparePlacementSave(state),
+): ReadonlyMap<string, string> {
+  const { keys, placements } = pending;
+  if (!pending.manifest.models.length) return new Map();
+  const previous = savedManifest(storage, keys);
+  const check = placementFrameKey(state) === keys.frame ? checkStoredPivot(state) : undefined;
+  const old = previous ? readSavedPlacements(previous, check).models : [];
+  const stored = new Map(old.map(entry => [entry.sourceContentHash, entry]));
+  const written = pending.manifest.models.filter(({ instanceId: id, sourceContentHash }) => {
+    const entry = stored.get(sourceContentHash);
     return !(asSaved(id, entry && recordText(entry)) || (placements.get(id)?.frameUnknown && entry?.rotation?.angle && !entry.pivotOffset));
-  }));
-  if (written.size === 0) return new Map();
-  const manifest = workspacePlacementManifest({ ...state, models: written }, frame, state);
-  const records = new Map(manifest.models.map((entry) => [entry.instanceId, recordText(entry)]));
-  const incoming = new Set(manifest.models.map((entry) => entry.sourceContentHash));
-  const kept = old.filter((entry) => !incoming.has(entry.sourceContentHash));
-  // Loaded sources first: one that has not been read yet must not fall to the limit below.
-  for (const open of [true, false]) manifest.models.push(...kept.filter((entry) => hashes.includes(entry.sourceContentHash ?? undefined) === open));
-  // Sources were checked for uniqueness on read and ambiguous open copies were excluded above.
-  manifest.models = manifest.models.slice(0, 1000);
-  // A model refreshed from a changed file keeps its id, and so does the record of the file before. Earlier viewers refuse that.
-  const ids = new Set<string>();
-  for (const entry of manifest.models) {
-    if (ids.has(entry.instanceId)) entry.instanceId = `source:${entry.sourceContentHash}`;
-    ids.add(entry.instanceId);
-  }
-  const text = placementText(manifest);
-  if (!stillCurrent(storage, state, previous)) throw new Error('Saved positions changed during the merge.');
-  storage.setItem(PREFIX + frame, text);
+  });
+  if (!written.length) return new Map();
+  const records = new Map(written.map(entry => [entry.instanceId, recordText(entry)]));
+  const text = mergedPlacementText(pending.manifest, written, old);
+  if (!stillCurrent(storage, keys, previous)) throw new Error('Saved positions changed during the merge.');
+  storage.setItem(PREFIX + keys.frame, text);
   return records;
 }
 
@@ -334,8 +330,8 @@ export function followLoadingPivots(loading: Map<string, LoadingPivot>, state: V
 }
 
 /** What is saved for the workspace's frame, and the key it was saved for. */
-function savedManifest(storage: Pick<Storage, 'getItem'>, state: ViewerState): SavedPlacements | undefined {
-  const frame = placementFrameKey(state), text = storage.getItem(PREFIX + frame);
+function savedManifest(storage: Pick<Storage, 'getItem'>, { frame, legacy }: ReturnType<typeof placementKeys>): SavedPlacements | undefined {
+  const text = storage.getItem(PREFIX + frame);
   if (text !== null) return { text, frame };
   // Nothing under the current key: try the pre-#4936 georeferenced key
   // format once, so a real placement saved under viewer 1.47.x is not silently
@@ -346,25 +342,24 @@ function savedManifest(storage: Pick<Storage, 'getItem'>, state: ViewerState): S
   // the anchor's OWN embedded georef, i.e. the frame the workspace was
   // re-aligned AWAY from, so a manifest found under it holds pivots for a
   // different CRS than the pinned one (#4936 round 6 review).
-  const legacy = state.modelPlacement.realignedFrameKey ? undefined : legacyGeoreferencedFrameKey(state);
   const old = legacy && legacy !== frame ? storage.getItem(PREFIX + legacy) : null;
   return legacy && old !== null ? { text: old, frame: legacy } : undefined;
 }
 
 // Recheck after preparing the replacement, including when the original was absent or used a legacy key.
-function stillCurrent(storage: Pick<Storage, 'getItem'>, state: ViewerState, expected?: SavedPlacements): boolean {
-  const current = savedManifest(storage, state);
+function stillCurrent(storage: Pick<Storage, 'getItem'>, keys: ReturnType<typeof placementKeys>, expected?: SavedPlacements): boolean {
+  const current = savedManifest(storage, keys);
   return current?.frame === expected?.frame && current?.text === expected?.text;
 }
 
 export function discardUnreadablePlacements(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, state: ViewerState, problem: UnreadablePlacements): boolean {
   const { frame } = problem.saved;
   const key = PREFIX + frame;
-  const legacy = state.modelPlacement.realignedFrameKey ? undefined : legacyGeoreferencedFrameKey(state);
+  const keys = placementKeys(state), { legacy } = keys;
   // Keep an empty record only when removing the key would bring back older positions.
-  const replacement = problem.remaining ?? (legacy && frame !== legacy && storage.getItem(PREFIX + legacy) !== null
+  const replacement = problem.remaining?.() ?? (legacy && frame !== legacy && storage.getItem(PREFIX + legacy) !== null
     ? placementText(makePlacementManifest(new Map(), new Map(), frame)) : undefined);
-  if (!stillCurrent(storage, state, problem.saved)) return false;
+  if (!stillCurrent(storage, keys, problem.saved)) return false;
   if (replacement !== undefined) storage.setItem(key, replacement);
   else storage.removeItem(key);
   return true;
@@ -373,7 +368,7 @@ export function discardUnreadablePlacements(storage: Pick<Storage, 'getItem' | '
 /** The saved places of the models that have none yet. Headings of models that are still loading are put into `loading`, for {@link followLoadingPivots}.
  * `ended` names the models whose load is over whatever their state says, with their `loadedAt`. */
 export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, state: ViewerState, loading?: Map<string, LoadingPivot>, ended?: ReadonlyMap<string, number>, notify?: (problem: UnreadablePlacements) => void): Map<string, ModelPlacement> {
-  const saved = savedManifest(storage, state);
+  const saved = savedManifest(storage, placementKeys(state));
   if (!saved) return new Map();
   const frames = recordFrames(state);
   const manifest = readSavedPlacements(saved, checkStoredPivot(state, frames), notify ?? (problem => console.warn(problem.message)));

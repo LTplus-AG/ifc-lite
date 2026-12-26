@@ -303,3 +303,80 @@ it('#15032 refuses to overwrite the previous record if a merge would exceed the 
   assert.ok(localStorage.getItem(key()) === raw, 'keep the last readable record');
   assert.match(ui.textContent ?? '', /could not be saved/i);
 });
+
+for (const close of ['one', 'all'] as const) {
+  it(`#15032 a committed move survives closing ${close} while another tab holds the lock`, async () => {
+    render(<Harness />);
+    const originalKey = key();
+    await act(async () => {
+      await navigator.locks.request('ifc-lite:placements', async () => {
+        move();
+        if (close === 'one') state().removeModel('first');
+        else state().clearAllModels();
+        assert.equal(state().models.size, close === 'one' ? 1 : 0);
+        assert.equal(localStorage.getItem(originalKey), null);
+        await Promise.resolve();
+      });
+    });
+    cleanup();
+    open();
+    render(<Harness />);
+    assert.equal(x(), 3);
+  });
+}
+
+it('#15032 a queued move belongs to the original project location and source even if the ID is reused', async () => {
+  render(<Harness />);
+  const originalKey = key();
+  await act(async () => {
+    await navigator.locks.request('ifc-lite:placements', async () => {
+      move();
+      state().clearAllModels();
+      useViewerStore.setState({
+        ...fixtureModels({ ...model('first'), sourceContentHash: 'different' }),
+        modelPlacement: { ...emptyPlacementState(), realignedFrameKey: 'other-location' },
+      });
+      await Promise.resolve();
+    });
+  });
+  assert.notEqual(key(), originalKey);
+  assert.equal(localStorage.getItem(key()), null);
+  cleanup();
+  open();
+  render(<Harness />);
+  assert.equal(x(), 3);
+});
+
+it('#15032 restoring and discarding near 2 MB preserves compact numbers and nested fields', () => {
+  const template = record(1, { ...entry('first'), extra: { models: ['],', 'a"b', 'padding'] } }, null, entry('closed'))
+    .replace('[25,0,0]', '[1e20,0,0]');
+  const raw = template.replace('padding', 'p'.repeat(2_000_000 - template.length + 'padding'.length));
+  assert.equal(raw.length, 2_000_000);
+  assert.ok(JSON.stringify(JSON.parse(raw)).length > 2_000_005);
+  localStorage.setItem(key(), raw);
+  const ui = render(<Harness />);
+  assert.equal(x(), 1e20);
+  assert.match(ui.textContent ?? '', /1 model affected/);
+  assert.ok(localStorage.getItem(key()) === raw);
+  discard(ui);
+  const saved = localStorage.getItem(key())!;
+  assert.ok(saved === raw.replace(',null,', ','), 'only the damaged row is removed');
+  cleanup();
+  open();
+  render(<Harness />);
+  assert.equal(x(), 1e20);
+});
+
+it('#15032 adding a position at the 1000-model limit reports a failed save, while an update still fits', () => {
+  const rows = Array.from({ length: 999 }, (_, index) => entry(String(index)));
+  const raw = record(1, entry('first'), ...rows);
+  localStorage.setItem(key(), raw);
+  const ui = render(<Harness />);
+  move();
+  const full = localStorage.getItem(key())!;
+  assert.equal(JSON.parse(full).models.length, 1000);
+  assert.equal(JSON.parse(full).models[0].translation[0], 28);
+  move('second');
+  assert.match(ui.textContent ?? '', /could not be saved/i);
+  assert.ok(localStorage.getItem(key()) === full);
+});

@@ -5,7 +5,7 @@ import { resolve as translate } from '@/i18n/registry';
 import { useCallback, useEffect, useRef } from 'react';
 import { useViewerStore, type ViewerState } from '@/store';
 import { toast } from '@/components/ui/toast';
-import { followLoadingPivots, restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
+import { followLoadingPivots, restoreWorkspacePlacements, preparePlacementSave, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
 import { UnreadablePlacements } from '@/lib/model-placement/saved-placements';
 import { clearPlacementRecovery, showPlacementRecovery, writePlacements } from './placementRecovery';
 import { isLoading } from '@/lib/model-placement/old-records';
@@ -55,21 +55,38 @@ export function useModelPlacementPersistence(): void {
     return changed;
   }, []);
   const save = useCallback((state: ViewerState, discarded?: UnreadablePlacements) => {
-    // Retry positions authored in this tab if Discard removed their saved copy.
-    // Keep restored positions separate, so an unrelated move cannot revive a discarded one.
-    const { placements } = state.modelPlacement;
-    const asSaved = (id: string, record?: string) => {
-      if (discarded && !record) written.current.delete(id);
-      const own = written.current.get(id);
-      if (!record && !own && !restoredHere.current.has(id)) return false;
-      return (own ? own.place : automatic.current.get(id)) === placements.get(id) && !(own?.followed && own.record === record);
+    // The lock may be granted after a model closes. Keep the committed rows and the
+    // information that distinguishes a local edit from a restored or already saved row.
+    const pending = preparePlacementSave(state);
+    const { placements, keys } = pending;
+    const sources = new Map(pending.manifest.models.map(row => [row.instanceId, row.sourceContentHash]));
+    const previous = new Map(written.current);
+    const restored = new Map(automatic.current);
+    const here = new Set(restoredHere.current);
+    return (live: ViewerState) => {
+      const sameFrame = placementFrameKey(live) === keys.frame;
+      const sameSource = (id: string) => sameFrame && sources.get(id) === live.models.get(id)?.sourceContentHash;
+      const asSaved = (id: string, record?: string) => {
+        const place = placements.get(id);
+        const latest = sameSource(id) ? written.current.get(id) : undefined;
+        const own = latest?.place === place ? latest : previous.get(id);
+        if (discarded && !record && own?.place === place) {
+          if (latest === own) written.current.delete(id);
+          return false;
+        }
+        if (!record && !own && !here.has(id)) return false;
+        return (own ? own.place : restored.get(id)) === place && !(own?.followed && own.record === record);
+      };
+      const saved = saveWorkspacePlacements(localStorage, live, asSaved, pending);
+      if (!sameFrame) return;
+      if (saved.size) clearPlacementRecovery();
+      for (const [id, record] of saved) {
+        const place = placements.get(id);
+        if (place && sameSource(id) && place === live.modelPlacement.placements.get(id)) {
+          written.current.set(id, { place, record });
+        }
+      }
     };
-    const saved = saveWorkspacePlacements(localStorage, state, asSaved);
-    if (saved.size) clearPlacementRecovery();
-    for (const [id, record] of saved) {
-      const place = placements.get(id);
-      if (place) written.current.set(id, { place, record });
-    }
   }, []);
   const recover = useCallback((problem: UnreadablePlacements) => showPlacementRecovery(problem, save), [save]);
   useEffect(() => {

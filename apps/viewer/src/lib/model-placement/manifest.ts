@@ -7,6 +7,7 @@ import { addTranslation, equalTranslation, finiteTranslation, assertRenderableTr
 import { finiteRotation, normalizeAngle, ZERO_ROTATION, type ModelRotation } from './rotation.js';
 import type { ModelPlacement } from './state.js';
 
+export const MAX_PLACEMENTS = 1000;
 export const MAX_MANIFEST_LENGTH = 2_000_000;
 
 export interface PlacementManifestEntry {
@@ -57,7 +58,7 @@ export function placementDocument(text: string): Omit<PlacementManifest, 'models
   if (text.length > MAX_MANIFEST_LENGTH) throw new Error('Placement manifest exceeds 2 MB.');
   const value: unknown = JSON.parse(text);
   if (!record(value) || value.version !== 1 || value.units !== 'm' || value.axes !== 'engineering-z-up' ||
-    !shortString(value.frameKey) || !Array.isArray(value.models) || value.models.length > 1000) {
+    !shortString(value.frameKey) || !Array.isArray(value.models) || value.models.length > MAX_PLACEMENTS) {
     throw new Error('Unsupported placement manifest. Expected version 1, metres, and engineering Z-up axes.');
   }
   return { version: 1, units: 'm', axes: 'engineering-z-up', frameKey: value.frameKey, models: value.models };

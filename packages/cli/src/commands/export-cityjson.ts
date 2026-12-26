@@ -18,7 +18,7 @@ import { exportCityJson as runCityJsonExport, cityJsonRefusalReason } from '@ifc
 import { getFlag, hasFlag, fatal, writeOutput } from '../output.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 
-export async function exportCityJson(format: 'cityjson' | 'cityjsonseq', args: string[], store: IfcDataStore): Promise<void> {
+export async function exportCityJsonBytes(format: 'cityjson' | 'cityjsonseq', args: string[], bytes: Uint8Array): Promise<void> {
   const scaleFlag = getFlag(args, '--scale');
   if (scaleFlag === undefined && hasFlag(args, '--scale')) {
     fatal('--scale needs a value: a grid step in output units, greater than 0 and at most 1 (default 0.001).');
@@ -27,8 +27,7 @@ export async function exportCityJson(format: 'cityjson' | 'cityjsonseq', args: s
   if (scale !== undefined && !(Number.isFinite(scale) && scale > 0 && scale <= 1)) {
     fatal(`Invalid --scale "${scaleFlag}": a grid step in output units, greater than 0 and at most 1 (default 0.001).`);
   }
-  if (store.source.byteLength === 0) throw new Error('Export: the parsed model kept no source bytes');
-  const bytes = store.source.materialize();
+  if (bytes.byteLength === 0) throw new Error('Export: the parsed model kept no source bytes');
   let result;
   try {
     // The writer is in the separate export payload, loaded on first use.
@@ -48,4 +47,9 @@ export async function exportCityJson(format: 'cityjson' | 'cityjsonseq', args: s
     `CityJSON: ${result.buildings} building(s), ${result.cityObjects} city objects, ${result.vertices} vertices, ` +
       `${result.referenceSystem ?? 'local coordinates (no reference system)'}\n`,
   );
+}
+
+export async function exportCityJson(format: 'cityjson' | 'cityjsonseq', args: string[], store: IfcDataStore): Promise<void> {
+  if (store.source.byteLength === 0) throw new Error('Export: the parsed model kept no source bytes');
+  await exportCityJsonBytes(format, args, store.source.materialize());
 }

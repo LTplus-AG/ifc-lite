@@ -21,11 +21,11 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { stringToEntityRef, type EntityRef } from '@/store/types';
 import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { resolveFieldCell, resolveFieldColumnUnit } from '@/lib/charts/element-field-units';
-import { extractProjectUnits, type ProjectUnits } from '@ifc-lite/parser';
+import { effectiveStoreyResolver, extractProjectUnits, type ProjectUnits } from '@ifc-lite/parser';
 import type { ColumnDefinition } from '@ifc-lite/lists';
 import { resolveListColumnUnits } from '@/lib/units/list-column-units';
 import { effectiveChartEntities } from './effective-elements';
-import { effectiveStoreyId } from '@/lib/effective-storey';
+import { effectiveSpatialContext } from '@/lib/effective-storey';
 import { effectiveAttribute } from '@/lib/document/effective-binding-fields';
 
 type ModelsState = Pick<ViewerState, 'models' | 'activeModelId' | 'pinboardEntities' | 'mutationViews' | 'mutationVersion' | 'unitDisplayOverrides'>;
@@ -118,6 +118,8 @@ export function buildElementsDataset(
     const reader = resolvedFields.length > 0 ? createElementFieldReader(store, state.mutationViews.get(modelId), resolvedFields) : undefined;
     const mutationView = state.mutationViews.get(modelId);
     const bindingModel = { id: modelId, name: model.name ?? modelId, store, view: mutationView };
+    // Build parent maps on the first included row of this synchronous scan.
+    let resolveStorey: ReturnType<typeof effectiveStoreyResolver> | undefined;
     models.push({
       store: mutationView?.hasChanges()
         ? { entities: effectiveChartEntities(store, mutationView), spatialHierarchy: store.spatialHierarchy }
@@ -126,7 +128,8 @@ export function buildElementsDataset(
       name: model.name ?? modelId,
       ...(mutationView?.hasPendingChanges() ? {
         storeyName: (expressId: number) => {
-          const storeyId = effectiveStoreyId(store, mutationView, expressId);
+          resolveStorey ??= effectiveStoreyResolver(store, effectiveSpatialContext(store, mutationView));
+          const storeyId = resolveStorey(expressId);
           return storeyId ? effectiveAttribute(bindingModel, storeyId, 'Name') : '';
         },
       } : {}),

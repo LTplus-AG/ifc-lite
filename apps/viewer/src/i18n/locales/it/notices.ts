@@ -145,6 +145,7 @@ export const noticesIt = {
   'notices.export.quantityReason.unreadable': 'il modello non ha un valore leggibile per essa',
   'notices.export.quantityReason.notWritable': 'il nome o il valore non può essere salvato in IFCX',
   'notices.export.propertiesLeftOut': { one: 'Non è stato possibile scrivere {count} proprietà a causa della sua unità o del suo valore ({names})', many: 'Non è stato possibile scrivere {count} proprietà a causa delle loro unità o dei loro valori ({names})', other: 'Non è stato possibile scrivere {count} proprietà a causa delle loro unità o dei loro valori ({names})' },
+  'notices.export.serverLengthUnitNote': 'Il server non invia le unità impostate sui singoli valori, quindi una lunghezza con una propria unità può essere esportata in modo errato; aprire il file direttamente evita questo problema',
   'notices.export.lostLags': { one: '{count} dipendenza è stata esportata senza il suo ritardo, illeggibile nel file di origine', many: '{count} dipendenze sono state esportate senza il loro ritardo, illeggibile nel file di origine', other: '{count} dipendenze sono state esportate senza il loro ritardo, illeggibile nel file di origine' },
   'notices.export.scheduleNotInIfc2x3': 'Le modifiche al programma non vengono esportate, perché un programma non può essere scritto in un file IFC2X3.',
   'notices.export.scheduleDatesFromIfc2x3': 'Le modifiche al programma non vengono esportate, perché le date del programma IFC2X3 andrebbero perse.',

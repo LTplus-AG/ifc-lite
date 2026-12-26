@@ -7,13 +7,9 @@
  * same order as the full walk, without visiting records that are not objects.
  */
 
-import { sourceEntityClasses } from '@ifc-lite/data';
+import { iterateEffectiveEntities, sourceEntityClasses } from '@ifc-lite/data';
 import { isQueryableObjectType, type IfcDataStore } from '@ifc-lite/parser';
-import {
-  iterateEffectiveEntityIds,
-  type EffectiveEntityId,
-  type MutablePropertyView,
-} from '@ifc-lite/mutations';
+import type { EffectiveEntityId, MutablePropertyView } from '@ifc-lite/mutations';
 import type { QueryDescriptor } from '../index.js';
 
 const PRODUCT_TYPE_CACHE = new Map<string, boolean>();
@@ -66,20 +62,20 @@ function* filterProducts(iter: IterableIterator<EffectiveEntityId>): IterableIte
 /**
  * Iterate effective candidate entities matching `requested` types (or all
  * queryable object types when `requested` is `null`), in the order and with
- * the membership of `iterateEffectiveEntityIds`.
+ * the membership of `iterateEffectiveEntities`.
  */
 export function iterateQueryCandidates(
   store: IfcDataStore,
   view: MutablePropertyView | null,
   requested: readonly string[] | null,
 ): IterableIterator<EffectiveEntityId> {
-  if (requested !== null) return iterateEffectiveEntityIds(store, view, requested);
+  if (requested !== null) return iterateEffectiveEntities(store, view, requested);
   // Walk everything where the classes alone do not say which records count and
   // where: a store that is not STEP has no class buckets, and a retyped record
   // keeps the place of its original class.
   // @raw-entity-enumeration-ok size check distinguishes STEP type-bucket stores from tabular stores
   if (store.entityIndex.byType.size === 0 || (view?.getTypeMutations?.().size ?? 0) > 0) {
-    return filterProducts(iterateEffectiveEntityIds(store, view, undefined));
+    return filterProducts(iterateEffectiveEntities(store, view, undefined));
   }
   const productTypes = new Set<string>();
   const addType = (type: string): void => {
@@ -90,5 +86,5 @@ export function iterateQueryCandidates(
     for (const created of view.readNewEntityKinds?.() ?? view.getNewEntities()) addType(created.type);
   }
   if (productTypes.size === 0) return [][Symbol.iterator]();
-  return iterateEffectiveEntityIds(store, view, [...productTypes]);
+  return iterateEffectiveEntities(store, view, [...productTypes]);
 }

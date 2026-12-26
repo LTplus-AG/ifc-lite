@@ -92,7 +92,12 @@ export class Ifc5QuantityUnits {
 
   private length(): number | null {
     const scale = this.now(LENGTH);
-    return scale === undefined ? (this.source ? 1 : this.store.lengthUnitScale ?? 1) : scale;
+    if (scale !== undefined) return scale;
+    if (this.source) return 1;
+    // @raw-entity-enumeration-ok count source IfcProject records on a sourceless tabular store to detect multi-project ambiguity
+    const multiProject = this.store.sourceKind === 'tabular' && (this.store.entityIndex?.byType.get('IFCPROJECT')?.length ?? 0) > 1;
+    if (this.store.lengthUnitUnknown || multiProject) return null;
+    return this.store.lengthUnitScale ?? 1;
   }
 
   private isChanged(si: SiUnit): boolean {
@@ -121,6 +126,10 @@ export class Ifc5QuantityUnits {
     if (own !== undefined || origin === 'entered') return own === undefined ? 1 : own;
     // Without a unit of its own, an area or a volume of the file is in powers of the length unit, which may be the unreadable one.
     const length = this.length();
-    return length === null ? null : length ** si.lengthPower;
+    if (length === null) return null;
+    // A tabular store without STEP bytes (server-opened model) knows at most its length scale, not whether the file
+    // declared m²/m³ separately, so when length !== 1 a file area or volume without its own unit is unknown (#15311).
+    if (!this.source && this.store.sourceKind === 'tabular' && length !== 1) return null;
+    return length ** si.lengthPower;
   }
 }

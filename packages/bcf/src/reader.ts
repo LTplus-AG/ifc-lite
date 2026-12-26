@@ -17,7 +17,9 @@ import type {
   BCFVersion,
   BCFExtensions,
 } from './types.js';
-import { discoverTopicMarkupPaths, findArchiveEntry, normalizeEntrySeparators, resolveArchiveRoot } from './reader-archive-root.js';
+import {
+  discoverTopicMarkupPaths, findArchiveEntry, indexTopicViewpointPaths, normalizeEntrySeparators, resolveArchiveRoot,
+} from './reader-archive-root.js';
 import { createWarningReporter, reportVersionWarning, type ReportWarning } from './reader-warning.js';
 import {
   MAX_BCF_ARCHIVE_BYTES,
@@ -164,11 +166,12 @@ async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' 
   // Match at any depth so zipped project folders are read. Deduplicate on
   // parsed Guid below when two folders refer to the same topic (#3960).
   const topicFolders = discoverTopicMarkupPaths(zip, root, warn);
+  const viewpointPaths = indexTopicViewpointPaths(zip, topicFolders.keys());
 
   // Parse each topic
   for (const [topicGuid, markupPath] of topicFolders) {
     try {
-      const topic = await readTopic(zip, topicGuid, markupPath, budget, versionId, warn);
+      const topic = await readTopic(zip, topicGuid, markupPath, viewpointPaths.get(topicGuid) ?? [], budget, versionId, warn);
       if (topic) {
         // A second topic folder whose internal Topic/@Guid collides with one
         // already parsed must not silently overwrite it in the map -- that
@@ -198,7 +201,10 @@ async function readTopics(zip: JSZip, budget: ExpansionBudget, versionId: '2.1' 
 /**
  * Read a single topic from the BCF archive
  */
-async function readTopic(zip: JSZip, topicFolder: string, markupPath: string, budget: ExpansionBudget, versionId: '2.1' | '3.0', warn: ReportWarning): Promise<BCFTopic | null> {
+async function readTopic(
+  zip: JSZip, topicFolder: string, markupPath: string, viewpointPaths: readonly string[],
+  budget: ExpansionBudget, versionId: '2.1' | '3.0', warn: ReportWarning,
+): Promise<BCFTopic | null> {
   const markupFile = zip.file(markupPath);
   if (!markupFile) {
     return null;
@@ -266,7 +272,7 @@ async function readTopic(zip: JSZip, topicFolder: string, markupPath: string, bu
   const comments = parseComments(markupContent);
 
   // Parse viewpoints
-  const viewpoints = await parseViewpoints(zip, topicFolder, markupContent, budget, versionId, warn);
+  const viewpoints = await parseViewpoints(zip, topicFolder, viewpointPaths, markupContent, budget, versionId, warn);
 
   return {
     guid,

@@ -10,7 +10,8 @@ import { mergeCompoundRecords, mergeJournals, recordedPositions } from './merge-
 import { assertCompatible } from './merge-conflicts.js';
 import { anchorRemovedRows } from './merge-removed-rows.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
-import { attributeKey, propertyKey, quantityKey, type Mutation } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
+import { attributeKey, type Mutation } from './types.js';
 
 function mapUnion<K, V>(lower: Map<K, V>, preferred: Map<K, V>): Map<K, V> {
   return new Map([...lower, ...preferred]);
@@ -121,11 +122,11 @@ function shadows(state: OverlaySnapshot, mutation: Mutation): boolean {
     case 'CREATE_PROPERTY':
     case 'UPDATE_PROPERTY':
     case 'DELETE_PROPERTY':
-      return state.propertyMutations.has(propertyKey(...target));
+      return state.propertyMutations.has(overlayRowKey(...target));
     case 'CREATE_QUANTITY':
     case 'UPDATE_QUANTITY':
     case 'DELETE_QUANTITY':
-      return state.quantityMutations.has(quantityKey(...target));
+      return state.quantityMutations.has(overlayRowKey(...target));
     default:
       return false;
   }

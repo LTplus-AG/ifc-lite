@@ -6,6 +6,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds3D } from '../../utils/localParsingUtils.js';
+import type { LandXmlPipeProblem, LandXmlWarning } from './landXmlWarnings.js';
 import type { LandXmlPipe, LandXmlPipeNetworkDocument, LandXmlPipePart, LandXmlPipePosition, LandXmlPipeStructure } from './landXmlSemantics.js';
 
 const SIDES = 10;
@@ -15,9 +16,9 @@ const MAX_PIPE_WARNINGS = 1_000;
 interface Point { x: number; y: number; z: number }
 interface CrossSection { points: Array<readonly [number, number]> }
 export interface PipeComponent { mesh: MeshData; bounds: Bounds3D; sourceId: string; name: string }
-export interface PipeGeometryResult { components: PipeComponent[]; warnings: string[] }
+export interface PipeGeometryResult { components: PipeComponent[]; warnings: LandXmlWarning[] }
 
-function isPoint(value: Point | string | null): value is Point {
+function isPoint(value: Point | LandXmlPipeProblem | null): value is Point {
   return typeof value === 'object' && value !== null;
 }
 
@@ -27,29 +28,29 @@ function point(position: LandXmlPipePosition, elevation = position.elevation?.me
     : { x: position.eastingMeters, y: elevation, z: -position.northingMeters };
 }
 
-function section(part: LandXmlPipePart): CrossSection | string {
-  const ellipse = (width: number, height: number): CrossSection | string => {
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 'cross-section dimensions must be positive finite metres';
+function section(part: LandXmlPipePart): CrossSection | LandXmlPipeProblem {
+  const ellipse = (width: number, height: number): CrossSection | LandXmlPipeProblem => {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 'dimensions';
     return { points: Array.from({ length: SIDES }, (_, side) => [width * Math.cos(side * Math.PI * 2 / SIDES) / 2, height * Math.sin(side * Math.PI * 2 / SIDES) / 2] as const) };
   };
-  if (part.kind === 'circular') return part.diameter ? ellipse(part.diameter.meters, part.diameter.meters) : 'Circular pipe is missing diameter';
-  if (part.kind === 'elliptical') return part.span && part.height ? ellipse(part.span.meters, part.height.meters) : 'Elliptical pipe is missing span or height';
+  if (part.kind === 'circular') return part.diameter ? ellipse(part.diameter.meters, part.diameter.meters) : 'noDiameter';
+  if (part.kind === 'elliptical') return part.span && part.height ? ellipse(part.span.meters, part.height.meters) : 'noEllipse';
   if (part.kind === 'rectangular') {
-    if (!part.width || !part.height) return 'Rectangular pipe is missing width or height';
+    if (!part.width || !part.height) return 'noRectangle';
     const width = part.width.meters, height = part.height.meters;
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 'cross-section dimensions must be positive finite metres';
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 'dimensions';
     return { points: [[-width / 2, -height / 2], [width / 2, -height / 2], [width / 2, height / 2], [-width / 2, height / 2]] };
   }
-  return 'Egg pipe cross-section is retained but not rendered';
+  return 'egg';
 }
 
-function endpoint(structure: LandXmlPipeStructure | undefined, pipe: LandXmlPipe): Point | string | null {
+function endpoint(structure: LandXmlPipeStructure | undefined, pipe: LandXmlPipe): Point | LandXmlPipeProblem | null {
   if (!structure) return null;
   const inverts = structure.inverts.filter((candidate) => candidate.pipeSourceId === pipe.sourceId);
   if (inverts.length > 1) {
     const elevation = inverts[0]!.elevation.meters;
     if (!inverts.every((candidate) => Math.abs(candidate.elevation.meters - elevation) <= 1e-9)) {
-      return 'endpoint has conflicting authored Invert elevations';
+      return 'inverts';
     }
   }
   return point(structure.center, inverts[0]?.elevation.meters);
@@ -111,7 +112,7 @@ function meshForRoute(route: Point[], shape: CrossSection, expressId: number): {
  * source-ordered results through the compatibility wrapper below.
  */
 export class LandXmlPipeComponentCursor {
-  readonly warnings: string[] = [];
+  readonly warnings: LandXmlWarning[] = [];
   private readonly refusals = new Map<string, string>();
   private networkIndex = 0;
   private pipeIndex = 0;
@@ -142,13 +143,13 @@ export class LandXmlPipeComponentCursor {
       if (this.structures === null) this.structures = new Map(network.structures.map((structure) => [structure.sourceId, structure]));
       while (this.pipeIndex < network.pipes.length) {
         if (this.emitted >= this.maxMeshes) {
-          this.warnings.push(`Stopped LandXML pipe rendering after ${this.maxMeshes} meshes; additional pipe meshes were omitted`);
+          this.warnings.push({ kind: 'pipeLimit', limit: this.maxMeshes });
           this.stopped = true;
           return null;
         }
         const pipe = network.pipes[this.pipeIndex++]!;
         const refusal = this.refusals.get(pipe.sourceId);
-        if (refusal) { this.refuse(pipe, `source semantic refusal: ${refusal}`); continue; }
+        if (refusal) { this.refuse(pipe, { source: refusal }); continue; }
         const shape = section(pipe.part);
         if (typeof shape === 'string') { this.refuse(pipe, shape); continue; }
         const start = endpoint(this.structures.get(pipe.connectivity.startStructureSourceId), pipe);
@@ -157,11 +158,11 @@ export class LandXmlPipeComponentCursor {
         const endpointError = typeof start === 'string' ? start : typeof end === 'string' ? end : null;
         if (endpointError) { this.refuse(pipe, endpointError); continue; }
         if (!isPoint(start) || !isPoint(end) || (pipe.geometry.kind === 'pass_through' && !passThrough)) {
-          this.refuse(pipe, 'route requires finite northing, easting, and elevation at every endpoint and pass-through Center');
+          this.refuse(pipe, 'route');
           continue;
         }
         const built = meshForRoute(passThrough ? [start, passThrough, end] : [start, end], shape, this.firstExpressId + this.emitted);
-        if (built === null) { this.refuse(pipe, 'route segments must have non-zero finite length'); continue; }
+        if (built === null) { this.refuse(pipe, 'length'); continue; }
         this.emitted++;
         return { ...built, sourceId: pipe.sourceId, name: pipe.name };
       }
@@ -173,9 +174,9 @@ export class LandXmlPipeComponentCursor {
     return null;
   }
 
-  private refuse(pipe: LandXmlPipe, reason: string): void {
+  private refuse(pipe: LandXmlPipe, problem: LandXmlPipeProblem | { source: string }): void {
     if (this.warnings.length < MAX_PIPE_WARNINGS - 1) {
-      this.warnings.push(`Skipped LandXML pipe ${pipe.name} (${pipe.sourceId}): ${reason}`);
+      this.warnings.push({ kind: 'pipe', name: pipe.name, id: pipe.sourceId, problem });
     }
   }
 }

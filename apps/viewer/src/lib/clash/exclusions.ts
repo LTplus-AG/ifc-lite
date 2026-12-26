@@ -177,6 +177,38 @@ export interface ClashExclusionOutcome {
   suppressed: number;
 }
 
+/**
+ * The rules by what they match on, so a clash looks its rules up instead of
+ * being tested against every one. Local to one pass, so an edited rule can
+ * never meet a stale index. Must agree with {@link exclusionMatches}, the
+ * definition for a single rule.
+ */
+function indexExclusionRules(
+  rules: readonly ClashExclusionRule[],
+): (a: ClashElementRef, b: ClashElementRef) => ClashExclusionRule[] {
+  const typeAny = new Map<string, ClashExclusionRule[]>();
+  const typePair = new Map<string, ClashExclusionRule[]>();
+  const elementPair = new Map<string, ClashExclusionRule[]>();
+  for (const rule of rules) {
+    const [index, key] = rule.kind === 'typeAny' ? [typeAny, rule.a] as const
+      : [rule.kind === 'typePair' ? typePair : elementPair, pairKey(rule.a, rule.b)] as const;
+    const sameKey = index.get(key);
+    if (sameKey) sameKey.push(rule);
+    else index.set(key, [rule]);
+  }
+  return (a, b) => {
+    const matches: ClashExclusionRule[] = [];
+    const add = (found: ClashExclusionRule[] = []) => { for (const rule of found) matches.push(rule); };
+    if (typeAny.size > 0) {
+      add(typeAny.get(a.tag));
+      if (b.tag !== a.tag) add(typeAny.get(b.tag));
+    }
+    if (typePair.size > 0) add(typePair.get(pairKey(a.tag, b.tag)));
+    if (elementPair.size > 0) add(elementPair.get(pairKey(clashElementIdentity(a), clashElementIdentity(b))));
+    return matches;
+  };
+}
+
 /** Filter a result through the user's exclusion rules and report each rule's reach. */
 export function applyClashExclusions(
   result: ClashResult | null,
@@ -186,12 +218,12 @@ export function applyClashExclusions(
   for (const rule of rules) counts.set(rule.id, 0);
   if (!result) return { result: null, counts, suppressed: 0 };
 
+  const matchingRules = indexExclusionRules(rules);
   const kept: Clash[] = [];
   let suppressed = 0;
   for (const clash of result.clashes) {
     let drop = false;
-    for (const rule of rules) {
-      if (!exclusionMatches(rule, clash.a, clash.b)) continue;
+    for (const rule of matchingRules(clash.a, clash.b)) {
       counts.set(rule.id, (counts.get(rule.id) ?? 0) + 1);
       if (rule.enabled) drop = true;
     }

@@ -17,7 +17,8 @@ import { collectSpatialAncestors } from '@ifc-lite/data';
 import { numericOpMatches } from '../filter/filter-ops.js';
 import { evaluateFilterGroupsFederated } from '../filter/filter-evaluate-groups.js';
 import type { FilteredElement, EvaluatorModel } from '../filter/filter-evaluate.js';
-import { readSubjectWhole } from '../filter/read-subject.js';
+import { readSubjectWholeWithCache } from '../filter/read-subject.js';
+import type { RunCache } from './run-cache.js';
 import { memberPathLabel } from '../filter/subject-read-options.js';
 import type { Subject, UniqueRequirement, AggregateRequirement } from '../rule-set/rule-set.js';
 import { OP_LABEL, type ValidationOpts } from './rule-engine-requirements.js';
@@ -97,6 +98,7 @@ export async function checkUnique(
   ruleIndex: number,
   signal: AbortSignal | undefined,
   onProgress: ((p: RuleEngineProgress) => void) | undefined,
+  runCache?: RunCache,
 ): Promise<SetCheckOutcome> {
   const label = `unique(${describeSubject(requirement.subject)})`;
   const perModel = requirement.scope === 'perModel';
@@ -108,7 +110,7 @@ export async function checkUnique(
     const el = applicable[i];
     const store = storesById.get(el.modelId);
     if (store) {
-      const subject = readSubjectWhole(requirement.subject, { store, expressId: el.expressId });
+      const subject = readSubjectWholeWithCache(requirement.subject, { store, expressId: el.expressId }, runCache, el.ifcType);
       if (!subject.present) {
         entityResults.push(baseRow(el, false, {
           requirement: { id: requirementId, label, optionality: 'required' },
@@ -206,6 +208,7 @@ function groupKeysOf(
   el: FilteredElement,
   store: IfcDataStore,
   caseSensitive: boolean,
+  runCache?: RunCache,
 ): { key: string; label: string }[] {
   if (!requirement.groupBy) return [{ key: '*', label: '' }];
   if (requirement.groupBy.subject.kind === 'parent') {
@@ -213,7 +216,7 @@ function groupKeysOf(
     if (parentId === undefined) return [];
     return [{ key: `${el.modelId}:${parentId}`, label: store.entities.getName(parentId) }];
   }
-  const subject = readSubjectWhole(requirement.groupBy.subject, { store, expressId: el.expressId });
+  const subject = readSubjectWholeWithCache(requirement.groupBy.subject, { store, expressId: el.expressId }, runCache, el.ifcType);
   if (!subject.present) return [];
   const out: { key: string; label: string }[] = [];
   const seen = new Set<string>();
@@ -238,6 +241,7 @@ async function seedUniverse(
   storesById: ReadonlyMap<string, IfcDataStore>,
   caseSensitive: boolean,
   groups: Map<string, Accumulator>,
+  runCache?: RunCache,
 ): Promise<void> {
   const universe = requirement.groupBy?.universe;
   if (!universe) return;
@@ -251,7 +255,7 @@ async function seedUniverse(
       continue;
     }
     if (!requirement.groupBy) continue;
-    const subject = readSubjectWhole(requirement.groupBy.subject, { store, expressId: uel.expressId });
+    const subject = readSubjectWholeWithCache(requirement.groupBy.subject, { store, expressId: uel.expressId }, runCache, uel.ifcType);
     for (const raw of subject.values) {
       const s = String(raw);
       if (s.trim().length === 0) continue;
@@ -271,10 +275,11 @@ export async function checkAggregate(
   ruleIndex: number,
   signal: AbortSignal | undefined,
   onProgress: ((p: RuleEngineProgress) => void) | undefined,
+  runCache?: RunCache,
 ): Promise<SetCheckOutcome> {
   const label = `${requirement.fn}(${requirement.subject ? describeSubject(requirement.subject) : ''})`;
   const groups = new Map<string, Accumulator>();
-  await seedUniverse(requirement, models, storesById, opts.caseSensitive, groups);
+  await seedUniverse(requirement, models, storesById, opts.caseSensitive, groups, runCache);
 
   const entityResults: EntityResult[] = [];
   const excludedRow = (el: FilteredElement, reason: FailureReasonCode): EntityResult => baseRow(el, false, {
@@ -292,7 +297,7 @@ export async function checkAggregate(
     const el = applicable[i];
     const store = storesById.get(el.modelId);
     if (store) {
-      const groupKeys = groupKeysOf(requirement, el, store, opts.caseSensitive);
+      const groupKeys = groupKeysOf(requirement, el, store, opts.caseSensitive, runCache);
       if (groupKeys.length > 0) {
         if (requirement.fn === 'count') {
           for (const gk of groupKeys) {
@@ -301,7 +306,7 @@ export async function checkAggregate(
             acc.count++;
           }
         } else {
-          const subject = readSubjectWhole(requirement.subject!, { store, expressId: el.expressId });
+          const subject = readSubjectWholeWithCache(requirement.subject!, { store, expressId: el.expressId }, runCache, el.ifcType);
           const nums = subject.present ? subject.values.map(Number).filter(Number.isFinite) : [];
           const reason: FailureReasonCode | undefined = !subject.present ? 'absent' : nums.length === 0 ? 'notNumeric' : undefined;
           for (const gk of groupKeys) {

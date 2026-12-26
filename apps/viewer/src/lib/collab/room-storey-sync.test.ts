@@ -1000,7 +1000,7 @@ describe('#15103 shared room storey sync', () => {
     const { session, authorView } = await startAuthorRoom(authorStore);
     const peerDoc = collab.createCollabDoc();
     syncDocs(session.doc, peerDoc);
-    const { rejected, detach } = attachStepPeer(peerDoc, peerStore);
+    const { peerView, rejected, detach } = attachStepPeer(peerDoc, peerStore);
 
     try {
       const editor = new StoreEditor(authorStore, authorView);
@@ -1026,6 +1026,36 @@ describe('#15103 shared room storey sync', () => {
 
       syncDocs(session.doc, peerDoc);
       assert.deepEqual(rejected, [], 'STEP peer accepts materialized IfcTrimmedCurve and trim points cleanly');
+      const point1 = { 'ifc-lite::entityPath': p1Path }, point2 = { 'ifc-lite::entityPath': p2Path };
+      const firstParameter = ['IFCPARAMETERVALUE', 0.25], secondParameter = ['IFCPARAMETERVALUE', 1.5];
+      collab.setAttribute(session.doc, curvePath, 'bsi::ifc::prop::Trim1', [point1, firstParameter]);
+      syncDocs(session.doc, peerDoc);
+      assert.deepEqual(rejected, []);
+      const original = await roundTripStep(peerStore, peerView);
+      assert.deepEqual(original.getEntity(23)?.attributes.slice(1, 3), [
+        [20, firstParameter], [21, secondParameter],
+      ], 'the changed mixed trim and its reference reach the exported IFC');
+
+      collab.setAttribute(session.doc, curvePath, 'bsi::ifc::prop::Trim1', [{ 'ifc-lite::entityPath': p1Path }]);
+      collab.setAttribute(session.doc, curvePath, 'bsi::ifc::prop::Trim2', [['IFCPARAMETERVALUE', 1.5]]);
+      syncDocs(session.doc, peerDoc);
+      assert.deepEqual(rejected, []);
+      const next = await roundTripStep(peerStore, peerView);
+      assert.deepEqual(next.getEntity(23)?.attributes.slice(1, 3), [[20], [['IFCPARAMETERVALUE', 1.5]]]);
+
+      const circlePath = pathForEntity(authorStore, 22);
+      assert.ok(circlePath);
+      for (const invalid of [
+        [], [point1, point2], [firstParameter, secondParameter], [point1, point2, firstParameter],
+        [{ 'ifc-lite::entityPath': circlePath }], [['IFCLABEL', 'wrong type']], '[object Object]',
+      ]) {
+        const numRejected: number = rejected.length;
+        collab.setAttribute(session.doc, curvePath, 'bsi::ifc::prop::Trim2', invalid);
+        syncDocs(session.doc, peerDoc);
+        assert.deepEqual(rejected.slice(numRejected), ['invalid IFC curve trim']);
+      }
+      const retained = await roundTripStep(peerStore, peerView);
+      assert.deepEqual(retained.getEntity(23)?.attributes[2], [['IFCPARAMETERVALUE', 1.5]]);
     } finally {
       detach();
       useViewerStore.getState().stopCollab();

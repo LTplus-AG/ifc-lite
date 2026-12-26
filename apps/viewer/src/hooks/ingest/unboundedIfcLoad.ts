@@ -11,6 +11,7 @@ import { refusalFrom, shownRefusal } from '../../lib/refusal.js';
 import { getGlobalRenderer, isGlobalRendererConfigured, subscribeGlobalRenderer } from '../../lib/renderer-ref.js';
 import { lengthUnitFailure } from '../../lib/unbounded/length-unit-refusal.js';
 import { storageFailure, storageRefusal } from '../../lib/unbounded/opfs-storage-error.js';
+import { streamingWarningText } from './streaming-warning-text.js';
 import { captureCameraPose, UnboundedPreAdmissionError } from '../../lib/unbounded/unbounded-layer-binding.js';
 import { formatSize, type UnboundedStorageCheckResult } from '../../lib/unbounded/opfs-quota-guard.js';
 import type { UnboundedDataStore } from '../../lib/unbounded/unbounded-data-store.js';
@@ -66,6 +67,7 @@ export function streamingCoordinates(min: Point, max: Point, frame: StreamingFra
 function explainOrdinaryLoad(storage: UnboundedStorageCheckResult | undefined): void {
   let message: string;
   if (!storage) message = resolve('unboundedStreaming.fallback.webgpu');
+  else if (storage.reason === 'already-open') message = resolve('unboundedStreaming.fallback.alreadyOpen');
   else if (storage.reason && storageRefusal(storage.reason).code === 'unbounded_storage_too_small') {
     message = resolve('unboundedStreaming.fallback.space', { needed: formatSize(storage.requiredBytes), available: formatSize(storage.availableBytes ?? 0) });
   } else message = resolve('unboundedStreaming.fallback.storage');
@@ -168,7 +170,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         unsubscribe = useViewerStore.subscribe(() => { if (!owns()) dispose(); });
       },
       onProgress(phase, percent) {
-        if (!published && isCurrent()) useViewerStore.getState().setProgress({ phase, percent });
+        if (!published && isCurrent()) useViewerStore.getState().setProgress({ ...phase, percent });
       },
       onUnshown(streamingUnshown) {
         if (owns()) useViewerStore.getState().updateModel(modelId, { streamingUnshown });
@@ -248,7 +250,8 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
       },
       onWarning(error) {
         if (!owns()) return;
-        if (!warned) toast.info(shownRefusal(refusalFrom(error)));
+        console.warn(`[useIfc] ${file.name}: streaming warning`, error);
+        if (!warned) toast.info(streamingWarningText(error));
         warned = true;
       },
       onError(error) {

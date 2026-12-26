@@ -19,6 +19,7 @@ import {
   extractQuantitiesOnDemand,
   extractTypeEntityOwnProperties,
   extractTypeEntityOwnQuantities,
+  getAttributeNamesAcrossSchemas,
   quantitySiScale,
   roundToScale,
   scaledPropertyValue,
@@ -34,11 +35,19 @@ import {
   describeGeometryDiff,
   type GeometryDiffDetail,
 } from './element-geometry-diff.js';
-import { cachedAttributeNames, normalizeStepToken, parseStepRecordSlots } from './step-graph.js';
+import { extractElementMaterialLabels, materialsDiffer } from './element-materials.js';
+import { normalizeStepToken, parseStepRecordSlots, refsInStepText } from './step-graph.js';
 
-const EXTRA_DIFF_ATTRS = ['OverallHeight', 'OverallWidth', 'LongName', 'Elevation'] as const;
+const SKIPPED_DIFF_ATTRS = new Set([
+  'GlobalId',
+  'OwnerHistory',
+  'ObjectPlacement',
+  'Representation',
+  'RepresentationMaps',
+  'HasPropertySets',
+]);
 
-/** True when any tracked attribute omitted from `buildFileFingerprints` changed on an otherwise unchanged element. */
+/** True when any non-skipped scalar STEP attribute changed on an otherwise unchanged element. */
 export function hasExtraTrackedAttrChange(
   baseParsed: ParsedStep,
   headParsed: ParsedStep,
@@ -49,18 +58,22 @@ export function hasExtraTrackedAttrChange(
   const bRec = baseParsed.instances.get(baseId);
   const hRec = headParsed.instances.get(headId);
   if (!bRec || !hRec) return false;
-  const names = cachedAttributeNames(ifcType);
+  const names = getAttributeNamesAcrossSchemas(ifcType);
   const bSlots = parseStepRecordSlots(bRec);
   const hSlots = parseStepRecordSlots(hRec);
-  for (const attr of EXTRA_DIFF_ATTRS) {
-    const idx = names.indexOf(attr);
-    if (idx < 0) continue;
-    if (normalizeStepToken(bSlots[idx] ?? '$') !== normalizeStepToken(hSlots[idx] ?? '$')) return true;
+  const maxLen = Math.max(bSlots.length, hSlots.length);
+  for (let idx = 2; idx < maxLen; idx++) {
+    const attrName = names[idx];
+    if (attrName && SKIPPED_DIFF_ATTRS.has(attrName)) continue;
+    const bRaw = bSlots[idx] ?? '$';
+    const hRaw = hSlots[idx] ?? '$';
+    if (refsInStepText(bRaw).length > 0 || refsInStepText(hRaw).length > 0) continue;
+    if (normalizeStepToken(bRaw) !== normalizeStepToken(hRaw)) return true;
   }
   return false;
 }
 
-export { attachStepGeometryFallback, type GeometryDiffDetail };
+export { attachStepGeometryFallback, extractElementMaterialLabels, materialsDiffer, type GeometryDiffDetail };
 
 export interface ElementSummary {
   readonly globalId: string;
@@ -104,6 +117,7 @@ export interface ElementDiffDetail {
   readonly properties: readonly PropertyChange[];
   readonly quantities: readonly QuantityChange[];
   readonly typeAssignments?: { readonly added: readonly string[]; readonly removed: readonly string[] };
+  readonly materials?: { readonly added: readonly string[]; readonly removed: readonly string[] };
   readonly classifications?: { readonly added: readonly string[]; readonly removed: readonly string[] };
   readonly containerChange?: { readonly from: string | null; readonly to: string | null };
   readonly geometry?: GeometryDiffDetail;
@@ -119,6 +133,7 @@ export interface ElementSnapshot {
   readonly propertySets: ReadonlyMap<string, ReadonlyMap<string, { readonly comparable: string; readonly display: string }>>;
   readonly quantitySets: ReadonlyMap<string, ReadonlyMap<string, number>>;
   readonly typeAssignments: readonly string[];
+  readonly materials: readonly string[];
   readonly classifications: readonly string[];
 }
 
@@ -134,8 +149,6 @@ const DISPLAY_ATTRIBUTE_ORDER = [
   'OverallWidth',
 ] as const;
 
-const TRACKED_ATTRIBUTES = new Set<string>(DISPLAY_ATTRIBUTE_ORDER);
-
 function formatScalarValue(value: unknown): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'string') return value;
@@ -146,6 +159,7 @@ function formatScalarValue(value: unknown): string {
 /** Extract a structured snapshot of one comparable entity for per-element diff reporting. */
 export function extractElementSnapshot(
   store: IfcDataStore,
+  parsed: ParsedStep,
   entity: ComparableEntity,
   units: ProjectUnits,
 ): ElementSnapshot {
@@ -158,10 +172,33 @@ export function extractElementSnapshot(
   attributes.set('Description', description);
   attributes.set('ObjectType', objectType);
 
+  const rec = parsed.instances.get(expressId);
+  const rawSlots = rec ? parseStepRecordSlots(rec) : [];
+  const schemaNames = getAttributeNamesAcrossSchemas(ifcType);
+  const refAttrNames = new Set<string>();
+  for (let idx = 0; idx < rawSlots.length; idx++) {
+    const attrName = schemaNames[idx];
+    if (attrName && refsInStepText(rawSlots[idx] ?? '').length > 0) {
+      refAttrNames.add(attrName);
+    }
+  }
+
   for (const attr of extractAllEntityAttributes(store, expressId)) {
-    if (!TRACKED_ATTRIBUTES.has(attr.name)) continue;
+    if (SKIPPED_DIFF_ATTRS.has(attr.name) || refAttrNames.has(attr.name)) continue;
     if (attributes.has(attr.name) && attributes.get(attr.name) !== null) continue;
-    attributes.set(attr.name, attr.value != null ? formatScalarValue(attr.value) : null);
+    attributes.set(attr.name, formatScalarValue(attr.value));
+  }
+
+  // Catch non-reference scalar/list STEP attributes omitted by `extractAllEntityAttributes`
+  // (for example `IfcSite.RefLatitude` / `RefLongitude` compound plane-angle tuples or
+  // schema-specific trailing attributes) so `hasExtraTrackedAttrChange` always has a detail row.
+  for (let idx = 2; idx < rawSlots.length; idx++) {
+    const attrName = schemaNames[idx] ?? `Attribute[${idx}]`;
+    if (SKIPPED_DIFF_ATTRS.has(attrName) || refAttrNames.has(attrName)) continue;
+    if (attributes.has(attrName) && attributes.get(attrName) !== null) continue;
+    const raw = (rawSlots[idx] ?? '$').trim();
+    if (!raw || raw === '$' || raw === '*' || refsInStepText(raw).length > 0) continue;
+    attributes.set(attrName, normalizeStepToken(raw));
   }
 
   const propertySets = new Map<string, Map<string, { comparable: string; display: string }>>();
@@ -200,6 +237,8 @@ export function extractElementSnapshot(
     })
     .sort();
 
+  const materials = extractElementMaterialLabels(store, expressId);
+
   const classifications = extractClassificationsOnDemand(store, expressId)
     .map(classificationLabel)
     .filter((label) => label !== '')
@@ -216,6 +255,7 @@ export function extractElementSnapshot(
     propertySets,
     quantitySets,
     typeAssignments,
+    materials,
     classifications,
   };
 }
@@ -231,7 +271,17 @@ export function diffElementSnapshots(
     : undefined;
 
   const attributes: AttributeChange[] = [];
+  const emittedAttrs = new Set<string>();
   for (const attrName of DISPLAY_ATTRIBUTE_ORDER) {
+    emittedAttrs.add(attrName);
+    const from = baseSnap.attributes.get(attrName) ?? null;
+    const to = headSnap.attributes.get(attrName) ?? null;
+    if (from !== to) attributes.push({ name: attrName, from, to });
+  }
+  const extraAttrs = [...new Set([...baseSnap.attributes.keys(), ...headSnap.attributes.keys()])]
+    .filter((name) => !emittedAttrs.has(name))
+    .sort();
+  for (const attrName of extraAttrs) {
     const from = baseSnap.attributes.get(attrName) ?? null;
     const to = headSnap.attributes.get(attrName) ?? null;
     if (from !== to) attributes.push({ name: attrName, from, to });
@@ -283,6 +333,14 @@ export function diffElementSnapshots(
     ? { added: addedTypes, removed: removedTypes }
     : undefined;
 
+  const bMats = new Set(baseSnap.materials);
+  const hMats = new Set(headSnap.materials);
+  const addedMats = headSnap.materials.filter((m) => !bMats.has(m));
+  const removedMats = baseSnap.materials.filter((m) => !hMats.has(m));
+  const materials = addedMats.length > 0 || removedMats.length > 0
+    ? { added: addedMats, removed: removedMats }
+    : undefined;
+
   const bClasses = new Set(baseSnap.classifications);
   const hClasses = new Set(headSnap.classifications);
   const addedClasses = headSnap.classifications.filter((c) => !bClasses.has(c));
@@ -308,6 +366,7 @@ export function diffElementSnapshots(
     properties,
     quantities,
     typeAssignments,
+    materials,
     classifications,
     containerChange,
     geometry: describeGeometryDiff(entry),

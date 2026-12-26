@@ -5,6 +5,9 @@ use crate::plan::index::FileIndex;
 use super::resolve_deletes;
 use crate::plan::test_fixtures::{gid, project_aggregates_one_building, wall_with_own_pset};
 
+#[path = "delete/unhost_tests.rs"]
+mod unhost;
+
 #[test]
 fn deleting_a_wall_removes_its_unshared_pset_via_the_rel() {
     for schema in ["IFC2X3", "IFC4", "IFC4X3"] {

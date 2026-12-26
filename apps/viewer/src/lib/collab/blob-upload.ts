@@ -14,6 +14,7 @@
  */
 
 import type { BlobStore } from '@ifc-lite/collab';
+import { collabNotice } from './collab-notices';
 
 export const DEFAULT_UPLOAD_RETRIES = 2;
 export const DEFAULT_UPLOAD_RETRY_DELAYS_MS = [150, 600] as const;
@@ -78,12 +79,12 @@ export async function putBlobWithRetry(
 /** Validate a sidecar before its hash becomes a durable room reference. */
 export function assertPortableSourceSize(bytes: Uint8Array, maxBytes: number): void {
   if (bytes.byteLength > maxBytes) {
-    throw new Error('The portable IFC source exceeds the 96 MiB room-source limit. Export it locally or share a smaller model.');
+    throw new Error(collabNotice.sourceTooLarge());
   }
 }
 
 export function assertPortableSourceHash(hash: string): void {
   if (!/^[0-9a-f]{32}$/.test(hash)) {
-    throw new Error('The room blob store returned an invalid portable IFC source hash.');
+    throw new Error(collabNotice.roomSourceHashInvalid());
   }
 }

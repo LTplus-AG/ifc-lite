@@ -17,8 +17,10 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { getAttributeNamesForSchema, getRawNamedAttributes, normalizeIfcTypeName, resolveEffectiveEntityRecord } from '@ifc-lite/parser';
 import { PropertyValueType, RelationshipType, roundedPropertyValue, type Property, type PropertySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { findPropertyInSets } from '@ifc-lite/query';
+import { findPropertyInSets, legacyQuantitySetName } from '@ifc-lite/query';
+import { MAX_NAMED_SET_READ_NAMES } from '@ifc-lite/lists';
 import { createListDataProvider } from '@/lib/lists/adapter';
+import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { createElementAttributeSchema } from './element-field-schema';
 import { createElementFamilyReader } from './element-field-families';
 import {
@@ -49,6 +51,8 @@ export type ResolvedElementFieldValue = NormalizedElementFieldValue & { unit?: s
 export interface ElementFieldReader {
   read(expressId: number, binding: ElementFieldBinding): CellValue;
   readResolved(expressId: number, binding: ElementFieldBinding): ResolvedElementFieldValue;
+  /** Call for the fields of one dataset row in order, marking its final field. */
+  readRowField(expressId: number, binding: ElementFieldBinding, last: boolean): ResolvedElementFieldValue;
   /** The value shapes these elements expose, mergeable across chunks and models. */
   observe(expressIds: readonly number[]): ElementFieldObservations;
   /** `catalogFromObservations(observe(ids))` — one model's catalog. */
@@ -57,14 +61,44 @@ export interface ElementFieldReader {
 
 const UNSUPPORTED: ResolvedElementFieldValue = { value: null, status: 'unsupported' };
 
+function limitNamedReads<T>(read: (id: number, name: string) => T[] | undefined, names: Set<string>) {
+  if (names.size > MAX_NAMED_SET_READ_NAMES) return undefined;
+  return (id: number, name: string): T[] | undefined => {
+    if (names.size <= MAX_NAMED_SET_READ_NAMES) names.add(name);
+    return names.size <= MAX_NAMED_SET_READ_NAMES ? read(id, name) : undefined;
+  };
+}
+
 /** Cached model-local reader. Recreate it when the store or mutation revision changes. */
-export function createElementFieldReader(store: IfcDataStore, mutationView?: MutablePropertyView): ElementFieldReader {
+export function createElementFieldReader(
+  store: IfcDataStore,
+  mutationView?: MutablePropertyView,
+  fields: readonly ElementFieldBinding[] = [],
+): ElementFieldReader {
   const provider = createListDataProvider(store, '', undefined, mutationView);
   // Live quantities supply values; unchanged explicit units come from the
   // native source provider, before numeric overlays discard that metadata (#7210).
   const sourceProvider = mutationView ? createListDataProvider(store) : provider;
   const schema = createElementAttributeSchema(store);
-  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView);
+  const named = mutationView ? undefined : createNamedSourceSetReader(store);
+  const propertyNames = new Set<string>();
+  const quantityNames = new Set<string>();
+  for (const field of fields) {
+    if (field.kind === 'property') propertyNames.add(field.psetName);
+    if (field.kind === 'quantity') quantityNames.add(field.qsetName);
+  }
+  const readProperties = named && limitNamedReads((id, name) => named.propertySets?.(id, name), propertyNames);
+  const quantityQueries = new Map<string, string | ((setName: string) => boolean)>();
+  const readQuantities = named && limitNamedReads((id, name) => {
+    let query = quantityQueries.get(name);
+    if (query === undefined) {
+      const legacy = legacyQuantitySetName(name);
+      query = legacy === undefined ? name : (candidate: string) => candidate === name || candidate === legacy;
+      quantityQueries.set(name, query);
+    }
+    return named.quantitySets?.(id, query);
+  }, quantityNames);
+  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView, readQuantities);
   const attributes = new Map<number, Map<string, unknown>>();
   const occurrenceSets = new Map<number, PropertySet[]>();
   const typeSets = new Map<number, PropertySet[]>();
@@ -117,6 +151,19 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
     return cached;
   };
 
+  const attributeFor = (id: number, name: string): unknown => {
+    const cached = attributes.get(id);
+    if (cached) return cached.get(name);
+    // A populated column wins over the raw STEP slot in attrsFor. Only
+    // creation or attribute edits on this entity can change that precedence.
+    const tableValue = tableAttributeValue(store, id, name);
+    if (tableValue !== undefined && tableValue !== '' && typeof store.getEntity === 'function'
+      && !mutationView?.getNewEntity(id)
+      && !mutationView?.getAttributeMutationsForEntity(id).length
+      && !mutationView?.getPositionalMutationsForEntity(id)?.size) return tableValue;
+    return attrsFor(id).get(name);
+  };
+
   const setsFor = (id: number): PropertySet[] => {
     let cached = occurrenceSets.get(id);
     if (!cached) {
@@ -153,7 +200,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
     if (mutation?.operation === 'DELETE') {
       return { name: propertyName, type: PropertyValueType.String, value: null };
     }
-    const occurrence = findPropertyInSets(setsFor(id), psetName, propertyName);
+    const occurrence = findPropertyInSets(occurrenceSets.get(id) ?? readProperties?.(id, psetName) ?? setsFor(id), psetName, propertyName);
     // A present null/empty occurrence is authoritative and suppresses type fallback.
     if (occurrence) return occurrence;
     const typeId = definingTypeId(id);
@@ -165,7 +212,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
   const readResolved = (id: number, binding: ElementFieldBinding): ResolvedElementFieldValue => {
     if (binding.kind === 'attribute') {
       const typeName = typeFor(id);
-      const raw = attrsFor(id).get(binding.attributeName);
+      const raw = attributeFor(id, binding.attributeName);
       // A reference or collection attribute is never a value, whatever its slot holds (#4833).
       if (raw !== undefined && !isScalar(typeName, binding.attributeName)) return UNSUPPORTED;
       const dataType = binding.dataType ?? schema.attributeType(typeName, binding.attributeName);
@@ -239,6 +286,14 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
   return {
     read: (id, binding) => readResolved(id, binding).value,
     readResolved,
+    readRowField: (id, binding, last) => {
+      named?.forElement(id);
+      try {
+        return readResolved(id, binding);
+      } finally {
+        if (last) named?.forElement();
+      }
+    },
     observe,
     discover: (expressIds) => catalogFromObservations(observe(expressIds)),
   };

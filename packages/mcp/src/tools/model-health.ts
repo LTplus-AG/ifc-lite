@@ -2,17 +2,61 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPackageVersion } from '@ifc-lite/data/node';
 import { filterWorstHosts, readGeometryDiagnostics } from '@ifc-lite/export';
 import { computeModelStats, foldedEntityCount, overlayFromView } from '@ifc-lite/sdk/headless';
-import { loadDeliveryRecipe, runDeliveryRecipe } from '@ifc-lite/sdk/headless/delivery';
+import { loadDeliveryRecipe, loadModelForDelivery, runDeliveryRecipe } from '@ifc-lite/sdk/headless/delivery';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
-import { resolveSafePath } from '../safe-path.js';
+import { withSafeReads } from '../safe-read.js';
 import { withIfcBytes } from './export-source.js';
 import { doorTopologyTool } from './door-topology.js';
+import type { LoadedModel, ToolContext } from '../context.js';
 import type { Tool } from './types.js';
 import { okResult, resolveModel } from './util.js';
+
+type GeometryDiagnosticsResult = NonNullable<Awaited<ReturnType<typeof readGeometryDiagnostics>>>;
+
+interface DiagnosticsCacheEntry {
+  readonly store: LoadedModel['store'];
+  readonly source: LoadedModel['store']['source'];
+  readonly rev: number;
+  readonly diagnostics: GeometryDiagnosticsResult;
+}
+
+/**
+ * Per-model geometry diagnostics cache (same WeakMap pattern as `clash.ts`).
+ * `model_diagnose_geometry` refuses models with pending edits, so cached
+ * diagnostics stay valid for the unchanged source bytes and are GC'd with the
+ * `LoadedModel` on unload/reload.
+ */
+const diagnosticsCache = new WeakMap<LoadedModel, DiagnosticsCacheEntry>();
+
+async function cachedGeometryDiagnostics(model: LoadedModel): Promise<GeometryDiagnosticsResult | null> {
+  const store = model.store;
+  const source = store.source;
+  const cacheable = source.byteLength > 0;
+  const rev = model.backend.getMutationView()?.getMutationRevision() ?? 0;
+  if (cacheable) {
+    const hit = diagnosticsCache.get(model);
+    if (hit && hit.store === store && hit.source === source && hit.rev === rev) {
+      return hit.diagnostics;
+    }
+  }
+  const diagnostics = await withIfcBytes(model, readGeometryDiagnostics);
+  if (
+    cacheable
+    && diagnostics
+    && model.store === store
+    && model.store.source === source
+    && !model.backend.hasPendingChanges()
+    && (model.backend.getMutationView()?.getMutationRevision() ?? 0) === rev
+  ) {
+    diagnosticsCache.set(model, { store, source, rev, diagnostics });
+  }
+  return diagnostics;
+}
 
 const readAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
@@ -87,13 +131,13 @@ const diagnoseGeometry: Tool = {
         throw new ToolExecutionError({ code: ToolErrorCode.ENTITY_NOT_FOUND, message: `Unknown GlobalId '${input.global_id}'.` });
       }
     }
-    const diagnostics = await withIfcBytes(model, readGeometryDiagnostics);
+    const diagnostics = await cachedGeometryDiagnostics(model);
     if (!diagnostics) {
       throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'The geometry engine returned no diagnostics for this model.' });
     }
     const worstHosts = filterWorstHosts(diagnostics.worstHosts, { productId, ifcType: input.type as string | undefined });
     return okResult(`Geometry diagnostics for ${model.name}. ${worstHosts.length} matching entries in the bounded worst-host list.`,
-      { diagnostics: { ...diagnostics, worstHosts } });
+      { diagnostics: structuredClone({ ...diagnostics, worstHosts }) });
   },
 };
 
@@ -110,11 +154,12 @@ const delivery: Tool = {
     additionalProperties: false,
   },
   outputSchema: { type: 'object', properties: { report: { type: 'object' } } },
-  async handler(input, ctx) {
-    const recipePath = await resolveSafePath(input.recipe_path, ctx, 'read');
+  handler: withSafeReads(async (input: Record<string, unknown>, ctx: ToolContext, read) => {
+    const recipePath = await read.path(input.recipe_path);
+    const readText = async (path: string) => (await read.bytes(path)).toString('utf-8');
     let recipe;
     try {
-      recipe = await loadDeliveryRecipe(recipePath);
+      recipe = await loadDeliveryRecipe(recipePath, readText);
     } catch (error) {
       throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: error instanceof Error ? error.message : String(error) });
     }
@@ -123,13 +168,14 @@ const delivery: Tool = {
     for (const paths of [recipe.resolvedModels, recipe.resolvedIds, recipe.resolvedRules]) {
       for (const [index, path] of paths.entries()) {
         ctx.signal.throwIfAborted();
-        paths[index] = await resolveSafePath(path, ctx, 'read');
+        paths[index] = await read.path(path);
       }
     }
     const version = readPackageVersion(fileURLToPath(new URL('../../package.json', import.meta.url)));
-    const report = await runDeliveryRecipe(recipe, version);
+    const load = (path: string) => loadModelForDelivery(path, async (file) => ({ bytes: await read.bytes(file), name: basename(file) }));
+    const report = await runDeliveryRecipe(recipe, version, load, readText);
     return okResult(`Delivery verdict: ${report.verdict} across ${report.models.length} model(s).`, { report });
-  },
+  }),
 };
 
 export const modelHealthTools = [modelStats, diagnoseGeometry, doorTopologyTool, delivery];

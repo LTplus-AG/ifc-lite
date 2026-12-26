@@ -2,4 +2,4 @@
 "@ifc-lite/cli": minor
 ---
 
-Add Git diff, three-way merge, and setup drivers for `.ifc` files (`ifc-lite git-diff`, `ifc-lite git-merge`, `ifc-lite git-setup`), reusing `@ifc-lite/diff` and `@ifc-lite/merge` for GlobalId/content matching, per-element diffs, three-way conflict reporting with Git exit codes, and sequential STEP ID renumbering. Changes a merge cannot carry over safely are reported as conflicts, and branches with different project units are refused.
+Add semantic three-way Git merge driver for `.ifc` files (`ifc-lite git-merge`), aligning `base`, `ours`, and `theirs` by `GlobalId` and content, applying copy-on-write isolation for shared property/quantity sets, renumbering merged STEP IDs sequentially (`#1..#N`), and running an independent post-merge verification pass before writing output (failing closed without modifying the working tree if any checked edit or reference cannot be verified). Standard Git merge-driver exit codes: `0` clean merge, `1` conflict report, `2` fatal input/schema/encoding/unit/limit refusal.

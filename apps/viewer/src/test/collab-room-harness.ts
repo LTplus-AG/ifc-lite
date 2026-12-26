@@ -20,6 +20,7 @@ import { pathToFileURL } from 'node:url';
 import * as collab from '@ifc-lite/collab';
 import type { CollabSession, ModelSlotRef } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { Ifc5Exporter } from '@ifc-lite/export';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { createModelSlice, type ModelSlice } from '../store/slices/modelSlice.js';
@@ -31,7 +32,7 @@ import {
   type RoomReconstructDeps,
   type RoomReconstructState,
 } from '../lib/collab/room-reconstruct.js';
-import { runOwnerSeed, type CollabSeedModel } from '../lib/collab/owner-seed.js';
+import { runOwnerSeed, type CollabSeedModel, type OwnerSeedDeps } from '../lib/collab/owner-seed.js';
 import type { CollabGeomApi } from '../lib/collab/geometry-sync.js';
 import type { PlacementSweepApi } from '../lib/collab/placement-sweep.js';
 
@@ -59,6 +60,7 @@ export const sweepApi: PlacementSweepApi = {
   iterEntities: (doc) => collab.iterEntities(doc),
   getEntityPlacement: (doc, path) => collab.getEntityPlacement(doc, path),
   getPlacementBaseline: (doc, path) => collab.getPlacementBaseline(doc, path),
+  getPlacementPoint: (doc, path) => collab.getPlacementPoint(doc, path),
 };
 
 export function fakeSession(doc: RoomDoc): CollabSession {
@@ -75,6 +77,8 @@ export async function ownerShare(
   blobStore: collab.MemoryBlobStore,
   models: CollabSeedModel[],
   roomModels: ReadonlyMap<string, ModelSlotRef>,
+  /** The viewer's own reader, for models that are loaded in its store. */
+  placementPoints?: OwnerSeedDeps['placementPoints'],
 ) {
   const session = fakeSession(doc);
   const phases: string[] = [];
@@ -86,10 +90,12 @@ export async function ownerShare(
     makeBlobStore: async () => blobStore,
     parseIfcx: () => Promise.reject(new Error('STEP seeds never re-parse')),
     roomModels,
-    stampBaseline: (path) => {
+    placementPoints,
+    stampBaseline: (path, _inPlace, point) => {
       if (path) {
         const current = collab.getEntityPlacement(doc, path);
         collab.setPlacementBaseline(doc, path, current ?? { location: [0, 0, 0] });
+        if (point) collab.setPlacementPoint(doc, path, point);
       }
       return path;
     },
@@ -169,7 +175,7 @@ export function joiner(
   roomId: string,
   /** `store`: rebuild into this one, as the viewer's own, in place of a small one of the test's. */
   options: { beforeParse?: (call: number) => Promise<void>; reconcile?: RoomReconstructDeps['reconcile'];
-    store?: { get: () => RoomTestState } } = {},
+    applied?: RoomReconstructDeps['applied']; store?: { get: () => RoomTestState } } = {},
 ) {
   const { get } = options.store ?? recipientState(roomId);
   const store = { get, state: get };
@@ -195,7 +201,7 @@ export function joiner(
       store.get().collabRoomModels = models;
     },
     notify: (m) => notices.push(m),
-    applied: () => ({ loc: new Map(), yaw: new Map() }),
+    applied: options.applied ?? (() => ({ loc: new Map(), yaw: new Map() })),
     reconcile: options.reconcile ?? (() => {}),
   };
   return { reconstructor: createRoomReconstructor(deps), store, notices, publishes };
@@ -219,4 +225,23 @@ export function texturePixel(mesh: MeshData): number[] {
   const tex = mesh.texture;
   assert.ok(tex, 'hydrated mesh carries its texture');
   return Array.from(tex.rgba.slice(0, 3));
+}
+
+interface FileNode { path: string; children?: Record<string, string>; attributes?: Record<string, unknown> }
+/**
+ * The IFCX download: every node by name, with the name of the node that holds it. By default it writes the elements,
+ * with what holds each; `everything` includes the rest too.
+ */
+export function download(store: IfcDataStore, { everything = false } = {}): Map<string, string | undefined> {
+  const { data } = JSON.parse(new Ifc5Exporter(store, null).export({ onlyTreeEntities: !everything }).content) as { data: FileNode[] };
+  assert.equal(new Set(data.map((node) => node.path)).size, data.length, 'every node is written once');
+  const held = data.flatMap((node) => Object.values(node.children ?? {})), paths = new Set(data.map((node) => node.path));
+  assert.deepEqual(held.filter((child) => !paths.has(child)), [], 'no edge points at a node that is not there');
+  assert.equal(new Set(held).size, held.length, 'nothing is held twice');
+  const nameOf = new Map(data.map((node) => [node.path, node.attributes?.['bsi::ifc::prop::Name'] as string | undefined]));
+  const holder = new Map(data.flatMap((node) => Object.values(node.children ?? {}).map((child) => [child, nameOf.get(node.path)] as const)));
+  return new Map(data.flatMap((node) => {
+    const name = nameOf.get(node.path);
+    return name ? [[name, holder.get(node.path)] as const] : [];
+  }));
 }

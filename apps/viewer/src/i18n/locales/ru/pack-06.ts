@@ -178,6 +178,7 @@ export const pack06Ru = {
   "bcfDrafts.entry.sendAgain": "Отправить повторно (след не найден)",
   "bcfDrafts.entry.releaseFlow": "Разрешить повторный запуск узла сценария",
   "bcfDrafts.entry.thisIsOurs": "Это наше",
+  "bcfDrafts.entry.actionNotSaved": "Не удалось записать это изменение в хранилище браузера. Перезагрузите страницу или проверьте сервер перед повторной попыткой.",
   "bcfDrafts.check.committed": "Найдено на сервере.",
   "bcfDrafts.check.absent": "На сервере нет никаких следов.",
   "bcfDrafts.check.ambiguous": {

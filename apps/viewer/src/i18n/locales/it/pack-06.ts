@@ -230,6 +230,7 @@ export const pack06It = {
   'bcfDrafts.entry.sendAgain': 'Invia di nuovo (nessuna traccia trovata)',
   'bcfDrafts.entry.releaseFlow': 'Consenti al nodo Flusso di essere eseguito di nuovo',
   'bcfDrafts.entry.thisIsOurs': 'È nostro',
+  'bcfDrafts.entry.actionNotSaved': 'Non è stato possibile registrare questa modifica nell’archivio del browser. Ricaricare o verificare il server prima di riprovare.',
   'bcfDrafts.check.committed': 'Trovato sul server.',
   'bcfDrafts.check.absent': 'Nessuna traccia sul server.',
   'bcfDrafts.check.ambiguous': {

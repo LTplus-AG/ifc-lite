@@ -8,7 +8,7 @@
  * out of these four headers, where it was clipped. Found in the panel audit for #14517.
  * At the narrowest width, no other control of a sidebar panel may be cut off either (#15044, #15093).
  */
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { WORKSPACE_PANELS, type WorkspacePanelId } from '../../apps/viewer/src/lib/panels/registry';
 import type { ViewerState } from '../../apps/viewer/src/store';
 import { packWitness } from './fixtures/palette-access-extension/pack';
@@ -66,6 +66,25 @@ test('panels keep their Close button in reach in German', async ({ page }) => {
   }
 });
 
+/** On/off buttons of the panel itself, not those of its title bar or header (Split panel is one too). */
+const PANEL_TOGGLE = '[data-detach-root] button[aria-pressed]:not([data-chrome-btn], [data-panel-action])';
+
+/** Words of the found elements that run over more than one line. */
+const splitWords = (elements: Element[]) => elements.flatMap((el) => {
+  const words: string[] = [];
+  const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    for (const match of (node.textContent ?? '').matchAll(/\S+/g)) {
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      const lines = [...range.getClientRects()].filter((part) => part.width > 0).map((part) => Math.round(part.top));
+      if (new Set(lines).size > 1) words.push(match[0]);
+    }
+  }
+  return words;
+});
+
 /** Sidebar panels without a Close of their own; their rail icon closes them. A new panel is expected to have one. */
 const NO_CLOSE: readonly WorkspacePanelId[] = [
   'properties', 'appearance', 'assistant', 'collab', 'idsStudio', 'influx', 'layers', 'semantic',
@@ -73,12 +92,14 @@ const NO_CLOSE: readonly WorkspacePanelId[] = [
 
 /**
  * Counts a panel's controls and names those that are cut off unless they sit in
- * a strip that shows it scrolls sideways (`data-scroll-strip` with a fade), and
- * the buttons whose own text runs out of them (#15044, #15093, #15094). Sections
- * that can be folded are opened first. In a shared text button, a word may only
- * break if it is too long for a full line.
+ * a strip that shows it scrolls sideways (`data-scroll-strip` with a fade), the
+ * buttons whose own text overflows horizontally or vertically, bordered frames
+ * that run past the panel, and non-control headings or text clipped by the edge
+ * (#15044, #15093, #15094). Sections that can be folded are opened first. In a
+ * shared text button, a word may only break if it is too long for a full line.
+ * `within` is the panel to read, for one that has no detach root of its own.
  */
-function readControls(): { count: number; hidden: string[] } {
+function readControls(within = '[data-detach-root]'): { loaded: boolean; count: number; hidden: string[] } {
   // A word split over two lines although it would fit on one, if the button took the whole row.
   // In a flex button the text has only the space beside the icon.
   const brokenWord = (button: HTMLElement): string | null => {
@@ -104,15 +125,15 @@ function readControls(): { count: number; hidden: string[] } {
     }
     return null;
   };
-  const root = [...document.querySelectorAll('[data-detach-root]')].filter((el) => el.getBoundingClientRect().width > 0).at(-1);
-  if (!root) return { count: 0, hidden: [] };
+  const root = [...document.querySelectorAll(within)].filter((el) => el.getBoundingClientRect().width > 0).at(-1);
+  if (!root) return { loaded: false, count: 0, hidden: [] };
+  // The title bar is there before the panel, and a panel first shows a stand-in, with a Close of its own; an error screen is no panel either.
+  const loaded = !root.querySelector('[data-panel-loading], [data-chunk-error]')
+    && ([...root.children] as HTMLElement[]).some((part) => !part.querySelector('[data-chrome-btn]') && part.innerText.trim() !== '');
   for (const section of root.querySelectorAll('details')) section.open = true;
-  const hidden: string[] = [];
-  let count = 0;
-  for (const el of root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [role=switch], [role=tab], [role=combobox]')) {
-    let box = el.getBoundingClientRect();
-    if (box.width < 4 || box.height < 4 || getComputedStyle(el).visibility === 'hidden' || el.closest('.sr-only, [aria-hidden=true]')) continue;
-    count++;
+
+  const clipBounds = (el: HTMLElement, initialBox: DOMRect) => {
+    let box = initialBox;
     let { left, right } = root.getBoundingClientRect();
     let scrolls = false;
     for (let parent = el.parentElement; parent && root.contains(parent); parent = parent.parentElement) {
@@ -131,15 +152,127 @@ function readControls(): { count: number; hidden: string[] } {
       left = Math.max(left, clip.left);
       right = Math.min(right, clip.right);
     }
+    return { box, left, right, scrolls };
+  };
+
+  const controlSelector = 'button, a[href], input, select, textarea, [role=switch], [role=tab], [role=combobox]';
+  const hidden: string[] = [];
+  let count = 0;
+  for (const el of root.querySelectorAll<HTMLElement>(controlSelector)) {
+    const rawBox = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    if (rawBox.width < 4 || rawBox.height < 4 || style.visibility === 'hidden' || el.closest('.sr-only, [aria-hidden=true]')) continue;
+    if (!el.closest('[data-chrome-btn]')) count++;
+    const { box, left, right } = clipBounds(el, rawBox);
     const shown = Math.min(box.right, right) - Math.max(box.left, left);
     const name = el.getAttribute('aria-label') || el.innerText.trim() || el.tagName;
     if (shown < box.width - 2) hidden.push(`${name} (${Math.round(Math.max(0, shown))} of ${Math.round(box.width)} px)`);
     // `truncate` shortens a label on purpose, with an ellipsis.
-    else if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 2 && getComputedStyle(el).textOverflow !== 'ellipsis') hidden.push(`${name} (text ${el.scrollWidth} of ${el.clientWidth} px)`);
+    else if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 2 && style.textOverflow !== 'ellipsis') hidden.push(`${name} (text ${el.scrollWidth} of ${el.clientWidth} px)`);
+    // A second wrapped line cut off or spilling out of a fixed-height button or tab (#15093).
+    if (el.tagName === 'BUTTON' || el.getAttribute('role') === 'tab') {
+      // Measure the text itself: scrollHeight also counts an enlarged click area (`after:`).
+      const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+        if (!node.textContent?.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const overflowRect = [...range.getClientRects()].find((r) => r.width > 0.5 && r.height > 0.5 && (r.bottom > rawBox.bottom + 2 || r.top < rawBox.top - 2));
+        if (overflowRect) {
+          hidden.push(`${name} (vertical text outside box)`);
+          break;
+        }
+      }
+      // A label inside the button can cut its own text off while the button itself fits.
+      const innerTexts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = innerTexts.nextNode(); node; node = innerTexts.nextNode()) {
+        if (!node.textContent?.trim() || node.parentElement?.closest('.sr-only, [aria-hidden=true]')) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const lines = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5);
+        for (let label = node.parentElement; label && label !== el; label = label.parentElement) {
+          const { overflowX, textOverflow } = getComputedStyle(label);
+          if (overflowX === 'visible') continue;
+          if (textOverflow === 'ellipsis') break;
+          const clip = label.getBoundingClientRect();
+          if (lines.some((r) => r.right > clip.right + 2 || r.left < clip.left - 2)) {
+            hidden.push(`${name} (text cut off inside)`);
+            break;
+          }
+        }
+      }
+    }
     const word = el.matches('.button-label') ? brokenWord(el) : null;
     if (word) hidden.push(`${name} (broken word: ${word})`);
   }
-  return { count, hidden };
+
+  // Bordered frames (switches, cards, fieldsets) that run past the panel's right edge (#15093).
+  for (const el of root.querySelectorAll<HTMLElement>('*')) {
+    if (el.matches(controlSelector)) continue;
+    const style = getComputedStyle(el);
+    if (parseFloat(style.borderRightWidth) <= 0 || style.borderRightStyle === 'none') continue;
+    if (style.visibility === 'hidden' || el.closest('.sr-only, [aria-hidden=true]')) continue;
+    const rawBox = el.getBoundingClientRect();
+    if (rawBox.width < 4 || rawBox.height < 4) continue;
+    const { box, left, right } = clipBounds(el, rawBox);
+    const shown = Math.min(box.right, right) - Math.max(box.left, left);
+    if (shown < box.width - 2) {
+      const label = (el.innerText || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
+      hidden.push(`frame "${label}" (${Math.round(Math.max(0, shown))} of ${Math.round(box.width)} px)`);
+    }
+  }
+
+  // Headings and non-control text clipped past the panel or card edge (#15093).
+  const seenText = new Set<string>();
+  const textWalker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = textWalker.nextNode(); node; node = textWalker.nextNode()) {
+    const trimmed = node.textContent?.trim() ?? '';
+    if (!trimmed) continue;
+    const parent = node.parentElement;
+    if (!parent || parent.closest(controlSelector) || parent.closest('.sr-only, [aria-hidden=true]')) continue;
+    const style = getComputedStyle(parent);
+    if (style.visibility === 'hidden') continue;
+    // Intentional single-line truncation with an ellipsis, or scrollable pre/code output.
+    if (style.textOverflow === 'ellipsis' && style.overflowX !== 'visible') continue;
+    const pre = parent.closest('pre');
+    if (pre && ['auto', 'scroll'].includes(getComputedStyle(pre).overflowX)) continue;
+    const parentBox = parent.getBoundingClientRect();
+    if (parentBox.width < 2 || parentBox.height < 2) continue;
+    const { left, right, scrolls } = clipBounds(parent, parentBox);
+    if (scrolls) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      if (rect.width < 0.5 || rect.height < 0.5) continue;
+      if (rect.right > right + 2 || rect.left < left - 2) {
+        const snippet = trimmed.replace(/\s+/g, ' ').slice(0, 40);
+        if (!seenText.has(snippet)) {
+          seenText.add(snippet);
+          const over = Math.round(Math.max(rect.right - right, left - rect.left));
+          hidden.push(`text "${snippet}" (${over} px past edge)`);
+        }
+        break;
+      }
+    }
+  }
+
+  return { loaded, count, hidden };
+}
+
+/** The controls once the panel has loaded and two readings in a row agree: some rows arrive late. Names what is wrong. */
+async function controlProblems(page: Page, where: string): Promise<string[]> {
+  let reading = '';
+  let controls = await page.evaluate(readControls, undefined);
+  for (let i = 0; i < 30; i++) {
+    const before = reading;
+    reading = JSON.stringify(controls);
+    if (controls.loaded && controls.count > 0 && reading === before) {
+      return controls.hidden.length > 0 ? [`${where}: cut off: ${controls.hidden.join(', ')}`] : [];
+    }
+    await page.waitForTimeout(300);
+    controls = await page.evaluate(readControls, undefined);
+  }
+  return [`${where}: ${!controls.loaded ? 'the panel did not load' : controls.count === 0 ? 'no controls found' : 'the controls did not settle'}`];
 }
 
 test.describe('narrowest sidebar', () => {
@@ -235,7 +368,7 @@ test.describe('narrowest sidebar', () => {
       };
     });
     expect(normalRow).toEqual({ actionCount: 4, singleActionLine: true, besideId: true });
-    expect((await page.evaluate(readControls)).hidden).toEqual([]);
+    expect((await page.evaluate(readControls, undefined)).hidden).toEqual([]);
 
     // Narrowest sidebar (900×800, 126 px pane): all 4 installed-extension controls stay whole and reachable.
     await page.setViewportSize({ width: 900, height: 800 });
@@ -245,7 +378,7 @@ test.describe('narrowest sidebar', () => {
       const rootWidth = await row.evaluate((item) => item.closest('[data-detach-root]')?.getBoundingClientRect().width ?? 0);
       expect(rootWidth).toBeGreaterThan(0);
       expect(rootWidth).toBeLessThanOrEqual(127);
-      const narrowExt = await page.evaluate(readControls);
+      const narrowExt = await page.evaluate(readControls, undefined);
       expect(narrowExt.count).toBeGreaterThanOrEqual(4);
       expect(narrowExt.hidden).toEqual([]);
     }).toPass({ timeout: 10_000 });
@@ -306,7 +439,7 @@ test.describe('narrowest sidebar', () => {
         labelVisible: true,
         clipped: [],
       });
-      expect((await page.evaluate(readControls)).hidden).toEqual([]);
+      expect((await page.evaluate(readControls, undefined)).hidden).toEqual([]);
     }
   });
 
@@ -327,6 +460,8 @@ test.describe('narrowest sidebar', () => {
       const problems: string[] = [];
       for (const { id } of WORKSPACE_PANELS.filter((panel) => panel.region === 'side')) {
         await page.evaluate((panel) => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel(panel), id);
+        // First, so that Close is the panel's own and not the one of its stand-in.
+        problems.push(...await controlProblems(page, id));
         const read = () => page.evaluate((panel) => {
           if (globalThis.__ifc_lite_viewer_store__.getState().sidebarActivePanel !== panel) return 'did not open';
           const button = document.querySelector('[data-detach-root] button:has(svg.lucide-x)');
@@ -338,24 +473,264 @@ test.describe('narrowest sidebar', () => {
         const wanted = NO_CLOSE.includes(id) ? 'has no Close' : 'ok';
         // Two equal readings in a row: other header buttons can arrive after Close and push it out.
         let state = '';
+        let settled = false;
         for (let i = 0; i < 20; i++) {
           const before = state;
           state = await read();
-          if (state === wanted && before === wanted) break;
+          settled = state === wanted && before === wanted;
+          if (settled) break;
           await page.waitForTimeout(300);
         }
-        if (state !== wanted) problems.push(`${id}: ${state}`);
-
-        // Two equal readings here as well: some rows arrive after the header.
-        let controls = await page.evaluate(readControls);
-        for (let i = 0; i < 20; i++) {
-          const before = JSON.stringify(controls);
-          await page.waitForTimeout(300);
-          controls = await page.evaluate(readControls);
-          if (controls.count > 0 && JSON.stringify(controls) === before) break;
-        }
-        if (controls.hidden.length > 0) problems.push(`${id}: cut off: ${controls.hidden.join(', ')}`);
+        if (!settled) problems.push(`${id}: ${state === wanted ? 'Close does not settle' : state}`);
       }
+
+      // Expanded / populated checks and narrow-width readability for #15093 on the already-loaded model.
+      // 1. Clash Hard / Clearance mode switch: localized labels outside English.
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('clash'));
+      await expect(page.locator(PANEL_TOGGLE).first()).toBeVisible({ timeout: 15_000 });
+      const clashModes = await page.locator(PANEL_TOGGLE).evaluateAll((buttons) =>
+        buttons.slice(0, 2).map((b) => (b.textContent ?? '').trim()),
+      );
+      expect(clashModes.filter(Boolean), 'clash: both mode buttons found').toHaveLength(2);
+      if (locale !== 'en' && clashModes.some((s) => ['hard', 'clearance'].includes(s.toLowerCase()))) {
+        problems.push(`clash: mode labels stayed English (${clashModes.join(' / ')})`);
+      }
+
+      // 2. Lens card names stay readable (not shrunk to 1-2 letters) at narrowest width.
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('lens'));
+      await expect(page.locator(PANEL_TOGGLE).first()).toBeVisible({ timeout: 15_000 });
+      const lensNameWidth = await page.locator(PANEL_TOGGLE).first().evaluate((btn) => {
+        const nameEl = btn.querySelector<HTMLElement>('.font-bold');
+        return nameEl ? Math.round(nameEl.getBoundingClientRect().width) : 0;
+      });
+      if (lensNameWidth < 50) problems.push(`lens: card name squeezed to ${lensNameWidth} px`);
+
+      const lensSplit = await page.locator(`${PANEL_TOGGLE} .font-bold`).evaluateAll(splitWords);
+      if (lensSplit.length > 0) problems.push(`lens: names split inside a word: ${lensSplit.join(', ')}`);
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('solarAnalysis'));
+      const solarTitle = page.locator('[data-detach-root] h2');
+      await expect(solarTitle).toHaveCount(1, { timeout: 15_000 });
+      const solarSplit = await solarTitle.evaluateAll(splitWords);
+      if (solarSplit.length > 0) problems.push(`solarAnalysis: title split inside a word: ${solarSplit.join(', ')}`);
+
+      // 3. Zones new-set input stays wide enough to read what is typed at narrowest width.
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('zones'));
+      const zonesInput = page.locator('[data-detach-root] input').first();
+      await expect(zonesInput).toBeVisible({ timeout: 15_000 });
+      const zonesInputWidth = await zonesInput.evaluate((el) => Math.round(el.getBoundingClientRect().width));
+      if (zonesInputWidth < 80) problems.push(`zones: new-set input squeezed to ${zonesInputWidth} px`);
+
+      // 4. Sources provider word "Autodesk" stays unbroken on one line at narrowest width.
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('sources'));
+      const autodeskRow = page.locator('[data-detach-root]').getByText(/Autodesk/, { exact: false }).first();
+      await expect(autodeskRow).toBeVisible({ timeout: 15_000 });
+      const autodeskLines = await autodeskRow.evaluate((el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const text = node.textContent ?? '';
+          const idx = text.indexOf('Autodesk');
+          if (idx < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, idx);
+          range.setEnd(node, idx + 'Autodesk'.length);
+          return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+        }
+        return 0;
+      });
+      if (autodeskLines !== 1) problems.push(`sources: "Autodesk" wrapped across ${autodeskLines} lines`);
+
+      // 5. Site tabs keep Russian "Расположение" and French "Environnement" on a single line.
+      if (locale === 'ru' || locale === 'fr') {
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('site'));
+        const tabWord = locale === 'ru' ? 'Расположение' : 'Environnement';
+        const tabEl = page.locator('[data-detach-root] [role="tab"]').filter({ hasText: tabWord }).first();
+        await expect(tabEl).toBeVisible({ timeout: 15_000 });
+        const tabWordLines = await tabEl.evaluate((el, word) => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const text = node.textContent ?? '';
+            const idx = text.indexOf(word);
+            if (idx < 0) continue;
+            const range = document.createRange();
+            range.setStart(node, idx);
+            range.setEnd(node, idx + word.length);
+            return new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+          }
+          return 0;
+        }, tabWord);
+        if (tabWordLines !== 1) problems.push(`site: "${tabWord}" tab wrapped across ${tabWordLines} lines`);
+      }
+
+      // 6. Validation manual checklist (answering + editing) at narrowest width.
+      await page.evaluate(() => {
+        const store = globalThis.__ifc_lite_viewer_store__.getState();
+        store.newManualChecklist();
+        const groupId = store.addManualGroup('Fire safety');
+        if (groupId) store.addManualItem(groupId, 'Fire rating doors');
+        store.showWorkspacePanel('validation');
+      });
+      await expect(page.locator('[data-testid="manual-check"]')).toHaveCount(1, { timeout: 15_000 });
+      // The last row under the tabs must show without scrolling while the sections are folded (readControls opens them).
+      const savedReports = page.locator('[data-saved-validation-reports] summary');
+      await expect.soft(savedReports, `saved reports below the validation tabs, ${locale}`).toBeInViewport({ ratio: 0.95 });
+      if (locale === 'de') {
+        const verdictSplit = await page.locator('[data-testid="manual-check"] fieldset button').evaluateAll(splitWords);
+        if (verdictSplit.length > 0) problems.push(`validation: answers split inside a word: ${verdictSplit.join(', ')}`);
+      }
+      const manualAnswering = await page.evaluate(readControls, undefined);
+      if (manualAnswering.hidden.length > 0) problems.push(`validation manual answering: ${manualAnswering.hidden.join(', ')}`);
+      const editToggle = page.locator('[data-detach-root] button[aria-pressed]:has(svg.lucide-pencil)');
+      await expect(editToggle).toHaveCount(1);
+      await editToggle.click();
+      await expect(page.locator('[data-testid="manual-check-edit"]')).toHaveCount(1);
+      const manualEditing = await page.evaluate(readControls, undefined);
+      if (manualEditing.hidden.length > 0) problems.push(`validation manual editing: ${manualEditing.hidden.join(', ')}`);
+      await editToggle.click();
+      await expect(page.locator('[data-testid="manual-check"]')).toHaveCount(1);
+      // A long group name can be read in full, and the counter of a long list fits.
+      await page.evaluate(() => {
+        const store = globalThis.__ifc_lite_viewer_store__.getState();
+        const groupId = store.addManualGroup('Fire doors and escape routes, IfcBuildingElementProxyInspection');
+        for (let i = 0; groupId && i < 100; i++) store.addManualItem(groupId, `Door ${i + 1}`);
+      });
+      await expect(page.locator('[data-testid="manual-check"]')).toHaveCount(101);
+      const groupNames = page.locator('[data-testid="manual-group"] h3');
+      await expect(groupNames).toHaveCount(2);
+      const shortened = await groupNames.evaluateAll((names) => names.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+      if (shortened.length > 0) problems.push(`validation: group name shortened: ${shortened.join(', ')}`);
+      problems.push(...await controlProblems(page, 'validation, long checklist'));
+
+      // 7. Normal width (1440×900, default sidebar): touched panels keep single-row desktop layout.
+      if (locale === 'en' || locale === 'de') {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().resetSidebarLayout());
+        for (const panelId of ['validation', 'clash', 'lens', 'zones', 'sources', 'appearance', 'assistant', 'solarAnalysis', 'site'] as const) {
+          await page.evaluate((id) => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel(id), panelId);
+          problems.push(...await controlProblems(page, `${panelId} normal width`));
+          if (panelId === 'validation') {
+            const nameWidth = await page.locator('[data-validation-panel] input[aria-label]:not([type=file])').first().evaluate((el) => Math.round(el.getBoundingClientRect().width));
+            if (nameWidth < 90) problems.push(`validation normal width: checklist name squeezed to ${nameWidth} px`);
+          }
+        }
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('zones'));
+        const zonesNormalSingleRow = await page.locator('[data-detach-root] input').first().evaluate((input) => {
+          const btn = input.parentElement?.querySelector('button');
+          if (!btn) return false;
+          const a = input.getBoundingClientRect();
+          const b = btn.getBoundingClientRect();
+          return Math.abs((a.top + a.height / 2) - (b.top + b.height / 2)) <= 3 && b.left >= a.right - 1;
+        });
+        if (!zonesNormalSingleRow) problems.push('zones normal width: input and Add button did not stay on one row');
+        await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('clash'));
+        const clashNormalSingleRow = await page.locator(PANEL_TOGGLE).evaluateAll((buttons) => {
+          if (buttons.length < 2) return false;
+          const [a, b] = buttons.slice(0, 2).map((el) => el.getBoundingClientRect());
+          return Math.abs((a.top + a.height / 2) - (b.top + b.height / 2)) <= 3 && b.left >= a.right - 1;
+        });
+        if (!clashNormalSingleRow) problems.push('clash normal width: mode buttons did not stay on one row');
+      }
+
+      expect(problems).toEqual([]);
+    });
+  }
+
+  for (const locale of ['de', 'ru']) {
+    test(`a split sidebar and one between narrowest and normal width keep their content whole, ${locale} (#15093)`, async ({ page }) => {
+      await page.addInitScript((language) => {
+        localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged');
+        localStorage.setItem('ifc-lite:locale', language);
+      }, locale);
+      await page.goto('/?model=/samples/hello-wall.ifc');
+      await page.waitForFunction(() => {
+        const state = globalThis.__ifc_lite_viewer_store__?.getState();
+        return Boolean(state && state.models.size > 0 && !state.loading);
+      }, null, { timeout: 120_000 });
+      const problems: string[] = [];
+
+      // A lens of one's own has all three actions; none may lie over what switches the lens on.
+      const coveredLensTexts = () => page.locator('[data-detach-root] button[aria-pressed]:has(.font-bold)').evaluateAll((toggles) => toggles
+        .filter((toggle) => toggle.parentElement?.querySelector('svg.lucide-trash-2'))
+        .map((toggle) => {
+          toggle.scrollIntoView({ block: 'center' });
+          return [...toggle.querySelectorAll(':scope > span:last-child, .font-bold')].filter((text) => {
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            return [...range.getClientRects()].some((line) => [line.left + 1, line.left + line.width / 2, line.right - 1]
+              .some((x) => !toggle.contains(document.elementFromPoint(x, line.top + line.height / 2))));
+          }).map((text) => text.textContent).concat([...toggle.querySelectorAll('svg')].filter((icon) => {
+            const box = icon.getBoundingClientRect();
+            return [box.left + 1, box.right - 1].some((x) => !toggle.contains(document.elementFromPoint(x, box.top + box.height / 2)));
+          }).map(() => 'icon'));
+        }));
+      const ownLens = page.locator('[data-detach-root] button:has(svg.lucide-trash-2)');
+
+      // Split: the lower panel, here Validation with nothing opened yet, wraps and scrolls like the upper one.
+      await page.evaluate(() => {
+        const store = globalThis.__ifc_lite_viewer_store__.getState();
+        store.setSidebarWidthPct(0);
+        for (const lens of store.savedLenses.filter(({ rules }) => rules.length > 0).slice(0, 1)) store.duplicateLens(lens.id);
+        store.showWorkspacePanel('lens');
+        store.setSidebarSecondaryPanel('validation');
+      });
+      const newChecklist = page.getByTestId('validation-entry-manual').getByRole('button').first();
+      await expect(newChecklist).toBeAttached({ timeout: 20_000 });
+      const lower = await page.evaluate(readControls, '[data-validation-panel]');
+      if (lower.count === 0) problems.push('split: no controls found in the lower panel');
+      if (lower.hidden.length > 0) problems.push(`split, lower panel: ${lower.hidden.join(', ')}`);
+      // Content past the end of a box that clips and cannot scroll is out of reach.
+      const clippedBy = await newChecklist.evaluate((button) => {
+        for (let box = button.parentElement; box && !box.matches('.panel-container'); box = box.parentElement) {
+          if (getComputedStyle(box).overflowY === 'hidden' && box.scrollHeight > box.clientHeight + 1) return box.scrollHeight - box.clientHeight;
+        }
+        return 0;
+      });
+      if (clippedBy > 0) problems.push(`split, lower panel: ${clippedBy} px of the entries cannot be scrolled to`);
+
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarSecondaryPanel(null));
+      const pane = page.locator('[data-detach-root]').first();
+      const paneWidth = () => pane.evaluate((el) => el.getBoundingClientRect().width);
+      await expect(ownLens).toHaveCount(1, { timeout: 20_000 });
+      // A smaller window makes the narrowest sidebar narrower still, as a classic scrollbar does.
+      await page.setViewportSize({ width: 800, height: 800 });
+      await expect.poll(paneWidth).toBeLessThan(120);
+      expect(await coveredLensTexts(), 'lens texts or icon under an action, 800 px window').toEqual([[]]);
+      await page.setViewportSize({ width: 900, height: 800 });
+      await expect.poll(paneWidth).toBeGreaterThan(120);
+      expect(await coveredLensTexts(), 'lens texts or icon under an action, narrowest').toEqual([[]]);
+
+      // The narrow layout applies up to 256 px, the default width in a 1024 px window included.
+      for (let pct = 15; pct < 40 && await paneWidth() < 220; pct++) {
+        await page.evaluate((next) => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(next), pct);
+        await page.waitForTimeout(50);
+      }
+      expect(await paneWidth()).toBeGreaterThan(205);
+      expect(await paneWidth()).toBeLessThan(250);
+      expect(await coveredLensTexts(), 'lens texts under an action, 220 px').toEqual([[]]);
+      for (const id of ['lens', 'solarAnalysis', 'validation', 'clash', 'zones', 'site', 'loadReport', 'sources'] as const) {
+        await page.evaluate((panel) => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel(panel), id);
+        problems.push(...await controlProblems(page, `${id} at 220 px`));
+      }
+
+      // With a second model, a checklist gets a model picker, as wide as the longest file name if nothing limits it.
+      await page.evaluate(() => {
+        const store = globalThis.__ifc_lite_viewer_store__.getState();
+        const [model] = store.models.values();
+        store.addModel({ ...model, id: 'second-model', name: 'office-building-architecture-existing-floors.ifc' });
+        store.newManualChecklist();
+        const group = store.addManualGroup('Fire safety');
+        if (group) store.addManualItem(group, 'Fire rating doors');
+        store.showWorkspacePanel('validation');
+      });
+      await expect(page.locator('[data-validation-panel] select:has(option[value="second-model"])')).toHaveCount(1, { timeout: 15_000 });
+      problems.push(...await controlProblems(page, 'validation with two models at 220 px'));
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setSidebarWidthPct(0));
+      await expect.poll(paneWidth).toBeLessThan(130);
+      problems.push(...await controlProblems(page, 'validation with two models, narrowest'));
+
+      // Without a georeferenced model, Solar analysis asks for the location in a form of its own.
+      await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().showWorkspacePanel('solarAnalysis'));
+      await expect(page.locator('[data-detach-root] form button[type=submit]').first()).toBeAttached({ timeout: 20_000 });
+      problems.push(...await controlProblems(page, 'solarAnalysis without a location, narrowest'));
       expect(problems).toEqual([]);
     });
   }

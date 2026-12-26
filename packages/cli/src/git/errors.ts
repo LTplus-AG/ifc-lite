@@ -8,7 +8,8 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
-import { unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
+import { inflateRawSync } from 'node:zlib';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { parseStep, type ParsedStep } from '@ifc-lite/export';
 import { parseIfcBytes } from '../loader.js';
 
@@ -126,6 +127,137 @@ export function sanitizeTerminalText(value: string): string {
   });
 }
 
+const APPLE_DOUBLE_RE = /(^|\/)\._[^/]*$/;
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? (0xedb88320 ^ (c >>> 1)) >>> 0 : c >>> 1;
+    table[i] = c;
+  }
+  return table;
+})();
+
+function computeCrc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.byteLength; i++) {
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Extract ONLY the single `.ifc` model entry from a `.ifczip` archive using
+ * Node's bounded `inflateRawSync(..., { maxOutputLength })` so sibling raster
+ * textures are never inflated or retained in memory (`r5057176366`).
+ */
+function extractBoundedIfcFromZip(raw: Buffer, maxBytes: number): Uint8Array {
+  const minEocd = 22;
+  if (raw.byteLength < minEocd) throw new Error('truncated ZIP archive');
+  const searchStart = Math.max(0, raw.byteLength - 65557);
+  let eocdPos = -1;
+  let fallbackEocdPos = -1;
+  for (let i = raw.byteLength - minEocd; i >= searchStart; i--) {
+    if (raw.readUInt32LE(i) !== 0x06054b50) continue;
+    const commentLen = raw.readUInt16LE(i + 20);
+    if (i + minEocd + commentLen === raw.byteLength) {
+      eocdPos = i;
+      break;
+    }
+    if (fallbackEocdPos < 0 && i + minEocd + commentLen <= raw.byteLength) {
+      const cnt = raw.readUInt16LE(i + 10);
+      const sz = raw.readUInt32LE(i + 12);
+      const off = raw.readUInt32LE(i + 16);
+      if (off + sz <= i && (cnt === 0 || (off + 4 <= i && raw.readUInt32LE(off) === 0x02014b50))) {
+        fallbackEocdPos = i;
+      }
+    }
+  }
+  if (eocdPos < 0) eocdPos = fallbackEocdPos;
+  if (eocdPos < 0) throw new Error('missing ZIP end-of-central-directory record');
+
+  const entryCount = raw.readUInt16LE(eocdPos + 10);
+  const cdSize = raw.readUInt32LE(eocdPos + 12);
+  const cdOffset = raw.readUInt32LE(eocdPos + 16);
+  if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+    throw new Error('ZIP64 archive exceeds supported size limit');
+  }
+  if (cdOffset + cdSize > eocdPos) throw new Error('corrupt ZIP central directory bounds');
+
+  interface ModelEntry {
+    readonly name: string;
+    readonly method: number;
+    readonly crc: number;
+    readonly compressedSize: number;
+    readonly uncompressedSize: number;
+    readonly localHeaderOffset: number;
+    readonly flags: number;
+  }
+  const models: ModelEntry[] = [];
+  let pos = cdOffset;
+  for (let i = 0; i < entryCount; i++) {
+    if (pos + 46 > cdOffset + cdSize || raw.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error('corrupt ZIP central directory header');
+    }
+    const flags = raw.readUInt16LE(pos + 8);
+    const method = raw.readUInt16LE(pos + 10);
+    const crc = raw.readUInt32LE(pos + 16);
+    const compressedSize = raw.readUInt32LE(pos + 20);
+    const uncompressedSize = raw.readUInt32LE(pos + 24);
+    const nameLen = raw.readUInt16LE(pos + 28);
+    const extraLen = raw.readUInt16LE(pos + 30);
+    const commentLen = raw.readUInt16LE(pos + 32);
+    const localHeaderOffset = raw.readUInt32LE(pos + 42);
+    const nameEnd = pos + 46 + nameLen;
+    if (nameEnd + extraLen + commentLen > cdOffset + cdSize) throw new Error('truncated ZIP entry metadata');
+    const name = raw.subarray(pos + 46, nameEnd).toString((flags & 0x800) !== 0 ? 'utf8' : 'latin1');
+    pos = nameEnd + extraLen + commentLen;
+    if (name.endsWith('/') || APPLE_DOUBLE_RE.test(name)) continue;
+    if (/\.ifc$/i.test(name)) {
+      models.push({ name, method, crc, compressedSize, uncompressedSize, localHeaderOffset, flags });
+    } else if (/\.ifcxml$/i.test(name)) {
+      throw new Error(`archive contains unsupported non-STEP model "${name}"`);
+    }
+  }
+  if (models.length === 0) throw new Error('archive contains no .ifc STEP model entry');
+  if (models.length > 1) throw new Error(`archive contains multiple .ifc entries (${models.length})`);
+
+  const target = models[0];
+  if ((target.flags & 0x1) !== 0) throw new Error(`encrypted ZIP entry "${target.name}" is not supported`);
+  if (target.uncompressedSize === 0xffffffff || target.compressedSize === 0xffffffff || target.localHeaderOffset === 0xffffffff) {
+    throw new Error(`ZIP64 entry "${target.name}" exceeds maximum uncompressed size limit`);
+  }
+  if (target.uncompressedSize > maxBytes) {
+    throw new Error(`entry "${target.name}" declares ${target.uncompressedSize} uncompressed bytes, exceeding limit ${maxBytes}`);
+  }
+  const lh = target.localHeaderOffset;
+  if (lh + 30 > raw.byteLength || raw.readUInt32LE(lh) !== 0x04034b50) {
+    throw new Error(`corrupt local file header for "${target.name}"`);
+  }
+  const dataStart = lh + 30 + raw.readUInt16LE(lh + 26) + raw.readUInt16LE(lh + 28);
+  const dataEnd = dataStart + target.compressedSize;
+  if (dataEnd > raw.byteLength) throw new Error(`truncated compressed data for "${target.name}"`);
+  const payload = raw.subarray(dataStart, dataEnd);
+  let out: Uint8Array;
+  if (target.method === 0) {
+    if (payload.byteLength > maxBytes) throw new Error(`entry "${target.name}" exceeds maximum size limit`);
+    out = new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength);
+  } else if (target.method === 8) {
+    const inflated = inflateRawSync(payload, { maxOutputLength: maxBytes });
+    out = new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength);
+  } else {
+    throw new Error(`unsupported ZIP compression method ${target.method} for "${target.name}"`);
+  }
+  if (out.byteLength !== target.uncompressedSize) {
+    throw new Error(`entry "${target.name}" size mismatch (declared ${target.uncompressedSize}, actual ${out.byteLength})`);
+  }
+  if (computeCrc32(out) !== target.crc) {
+    throw new Error(`entry "${target.name}" CRC-32 checksum mismatch`);
+  }
+  return out;
+}
+
 /** Read a local IFC file with upfront size checks on both compressed and unwrapped bytes. */
 export async function readBoundedIfcBytes(
   filePath: string,
@@ -162,12 +294,10 @@ export async function readBoundedIfcBytes(
   const isZip = raw.byteLength >= 4 && raw[0] === 0x50 && raw[1] === 0x4b && raw[2] === 0x03 && raw[3] === 0x04;
   if (isZip) {
     try {
-      const slice = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
-      const { model } = await unwrapIfcZipWithResources(slice, maxBytes);
-      unwrapped = new Uint8Array(model);
+      unwrapped = extractBoundedIfcFromZip(raw, maxBytes);
     } catch (error) {
       const msg = (error as Error).message;
-      if (/exceed|limit|too large|uncompressed|maximum/i.test(msg)) {
+      if (/exceed|limit|too large|uncompressed|maximum|maxOutputLength|cannot create a buffer larger/i.test(msg)) {
         throw new GitIfcLimitError('size-limit', `${label} (${filePath}) exceeds the ${maxBytes}-byte limit: ${msg}`);
       }
       throw new GitIfcInputError('invalid-step', `Cannot unpack ${label} (${filePath}): ${msg}`);
@@ -234,9 +364,13 @@ export async function parseGitStepBytes(
   label: string,
   maxEntities = DEFAULT_MAX_GIT_ENTITIES,
 ): Promise<LoadedGitStepModel> {
+  const { text, encoding } = decodeStepBytes(bytes);
+  // Re-encode Latin-1 as UTF-8 for `parseIfcBytes` so raw ISO-8859-1 octets
+  // (e.g. `ü` vs `ö`) decode accurately instead of collapsing to U+FFFD.
+  const parserBytes = encoding === 'latin1' ? new TextEncoder().encode(text) : bytes;
   let store: IfcDataStore;
   try {
-    store = await parseIfcBytes(bytes, label);
+    store = await parseIfcBytes(parserBytes, label);
   } catch (error) {
     throw new GitIfcInputError('invalid-step', `${label}: ${(error as Error).message}`);
   }
@@ -247,7 +381,6 @@ export async function parseGitStepBytes(
     );
   }
 
-  const { text, encoding } = decodeStepBytes(bytes);
   let parsed: ParsedStep;
   try {
     parsed = parseStep(text);

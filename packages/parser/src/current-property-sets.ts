@@ -12,7 +12,7 @@ import { inversePropertyRelationships, propertyRecord, propertyReference, type P
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
-import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySetNames } from './predefined-property-set.js';
+import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySets, type PredefinedPropertySetRef } from './predefined-property-set.js';
 import { resolveCurrentTypeIdForProperties } from './current-type-relationships.js';
 
 const MAX_PROPERTY_REFERENCES = 262_144;
@@ -53,11 +53,12 @@ function definitions(store: IfcDataStore, id: number, view: PropertyReadView): {
   return { own, related, type };
 }
 
-/** Preserve source-only extraction; opt-in views read current raw records. */
-export function readPropertySets(store: IfcDataStore, id: number, view?: MetadataReadView, occurrenceId = id): Sets {
+/** Preserve source-only extraction; opt-in views read current raw records. With `asked`, ordinary sets
+ * whose current name it refuses may be missing: every other set is read and ordered as without it. */
+export function readPropertySets(store: IfcDataStore, id: number, view?: MetadataReadView, occurrenceId = id, asked?: (setName: string) => boolean): Sets {
   if (!view) {
     if (!store.onDemandPropertyMap || !store.source.length) return store.properties.getForEntity(id);
-    return extractPsetsFromIds(store, new EntityExtractor(store.source), store.onDemandPropertyMap.get(id) ?? []);
+    return extractPsetsFromIds(store, new EntityExtractor(store.source), store.onDemandPropertyMap.get(id) ?? [], undefined, true, asked);
   }
   const defs = definitions(store, occurrenceId, view);
   // Types carry predefined lining/panel sets through HasPropertySets or
@@ -83,10 +84,10 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
   }
   const extractor = new EntityExtractor(store.source);
   const ownIds = new Set(defs.own);
-  const result = defs.type ? extractPsetsFromIds(store, extractor, [...ownIds], view)
-    : extractPsetsFromIds(store, extractor, [...related], view);
+  const result = defs.type ? extractPsetsFromIds(store, extractor, [...ownIds], view, true, asked)
+    : extractPsetsFromIds(store, extractor, [...related], view, true, asked);
   if (defs.type) appendSetsFromSecondSource(result, ownIds, new Set(result.map(setIdentityKey)), [...related],
-    ids => extractPsetsFromIds(store, extractor, ids, view));
+    ids => extractPsetsFromIds(store, extractor, ids, view, true, asked));
   if (store.sourceKind === 'tabular' || !store.source.length) {
     // A table-backed model has no source record to resolve. Preserve its
     // saved definitions alongside raw authored sets; a current raw definition
@@ -132,5 +133,14 @@ export function extractPredefinedPropertySetNames(
   store: IfcDataStore,
   entityId: number, view: MetadataReadView, occurrenceId = entityId,
 ): string[] {
-  return readPredefinedPropertySetNames(() => readPropertySets(store, entityId, view, occurrenceId));
+  return extractPredefinedPropertySetRefs(store, entityId, view, occurrenceId).map(set => set.name);
+}
+
+/** As {@link extractPredefinedPropertySetNames}, with the GlobalId and the record number
+ * of each set, which tell it from an ordinary set of the same name. */
+export function extractPredefinedPropertySetRefs(
+  store: IfcDataStore,
+  entityId: number, view: MetadataReadView, occurrenceId = entityId,
+): PredefinedPropertySetRef[] {
+  return readPredefinedPropertySets(() => readPropertySets(store, entityId, view, occurrenceId));
 }

@@ -3,12 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `ifc-lite git-setup` — Print (or with `--write`, apply) Git diff and merge
+ * `ifc-lite git-setup` — Print (or with `--write`, apply) Git external diff
  * driver configuration for `.ifc` files.
  */
 
 import { getFlag, hasFlag, positionals, printJson, splitInlineValues } from '../output.js';
-import { GitIfcError, GitIfcInputError } from '../git/errors.js';
+import { GitIfcError, GitIfcInputError, sanitizeTerminalText } from '../git/errors.js';
 import {
   formatGitSetupOutput,
   runGitSetup,
@@ -17,7 +17,7 @@ import {
 } from '../git/git-setup-engine.js';
 
 const USAGE =
-  'Usage: ifc-lite git-setup [--write] [--local|--global] [--repo <dir>]\n' +
+  'Usage: ifc-lite git-setup [--write] [--force] [--local|--global] [--repo <dir>]\n' +
   '                          [--command <cmd>] [--attributes <path>] [--json]';
 
 const VALUE_FLAGS = new Set(['--repo', '--command', '--attributes']);
@@ -54,6 +54,7 @@ export function parseGitSetupArgs(rawArgs: readonly string[]): ParsedGitSetupArg
   return {
     options: {
       write: hasFlag(args, '--write'),
+      force: hasFlag(args, '--force'),
       scope,
       repoDir: getFlag(args, '--repo'),
       command: getFlag(args, '--command'),
@@ -74,7 +75,7 @@ export async function gitSetupCommand(args: string[]): Promise<void> {
     }
   } catch (error) {
     if (error instanceof GitIfcError) {
-      process.stderr.write(`Error [git-setup/${error.code}]: ${error.message}\n`);
+      process.stderr.write(`Error [git-setup/${error.code}]: ${sanitizeTerminalText(error.message)}\n`);
       process.exit(error.exitCode);
     }
     throw error;

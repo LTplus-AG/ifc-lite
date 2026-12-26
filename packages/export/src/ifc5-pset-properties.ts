@@ -21,7 +21,8 @@
  *    when the caller asked for full fidelity (`onlyKnownProperties: false`).
  *    This is the pset-qualified form the collab snapshots and MCP draft ops
  *    already write and every IFCX reader here already parses, so nothing is
- *    lost and import restores the pset. It has no official schema, which is
+ *    lost and import restores the pset. It says the type and the unit of a
+ *    measure, which is in SI units (`ifc5-property-units.ts`). It has no official schema, which is
  *    why the default (`onlyKnownProperties: true`, official keys only) does
  *    not write it. The one exception is the set of a parametric object's
  *    stored inputs: the file carries no parametric data, so it must not claim
@@ -33,13 +34,14 @@
  * since a reader that parses JSON numbers as doubles rounds it.
  */
 
-import { PropertyValueType, type PropertyValue } from '@ifc-lite/data';
-import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES, PropertyValueType, type PropertyValue } from '@ifc-lite/data';
+import { extractPropertiesOnDemand, measureUnit, type IfcDataStore } from '@ifc-lite/parser';
 import { PARAMETER_VALUES_SET, type MutablePropertyView } from '@ifc-lite/mutations';
 import {
   EXPORTED_VALUES_PREFIX, PROPERTY_TYPE_NAMES, V5A_ATTR_PREFIX, ifcxPropertyValue, integerRounding, isTypedPropertyValue,
   type RoundedInteger, type TypedPropertyValue,
 } from '@ifc-lite/ifcx';
+import type { Ifc5LeftOutProperty, Ifc5PropertyUnits, UnitProperty } from './ifc5-property-units.js';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
 
@@ -60,7 +62,7 @@ export interface PropertyCollision {
 
 interface PsetLike {
   name: string;
-  properties: ReadonlyArray<{ name: string; value: PropertyValue; type: PropertyValueType }>;
+  properties: ReadonlyArray<UnitProperty & { type: PropertyValueType }>;
 }
 
 /** Sinks this pass reports into, shared across the whole export. */
@@ -68,18 +70,36 @@ export interface PsetPropertySinks {
   unrepresentedPropertySets: UnrepresentedPropertySet[];
   propertyCollisions: PropertyCollision[];
   roundedIntegers: RoundedInteger[];
+  propertiesLeftOut: Ifc5LeftOutProperty[];
+}
+
+const isNumeric = (type: PropertyValueType): boolean => type === PropertyValueType.Real || type === PropertyValueType.Integer;
+
+/**
+ * The type a value is written as. A bounded value reads as its display text,
+ * `9 [1 – 9]`, under the type of its bounds. As a number that is `NaN`, which
+ * JSON writes as `null`, so text that is no number goes out as text (#14649).
+ */
+function writtenType({ value, type }: PsetLike['properties'][number]): PropertyValueType {
+  if (!isNumeric(type) || typeof value !== 'string') return type;
+  if (ifcxPropertyValue(value, type) !== value) return type;
+  return Number.isFinite(Number(value)) ? type : PropertyValueType.Text;
 }
 
 /** IFCX uses native JSON types rather than IFC wrapped types, except for an integer beyond 2^53. */
-function toIfcxValue(value: PropertyValue, type: PropertyValueType): PropertyValue | TypedPropertyValue {
+function toIfcxValue(value: PropertyValue, type: PropertyValueType, dataType?: string): PropertyValue | TypedPropertyValue {
   if (value === null || value === undefined) return null;
+  // Blank text states no number, but `Number('')` is 0.
+  if (isNumeric(type) && typeof value === 'string' && value.trim() === '') return null;
   const exact = ifcxPropertyValue(value, type);
   if (exact !== value) return exact;
   switch (type) {
     case PropertyValueType.Real:
-      return Number(value);
-    case PropertyValueType.Integer:
-      return Math.round(Number(value));
+    case PropertyValueType.Integer: {
+      const number = Number(value);
+      // IFC4 allows a count of 2.5.
+      return type === PropertyValueType.Integer && dataType?.toUpperCase() !== 'IFCCOUNTMEASURE' ? Math.round(number) : number;
+    }
     case PropertyValueType.Boolean:
     case PropertyValueType.Logical:
       return Boolean(value);
@@ -94,14 +114,23 @@ function typedScalar(value: unknown): string | number | boolean | null {
   return JSON.stringify(value);
 }
 
+/** The IFC type of a value: a measure keeps its own, so that its unit makes sense. */
+function typeNameOf(type: PropertyValueType, dataType: string | undefined, value: unknown): string {
+  if (typeof value === 'number' && dataType && measureUnit(dataType)) return IFC_ENTITY_NAMES[dataType.toUpperCase()] ?? dataType;
+  return PROPERTY_TYPE_NAMES[type] ?? 'IfcLabel';
+}
+
 /** Read an entity's effective psets, falling back to on-demand extraction when the parser deferred properties. */
 export function readPsetsForIfc5(dataStore: IfcDataStore, mutationView: MutablePropertyView | null, entityId: number, applyMutations: boolean): readonly PsetLike[] {
   const view = applyMutations ? mutationView : null;
   return effectivePsets(dataStore, view, entityId).map((pset) => ({
     name: pset.name,
-    properties: pset.properties.map((prop) => ({
-      name: prop.name, type: prop.type, value: unroundedPropertyValue(dataStore, view, entityId, pset.name, prop),
-    })),
+    properties: pset.properties.map((prop) => {
+      const value = unroundedPropertyValue(dataStore, view, entityId, pset.name, prop);
+      if (value === prop.value) return prop;
+      const expressId = (prop as { expressId?: number }).expressId;
+      return expressId === undefined ? { ...prop, value } : { ...prop, value, expressId };
+    }),
   }));
 }
 
@@ -120,20 +149,32 @@ export function writePsetProperties(
   entityId: number,
   psets: readonly PsetLike[],
   onlyKnownProperties: boolean,
+  units: Ifc5PropertyUnits,
   sinks: PsetPropertySinks,
 ): number {
   let written = 0;
   const flatWriters = new Map<string, { psets: string[]; value: unknown; conflict: boolean }>();
   for (const pset of psets) {
     if (recordIfEmptyPset(pset, entityId, sinks.unrepresentedPropertySets)) continue;
-    for (const prop of pset.properties) {
-      const known = IFC5_KNOWN_PROP_NAMES.has(prop.name);
-      if (onlyKnownProperties && !known) continue;
-      const value = toIfcxValue(prop.value, prop.type);
-      if (!onlyKnownProperties && pset.name === PARAMETER_VALUES_SET) {
+    for (const read of pset.properties) {
+      const prop = units.current(read, entityId, pset.name);
+      const named = IFC5_KNOWN_PROP_NAMES.has(prop.name);
+      if (onlyKnownProperties && !named) continue;
+      const type = writtenType(prop);
+      const stated = toIfcxValue(prop.value, type, prop.dataType);
+      // The inputs of a parametric object are plain numbers in the units of its script.
+      const isInput = !onlyKnownProperties && pset.name === PARAMETER_VALUES_SET;
+      const converted = isInput ? { value: stated } : units.convert(prop, stated, entityId, pset.name);
+      const known = named && typeof converted !== 'string' && (isInput || units.fitsOfficialName(prop, converted.value, converted.unit, entityId, pset.name));
+      if (typeof converted === 'string' || (onlyKnownProperties && !known)) {
+        sinks.propertiesLeftOut.push({ entityId, setName: pset.name, propertyName: prop.name, reason: typeof converted === 'string' ? converted : 'other-meaning' });
+        continue;
+      }
+      const { value, unit } = converted;
+      if (isInput) {
         attributes[`${EXPORTED_VALUES_PREFIX}${prop.name}`] = value;
       } else if (!onlyKnownProperties) {
-        const typed: TypedPropertyValue = isTypedPropertyValue(value) ? value : { type: PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel', value: typedScalar(value) };
+        const typed: TypedPropertyValue = isTypedPropertyValue(value) ? value : { type: typeNameOf(type, prop.dataType, value), value: typedScalar(value), ...(unit ? { unit } : {}) };
         attributes[`${V5A_ATTR_PREFIX}${pset.name}::${prop.name}`] = typed;
       }
       if (known) {
@@ -148,7 +189,7 @@ export function writePsetProperties(
         }
         attributes[flatKey] = value;
       }
-      const rounding = integerRounding(prop.value, prop.type, known || pset.name === PARAMETER_VALUES_SET);
+      const rounding = integerRounding(prop.value, type, known || pset.name === PARAMETER_VALUES_SET);
       if (rounding) sinks.roundedIntegers.push({ entityId, psetName: pset.name, propertyName: prop.name, ...rounding });
       written++;
     }

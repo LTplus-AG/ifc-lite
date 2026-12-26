@@ -7,8 +7,10 @@ import { countStepEntities, type SectionExportOptions, type StepExportOptions } 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
-import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportResultLike, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
+import { omittedPlacementsWarning } from '@/lib/collab/placement-into-file.js';
+import { omittedQuantitiesWarning } from '@/lib/collab/room-export-quantities.js';
 import { statsAfterSectionCut } from './section-warnings.js';
 import { stepExportSource } from './step-records.js';
 
@@ -31,10 +33,10 @@ export async function exportModelStep(input: {
   const { StepExporter } = await import('@/lib/export/step-export-runtime');
   const { modelId, options } = input;
   const schedule = options.applyMutations === false ? null : input.scheduleState;
-  const spliceSchedule = schedule !== null && hasScheduleChangesForModel(modelId, schedule);
   const portable = stepExportSource(input.dataStore, input.mutationView, modelId);
   const dataStore = portable?.dataStore ?? input.dataStore;
   const view = portable ? portable.mutationView : input.mutationView;
+  const spliceSchedule = schedule !== null && hasScheduleChangesForModel(modelId, schedule, dataStore, view);
   const serialized = prepareAppearanceSerialization(modelId, dataStore, options.applyMutations !== false ? view : undefined);
   const toSourceId = (id: number) => portable ? portable.toSourceIds(new Set([id]))?.values().next().value : id;
   const effectiveView = options.applyMutations === false
@@ -49,7 +51,7 @@ export async function exportModelStep(input: {
   });
   // Crop first: its visible-only closure keeps only what products and relationships
   // reference, so a schedule spliced earlier would lose its unattached tasks.
-  let exported: { content: string | Uint8Array } = result;
+  let exported: ExportResultLike = { content: result.content };
   let stats = result.stats;
   if (input.section) {
     const bytes = typeof result.content === 'string' ? new TextEncoder().encode(result.content) : result.content;
@@ -60,10 +62,13 @@ export async function exportModelStep(input: {
     stats = statsAfterSectionCut(stats, bytes, cropped.content);
   }
   const spliced = spliceSchedule
-    ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule)
+    ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule, options.schema, view)
     : exported;
+  const missing = options.applyMutations === false ? undefined : portable;
+  stats = { ...stats, warnings: [...stats.warnings, ...omittedPlacementsWarning(missing?.omittedPlacements), ...omittedQuantitiesWarning(missing?.omittedQuantities)] };
   return {
     content: spliced.content,
+    scheduleRefused: spliced.scheduleRefused,
     stats: input.section ? { ...stats, entityCount: countStepEntities(typeof spliced.content === 'string' ? new TextEncoder().encode(spliced.content) : spliced.content) } : stats,
     resources: serialized.resources,
   };

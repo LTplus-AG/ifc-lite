@@ -7,6 +7,7 @@ import { resolve } from '@/i18n/registry';
 import { webGPUUnavailable } from '../useWebGPU.js';
 import type { LoadFailureReporter } from './loadFailureReport.js';
 import { startedRenderer } from './rendererStart.js';
+import { fileOpeningText } from '@/lib/file-opening-text';
 
 interface PointCloudRendererRequest {
   isStale: () => boolean;
@@ -45,6 +46,6 @@ export async function pointCloudRenderer({ isStale, showLoadError, updateModelEr
   }
   console.warn('[useIfc] renderer was not usable while waiting for readiness:', start.error);
   return start.error instanceof Error && start.error.name === 'RendererDeviceLostError'
-    ? refuse('The graphics device was lost during the load — reload the page and drop the point cloud again.', 'renderer_device_lost', 'renderer-device-lost')
-    : refuse('Viewer was reinitialised during the load — drop the point cloud again.', 'renderer_destroyed', 'renderer-destroyed');
+    ? refuse(fileOpeningText('pointCloud.deviceLost'), 'renderer_device_lost', 'renderer-device-lost')
+    : refuse(fileOpeningText('pointCloud.reinitialised'), 'renderer_destroyed', 'renderer-destroyed');
 }

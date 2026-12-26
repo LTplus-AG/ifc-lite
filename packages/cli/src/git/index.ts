@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Shared Git diff, three-way merge, and setup engine for `.ifc` files.
+ * Git-native IFC diff, three-way merge, and setup drivers (`git-diff`, `git-merge`, and `git-setup`).
  */
 
 export {
@@ -19,31 +19,34 @@ export {
   readBoundedIfcBytes,
   resolveMaxBytes,
   resolveMaxEntities,
-  type GitIfcErrorCode,
-  type LoadedGitStepModel,
+  sanitizeTerminalText,
 } from './errors.js';
-export {
-  formatGitDiffReport,
-  runGitDiff,
-  type GitDiffContentMatchSummary,
-  type GitDiffInput,
-  type GitDiffResult,
+export type { GitIfcErrorCode, LoadedGitStepModel } from './errors.js';
+
+export { formatGitDiffReport, runGitDiff } from './git-diff-engine.js';
+export type {
+  GitDiffContentMatchItem,
+  GitDiffContentMatchSummary,
+  GitDiffInput,
+  GitDiffResult,
 } from './git-diff-engine.js';
-export {
-  formatGitMergeConflicts,
-  runGitMerge,
-  type GitMergeConflictReport,
-  type GitMergeContentAlignment,
-  type GitMergeInput,
-  type GitMergeResult,
+export type {
+  AttributeChange,
+  ElementDiffDetail,
+  ElementSummary,
+  GeometryDiffDetail,
+  PropertyChange,
+  QuantityChange,
+} from './element-details.js';
+
+export { formatGitMergeConflicts, runGitMerge } from './git-merge-engine.js';
+export type {
+  GitMergeConflictReport,
+  GitMergeContentAlignment,
+  GitMergeInput,
+  GitMergeResult,
 } from './git-merge-engine.js';
 export type { MergeResolveStrategy } from './step-merge-apply.js';
-export {
-  buildGitSetupPlan,
-  formatGitSetupOutput,
-  runGitSetup,
-  type GitSetupOptions,
-  type GitSetupPlan,
-  type GitSetupResult,
-  type GitSetupScope,
-} from './git-setup-engine.js';
+
+export { buildGitSetupPlan, formatGitSetupOutput, runGitSetup } from './git-setup-engine.js';
+export type { GitSetupOptions, GitSetupPlan, GitSetupResult, GitSetupScope } from './git-setup-engine.js';

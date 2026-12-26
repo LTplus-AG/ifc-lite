@@ -94,7 +94,7 @@
 
 import type { Point2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
-import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { mapAxisPair, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { dxfWorldShift } from './dxfUnderlayMath';
 import { getEffectiveAxisScales, resolveMapUnitToMetreScale } from '@/lib/geo/geo-scale';
 import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
@@ -258,8 +258,7 @@ function resolveGeorefLinearParams(georeference: DxfExportGeoreference): {
   // falling back to (1, 0) for the whole pair when either component fails,
   // closes that: a malformed axis component discards the other component
   // too, exactly like the near-zero-magnitude branch already does.
-  const rawAbscissa = mapConversion.xAxisAbscissa ?? 1;
-  const rawOrdinate = mapConversion.xAxisOrdinate ?? 0;
+  const [rawAbscissa, rawOrdinate] = mapAxisPair(mapConversion.xAxisAbscissa, mapConversion.xAxisOrdinate);
   const axisIsFinite = Number.isFinite(rawAbscissa) && Number.isFinite(rawOrdinate);
   const axisLen = axisIsFinite ? Math.hypot(rawAbscissa, rawOrdinate) : 0;
   const abscissa = axisIsFinite && axisLen >= 1e-9 ? rawAbscissa / axisLen : 1;

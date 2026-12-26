@@ -36,6 +36,8 @@ pub(crate) struct SparseSession {
     pub(crate) indexed_at_generation: Option<u32>,
     /// Index handed to the decoder of the batch that is running.
     pub(crate) active_index: Option<Arc<SparseIndex>>,
+    /// What the last unit read of the pre-pass reported. That read is repeated until the host accepts it.
+    pub(crate) unit_reports: Vec<String>,
 }
 
 impl SparseSession {
@@ -81,6 +83,19 @@ impl IfcAPI {
         Some((bytes, jobs))
     }
 
+    /// Read the units and keep what the read reports, in place of what an earlier attempt reported.
+    pub(super) fn hold_unit_reports<T>(&self, read: impl FnOnce() -> T) -> T {
+        let (value, reports) = ifc_lite_core::hold_reports(read);
+        self.with_sparse(|session| session.unit_reports = reports);
+        value
+    }
+
+    /// Emit the reports of the accepted read, once.
+    pub(super) fn emit_unit_reports(&self) {
+        let reports = self.with_sparse(|session| std::mem::take(&mut session.unit_reports));
+        reports.iter().flatten().for_each(|report| ifc_lite_core::emit_report(report));
+    }
+
     fn end_sparse_batch(&self) {
         self.with_sparse(|session| session.active_index = None);
     }
@@ -101,6 +116,7 @@ impl IfcAPI {
             file_offsets: Default::default(),
             indexed_at_generation: None,
             active_index: None,
+            unit_reports: Vec::new(),
         };
         *self.content.sparse.lock().unwrap_or_else(PoisonError::into_inner) = Some(session);
     }

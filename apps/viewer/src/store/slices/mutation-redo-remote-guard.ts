@@ -4,6 +4,7 @@
 
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import type { MutationMeshTranslation } from './mutation-history-prune.js';
+import { collabNotice } from '@/lib/collab/collab-notices';
 
 /** Peer edits invalidate conflicting history by entity or metadata namespace.
  * A queued undo is just as capable of overwriting a peer's write as redo. */
@@ -11,7 +12,7 @@ export function invalidateHistoryPatch(
   undoStacks: Map<string, Mutation[]>, redoStacks: Map<string, Mutation[]>,
   batchTags: Map<string, string>, meshTranslations: Map<string, MutationMeshTranslation>,
   modelId: string, target: number | ((mutation: Mutation) => boolean),
-  notice = 'A collaborator changed an element. Its local undo and redo history was cleared.',
+  notice = collabNotice.elementHistoryCleared(),
 ) {
   const matches = typeof target === 'number' ? (m: Mutation) => m.entityId === target : target;
   const undo = undoStacks.get(modelId) ?? [];

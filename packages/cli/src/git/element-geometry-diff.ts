@@ -11,8 +11,9 @@
 
 import type { DiffEntry, EntityAabb, EntityFingerprint } from '@ifc-lite/diff';
 import type { ParsedStep } from '@ifc-lite/export';
+import { getAttributeNamesAcrossSchemas } from '@ifc-lite/parser';
 import type { DiffRef } from '../commands/diff-engine.js';
-import { cachedAttributeNames, canonicalSubgraphHash, parseStepRecordSlots, slotRefId } from './step-graph.js';
+import { canonicalSubgraphHash, parseStepRecordSlots, slotRefId } from './step-graph.js';
 
 export interface GeometryDiffDetail {
   readonly status: 'added' | 'removed' | 'moved' | 'reshaped' | 'changed';
@@ -41,7 +42,7 @@ export function attachStepGeometryFallback(
   for (const fp of fingerprints) {
     const record = parsed.instances.get(fp.ref);
     if (!record) continue;
-    const attrNames = cachedAttributeNames(fp.ifcType);
+    const attrNames = getAttributeNamesAcrossSchemas(fp.ifcType);
     const slots = parseStepRecordSlots(record);
     const placementIdx = attrNames.indexOf('ObjectPlacement');
     const repIdx = attrNames.indexOf('Representation');
@@ -67,24 +68,27 @@ export function attachStepGeometryFallback(
   }
 }
 
-function aabbCenter(box: EntityAabb): readonly [number, number, number] {
+/** Convert a viewer Y-up AABB center (`aabb_zup_to_yup`: x, z, -y) back to IFC Z-up (x, y, z). */
+function aabbCenterIfcZup(box: EntityAabb): readonly [number, number, number] {
   return [
     (box.min[0] + box.max[0]) / 2,
+    -((box.min[2] + box.max[2]) / 2),
     (box.min[1] + box.max[1]) / 2,
-    (box.min[2] + box.max[2]) / 2,
   ];
 }
 
-function aabbSize(box: EntityAabb): readonly [number, number, number] {
+function aabbSizeIfcZup(box: EntityAabb): readonly [number, number, number] {
   return [
     box.max[0] - box.min[0],
-    box.max[1] - box.min[1],
     box.max[2] - box.min[2],
+    box.max[1] - box.min[1],
   ];
 }
 
 function roundMm(value: number): number {
-  return Number.isFinite(value) ? Math.round(value * 1e3) / 1e3 : value;
+  if (!Number.isFinite(value)) return value;
+  const rounded = Math.round(value * 1e3) / 1e3;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 /** Describe a geometry change on a modified `DiffEntry` using AABB/volume when available. */
@@ -104,10 +108,10 @@ export function describeGeometryDiff(entry: DiffEntry<DiffRef>): GeometryDiffDet
   const volumeFrom = entry.base?.volume;
   const volumeTo = entry.head?.volume;
   if (baseBox && headBox) {
-    const c1 = aabbCenter(baseBox);
-    const c2 = aabbCenter(headBox);
-    const s1 = aabbSize(baseBox);
-    const s2 = aabbSize(headBox);
+    const c1 = aabbCenterIfcZup(baseBox);
+    const c2 = aabbCenterIfcZup(headBox);
+    const s1 = aabbSizeIfcZup(baseBox);
+    const s2 = aabbSizeIfcZup(headBox);
     const dx = roundMm(c2[0] - c1[0]);
     const dy = roundMm(c2[1] - c1[1]);
     const dz = roundMm(c2[2] - c1[2]);

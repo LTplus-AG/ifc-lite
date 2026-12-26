@@ -75,8 +75,8 @@ async function join({ doc, blobs }: Awaited<ReturnType<typeof room>>) {
 /** The wall's length as the property panel shows it. */
 function shown(store: IfcDataStore, overrides: Record<string, string> = {}) {
   const wall = [...store.entities.expressId].find((id) => store.quantities.getForEntity(id).length > 0)!;
-  const { value } = store.quantities.getForEntity(wall)[0]!.quantities[0]!;
-  const display = resolveQuantityDisplay(value, QuantityType.Length, currentProjectUnitContext(store, null).value!, overrides);
+  const quantity = store.quantities.getForEntity(wall)[0]!.quantities[0]!, { value } = quantity;
+  const display = resolveQuantityDisplay(value, quantity.type, currentProjectUnitContext(store, null).value!, overrides, quantity);
   return `${display.converted ?? value} ${display.unit}`;
 }
 
@@ -97,6 +97,17 @@ describe('the units of a shared file', () => {
     assert.equal(shown(store!), '3000 mm');
     const units = extractProjectUnits(store!.source, store!.entityIndex);
     assert.equal(quantitySiScale({ name: 'Length', value: 3000, type: QuantityType.Length }, units), 0.001);
+  });
+
+  it('keeps an unreadable SI prefix out of a joiner’s totals while preserving a known area (#15057)', async () => {
+    const step = ifc(MM.replace('.MILLI.', '.BANANA.'), '3000.', '#21=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);')
+      .replace('((#3))', '((#3,#21))');
+    const [store] = await join(await room(seed('a', await parse(step))));
+    assert.equal(shown(store!, { LENGTHUNIT: 'mm' }), '3000 null');
+    const units = extractProjectUnits(store!.source, store!.entityIndex);
+    const convert = siConverterFor(units);
+    assert.ok(Number.isNaN(convert({ name: 'Length', value: 3000, type: QuantityType.Length })));
+    assert.equal(convert({ name: 'Area', value: 12, type: QuantityType.Area }), 12);
   });
 
   it('keeps a conversion unit: ten feet are ten feet', async () => {
@@ -257,11 +268,11 @@ describe('the units of a shared file', () => {
     }
   });
 
-  it('converts a quantity with a unit of its own into the unit of the file, and never sends the bare number', async () => {
+  it('converts a quantity with a unit of its own into the unit of the file, and says of one that cannot be converted that its unit is not known', async () => {
     const [store] = await join(await room(seed('a', await parse(OWN))));
     const wall = [...store!.entities.expressId].find((id) => store!.quantities.getForEntity(id).length > 0)!;
-    assert.deepEqual(store!.quantities.getForEntity(wall).map(({ name, quantities }) => [name, quantities.map((each) => [each.name, each.value])]),
-      [['Qto_WallBaseQuantities', [['Length', 200], ['Height', 3000]]]]);
+    assert.deepEqual(store!.quantities.getForEntity(wall).map(({ name, quantities }) => [name, quantities.map((each) => [each.name, each.value, each.explicitUnitUnresolved])]),
+      [['Qto_WallBaseQuantities', [['Length', 200, undefined], ['Height', 3000, undefined], ['Depth', 2, true]]], ['Qto_Odd', [['Depth', 2, true]]]]);
   });
 
   it('exports quantities with a unit of their own as the file has them, and an edited one in the unit of the file', async (t) => {

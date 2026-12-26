@@ -16,6 +16,7 @@ import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.j
 import { center, completeTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces } from './unbounded-tile-places.js';
 import { TileSizes } from './unbounded-tile-sizes.js';
+import { awaitMemoryFreed, sameDemandView, TileStability } from './unbounded-tile-stability.js';
 import type { UnshownObjects } from './unbounded-unshown-objects.js';
 
 type Point = readonly [number, number, number];
@@ -26,10 +27,6 @@ type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile'
 const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
 /** After this many tiles without a position in a row that brought nothing into view, the search waits until the camera moves. */
 const MAX_PLACED_IN_VAIN = 8;
-
-const samePoint = (a?: Point, b?: Point) => a === b || !!a && !!b && a.every((v, i) => Object.is(v, b[i]));
-const sameLens = (a?: DemandLens, b?: DemandLens) => a === b || !!a && !!b && samePoint(a.up, b.up)
-  && Object.is(a.fovY, b.fovY) && Object.is(a.aspect, b.aspect) && Object.is(a.orthoHalfHeight, b.orthoHalfHeight);
 
 interface DemandOptions {
   cache: TileCache;
@@ -58,11 +55,13 @@ export class TileDemand {
   private readonly split = new Map<number, Uint32Array>();
   private lastId?: number;
   private readonly sizes = new TileSizes();
+  private readonly stability = new TileStability();
   private readonly places: TilePlaces;
   private placing = false;
   private placedInVain = 0;
   private cameraTargets: UnboundedTileMeta[] = [];
   private targets: UnboundedTileMeta[] = [];
+  private priorityIds = new Set<number>();
   private probeTile?: UnboundedTileMeta;
   private probeProduct?: number;
   private framed?: FramedTiles;
@@ -79,7 +78,7 @@ export class TileDemand {
     this.places = new TilePlaces(tiles);
     this.missing = new MissingTiles(options.onPartsMissing);
     this.bounds = new BoundsProbe(options.meshers, options.signal, () => this.pump());
-    options.signal.addEventListener('abort', () => clearTimeout(this.pending), { once: true });
+    options.signal.addEventListener('abort', () => { clearTimeout(this.pending); this.stability.notifyRoomWaiters(); }, { once: true });
   }
 
   update(eye: Point, height: number, now = performance.now(), forward?: Point, lens?: DemandLens): void {
@@ -97,8 +96,10 @@ export class TileDemand {
     clearTimeout(this.pending);
     this.pending = this.latest = undefined;
     const last = this.last;
-    if (last && last.height === height && samePoint(eye, last.eye) && samePoint(forward, last.forward) && sameLens(lens, last.lens)) return;
-    this.last = { eye: [...eye], height, forward, lens };
+    if (sameDemandView(last, eye, height, forward, lens)) return;
+    const next: DemandView = { eye: [...eye], height, forward, lens };
+    this.stability.onViewChange(last, next, this.targets);
+    this.last = next;
     this.lastRefresh = now;
     if (this.framed?.isOver(eye, height, now)) this.framed = undefined;
     this.placedInVain = 0;
@@ -107,17 +108,17 @@ export class TileDemand {
     this.refreshTargets();
   }
 
-  private rankCameraTargets({ eye, height, forward, lens }: DemandView): UnboundedTileMeta[] {
-    // Include residents in the ranking. Otherwise a full pool locks the
-    // camera to its initial tiles, or refetches lower-ranked tiles forever.
-    // Exclude permanently failed tiles so they cannot starve healthy tiles.
+  private rankCameraTargets(view: DemandView): UnboundedTileMeta[] {
+    const { eye, height, forward, lens } = view;
+    // Include residents in the ranking so a full pool can replace them, and exclude permanently failed tiles.
     const ranked = selectDemandTiles({
       tiles: this.places.known, eye, forward, lens, vpH: height, residentTiles: 0, inFlightCount: 0,
       maxConcurrent: DEFAULT_MAX_RESIDENT_TILES,
       hasTile: id => this.parts.get(id)?.every(part => this.permanentFailed.has(part.tileId)) ?? this.permanentFailed.has(id),
       isInFlight: () => false,
-      isLoaded: id => this.parts.get(id)?.some(part => this.resident.has(part.tileId)) ?? this.resident.has(id),
+      isLoaded: this.stability.stickyCheck(view, this.resident, this.parts, this.places.known),
     });
+    this.stability.updateOutside(view, ranked, this.parts);
     if (!this.parts.size) return ranked;
     const parts = ranked.map(tile => this.partsOf(tile));
     return [...parts.flatMap(some => some.slice(0, MAX_PARTS)), ...parts.flatMap(some => some.slice(MAX_PARTS))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
@@ -175,11 +176,12 @@ export class TileDemand {
 
   private buildTargets(): UnboundedTileMeta[] {
     const framed = this.framedParts();
-    if (!this.probeTile && !framed.length) return this.cameraTargets;
+    if (!this.probeTile && !framed.length) { this.priorityIds.clear(); return this.cameraTargets; }
     const parts = this.probeTile ? this.partsOf(this.probeTile) : [], own = !this.probeTile || this.probeProduct === undefined ? undefined : this.partWith(this.probeTile, this.probeProduct).tileId;
     // The part with the product first, then the others in their order.
     parts.sort((a, b) => Number(b.tileId === own) - Number(a.tileId === own));
     const first = new Map([...parts.slice(0, MAX_PARTS), ...framed].map(part => [part.tileId, part])), ofProbe = new Set(parts.map(part => part.tileId));
+    this.priorityIds = new Set([...ofProbe, ...framed.map(part => part.tileId)]);
     const rest = this.cameraTargets.filter(tile => !first.has(tile.tileId));
     return [...first.values(), ...rest.filter(tile => !ofProbe.has(tile.tileId)), ...rest.filter(tile => ofProbe.has(tile.tileId))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
   }
@@ -193,6 +195,7 @@ export class TileDemand {
   private rankAgain(): void {
     if (this.last) this.cameraTargets = this.rankCameraTargets(this.last);
     this.targets = this.buildTargets();
+    this.stability.notifyRoomWaiters();
   }
 
   /** Objects that share a tile by their position can need more mesh than a tile may have. Show them in two tiles then. */
@@ -215,6 +218,7 @@ export class TileDemand {
     this.targets = this.buildTargets();
     this.attempted.clear();
     this.unread.clear();
+    this.stability.notifyRoomWaiters();
     this.pump();
   }
 
@@ -222,7 +226,11 @@ export class TileDemand {
     const { layer, signal } = this.options;
     if (signal.aborted) return;
     if (this.running.size < DEFAULT_MAX_CONCURRENT_DEMAND) this.bounds.startNext();
-    const worthLoading = this.sizes.inOrder(layer, this.attempted);
+    const noEvict = (id: number) => this.cannotEvictWanted(id);
+    const wantedResidents = new Set<number>();
+    for (const tile of this.targets) if (layer.hasTile(tile.tileId)) wantedResidents.add(tile.tileId);
+    const occupied = this.sizes.totalBytes(this.targets, id => wantedResidents.has(id) || this.running.has(id), t => this.productsIn(t));
+    const worthLoading = this.sizes.inOrder(layer, this.attempted, this.running, noEvict, occupied, wantedResidents);
     for (const tile of this.targets) {
       if (this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) break;
       const id = tile.tileId;
@@ -282,52 +290,43 @@ export class TileDemand {
     if (first) this.options.onFirstPlace?.(payload);
   }
 
-  /** The resident tiles this view needs less than `id`, the least important first. The preview stands in for all. */
-  private lessImportant(id: number): number[] {
-    const { layer } = this.options;
-    const order = new Map(this.targets.map((tile, i) => [tile.tileId, i]));
-    const rank = (tileId: number) => order.get(tileId) ?? Infinity;
-    const less = [...this.resident].filter(key => rank(key) > rank(id)).sort((a, b) => rank(a) === rank(b) ? 0 : rank(b) - rank(a));
-    return layer.hasTile(0) ? [0, ...less] : less;
-  }
-
-  /** Waits for the GPU, but not longer than for the end of the session. `false` when there is nothing to wait for. */
-  private memoryFreed(): Promise<boolean> {
-    const { layer, signal } = this.options;
-    return new Promise((resolve, reject) => {
-      const stop = () => resolve(false);
-      signal.addEventListener('abort', stop, { once: true });
-      layer.memoryFreed().then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
-    });
-  }
+  private isPriorityTile(id: number): boolean { return this.priorityIds.has(id); }
+  private cannotEvictWanted(id: number): boolean { return this.stability.isOutside(id) && !this.isPriorityTile(id); }
 
   /** Upload in place of less important tiles, as soon as the GPU has freed their memory. */
   private async upload(id: number, payload: UnboundedTilePayload): Promise<boolean> {
-    const { layer } = this.options;
-    let left = false, done = false;
-    while (this.wanted(id)) {
-      const spare = this.lessImportant(id);
-      done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
-      // At once: a load that runs beside this one may need the room.
-      if (done) this.resident.add(id);
-      if (done && layer.hasTile(0)) layer.evictTile(0);
-      for (const key of spare) {
-        if (layer.hasTile(key)) continue;
-        this.resident.delete(key);
-        left = true;
+    const { layer, signal } = this.options;
+    let left = false, done = false, refusedByRoom = false;
+    try {
+      while (this.wanted(id)) {
+        if (this.stability.hasHigherWaiting(id, this.targets)) {
+          this.stability.leaveWaitingRoom(id);
+          await this.stability.waitForRoomTurn();
+          continue;
+        }
+        const offscreen = this.cannotEvictWanted(id);
+        const spare = this.stability.spareFor(id, this.targets, this.resident, layer.hasTile(0), offscreen);
+        done = layer.uploadTile(payload, { spare, maxTiles: DEFAULT_MAX_RESIDENT_TILES });
+        if (done) { this.resident.add(id); if (!this.isPriorityTile(id)) this.stability.markLoaded(id, this.last); }
+        if (done && layer.hasTile(0)) layer.evictTile(0);
+        const { evicted, stickyLost } = this.stability.syncEvicted(spare, key => layer.hasTile(key), this.resident);
+        if (evicted) left = true;
+        if (done || evicted) this.sizes.memoryChanged();
+        if (stickyLost) this.rankAgain();
+        if (done) break;
+        const beside = [...this.resident].filter(key => !spare.includes(key)), { changes } = this.sizes;
+        this.stability.enterWaitingRoom(id);
+        if (await awaitMemoryFreed(() => layer.memoryFreed(), signal)) continue;
+        refusedByRoom = layer.isFull() || (offscreen && beside.length > 0);
+        if (refusedByRoom) this.sizes.refuse(id, beside, changes);
+        break;
       }
-      if (done || left) this.sizes.memoryChanged();
-      if (done) break;
-      // As it is now: the view can change while this waits.
-      const beside = [...this.resident].filter(key => !spare.includes(key)), { changes } = this.sizes;
-      if (await this.memoryFreed()) continue;
-      if (layer.isFull()) this.sizes.refuse(id, beside, changes);
-      break;
+    } finally {
+      this.stability.leaveWaitingRoom(id);
     }
     if (done) this.placedInVain = 0;
-    // Where tiles left, a smaller one may fit now that did not before, or one of those that left.
     if (left) this.retryBelow(id);
-    if (!done && this.wanted(id) && !layer.isFull()) {
+    if (!done && this.wanted(id) && !refusedByRoom) {
       this.unread.add(id);
       this.options.onWarning(browserStorageRefusalError('storageRefusal.tileRefused', { tile: id }));
     }

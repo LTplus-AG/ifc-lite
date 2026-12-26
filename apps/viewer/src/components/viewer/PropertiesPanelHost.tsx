@@ -28,10 +28,11 @@ const useHasRecovery = import.meta.env.DEV ? () => useProductCopies(copies => co
 const ProductEditor = import.meta.env.DEV ? lazyChunk(() =>
   import('./ProductEditor').then(m => ({ default: m.ProductEditor }))) : null;
 
-function PropertiesEmptyChrome({ multiModel }: { multiModel: boolean }) {
+/** Shown without a model, and as the stand-in while the full inspector loads. */
+function PropertiesEmptyChrome({ multiModel, loading = false }: { multiModel: boolean; loading?: boolean }) {
   const { t } = useTranslation();
   return (
-    <div className="h-full flex flex-col border-l-2 border-border bg-background">
+    <div data-panel-loading={loading ? '' : undefined} className="h-full flex flex-col border-l-2 border-border bg-background">
       <div className="p-3 border-b-2 border-border bg-card">
         <h2 className="font-bold uppercase tracking-wider text-xs text-foreground">{t('properties.panel.title')}</h2>
       </div>
@@ -68,7 +69,7 @@ export function PropertiesPanelHost() {
 
   return (
     <ChunkErrorBoundary label="Properties panel">
-      <Suspense fallback={<PropertiesEmptyChrome multiModel={modelsSize > 1} />}>
+      <Suspense fallback={<PropertiesEmptyChrome multiModel={modelsSize > 1} loading />}>
         {ProductEditor ? <div className="flex h-full flex-col">
           <ProductEditor />
           <div className="min-h-0 flex-1"><PropertiesPanel /></div>

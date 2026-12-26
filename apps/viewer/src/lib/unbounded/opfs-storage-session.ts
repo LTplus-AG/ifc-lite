@@ -13,13 +13,15 @@
  */
 
 import { GEOMETRY_OUTPUT_REVISION } from '../geometry-output-revision.js';
-import { isLostStorageError } from './opfs-storage-error.js';
+import { folderInUse, OWNER_FILE, removeOwnManifest } from './opfs-folder-owner.js';
+import { isInUseStorageError, isLostStorageError } from './opfs-storage-error.js';
 import { SortedU32PairTable, type SyncAccessHandleLike } from './sorted-run-table.js';
 import { SortedGuidTable } from './sorted-guid-table.js';
 import { RING_SEGMENT_COUNT, SegmentedTileCacheRing } from './tile-cache-ring.js';
 import {
   isOpfsNotFoundError,
   isValidUnboundedManifest,
+  holdsContent,
   replaceContent,
   UNBOUNDED_MANIFEST_VERSION,
   type AppendScanPayload,
@@ -74,6 +76,8 @@ export class OpfsStorageController {
     return this.host.probeSyncAccessHandle();
   }
 
+  isInUse(key: string): Promise<boolean> { return folderInUse(this.host, key); }
+
   close(): void { this.abandon(this.session?.handles ?? []); }
 
   /** Chrome never returns from closing files it has dropped (#14704). Those stay open, or no reply would go out. */
@@ -90,7 +94,10 @@ export class OpfsStorageController {
     const makePair = async (name: string, bufMb: number) =>
       new SortedU32PairTable(withRunFiles ? await open(`${name}.run`) : null, await open(`${name}.sst`), bufMb * 1024 * 1024);
     try {
-      const props = await makePair('props', 8);
+      const owner = await open(OWNER_FILE);
+      // Owned now, so no other tab loses its manifest. It goes before a table is overwritten: after a crash it would name wrong data.
+      if (withRunFiles) await dir.removeEntry('manifest.json');
+      const props = new SortedU32PairTable(withRunFiles ? await open('props.run') : null, owner, 8 * 1024 * 1024);
       const types = await makePair('types', 2);
       const voids = await makePair('voids', 1);
       const styles = await makePair('styles', 4);
@@ -113,9 +120,10 @@ export class OpfsStorageController {
     }
   }
 
-  private async openManifestFile(s: ActiveSession): Promise<void> {
-    s.manifestFile = await s.dir.openSync('manifest.json');
-    s.handles.push(s.manifestFile);
+  private async openManifestFile(s: ActiveSession): Promise<SyncAccessHandleLike> {
+    const file = s.manifestFile = await s.dir.openSync('manifest.json');
+    s.handles.push(file);
+    return file;
   }
 
   private saveManifest(s: ActiveSession): void {
@@ -135,12 +143,8 @@ export class OpfsStorageController {
     const manifestBuf = await dir.readSmallFile('manifest.json');
     if (!manifestBuf) return { hit: false };
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(new TextDecoder().decode(manifestBuf));
-    } catch {
-      // swallow-ok: corrupt manifest JSON treated as cold miss
-      return { hit: false };
-    }
+    try { parsed = JSON.parse(new TextDecoder().decode(manifestBuf)); }
+    catch { return { hit: false }; /* swallow-ok: corrupt manifest JSON treated as cold miss */ }
     if (!isValidUnboundedManifest(parsed, msg.fileSize, msg.lastModified)) return { hit: false };
 
     const [blocksBuf, tilesMetaBuf, hlodBuf, protosBuf, spatialTreeBuf] = await Promise.all([
@@ -158,7 +162,7 @@ export class OpfsStorageController {
     } catch (err) {
       if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm table open failed; falling back to cold scan:', err);
-      return { hit: false };
+      return { hit: false, inUse: isInUseStorageError(err) };
     }
     try {
       const tf = parsed.tableFences;
@@ -170,20 +174,19 @@ export class OpfsStorageController {
       s.tileProducts.loadExisting(tf.tileProducts.count, Uint32Array.from(tf.tileProducts.fences));
       s.guid.loadExisting(tf.guid.count, Uint32Array.from(tf.guid.fenceHi), Uint32Array.from(tf.guid.fenceLo));
       s.tileRing.restore(parsed.tileRing);
-      await this.openManifestFile(s);
+      // All of it was read before the folder was ours. Another tab may have discarded or replaced the index since.
+      if (!holdsContent(await this.openManifestFile(s), manifestBuf)) throw new Error('the stored index changed while it was opened');
       s.manifest = parsed;
       this.session = s;
     } catch (err) {
       this.abandon(s.handles, err);
       if (isLostStorageError(err)) throw err;
       console.warn('[opfs-storage] warm restore failed; falling back to cold scan:', err);
-      return { hit: false };
+      return { hit: false, inUse: isInUseStorageError(err) };
     }
 
     const transfers: Transferable[] = [blocksBuf, tilesMetaBuf];
-    if (hlodBuf) transfers.push(hlodBuf);
-    if (protosBuf) transfers.push(protosBuf);
-    if (spatialTreeBuf) transfers.push(spatialTreeBuf);
+    for (const buf of [hlodBuf, protosBuf, spatialTreeBuf]) if (buf) transfers.push(buf);
     return {
       hit: true,
       manifest: parsed,
@@ -199,16 +202,14 @@ export class OpfsStorageController {
   async beginCold(msg: { key: string }): Promise<void> {
     this.close();
     const dir = await this.host.getKeyDir(msg.key, true);
-    // First, and alone: it fails while another tab has this file open, whose cache then stays whole.
-    await dir.removeEntry('manifest.json');
-    await Promise.all([
-      dir.removeEntry('blocks.bin'),
-      dir.removeEntry('tiles_meta.bin'),
-      dir.removeEntry('hlod.bin'),
-      dir.removeEntry('protos.bin'),
-      dir.removeEntry('spatial_tree.bin'),
-    ]);
-    this.session = await this.openTables(msg.key, dir, true);
+    // First: it fails while another tab has this file open, before anything that tab has saved is gone (#14916).
+    const { handles } = this.session = await this.openTables(msg.key, dir, true);
+    try {
+      await Promise.all(['blocks.bin', 'tiles_meta.bin', 'hlod.bin', 'protos.bin', 'spatial_tree.bin'].map(name => dir.removeEntry(name)));
+    } catch (error) {
+      this.abandon(handles, error);
+      throw error;
+    }
   }
 
   appendScan(msg: AppendScanPayload): void {
@@ -299,7 +300,12 @@ export class OpfsStorageController {
   }
 
   async invalidate(key: string): Promise<void> {
-    if (this.session?.key === key) this.close();
+    if (this.session?.key === key) {
+      // Its first handle is the owner's: kept until the manifest is gone, or another tab could open the old index.
+      const { dir, handles } = this.session, owner = handles.shift();
+      this.close();
+      return removeOwnManifest(dir, owner);
+    }
     let dir: OpfsDirLike;
     try {
       dir = await this.host.getKeyDir(key, false);
@@ -307,7 +313,7 @@ export class OpfsStorageController {
       if (isOpfsNotFoundError(err)) return;
       throw err;
     }
-    await dir.removeEntry('manifest.json');
+    await removeOwnManifest(dir);
   }
 
   private requireReadySession(): ActiveSession {

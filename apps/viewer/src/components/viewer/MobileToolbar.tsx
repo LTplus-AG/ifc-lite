@@ -40,6 +40,7 @@ import { runSurfaceCommand, trackCommandExecution } from './surface-command-run'
 import { isSurfaceCommandAvailable } from './surface-command-features';
 import { ActivityTrayDialog } from './activity/ActivityTray';
 import type { MobileCommandPlacement } from '@/lib/layout/form-factor';
+import { shownPhase } from '@/lib/file-opening-text';
 
 /** A phone target (#8802): the 36px face stays, and an invisible 4px
  * extension on every side makes the hit area 44x44. The 4px margins keep
@@ -213,7 +214,7 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
         <progress
           data-mobile-load-progress
           aria-label={t('viewportLighting.mobileToolbar.loadingLabel')}
-          aria-valuetext={activeProgress.indeterminate ? activeProgress.phase : `${activeProgress.phase} · ${percentLabel}`}
+          aria-valuetext={activeProgress.indeterminate ? shownPhase(activeProgress, t) : `${shownPhase(activeProgress, t)} · ${percentLabel}`}
           max={100}
           value={activeProgress.indeterminate ? undefined : loadPercent}
           className={cn(

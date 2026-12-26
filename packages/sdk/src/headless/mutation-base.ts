@@ -6,7 +6,7 @@ import { configureAuthoredQuantityReader } from '@ifc-lite/create';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
   effectiveMetadataRecord,
-  extractPredefinedPropertySetNames,
+  extractPredefinedPropertySetRefs,
   extractPropertiesOnDemand,
   extractQuantitiesOnDemand,
   extractTypeEntityOwnQuantities,
@@ -53,8 +53,8 @@ export function configureSourceMutationView(store: IfcDataStore, view: MutablePr
     }
     return result;
   };
-  view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
-  view.setPredefinedSetNames((id, occurrenceId, current = view) => extractPredefinedPropertySetNames(store, id, current, occurrenceId));
+  view.setOnDemandExtractor((id, current = view, occurrenceId = id, options) => extractPropertiesOnDemand(store, id, current, occurrenceId, options), { readsByName: true });
+  view.setPredefinedSetNames((id, occurrenceId, current = view) => extractPredefinedPropertySetRefs(store, id, current, occurrenceId));
   // With the view: a script can edit the record of a quantity itself (#15039).
   configureAuthoredQuantityReader(store, view, (id, current) => isTypeObject(id)
     ? typeQuantities(store, id, current)

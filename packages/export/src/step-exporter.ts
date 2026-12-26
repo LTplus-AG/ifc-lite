@@ -22,6 +22,7 @@ import { writeSourceEntityLines } from './step-source-iteration.js';
 import { reportRoundedRecords } from './rounded-records.js';
 import { writeOverlayCreatedEntities } from './step-overlay-entities.js';
 import { convertAppendedLines, generatePropertyAndQuantitySetEntities } from './step-property-sets.js';
+import { placeAnchoredQuantityRelations } from './step-quantity-set-sources.js';
 import {
   allocatedExpressId,
   resolveFallbackOwnerHistoryRef,
@@ -36,6 +37,7 @@ import { reportStepExportProgress } from './step-export-progress.js';
 import { assembleExportResult } from './step-header.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { trySourceSave } from './step-source-save.js';
+import { assertStepRecordsAvailable } from './step-tabular-refusal.js';
 
 /**
  * The export vocabulary lives in `step-export-types.ts` (#2475). Re-exported
@@ -58,10 +60,7 @@ import { buildExportPass } from './step-pass-builder.js';
 import { evaluateOmissionPredicates } from './step-omission-predicates.js';
 import { noteBoundariesLeftOut } from './schema-converter-space-boundary.js';
 import { isGeometryEntity } from './step-geometry-types.js';
-import {
-  buildSourceIterationContext,
-  buildOverlayEntitiesContext,
-} from './step-export-contexts.js';
+import { buildSourceIterationContext, buildOverlayEntitiesContext } from './step-export-contexts.js';
 
 /** IFC STEP file exporter. */
 export class StepExporter {
@@ -112,6 +111,7 @@ export class StepExporter {
     options: StepExportOptions,
     explicitTarget: ResolvedStepTargetSchema | undefined = validateStepTargetSchema(options.schema),
   ): { pass: ExportPass } | { result: StepExportResult } {
+    assertStepRecordsAvailable(this.dataStore);
     const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
     const schema: IfcSchemaVersion = explicitTarget?.family ?? sourceSchema;
     const normalizedOptions: StepExportOptions = options.schema === schema ? options : { ...options, schema };
@@ -240,7 +240,7 @@ export class StepExporter {
     // just below — after the quantity-set loop inside it, as it always was.
     const generatedSetsStart = pass.entities.length;
     generatePropertyAndQuantitySetEntities(pass, options, this.propertySetContext(), mayNameOmittedRefs, isOmittedFromOutput);
-    const generatedSetsEnd = pass.entities.length;
+    const generatedRanges = placeAnchoredQuantityRelations(pass, generatedSetsStart, pass.entities.length);
 
     // The rewritten type-object lines, then the new georeferencing entities
     // (IfcProjectedCRS, IfcMapConversion), through the one emit path every
@@ -264,7 +264,7 @@ export class StepExporter {
     // Complete map metadata adaptation before optional Rust planning and assembly.
     normalizeCoordinateMetadata(pass, options, () => allocatedExpressId(this.nextExpressId++));
     this.nextExpressId = finishStepConversion(pass, this.nextExpressId, [
-      [generatedSetsStart, generatedSetsEnd], [appendedStart, pass.entities.length],
+      ...generatedRanges, [appendedStart, pass.entities.length],
     ], options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
     reportRoundedRecords(pass);
     return { pass };

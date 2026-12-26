@@ -1267,11 +1267,22 @@ await saveFile('restored.ifc', restored.content);
 ```
 
 By default the file has the properties and quantities the official IFC5 schema
-has a name for. `onlyKnownProperties: false` writes all of them, quantities with
-their set, type and unit. Quantities from a STEP file are written in SI units,
-since IFCX has no project units: 3000 mm become 3 m, and 10 ft become 3.048 m.
-`result.stats.quantitiesLeftOut` lists each quantity that is not in the file,
-with the reason.
+has a name for. `onlyKnownProperties: false` also writes the others, with their
+set, type and unit. What IFCX cannot state is left out and named in the result,
+as described below. Lengths, areas, temperatures and other measures from a STEP file
+are written in SI units, since IFCX has no project units: 3000 mm become 3 m, and
+20 °C become 293.15 K. In a file with several projects, the properties and
+quantities of an element are converted with the units of the project it belongs
+to, and units changed in the session count too. A unit that is not known is never
+taken for SI: the value is left out and named. Lists and ranges are converted
+number by number. A value whose unit was named in an edit keeps that unit. An official name such as `Height` is used only for a value
+that is a length, or a range of lengths.
+`result.stats.quantitiesLeftOut` lists each quantity that is not in the file, and
+`result.stats.propertiesLeftOut` each property left out because of its unit or
+value, such as a table, a range that would lose a bound, or a measure whose unit
+is not known, with the reason.
+With `changesOnly`, the old value of an edited property is removed from the source where
+the file does not hold the new one under the same key.
 
 An element in one colour is written as one mesh on its own node. An element whose
 pieces have different colours or opacities gets one child mesh node per colour
@@ -1329,7 +1340,7 @@ it with `reason: 'host-excluded'`. With `changesOnly` each edited element counts
 for itself.
 
 A single integer value beyond 2^53, such as `1234567890123456789`, keeps every
-digit; a bounded value is written as `null`. Under a pset-qualified key
+digit. Under a pset-qualified key
 (`onlyKnownProperties: false`) the file holds the integer as text,
 `{ "type": "IfcInteger", "value": "1234567890123456789" }`. An official
 `bsi::ifc::prop::*` key holds a bare value, so there it is a JSON number with
@@ -1349,6 +1360,10 @@ the layer registry, and the viewer's layer client alongside `stringifyIfcx` and
 records, and non-round-trippable unquoted typed integers while preserving
 unquoted typed numbers whose JSON spelling already round-trips through JS
 `Number` so existing stored layers keep their `blake3` layer IDs.
+
+A bounded numeric property with a lower and an upper bound is written as text,
+for example `9 [1 – 9]`, also under an official key. With a single bound it is a
+number.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 It does not write georeferencing.
@@ -1862,7 +1877,7 @@ const savedWithCreations = gp.exportStep(bytes, '', undefined, JSON.stringify(lo
 ```
 
 Units differ as well: the Rust writer resolves only the project's length units by
-IFC name (`METRE`) and writes a regenerated quantity without its unit (#14673).
+IFC name (`METRE`) and writes an edited quantity without its unit (#14673).
 
 Georeferencing edits travel in `georefMutations` (the `StepExportOptions`
 shape): an existing `IfcProjectedCRS` / `IfcMapConversion` is edited in place,
@@ -1997,6 +2012,14 @@ compression, external resources, mirrored repeat and UV sets beyond
 `TEXCOORD_0` stop import with a diagnostic rather than produce an untextured
 success. Images use the existing inventory limits (32 MiB per encoded image,
 8192 px maximum edge, 16 megapixels per image).
+
+### Editing quantity sets of an element
+
+An edited `IfcElementQuantity` of an element is written again, and each one replaces exactly one set of the file. It keeps that set's GlobalId (unless another element still uses the set), Description and MethodOfMeasurement. Quantities nobody edited stay the records of the file, with their unit, Description and Formula, and so do complex quantities with everything they hold. An edited quantity gets a new record.
+
+When an element has two sets of one name, an edit goes into the first set that has the quantity, as the session shows it; the other set stays as it is. A quantity base of your own (`setQuantityExtractor`) should therefore return the `globalId` of each set. Without it the export cannot tell sets of one name apart: it writes all of them from the values alone, with new GlobalIds.
+
+A set renamed in the session is written once, under its new name, with the edits made before and after the rename. A set that was deleted stays deleted when it is renamed.
 
 ### Editing quantity sets owned by a type
 

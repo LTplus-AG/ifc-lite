@@ -111,6 +111,19 @@ try {
 
 `IfcInputError.code` distinguishes `EMPTY_INPUT`, `INVALID_STEP`, `TRUNCATED_STEP`, `MISSING_DATA`, and `INVALID_ARCHIVE`. `MISSING_DATA` covers both a file with no DATA section and one whose DATA section has content but no record the parser can read; an empty DATA section is an empty model, not an error. `assertParsedEntities(store, bytes, label)` applies that second check to a store from the tolerant parser. The CLI uses the same complete-envelope validation. The existing MCP recovery loader uses `validateStepInput(bytes, label, { envelope: 'signature' })`, which only requires the legacy signature probe and preserves partial-file recovery. A terminator inside a string or comment is not a footer; unterminated lexical input is refused. These checks validate the STEP envelope, not IFC schema conformance. IFCX uses `parseAuto` or `parseIfcx` instead.
 
+A program that only passes the bytes on, for example to an exporter in WebAssembly, can load these checks without the parser from the small entry point `@ifc-lite/parser/step-input`. It exports `validateStepInput`, `assertParsedEntities` and `plainStepModelBytes`:
+
+```ts
+import { plainStepModelBytes } from '@ifc-lite/parser/step-input';
+
+const bytes = await plainStepModelBytes(buffer);
+if (bytes === undefined) {
+  // Refused, or something to report: parseModel() says what it is.
+}
+```
+
+`plainStepModelBytes` scans every record, unwraps IFCZIP, and returns the STEP bytes only for a model that a full parse would accept without a refusal or a warning.
+
 `report.completeness` describes record scanning only: `complete` means the scanner reported no refused records, `incomplete` means known records were refused or malformed, and `unknown` means the producer omitted a refusal counter or supplied an invalid count. Unknown is never promoted to complete. `oversizedIdCount` is a count or `null`; `malformedRecordDetected` is a boolean or `null`, because that scanner signal is not an exact malformed-record count. Neither a complete scan nor an empty diagnostic list certifies valid attributes, relationships, or geometry.
 
 Existing tolerant `IfcParser.parseColumnar` behavior is unchanged. Its optional `onScanReport` callback exposes the same report without validating the envelope. Existing `onDiagnostic` string messages remain available.
@@ -313,6 +326,41 @@ const attrs = extractEntityAttributesOnDemand(store, wallId);
 console.log(`Name: ${attrs.name}`);
 console.log(`GlobalId: ${attrs.globalId}`);
 console.log(`Description: ${attrs.description}`);
+```
+
+To look for one set on many elements, use `createNamedSetReader(store)`. It reads
+the name of a set before its members, so the other sets are not decoded. It keeps
+what it decoded: make one per search and drop it.
+
+```typescript
+import { createNamedSetReader } from '@ifc-lite/parser';
+
+const reader = createNamedSetReader(store);
+for (const id of wallIds) {
+  // May hold a set of another name that had to be decoded to know it: compare the name.
+  const sets = reader?.propertySets?.(id, 'Pset_WallCommon') ?? [];
+  console.log(sets.filter((set) => set.name === 'Pset_WallCommon').length);
+}
+```
+
+It is `undefined` for a store that does not read its sets from STEP bytes, or
+whose `getProperties` or `getQuantities` was replaced. It does not see unsaved
+edits.
+
+`createSourceSetReader(store, 'propertySets')`, or `'quantitySets'`, reads one
+kind of set. It takes a name or a test of names, always reads the file, as
+`extractPropertiesOnDemand` does without a view, and keeps no sets between
+elements. The test must give the same answer each time for the same name, which
+a regular expression with the flag `g` or `y` does not.
+
+```typescript
+import { createSourceSetReader } from '@ifc-lite/parser';
+
+const read = createSourceSetReader(store, 'propertySets');
+for (const id of wallIds) {
+  const common = read?.(id, (name) => name.endsWith('Common')) ?? [];
+  console.log(common.map((set) => set.name));
+}
 ```
 
 `extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
@@ -897,6 +945,13 @@ for (const storey of storeysOf(hierarchy.project)) {
 const storeyId = hierarchy.elementToStorey.get(wallId);
 ```
 
+The elements of a container (`SpatialNode.elements`, and `byStorey`, `byBuilding`,
+`bySite` and `bySpace`) are those `IfcRelContainedInSpatialStructure` places in it,
+followed by those it aggregates or nests directly and that no containment
+relationship names. An element that is both contained and aggregated is
+listed once, under the container that contains it. An aggregated container, such as
+a building under a site, is a child node instead.
+
 ## Schema Support
 
 IFC2X3, IFC4 and IFC4X3 are parsed with the same pipeline. `SCHEMA_REGISTRY`
@@ -1202,6 +1257,11 @@ absent on stores not parsed from STEP here.
 
 `computeTransformMatrix(MapConversion)` derives the canonical 4×4 matrix
 from the current conversion, including its optional axis scale factors.
+
+`mapAxisPair(xAxisAbscissa, xAxisOrdinate)` returns the direction a map
+conversion states as `[abscissa, ordinate]`. The two attributes are a direction
+only together: with one missing it returns `[1, 0]`, no rotation, the same
+reading `computeTransformMatrix` uses.
 
 The classification readers accept an optional native mutation view: `extractClassificationsOnDemand(store, entityId, mutationView)` and `extractClassificationSystemsOnDemand(store, mutationView)`. Definitions, references and association/type memberships then use the effective IFC records, with the same named/positional attribute precedence as export. Model-local caches refresh at the overlay revision. Source-empty stores retain unresolved markers for source attributes they cannot reconstruct; complete authored records remain readable. Source association endpoint edits require the original source bytes: forwarded immutable memberships cannot reconstruct those live edits, so callers must refuse population claims for that case. An unresolved classification chain does not establish that an explicitly named system is absent.
 

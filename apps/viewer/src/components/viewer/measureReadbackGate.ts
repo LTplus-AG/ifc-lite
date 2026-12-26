@@ -195,3 +195,28 @@ export function route(ctx: MouseHandlerContext, kind: ReadbackKind, act: () => v
   // A double-click finish runs after every placement already queued in its gesture.
   else afterPlacements(ctx.renderer, () => actNow(act), () => scope.tool === 'measure' && inScope(), scope.sceneRead);
 }
+
+/** Non-Measure surface raycast placement/click routed through the shared readback chain. */
+export function routeSurface(
+  host: { renderer: Renderer; visibility: () => Visibility },
+  x: number,
+  y: number,
+  initial: Visibility,
+  view: readonly number[] | undefined,
+  viewNow: () => readonly number[] | undefined,
+  action: () => void,
+  stillValid: () => boolean,
+  skipped: () => void = () => {},
+  sceneRead?: Promise<unknown>,
+): void {
+  const shown = [initial.hiddenIds, initial.isolatedIds ?? null] as const;
+  runWithReadback(
+    host.renderer, x, y, initial, action,
+    () => {
+      if (!stillValid()) return false;
+      const now = host.visibility();
+      return sameView(view, viewNow()) && sameShown(shown, [now.hiddenIds, now.isolatedIds ?? null]);
+    },
+    'placement', skipped, sceneRead,
+  );
+}

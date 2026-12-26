@@ -20,6 +20,10 @@ export interface SeedGeometryOptions {
    * (no entity refs it) and so isn't hydrated.
    */
   replace?: boolean;
+  /** Runs with the replacement of an entity's refs, in the same transaction. */
+  onReplace?: (path: string) => void;
+  /** Asked when the blobs are there: true publishes none of them, for a newer shape was sent since. */
+  superseded?: () => boolean;
   /** Extra attempts per blob after the first one fails. Default 2. */
   retries?: number;
   /** Backoff before each retry, in ms. Default `[150, 600]` (index = attempt). */

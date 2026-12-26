@@ -18,9 +18,10 @@ export function invalidatePlacementHistoryBranch<T extends HistoryState>(state: 
     modelPlacement: { ...(patch.modelPlacement ?? state.modelPlacement), redo: [] } };
   const top = patch.modelPlacement?.undo.at(-1);
   if (top) recordOperation(top);
-  if (patch.undoStacks) for (const stack of patch.undoStacks.values()) {
-    const command = stack.at(-1);
-    if (command) recordOperation(command);
+  if (patch.undoStacks) for (const [id, stack] of patch.undoStacks) {
+    const prevLen = state.undoStacks.get(id)?.length ?? 0;
+    const start = Math.min(prevLen, stack.length - 1);
+    for (let i = Math.max(0, start); i < stack.length; i++) recordOperation(stack[i]);
   }
   const placement = patch.modelPlacement;
   const newMove = placement?.undo.at(-1);

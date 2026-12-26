@@ -110,7 +110,7 @@ export async function checkUnique(
     const el = applicable[i];
     const store = storesById.get(el.modelId);
     if (store) {
-      const subject = readSubjectWholeWithCache(requirement.subject, { store, expressId: el.expressId }, runCache);
+      const subject = readSubjectWholeWithCache(requirement.subject, { store, expressId: el.expressId }, runCache, el.ifcType);
       if (!subject.present) {
         entityResults.push(baseRow(el, false, {
           requirement: { id: requirementId, label, optionality: 'required' },
@@ -216,7 +216,7 @@ function groupKeysOf(
     if (parentId === undefined) return [];
     return [{ key: `${el.modelId}:${parentId}`, label: store.entities.getName(parentId) }];
   }
-  const subject = readSubjectWholeWithCache(requirement.groupBy.subject, { store, expressId: el.expressId }, runCache);
+  const subject = readSubjectWholeWithCache(requirement.groupBy.subject, { store, expressId: el.expressId }, runCache, el.ifcType);
   if (!subject.present) return [];
   const out: { key: string; label: string }[] = [];
   const seen = new Set<string>();
@@ -255,7 +255,7 @@ async function seedUniverse(
       continue;
     }
     if (!requirement.groupBy) continue;
-    const subject = readSubjectWholeWithCache(requirement.groupBy.subject, { store, expressId: uel.expressId }, runCache);
+    const subject = readSubjectWholeWithCache(requirement.groupBy.subject, { store, expressId: uel.expressId }, runCache, uel.ifcType);
     for (const raw of subject.values) {
       const s = String(raw);
       if (s.trim().length === 0) continue;
@@ -306,7 +306,7 @@ export async function checkAggregate(
             acc.count++;
           }
         } else {
-          const subject = readSubjectWholeWithCache(requirement.subject!, { store, expressId: el.expressId }, runCache);
+          const subject = readSubjectWholeWithCache(requirement.subject!, { store, expressId: el.expressId }, runCache, el.ifcType);
           const nums = subject.present ? subject.values.map(Number).filter(Number.isFinite) : [];
           const reason: FailureReasonCode | undefined = !subject.present ? 'absent' : nums.length === 0 ? 'notNumeric' : undefined;
           for (const gk of groupKeys) {

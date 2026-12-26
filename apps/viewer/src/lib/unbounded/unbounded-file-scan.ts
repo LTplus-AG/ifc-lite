@@ -4,11 +4,14 @@
 
 import { freeWasmInstanceQuietly } from '@ifc-lite/geometry';
 import { UnboundedStreamScanner, type UnboundedScanChunk } from '@ifc-lite/wasm';
-import { EntityBlockIndex } from './entity-block-index.js';
+import { shadowedRecords, type RecordRange } from './duplicate-records.js';
+import { EntityBlockIndex, type SerializedEntityBlocks } from './entity-block-index.js';
 import { FirstProducts } from './first-products.js';
 import { UnusableLengthUnitError } from './length-unit-refusal.js';
+import { MAX_REPLAY_UNIT_IDS, resolveReplayUnits } from './replay-unit-decode.js';
+import { maskScoutHead, type ShadowedRecordMask } from './shadowed-record-file.js';
 import { readStepPreamble } from './step-record-decode.js';
-import { detectUnitsFromHeadTail } from './step-unit-decode.js';
+import { collectUnitRecords, detectUnitsFromHeadTail } from './step-unit-decode.js';
 import { LatePlacements, pick, type ProductColumns } from './unbounded-late-placements.js';
 import { MAX_BLOCKS, MAX_MAPS, MAX_TILES, type ScanCompletePayload, type ScanFrame, type ScanReply, type ScoutResult } from './unbounded-scan-protocol.js';
 import { UnboundedSpatialTreeBuilder } from './unbounded-spatial-tree.js';
@@ -23,7 +26,7 @@ const FIRST_PRODUCTS = 1024;
 type FileSource = Pick<Blob, 'size' | 'slice'>;
 type Batch = Extract<ScanReply, { kind: 'scanBatch' }>;
 
-function fileReader(file: FileSource) {
+export function fileReader(file: FileSource, onRead?: () => void) {
   if (!Number.isSafeInteger(file.size) || file.size <= 0) throw new RangeError('Invalid IFC file size');
   const { FileReaderSync } = globalThis as typeof globalThis & {
     FileReaderSync?: new () => { readAsArrayBuffer(blob: Blob): ArrayBuffer };
@@ -33,6 +36,7 @@ function fileReader(file: FileSource) {
     const blob = file.slice(start, end);
     const buf = reader ? reader.readAsArrayBuffer(blob) : await blob.arrayBuffer();
     if (buf.byteLength !== end - start) throw new Error(`Short IFC read at byte ${start}`);
+    onRead?.();
     return new Uint8Array(buf);
   };
 }
@@ -45,16 +49,55 @@ function appendIndex(index: EntityBlockIndex, maps: Set<number>, out: UnboundedS
   }
 }
 
-/** A partial head is only for first paint. Never persist it as a full scan. */
-export async function scoutFile(file: FileSource): Promise<ScoutResult> {
+async function scoutWindows(file: FileSource) {
   const read = fileReader(file);
   const head = await read(0, Math.min(SCOUT_HEAD, file.size));
   const tailStart = Math.max(head.length, file.size - SCOUT_TAIL);
   // Include the three preceding bytes for a split \S\ directive without
   // treating them as part of the independently scanned tail.
   const tail = tailStart < file.size ? await read(tailStart - 3, file.size) : new Uint8Array();
+  return { head, tail };
+}
+
+/** A partial head is only for first paint. Never persist it as a full scan. */
+export async function scoutFile(file: FileSource): Promise<ScoutResult> {
+  const { head, tail } = await scoutWindows(file);
+  const { scout, joinedBlocks } = scanScoutHead(head, tail);
+  if (scout.blocks.disjoint && !joinedBlocks) {
+    if (scout.lengthUnitRefused && head.length === file.size) throw new UnusableLengthUnitError();
+    return scout;
+  }
+  const seen = new Set<number>();
+  const ranges: RecordRange[] = [];
+  for await (const range of shadowedRecords(scout.blocks, async (lo, hi) => head.subarray(lo, hi), id => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  }, 'first', joinedBlocks)) ranges.push(range);
+  if (!ranges.length) return scout;
+  const mask = maskScoutHead(head, ranges);
+  return { ...scanScoutHead(head, tail).scout, shadowedRecords: mask };
+}
+
+async function* scoutUnitSeeds(file: FileSource): AsyncGenerator<number> {
+  const { head, tail } = await scoutWindows(file);
+  const { unitRecs } = collectUnitRecords(head, tail.subarray(3), tail.subarray(0, 3));
+  for (const [id, { upperType }] of unitRecs) {
+    if (upperType !== 'IFCPROJECT' && upperType !== 'IFCMEASUREWITHUNIT') yield id;
+  }
+}
+
+export async function replayUnits(
+  file: FileSource, mask: ShadowedRecordMask, blocks: SerializedEntityBlocks, projectIds: ReadonlySet<number>,
+  onRead?: () => void,
+) {
+  const read = fileReader(file, onRead);
+  return resolveReplayUnits(projectIds, () => scoutUnitSeeds(file), blocks,
+    async (start, end) => mask.apply(await read(start, end), start));
+}
+
+function scanScoutHead(head: Uint8Array, tail: Uint8Array): { scout: ScoutResult; joinedBlocks: boolean } {
   const { lengthUnitRefused, ...units } = detectUnitsFromHeadTail(head, tail.subarray(3), tail.subarray(0, 3));
-  if (lengthUnitRefused) throw new UnusableLengthUnitError();
   const preamble = readStepPreamble(head);
   const index = new EntityBlockIndex(256, MAX_BLOCKS);
   const maps = new Set<number>();
@@ -102,8 +145,9 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
   const count = Math.min(ids.length, FIRST_PRODUCTS);
   const firstProductIds = new Uint32Array(count);
   for (let i = 0; i < count; i++) firstProductIds[i] = ids[Math.floor(i * ids.length / count)]!;
-  return {
-    ...units, preamble, rtcZup, needsShift, firstProductIds, blocks: index.finalize(),
+  const scout: ScoutResult = {
+    ...units, ...(lengthUnitRefused && { lengthUnitRefused: true as const }),
+    preamble, rtcZup, needsShift, firstProductIds, blocks: index.finalize(),
     repMapIds: Uint32Array.from(maps),
     voidKeys: Uint32Array.from(voidKeys), voidVals: Uint32Array.from(voidVals),
     styleKeys: Uint32Array.from(styleKeys), styleVals: Uint32Array.from(styleVals),
@@ -112,6 +156,7 @@ export async function scoutFile(file: FileSource): Promise<ScoutResult> {
     window0BoundsMin: resolved ? [min[0]! - x, min[2]! - z, y - max[1]!] : [-50, -50, -50],
     window0BoundsMax: resolved ? [max[0]! - x, max[2]! - z, y - min[1]!] : [50, 50, 50],
   };
+  return { scout, joinedBlocks: index.mergeCount > 0 };
 }
 
 /** Each next() permits at most one window, and the placements it refers to. The caller owns the yielded arrays. */
@@ -119,12 +164,17 @@ export async function* scanFile(
   file: FileSource,
   frame: ScanFrame,
   maxBlocks = MAX_BLOCKS,
+  mask?: ShadowedRecordMask,
+  projectIds?: Set<number>,
 ): AsyncGenerator<Batch, ScanCompletePayload, void> {
-  const read = fileReader(file);
+  const readRaw = fileReader(file);
+  const read = mask
+    ? async (start: number, end: number) => mask.apply(await readRaw(start, end), start)
+    : readRaw;
   const index = new EntityBlockIndex(4096, maxBlocks);
   const maps = new Set<number>();
   const binner = new SpatialTileBinner(file.size);
-  const firsts = new FirstProducts();
+  const firsts = mask ? undefined : new FirstProducts();
   const late = new LatePlacements(read);
   const spatial = new UnboundedSpatialTreeBuilder();
   const [effRtcX, effRtcY, effRtcZ] = frame.needsShift ? frame.rtcZup : [0, 0, 0];
@@ -144,12 +194,19 @@ export async function* scanFile(
     oversizedIdCount += out.oversizedIdCount;
     truncatedRecordCount += out.truncatedRecordCount;
     appendIndex(index, maps, out);
+    if (projectIds) for (const id of out.projectIds) {
+      // Keep one excess root so replay can report a budget failure if it needs it.
+      if (projectIds.size > MAX_REPLAY_UNIT_IDS) break;
+      projectIds.add(id);
+    }
     spatial.addNodes(out.spatialNodeIds, out.spatialNodeKinds, out.spatialNodeElevations, out.spatialNodeNames);
     spatial.addAggregateEdges(out.aggParents, out.aggChildren);
     spatial.addStoreyCounts(out.spatialContainIds, out.spatialContainCounts);
     // In the order of the file, so before some products have to wait for their placement.
-    const rows = firsts.rows(out.prodIds);
-    if (rows.length < out.prodIds.length) Object.assign(out, pick(out, rows));
+    if (firsts) {
+      const rows = firsts.rows(out.prodIds);
+      if (rows.length < out.prodIds.length) Object.assign(out, pick(out, rows));
+    }
     const tile = assign(await late.take(out, bytes, start, index));
     const { guidHashLo, guidHashHi, guidIds, propKeys, propVals, typeKeys, typeVals,
       voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals } = out;
@@ -161,8 +218,9 @@ export async function* scanFile(
   try {
     for (let start = 0; start < file.size; start += WINDOW) {
       const end = Math.min(start + WINDOW, file.size);
-      const bytes = await read(start, end);
+      const bytes = await readRaw(start, end);
       if (start % STRIPE_INTERVAL_BYTES === 0) stripeHashes.push(hashStripeSample(bytes));
+      if (mask) await mask.apply(bytes, start);
       const batch = await consume(scanner.pushChunk(bytes, start >>> 0, Math.floor(start / 2 ** 32)), bytes, start);
       yield { kind: 'scanBatch', batch, bytesScanned: end, totalEntities };
     }
@@ -181,7 +239,7 @@ export async function* scanFile(
   }
   return {
     totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts: binner.totalProducts,
-    stripeHashes, knownRepMapIds: Uint32Array.from(maps), blocks, tiles: binner.tiles,
+    stripeHashes, knownRepMapIds: Uint32Array.from(maps), blocks, tiles: binner.tiles, joinedBlocks: index.mergeCount > 0,
     boundsMinYup: binner.getBoundsMinYup(), boundsMaxYup: binner.getBoundsMaxYup(),
     spatialTree: spatial.finalize(),
   };

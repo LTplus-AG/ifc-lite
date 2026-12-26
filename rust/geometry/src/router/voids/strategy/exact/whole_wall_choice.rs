@@ -22,7 +22,7 @@ use crate::Mesh;
 pub(super) fn run(tail: ExactTail<'_>, context: CutContext<'_>) -> (Mesh, bool) {
     let CutContext { execution, clipper, .. } = context;
     let (failures_before, effects_before) = (clipper.failure_count(), execution.mark());
-    let again = ExactTail::new(tail.host.clone(), tail.all_openings.clone());
+    let again = ExactTail::new(tail.host.clone(), tail.state.unsplit_triangles, tail.all_openings.clone());
     let (gated, state) = tail.run_passes(context);
     if !state.box_replaced_open_cut || gated.is_empty() {
         return (gated, state.host_mutated);

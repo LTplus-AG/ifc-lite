@@ -37,21 +37,31 @@ pub(in crate::router::voids) struct ExactState {
     /// Set on every successful cut; while false, a group's admission-time
     /// extended cutters are still valid and reused verbatim.
     host_mutated: bool,
+    /// The host's triangles before `refine_dense_host` split them.
+    unsplit_triangles: usize,
     /// A #635 box replaced a cut that only the topology gate refused.
     #[cfg(feature = "csg_topology_gate")]
     box_replaced_open_cut: bool,
 }
 
 impl ExactState {
-    fn new(opening_count: usize) -> Self {
+    fn new(opening_count: usize, unsplit_triangles: usize) -> Self {
         Self {
             consumed: vec![false; opening_count],
             groups: Vec::new(),
             group_of: FxHashMap::default(),
             host_mutated: false,
+            unsplit_triangles,
             #[cfg(feature = "csg_topology_gate")]
             box_replaced_open_cut: false,
         }
+    }
+
+    /// The triangles a cut of `host` is judged by (`cut_retains_triangles`).
+    /// The first cut merges the ones that `refine_dense_host` added, so until
+    /// then the host counts as it was before (#15126).
+    fn triangles_before(&self, host: &Mesh) -> usize {
+        if self.host_mutated { host.triangle_count() } else { self.unsplit_triangles }
     }
 
     /// The coaxial footprint-union prepass over the whole opening set, which
@@ -63,7 +73,7 @@ impl ExactState {
         all_openings: &[&CutterKind],
         clipper: &ClippingProcessor,
     ) {
-        execution.coaxial_union_prepass(result, all_openings, &mut self.consumed, &mut self.host_mutated, clipper);
+        execution.coaxial_union_prepass(result, all_openings, &mut self.consumed, &mut self.host_mutated, self.unsplit_triangles, clipper);
     }
 }
 
@@ -99,8 +109,8 @@ pub(in crate::router::voids) struct ExactTail<'a> {
 }
 
 impl<'a> ExactTail<'a> {
-    pub(in crate::router::voids) fn new(host: Mesh, all_openings: Vec<&'a CutterKind>) -> Self {
-        let state = ExactState::new(all_openings.len());
+    pub(in crate::router::voids) fn new(host: Mesh, unsplit_triangles: usize, all_openings: Vec<&'a CutterKind>) -> Self {
+        let state = ExactState::new(all_openings.len(), unsplit_triangles);
         Self { host, all_openings, state }
     }
 

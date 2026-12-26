@@ -1,5 +1,13 @@
 # @ifc-lite/extensions
 
+## 0.14.2
+
+### Patch Changes
+
+- [#15313](https://github.com/LTplus-AG/ifc-lite/pull/15313) [`7eac730`](https://github.com/LTplus-AG/ifc-lite/commit/7eac73074eff025c2c90b1cc073f2afde64341bf) Thanks [@louistrue](https://github.com/louistrue)! - `ExtensionRuntime.disposeAll()` now continues disposing the remaining active extension sandboxes when one sandbox fails to dispose, instead of leaving later extensions active across a restart ([#15240](https://github.com/LTplus-AG/ifc-lite/issues/15240)). A single failure is still thrown directly; multiple failures are surfaced together in an `AggregateError`.
+
+- [#15294](https://github.com/LTplus-AG/ifc-lite/pull/15294) [`b196318`](https://github.com/LTplus-AG/ifc-lite/commit/b196318f4eefde227a0ce38dbd4be42fb9a5049f) Thanks [@louistrue](https://github.com/louistrue)! - Speed up restoring large action and audit logs at startup by trimming directly to the retained tail instead of shifting evicted entries one by one.
+
 ## 0.14.1
 
 ### Patch Changes

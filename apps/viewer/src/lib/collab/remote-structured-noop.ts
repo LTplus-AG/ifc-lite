@@ -1,0 +1,170 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Detecting unchanged remote structured attributes on IFCX overlays / branch
+ * layer merges so `collabSlice` skips them cleanly with zero notices and zero
+ * history invalidation, while never hiding real edits or local unsent edits.
+ */
+
+import { resolvedTypeName } from '@ifc-lite/data';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { isCurveTrimAttribute, placementVectorAttribute } from './entity-reference-wire';
+import {
+  attributeNamesForStore,
+  referenceAttributeSlotsForStore,
+  referenceOnlyAttributeSlotsForStore,
+  roomAttributeEntityType,
+} from './schema-attribute-names';
+
+/** Previous Y.Map attribute value supplied on Yjs `update` events (absent on `add`). */
+export interface RemoteAttributePrevious {
+  readonly value: unknown;
+}
+
+export interface RemoteAttributeSlotResolution {
+  readonly plainName: string;
+  readonly entityType: string;
+  readonly index: number;
+  readonly sourceMixed: boolean;
+  readonly hasSlot: boolean;
+}
+
+const ASCII_IFC_CLASS = /^[A-Za-z][A-Za-z0-9_]*$/;
+const MAX_COMPARE_DEPTH = 32;
+
+/** Resolve whether `attrName` targets a positional IFC slot on `entityId`. */
+export function resolveRemoteAttributeSlot(
+  view: MutablePropertyView,
+  store: IfcDataStore,
+  entityId: number,
+  attrName: string,
+  value: unknown,
+): RemoteAttributeSlotResolution {
+  const plainName = attrName.startsWith('bsi::ifc::prop::')
+    ? attrName.slice('bsi::ifc::prop::'.length)
+    : attrName;
+  const previousType = resolvedTypeName(store.entities, entityId) ?? view.getNewEntityType(entityId) ?? 'Unknown';
+  const existingSlot = attributeNamesForStore(store, previousType).indexOf(plainName);
+  const entityType = roomAttributeEntityType(store, view, entityId);
+  const index = attributeNamesForStore(store, entityType).indexOf(plainName);
+  // Source-only mixed SELECTs need positional writes for structured values.
+  // Scalar text keeps the named path except for curve trims, which require a list.
+  const placementVector = plainName === placementVectorAttribute(entityType);
+  const referenceOnly = Boolean(referenceOnlyAttributeSlotsForStore(store, entityType)[index]);
+  const sourceMixed = existingSlot < 0 && !referenceOnly
+    && referenceAttributeSlotsForStore(store, entityType)[index] === true
+    && ((value !== null && typeof value === 'object') || isCurveTrimAttribute(entityType, plainName));
+  const hasSlot = index >= 0 && (existingSlot >= 0 || referenceOnly || placementVector || sourceMixed);
+  return { plainName, entityType, index, sourceMixed, hasSlot };
+}
+
+/** True when `value` is a valid ASCII `{ code, uri? }` matching `entityType` case-insensitively. */
+export function isSameIfcClassAttribute(value: unknown, entityType: string): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || entityType === 'Unknown') return false;
+  const { code, uri, ...extra } = value as Record<string, unknown>;
+  return Object.keys(extra).length === 0 && typeof code === 'string' && ASCII_IFC_CLASS.test(code)
+    && (uri === undefined || typeof uri === 'string') && code.toUpperCase() === entityType.toUpperCase();
+}
+
+/** True when an inbound `bsi::ifc::class` matches the entity's current ASCII class name. */
+export function isUnchangedRemoteClassAttribute(
+  view: MutablePropertyView,
+  store: IfcDataStore,
+  entityId: number,
+  attrName: string,
+  value: unknown,
+): boolean {
+  return attrName === 'bsi::ifc::class' && isSameIfcClassAttribute(value, roomAttributeEntityType(store, view, entityId));
+}
+
+function isPlainObject(value: object): boolean {
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Exact, allocation-free equality for structured JSON / typed-array values.
+ * Short-circuits in O(1) on reference equality, shape/length/key-count mismatch,
+ * and first differing element so large meshes do not allocate strings.
+ */
+export function structuredValuesEqual(a: unknown, b: unknown, depth = 0): boolean {
+  if (a === b) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Number.isNaN(a) && Number.isNaN(b);
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (depth >= MAX_COMPARE_DEPTH) return false;
+
+  const aIsArray = Array.isArray(a);
+  if (aIsArray !== Array.isArray(b)) return false;
+  if (aIsArray) {
+    const arrA = a as readonly unknown[], arrB = b as readonly unknown[];
+    const len = arrA.length;
+    if (len !== arrB.length) return false;
+    for (let i = 0; i < len; i++) {
+      const av = arrA[i], bv = arrB[i];
+      if (av !== bv && !structuredValuesEqual(av, bv, depth + 1)) return false;
+    }
+    return true;
+  }
+
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b) || a.constructor !== b.constructor || a.byteLength !== b.byteLength) {
+      return false;
+    }
+    const bytesA = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    const bytesB = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    for (let i = 0; i < bytesA.length; i++) if (bytesA[i] !== bytesB[i]) return false;
+    return true;
+  }
+
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const objA = a as Record<string, unknown>, objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA), keysB = Object.keys(objB);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i];
+    if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
+    const av = objA[key], bv = objB[key];
+    if (av !== bv && !structuredValuesEqual(av, bv, depth + 1)) return false;
+  }
+  return true;
+}
+
+/**
+ * True when an inbound Yjs `update` repeats an identical structured attribute
+ * that has no IFC slot and no live local attribute override on `entityId`.
+ * Never skips `add` events, scalars, `bsi::ifc::class`, or any IFC-slot attribute.
+ */
+export function isUnchangedRemoteStructuredAttribute(
+  view: MutablePropertyView,
+  store: IfcDataStore,
+  entityId: number,
+  attrName: string,
+  value: unknown,
+  previous?: RemoteAttributePrevious,
+): boolean {
+  if (!previous || attrName === 'bsi::ifc::class') return false;
+  if (value === null || typeof value !== 'object') return false;
+  if (previous.value === null || typeof previous.value !== 'object') return false;
+  const slot = resolveRemoteAttributeSlot(view, store, entityId, attrName, value);
+  if (slot.hasSlot) return false;
+  if (view.getAttributeMutationsForEntity(entityId).some(({ name }) => name === slot.plainName || name === attrName)) {
+    return false;
+  }
+  return structuredValuesEqual(previous.value, value);
+}
+
+/** True when an inbound remote attribute update is a true no-op that should leave zero trace. */
+export function isUnchangedRemoteAttribute(
+  view: MutablePropertyView,
+  store: IfcDataStore,
+  entityId: number,
+  attrName: string,
+  value: unknown,
+  previous?: RemoteAttributePrevious,
+): boolean {
+  return isUnchangedRemoteClassAttribute(view, store, entityId, attrName, value)
+    || isUnchangedRemoteStructuredAttribute(view, store, entityId, attrName, value, previous);
+}

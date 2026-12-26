@@ -22,17 +22,31 @@
 import { propertyValueTypeFor } from './property-type';
 export { propertyValueTypeFor } from './property-type';
 import { validatePropertyDataType } from '@ifc-lite/export';
-import { PropertyValueType, resolvedTypeName } from '@ifc-lite/data';
+import { PropertyValueType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
-import { attributeNamesForStore, referenceAttributeSlotsForStore, referenceOnlyAttributeSlotsForStore, roomAttributeEntityType } from './schema-attribute-names';
-import { decodeRoomSlotValue, isCurveTrimAttribute, placementVectorAttribute } from './entity-reference-wire';
+import { roomAttributeEntityType } from './schema-attribute-names';
+import { decodeRoomSlotValue } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import {
+  isSameIfcClassAttribute,
+  isUnchangedRemoteAttribute,
+  isUnchangedRemoteClassAttribute,
+  isUnchangedRemoteStructuredAttribute,
+  resolveRemoteAttributeSlot,
+  type RemoteAttributePrevious,
+} from './remote-structured-noop';
+export {
+  isUnchangedRemoteAttribute,
+  isUnchangedRemoteClassAttribute,
+  isUnchangedRemoteStructuredAttribute,
+  type RemoteAttributePrevious,
+};
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -178,30 +192,22 @@ export function applyRemoteAttribute(
   entityId: number,
   attrName: string,
   value: unknown,
+  previous?: RemoteAttributePrevious,
 ): string | null {
-  const plainName = attrName.startsWith('bsi::ifc::prop::')
-    ? attrName.slice('bsi::ifc::prop::'.length)
-    : attrName;
-  const previousType = resolvedTypeName(store.entities, entityId) ?? view.getNewEntityType(entityId) ?? 'Unknown';
-  const existingSlot = attributeNamesForStore(store, previousType).indexOf(plainName);
-  const entityType = roomAttributeEntityType(store, view, entityId);
-  const index = attributeNamesForStore(store, entityType).indexOf(plainName);
-  // Source-only mixed SELECTs need positional writes for structured values.
-  // Scalar text keeps the named path except for curve trims, which require a list.
-  const placementVector = plainName === placementVectorAttribute(entityType);
-  const referenceOnly = Boolean(referenceOnlyAttributeSlotsForStore(store, entityType)[index]);
-  const sourceMixed = existingSlot < 0 && !referenceOnly
-    && referenceAttributeSlotsForStore(store, entityType)[index] === true
-    && ((value !== null && typeof value === 'object') || isCurveTrimAttribute(entityType, plainName));
-  if (index >= 0 && (existingSlot >= 0 || referenceOnly || placementVector || sourceMixed)) {
+  const { plainName, entityType, index, sourceMixed, hasSlot } = resolveRemoteAttributeSlot(
+    view, store, entityId, attrName, value,
+  );
+  if (hasSlot) {
     const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
     const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
     if (!decoded.ok) return decoded.reason;
     view.setPositionalAttribute(entityId, index, decoded.value);
     return null;
   }
+  if (attrName === 'bsi::ifc::class') return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+    if (isUnchangedRemoteStructuredAttribute(view, store, entityId, attrName, value, previous)) return null;
     return `no IFC slot for structured attribute ${plainName}`;
   }
   view.setAttribute(entityId, plainName, String(value));
@@ -219,8 +225,8 @@ export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
   onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string): void;
   /** Apply a remote property deletion. */
   onPropertyDelete(modelId: string, entityId: number, pset: string, prop: string): void;
-  /** Apply a remote attribute write. */
-  onAttribute(modelId: string, entityId: number, attrName: string, value: unknown): void;
+  /** Apply a remote attribute write. `previous` is set on Yjs `update` events (absent on `add`). */
+  onAttribute(modelId: string, entityId: number, attrName: string, value: unknown, previous?: RemoteAttributePrevious): void;
   /**
    * Apply a remote placement (move / rotate) write. Receives the entity's full
    * new local placement decoded from `usd::xformop`; the handler reconciles it
@@ -327,7 +333,11 @@ export function attachRemoteApply(
             continue;
           }
           // Preserve structured IFC values; the mutation view validates them against the schema.
-          handlers.onAttribute(modelId, entityId, attrName, target.get(attrName));
+          if (change.action === 'update') {
+            handlers.onAttribute(modelId, entityId, attrName, target.get(attrName), { value: change.oldValue });
+          } else {
+            handlers.onAttribute(modelId, entityId, attrName, target.get(attrName));
+          }
         }
       } else if (path[1] === 'psets' && path.length === 3 && typeof path[2] === 'string') {
         const psetName = path[2];

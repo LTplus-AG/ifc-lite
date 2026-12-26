@@ -160,9 +160,10 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
-      onAttribute: (modelId, entityId, attrName, value) => {
+      onAttribute: (modelId, entityId, attrName, value, previous) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;
+        if (rt.isUnchangedRemoteAttribute(view, store, entityId, attrName, value, previous)) return;
         const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value);
         if (rejected) return rejectRemoteWrite(rejected);
         get().invalidateHistoryForEntity(modelId, entityId);

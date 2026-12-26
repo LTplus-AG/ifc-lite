@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "#14979: When asynchronous GPU verification fails, the replayed preview must evict the old tile. Keep the preview worker code present for the renderer witness.",
+  "key": "apps/viewer/src/lib/unbounded/replay-preview.ts",
+  "mutation": "tests/evidence/14979-replay-preview-eviction/regression.oracle.patch",
+  "test": "apps/viewer/src/lib/unbounded/replay-preview.test.ts"
+}

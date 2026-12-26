@@ -175,25 +175,22 @@ describe('files whose ids often jump back (#14661)', { skip }, () => {
     await assert.rejects(blocksOf(file, 256), /^RangeError: IFC block index budget exceeded$/);
   });
 
-  for (const [length, readable] of [[3, true], [5, false]] as const) {
-    it(`never takes the second record with a number when a comment of ${length} MiB stands before the first`, async () => {
+  for (const length of [3, 5]) {
+    it(`finds the first raw definition after a ${length} MiB comment (#14979)`, async () => {
       const { UnboundedDataStore } = await import('./unbounded-data-store.js');
       const { fetchStepRecords } = await import('./step-record-fetch.js');
       const file = new File([header, "#5=IFCLABEL('five');\n/*", ' '.repeat(length * KIB * KIB), "*/\n#90=IFCLABEL('first');\n#80=IFCLABEL('b');\n#90=IFCLABEL('second');\n", end], 'comment.ifc');
       const { index } = await blocksOf(file);
-      assert.equal(index.findSpansForId(90).length, 2);
+      const spans = index.findSpansForId(90);
+      assert.equal(spans.length, 2);
+      assert.ok(spans.every(span => span.byteLength < KIB), 'the blocks exclude the comment');
       const { records, truncated } = await fetchStepRecords(file, index, [5, 80, 90], 2 ** 20);
       const store = new UnboundedDataStore(file, index, {} as never, 'IFC4', 1);
       assert.match(records.get(5)!.body, /five/);
-      if (readable) {
-        assert.equal(truncated, false);
-        assert.match(records.get(90)!.body, /first/);
-        assert.match((await store.fetchStepRecord(90))!.body, /first/);
-      } else {
-        assert.equal(truncated, true);
-        assert.equal(records.has(90), false);
-        await assert.rejects(store.fetchStepRecord(90), /#90 could not be looked for/);
-      }
+      assert.equal(truncated, false);
+      assert.equal(records.size, 3);
+      assert.match(records.get(90)!.body, /first/);
+      assert.match((await store.fetchStepRecord(90))!.body, /first/);
     });
   }
 

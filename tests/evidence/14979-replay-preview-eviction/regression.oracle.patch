@@ -1,0 +1,11 @@
+diff --git a/apps/viewer/src/lib/unbounded/replay-preview.ts b/apps/viewer/src/lib/unbounded/replay-preview.ts
+--- a/apps/viewer/src/lib/unbounded/replay-preview.ts
++++ b/apps/viewer/src/lib/unbounded/replay-preview.ts
+@@ -54,6 +54,7 @@
+     if (!same && layer) {
+       // Upload can accept a tile whose GPU product buffer fails verification later.
+       // Remove the old geometry now so it cannot survive that failure.
++      layer.evictTile(0);
+       if (!layer.uploadTile(payload)) { session.previewBuffer = null; return; }
+     }
+     session.previewBuffer = buffer;

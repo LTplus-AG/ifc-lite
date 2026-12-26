@@ -14,7 +14,9 @@ import { workflowRefusalsRu } from './ru/workflow-refusals';
 import { readingRefusalsRu } from './ru/reading-refusals';
 import { panelHintsRu } from './ru/panel-hints';
 import { terrainRefusalsRu } from './ru/terrain-refusals';
+import { exportWarningsRu } from './ru/export-warnings';
 import { fileOpeningRu } from './ru/file-opening';
+import { captureValidationRefusalsRu } from './ru/capture-validation-refusals';
 import { productEditorRu } from './ru/product-editor';
 import { ifcrenderRu } from './ru/ifcrender';
 import { pack01Ru } from './ru/pack-01';
@@ -140,5 +142,7 @@ export default {
   ...readingRefusalsRu,
   ...panelHintsRu,
   ...terrainRefusalsRu,
+  ...exportWarningsRu,
   ...fileOpeningRu,
+  ...captureValidationRefusalsRu,
 } satisfies Catalogue;

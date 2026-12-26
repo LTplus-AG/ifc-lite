@@ -727,6 +727,48 @@
     "1A00000000000000000041",
     "1A00000000000000000042"
    ]
+  },
+  {
+   "name": "property only empty set deleted by name",
+   "source": "property single occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": []
+  },
+  {
+   "name": "property added to the only empty set then removed",
+   "source": "property single occurrence",
+   "edits": [
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    },
+    {
+     "type": "DELETE_PROPERTY",
+     "entityId": 10,
+     "psetName": "P",
+     "propName": "Reference"
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000031",
+    "1A00000000000000000032"
+   ]
   }
  ]
 }

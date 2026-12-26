@@ -8,6 +8,7 @@ import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from 
 import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import { readStepSlots } from './step-argument-parser.js';
 import { StepExporter } from './step-exporter.js';
+import { MergedExporter } from './merged-exporter.js';
 
 const fixture: {
   header: string[];
@@ -56,4 +57,23 @@ describe('empty source set ownership (#15105)', () => {
       for (const guid of test.keepGuids) expect(text.split("'" + guid + "'")).toHaveLength(2);
     });
   }
+});
+
+it('bakes a deletion of the only empty source set into a merged file (#15105)', async () => {
+  const input = [...fixture.header, ...fixture.sources['property single occurrence'], ...fixture.footer].join('\n');
+  const parser = new IfcParser();
+  const store = await parser.parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
+  const otherStore = await parser.parseColumnar(new TextEncoder().encode([...fixture.header, ...fixture.footer].join('\n')).buffer,
+    { disableWorkerScan: true });
+  const view = new MutablePropertyView(null, 'model');
+  view.setOnDemandExtractor(id => extractPropertiesOnDemand(store, id));
+  view.deletePropertySet(10, 'P');
+
+  const { content } = await new MergedExporter([
+    { id: 'first', name: 'Edited', dataStore: store, mutationView: view },
+    { id: 'second', name: 'Other', dataStore: otherStore },
+  ]).exportAsync({ schema: 'IFC4' });
+  const end = new TextDecoder().decode(content);
+  expect(end).toContain('IFCWALL(');
+  expect(end).not.toContain('IFCPROPERTYSET(');
 });

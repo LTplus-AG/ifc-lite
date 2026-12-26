@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { Color, Group, Matrix4, Texture, Vector2, type WebGLRenderer } from 'three';
 import { Composer, type View } from './composer.js';
 import type { Level } from './contract.js';
-import type { Shot } from './pipeline.js';
+import type { Shot } from './shot.js';
 import { LevelScene } from './scene.js';
 import { makeTarget } from './quad.js';
 import { holdAfter, lasting, Steady } from './steady.js';
@@ -69,7 +69,7 @@ test('where the two extra buffers cannot be made the picture stays as it was, an
       getContext: () => Object.assign(Object.create(null), gl),
       setRenderTarget: () => { made += 1; },
     };
-    const steady = new Steady({ unprojection: { value: new Matrix4() }, reversed: { value: false } }, () => assert.fail('asked for another frame'));
+    const steady = new Steady({ unprojection: { value: new Matrix4() }, reversed: { value: false } }, { has: () => true }, () => assert.fail('asked for another frame'));
     const source = makeTarget('picture');
     for (const width of [640, 640, 320]) {
       assert.equal(steady.draw(renderer as WebGLRenderer, shotAt(3.2), source, new Texture(), 1, new Vector2(width, 360)), source, lacking);

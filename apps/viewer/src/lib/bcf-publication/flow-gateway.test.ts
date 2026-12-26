@@ -22,7 +22,9 @@ import { connectPeer as connectLoopbackPeer } from '@/test/bcf-publication-fixtu
 import { LOCAL_BCF_PROJECT, LOCAL_BCF_TOKEN } from '@/test/bcf-http-server';
 import { checkEntry, resolveWithCandidate } from './outbox-check';
 import { createViewerBcfWriteGateway, flowPublicationId } from './flow-gateway';
+import { entryDigest, normalizeServerUrl } from './outbox-plan';
 import { readPublication } from './outbox-store';
+import { readContentRows, writeContent } from '../storage/content-database';
 
 // #7374: this file runs serially on one shard. Stable endpoint/digest inputs
 // cannot accidentally collide with the short bearer used by positive cases.
@@ -441,4 +443,313 @@ test('#7476 raw browser callback accepts clean primary and nullable optional rel
   const record = (await readPublication(flowPublicationId({ serverUrl: peer.baseUrl, projectId: LOCAL_BCF_PROJECT })))?.record;
   assert.equal(record?.entries[0].state, 'done');
   assert.equal(record?.entries[0].receipt?.remoteGuid, retained.guid);
+});
+
+test('a 503 with an oversized (>2000 char) error message remains readable in storage and blocks a duplicate send', async t => {
+  let posts = 0;
+  const server = createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    posts++;
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ message: 'x'.repeat(2_500) }));
+  });
+  await new Promise<void>((ready, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => { server.removeListener('error', reject); ready(); });
+  });
+  t.after(() => new Promise<void>((done, reject) => { server.close(err => err ? reject(err) : done()); server.closeAllConnections(); }));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const baseUrl = `http://127.0.0.1:${addr.port}/bcf`;
+  const client = new BcfApiClient({ baseUrl, getAccessToken: () => LOCAL_BCF_TOKEN });
+  const payload = { title: 'Oversized 503 topic' };
+  const gateway = createViewerBcfWriteGateway();
+  await assert.rejects(gateway.write(intent(baseUrl, payload), () => client.createTopic(LOCAL_BCF_PROJECT, payload)), /outcome unknown/);
+  assert.equal(posts, 1);
+  const id = flowPublicationId({ serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT });
+  const stored = (await readPublication(id))?.record;
+  assert.ok(stored, 'outbox record with oversized 503 error must remain decodable');
+  assert.equal(stored.entries[0].state, 'uncertain');
+  assert.ok((stored.entries[0].failure?.message.length ?? 0) <= 2_000);
+  await assert.rejects(createViewerBcfWriteGateway().write(intent(baseUrl, payload), () => client.createTopic(LOCAL_BCF_PROJECT, payload)), /identical earlier write/);
+  assert.equal(posts, 1, 'second write must be refused without sending again');
+});
+
+for (const [label, badGuid] of [['blank', '   '], ['over-200-char', 'a'.repeat(201)]] as const) {
+  test(`a ${label} server receipt GUID is rejected as unknown outcome, stays readable and blocks a second send`, async () => {
+    let calls = 0;
+    const baseUrl = `https://bad-guid-${label}.example.test/bcf`;
+    const payload = { title: `Bad GUID (${label})` };
+    const send = async () => { calls++; return { guid: badGuid }; };
+    await assert.rejects(createViewerBcfWriteGateway().write(intent(baseUrl, payload), send), /outcome unknown/);
+    assert.equal(calls, 1);
+    const id = flowPublicationId({ serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT });
+    const stored = (await readPublication(id))?.record;
+    assert.ok(stored, 'bad-guid failure must leave a decodable outbox record');
+    assert.equal(stored.entries[0].state, 'uncertain');
+    assert.equal(stored.entries[0].receipt, undefined);
+    await assert.rejects(createViewerBcfWriteGateway().write(intent(baseUrl, payload), send), /identical earlier write/);
+    assert.equal(calls, 1, 'second write must be refused without sending again');
+  });
+}
+
+test('legacy stored rows with >2000-char failure messages or invalid done receipt GUIDs recover as uncertain and still block resends', async () => {
+  const oversizedUrl = 'https://legacy-oversized.example.test/bcf';
+  const oversizedId = flowPublicationId({ serverUrl: oversizedUrl, projectId: LOCAL_BCF_PROJECT });
+  const oversizedPayload = { title: 'Legacy oversized 503' };
+  const oversizedTarget = { serverUrl: normalizeServerUrl(oversizedUrl), projectId: LOCAL_BCF_PROJECT, userId: '' };
+  const oversizedDigest = entryDigest(oversizedTarget, 'createTopic', '', oversizedPayload);
+  assert.equal((await writeContent('bcfOutbox', oversizedId, {
+    version: 1, id: oversizedId, origin: 'flow', target: oversizedTarget,
+    createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [{
+      id: 'e-legacy-503', operation: 'createTopic', topicGuid: '',
+      payload: oversizedPayload, digest: oversizedDigest,
+      state: 'uncertain', attempts: 1, queuedAt: '2026-12-20T00:00:00.000Z',
+      failure: { code: 'server-error', message: 'x'.repeat(2_500), status: 503, at: '2026-12-20T00:00:01.000Z' },
+    }],
+  }, 0)).ok, true);
+  const recovered503 = (await readPublication(oversizedId))?.record;
+  assert.ok(recovered503, 'legacy >2000-char failure entry must decode cleanly');
+  assert.equal(recovered503.entries[0].state, 'uncertain');
+  assert.equal(recovered503.entries[0].failure?.message.length, 2_000);
+  let calls = 0;
+  await assert.rejects(
+    createViewerBcfWriteGateway().write(intent(oversizedUrl, oversizedPayload), async () => { calls++; return { guid: 'g1' }; }),
+    /identical earlier write/,
+  );
+  assert.equal(calls, 0, 'recovered legacy uncertain entry must still block a duplicate send');
+
+  // Also test legacy >65,536-char failure and >200-char remoteTopicGuid do not lock unrelated writes on the same project
+  const longLegacyUrl = 'https://legacy-long-fields.example.test/bcf';
+  const longLegacyId = flowPublicationId({ serverUrl: longLegacyUrl, projectId: LOCAL_BCF_PROJECT });
+  const longLegacyTarget = { serverUrl: normalizeServerUrl(longLegacyUrl), projectId: LOCAL_BCF_PROJECT, userId: '' };
+  assert.equal((await writeContent('bcfOutbox', longLegacyId, {
+    version: 1, id: longLegacyId, origin: 'flow', target: longLegacyTarget,
+    createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [{
+      id: 'e-long-topic-guid', operation: 'createComment', topicGuid: '', remoteTopicGuid: 'd'.repeat(300),
+      payload: { comment: 'Miswired comment' }, digest: 'deadbeef',
+      state: 'failed', attempts: 1, queuedAt: '2026-12-20T00:00:00.000Z',
+      failure: { code: 'rejected', message: 'm'.repeat(70_000), status: 404, at: '2026-12-20T00:00:01.000Z' },
+    }],
+  }, 0)).ok, true);
+  const recoveredLong = (await readPublication(longLegacyId))?.record;
+  assert.ok(recoveredLong, 'legacy >200-char remoteTopicGuid and >65k failure message must still decode');
+  assert.equal(recoveredLong.entries[0].remoteTopicGuid, undefined, 'unusable >200-char remoteTopicGuid must be omitted, never truncated to a different topic ID');
+  assert.equal(recoveredLong.entries[0].failure?.message.length, 2_000);
+  const createdAfterLong = await createViewerBcfWriteGateway().write(
+    intent(longLegacyUrl, { title: 'Unrelated topic' }),
+    async () => ({ guid: 'topic-ok-1' }),
+  );
+  assert.equal(createdAfterLong.guid, 'topic-ok-1', 'unrelated writes to the same project must proceed');
+
+  // An uncertain legacy comment with a >200-char remoteTopicGuid must stay blocking and report unavailable on check (never absent via a truncated GUID).
+  const uncertainLongUrl = 'https://legacy-long-uncertain.example.test/bcf';
+  const uncertainLongId = flowPublicationId({ serverUrl: uncertainLongUrl, projectId: LOCAL_BCF_PROJECT });
+  const uncertainLongTarget = { serverUrl: normalizeServerUrl(uncertainLongUrl), projectId: LOCAL_BCF_PROJECT, userId: '' };
+  assert.equal((await writeContent('bcfOutbox', uncertainLongId, {
+    version: 1, id: uncertainLongId, origin: 'flow', target: uncertainLongTarget,
+    createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [{
+      id: 'e-long-uncertain', operation: 'createComment', topicGuid: '', remoteTopicGuid: 'd'.repeat(300),
+      payload: { comment: 'Uncertain miswired comment' }, digest: 'cafebabe',
+      state: 'uncertain', attempts: 1, queuedAt: '2026-12-20T00:00:00.000Z',
+      failure: { code: 'no-response', message: 'Timed out', at: '2026-12-20T00:00:01.000Z' },
+    }],
+  }, 0)).ok, true);
+  let commentChecks = 0;
+  const fakeClient = new BcfApiClient({ baseUrl: uncertainLongUrl, getAccessToken: () => LOCAL_BCF_TOKEN });
+  fakeClient.getComments = async () => { commentChecks++; return []; };
+  const checkedLong = await checkEntry(uncertainLongId, 'e-long-uncertain', { client: fakeClient, serverUrl: uncertainLongTarget.serverUrl, userId: '' });
+  assert.equal(checkedLong.ok, true);
+  if (checkedLong.ok) {
+    assert.equal(checkedLong.check.result, 'unavailable', 'omitted invalid remoteTopicGuid must mark check unavailable, never absent');
+    assert.equal(checkedLong.check.noteCode, 'topic-unknown');
+  }
+  assert.equal(commentChecks, 0, 'checkEntry must never query comments against a truncated topic GUID');
+
+  const badGuidUrl = 'https://legacy-bad-guid.example.test/bcf';
+  const badGuidId = flowPublicationId({ serverUrl: badGuidUrl, projectId: LOCAL_BCF_PROJECT });
+  const badGuidPayload = { title: 'Legacy blank guid done' };
+  const badGuidTarget = { serverUrl: normalizeServerUrl(badGuidUrl), projectId: LOCAL_BCF_PROJECT, userId: '' };
+  const badGuidDigest = entryDigest(badGuidTarget, 'createTopic', '', badGuidPayload);
+  assert.equal((await writeContent('bcfOutbox', badGuidId, {
+    version: 1, id: badGuidId, origin: 'flow', target: badGuidTarget,
+    createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [{
+      id: 'e-legacy-guid', operation: 'createTopic', topicGuid: '',
+      payload: badGuidPayload, digest: badGuidDigest,
+      state: 'done', attempts: 1, queuedAt: '2026-12-20T00:00:00.000Z',
+      receipt: { remoteGuid: '   ', at: '2026-12-20T00:00:01.000Z', evidence: 'response' },
+    }],
+  }, 0)).ok, true);
+  const recoveredGuid = (await readPublication(badGuidId))?.record;
+  assert.ok(recoveredGuid, 'legacy blank-GUID done entry must decode as uncertain');
+  assert.equal(recoveredGuid.entries[0].state, 'uncertain');
+  assert.equal(recoveredGuid.entries[0].receipt, undefined);
+  await assert.rejects(
+    createViewerBcfWriteGateway().write(intent(badGuidUrl, badGuidPayload), async () => { calls++; return { guid: 'g2' }; }),
+    /identical earlier write/,
+  );
+  assert.equal(calls, 0, 'demoted legacy blank-GUID entry must block a duplicate send until checked');
+});
+
+test('an existing structurally unreadable outbox row fails closed without overwriting history or sending again', async () => {
+  const baseUrl = 'https://unreadable-row.example.test/bcf';
+  const id = flowPublicationId({ serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT });
+  const corrupted = {
+    version: 1, id, origin: 'flow',
+    target: { serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT, userId: '' },
+    createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [{
+      id: 'e-corrupt', operation: 'createTopic', topicGuid: '',
+      payload: { title: 'Prior unresolved write' }, digest: 'deadbeef',
+      state: 'corrupt-state', attempts: 1, queuedAt: '2026-12-20T00:00:00.000Z',
+    }],
+  };
+  const seeded = await writeContent('bcfOutbox', id, corrupted, 0);
+  assert.equal(seeded.ok, true);
+  let calls = 0;
+  await assert.rejects(
+    createViewerBcfWriteGateway().write(intent(baseUrl, { title: 'Prior unresolved write' }), async () => { calls++; return { guid: 'g1' }; }),
+    /could not be recorded in browser storage/,
+  );
+  assert.equal(calls, 0, 'unreadable existing outbox row must block sending');
+  const rows = await readContentRows('bcfOutbox');
+  const raw = rows.find(item => item.id === id);
+  assert.equal(raw?.revision, 1, 'corrupted history row must not be overwritten');
+});
+
+test('checkEntry clips >500-char candidate titles to codec bounds and persists cleanly', async t => {
+  const peer = await connectPeer(t);
+  const longTitle = 'T'.repeat(501);
+  const gateway = createViewerBcfWriteGateway();
+  peer.state.loseNextWriteResponse = true;
+  await assert.rejects(
+    gateway.write(intent(peer.baseUrl, { title: longTitle }), () => peer.connection.client.createTopic(LOCAL_BCF_PROJECT, { title: longTitle })),
+    /outcome unknown/,
+  );
+  const id = flowPublicationId({ serverUrl: peer.baseUrl, projectId: LOCAL_BCF_PROJECT });
+  const before = (await readPublication(id))?.record;
+  assert.ok(before);
+  const checked = await checkEntry(id, before.entries[0].id, peer.connection);
+  assert.equal(checked.ok, true, '501-char server topic title must clip and persist cleanly');
+  if (checked.ok) {
+    assert.equal(checked.check.result, 'ambiguous');
+    assert.equal(checked.check.candidates.length, 1);
+    assert.equal(checked.check.candidates[0].title?.length, 500);
+    assert.ok(checked.check.candidates[0].title?.endsWith('…'));
+  }
+  const persisted = (await readPublication(id))?.record;
+  assert.ok(persisted, 'outbox record with clipped candidate title must remain decodable');
+});
+
+test('checkEntry treats a matching >200-char server GUID as unavailable rather than absent or storage failure', async t => {
+  const badGuidTitle = 'Long GUID topic';
+  let page = 0;
+  const server = createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.url?.includes('/topics') && page++ === 0) {
+      res.end(JSON.stringify([{ guid: 'g'.repeat(205), title: badGuidTitle }]));
+      return;
+    }
+    res.end('[]');
+  });
+  await new Promise<void>((ready, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => { server.removeListener('error', reject); ready(); });
+  });
+  t.after(() => new Promise<void>((done, reject) => { server.close(err => err ? reject(err) : done()); server.closeAllConnections(); }));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const baseUrl = `http://127.0.0.1:${addr.port}/bcf`;
+  const id = flowPublicationId({ serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT });
+  const target = { serverUrl: normalizeServerUrl(baseUrl), projectId: LOCAL_BCF_PROJECT, userId: '' };
+  assert.equal((await writeContent('bcfOutbox', id, {
+    version: 1, id, origin: 'flow', target,
+    createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [{
+      id: 'e-long-guid-check', operation: 'createTopic', topicGuid: '',
+      payload: { title: badGuidTitle }, digest: entryDigest(target, 'createTopic', '', { title: badGuidTitle }),
+      state: 'uncertain', attempts: 1, queuedAt: '2026-12-20T00:00:00.000Z',
+      failure: { code: 'no-response', message: 'No response', at: '2026-12-20T00:00:01.000Z' },
+    }],
+  }, 0)).ok, true);
+  const client = new BcfApiClient({ baseUrl, getAccessToken: () => LOCAL_BCF_TOKEN });
+  const checked = await checkEntry(id, 'e-long-guid-check', { client, serverUrl: target.serverUrl, userId: '' });
+  assert.equal(checked.ok, true, 'over-200-char server candidate GUID must persist cleanly as unavailable');
+  if (checked.ok) {
+    assert.equal(checked.check.result, 'unavailable', 'matching topic with invalid GUID must never be reported absent');
+    assert.deepEqual(checked.check.candidates, []);
+  }
+});
+
+test('saved legacy checks with invalid candidate GUID or blank author/date do not lock the project, and live blank author/date checks persist cleanly', async () => {
+  // 1. Saved legacy check with 201-char candidate GUID drops stale check, keeps entry uncertain, allows unrelated project writes
+  const badCandUrl = 'https://legacy-bad-candidate.example.test/bcf';
+  const badCandId = flowPublicationId({ serverUrl: badCandUrl, projectId: LOCAL_BCF_PROJECT });
+  const badCandTarget = { serverUrl: normalizeServerUrl(badCandUrl), projectId: LOCAL_BCF_PROJECT, userId: '' };
+  assert.equal((await writeContent('bcfOutbox', badCandId, {
+    version: 1, id: badCandId, origin: 'flow', target: badCandTarget,
+    createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [{
+      id: 'e-bad-cand', operation: 'createTopic', topicGuid: '',
+      payload: { title: 'Blocked topic' }, digest: entryDigest(badCandTarget, 'createTopic', '', { title: 'Blocked topic' }),
+      state: 'uncertain', attempts: 1, queuedAt: '2026-12-20T00:00:00.000Z',
+      failure: { code: 'server-error', message: '503', status: 503, at: '2026-12-20T00:00:01.000Z' },
+      check: {
+        at: '2026-12-20T00:00:02.000Z', result: 'ambiguous',
+        candidates: [{ guid: 'g'.repeat(201), title: 'Blocked topic', author: ' ', date: ' ' }],
+      },
+    }],
+  }, 0)).ok, true);
+  const decodedBadCand = (await readPublication(badCandId))?.record;
+  assert.ok(decodedBadCand, 'bad legacy candidate must not render the publication unreadable');
+  assert.equal(decodedBadCand.entries[0].state, 'uncertain');
+  assert.equal(decodedBadCand.entries[0].check, undefined, 'invalid saved check is discarded while keeping the entry uncertain');
+  const unrelated = await createViewerBcfWriteGateway().write(
+    intent(badCandUrl, { title: 'Unrelated topic' }),
+    async () => ({ guid: 'topic-unrelated-1' }),
+  );
+  assert.equal(unrelated.guid, 'topic-unrelated-1');
+
+  // 2. Saved legacy check with blank author/date decodes cleanly, and live checkEntry with blank author/date persists cleanly
+  const blankUrl = 'https://blank-candidate-fields.example.test/bcf';
+  const blankId = flowPublicationId({ serverUrl: blankUrl, projectId: LOCAL_BCF_PROJECT });
+  const blankTarget = { serverUrl: normalizeServerUrl(blankUrl), projectId: LOCAL_BCF_PROJECT, userId: '' };
+  assert.equal((await writeContent('bcfOutbox', blankId, {
+    version: 1, id: blankId, origin: 'flow', target: blankTarget,
+    createdAt: '2026-12-20T00:00:00.000Z', updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [{
+      id: 'e-blank-cand', operation: 'createTopic', topicGuid: '',
+      payload: { title: 'Blank meta topic' }, digest: entryDigest(blankTarget, 'createTopic', '', { title: 'Blank meta topic' }),
+      state: 'uncertain', attempts: 1, queuedAt: '2026-12-20T00:00:00.000Z',
+      failure: { code: 'server-error', message: '503', status: 503, at: '2026-12-20T00:00:01.000Z' },
+      check: {
+        at: '2026-12-20T00:00:02.000Z', result: 'ambiguous',
+        candidates: [{ guid: 'cafe-1', title: 'Blank meta topic', author: '   ', date: '   ' }],
+      },
+    }],
+  }, 0)).ok, true);
+  const decodedBlank = (await readPublication(blankId))?.record;
+  assert.ok(decodedBlank, 'saved candidate with whitespace-only author/date must decode');
+  assert.equal(decodedBlank.entries[0].check?.candidates[0].author, undefined);
+  assert.equal(decodedBlank.entries[0].check?.candidates[0].date, undefined);
+
+  let page = 0;
+  const fakeClient = new BcfApiClient({ baseUrl: blankUrl, getAccessToken: () => LOCAL_BCF_TOKEN });
+  fakeClient.getTopics = async () => page++ === 0
+    ? [{ guid: 'cafe-2', title: 'Blank meta topic', creation_author: '   ', creation_date: '   ' }]
+    : [];
+  const checkedBlank = await checkEntry(blankId, 'e-blank-cand', { client: fakeClient, serverUrl: blankTarget.serverUrl, userId: '' });
+  assert.equal(checkedBlank.ok, true, 'live checkEntry with whitespace-only author/date must persist cleanly');
+  if (checkedBlank.ok) {
+    assert.equal(checkedBlank.check.candidates[0]?.guid, 'cafe-2');
+    assert.equal(checkedBlank.check.candidates[0]?.author, undefined);
+    assert.equal(checkedBlank.check.candidates[0]?.date, undefined);
+  }
 });

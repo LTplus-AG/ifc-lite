@@ -19,6 +19,7 @@
 
 import type { BcfApiClient, BcfRequestOptions, BcfTopicDto } from '@ifc-lite/bcf-api';
 import { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
+import { boundOutboxMessage, isValidOutboxGuid } from './outbox-codec.js';
 import { ownFailure } from './outbox-text.js';
 export { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
 import { confirmedOwnedFields, normalizeServerUrl, sameOwnedFields } from './outbox-plan.js';
@@ -75,8 +76,10 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
   at: string): Promise<Prepared> {
   const { client } = connection;
   const projectId = record.target.projectId;
-  const receipt = (remoteGuid: string, topicActions?: string[] | null): OutboxReceipt =>
-    ({ remoteGuid, at, evidence: 'response', ...(Array.isArray(topicActions) ? { topicActions: [...topicActions] } : {}) });
+  const receipt = (remoteGuid: string, topicActions?: string[] | null): OutboxReceipt => {
+    if (!isValidOutboxGuid(remoteGuid)) throw new Error('BCF server receipt has no valid identifier.');
+    return { remoteGuid, at, evidence: 'response', ...(Array.isArray(topicActions) ? { topicActions: [...topicActions] } : {}) };
+  };
   const { payload } = entry;
   const invalidPayload = (field: string): Prepared => ({
     refuse: ownFailure(at, { code: 'rejected', cause: 'payload-field', subject: field }),
@@ -174,6 +177,7 @@ export async function dispatchPublication(id: string, connection: PublicationCon
     } catch (error) {
       report.sent += 1;
       const classified = classifyWriteError(error, now());
+      classified.failure.message = boundOutboxMessage(classified.failure.message);
       (classified.state === 'failed' ? report.failed : report.uncertain).push(entryId);
       outcome = { apply: latest => classified.state === 'failed' ? markFailed(latest, classified.failure) : markUncertain(latest, classified.failure) };
     } finally {

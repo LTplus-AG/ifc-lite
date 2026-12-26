@@ -147,6 +147,8 @@ export const pack10Fr = {
   "commandPalette.availability.workspace": "Ouvrez d’abord l’espace de travail Modèle",
   "commandPalette.availability.storeyBoundary": "Aucun autre étage dans cette direction",
   "commandPalette.availability.copyTarget": "Sélectionnez des éléments dont le placement peut être copié ; les éléments hébergés nécessitent leur hôte",
+  "commandPalette.availability.copyUnreadableLengthUnit": "L’unité de longueur de ce modèle ne peut pas être lue ; les éléments ne peuvent donc pas être copiés.",
+  "commandPalette.availability.copyUnknownSharedUnits": "Les unités de ce modèle partagé ne sont pas connues ; les éléments ne peuvent donc pas être copiés.",
   "commandPalette.availability.textSelection": "Désélectionnez le texte de la page avant de copier des éléments",
   "commandPalette.availability.rendererEntity": "Sélectionnez un élément identifiable dans le modèle ; une référence limitée aux propriétés ne permet pas d’ouvrir les actions sur l’entité",
   "commandPalette.availability.world": "Activez d’abord le contexte 3D du monde disponible",

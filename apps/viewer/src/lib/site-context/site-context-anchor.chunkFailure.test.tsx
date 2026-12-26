@@ -89,7 +89,7 @@ it('recovers via Retry when @ifc-lite/site-context fails to load once on EPSG:20
 
   failPattern = null;
   click(retryButton()!);
-  await waitFor(() => ui.querySelector('[data-testid="site-context-refusal"]') === null, 'Retry clears the refusal once the chunk loads');
+  await waitFor(() => Boolean(ui.querySelector('[data-testid="swiss-context-section"]')), 'Retry recovers the Swiss context controls once the chunk loads');
   const recovered = await resolveSiteContextAnchor('ch');
   assert.equal(recovered.ok, true);
 });

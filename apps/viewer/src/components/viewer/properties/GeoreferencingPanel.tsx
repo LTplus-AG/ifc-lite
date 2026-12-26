@@ -226,8 +226,12 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
 
   const handleApplyPosition = useCallback((position: PickedPosition) => {
     if (!modelId) return;
+    const expectedCrsName = mergedCRS?.name;
+    const expectedMapUnit = mergedCRS?.mapUnit;
     withGeorefMutationRuntime(modelId, t, () => {
       const { mergedCRS: liveCRS, mergedConversion: liveConversion } = readLiveGeoref(georef, modelId, lengthUnitScale ?? 1);
+      // Reject a stale map pin whose easting/northing were projected in a different CRS while loading.
+      if (liveCRS?.name !== expectedCrsName || liveCRS?.mapUnit !== expectedMapUnit) return;
       const fields: Array<{ field: string; value: number; oldValue?: number }> = [
         { field: 'eastings', value: position.easting, oldValue: liveConversion?.eastings },
         { field: 'northings', value: position.northing, oldValue: liveConversion?.northings },
@@ -246,7 +250,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
       setConversionOpen(true);
       requestAlignmentReload();
     });
-  }, [t, modelId, georef, lengthUnitScale, requestAlignmentReload, oHeightForBaseAltitude]);
+  }, [t, modelId, georef, lengthUnitScale, mergedCRS?.name, mergedCRS?.mapUnit, requestAlignmentReload, oHeightForBaseAltitude]);
 
   const initializeMapConversionDefaults = useCallback((batch?: string) => {
     if (!modelId) return;

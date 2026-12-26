@@ -328,6 +328,13 @@ chunk boundaries meant less import/export glue.
 - The hosted error screen's translator gets its own chunk (`hosted-translator`),
   and the build fails if the hosted entry reaches boot other than through the viewer.
 
+## Autodesk Forma version check reads each proposal list once
+
+**Shipped: share a lazy per-site proposal index within one `AutodeskProvider.watchRevisions` call (Refs #15259).**
+`watchRevisions` previously restarted Forma proposal paging from page 1 for every watched proposal, turning multi-proposal checks on a multi-page site into quadratic repeated page fetches. Retaining a call-local `(region, project)` page cursor and first-seen revision map reads each site page at most once while stopping as soon as every requested proposal is located, and deduplicates repeated ACC item refs within the same check. ACC items already resolve one item endpoint per distinct model rather than re-reading a shared list, so they remain serial. Output order, deleted detection, error propagation, and abort handling match `main`.
+
+**Lesson:** Page lazily per site rather than eagerly reading every page up front: a single open proposal on page 1 stays at one request instead of regressing to a full-site sweep, and pages beyond the last watched proposal are never touched (avoiding spurious errors on later pages).
+
 ## IFCX parameter slice WASM payload (#13035)
 
 Linking the slice evaluator into the default engine exceeded the raw WASM size
@@ -596,6 +603,20 @@ and after engines emitted identical STEP bytes for the Archicad house and
 the indexed-curve and attribute-edit cases. Size-optimizing the entire
 export crate more aggressively also fit, but slowed the house export.
 
+## Linear deduplication when reading 4D schedules (`perf/schedule-reading`)
+
+**Shipped: replace per-link `.includes()` scans in `extractScheduleOnDemand` with call-local `Set`s.**
+Walking `IfcRelNests`, `IfcRelAssignsToControl`, and `IfcRelAssignsToProduct` previously checked
+`Array.prototype.includes` on growing `childGlobalIds`, `taskGlobalIds`, `childScheduleGlobalIds`,
+`outputProductExpressIds`, and `calendarGlobalIds` lists for every link, making schedule extraction
+quadratic on large master schedules. A call-local `Map<owner, Set<id>>` keeps exact insertion order
+and frees all state on return with no cross-call cache.
+
+- **Lesson:** removing the quadratic `.includes()` scans alone delivers the order-of-magnitude win
+  with zero semantic drift; bypassing `CostEntityReader.get` for product `GlobalId` reads was
+  deliberately skipped because the columnar entity table does not share `EntityExtractor`'s STEP
+  string unescaping, refused-record checks, or host-object/overlay semantics.
+
 ## IFC2X3 custom CRS from a property set (#12296)
 
 The native worker-pool probe on FZK-Haus produced identical ordered mesh
@@ -616,6 +637,14 @@ The paired cohort exceeded the baseline spread limit, leaving its timing
 inconclusive. Test the topology pass separately from ordinary model loading:
 only the analysis request collects door boundary evidence and restricts jobs
 to the required space, opening and host bodies.
+
+## Sub-cells for crowded places when clashes are grouped (`@ifc-lite/clash`)
+
+**Shipped: `clusterBucketPoints` keeps its `epsilon`-grid, but leaves cells with more than 16 points, and the points that reach one, to cells of `0.577 * epsilon`.** Two points in one such cell are always in reach of each other (`3 * 0.577^2 < 1`, with room for rounding), so they are joined without a test, and all pairs in reach lie at most two cells apart. Before, every new clash in a crowded place was compared with all earlier ones there. Groups, ids, titles and order are identical.
+
+Rejected: switching the whole set to the small cells, on the fullest cell or on the work done so far. One crowded spot in a large, spread-out set then slowed down all of it, and the result depended on the order of the clashes.
+
+Lesson: treat the crowded places, not the set they are in. Pick the cell factor with explicit room for rounding (`0.577`, not `1/sqrt(3)`). Mix the cell hash axis by axis: a plain XOR of three products put regularly spaced points into one run of slots, before this change too.
 
 ## Room occupancy, shared walls, and vertical connectivity
 
@@ -8725,6 +8754,14 @@ acceptance source for end-to-end timing.
 - Saving the whole ~30 ms means skipping placement entirely when the model has no translation. The copies would then be created on the model's first move and swapped into every holder: `scene.pieces`, `bucket.meshData`, `meshDataBucket` and the mesh registry. That was judged too risky for ~30 ms.
 
 **Lesson.** A traced profile inflates small, call-heavy JavaScript the most. The profiler more than doubled this path (63 vs 29.6 ms). Size every candidate from untraced spans, or from an untraced micro-benchmark of the real code, before ranking it. The same correction cut the expectation for the chunk-decode-on-workers step (#9925) from 150-200 ms traced to an untraced estimate of about 75-110 ms on Holter's reopens.
+
+## SDK queries: counts, pages and filters
+
+`bim.query()` walked every record of the file for a count or a page of rows, and a filter for one property set decoded all sets of every element. Classes that cannot be objects are now skipped, rows are built only for the asked page, and the name of a set is read before its members.
+
+**Lesson:** make the shared step cheap before adding a second way around it. A separate count and a separate storey lookup on the backend were faster still, by a few milliseconds, and gave other answers for a wrapped backend, for a record number declared twice and after a direct change of a table. Making the shared lookup of related elements read one direction only gave most of the gain without them.
+
+**Keep:** a host may replace `getProperties` and `getQuantities` on a store, so the reader by name is only used while both are the parser's own. After a class change the full walk stays, because it decides place and number of rows.
 
 ## Parser store publish gate after the geometry tail (#9830, closed)
 

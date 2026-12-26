@@ -368,7 +368,7 @@ export class MergedExporter {
     const { roots, hiddenProductIds, excludedHostedFeatureIds } = getVisibleEntityIds(model.dataStore, hiddenIds, isolatedIds);
     const included = collectReferencedEntityIds(roots, source, completeIndex, hiddenProductIds);
     // @raw-entity-enumeration-ok style rescue for included geometry reads the materialized merge input after overlay baking
-    collectStyleEntities(included, source, { byId: completeIndex, byType: model.dataStore.entityIndex.byType }, hiddenProductIds);
+    collectStyleEntities(included, source, { byId: completeIndex, byType: model.dataStore.entityIndex.byType }, hiddenProductIds, model.dataStore.schemaVersion);
     // @raw-entity-enumeration-ok IFCMAPCONVERSION/IFCPROJECTEDCRS rescue reads the materialized merge input after overlay baking
     collectGeoreferencingEntities(included, source, { byId: completeIndex, byType: model.dataStore.entityIndex.byType }, hiddenProductIds);
     return { included, hiddenProductIds, selectedIds: isolatedIds, excludedHostedFeatureIds };

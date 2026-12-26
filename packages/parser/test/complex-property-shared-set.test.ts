@@ -7,6 +7,7 @@ import { StepTokenizer } from '../src/tokenizer.js';
 import { ColumnarParser, extractPropertiesOnDemand, type IfcDataStore } from '../src/columnar-parser.js';
 import { COMPLEX_PROPERTY_BUDGET_MARKER, complexPropertyOutputBudget } from '../src/property-complex-value.js';
 import { complexPropertyCuts } from '../src/complex-property-store.js';
+import { createNamedSetReader } from '../src/named-set-reader.js';
 
 /**
  * #7675, #7718 round-2 review finding 2: the bulk paths (lists, IDS, compare,
@@ -76,5 +77,15 @@ describe('a complex property shared by many entities (#7675)', () => {
     expect(wide.members?.at(-1)).toMatchObject({ name: COMPLEX_PROPERTY_BUDGET_MARKER, value: COMPLEX_PROPERTY_BUDGET_MARKER });
     expect(wide.members!.length).toBeLessThan(1100);
     expect(complexPropertyCuts(store)).toBe(1);
+  });
+
+  it('is shared with a reader for one set name, so that a repeated filter does not resolve the model again', async () => {
+    const store = await parse(sharedSetFile(3));
+    const [set] = extractPropertiesOnDemand(store, 100);
+    for (let query = 0; query < 2; query++) {
+      const [asked] = createNamedSetReader(store)!.propertySets!(100, set.name);
+      expect(asked).toEqual(set);
+      expect(asked.properties[0].values).toBe(set.properties[0].values);
+    }
   });
 });

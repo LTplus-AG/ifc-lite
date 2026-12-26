@@ -72,13 +72,22 @@ export function triple(v: readonly number[]): string {
 
 export class Records {
   readonly list: (Rec | null)[] = [];
-  private readonly byId = new Map<number, Rec>();
+  // Store one-based row positions for nearby IDs. The allocation depends
+  // only on record count, never on the largest ID in an untrusted file.
+  // Sparse IDs keep Map semantics, including last record wins.
+  private readonly positions: Uint32Array;
+  private readonly sparse = new Map<number, Rec>();
+
+  private constructor(count: number) {
+    this.positions = new Uint32Array(count * 2);
+  }
+
   private readonly split = new Map<number, string[] | null>();
   private owners: Map<number, number | null> | null = null;
   maxId = 0;
 
   static *read(lines: readonly string[]): Generator<void, Records> {
-    const records = new Records();
+    const records = new Records(lines.length);
     for (const text of lines) {
       if ((records.list.length & 1023) === 0) yield;
       const head = stepRecordHead(text);
@@ -88,7 +97,8 @@ export class Records {
       }
       const id = Number(/#\s*(\d+)/.exec(text)![1]);
       const rec = { id, type: text.slice(head.typeStart, head.typeEnd).toUpperCase(), text, open: head.open };
-      records.byId.set(id, rec);
+      if (id < records.positions.length) records.positions[id] = records.list.length + 1;
+      else records.sparse.set(id, rec);
       if (id > records.maxId) records.maxId = id;
       records.list.push(rec);
     }
@@ -96,7 +106,8 @@ export class Records {
   }
 
   get(id: number | null, type?: string): Rec | undefined {
-    const rec = id === null ? undefined : this.byId.get(id);
+    if (id === null) return undefined;
+    const rec = id < this.positions.length ? this.list[this.positions[id] - 1] : this.sparse.get(id);
     return rec && (type === undefined || rec.type === type) ? rec : undefined;
   }
 

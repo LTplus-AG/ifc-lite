@@ -86,7 +86,7 @@ function* users(records: Records): Generator<void, Users> {
   if (placements.size === 0) return found;
   for (const rec of records.list) {
     if ((++scanned & 1023) === 0) yield;
-    if (!rec) continue;
+    if (!rec || !rec.text.includes('#', rec.open)) continue;
     const hits: number[] = [];
     forEachExpressRef(rec.text.slice(rec.open), (id) => {
       if (placements.has(id)) hits.push(id);

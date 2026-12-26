@@ -9484,6 +9484,12 @@ The FZK-Haus `validateStepText` comparison kept identical reports after excludin
 
 **Lesson:** the worker gets a copy of an `ArrayBuffer` source, never the source. `materialize()` can return the buffer the loaded model reads from, and the fallback on the main thread needs the bytes again. The copy costs a few milliseconds. A `SharedArrayBuffer` source is not copied: posting it takes nothing away from the page, and both sides only read it. Let the worker decode the text: the page takes over a finished string faster than it decodes the bytes. Small files stay on the main thread, because the engine start costs more than their export.
 
+## GLB export in the viewer
+
+**Measured improvement in main-thread responsiveness, with higher total time and CPU use.** In Node, running the real WASM writers in a one-shot worker shortened the longest pause for both STEP re-meshing and assembly from resident meshes. The full GLB bytes matched in both paths. Starting a fresh engine each time makes repeated exports more expensive. Small jobs stay local.
+
+The mesh writer reads only part of each record. Copying the selected views into a single transferable buffer was cheaper on the large mesh case than posting every mesh with all its backing storage and appearance data. Transferring the originals would detach live geometry and break a retry. Selection, edited STEP serialization and geometry readback still run on the page. Browser timing remains unverified.
+
 ## Elements chart of an edited model (#15259)
 
 **Measured win on loaded models, CPU time of the dataset, no browser run.** With one pending edit, the Elements dataset asked for the attribute names of a class once per element and built the containment maps of the whole change list once per element. Both answers are the same for every row of one synchronous scan, so the scan now keeps the names per class and makes one storey resolver per model.

@@ -6,6 +6,7 @@ import type { CollabSession } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { resolve as translate } from '@/i18n/registry';
 import type { RoomEntityResolver } from './mutation-bridge';
+import { entityForPath } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 
 const PROP = 'bsi::ifc::prop::';
@@ -61,6 +62,31 @@ function usable(entities: Entities, held: WallDependency): boolean {
     && entities.has(held.placement) && entities.has(held.body);
 }
 
+// Room meshes are baked independently. Their IFC placements, on the
+// other hand, already refer to the wall, so carry only the displayed mesh.
+const productsByWall = new WeakMap<IfcDataStore, Map<string, Set<string>>>();
+// An insertion into an already moved wall has to replay its placement
+// even if the fill has not uploaded its own mesh yet.
+export function includeHostedProducts(store: IfcDataStore, shapes: Map<string, string>): void {
+  for (const paths of productsByWall.get(store)?.values() ?? []) {
+    for (const path of paths) {
+      const id = entityForPath(store, path);
+      if (id !== null && !shapes.has(path)) shapes.set(path, `${id}:`);
+    }
+  }
+}
+
+export function hostedRoomProducts(store: IfcDataStore, wall: string): number[] {
+  const products = productsByWall.get(store)?.get(wall);
+  if (!products) return [];
+  const ids: number[] = [];
+  for (const path of products) {
+    const id = entityForPath(store, path);
+    if (id !== null) ids.push(id);
+  }
+  return ids;
+}
+
 const missingByStore = new WeakMap<IfcDataStore, ReadonlySet<string>>();
 export function hostedWarnings(store: IfcDataStore): string[] {
   return [...missingByStore.get(store) ?? []].map(name => translate('notices.edit.hostedMissingWall', { name }));
@@ -102,10 +128,17 @@ export class RoomHosts {
     keys: ReadonlyMap<string, { action: 'add' | 'delete' | 'update' }>,
     local: boolean, resolve: RoomEntityResolver,
   ) {
+    const affected = new Set<string>();
+    for (const path of keys.keys()) if (this.records.has(path)) affected.add(path);
     const { hidden, held, restored } = this.refresh(keys.keys());
+    for (const path of keys.keys()) if (this.records.has(path)) affected.add(path);
     const result = new Map(local ? [] : keys);
     for (const path of held.keys()) result.delete(path);
     const stores = new Set<IfcDataStore>(), warnings: string[] = [];
+    for (const path of affected) {
+      const hit = resolve(path);
+      if (hit) stores.add(hit.store);
+    }
     for (const path of hidden) {
       const hit = resolve(path);
       if (!hit) continue;
@@ -126,8 +159,18 @@ export class RoomHosts {
   }
 
   remember(store: IfcDataStore, matches: (path: string) => boolean) {
-    const names = new Set<string>();
-    for (const [path, host] of this.held) if (matches(path)) names.add(host.name);
+    const names = new Set<string>(), products = new Map<string, Set<string>>();
+    for (const [path, host] of this.records) {
+      if (path !== host.product || !matches(path)) continue;
+      if (this.held.has(path)) {
+        const label = remoteEntityDefinition(this.entities.get(path))?.attributes[PROP + 'Name'];
+        names.add(typeof label === 'string' && label ? label : host.name);
+      } else {
+        const children = products.get(host.wall) ?? new Set<string>();
+        products.set(host.wall, children.add(path));
+      }
+    }
+    productsByWall.set(store, products);
     missingByStore.set(store, names);
   }
 }

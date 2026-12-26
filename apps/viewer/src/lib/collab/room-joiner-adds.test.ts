@@ -872,7 +872,7 @@ describe('the records of the file in a room (#14903)', () => {
     { kind: 'opening', params: { Offset: 5, Width: 0.8, Height: 2, Name: 'Vent' } },
   ] as const;
   for (const spec of specs) {
-    it('a joiner places a ' + spec.kind + ' on an existing file wall for the owner and a third person (#14903)', async () => {
+    it('a joiner places ' + (spec.kind === 'opening' ? 'an ' : 'a ') + spec.kind + ' on an existing file wall for the owner and a third person (#14903)', async () => {
       const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
       const host = room.id('0existwall000000000000');
       const result = state().addHostedFill(room.modelId, host, spec);
@@ -896,9 +896,9 @@ describe('the records of the file in a room (#14903)', () => {
         const guest = await parseStep(typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes));
         assert.deepEqual(written(guest, byGuid(guest, guid)), written(owner, byGuid(owner, guid)));
         assert.deepEqual(written(guest, guest.getEntitiesByType('IFCRELVOIDSELEMENT')[0].expressId), written(owner, rel.expressId));
-        const duplicate = state().addHostedFill(room.modelId, host, spec);
-        assert.ok('error' in duplicate && /overlap/i.test(duplicate.error), JSON.stringify(duplicate));
       }
+      const duplicate = state().addHostedFill(room.modelId, room.id('0existwall000000000000'), spec);
+      assert.ok('error' in duplicate && /overlap/i.test(duplicate.error), JSON.stringify(duplicate));
     });
   }
 
@@ -936,6 +936,13 @@ describe('the records of the file in a room (#14903)', () => {
       const authored = paths();
       await settleRemesh();
       const compare = async () => {
+        const currentWall = room.id(existing), currentProduct = entityForPath(room.store(), path)!;
+        assert.ok(!state().hiddenEntities.has(currentWall) && !state().hiddenEntities.has(currentProduct));
+        if (order !== 'delete concurrently') {
+          const pending = state().pendingMeshTranslations;
+          assert.equal(pending?.get(currentWall)?.[0], 2, 'the wall moved 2 m');
+          assert.deepEqual(pending?.get(currentProduct), pending?.get(currentWall), 'the displayed fill moves exactly once');
+        }
         const owner = await room.file();
         const guid = path.split('/').pop()!;
         const wall = owner.getEntity(210)!;
@@ -959,6 +966,7 @@ describe('the records of the file in a room (#14903)', () => {
       receive();
       const warning = new RegExp(spec.params.Name + '.*left out of the export');
       assert.match(state().collabGeometryNotice ?? '', warning);
+      assert.ok(state().hiddenEntities.has(result.expressId), 'the orphaned fill is hidden immediately');
       const owner = await room.file(warning);
       await room.rebuilt();
       const late = await room.person().now(warning);

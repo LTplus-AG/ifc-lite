@@ -43,7 +43,7 @@ import { droppedEditsNotice } from './dropped-edits-notice';
 import { collabNotice, isRoomNoticeError } from './collab-notices';
 import { createCoalescingRunner } from './coalescing-runner';
 import { createRoomFollower } from './room-follow';
-import { RoomHosts, hostedWarnings } from './room-hosted';
+import { includeHostedProducts, RoomHosts, hostedWarnings } from './room-hosted';
 import { snapshotForRecipient } from './room-property-snapshot';
 /** The slice of the collab runtime the reconstruct needs. */
 export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
@@ -271,6 +271,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     }
 
     const slotApi = slotGeometry(geomApi, slot, payload.pathToId), shapes = shapesIn(slotApi, session.doc, payload.pathToId);
+    includeHostedProducts(payload.dataStore, shapes);
     const hydrated = firstBuild || !sameShapes(shapes, state.drawn) || (state.failedAt !== undefined && state.failedAt !== count);
     if (hydrated) {
       state.failedAt = undefined;

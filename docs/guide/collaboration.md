@@ -113,6 +113,12 @@ doors, windows and openings in walls whose placement and body the room
 contains. The opening follows the wall when it moves. Only the person who
 shared the file can place slab openings. Editors can assign materials and
 types to their new elements even after the room refreshes.
+
+If a colleague deletes the wall or replaces its placement or body, the room
+keeps the opening and its door or window under their original paths. A notice
+names the hidden item. The IFC export omits it and lists it in the warnings.
+Undoing the wall deletion restores the same paths. A joiner can download a
+STEP file only if the room also has a portable source covering its edits.
 `IfcOwnerHistory` references to people, organisations and applications are
 stripped before records are written to the room (models with `IfcAnnotation`
 still upload the full portable STEP file to room storage).

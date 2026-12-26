@@ -221,4 +221,40 @@ it('uses retained extraction shift after live RTC rebase with unchanged native f
   const xs = lines.flatMap((line) => [line.line.start.x, line.line.end.x]);
   assert.ok(Math.abs(Math.min(...xs) - (-100)) < 1e-4 && Math.abs(Math.max(...xs) - (-90)) < 1e-4,
     `rebased cached profile must shift -100m onto rebased mesh, got [${Math.min(...xs)}, ${Math.max(...xs)}]`);
+
+  // Reverse transition: extracted while aligned with shift X=100 (so profile.transform[12] = -100),
+  // then model becomes anchor at native X=0 with identity modelTransform (both without and with element edit).
+  const anchorModel = {
+    ...fixtureModel('anchor-model'),
+    ifcDataStore: dataStore,
+    nativeCoordinateInfo: zeroInfo,
+    geometryResult: { meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo: zeroInfo },
+  };
+  useViewerStore.setState({
+    ...fixtureModels(anchorModel),
+    modelPlacement: emptyPlacementState(),
+    mutationViews: new Map(),
+  });
+  const shiftedProfile = wallProfile();
+  shiftedProfile.transform[12] = -100;
+  const unshifted = placedConstructionProfiles([shiftedProfile], dataStore, undefined, { x: 100, y: 0, z: 0 });
+  const xsAnchor = projectProfiles(unshifted, PLAN_PLANE, PLAN_BANDS).flatMap((line) => [line.line.start.x, line.line.end.x]);
+  assert.ok(Math.abs(Math.min(...xsAnchor) - 0) < 1e-4 && Math.abs(Math.max(...xsAnchor) - 10) < 1e-4,
+    `reverse-rebased cached profile must restore to [0, 10], got [${Math.min(...xsAnchor)}, ${Math.max(...xsAnchor)}]`);
+
+  // Same reverse transition with an active element turn (+90° around world 0, i.e. -100 in extraction frame):
+  const turnView = new MutablePropertyView(null, 'anchor-model');
+  turnView.setPositionalAttribute(12, 0, [0, 1, 0]);
+  useViewerStore.setState({ mutationViews: new Map([['anchor-model', turnView]]) });
+  const turnedAnchor = projectProfiles(
+    placedConstructionProfiles([shiftedProfile], dataStore, undefined, { x: 100, y: 0, z: 0 }),
+    PLAN_PLANE,
+    PLAN_BANDS,
+  );
+  const xsTurn = turnedAnchor.flatMap((line) => [line.line.start.x, line.line.end.x]);
+  const ysTurn = turnedAnchor.flatMap((line) => [line.line.start.y, line.line.end.y]);
+  assert.ok(Math.abs(Math.min(...xsTurn) - (-0.1)) < 1e-4 && Math.abs(Math.max(...xsTurn) - 0) < 1e-4,
+    `reverse-rebased turned profile X must be [-0.1, 0], got [${Math.min(...xsTurn)}, ${Math.max(...xsTurn)}]`);
+  assert.ok(Math.abs(Math.min(...ysTurn) - (-10)) < 1e-4 && Math.abs(Math.max(...ysTurn) - 0) < 1e-4,
+    `reverse-rebased turned profile Y must be [-10, 0], got [${Math.min(...ysTurn)}, ${Math.max(...ysTurn)}]`);
 });

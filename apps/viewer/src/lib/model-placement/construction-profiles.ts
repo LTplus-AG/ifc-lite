@@ -107,16 +107,17 @@ export function placedConstructionProfiles(
     roomSymbolicSource(store),
     rtcIfc,
   );
-  if (!modelTransform && !resolveDelta) return profiles;
   const frameOffset: [number, number, number] = [
     sourceShift.x - nativeShift.x,
     sourceShift.y - nativeShift.y,
     sourceShift.z - nativeShift.z,
   ];
+  const hasFrameOffset = frameOffset.some((value) => value !== 0);
+  if (!modelTransform && !resolveDelta && !hasFrameOffset) return profiles;
   const out: ProfileEntry[] = [];
   for (const profile of profiles) {
     const deltaIfc = resolveDelta?.(profile.expressId) ?? null;
-    if (!deltaIfc && !modelTransform) {
+    if (!deltaIfc && !modelTransform && !hasFrameOffset) {
       out.push(profile);
       continue;
     }
@@ -132,6 +133,11 @@ export function placedConstructionProfiles(
       if (!mapped) continue;
       transform = mapped.transform;
       extrusionDir = mapped.extrusionDir;
+    } else if (hasFrameOffset) {
+      transform = transform === profile.transform ? transform.slice() : transform;
+      transform[12] += frameOffset[0];
+      transform[13] += frameOffset[1];
+      transform[14] += frameOffset[2];
     }
     out.push({ ...profile, transform, extrusionDir });
   }

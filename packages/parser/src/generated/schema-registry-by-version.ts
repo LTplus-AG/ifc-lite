@@ -54,6 +54,11 @@ const REGISTRIES_BY_VERSION: Record<SchemaVersionWithRegistry, () => SchemaRegis
   IFC4X3: getSchemaRegistryIfc4x3,
 };
 
+// One known own enumerable key per `entities` map so the zero-entities guard
+// stays O(1) without allocating `Object.keys(entities)` on every read, while
+// immediately catching deletion or non-enumerability of the last key.
+const nonEmptyWitness = new WeakMap<SchemaRegistry['entities'], string>();
+
 /**
  * Look up the codegen-generated runtime registry for a model's schema
  * version.
@@ -90,16 +95,24 @@ export function assertNonEmptyRegistry(
   registry: SchemaRegistry,
   version: SchemaVersionWithRegistry,
 ): SchemaRegistry {
-  const entityCount = Object.keys(registry.entities).length;
-  if (entityCount === 0) {
-    throw new Error(
-      `getSchemaRegistryForVersion(${JSON.stringify(version)}): the codegen-generated registry has zero ` +
-        'entities. This means the generator did not run (or ran against an unreachable/empty schema file) ' +
-        'rather than that the schema has no entities — no bundled IFC schema does. Regenerate with ' +
-        '`pnpm --filter @ifc-lite/codegen run generate:' +
-        version.toLowerCase() +
-        '` and re-copy into packages/parser/src/generated.',
-    );
+  const entities = registry.entities;
+  const witness = nonEmptyWitness.get(entities);
+  if (witness !== undefined && Object.prototype.propertyIsEnumerable.call(entities, witness)) {
+    return registry;
   }
-  return registry;
+  for (const key in entities) {
+    if (Object.prototype.hasOwnProperty.call(entities, key)) {
+      nonEmptyWitness.set(entities, key);
+      return registry;
+    }
+  }
+  nonEmptyWitness.delete(entities);
+  throw new Error(
+    `getSchemaRegistryForVersion(${JSON.stringify(version)}): the codegen-generated registry has zero ` +
+      'entities. This means the generator did not run (or ran against an unreachable/empty schema file) ' +
+      'rather than that the schema has no entities — no bundled IFC schema does. Regenerate with ' +
+      '`pnpm --filter @ifc-lite/codegen run generate:' +
+      version.toLowerCase() +
+      '` and re-copy into packages/parser/src/generated.',
+  );
 }

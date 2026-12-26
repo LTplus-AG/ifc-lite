@@ -1210,6 +1210,24 @@
    ]
   },
   {
+   "name": "chronology occurrence with multiple names edits a fresh set after a temporary attachment changes name (#15365)",
+   "source": "chronology occurrence with multiple names",
+   "keepGuids": [],
+   "occurrence": ["'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'Reference'=IFCLABEL('Fresh')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Fresh"}], "setNames": ["Q", "P"]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "checkLiveSession": true,
+   "sdkJournal": true,
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 44, "attributeName": "Name", "newValue": "X"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Fresh", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#11"]}
+   ]
+  },
+  {
    "name": "chronology occurrence with multiple names restores ownership after a relationship is retyped back (#15365)",
    "source": "chronology occurrence with multiple names",
    "keepGuids": [],

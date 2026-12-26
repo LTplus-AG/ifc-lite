@@ -264,6 +264,11 @@ for kind in ('type', 'occurrence'):
     sources[source] = lines
     sequences = list(extended)
     if kind == 'occurrence':
+        # The set on #33 occurs in neither the first nor the last list.
+        # Its temporary name must not claim the edit to a fresh P.
+        sequences.append(('edits a fresh set after a temporary attachment changes name',
+                          [('delete', 'P'), ('attach', 44), ('rename', (44, 'X')),
+                           ('edit', ('P', 'Reference', 'Fresh')), ('detach', 44)]))
         sequences.append(('restores ownership after a relationship is retyped back',
                           [('delete', 'P'), ('attach', 41), ('retype', 'IFCRELASSIGNSTOGROUP'),
                            ('retype', 'IFCRELDEFINESBYPROPERTIES')]))
@@ -291,6 +296,8 @@ for kind in ('type', 'occurrence'):
                                      source=source, **run_extended_case(kind, chronology)))
     for name, sequence in sequences:
         case = run_extended_case(kind, sequence)
+        if name == 'edits a fresh set after a temporary attachment changes name':
+            case.update(checkLiveSession=True, sdkJournal=True)
         if name == 'writes edited sets of different names in stable order':
             case['repeatExport'] = True
         if name in ('restores ownership after a relationship is retyped back',

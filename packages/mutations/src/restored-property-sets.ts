@@ -80,8 +80,9 @@ function relationshipEdits(
       else byOwner.set(key, new Set([id]));
     }
   };
+  // Redo can notify readers before it clears the undone flag. Index
+  // candidate links unconditionally and check that flag during replay.
   for (const row of inspectHistory(history)) {
-    if (row.undone) continue;
     const slot = row.attributeName;
     if (slot !== '@4' && slot !== '@5' && slot !== 'RelatingPropertyDefinition' &&
         row.type !== 'CREATE_ENTITY' && row.type !== 'DELETE_ENTITY') continue;
@@ -127,8 +128,17 @@ export function restoredPropertySets(
     if (id !== undefined && !set.predefined) initial.push(id);
   }
 
-  const typeOwner = hasTypeSetSlot(layout?.());
-  const records = new Set([owner, ...names.keys(), ...(relationshipEdits(history, revision, owner, store, created) ?? [])]);
+  const typeOwner = hasTypeSetSlot(layout?.(), own);
+  const records = new Set([owner, ...names.keys()]);
+  for (const link of relationshipEdits(history, revision, owner, store, created) ?? []) {
+    records.add(link);
+    // Editing RelatedObjects can temporarily attach the link's original
+    // definition without ever writing the definition slot.
+    const value = (created(link)?.attributes ?? sourceAttributes(store, link))[5];
+    const set = ref(value);
+    if (set !== undefined) records.add(set);
+    else for (const id of refs(value)) records.add(id);
+  }
   // A set may have been attached only temporarily, and been renamed while
   // attached. Include its edits even when the final base no longer lists it.
   for (const row of inspectRecords(history, records)) {

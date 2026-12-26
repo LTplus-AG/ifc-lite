@@ -117,7 +117,14 @@ export function collectTypeQuantitySources(
     const before = setNameOfLine(entityLineText(ctx, id), 'IFCELEMENTQUANTITY') ?? name;
     const deleted = quantityRecordDeletion(ctx.ownershipJournal ?? [], entityId, id, before)
       ?? ctx.mutationView?.isQuantitySetDeleted?.(entityId, name);
-    if (!affectedNames.has(name) && !deleted) continue;
+    // Withhold a deleted record by id, but never let its later name or
+    // GlobalId claim a newly authored set (#15076).
+    if (deleted) {
+      replacements.set(id, null);
+      detachments.withholdTypeOwned(id, entityId);
+      continue;
+    }
+    if (!affectedNames.has(name)) continue;
     const members = entity.attributes[5];
     if (!Array.isArray(members) || members.some(ref => typeof ref !== 'number')) {
       throw new Error(`Type quantity set #${id} has unreadable native members`);
@@ -125,10 +132,6 @@ export function collectTypeQuantitySources(
     const sources = raw.get(name) ?? [];
     sources.push({ setId: id, line, entity, members: members as number[] });
     raw.set(name, sources);
-    if (deleted) {
-      replacements.set(id, null);
-      detachments.withholdTypeOwned(id, entityId);
-    }
   }
   const canonical = extractTypeEntityOwnQuantities(ctx.dataStore, entityId, ctx.mutationView ?? undefined);
   const view = ctx.mutationView;
@@ -152,8 +155,8 @@ export function collectTypeQuantitySources(
   for (const qset of qsets) {
     const source = qset.globalId ? byGuid.get(qset.globalId) : undefined;
     if (qset.globalId && (!source || seen.has(qset.globalId))) throw new Error(`Projected type quantity identity ${qset.globalId} is missing or ambiguous among ${[...byGuid.keys()].join(',')}`);
-    // A set made again under the name of a deleted one is new, and the deleted one is not written.
-    if (!source && raw.has(qset.name) && !ctx.mutationView?.isQuantitySetDeleted?.(entityId, qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
+    // Only live definitions remain. A projection without an id cannot replace one.
+    if (!source && raw.has(qset.name)) throw new Error('Projected type quantity identity cannot be associated with its native definition');
     if (qset.globalId) seen.add(qset.globalId);
     const base = canonical.find(set => set.globalId === qset.globalId);
     const quantities = base?.quantities.map(q => ({ name: q.name, type: q.type, value: q.value, unit: q.explicitUnit })) ?? [];

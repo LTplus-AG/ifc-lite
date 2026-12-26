@@ -294,3 +294,83 @@ describe('ownership after a later slot or member edit (#15365)', () => {
     }
   });
 });
+
+describe('ownership when a set changes names between attachments (#15365, #15076)', () => {
+  const source = model('IFC4');
+  async function session(text = source) {
+    const s = await open(text);
+    s.view.setAttributeSource(s.store);
+    return s;
+  }
+
+  // Seed 15091, run 3. Deleting the second set and editing twice before
+  // deletion matters for replay. The last creation has no source GlobalId.
+  it.each(['quantity', 'property'])('creates a fresh type %s set under a deleted record’s new name', async kind => {
+    const s = await session();
+    const v = s.view;
+    if (kind === 'quantity') {
+      v.deleteQuantitySet(50, 'Q2');
+      v.setQuantity(50, 'Q', 'L', 11, QuantityType.Length);
+      v.setQuantity(50, 'Q', 'L', 12, QuantityType.Length);
+      v.deleteQuantitySet(50, 'Q');
+      v.setAttribute(53, 'Name', 'Q3');
+      v.createQuantitySet(50, 'Q3', [{ name: 'L', value: 15, quantityType: QuantityType.Length }]);
+    } else {
+      v.deletePropertySet(50, 'P2');
+      v.setProperty(50, 'P', 'N', '11', PropertyValueType.Label);
+      v.setProperty(50, 'P', 'N', '12', PropertyValueType.Label);
+      v.deletePropertySet(50, 'P');
+      v.setAttribute(51, 'Name', 'P3');
+      v.createPropertySet(50, 'P3', [{ name: 'N', value: '15', type: PropertyValueType.Label }]);
+    }
+    const imported = await session();
+    imported.view.importMutations(v.exportMutations());
+    const read = ({ view }: Session) => kind === 'quantity'
+      ? view.getQuantitiesForEntity(50).map(set => [set.name, ...set.quantities.map(q => [q.name, q.value])])
+      : view.getForEntity(50).map(set => [set.name, ...set.properties.map(p => [p.name, p.value])]);
+    const expected = kind === 'quantity' ? [['Q3', ['L', 15]]] : [['P3', ['N', '15']]];
+    for (const state of [s, imported]) {
+      expect(read(state)).toEqual(expected);
+      const file = await session(save(state, 'IFC4'));
+      expect(read(file)).toEqual(expected);
+      const sets = kind === 'quantity' ? file.view.getQuantitiesForEntity(50) : file.view.getForEntity(50);
+      expect(sets[0].globalId).toBeTruthy();
+      expect(sets[0].globalId).not.toBe(guid(kind === 'quantity' ? 53 : 51));
+    }
+  });
+
+  it('still refuses an edited live type quantity with a missing source identity', async () => {
+    const s = await session();
+    s.view.setQuantity(50, 'Q', 'L', 11, QuantityType.Length);
+    const read = s.view.getQuantitiesForEntity.bind(s.view);
+    // Simulate a damaged projection. A live Q still owns this name.
+    s.view.getQuantitiesForEntity = (...args) => read(...args).map(set =>
+      set.name === 'Q' ? { ...set, globalId: '' } : set);
+    expect(() => save(s, 'IFC4')).toThrow(/cannot be associated with its native definition/);
+  });
+
+  it('redo restores the listed set even when a listener reads during replay', async () => {
+    const s = await session();
+    const v = s.view;
+    v.deletePropertySet(1, 'P');
+    const row = v.setPositionalAttribute(12, 4, ['#1']);
+    const unsubscribe = v.subscribeOverlayChanges(() => { v.getForEntity(1); });
+    try {
+      v.replayRecord(row, 'undo', () => v.removePositionalMutation(12, 4));
+      expect(kinds.property.read(s)).not.toContain(kinds.property.first);
+      v.replayRecord(row, 'redo', () => v.setPositionalAttribute(12, 4, ['#1'], true));
+      expect(kinds.property.read(s)).toContain(kinds.property.first);
+      expect(kinds.property.read(await session(save(s, 'IFC4')))).toEqual(kinds.property.read(s));
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('recognizes a type list without a bound attribute source', async () => {
+    const s = await open(source);
+    s.view.deletePropertySet(50, 'P');
+    s.view.setPositionalAttribute(50, 5, ['#51', '#52', '#53', '#54']);
+    expect(s.view.getForEntity(50).map(set => set.name)).toContain('P');
+    expect((await open(save(s, 'IFC4'))).view.getForEntity(50).map(set => set.name)).toContain('P');
+  });
+});

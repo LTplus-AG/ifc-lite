@@ -4,8 +4,12 @@ import type { Mutation } from './types.js';
 
 /** Slot 5 on a product is ObjectPlacement. Only an IfcTypeObject layout
  * declares HasPropertySets there. Resolve the effective layout once per read. */
-export function hasTypeSetSlot(layout: readonly string[] | undefined): boolean {
-  return layout?.[5] === 'HasPropertySets';
+export function hasTypeSetSlot(layout: readonly string[] | undefined, rows: readonly Mutation[]): boolean {
+  // A standalone view can lack a bound file. An explicit list still
+  // distinguishes a type from a product's single ObjectPlacement reference.
+  if (!layout) return rows.some(row => !row.undone && typeSetList(row) &&
+    (row.attributeName === 'HasPropertySets' || Array.isArray(row.newValue)));
+  return layout[5] === 'HasPropertySets';
 }
 
 export function typeSetList(row: Mutation): boolean {

@@ -65,7 +65,7 @@ export function readQuantitiesForEntity(
     : ctx.getBaseQuantitiesForEntity(entityId);
   const journal = ctx.quantityHistory;
   const ownRows = journal ? ownershipRows(journal, entityId) : [];
-  const typeOwner = ownRows.length > 0 && hasTypeSetSlot(ctx.attributeLayout?.(entityId));
+  const typeOwner = ownRows.length > 0 && hasTypeSetSlot(ctx.attributeLayout?.(entityId), ownRows);
   const masks = journal && ownRows.some(row => !row.undone &&
     (row.type === 'DELETE_QUANTITY_SET' || (typeOwner && typeSetList(row))))
     ? quantityMasks(journal, entityId, ctx.originalQuantitySets(entityId), baseQsets, typeOwner) : undefined;

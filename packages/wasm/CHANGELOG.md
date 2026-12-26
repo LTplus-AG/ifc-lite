@@ -1,5 +1,31 @@
 # @ifc-lite/wasm
 
+## 19.1.1
+
+### Patch Changes
+
+- [#15407](https://github.com/LTplus-AG/ifc-lite/pull/15407) [`b73e565`](https://github.com/LTplus-AG/ifc-lite/commit/b73e565dd15273311d7926b305fb1bff6511ce42) Thanks [@louistrue](https://github.com/louistrue)! - `IfcLinearPlacement` on a sloping IFC 4.3 `IfcGradientCurve` now evaluates `DistanceAlong` along the horizontal `BaseCurve` instead of the 3D sloping curve length, matching IfcOpenShell (documented in Richard Brice's IFC Alignment Geometry Implementation Guide, §8.2.1) and `IfcSectionedSolidHorizontal` ([#7584](https://github.com/LTplus-AG/ifc-lite/issues/7584)). Previously, products placed at 500 m on a constant grade were shifted back by 25.0 mm at 1 % slope and 624.6 mm at 5 % slope on both straight and circular base curves. Swept-solid `StartParam`/`EndParam` bounds and `IfcSegmentedReferenceCurve` (cant) are unchanged.
+
+- [#15258](https://github.com/LTplus-AG/ifc-lite/pull/15258) [`400d96e`](https://github.com/LTplus-AG/ifc-lite/commit/400d96e029548655b45eefcc3436763e8a4f794f) Thanks [@louistrue](https://github.com/louistrue)! - A long steel member that is cut, for example square to its length, no longer loses a narrow triangle that both neighbouring faces still need, which used to leave a hole along the member. The triangle only comes back where the neighbouring faces store its corners exactly alike; where they differ by a rounding step, the hole stays as before ([#14824](https://github.com/LTplus-AG/ifc-lite/issues/14824)), and triangles lower than about 0.03 mm (twice the source cleanup grid) stay out. The final degenerate-triangle cleanup keeps any triangle whose every edge is paired, and drops a restored triangle if a later merge or placement duplicates or opens it.
+
+- [#15414](https://github.com/LTplus-AG/ifc-lite/pull/15414) [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff) Thanks [@louistrue](https://github.com/louistrue)! - **Note for existing files:** If a file declares a length unit (such as millimetres) without declaring an area or volume unit, any area or volume quantities written into it by an earlier version of ifc-lite were stored in `m²` and `m³` and will now appear far too small (for example, `38.7 m²` read as `38.7 mm²`). Write those quantities again so they are saved in the derived unit.
+  
+  When an IFC file declares a length unit without declaring an area or volume unit, omitted area and volume units now follow the square and cube of the length unit everywhere (properties panel, room tags, zone volumes and write-back, drawn walls/slabs/beams/roofs, MCP, SDK, and merged-export unit checks, in both TypeScript and Rust), matching lists, `stats`, IDS, rules, and compare ([#14995](https://github.com/LTplus-AG/ifc-lite/issues/14995)).
+  
+  In copy, Duplicate, array, copy to storeys, and assistant preview, refusing an element in a file whose declared length unit cannot be read (or a shared model with unknown units) now reports the unit refusal instead of claiming the element has no placement to copy from.
+
+- [#15345](https://github.com/LTplus-AG/ifc-lite/pull/15345) [`5d02111`](https://github.com/LTplus-AG/ifc-lite/commit/5d02111ed060c91dda248aaf4d408845c81c5283) Thanks [@louistrue](https://github.com/louistrue)! - Cut pockets as drawn in a slab with many openings. The floor of pockets made of overlapping boxes could end up 1 mm too high, and a slanted pocket could get the wrong shape.
+
+- [#15310](https://github.com/LTplus-AG/ifc-lite/pull/15310) [`73ad887`](https://github.com/LTplus-AG/ifc-lite/commit/73ad88775dfc31422df79eabbbcd5a85ace5ed0f) Thanks [@louistrue](https://github.com/louistrue)! - Textures stored as pixels in the file (`IfcPixelTexture`) are no longer drawn upside down. IFC lists their rows from bottom to top, and they were read from top to bottom. PNG and JPEG textures were already right.
+
+- [#15343](https://github.com/LTplus-AG/ifc-lite/pull/15343) [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d) Thanks [@louistrue](https://github.com/louistrue)! - STEP export keeps an empty source property or occurrence quantity set when editing a populated namesake. Filling the only source set reuses its identity when ownership permits. A name-wide property-set deletion removes the empty definitions that owner named when the edit was made. The Rust writer also skips undone journal rows. Editing quantities directly owned by a type through Rust is tracked separately in [#15104](https://github.com/LTplus-AG/ifc-lite/issues/15104).
+  
+  Importing a journal after restoring an entity with its original creation token now keeps the creation in journal order. STEP export uses that order when a relationship is created after a property-set deletion.
+
+- [#15331](https://github.com/LTplus-AG/ifc-lite/pull/15331) [`3f08e9b`](https://github.com/LTplus-AG/ifc-lite/commit/3f08e9b26d475aeaa7474b22b94919337e90db95) Thanks [@louistrue](https://github.com/louistrue)! - Openings cut through the fast prism path no longer leave doubled coplanar faces or open edges when an opening side or interior step meets a rotated wall face, a sloped roof clip plane, or a lower-edge step riser ([#14573](https://github.com/LTplus-AG/ifc-lite/issues/14573), [#14671](https://github.com/LTplus-AG/ifc-lite/issues/14671)).
+
+- [#15370](https://github.com/LTplus-AG/ifc-lite/pull/15370) [`262c7d8`](https://github.com/LTplus-AG/ifc-lite/commit/262c7d8ec57288d7a2058e5d63c3b7822ad31b92) Thanks [@louistrue](https://github.com/louistrue)! - A recess that ends where two bodies of a wall touch is cut to its full depth. Its floor was 1 mm too high when the wall had three or more bodies.
+
 ## 19.1.0
 
 ### Minor Changes

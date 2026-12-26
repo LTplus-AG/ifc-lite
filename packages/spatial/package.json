@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/spatial",
-  "version": "1.16.4",
+  "version": "1.16.5",
   "description": "Spatial indexing for IFC-Lite",
   "type": "module",
   "sideEffects": false,

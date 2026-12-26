@@ -1,5 +1,16 @@
 # @ifc-lite/spatial
 
+## 1.16.5
+
+### Patch Changes
+
+- [#15431](https://github.com/LTplus-AG/ifc-lite/pull/15431) [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db) Thanks [@louistrue](https://github.com/louistrue)! - Reduce temporary allocations and repeated bounds checks during BVH queries. Frustum culling projects box corners directly, and raycasts reuse the same inverse direction throughout the tree.
+
+- [#15431](https://github.com/LTplus-AG/ifc-lite/pull/15431) [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db) Thanks [@louistrue](https://github.com/louistrue)! - Reduce repeated center comparisons and index swaps during BVH construction while preserving query order and browser scheduling checkpoints.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/geometry@12.1.1
+
 ## 1.16.4
 
 ### Patch Changes

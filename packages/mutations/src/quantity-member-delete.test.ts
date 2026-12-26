@@ -86,4 +86,76 @@ describe('deleteQuantity of a quantity added in the session (#14826)', () => {
     );
     expect(ops).toEqual([expect.objectContaining({ op: 'tombstone-component', componentKey: 'qset:Qto_Own' })]);
   });
+
+  describe('after the source set was detached by GlobalId', () => {
+    const SET = 'Qto_Own';
+    function detachable(copies: string[]): MutablePropertyView {
+      const v = new MutablePropertyView(null, 'm');
+      v.setQuantityExtractor((id) => id === WALL
+        ? copies.map((globalId) => ({ name: SET, globalId, quantities: [{ name: 'Length', type: QuantityType.Length, value: 4 }] }))
+        : []);
+      return v;
+    }
+
+    it('answers null for a quantity added to the only copy of the set once that copy is detached', () => {
+      const v = detachable(['only']);
+      v.setQuantity(WALL, SET, 'Added', 1, QuantityType.Length);
+      v.deleteQuantitySet(WALL, SET, { globalId: 'only' });
+      const before = v.getMutations().length;
+
+      expect(v.deleteQuantity(WALL, SET, 'Added')).toBeNull();
+      expect(v.getMutations()).toHaveLength(before);
+    });
+
+    it('answers null for a quantity of the file in the only copy once that copy is detached', () => {
+      const v = detachable(['only']);
+      v.deleteQuantitySet(WALL, SET, { globalId: 'only' });
+      expect(v.deleteQuantity(WALL, SET, 'Length')).toBeNull();
+    });
+
+    it('still deletes an added quantity while a second set of the same name remains attached', () => {
+      const v = detachable(['first', 'second']);
+      v.setQuantity(WALL, SET, 'Added', 1, QuantityType.Length);
+      v.deleteQuantitySet(WALL, SET, { globalId: 'first' });
+
+      expect(v.deleteQuantity(WALL, SET, 'Added')?.type).toBe('DELETE_QUANTITY');
+      expect(v.getQuantityMutation(WALL, SET, 'Added')).toBeUndefined();
+    });
+  });
+
+  describe('after the source set was detached by GlobalId', () => {
+    const SET = 'Qto_Own';
+    function detachable(copies: string[]): MutablePropertyView {
+      const v = new MutablePropertyView(null, 'm');
+      v.setQuantityExtractor((id) => id === WALL
+        ? copies.map((globalId) => ({ name: SET, globalId, quantities: [{ name: 'Length', type: QuantityType.Length, value: 4 }] }))
+        : []);
+      return v;
+    }
+
+    it('answers null for a quantity added to the only copy of the set once that copy is detached', () => {
+      const v = detachable(['only']);
+      v.setQuantity(WALL, SET, 'Added', 1, QuantityType.Length);
+      v.deleteQuantitySet(WALL, SET, { globalId: 'only' });
+      const before = v.getMutations().length;
+
+      expect(v.deleteQuantity(WALL, SET, 'Added')).toBeNull();
+      expect(v.getMutations()).toHaveLength(before);
+    });
+
+    it('answers null for a quantity of the file in the only copy once that copy is detached', () => {
+      const v = detachable(['only']);
+      v.deleteQuantitySet(WALL, SET, { globalId: 'only' });
+      expect(v.deleteQuantity(WALL, SET, 'Length')).toBeNull();
+    });
+
+    it('still deletes an added quantity while a second set of the same name remains attached', () => {
+      const v = detachable(['first', 'second']);
+      v.setQuantity(WALL, SET, 'Added', 1, QuantityType.Length);
+      v.deleteQuantitySet(WALL, SET, { globalId: 'first' });
+
+      expect(v.deleteQuantity(WALL, SET, 'Added')?.type).toBe('DELETE_QUANTITY');
+      expect(v.getQuantityMutation(WALL, SET, 'Added')).toBeUndefined();
+    });
+  });
 });

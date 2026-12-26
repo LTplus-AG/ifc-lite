@@ -54,7 +54,7 @@ async function store<T>(page: Page, read: (state: ViewerState) => T): Promise<T>
 test('assistant artifact proposals are reviewed by the native engines and saved into native libraries', async ({ page }, testInfo) => {
   await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup();
+  await viewer.setup({ until: 'viewport-ready' });
   await loadThroughViewer(page, `${SAMPLES}/building-architecture.ifc`, 1, 120_000);
   await loadThroughViewer(page, `${SAMPLES}/hello-wall.ifc`, 2, 120_000);
   // Load-report evidence is pinned to the federation; wait until post-load bookkeeping stops replacing it.

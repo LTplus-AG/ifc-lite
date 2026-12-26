@@ -142,7 +142,13 @@ export class ViewerBenchmarkPage {
    * global can never shadow the literal query (flags read a global first).
    * The upload mode and worker count are read back from the query itself.
    */
-  async setup(options: { query?: string } = {}) {
+  /**
+   * `until` says when the app counts as ready. `quiet-network` is what the benchmarks have always
+   * measured from, and it costs the full 30 s: the model-tabs SharedWorker script never reports as
+   * finished, so the network never goes idle. A functional test asks for `viewport-ready` instead:
+   * the 3D view has its renderer and nothing is loading.
+   */
+  async setup(options: { query?: string; until?: 'quiet-network' | 'viewport-ready' } = {}) {
     // Capture all console logs
     this.page.on('console', (msg: ConsoleMessage) => {
       const text = msg.text();
@@ -331,7 +337,8 @@ export class ViewerBenchmarkPage {
     await this.page.waitForSelector('input[type="file"]', { state: 'attached', timeout: 30000 });
     
     // Also wait for the app to be interactive
-    await this.page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {
+    if (options.until === 'viewport-ready') await this.waitForViewport();
+    else await this.page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {
       // Ignore if networkidle times out, app might still be loading
     });
 
@@ -339,7 +346,15 @@ export class ViewerBenchmarkPage {
       await this.clearBrowserCaches();
       await this.page.reload();
       await this.page.waitForSelector('input[type="file"]', { state: 'attached', timeout: 30000 });
+      if (options.until === 'viewport-ready') await this.waitForViewport();
     }
+  }
+
+  /** The viewport installs this hook once its renderer is up; unlike the network wait, a miss fails the test. */
+  private async waitForViewport(): Promise<void> {
+    await this.page.waitForFunction(() =>
+      (globalThis as { __ifc_lite_scene_settled__?: () => boolean }).__ifc_lite_scene_settled__?.() === true,
+    undefined, { timeout: 60_000 });
   }
 
   private async setupExactQuery(query: string) {

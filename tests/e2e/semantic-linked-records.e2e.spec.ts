@@ -12,7 +12,7 @@ const BASE = 'https://example.org/ifc-lite/pilot/';
 
 test('linked records pilot selects revision-scoped geometry and projects with provenance in one undo (#6643)', async ({ page }, info) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  const viewer = new ViewerBenchmarkPage(page); await viewer.setup();
+  const viewer = new ViewerBenchmarkPage(page); await viewer.setup({ until: 'viewport-ready' });
   await page.waitForFunction(key => !!(globalThis as unknown as Record<string, { getState(): ViewerState }>)[key], STORE);
   await page.getByRole('tab', { name: 'Analyze', exact: true }).click();
   await page.getByRole('button', { name: 'Browse panels', exact: true }).click();

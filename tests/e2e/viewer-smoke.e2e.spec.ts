@@ -176,7 +176,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     page.on('pageerror', (err) => pageErrors.push(String(err)));
 
     const viewer = new ViewerBenchmarkPage(page);
-    await viewer.setup();
+    await viewer.setup({ until: 'viewport-ready' });
     await viewer.loadFile(join(process.cwd(), FIXTURE));
 
     // ── 1. Geometry made it through the real WASM pipeline ──────────
@@ -327,7 +327,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     });
 
     const viewer = new ViewerBenchmarkPage(page);
-    await viewer.setup();
+    await viewer.setup({ until: 'viewport-ready' });
     await viewer.loadFile(join(process.cwd(), FIXTURE));
     await waitForMeshCount(() => viewer.getConsoleLogs(), page, 120000);
     await page.waitForTimeout(2000); // let post-load work (metadata, spatial) settle
@@ -351,7 +351,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
   // states are scanned before asserting so one failure reports both.
   test('axe finds no accessibility violations beyond the committed baseline', async ({ page }) => {
     const viewer = new ViewerBenchmarkPage(page);
-    await viewer.setup();
+    await viewer.setup({ until: 'viewport-ready' });
     const empty = await checkAxeBaseline(page, 'empty');
 
     await viewer.loadFile(join(process.cwd(), FIXTURE));

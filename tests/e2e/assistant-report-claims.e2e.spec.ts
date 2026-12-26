@@ -46,7 +46,7 @@ test('German AI report: checked claims, contradicted claim edit, refresh reconci
   await page.addInitScript(() => window.localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged'));
   await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup();
+  await viewer.setup({ until: 'viewport-ready' });
   await viewer.loadFile(fixture);
   await expect.poll(() => page.evaluate(() => {
     const s = (globalThis as unknown as Store<{ models: Map<string, unknown>; loading: boolean; geometryStreamingActive: boolean }>).__ifc_lite_viewer_store__.getState();

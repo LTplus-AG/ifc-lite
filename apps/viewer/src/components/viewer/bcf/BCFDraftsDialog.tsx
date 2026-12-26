@@ -24,7 +24,7 @@ import { mergeDraftTopics } from '@/lib/bcf-drafts/draft-edit';
 import { adoptImportedBatches, bcfDraftLibrary, saveDraftBatch, useBcfDraftLibrary } from '@/lib/bcf-drafts/draft-library';
 import type { DraftBatch } from '@/lib/bcf-drafts/draft-types';
 import { sameTarget } from '@/lib/bcf-publication/outbox-dispatch';
-import { useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
+import { bcfOutboxLibrary, useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { ContentStorageNotice } from '../ContentStorageNotice';
 import { BCFDraftReconcile } from './BCFDraftReconcile';
 import { BCFDraftTopicEditor } from './BCFDraftTopicEditor';
@@ -82,6 +82,7 @@ export function BCFDraftsDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const batch = library.entries.find(entry => entry.id === library.activeId) ?? null;
   const [recordId, setRecordId] = useState<string | null>(null);
   const record = useBcfOutbox(state => state.entries.find(item => item.id === recordId));
+  const outboxStatus = useBcfOutbox(state => state.status);
 
   // C-2: one asynchronous edit at a time, owned by the batch on screen (`useDraftEdits`).
   const save = (next: DraftBatch) => { void saveDraftBatch(next); setMergeSet(new Set()); };
@@ -141,6 +142,9 @@ export function BCFDraftsDialog({ open, onOpenChange }: { open: boolean; onOpenC
               onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importArchive(file); }} />
           </div>
           <ContentStorageNotice status={library.status} retry={bcfDraftLibrary.retry} restore={bcfDraftLibrary.restore} />
+          {outboxStatus.phase === 'unavailable' && (
+            <ContentStorageNotice status={outboxStatus} retry={bcfOutboxLibrary.retry} restore={bcfOutboxLibrary.restore} />
+          )}
           {!batch && <p className="text-xs text-muted-foreground">{t('bcfDrafts.dialog.empty')}</p>}
           {batch && batch.source.kind === 'clash' && <BCFDraftReconcile key={batch.id} batch={batch} onChange={save} />}
           {/* A disabled fieldset disables every control in every editor while an edit lands. */}

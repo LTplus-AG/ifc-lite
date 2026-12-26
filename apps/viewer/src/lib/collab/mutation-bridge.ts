@@ -193,7 +193,8 @@ export function applyRemoteAttribute(
   const sourceMixed = existingSlot < 0 && !referenceOnly && value !== null && typeof value === 'object'
     && referenceAttributeSlotsForStore(store, entityType)[index] === true;
   if (index >= 0 && (existingSlot >= 0 || referenceOnly || placementVector || sourceMixed)) {
-    const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, sourceMixed);
+    const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
+    const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
     if (!decoded.ok) return decoded.reason;
     view.setPositionalAttribute(entityId, index, decoded.value);
     return null;

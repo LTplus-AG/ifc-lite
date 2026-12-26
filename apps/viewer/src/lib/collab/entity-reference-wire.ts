@@ -277,7 +277,7 @@ function isIfcSlotValue(value: unknown): value is IfcAttributeValue {
     || typeof marker.value === 'boolean' || (Array.isArray(marker.value) && marker.value.every(n => typeof n === 'number')));
 }
 
-const isReferenceToken = (value: unknown): boolean =>
+const isReferenceToken = (value: unknown): value is string =>
   typeof value === 'string' && /^#0*[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value.slice(1)));
 
 /** Placement vectors may also need positional writes on unpacked source records. */
@@ -302,11 +302,15 @@ function hasDefinedValueTuple(value: IfcAttributeValue): boolean {
     && /^IFC[A-Z][A-Z0-9_]*$/i.test(value[0])) || value.some(hasDefinedValueTuple));
 }
 
-function trimValues(value: IfcAttributeValue): IfcAttributeValue[] | undefined {
-  if (!Array.isArray(value) || value.length === 0) return undefined;
+function trimValues(value: IfcAttributeValue, referenceType: (id: number) => string): IfcAttributeValue[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 2) return undefined;
   const result: IfcAttributeValue[] = [];
+  let hasPoint = false;
+  let hasParameter = false;
   for (const member of value) {
     if (isReferenceToken(member)) {
+      if (hasPoint || referenceType(Number(member.slice(1))).toUpperCase() !== 'IFCCARTESIANPOINT') return undefined;
+      hasPoint = true;
       result.push(member);
       continue;
     }
@@ -314,7 +318,8 @@ function trimValues(value: IfcAttributeValue): IfcAttributeValue[] | undefined {
       ? member[1]
       : member && typeof member === 'object' && 'typed' in member && member.typed.type.toUpperCase() === 'IFCPARAMETERVALUE'
         ? member.typed.value : undefined;
-    if (typeof parameter !== 'number' || !Number.isFinite(parameter)) return undefined;
+    if (hasParameter || typeof parameter !== 'number' || !Number.isFinite(parameter)) return undefined;
+    hasParameter = true;
     result.push({ typed: { type: 'IfcParameterValue', value: parameter } });
   }
   return result;
@@ -322,7 +327,7 @@ function trimValues(value: IfcAttributeValue): IfcAttributeValue[] | undefined {
 
 /** Refuse damaged or ill-shaped references before they replace valid IFC data. */
 export function decodeRoomSlotValue(
-  store: IfcDataStore, type: string, index: number, value: unknown, sourceMixed = false,
+  store: IfcDataStore, type: string, index: number, value: unknown, sourceMixedReferenceType?: (id: number) => string,
 ):
   { ok: true; value: IfcAttributeValue } | { ok: false; reason: string } {
   const decoded = decodeRoomAttributeValue(store, value);
@@ -340,11 +345,11 @@ export function decodeRoomSlotValue(
   if (slot && !omitted && !matchesSlot) {
     return { ok: false, reason: 'expected IFC references in this room attribute' };
   }
-  if (sourceMixed) {
+  if (sourceMixedReferenceType) {
     const name = attributeNamesForStore(store, type)[index];
     if (type.toUpperCase() === 'IFCTRIMMEDCURVE' && (name === 'Trim1' || name === 'Trim2')) {
-      const trims = trimValues(candidate);
-      return trims ? { ok: true, value: trims } : { ok: false, reason: 'unsupported IFC defined value in a curve trim' };
+      const trims = trimValues(candidate, sourceMixedReferenceType);
+      return trims ? { ok: true, value: trims } : { ok: false, reason: 'invalid IFC curve trim' };
     }
     if (hasDefinedValueTuple(candidate)) return { ok: false, reason: 'unsupported IFC defined value in this room attribute' };
   }

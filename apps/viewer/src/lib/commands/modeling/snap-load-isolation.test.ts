@@ -22,7 +22,8 @@ it('#15338 a missing snap chunk permits georeference edits but blocks drawing un
     if (resolved.url.endsWith('/store/slices/mutationSlice.entry.ts')) {
       return nextResolve(new URL('./mutationSlice.lazy.js', resolved.url).href, context);
     }
-    if (resolved.url.endsWith('/lib/commands/modeling/snap-solve.entry.ts')) {
+    if (resolved.url.endsWith('/lib/commands/modeling/snap-runtime.entry.ts')
+      || resolved.url.endsWith('/lib/commands/modeling/snap-solve.entry.ts')) {
       return nextResolve(new URL('./snap-solve.lazy.js', resolved.url).href, context);
     }
     if (resolved.url.endsWith('/snap-solve.ts') && context.parentURL?.endsWith('/snap-solve.lazy.ts')) {

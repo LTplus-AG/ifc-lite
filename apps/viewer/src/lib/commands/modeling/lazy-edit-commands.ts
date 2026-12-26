@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { hydrateSnapSolve, isSnapSolveLoaded } from '@/lib/commands/modeling/snap-solve.entry';
+import { hydrateSnapSolve, isSnapSolveLoaded } from '@/lib/commands/modeling/snap-runtime.entry';
 import { ensureMutationAuthoringRuntime, isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
 import { getModelingCommand, registerModelingCommand } from './registry';
 

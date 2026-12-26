@@ -11,7 +11,8 @@ it('#15338 Paste in Place waits for snapping after registration and cancels on E
   Object.assign(globalThis, { __pasteSnapDelay: delay });
   function resolve(specifier: string, context: Parameters<ResolveHookSync>[1], nextResolve: Parameters<ResolveHookSync>[2]) {
     const resolved = nextResolve(specifier, context);
-    if (resolved.url.endsWith('/lib/commands/modeling/snap-solve.entry.ts')) {
+    if (resolved.url.endsWith('/lib/commands/modeling/snap-runtime.entry.ts')
+      || resolved.url.endsWith('/lib/commands/modeling/snap-solve.entry.ts')) {
       return nextResolve(new URL('./snap-solve.lazy.js', resolved.url).href, context);
     }
     if (resolved.url.endsWith('/snap-solve.ts') && context.parentURL?.endsWith('/snap-solve.lazy.ts')) {

@@ -46,7 +46,7 @@ const SPACE = 301;
 
 const PARSE_RESULT: ServerParseResult = {
   cache_key: 'server-qto-test',
-  metadata: { schema_version: 'IFC4' },
+  metadata: { schema_version: 'IFC4', length_unit_scale: 1 },
   stats: { total_time_ms: 1, parse_time_ms: 1, geometry_time_ms: 0, total_vertices: 0, total_triangles: 0 },
 };
 
@@ -314,7 +314,7 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
     assert.equal(label, 'IfcSpace · ≈ 30 m²');
   });
 
-  it('server-parsed model: view keeps type siblings after STEP export, IFC5 export reflects edits and deletions, and unreadable recorded units refuse', () => {
+  it('server-parsed model: view keeps type siblings after STEP refusal, IFC5 export reflects edits and deletions, and unreadable recorded units refuse', () => {
     const { store, view } = mountServerSession('srv-export');
 
     // Edit one occurrence quantity, delete a sibling, and edit one type quantity.
@@ -322,12 +322,10 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
     view.deleteQuantity(WALL, 'Qto_WallBaseQuantities', 'Height');
     view.setQuantity(WALL_TYPE, 'Qto_TypeBase', 'NetSideArea', 15, Area);
 
-    // 1. STEP export of a server model currently refuses when a TYPE quantity was
-    // edited (older fault on main: current type records have no readable
-    // HasPropertySets). The view must still show the edited quantity and its sibling.
+    // 1. Tabular models lack STEP records (#15326). Refusal must preserve the edit and its sibling.
     assert.throws(
       () => new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }),
-      /Current type quantity references are unreadable or exceed the limit/,
+      /no IFC STEP source records/,
     );
     assert.deepEqual(
       view.getQuantitiesForEntity(WALL_TYPE).map((s) => [s.name, s.quantities.map((q) => [q.name, q.value])]),
@@ -337,7 +335,7 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
     // 2. Ifc5Exporter writes edited occurrence and type quantities once each with siblings kept,
     // and keeps the deleted occurrence quantity out of the exported file.
     const ifc5 = new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false, onlyKnownProperties: false });
-    assert.equal(ifc5.stats.quantitiesLeftOut.filter((q) => q.reason === 'unreadable' || q.reason === 'name-taken').length, 0);
+    assert.deepEqual(ifc5.stats.quantitiesLeftOut, []);
     const parsed = JSON.parse(ifc5.content) as { data: Array<{ attributes?: Record<string, unknown> }> };
     const nodeOfClass = (code: string) => parsed.data.find(
       (n) => (n.attributes?.['bsi::ifc::class'] as { code?: string } | undefined)?.code === code,
@@ -356,18 +354,20 @@ describe('configureMutationView quantity base on server-parsed models (#14667)',
     assert.deepEqual(typeNode.attributes?.['bsi::ifc::v5a::Qto_TypeBase::NetSideArea'], { type: 'IfcQuantityArea', value: 15, unit: 'm²' });
     assert.deepEqual(typeNode.attributes?.['bsi::ifc::v5a::Qto_TypeBase::Length'], { type: 'IfcQuantityLength', value: 4, unit: 'm' });
 
-    // 3. Recorded file-unit safety: a server store carries no explicit file-unit metadata, so replaying
-    // a recorded unreadable file unit (`symbol: null`) must throw immediately rather than defer or reinterpret.
+    // 3. A known model scale cannot repair an unreadable recorded unit.
     assert.throws(
       () => view.setQuantityInFileUnit(WALL, 'Qto_WallBaseQuantities', 'Width', 0.5, Length, { symbol: null }),
       /Cannot restore the unit/,
     );
   });
 
-  it('server-parsed model: STEP export of an occurrence-only quantity edit leaves the view quantities intact', () => {
+  it('server-parsed model: STEP refusal after an occurrence-only quantity edit leaves the view quantities intact', () => {
     const { store, view } = mountServerSession('srv-export-occurrence');
     view.setQuantity(WALL, 'Qto_WallBaseQuantities', 'Width', 0.5, Length);
-    new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    assert.throws(
+      () => new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }),
+      /no IFC STEP source records/,
+    );
     assert.deepEqual(
       view.getQuantitiesForEntity(WALL).map((s) => [s.name, s.quantities.map((q) => [q.name, q.value])]),
       [['Qto_WallBaseQuantities', [['Width', 0.5], ['Height', 3]]], ['Qto_Extra', [['GrossVolume', 10]]]],

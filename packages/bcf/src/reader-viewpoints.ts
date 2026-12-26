@@ -20,6 +20,8 @@ import { extractAttr } from './reader-markup.js';
 export async function parseViewpoints(
   zip: JSZip,
   topicFolder: string,
+  /** The `.bcfv` entries under `topicFolder`, in archive order. */
+  viewpointFiles: readonly string[],
   markupContent: string,
   budget: ExpansionBudget,
   versionId: '2.1' | '3.0',
@@ -95,15 +97,6 @@ export async function parseViewpoints(
       viewpointInfoMap.set(guid, {});
     }
   }
-
-  // Find viewpoint files; extension matched case-insensitively like the
-  // topic-folder regex's `/i` above -- `viewpoint.BCFV` was silently lost.
-  const viewpointFiles: string[] = [];
-  zip.forEach((relativePath: string) => {
-    if (relativePath.startsWith(`${topicFolder}/`) && relativePath.toLowerCase().endsWith('.bcfv')) {
-      viewpointFiles.push(relativePath);
-    }
-  });
 
   // Parse each viewpoint file
   for (const viewpointPath of viewpointFiles) {
@@ -199,13 +192,18 @@ export async function parseViewpoints(
   return viewpoints;
 }
 
+/** Bytes per `btoa` call: a multiple of three, so only the last chunk can need padding. */
+const BASE64_CHUNK_BYTES = 12_288;
+
 /**
  * Convert Uint8Array to base64 string
  */
 function uint8ArrayToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.length; i += BASE64_CHUNK_BYTES) {
+    // Not a spread: that copies the bytes through an iterator and is several times slower.
+    const binary: string = Reflect.apply(String.fromCharCode, null, bytes.subarray(i, i + BASE64_CHUNK_BYTES));
+    parts.push(btoa(binary));
   }
-  return btoa(binary);
+  return parts.join('');
 }

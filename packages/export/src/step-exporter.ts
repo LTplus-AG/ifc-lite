@@ -37,6 +37,7 @@ import { reportStepExportProgress } from './step-export-progress.js';
 import { assembleExportResult } from './step-header.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { trySourceSave } from './step-source-save.js';
+import { assertStepRecordsAvailable } from './step-tabular-refusal.js';
 
 /**
  * The export vocabulary lives in `step-export-types.ts` (#2475). Re-exported
@@ -59,10 +60,7 @@ import { buildExportPass } from './step-pass-builder.js';
 import { evaluateOmissionPredicates } from './step-omission-predicates.js';
 import { noteBoundariesLeftOut } from './schema-converter-space-boundary.js';
 import { isGeometryEntity } from './step-geometry-types.js';
-import {
-  buildSourceIterationContext,
-  buildOverlayEntitiesContext,
-} from './step-export-contexts.js';
+import { buildSourceIterationContext, buildOverlayEntitiesContext } from './step-export-contexts.js';
 
 /** IFC STEP file exporter. */
 export class StepExporter {
@@ -113,6 +111,7 @@ export class StepExporter {
     options: StepExportOptions,
     explicitTarget: ResolvedStepTargetSchema | undefined = validateStepTargetSchema(options.schema),
   ): { pass: ExportPass } | { result: StepExportResult } {
+    assertStepRecordsAvailable(this.dataStore);
     const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
     const schema: IfcSchemaVersion = explicitTarget?.family ?? sourceSchema;
     const normalizedOptions: StepExportOptions = options.schema === schema ? options : { ...options, schema };

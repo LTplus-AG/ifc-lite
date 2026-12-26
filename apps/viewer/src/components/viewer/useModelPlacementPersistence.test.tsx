@@ -168,3 +168,34 @@ it('saves a translation-only placement under the new key when a convergence re-a
   assert.deepEqual(restoreWorkspacePlacements(localStorage, reloaded).get('again')?.translation, [5, 0, 0],
     'the placement must be saved under the post-convergence key, or it is lost on reload');
 });
+
+it('overwrites an older record in the new frame when a convergence re-anchors a moved model (#14889)', () => {
+  localStorage.clear();
+  const anchor = { x: 777, y: 888, z: 999 };
+  const olderInNewFrame = { ...useViewerStore.getState(), ...fixtureModels({ ...modelWithAnchor('first', anchor), loadedAt: 1 }), geometryResult: null, modelPlacement: emptyPlacementState() };
+  olderInNewFrame.modelPlacement = importPlacements(olderInNewFrame.modelPlacement, new Map([['first', { translation: [1, 0, 0], locked: false }]]));
+  saveWorkspacePlacements(localStorage, olderInNewFrame);
+
+  useViewerStore.setState({ ...fixtureModels({ ...modelWithAnchor('first'), loadedAt: 1 }), geometryResult: null, modelPlacement: emptyPlacementState(), repositionOpen: false });
+  const ui = render(<Harness />);
+  act(() => { const state = useViewerStore.getState(); state.openReposition(['first']); state.previewModelTranslation([5, 0, 0]); state.applyModelTranslation(); });
+  assert.equal(ui.textContent, '5,0,0');
+  const before = placementFrameKey(useViewerStore.getState());
+  const placements = useViewerStore.getState().modelPlacement.placements;
+  const reloaded = { ...useViewerStore.getState(), ...fixtureModels({ ...modelWithAnchor('again', anchor), loadedAt: 1 }), geometryResult: null, modelPlacement: emptyPlacementState() };
+  assert.notEqual(placementFrameKey(reloaded), before, 'sanity: the seeded record belongs to a distinct frame');
+  assert.deepEqual(restoreWorkspacePlacements(localStorage, reloaded).get('again')?.translation, [1, 0, 0], 'sanity: the new frame already holds an older record');
+
+  act(() => {
+    const live = useViewerStore.getState().models.get('first')!.geometryResult!;
+    (live as { coordinateInfo: CoordinateInfo }).coordinateInfo = coordInfo(anchor);
+    useViewerStore.getState().rebasePlacementFrame(new Map([['first', { x: -anchor.x, y: -anchor.y, z: -anchor.z }]]));
+    useViewerStore.getState().updateModel('first', {});
+  });
+  const after = placementFrameKey(useViewerStore.getState());
+  assert.notEqual(after, before, 'sanity: the convergence changed the frame identity');
+  assert.equal(useViewerStore.getState().modelPlacement.placements, placements, 'sanity: translation-only placements keep their identity');
+
+  assert.deepEqual(restoreWorkspacePlacements(localStorage, reloaded).get('again')?.translation, [5, 0, 0],
+    'a move saved in the previous frame must overwrite the older record in the new frame');
+});

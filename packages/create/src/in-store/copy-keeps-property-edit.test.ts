@@ -193,3 +193,16 @@ it.each(Object.keys(COPIES))('%s: an edited set is copied beside a predefined se
   // A set of that name still can't be made as a whole.
   expect(() => s.view.createPropertySet(added, SET, [])).toThrow(/predefined property set/);
 });
+
+it('keeps the data type of a value when another set deleted one with the same joined name (#14841)', async () => {
+  const first = await open(saved);
+  first.view.createPropertySet(wall, 'Pset_New:Extra', ['Free', 'Rest'].map(name => ({ name, value: 'file', type: PropertyValueType.Label })));
+  const s = await open(first.save());
+  s.view.deleteProperty(wall, 'Pset_New:Extra', 'Free');
+  s.view.createPropertySet(wall, 'Pset_New', [{ name: 'Extra:Free', value: 'mine', type: PropertyValueType.String, dataType: 'IFCTEXT' }]);
+  const { copyId } = copy(s, wall);
+  const members = (name: string) => s.view.getForEntity(copyId).find(set => set.name === name)?.properties.map(p => [p.name, p.value]);
+  expect(members('Pset_New')).toEqual([['Extra:Free', 'mine']]);
+  expect(members('Pset_New:Extra')).toEqual([['Rest', 'file']]);
+  expect(s.view.getPropertyMutation(copyId, 'Pset_New', 'Extra:Free')?.dataType).toBe('IFCTEXT');
+});

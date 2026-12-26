@@ -4,6 +4,7 @@
 
 import type { MeshData, ModelSpatialReference } from '@ifc-lite/geometry';
 import { createEmptyBounds, type Bounds3D } from '../../utils/localParsingUtils.js';
+import type { LandXmlWarning } from './landXmlWarnings.js';
 import type { SourceSpatialMetadata } from './sourceSpatialReference.js';
 import {
   LANDXML_GEOREF_ASSUMPTION_ORDER, LandXmlFederationRefusedError,
@@ -21,8 +22,8 @@ import {
 export const MAX_RENDER_FRAME_LOCAL_EXTENT_METRES = 1_000_000;
 
 /** Canonical parse and streamed-completion diagnostic for frozen-frame drops. */
-export function landXmlRenderFrameWarning(droppedComponents: number): string {
-  return `Skipped ${droppedComponents} LandXML surface component(s) outside the ${MAX_RENDER_FRAME_LOCAL_EXTENT_METRES / 1000} km shared render-frame envelope`;
+export function landXmlRenderFrameWarning(droppedComponents: number): LandXmlWarning {
+  return { kind: 'outsideFrame', count: droppedComponents, km: MAX_RENDER_FRAME_LOCAL_EXTENT_METRES / 1000 };
 }
 
 interface RenderFrameComponent {
@@ -112,7 +113,7 @@ export function boundsFitLandXmlPrecisionBatch(bounds: Bounds3D): boolean {
  */
 export function placeComponentsInRenderFrame<T extends RenderFrameComponent>(
   components: T[],
-  warnings: string[] = [],
+  warnings: LandXmlWarning[] = [],
 ): { placed: T[]; dropped: T[]; bounds: Bounds3D; originShift: { x: number; y: number; z: number }; hasLargeCoordinates: boolean } {
   const sourceBounds = createEmptyBounds();
   for (const component of components) mergeBounds(sourceBounds, component.bounds);
@@ -130,7 +131,7 @@ export function placeComponentsInRenderFrame<T extends RenderFrameComponent>(
 export function placeComponentsInKnownRenderFrame<T extends RenderFrameComponent>(
   components: T[],
   frame: LandXmlRenderFramePlan,
-  warnings: string[],
+  warnings: LandXmlWarning[],
 ): { placed: T[]; dropped: T[]; bounds: Bounds3D; originShift: { x: number; y: number; z: number }; hasLargeCoordinates: boolean } {
   const originShift = frame.originShift;
   const placed: T[] = [];

@@ -27,6 +27,7 @@ import { LocationMap, type PickedPosition } from './location-map-gate';
 import { computeOrthogonalHeightForBaseAltitude } from '@/lib/geo/cesium-placement';
 import {
   detectScaleUnitMismatch,
+  foreignPositionFields,
   mergeMapConversion,
   mapUnitDisplaySuffix,
   mergeProjectedCRS,
@@ -129,8 +130,14 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   }, [georef?.projectedCRS, georef?.source, mutations?.projectedCRS, lengthUnitScale]);
 
   const mergedConversion = useMemo((): MapConversion | undefined => {
-    return mergeMapConversion(georef?.mapConversion, mutations?.mapConversion);
-  }, [georef?.mapConversion, mutations?.mapConversion]);
+    return mergeMapConversion(
+      georef?.mapConversion,
+      mutations?.mapConversion,
+      mutations?.explicitMapConversion,
+      mutations?.implicitMapConversion,
+      foreignPositionFields(georef, mergedCRS),
+    );
+  }, [georef, mergedCRS, mutations?.mapConversion, mutations?.explicitMapConversion, mutations?.implicitMapConversion]);
 
   const angleToGridNorth = useMemo(() => {
     return computeAngleToGridNorth(mergedConversion?.xAxisAbscissa, mergedConversion?.xAxisOrdinate);

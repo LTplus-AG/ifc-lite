@@ -25,16 +25,68 @@ export interface EntityRelationships {
 }
 
 /**
- * Return every graph edge touching `entityId`, preserving the exact IfcRel*
+ * Every graph edge of `entityId` in one direction, with the exact IfcRel*
  * STEP class. Compatibility aliases such as IfcRelNests occupy two enum
  * buckets, so the result is deduplicated by relationship record and target.
  */
+function* exactEdges(
+    store: IfcDataStore,
+    entityId: number,
+    direction: 'forward' | 'inverse',
+): Generator<{ relationshipId: number; relationshipType: string; target: number }> {
+    const edges = direction === 'forward' ? store.relationships.forward : store.relationships.inverse;
+    const touchingEdges = edges.getEdges(entityId);
+    // Compatibility pairs occupy both a broad traversal bucket and an
+    // exact bucket. Reserve each broad record represented by an exact
+    // bucket before deduplicating by record id. This also covers server
+    // payloads whose entity table omits the IfcRel* row, where the graph
+    // buckets are the only source of the exact class.
+    const aliasRecords = new Map<string, number>();
+    for (const edge of touchingEdges) {
+        const primaryType = edge.type === RelationshipType.Nests
+            ? RelationshipType.Aggregates
+            : edge.type === RelationshipType.AssignsToGroupByFactor
+                ? RelationshipType.AssignsToGroup
+                : undefined;
+        if (primaryType === undefined) continue;
+        for (const relationshipId of [edge.relationshipId, ...(edge.shadowedRelationshipIds ?? [])]) {
+            const key = `${edge.target}:${primaryType}:${relationshipId}`;
+            aliasRecords.set(key, (aliasRecords.get(key) ?? 0) + 1);
+        }
+    }
+    const seen = new Set<string>();
+    for (const edge of touchingEdges) {
+        for (const relationshipId of [edge.relationshipId, ...(edge.shadowedRelationshipIds ?? [])]) {
+            const aliasKey = `${edge.target}:${edge.type}:${relationshipId}`;
+            const aliasesRemaining = aliasRecords.get(aliasKey) ?? 0;
+            if (aliasesRemaining > 0) {
+                aliasRecords.set(aliasKey, aliasesRemaining - 1);
+                continue;
+            }
+            if (relationshipId !== 0) {
+                const key = `${relationshipId}:${edge.target}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+            }
+            // IFCX numbers implicit relationships independently of entities.
+            // A matching entity id belongs to an unrelated record (#14267).
+            const declaredType = store.schemaVersion === 'IFC5'
+                ? undefined
+                : resolvedTypeName(store.entities, relationshipId);
+            yield {
+                relationshipId,
+                relationshipType: declaredType ?? relationshipTypeName(edge.type),
+                target: edge.target,
+            };
+        }
+    }
+}
+
+/** Return every graph edge touching `entityId`, preserving the exact IfcRel* STEP class. */
 export function extractExactRelationshipEdges(
     store: IfcDataStore,
     entityId: number,
 ): ExactRelationshipEdge[] {
-    const result: ExactRelationshipEdge[] = [];
-    const seen = new Set<string>();
     const entityInfo = (id: number): ExactRelationshipEdge['entity'] => {
         // @raw-entity-enumeration-ok graph edge already chose this target; the source index only supplies its exact STEP class fallback
         const ref = store.entityIndex.byId.get(id);
@@ -46,56 +98,12 @@ export function extractExactRelationshipEdges(
         const name = store.entities.getName(id);
         return { id, name: name || undefined, type };
     };
-    const append = (direction: 'forward' | 'inverse'): void => {
-        const edges = direction === 'forward' ? store.relationships.forward : store.relationships.inverse;
-        const touchingEdges = edges.getEdges(entityId);
-        // Compatibility pairs occupy both a broad traversal bucket and an
-        // exact bucket. Reserve each broad record represented by an exact
-        // bucket before deduplicating by record id. This also covers server
-        // payloads whose entity table omits the IfcRel* row, where the graph
-        // buckets are the only source of the exact class.
-        const aliasRecords = new Map<string, number>();
-        for (const edge of touchingEdges) {
-            const primaryType = edge.type === RelationshipType.Nests
-                ? RelationshipType.Aggregates
-                : edge.type === RelationshipType.AssignsToGroupByFactor
-                    ? RelationshipType.AssignsToGroup
-                    : undefined;
-            if (primaryType === undefined) continue;
-            for (const relationshipId of [edge.relationshipId, ...(edge.shadowedRelationshipIds ?? [])]) {
-                const key = `${edge.target}:${primaryType}:${relationshipId}`;
-                aliasRecords.set(key, (aliasRecords.get(key) ?? 0) + 1);
-            }
+    const result: ExactRelationshipEdge[] = [];
+    for (const direction of ['forward', 'inverse'] as const) {
+        for (const { relationshipId, relationshipType, target } of exactEdges(store, entityId, direction)) {
+            result.push({ relationshipId, relationshipType, direction, entity: entityInfo(target) });
         }
-        for (const edge of touchingEdges) {
-            for (const relationshipId of [edge.relationshipId, ...(edge.shadowedRelationshipIds ?? [])]) {
-                const aliasKey = `${edge.target}:${edge.type}:${relationshipId}`;
-                const aliasesRemaining = aliasRecords.get(aliasKey) ?? 0;
-                if (aliasesRemaining > 0) {
-                    aliasRecords.set(aliasKey, aliasesRemaining - 1);
-                    continue;
-                }
-                if (relationshipId !== 0) {
-                    const key = `${direction}:${relationshipId}:${edge.target}`;
-                    if (seen.has(key)) continue;
-                    seen.add(key);
-                }
-                // IFCX numbers implicit relationships independently of entities.
-                // A matching entity id belongs to an unrelated record (#14267).
-                const declaredType = store.schemaVersion === 'IFC5'
-                    ? undefined
-                    : resolvedTypeName(store.entities, relationshipId);
-                result.push({
-                    relationshipId,
-                    relationshipType: declaredType ?? relationshipTypeName(edge.type),
-                    direction,
-                    entity: entityInfo(edge.target),
-                });
-            }
-        }
-    };
-    append('forward');
-    append('inverse');
+    }
     return result;
 }
 
@@ -107,13 +115,9 @@ export function extractExactRelatedIds(
     direction: 'forward' | 'inverse',
     isDeletedRelationship: (relationshipId: number) => boolean = () => false,
 ): number[] {
-    const result: number[] = [];
-    const seen = new Set<number>();
-    for (const edge of extractExactRelationshipEdges(store, entityId)) {
-        if (edge.direction !== direction || edge.relationshipType !== relationshipType) continue;
-        if (isDeletedRelationship(edge.relationshipId) || seen.has(edge.entity.id)) continue;
-        seen.add(edge.entity.id);
-        result.push(edge.entity.id);
+    const result = new Set<number>();
+    for (const edge of exactEdges(store, entityId, direction)) {
+        if (edge.relationshipType === relationshipType && !isDeletedRelationship(edge.relationshipId)) result.add(edge.target);
     }
-    return result;
+    return [...result];
 }

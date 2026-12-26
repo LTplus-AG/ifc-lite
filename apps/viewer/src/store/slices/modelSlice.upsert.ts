@@ -35,6 +35,7 @@
 
 import type { FederatedModel } from '../types.js';
 import type { ViewerState } from '../index.js';
+import { scheduleAfterRegistering } from './schedule-owner.js';
 import { markupTransitionPatch } from './drawing2DSlice.markupTransition.js';
 
 export function upsertModelPatch(state: ViewerState, model: FederatedModel): Partial<ViewerState> {
@@ -51,5 +52,6 @@ export function upsertModelPatch(state: ViewerState, model: FederatedModel): Par
     ifcDataStore: activeModel?.ifcDataStore ?? null,
     geometryResult: activeModel?.geometryResult ?? null,
     ...markupPatch,
+    ...(state.models.size === 0 ? scheduleAfterRegistering(state, newModels.get(activeModelId) ?? model) : {}),
   };
 }

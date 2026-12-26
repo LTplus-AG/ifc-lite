@@ -74,4 +74,14 @@ describe('bcf write nodes and the host write gateway (#6896)', () => {
     expect(result.reports.find((r) => r.nodeId === 'n')?.error).toMatch(/outcome unknown.*Check the project before running this node again/);
     expect(net.posts).toHaveLength(1);
   });
+
+  it('rejects blank and over-200-char receipt identifiers as unknown outcome', async () => {
+    for (const badGuid of ['   ', 'g'.repeat(201)]) {
+      const transport: FetchTransport = async () =>
+        new Response(JSON.stringify({ guid: badGuid, title: 'x' }), { status: 201, headers: { 'content-type': 'application/json' } });
+      const result = await run(doc('bcf.createTopic', { title: 'Bad receipt' }), transport);
+      expect(result.ok).toBe(false);
+      expect(result.reports.find((r) => r.nodeId === 'n')?.error).toMatch(/outcome unknown/);
+    }
+  });
 });

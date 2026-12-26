@@ -5,6 +5,34 @@
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { resolveEffectiveRelationshipOverlay, normalizeIfcTypeName, type EffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
 
+function isRelationship(type: string | undefined): boolean {
+  return type?.toUpperCase().startsWith('IFCREL') ?? false;
+}
+
+function isSourceRelationship(store: IfcDataStore, view: MutablePropertyView, id: number): boolean {
+  if (isRelationship(view.getEntityTypeMutation(id)?.newType)) return true;
+  // @raw-entity-enumeration-ok Use the parsed record kind from the same two indexes as getEntity; current retypes are checked separately.
+  const ref = store.entityIndex?.byId?.get(id) ?? store.deferredEntityIndex?.get(id);
+  return isRelationship(ref?.type ?? store.getEntity(id)?.type);
+}
+
+function isOpaqueRelationship(store: IfcDataStore, view: MutablePropertyView, id: number): boolean {
+  if (view.getNewEntity(id)) return false;
+  // @raw-entity-enumeration-ok Immutable indexed kind identifies superseded original graph edges when source bytes are absent; it does not resolve current endpoints.
+  return isRelationship(store.entityIndex.byId.get(id)?.type)
+    || isRelationship(store.entities.getTypeName(id))
+    || isRelationship(view.getEntityTypeMutation(id)?.newType);
+}
+
+function editedRelationshipIds(view: MutablePropertyView, isCandidate: (id: number) => boolean): number[] {
+  const edited = view.getEditedEntityIds?.();
+  if (!edited) return view.getEffectiveChanges().map(change => change.entityId);
+  // Candidate ids can include edits restored to their base values or
+  // forgotten entities. Only net changes used to reach the resolver.
+  // The full change list used to deliver source relationship ids in this order.
+  return [...edited].filter(id => isCandidate(id) && view.getEffectiveChanges(id).length > 0).sort((a, b) => a - b);
+}
+
 export function effectiveMutationRelationships(
   store: IfcDataStore,
   view: MutablePropertyView,
@@ -12,29 +40,28 @@ export function effectiveMutationRelationships(
   // A transported source-empty store must not read an original byte closure.
   // Complete authored records remain available; source membership is unknown
   // and read-only viewer folds explicitly retain source-origin rows (#7179).
-  const readable = store.source?.length ? store : { ...store, getEntity: () => null };
+  const hasSource = Boolean(store.source?.length);
+  const readable = hasSource ? store : { ...store, getEntity: () => null };
+  const isCandidate = hasSource
+    ? (id: number) => isSourceRelationship(store, view, id)
+    : (id: number) => isOpaqueRelationship(store, view, id);
+  const ids = editedRelationshipIds(view, isCandidate);
   const result = resolveEffectiveRelationshipOverlay(readable, {
     createdEntities: () => view.readNewEntities?.() ?? view.getNewEntities(),
-    // Current overlay entries include edits made with skipHistory (undo and
-    // atomic replay); append-only history can also retain undone edits.
-    mutatedEntityIds: () => view.getEffectiveChanges().map(change => change.entityId),
+    mutatedEntityIds: () => ids,
     namedAttributes: expressId => view.getAttributeMutationsForEntity(expressId)
       .map(({ name, value }) => [name, value] as const),
     positionalAttributes: expressId => view.getPositionalMutationsForEntity(expressId) ?? [],
     entityType: expressId => view.getEntityTypeMutation(expressId)?.newType,
     isDeleted: expressId => view.isDeleted(expressId),
   });
-  if (store.source?.length) return result;
+  if (hasSource) return result;
   // Opaque source records cannot be reconstructed, but the indexed original
   // relationship kind proves its immutable graph edges are superseded. Native
   // authoring must not use those original endpoints as current membership.
   const supersededSourceIds = new Set(result.supersededSourceIds);
-  for (const change of view.getEffectiveChanges()) {
-    if (view.getNewEntity(change.entityId)) continue;
-    // @raw-entity-enumeration-ok Immutable indexed kind identifies superseded original graph edges when source bytes are absent; it does not resolve current endpoints.
-    const types = [store.entityIndex.byId.get(change.entityId)?.type,
-      store.entities.getTypeName(change.entityId), view.getEntityTypeMutation(change.entityId)?.newType];
-    if (types.some(type => type?.toUpperCase().startsWith('IFCREL'))) supersededSourceIds.add(change.entityId);
+  for (const id of ids) {
+    if (isOpaqueRelationship(store, view, id)) supersededSourceIds.add(id);
   }
   return { ...result, supersededSourceIds };
 }

@@ -78,7 +78,7 @@ export function AppearanceScopeFields(props: Pick<AppearancePanelViewProps,
       <Checkbox className="mt-0.5" checked={props.settings.representationPolicy === 'evaluatedOccurrence'}
         disabled={props.disabled || !props.modelId || props.settings.kind === 'existingUv'}
         onCheckedChange={checked => props.onSettingsChange({ representationPolicy: checked ? 'evaluatedOccurrence' : 'preserve' })} />
-      <span><span className="font-medium">{t('appearance.scopeFields.convertToMesh')}</span>
+      <span className="min-w-0"><span className="font-medium">{t('appearance.scopeFields.convertToMesh')}</span>
         <span className="mt-1 block text-muted-foreground">{t('appearance.scopeFields.convertToMeshNote')}</span>
         {props.settings.kind === 'existingUv' && <span className="mt-1 block text-muted-foreground">{t('appearance.scopeFields.existingUvNote')}</span>}
       </span>

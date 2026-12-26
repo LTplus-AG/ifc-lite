@@ -43,6 +43,7 @@ import { CommandPaletteIcon, EditElement, Settings } from '@/icons';
 import { emitOpenCommandPalette } from '@/lib/tours/events';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
+import { shownPhase } from '@/lib/file-opening-text';
 
 const FileTab = lazyChunk(() => import('./tabs/FileTab').then(({ FileTab }) => ({ default: FileTab })));
 const ViewTab = lazyChunk(() => import('./tabs/ViewTab').then(({ ViewTab }) => ({ default: ViewTab })));
@@ -129,8 +130,8 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
         {loading && activeProgress && (
           <div className="ml-3 flex min-w-0 items-center gap-2">
             <span className="max-w-56 truncate text-xs text-muted-foreground">
-              {activeProgress.phase}
-              {geometryProgress && metadataProgress ? ` | ${metadataProgress.phase}` : ''}
+              {shownPhase(activeProgress, t)}
+              {geometryProgress && metadataProgress ? ` | ${shownPhase(metadataProgress, t)}` : ''}
             </span>
             {activeProgress.indeterminate ? (
               <Spinner size="sm" className="text-muted-foreground" />

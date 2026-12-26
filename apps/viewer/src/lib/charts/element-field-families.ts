@@ -62,6 +62,7 @@ export function createElementFamilyReader(
   definingTypeId: (expressId: number) => number,
   sourceProvider: ListDataProvider,
   mutationView?: MutablePropertyView,
+  namedQuantities?: (expressId: number, setName: string) => QuantitySet[] | undefined,
 ): ElementFamilyReader {
   const occurrenceQsets = new Map<number, QuantitySet[]>();
   const typeQsets = new Map<number, QuantitySet[]>();
@@ -132,7 +133,7 @@ export function createElementFamilyReader(
     return base ? explicitQuantityScale(base) : undefined;
   };
   const quantityFor = (id: number, qsetName: string, quantityName: string): FoundQuantity | undefined => {
-    const occurrence = findQuantityInSets(qsetsFor(id), qsetName, quantityName);
+    const occurrence = findQuantityInSets(occurrenceQsets.get(id) ?? namedQuantities?.(id, qsetName) ?? qsetsFor(id), qsetName, quantityName);
     if (occurrence) return { quantity: occurrence, fromType: false };
     // A quantity the overlay deleted from the occurrence stays missing: the
     // defining type's same-named quantity must not resurrect it (review find).

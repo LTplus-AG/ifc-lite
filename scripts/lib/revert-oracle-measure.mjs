@@ -16,28 +16,95 @@
  * from the tree it is on, so the order does not change what either measures.
  */
 
+import { existsSync, realpathSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import { runPlan } from './revert-oracle-run-plan.mjs';
 import { runBrowserPlan } from './revert-oracle-browser-run.mjs';
 import { buildExecutionLedger, ledgerVerdict } from './revert-oracle-ledger.mjs';
+import { ASSERTION_FAILURE } from './revert-oracle-runner-output.mjs';
 import { OBSERVED } from './revert-oracle.mjs';
+import { snapshotWorkspaceGraph, syncRevertedWorkspaceDist } from './revert-oracle-workspace-dist.mjs';
+
+const safeReal = (p) => (existsSync(p) ? realpathSync(p) : resolve(p));
 
 /**
- * @param {{ plans: object[], root: string, revert: () => void, restore: () => void, assertClean: () => void, log?: Function }} args
+ * A red result when a transitive dependency is stale (`build-failed` or
+ * `unassessable`) is sound ONLY if V8 execution coverage proves the run loaded
+ * zero files from any stale package (B2/R1). For vitest/browser/typecheck
+ * (whose executionFiles do not list loaded dependencies) or any run that
+ * touched a stale package, fail safe to the build failure or capability gap.
+ */
+function provenFreeOfStaleDeps(plan, baseline, reverted, staleDirs) {
+  if (plan.runner?.family !== 'node-test') return false;
+  if (reverted?.kind !== ASSERTION_FAILURE || reverted.attributed !== true) return false;
+  if (!Array.isArray(reverted.executionFiles) || reverted.executionFiles.length === 0) return false;
+  for (const file of [...(baseline?.executionFiles ?? []), ...reverted.executionFiles]) {
+    const realFile = safeReal(file);
+    for (const dir of staleDirs) {
+      if (realFile === dir || realFile.startsWith(dir + sep)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Filter reverted results for plans with stale unbuilt dependencies (B2/R1):
+ * trust a red result only when proven free of stale packages; otherwise report
+ * the build failure (`REVERT-BROKE-BUILD`) or capability gap (`INCONCLUSIVE`).
+ */
+function applyStaleDistResults(plans, baselines, revertedRuns, distSync, extraGaps) {
+  const keptPlans = [];
+  const keptBaselines = [];
+  const keptReverted = [];
+  for (let i = 0; i < plans.length; i += 1) {
+    const plan = plans[i];
+    const reverted = revertedRuns[i];
+    const buildFail = distSync.buildFailures.get(plan);
+    const gap = distSync.unassessableGaps.get(plan);
+    if ((buildFail || gap) && baselines[i]?.kind === 'pass') {
+      const staleDirs = distSync.staleDirs.get(plan) ?? [];
+      if (!provenFreeOfStaleDeps(plan, baselines[i], reverted, staleDirs)) {
+        if (buildFail) {
+          keptPlans.push(plan);
+          keptBaselines.push(baselines[i]);
+          keptReverted.push(buildFail);
+          continue;
+        }
+        if (gap) {
+          extraGaps.push(gap);
+          continue;
+        }
+      }
+    }
+    keptPlans.push(plan);
+    keptBaselines.push(baselines[i]);
+    keptReverted.push(reverted);
+  }
+  return { plans: keptPlans, baselineResults: keptBaselines, revertedResults: keptReverted };
+}
+
+/**
+ * @param {{ plans: object[], root: string, revert: () => void, restore: () => void, assertClean: () => void, revertedPaths?: string[], onRestore?: (fn: () => boolean) => void, log?: Function }} args
  *   `revert` reverse-applies production, `restore` forward-applies it and
  *   verifies the tree; both abort the process on failure.
- * @returns {{ plans: object[], baselineResults: object[], revertedResults: object[], deferred: object[] }}
+ * @returns {{ plans: object[], baselineResults: object[], revertedResults: object[], deferred: object[], extraGaps: object[] }}
  */
-export function measure({ plans, root, revert, restore, assertClean, timeoutMs, verifyRestored = false, log = console.log }) {
+export function measure({ plans, root, revert, restore, assertClean, timeoutMs, verifyRestored = false, revertedPaths = [], onRestore, log = console.log }) {
   const cheap = plans.filter((plan) => !plan.browser);
   const browser = plans.filter((plan) => plan.browser);
 
   log('\n[1/3] baseline: running the branch\'s own tests, unmodified');
   if (cheap.length === 0) log('  (no node/cargo/pytest/typecheck plan; only the browser observer below can witness)');
-  const baselineResults = cheap.map((plan) => runPlan(plan, root, 'baseline', log, timeoutMs));
+  const rawCheapBaseline = cheap.map((plan) => runPlan(plan, root, 'baseline', log, timeoutMs));
+  const baselineByPlan = new Map(cheap.map((plan, i) => [plan, rawCheapBaseline[i]]));
+  const preSnapshot = revertedPaths.length > 0 ? snapshotWorkspaceGraph(root) : null;
   log('\n[2/3] reverting the production change');
   revert();
+  const distSync = syncRevertedWorkspaceDist({ root, plans, revertedPaths, preSnapshot, baselineByPlan, timeoutMs, onRestore, log });
   log('\n[3/3] re-running the same tests with production reverted');
-  const revertedResults = cheap.map((plan) => runPlan(plan, root, 'reverted', log, timeoutMs));
+  const rawCheapReverted = cheap.map((plan) => runPlan(plan, root, 'reverted', log, timeoutMs));
+  const extraGaps = [];
+  const filteredCheap = applyStaleDistResults(cheap, rawCheapBaseline, rawCheapReverted, distSync, extraGaps);
 
   function finishRestored(results) {
     restore();
@@ -53,29 +120,35 @@ export function measure({ plans, root, revert, restore, assertClean, timeoutMs, 
       throw new Error('test hangs under mutation: likely leaked handle/timer');
     }
   }
-  const witnessed = cheap.length > 0 && ledgerVerdict(buildExecutionLedger({ plans: cheap, baselineResults, revertedResults })).verdict === OBSERVED;
+  const witnessed = filteredCheap.plans.length > 0 && ledgerVerdict(buildExecutionLedger({
+    plans: filteredCheap.plans,
+    baselineResults: filteredCheap.baselineResults,
+    revertedResults: filteredCheap.revertedResults,
+  })).verdict === OBSERVED;
   if (browser.length === 0 || witnessed) {
-    if (verifyRestored || revertedResults.some((run) => run.kind === 'timeout')) finishRestored(revertedResults);
+    if (verifyRestored || rawCheapReverted.some((run) => run.kind === 'timeout')) finishRestored(rawCheapReverted);
     if (browser.length) log(`\n[browser] not run: a changed non-browser test already observed the revert; ${browser.length} Playwright spec(s) skipped to bound CI time`);
-    return { plans: cheap, baselineResults, revertedResults, deferred: browser };
+    return { ...filteredCheap, deferred: browser, extraGaps };
   }
 
   log('\n[browser 1/2] reverted: building the viewer and running the changed Playwright spec(s) with production still reverted');
-  const browserReverted = browser.map((plan) => runBrowserPlan(plan, root, 'reverted', log, timeoutMs));
+  const rawBrowserReverted = browser.map((plan) => runBrowserPlan(plan, root, 'reverted', log, timeoutMs));
   log('\n[browser 2/2] baseline: restoring production, rebuilding, and running the same spec(s)');
   restore();
-  const browserBaseline = browser.map((plan) => runBrowserPlan(plan, root, 'baseline', log, timeoutMs));
+  const rawBrowserBaseline = browser.map((plan) => runBrowserPlan(plan, root, 'baseline', log, timeoutMs));
   assertClean();
+  const filteredBrowser = applyStaleDistResults(browser, rawBrowserBaseline, rawBrowserReverted, distSync, extraGaps);
   if (verifyRestored) {
-    finishRestored([...revertedResults, ...browserReverted]);
-    if (browserBaseline.some((run) => run.kind !== 'pass' || !run.attributed || run.rawExitCode !== 0)) {
+    finishRestored([...rawCheapReverted, ...rawBrowserReverted]);
+    if (rawBrowserBaseline.some((run) => run.kind !== 'pass' || !run.attributed || run.rawExitCode !== 0)) {
       throw new Error('restored browser witness is not green and attributable');
     }
   }
   return {
-    plans: [...cheap, ...browser],
-    baselineResults: [...baselineResults, ...browserBaseline],
-    revertedResults: [...revertedResults, ...browserReverted],
+    plans: [...filteredCheap.plans, ...filteredBrowser.plans],
+    baselineResults: [...filteredCheap.baselineResults, ...filteredBrowser.baselineResults],
+    revertedResults: [...filteredCheap.revertedResults, ...filteredBrowser.revertedResults],
     deferred: [],
+    extraGaps,
   };
 }

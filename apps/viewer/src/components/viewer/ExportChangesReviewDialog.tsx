@@ -39,6 +39,7 @@ import { resolve } from '@/i18n/registry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import { exportableChangeCount, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
+import type { ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { ExportDialogShell } from './ExportDialogShell';
 
 export interface EntityRowGroup {
@@ -55,6 +56,8 @@ export interface ModelReviewGroup {
   unitemizedCount: number;
   /** The note on georeferencing edits that this model's file does not hold (#14804). */
   georefLeftOut: TranslationKey | null;
+  /** The note on schedule edits that this model's IFCX file does not hold (#14804). */
+  scheduleLeftOut: ScheduleRefusal | null;
 }
 
 /** `IfcTypeName #expressId — Name`, or a fallback for entities the base store
@@ -134,7 +137,7 @@ export function buildReviewGroups(
     const itemizedCount = view ? view.getModifiedEntityCount() : 0;
     const unitemizedCount = Math.max(0, exportableChangeCount(entry) - itemizedCount);
 
-    return { modelId: entry.id, modelName: entry.name, entities, unitemizedCount, georefLeftOut: entry.georefLeftOut };
+    return { modelId: entry.id, modelName: entry.name, entities, unitemizedCount, georefLeftOut: entry.georefLeftOut, scheduleLeftOut: entry.scheduleLeftOut };
   });
 }
 
@@ -235,6 +238,9 @@ export function ExportChangesReviewDialog({
                 )}
                 {group.georefLeftOut && (
                   <div className="text-2xs text-muted-foreground px-2 py-1">{t(group.georefLeftOut)}</div>
+                )}
+                {group.scheduleLeftOut && (
+                  <div className="text-2xs text-muted-foreground px-2 py-1">{t(group.scheduleLeftOut)}</div>
                 )}
               </div>
             </div>

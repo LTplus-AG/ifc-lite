@@ -52,6 +52,14 @@ export function isHorizontalOffsetGrid(sampleCount: number): boolean {
  * Returns `true` on success, `false` on any failure (caller decides
  * whether to fall back to a `+towgs84`-based proj4 string).
  */
+/** proj4 names of the grids this package has registered. Each is registered once, before a definition names it. */
+const registeredGrids = new Set<string>();
+
+/** False for a grid that someone else registers, now or later, or registers again. */
+export function isPrecisionGrid(name: string): boolean {
+  return registeredGrids.has(name);
+}
+
 async function loadPrecisionGrid(spec: PrecisionGridSpec, state: EngineState): Promise<boolean> {
   const { loaded: loadedGrids, failed: failedGrids, inflight: inflightGrids } = state.grids;
   if (loadedGrids.has(spec.key)) return true;
@@ -126,6 +134,7 @@ async function loadPrecisionGrid(spec: PrecisionGridSpec, state: EngineState): P
       if (ready !== undefined) {
         await ready;
       }
+      registeredGrids.add(state.gridName(spec.key));
       loadedGrids.add(spec.key);
       state.grids.unavailable.delete(spec.key);
       return true;

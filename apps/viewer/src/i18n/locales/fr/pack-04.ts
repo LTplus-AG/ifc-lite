@@ -227,6 +227,7 @@ export const pack04Fr = {
   'bcfDrafts.entry.sendAgain': 'Renvoyer (aucune trace trouvée)',
   'bcfDrafts.entry.releaseFlow': 'Autoriser le nœud Flow à s’exécuter à nouveau',
   'bcfDrafts.entry.thisIsOurs': 'C’est la nôtre',
+  'bcfDrafts.entry.actionNotSaved': 'Ce changement n’a pas pu être enregistré dans le stockage du navigateur. Rechargez ou vérifiez le serveur avant de réessayer.',
   'bcfDrafts.check.committed': 'Trouvé sur le serveur.',
   'bcfDrafts.check.absent': 'Aucune trace sur le serveur.',
   'bcfDrafts.check.ambiguous': { one: '{count} correspondance possible — ne la choisissez que s’il s’agit de cette écriture.', many: '{count} de correspondances possibles — choisissez celle qui correspond à cette écriture.', other: '{count} correspondances possibles — choisissez celle qui correspond à cette écriture.' },

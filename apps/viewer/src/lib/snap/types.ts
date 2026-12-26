@@ -150,4 +150,8 @@ export interface SnapResult {
   modifiers?: { shift: boolean; alt: boolean };
   /** Metres one screen pixel spans at the cursor, filled by pointer callers (a screen-sized pick tolerance). */
   metresPerPixel?: number;
+  /** The pointer before snapping, filled by pointer callers. */
+  cursor?: Vec2;
+  /** The element the 3D pointer ray hit, filled by the 3D pointer; the plan has no ray. */
+  pointed?: SnapCandidate['entity'] | null;
 }

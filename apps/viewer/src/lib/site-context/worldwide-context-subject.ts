@@ -5,17 +5,38 @@
 import { resolveTransformOperation } from '@ifc-lite/geo';
 import { matchContextSubject, type ContextSnapshot, type SiteContextLayer } from '@ifc-lite/site-context';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneReadFor } from '@/lib/geometry-backing/stored-scene-read';
 import { useViewerStore } from '@/store';
 import { modelPlacement } from './site-context-anchor';
 import { modelFootprint } from './site-context-subject';
 
 export async function markWorldwideSubject(snapshot: ContextSnapshot, layer: SiteContextLayer, modelId: string): Promise<void> {
+  const unread = storedSceneReadFor(modelId);
+  if (unread) {
+    try { await unread; } catch (error) {
+      if (error instanceof ModelShapesUnreadableError) {
+        layer.issues.push({ code: 'context-subject-unreadable', severity: 'warning', message: error.message });
+        return;
+      }
+      throw error;
+    }
+  }
   const model = useViewerStore.getState().models.get(modelId);
   if (!model || !snapshot.frame.crs || layer.features.some(feature => feature.subject)) return;
   const { frame } = modelPlacement(model);
   const crs = frame?.spatialReference.horizontal?.id;
   if (!frame || !crs) return;
-  const footprint = modelFootprint(model, canonicalRendererPlacement(frame));
+  let footprint: Array<[number, number]> | null;
+  try {
+    footprint = await modelFootprint(model, canonicalRendererPlacement(frame));
+  } catch (error) {
+    if (error instanceof ModelShapesUnreadableError || error instanceof ModelShapesChangedError) {
+      layer.issues.push({ code: 'context-subject-unreadable', severity: 'warning', message: error.message });
+      return;
+    }
+    throw error;
+  }
   if (!footprint) return;
   let ring = footprint.map(([x, y]) => ({ x, y }));
   if (crs !== snapshot.frame.crs) {

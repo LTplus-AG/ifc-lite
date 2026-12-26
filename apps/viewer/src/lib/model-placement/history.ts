@@ -6,6 +6,7 @@ import type { ViewerState } from '@/store';
 import { toast } from '@/components/ui/toast-store';
 import { resolve } from '@/i18n/registry';
 import { mutationDenialKey, transientMutationDenialReason } from '@/store/mutation-permission';
+import { loadingPlacementRefusal } from './loading-refusal';
 import { compareOperations } from './operation-order';
 
 /** Replay every model at the top of the same federated Bulk run. Each model's
@@ -42,7 +43,12 @@ export function replayWorkspaceHistory(state: ViewerState, direction: 'undo' | '
   const mutation = modelId ? state[direction === 'undo' ? 'undoStacks' : 'redoStacks'].get(modelId)?.at(-1) : undefined;
   const reference = state[direction === 'undo' ? 'referenceUndo' : 'referenceRedo']?.at(-1);
   const candidates = [
-    ...(placement ? [{ command: placement, replay: () => direction === 'undo' ? state.undoModelTranslation() : state.redoModelTranslation() }] : []),
+    ...(placement ? [{ command: placement, replay: () => {
+      const refusal = loadingPlacementRefusal(state.modelPlacement, placement.before.keys());
+      if (refusal) toast.info(refusal);
+      else if (direction === 'undo') state.undoModelTranslation();
+      else state.redoModelTranslation();
+    } }] : []),
     ...(mutation && modelId ? [{ command: mutation, replay: () => replayFederatedMutationRun(state, modelId, direction) }] : []),
     ...(reference ? [{ command: reference, replay: () => state.replayAppearanceReference(direction) }] : []),
   ];

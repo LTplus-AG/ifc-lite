@@ -1057,6 +1057,106 @@ END-ISO-10303-21;`;
     nearVec([nsPose.origin[0], nsPose.origin[1]], [3, 5], 'owner STEP leaves never-synced Win1 at (3, 5)');
   });
 
+  it('Astra2-R2-1: xform-only overwrite over sticky-unknown note keeps refusal in owner file (live and offline reconnect)', async () => {
+    const s = () => useViewerStore.getState();
+
+    // Part A (live, exact Astra 2 repro): Part D leaves Win1 in placementLeftOut; owner moves Win1 +1 X
+    // (stamping sticky framedMove: null and advancing ancestorTurnCount); sourceless guest overwrites
+    // usd::xformop ONLY to location [2, 0, 0] (+0.5 X). Owner MUST NOT absorb the refused 0.5 X or clear placementLeftOut!
+    const mRoom = await startOwnerRoom();
+    const mPeer1 = collab.createCollabDoc();
+    roomYjs.applyUpdate(mPeer1, roomYjs.encodeStateAsUpdate(mRoom.doc));
+    peerRotate(mPeer1, mRoom.store, WALL, -Math.PI / 2);
+    roomYjs.applyUpdate(mRoom.doc, roomYjs.encodeStateAsUpdate(mPeer1));
+    const mBatch = collab.createCollabDoc();
+    roomYjs.applyUpdate(mBatch, roomYjs.encodeStateAsUpdate(mRoom.doc));
+    collab.setEntityPlacement(mBatch, mRoom.pathOf(WINDOW), { location: [0.5, 0, 0] });
+    peerRotate(mBatch, mRoom.store, WALL, Math.PI / 2);
+    roomYjs.applyUpdate(mRoom.doc, roomYjs.encodeStateAsUpdate(mBatch));
+    assert.ok(mRoom.attempt.placementLeftOut.has(WINDOW));
+    assert.ok(s().translateEntity(MODEL_ID, WINDOW, [1, 0, 0]).ok);
+    assert.equal(collab.getPlacementMoveFrame(mRoom.doc, mRoom.pathOf(WINDOW))?.framedMove, null);
+
+    const mPeer2 = collab.createCollabDoc();
+    roomYjs.applyUpdate(mPeer2, roomYjs.encodeStateAsUpdate(mRoom.doc));
+    collab.setEntityPlacement(mPeer2, mRoom.pathOf(WINDOW), { location: [2, 0, 0] });
+    roomYjs.applyUpdate(mRoom.doc, roomYjs.encodeStateAsUpdate(mPeer2));
+    assert.equal(collab.placementMoveFrameInvalid(mRoom.doc, mRoom.pathOf(WINDOW)), 'unknown');
+    assert.ok(mRoom.attempt.placementLeftOut.has(WINDOW), 'xform-only overwrite over sticky null note must keep Win1 in placementLeftOut');
+    const ownerAfter = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([ownerAfter.origin[0], ownerAfter.origin[1]], [6, 3], 'owner STEP must stay at (6, 3), NOT absorb refused 0.5 X to (7, 3)');
+    const joinedAfter = await inspectJoiner(mRoom.doc, mRoom.blobs, WINDOW);
+    assert.equal(joinedAfter.omittedWarnings.length, 1, 'joiner STEP must still warn');
+    s().stopCollab();
+
+    // Part B (offline reconnect): peer stamps sticky framedMove: null, then old viewer overwrites xform-only
+    // BEFORE owner reconnects (so Win1 was NOT in placementLeftOut yet) -> owner must STILL refuse & warn!
+    const offRoom = await startOwnerRoom();
+    const offPeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(offPeer, roomYjs.encodeStateAsUpdate(offRoom.doc));
+    collab.setEntityPlacement(offPeer, offRoom.pathOf(WINDOW), { location: [1, 0, 0] });
+    collab.setPlacementMoveFrame(offPeer, offRoom.pathOf(WINDOW), 0, null);
+    // Foreign xform-only overwrite invalidates the sticky null note before owner ever sees it
+    collab.setEntityPlacement(offPeer, offRoom.pathOf(WINDOW), { location: [2, 0, 0] });
+    roomYjs.applyUpdate(offRoom.doc, roomYjs.encodeStateAsUpdate(offPeer));
+    assert.ok(offRoom.attempt.placementLeftOut.has(WINDOW), 'offline xform-only overwrite over sticky null note must enter placementLeftOut');
+    assert.ok(s().collabGeometryNotice?.includes('Win1'), `owner must see placementNotInFile notice, got: ${s().collabGeometryNotice}`);
+    const offPose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([offPose.origin[0], offPose.origin[1]], [5, 3], 'owner STEP leaves Win1 untouched at (5, 3)');
+  });
+
+  it('Astra2-R2-2: STEP export stays linear O(N) on 600-deep chain with root turned +90° and catches cancelled ancestor turns (+90°/-90°)', async () => {
+    // Part A: 600-deep chain where ONLY deep.ids[0] is turned +90° and 599 descendants stay at baseline.
+    // Must stay O(N) (<< 180,000 quadratic parent walks).
+    const deep = makeChainFixture(600, true);
+    const deepRoom = await startOwnerRoom(deep.text, [fakeMesh(deep.ids[0]!, 0, 0, 0)]);
+    deepRoom.doc.transact(() => {
+      for (let i = deep.ids.length - 1; i >= 0; i--) {
+        const p = deepRoom.pathOf(deep.ids[i]!);
+        if (collab.hasEntity(deepRoom.doc, p)) {
+          collab.setPlacementBaseline(deepRoom.doc, p, { location: [0, 0, 0] });
+          collab.setEntityPlacement(deepRoom.doc, p, { location: [0, 0, 0] });
+        }
+      }
+    });
+    peerRotate(deepRoom.doc, deepRoom.store, deep.ids[0]!, Math.PI / 2);
+    const deepGuest = joiner(deepRoom.doc, deepRoom.blobs as unknown as collab.MemoryBlobStore, `deep-turned-${crypto.randomUUID()}`);
+    try {
+      await deepGuest.reconstructor.reconstruct();
+      const gModel = deepGuest.store.state().models.values().next().value!;
+      const src = roomSymbolicSource(gModel.ifcDataStore!)!;
+      const origGet = src.dataStore.entityIndex.byId.get.bind(src.dataStore.entityIndex.byId);
+      const pidSet = new Set(deep.pids);
+      let pidVisits = 0;
+      src.dataStore.entityIndex.byId.get = ((id: number) => {
+        if (pidSet.has(id)) pidVisits++;
+        return origGet(id);
+      }) as typeof origGet;
+      await exportModelStep({
+        modelId: gModel.id,
+        dataStore: gModel.ifcDataStore!,
+        scheduleState: null,
+        options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never,
+      });
+      assert.ok(pidVisits > 0 && pidVisits < deep.ids.length * 10, `expected linear O(N) placement visits (< ${deep.ids.length * 10}) with root turned, got ${pidVisits}`);
+    } finally {
+      deepGuest.reconstructor.teardown();
+      useViewerStore.getState().stopCollab();
+    }
+
+    // Part B: cancelled turns (STOREY +90°, WALL -90° -> net yaw = 0 on WINDOW) still count as hasTurnedAncestor = true,
+    // so an unframed old-viewer move on WINDOW warns in joiner STEP!
+    const cancelRoom = await startOwnerRoom();
+    const cPeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(cPeer, roomYjs.encodeStateAsUpdate(cancelRoom.doc));
+    peerRotate(cPeer, cancelRoom.store, STOREY, Math.PI / 2);
+    peerRotate(cPeer, cancelRoom.store, WALL, -Math.PI / 2);
+    collab.setEntityPlacement(cPeer, cancelRoom.pathOf(WINDOW), { location: [1, 0, 0] });
+    roomYjs.applyUpdate(cancelRoom.doc, roomYjs.encodeStateAsUpdate(cPeer));
+    const cJoined = await inspectJoiner(cancelRoom.doc, cancelRoom.blobs, WINDOW);
+    assert.equal(cJoined.omittedWarnings.length, 1, 'unframed move under cancelled +90°/-90° ancestor turns must still warn in joiner STEP');
+  });
+
   it('reference-oracle random test (ARMY LEAD): 2-3 editors, nested storey/wall/window, tiny moves/turns, single & batched undo, return to 0°, old client, save/reopen', async () => {
     let seed = Number(process.env.IFC_MOVE_ORDER_SEED ?? 0x14913b);
     const rand = () => {
@@ -1190,7 +1290,8 @@ END-ISO-10303-21;`;
             axis: cur.axis,
             refDirection: cur.refDirection,
           });
-          if (underTurnedAtOldEdit && collab.placementMoveFrameInvalid(oldDoc, pathOf(WINDOW)) !== 'turned') {
+          const invalidAfterOld = collab.placementMoveFrameInvalid(oldDoc, pathOf(WINDOW));
+          if (underTurnedAtOldEdit && invalidAfterOld !== 'turned' && invalidAfterOld !== 'unknown') {
             oldEditUnderTurnedParentUnnoted = true;
           }
           ref.move(WINDOW, 0.5, 0);

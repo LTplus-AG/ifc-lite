@@ -284,5 +284,18 @@ describe('placement on the Y.Doc', () => {
     setEntityPlacement(docFar, '/wall-far', { location: [lx + 0.5, ly, 0] });
     expect(getPlacementMoveFrame(docFar, '/wall-far')).toBeNull();
     expect(placementMoveFrameInvalid(docFar, '/wall-far')).toBe('plain');
+
+    // Sticky null note overwritten by foreign xform-only write -> 'unknown'
+    const docUnk = createCollabDoc();
+    createEntity(docUnk, '/win-unk', { ifcClass: 'IfcWindow' });
+    docUnk.transact(() => {
+      setEntityPlacement(docUnk, '/win-unk', { location: [1.5, 0, 0] });
+      setPlacementMoveFrame(docUnk, '/win-unk', 0, null);
+    });
+    expect(getPlacementMoveFrame(docUnk, '/win-unk')?.framedMove).toBeNull();
+    expect(placementMoveFrameInvalid(docUnk, '/win-unk')).toBe(false);
+    setEntityPlacement(docUnk, '/win-unk', { location: [2, 0, 0] });
+    expect(getPlacementMoveFrame(docUnk, '/win-unk')).toBeNull();
+    expect(placementMoveFrameInvalid(docUnk, '/win-unk')).toBe('unknown');
   });
 });

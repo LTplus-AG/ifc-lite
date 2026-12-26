@@ -26,12 +26,14 @@ import { roomSymbolicSource } from './room-symbolic-source';
 import type { FilePlacement, PlacementApi } from './session-attempt';
 
 export {
+  ancestorCarrierStateInSource,
   ancestorCarrierYawInSource,
   createSourceAncestorYawMemo,
   FRAME_YAW_EPS,
   isPlacementAxisTilted,
   orderPlacementEvents,
   topologicalPlacementOrder,
+  type SourceAncestorState,
   type SourceAncestorYawMemo,
 } from './placement-order';
 
@@ -291,7 +293,7 @@ export function composeMoveAtCarrierYaw(
   prevFrame: PlacementMoveFrame | null,
   currentCarrierYaw: CarrierYawResult,
   deltaIfc: readonly [number, number, number],
-  invalidFrame: 'turned' | 'plain' | false = false,
+  invalidFrame: 'unknown' | 'turned' | 'plain' | false = false,
 ): ComposedMovePlan {
   const bx = baseline?.location[0] ?? 0, by = baseline?.location[1] ?? 0, bz = baseline?.location[2] ?? 0;
   const baseLoc: Vec3 = [bx, by, bz];
@@ -303,10 +305,11 @@ export function composeMoveAtCarrierYaw(
 
   if (currentCarrierYaw === 'unavailable') return { nextLocation, frameAction: 'leave' };
 
-  // Sticky unknown sentinel: once an unframed foreign edit happens under a turned parent (or invalidated a turned/diverged note),
+  // Sticky unknown sentinel: once an unframed foreign edit happens under a turned parent (or invalidated a turned/unknown note),
   // keep `framedMove: null` across subsequent moves (even back to plain zero) so STEP warns instead of guessing.
   if (
     prevFrame?.framedMove === null
+    || invalidFrame === 'unknown'
     || invalidFrame === 'turned'
     || currentCarrierYaw === 'ambiguous'
     || (!prevFrame && (hasPlainNet || invalidFrame === 'plain') && Math.abs(currentCarrierYaw) > FRAME_YAW_EPS)

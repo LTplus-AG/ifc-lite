@@ -109,7 +109,7 @@ export interface RoomEntityReads {
   baselineForPath?: (path: string) => LocalPlacement | null | undefined;
   pointForPath?: (path: string) => [number, number, number] | null | undefined;
   moveFrameForPath?: (path: string) => PlacementMoveFrame | null | undefined;
-  invalidMoveFrameForPath?: (path: string) => 'turned' | 'plain' | false | undefined;
+  invalidMoveFrameForPath?: (path: string) => 'unknown' | 'turned' | 'plain' | false | undefined;
   structuredForPath?: (path: string) => StructuredEntityState | null | undefined;
   /** Every note on what a quantity measures. */
   declaredQuantities?: () => readonly DeclaredQuantity[];
@@ -135,7 +135,7 @@ export function bindRoomStepSource(
     const placements = new Map<number, LocalPlacement>(), baselines = new Map<number, LocalPlacement>();
     const points = new Map<number, [number, number, number]>();
     const moveFrames = new Map<number, PlacementMoveFrame>();
-    const invalidMoveFrames = new Map<number, 'turned' | 'plain'>();
+    const invalidMoveFrames = new Map<number, 'unknown' | 'turned' | 'plain'>();
     const structuredPsets = new Map<number, StructuredEntityState['psets']>();
     const structuredQuantities = new Map<number, StructuredEntityState['quantities']>();
     const structuredAttributes = new Map<number, StructuredEntityState['attributes']>();

@@ -322,18 +322,21 @@ export function getPlacementMoveFrame(doc: Y.Doc, path: string): PlacementMoveFr
  * Reports whether `path` holds a `meta.placementMoveFrame` note that was
  * invalidated by a foreign/old overwrite, split write, or copied `Y.Doc`:
  * - `false`: absent or valid.
- * - `'turned'`: invalidated note that recorded a nonzero `carrierYaw`, sticky
- *   `framedMove: null`, or a framed move that diverged from `location - baseline`
+ * - `'unknown'`: invalidated note that recorded sticky `framedMove: null`
+ *   (evidence in the room that move order was already ambiguous before the overwrite).
+ * - `'turned'`: invalidated note that recorded a nonzero `carrierYaw`, malformed
+ *   fields, or a framed move that diverged from `location - baseline`
  *   (e.g. parent turned and later turned back to `0°`, #14913).
  * - `'plain'`: invalidated note that recorded `carrierYaw === 0` with `framedMove`
  *   matching `location - baseline` within a coordinate-scaled tolerance.
  */
-export function placementMoveFrameInvalid(doc: Y.Doc, path: string): 'turned' | 'plain' | false {
+export function placementMoveFrameInvalid(doc: Y.Doc, path: string): 'unknown' | 'turned' | 'plain' | false {
   const meta = getEntity(doc, path)?.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
   if (!meta?.has(PLACEMENT_MOVE_FRAME_META)) return false;
   if (getPlacementMoveFrame(doc, path) !== null) return false;
   const raw = meta.get(PLACEMENT_MOVE_FRAME_META) as Partial<PlacementMoveFrame> | undefined;
-  if (!raw || raw.framedMove === null || !isFiniteVec3(raw.framedMove) || !isFiniteVec3(raw.location)) {
+  if (raw && raw.framedMove === null) return 'unknown';
+  if (!raw || !isFiniteVec3(raw.framedMove) || !isFiniteVec3(raw.location)) {
     return 'turned';
   }
   if (typeof raw.carrierYaw === 'number' && Math.abs(raw.carrierYaw) > 1e-9) {

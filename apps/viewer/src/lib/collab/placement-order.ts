@@ -27,13 +27,20 @@ export function isPlacementAxisTilted(store: IfcDataStore, placementId: number, 
   return Array.isArray(ratios) && ratios.length >= 2 && Math.hypot(Number(ratios[0]) || 0, Number(ratios[1]) || 0) > FRAME_YAW_EPS;
 }
 
-/** Per-export memo for `ancestorCarrierYawInSource`. Immutable graph facts persist; `resolved` invalidates if `omittedTurned` grows. */
+/** Per-export memo for `ancestorCarrierStateInSource`. Immutable graph facts persist; `resolved` invalidates if `omittedTurned` grows. */
 export interface SourceAncestorYawMemo {
   readonly parent: Map<number, number | undefined>;
   readonly tilted: Map<number, boolean>;
   readonly cyclic: Map<number, boolean>;
+  /** Memoized presence of ANY turned placement at or above `pid` (independent of net yaw cancellation). */
+  readonly hasTurned: Map<number, boolean>;
   readonly resolved: Map<number, number | null>;
   omittedSize: number;
+}
+
+export interface SourceAncestorState {
+  readonly yaw: number | null;
+  readonly hasTurnedAncestor: boolean;
 }
 
 export function createSourceAncestorYawMemo(): SourceAncestorYawMemo {
@@ -41,6 +48,7 @@ export function createSourceAncestorYawMemo(): SourceAncestorYawMemo {
     parent: new Map(),
     tilted: new Map(),
     cyclic: new Map(),
+    hasTurned: new Map(),
     resolved: new Map(),
     omittedSize: 0,
   };
@@ -75,6 +83,81 @@ function isPlacementCyclic(store: IfcDataStore, startPid: number, memo: SourceAn
 }
 
 /**
+ * Total turned-ancestor yaw (radians, model `+Z` CCW) AND separate memoized
+ * presence of any turned ancestor for `sourceId` in a portable STEP source.
+ * Iterative and O(N) memoized across an export pass via `memo` even when
+ * ancestor turns cancel to 0° or only one root is turned.
+ */
+export function ancestorCarrierStateInSource(
+  store: IfcDataStore,
+  sourceId: number,
+  turnedYawsByPlacement: ReadonlyMap<number, number>,
+  omittedTurnedPlacements?: ReadonlySet<number>,
+  memo: SourceAncestorYawMemo = createSourceAncestorYawMemo(),
+): SourceAncestorState {
+  const ownPid = asRef(attributesOf(store, sourceId)?.[5]);
+  if (ownPid === undefined) return { yaw: 0, hasTurnedAncestor: false };
+  if (isPlacementCyclic(store, ownPid, memo)) {
+    let hasTurned = false;
+    const seen = new Set<number>([ownPid]);
+    let cur = parentPlacementMemo(store, ownPid, memo);
+    while (cur !== undefined && !seen.has(cur)) {
+      seen.add(cur);
+      if (turnedYawsByPlacement.has(cur)) { hasTurned = true; break; }
+      cur = parentPlacementMemo(store, cur, memo);
+    }
+    return { yaw: null, hasTurnedAncestor: hasTurned };
+  }
+
+  const omittedSize = omittedTurnedPlacements?.size ?? 0;
+  if (omittedSize !== memo.omittedSize) {
+    memo.resolved.clear();
+    memo.omittedSize = omittedSize;
+  }
+
+  const firstParent = parentPlacementMemo(store, ownPid, memo);
+  if (firstParent === undefined) return { yaw: 0, hasTurnedAncestor: false };
+  if (memo.resolved.has(firstParent) && memo.hasTurned.has(firstParent)) {
+    return { yaw: memo.resolved.get(firstParent)!, hasTurnedAncestor: memo.hasTurned.get(firstParent)! };
+  }
+
+  // Walk upward iteratively until hitting root or an already-resolved placement.
+  const chain: number[] = [];
+  let cur: number | undefined = firstParent;
+  let acc: number | null = 0;
+  let hasTurned = false;
+  while (cur !== undefined) {
+    if (memo.resolved.has(cur) && memo.hasTurned.has(cur)) {
+      acc = memo.resolved.get(cur)!;
+      hasTurned = memo.hasTurned.get(cur)!;
+      break;
+    }
+    chain.push(cur);
+    cur = parentPlacementMemo(store, cur, memo);
+  }
+  // Fold top-down so every ancestor along `chain` is memoized once.
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const pid = chain[i]!;
+    const dyaw = turnedYawsByPlacement.get(pid);
+    const turnedHere = dyaw !== undefined && Math.abs(dyaw) > FRAME_YAW_EPS;
+    hasTurned = hasTurned || turnedHere;
+    memo.hasTurned.set(pid, hasTurned);
+    if (acc === null || omittedTurnedPlacements?.has(pid)) {
+      acc = null;
+    } else if (turnedHere) {
+      let tilted = memo.tilted.get(pid);
+      if (tilted === undefined) {
+        tilted = isPlacementAxisTilted(store, pid);
+        memo.tilted.set(pid, tilted);
+      }
+      acc = tilted ? null : acc + dyaw;
+    }
+    memo.resolved.set(pid, acc);
+  }
+  return { yaw: acc, hasTurnedAncestor: hasTurned };
+}
+
+/**
  * Total turned-ancestor yaw (radians, model `+Z` CCW) for `sourceId` in a
  * portable STEP source, or `null` if any turned ancestor is tilted, cyclic, or
  * omitted during export. Iterative and memoized across a pass via `memo`.
@@ -86,48 +169,7 @@ export function ancestorCarrierYawInSource(
   omittedTurnedPlacements?: ReadonlySet<number>,
   memo: SourceAncestorYawMemo = createSourceAncestorYawMemo(),
 ): number | null {
-  const ownPid = asRef(attributesOf(store, sourceId)?.[5]);
-  if (ownPid === undefined) return 0;
-  if (isPlacementCyclic(store, ownPid, memo)) return null;
-
-  const omittedSize = omittedTurnedPlacements?.size ?? 0;
-  if (omittedSize !== memo.omittedSize) {
-    memo.resolved.clear();
-    memo.omittedSize = omittedSize;
-  }
-
-  const firstParent = parentPlacementMemo(store, ownPid, memo);
-  if (firstParent === undefined) return 0;
-  if (memo.resolved.has(firstParent)) return memo.resolved.get(firstParent)!;
-
-  // Walk upward iteratively until hitting root or an already-resolved placement.
-  const chain: number[] = [];
-  let cur: number | undefined = firstParent;
-  let acc: number | null = 0;
-  while (cur !== undefined) {
-    if (memo.resolved.has(cur)) { acc = memo.resolved.get(cur)!; break; }
-    chain.push(cur);
-    cur = parentPlacementMemo(store, cur, memo);
-  }
-  // Fold top-down so every ancestor along `chain` is memoized once.
-  for (let i = chain.length - 1; i >= 0; i--) {
-    const pid = chain[i]!;
-    if (acc === null || omittedTurnedPlacements?.has(pid)) {
-      acc = null;
-    } else {
-      const dyaw = turnedYawsByPlacement.get(pid);
-      if (dyaw !== undefined && Math.abs(dyaw) > FRAME_YAW_EPS) {
-        let tilted = memo.tilted.get(pid);
-        if (tilted === undefined) {
-          tilted = isPlacementAxisTilted(store, pid);
-          memo.tilted.set(pid, tilted);
-        }
-        acc = tilted ? null : acc + dyaw;
-      }
-    }
-    memo.resolved.set(pid, acc);
-  }
-  return acc;
+  return ancestorCarrierStateInSource(store, sourceId, turnedYawsByPlacement, omittedTurnedPlacements, memo).yaw;
 }
 
 /**

@@ -38,7 +38,7 @@ export interface PlacementApi {
   getPlacementPoint: (doc: CollabDoc, path: string) => [number, number, number] | null;
   setPlacementPoint: (doc: CollabDoc, path: string, point: readonly [number, number, number]) => void;
   getPlacementMoveFrame?: (doc: CollabDoc, path: string) => PlacementMoveFrame | null;
-  placementMoveFrameInvalid?: (doc: CollabDoc, path: string) => 'turned' | 'plain' | false;
+  placementMoveFrameInvalid?: (doc: CollabDoc, path: string) => 'unknown' | 'turned' | 'plain' | false;
   setPlacementMoveFrame?: (doc: CollabDoc, path: string, carrierYaw: number, framedMove?: readonly [number, number, number] | null) => boolean;
   clearPlacementMoveFrame?: (doc: CollabDoc, path: string) => void;
 }

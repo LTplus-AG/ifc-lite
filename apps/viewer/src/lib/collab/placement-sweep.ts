@@ -107,7 +107,7 @@ export interface PlacementSweepApi {
   getPlacementBaseline(doc: CollabSession['doc'], path: string): LocalPlacement | null;
   getPlacementPoint(doc: CollabSession['doc'], path: string): [number, number, number] | null;
   getPlacementMoveFrame?(doc: CollabSession['doc'], path: string): PlacementMoveFrame | null;
-  placementMoveFrameInvalid?(doc: CollabSession['doc'], path: string): 'turned' | 'plain' | false;
+  placementMoveFrameInvalid?(doc: CollabSession['doc'], path: string): 'unknown' | 'turned' | 'plain' | false;
 }
 
 /** One entity whose rendered mesh is not where the doc says it should be. */

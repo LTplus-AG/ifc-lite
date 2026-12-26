@@ -171,7 +171,10 @@ function reconcileFile(
   const yaw = byYaw - 2 * Math.PI * Math.round(byYaw / (2 * Math.PI));
   const moved = move.some((value) => Math.abs(value) >= PLACEMENT_EPS), turned = Math.abs(yaw) >= YAW_EPS;
   const change = moved || turned ? { target, targetYaw, move: moved ? move : ([0, 0, 0] as Vec3), yaw: turned ? yaw : 0 } : null;
-  const frameUnknown = moveFrame?.framedMove === null;
+  const invalidFrame = !useFrame ? (placementApi.placementMoveFrameInvalid?.(doc, path) ?? false) : false;
+  const frameUnknown = moveFrame?.framedMove === null
+    || invalidFrame === 'unknown'
+    || (placementLeftOut.has(globalId) && invalidFrame === 'turned');
   const ancestorTurnCountNow = fileCarrier?.ancestorTurnCount ?? (has?.ancestorTurnCount ?? 0);
   // Also refuses a never-synced element (`has === undefined`, count 0) receiving an unframed move after an
   // earlier ancestor turn (count > 0), since the owner cannot distinguish it from an offline move made before the turn.

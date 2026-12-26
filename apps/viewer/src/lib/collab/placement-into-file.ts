@@ -169,24 +169,26 @@ export function placementIntoSource(
   { dataStore: store, movesAlongModel }: Pick<RoomSymbolicSource, 'dataStore' | 'movesAlongModel'>, view: MutablePropertyView, editor: StoreEditor,
   entityId: number, placement: LocalPlacement, start: LocalPlacement | undefined,
   /** The room says which point its turns go about. */ hasPoint: boolean,
-  /** Ancestor placements turned in this room, whose order relative to a child's edit is unknown without `moveFrame`. */ turnedAncestors?: ReadonlySet<number>,
+  /** Ancestor placements turned in this room (or precomputed boolean from memo), whose order relative to a child's edit is unknown without `moveFrame`. */ turnedAncestors?: ReadonlySet<number> | boolean,
   /** Validated carrier move frame for `placement`, when present (#14913). */ moveFrame?: PlacementMoveFrame | null,
   /** Total turned-ancestor yaw (model +Z CCW) for `entityId`, or null when tilted/cyclic (#14913). */ ancestorYaw?: number | null,
-  /** Whether a prior `placementMoveFrame` was invalidated (`'turned'` or `'plain'`) by a foreign write (#14913). */ invalidMoveFrame?: 'turned' | 'plain' | false,
+  /** Whether a prior `placementMoveFrame` was invalidated (`'unknown'`, `'turned'`, or `'plain'`) by a foreign write (#14913). */ invalidMoveFrame?: 'unknown' | 'turned' | 'plain' | false,
 ): boolean {
   const change = placementChange(start ?? null, placement);
   // A shared file starts at zero. An older version took the first move of a part without a mesh for the start.
   const clear = !start || (start.location.every((value) => value === 0) && yawOf(start) === 0);
   if (!clear) return false;
-  // Sticky unknown sentinel or invalidated turned-carrier note: always fail closed with warning.
-  if ((moveFrame && moveFrame.framedMove === null) || invalidMoveFrame === 'turned') return false;
+  // Sticky unknown sentinel or invalidated sticky-unknown / turned-carrier note: always fail closed with warning.
+  if ((moveFrame && moveFrame.framedMove === null) || invalidMoveFrame === 'unknown' || invalidMoveFrame === 'turned') return false;
   const framedYup: Vec3 | null = moveFrame?.framedMove
     ? [moveFrame.framedMove[0], moveFrame.framedMove[2], -moveFrame.framedMove[1]]
     : null;
   let move: Vec3 = framedYup ?? change?.move ?? [0, 0, 0];
   const hasMove = move.some((value) => Math.abs(value) >= 1e-6);
   const yaw = change?.yaw ?? 0;
-  const underTurned = Boolean(turnedAncestors && hasAncestorPlacement(store, view, editor, entityId, turnedAncestors));
+  const underTurned = typeof turnedAncestors === 'boolean'
+    ? turnedAncestors
+    : Boolean(turnedAncestors && hasAncestorPlacement(store, view, editor, entityId, turnedAncestors));
   // Even if an old viewer's move landed back on plain zero, an invalidated note under a turned parent is ambiguous.
   if (underTurned && invalidMoveFrame) return false;
   if (!hasMove && yaw === 0) return true;

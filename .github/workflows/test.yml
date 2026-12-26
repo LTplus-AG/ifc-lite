@@ -1632,10 +1632,48 @@ jobs:
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: normal checkouts finish in ~14 s, while stalled ones hang 6-25 min.
+      # Bound at 3 min and retry once from a clean .git so a stall does not eat the job.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1795,10 +1833,47 @@ jobs:
       - name: Record the job start for the shard retry
         if: vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on'
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: bound stalled checkouts at 3 min with one clean retry.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -2050,12 +2125,51 @@ jobs:
     steps:
       # The CI_SHARD_RETRY retry budget is what is left of timeout-minutes.
       - run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: bound stalled checkouts at 3 min with one clean retry so a
+      # checkout hang cannot consume the 20-minute job budget before tests start.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
           # HEAD is the PR merge commit; HEAD^1 is the base tip the diff is taken against.
           fetch-depth: 2
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -3174,10 +3288,47 @@ jobs:
       - name: Record the job start for the shard retry
         if: vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on'
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: bound stalled checkouts at 3 min with one clean retry.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

@@ -46,8 +46,10 @@ export function elevationOpeningSymbols(config: SectionConfig): PlanOpeningSymbo
                 let localToWorld = mesh.localToWorld?.length === 16 ? mesh.localToWorld : undefined;
                 if (!localToWorld && placementCaches) {
                   const ref = drawingEntityOf(state, mesh.expressId);
-                  const store = ref?.modelId === 'legacy' ? state.ifcDataStore : ref && state.models.get(ref.modelId)?.ifcDataStore;
-                  if (ref && store) localToWorld = resolvePlacementLocalToWorld(store, ref.expressId, placementCaches);
+                  const legacy = ref?.modelId === 'legacy';
+                  const store = legacy ? state.ifcDataStore : ref && state.models.get(ref.modelId)?.ifcDataStore;
+                  const view = ref ? state.mutationViews.get(legacy ? '__legacy__' : ref.modelId) : undefined;
+                  if (ref && store) localToWorld = resolvePlacementLocalToWorld(store, ref.expressId, placementCaches, view);
                 }
                 const created = newElevationSummary(mesh, localToWorld, axis);
                 if (!created) { skipped.add(key); continue; }

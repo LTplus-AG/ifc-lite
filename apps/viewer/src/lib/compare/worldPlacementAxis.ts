@@ -13,26 +13,56 @@ import { asExpressIdRef } from '../../../../../packages/create/src/in-store/edit
  *  Keyed weakly by the store so an unloaded model releases its extractor. */
 const extractorByStore = new WeakMap<IfcDataStore, EntityExtractor>();
 
+/** Minimal overlay surface for reading live placement mutations without pulling mutation/store slices. */
+export interface PlacementMutationOverlay {
+  isDeleted?(expressId: number): boolean;
+  getNewEntity?(expressId: number): { expressId: number; type: string; attributes: IfcAttributeValue[] } | null;
+  getEntityTypeMutation?(expressId: number): { readonly newType: string } | null | undefined;
+  getPositionalMutationsForEntity?(expressId: number): ReadonlyMap<number, IfcAttributeValue> | null;
+}
+
 /** One decoded entity — its STEP type name and attribute list — or `null`
  *  when it is not in this store. The type comes off the SOURCE (the extractor
  *  re-reads the STEP record), not `store.entities.getTypeName`: the entity
  *  table only carries rooted/relevant entities and answers 'Unknown' for the
  *  resource-level placement chain this module spends its whole life in. */
-export function entityOf(store: IfcDataStore, expressId: number): IfcEntity | null {
-  // @raw-entity-enumeration-ok Compare passes an effectiveCompareStore snapshot; source placement refs and bytes already include live edits.
-  const ref = store.entityIndex.byId.get(expressId) ?? store.deferredEntityIndex?.get(expressId);
-  if (!ref) return null;
-  let extractor = extractorByStore.get(store);
-  if (!extractor) {
-    extractor = new EntityExtractor(store.source);
-    extractorByStore.set(store, extractor);
+export function entityOf(
+  store: IfcDataStore,
+  expressId: number,
+  view?: PlacementMutationOverlay | null,
+): IfcEntity | null {
+  if (view?.isDeleted?.(expressId)) return null;
+  // @raw-entity-enumeration-ok Compare passes an effectiveCompareStore snapshot; live placement callers pass `view` to overlay edits/creations/tombstones.
+  const ref = store.entityIndex?.byId?.get(expressId) ?? store.deferredEntityIndex?.get(expressId);
+  let entity: IfcEntity | null = null;
+  if (ref && ref.byteLength > 0 && ref.byteOffset >= 0) {
+    let extractor = extractorByStore.get(store);
+    if (!extractor) {
+      extractor = new EntityExtractor(store.source);
+      extractorByStore.set(store, extractor);
+    }
+    entity = extractor.extractEntity(ref);
   }
-  return extractor.extractEntity(ref);
+  if (!entity && view?.getNewEntity) {
+    const created = view.getNewEntity(expressId);
+    if (created) entity = { expressId: created.expressId, type: created.type, attributes: created.attributes };
+  }
+  if (!entity) return null;
+  const retype = view?.getEntityTypeMutation?.(expressId)?.newType;
+  const edits = view?.getPositionalMutationsForEntity?.(expressId);
+  if (!retype && !edits?.size) return entity;
+  const attributes = edits?.size ? [...entity.attributes] : entity.attributes;
+  if (edits?.size) for (const [index, value] of edits) attributes[index] = value;
+  return { expressId: entity.expressId, type: retype ?? entity.type, attributes };
 }
 
 /** Attribute list of one entity, or `null` when it is not in this store. */
-export function attributesOf(store: IfcDataStore, expressId: number): IfcAttributeValue[] | null {
-  return entityOf(store, expressId)?.attributes ?? null;
+export function attributesOf(
+  store: IfcDataStore,
+  expressId: number,
+  view?: PlacementMutationOverlay | null,
+): IfcAttributeValue[] | null {
+  return entityOf(store, expressId, view)?.attributes ?? null;
 }
 
 /** An entity reference as an express id — the shared placement rule
@@ -68,9 +98,10 @@ function asNumber(value: IfcAttributeValue | undefined): number | undefined {
 function triple(
   store: IfcDataStore,
   expressId: number | undefined,
+  view?: PlacementMutationOverlay | null,
 ): [number, number, number] | undefined {
   if (expressId === undefined) return undefined;
-  const raw = attributesOf(store, expressId)?.[0];
+  const raw = attributesOf(store, expressId, view)?.[0];
   // An empty coordinate list is not a 0D point at the origin, it is a
   // malformed entity — abstain like any other unreadable value.
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
@@ -115,9 +146,10 @@ function normalize(v: readonly [number, number, number]): [number, number, numbe
 export function axisPlacementMatrix(
   store: IfcDataStore,
   expressId: number | undefined,
+  view?: PlacementMutationOverlay | null,
 ): number[] | undefined {
   if (expressId === undefined) return undefined;
-  const entity = entityOf(store, expressId);
+  const entity = entityOf(store, expressId, view);
   if (!entity) return undefined;
   const type = entity.type.toUpperCase();
   if (type !== 'IFCAXIS2PLACEMENT3D' && type !== 'IFCAXIS2PLACEMENT2D') return undefined;
@@ -128,11 +160,11 @@ export function axisPlacementMatrix(
   // move the moment the other revision's location is real; abstaining is the
   // only answer that cannot. (`Axis`/`RefDirection` below genuinely are
   // optional, so those fall back per the EXPRESS derivation instead.)
-  const location = triple(store, asRef(attrs[0]));
+  const location = triple(store, asRef(attrs[0]), view);
   if (!location) return undefined;
   // 2D: no Axis attribute exists; attrs[1] is the (2D) RefDirection.
-  const axis = type === 'IFCAXIS2PLACEMENT3D' ? triple(store, asRef(attrs[1])) : undefined;
-  const refDirection = triple(store, asRef(type === 'IFCAXIS2PLACEMENT3D' ? attrs[2] : attrs[1]));
+  const axis = type === 'IFCAXIS2PLACEMENT3D' ? triple(store, asRef(attrs[1]), view) : undefined;
+  const refDirection = triple(store, asRef(type === 'IFCAXIS2PLACEMENT3D' ? attrs[2] : attrs[1]), view);
 
   const z = (axis && normalize(axis)) ?? [0, 0, 1];
   // An absent RefDirection takes the renderer's fill, `firstProjAxis`: world

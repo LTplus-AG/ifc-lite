@@ -24,11 +24,8 @@ import {
 import { getOverlaySourceForWorker, parseSymbolicFlatWithOutcome } from '../lib/overlay-parse/index.js';
 import { createEmptyFlatSymbolic, type FlatSymbolic } from '../lib/overlay-parse/symbolic-flat.js';
 import { OVERLAY_OWNER_TYPE_NAMES } from '../lib/overlay-parse/overlay-channels.js';
-import {
-  placeRoomSymbolic,
-  roomSymbolicSource,
-  type RoomSymbolicSource,
-} from '@/lib/collab/room-symbolic-source';
+import { placeMutatedSymbolic } from '@/lib/model-placement/symbolic-placement-transform';
+import { placeRoomSymbolic, roomSymbolicSource, type RoomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { overlayRtcContextFor, type OverlayRtcContext } from '../lib/overlay-parse/rtc-context.js';
 import type { RtcFrame } from '@ifc-lite/geometry';
 import { resetSpatialBucketSnapshotsForTests, sourceFlatKey, spatialBucketSnapshotFor, type SpatialBucketSnapshot } from './symbolic-parse-cache-keys.js';
@@ -83,6 +80,7 @@ async function parseAnnotations(
   frame: RtcFrame | undefined,
   sourceFlat: FlatSymbolic | undefined,
   spatial: SpatialBucketSnapshot,
+  mutationView?: MutablePropertyView,
 ): Promise<ParseResult> {
   const roomSource = roomSymbolicSource(store);
   const source = roomSource?.source ?? store.source;
@@ -110,6 +108,7 @@ async function parseAnnotations(
   let flat = sourceFlat ?? await parseFlatAnnotations(store, source, frame);
   const completion = flatParseCompletion(flat);
   if (roomSource) flat = placeRoomSymbolic(flat, roomSource);
+  else if (mutationView) flat = placeMutatedSymbolic(flat, store, mutationView, frame);
   return completeSymbolicParse(buildParseResult(flat, {
     elementToStorey: spatial.elementToStorey,
     storeyElevations: spatial.storeyElevations,
@@ -265,7 +264,7 @@ export function ensureParseFor(stores: Array<IfcDataStore | SymbolicParseStoreBi
     const parseOrder = ++parseStarts;
     const promise = (async () => {
       try {
-        const result = await parseAnnotations(store, elevationRebase, rtc.frame, await sourceFlatFor(store, rtc), spatial);
+        const result = await parseAnnotations(store, elevationRebase, rtc.frame, await sourceFlatFor(store, rtc), spatial, mutationView);
         cacheParseResult(key, result);
         recordLastParse(store, frameOf(rtc.key, elevationRebase), result, parseOrder);
         notifyCacheChange();

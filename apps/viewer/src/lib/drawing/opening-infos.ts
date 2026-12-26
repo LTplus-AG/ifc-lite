@@ -11,7 +11,10 @@ import { RelationshipType } from '@ifc-lite/data';
 import type { Drawing2D, DrawingMeshSource, EntityKey, PlanOpeningInfo } from '@ifc-lite/drawing-2d';
 import { effectiveMetadataRecord, type EffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
-import { composeWorldPlacement, type PlacementComposeCache } from '@/lib/compare/worldPlacement';
+import type { PlacementComposeCache } from '@/lib/compare/worldPlacement';
+import type { PlacementMutationOverlay } from '@/lib/compare/worldPlacementAxis';
+import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
+import { resolveEffectiveWorldPlacement } from '@/lib/model-placement/symbolic-placement-transform';
 import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
 import { drawingEntityOf } from './drawing-geometry-context';
 import { orderPanelOperations, readTypeWindowPanels, type RawWindowPanel } from './window-panel-operations';
@@ -33,11 +36,14 @@ export function resolvePlacementLocalToWorld(
   store: IfcDataStore,
   expressId: number,
   caches: Map<IfcDataStore, PlacementComposeCache>,
+  view?: PlacementMutationOverlay | null,
 ): number[] | undefined {
   let cache = caches.get(store);
   if (!cache) { cache = new Map(); caches.set(store, cache); }
-  const placed = composeWorldPlacement(store, expressId, cache);
-  return placed ? conjugateZupToYup(placed, store.lengthUnitScale ?? 1) : undefined;
+  const roomSource = roomSymbolicSource(store);
+  const placed = resolveEffectiveWorldPlacement(store, expressId, view, roomSource, cache);
+  const unitScale = (roomSource ? roomSource.dataStore.lengthUnitScale : store.lengthUnitScale) ?? 1;
+  return placed ? conjugateZupToYup(placed, unitScale) : undefined;
 }
 
 /** Resolve the current `IfcRelDefinesByType` target through the mutation overlay. */

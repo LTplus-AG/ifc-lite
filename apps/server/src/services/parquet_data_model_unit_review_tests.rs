@@ -1,0 +1,147 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+use super::{
+    metadata_json, payload_tables, row_named, scale_at, status_at, symbol_at, MIXED_UNITS_IFC,
+};
+
+fn append_records(ifc: &str, records: &str) -> String {
+    ifc.replace("\nENDSEC;\nEND-ISO", &format!("\n{records}\nENDSEC;\nEND-ISO"))
+}
+
+#[test]
+fn issue_15311_review_si_celsius_has_a_symbol_and_no_scale() {
+    let ifc = MIXED_UNITS_IFC
+        .replace("#5,#7,#8", "#5,#7,#8,#90")
+        .replace(
+            "IFCLENGTHMEASURE(5.),#6",
+            "IFCTHERMODYNAMICTEMPERATUREMEASURE(20.),#90",
+        )
+        .replace(
+            "IFCLENGTHMEASURE(3000.),$",
+            "IFCTHERMODYNAMICTEMPERATUREMEASURE(20.),$",
+        );
+    let ifc = append_records(&ifc, "#90=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);");
+    let (properties, _, _) = payload_tables(&ifc);
+    for name in ["OwnMetreHeight", "ProjectHeight"] {
+        let row = row_named(&properties, "property_name", name);
+        assert_eq!(status_at(&properties, row), "not_convertible", "{name}");
+        assert_eq!(scale_at(&properties, row), None, "{name}");
+        assert_eq!(symbol_at(&properties, row).as_deref(), Some("°C"), "{name}");
+    }
+}
+
+#[test]
+fn issue_15311_review_unknown_prefix_does_not_become_a_base_unit() {
+    let ifc = MIXED_UNITS_IFC.replace(
+        "IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)",
+        "IFCSIUNIT(*,.AREAUNIT.,.BOGUS.,.SQUARE_METRE.)",
+    );
+    let metadata = metadata_json(&ifc);
+    assert_eq!(metadata["area_unit_status"], "unreadable");
+    assert!(metadata["area_unit_scale"].is_null());
+    let (_, quantities, _) = payload_tables(&ifc);
+    let row = row_named(&quantities, "quantity_name", "NetArea");
+    assert_eq!(status_at(&quantities, row), "unreadable");
+    assert_eq!(scale_at(&quantities, row), None);
+}
+
+#[test]
+fn issue_15311_review_dangling_unit_assignment_does_not_become_undeclared() {
+    let ifc = MIXED_UNITS_IFC.replace("'Pmm',$,$,$,$,#2", "'Pmm',$,$,$,$,#999");
+    let metadata = metadata_json(&ifc);
+    assert_eq!(metadata["area_unit_status"], "unreadable");
+    assert!(metadata["area_unit_scale"].is_null());
+    let (_, quantities, _) = payload_tables(&ifc);
+    let row = row_named(&quantities, "quantity_name", "NetArea");
+    assert_eq!(status_at(&quantities, row), "unreadable");
+    assert_eq!(scale_at(&quantities, row), None);
+}
+
+#[test]
+fn issue_15311_review_out_of_range_derived_scales_are_unreadable() {
+    for exponent in [-1000, 1000] {
+        let ifc = MIXED_UNITS_IFC.replace("IFCLENGTHMEASURE(5.),#6", "IFCLENGTHMEASURE(5.),#91");
+        let ifc = append_records(
+            &ifc,
+            &format!("#90=IFCDERIVEDUNITELEMENT(#3,{exponent});\n#91=IFCDERIVEDUNIT((#90),.USERDEFINED.,'test');"),
+        );
+        let (properties, _, _) = payload_tables(&ifc);
+        let row = row_named(&properties, "property_name", "OwnMetreHeight");
+        assert_eq!(status_at(&properties, row), "unreadable", "{exponent}");
+        assert_eq!(scale_at(&properties, row), None, "{exponent}");
+    }
+}
+
+#[test]
+fn issue_15311_review_enumerations_use_their_own_unit() {
+    let ifc = MIXED_UNITS_IFC.replace(
+        "IFCPROPERTYSINGLEVALUE('OwnMetreHeight',$,IFCLENGTHMEASURE(5.),#6)",
+        "IFCPROPERTYENUMERATEDVALUE('OwnMetreHeight',$,(IFCLENGTHMEASURE(5.)),#90)",
+    );
+    let ifc = append_records(
+        &ifc,
+        "#90=IFCPROPERTYENUMERATION('HeightOptions',(IFCLENGTHMEASURE(5.)),#6);",
+    );
+    let (properties, _, _) = payload_tables(&ifc);
+    let row = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, row), "declared");
+    assert_eq!(scale_at(&properties, row), Some(1.0));
+    assert_eq!(symbol_at(&properties, row).as_deref(), Some("m"));
+
+    let missing = ifc.replace("(IFCLENGTHMEASURE(5.)),#90", "(IFCLENGTHMEASURE(5.)),#999");
+    let (properties, _, _) = payload_tables(&missing);
+    let row = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, row), "unreadable");
+    assert_eq!(scale_at(&properties, row), None);
+}
+
+#[test]
+fn issue_15311_review_explicit_unit_must_match_the_measure_dimension() {
+    let ifc = MIXED_UNITS_IFC
+        .replace("IFCQUANTITYAREA('NetArea',$,$,12.5)", "IFCQUANTITYAREA('NetArea',$,#3,12.5)")
+        .replace("IFCLENGTHMEASURE(5.),#6", "IFCLENGTHMEASURE(5.),#4");
+    let (properties, quantities, _) = payload_tables(&ifc);
+    let area = row_named(&quantities, "quantity_name", "NetArea");
+    let length = row_named(&properties, "property_name", "OwnMetreHeight");
+    for (table, row) in [(&quantities, area), (&properties, length)] {
+        assert_eq!(status_at(table, row), "unreadable");
+        assert_eq!(scale_at(table, row), None);
+        assert_eq!(symbol_at(table, row), None);
+    }
+}
+
+#[test]
+fn issue_15311_review_nested_objects_resolve_to_their_project() {
+    let ifc = MIXED_UNITS_IFC.replace("#43=IFCRELAGGREGATES", "#43=IFCRELNESTS");
+    let (_, quantities, _) = payload_tables(&ifc);
+    let height = row_named(&quantities, "quantity_name", "HeightMm");
+    assert_eq!(status_at(&quantities, height), "declared");
+    assert_eq!(scale_at(&quantities, height), Some(0.001));
+}
+
+#[test]
+fn issue_15311_review_multiple_project_parents_are_unknown_in_both_orders() {
+    const OTHER_PARENT: &str = "#90=IFCRELAGGREGATES('Agg000000000000000090',$,$,$,#50,(#40));";
+    let before = MIXED_UNITS_IFC.replace("#43=", &format!("{OTHER_PARENT}\n#43="));
+    let after = append_records(MIXED_UNITS_IFC, OTHER_PARENT);
+    let results = [before, after].map(|ifc| {
+        let (_, quantities, _) = payload_tables(&ifc);
+        let height = row_named(&quantities, "quantity_name", "HeightMm");
+        (status_at(&quantities, height), scale_at(&quantities, height))
+    });
+    assert_eq!(
+        results,
+        [("unknown".to_owned(), None), ("unknown".to_owned(), None)],
+    );
+
+    let same_project = append_records(
+        MIXED_UNITS_IFC,
+        "#90=IFCRELNESTS('Nest000000000000000001',$,$,$,#1,(#41));",
+    );
+    let (_, quantities, _) = payload_tables(&same_project);
+    let height = row_named(&quantities, "quantity_name", "HeightMm");
+    assert_eq!(status_at(&quantities, height), "declared");
+    assert_eq!(scale_at(&quantities, height), Some(0.001));
+}

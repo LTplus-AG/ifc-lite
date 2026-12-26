@@ -10,6 +10,9 @@ use crate::services::serialize_data_model_to_parquet;
 use arrow::array::{Array, Float64Array, RecordBatchReader, StringArray};
 use arrow::record_batch::RecordBatch;
 
+#[path = "parquet_data_model_unit_review_tests.rs"]
+mod review_tests;
+
 /// Millimetre project whose AREAUNIT is square metres, one length quantity
 /// with its own metre unit, one length property with that same metre unit,
 /// and a second project authored in metres.
@@ -293,7 +296,9 @@ fn issue_15311_server_sends_declared_quantity_and_property_unit_scales() {
 /// declares m² still sends scale 1.0 with status `declared` (the test above).
 #[test]
 fn issue_15311_undeclared_area_unit_is_not_sent_as_declared() {
-    let ifc = MIXED_UNITS_IFC.replace("#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);\n", "");
+    let ifc = MIXED_UNITS_IFC
+        .replace("#3,#4,#5,#7,#8", "#3,#5,#7,#8")
+        .replace("#4=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);\n", "");
     let metadata = metadata_json(&ifc);
     assert_eq!(metadata["area_unit_status"], "undeclared");
     assert!(

@@ -171,7 +171,8 @@ pub(super) fn finish(
         "Geometry processing complete"
     );
 
-    let unit_meta = diagnostics::unit_metadata(&facts.unit_scales, unit_scale);
+    let mut unit_meta = diagnostics::unit_metadata(&facts.unit_scales, unit_scale);
+    super::unit_meta::fill_declared_units(&mut unit_meta, content);
     let bag = DisposeBag {
         decoder, item_dedup_cache, mapped_item_cache, brep_signature_cache,
         worker_point_caches, worker_decoder_caches, spent: _spent,

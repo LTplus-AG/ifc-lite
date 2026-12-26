@@ -383,7 +383,6 @@ fn str_token(s: &str) -> String {
     s.trim().trim_matches('.').to_ascii_uppercase()
 }
 
-/// Friendly currency symbol for a common ISO-4217 code; falls back to the code.
 fn currency_symbol(code: &str) -> String {
     let c = code.trim().trim_matches('\'').trim_matches('.').trim();
     match c.to_ascii_uppercase().as_str() {
@@ -395,6 +394,7 @@ fn currency_symbol(code: &str) -> String {
         _ => c.to_string(),
     }
 }
-
+mod wire;
+pub use wire::{project_unit_declaration, resolve_unit_wire, UnitWire};
 #[cfg(test)]
 mod tests;

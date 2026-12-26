@@ -104,6 +104,47 @@ pub struct ModelMetadata {
     /// `extractGeoreferencing` (issue #900).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub georeferencing: Option<Georeferencing>,
+    /// Area unit scale to square metres when the first project declares
+    /// AREAUNIT. Absent when undeclared or unreadable. A declared square
+    /// metre is `1.0` with `area_unit_status` = `declared`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_unit_status: Option<String>,
+    /// Every `IfcProject` in file order, with that project's declared units.
+    /// Absent when the file has no project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<ProjectUnitsMeta>>,
+}
+
+/// Declared units of one `IfcProject`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProjectUnitsMeta {
+    pub project_id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_unit_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_unit_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_unit_status: Option<String>,
 }
 
 /// Coordinate system information.

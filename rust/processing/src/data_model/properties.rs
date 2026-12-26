@@ -321,6 +321,20 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
         _ => return None,
     };
 
+    let unit_slot = match ty.as_str() {
+        "IFCPROPERTYSINGLEVALUE" => Some(slot::IfcPropertySingleValue::UNIT.index()),
+        "IFCPROPERTYLISTVALUE" => Some(slot::IfcPropertyListValue::UNIT.index()),
+        "IFCPROPERTYBOUNDEDVALUE" => Some(slot::IfcPropertyBoundedValue::UNIT.index()),
+        _ => None,
+    };
+    let (unit_ref, invalid_unit_ref) = match unit_slot.and_then(|i| entity.get(i).map(|v| (i, v))) {
+        Some((_, value)) => (
+            value.as_entity_ref(),
+            !matches!(value, ifc_lite_core::AttributeValue::Null) && value.as_entity_ref().is_none(),
+        ),
+        None => (None, false),
+    };
+
     Some(Property {
         property_name,
         property_value,
@@ -328,6 +342,11 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
         data_type,
         data_type_mixed,
         values,
+        unit_scale: None,
+        unit_status: None,
+        unit_symbol: None,
+        unit_ref,
+        invalid_unit_ref,
     })
 }
 

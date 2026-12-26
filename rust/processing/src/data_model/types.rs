@@ -131,6 +131,21 @@ pub struct Property {
     /// client treats empty as absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<String>>,
+    /// SI scale of this property's unit, when convertible by scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_scale: Option<f64>,
+    /// `declared`, `undeclared`, `unreadable`, `unknown`, or `not_convertible`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_status: Option<String>,
+    /// Display symbol of the unit, including offset units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_symbol: Option<String>,
+    /// Own `IfcProperty*.Unit` express id, filled during extraction.
+    #[serde(skip, default)]
+    pub unit_ref: Option<u32>,
+    /// Own Unit slot was present but not an entity reference.
+    #[serde(skip, default)]
+    pub invalid_unit_ref: bool,
 }
 
 /// Quantity set (IfcElementQuantity).
@@ -155,6 +170,21 @@ pub struct Quantity {
     pub quantity_value: f64,
     /// Quantity type (length, area, volume, count, weight, time).
     pub quantity_type: String,
+    /// SI scale of this quantity's unit, when convertible by scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_scale: Option<f64>,
+    /// `declared`, `undeclared`, `unreadable`, `unknown`, or `not_convertible`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_status: Option<String>,
+    /// Display symbol of the unit, including offset units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_symbol: Option<String>,
+    /// Own `IfcPhysicalSimpleQuantity.Unit` express id.
+    #[serde(skip, default)]
+    pub unit_ref: Option<u32>,
+    /// Own Unit slot was present but not an entity reference.
+    #[serde(skip, default)]
+    pub invalid_unit_ref: bool,
 }
 
 /// Relationship between entities.

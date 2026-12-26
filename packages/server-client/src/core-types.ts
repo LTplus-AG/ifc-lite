@@ -130,6 +130,25 @@ export interface ModelMetadata {
    * model carries no map-conversion data.
    */
   georeferencing?: Georeferencing;
+  /** Area unit scale to square metres when the first project declares AREAUNIT. */
+  area_unit_scale?: number;
+  area_unit_status?: string;
+  volume_unit_scale?: number;
+  volume_unit_status?: string;
+  time_unit_scale?: number;
+  time_unit_status?: string;
+  mass_unit_scale?: number;
+  mass_unit_status?: string;
+  /** Every IfcProject in file order, with that project's declared units. */
+  projects?: Array<{
+    project_id: number;
+    length_unit_scale?: number;
+    length_unit_status?: string;
+    area_unit_scale?: number;
+    area_unit_status?: string;
+    volume_unit_scale?: number;
+    volume_unit_status?: string;
+  }>;
 }
 
 /**

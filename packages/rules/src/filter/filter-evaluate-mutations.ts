@@ -28,7 +28,7 @@ type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
  *  `setsFor` makes for the Elements chart's own field column. With `asked`,
  *  the view leaves out the sets whose name it refuses. */
 export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined, asked?: (setName: string) => boolean): PsetSets {
-  return mutationView ? mutationView.getForEntity(expressId, undefined, asked) : extractPropertiesOnDemand(store, expressId);
+  return mutationView ? mutationView.getForEntity(expressId, undefined, { asked }) : extractPropertiesOnDemand(store, expressId);
 }
 
 /** `typeBasePsets` (the defining TYPE object's own property sets, as

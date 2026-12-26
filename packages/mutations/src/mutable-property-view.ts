@@ -149,12 +149,12 @@ export class MutablePropertyView extends MutableOverlayState {
   hasPropertyBase(): boolean { return this.onDemandExtractor !== null || this.baseTable !== null; }
   hasQuantityBase(): boolean { return this.quantityExtractor !== null; }
   setAttributeExtractor(extractor: AttributeExtractor): void { this.attributeExtractor = extractor; }
-  getBasePropertiesForEntity(entityId: number, asked?: (setName: string) => boolean): PropertySet[] { // Telling a detached set from the others takes all of them.
-    return attached(this.detachedSets, entityId, 'property', this.sourcePropertySets(entityId, this, this.detachedSets.has(entityId) ? undefined : asked), () => this.listedSets(entityId, true));
-  }
+  getBasePropertiesForEntity(entityId: number): PropertySet[] { return this.baseSets(entityId); }
+  private baseSets(entityId: number, asked?: (setName: string) => boolean): PropertySet[] { // Telling a detached set from the others takes all of them.
+    return attached(this.detachedSets, entityId, 'property', this.sourcePropertySets(entityId, this, this.detachedSets.has(entityId) ? undefined : asked), () => this.listedSets(entityId, true)); }
   private sourcePropertySets(entityId: number, view: MutablePropertyView = this, asked?: (setName: string) => boolean): PropertySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
-    return this.onDemandExtractor ? normalizeExtractedSets(this.onDemandExtractor(baseId, view, entityId, asked))
+    return this.onDemandExtractor ? normalizeExtractedSets(asked ? this.onDemandExtractor(baseId, view, entityId, asked) : this.onDemandExtractor(baseId, view, entityId))
       : this.baseTable?.getForEntity(baseId) ?? [];
   }
   /** The detached sets without those that a selector names but cannot hide (#14736). */
@@ -166,7 +166,7 @@ export class MutablePropertyView extends MutableOverlayState {
     const view = inFile ? new MutablePropertyView(this.baseTable, this.modelId) : this;
     return withPredefined(this.sourcePropertySets(id, view), this.predefinedSetNames?.(this.resolveBaseEntityId(id), id, view));
   }
-  /** The element's sets, edits applied. With `asked`, only those whose name it accepts; the others need not be decoded. */ getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[], asked?: (setName: string) => boolean): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider, false, asked); }
+  /** The element's sets, edits applied. With `options.asked`, only those whose name it accepts; the others need not be decoded. */ getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[], options?: { asked?: (setName: string) => boolean }): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider, false, options?.asked); }
   getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return readPropertyValue(this.overlayContext(), entityId, psetName, propName) ?? null; }
   /** Check an effective rename source, including empty sets and null-valued members. */
   propertyPathStatus(entityId: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property' {
@@ -373,7 +373,7 @@ export class MutablePropertyView extends MutableOverlayState {
       ...this.overlayState(),
       modelId: this.modelId,
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
-      getBasePropertiesForEntity: (id, asked) => this.getBasePropertiesForEntity(id, asked),
+      getBasePropertiesForEntity: (id, asked) => this.baseSets(id, asked),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
       sourceQuantitySets: id => this.sourceQuantitySets(id), hasPropertyBase: () => this.hasPropertyBase(), hasQuantityBase: () => this.quantityExtractor !== null,
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,

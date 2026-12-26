@@ -597,7 +597,7 @@ Use `StoreEditor.runAtomic` to create or modify a related set of IFC entities to
 
 A view created without a property table or on-demand extractor reports `hasPropertyBase() === false`. Readers with a parsed store can supply its properties to `view.getForEntity(id, baseId => store.getProperties(baseId))` so the view applies edits and deletions to the source values.
 
-To look for a few sets on many elements, pass a name test as the third argument: `view.getForEntity(id, undefined, name => name === 'Pset_WallCommon')` returns the same sets as a filter of the full answer, and a parsed STEP model does not decode the others. An extractor set with `setOnDemandExtractor` receives the test as its fourth argument and may ignore it.
+To look for a few sets on many elements, pass a name test: `view.getForEntity(id, undefined, { asked: name => name === 'Pset_WallCommon' })` returns the same sets as a filter of the full answer, and a parsed STEP model does not decode the others. An extractor set with `setOnDemandExtractor` receives the test as its fourth argument and may ignore it. The test must give the same answer each time for the same name. Sets that the element inherits from its type are not part of this answer; a filter still decodes those in full.
 
 Use `MutablePropertyView.snapshotForInspection()` when a reader needs to retain the current overlay revision. It copies the overlay and shares the source tables and read configuration. Changes made to the copy are detached from the live view.
 

@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { replayPropertyMutation, undoRecordedMutationOperations, type MutablePropertyView } from '@ifc-lite/mutations';
-import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { guid, parse, randomModel, randomOf, viewOf, type Random } from './__fixtures__/random-set-models.js';
 import { evaluateFilterRules } from './filter-evaluate.js';
 import type { PropertyRule } from './filter-rules.js';
@@ -73,7 +73,7 @@ describe('a view reads the property sets a rule names (#15259)', () => {
     edit(view);
     for (const [name, ids] of Object.entries(expected)) expect(found(store, view, rule(name)), name).toEqual(ids);
     for (const id of [10, 11]) for (const name of ['S', 'Other', 'New', 'Nowhere']) {
-      expect(shown(view.getForEntity(id, undefined, named(name)))).toEqual(shown(view.getForEntity(id).filter((set) => set.name === name)));
+      expect(shown(view.getForEntity(id, undefined, { asked: named(name) }))).toEqual(shown(view.getForEntity(id).filter((set) => set.name === name)));
     }
   });
 
@@ -84,9 +84,20 @@ describe('a view reads the property sets a rule names (#15259)', () => {
     view.setOnDemandExtractor((id, _view, _occurrence, test) => { asked.push(`${id} ${test ? 'by name' : 'all'}`); return []; });
     view.deletePropertySet(10, 'S', { globalId: guid(21) });
     asked.length = 0;
-    for (const id of [10, 11]) view.getForEntity(id, undefined, named('Other'));
+    for (const id of [10, 11]) view.getForEntity(id, undefined, { asked: named('Other') });
     expect(asked.slice(0, 1).concat(asked.slice(-1))).toEqual(['10 all', '11 by name']);
     expect(asked).not.toContain('10 by name');
+  });
+
+  it('leaves calls alone that pass more than the element, as `map` does', async () => {
+    const store = await walls();
+    const view = viewOf(store);
+    const received: number[] = [];
+    view.setOnDemandExtractor((...args) => { received.push(args.length); return extractPropertiesOnDemand(store, args[0], args[1], args[2]); });
+    expect([10, 11].map(view.getBasePropertiesForEntity.bind(view)).map((sets) => sets.length)).toEqual([3, 2]);
+    const read = view.getForEntity.bind(view) as (id: number, provider: undefined, more: unknown) => Sets;
+    expect([10, 11].map((id, _index, all) => read(id, undefined, all).length)).toEqual([3, 2]);
+    expect(new Set(received)).toEqual(new Set([3]));
   });
 
   it('takes all sets from a reader that does not know the name test, and leaves out the others', async () => {
@@ -94,8 +105,8 @@ describe('a view reads the property sets a rule names (#15259)', () => {
     const view = viewOf(store);
     const set = (name: string) => ({ name, globalId: name, properties: [{ name: 'A', type: PropertyValueType.String, value: 'host' }] });
     view.setOnDemandExtractor((id) => id === 11 ? [set('S'), set('Other')] : []);
-    expect(view.getForEntity(11, undefined, named('Other')).map((s) => s.name)).toEqual(['Other']);
-    expect(view.getForEntity(11, () => [set('S'), set('Other')], named('S')).map((s) => s.name)).toEqual(['S']);
+    expect(view.getForEntity(11, undefined, { asked: named('Other') }).map((s) => s.name)).toEqual(['Other']);
+    expect(view.getForEntity(11, () => [set('S'), set('Other')], { asked: named('S') }).map((s) => s.name)).toEqual(['S']);
     expect(found(store, view, rule('Other', { op: 'eq', value: 'host' }))).toEqual([11]);
   });
 });
@@ -103,10 +114,13 @@ describe('a view reads the property sets a rule names (#15259)', () => {
 describe('a view asked for names gives what it gives without, on random models and edits (#15259)', () => {
   const SEEDS = 120, STEPS = 8;
   const SET_NAMES = ['Pset_WallCommon', 'pset_WALLcommon', 'Pset_DoorCommon', 'Other', '/Wall/', 'Café', '', 'New', 'A:B'];
+  /** Per kind, the edits that changed the sets of an element. */
   const kinds = new Map<string, number>();
+  const setsOf = (view: MutablePropertyView, elements: readonly number[]) => JSON.stringify(elements.map((id) => shown(view.getForEntity(id))));
 
-  function edit(r: Random, view: MutablePropertyView, model: Awaited<ReturnType<typeof randomModel>>): void {
-    const target = r.of([...model.walls, ...model.types]), wall = r.of(model.walls);
+  /** `elements` are the ones to compare: those of the file, and the copies an edit makes. */
+  function edit(r: Random, view: MutablePropertyView, model: ReturnType<typeof randomModel>, elements: number[]): void {
+    const target = r.of(elements), wall = r.of(model.walls);
     const sets = view.getForEntity(target), set = sets.length ? r.of(sets) : undefined;
     const name = set && r.chance(0.8) ? set.name : r.of(SET_NAMES), property = set ? r.of(set.properties).name : 'A';
     const steps: [string, () => unknown][] = [
@@ -122,8 +136,14 @@ describe('a view asked for names gives what it gives without, on random models a
       ['retype record', () => view.setEntityType(r.of(model.sets), r.of(['IfcDoorLiningProperties', 'IfcElementQuantity']), null, 'IfcPropertySet')],
       ['delete record', () => { if (!view.deleteEntity(r.of([...model.rels, ...model.sets]))) throw new Error('nothing'); }],
       ['alias', () => view.setEntityAlias(wall, r.chance(0.3) ? null : r.of(model.walls))],
+      ['copy', () => {
+        const copy = view.createEntity('IFCDOOR', [guid(9500 + elements.length), null, 'Copy', null, null, null, null, null, 2, 1, '.DOOR.', '.SINGLE_SWING_LEFT.', null]);
+        view.setEntityAlias(copy.expressId, view.resolveBaseEntityId(wall));
+        elements.push(copy.expressId);
+      }],
       ['new relation', () => {
-        const made = view.createEntity('IFCPROPERTYSET', [guid(9000), null, r.of(SET_NAMES), null, [`#${r.of(model.sets)}`]]);
+        const member = view.createEntity('IFCPROPERTYSINGLEVALUE', [r.of(['A', 'B']), null, { typed: { type: 'IfcLabel', value: 'n' } }, null]);
+        const made = view.createEntity('IFCPROPERTYSET', [guid(9000), null, r.of(SET_NAMES), null, [`#${member.expressId}`]]);
         view.createEntity('IFCRELDEFINESBYPROPERTIES', [guid(9001), null, null, null, [`#${wall}`], `#${r.of([made.expressId, ...model.sets])}`]);
       }],
       ['undo', () => {
@@ -134,7 +154,9 @@ describe('a view asked for names gives what it gives without, on random models a
       }],
     ];
     const [kind, run] = r.chance(0.2) ? steps[steps.length - 1] : r.of(steps);
+    const before = setsOf(view, elements), count = elements.length;
     run();
+    if (setsOf(view, elements.slice(0, count)) === before && !(elements.length > count && view.getForEntity(elements[count]).length)) return;
     kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
   }
 
@@ -146,12 +168,13 @@ describe('a view asked for names gives what it gives without, on random models a
       const model = randomModel(r);
       const view = viewOf(await parse(model.records));
       view.setExpressIdWatermark(10_000);
+      const elements = [...model.walls, ...model.types];
       for (let step = 0; step <= STEPS; step++) {
-        if (step) try { edit(r, view, model); } catch { /* swallow-ok: an edit the view refuses leaves it as it was */ }
+        if (step) try { edit(r, view, model, elements); } catch { /* swallow-ok: an edit the view refuses leaves it as it was */ }
         const names = SET_NAMES.filter(() => r.chance(0.25));
-        for (const id of [...model.walls, ...model.types]) {
+        for (const id of elements) {
           // Asked first, so that an answer kept for the element would show in the full read.
-          const asked = view.getForEntity(id, undefined, named(...names));
+          const asked = view.getForEntity(id, undefined, { asked: named(...names) });
           const all = view.getForEntity(id);
           expect(all, `seed ${seed} step ${step} #${id}`).toEqual(view.snapshotForInspection().getForEntity(id));
           expect(shown(asked), `seed ${seed} step ${step} #${id} ${JSON.stringify(names)}`).toEqual(shown(all.filter((set) => names.includes(set.name))));
@@ -162,8 +185,8 @@ describe('a view asked for names gives what it gives without, on random models a
     }
     expect(compared).toBeGreaterThan(SEEDS);
     expect(refused).toBeGreaterThan(SEEDS);
-    // Each kind of edit has to succeed often enough to count.
-    expect([...kinds].filter(([, count]) => count >= 5).map(([kind]) => kind).sort()).toEqual(['GlobalId of a record', 'alias', 'create', 'delete by GlobalId',
+    // Each kind of edit has to change something often enough to count.
+    expect([...kinds].filter(([, count]) => count >= 5).map(([kind]) => kind).sort()).toEqual(['GlobalId of a record', 'alias', 'copy', 'create', 'delete by GlobalId',
       'delete by name', 'delete property', 'delete record', 'move property', 'new relation', 'rename record', 'rename set', 'retype record', 'set', 'undo']);
   });
 });

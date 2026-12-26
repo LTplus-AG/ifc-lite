@@ -102,6 +102,8 @@ export function namedListSetReads(
   const reads: NamedListSetReads = {
     getPropertySetsByName: (id, name) => {
       if (!isNative()) return provider.getPropertySetsByName?.(id, name);
+      // A deleted parent can still be reached by an inherited condition, and the view keeps its added sets.
+      if (view?.isDeleted(id)) return [];
       named.forElement(id);
       return named.propertySets?.(id, name);
     },

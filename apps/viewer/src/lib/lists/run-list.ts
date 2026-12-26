@@ -43,6 +43,23 @@ export interface RunListOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * The provider with one run's named reads in front. Everything else is looked
+ * up on the provider at each call and runs on it: the filter can yield, a
+ * method replaced meanwhile must count, and a host's method may use `this`.
+ */
+function withNamedSetReads(provider: ListDataProvider, reads: NamedListSetReads | undefined): ListDataProvider {
+  if (!reads) return provider;
+  // An empty target, because a proxy of a frozen provider may not return anything but its own methods.
+  return new Proxy({} as ListDataProvider, {
+    get(_target, key) {
+      if (Object.hasOwn(reads, key)) return Reflect.get(reads, key);
+      const member: unknown = Reflect.get(provider, key);
+      return typeof member === 'function' ? member.bind(provider) : member;
+    },
+  });
+}
+
 export async function runListFederated(
   definition: ListDefinition,
   pairs: readonly ModelProviderPair[],
@@ -82,8 +99,7 @@ export async function runListFederated(
       tagIds: state.modelTagAssignments.get(modelId),
       mutationView: canonical.get(modelId)?.mutationView ?? mutationView,
       // `listCondition` rules read through this model's own Lists provider (#6190).
-      // Inherit instead of copy: the filter can yield, and a method replaced meanwhile must count.
-      listConditions: listConditionMatcher(setReads[i] ? Object.create(runProviders[i], Object.getOwnPropertyDescriptors(setReads[i])) : runProviders[i]),
+      listConditions: listConditionMatcher(withNamedSetReads(runProviders[i], setReads[i])),
     }));
     const definedModelTagIds = new Set(state.modelTags.keys());
     if (hasRules) {

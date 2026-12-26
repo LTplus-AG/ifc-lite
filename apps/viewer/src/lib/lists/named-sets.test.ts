@@ -561,7 +561,7 @@ test('#15259 a chunked list sees an edit or a replaced set method during its yie
   });
   const text = 'Added after the first chunk';
   const added = { name: propertySet, globalId: 'added', properties: [{ name: 'Value', type: PropertyValueType.String, value: text }] };
-  for (const change of ['edit', 'method'] as const) {
+  for (const change of ['edit', 'method', 'method of the provider itself'] as const) {
     const view = createModelMutationView(store, 'm');
     const state = {
       ...useViewerStore.getState(),
@@ -575,7 +575,10 @@ test('#15259 a chunked list sees an edit or a replaced set method during its yie
       value: { yield: async () => {
         if (++yields !== 1) return;
         if (change === 'edit') view.setProperty(last, propertySet, 'Value', text);
-        else pairs[0].provider.getPropertySets = id => id === last ? [added] : [];
+        else if (change === 'method') pairs[0].provider.getPropertySets = id => id === last ? [added] : [];
+        else pairs[0].provider.getTypePropertySets = function (this: ListDataProvider, id) {
+          return this === pairs[0].provider && id === last ? [added] : [];
+        };
       } },
     });
     const result = await runListFederated({
@@ -585,7 +588,9 @@ test('#15259 a chunked list sees an edit or a replaced set method during its yie
       })] }],
     }, pairs, state);
     assert.ok(yields > 0);
-    assert.deepEqual(result.rows.map(row => [row.entityId, ...row.values]), [[last, text]], change);
+    // The columns have always read through a copy of the provider.
+    const value = change === 'method of the provider itself' ? null : text;
+    assert.deepEqual(result.rows.map(row => [row.entityId, ...row.values]), [[last, value]], change);
   }
 });
 
@@ -647,6 +652,43 @@ test('#15259 Lists use provider methods replaced after the run started', async (
     const frozen = await run(() => {}, provider => Object.freeze({ ...provider, getPropertySetsByName: undefined }));
     assert.deepEqual(frozen, [name, second, length]);
   }
+});
+
+test('#15259 an inherited condition finds nothing on a deleted parent that keeps its added sets', async () => {
+  const store = await parse([
+    "#12=IFCWALL('Wall000000000000000012',$,'Parent',$,$,$,$,$,.NOTDEFINED.);",
+    "#13=IFCRELAGGREGATES('Rel0000000000000000013',$,$,$,#12,(#10));",
+  ]);
+  const view = createModelMutationView(store, 'm');
+  view.createPropertySet(12, 'P', [{ name: 'Flag', value: 'yes' }]);
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
+    source: 'property', psetName: 'P', propertyName: 'Flag', operator: 'exists', value: '', inherit: 'aggregation',
+  })] }];
+  const matches = async (full: boolean) => (await lists(store, view, full)([], groups)).rows.map(row => row.entityId);
+  for (const full of [true, false]) assert.deepEqual(await matches(full), [wall, 12]);
+  view.deleteEntity(12);
+  for (const full of [true, false]) assert.deepEqual(await matches(full), []);
+});
+
+test('#15259 a list filter calls provider methods on the provider itself', async () => {
+  const store = await repeatedFieldsStore();
+  const state = {
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map(),
+  };
+  const flags = [{ name: 'P', globalId: 'p', properties: [{ name: 'Flag', type: PropertyValueType.String, value: 'yes' }] }];
+  const { pairs } = prepareListProviders(state, {});
+  const { provider } = pairs[0];
+  const sets = new WeakMap([[provider, flags]]);
+  provider.getTypePropertySets = function (this: ListDataProvider) { return sets.get(this) ?? []; };
+  const result = await runListFederated({
+    id: 'x', name: 'Own state', createdAt: 0, updatedAt: 0, entityTypes: [IfcTypeEnum.IfcWall], columns: [],
+    groups: [{ combinator: 'AND', rules: [Rule.listCondition({
+      source: 'property', psetName: 'P', propertyName: 'Flag', operator: 'exists', value: '',
+    })] }],
+  }, pairs, state);
+  assert.deepEqual(result.rows.map(row => row.entityId), [wall, secondWall]);
 });
 
 test('#15259 a reused Lens provider reads replacement property and quantity maps', async () => {

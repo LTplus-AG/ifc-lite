@@ -96,6 +96,8 @@ export function generatePropertyAndQuantitySetEntities(
   };
   // Generate new property entities for mutations (these REPLACE the skipped ones)
   const generatedTypeOwnedPsetIds = new Map<number, Map<string, number>>();
+  const chronologicalReplacements = new Map<number, Map<number, number | null>>();
+  const addedChronological = new Map<number, number[]>();
   // A copied record needs a readable, schema-eligible source, but only a
   // direct reference needs the original id to be emitted as well (#5794).
   const canReferenceSourceMember = (id: number, copying = false): boolean =>
@@ -106,7 +108,7 @@ export function generatePropertyAndQuantitySetEntities(
   // An element this session created, such as a copied wall, is a new object: its sets get new GlobalIds (#9296).
   const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
     options.freshEditedSetGlobalIds || pass.isOverlayCreated(host) ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
-  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText } of pass.newPropertySets) {
+  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText, chronological } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;
@@ -116,7 +118,7 @@ export function generatePropertyAndQuantitySetEntities(
       psets,
       pass.willBeEmitted,
       pass.effective,
-      pass.typeOwnedPsetNamesByEntity.get(entityId),
+      chronological ? new Set(chronological.direct ? psets.map(set => set.name) : []) : pass.typeOwnedPsetNamesByEntity.get(entityId),
       freshGlobalId,
       sourceMembers,
       canReferenceSourceMember,
@@ -135,7 +137,20 @@ export function generatePropertyAndQuantitySetEntities(
     // Replacement content for this host actually landed, so a delta really
     // does carry its PROPERTY-SET modification — and only that one (#2462).
     if (newEntities.lines.length > 0) pass.modifications.recordEmitted(entityId, 'property-set');
-    generatedTypeOwnedPsetIds.set(entityId, newEntities.generatedTypeOwnedPsetIds);
+    if (chronological?.direct) {
+      const id = newEntities.generatedTypeOwnedPsetIds.get(psets[0].name);
+      if (chronological.sourceId !== undefined) {
+        let map = chronologicalReplacements.get(entityId);
+        if (!map) chronologicalReplacements.set(entityId, map = new Map());
+        map.set(chronological.sourceId, id ?? null);
+      } else if (id !== undefined) {
+        let ids = addedChronological.get(entityId);
+        if (!ids) addedChronological.set(entityId, ids = []);
+        ids.push(id);
+      }
+    } else if (!chronological) {
+      generatedTypeOwnedPsetIds.set(entityId, newEntities.generatedTypeOwnedPsetIds);
+    }
   }
 
   // Type quantity generation precedes the shared HasPropertySets rewrite (#7355).
@@ -193,12 +208,17 @@ export function generatePropertyAndQuantitySetEntities(
       (psetId) => pass.retainedSourceTypePsets.get(entityId)?.has(psetId) ? null : getPropertySetName(ctx, psetId),
     );
     const quantityReplacements = pass.typeOwnedQuantityIdsByEntity.get(entityId);
+    const exact = chronologicalReplacements.get(entityId);
     const resolved = propertyResolved.flatMap(id => {
+      if (exact?.has(id)) {
+        const replacement = exact.get(id);
+        return replacement == null ? [] : [replacement];
+      }
       if (!quantityReplacements?.has(id)) return [id];
       const replacement = quantityReplacements.get(id);
       return replacement === null || replacement === undefined ? [] : [replacement];
     });
-    resolved.push(...(pass.addedTypeOwnedQuantityIds.get(entityId) ?? []));
+    resolved.push(...(addedChronological.get(entityId) ?? []), ...(pass.addedTypeOwnedQuantityIds.get(entityId) ?? []));
     // Drop source pset ids omitted from output (subset exclusion, visibility, deletion)
     // while keeping newly generated replacement ids (absent from `pass.effective`).
     const emittedResolved = mayNameOmittedRefs && isOmittedFromOutput

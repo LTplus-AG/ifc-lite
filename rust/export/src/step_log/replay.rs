@@ -11,6 +11,7 @@ use super::attrs::attr_index;
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
+use super::attachment_ownership::MemberEdit;
 use super::refs::{named_type_pset_ids, positional_type_pset_ids, type_pset_id};
 use super::base::{pvt, Prop};
 use super::entities::is_entity_name;
@@ -220,11 +221,13 @@ pub(crate) fn replay(
                     let ty = m.value_type.map_or(pvt::STRING, |t| t as u8);
                     // `applyMutationsBatch` hands `mutation.unit` to `setProperty`.
                     let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: m.unit.clone(), data_type: m.data_type.clone() };
+                    base.edit_attachment_member(&mut o, e, set, name.to_string(), MemberEdit::Set(prop.clone()));
                     o.set_property(base, e, set, prop).map_err(Unsupported)?;
                 }
             }
             MutationKind::DeleteProperty => {
                 if let (Some(set), Some(name)) = (set, name) {
+                    base.edit_attachment_member(&mut o, e, set, name.to_string(), MemberEdit::Remove);
                     o.delete_property(base, e, set, name).map_err(Unsupported)?;
                 }
             }
@@ -267,17 +270,25 @@ pub(crate) fn replay(
                         }
                     }
                     let value = json_to_js_string(value);
-                    if attr == "HasPropertySets" {
-                        if let Some(ids) = named_type_pset_ids(&value) {
-                            base.restore_explicit_type_attachments(&mut o, e, ids);
-                        }
-                    }
+                    let owners = if matches!(attr, "RelatedObjects" | "RelatingPropertyDefinition") {
+                        base.edited_relation_owners(&o, e)
+                    } else { Vec::new() };
+                    let ids = (attr == "HasPropertySets").then(|| named_type_pset_ids(&value)).flatten();
                     let definition = (attr == "RelatingPropertyDefinition").then(|| type_pset_id(&value)).flatten();
                     o.set_attribute(e, attr, value);
+                    if let Some(ids) = ids {
+                        base.restore_explicit_type_attachments(&mut o, e, ids);
+                    }
+                    if attr == "HasPropertySets" {
+                        base.reconcile_attachments(&mut o, e);
+                    }
                     if let Some(set) = definition {
                         base.restore_explicit_relationship_attachments(
                             &mut o, e, slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index(), &[set],
                         );
+                    }
+                    for owner in owners {
+                        base.reconcile_attachments(&mut o, owner);
                     }
                 }
             }
@@ -303,12 +314,18 @@ pub(crate) fn replay(
                             o.attributes.remove(&e);
                         }
                     }
+                    let related = slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index();
+                    let definition = slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index();
+                    let owners = if index == related || index == definition {
+                        base.edited_relation_owners(&o, e)
+                    } else { Vec::new() };
+                    o.set_positional(e, index, value.clone());
                     if index == slot::IfcTypeObject::HAS_PROPERTY_SETS.index() {
                         if let Some(ids) = positional_type_pset_ids(value) {
                             base.restore_explicit_type_attachments(&mut o, e, ids);
                         }
+                        base.reconcile_attachments(&mut o, e);
                     }
-                    o.set_positional(e, index, value.clone());
                     if index == slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index() {
                         if let Some(owners) = positional_type_pset_ids(value) {
                             base.restore_explicit_relationship_attachments(&mut o, e, index, &owners);
@@ -317,6 +334,9 @@ pub(crate) fn replay(
                         if let Some(set) = value.as_str().and_then(type_pset_id) {
                             base.restore_explicit_relationship_attachments(&mut o, e, index, &[set]);
                         }
+                    }
+                    for owner in owners {
+                        base.reconcile_attachments(&mut o, owner);
                     }
                 }
             }
@@ -338,6 +358,10 @@ pub(crate) fn replay(
                 // the index of edited relationships, whose records are unchanged.
                 if creation_rows.get(&e) == Some(&Some(at)) {
                     o.pending_creates.remove(&e);
+                    let owners = base.edited_relation_owners(&o, e);
+                    base.restore_explicit_relationship_attachments(
+                        &mut o, e, slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index(), &owners,
+                    );
                 }
             }
             MutationKind::DeleteEntity => o.delete_entity(e),

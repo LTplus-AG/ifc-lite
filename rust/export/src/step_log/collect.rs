@@ -21,7 +21,7 @@ use super::live_members::{current_line, current_set_name, live_set_members, refu
 use super::pass::Pass;
 use super::quantity_sources::{collect_quantity_sets, retain_quantity_members, QuantityCopy};
 use super::readers;
-use super::retargeted_members::retain_retargeted_members;
+use super::chronological_sets::{collect_scoped_sets, ScopedPset};
 use super::record::effective_record;
 use super::refs::{authored_refs, record_refs, Slot};
 use super::values::Unwritable;
@@ -32,6 +32,7 @@ pub(crate) struct Collected {
     /// Each host's regenerated sets, with the source atoms they may reuse and
     /// the source sets they replace (#12616).
     pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
+    pub(crate) scoped_psets: Vec<ScopedPset>,
     /// Each host's regenerated quantity sets, each with the source set it replaces (#12656).
     pub(crate) new_qsets: Vec<(u32, Vec<QuantityCopy>)>,
 }
@@ -147,8 +148,12 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let type_owner = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         let owned = if type_owner { type_owned_ids(pass, entity)? } else { Vec::new() };
         let empty_deletions = pass.overlay.deleted_empty_pset_attachments.get(&entity);
-        let restored_source = pass.overlay.restored_source_pset_attachments.get(&entity);
+        let ownership = pass.overlay.attachment_ownership.get(&entity);
+        let scope_names: Vec<_> = ownership.into_iter().flat_map(|scopes| scopes.iter())
+            .filter(|(_, scope)| scope.enabled).map(|(name, _)| name.clone()).collect();
+        names.retain(|name| !scope_names.contains(name));
         let mut retained_source_owned = HashSet::new();
+        let mut scoped_set_ids = HashSet::new();
         let mut rel_defined = HashSet::new();
         let mut offers: Vec<(String, u32, Option<u32>)> = Vec::new();
         let mut preserved_offers = Vec::new();
@@ -163,11 +168,19 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             }
             let Some(name) = current_set_name(pass, set).filter(|n| !n.is_empty()) else { continue };
             if rel.is_some() { rel_defined.insert(name.clone()); }
-            if !names.contains(&name) { continue; }
-            if restored_source.is_some_and(|attachments| attachments.contains(&(set, rel))) {
-                preserved_offers.push((name, set, rel));
+            if let Some(scope) = ownership.and_then(|scopes| scopes.get(&name)).filter(|scope| scope.enabled) {
+                let current = scope.attached.get(&set).filter(|attached| attached.relationships.contains(&rel));
+                if current.is_some() { scoped_set_ids.insert(set); }
+                if current.is_none_or(|attached| !attached.edits.is_empty()) {
+                    detached.push((set, rel));
+                }
+                if rel.is_none() {
+                    if current.is_some() { retained_source_owned.insert(set); }
+                    else { removed_empty_owned.insert(set); }
+                }
                 continue;
             }
+            if !names.contains(&name) { continue; }
             let slot = slot::IfcPropertySet::HAS_PROPERTIES.index();
             let empty = |line: &str| readers::has_empty_source_members(line, "IFCPROPERTYSET", slot);
             if pass.src.line(set).as_deref().is_some_and(empty)
@@ -179,28 +192,16 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
                 offers.push((name, set, rel));
             }
         }
-        let edits_after_delete = pass.overlay.property_edits_after_delete.get(&entity);
-        let deleted_source_ids = pass.overlay.deleted_source_pset_ids.get(&entity);
-        let retargeted: Vec<_> = preserved_offers.iter().filter(|(name, set, rel)| {
-            restored_source.is_some_and(|edges| edges.contains(&(*set, *rel)))
-                && !deleted_source_ids.is_some_and(|ids| ids.contains(set))
-                && !edits_after_delete.and_then(|edits| edits.get(name)).is_some_and(|edits| edits.replaced)
-        }).cloned().collect();
+        let scoped_types = collect_scoped_sets(pass, base, entity, type_owner, &scope_names, &scoped_set_ids, &mut out.scoped_psets)?;
         let sets = base.psets(&pass.overlay, entity);
-        let read_offers = (!retargeted.is_empty()).then(|| offers.iter().chain(&retargeted).cloned().collect::<Vec<_>>());
-        let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, read_offers.as_deref().unwrap_or(&offers));
-        let mut relevant: Vec<PSet> =
+        let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &offers);
+        let relevant: Vec<PSet> =
             psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
-        let retained_atoms = retain_retargeted_members(base, &pass.overlay, &mut relevant, &retargeted, &live, edits_after_delete);
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
         let populated: HashSet<String> = offers.iter().map(|(name, ..)| name.clone()).collect();
         let filled: HashSet<&str> = relevant.iter().filter(|s| !s.properties.is_empty()).map(|s| s.name.as_str()).collect();
-        // A filled overlay set written after the delete replaces the set
-        // on the explicitly selected attachment.
         for (name, set, rel) in preserved_offers {
-            if filled.contains(name.as_str())
-                && (!populated.contains(&name) || restored_source.is_some_and(|attachments| attachments.contains(&(set, rel))))
-            {
+            if filled.contains(name.as_str()) && !populated.contains(&name) {
                 detached.push((set, rel));
                 offers.push((name, set, rel));
             } else if rel.is_none() {
@@ -223,7 +224,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             for name in &names {
                 if !rel_defined.contains(name) && !affected.contains(name) { affected.push(name.clone()); }
             }
-            if !affected.is_empty() || !removed_empty_owned.is_empty() {
+            if scoped_types || !affected.is_empty() || !removed_empty_owned.is_empty() {
                 pass.type_owned_names.push((entity, affected));
                 pass.type_owned_ids.insert(entity, owned.into_iter().filter(|id| !removed_empty_owned.contains(id)).collect());
                 pass.retained_source_type_psets.insert(entity, retained_source_owned);
@@ -234,11 +235,6 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         let mut reuse = ReuseByName::default();
         for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
             reuse.offer(pass, entity, name, *set, *rel, live.get(name).map_or(&[], Vec::as_slice));
-        }
-        for (name, atoms) in retained_atoms {
-            if let Some(source) = reuse.get_mut(&name) {
-                source.members.atoms.extend(atoms);
-            }
         }
         if !relevant.is_empty() {
             out.new_psets.push((entity, relevant, reuse));
@@ -259,7 +255,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
     }
 
     detachments.settle(pass, &related_by_rel, &rels, &aggregate_definitions)?;
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
+    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse).chain(out.scoped_psets.iter().map(|set| &set.reuse)));
     retain_quantity_members(pass, &out.new_qsets);
 
     for (entity, _) in &attributes {

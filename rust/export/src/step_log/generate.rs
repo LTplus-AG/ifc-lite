@@ -25,7 +25,7 @@ use super::cow::{next_occurrence, ReuseByName};
 use super::enumerated::enumerated_tokens;
 use super::jsval::JsVal;
 use super::ledger::Kind;
-use super::live_members::current_set_name;
+use super::chronological_sets::{generate_scoped_sets, resolve_owned};
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
 use super::quantity_sources::QuantityCopy;
@@ -157,7 +157,7 @@ fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
 
 /// `generatePropertySetEntities`: the lines, and the ids of the sets written
 /// for a type object's own (`HasPropertySets`) names.
-fn pset_lines(
+pub(crate) fn pset_lines(
     pass: &mut Pass<'_, '_>,
     host: u32,
     psets: &[PSet],
@@ -284,28 +284,6 @@ fn qset_lines(
     Ok((lines, anchors))
 }
 
-/// `resolveTypeOwnedPsetIds`.
-fn resolve_owned(pass: &Pass<'_, '_>, owner: u32, original: &[u32], affected: &[String], replacements: &[(String, u32)]) -> Vec<u32> {
-    let mut resolved = Vec::new();
-    let mut used: HashSet<&str> = HashSet::new();
-    for &set in original {
-        let name = if pass.retained_source_type_psets.get(&owner).is_some_and(|ids| ids.contains(&set)) { None } else { current_set_name(pass, set) };
-        if let Some(name) = name.filter(|n| affected.contains(n)) {
-            if let Some((n, id)) = replacements.iter().find(|(n, _)| *n == name) {
-                if used.insert(n.as_str()) { resolved.push(*id); }
-            }
-            continue;
-        }
-        resolved.push(set);
-    }
-    for (name, id) in replacements {
-        if !used.contains(name.as_str()) {
-            resolved.push(*id);
-        }
-    }
-    resolved
-}
-
 pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<(), Unwritable> {
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
     // Source sets and relations whose GlobalId a copy has already kept (#12616).
@@ -325,13 +303,15 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         owned_by_host.push((*host, owned));
     }
 
+    let scoped = generate_scoped_sets(pass, &collected.scoped_psets, &mut claimed)?;
+
     for (host, names) in pass.type_owned_names.clone() {
         if !pass.will_be_emitted(host) {
             continue;
         }
         let replacements = owned_by_host.iter().rev().find(|(h, _)| *h == host).map(|(_, r)| r.clone()).unwrap_or_default();
         let original = pass.type_owned_ids.get(&host).cloned().unwrap_or_default();
-        let resolved = resolve_owned(pass, host, &original, &names, &replacements);
+        let resolved = scoped.repoint(host, resolve_owned(pass, host, &original, &names, &replacements));
         let emitted: Vec<u32> = resolved.iter().copied().filter(|&id| !pass.is_omitted(id)).collect();
         if pass.is_overlay_created(host) {
             let value = if emitted.is_empty() {

@@ -96,9 +96,6 @@ impl<M: Default> SourceSets<M> {
         self.records[*self.by_name.get(name)?].as_ref()
     }
 
-    pub(crate) fn get_mut(&mut self, name: &str) -> Option<&mut SourceSet<M>> {
-        self.records[*self.by_name.get(name)?].as_mut()
-    }
 }
 
 /// The shared sets one collection pass has taken an edited owner off.

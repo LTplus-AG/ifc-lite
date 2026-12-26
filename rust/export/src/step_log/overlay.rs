@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+use super::attachment_ownership::AttachmentOwnership;
 use super::base::{pvt, BaseSets, PSet, Prop, PsetAttachment, QSet};
 use super::jsval::{json_number, json_to_js_string};
 
@@ -65,12 +66,6 @@ fn ordered_insert<T: PartialEq>(v: &mut Vec<T>, item: T) {
 }
 
 #[derive(Default)]
-pub(crate) struct PostDeletePropertyEdits {
-    pub(crate) removed: HashSet<String>,
-    pub(crate) replaced: bool,
-}
-
-#[derive(Default)]
 pub(crate) struct Overlay {
     /// `(entity, set, member)` keys, per entity in insertion order.
     pub(crate) prop_keys: HashMap<u32, Vec<(String, String)>>,
@@ -79,9 +74,7 @@ pub(crate) struct Overlay {
     pub(crate) deleted_psets: HashSet<(u32, String)>,
     /// Owner -> (source set, defining relation; none for a direct type attachment).
     pub(crate) deleted_empty_pset_attachments: HashMap<u32, HashSet<PsetAttachment>>,
-    pub(crate) deleted_source_pset_ids: HashMap<u32, HashSet<u32>>,
-    pub(crate) property_edits_after_delete: HashMap<u32, HashMap<String, PostDeletePropertyEdits>>,
-    pub(crate) restored_source_pset_attachments: HashMap<u32, HashSet<PsetAttachment>>,
+    pub(crate) attachment_ownership: HashMap<u32, HashMap<String, AttachmentOwnership>>,
     pub(crate) empty_only_pset_deletions: HashSet<(u32, String)>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
@@ -277,9 +270,6 @@ impl Overlay {
         if !self.has_property(base, e, set, name) {
             return Ok(());
         }
-        if let Some(edits) = self.property_edits_after_delete.get_mut(&e).and_then(|sets| sets.get_mut(set)) {
-            edits.removed.insert(name.to_string());
-        }
         if self.base_has_property(base, e, set, name) {
             self.set_prop(e, set, name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
         } else {
@@ -302,8 +292,8 @@ impl Overlay {
     /// `createPropertySet`.
     pub(crate) fn create_property_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, members: &[Value]) -> Result<(), String> {
         self.refuse_predefined(base, e, set, "replace", None)?;
-        if let Some(edits) = self.property_edits_after_delete.get_mut(&e).and_then(|sets| sets.get_mut(set)) {
-            edits.replaced = true;
+        if let Some(scope) = self.attachment_ownership.get_mut(&e).and_then(|sets| sets.get_mut(set)) {
+            scope.replace_set();
         }
         let mut properties = Vec::new();
         for m in members {
@@ -340,26 +330,18 @@ impl Overlay {
                 self.prop_keys.remove(&e);
             }
         }
-        let attachments = base.source_pset_attachments(self, e, set);
+        let empty_attachments = base.empty_source_pset_attachments(self, e, set);
         let base_sets: Vec<_> = base.psets(self, e).into_iter().filter(|pset| pset.name == set).collect();
         let name_key = (e, set.to_string());
-        if !attachments.empty.is_empty() && base_sets.is_empty() {
+        if !empty_attachments.is_empty() && base_sets.is_empty() {
             self.empty_only_pset_deletions.insert(name_key.clone());
         } else {
             self.empty_only_pset_deletions.remove(&name_key);
         }
-        if let Some(restored) = self.restored_source_pset_attachments.get_mut(&e) {
-            for edge in attachments.empty.iter().chain(&attachments.filled) {
-                restored.remove(edge);
-            }
+        if !empty_attachments.is_empty() {
+            self.deleted_empty_pset_attachments.entry(e).or_default().extend(empty_attachments);
         }
-        self.deleted_source_pset_ids.entry(e).or_default().extend(
-            attachments.empty.iter().chain(&attachments.filled).map(|&(set, _)| set),
-        );
-        if !attachments.empty.is_empty() {
-            self.deleted_empty_pset_attachments.entry(e).or_default().extend(attachments.empty);
-        }
-        self.property_edits_after_delete.entry(e).or_default().insert(set.to_string(), PostDeletePropertyEdits::default());
+        self.attachment_ownership.entry(e).or_default().entry(set.to_string()).or_default().delete_set();
         if !base_sets.is_empty() {
             self.deleted_psets.insert(name_key);
         }

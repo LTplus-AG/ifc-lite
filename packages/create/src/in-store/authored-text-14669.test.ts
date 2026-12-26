@@ -9,6 +9,13 @@ import { splitStepTopLevel } from '@ifc-lite/encoding';
 import { MergedExporter, parseStep, serializeEntityArgs, StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { getSchemaRegistryForVersion, IfcParser } from '@ifc-lite/parser';
+import { applyStylesInStore } from './apply-style.js';
+import { addDoorToStore } from './door.js';
+import { addTextMarkupToStore } from './drawing-markup.js';
+import { addSpatialZonesToStore } from './spatial-zone.js';
+import { addStoreyInStore } from './storey/storey-add.js';
+import { editStructuralEntityInStore } from './structural-edit.js';
+import { addWindowToStore } from './window.js';
 import { addClassificationInStore } from './classification.js';
 import { copyBatchInStore } from './copy-batch.js';
 import { addCostItemToStore } from './cost.js';
@@ -153,4 +160,32 @@ it('does not walk a label that names its own session-created shape (#14669)', as
   const copiedShape = splitStepTopLevel(rows.get(made.copyId)!.body)[6];
   expect(copiedShape).not.toBe('#' + shape.expressId);
   expect(rows.get(Number(copiedShape.slice(1)))!.body).toBe(`'#${shape.expressId}','$',(#1251,#1261)`);
+});
+
+it('marks style, storey, zone, markup, structural edit and custom operation text (#14669)', async () => {
+  const { store, view, editor, save } = await session();
+  const anchor = resolveSpatialAnchor(store, 42, view);
+  const [style] = applyStylesInStore(editor, store, [{ products: [1222], name: '#12', color: { red: 1, green: 0, blue: 0 } }]);
+  const level = addStoreyInStore(store, editor, { Name: '#12', LongName: '.A.', Description: '$', Elevation: 3 });
+  const zone = addSpatialZonesToStore(editor, anchor, {
+    LongName: '.A.', ObjectType: '*', Description: '$', RelatedElements: [[1222]],
+    zones: [{ Name: '#12', Position: [0, 0, 0], Width: 2, Depth: 3, Height: 4 }],
+  });
+  const note = addTextMarkupToStore(editor, anchor, anchor.bodyContextId, { Name: '.A.', position: { x: 0, y: 0 }, text: '#12' });
+  const analysis = addStructuralAnalysisModelToStore(editor, anchor, { Name: 'Before' });
+  editStructuralEntityInStore(store, editor, analysis.analysisModelId, { Name: '.A.' });
+  const door = addDoorToStore(editor, anchor, { Position: [1, 1, 0], Height: 2, Width: 1, OperationType: '#12' });
+  const window = addWindowToStore(editor, anchor, { Position: [1, 1, 0], Height: 2, Width: 1, PartitioningType: '$' });
+  const rows = save();
+  const slots = (id: number) => splitStepTopLevel(rows.get(id)!.body);
+  expect(slots(style.surfaceStyleId!).slice(0, 2)).toEqual(["'#12'", '.BOTH.']);
+  expect(slots(level.storeyId).slice(2, 4)).toEqual(["'#12'", "'$'"]);
+  expect(slots(level.storeyId)[7]).toBe("'.A.'");
+  expect(slots(zone.zoneIds[0]).slice(2, 5)).toEqual(["'#12'", "'$'", "'*'"]);
+  expect(slots(zone.zoneIds[0]).slice(7)).toEqual(["'.A.'", '.CONSTRUCTION.']);
+  expect(slots(note.textLiteralId)[0]).toBe("'#12'");
+  expect(slots(note.annotationId)[2]).toBe("'.A.'");
+  expect(slots(analysis.analysisModelId)[2]).toBe("'.A.'");
+  expect(slots(door.doorId).slice(-2)).toEqual(['.USERDEFINED.', "'#12'"]);
+  expect(slots(window.windowId).slice(-2)).toEqual(['.USERDEFINED.', "'$'"]);
 });

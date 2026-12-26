@@ -60,7 +60,7 @@ export function emitAnnotation(
     ownerHistoryRef(anchor.ownerHistoryId),
     stepText(name),
     null,
-    objectType,
+    stepText(objectType),
     `#${placementId}`,
     `#${productShapeId}`,
   ]).expressId;

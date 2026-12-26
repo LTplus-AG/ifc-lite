@@ -106,8 +106,9 @@ export function buildElementsDataset(
     return { ...field, ...(unit ? { unit } : {}) };
   });
   const fieldIndex = new Map(resolvedFields.map((field, index) => [elementFieldColumnId(field), index]));
+  const rowKeys = [...fieldIndex.keys()];
   // elementsDataset reads each deduplicated field in order for every row.
-  const lastField = [...fieldIndex.keys()].at(-1);
+  const lastField = rowKeys.at(-1);
   const rowFields = [...fieldIndex.values()].map(index => resolvedFields[index]);
   const propertySets = rowFields.flatMap(field => field.kind === 'property' ? [field.psetName] : []);
   const repeatsPropertySet = new Set(propertySets).size < propertySets.length;
@@ -122,8 +123,7 @@ export function buildElementsDataset(
     const mutationView = state.mutationViews.get(modelId);
     const convert = (cell: ResolvedElementFieldValue, field: ElementFieldBinding, index = fieldIndex.get(elementFieldColumnId(field)) ?? -1) =>
       index < 0 ? cell : resolveFieldCell(cell, { field, index, columnUnit: resolvedFields[index].unit, modelId, projectUnits: modelUnits.get(modelId), resolver });
-    let rowCells: Array<ReturnType<typeof convert>> | undefined;
-    let nextCell = 0;
+    let liveRow: { id: number; cells: Map<string, ReturnType<typeof convert>> } | undefined;
     const bindingModel = { id: modelId, name: model.name ?? modelId, store, view: mutationView };
     // Build parent maps on the first included row of this synchronous scan.
     let resolveStorey: ReturnType<typeof effectiveStoreyResolver> | undefined;
@@ -144,17 +144,16 @@ export function buildElementsDataset(
       valueRevision: `${model.sourceFingerprint ?? model.sourceContentHash ?? model.loadedAt}:${state.mutationVersion}:${JSON.stringify(state.unitDisplayOverrides)}`,
       ...(reader ? {
         readField: (expressId, field) => {
-          if (mutationView && repeatsPropertySet) {
-            // Only converted cells survive the synchronous live row read.
-            rowCells ??= reader.readRow(expressId, rowFields, convert);
-            const cell = rowCells[nextCell++];
-            if (nextCell === rowCells.length) {
-              rowCells = undefined;
-              nextCell = 0;
-            }
-            return cell;
-          }
           const key = elementFieldColumnId(field);
+          if (mutationView && repeatsPropertySet) {
+            // One element's cells, read together. The scan is synchronous, so no edit falls between them.
+            if (liveRow?.id !== expressId) {
+              const cells = reader.readRow(expressId, rowFields, convert);
+              liveRow = { id: expressId, cells: new Map(rowKeys.map((rowKey, i) => [rowKey, cells[i]])) };
+            }
+            const cell = liveRow.cells.get(key);
+            if (cell !== undefined) return cell;
+          }
           const index = fieldIndex.get(key) ?? -1;
           const cell = !mutationView && fieldIndex.size > 1
             ? reader.readRowField(expressId, field, key === lastField)

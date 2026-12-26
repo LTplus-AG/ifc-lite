@@ -21,6 +21,7 @@ import { Scene } from '../../../../packages/renderer/src/scene.js';
 import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
+import { withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { tryOpfsFastReopen } from './opfsReopen.js';
 import { setGlobalRendererRef } from './useBCF.js';
@@ -602,6 +603,29 @@ it('#14770 all-instanced reopened model keeps exact room outlines when rotated a
   } finally {
     prepared.dispose();
   }
+});
+
+it('#14787 repeated walls of a turned model give the same room while the models are being aligned again', async (t) => {
+  if (!ensureRoomWasm(t)) return;
+  await ensureSpaceWasm();
+  await openFirstTime({ flatCount: 0 });
+  await reopenFromOpfs();
+  await turnModel(MODEL, Math.PI / 2, [2, 1, 0]);
+  const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+  assert.ok(!('refused' in plane));
+  const found = async () => {
+    clearStoreyRoomsCache(); // as in a Room tool that is opened now
+    const rooms = storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane);
+    assert.equal(rooms.status, 'ready');
+    return { walls: rooms.walls, rooms: rooms.rooms.map(({ inner }) => corners(inner)) };
+  };
+  const before = await found();
+  assert.deepEqual([before.walls, before.rooms.length], [4, 1]);
+  // A re-align takes the turns out of the drawn shapes, and waits in between (for a coordinate system, for instance).
+  assert.deepEqual(await withModelRotationsUnbaked(found), before, 'during');
+  assert.deepEqual(await found(), before, 'afterwards');
+  await assert.rejects(withModelRotationsUnbaked(() => Promise.reject(new Error('no coordinate system'))), /no coordinate system/);
+  assert.deepEqual(await found(), before, 'after one that failed');
 });
 
 it('#14770 reassigning a stored flat proxy to IfcWall refreshes the cached room subset without remeshing', async (t) => {

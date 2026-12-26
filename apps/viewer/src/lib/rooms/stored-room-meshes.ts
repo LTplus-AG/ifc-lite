@@ -29,9 +29,10 @@ import {
   storedSceneReadRevision,
   subscribeStoredSceneRead,
 } from '@/lib/geometry-backing/stored-scene-read';
+import { drawnInstanceRotation } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { isZeroRotation, workspacePointToModelFrame } from '@/lib/model-placement/rotation';
-import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import { displayedTranslation } from '@/lib/model-placement/state';
 import { fromRenderTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
 import { instancedModelRangeOf } from '@/utils/instancedExport';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
@@ -66,7 +67,7 @@ export function instancedRoomMeshes(
   const view = state.mutationViews.get(modelId) ?? null;
   const placement = {
     translation: displayedTranslation(state.modelPlacement, modelId),
-    rotation: placementFor(state.modelPlacement, modelId).rotation,
+    rotation: drawnInstanceRotation(state.modelPlacement, modelId),
   };
   const [sx, sy, sz] = toRenderTranslation(placement.translation);
   const hasShift = sx !== 0 || sy !== 0 || sz !== 0;

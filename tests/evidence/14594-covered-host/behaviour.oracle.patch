@@ -1,0 +1,13 @@
+diff --git a/rust/geometry/src/router/voids/covered_host.rs b/rust/geometry/src/router/voids/covered_host.rs
+index b761d8cfb7..b1a43b806d 100644
+--- a/rust/geometry/src/router/voids/covered_host.rs
++++ b/rust/geometry/src/router/voids/covered_host.rs
+@@ -16,7 +16,7 @@ use crate::{Mesh, Point3};
+ /// would swallow a real strip of one cell.
+ pub(super) fn opening_covers_host(host: &Mesh, authored: &Mesh, opening: &Mesh, bounds: (Point3<f32>, Point3<f32>)) -> bool {
+     let ([ax, ay, az], [bx, by, bz]) = (bounds.0.into(), bounds.1.into());
+-    opening_engulfs_host_solid(host, opening) || false && box_covers(authored, opening, [ax, ay, az, bx, by, bz])
++    opening_engulfs_host_solid(host, opening) || box_covers(authored, opening, [ax, ay, az, bx, by, bz])
+ }
+ 
+ /// Whether `opening` is a box on the axes that contains `authored`, and with it

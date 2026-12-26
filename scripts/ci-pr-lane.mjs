@@ -47,6 +47,7 @@
 
 import { appendFileSync } from 'node:fs';
 
+import { gh, GhError } from './lib/gh.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { QUEUE_REF_PREFIXES, isQueuePush, isQueueRef } from './lib/queue-ref.mjs';
 
@@ -77,6 +78,7 @@ export const FAST_SKIPPED_JOBS = [
   'viewer-e2e',
   'node-tests',
   'provenance-tests',
+  'rust-tests-files',
   'rust-retained',
   'scripts-tests',
   'docs-site',
@@ -188,11 +190,56 @@ function summary(lines) {
   if (f) appendFileSync(f, `${lines.join('\n')}\n`);
 }
 
+const DEFAULT_LIVE_LABELS_TIMEOUT_MS = 15_000;
+
+function parseLiveLabelsTimeoutMs(raw) {
+  if (raw === undefined || raw === '') return DEFAULT_LIVE_LABELS_TIMEOUT_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.min(parsed, DEFAULT_LIVE_LABELS_TIMEOUT_MS)
+    : DEFAULT_LIVE_LABELS_TIMEOUT_MS;
+}
+
+function fetchLivePrLabels({ repo, prNumber, timeoutMs = DEFAULT_LIVE_LABELS_TIMEOUT_MS }, fetchJson = gh) {
+  if (!/^[^/\s]+\/[^/\s]+$/.test(String(repo ?? '')) || !/^\d+$/.test(String(prNumber ?? ''))) {
+    throw new Error(`invalid repository or PR number (${JSON.stringify(repo)} #${JSON.stringify(prNumber)})`);
+  }
+  const pr = fetchJson(['api', `repos/${repo}/pulls/${prNumber}`], `PR #${prNumber} labels`, GhError, { timeoutMs });
+  if (!Array.isArray(pr?.labels) || pr.labels.some((l) => typeof l?.name !== 'string')) {
+    throw new Error('live PR response has no readable labels array');
+  }
+  return pr.labels.map((l) => l.name);
+}
+
+function decideWithLiveLabels(input, { repo, prNumber, token, timeoutMs } = {}) {
+  const initial = decideLane(input);
+  if (input.event !== 'pull_request' || (!initial.wouldBeFast && initial.lane !== 'fast')) return initial;
+  if (!repo || !prNumber || !token) return initial;
+  try {
+    const live = fetchLivePrLabels({ repo, prNumber, timeoutMs: parseLiveLabelsTimeoutMs(timeoutMs) });
+    const merged = [...new Set([...parseLabels(input.labels), ...live])];
+    return decideLane({ ...input, labels: JSON.stringify(merged) });
+  } catch (err) {
+    return {
+      lane: 'full',
+      mode: initial.mode,
+      wouldBeFast: false,
+      reason: 'live PR labels unreadable, full lanes',
+      warning: `could not read live PR labels (${err.message}); running the full lanes`,
+    };
+  }
+}
+
 export function run(argv, env = process.env) {
   const cmd = argv[0];
   const input = { event: env.GITHUB_EVENT_NAME, mode: env.CI_PR_LANE, labels: env.PR_LABELS, headRef: env.HEAD_REF };
   if (cmd === '--decide') {
-    const d = decideLane(input);
+    const d = decideWithLiveLabels(input, {
+      repo: env.GITHUB_REPOSITORY,
+      prNumber: env.PR_NUMBER,
+      token: env.GH_TOKEN,
+      timeoutMs: env.CI_PR_LANE_LIVE_TIMEOUT_MS,
+    });
     if (d.warning) console.log(`::warning::${d.warning}`);
     console.log(`[ci-pr-lane] lane=${d.lane} mode=${d.mode}: ${d.reason}`);
     const out = env.GITHUB_OUTPUT;

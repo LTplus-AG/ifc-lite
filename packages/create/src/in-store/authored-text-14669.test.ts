@@ -4,7 +4,7 @@
 
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { parseStepValue, type IfcAttributeValue } from '@ifc-lite/data';
+import { parseStepValue, stepString, type IfcAttributeValue } from '@ifc-lite/data';
 import { splitStepTopLevel } from '@ifc-lite/encoding';
 import { MergedExporter, parseStep, serializeEntityArgs, StepExporter } from '@ifc-lite/export';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
@@ -18,6 +18,7 @@ import { addOrdinaryElementInStore } from './ordinary-element.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { schemaAttributes } from './schema-attributes.js';
 import { addSpaceToStore } from './space.js';
+import { parseStepAttributeList } from './step-record-attrs.js';
 import { addStructuralAnalysisModelToStore } from './structural-analysis-model.js';
 
 const texts = ['#12', '.A.', '*', '$', '(#1,#2)', "'", '', '101', "Grüße O’Brien's", '  #13  ', "'quoted'"];
@@ -59,17 +60,26 @@ it.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('%s saves and reopens every EXPRE
         }
       });
       const args = schemaAttributes(registry, entity.name, values, 'test') as IfcAttributeValue[];
-      lines.push('#' + id + '=' + entity.name.toUpperCase() + '(' + serializeEntityArgs(entity.name, args, schema) + ');');
+      // A script can explicitly supply literals to the positional API. Copy
+      // that record through the same lexical reader used for deep copies.
+      const scripted = args.map((arg, i) => !strings[i] ? arg : Array.isArray(arg) ? [stepString(text)] : stepString(text));
+      const write = (values: IfcAttributeValue[]) => serializeEntityArgs(entity.name, values, schema);
+      const script = write(scripted);
+      for (const body of [write(args), script, write(parseStepAttributeList(script))]) {
+        lines.push(`#${lines.length + 1}=${entity.name.toUpperCase()}(${body});`);
+      }
     }
   }
   const file = parseStep(['ISO-10303-21;', 'HEADER;', "FILE_SCHEMA(('" + schema + "'));", 'ENDSEC;', 'DATA;', ...lines, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n'));
   const failures: string[] = [];
   for (const { id, index, slot, value } of checks) {
-    const token = splitStepTopLevel(file.instances.get(id)!.body)[index];
-    if (JSON.stringify(readText(token)) !== JSON.stringify(value)) failures.push(slot + ' ' + JSON.stringify(value) + ' -> ' + token);
+    for (const [offset, path] of ['builder', 'script', 'copy'].entries()) {
+      const token = splitStepTopLevel(file.instances.get(id + offset)!.body)[index];
+      if (JSON.stringify(readText(token)) !== JSON.stringify(value)) failures.push(path + ' ' + slot + ' ' + JSON.stringify(value) + ' -> ' + token);
+    }
   }
-  expect(checks.length).toBeGreaterThan(1500 * texts.length);
-  expect(failures.slice(0, 8), failures.length + ' of ' + checks.length + ' text writes changed').toEqual([]);
+  expect(checks.length).toBe({ IFC2X3: 1783, IFC4: 2595, IFC4X3: 2947 }[schema] * texts.length);
+  expect(failures.slice(0, 8), failures.length + ' of ' + (3 * checks.length) + ' text writes changed').toEqual([]);
 }, 30_000);
 
 const sample = readFileSync(new URL('../../../../apps/viewer/public/samples/hello-wall.ifc', import.meta.url), 'utf8');
@@ -131,4 +141,16 @@ it('preserves the name of both split pieces when merged and renumbered (#14669)'
   ]).exportAsync({ schema: 'IFC4' });
   const rows = parseStep(new TextDecoder().decode(result.content)).instances;
   expect([...rows.values()].filter(row => row.type === 'IFCWALL' && splitStepTopLevel(row.body)[2] === "'#12'")).toHaveLength(2);
+});
+
+it('does not walk a label that names its own session-created shape (#14669)', async () => {
+  const { store, editor, save } = await session();
+  const shape = editor.addEntity('IfcProductDefinitionShape', [null, stepString('$'), ['#1251', '#1261']]);
+  editor.setPositionalAttribute(shape.expressId, 0, stepString('#' + shape.expressId));
+  editor.setPositionalAttribute(1222, 6, '#' + shape.expressId);
+  const [made] = copyBatchInStore(store, editor, [1222], [{ offset: [2, 0, 0] }]);
+  const rows = save();
+  const copiedShape = splitStepTopLevel(rows.get(made.copyId)!.body)[6];
+  expect(copiedShape).not.toBe('#' + shape.expressId);
+  expect(rows.get(Number(copiedShape.slice(1)))!.body).toBe(`'#${shape.expressId}','$',(#1251,#1261)`);
 });

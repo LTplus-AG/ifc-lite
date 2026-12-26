@@ -148,3 +148,45 @@ fn an_opening_beyond_1_km_leaves_the_doorway_before_it_open() {
         }
     }
 }
+
+/// #14697: one opening straddles the storage threshold. Its near half was
+/// rounded in world coordinates, the other relative to its own centre. At
+/// 45 degrees the shared plane rounds from 3475.1q to 3476q on one side,
+/// leaving a 39 um sheet unless both rounding frames are accounted for.
+#[test]
+fn a_seam_across_the_storage_threshold_stays_open_in_either_order() {
+    let step = 1000.0 / 16384.0; // one f32 step in mm at 1 km
+    let q = step * std::f64::consts::FRAC_1_SQRT_2;
+    let seam = 3475.1 * q;
+    let halves = [
+        [9268.0 * q, 32438.0 * q, -300.0, seam, 500.0, 2500.0],
+        [9268.0 * q, 32438.0 * q, seam, 13902.0 * q, 500.0, 2500.0],
+    ];
+    // Move the seam midpoint from the original case to just either side
+    // of 1 km without changing the grid phase. The last offset puts both
+    // halves below 1 km, beside an unrelated opening with its own origin.
+    for offset in [0, 496, 498, 4096] {
+        let at = [999500.0 - f64::from(offset) * step, 800500.0];
+        for swapped in [false, true] {
+            let mut openings = halves.to_vec();
+            if swapped {
+                openings.reverse();
+            }
+            let neighbour = offset == 4096;
+            if neighbour {
+                openings.push([2100.0, 2400.0, -300.0, 600.0, 500.0, 2500.0]);
+            }
+            let wall = TurnedWall {
+                run: [std::f64::consts::FRAC_1_SQRT_2; 2],
+                at,
+                size: [2800.0, 300.0, 3000.0],
+                openings,
+            };
+            let mesh = wall.cut_as_stored(true);
+            let hits = |x| wall.hits(&mesh, x, 1000.3);
+            assert_eq!(hits(907.0), 0, "offset {offset}, swapped {swapped}: sheet");
+            assert_eq!(hits(1707.0), 2, "offset {offset}, swapped {swapped}: wall");
+            assert_eq!(hits(2207.0), if neighbour { 0 } else { 2 }, "offset {offset}, swapped {swapped}");
+        }
+    }
+}

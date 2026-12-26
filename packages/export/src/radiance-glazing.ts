@@ -65,6 +65,7 @@ const PARALLEL_COS = 0.98;
 const PLANE_TOL_M = 0.005;
 const MAX_PANE_THICKNESS_M = 0.30;
 const MAX_NON_MAIN_PROJ_FRAC = 0.01;
+const MAX_ABSORB_BRIGHTER_TOL = 0.01;
 
 function vertexKey(p: Vec3): string {
   return `${Math.round(p[0] * WELD_SCALE)},${Math.round(p[1] * WELD_SCALE)},${Math.round(p[2] * WELD_SCALE)}`;
@@ -136,6 +137,7 @@ interface PlanarSheet {
   readonly area: number;
   readonly triangles: Tri3D[];
   readonly material: RadianceMaterialInfo;
+  readonly unitTransmittance: number;
 }
 
 interface GeneralGlazing {
@@ -143,6 +145,7 @@ interface GeneralGlazing {
   readonly isClosed: boolean;
   readonly triangles: Tri3D[];
   readonly material: RadianceMaterialInfo;
+  readonly unitTransmittance: number;
 }
 
 type SimplifiedPart = PlanarSheet | GeneralGlazing;
@@ -228,6 +231,7 @@ function simplifyComponent(
             area: keptArea,
             triangles: shiftTrianglesAlongAxis(kept, axis, midD - keptD),
             material,
+            unitTransmittance: material.transmittance,
           };
         }
       }
@@ -247,6 +251,7 @@ function simplifyComponent(
             area: sheetArea,
             triangles: [...triangles],
             material,
+            unitTransmittance: material.transmittance,
           };
         }
       }
@@ -256,9 +261,9 @@ function simplifyComponent(
   // Case 3: Non-planar or multi-angled glazing — split transmittance across entry/exit faces if closed.
   if (isClosedWeldedMesh(triangles)) {
     const splitMat = materialLib.resolveSplitTransmittance(material, 2);
-    return { kind: 'general', isClosed: true, triangles: [...triangles], material: splitMat };
+    return { kind: 'general', isClosed: true, triangles: [...triangles], material: splitMat, unitTransmittance: material.transmittance };
   }
-  return { kind: 'general', isClosed: false, triangles: [...triangles], material };
+  return { kind: 'general', isClosed: false, triangles: [...triangles], material, unitTransmittance: material.transmittance };
 }
 
 interface KeptPlanarCluster {
@@ -304,6 +309,7 @@ export function simplifyGlazingElement(
       const nextMin = Math.min(rep.minD, candD);
       const nextMax = Math.max(rep.maxD, candD);
       if (nextMax - nextMin > MAX_PANE_THICKNESS_M) continue;
+      if (rep.sheet.unitTransmittance > cand.unitTransmittance + MAX_ABSORB_BRIGHTER_TOL) continue;
       if (!isSheetCovered2D(cand.triangles, rep.sheet.triangles, rep.u, rep.v)) continue;
       rep.minD = nextMin;
       rep.maxD = nextMax;
@@ -336,6 +342,7 @@ export function simplifyGlazingElement(
   for (const part of generalParts) {
     let coveredByPlanar = false;
     for (const rep of shiftedPlanar) {
+      if (rep.cluster.sheet.unitTransmittance > part.unitTransmittance + MAX_ABSORB_BRIGHTER_TOL) continue;
       if (
         allVerticesInSlab(
           part.triangles,
@@ -359,6 +366,7 @@ export function simplifyGlazingElement(
   const survivingPlanar = shiftedPlanar.filter((sp) => {
     for (const gp of survivingGeneral) {
       if (!gp.isClosed) continue;
+      if (gp.unitTransmittance > sp.cluster.sheet.unitTransmittance + MAX_ABSORB_BRIGHTER_TOL) continue;
       if (
         allVerticesInSlab(
           gp.triangles,

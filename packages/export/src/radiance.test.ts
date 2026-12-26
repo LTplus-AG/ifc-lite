@@ -850,6 +850,27 @@ describe('Radiance daylight simulation export', () => {
     };
     const selfOverlapRes = exportRadianceFromMeshes([selfOverlapOpen], { latitude: 47.3769, longitude: 8.5417 });
     expect(selfOverlapRes.warnings.some((w) => w.includes('overlapping glazing layers'))).toBe(true);
+
+    // 11. Brighter covering part MUST NOT absorb a darker covered pane (neither closed body nor larger clear pane).
+    const brightTaperedBody: MeshData = {
+      ...taperedBody,
+      expressId: 101,
+      color: [1, 1, 1, 0.15], // T = 0.85
+    };
+    const darkInnerPane = boxMesh(101, 'IfcWindow', [0.2, 0.2, -0.02], [2.9, 2.1, -0.01], [1, 1, 1, 0.70]); // T = 0.30
+    const mixedBodyRes = exportRadianceFromMeshes([brightTaperedBody, darkInnerPane], { latitude: 47.3769, longitude: 8.5417 });
+    const mixedBodyHit = transOfRad(mixedBodyRes, [1.5, -1, 1.1], [0, 1, 0]);
+    expect(mixedBodyHit.hits).toBe(3); // closed split body (2) + darker inner pane (1)
+    expect(mixedBodyHit.t).toBeCloseTo(0.85 * 0.30, 2);
+    expect(mixedBodyRes.warnings.some((w) => w.includes('overlapping glazing layers'))).toBe(true);
+
+    const clearOuterPane = boxMesh(102, 'IfcWindow', [0, 0, -0.006], [2, 2, 0], [1, 1, 1, 0.15]); // T = 0.85
+    const darkSmallPane = boxMesh(102, 'IfcWindow', [0.2, 0.2, -0.036], [1.8, 1.8, -0.03], [1, 1, 1, 0.70]); // T = 0.30, 24 mm clear gap
+    const mixedPaneRes = exportRadianceFromMeshes([clearOuterPane, darkSmallPane], { latitude: 47.3769, longitude: 8.5417 });
+    const mixedPaneHit = transOfRad(mixedPaneRes, [0.7, -1, 1.1], [0, 1, 0]);
+    expect(mixedPaneHit.hits).toBe(2);
+    expect(mixedPaneHit.t).toBeCloseTo(0.85 * 0.30, 2);
+    expect(mixedPaneRes.warnings.some((w) => w.includes('overlapping glazing layers'))).toBe(true);
   });
 
   it('reads VLT from IfcWindowType (with occurrence winning), promotes opaque VLT IfcPlate, and warns on opaque VLT IfcDoor', async () => {

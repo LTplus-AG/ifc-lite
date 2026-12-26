@@ -250,16 +250,17 @@ export class EntityBlockIndex {
     }
   }
 
-  /** Lazily yield candidate blocks in ascending or descending file offset order without materializing later/earlier subtrees. */
+  /** Lazily yield candidate blocks in ascending or descending file offset order, pruning against live `getSortedIds()`. */
   *findBlocksByStart(
-    sortedIds: Uint32Array,
+    getSortedIds: () => Uint32Array,
     direction: 'asc' | 'desc',
     probes?: { remaining: number },
   ): Iterable<EntityBlock> {
-    if (!sortedIds.length || !this.len) return;
+    const initialIds = getSortedIds();
+    if (!initialIds.length || !this.len) return;
     if (this.disjoint) {
       const matched: EntityBlock[] = [];
-      for (const row of this.rowsFor(sortedIds, probes)) {
+      for (const row of this.rowsFor(initialIds, probes)) {
         matched.push({ ...this.span(row), minId: this.minIds[row]!, maxId: this.maxIds[row]! });
       }
       matched.sort((a, b) => (direction === 'asc' ? a.start - b.start : b.start - a.start));
@@ -269,7 +270,7 @@ export class EntityBlockIndex {
     const tree = this.lookupTree ??= this.buildLookupTree();
     for (const row of searchLookupTreeByStart(
       tree, this.len, this.minIds, this.maxIds, this.prefixMaxIds,
-      r => this.rowStart(r), sortedIds, direction, probes,
+      r => this.rowStart(r), getSortedIds, direction, probes,
     )) {
       yield { ...this.span(row), minId: this.minIds[row]!, maxId: this.maxIds[row]! };
     }

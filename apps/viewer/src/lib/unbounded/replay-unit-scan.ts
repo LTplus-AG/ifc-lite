@@ -58,9 +58,9 @@ export function hasAnyLiveIdInRange(sorted: Uint32Array, minId: number, maxId: n
   return false;
 }
 
-export function compactSortedIds(sorted: Uint32Array, live: ReadonlySet<number>): Uint32Array {
+export function compactSortedIds(sorted: Uint32Array, live: ReadonlySet<number>, exact = false): Uint32Array {
   const dead = sorted.length - live.size;
-  if (dead === 0 || (sorted.length > 64 && dead < 16)) return sorted;
+  if (dead === 0 || (!exact && sorted.length > 64 && dead < 16)) return sorted;
   const next = new Uint32Array(live.size);
   let n = 0;
   for (let i = 0; i < sorted.length; i++) {

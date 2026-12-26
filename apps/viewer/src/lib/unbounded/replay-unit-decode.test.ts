@@ -654,6 +654,56 @@ describe('replay unit search (#14979)', () => {
     assert.equal(scanned, 512);
   });
 
+  it('prunes heap subtrees live against resolved IDs in Pass 1B and narrowed blocked IDs in Pass 1A (ASTRA 1 R5)', async () => {
+    // Pass 1B variant: 33 x 256 KiB [19,23] misses exhaust 8 MiB near budget before #20, then 70k [1000,1002] misses + live #1001.
+    const pass1BModel = buildVirtualBudgetModel([
+      ...Array.from({ length: 33 }, () => ({ minId: 19, maxId: 23, byteLength: 256 * 1024 })),
+      {
+        minId: 20, maxId: 22, byteLength: 256,
+        lines: [
+          "#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#21);",
+          '#21=IFCUNITASSIGNMENT((#22));',
+          '#22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+        ],
+      },
+      ...Array.from({ length: 70_000 }, () => ({ minId: 1000, maxId: 1002, byteLength: 64 })),
+      { minId: 1001, maxId: 1001, byteLength: 256, lines: ["#1001=IFCPROJECT('0000000000000000001001',$,'M',$,$,$,$,$,#1002);"] },
+    ]);
+    let stats1B: { probes: number; blockedRebuilds: number; waveInspections: number } | undefined;
+    const res1B = await resolveReplayUnits([20, 1001], () => yieldIds([]), pass1BModel.blocks, pass1BModel.read, {
+      onStats: s => { stats1B = s; },
+    });
+    assert.equal(res1B.lengthScale, 0.001);
+    assert.ok(stats1B && stats1B.probes < 500, `Pass 1B must prune 70k [1000,1002] misses after resolving #1001, got ${stats1B?.probes}`);
+
+    // Pass 1A variant: masked 5 MiB #10, live #20 with units, 70k [1000,1002] blocks + later #1001, final #10 project.
+    const pass1AModel = buildVirtualBudgetModel([
+      { minId: 10, maxId: 10, byteLength: 5 * 1024 * 1024 },
+      {
+        minId: 20, maxId: 22, byteLength: 256,
+        lines: [
+          "#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#21);",
+          '#21=IFCUNITASSIGNMENT((#22));',
+          '#22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+        ],
+      },
+      ...Array.from({ length: 70_000 }, () => ({ minId: 1000, maxId: 1002, byteLength: 64 })),
+      { minId: 1001, maxId: 1001, byteLength: 256, lines: ["#1001=IFCPROJECT('0000000000000000001001',$,'M',$,$,$,$,$,#1002);"] },
+      { minId: 10, maxId: 10, byteLength: 256, lines: ["#10=IFCPROJECT('0000000000000000000010',$,'M',$,$,$,$,$,#11);"] },
+    ]);
+    for (const order of [[10, 20, 1001], [1001, 20, 10]] as const) {
+      let scanned1A = 0;
+      let stats1A: { probes: number; blockedRebuilds: number; waveInspections: number } | undefined;
+      const res1A = await resolveReplayUnits(order, () => yieldIds([]), pass1AModel.blocks, pass1AModel.read, {
+        onScan: b => { scanned1A += b; },
+        onStats: s => { stats1A = s; },
+      });
+      assert.equal(res1A.lengthScale, 0.001, `order=${order.join(',')}`);
+      assert.equal(scanned1A, 512, `order=${order.join(',')}`);
+      assert.ok(stats1A && stats1A.probes < 500, `Pass 1A (${order.join(',')}) must narrow to blocked #10 and skip 70k tail, got ${stats1A?.probes}`);
+    }
+  });
+
   it('does not spend descending budget on an early masked project ID before reading a live second project (L5)', async () => {
     const model = buildVirtualBudgetModel([
       { minId: 100, maxId: 100, byteLength: 256 }, // masked old #100=IFCPROJECT

@@ -99,11 +99,11 @@ export async function resolveReplayUnits(
     if (!set.has(id)) { set.add(id); provenMissCount++; }
   }
 
-  function* iterBlocksByStart(sortedIds: Uint32Array, dir: 'asc' | 'desc'): Iterable<EntityBlock> {
-    if (sortedIds.length === 0) return;
+  function* iterBlocksByStart(getSortedIds: () => Uint32Array, dir: 'asc' | 'desc'): Iterable<EntityBlock> {
+    if (getSortedIds().length === 0) return;
     const before = probes.remaining;
     try {
-      for (const block of blocks.findBlocksByStart(sortedIds, dir, probes)) yield block;
+      for (const block of blocks.findBlocksByStart(getSortedIds, dir, probes)) yield block;
     } catch (error) {
       if (error instanceof RangeError) throw new ReplayUnitBudgetError(error.message);
       throw error;
@@ -187,8 +187,8 @@ export async function resolveReplayUnits(
       if (!project || offset < project.offset) { project = { id, rec, offset }; projectMoved = true; }
     }
     if (found.size > 0) {
-      liveProjectSorted = compactSortedIds(liveProjectSorted, unresolvedProjects);
-      if (blockedBeforeSorted.length > 0) blockedBeforeSorted = compactSortedIds(blockedBeforeSorted, blockedBeforeProject);
+      liveProjectSorted = compactSortedIds(liveProjectSorted, unresolvedProjects, true);
+      if (blockedBeforeSorted.length > 0) blockedBeforeSorted = compactSortedIds(blockedBeforeSorted, blockedBeforeProject, true);
     }
     if (projectMoved && trackBlocked) refreshBlockedBeforeProject();
   };
@@ -202,12 +202,12 @@ export async function resolveReplayUnits(
     return hasAnyLiveIdInRange(liveProjectSorted, block.minId, block.maxId, unresolvedProjects) ? unresolvedProjects : null;
   };
 
-  // Pass 1A: lazy ascending best-first scan within the near allowance, never materializing trailing subtrees past a live project.
+  // Pass 1A: lazy ascending best-first scan within the near allowance, pruning subtrees live as IDs resolve or narrow.
   let usedNearPhase1 = false;
   let phase1ExhaustedAscending = nearReadBytes > 0;
   let pass1AReachedProject = false;
   if (nearReadBytes > 0 && unresolvedProjects.size > 0) {
-    for (const block of iterBlocksByStart(liveProjectSorted, 'asc')) {
+    for (const block of iterBlocksByStart(() => (project ? blockedBeforeSorted : liveProjectSorted), 'asc')) {
       const wanted = projectWantedSetFor(block);
       if (!wanted) {
         if (project && block.start >= project.offset && blockedBeforeProject.size === 0) break;
@@ -227,8 +227,7 @@ export async function resolveReplayUnits(
   // Pass 1B: lazy descending fallback with the full main budget when Pass 1A did not finish.
   // Skips rebuilding blockedBeforeProject because descending only moves to earlier offsets.
   if (!phase1ExhaustedAscending && unresolvedProjects.size > 0) {
-    const descIds = pass1AReachedProject ? blockedBeforeSorted : liveProjectSorted;
-    for (const block of iterBlocksByStart(descIds, 'desc')) {
+    for (const block of iterBlocksByStart(() => (pass1AReachedProject ? blockedBeforeSorted : liveProjectSorted), 'desc')) {
       if (phase1Scanned.has(block.start)) continue;
       if (pass1AReachedProject && blockedBeforeProject.size === 0) break;
       const wanted = projectWantedSetFor(block);

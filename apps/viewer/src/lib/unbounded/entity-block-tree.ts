@@ -43,7 +43,6 @@ interface HeapItem {
   node: number;
   first: number;
   count: number;
-  start: number;
 }
 
 function comesBefore(a: HeapItem, b: HeapItem): boolean {
@@ -93,7 +92,7 @@ function lowerBound(sortedIds: Uint32Array, id: number, start: number, end: numb
 
 /**
  * Best-first lazy generator yielding candidate row indices in exact ascending (`'asc'`) or descending (`'desc'`)
- * file byte-offset order without materializing later/earlier subtrees past the caller's early break.
+ * file byte-offset order, pruning every expanded subtree against the caller's live `getSortedIds()`.
  */
 export function* searchLookupTreeByStart(
   tree: BlockLookupTree,
@@ -102,11 +101,12 @@ export function* searchLookupTreeByStart(
   maxIdsArr: Uint32Array,
   prefixMaxIds: Uint32Array,
   rowStart: (row: number) => number,
-  sortedIds: Uint32Array,
+  getSortedIds: () => Uint32Array,
   direction: 'asc' | 'desc',
   probes?: { remaining: number },
 ): Iterable<number> {
-  if (!sortedIds.length || !len || prefixMaxIds[len - 1]! < sortedIds[0]!) return;
+  const initialIds = getSortedIds();
+  if (!initialIds.length || !len || prefixMaxIds[len - 1]! < initialIds[0]!) return;
   const charge = () => {
     if (probes && --probes.remaining < 0) throw new RangeError('IFC block lookup budget exceeded');
   };
@@ -115,27 +115,29 @@ export function* searchLookupTreeByStart(
   const rowKey = (row: number) => (direction === 'asc' ? rowStart(row) : -rowStart(row));
 
   const heap: HeapItem[] = [];
-  heapPush(heap, { key: nodeKey(1), row: -1, node: 1, first: 0, count: groupCount * BLOCKS_PER_LOOKUP_GROUP, start: 0 });
+  heapPush(heap, { key: nodeKey(1), row: -1, node: 1, first: 0, count: groupCount * BLOCKS_PER_LOOKUP_GROUP });
   while (heap.length > 0) {
     const item = heapPop(heap);
     if (item.row >= 0) {
       yield item.row;
       continue;
     }
-    const { node, first, count, start } = item;
+    const sortedIds = getSortedIds();
+    if (!sortedIds.length) return;
+    const { node, first, count } = item;
     charge();
-    if (first >= len || maxIds[node]! < sortedIds[start]!) continue;
-    const lower = lowerBound(sortedIds, minIds[first]!, start, sortedIds.length);
+    if (first >= len || maxIds[node]! < sortedIds[0]!) continue;
+    const lower = lowerBound(sortedIds, minIds[first]!, 0, sortedIds.length);
     if (lower === sortedIds.length || sortedIds[lower]! > maxIds[node]!) continue;
     if (count > BLOCKS_PER_LOOKUP_GROUP) {
       const half = count / 2;
       const leftFirst = first;
       const rightFirst = first + half;
       if (leftFirst < len && maxIds[node * 2]! >= sortedIds[lower]!) {
-        heapPush(heap, { key: nodeKey(node * 2), row: -1, node: node * 2, first: leftFirst, count: half, start: lower });
+        heapPush(heap, { key: nodeKey(node * 2), row: -1, node: node * 2, first: leftFirst, count: half });
       }
       if (rightFirst < len && maxIds[node * 2 + 1]! >= sortedIds[lower]!) {
-        heapPush(heap, { key: nodeKey(node * 2 + 1), row: -1, node: node * 2 + 1, first: rightFirst, count: half, start: lower });
+        heapPush(heap, { key: nodeKey(node * 2 + 1), row: -1, node: node * 2 + 1, first: rightFirst, count: half });
       }
       continue;
     }
@@ -144,7 +146,7 @@ export function* searchLookupTreeByStart(
       if (hit === sortedIds.length || sortedIds[hit]! > prefixMaxIds[i]!) continue;
       charge();
       if (sortedIds[hit]! <= maxIdsArr[i]!) {
-        heapPush(heap, { key: rowKey(i), row: i, node: 0, first: 0, count: 0, start: 0 });
+        heapPush(heap, { key: rowKey(i), row: i, node: 0, first: 0, count: 0 });
       }
     }
   }

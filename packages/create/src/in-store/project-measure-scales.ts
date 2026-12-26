@@ -13,6 +13,14 @@ const UNIT_TYPE = { IfcAreaMeasure: 'AREAUNIT', IfcVolumeMeasure: 'VOLUMEUNIT', 
 type Measure = keyof typeof UNIT_TYPE;
 const unitsInFile = new WeakMap<IfcDataStore, ProjectUnits | 'none'>();
 
+/** Thrown when a model's declared units are unreadable or unknown, so copy callers preserve the unit refusal instead of blaming placement. */
+export class ProjectUnitRefusalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProjectUnitRefusalError';
+  }
+}
+
 /**
  * The units a shared model was given, `undefined` for a model that reads them from its own records.
  * One that names some units left the others out because its file does not declare them: SI, as in the file.
@@ -21,7 +29,7 @@ const unitsInFile = new WeakMap<IfcDataStore, ProjectUnits | 'none'>();
 export function knownDeclaredUnits(store: IfcDataStore): ProjectUnits | undefined {
   const stated = declaredProjectUnits(store.entityIndex);
   if (stated && !measureUnitTypes().some((type) => stated.resolvedForUnitType(type))) {
-    throw new Error("This shared model's units are not known, so nothing that needs them can be written to it.");
+    throw new ProjectUnitRefusalError("This shared model's units are not known, so nothing that needs them can be written to it.");
   }
   return stated;
 }
@@ -36,7 +44,7 @@ export function writableLengthUnitScale(store: IfcDataStore, context: string): n
   // The length reader also knows some units by their name alone, such as a foot without a factor.
   const units = stated ?? (store.lengthUnitSource === 'declared' ? null : extractProjectUnits(store.source, store.entityIndex));
   if (units?.isUnreadable('LENGTHUNIT')) {
-    throw new Error("This file's length unit cannot be read, so nothing that needs it can be written to it.");
+    throw new ProjectUnitRefusalError("This file's length unit cannot be read, so nothing that needs it can be written to it.");
   }
   return safeLengthUnitScale(store.source, store.entityIndex, context) ?? 1;
 }

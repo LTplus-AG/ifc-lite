@@ -35,7 +35,7 @@ function running(jobs: JobState[], over: Partial<RunState> = {}): RunState {
   return run(TIP, [job(REQUIRED[0], null), job(REQUIRED[1], 'success'), job(REQUIRED[2], null), ...jobs], { runId: 100, status: 'in_progress', ...over });
 }
 
-const unknownJob = job('Docs site build (mkdocs --strict)', 'timed_out', { failedStep: 'mkdocs build', logExcerpt: 'building' });
+const unknownJob = job('Docs site build (mkdocs --strict)', 'failure', { logExcerpt: 'building' });
 const realJob = job('Node guards', 'failure', { failedStep: 'Guards', logExcerpt: 'AssertionError: expected 3 to be 4' });
 const kinds = (actions: Action[]) => actions.map((a) => a.kind);
 
@@ -263,8 +263,7 @@ describe('fail fast: never early', () => {
     const first = step(world({ prs: [p1], runs: [running([unknownJob])], memory: testing() }));
     const m = structuredClone(first.memory);
     m.decisions[0].answer = 'pr';
-    const unreadAgain = job('Docs site build (mkdocs --strict)', 'timed_out', {
-      failedStep: 'mkdocs build',
+    const unreadAgain = job('Docs site build (mkdocs --strict)', 'failure', {
       logError: { stage: 'logs-request', status: 500, detail: 'HTTP 500' },
     });
     const second = step(world({ now: T0 + 60_000, prs: [p1], runs: [running([unreadAgain])], memory: m }));
@@ -321,14 +320,14 @@ describe('fail fast: never early', () => {
     expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
   });
 
-  it('does not reuse an early flake decision when the finished run also has a timed-out required check', () => {
-    const { second } = answered('flake');
+  it('retries a timed-out required check independently of an early infra decision (#15101)', () => {
+    const { second } = answered('infra');
     const timedOutReq = job(REQUIRED[1], 'timed_out', { failedStep: 'Run viewer tests' });
     const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), timedOutReq, job(REQUIRED[2], 'success'), unknownJob], { runId: 100 });
     const third = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: second.memory }));
-    expect(kinds(third.actions)).toContain('requestDecision');
-    expect(kinds(third.actions)).not.toContain('rerunFailed');
-    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+    expect(third.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+    expect(third.memory.counters.consecutiveInfra).toBe(0);
+    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ class: 'flake-suspect', action: 'rerun' });
   });
 
   it('does not reuse an early flake decision when the finished run also has a failed required check with no log excerpt', () => {

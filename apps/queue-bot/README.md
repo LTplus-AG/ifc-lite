@@ -116,16 +116,22 @@ Verified read-only against ifc-lite PRs #12207, #12190 and #12193 (2026-12-01): 
 
 ### Failure classes (C-4)
 
-Each signature is a case-insensitive regex. It is tested against `"<job>:<failed step>"` and against the failed step's log excerpt.
+GitHub can report a job time limit as `timed_out` or as `cancelled` with a job-level time limit annotation. For current required or gated cancellations, the reader checks up to three [annotation pages](https://docs.github.com/en/rest/checks/runs#list-check-run-annotations) using the app's Checks access. The reader skips attempts already waiting for a rerun. If the pages are unavailable or the remaining budget is reserved for other requests, the job stays cancelled. A rate limit or exhausted client budget stops the tick.
+
+Step order matters for ordinary cancellations, even if annotations are unavailable. A failed upload after a cancelled step counts as cleanup, so the cancellation follows the infrastructure policy. A failure before a cancelled step stays visible. For example, a failed test before cancellation makes the dependency gate `unknown` instead of an infrastructure fault. When the steps do not establish their order, the existing direct-job and gate rules apply.
+
+The first timeout in a workflow run gets one retry even after a runner loss, regardless of log availability or infrastructure signatures. If the run hits a limit again, the bot names the timed-out job and ejects the PR or splits the group. Neither timeout increments the infrastructure counter.
+
+For other failures, each signature is a case-insensitive regex. It is tested against `"<job>:<failed step>"` and against the failed step's log excerpt.
 
 | Class | When |
 |---|---|
 | `infra` | An `infra_signatures` match, a failure in one of the `setup_steps`, or `cancelled` with no failed step |
 | `flake-suspect` | A `flake_signatures` match |
 | `pr` | A named step failed, its log excerpt was read, and nothing points at the runner (a `flake-suspect` instead when `failure.rerun_unclassified_once` is on) |
-| `unknown` | Everything else, for example `timed_out`, a failure with no step information, or a failed job whose log excerpt could not be read and whose job/step name matched no signature |
+| `unknown` | Everything else, for example a failure with no step information, or a failed job whose log excerpt could not be read and whose job/step name matched no signature |
 
-When `Build + WASM + Rust + Node` fails at `Gate on dependencies`, the classifier checks jobs from that run attempt against `queue_ref.fail_fast_jobs`. The gate is infra if its log excerpt is available, the only blocking conclusions are cancellations, and there is no native-adapter reuse rejection in the log. The gate accepts skipped dependencies and can also reject an invalid native-adapter reuse verdict.
+When `Build + WASM + Rust + Node` fails at `Gate on dependencies`, the classifier checks jobs from that run attempt against `queue_ref.fail_fast_jobs`. When the only blockers are timeouts or a mix of timeouts and cancellations, the timed-out dependencies count just like required jobs. A separate dependency failure or explicit adapter rejection keeps the gate in the normal decision process. The gate is infra if its log excerpt is available, the only blocking conclusions are cancellations, and there is no native-adapter reuse rejection in the log. The gate accepts skipped dependencies and can also reject an invalid native-adapter reuse verdict.
 
 **A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts or its request budget ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
 
@@ -138,7 +144,7 @@ The failure policy that acts on these classes is C-5, below.
 
 | Class | What happens |
 |---|---|
-| `flake-suspect` | `rerunFailed` for each failed run, once per (batch, run). The batch stays TESTING. A green next attempt merges; a red one is `pr` ("failed again after one rerun"). With `rerun_flake_once: false` it ejects at once. |
+| `flake-suspect` | `rerunFailed` for each failed run, once per (batch, run). The batch stays TESTING. A green next attempt merges. A repeat failure is `pr` ("failed again after one rerun"). A first timeout has its own retry as described above. With `rerun_flake_once: false` it ejects at once. |
 | `infra` | Never ejects. `counters.consecutiveInfra` goes up. At `infra_breaker_consecutive` the breaker sets a safety pause (cause `breaker`), pages, and drops the batch; every PR keeps its place and is rebuilt after the human safety resume. Below the threshold the failed jobs are rerun once; infra again after that rebuilds the batch (PRs keep their place). A merge or a `pr` failure resets the count. |
 | `unknown` | A `classify_unknown` decision with the policy default (`[300, pr]` on ifc-lite). The batch waits. The answer, the default at the deadline, or the default at once when the kill switch is on, is acted on as its class (`flake` → rerun once, `infra` → infra path, anything else → `pr`). |
 | `pr` | Eject the culprit with evidence; batches above are rebuilt without it. A batch of several PRs is bisected instead ([Batching](#batching-c-8)). |
@@ -156,7 +162,7 @@ When one of those jobs ends `failure` or `timed_out` on the **bottom** batch (th
 | Class | What happens early |
 |---|---|
 | `pr`, `unknown` | `classify_unknown` is asked now; with the kill switch on, its default (`pr`) applies at once. `pr` or the default ejects now (the evidence names the job, marked "failed before the run finished"), discards the batch and rebuilds the ones above. Any other answer waits for the run. `pr` is decided rather than ejected outright because the aggregate's own failure reaches C-5 as "Gate on dependencies", which is `unknown`, so a gated job's failure has always gone through `classify_unknown`; classify.ts has no `pr` signatures, only the catch-all "a named step failed". |
-| `flake-suspect`, `infra` | Nothing early. The run finishes and C-5 judges the aggregate as today: "Gate on dependencies" is `unknown`, so a `classify_unknown` decision (default `pr`), and a `flake` answer reruns the failed jobs once. GitHub reruns failed jobs only once a run has completed. Cancelling and rerunning would restart every long job still going, so the slowest lane saves nothing, and it adds a cancelled attempt the failure policy was never built to judge. |
+| `flake-suspect`, `infra` | Wait for the run to finish. GitHub can only rerun failed jobs on a completed run. The bot then evaluates the aggregate and its dependencies as described under Failure classes. |
 
 A stacked batch never fails fast: it holds the PRs below it, so its gated job can fail because of a batch that is still testing. When the run finishes with the aggregate `unknown`, C-5 reuses an early decision about the same run attempt (open or answered) instead of asking again. Any other class at the end is judged on its own, so an early `flake` answer never hides a red required job.
 

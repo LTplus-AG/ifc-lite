@@ -45,35 +45,22 @@ export class FrustumUtils {
       return false;
     }
 
-    for (const plane of frustum.planes) {
-      // Find the "positive vertex" - the vertex of the AABB that is farthest
-      // in the positive direction of the plane normal
-      const positiveVertex: [number, number, number] = [
-        plane.normal[0] > 0 ? aabb.max[0] : aabb.min[0],
-        plane.normal[1] > 0 ? aabb.max[1] : aabb.min[1],
-        plane.normal[2] > 0 ? aabb.max[2] : aabb.min[2],
-      ];
-
-      // Check if positive vertex is behind the plane (with small margin)
-      const distance = this.pointToPlaneDistance(positiveVertex, plane);
+    const planes = frustum.planes;
+    for (let i = 0; i < planes.length; i++) {
+      // Project the farthest corner directly, without a tuple per plane.
+      // Keep the dot product in x, y, z order at the culling threshold.
+      const plane = planes[i];
+      const nx = plane.normal[0], ny = plane.normal[1], nz = plane.normal[2];
+      const x = nx > 0 ? aabb.max[0] : aabb.min[0];
+      const y = ny > 0 ? aabb.max[1] : aabb.min[1];
+      const z = nz > 0 ? aabb.max[2] : aabb.min[2];
+      const distance = x * nx + y * ny + z * nz + plane.distance;
       if (distance < FrustumUtils.PLANE_EPSILON) {
         return false; // AABB is completely outside frustum
       }
     }
 
     return true;
-  }
-  
-  /**
-   * Compute distance from point to plane
-   */
-  private static pointToPlaneDistance(point: [number, number, number], plane: Plane): number {
-    return (
-      point[0] * plane.normal[0] +
-      point[1] * plane.normal[1] +
-      point[2] * plane.normal[2] +
-      plane.distance
-    );
   }
   
   /**

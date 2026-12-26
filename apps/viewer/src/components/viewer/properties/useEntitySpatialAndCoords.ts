@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useMemo } from 'react';
-import { isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
+import { QuantityType, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName } from '@ifc-lite/data';
 import type { GeometryResult } from '@ifc-lite/geometry';
-import { extractGeoreferencingOnDemand, fileUnitByName, type IfcDataStore } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, fileUnitByName, measureUnit, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { EntityRef, FederatedModel } from '@/store/types';
@@ -143,6 +143,11 @@ export function useEntitySpatialAndCoords({
       for (const pset of storeyProps) {
         for (const prop of pset.properties) {
           if (['grossheight', 'netheight', 'height'].includes(prop.name.toLowerCase())) {
+            // An SI factor gives the size of a unit, not its dimension. Untyped
+            // numeric heights may inherit project length units or name a known length.
+            const measure = prop.dataType ? measureUnit(prop.dataType) : undefined;
+            if (prop.dataTypeMixed || (measure && (measure.kind !== 'typed' || measure.unitType !== 'LENGTHUNIT'))) continue;
+            if (!measure && prop.unit && fixedLengthUnitScale(prop.unit) === undefined) continue;
             const val = parseFloat(String(prop.value));
             const scale = storeyHeightScale(activeDataStore, prop);
             if (!isNaN(val) && val > 0 && scale !== undefined) { height = val * scale; break; }
@@ -162,6 +167,7 @@ export function useEntitySpatialAndCoords({
       );
       for (const qto of storeyQtos) {
         for (const qty of qto.quantities) {
+          if (qty.type !== QuantityType.Length) continue;
           if (['grossheight', 'netheight', 'height'].includes(qty.name.toLowerCase()) && typeof qty.value === 'number' && qty.value > 0) {
             const scale = storeyHeightScale(activeDataStore, qty);
             if (scale !== undefined) {

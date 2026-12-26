@@ -10,6 +10,7 @@ import { act } from 'react';
 import proj4 from 'proj4';
 import { configureCrsLoaders } from '@ifc-lite/geo';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
@@ -19,7 +20,8 @@ import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
 import { watchWorldwideContextPlacement, worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { useViewerStore, type FederatedModel } from '@/store';
-import { SiteContextSection } from './SiteContextSection';
+import { resolveSiteContextAnchor } from '@/lib/site-context/site-context-anchor';
+import { SiteContextSection, useSiteContextAnchor } from './SiteContextSection';
 
 const initialState = useViewerStore.getState();
 
@@ -69,6 +71,56 @@ function georeferencedModel(
     }),
   };
 }
+
+async function editableBuilding() {
+  const step = [
+    'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
+    "FILE_NAME('site.ifc','',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+    "#1=IFCPROJECT('0proj00000000000000000',$,'Project',$,$,$,$,$,$);",
+    "#25=IFCBUILDING('0bldg00000000000000000',$,'Building A',$,$,$,$,$,.ELEMENT.,$,$,$);",
+    "#40=IFCRELAGGREGATES('0relagg100000000000000',$,$,$,#1,(#25));",
+    'ENDSEC;', 'END-ISO-10303-21;',
+  ].join('\n');
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer, { disableWorkerScan: true });
+  const model = georeferencedModel('building', 'EPSG:2056', 2_600_000, 1_200_000, 500, 'LN02');
+  model.ifcDataStore = store;
+  const view = new MutablePropertyView(store.properties, model.id);
+  useViewerStore.setState({ models: new Map([[model.id, model]]), activeModelId: model.id, mutationViews: new Map([[model.id, view]]) });
+  return { store, view, model };
+}
+
+test('#15360 an EGID edit during the footprint await invalidates the in-flight anchor', async () => {
+  const { store, view, model } = await editableBuilding();
+  const entities = store.getEntitiesByType.bind(store);
+  // Schedule the edit after the building lookup, before the footprint promise settles.
+  store.getEntitiesByType = type => {
+    if (type === 'IfcBuilding') {
+      store.getEntitiesByType = entities;
+      queueMicrotask(() => view.setProperty(25, 'Pset_BuildingCommon', 'EGID', '190012345'));
+    }
+    return entities(type);
+  };
+  const pending = await resolveSiteContextAnchor(model.id);
+  assert.deepEqual(pending, { ok: false, reason: 'stale' });
+  const fresh = await resolveSiteContextAnchor(model.id);
+  assert.ok(fresh.ok);
+  assert.deepEqual(fresh.subject, { egid: '190012345' });
+});
+
+test('#15360 the site panel refreshes its anchor after a property-only edit', async () => {
+  const { view, model } = await editableBuilding();
+  view.setProperty(25, 'Pset_BuildingCommon', 'EGID', '190012345');
+  function Probe() {
+    const anchor = useSiteContextAnchor(model.id);
+    return <output>{anchor?.ok && anchor.subject?.egid}</output>;
+  }
+  const root = render(<Probe />);
+  await settle();
+  assert.equal(root.textContent, '190012345');
+  act(() => { view.setProperty(25, 'Pset_BuildingCommon', 'EGID', '290099999'); });
+  await settle();
+  assert.equal(root.textContent, '290099999');
+});
 
 function buttonByText(root: HTMLElement, text: string): HTMLButtonElement | undefined {
   return [...root.querySelectorAll('button')].find(el => el.textContent?.trim() === text);

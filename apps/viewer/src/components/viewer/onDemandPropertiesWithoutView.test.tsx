@@ -200,22 +200,38 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
     assert.match(root.textContent ?? '', /DesignPhase/);
   });
 
-  it('useEntitySpatialAndCoords reads and converts storey GrossHeight to metres (m, mm, own unit, unknown unit)', async () => {
-    const renderHeight = (store: IfcDataStore) => {
-      const model = { ...fixtureModel('m-storey'), ifcDataStore: store } as unknown as FederatedModel;
-      useViewerStore.setState({ ...fixtureModels(model), ifcDataStore: store, mutationViews: new Map() });
-      const Probe = () => {
-        const { spatialInfo } = useEntitySpatialAndCoords({
-          selectedEntity: { modelId: 'm-storey', expressId: WALL_ID }, selectedEntityId: WALL_ID,
-          activeDataStore: store, model, ifcDataStore: store, geometryResult: null, models: useViewerStore.getState().models, mutationVersion: 0,
-        });
-        return <output>{String(spatialInfo?.height ?? 'missing')}</output>;
-      };
-      const out = render(<Probe />).textContent;
-      cleanup();
-      return out;
+  const renderHeight = (store: IfcDataStore) => {
+    const model = { ...fixtureModel('m-storey'), ifcDataStore: store } as unknown as FederatedModel;
+    useViewerStore.setState({ ...fixtureModels(model), ifcDataStore: store, mutationViews: new Map() });
+    const Probe = () => {
+      const { spatialInfo } = useEntitySpatialAndCoords({
+        selectedEntity: { modelId: 'm-storey', expressId: WALL_ID }, selectedEntityId: WALL_ID,
+        activeDataStore: store, model, ifcDataStore: store, geometryResult: null, models: useViewerStore.getState().models, mutationVersion: 0,
+      });
+      return <output>{String(spatialInfo?.height ?? 'missing')}</output>;
     };
+    const out = render(<Probe />).textContent;
+    cleanup();
+    return out;
+  };
 
+  it('does not display an area as a storey height with either explicit or project units (#15360)', async () => {
+    const areaUnit = '#81=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);';
+    const areaProp = STEP.replace('IFCLENGTHMEASURE(3.25)', 'IFCAREAMEASURE(3.25)');
+    const areaQty = STEP_QTY_ONLY.replace('IFCQUANTITYLENGTH', 'IFCQUANTITYAREA');
+    const explicit = (step: string) => step.replace('DATA;', `DATA;\n${areaUnit}`);
+    const candidates = [
+      areaProp, areaQty,
+      explicit(areaProp.replace('IFCAREAMEASURE(3.25),$', 'IFCAREAMEASURE(3.25),#81')),
+      explicit(areaQty.replace("'GrossHeight',$,$,3.75", "'GrossHeight',$,#81,3.75")),
+      explicit(STEP.replace('IFCLENGTHMEASURE(3.25),$', 'IFCREAL(3.25),#81')),
+    ];
+    const heights = [];
+    for (const input of candidates) heights.push(renderHeight(await parseStep(input)));
+    assert.deepEqual(heights, candidates.map(() => 'missing'));
+  });
+
+  it('useEntitySpatialAndCoords reads and converts storey GrossHeight to metres (m, mm, own unit, unknown unit)', async () => {
     // Metre file: property 3.25 m and quantity 3.75 m
     assert.equal(renderHeight(await parseStep(STEP)), '3.25');
     assert.equal(renderHeight(await parseStep(STEP_QTY_ONLY)), '3.75');

@@ -137,7 +137,10 @@ export interface SiteContextAnchorInputs {
     rotations: ReadonlyMap<string, ModelRotation>;
     alignment: boolean | undefined;
   };
-  shapeRevision: number;
+  // EGID edits can switch the subject between a building ID and a footprint
+  // without changing any shapes. Revisions are local to one view.
+  view: ReturnType<ViewerState['getMutationView']>;
+  mutationRevision: number;
   geometry: FederatedModel['geometryResult'] | undefined;
   data: FederatedModel['ifcDataStore'] | undefined;
   placement: string;
@@ -147,11 +150,12 @@ export interface SiteContextAnchorInputs {
 export function captureSiteContextAnchorInputs(modelId: string): SiteContextAnchorInputs {
   const state = useViewerStore.getState();
   const model = state.models.get(modelId);
+  const view = state.getMutationView(modelId);
   return {
     modelId, models: state.models, mutations: state.georefMutations, override: state.anchorModelIdOverride,
     hasModel: model !== undefined,
     workspacePlacement: placementSnapshot(state, [modelId], false),
-    shapeRevision: state.getMutationView(modelId)?.getShapeRevision() ?? 0,
+    view, mutationRevision: view?.getMutationRevision() ?? 0,
     geometry: model?.geometryResult, data: model?.ifcDataStore,
     placement: JSON.stringify({ own: model ? modelPlacement(model) : null, reference: findReferenceSpatialModel() }),
   };
@@ -170,7 +174,7 @@ export function siteContextAnchorInputsCurrent(inputs: SiteContextAnchorInputs):
     : !now.hasModel && inputs.workspacePlacement.frame === now.workspacePlacement.frame;
   return inputs.mutations === now.mutations && inputs.override === now.override
     && placementCurrent
-    && inputs.shapeRevision === now.shapeRevision
+    && inputs.view === now.view && inputs.mutationRevision === now.mutationRevision
     && inputs.geometry === now.geometry && inputs.data === now.data && inputs.placement === now.placement;
 }
 
@@ -254,7 +258,7 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
   if (declaredOther) return { ok: false, reason: 'height-datum', detail: declaredOther };
   // LN02 is assumed for an IFC model that states no datum; for any other format nothing is assumed.
   if (!verticalDeclared(heights) && heights.sourceMetadata?.format !== 'ifc') return { ok: false, reason: 'height-unknown' };
-  const egid = modelEgid(model.ifcDataStore, useViewerStore.getState().mutationViews.get(model.id));
+  const egid = modelEgid(model.ifcDataStore, inputs.view);
   let footprint: Array<{ x: number; y: number }> | null = null;
   if (!egid) {
     let ring: Array<[number, number]> | null;

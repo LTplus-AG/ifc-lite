@@ -11,7 +11,7 @@ import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file'
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
 import { roomPlacementDependents } from '@/lib/collab/placement-dependents';
 import { placementChange } from '@/lib/collab/placement-sweep';
-import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
+import { roomEntityTargetForPath, roomMeshesFor, roomMutationViewFor } from '@/lib/collab/room-model-target';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { moveElementMeshes, standsAt } from '@/lib/model-placement/move-element';
@@ -80,7 +80,8 @@ export function reconcilePlacement(
   const { target, targetYaw, move, yaw } = change;
   if (move.some((value) => value !== 0)) {
     // If the native write was refused, retain its existing display-only move and notice.
-    const state = get(), carried = followsFile ? roomPlacementDependents(store, state.mutationViews.get(modelId) ?? null, entityId) : [];
+    const state = get();
+    const carried = followsFile ? roomPlacementDependents(store, roomMutationViewFor(state, modelId) ?? null, entityId) : [];
     const ids = [globalId, ...Array.from(carried, (id) => toGlobalIdFromModels(state.models, modelId, id))];
     moveElementMeshes(state, modelId, ids, move);
     appliedLoc.set(appliedKey, target);

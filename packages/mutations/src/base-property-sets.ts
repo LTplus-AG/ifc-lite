@@ -14,6 +14,7 @@ export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, o
     expressId?: number; name: string; type: number; value: unknown; values?: string[];
     unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string;
     structure?: Property['structure']; members?: Property[];
+    valueDataTypes?: Array<string | undefined>; dataTypeMixed?: true;
   }>;
   predefined?: true;
 }>;
@@ -45,6 +46,8 @@ export function normalizeExtractedSets(sets: ReturnType<PropertyExtractor>): Pro
           // The extractor already resolved the current child records, including edits.
           // Keep that bounded tree alongside the complex property's display string.
           ...(prop.members && { members: prop.members }),
+          ...(prop.valueDataTypes && { valueDataTypes: [...prop.valueDataTypes] }),
+          ...(prop.dataTypeMixed && { dataTypeMixed: true }),
         };
         if (prop.expressId !== undefined) Object.defineProperty(p, 'expressId', { value: prop.expressId });
         if (prop.values) p.values = [...prop.values];

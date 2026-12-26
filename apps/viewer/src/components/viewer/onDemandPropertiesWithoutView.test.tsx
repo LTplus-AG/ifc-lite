@@ -87,9 +87,11 @@ const STEP = [
 ].join('\n');
 
 const STEP_NESTED = STEP.replace('(#60));', [
-  '(#60,#54));',
+  '(#60,#54,#58,#59));',
   "#53=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);",
   "#54=IFCCOMPLEXPROPERTY('C',$,'u',(#53));",
+  "#58=IFCPROPERTYLISTVALUE('M',$,(IFCLENGTHMEASURE(3.),IFCREAL(2.)),$);",
+  "#59=IFCPROPERTYTABLEVALUE('T',$,(IFCREAL(1.)),(IFCREAL(2.)),$,$,$,$);",
 ].join('\n'));
 
 // No IfcRelDefinesByProperties: the ordinary occurrence map is empty.
@@ -136,7 +138,10 @@ function* readStates(store: IfcDataStore, editNestedMember = false) {
   }
 }
 
-type ListedProperty = { name: string; value: unknown; members?: ListedProperty[] };
+type ListedProperty = {
+  name: string; value: unknown; members?: ListedProperty[];
+  valueDataTypes?: string[]; dataTypeMixed?: true;
+};
 type ListedSet = { name: string; predefined?: true; properties: ListedProperty[] };
 
 describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantities before first edit', () => {
@@ -209,6 +214,13 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
             const part = stage === 'edited part' ? 'y' : 'x';
             const nested = [`A: ${part}`, [['A', part]]];
             assert.deepEqual([complex(exported.properties as ListedSet[]), complex(data.properties)], [nested, nested], stage);
+            for (const sets of [exported.properties as ListedSet[], data.properties]) {
+              const list = sets[0].properties.find(p => p.name === 'M');
+              const table = sets[0].properties.find(p => p.name === 'T');
+              assert.deepEqual(list?.valueDataTypes, ['IFCLENGTHMEASURE', 'IFCREAL'], stage);
+              assert.deepEqual(table?.valueDataTypes, ['IFCREAL', 'IFCREAL'], stage);
+              assert.equal(table?.dataTypeMixed, true, stage);
+            }
           }
         }
       }

@@ -7,7 +7,7 @@
  * DO NOT EDIT - This file is auto-generated
  */
 
-import { decodeSchemaRegistry, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
+import { decodeSchemaRegistry, getTrackedEntityNameMap, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
 
 export interface EntityMetadata {
   name: string;
@@ -123,11 +123,18 @@ function normalizeTypeName(name: string): string {
   // Convert UPPERCASE STEP names: IFCWALL -> IfcWall, IFCWALLTYPE -> IfcWallType
   const upper = name.toUpperCase();
   if (upper.startsWith('IFC')) {
-    const rest = upper.substring(3);
-    // Lookup by matching uppercase keys in the registry
-    for (const key of Object.keys(getSchemaRegistry().entities)) {
-      if (key.toUpperCase() === 'IFC' + rest) return key;
+    const entities = getSchemaRegistry().entities;
+    const tracked = getTrackedEntityNameMap(entities);
+    if (tracked !== undefined) {
+      const hit = tracked.get(upper);
+      if (hit !== undefined) return hit;
+    } else {
+      // Lookup by matching uppercase keys in the registry
+      for (const key of Object.keys(entities)) {
+        if (key.toUpperCase() === upper) return key;
+      }
     }
+    const rest = upper.substring(3);
     // Fallback: best-effort single-word conversion
     return 'Ifc' + rest.charAt(0) + rest.substring(1).toLowerCase();
   }

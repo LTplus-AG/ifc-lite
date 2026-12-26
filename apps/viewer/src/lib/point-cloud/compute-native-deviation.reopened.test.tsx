@@ -1474,3 +1474,144 @@ it('#14770 COPC tiles appended or removed during a deviation Recompute stay in d
   assert.equal(state().pointCloudDeviationRevision, out3.revision + 1, 'post-removal refresh bumped revision');
   assert.deepEqual(coveredPerCompute.at(-1), ['base', 'tile-2a', 'tile-2b'], 'removed tile-1 is excluded from post-Recompute refresh');
 });
+
+it('#14770 stalled Recompute does not block a newer Recompute from unblocking COPC LOD refresh, and late settle preserves newer colours', async () => {
+  const nodeOf = (id: string) => ({ id, entry: { key: { d: 3, x: 0, y: 0, z: 0 } } }) as unknown as CopcLodNode;
+  const chunk = { positions: new Float32Array(3), normalState: 'absent' as const, pointCount: 1, bbox: { min: [0, 0, 0] as [number, number, number], max: [0, 0, 0] as [number, number, number] } };
+
+  // 1. Stalled Recompute 1 superseded by Recompute 2: Recompute 2 wins and unblocks waiting LOD refresh immediately;
+  //    late settlement of Recompute 1 must not overwrite Recompute 2's colours or revision.
+  await firstOpening();
+  const scene1 = await reopen();
+  let call1 = 0;
+  let run1Entered = false;
+  let releaseRun1 = () => {};
+  const tiles1 = new Set<string>(['base']);
+  const covered1: Array<string[]> = [];
+  const harness1 = installDeviationRenderer(scene1, {
+    onBeforeCompute: () => { covered1.push([...tiles1].sort()); },
+    delayCompute: () => {
+      call1 += 1;
+      if (call1 !== 2) return Promise.resolve();
+      run1Entered = true;
+      return new Promise<void>((resolve) => { releaseRun1 = resolve; });
+    },
+  });
+  const renderer1 = {
+    ...harness1.renderer,
+    appendPointCloudChunk(_h: unknown, _c: unknown, key?: string) { if (key) tiles1.add(key); },
+    removePointCloudChunk(_h: unknown, key?: string) { if (key) tiles1.delete(key); return 1; },
+  } as unknown as Renderer;
+  const sink1 = createCopcLodSink({ renderer: renderer1, handle: { id: 1 } });
+
+  await computeNativeDeviation(renderer1, 1.0);
+  const stalledRun1 = computeNativeDeviation(renderer1, 1.0);
+  for (let i = 0; i < 50 && !run1Entered; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(run1Entered, 'stalled run 1 entered GPU');
+
+  sink1.append(nodeOf('tile-after-stall'), chunk);
+  sink1.passSettled();
+
+  // Recompute 2 starts and finishes while Recompute 1 is STILL stalled.
+  const run2 = await computeNativeDeviation(renderer1, 1.0);
+  for (let i = 0; i < 20 && state().pointCloudDeviationRevision === run2.revision; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(
+    state().pointCloudDeviationRevision,
+    run2.revision + 1,
+    'recompute 2 must unblock waiting LOD refresh even while recompute 1 stays stalled',
+  );
+  assert.deepEqual(covered1.at(-1), ['base', 'tile-after-stall'], 'waiting tile is coloured after recompute 2 wins');
+  const revAfterRefresh = state().pointCloudDeviationRevision;
+
+  // Now stalled Recompute 1 settles late: must reject and leave Recompute 2's colours and revision untouched.
+  releaseRun1();
+  await assert.rejects(stalledRun1, ModelShapesChangedError, 'late stalled recompute 1 rejects as superseded');
+  assert.equal(state().pointCloudDeviationComputed, true, 'late recompute 1 must not clear recompute 2 computed state');
+  assert.equal(state().pointCloudColorMode, 'deviation', 'late recompute 1 must not revert recompute 2 colour mode');
+  assert.equal(state().pointCloudDeviationRevision, revAfterRefresh, 'late recompute 1 must not alter recompute 2 revision');
+});
+
+it('#14770 model close or GPU device loss during a stalled Recompute ends the COPC LOD wait without stale refresh', async () => {
+  const nodeOf = (id: string) => ({ id, entry: { key: { d: 3, x: 0, y: 0, z: 0 } } }) as unknown as CopcLodNode;
+  const chunk = { positions: new Float32Array(3), normalState: 'absent' as const, pointCount: 1, bbox: { min: [0, 0, 0] as [number, number, number], max: [0, 0, 0] as [number, number, number] } };
+
+  // 1. Model closed while a Recompute never settles: waiting LOD refresh exits immediately and invalidates stale colours.
+  await firstOpening();
+  const scene2 = await reopen();
+  let call2 = 0;
+  let run2Entered = false;
+  const harness2 = installDeviationRenderer(scene2, {
+    delayCompute: () => {
+      call2 += 1;
+      if (call2 !== 2) return Promise.resolve();
+      run2Entered = true;
+      return new Promise<void>(() => { /* intentionally never settles (hung GPU driver) */ });
+    },
+  });
+  const renderer2 = {
+    ...harness2.renderer,
+    appendPointCloudChunk() {},
+    removePointCloudChunk: () => 1,
+  } as unknown as Renderer;
+  const sink2 = createCopcLodSink({ renderer: renderer2, handle: { id: 2 } });
+
+  await computeNativeDeviation(renderer2, 1.0);
+  const callsAfterInit2 = harness2.computeCalls;
+  void computeNativeDeviation(renderer2, 1.0).catch(() => { /* swallow-ok: intentionally hung GPU run */ });
+  for (let i = 0; i < 50 && !run2Entered; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(run2Entered, 'hung recompute entered GPU');
+
+  sink2.append(nodeOf('tile-on-close'), chunk);
+  sink2.passSettled();
+  useViewerStore.setState({ models: new Map(), geometryResult: null, ifcDataStore: null });
+
+  for (let i = 0; i < 20 && state().pointCloudDeviationComputed; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(
+    state().pointCloudDeviationComputed,
+    false,
+    'closing model during stalled Recompute must end LOD wait and invalidate stale colours',
+  );
+  assert.equal(state().pointCloudColorMode, 'rgb', 'colour mode reverts to rgb when model closes during stalled Recompute');
+  assert.equal(harness2.computeCalls, callsAfterInit2 + 1, 'no stale LOD GPU dispatch runs after model close');
+
+  // 3. GPU device loss rejects Recompute, invalidates previous run, and ends the LOD wait cleanly without reusing BVH.
+  await firstOpening();
+  const scene3 = await reopen();
+  let call3 = 0;
+  let run3Entered = false;
+  let rejectDeviceLost!: (err: Error) => void;
+  const harness3 = installDeviationRenderer(scene3, {
+    delayCompute: () => {
+      call3 += 1;
+      if (call3 !== 2) return Promise.resolve();
+      run3Entered = true;
+      return new Promise<void>((_resolve, reject) => { rejectDeviceLost = reject; });
+    },
+  });
+  const renderer3 = {
+    ...harness3.renderer,
+    appendPointCloudChunk() {},
+    removePointCloudChunk: () => 1,
+  } as unknown as Renderer;
+  const sink3 = createCopcLodSink({ renderer: renderer3, handle: { id: 3 } });
+
+  await computeNativeDeviation(renderer3, 1.0);
+  const callsAfterInit3 = harness3.computeCalls;
+  const lostRun = computeNativeDeviation(renderer3, 1.0);
+  for (let i = 0; i < 50 && !run3Entered; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(run3Entered, 'device-loss run entered GPU');
+
+  sink3.append(nodeOf('tile-on-loss'), chunk);
+  sink3.passSettled();
+  rejectDeviceLost(new Error('WebGPU device lost'));
+
+  await assert.rejects(lostRun, /WebGPU device lost/, 'device loss surfaces rejection');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(state().pointCloudDeviationComputed, false, 'device loss invalidates previous deviation run');
+  assert.equal(state().pointCloudColorMode, 'rgb', 'device loss reverts colour mode to rgb');
+  assert.equal(harness3.computeCalls, callsAfterInit3 + 1, 'no stale LOD refresh runs after GPU device loss');
+});

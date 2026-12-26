@@ -63,6 +63,25 @@ export class NativeDeviationReadError extends Error {
   constructor(readonly revision: number, cause: unknown) { super(cause instanceof Error ? cause.message : String(cause), { cause }); }
 }
 
+function awaitDispatchOrExit(dispatch: Promise<void>): Promise<boolean> {
+  const shouldExit = (s: ViewerState) => !s.pointCloudDeviationComputed || deviationOwners(s).length === 0;
+  if (shouldExit(useViewerStore.getState())) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const done = (exited: boolean) => {
+      if (settled) return;
+      settled = true;
+      unsub();
+      resolve(exited);
+    };
+    const unsub = useViewerStore.subscribe((s) => {
+      if (shouldExit(s)) done(true);
+    });
+    if (shouldExit(useViewerStore.getState())) { done(true); return; }
+    void dispatch.then(() => done(false));
+  });
+}
+
 /**
  * Re-run deviation for settled COPC point-cloud LOD chunks, reusing the cached
  * GPU BVH while the original models, edits, geometry content and placement
@@ -80,7 +99,13 @@ export async function refreshDeviationForLod(
       continue;
     }
     const dispatch = activeDeviationDispatch(renderer);
-    if (dispatch) await dispatch;
+    if (dispatch && await awaitDispatchOrExit(dispatch)) {
+      const live = useViewerStore.getState();
+      const active = activeDeviationBvh.get(renderer);
+      if (active && !activeBvhMatchesState(renderer, active, live)) invalidateOwnedRun(renderer, active.revision, live);
+      else activeDeviationBvh.delete(renderer);
+      return false;
+    }
   }
   const before = useViewerStore.getState();
   if (!before.pointCloudDeviationComputed) {

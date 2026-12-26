@@ -94,20 +94,18 @@ export const activeDeviationBvh = new WeakMap<object, ActiveDeviationBvh>();
 
 /** Monotonic dispatch sequence per renderer: raised before every GPU dispatch that mutates BVH/deviation buffers. */
 const latestDispatchSeq = new WeakMap<object, number>();
-const inFlightDispatches = new WeakMap<object, { count: number; promise: Promise<void>; resolve: () => void }>();
+const inFlightDispatches = new WeakMap<object, { seq: number; promise: Promise<void>; resolve: () => void }>();
 let nextDispatchSeq = 1;
 
 export function beginDeviationDispatch(renderer: object): { seq: number; finish: () => void } {
   const seq = nextDispatchSeq++;
   latestDispatchSeq.set(renderer, seq);
-  let entry = inFlightDispatches.get(renderer);
-  if (!entry) {
-    let resolve!: () => void;
-    const promise = new Promise<void>((r) => { resolve = r; });
-    entry = { count: 0, promise, resolve };
-    inFlightDispatches.set(renderer, entry);
-  }
-  entry.count += 1;
+  const previous = inFlightDispatches.get(renderer);
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => { resolve = r; });
+  inFlightDispatches.set(renderer, { seq, promise, resolve });
+  // Latest dispatch wins: wake waiters on any superseded run so they await only this newest run.
+  previous?.resolve();
   let done = false;
   return {
     seq,
@@ -115,12 +113,9 @@ export function beginDeviationDispatch(renderer: object): { seq: number; finish:
       if (done) return;
       done = true;
       const current = inFlightDispatches.get(renderer);
-      if (!current) return;
-      current.count -= 1;
-      if (current.count <= 0) {
-        inFlightDispatches.delete(renderer);
-        current.resolve();
-      }
+      if (current?.seq !== seq) return;
+      inFlightDispatches.delete(renderer);
+      current.resolve();
     },
   };
 }

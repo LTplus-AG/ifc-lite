@@ -123,3 +123,11 @@ it('#15101: a gated Node shard waits for the run, retries once and names the sha
     kind: 'eject', pr: 1, evidence: expect.stringContaining(node + ' (timed out)'),
   }));
 });
+
+it('#15101: losing the runner does not spend the timeout retry', () => {
+  const tick = fixture([1]);
+  const lost = tick(job(node, 'failure', { logExcerpt: 'The runner has received a shutdown signal' }));
+  const timeout = tick(job(node, 'timed_out'), lost.memory);
+  expect(timeout.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+  expect(timeout.memory.pause.safety).toBeNull();
+});

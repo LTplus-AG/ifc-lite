@@ -349,7 +349,7 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15056 an edited quantity 
           const record = id && readStepSlots(line);
           return id && record ? [[id, record] as const] : [];
         }));
-        const refs = (slot: string) => slot.match(/#\d+/g) ?? [];
+        const refs = (slot: string): readonly string[] => slot.match(/#\d+/g) ?? [];
         const setsFor = (host: string) => [...records.values()].flatMap(({ type, slots }) =>
           type === 'IFCRELDEFINESBYPROPERTIES' && refs(slots[4]).includes(host)
             ? refs(slots[5]).map(id => records.get(id)?.slots) : []);

@@ -9,6 +9,7 @@
  * containers use their parsed STEP payload rather than the raw archive.
  */
 
+import { requireStepExportBytes } from '@/lib/export/step-records-reason';
 import { isGeorefRefusal, type StepExportOptions } from '@ifc-lite/export';
 import { unwrapIfcZip, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -77,6 +78,7 @@ export async function resolveStepExportSource(
   getMutationView: (modelId: string) => MutablePropertyView | null,
   georefMutations?: StepExportGeorefMutations,
 ): Promise<{ bytes: Uint8Array; warnings: string[] }> {
+  if (model.ifcDataStore) requireStepExportBytes(model.ifcDataStore);
   const view = getMutationView(model.id);
   const regenerate = async (store: IfcDataStore, georef?: StepExportGeorefMutations) => {
     const { StepExporter } = await import('@/lib/export/step-export-runtime');

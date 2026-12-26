@@ -14,6 +14,7 @@ import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportCon
 import { askedModel } from '@/lib/geometry-backing/asked-model';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { resolveGlbSourceBytes } from '@/components/viewer/glb-export-source';
+import { hasAllFederatedLayersDisabled } from './step-records-reason';
 import { resolve as t } from '@/i18n/registry';
 export interface NativeGlbSettings { visibleOnly: boolean; includeMetadata: boolean; lit: boolean; colorSource: 'rendering' | 'shading' }
 /** The native dialog's exact source-versus-mesh assembler. Released CPU geometry (#10264) is read back first. */
@@ -22,6 +23,8 @@ export function produceNativeGlb(selectedModelId: string, selectedModel: { geome
   if (state.models.get(selectedModelId)?.isUnboundedStreaming || hasUnboundedStreamingModel(state.models)) {
     return Promise.reject(new Error(t(UNBOUNDED_READ_ONLY_REASON)));
   }
+  const store = selectedModelId === '__legacy__' ? state.ifcDataStore : state.models.get(selectedModelId)?.ifcDataStore;
+  if (store && hasAllFederatedLayersDisabled(store)) return Promise.reject(new Error(t('notices.export.allLayersDisabled')));
   const rendererModelIndex = modelIndices.assignedIndex(selectedModelId);
   const assertAsked = askedModel(selectedModelId);
   return withReleasedExportGeometry(

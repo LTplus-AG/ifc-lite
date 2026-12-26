@@ -469,6 +469,51 @@ describe('IFCX export with disabled federated layers (#15115)', () => {
     expect(deltaWall['bsi::ifc::prop::Tag']).toBe('W-BASE');
   });
 
+  it.each([
+    ['compose', 0], ['compose-indexing', 0], ['compose-merging', 0], ['compose', 100], ['entities', 0],
+  ] as const)('keeps the same inputs through a synchronous %s %i callback (#15115)', async (phase, percent) => {
+    const base = bytesOf(fullModelLayer({ 'bsi::ifc::prop::Tag': 'BASE' }));
+    const parsed = await parseFederatedIfcx([{ name: 'base.ifcx', buffer: base }]);
+    const a = bytesOf(overlayLayer(guid(20), { 'bsi::ifc::prop::Tag': 'A' }));
+    const b = bytesOf(ifcxDoc([
+      { path: guid(20), attributes: { 'bsi::ifc::prop::Tag': 'B' } },
+      { path: guid(30), attributes: { 'bsi::ifc::class': { code: 'IfcWall' } } },
+    ]));
+    let nested: ReturnType<typeof addIfcxOverlay> | undefined;
+    const first = await addIfcxOverlay(parsed, a, 'a.ifcx', {
+      onProgress(progress) {
+        if (progress.phase === phase && progress.percent === percent && !nested) {
+          nested = addIfcxOverlay(parsed, b, 'b.ifcx');
+        }
+      },
+    });
+    expect(nested).toBeDefined();
+    const second = await nested!;
+    const tag = (result: typeof first) => {
+      const store = buildIfcxDataStore(result, base);
+      const { content } = new Ifc5Exporter(store).export({ includeGeometry: false, onlyKnownProperties: false });
+      return nodeByPath(content, guid(20))?.attributes?.['bsi::ifc::prop::Tag'];
+    };
+    expect(tag(first)).toBe('A');
+    expect(first.fileSize).toBe(base.byteLength + a.byteLength);
+    expect(first.pathToId.has(guid(30))).toBe(false);
+    expect(first.compositionStats.layersUsed).toBe(2);
+    expect(tag(second)).toBe('B');
+    expect(second.pathToId.has(guid(30))).toBe(true);
+    expect(second.fileSize).toBe(first.fileSize + b.byteLength);
+  });
+
+  it('uses the selected layers for paths even if a callback disables the base (#15115)', async () => {
+    const parsed = await parseFederatedIfcx([{ name: 'base.ifcx', buffer: bytesOf(fullModelLayer({})) }]);
+    const stack = parsed.layerStack;
+    const base = stack.getLayers()[0];
+    const result = composeFederated(stack, { onProgress(phase, percent) {
+      if (phase === 'indexing' && percent === 100) stack.setLayerEnabled(base.id, false);
+    } });
+    expect(result.composed.has(guid(20))).toBe(true);
+    expect(composeFederated(stack).composed.size).toBe(0);
+  });
+
   it('concurrent addIfcxOverlay calls keep each result aligned with the layers it actually composed', async () => {
     const baseText = fullModelLayer({ 'bsi::ifc::prop::Tag': 'W-BASE', 'bsi::ifc::prop::Description': 'D0' });
     const oneText = overlayLayer(guid(20), { 'bsi::ifc::prop::Tag': 'W-ONE', 'bsi::ifc::prop::Description': 'D1' });

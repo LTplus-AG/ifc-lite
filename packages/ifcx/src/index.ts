@@ -23,7 +23,7 @@ import { parseIfcxJson } from './integer-json.js';
 // Federated composition imports
 import { LayerStack, createLayerStack } from './layer-stack.js';
 import { PathIndex } from './path-resolver.js';
-import { composeFederated } from './federated-composition.js';
+import { composeLayers, snapshotLayers } from './federated-composition.js';
 import type { AttributeOpinions } from './opinions.js';
 
 // Re-exported so the IFCX version constant can be imported from the package
@@ -252,15 +252,13 @@ export async function parseFederatedIfcx(
     throw new Error('At least one IFCX file is required');
   }
 
+  const inputs = files.map(({ buffer, name }) => ({ buffer, name }));
   options.onProgress?.({ phase: 'parse', percent: 0 });
 
   // Phase 1: Parse all files and build layer stack
   const layerStack = createLayerStack();
-  let totalSize = 0;
-
-  for (let i = 0; i < files.length; i++) {
-    const { buffer, name } = files[i];
-    totalSize += buffer.byteLength;
+  for (let i = 0; i < inputs.length; i++) {
+    const { buffer, name } = inputs[i];
 
     const text = safeUtf8Decode(new Uint8Array(buffer));
     let file: IfcxFile;
@@ -286,30 +284,24 @@ export async function parseFederatedIfcx(
 
     options.onProgress?.({
       phase: 'parse',
-      percent: Math.round(((i + 1) / files.length) * 100),
+      percent: Math.round(((i + 1) / inputs.length) * 100),
     });
   }
 
-  options.onProgress?.({ phase: 'compose', percent: 0 });
+  return composeAndFinalize(layerStack, startTime, options);
+}
 
-  // Phase 2: Compose federated layers
-  const compositionResult = composeFederated(layerStack, {
-    onProgress: (phase, percent) => {
-      options.onProgress?.({ phase: `compose-${phase}`, percent });
-    },
+function composeAndFinalize(layerStack: LayerStack, startTime: number, options: FederatedParseOptions) {
+  // Even the first progress callback can add another overlay synchronously.
+  const { layers, totalSize } = snapshotLayers(layerStack);
+  options.onProgress?.({ phase: 'compose', percent: 0 });
+  const result = composeLayers(layers, {
+    onProgress: (phase, percent) => options.onProgress?.({ phase: `compose-${phase}`, percent }),
     maxInheritDepth: options.maxInheritDepth,
     retainOpinions: options.retainOpinions,
   });
-
   options.onProgress?.({ phase: 'compose', percent: 100 });
-
-  return finalizeFederatedResult(
-    layerStack,
-    compositionResult,
-    totalSize,
-    startTime,
-    options
-  );
+  return finalizeFederatedResult(layerStack, layers, result, totalSize, startTime, options);
 }
 
 /**
@@ -352,30 +344,7 @@ export async function addIfcxOverlay(
     // Avoid round-tripping every layer buffer back through parseFederatedIfcx
     // (re-JSON.parsing all prior layers), which would make the k-th overlay
     // cost O(total bytes of all layers).
-    const startTime = performance.now();
-    options.onProgress?.({ phase: 'compose', percent: 0 });
-    const compositionResult = composeFederated(layerStack, {
-      onProgress: (phase, percent) => {
-        options.onProgress?.({ phase: `compose-${phase}`, percent });
-      },
-      maxInheritDepth: options.maxInheritDepth,
-      retainOpinions: options.retainOpinions,
-    });
-    options.onProgress?.({ phase: 'compose', percent: 100 });
-
-    // fileSize reflects the total bytes of every layer (matching parseFederatedIfcx).
-    let totalSize = 0;
-    for (const layer of layerStack.getLayers()) {
-      totalSize += layer.buffer.byteLength;
-    }
-
-    return await finalizeFederatedResult(
-      layerStack,
-      compositionResult,
-      totalSize,
-      startTime,
-      options
-    );
+    return await composeAndFinalize(layerStack, performance.now(), options);
   } catch (error) {
     layerStack.removeLayer(addedLayerId);
     throw error;

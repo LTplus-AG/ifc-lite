@@ -39,21 +39,20 @@ export async function composeIfcxViewerModel(
   onProgress?: (progress: { phase: string; percent: number }) => void,
   isCurrent?: () => boolean,
 ): Promise<ComposedIfcxPayload> {
+  // Own the input before the first await. The caller can replace or reuse
+  // its list during progress. buildIfcxDataStore retains the composed buffers.
+  const inputs = layers.map(({ buffer, name }) => ({ buffer: buffer.slice(0), name }));
   // Dynamic: keeps the IFCX parser and its imported-geometry kernel out of the eager chunks.
   const { parseFederatedIfcx } = await import('@ifc-lite/ifcx');
   const result = await withIfcxParamEvaluation(
-    (param) => parseFederatedIfcx(layers, { ...param, onProgress: ifcxLoadProgress(onProgress) }),
+    (param) => parseFederatedIfcx(inputs, { ...param, onProgress: ifcxLoadProgress(onProgress) }),
     { isCurrent },
   );
   // A stack may hold only overlays (a single overlay dropped on the Layers
   // panel); it still composes, so empty geometry is not an error here.
-  const payload = ifcxViewerPayload(result, layers[0].buffer, { allowEmptyGeometry: true });
+  const payload = ifcxViewerPayload(result, inputs[0].buffer, { allowEmptyGeometry: true });
   // getLayers() is strongest-first.
   const composed = result.layerStack.getLayers();
-  // Retained for re-composition when an overlay is added later.
-  Object.assign(payload.dataStore, {
-    _federatedBuffers: layers.map((b) => ({ buffer: b.buffer.slice(0), name: b.name })),
-  } satisfies Partial<IfcxDataStore>);
   return { ...payload, layerStack: [...composed].reverse().map((layer) => layerStackEntry(layer)) };
 }
 

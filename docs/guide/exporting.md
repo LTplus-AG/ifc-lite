@@ -1272,8 +1272,15 @@ own `HasPropertySets` property and quantity sets are omitted unless
 `onlyTreeEntities: false` is set (edited or explicitly isolated types are
 reported in `result.stats.leftOutElements`).
 
-A store opened from several IFCX layers with `parseFederatedIfcx` and
-`buildIfcxDataStore` keeps those layers, so export writes the strongest layer's
+Each federated parse or overlay addition captures its enabled layers before
+reporting progress. An overlay added from a progress callback belongs to the
+new result. The earlier result keeps its own tables and layer order. With all
+layers off, the viewer can still export newly created elements to JSON and
+IFCX. CSV and energy exports require STEP records, so they cannot use a
+layered model's original IFCX file.
+
+A store built with `parseFederatedIfcx` and `buildIfcxDataStore` keeps the
+composed layers, so export writes the strongest layer's
 root values, including a null that clears one. A Name the session clears is
 written as an empty string, so a reader does not take the old name from the
 tree, and a later export of that file keeps the empty Name. An empty legacy

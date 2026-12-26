@@ -21,8 +21,9 @@ import { useHasChangesToReview } from '@/hooks/useUnexportedChanges';
 import { useExtensionExporters } from '@/components/extensions/useExtensionExporters';
 import { useViewerStore } from '@/store';
 import { listIonExportModels } from '../export-model-selection';
-import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS } from '@/lib/export/native-policy';
+import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS, needsEnabledLayers } from '@/lib/export/native-policy';
 import { activeModelName, downloadBlob, downloadFile, downloadDataUrl, modelExportFilename } from '@/lib/export/download';
+import { LEGACY_MODEL_ID } from '@/lib/export/model-changes';
 import { hasAllFederatedLayersDisabled } from '@/lib/export/step-records-reason';
 import { capturePhotorealScreenshot, photorealActive } from '@/lib/photoreal/photoreal-host';
 import { toast } from '@/components/ui/toast';
@@ -109,16 +110,17 @@ export function useExportCommands(surface: ExportSurface) {
   const handleExportCSV = useCallback(async (type: CsvExportType) => {
     const state = useViewerStore.getState();
     const sourceStore = state.ifcDataStore;
-    if (!sourceStore || sourceStore.source.byteLength <= 0 || hasUnboundedStreamingModel(state.models)) return;
+    if (!sourceStore || hasUnboundedStreamingModel(state.models)) return;
+    if (hasAllFederatedLayersDisabled(sourceStore)) {
+      toast.error(t('notices.export.allLayersDisabled'));
+      return;
+    }
+    if (sourceStore.source.byteLength <= 0) return;
     try {
       const activeModelOnlyNote = activeModelExportNote(selectModelCount(state));
       const sourceName = activeModelName(state);
       const filename = modelExportFilename(sourceName, 'csv', CSV_SUFFIX[type]);
-      const mutationView = state.activeModelId ? state.getMutationView(state.activeModelId) : null;
-      if (hasAllFederatedLayersDisabled(sourceStore) && !(mutationView?.getNewEntities?.().length)) {
-        toast.error(t('notices.export.allLayersDisabled'));
-        return;
-      }
+      const mutationView = state.getMutationView(state.activeModelId ?? LEGACY_MODEL_ID);
       await recordActivity({ kind: 'export', title: CSV_ACTIVITY_TITLE[type],
         subject: `${sourceName}${activeModelOnlyNote}` }, async () => {
         // The model as edited, not the file as loaded (#5397).
@@ -146,7 +148,7 @@ export function useExportCommands(surface: ExportSurface) {
     try {
       const note = activeModelExportNote(selectModelCount(state));
       const filename = modelExportFilename(activeModelName(state), 'json', '_data');
-      const mutationView = state.activeModelId ? state.getMutationView(state.activeModelId) : null;
+      const mutationView = state.getMutationView(state.activeModelId ?? LEGACY_MODEL_ID);
       // One row builder for both JSON exports; the model as edited (#5249).
       const { buildCommandPaletteJsonEntities } = await import('../commandPaletteJsonExport');
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
@@ -199,6 +201,12 @@ export function useExportCommands(surface: ExportSurface) {
     else void handleScreenshot();
   }, [handleExportJSON, handleScreenshot]);
 
+  // CSV targets the active model. Dialogs can choose another model, so
+  // keep them available in mixed sessions and check the chosen source too.
+  const activeOff = !!ifcDataStore && hasAllFederatedLayersDisabled(ifcDataStore);
+  const allOff = models.size === 0 ? activeOff : [...models.values()].every(
+    model => model.ifcDataStore && hasAllFederatedLayersDisabled(model.ifcDataStore),
+  );
   const commands = useMemo<ResolvedExportCommand[]>(
     () => EXPORT_COMMANDS.filter(isExportCommandAvailable).map((command) => unboundedStreaming && command.id !== 'screenshot'
       ? { command, disabled: true, disabledReasonKey: UNBOUNDED_READ_ONLY_REASON }
@@ -206,6 +214,8 @@ export function useExportCommands(surface: ExportSurface) {
       ? { command, disabled: true, disabledReasonKey: RETAINED_SHAPE_ONLY_REASON }
       : retained && EXACT_ONLY_EXPORTS.has(command.id)
       ? { command, disabled: true, disabledReasonKey: RETAINED_EXACT_ONLY_REASON }
+      : (command.id === 'csv' ? activeOff : allOff && needsEnabledLayers(command.id))
+      ? { command, disabled: true, disabledReasonKey: 'notices.export.allLayersDisabled' }
       : command.id === 'ion'
       ? { command, disabled: !hasIonModel, disabledReasonKey: hasIonModel ? undefined : 'ionUpload.noModel' }
       : {
@@ -214,7 +224,7 @@ export function useExportCommands(surface: ExportSurface) {
           : command.requires === 'changes' ? !hasChanges
           : !canExport,
       }),
-    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, unboundedStreaming, hasIonModel],
+    [ifcDataStore, canExport, hasChanges, shapeOnly, retained, unboundedStreaming, hasIonModel, activeOff, allOff],
   );
 
   return {

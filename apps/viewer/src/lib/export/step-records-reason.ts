@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as t } from '@/i18n/registry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 
@@ -25,12 +26,24 @@ export function stepRecordsUnavailableReason(store: IfcDataStore): 'noRecords' |
 
 /** True only when `store` comes from a federated IFCX stack whose layers are all switched off. */
 export function hasAllFederatedLayersDisabled(store: Pick<IfcDataStore, 'schemaVersion' | 'sourceKind'>): boolean {
-  if (store.sourceKind === 'step' || store.schemaVersion !== 'IFC5') return false;
-  const layers = Reflect.get(store, '_federatedBuffers');
-  return Array.isArray(layers) && layers.length === 0;
+  return federatedLayerCount(store) === 0;
 }
 
-/** Refusal raised by viewer exports when all federated IFCX layers are off and nothing was created. */
+function federatedLayerCount(store: Pick<IfcDataStore, 'schemaVersion' | 'sourceKind'>): number | undefined {
+  if (store.sourceKind === 'step' || store.schemaVersion !== 'IFC5') return undefined;
+  const layers = Reflect.get(store, '_federatedBuffers');
+  return Array.isArray(layers) ? layers.length : undefined;
+}
+
+/** A retained IFCX base is never the composed model or a STEP file. Even
+ * with session-created rows, a STEP reader cannot write them from that base. */
+export function requireStepExportBytes(store: IfcDataStore): void {
+  const count = federatedLayerCount(store);
+  if (count === 0) throw createAllLayersDisabledError();
+  if (count !== undefined) throw new Error(t('notices.export.noStepSource'));
+}
+
+/** Refusal for exports that cannot write the model with every layer off. */
 export function createAllLayersDisabledError(): Error {
   const error = new Error('All layers are switched off. Switch on at least one layer to export.');
   error.name = 'AllLayersDisabledError';

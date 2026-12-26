@@ -735,3 +735,137 @@ test.describe('narrowest sidebar', () => {
     });
   }
 });
+
+/**
+ * Controls and texts of the shown panels that no scrolling brings into view (#14517). Every
+ * scroller moves its contents by what is left of its scroll range, and every box that clips must
+ * then still show them. Measured at the first and last 24 px, as a long text may exceed its
+ * scroller. Folded sections are opened first.
+ */
+function outOfReach(): { loaded: boolean; count: number; hidden: string[] } {
+  const roots = [...document.querySelectorAll<HTMLElement>('.panel-container, [data-detach-root]')]
+    .filter((el) => el.getBoundingClientRect().width > 0 && !el.parentElement?.closest('.panel-container, [data-detach-root]'));
+  const loaded = roots.length > 0 && !document.querySelector('[data-panel-loading], [data-chunk-error]');
+  const hidden: string[] = [];
+  let count = 0;
+  for (const root of roots) {
+    for (const section of root.querySelectorAll('details')) section.open = true;
+    for (const el of root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, h3, p, [role=switch], [role=tab]')) {
+      const rect = el.getBoundingClientRect();
+      if (rect.height < 4 || !el.checkVisibility({ visibilityProperty: true }) || el.closest('.sr-only, [aria-hidden=true]')) continue;
+      count++;
+      const strip = Math.min(rect.height, 24);
+      const short = Math.max(...[rect.top, rect.bottom - strip].map((start) => {
+        // Where scrolling can put the upper edge of this strip, inside every box so far.
+        let from = start;
+        let to = start;
+        for (let box = el.parentElement; box && box !== document.documentElement; box = box.parentElement) {
+          const { overflowY } = getComputedStyle(box);
+          if (overflowY === 'visible') continue;
+          if (overflowY === 'auto' || overflowY === 'scroll') {
+            from -= box.scrollHeight - box.clientHeight - box.scrollTop;
+            to += box.scrollTop;
+          }
+          const clip = box.getBoundingClientRect();
+          from = Math.max(from, clip.top);
+          to = Math.min(to, clip.bottom - strip);
+          if (from - to > 2) return from - to;
+        }
+        return Math.max(from, 0) - Math.min(to, innerHeight - strip);
+      }));
+      if (short > 2) {
+        const name = (el.getAttribute('aria-label') || el.innerText || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
+        hidden.push(`${name} (${Math.round(short)} px short)`);
+      }
+    }
+  }
+  return { loaded, count, hidden };
+}
+
+/** Out-of-reach contents once two readings in a row agree. */
+async function reachProblems(page: Page, where: string): Promise<string[]> {
+  let before = '';
+  for (let i = 0; i < 30; i++) {
+    const reading = await page.evaluate(outOfReach);
+    const now = JSON.stringify(reading);
+    if (reading.loaded && reading.count > 0 && now === before) {
+      return reading.hidden.length > 0 ? [`${where}: out of reach: ${reading.hidden.join(', ')}`] : [];
+    }
+    before = now;
+    await page.waitForTimeout(300);
+  }
+  return [`${where}: the panel did not load or settle`];
+}
+
+test.describe('low window', () => {
+  test('a control counts as in reach only where scrolling can bring it into view', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 620 });
+    const button = (name: string) => `<button style="display:block;height:24px">${name}</button>`;
+    const scroller = (height: number, name: string) =>
+      `<div style="height:${height}px;overflow-y:auto">${button(`${name} first`)}<div style="height:900px"></div>${button(`${name} last`)}</div>`;
+    const panel = (top: number, overflow: string, content: string) =>
+      `<div class="panel-container" style="position:absolute;top:${top}px;width:300px;height:200px;overflow-y:${overflow}">${content}</div>`;
+    await page.setContent(
+      panel(0, 'hidden', scroller(200, 'whole scroller'))
+      + panel(200, 'hidden', scroller(400, 'cut scroller'))
+      + panel(400, 'auto', scroller(400, 'nested scroller')),
+    );
+    expect((await page.evaluate(outOfReach)).hidden).toEqual(['cut scroller last (200 px short)']);
+  });
+
+  for (const { name, height, split } of [
+    { name: '1280x620', height: 620, split: false },
+    { name: 'lower half of a split sidebar at 1280x720', height: 720, split: true },
+  ]) {
+    test(`every panel can be scrolled to its last control, ${name} (#14517)`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height });
+      await page.addInitScript(() => localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged'));
+      await page.goto('/?model=/samples/building-architecture.ifc');
+      await page.waitForFunction(() => {
+        const state = globalThis.__ifc_lite_viewer_store__?.getState();
+        return Boolean(state && state.models.size > 0 && !state.loading);
+      }, null, { timeout: 120_000 });
+      const show = (id: WorkspacePanelId) => page.evaluate(({ panel, below }) => {
+        const store = globalThis.__ifc_lite_viewer_store__.getState();
+        store.showWorkspacePanel(below ? (panel === 'lens' ? 'zones' : 'lens') : panel);
+        if (below) store.setSidebarSecondaryPanel(panel);
+      }, { panel: id, below: split });
+
+      const problems: string[] = [];
+      // Properties gets its own scroller and test in #15095; Hierarchy is not a sidebar panel.
+      // The bottom strip stays open once shown, which leaves the panels after it about 180 px.
+      for (const { id } of WORKSPACE_PANELS.filter((panel) => panel.id !== 'properties' && (panel.region === 'side' || (!split && panel.region === 'bottom')))) {
+        await show(id);
+        // The assistant beside the script loads after the editor.
+        if (id === 'script') await expect(page.locator('[data-chat-messages]')).toBeVisible({ timeout: 20_000 });
+        problems.push(...await reachProblems(page, id));
+      }
+
+      // With a result, each section of the Clash panel opens above the list and leaves room for it.
+      await show('clash');
+      await page.evaluate(() => {
+        const clashes = Array.from({ length: 30 }, (_, i) => ({
+          id: `c${i}`, rule: 'hard-clash', status: 'hard' as const, severity: 'major' as const, distance: -0.05,
+          a: { key: `a${i}`, ref: 1, model: 'm', tag: 'IfcWall' }, b: { key: `b${i}`, ref: 2, model: 'm', tag: 'IfcColumn' },
+          point: [0, 0, 0] as [number, number, number],
+          bounds: { min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number] },
+        }));
+        globalThis.__ifc_lite_viewer_store__.getState().setClashResult({
+          clashes, rulesRun: [{ id: 'hard-clash', name: 'Hard', a: 'IfcWall', b: 'IfcColumn', mode: 'hard' }],
+          summary: { total: 30, byRule: { 'hard-clash': 30 }, byTypePair: {}, bySeverity: { critical: 0, major: 30, minor: 0, info: 0 } },
+          settings: { tolerance: 0.002, excludeVoidsAndHosts: true },
+        });
+      });
+      const sections = page.locator('[data-clash-section-strip] button[aria-controls]');
+      await expect(sections).toHaveCount(3);
+      for (const section of ['detection', 'quality', 'filters']) {
+        await page.locator(`[aria-controls="clash-section-${section}"]`).evaluate((button: HTMLElement) => button.click());
+        await expect(page.locator(`#clash-section-${section}`)).toBeVisible();
+        problems.push(...await reachProblems(page, `clash result, ${section} open`));
+        const listHeight = await page.locator('[data-tour="clash-results"]').evaluate((list) => list.clientHeight);
+        if (listHeight < 128) problems.push(`clash result, ${section} open: ${listHeight} px left for the list`);
+      }
+      expect(problems).toEqual([]);
+    });
+  }
+});

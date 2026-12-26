@@ -28,7 +28,7 @@ export type CsvWorkerResponse =
   /** `verdict`: the export itself refused, so another thread would answer the same. */
   | { type: 'error'; error: unknown; verdict: boolean };
 
-/** One export on this thread. `onReady` is called once the engine has started. */
+/** One export on this thread. `onReady` is called once the engine has started, and stops the export if it throws. */
 export async function runCsvJob(job: CsvJob, createProcessor: () => CsvProcessor, onReady?: () => void): Promise<string> {
   const gp = createProcessor();
   try {

@@ -212,23 +212,73 @@ describe('CSV export without a working worker (#15259)', () => {
   });
 });
 
-it('the worker script writes the same text as this thread, for every table (#15259)', async (t) => {
+describe('a cancelled CSV export (#15259)', () => {
+  const start = (main: ReturnType<typeof engine>, bytes = new Uint8Array(LARGE)) => {
+    const cancel = new AbortController();
+    return { cancel, run: exportCsvFromBytes(bytes, 'entities', { signal: cancel.signal }, main.create) };
+  };
+  const reason = new DOMException('stopped', 'AbortError');
+
+  it('ends its worker at once, and nothing starts later', async (t) => {
+    spawned = [];
+    setWorker(QuietWorker);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const main = page(), { cancel, run } = start(main);
+    const worker = spawned[0], { onerror } = worker;
+    cancel.abort(reason);
+    assert.equal(worker.terminated, 1);
+    onerror?.(new Event('error'));
+    t.mock.timers.tick(10 * 60_000);
+    await assert.rejects(run, reason);
+    assert.equal(worker.terminated, 1);
+    assert.equal(main.calls.created, 0);
+  });
+
+  it('does not run on this thread when the worker failed just before', async (t) => {
+    spawned = [];
+    setWorker(QuietWorker);
+    const warn = t.mock.method(console, 'warn', () => {});
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const main = page(), { cancel, run } = start(main);
+    t.mock.timers.tick(60_000 + LARGE / 1_000);
+    cancel.abort(reason);
+    await assert.rejects(run, reason);
+    assert.deepEqual([main.calls.created, spawned[0].terminated, warn.mock.callCount()], [0, 1, 0]);
+  });
+
+  it('starts neither a worker nor an engine when it was cancelled before', async () => {
+    spawned = [];
+    setWorker(QuietWorker);
+    for (const size of [LARGE, 10]) {
+      const main = page();
+      await assert.rejects(exportCsvFromBytes(new Uint8Array(size), 'entities', { signal: AbortSignal.abort(reason) }, main.create), reason);
+      assert.deepEqual([main.calls.created, spawned.length], [0, 0]);
+    }
+  });
+
+  it('stops before the export when it is cancelled while the engine of this thread starts', async () => {
+    let cancelNow = () => {};
+    const main = engine(() => encode('page'), async () => cancelNow());
+    const cancel = new AbortController();
+    cancelNow = () => cancel.abort(reason);
+    await assert.rejects(exportCsvFromBytes(new Uint8Array(10), 'entities', { signal: cancel.signal }, main.create), reason);
+    assert.deepEqual(main.calls, { created: 1, exported: 0, disposed: 1 });
+  });
+});
+
+it('the worker script writes the text of the engine, for every table (#15259)', async (t) => {
   if (!clashWorkerWasmBuilt()) { t.skip('wasm not built: run `pnpm build:wasm:fetch`'); return; }
   const file = await readFile(new URL('../../../public/samples/infra-bridge.ifc', import.meta.url));
   const plain = new Uint8Array(file);
   const shared = new Uint8Array(new SharedArrayBuffer(file.length));
   shared.set(file);
-  const here = await import('@ifc-lite/geometry');
-  const direct = (mode: CsvMode, includeProperties: boolean) => {
-    setWorker(undefined);
-    return exportCsvFromBytes(plain, mode, { includeProperties }, () => {
-      const gp = new here.GeometryProcessor();
-      return { init: () => gp.init(), exportCsv: (...args) => gp.exportCsv(...args), dispose: () => gp.dispose() };
-    });
-  };
+  const { GeometryProcessor } = await import('@ifc-lite/geometry');
   const jobs = MODES.flatMap((mode) => [false, true].map((props) => ({ mode, props })));
-  const expected: string[] = [];
-  for (const { mode, props } of jobs) expected.push(await direct(mode, props));
+  // Straight from the engine, without any code of the export helper.
+  const gp = new GeometryProcessor();
+  await gp.init();
+  const expected = jobs.map(({ mode, props }) => new TextDecoder().decode(gp.exportCsv(plain, mode, ',', props)!));
+  gp.dispose();
   assert.ok(expected.every((csv) => csv.length > 20));
 
   const sent: string[] = [];

@@ -27,7 +27,8 @@ export function orderedWallJoinCandidates(
   store: IfcDataStore, view: MutablePropertyView | null | undefined,
   walls: ReadonlySet<number> | undefined, reader: AnchorEntityReader, type = TYPE,
 ): Iterable<number> {
-  if (!walls) return reader.ids(type);
+  // The STEP inverse index is absent on a reconstructed room.
+  if (!walls || store.sharedFile) return reader.ids(type);
   if (view && (typeof view.getNewEntityCreationOrder !== 'function'
     || typeof view.getNewEntitiesReferencing !== 'function'
     || typeof view.getAttributeOverrideReferenceCandidates !== 'function')) return reader.ids(type);

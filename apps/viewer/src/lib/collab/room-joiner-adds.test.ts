@@ -919,7 +919,11 @@ describe('the records of the file in a room (#14903)', () => {
       const other = collab.createCollabDoc(), wallPath = roomPath(existing);
       const receive = () => roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(other));
       const send = () => roomYjs.applyUpdate(other, roomYjs.encodeStateAsUpdate(room.doc));
-      const move = () => collab.setEntityPlacement(other, wallPath, { location: [2, 0, 0] });
+      const move = () => other.transact(() => {
+        // Like placementToMoveFrom, establish where a meshless wall started.
+        collab.setPlacementBaseline(other, wallPath, { location: [0, 0, 0] });
+        collab.setEntityPlacement(other, wallPath, { location: [2, 0, 0] });
+      });
       const remove = () => { noteDeletedRoomEntity(other, wallPath); collab.deleteEntity(other, wallPath); };
       send();
       if (order === 'move first') { move(); receive(); await room.rebuilt(); }

@@ -20,6 +20,7 @@ import type { CollabSession } from '@ifc-lite/collab';
 import { StepExporter } from '@ifc-lite/export';
 import { deleteRemoteOverlayEntity } from '@/lib/collab/remote-entity-delete.js';
 import { hostedWarnings } from '@/lib/collab/room-hosted.js';
+import { collabAttemptApis } from '@/lib/collab/session-attempt.js';
 import { placementIntoSource } from '@/lib/collab/placement-into-file.js';
 import { StoreEditor, MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
@@ -71,7 +72,7 @@ export function person(doc: RoomDoc, blobs: collab.BlobStore) {
 /** The owner's model on their own computer; `follow` gives it what others did in the room since. */
 function ownerModel(own: IfcDataStore, owners: RoomDoc) {
   const view = new MutablePropertyView(own.properties, 'owner'), refused: string[] = [], refuse = (reason: string) => { refused.push(reason); };
-  attachRemoteApply(collab as unknown as Parameters<typeof attachRemoteApply>[0], fakeSession(owners), () => ({ modelId: 'owner', store: own }), {
+  attachRemoteApply(collabAttemptApis(collab).doc, fakeSession(owners), () => ({ modelId: 'owner', store: own }), {
     isLocallyDeleted: () => false, onRejectedWrite: refuse,
     onProperty: (_model, id, pset, prop, value, type, dataType) => { view.setProperty(id, pset, prop, value, type, undefined, false, dataType); },
     onPropertyDelete: (_model, id, pset, prop) => { view.deleteProperty(id, pset, prop); },

@@ -84,7 +84,12 @@ export class RoomHosts {
   refresh(changes: Iterable<string> = []) {
     for (const path of changes) this.read(path, this.entities.get(path));
     const before = this.held, held = new Map<string, WallDependency>();
-    for (const [path, host] of this.records) if (!usable(this.entities, host)) held.set(path, host);
+    const checked = new Map<string, boolean>();
+    for (const [path, host] of this.records) {
+      let valid = checked.get(host.product);
+      if (valid === undefined) checked.set(host.product, valid = usable(this.entities, host));
+      if (!valid) held.set(path, host);
+    }
     this.held = held;
     const hidden = [...held.keys()].filter(path => !before.has(path));
     const restored = [...before.keys()].filter(path => !held.has(path) && this.entities.has(path));
@@ -95,12 +100,12 @@ export class RoomHosts {
    * so that restoring the wall can replay even a concurrent insertion. */
   changes(
     keys: ReadonlyMap<string, { action: 'add' | 'delete' | 'update' }>,
-    local: boolean, resolve: RoomEntityResolver, notify: (warning: string) => void,
+    local: boolean, resolve: RoomEntityResolver,
   ) {
     const { hidden, held, restored } = this.refresh(keys.keys());
     const result = new Map(local ? [] : keys);
     for (const path of held.keys()) result.delete(path);
-    const stores = new Set<IfcDataStore>();
+    const stores = new Set<IfcDataStore>(), warnings: string[] = [];
     for (const path of hidden) {
       const hit = resolve(path);
       if (!hit) continue;
@@ -115,9 +120,9 @@ export class RoomHosts {
     }
     for (const store of stores) {
       this.remember(store, path => resolve(path)?.store === store);
-      for (const message of hostedWarnings(store)) notify(message);
+      warnings.push(...hostedWarnings(store));
     }
-    return result;
+    return { changes: result, warnings };
   }
 
   remember(store: IfcDataStore, matches: (path: string) => boolean) {

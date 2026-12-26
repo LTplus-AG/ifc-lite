@@ -11,6 +11,7 @@
  * `docs/architecture/collaboration.md`.
  */
 
+import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import type { StateCreator } from 'zustand';
 // IMPORTANT: only *type* imports from '@ifc-lite/collab' at module scope so the
 // heavy collab runtime stays code-split out of the main bundle.
@@ -18,7 +19,6 @@ import type { LocalPlacement, ModelSlotRef, UserIdentity } from '@ifc-lite/colla
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '../index.js';
 import { loadOrCreateIdentity } from '@/lib/collab/identity';
-import { pathForEntity } from '@/lib/collab/entity-paths';
 import {
   roomEntityTargetForPath,
   roomMutationViewFor,
@@ -119,6 +119,9 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     }
 
     if (!current()) return;
+    // Record only visibility changes made by this observer. Undo must leave
+    // anything hidden by the person before the deletion hidden.
+    const hiddenByRoom = new Map<string, number>();
     const rejectRemoteWrite = (rejected: string) => {
       console.warn('[collab] rejected remote write:', rejected);
       set({ collabGeometryNotice: translate('notices.collab.editNotApplied', { reason: rejected }) });
@@ -137,7 +140,15 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       onEntityCreate: ({ modelId, store }, entityPath, ifcClass, attributes, sourceExpressId) => {
         const view = roomMutationViewFor(get(), modelId);
         const write = view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes, rejectRemoteWrite, sourceExpressId);
-        return write ? () => { write(); set((s) => ({ mutationVersion: s.mutationVersion + 1 })); } : null;
+        return write ? () => {
+          write();
+          const previous = hiddenByRoom.get(entityPath);
+          if (previous !== undefined && entityForPath(store, entityPath) !== null) {
+            get().showEntity(previous);
+            hiddenByRoom.delete(entityPath);
+          }
+          set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
+        } : null;
       },
       onProperty: (modelId, entityId, pset, prop, value, type, dataType) => {
         const view = roomMutationViewFor(get(), modelId);
@@ -173,8 +184,10 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       onEntityDelete: (modelId, entityId) => {
         const store = roomStoreFor(get(), modelId);
         if (!store) return;
+        const path = pathForEntity(store, entityId);
         if (!rt.deleteRemoteOverlayEntity(store, roomMutationViewFor(get(), modelId), entityId)) return;
         const globalId = toGlobalIdFromModels(get().models, modelId, entityId);
+        if (path && !get().hiddenEntities.has(globalId)) hiddenByRoom.set(path, globalId);
         get().hideEntities([globalId]);
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));

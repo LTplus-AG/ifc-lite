@@ -285,32 +285,36 @@ export function attachRemoteApply(
     const root = events.find(event => !event.path.length);
     if (root || events.some(event => event.path[1] === 'attributes' &&
       ['bsi::ifc::prop::Representation', 'bsi::ifc::prop::ObjectPlacement', 'bsi::ifc::class'].some(key => event.changes.keys.has(key)))) {
-        const changes = hosts.changes(root?.changes.keys ?? new Map(), txn.local, resolve, handlers.onRejectedWrite);
-        const fill: Array<[string, () => void, { modelId: string; store: IfcDataStore }]> = [];
-        const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
-        const skipped = new Set<string>();
-        for (const [entityPath, change] of changes) {
-          const hit = resolve(entityPath);
-          if (!hit) continue;
-          if (change.action === 'add' && handlers.onEntityCreate) {
-            attemptNewElement(handlers, entityPath, () => {
-              const definition = remoteEntityDefinition(entities.get(entityPath));
-              if (!definition) { skipped.add(entityPath); return; }
-              if (!isInstantiable(definition.ifcClass)) { skipped.add(definition.ifcClass); return; }
-              const write = handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
-                definition.attributes, definition.sourceExpressId);
-              if (write) fill.push([entityPath, write, hit]);
-            });
-            continue;
-          }
-          if (change.action !== 'delete' || !handlers.onEntityDelete) continue;
-          const id = entityForPath(hit.store, entityPath);
-          if (id !== null) handlers.onEntityDelete(hit.modelId, id);
+      const { changes, warnings } = hosts.changes(root?.changes.keys ?? new Map(), txn.local, resolve);
+      const fill: Array<[string, () => void, { modelId: string; store: IfcDataStore }]> = [];
+      const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
+      const skipped = new Set<string>();
+      for (const [entityPath, change] of changes) {
+        const hit = resolve(entityPath);
+        if (!hit) continue;
+        if (change.action === 'add' && handlers.onEntityCreate) {
+          attemptNewElement(handlers, entityPath, () => {
+            const definition = remoteEntityDefinition(entities.get(entityPath));
+            if (!definition) { skipped.add(entityPath); return; }
+            if (!isInstantiable(definition.ifcClass)) { skipped.add(definition.ifcClass); return; }
+            // A recreated wall carries its room transform, which has no STEP slot.
+            delete definition.attributes[api.XFORMOP_KEY];
+            const write = handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
+              definition.attributes, definition.sourceExpressId);
+            if (write) fill.push([entityPath, write, hit]);
+          });
+          continue;
         }
-        for (const [entityPath, write, hit] of fill) {
-          attemptNewElement(handlers, entityPath, () => { write(); created.push([entityPath, hit]); });
-        }
-        applyCreatedEntityData(entities, created, handlers, skipped);
+        if (change.action !== 'delete' || !handlers.onEntityDelete) continue;
+        const id = entityForPath(hit.store, entityPath);
+        if (id !== null) handlers.onEntityDelete(hit.modelId, id);
+      }
+      for (const [entityPath, write, hit] of fill) {
+        attemptNewElement(handlers, entityPath, () => { write(); created.push([entityPath, hit]); });
+      }
+      applyCreatedEntityData(entities, created, handlers, skipped);
+      // A delete can itself notify about Undo history. Keep the omitted products visible.
+      if (warnings.length) handlers.onRejectedWrite(warnings.join('\n'));
     }
     if (txn.local) return;
     for (const ev of events) {

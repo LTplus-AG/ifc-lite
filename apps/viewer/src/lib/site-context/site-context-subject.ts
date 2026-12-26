@@ -16,7 +16,7 @@
  * closer than element placements, which miss everything but the origins.
  */
 
-import type { PropertySet } from '@ifc-lite/data';
+import { iterateEffectiveEntities, type PropertySet } from '@ifc-lite/data';
 import { localViewerToProjected, type MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -61,8 +61,7 @@ export function modelEgid(
   const rawRecordEdits = view ? hasRawPropertyRecordChanges(view) : false;
   let readSource: ((id: number) => PropertySet[]) | null = null;
   const checkedSourceSets = new Set<PropertySet>();
-  for (const building of dataStore.getEntitiesByType('IfcBuilding')) {
-    if (view?.isDeleted(building.expressId)) continue;
+  for (const building of iterateEffectiveEntities(dataStore, view, ['IfcBuilding'])) {
     const useSourceCache = !view || (!rawRecordEdits && !view.hasChanges(building.expressId));
     const sets = useSourceCache
       ? (readSource ??= createPerPsetPropertyReader(dataStore))(building.expressId)

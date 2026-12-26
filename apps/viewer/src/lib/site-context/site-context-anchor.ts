@@ -137,13 +137,29 @@ export interface SiteContextAnchorInputs {
     rotations: ReadonlyMap<string, ModelRotation>;
     alignment: boolean | undefined;
   };
-  // EGID edits can switch the subject between a building ID and a footprint
-  // without changing any shapes. Revisions are local to one view.
-  view: ReturnType<ViewerState['getMutationView']>;
-  mutationRevision: number;
+  egid: string | undefined;
+  shapeRevision: number;
+  shapeView: ReturnType<ViewerState['getMutationView']>;
   geometry: FederatedModel['geometryResult'] | undefined;
   data: FederatedModel['ifcDataStore'] | undefined;
   placement: string;
+}
+
+// The same check runs after every await and on render. Decode building sets once
+// per edit, but only invalidate the lookup when the resulting EGID changes.
+type EditView = ReturnType<ViewerState['getMutationView']>;
+const buildingIds = new WeakMap<NonNullable<FederatedModel['ifcDataStore']>, {
+  view: EditView; revision: number; egid: string | undefined;
+}>();
+
+function currentEgid(store: SiteContextAnchorInputs['data'], view: EditView): string | undefined {
+  if (!store) return undefined;
+  const revision = view?.getMutationRevision() ?? 0;
+  const previous = buildingIds.get(store);
+  if (previous && previous.view === view && previous.revision === revision) return previous.egid;
+  const egid = modelEgid(store, view);
+  buildingIds.set(store, { view, revision, egid });
+  return egid;
 }
 
 /** Immutable store inputs plus placement values, including the federation reference's mutations. */
@@ -151,13 +167,23 @@ export function captureSiteContextAnchorInputs(modelId: string): SiteContextAnch
   const state = useViewerStore.getState();
   const model = state.models.get(modelId);
   const view = state.getMutationView(modelId);
+  const shapeRevision = view?.getShapeRevision() ?? 0;
+  const reference = findReferenceSpatialModel();
+  const own = model ? modelPlacement(model) : null;
   return {
     modelId, models: state.models, mutations: state.georefMutations, override: state.anchorModelIdOverride,
     hasModel: model !== undefined,
     workspacePlacement: placementSnapshot(state, [modelId], false),
-    view, mutationRevision: view?.getMutationRevision() ?? 0,
+    egid: own?.frame && own.own ? currentEgid(model?.ifcDataStore, view) : undefined,
+    // Creating a view on the first label/property edit changes no geometry.
+    // Once shapes change, revision numbers are local to that particular view.
+    shapeRevision, shapeView: shapeRevision ? view : null,
     geometry: model?.geometryResult, data: model?.ifcDataStore,
-    placement: JSON.stringify({ own: model ? modelPlacement(model) : null, reference: findReferenceSpatialModel() }),
+    placement: JSON.stringify({
+      own, reference, unplaced: model && !own?.own ? unplacedReason(model) : undefined,
+      ownEdits: state.georefMutations.get(modelId),
+      referenceEdits: reference && state.georefMutations.get(reference.modelId),
+    }),
   };
 }
 
@@ -172,9 +198,8 @@ export function siteContextAnchorInputsCurrent(inputs: SiteContextAnchorInputs):
   const placementCurrent = inputs.hasModel
     ? now.hasModel && placementSnapshotIsCurrent(inputs.workspacePlacement, state)
     : !now.hasModel && inputs.workspacePlacement.frame === now.workspacePlacement.frame;
-  return inputs.mutations === now.mutations && inputs.override === now.override
-    && placementCurrent
-    && inputs.view === now.view && inputs.mutationRevision === now.mutationRevision
+  return placementCurrent && inputs.egid === now.egid
+    && inputs.shapeView === now.shapeView && inputs.shapeRevision === now.shapeRevision
     && inputs.geometry === now.geometry && inputs.data === now.data && inputs.placement === now.placement;
 }
 
@@ -258,7 +283,7 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
   if (declaredOther) return { ok: false, reason: 'height-datum', detail: declaredOther };
   // LN02 is assumed for an IFC model that states no datum; for any other format nothing is assumed.
   if (!verticalDeclared(heights) && heights.sourceMetadata?.format !== 'ifc') return { ok: false, reason: 'height-unknown' };
-  const egid = modelEgid(model.ifcDataStore, inputs.view);
+  const { egid } = inputs;
   let footprint: Array<{ x: number; y: number }> | null = null;
   if (!egid) {
     let ring: Array<[number, number]> | null;

@@ -49,7 +49,7 @@ test('nothing is said in flight, however long the visitor waited before it began
     FILES.set(STOPS[1].id, 30_000);
     const { engine, frame, seen, close } = start(1);
     let first = 0;
-    for (; !first; await pass(frame, 20)) if (engine.state.scaleDenominator !== 1 && Reflect.get(engine, 'opened')) first = driver.now;
+    for (let i = 0; i < 500 && !first; i += 1, await pass(frame, 20)) if (engine.state.scaleDenominator !== 1 && Reflect.get(engine, 'opened')) first = driver.now;
     await pass(frame, waited);
     // Its first pictures take long: whatever was due by then is due now.
     void engine.flyTo(2);
@@ -65,7 +65,7 @@ test('nothing is said in flight, however long the visitor waited before it began
 test('under the index nothing is said, and it is still said once the picture is back', async () => {
   FILES.set(STOPS[1].id, 30_000);
   const { engine, coming, frame, seen, said, close } = start(1);
-  while (!Reflect.get(engine, 'opened')) await pass(frame, 20);
+  for (let i = 0; i < 500 && !Reflect.get(engine, 'opened'); i += 1) await pass(frame, 20);
   await pass(frame, 500);
   // As the page does it. A picture that was already asked for may still come.
   engine.setCovered(true);
@@ -85,7 +85,8 @@ test('a flight that begins in the last moment of the second is asked about, thou
   // The lines never come, so the engine sleeps until somebody does something.
   engine.setMode('mesh');
   const due = (): boolean => Reflect.get(coming, 'look') !== undefined;
-  while (!due()) await pass(() => { if (!due()) frame(); }, 20);
+  for (let i = 0; i < 200 && !due(); i += 1) await pass(() => { if (!due()) frame(); }, 20);
+  assert.ok(due(), 'nothing was about to be said');
   assert.equal(Reflect.get(engine, 'queued'), 0, 'the engine is awake, so this tells nothing');
   void engine.flyTo(3);
   await pass(frame, 500);

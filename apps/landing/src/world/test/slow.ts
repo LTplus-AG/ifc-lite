@@ -53,7 +53,7 @@ const level = (id: string) => async (): Promise<{ load(context: LevelContext): P
     };
   },
 });
-withoutVite(STOPS.map(({ id }) => `${id}/plate.avif`), Object.fromEntries(STOPS.map(({ id }) => [id, level(id)])));
+withoutVite(STOPS.flatMap(({ id }) => ['', '-s', '-p', '-p-s'].map((kind) => `${id}/plate${kind}.avif`)), Object.fromEntries(STOPS.map(({ id }) => [id, level(id)])));
 export const { Engine } = await import('../engine.js');
 
 export const driver = {
@@ -83,6 +83,8 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
   const each = (scene: Object3D, visit: (mesh: Mesh, material: Material) => void, all: 'traverse' | 'traverseVisible'): void =>
     scene[all]((object) => { if (object instanceof Mesh) for (const material of [object.material].flat()) visit(object, material); });
   let busy = 0;
+  /** Which card this is, counted from the first. A browser calls every shader of one that is gone ready. */
+  let card = 0;
   const draw = renderer.render.bind(renderer);
   // Where the browser cannot be asked, any question about a shader stands still until it is done.
   const getProgramParameter = ({ at }: { at: number }): boolean => { driver.now = Math.max(driver.now, at); return true; };
@@ -108,8 +110,8 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
         together.push([...ready.values()].filter((at) => at > driver.now).length + 1);
         const at = never(nameOf(material), Object.keys(mesh.geometry.attributes)) ? Infinity : busy;
         ready.set(key, at);
-        const { mute } = driver;
-        book.currentProgram = { isReady: () => mute || driver.now >= (ready.get(key) ?? Infinity), program: { at } };
+        const [{ mute }, its] = [driver, card];
+        book.currentProgram = { isReady: () => mute || its !== card || driver.now >= (ready.get(key) ?? Infinity), program: { at } };
         book.programs.set(key, book.currentProgram);
       }, 'traverse');
       return new Set();
@@ -128,11 +130,12 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
       draw(scene, camera);
     },
   });
-  return { early, drawn, handed, firsts, together, forget: () => { ready.clear(); books.clear(); used.clear(); } };
+  return { early, drawn, handed, firsts, together, forget: () => { card += 1; busy = 0; ready.clear(); books.clear(); used.clear(); } };
 }
 
 const failures = { warn: mock.fn(), error: mock.fn() };
-beforeEach(() => {
+/** Sets everything back. For a test of many visits it is there by name. */
+export function beforeVisit(): void {
   FILES.clear();
   PAINTS.clear();
   GONE.clear();
@@ -144,19 +147,23 @@ beforeEach(() => {
   driver.fades = false;
   driver.now = 1000;
   mock.timers.enable({ apis: ['setTimeout'] });
-  mock.method(performance, 'now', () => driver.now);
+  // Not a mock: those keep every call, and this one is called some hundred thousand times.
+  performance.now = () => driver.now;
   mock.method(console, 'warn', failures.warn);
   mock.method(console, 'error', failures.error);
   globalThis.fetch = async () => new Response('a still');
-});
-afterEach(() => {
+}
+beforeEach(beforeVisit);
+export function afterVisit(): void {
   mock.timers.reset();
   mock.restoreAll();
+  Reflect.deleteProperty(performance, 'now');
   const broken = failures.error.mock.calls.map((call) => String(call.arguments)).filter((said) => said.includes('a frame broke'));
   failures.warn.mock.resetCalls();
   failures.error.mock.resetCalls();
   assert.deepEqual(broken, []);
-});
+}
+afterEach(afterVisit);
 
 /** Lets time go by, a frame every 20 milliseconds or whatever `gap` says. */
 export async function pass(frame: () => void, milliseconds: number, each: () => void = () => undefined, gap = 20): Promise<void> {

@@ -16,7 +16,7 @@ const original: {
   sources: Record<string, string[]>;
   cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; ownerTypeSlot?: string; keepGuids: string[]; keepRecords?: string[];
     noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; replaySavedPayload?: boolean; visibilityRoots?: number[]; newEntities?: NewEntity[];
-    expectedPeer?: string[]; ownedSourceAtoms?: string[]; sdkMemberDelete?: boolean; expectedSession?: { owner: number; ownerKind: 'type' | 'occurrence'; sets: Record<string, string>[]; setNames?: string[] } }[];
+    expectedPeer?: string[]; ownedSourceAtoms?: string[]; sdkMemberDelete?: boolean; checkLiveSession?: boolean; sdkJournal?: boolean; expectedSession?: { owner: number; ownerKind: 'type' | 'occurrence'; sets: Record<string, string>[]; setNames?: string[] } }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
 
 const chronological: Pick<typeof original, 'sources' | 'cases'> =
@@ -65,7 +65,10 @@ describe('empty source set ownership (#15105)', () => {
           const entity = test.newEntities?.find(body => body.expressId === row.entityId);
           if (!entity) throw new Error(`No fixture payload for entity #${row.entityId}`);
           view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from, index) }));
-          expect(view.createEntity(entity.type, entity.attributes).expressId).toBe(entity.expressId);
+          const created = view.createEntity(entity.type, entity.attributes);
+          expect(created.expressId).toBe(entity.expressId);
+          // The raw model journal must identify the same creation as the SDK's saved body.
+          if (created.creationId) row.id = created.creationId;
           from = index + 1;
         }
         view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from) }));
@@ -78,7 +81,7 @@ describe('empty source set ownership (#15105)', () => {
         expect.soft(view.getMutations().some(row => row.type === 'DELETE_PROPERTY' && row.propName === 'Reference'),
           'SDK recorded the restored member deletion').toBe(true);
       }
-      if (test.expectedSession && !test.sdkMemberDelete) {
+      if (test.expectedSession && !test.sdkMemberDelete && !test.sdkJournal) {
         // The ownership model exercises the original journal, including explicit member deletes.
         // The current view can otherwise discard a delete of a member hidden by its name mask.
         view.getMutations = (since = 0) => mutations.slice(since) as Mutation[];
@@ -92,7 +95,9 @@ describe('empty source set ownership (#15105)', () => {
           .filter(set => setNames || set.name === 'P')
           .map(set => JSON.stringify([set.name, [...set.properties].sort((a, b) => a.name.localeCompare(b.name))
             .map(property => [property.name, property.value, property.unit ?? null])])).sort();
-        // The live view still has a name-wide delete mask. This checks the writer's saved result.
+        if (test.checkLiveSession) {
+          expect.soft(signature(view.getForEntity(owner)), 'property sets read from the live session').toEqual(expected);
+        }
         const reopened = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
         const readProperties = ownerKind === 'type' ? extractTypeEntityOwnProperties : extractPropertiesOnDemand;
         expect.soft(signature(readProperties(reopened, owner)), 'property sets read from STEP').toEqual(expected);
@@ -156,7 +161,7 @@ describe('empty source set ownership (#15105)', () => {
       }
       const journal = view.exportMutations();
       reopened.importMutations(journal);
-      if (test.expectedSession && !test.sdkMemberDelete) reopened.getMutations = view.getMutations;
+      if (test.expectedSession && !test.sdkMemberDelete && !test.sdkJournal) reopened.getMutations = view.getMutations;
       const lastAuthoredId = Math.max(sourceMax, ...created.map(entity => entity.expressId));
       const originalGuids = new Set([...input.matchAll(/'([0-9A-Za-z_$]{22})'/g)].map(match => match[1]));
       const normalise = (output: string) => output.replace(

@@ -180,29 +180,28 @@ export function narrowTypeOwnedPsetLine(
 export function resolveTypeOwnedPsetIds(
   originalPsetIds: readonly number[],
   affectedPsetNames: ReadonlySet<string>,
-  replacementPsetIds: ReadonlyMap<string, number>,
+  replacementPsetIds: ReadonlyMap<string, readonly number[]>,
   nameOf: (psetId: number) => string | null,
 ): number[] {
   const resolved: number[] = [];
-  const usedReplacementNames = new Set<string>();
+  const consumed = new Map<string, number>();
 
   for (const psetId of originalPsetIds) {
     const psetName = nameOf(psetId);
     if (psetName && affectedPsetNames.has(psetName)) {
-      const replacementId = replacementPsetIds.get(psetName);
-      if (replacementId !== undefined && !usedReplacementNames.has(psetName)) {
+      const index = consumed.get(psetName) ?? 0;
+      const replacementId = replacementPsetIds.get(psetName)?.[index];
+      if (replacementId !== undefined) {
         resolved.push(replacementId);
-        usedReplacementNames.add(psetName);
+        consumed.set(psetName, index + 1);
       }
       continue;
     }
     resolved.push(psetId);
   }
 
-  for (const [psetName, psetId] of replacementPsetIds) {
-    if (!usedReplacementNames.has(psetName)) {
-      resolved.push(psetId);
-    }
+  for (const [psetName, ids] of replacementPsetIds) {
+    for (let index = consumed.get(psetName) ?? 0; index < ids.length; index++) resolved.push(ids[index]);
   }
 
   return resolved;

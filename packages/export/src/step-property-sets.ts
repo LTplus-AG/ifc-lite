@@ -95,7 +95,7 @@ export function generatePropertyAndQuantitySetEntities(
     pass.changedValues.push(...generated.changedValues);
   };
   // Generate new property entities for mutations (these REPLACE the skipped ones)
-  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number>>();
+  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number[]>>();
   const chronologicalReplacements = new Map<number, Map<number, number | null>>();
   const addedChronological = new Map<number, number[]>();
   // A copied record needs a readable, schema-eligible source, but only a
@@ -138,7 +138,7 @@ export function generatePropertyAndQuantitySetEntities(
     // does carry its PROPERTY-SET modification — and only that one (#2462).
     if (newEntities.lines.length > 0) pass.modifications.recordEmitted(entityId, 'property-set');
     if (chronological?.direct) {
-      const id = newEntities.generatedTypeOwnedPsetIds.get(psets[0].name);
+      const id = newEntities.generatedTypeOwnedPsetIds.get(psets[0].name)?.[0];
       if (chronological.sourceId !== undefined) {
         let map = chronologicalReplacements.get(entityId);
         if (!map) chronologicalReplacements.set(entityId, map = new Map());

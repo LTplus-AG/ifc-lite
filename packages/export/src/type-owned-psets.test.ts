@@ -68,7 +68,7 @@ describe('resolveTypeOwnedPsetIds', () => {
     const out = resolveTypeOwnedPsetIds(
       [10, 11],
       new Set(['Pset_A']),
-      new Map([['Pset_A', 99]]),
+      new Map([['Pset_A', [99]]]),
       nameOf({ 10: 'Pset_A', 11: 'Pset_B' }),
     );
     expect(out).toEqual([99, 11]);
@@ -88,7 +88,7 @@ describe('resolveTypeOwnedPsetIds', () => {
     const out = resolveTypeOwnedPsetIds(
       [11],
       new Set(['Pset_New']),
-      new Map([['Pset_New', 99]]),
+      new Map([['Pset_New', [99]]]),
       nameOf({ 11: 'Pset_B' }),
     );
     expect(out).toEqual([11, 99]);
@@ -99,7 +99,7 @@ describe('resolveTypeOwnedPsetIds', () => {
     const out = resolveTypeOwnedPsetIds(
       [10],
       new Set(['Pset_A']),
-      new Map([['Pset_A', 99], ['Pset_New', 100]]),
+      new Map([['Pset_A', [99]], ['Pset_New', [100]]]),
       nameOf({ 10: 'Pset_A' }),
     );
     expect(out).toEqual([99, 100]);
@@ -107,7 +107,7 @@ describe('resolveTypeOwnedPsetIds', () => {
 
   it('carries an unreadable pset id through untouched', () => {
     // nameOf returns null for an overlay-created pset — never "affected".
-    const out = resolveTypeOwnedPsetIds([10], new Set(['Pset_A']), new Map([['Pset_A', 99]]), () => null);
+    const out = resolveTypeOwnedPsetIds([10], new Set(['Pset_A']), new Map([['Pset_A', [99]]]), () => null);
     expect(out).toEqual([10, 99]);
   });
 

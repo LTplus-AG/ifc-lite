@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Collect and write each edited source attachment independently.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::attachment_ownership::MemberEdit;
 use super::base::{BaseSets, PSet, Prop};
@@ -145,22 +145,23 @@ pub(crate) fn generate_scoped_sets(
 
 /// `resolveTypeOwnedPsetIds`.
 pub(crate) fn resolve_owned(pass: &Pass<'_, '_>, owner: u32, original: &[u32], affected: &[String], replacements: &[(String, u32)]) -> Vec<u32> {
+    let mut by_name = HashMap::<&str, VecDeque<u32>>::new();
+    for (name, id) in replacements {
+        by_name.entry(name.as_str()).or_default().push_back(*id);
+    }
     let mut resolved = Vec::new();
-    let mut used: HashSet<&str> = HashSet::new();
+    let mut used = HashSet::new();
     for &set in original {
         let name = if pass.retained_source_type_psets.get(&owner).is_some_and(|ids| ids.contains(&set)) { None } else { current_set_name(pass, set) };
         if let Some(name) = name.filter(|n| affected.contains(n)) {
-            if let Some((n, id)) = replacements.iter().find(|(n, _)| *n == name) {
-                if used.insert(n.as_str()) { resolved.push(*id); }
+            if let Some(id) = by_name.get_mut(name.as_str()).and_then(VecDeque::pop_front) {
+                resolved.push(id);
+                used.insert(id);
             }
             continue;
         }
         resolved.push(set);
     }
-    for (name, id) in replacements {
-        if !used.contains(name.as_str()) {
-            resolved.push(*id);
-        }
-    }
+    resolved.extend(replacements.iter().map(|(_, id)| *id).filter(|id| !used.contains(id)));
     resolved
 }

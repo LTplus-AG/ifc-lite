@@ -4,6 +4,7 @@
 
 import { getAttributeXsdTypes } from '@ifc-lite/data';
 import { getReference } from './attribute-helpers.js';
+import { readPropertyDefinitionValue } from './property-definition-refs.js';
 import { getAttributeTypeForSchema } from './ifc-schema.js';
 import { getSchemaRegistryForVersion, type SchemaRegistry } from './generated/schema-registry-by-version.js';
 
@@ -40,6 +41,14 @@ function isRealType(type: string | undefined, registry: SchemaRegistry): boolean
 export function namedMetadataValue(value: string, type: string, name: string, schema: string | undefined): unknown {
   const version = schema === 'IFC2X3' ? 'IFC2X3' : schema?.startsWith('IFC4X3') ? 'IFC4X3' : 'IFC4';
   const declared = getAttributeTypeForSchema(type, name, schema);
+  if (name === 'HasPropertySets' && declared) {
+    const token = value.trim();
+    if (token.startsWith('(') && token.endsWith(')')) {
+      const bytes = new TextEncoder().encode(token + ',');
+      const definitions = readPropertyDefinitionValue(bytes, 0, bytes.length);
+      if (definitions?.plain && definitions.next === bytes.length - 1) return definitions.ids;
+    }
+  }
   const registry = getSchemaRegistryForVersion(version);
   if (declared && Object.hasOwn(registry.enums, declared)) {
     const token = value.trim();

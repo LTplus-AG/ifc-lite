@@ -640,6 +640,8 @@ fn empty_source_set_ownership_15105() {
         expected_peer: Option<Vec<String>>,
         expected_session: Option<serde_json::Value>,
         #[serde(default)]
+        repeat_export: bool,
+        #[serde(default)]
         owned_source_atoms: Vec<String>,
         keep_guids: Vec<String>,
         #[serde(default)]
@@ -698,6 +700,14 @@ fn empty_source_set_ownership_15105() {
                 continue;
             }
         };
+        if case.repeat_export {
+            let options = StepOptions::default();
+            for run in 2..=6 {
+                let repeated = export_step_with_log(source.as_bytes(), &options, &log)
+                    .expect("repeated chronological export");
+                assert_eq!(text, repeated.0, "{} (run {run})", case.name);
+            }
+        }
         let rows: BTreeMap<_, _> = text.lines().filter_map(|line| {
             let (id, text) = line.split_once('=')?;
             if !id.starts_with('#') {

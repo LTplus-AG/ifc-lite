@@ -150,12 +150,12 @@ export function generatePropertySetEntities(
   sourceText?: ReadonlyMap<string, SourceSetText>,
   sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
   target: IfcSchemaVersion = ctx.dataStore.schemaVersion,
-): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number>; changedValues: ChangedValue[]; memberCopies: MemberCopy[] } {
+): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number[]>; changedValues: ChangedValue[]; memberCopies: MemberCopy[] } {
   const lines: string[] = [];
   const changedValues: ChangedValue[] = [];
   const memberCopies: MemberCopy[] = [];
   let count = 0;
-  const generatedTypeOwnedPsetIds = new Map<string, number>();
+  const generatedTypeOwnedPsetIds = new Map<string, number[]>();
   const ownerHistoryRef = resolveOwnerHistoryRef(ctx, entityId, willBeEmitted, effective);
 
   for (const pset of psets) {
@@ -276,7 +276,9 @@ export function generatePropertySetEntities(
     lines.push(psetLine);
 
     if (typeOwnedPsetNames?.has(pset.name)) {
-      generatedTypeOwnedPsetIds.set(pset.name, psetId);
+      const ids = generatedTypeOwnedPsetIds.get(pset.name);
+      if (ids) ids.push(psetId);
+      else generatedTypeOwnedPsetIds.set(pset.name, [psetId]);
     } else {
       // Create IfcRelDefinesByProperties to link pset to entity
       const relId = ctx.allocateExpressId();

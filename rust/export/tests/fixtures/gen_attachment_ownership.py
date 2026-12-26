@@ -240,6 +240,11 @@ extended = [
      [('delete', 'P'), ('attach', 41), ('edit', ('P', 'Reference', 'Changed')), ('detach', 41), ('attach', 41)]),
     ('keeps source order when a later relationship edit adds a member',
      [('delete', 'P'), ('attach', 41), ('attach', 44), ('attach', 44), ('edit', ('P', 'Reference', 'First'))]),
+    ('deletes from the first same-named set in source order',
+     [('delete', 'P'), ('attach', 41), ('attach', 44), ('attach', 44), ('remove', ('P', 'Reference', None))]),
+    ('writes edited sets of different names in stable order',
+     [('delete', 'Q'), ('delete', 'P'), ('attach', 46), ('attach', 41),
+      ('edit', ('Q', 'Reference', 'Edited Q')), ('edit', ('P', 'Reference', 'Edited P'))]),
 ]
 
 for kind in ('type', 'occurrence'):
@@ -267,10 +272,35 @@ for kind in ('type', 'occurrence'):
         sequences.append((f'extended sequence {i + 1}', sequence))
     for name, sequence in sequences:
         case = run_extended_case(kind, sequence)
+        if name == 'writes edited sets of different names in stable order':
+            case['repeatExport'] = True
+        if name == 'restores ownership after a relationship is retyped back':
+            case['checkLiveSession'] = True
         cases.append(dict(name=f'{source} {name} (#15365)', source=source, **case))
     case = run_extended_case(kind, [('delete', 'P'), ('attach', 41), ('remove', ('P', 'Reference', None))])
     cases.append(dict(name=f'{source} deletes a member through the live SDK (#15365)',
-                      source=source, sdkMemberDelete=True, **case))
+                      source=source, sdkMemberDelete=True, checkLiveSession=True, **case))
+
+
+source = 'chronology type with initially empty definitions'
+sources[source] = make_source('type', [])
+create = dict(type='CREATE_PROPERTY_SET', entityId=50, psetName='P',
+              newValue=[dict(name='Fresh', value='F', type=0)])
+for suffix, ids, create_first in (
+    ('before attaching two same-named source sets', (44, 46), True),
+    ('after attaching a same-named source set', (46,), False),
+):
+    slot = '(' + ','.join(f'#{key}' for key in ids) + ')'
+    attach = dict(type='UPDATE_ATTRIBUTE', entityId=50, attributeName='HasPropertySets', newValue=slot)
+    sets = [dict(MEMBERS[set_id].values()) for set_id in ids]
+    sets[0]['Fresh'] = 'F'
+    cases.append(dict(
+        name=f'{source} keeps created members {suffix} (#15365)', source=source,
+        edits=[create, attach] if create_first else [attach, create], keepGuids=[], occurrence=[],
+        ownerType=[', '.join(f"'{name}'=IFCLABEL('{value}')" for name, value in sorted(members.items())) for members in sets],
+        expectedSession=dict(owner=50, ownerKind='type', sets=sets, setNames=['P'] * len(sets)),
+        checkLiveSession=True, sdkJournal=True,
+    ))
 
 
 for kind in ('type', 'occurrence'):

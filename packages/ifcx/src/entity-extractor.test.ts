@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { StringTable } from '@ifc-lite/data';
 import { extractEntities } from './entity-extractor.js';
+import { parseIfcx } from './index.js';
 import { ATTR, type ComposedNode, type UsdMesh } from './types.js';
 
 function createNode(path: string): ComposedNode {
@@ -176,5 +177,24 @@ describe('extractEntities', () => {
     const wallId = pathToId.get(wall.path);
     assert.ok(wallId !== undefined);
     assert.strictEqual(entities.getName(wallId), '');
+  });
+
+  it('does not crash when a node carries a non-string bsi::ifc::class code', async () => {
+    const raw = JSON.stringify({
+      header: { id: 'bad-class-code', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 't', timestamp: '2026-12-26T00:00:00Z' },
+      imports: [],
+      schemas: {},
+      data: [
+        { path: 'project', children: { storey: 'storey' }, attributes: { 'bsi::ifc::class': { code: 'IfcProject', uri: '' } } },
+        { path: 'storey', children: { w0: 'wall0', bad: 'bad0' }, attributes: { 'bsi::ifc::class': { code: 'IfcBuildingStorey', uri: '' } } },
+        { path: 'wall0', attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: '' }, 'bsi::ifc::prop::Name': 'Good Wall' } },
+        { path: 'bad0', attributes: { 'bsi::ifc::class': { code: 42 }, 'bsi::ifc::prop::Length': 3.5 } },
+      ],
+    });
+    const result = await parseIfcx(new TextEncoder().encode(raw).buffer as ArrayBuffer);
+    assert.ok(result.entities.count >= 3);
+    const badId = result.pathToId.get('bad0');
+    assert.ok(badId !== undefined);
+    assert.strictEqual(result.entities.getTypeName(badId), 'Unknown');
   });
 });

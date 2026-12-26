@@ -4,7 +4,7 @@
 
 import type { IfcAttributeValue } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { decodeRoomAttributeValue } from './entity-reference-wire.js';
+import { decodeRoomSlotValue } from './entity-reference-wire.js';
 import { attributeNamesForStore } from './schema-attribute-names.js';
 
 interface StructuredEntity {
@@ -39,12 +39,12 @@ export function hydrateStructuredEntityAttributes(
       const name = key.slice('bsi::ifc::prop::'.length);
       const index = names.indexOf(name);
       if (index < 0) continue;
-      const decoded = decodeRoomAttributeValue(store, value);
+      const decoded = decodeRoomSlotValue(store, base.type, index, value);
       if (!decoded.ok) {
         diagnostics.push(`${path}.${name}: ${decoded.reason}`);
         continue;
       }
-      values[index] = decoded.value as IfcAttributeValue;
+      values[index] = decoded.value;
     }
     hydrated.set(expressId, values);
   }

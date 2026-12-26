@@ -16,7 +16,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { StoreApi } from 'zustand';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths.js';
 import { decodeRoomAttributeValue, encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
-import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
+import { attributeNamesForStore, referenceAttributeSlotsForStore, roomAttributeEntityType } from '@/lib/collab/schema-attribute-names.js';
 import { editedAttribute, editsToCarry, noteOrigin, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
 import type { ViewerState } from '../index.js';
 import { applyUndoToView, syncTypeOverride } from './mutation-history-apply.js';
@@ -48,7 +48,7 @@ class Renumbering {
     return decoded.ok ? { value: decoded.value } : undefined;
   }
 
-  typeOf(id: number): string { return this.old.getNewEntityType(id) ?? this.from.entities.getTypeName(id); }
+  typeOf(id: number): string { return roomAttributeEntityType(this.from, this.old, id); }
 
   /** The edit for the new model as `view` has it so far, without what the new view works out itself. */
   edit(mutation: Mutation, view: MutablePropertyView): Mutation | null {
@@ -203,7 +203,7 @@ function restoreHistory(before: History, now: ViewerState, modelId: string, reco
 
 /** An edit as its author knows it: the element's name, and what was changed on it. */
 function describeEdit(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): string {
-  const { entityId, psetName, propName, entityType } = mutation, type = view.getNewEntityType(entityId) ?? store.entities.getTypeName(entityId);
+  const { entityId, psetName, propName, entityType } = mutation, type = roomAttributeEntityType(store, view, entityId);
   const what = psetName ? [psetName, propName].filter(Boolean).join('.') : editedAttribute(mutation, view, store) ?? entityType;
   const name = store.entities.getName(entityId) || type;
   return what ? `${name} (${what})` : name;

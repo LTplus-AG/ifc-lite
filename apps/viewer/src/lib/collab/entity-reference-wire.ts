@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { IfcAttributeValue } from '@ifc-lite/data';
 import { isInstantiable, type IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from './entity-paths';
-import { attributeNamesForStore, referenceAttributeSlotsForStore } from './schema-attribute-names';
+import { attributeNamesForStore, referenceAttributeSlotsForStore, referenceOnlyAttributeSlotsForStore } from './schema-attribute-names';
 
 const PATH_KEY = 'ifc-lite::entityPath';
 const STEP_REFERENCE = /^#([1-9]\d*)$/;
@@ -261,4 +262,35 @@ export function decodeRoomAttributeValue(store: IfcDataStore, value: unknown):
     return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
   return { ok: true, value: decoded };
+}
+
+/** Keep accepted wire values in the shape the mutation view and STEP writer share. */
+function isIfcSlotValue(value: unknown): value is IfcAttributeValue {
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return true;
+  if (Array.isArray(value)) return value.every(isIfcSlotValue);
+  if (typeof value !== 'object') return false;
+  if ('literal' in value) return !('real' in value || 'typed' in value) && typeof value.literal === 'string';
+  if ('real' in value) return !('typed' in value) && typeof value.real === 'number';
+  if (!('typed' in value) || !value.typed || typeof value.typed !== 'object') return false;
+  const marker = value.typed as { type?: unknown; value?: unknown };
+  return typeof marker.type === 'string' && (typeof marker.value === 'string' || typeof marker.value === 'number'
+    || typeof marker.value === 'boolean' || (Array.isArray(marker.value) && marker.value.every(n => typeof n === 'number')));
+}
+
+const isReferenceToken = (value: unknown): boolean =>
+  typeof value === 'string' && /^#0*[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value.slice(1)));
+
+/** Refuse damaged or ill-shaped references before they replace valid IFC data. */
+export function decodeRoomSlotValue(store: IfcDataStore, type: string, index: number, value: unknown):
+  { ok: true; value: IfcAttributeValue } | { ok: false; reason: string } {
+  const decoded = decodeRoomAttributeValue(store, value);
+  if (!decoded.ok) return decoded;
+  const slot = referenceOnlyAttributeSlotsForStore(store, type)[index];
+  const candidate = decoded.value;
+  if (!isIfcSlotValue(candidate)) return { ok: false, reason: 'unsupported IFC attribute value' };
+  const omitted = candidate === null || candidate === '$' || candidate === '*';
+  if (slot && !omitted && !(slot === 'list' ? Array.isArray(candidate) && candidate.every(isReferenceToken) : isReferenceToken(candidate))) {
+    return { ok: false, reason: 'expected IFC references in this room attribute' };
+  }
+  return { ok: true, value: candidate };
 }

@@ -294,8 +294,8 @@ export function simplifyGlazingElement(
     }
   }
 
-  // Sort larger planar sheets first so a full pane can absorb smaller stacked inner panes.
-  planarSheets.sort((a, b) => b.area - a.area);
+  // Larger panes can cover smaller ones. On equal areas, prefer the darker pane regardless of mesh order.
+  planarSheets.sort((a, b) => b.area - a.area || a.unitTransmittance - b.unitTransmittance);
   const keptPlanar: KeptPlanarCluster[] = [];
 
   for (const cand of planarSheets) {

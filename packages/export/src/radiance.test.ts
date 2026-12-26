@@ -449,6 +449,17 @@ describe('Radiance daylight simulation export', () => {
     expect(doubleRay.hits).toBe(1);
     expect(doubleRay.productT).toBeCloseTo(0.70, 2);
 
+    // Equal-area panes with different tints must transmit the darker pane's T in either mesh order.
+    const clear = boxMesh(1006, 'IfcWindow', [0, 0, -0.006], [2, 2, 0], [1, 1, 1, 0.50]);
+    const dark = boxMesh(1006, 'IfcWindow', [0, 0, -0.036], [2, 2, -0.03], [1, 1, 1, 0.70]);
+    for (const panes of [[clear, dark], [dark, clear]]) {
+      const result = exportRadianceFromMeshes(panes, { latitude: 47.3769, longitude: 8.5417 });
+      const ray = rayTransmittance(result, [0.7, -1, 1.1], [0, 1, 0]);
+      expect(ray.hits).toBe(1);
+      expect(ray.productT).toBeCloseTo(0.30, 2);
+      expect(result.warnings).toHaveLength(0);
+    }
+
     // 4. Side-by-side 2-casement window (same IfcWindow id, non-overlapping in X): BOTH panes kept.
     const leftCasement = boxMesh(1004, 'IfcWindow', [0, 0, -0.02], [1, 1.2, 0], [1, 1, 1, 0.3]);
     const rightCasement = boxMesh(1004, 'IfcWindow', [1.2, 0, -0.02], [2.2, 1.2, 0], [1, 1, 1, 0.3]);

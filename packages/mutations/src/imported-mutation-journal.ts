@@ -3,7 +3,11 @@ import { historyForEntity, historyRow, identifyImportedPropertyRow } from './ind
 import type { Mutation, NewEntity } from './types.js';
 
 type IndexedEdit = { row: Mutation; position: number };
-type OwnerHistory = { byId: Map<string, IndexedEdit>; lastOutsideWrite: Map<string, number> };
+type OwnerHistory = {
+  byId: Map<string, IndexedEdit>;
+  lastOutsideWrite: Map<string, number>;
+  appliedSets: Set<string>;
+};
 
 function hasIdentity(row: Mutation): boolean {
   return typeof row.id === 'string' && row.id.trim() !== '';
@@ -65,7 +69,7 @@ export function importedMutationJournal(history: Mutation[], modelId: string,
           }
           if (!row.undone) lastOutsideWrite.set(row.psetName, position);
         }
-        owners.set(entityId, { byId, lastOutsideWrite });
+        owners.set(entityId, { byId, lastOutsideWrite, appliedSets: new Set() });
       }
     },
     recordCreation(mutation) {
@@ -81,11 +85,17 @@ export function importedMutationJournal(history: Mutation[], modelId: string,
       if (!propertyEdit(mutation) || !hasIdentity(mutation)) return undefined;
       const owner = owners.get(mutation.entityId);
       const known = owner?.byId.get(mutation.id);
-      const laterWrite = owner?.lastOutsideWrite.get(mutation.psetName ?? '') ?? -1;
-      if (known && !known.row.undone && known.position >= laterWrite && sameEdit(known.row, mutation)) return false;
+      const name = mutation.psetName ?? '';
+      const laterWrite = owner?.lastOutsideWrite.get(name) ?? -1;
+      if (known && !known.row.undone && known.position >= laterWrite
+        && !owner?.appliedSets.has(name) && sameEdit(known.row, mutation)) return false;
       return history.length;
     },
     finishPropertyEdit(mutation, previousLength) {
+      if (history.length === previousLength) return;
+      // A partial import can already contain a later edit. Replay it if this
+      // batch applies a missing earlier edit to the same set.
+      owners.get(mutation.entityId)?.appliedSets.add(mutation.psetName ?? '');
       identifyImportedPropertyRow(history, previousLength, mutation);
     },
   };

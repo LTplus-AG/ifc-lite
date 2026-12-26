@@ -29,6 +29,7 @@ import { fixtureModel } from '@/test/store-fixture.js';
 import { joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { effectiveStoreyId } from '../effective-storey.js';
 import { pathForEntity, registerStoreSlot } from './entity-paths.js';
+import { bindFileRecords } from './file-records.js';
 import { encodeRoomAttributeValue, referencedExpressIds, withStepReferences } from './entity-reference-wire.js';
 import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute, type CollabDocApi } from './mutation-bridge.js';
 import { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create.js';
@@ -119,6 +120,7 @@ async function startAuthorRoom(authorStore: IfcDataStore) {
 
 function attachStepPeer(peerDoc: RoomDoc, peerStore: IfcDataStore) {
   registerStoreSlot(peerStore, SLOT);
+  bindFileRecords(peerDoc, collab, SLOT, peerStore, undefined);
   const peerView = new MutablePropertyView(peerStore.properties, MODEL);
   const rejected: string[] = [];
   const detach = attachRemoteApply(

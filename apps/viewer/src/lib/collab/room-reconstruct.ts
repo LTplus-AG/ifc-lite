@@ -24,6 +24,7 @@ import { ownsExpressId } from '@/store/overlay-capacity';
 import { roomMutationViewFor } from './room-model-target';
 import { applyRoomModelData } from './room-model-apply';
 import { registerEntityMaps, registerStoreSlot } from './entity-paths';
+import { attachSharedHelperIds, splitSharedHelperNodes } from './file-records';
 import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeomApi } from './geometry-sync';
 import { missingRoomGeometryMessage, readGeometrySeedMarker } from './geometry-seed-signal';
 import { highestExpressId, raisedMaxExpressId } from './express-id-bounds';
@@ -145,22 +146,18 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   };
 
   /** One slot's snapshot as a model of its own, not yet registered. Null once the room is left. */
-  const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<ViewerModelPayload | null> => {
+  const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<{ payload: ViewerModelPayload; helperClasses: Map<number, string> } | null> => {
     const shown = pathsOf(slot);
-    const ifcxFile = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify);
-    const buffer = new TextEncoder().encode(JSON.stringify(ifcxFile)).buffer as ArrayBuffer;
-    const payload = await deps.parseIfcx(buffer, ids.known);
+    const { filtered, helpers } = splitSharedHelperNodes(slot, snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify));
+    const payload = await deps.parseIfcx(new TextEncoder().encode(JSON.stringify(filtered)).buffer as ArrayBuffer, ids.known);
     if (!live()) return null;
+    const helperClasses = attachSharedHelperIds(helpers, ids.known, payload.pathToId, payload.idToPath);
     if (slot.stepSourceBlobHash && payload.pathToId) {
       const key = `${slot.slotId}:${slot.stepSourceBlobHash}`;
       try {
         pendingAppearanceModels.add(modelId);
         await attachRoomStepSource({
-          payload,
-          modelId,
-          slot,
-          blobStore,
-          sources: symbolicSources,
+          payload, modelId, slot, blobStore, sources: symbolicSources,
           reads: {
             placementForPath: path => sweepApi.getEntityPlacement(session.doc, path),
             baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
@@ -181,7 +178,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       }
       if (!live()) return null;
     }
-    return payload;
+    return { payload, helperClasses };
   };
 
   /** One slot: snapshot → parse → register/refresh the model, then geometry and placements. False once the room is left. */
@@ -189,15 +186,16 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     const modelId = roomModelIdFor(roomId, slot.slotId);
     let state = slots.get(modelId);
     if (!state) slots.set(modelId, state = { modelId, created: false, ids: new RoomEntityIds(), meshCount: 0 });
-    let payload: ViewerModelPayload | null;
+    let parsed: { payload: ViewerModelPayload; helperClasses: Map<number, string> } | null;
     const lastGiven = () => (roomMutationViewFor(deps.get(), modelId)?.peekNextExpressId() ?? 1) - 1;
     do {
       state.ids.adopt(lastGiven());
-      payload = await parseSlot(slot, modelId, state.ids);
-      if (!payload) return false;
+      parsed = await parseSlot(slot, modelId, state.ids);
+      if (!parsed) return false;
       // Elements added while that ran keep the numbers they have on screen; one that needs the same number is given another.
       state.ids.adopt(lastGiven());
-    } while (!state.ids.fits(payload.pathToId));
+    } while (!state.ids.fits(parsed.payload.pathToId));
+    const { payload, helperClasses } = parsed;
     if (state.created && !ownsExpressId(modelId, highestExpressId(payload.idToPath))) {
       // More elements were added and deleted than there are numbers for: past the last one they would be the next
       // model's. What is on screen stays as it is, and joining again numbers the elements afresh.
@@ -207,13 +205,10 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     }
     // No `await` from here until the model is registered: what is added in between would go by unnoticed.
     state.ids.install(payload.dataStore, payload.pathToId);
-    // Register the IFCX path maps so the recipient's outbound mirror and
-    // inbound apply can resolve entity↔path (the reconstructed store has no
-    // STEP `entityIndex.byId`). The snapshot's paths are the doc's, already
-    // slot-qualified. Without this, recipient edits don't sync.
+    // Register IFCX path maps and hydrate structured attributes (and stripped helper records) onto the store.
     if (payload.idToPath && payload.pathToId) {
       registerEntityMaps(payload.dataStore, payload.idToPath, payload.pathToId);
-      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath);
+      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath, slot.schemaVersion, helperClasses);
       for (const diagnostic of diagnostics) deps.notify(collabNotice.roomAttribute(diagnostic));
     }
     applyRoomSpatialContext(payload, slot, deps.notify);

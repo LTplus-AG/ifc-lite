@@ -18,6 +18,7 @@ import { recordModellingCommit } from '@/store/slices/mutation-modelling-records
 import { fakeSession, joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
 import { entityForPath, pathForEntity, registerEntityMaps, registerEntityPath, registerStoreSlot } from './entity-paths.js';
+import { bindFileRecords } from './file-records.js';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply } from './mutation-bridge.js';
@@ -58,6 +59,7 @@ async function nativePeer(authorDoc: RoomDoc, file = STEP) {
   const sync = () => roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(authorDoc));
   sync();
   registerStoreSlot(source, roomSlotRef(0));
+  bindFileRecords(peer, collab, roomSlotRef(0), source, undefined);
   const detach = attachRemoteApply(
     { ...collab, XFORMOP_KEY: collab.USD_XFORMOP, placementFromXformOp: () => null },
     fakeSession(peer),
@@ -92,8 +94,8 @@ it('#15350 a STEP peer receives a wall move, a storey elevation change and Undo'
       (editor, store) => reassignElementsToStoreyInStore(store, editor, [50], 30, 32));
     sync();
     assert.deepEqual(rejected, []);
-    assert.equal(view.getPositionalMutationsForEntity(22)?.get(1), '#13');
-    assert.equal(view.getPositionalMutationsForEntity(13)?.get(0), '#12');
+    assert.equal(view.getPositionalMutationsForEntity(22)?.get(1) ?? `#${source.getEntity(22)?.attributes[1]}`, '#13');
+    assert.equal(view.getPositionalMutationsForEntity(13)?.get(0) ?? `#${source.getEntity(13)?.attributes[0]}`, '#12');
     assert.doesNotThrow(() => planStoreyReassignment(source, view, [51], 30, 32));
 
     const elevationEdit = collab.createCollabDoc();

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { IfcTypeEnum, IfcTypeEnumFromString, exactTypeName, type QuantitySet } from '@ifc-lite/data';
+import { IfcTypeEnum, IfcTypeEnumFromString, exactTypeName, recordSchemaOf, type QuantitySet } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import {
   effectiveMetadataRecord,
@@ -63,13 +63,13 @@ export function effectiveListStringAttribute(
       retype,
       named: named.map(({ name: key, value }) => [key, value] as const),
       positional: positional ?? [],
-    }, store.schemaVersion);
+    }, recordSchemaOf(store));
     const index = record.names.indexOf(name);
     return index >= 0 ? textValue(record.attributes[index]) : '';
   }
   if (!retype && named.length === 0 && !positional?.size) return base();
   const type = retype ?? store.entities.getTypeName(expressId);
-  const names = getAttributeNamesForSchema(type, store.schemaVersion);
+  const names = getAttributeNamesForSchema(type, recordSchemaOf(store));
   const index = names.indexOf(name);
   if (index < 0) return '';
   if (positional?.has(index)) return textValue(positional.get(index));

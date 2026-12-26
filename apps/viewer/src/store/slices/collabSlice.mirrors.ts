@@ -83,15 +83,25 @@ export function applyMirroredPlacementEdit(params: {
     return false;
   }
   const hasMove = deltaIfc.some((v) => v !== 0);
+  const globalId = toGlobalIdFromModels(models, modelId, entityId);
   const prev = placementToMoveFrom(placementApi, session, path);
   const baseline = placementApi.getPlacementBaseline(session.doc, path);
   const prevFrame = placementApi.getPlacementMoveFrame?.(session.doc, path) ?? null;
   const invalidFrame = placementApi.placementMoveFrameInvalid?.(session.doc, path) ?? false;
+  const leftOutUnframed = attempt.placementLeftOut.has(globalId)
+    && (prevFrame === null || prevFrame.framedMove === null);
   const currentCarrierYaw = hasMove
     ? ancestorCarrierYawInDoc(store, mutationView, session.doc, placementApi, entityId)
     : 'unavailable';
   const movePlan = hasMove
-    ? composeMoveAtCarrierYaw(prev, baseline, prevFrame, currentCarrierYaw, deltaIfc, invalidFrame)
+    ? (leftOutUnframed
+      ? {
+        nextLocation: [prev.location[0] + deltaIfc[0], prev.location[1] + deltaIfc[1], prev.location[2] + deltaIfc[2]] as Vec3,
+        frameAction: 'set' as const,
+        carrierYaw: typeof currentCarrierYaw === 'number' ? currentCarrierYaw : 0,
+        framedMove: null,
+      }
+      : composeMoveAtCarrierYaw(prev, baseline, prevFrame, currentCarrierYaw, deltaIfc, invalidFrame))
     : null;
   const baseForTurn: LocalPlacement = movePlan ? { ...prev, location: movePlan.nextLocation } : prev;
   const next = composePlacement(baseForTurn, [0, 0, 0], deltaYaw);
@@ -117,6 +127,8 @@ export function applyMirroredPlacementEdit(params: {
       if (movePlan.frameAction === 'set' && movePlan.carrierYaw !== undefined) {
         placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw, movePlan.framedMove);
       }
+    } else if (leftOutUnframed) {
+      placementApi.setPlacementMoveFrame?.(session.doc, path, 0, null);
     } else if (prevFrame) {
       placementApi.setPlacementMoveFrame?.(session.doc, path, prevFrame.carrierYaw, prevFrame.framedMove);
     }
@@ -128,7 +140,6 @@ export function applyMirroredPlacementEdit(params: {
   // The local mesh was already moved/rotated by the edit path; record the
   // resulting baked offset + yaw so we don't double-apply on a later remote
   // edit (and so a remote edit computes the correct incremental).
-  const globalId = toGlobalIdFromModels(models, modelId, entityId);
   noteAppliedPlacement(attempt, store, rt, entityId, globalId, baseline, next);
   if (own) {
     // The own edit alone went into the file, whatever else the room holds.

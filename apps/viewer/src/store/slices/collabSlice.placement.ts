@@ -109,6 +109,31 @@ function turnPoint(
   return [at[0] + x, at[1] + y, at[2] + z];
 }
 
+function leftOutNotice(placementLeftOut: ReadonlyMap<number, string>): string {
+  const names = [...placementLeftOut.values()];
+  return translate('notices.collab.placementNotInFile', {
+    name: names.slice(-5).join(', ') + (names.length > 5 ? ', …' : ''),
+  });
+}
+
+/**
+ * Invalidate local undo/redo history for `entityId` without letting the generic
+ * "history cleared" notice overwrite an active `placementNotInFile` warning.
+ */
+export function invalidateHistoryPreservingLeftOutNotice(
+  get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
+  modelId: string, entityId: number, placementLeftOut: ReadonlyMap<number, string>,
+  priorLeftOutNotice?: string | null,
+): void {
+  const prev = get().collabGeometryNotice;
+  get().invalidateHistoryForEntity(modelId, entityId);
+  if (placementLeftOut.size === 0 || !prev) return;
+  const currentLeftOut = leftOutNotice(placementLeftOut);
+  if ((prev === currentLeftOut || (priorLeftOutNotice && prev === priorLeftOutNotice)) && get().collabGeometryNotice !== currentLeftOut) {
+    set({ collabGeometryNotice: currentLeftOut });
+  }
+}
+
 /** The file's half of `reconcilePlacement`: all that is missing in it, or nothing and a message. */
 function reconcileFile(
   attempt: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
@@ -148,6 +173,8 @@ function reconcileFile(
   const change = moved || turned ? { target, targetYaw, move: moved ? move : ([0, 0, 0] as Vec3), yaw: turned ? yaw : 0 } : null;
   const frameUnknown = moveFrame?.framedMove === null;
   const ancestorTurnCountNow = fileCarrier?.ancestorTurnCount ?? (has?.ancestorTurnCount ?? 0);
+  // Also refuses a never-synced element (`has === undefined`, count 0) receiving an unframed move after an
+  // earlier ancestor turn (count > 0), since the owner cannot distinguish it from an offline move made before the turn.
   const ancestorTurnedSinceSync = ancestorTurnCountNow !== (has?.ancestorTurnCount ?? 0)
     || Math.abs(fileYawNow - (has?.carrierYaw ?? 0)) > FRAME_YAW_EPS;
   const ambiguousOrder = !useFrame && (
@@ -155,10 +182,11 @@ function reconcileFile(
     || (moved && (fileCarrier === null || ancestorTurnedSinceSync))
   );
   const written = change && !fileCarrier?.omittedAncestor && !ambiguousOrder ? placementIntoFile(get, modelId, entityId, change.move, change.yaw) : null;
+  const priorLeftOutNotice = placementLeftOut.size > 0 ? leftOutNotice(placementLeftOut) : null;
   const clearedLeftOut = ((!change && !ambiguousOrder) || Boolean(written)) && placementLeftOut.delete(globalId);
   if (written && change) {
     // Undoing an older edit of these records would take this move out of the file, or move only the picture.
-    for (const id of written) get().invalidateHistoryForEntity(modelId, id);
+    for (const id of written) invalidateHistoryPreservingLeftOutNotice(get, set, modelId, id, placementLeftOut, priorLeftOutNotice);
     file.set(entityId, {
       move: moved ? change.target : hasMoveAtNow,
       plainMove: (moved || useFrame) ? rawTarget : prevPlain,
@@ -182,8 +210,7 @@ function reconcileFile(
     const name = get().getMutationView(modelId)?.getAttributeMutationsForEntity(entityId).find((edit) => edit.name === 'Name')?.value || store.entities.getName(entityId);
     placementLeftOut.set(globalId, name || `${store.entities.getTypeName(entityId)} #${entityId}`);
     // One message can replace another before it is read, so each names them all.
-    const names = [...placementLeftOut.values()];
-    set({ collabGeometryNotice: translate('notices.collab.placementNotInFile', { name: names.slice(-5).join(', ') + (names.length > 5 ? ', …' : '') }) });
+    set({ collabGeometryNotice: leftOutNotice(placementLeftOut) });
   }
   if (!isRetry && clearedLeftOut && placementLeftOut.size > 0) {
     const idOffset = get().models.get(modelId)?.idOffset ?? 0;

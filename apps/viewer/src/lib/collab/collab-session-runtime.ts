@@ -63,6 +63,7 @@ export {
   runMirrorEntityRestore,
 } from '@/store/slices/collabSlice.mirrors';
 export {
+  invalidateHistoryPreservingLeftOutNotice,
   moveAlongModel,
   reconcilePlacement,
   takeEarlierPlacements,

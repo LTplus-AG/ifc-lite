@@ -126,7 +126,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const onPlacement = (modelId: string, entityId: number, placement: LocalPlacement) => {
       const store = roomStoreFor(get(), modelId);
       if (!store) return;
-      get().invalidateHistoryForEntity(modelId, entityId);
+      rt.invalidateHistoryPreservingLeftOutNotice(get, set, modelId, entityId, attempt.placementLeftOut);
       rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
       set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
     };

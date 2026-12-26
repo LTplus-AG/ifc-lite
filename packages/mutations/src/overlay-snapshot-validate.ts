@@ -182,6 +182,7 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
   text(dto.createdAt); if (!Number.isFinite(Date.parse(dto.createdAt))) throw new TypeError('Invalid snapshot creation timestamp.');
   id(dto.nextExpressId); journal(dto.journal);
   const state = record(dto.state);
+  if (state.attributeRows !== undefined && state.attributeRows !== 'effective') throw new TypeError('Invalid snapshot attribute row mode.');
   members(state.properties); members(state.quantities, undefined, true); attributes(state.attributes);
   for (const item of list(state.positional)) { const row = tuple(item, 3); id(row[0]); id(row[1], 0); validateAttributeValue(row[2]); }
   for (const item of list(state.retypes)) { const row = tuple(item, 2); id(row[0]); text(record(row[1]).newType); }

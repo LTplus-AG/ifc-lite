@@ -313,3 +313,24 @@ it.each(['IfcWall', 'IfcPrivateAuthoringTest'])('restores deleted %s edits using
   expect(forgotten?.rows?.attributes[0]?.[2].value).toBe('Deleted wall');
   expect(forgotten?.rows?.positional).toEqual([[5, null]]);
 });
+
+it('keeps both attributes when a retype follows edits with an unknown layout (#15337)', () => {
+  const model = { schemaVersion: 'IFC4', entityIndex: { byId: new Map() } };
+  const from = new MutablePropertyView(null, 'm');
+  const editor = new StoreEditor(model, from);
+  const id = editor.addEntity('IfcPrivateAuthoringTest', []).expressId;
+  const positional = from.setPositionalAttribute(id, 8, '.MOVABLE.');
+  const named = from.setAttribute(id, 'PredefinedType', 'STANDARD');
+  const retype = from.setEntityType(id, 'IfcWall');
+  const history = { undo: [positional.id, named.id, retype.id], redo: [], groups: [], parked: [] };
+  const json = snapshotOverlay(from, { ...options, history });
+  for (const legacy of [false, true]) {
+    const snapshot = JSON.parse(json) as OverlaySnapshotV1;
+    if (legacy) delete snapshot.state.attributeRows;
+    const restored = new MutablePropertyView(null, 'm');
+    new StoreEditor(model, restored);
+    expect(restoreOverlay(restored, JSON.stringify(snapshot), options).history).toEqual(history);
+    expect(restored.getPositionalMutationsForEntity(id)?.get(8)).toBe('.MOVABLE.');
+    expect(restored.getAttributeMutationsForEntity(id)[0]?.value).toBe('STANDARD');
+  }
+});

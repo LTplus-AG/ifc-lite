@@ -79,15 +79,17 @@ export function restoreOverlay(view: MutablePropertyView, json: string, options:
   const empty = cooperativeOverlay(new MutablePropertyView(null, access.modelId)).capture();
   empty.nextAllocatedId = original.nextAllocatedId;
   const restored = restoreRows(parsed, empty);
-  const attributeHistoryError = settleSnapshotAttributes(
-    restored, () => access.draft(restored, 'trial'), access.attributeLayout, parsed.source.schema, result.history,
+  const legacy = parsed.state.attributeRows === 'effective' ? null : parsed.history === undefined ? 'reconcile' : 'retain';
+  const attributes = settleSnapshotAttributes(
+    restored, () => access.draft(restored, 'trial'), access.attributeLayout, parsed.source.schema, result.history, legacy,
   );
-  if (attributeHistoryError) {
+  if (attributes.invalidHistory) {
     delete result.history;
-    result.historyDroppedReason = attributeHistoryError;
+    result.historyDroppedReason = 'An overlay snapshot has an invalid displaced attribute in its undo history.';
   }
   const rebuilt = access.rebuild(restored);
   countOverlayRestores(view);
   access.publish(rebuilt);
+  if (attributes.retainedLegacy) console.warn('Overlay restore retained legacy attribute rows because their edit order could not be safely reconciled.');
   return result;
 }

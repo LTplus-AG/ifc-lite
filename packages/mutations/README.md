@@ -236,6 +236,10 @@ caller. A restore onto a different source throws `OverlaySourceMismatchError`.
 The destination overlay must be empty (no edits and no history); otherwise
 `restoreOverlay` throws unless you pass `replace: true`, which discards them.
 
+Snapshots preserve the effective named and positional attribute edits, including
+edits that overlap only after an IFC class change. When an older snapshot's
+overlap cannot be resolved safely, restore keeps both edits and logs a warning.
+
 ```typescript
 import { restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 

@@ -13,53 +13,42 @@ import { attributeKey, type AttributeMutation, type IfcAttributeValue, type Muta
 type AttributeNames = readonly string[] | undefined;
 type Layout = (id: number) => AttributeNames;
 type LayoutForType = (id: number, type: string | null) => AttributeNames;
-type Written = { order: number; value: unknown; layout: AttributeNames };
+type Written = { order: number; value: unknown };
+type LegacyMode = 'reconcile' | 'retain' | null;
 
-function recordedAttributeWrites(journal: readonly Mutation[], layoutForType: LayoutForType) {
-  const active = new Map<string, Written>(), observed = new Map<string, Written>();
-  const atStep = new Map<number, AttributeNames>();
+function latestAttributeWrites(journal: readonly Mutation[]): Map<string, Written> {
+  const writes = new Map<string, Written>();
   journal.forEach((row, order) => {
-    const { entityId, attributeName } = row;
-    if (row.type === 'UPDATE_ENTITY_TYPE' && !row.undone) {
-      const type = row.entityType ?? row.newValue;
-      atStep.set(entityId, typeof type === 'string' ? layoutForType(entityId, type) : undefined);
+    if (!row.undone && row.attributeName && (row.type === 'UPDATE_ATTRIBUTE' || row.type === 'UPDATE_POSITIONAL_ATTRIBUTE')) {
+      writes.set(attributeKey(row.entityId, row.attributeName), { order, value: row.newValue });
     }
-    if (!attributeName || (row.type !== 'UPDATE_ATTRIBUTE' && row.type !== 'UPDATE_POSITIONAL_ATTRIBUTE')) return;
-    if (!atStep.has(entityId)) atStep.set(entityId, layoutForType(entityId, null));
-    const layout = atStep.get(entityId), key = attributeKey(entityId, attributeName);
-    if (!row.undone) active.set(key, { order, value: row.newValue, layout });
-    const value = row.undone ? row.oldValue : row.newValue;
-    if (value === undefined || (row.undone && value === null && !row.oldValueCleared)) observed.delete(key);
-    else observed.set(key, { order, value, layout });
   });
-  return { active, observed };
+  return writes;
 }
 
-/** Reconcile legacy duplicates only when the writes addressed the same slot before the final retype. */
-function losingNamedRows(
+/** Legacy snapshots can have two active spellings. Repair only when the rows
+ * and journal agree and there is no intervening class or host history to preserve. */
+function legacyRows(
   id: number, named: Iterable<[string, AttributeMutation]>, positional: Map<number, IfcAttributeValue>,
-  layout: readonly string[], writes: () => ReturnType<typeof recordedAttributeWrites>,
-): Set<string> {
+  layout: AttributeNames, canReconcile: boolean, writes: () => ReadonlyMap<string, Written>,
+): { remove: Set<string>; retained: boolean } {
   const remove = new Set<string>();
+  let retained = false;
   for (const [key, row] of named) {
+    if (!layout) { retained = true; continue; }
     const slot = layout.indexOf(row.attribute);
     if (!positional.has(slot)) continue;
-    const slotKey = attributeKey(id, `@${slot}`), positionalValue = positional.get(slot);
-    const { active, observed } = writes();
-    const namedEdit = observed.get(key), slotEdit = observed.get(slotKey);
-    if (namedEdit && slotEdit && sameOverlayValue(namedEdit.value, row.value) && sameOverlayValue(slotEdit.value, positionalValue)) {
-      const latest = namedEdit.order > slotEdit.order ? namedEdit : slotEdit;
-      if (latest.layout && latest.layout[slot] !== row.attribute) continue;
-    }
-    const namedWrite = active.get(key), slotWrite = active.get(slotKey);
+    if (!canReconcile) { retained = true; continue; }
+    const namedWrite = writes().get(key), slotWrite = writes().get(attributeKey(id, `@${slot}`));
     if (!namedWrite || !slotWrite || !sameOverlayValue(namedWrite.value, row.value)
-      || !sameOverlayValue(slotWrite.value, positionalValue)) {
-      throw new TypeError(`Ambiguous named and positional attribute in snapshot: #${id}.${row.attribute}.`);
+      || !sameOverlayValue(slotWrite.value, positional.get(slot))) {
+      retained = true;
+      continue;
     }
     if (namedWrite.order > slotWrite.order) positional.delete(slot);
     else remove.add(key);
   }
-  return remove;
+  return { remove, retained };
 }
 
 function displacedAttributeIsValid(row: Mutation, layout: AttributeNames): boolean {
@@ -121,7 +110,8 @@ export function settleSnapshotAttributes(
   boundLayout: LayoutForType,
   schema: string | undefined,
   history: OverlaySnapshotHistory | undefined,
-): string | undefined {
+  legacy: LegacyMode,
+): { invalidHistory: boolean; retainedLegacy: boolean } {
   const parked = new Map(history?.parked.map((row) => [row.expressId, row.type]));
   const declared = schema === 'IFC4' || schema === 'IFC2X3' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : undefined;
   const forgottenClasses = new Map<number, string>();
@@ -146,34 +136,34 @@ export function settleSnapshotAttributes(
     return layouts.get(id);
   };
 
-  let activeWrites: ReturnType<typeof recordedAttributeWrites> | undefined;
-  const liveWrites = () => activeWrites ??= recordedAttributeWrites(snapshot.mutationHistory, layoutForType);
-  let repaired = false;
-  for (const [id, positional] of snapshot.positionalAttrMutations) {
-    const keys = snapshot.attributeKeysByEntity.get(id);
-    if (!keys?.size) continue;
-    const layout = layoutFor(id);
-    if (!layout) continue;
-    const before = positional.size;
-    const named = [...keys].map((key): [string, AttributeMutation] => [key, snapshot.attributeMutations.get(key)!]);
-    const remove = losingNamedRows(id, named, positional, layout, liveWrites);
-    for (const key of remove) { keys.delete(key); snapshot.attributeMutations.delete(key); }
-    if (positional.size === 0) snapshot.positionalAttrMutations.delete(id);
-    if (keys.size === 0) snapshot.attributeKeysByEntity.delete(id);
-    repaired ||= remove.size > 0 || before !== positional.size;
-  }
-
-  const journals = [snapshot.mutationHistory];
-  for (const [id, rows] of snapshot.forgottenEntityOverlay) {
-    journals.push(rows.historyEntries);
-    if (!rows.positionalAttrs?.size || !rows.attributeEntries.length) continue;
-    const layout = layoutFor(id);
-    if (!layout) continue;
-    let recorded: ReturnType<typeof recordedAttributeWrites> | undefined;
-    const before = rows.positionalAttrs.size;
-    const remove = losingNamedRows(id, rows.attributeEntries, rows.positionalAttrs, layout, () => recorded ??= recordedAttributeWrites(rows.historyEntries, layoutForType));
-    rows.attributeEntries = rows.attributeEntries.filter(([key]) => !remove.has(key));
-    repaired ||= remove.size > 0 || before !== rows.positionalAttrs.size;
+  const journals = [snapshot.mutationHistory, ...Array.from(snapshot.forgottenEntityOverlay.values(), rows => rows.historyEntries)];
+  let retainedLegacy = false;
+  if (legacy) {
+    const retyped = new Set<number>();
+    for (const journal of journals) for (const row of journal) {
+      if (row.type === 'UPDATE_ENTITY_TYPE') retyped.add(row.entityId);
+    }
+    const canReconcile = (id: number) => legacy === 'reconcile' && !retyped.has(id);
+    let activeWrites: Map<string, Written> | undefined;
+    const liveWrites = () => activeWrites ??= latestAttributeWrites(snapshot.mutationHistory);
+    for (const [id, positional] of snapshot.positionalAttrMutations) {
+      const keys = snapshot.attributeKeysByEntity.get(id);
+      if (!keys?.size) continue;
+      const named = [...keys].map((key): [string, AttributeMutation] => [key, snapshot.attributeMutations.get(key)!]);
+      const result = legacyRows(id, named, positional, layoutFor(id), canReconcile(id) && !snapshot.typeMutations.has(id), liveWrites);
+      for (const key of result.remove) { keys.delete(key); snapshot.attributeMutations.delete(key); }
+      if (positional.size === 0) snapshot.positionalAttrMutations.delete(id);
+      if (keys.size === 0) snapshot.attributeKeysByEntity.delete(id);
+      retainedLegacy ||= result.retained;
+    }
+    for (const [id, rows] of snapshot.forgottenEntityOverlay) {
+      if (!rows.positionalAttrs?.size || !rows.attributeEntries.length) continue;
+      let recorded: Map<string, Written> | undefined;
+      const result = legacyRows(id, rows.attributeEntries, rows.positionalAttrs, layoutFor(id),
+        canReconcile(id) && rows.typeMutation === null, () => recorded ??= latestAttributeWrites(rows.historyEntries));
+      rows.attributeEntries = rows.attributeEntries.filter(([key]) => !result.remove.has(key));
+      retainedLegacy ||= result.retained;
+    }
   }
 
   const historyLayouts = historyAttributeLayouts(journals, history, layoutFor, layoutForType);
@@ -186,6 +176,5 @@ export function settleSnapshotAttributes(
     // Detached journal metadata cannot make the remaining host steps unsafe.
     invalidInverse ||= historyLayouts.has(row.id);
   }
-  if (invalidInverse) return 'An overlay snapshot has an invalid displaced attribute in its undo history.';
-  if (repaired && history) return 'This legacy snapshot recorded overlapping attribute edits without a reliable undo history.';
+  return { invalidHistory: invalidInverse, retainedLegacy };
 }

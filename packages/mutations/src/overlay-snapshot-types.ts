@@ -38,6 +38,8 @@ export interface OverlaySnapshotV1 {
   /** First unallocated EXPRESS ID (the public allocator cursor). */
   nextExpressId: number;
   state: {
+    /** Attribute rows are the live overlay, including independent edits that can overlap after a retype. */
+    attributeRows?: 'effective';
     properties: PropertySnapshotRow[];
     quantities: QuantitySnapshotRow[];
     attributes: Array<[number, string, AttributeMutation]>;

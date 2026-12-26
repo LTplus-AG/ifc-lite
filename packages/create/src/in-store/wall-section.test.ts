@@ -100,6 +100,8 @@ describe('wallSectionAcross (#15251)', () => {
     ['layers that end one after another, an opening before the second', [box(0, 0, 10, 0.1), box(0.4, 0.1, 10, 0.3)], 0.05, 0.35, [0, 0.3]],
     ['the same at the other end of the wall', [box(0, 0, 10, 0.1), box(0, 0.1, 9.6, 0.3)], 9.65, 9.95, [0, 0.3]],
     ['three layers, an opening before the second', [box(0, 0, 10, 0.1), box(0.3, 0.1, 10, 0.2), box(0.45, 0.2, 10, 0.3)], 0.02, 0.28, [0, 0.3]],
+    ['a pillar on a thickening near the end, an opening before both', [box(0, 0, 10, 0.2), box(0.4, 0.2, 0.7, 0.4), box(0.45, 0.4, 0.7, 2)], 0.05, 0.25, [0, 0.2]],
+    ['a long mitre into a thinner wall, an opening within the mitre', [[[0, 0], [10, 0], [10, 0.17], [1.33, 0.17], [1.32, 0.44], [1.27, 0.44]]], 0.3, 0.9, [0, 0.311811]],
     ['a wall that is a wedge from end to end', [[[0, 0], [10, 0], [10, 0.4]]], 2, 3, [0, 0.12]],
     // Two parts that move apart: together where they are close, two walls where they are not.
     ['parts that move apart, where they are far apart', APART, 9, 9.9, 'split'],

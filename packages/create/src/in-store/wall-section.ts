@@ -206,19 +206,9 @@ function runTo(stretches: readonly Stretch[], x: number, least: number, tiny: nu
   return run;
 }
 
-/** The wall across `[from, to]` of its length, or null when the outlines say nothing about it. */
-export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: number, metre: number): WallSection | null {
-  const points = rings.reduce((sum, ring) => sum + ring.length, 0);
-  if (points === 0 || points > MAX_POINTS || !(to > from)) return null;
-  const { stretches, ends } = profileOf(rings, metre);
+/** The wall across `[from, to]` alone. */
+function sectionOver({ stretches, ends }: Profile, from: number, to: number, metre: number): WallSection | null {
   const tiny = NOISE * metre;
-  const first = stretches[0]?.x[0] ?? 0, last = stretches.at(-1)?.x[1] ?? 0;
-  if (to > first && from < last) {
-    // Over a mitre, or where layers are still to begin, the wall is as deep as where it is whole. A wall that is a wedge never is.
-    const [whole, wholeTo] = ends;
-    if (from < whole - tiny && whole < last - tiny) to = Math.max(to, whole);
-    if (to > wholeTo + tiny && wholeTo > first + tiny) from = Math.min(from, wholeTo);
-  }
   const here = stretches.map((stretch) => clip(stretch, from, to, tiny)).filter((stretch) => stretch !== null);
   if (here.length === 0) return null;
   if (here.some(({ parts }) => parts.length > 1)) return 'split';
@@ -247,6 +237,24 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
 
   const sections = here.flatMap(({ parts }) => parts[0].at);
   return [Math.min(...sections.map(([lo]) => lo)), Math.max(...sections.map(([, hi]) => hi))];
+}
+
+/** The wall across `[from, to]` of its length, or null when the outlines say nothing about it. */
+export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: number, metre: number): WallSection | null {
+  const points = rings.reduce((sum, ring) => sum + ring.length, 0);
+  if (points === 0 || points > MAX_POINTS || !(to > from)) return null;
+  const profile = profileOf(rings, metre), { stretches, ends: [whole, wholeTo] } = profile;
+  const tiny = NOISE * metre;
+  const first = stretches[0]?.x[0] ?? 0, last = stretches.at(-1)?.x[1] ?? 0;
+  if (to > first && from < last) {
+    // Over a mitre, or where layers are still to begin, the wall is as deep as where it is whole. A wall that is a wedge never is.
+    const until = from < whole - tiny && whole < last - tiny ? Math.max(to, whole) : to;
+    const since = to > wholeTo + tiny && wholeTo > first + tiny ? Math.min(from, wholeTo) : from;
+    const section = since < from || until > to ? sectionOver(profile, since, until, metre) : null;
+    // What stands in the way beyond the opening is no reason to refuse it.
+    if (Array.isArray(section)) return section;
+  }
+  return sectionOver(profile, from, to, metre);
 }
 
 export type SectionRefusal = 'uneven' | 'split' | 'shallow';

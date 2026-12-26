@@ -22,9 +22,12 @@
 
 import { isWasmAssetUnavailableError, isWorkerScriptSkewMessage } from '@ifc-lite/geometry';
 import { isChunkLoadError } from './chunk-load-error.js';
+import { isInvalidArchiveError } from './invalid-archive-errors.js';
 
 /** True when `err` means a file of the app could not be loaded, not that the model or code is broken. */
 export function isStaleDeploymentError(err: unknown): boolean {
+  // An archive refusal quotes entry names, which are file data and may read like any of these failures.
+  if (isInvalidArchiveError(err instanceof Error ? err.message : String(err))) return false;
   return isChunkLoadError(err) || isWorkerScriptSkewMessage(err) || isWasmAssetUnavailableError(err);
 }
 

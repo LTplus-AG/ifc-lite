@@ -55,20 +55,23 @@ describe('native export registry automation (#10525)', () => {
     useViewerStore.setState({ models, mergeLayers: false });
     const cancel = new AbortController(); c.signal = cancel.signal;
     const original = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
-    let ended = 0;
+    let ended = 0, crash = () => {}, start = () => {};
+    const started = new Promise<void>(resolve => { start = resolve; });
     class Pending {
       onerror?: (event: Event) => void;
-      postMessage() {
-        cancel.abort();
-        this.onerror?.(new Event('error')); // settle even if the signal was lost
-      }
+      postMessage() { crash = () => this.onerror?.(new Event('error')); start(); }
       terminate() { ended++; }
     }
     Object.defineProperty(globalThis, 'Worker', { value: Pending, configurable: true });
     const init = t.mock.method(GeometryProcessor.prototype, 'init', async () => { throw new Error('ran on the page'); });
     try {
-      await assert.rejects(run('exports.glb', { target_model_id: 'A', visible_only: false, include_metadata: true, lit: true, color_source: 'rendering' }), { name: 'AbortError' });
-      assert.equal(ended, 1);
+      const cancelled = assert.rejects(run('exports.glb', { target_model_id: 'A', visible_only: false, include_metadata: true, lit: true, color_source: 'rendering' }), { name: 'AbortError' });
+      await started;
+      cancel.abort();
+      const endedByAbort = ended;
+      crash(); // settles the call even if the signal was lost
+      await cancelled;
+      assert.equal(endedByAbort, 1, 'the signal itself ends the worker');
       assert.equal(init.mock.callCount(), 0);
     } finally {
       if (original) Object.defineProperty(globalThis, 'Worker', original);

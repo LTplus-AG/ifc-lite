@@ -485,8 +485,10 @@ describe('LandXML large-surface linear indexing and preflight reuse', () => {
     const twoPass = parseLandXmlGeometry(doc, preflightLandXmlGeometry(doc));
     assert.deepEqual(direct, twoPass);
     assert.deepEqual(direct.surfaceNames, ['TerrainA', 'TerrainB']);
-    assert.ok(direct.warnings.some((w) => w.includes('Skipped 1 degenerate face(s) in surface "DegenOnly"')));
-    assert.ok(direct.warnings.some((w) => w.includes('Skipped surface "DegenOnly" because it has no non-degenerate faces')));
+    assert.deepEqual(direct.warnings, [
+      { kind: 'degenerateFaces', count: 1, surface: 'DegenOnly' },
+      { kind: 'noFaces', surface: 'DegenOnly' },
+    ]);
     assert.equal(direct.semanticDocument.rendering.surfaceCounts.length, 5);
   });
 

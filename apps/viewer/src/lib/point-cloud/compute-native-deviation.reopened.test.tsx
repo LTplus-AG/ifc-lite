@@ -40,7 +40,7 @@ import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { createPreviewAnalysis } from '@/lib/model-placement/preview-analysis';
 import { placementMoved } from '@/lib/model-placement/spatial-invalidation';
-import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
+import { emptyPlacementState, importPlacements, placementFor } from '@/lib/model-placement/state';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
@@ -1799,19 +1799,26 @@ it('#14770 COPC tile settling during a retry after a failed GPU run is coloured 
 
 it('#14787 a comparison started while a reopened model is being turned waits, and takes the model where it stands then', async () => {
   const turn = () => { void state().setModelRotation([MODEL], { angle: Math.PI / 2, pivot: [4, 0, 0] }); };
+  const move = (scene: Scene) => {
+    scene.setModelTranslation(0, [50, 0, 0]);
+    useViewerStore.setState(({ modelPlacement }) => ({ modelPlacement: importPlacements(modelPlacement, new Map([[MODEL, { ...placementFor(modelPlacement, MODEL), translation: [50, 0, 0] }]])) }));
+  };
   const stopSync = subscribeModelRotationSync();
   try {
-    const first = installDeviationRenderer(await firstOpening());
+    const firstScene = await firstOpening(), first = installDeviationRenderer(firstScene);
     turnInstancedShapes();
     const straight = await computeNativeDeviation(first.renderer, 1.0);
     turn();
     rebuildScene(); // as the viewport does with its next frame
     const turned = await computeNativeDeviation(first.renderer, 1.0);
     assert.notDeepEqual(turned.result.bounds, straight.result.bounds);
+    move(firstScene);
+    const moved = await computeNativeDeviation(first.renderer, 1.0);
+    assert.notDeepEqual(moved.result.bounds, turned.result.bounds);
     modelRotationBaker.clear();
     useViewerStore.setState({ modelPlacement: emptyPlacementState() });
 
-    const harness = installDeviationRenderer(await reopen());
+    const scene = await reopen(), harness = installDeviationRenderer(scene);
     turnInstancedShapes();
     const read = holdReads(MODEL);
     const turning = withStoredModelsInMemory(useViewerStore, { modelIds: [MODEL], rewrites: [MODEL], commit: turn });
@@ -1827,5 +1834,12 @@ it('#14787 a comparison started while a reopened model is being turned waits, an
     const { result } = await running;
     assert.equal(result.bvhTriangles, turned.result.bvhTriangles);
     assert.deepEqual(result.bounds, turned.result.bounds);
+
+    // Started only after the turn, but before the next frame: the scene still lacks the shapes that came in.
+    const next = await computeNativeDeviation(harness.renderer, 1.0);
+    assert.equal(next.result.bvhTriangles, turned.result.bvhTriangles);
+    assert.deepEqual(next.result.bounds, turned.result.bounds);
+    move(scene);
+    assert.deepEqual((await computeNativeDeviation(harness.renderer, 1.0)).result.bounds, moved.result.bounds);
   } finally { stopSync(); }
 });

@@ -84,10 +84,11 @@ export class Composer {
 
   /**
    * Whether a level that has its place in the picture at p is left out of it, because it can never be drawn in this
-   * mode. Only looks: nothing is put in the line for it.
+   * mode. The nearest one counts also where it would only just fade in: its still lies there instead, and would stay
+   * for as long as the visitor does. Only looks: nothing is put in the line for it.
    */
   lacks(p: number, mode: Mode): boolean {
-    return this.placed(p).some((layer) => this.can.fails(layer, mode));
+    return [...this.placed(p), this.streamer.layer(Math.round(p))].some((layer) => layer && this.can.fails(layer, mode));
   }
 
   /** Whether every level that has its place in the picture at p can be drawn in this mode now. */

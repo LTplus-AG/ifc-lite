@@ -17,6 +17,18 @@ export const FILES = new Map<string, number>();
 export const PAINTS = new Set<string>();
 /** The levels that were asked for, by name, one entry for each time. */
 export const asked: string[] = [];
+/** Levels whose shapes have another set of attributes, by name: the shaders that draw them in one material for all are then their own. */
+export const APART = new Set<string>();
+/** How the levels come and go, copied from their own files (levels/<name>/index.ts). For tests that ask for it: `driver.fades`. */
+const FADES: Record<string, Pick<Level, 'fade' | 'portal'>> = {
+  city: { fade: { out: [0.765, 0.83] } },
+  building: { fade: { in: [-0.66, -0.64], out: [0.74, 0.92], veil: true } },
+  storey: { fade: { in: [-0.28, -0.12], out: [0.8, 0.92], thins: true } },
+  space: { fade: { in: [-0.66, -0.38], out: [0.55, 0.85], whole: true } },
+  node: { fade: { in: [-0.6, -0.25], out: [0.6, 0.9] } },
+  mesh: { fade: { in: [-0.7, -0.4], out: [0.72, 0.92] } },
+  bits: { portal: { flood: [0.66, 0.82] } },
+};
 /** Levels with a file that the server does not have, by name. */
 export const GONE = new Set<string>();
 const level = (id: string) => async (): Promise<{ load(context: LevelContext): Promise<Level> }> => ({
@@ -32,8 +44,10 @@ const level = (id: string) => async (): Promise<{ load(context: LevelContext): P
     const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: id, map: new Texture({ width: 1, height: 1 }) }));
     // Another set of attributes is another shader, also for the passes that draw a level's shapes in their own material.
     if (id === STOPS[2].id) mesh.geometry.deleteAttribute('uv');
+    if (APART.has(id)) mesh.geometry.deleteAttribute('normal');
     const alive = new Scene().add(new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: `life of ${id}` })));
     return {
+      ...(driver.fades ? FADES[id] : {}),
       root: new Group().add(mesh, new Mesh(mesh.geometry, new MeshBasicMaterial({ name: `more of ${id}` }))), look: { exposure: 1, background: new Color(0), ink: 'light', bloom: 1, focus: { distance: 1, strength: 1 } },
       life: { scene: alive, update: () => undefined, dispose: () => undefined }, update: () => undefined, dispose: () => undefined,
     };
@@ -49,6 +63,8 @@ export const driver = {
   sideBySide: false,
   /** Whether the browser cannot be asked if a shader is ready. three then calls each one ready at once. */
   mute: false,
+  /** Whether the levels come and go as the real ones do, and not all in the same way. */
+  fades: false,
   now: 0,
 };
 
@@ -120,10 +136,12 @@ beforeEach(() => {
   FILES.clear();
   PAINTS.clear();
   GONE.clear();
+  APART.clear();
   asked.length = 0;
   driver.takes = 100;
   driver.sideBySide = false;
   driver.mute = false;
+  driver.fades = false;
   driver.now = 1000;
   mock.timers.enable({ apis: ['setTimeout'] });
   mock.method(performance, 'now', () => driver.now);

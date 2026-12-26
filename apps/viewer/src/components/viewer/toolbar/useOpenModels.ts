@@ -11,6 +11,7 @@ import type { useIfcLoader } from '@/hooks/useIfcLoader';
 import { useTranslation } from '@/i18n';
 import { refuseWhileWorkflowBusy } from '@/lib/flow/workflow-busy-refusal';
 import { recordRecentFiles } from '@/lib/recent-files';
+import { refusalFrom, shownRefusal } from '@/lib/refusal';
 import { isOneGeoRaster } from '@/lib/terrain-imagery/raster-bundle';
 import { useViewerStore } from '@/store';
 import { logRefusedComposition } from './useAddIfcxLayer';
@@ -20,7 +21,7 @@ type Handles = (FileSystemFileHandle | undefined)[];
 type Loaders = Pick<ReturnType<typeof useIfcLoader>, 'loadFile'>
   & Pick<ReturnType<typeof useIfcFederation>, 'loadFilesSequentially' | 'loadFederatedIfcx'>;
 
-const reportError = (error: unknown) => { toast.error(error instanceof Error ? error.message : String(error)); };
+const reportError = (error: unknown) => { toast.error(shownRefusal(refusalFrom(error))); };
 /** For files that replace nothing: added ones, and a raster draped on the open terrain. */
 const NOTHING_GOES: ReplaceGuard = { beforePrimaryReset: () => {}, onPrimaryReset: () => {} };
 

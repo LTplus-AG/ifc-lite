@@ -1272,16 +1272,28 @@ own `HasPropertySets` property and quantity sets are omitted unless
 `onlyTreeEntities: false` is set (edited or explicitly isolated types are
 reported in `result.stats.leftOutElements`).
 
+A store opened from several IFCX layers with `parseFederatedIfcx` and
+`buildIfcxDataStore` keeps those layers, so export writes the strongest layer's
+root values, including a null that clears one. A Name the session clears is
+written as an empty string, so a reader does not take the old name from the
+tree, and a later export of that file keeps the empty Name. An empty legacy
+`bsi::ifc::name` stays empty on that later export, even beside a flat `Name`.
+A flat root value
+that is not text, such as a numeric `Tag` or `Name`, stays a property even
+when a legacy `bsi::ifc::name` string is also present. An empty
+`Description`, `ObjectType`, `Tag`, or `LongName` already in the file stays
+written.
+
 By default the file has the properties and quantities the official IFC5 schema
 has a name for. `onlyKnownProperties: false` also writes the others, with their
 set, type and unit. What IFCX cannot state is left out and named in the result,
 as described below. Lengths, areas, temperatures and other measures from a STEP file
 are written in SI units, since IFCX has no project units: 3000 mm become 3 m, and
-20 °C become 293.15 K. In a file with several projects, the properties of an
-element are converted with the units of the project it belongs to, and its
-quantities with those of the first project. Units changed in the session count too. Lists
-and ranges are converted number by number. A value whose unit was named in an
-edit keeps that unit. An official name such as `Height` is used only for a value
+20 °C become 293.15 K. In a file with several projects, the properties and
+quantities of an element are converted with the units of the project it belongs
+to, and units changed in the session count too. A unit that is not known is never
+taken for SI: the value is left out and named. Lists and ranges are converted
+number by number. A value whose unit was named in an edit keeps that unit. An official name such as `Height` is used only for a value
 that is a length, or a range of lengths.
 `result.stats.quantitiesLeftOut` lists each quantity that is not in the file, and
 `result.stats.propertiesLeftOut` each property left out because of its unit or

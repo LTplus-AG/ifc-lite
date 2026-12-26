@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { makePlacementManifest, parsePlacementManifest, resolvePlacementManifest } from './manifest.js';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { makePlacementManifest, parsePlacementManifest, resolvePlacementManifest, type PlacementManifest, type PlacementSource } from './manifest.js';
 
 describe('placement exchange identity and precision (#4226)', () => {
   const source = new Map([['original', { sourceContentHash: 'source-a' }]]);
@@ -39,6 +40,23 @@ describe('placement exchange identity and precision (#4226)', () => {
         models: [{ instanceId: 'a', sourceContentHash: null, translation: [0, 0, 0], rotation, locked: false }] });
       assert.throws(() => parsePlacementManifest(text), /rotation/i, `accepted ${JSON.stringify(rotation)}`);
     }
+  });
+
+  it('finds a pivot again from the frame its model stands in, and leaves records without an offset as they are (#14889)', () => {
+    const at = (x: number) => ({ sourceContentHash: 'source-a', geometryResult: { coordinateInfo: { wasmRtcOffset: { x, y: 0, z: 7 }, originShift: { x: 1, y: 2, z: 3 } } as CoordinateInfo } });
+    const saved = parsePlacementManifest(JSON.stringify(makePlacementManifest(new Map([['original', at(100)]]), placements, 'frame-a')));
+    // The render frame's shift is Y-up, so it adds (1, -3, 2) to the offset.
+    assert.deepEqual([saved.models[0].pivotOffset, saved.models[0].rotation], [[101, -3, 9], placements.get('original')?.rotation]);
+    const pivot = (manifest: PlacementManifest, model: PlacementSource) => resolvePlacementManifest(manifest, new Map([['reloaded', model]]), 'frame-a').get('reloaded')?.rotation.pivot;
+    assert.deepEqual(pivot(saved, at(100)), [12.5, -7.25, 0]);
+    assert.deepEqual(pivot(saved, at(40)), [72.5, -7.25, 0]);
+    assert.deepEqual(pivot(saved, { sourceContentHash: 'source-a' }), [12.5, -7.25, 0], 'nothing is known about its frame');
+    assert.deepEqual(pivot(manifest(), at(40)), [12.5, -7.25, 0]);
+    for (const pivotOffset of [null, [1, 2], ['1', 2, 3]]) {
+      assert.throws(() => parsePlacementManifest(JSON.stringify({ ...saved, models: [{ ...saved.models[0], pivotOffset }] })), /pivot offset/);
+    }
+    const unturned = new Map([['original', { translation: [1, 2, 3] as const, rotation: { angle: 0, pivot: [9, 9, 9] as const }, locked: false }]]);
+    assert.equal('pivotOffset' in JSON.parse(JSON.stringify(makePlacementManifest(new Map([['original', at(100)]]), unturned, 'frame-a'))).models[0], false);
   });
 
   it('refuses changed frames, changed source bytes, and ambiguous duplicate instances', () => {

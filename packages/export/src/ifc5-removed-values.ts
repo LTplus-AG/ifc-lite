@@ -11,14 +11,17 @@ import { StringTable } from '@ifc-lite/data';
 import { extractProperties, isTypedPropertyValue, parseV5aKey, V5A_ATTR_PREFIX, type ComposedNode } from '@ifc-lite/ifcx';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { getEffectiveEntityIndex } from './effective-index.js';
 import {
-  createIfc5RootAttributeReader, IFCX_ROOT_ATTR_KEYS, type Ifc5RootAttributeReader, type Ifc5RootAttributes,
+  createIfc5RootAttributeReader, IFCX_ROOT_ATTR_KEYS, isIfcxRootText, type Ifc5RootAttributeReader, type Ifc5RootAttributes,
 } from './ifc5-effective-rows.js';
 import { IFC5_KNOWN_PROP_NAMES } from './ifc5-export-helpers.js';
+import { projectsAsOpened } from './ifc5-project-units.js';
 import { filterProjectedIfcxRootPsets, isStepTypeObject, readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
 import { Ifc5PropertyUnits } from './ifc5-property-units.js';
 import { Ifc5QuantityWriter } from './ifc5-quantities.js';
 import { Ifc5QuantityReader } from './ifc5-quantity-read.js';
+import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 
 type Attributes = Record<string, unknown>;
 const NAME = 'bsi::ifc::prop::Name', LEGACY_NAME = 'bsi::ifc::name';
@@ -76,14 +79,17 @@ function statedBy(key: string, value: unknown, source: Members, baseQuantities: 
 /** Adds the removals of one element to its attributes. `now` holds the session's current root attributes. */
 export type RemovedValues = (attributes: Attributes, entityId: number, now: { name: string } & Ifc5RootAttributes) => void;
 
-/** For a changes-only export of `view`; without one there is nothing to remove. */
+/** For a changes-only export of `view`; without one there is nothing to remove. `parentOf` is the tree with its edits. */
 export function removedValues(
   store: IfcDataStore, view: MutablePropertyView | null, onlyKnown: boolean, includeProperties = true, parentOf: ReadonlyMap<number, number> = new Map(),
   rootReader: Ifc5RootAttributeReader = createIfc5RootAttributeReader(store, null, false),
 ): RemovedValues {
   if (!view) return () => {};
-  const before = new Ifc5QuantityWriter(store, null, false), after = new Ifc5QuantityWriter(store, view, false);
-  const unitsBefore = new Ifc5PropertyUnits(store, null, parentOf), unitsAfter = new Ifc5PropertyUnits(store, view, parentOf);
+  // What the source says is in the units of the project the element was in there. The tree decides only between several projects.
+  const parentBefore = projectsAsOpened(store).length < 2 ? parentOf
+    : buildIfc5TreeScope(store, getEffectiveEntityIndex(store, null, false), null).parentOf;
+  const before = new Ifc5QuantityWriter(store, null, false, parentBefore), after = new Ifc5QuantityWriter(store, view, false, parentOf);
+  const unitsBefore = new Ifc5PropertyUnits(store, null, parentBefore), unitsAfter = new Ifc5PropertyUnits(store, view, parentOf);
   const quantitiesBefore = new Ifc5QuantityReader(store, null), quantitiesAfter = new Ifc5QuantityReader(store, view);
 
   const cleared = (id: number, now: { name: string } & Ifc5RootAttributes): string[] => {
@@ -146,7 +152,7 @@ export function removedValues(
         const baseQuantities = [...new Set(quantitiesBefore.read(id).map(({ setName }) => setName))].filter((name) => BASE_QUANTITIES.test(name));
         const edited = source.editedIn(current);
         if (edited.members.size > 0 || !current.hasAll(source)) for (const [key, value] of node.attributes) {
-          if (ROOT_ATTR_KEYS.has(key)) continue;
+          if (ROOT_ATTR_KEYS.has(key) && isIfcxRootText(node, key === NAME || key === LEGACY_NAME ? 'Name' : key.slice('bsi::ifc::prop::'.length))) continue;
           const { members: stated, repeats } = statedBy(key, value, source, baseQuantities);
           // Where the file does not hold the new value under this key, the old one must not stay. Names it never holds are not its concern.
           const outdated = !Object.hasOwn(attributes, key) && (stated.some(([set, name]) => edited.members.has(JSON.stringify([set, name])) && (!onlyKnown || IFC5_KNOWN_PROP_NAMES.has(name)))
@@ -159,6 +165,13 @@ export function removedValues(
       }
     }
     // Without a Name a reader takes the key of the element in the tree, which is the old name. An empty one is a name.
-    for (const key of gone) if (key === NAME || !Object.hasOwn(attributes, key)) attributes[key] = key === NAME ? '' : null;
+    // A Name this export already wrote stays; '' is only for a Name that is actually empty.
+    for (const key of gone) {
+      if (key === NAME) {
+        if (!attributes[NAME]) attributes[NAME] = '';
+      } else if (!Object.hasOwn(attributes, key)) {
+        attributes[key] = null;
+      }
+    }
   };
 }

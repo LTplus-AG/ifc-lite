@@ -343,6 +343,7 @@ function applyExportClosure(
     ctx.dataStore.source,
     { byId: pass.effective, byType: pass.effective.byType },
     excludeIds,
+    pass.sourceSchema,
   );
   // Third pass: collect IFCMAPCONVERSION (+ its IFCPROJECTEDCRS) when the
   // context it converts is already in the closure. IfcMapConversion.SourceCRS

@@ -216,4 +216,40 @@ describe('room persistence writes (PR #9489)', () => {
       errSpy.mockRestore();
     }
   });
+
+  it('backs off periodic compaction after a failure instead of retrying on every subsequent edit (#15282)', async () => {
+    const p = new HeldPersistence();
+    p.failCompact = true;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const mgr = new RoomManager({ persistence: p, compactEvery: 3 });
+      const room = await mgr.getOrCreate('backoff');
+      for (let i = 0; i < 3; i++) {
+        room.doc.getMap('m').set(`k${i}`, i);
+        await until(() => p.appendCalls === i + 1, `append ${i + 1}`);
+      }
+      await until(() => p.compactCalls === 1, 'first periodic compaction');
+
+      // Next two edits must NOT retry compact on every edit.
+      room.doc.getMap('m').set('k3', 3);
+      await until(() => p.appendCalls === 4, 'append 4');
+      await tick();
+      expect(p.compactCalls).toBe(1);
+
+      room.doc.getMap('m').set('k4', 4);
+      await until(() => p.appendCalls === 5, 'append 5');
+      await tick();
+      expect(p.compactCalls).toBe(1);
+
+      // 3rd edit after reset reaches compactEvery again and retries once.
+      room.doc.getMap('m').set('k5', 5);
+      await until(() => p.compactCalls === 2, 'second periodic compaction after backoff');
+
+      p.failCompact = false;
+      await mgr.unloadAll();
+      expect(await onDisk(p, 'backoff')).toEqual({ k0: 0, k1: 1, k2: 2, k3: 3, k4: 4, k5: 5 });
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
 });

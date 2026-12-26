@@ -14,6 +14,7 @@ import { filterAgainstInstalled, type InstalledExtensionRecord, type MineEvent }
 export class HostSuggestionFeed {
   private latest: MineEvent | undefined;
   private listeners = new Set<(event: MineEvent) => void>();
+  private generation = 0;
 
   constructor(private readonly listInstalled: () => Promise<InstalledExtensionRecord[]>) {}
 
@@ -41,9 +42,11 @@ export class HostSuggestionFeed {
 
   /** Filter a raw mine result against installs and publish it. */
   async handle(event: MineEvent): Promise<void> {
+    const gen = this.generation;
     let filtered = event.patterns;
     try {
       const installed = await this.listInstalled();
+      if (this.generation !== gen) return;
       filtered = filterAgainstInstalled(
         event.patterns,
         installed.map((ext) => ({
@@ -52,10 +55,12 @@ export class HostSuggestionFeed {
         })),
       );
     } catch (err) {
+      if (this.generation !== gen) return;
       // If storage fails we still surface the unfiltered patterns —
       // worst case the user sees a "you already have this" duplicate.
       console.warn('[ext-host] filterAgainstInstalled failed; surfacing raw patterns:', err);
     }
+    if (this.generation !== gen) return;
     const next: MineEvent = { ...event, patterns: filtered };
     this.latest = next;
     for (const listener of this.listeners) {
@@ -69,6 +74,7 @@ export class HostSuggestionFeed {
 
   /** Drop every listener and the retained result. */
   clear(): void {
+    this.generation += 1;
     this.listeners.clear();
     this.latest = undefined;
   }

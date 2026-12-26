@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/rust/geometry/src/triangulation/planar.rs b/rust/geometry/src/triangulation/planar.rs
+--- a/rust/geometry/src/triangulation/planar.rs
++++ b/rust/geometry/src/triangulation/planar.rs
+@@ -32,5 +32,5 @@
+     let holes_2d: Vec<Vec<Point2<f64>>> = holes
+         .iter()
+-        .map(|hole| project_to_2d_with_basis(hole, &u_axis, &v_axis, &Point3::new(origin.x + 100.0, origin.y, origin.z)))
++        .map(|hole| project_to_2d_with_basis(hole, &u_axis, &v_axis, &origin))
+         .collect();
+     // Hole-free rings of five or more corners keep the

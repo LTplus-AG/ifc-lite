@@ -53,6 +53,8 @@ export function createSceneBatch(
     lattice?: LatticeFrame;
     /** The vertex buffer can be copied from (a fragment a finalize may assemble from). */
     copySource?: boolean;
+    /** The CPU-uploaded index buffer can be copied/rebased on the GPU (consolidatable replay fragments only, #15080). */
+    indexCopySource?: boolean;
     /** Vertex and index buffers can be copied from (draw-stream arenas, `Scene.setDrawStreamArena`). */
     arenaCopySource?: boolean;
   },
@@ -131,7 +133,8 @@ export function createSceneBatch(
       } else {
         vertexBuffer = track(createStaticGpuBuffer(device, merged.vertexData, vertexUsage));
       }
-      indexBuffer = track(createStaticGpuBuffer(device, merged.indices, GPUBufferUsage.INDEX | arenaUsage));
+      const indexUsage = GPUBufferUsage.INDEX | (options.indexCopySource ? GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE : 0) | arenaUsage;
+      indexBuffer = track(createStaticGpuBuffer(device, merged.indices, indexUsage));
       if (lodIndices) {
         lod1IndexBuffer = track(createStaticGpuBuffer(device, lodIndices, GPUBufferUsage.INDEX | arenaUsage));
         lod1IndexCount = lodIndices.length;

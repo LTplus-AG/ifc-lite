@@ -32,7 +32,7 @@ import { removedValues } from './ifc5-removed-values.js';
 import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope } from './ifc5-tree-scope.js';
 import {
-  createIfc5RootAttributeReader, ifc5EntityRows, ifc5RootAttributeSchemas, writeIfc5RootAttributes, type Ifc5EntityRow,
+  createIfc5RootAttributeReader, effectiveIfc5Name, ifc5EntityRows, ifc5RootAttributeSchemas, writeIfc5RootAttributes, type Ifc5EntityRow,
 } from './ifc5-effective-rows.js';
 import { ifc5ElementIds, ifc5ElementKinds, parametricDataLeftOut, type Ifc5LeftOutElement } from './ifc5-left-out.js';
 import { changedPlaces, globalIdsLeftOut, ifcxSourceTree, rowsOfSource, sourcePaths } from './ifc5-changes-only.js';
@@ -163,7 +163,7 @@ export class Ifc5Exporter {
     const emittedRows: Ifc5EntityRow[] = [];
     let propertyCount = 0;
     let meshCount = 0;
-    const quantities = new Ifc5QuantityWriter(this.dataStore, options.applyMutations !== false ? this.mutationView : null, options.onlyKnownProperties !== false);
+    const quantities = new Ifc5QuantityWriter(this.dataStore, options.applyMutations !== false ? this.mutationView : null, options.onlyKnownProperties !== false, treeScope.parentOf);
     const rootAttributes = createIfc5RootAttributeReader(this.dataStore, this.mutationView, options.applyMutations !== false);
     const addRemovals = removedValues(
       this.dataStore, options.changesOnly && options.applyMutations !== false ? this.mutationView : null,
@@ -211,18 +211,20 @@ export class Ifc5Exporter {
         uri: `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/5/class/${ifc5Class}`,
       };
 
-      // Name → bsi::ifc::prop::Name (IFC5 uses prop namespace, not bsi::ifc::name)
-      // Do not fall back to the unedited spatial-tree name when the session explicitly cleared Name (#15040).
-      const nameCleared = options.applyMutations !== false && Boolean(this.mutationView)
-        && Boolean(this.dataStore.entities.getName(expressId)) && !row.name;
-      const name = row.name || (nameCleared ? '' : maps.spatialNodeNames.get(expressId));
-      if (name) {
-        attributes['bsi::ifc::prop::Name'] = name;
+      // Name → bsi::ifc::prop::Name. A cleared Name stays empty rather than the spatial-tree fallback (#15040).
+      const ifcxNode = rootAttributes.ifcxNode(expressId);
+      const root = rootAttributes.effective(expressId, row.type);
+      const editedName = effectiveIfc5Name(row.name, expressId, row.type, options.applyMutations !== false ? this.mutationView : null, ifcxNode, this.dataStore.schemaVersion);
+      const legacyName = ifcxNode?.attributes.get('bsi::ifc::name');
+      const sourceStatesEmptyName = typeof legacyName === 'string' ? legacyName === '' : ifcxNode?.attributes.get('bsi::ifc::prop::Name') === '';
+      const nameCleared = (options.applyMutations !== false && Boolean(this.mutationView) && Boolean(this.dataStore.entities.getName(expressId)) && !editedName) || (sourceStatesEmptyName && !editedName);
+      const name = editedName || (nameCleared ? '' : maps.spatialNodeNames.get(expressId));
+      if (name || nameCleared) {
+        attributes['bsi::ifc::prop::Name'] = name ?? '';
       }
 
       // Description, ObjectType, Tag, LongName → bsi::ifc::prop::* (#15115)
-      const root = rootAttributes.effective(expressId, row.type);
-      writeIfc5RootAttributes(attributes, root);
+      writeIfc5RootAttributes(attributes, root, ifcxNode);
 
       // Properties
       if (options.includeProperties !== false) {
@@ -239,7 +241,7 @@ export class Ifc5Exporter {
       }
 
       addClassificationAttribute(this.dataStore, expressId, attributes);
-      addRemovals(attributes, expressId, { name: row.name, ...root });
+      addRemovals(attributes, expressId, { name: editedName, ...root });
 
       // Build node
       const node: IfcxNodeOutput = { path };
@@ -345,6 +347,7 @@ export class Ifc5Exporter {
         globalIdsLeftOut: options.changesOnly ? globalIdsLeftOut(this.dataStore, emittedRows) : [],
         quantitiesLeftOut: quantities.leftOut,
         propertiesLeftOut: sinks.propertiesLeftOut,
+        ...(quantities.serverLengthUnitNote ? { serverLengthUnitNote: quantities.serverLengthUnitNote } : {}),
       },
     };
   }

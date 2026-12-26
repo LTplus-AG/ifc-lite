@@ -24,6 +24,11 @@
       "types": "./dist/merged-exporter.d.ts",
       "import": "./dist/merged-exporter.js",
       "default": "./dist/merged-exporter.js"
+    },
+    "./artifact-content": {
+      "types": "./dist/artifact-content.d.ts",
+      "import": "./dist/artifact-content.js",
+      "default": "./dist/artifact-content.js"
     }
   },
   "scripts": {

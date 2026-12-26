@@ -15,7 +15,12 @@ type IfcxParse = IfcxParseResult;
 type IfcxStoreInput = Pick<
   IfcxParse,
   'fileSize' | 'parseTime' | 'strings' | 'entities' | 'properties' | 'quantities' | 'relationships' | 'georeferencing' | 'georeferencePaths'
-> & { spatialHierarchy?: IfcxParse['spatialHierarchy']; derivedEntities?: IfcxParse['derivedEntities'] };
+> & {
+  spatialHierarchy?: IfcxParse['spatialHierarchy'];
+  derivedEntities?: IfcxParse['derivedEntities'];
+  /** Federated parse: strongest layer first, as `LayerStack.getLayers()` returns them. */
+  layerStack?: { getLayers(): readonly { buffer: ArrayBuffer; name: string }[] };
+};
 
 /**
  * Build the `IfcDataStore` from the tables produced by the IFCX parser.
@@ -25,7 +30,7 @@ type IfcxStoreInput = Pick<
  */
 export function buildIfcxDataStore(ifcxResult: IfcxStoreInput, buffer: ArrayBuffer): IfcDataStore {
   const georef = ifcxResult.georeferencing;
-  return buildTabularDataStore(ifcxResult, {
+  const store = buildTabularDataStore(ifcxResult, {
     schemaVersion: 'IFC5',
     source: buffer,
     fileSize: ifcxResult.fileSize,
@@ -47,4 +52,12 @@ export function buildIfcxDataStore(ifcxResult: IfcxStoreInput, buffer: ArrayBuff
       ...(ifcxResult.georeferencePaths ? { ifcxPaths: ifcxResult.georeferencePaths } : {}),
     } : undefined,
   });
+  // `getLayers()` is strongest first; composition reads weakest first.
+  const layers = ifcxResult.layerStack?.getLayers();
+  if (layers && layers.length >= 2) {
+    Object.assign(store, {
+      _federatedBuffers: [...layers].reverse().map(({ buffer: layer, name }) => ({ buffer: layer, name })),
+    });
+  }
+  return store;
 }

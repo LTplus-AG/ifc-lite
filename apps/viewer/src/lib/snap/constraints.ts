@@ -231,6 +231,9 @@ export function projectCandidate(c: SnapCandidate, l: Locus, ref: Vec2): Vec2 | 
   return best;
 }
 
+// Allow for rounding at the boundary of the solver's hypot test.
+export const COLLECT_RADIUS_SLACK = 1 + 1e-9;
+
 /**
  * Cheap SUPERSET test for source-side pruning: can a point target at `p`, or
  * an edge target on segment a→b, land within `radius` of the constrained
@@ -240,8 +243,7 @@ export function projectCandidate(c: SnapCandidate, l: Locus, ref: Vec2): Vec2 | 
 export function mayLandNear(h: CollectHint, radius: number, a: Vec2, b?: Vec2): boolean {
   const l = h.locus;
   const cx = h.cursor[0], cy = h.cursor[1];
-  // Slack so this sqrt-based test never rejects what the solver's hypot accepts at the boundary.
-  const r = radius * (1 + 1e-9);
+  const r = radius * COLLECT_RADIUS_SLACK;
   if (l.kind === 'free') {
     let px = a[0], py = a[1];
     if (b) {

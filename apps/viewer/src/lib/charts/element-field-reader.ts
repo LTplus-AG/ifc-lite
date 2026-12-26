@@ -117,6 +117,19 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
     return cached;
   };
 
+  const attributeFor = (id: number, name: string): unknown => {
+    const cached = attributes.get(id);
+    if (cached) return cached.get(name);
+    // A populated column wins over the raw STEP slot in attrsFor. Only
+    // creation or attribute edits on this entity can change that precedence.
+    const tableValue = tableAttributeValue(store, id, name);
+    if (tableValue !== undefined && tableValue !== '' && typeof store.getEntity === 'function'
+      && !mutationView?.getNewEntity(id)
+      && !mutationView?.getAttributeMutationsForEntity(id).length
+      && !mutationView?.getPositionalMutationsForEntity(id)?.size) return tableValue;
+    return attrsFor(id).get(name);
+  };
+
   const setsFor = (id: number): PropertySet[] => {
     let cached = occurrenceSets.get(id);
     if (!cached) {
@@ -165,7 +178,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
   const readResolved = (id: number, binding: ElementFieldBinding): ResolvedElementFieldValue => {
     if (binding.kind === 'attribute') {
       const typeName = typeFor(id);
-      const raw = attrsFor(id).get(binding.attributeName);
+      const raw = attributeFor(id, binding.attributeName);
       // A reference or collection attribute is never a value, whatever its slot holds (#4833).
       if (raw !== undefined && !isScalar(typeName, binding.attributeName)) return UNSUPPORTED;
       const dataType = binding.dataType ?? schema.attributeType(typeName, binding.attributeName);

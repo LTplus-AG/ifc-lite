@@ -32,6 +32,7 @@ import { captureModelLoaded, snapshotFromGeometry } from '../../utils/loadTeleme
 import { reportRenderStats } from '../../utils/renderStatsReport.js';
 import { runAfterModelSettled } from '../../lib/perf/afterLoad.js';
 import { compactSource } from '../../lib/source-compaction/source-compaction.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 type CacheOps = ReturnType<typeof useIfcCache>;
 
@@ -68,7 +69,7 @@ export async function loadFromLocalCache(opts: LocalCacheLoadOptions): Promise<b
     isResourceRetryLoad, activity, earlyScout, fileSizeMB, totalStartTime, wasHidden, trace, isStale, settleLoadUi, setProgress, setGeometryResult,
     finalize: finalizeModel, loadFromCache, loadFederatedFromCache, revalidateServedCacheHit,
   } = opts;
-  setProgress({ phase: 'Checking cache', percent: 5 });
+  setProgress({ ...loadPhase('checkingCache'), percent: 5 });
   const lookupSupply = instancedShardSupplyToken(modelId); // before the lookups' awaits: a removal during them supersedes the load
   // Checked after the lookup and again before a miss leaves the loop: the model's removal since the lookup began (reads, a compact-code wait) supersedes the load. `loadFromCache`
   // checks its own token too; the federated read through `isStale`. A compact entry `loadFromCache` rejected (corrupt; deleted) after the source check

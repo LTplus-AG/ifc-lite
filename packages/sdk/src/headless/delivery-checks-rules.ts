@@ -9,7 +9,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { parseRuleSetFile, runRuleSet, type EvaluatorModel } from '@ifc-lite/rules';
+import type { EvaluatorModel } from '@ifc-lite/rules';
 import type { CheckStatus } from './delivery-checks.js';
 import { readTextFile, type ReadText } from './delivery-recipe.js';
 
@@ -64,6 +64,7 @@ export async function runRulesCheck(modelPath: string, store: IfcDataStore, rule
     return { ...base, status: 'error', error: `is not valid JSON: ${(err as Error).message}` };
   }
 
+  const { parseRuleSetFile, runRuleSet } = await import('@ifc-lite/rules');
   const parsed = parseRuleSetFile(rulesJson);
   if (!parsed.ok) {
     return { ...base, status: 'error', error: parsed.error };

@@ -19,25 +19,42 @@
  * (#14672); a caller that saves the bytes as the user's IFC file shows it.
  */
 
-import { StepExporter } from '@ifc-lite/export';
+import { StepExporter, type StepExportResult } from '@ifc-lite/export';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { SchemaVersion } from '@/store/types';
 import { resolveEnergyExportMutationSource } from '@/components/viewer/energy-export-source';
 
-export function editedModelBytes(store: IfcDataStore, view: MutablePropertyView | null, onWarning?: (message: string) => void): Uint8Array {
-  const source = resolveEnergyExportMutationSource({
+function editedSource(store: IfcDataStore, view: MutablePropertyView | null) {
+  return resolveEnergyExportMutationSource({
     mutationView: view,
     dataStore: store,
     schemaVersion: store.schemaVersion as SchemaVersion,
   });
-  if (!source) return store.source.materialize();
-  const { content, stats } = new StepExporter(source.dataStore, source.mutationView).export({
-    schema: source.dataStore.schemaVersion,
-    applyMutations: true,
-    includeGeometry: true,
-    includeQuantities: true,
-  });
+}
+
+function options(store: IfcDataStore) {
+  return { schema: store.schemaVersion, applyMutations: true, includeGeometry: true, includeQuantities: true };
+}
+
+function exported({ content, stats }: StepExportResult, onWarning?: (message: string) => void): Uint8Array {
   for (const warning of stats.warnings) onWarning?.(warning);
   return content;
+}
+
+export function editedModelBytes(store: IfcDataStore, view: MutablePropertyView | null, onWarning?: (message: string) => void): Uint8Array {
+  const source = editedSource(store, view);
+  if (!source) return store.source.materialize();
+  return exported(new StepExporter(store, source.mutationView).export(options(store)), onWarning);
+}
+
+/** Like the synchronous helper, bind the edits at invocation. The dialog's
+ * progress turns in exportAsync would otherwise admit edits after confirmation. */
+export async function editedModelBytesAsync(
+  store: IfcDataStore, view: MutablePropertyView | null, onWarning?: (message: string) => void,
+): Promise<Uint8Array> {
+  const source = editedSource(store, view);
+  if (!source) return store.source.materialize();
+  const writer = new StepExporter({ ...store }, source.mutationView.snapshotForInspection());
+  return exported(await writer.exportAsync(options(store)), onWarning);
 }

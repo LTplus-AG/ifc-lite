@@ -111,12 +111,13 @@ export async function bindAlignment(modelId: string, expressId: number, distance
     // UTF-8 decoding belong in the disposable worker, never the render thread.
     let source;
     if (view?.hasPendingChanges()) {
-      const { editedModelBytes } = await import('@/lib/export/edited-model-bytes');
+      const { editedModelBytesAsync } = await import('@/lib/export/edited-model-bytes');
       if (version !== generation) return;
-      source = contiguousSourceBytes(editedModelBytes(model.ifcDataStore, view)).toTransferable();
+      source = contiguousSourceBytes(await editedModelBytesAsync(model.ifcDataStore, view)).toTransferable();
     } else {
       source = getWholeSourceForWorker(model.ifcDataStore);
     }
+    if (version !== generation) return;
     client = new AlignmentClient();
     const opened = await client.request({ kind: 'open', source, expressId });
     if (version !== generation) return;

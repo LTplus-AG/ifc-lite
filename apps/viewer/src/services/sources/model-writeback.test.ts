@@ -86,18 +86,36 @@ it('#9522 conflicts never advance provenance or retry with a missing base', asyn
   assert.equal(writes,1);assert.equal(useViewerStore.getState().sourceTags.get('m')?.revisionId,'v1');
 });
 it('#9522 an upload completing after unload does not reattach provenance', async () => {
-  let finish: (r:UploadResult)=>void = ()=>{throw Error('Upload not started');};
-  const s=await setup(async()=>new Promise(resolve=>{finish=resolve;}));
-  const pending=saveSourceModel(s.host,s.binding,destination);
-  useViewerStore.setState({models:new Map(),sourceTags:new Map()});finish(success);
-  assert.deepEqual(await pending,{kind:'saved',result:success,linked:false});assert.equal(useViewerStore.getState().sourceTags.size,0);
+  let started!: () => void;
+  const uploading = new Promise<void>(resolve => { started = resolve; });
+  let finish!: (result: UploadResult) => void;
+  const s = await setup(async () => new Promise(resolve => { finish = resolve; started(); }));
+  const pending = saveSourceModel(s.host, s.binding, destination);
+  await uploading;
+  useViewerStore.setState({ models: new Map(), sourceTags: new Map() });
+  finish(success);
+  assert.deepEqual(await pending, { kind: 'saved', result: success, linked: false });
+  assert.equal(useViewerStore.getState().sourceTags.size, 0);
 });
-it('#9522 later edits survive upload completion and are excluded from the already-sent snapshot', async () => {
-  let finish: (r:UploadResult)=>void = ()=>{throw Error('Upload not started');};let sent:ArrayBuffer|undefined;
-  const s=await setup(async(_ctx,_target,bytes)=>{sent=bytes;return new Promise(resolve=>{finish=resolve;});});
-  s.view.setAttribute(10,'Name','Sent','Before');const pending=saveSourceModel(s.host,s.binding,destination);
-  s.view.setAttribute(10,'Name','Later','Sent');finish(success);await pending;
-  assert.ok(sent);assert.equal((await parse(sent)).entities.getName(10),'Sent');assert.equal((await parse(editedModelBytes(s.store,s.view).slice().buffer)).entities.getName(10),'Later');
+it('#9522 later edits survive upload completion and are excluded from the confirmed snapshot', async () => {
+  let sent: ArrayBuffer | undefined;
+  const s = await setup(async (_ctx, _target, bytes) => { sent = bytes; return success; });
+  s.view.setAttribute(10, 'Name', 'Sent', 'Before');
+  const pending = saveSourceModel(s.host, s.binding, destination);
+  s.view.setAttribute(10, 'Name', 'Later', 'Sent');
+  await pending;
+  assert.ok(sent);
+  assert.equal((await parse(sent)).entities.getName(10), 'Sent');
+  assert.equal((await parse(editedModelBytes(s.store, s.view).slice().buffer)).entities.getName(10), 'Later');
+});
+it('#15259 refuses a model unloaded while preparing the edited upload', async () => {
+  let uploads = 0;
+  const s = await setup(async () => { uploads++; return success; });
+  s.view.setAttribute(10, 'Name', 'Sent', 'Before');
+  const pending = saveSourceModel(s.host, s.binding, destination);
+  useViewerStore.setState({ models: new Map(), sourceTags: new Map() });
+  assert.deepEqual(await pending, { kind: 'model-changed' });
+  assert.equal(uploads, 0);
 });
 it('#9522 new-file stays in the original folder; new-location uses the chosen folder', async () => {
   const targets:UploadTarget[]=[];const s=await setup(async(_ctx,target)=>{targets.push(target);return {ok:false,conflict:{kind:'name-exists',existingFileId:'existing'}};});

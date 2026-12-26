@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { JSONSchemaType } from 'ajv';
 import { useViewerStore } from '@/store';
-import { editedModelBytes } from '@/lib/export/edited-model-bytes';
+import { editedModelBytesAsync } from '@/lib/export/edited-model-bytes';
 import { exportCsvFromBytes, type CsvMode } from '@/lib/export/csv';
 import { buildCommandPaletteJsonEntities } from '@/components/viewer/commandPaletteJsonExport';
 import { modelExportFilename } from '@/lib/export/download';
@@ -18,7 +18,10 @@ export const exportNativeDataOperations = [
     type: 'object', properties: { target_model_id: targetSchema, table: { type: 'string', enum: ['entities', 'properties', 'quantities', 'spatial'] } }, required: ['target_model_id', 'table'], additionalProperties: false,
   } satisfies JSONSchemaType<{ target_model_id: string; table: CsvMode }>, async (i, c) => {
     const model = nativeExportTarget(i.target_model_id); if (!model.ifcDataStore?.source.byteLength) throw unavailable('Native CSV requires a parsed source store.');
-    const check = nativeExportGuard(c, [model.id]); check(); const content = await exportCsvFromBytes(editedModelBytes(model.ifcDataStore, useViewerStore.getState().getMutationView(model.id)), i.table, { includeProperties: i.table === 'entities' });
+    const check = nativeExportGuard(c, [model.id]); check();
+    const bytes = await editedModelBytesAsync(model.ifcDataStore, useViewerStore.getState().getMutationView(model.id));
+    check();
+    const content = await exportCsvFromBytes(bytes, i.table, { includeProperties: i.table === 'entities' });
     return nativeArtifact(c, new Blob([content], { type: 'text/csv' }), modelExportFilename(model.name, 'csv', suffix[i.table]), { model_id: model.id, table: i.table, scope: 'one-model' }, check);
   }),
   viewerOperation<{ target_model_id: string }>(exportMetadata('exports.json', 'Produce the native toolbar JSON entity envelope for one explicit model using its effective pending-edit view and canonical row builder. Preserve exact IFC EXPRESS names and native JSON value representation.'), {
@@ -35,7 +38,9 @@ export const exportNativeDataOperations = [
     const selection = resolveTerrainSelection({ refs: i.express_ids.map(expressId => ({ modelId: model.id === '__legacy__' ? 'legacy' : model.id, expressId })), models: s.models, legacyStore: s.ifcDataStore });
     if (selection.kind !== 'ready' || selection.skipped) throw invalidInput('invalid-value', 'Every requested product must be native-exportable IfcGeographicElement or IfcSite in the exact model.');
     if (new Set(i.surface_names.map(row => row.express_id)).size !== i.surface_names.length || i.surface_names.some(row => !selection.productIds.includes(row.express_id))) throw invalidInput('invalid-value', 'Duplicate or unrelated terrain surface name.');
-    const outcome = await runLandXmlTerrainExport(editedModelBytes(selection.store, s.getMutationView(selection.modelId)), selection.productIds, undefined, { linearUnit: i.linear_unit, decimals: i.decimals, surfaceNames: Object.fromEntries(i.surface_names.map(row => [row.express_id, row.name])) });
+    const bytes = await editedModelBytesAsync(selection.store, s.getMutationView(selection.modelId));
+    check();
+    const outcome = await runLandXmlTerrainExport(bytes, selection.productIds, undefined, { linearUnit: i.linear_unit, decimals: i.decimals, surfaceNames: Object.fromEntries(i.surface_names.map(row => [row.express_id, row.name])) });
     check(); if (outcome.status === 'refused') throw invalidInput('refused', outcome.reason);
     if (outcome.status === 'failed') throw internal(outcome.message); if (outcome.status !== 'ready') throw unavailable('Native terrain exporter unavailable.');
     const { xml, ...diagnostics } = outcome.result;

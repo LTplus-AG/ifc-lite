@@ -40,8 +40,18 @@ import * as IfcWasm from '@ifc-lite/wasm';
 import { ensureWasmExtras, type MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { buildMergedGLB } from '@/lib/geo/cesium-glb';
-import { assertNoDisplacedStoredModels, awaitZoneSceneReady, readZoneStoredPieces, resolveZoneMeshPieces, verifyZoneStoredPieces } from '@/lib/zones/zone-stored-meshes';
-import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync';
+import {
+  assertPreWaitZoneContextCurrent,
+  assertZoneInputsCurrent,
+  awaitZoneSceneReady,
+  capturePreWaitZoneContext,
+  captureZoneInputsSnapshot,
+  readZoneStoredPieces,
+  resolveZoneMeshPieces,
+  verifyZoneStoredPieces,
+  type ZoneInputsSnapshot,
+} from '@/lib/zones/zone-stored-meshes';
+import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { type SplitMeshByZonesFn } from '@/lib/zones/split.js';
 import {
@@ -227,14 +237,22 @@ async function runExport(
   zoneIndex: number,
   { customPieces, meshPieces, emit, batch, onProgress, signal }: ResolvedDeps,
 ): Promise<ZoneGeometryExportResult> {
-  if (!customPieces) await awaitZoneSceneReady(recomputeZoneAssignmentsNow, signal);
+  let activeSet = zoneSet;
+  let beforeExport: ZoneInputsSnapshot | null = null;
+  if (!customPieces) {
+    const preWait = capturePreWaitZoneContext(zoneSet);
+    await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, signal);
+    activeSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
+    beforeExport = captureZoneInputsSnapshot(activeSet);
+  }
   const t0 = performance.now();
   const state = useViewerStore.getState();
   const touchedIds: number[] = [];
   for (const [globalId, record] of state.zoneAssignments) {
-    if (record[zoneSet.id]?.touchedZoneIds.includes(zone.id)) touchedIds.push(globalId);
+    if (record[activeSet.id]?.touchedZoneIds.includes(zone.id)) touchedIds.push(globalId);
   }
   const stored = customPieces ? null : await readZoneStoredPieces(touchedIds, signal);
+  if (beforeExport) activeSet = assertZoneInputsCurrent(activeSet, beforeExport, false);
   const resolvePieces = customPieces ? meshPieces : (globalId: number) => resolveZoneMeshPieces(globalId, stored);
   const proved = gatherProvedVolumes();
   const meshes: MeshData[] = [];
@@ -243,32 +261,19 @@ async function runExport(
   let noGeometry = 0;
   let volumeM3: number | null = 0;
 
-  // Phase 1, on this thread: decide what happens to each element. Every input
-  // is main-thread state (the renderer's scene, the store, the proved volumes),
-  // so moving the decisions across would mean moving the state behind them.
+  // Phase 1, on this thread: decide what happens to each element from main-thread state.
   const jobs: ZoneSplitJob[] = [];
   const pending = new Map<number, { provedVolume: number; color: MeshData['color'] }>();
 
   for (const [globalId, record] of state.zoneAssignments) {
-    const assignment = record[zoneSet.id];
+    const assignment = record[activeSet.id];
     if (!assignment || !assignment.touchedZoneIds.includes(zone.id)) continue;
     const pieces = resolvePieces(globalId);
-    if (!pieces) {
-      noGeometry++;
-      continue;
-    }
+    if (!pieces) { noGeometry++; continue; }
 
-    // "Does not straddle" is not "wholly inside". v1's straddle flag asks
-    // whether the element penetrates ANOTHER zone by more than a millimetre, so
-    // an element that pokes out of the zone set entirely -- past the end of the
-    // last takt area, over the edge of the top one -- carries no flag at all.
-    // Writing it whole would put geometry from OUTSIDE the section into the
-    // section's file, and the volume total would say so too. Containment is
-    // therefore tested rather than inferred, on the element's own bounds.
+    // Non-straddling can still poke outside the zone set, so test AABB containment directly.
     const inside = assignment.straddles ? false : aabbInsideZone(pieces, zone);
     if (inside) {
-      // Wholly inside: nothing to cut, and nothing to prove either. Its
-      // geometry is already the answer.
       meshes.push(...pieces);
       whole++;
       const provedVolume = proved.byGlobalId.get(globalId);
@@ -277,31 +282,18 @@ async function runExport(
       continue;
     }
 
-    // Anything else is cut, and only if the mesher proved a single closed solid
-    // for it: clipping an open shell yields pieces whose volume is arbitrary
-    // rather than approximate. Checked BEFORE the cut, so a refused element
-    // costs no clipping at all (30 to 40% of meshed elements in real models do
-    // not qualify) and never leaves this thread.
+    // Only cut elements whose mesher proved a single closed solid; refuse open shells before dispatching.
     const provedVolume = proved.byGlobalId.get(globalId);
-    if (provedVolume === undefined || proved.rescaled.has(globalId)) {
-      refused++;
-      continue;
-    }
+    if (provedVolume === undefined || proved.rescaled.has(globalId)) { refused++; continue; }
     jobs.push({
       globalId,
-      pieces: pieces.map((piece) => ({
-        positions: piece.positions,
-        indices: piece.indices,
-        origin: piece.origin ?? null,
-      })),
+      pieces: pieces.map((piece) => ({ positions: piece.positions, indices: piece.indices, origin: piece.origin ?? null })),
     });
     pending.set(globalId, { provedVolume, color: pieces[0].color });
   }
 
-  // Phase 2, off this thread: the exact arrangements, which are the whole cost.
-  const outcomes = jobs.length > 0
-    ? await batch({ zones: zoneSet.zones, zoneIndex, jobs }, onProgress)
-    : [];
+  // Phase 2, off this thread: exact arrangements.
+  const outcomes = jobs.length > 0 ? await batch({ zones: activeSet.zones, zoneIndex, jobs }, onProgress) : [];
 
   // Phase 3, back here: the gate, which needs the proved volumes again.
   let cut = 0;
@@ -347,12 +339,12 @@ async function runExport(
     if (volumeM3 !== null) volumeM3 += piece.volumeM3;
   }
 
-  if (!customPieces) assertNoDisplacedStoredModels(useViewerStore.getState());
+  if (beforeExport) assertZoneInputsCurrent(activeSet, beforeExport, false);
   if (stored) verifyZoneStoredPieces(stored);
   if (meshes.length === 0) return { ok: false, reason: 'no-geometry' };
 
   const glb = buildMergedGLB(meshes);
-  emit(glb, `${sanitizeFilename(`${zoneSet.name}-${zone.name}`)}.glb`);
+  emit(glb, `${sanitizeFilename(`${activeSet.name}-${zone.name}`)}.glb`);
   return {
     ok: true,
     summary: { whole, cut, refused, noGeometry, volumeM3, bytes: glb.byteLength, elapsedMs: performance.now() - t0 },

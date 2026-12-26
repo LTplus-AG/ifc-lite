@@ -44,15 +44,17 @@ import { captureZoneResultInputs, recordZoneResultSource } from '@/lib/zones/res
 import { storedFlatElements } from '@/lib/geometry-backing/stored-flat-evidence';
 import {
   assertNoUnreadStoredModels,
+  assertPreWaitZoneContextCurrent,
   assertZoneInputsCurrent,
   awaitZoneSceneReady,
+  capturePreWaitZoneContext,
   captureZoneInputsSnapshot,
   readZoneStoredPieces,
   resolveZoneMeshPieces,
   verifyZoneStoredPieces,
   type ZoneStoredPieces,
 } from '@/lib/zones/zone-stored-meshes';
-import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync';
+import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
 
 /**
  * The kernel's proved volumes, and the elements whose stored volume federation
@@ -201,11 +203,13 @@ export async function computeZoneApportionmentAsync(
   zoneSet: ZoneSet,
   signal?: AbortSignal,
 ): Promise<ZoneApportionmentEntry> {
-  await awaitZoneSceneReady(recomputeZoneAssignmentsNow, signal);
-  const snapshot = captureZoneInputsSnapshot(zoneSet);
-  const ids = straddlerIdsFor(zoneSet.id);
+  const preWait = capturePreWaitZoneContext(zoneSet);
+  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, signal);
+  const checkedSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
+  const snapshot = captureZoneInputsSnapshot(checkedSet);
+  const ids = straddlerIdsFor(checkedSet.id);
   const loaded = await readZoneStoredPieces(ids, signal);
-  const liveSet = assertZoneInputsCurrent(zoneSet, snapshot);
+  const liveSet = assertZoneInputsCurrent(checkedSet, snapshot);
   return computeZoneApportionmentNow(liveSet, loaded);
 }
 
@@ -255,10 +259,12 @@ export async function computeZoneApportionmentForElementAsync(
   zoneSet: ZoneSet,
   globalId: number,
 ): Promise<ApportionOneResult> {
-  await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
-  const snapshot = captureZoneInputsSnapshot(zoneSet);
+  const preWait = capturePreWaitZoneContext(zoneSet);
+  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent);
+  const checkedSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
+  const snapshot = captureZoneInputsSnapshot(checkedSet);
   const loaded = await readZoneStoredPieces([globalId]);
-  const liveSet = assertZoneInputsCurrent(zoneSet, snapshot);
+  const liveSet = assertZoneInputsCurrent(checkedSet, snapshot);
   return computeZoneApportionmentForElement(liveSet, globalId, loaded);
 }
 

@@ -44,7 +44,7 @@ import type { RenderFrameOffsets } from '@/components/viewer/tools/measure-modes
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { resolveRenderFrame } from './useRenderFrameOffsets.js';
-import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync.js';
+import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync.js';
 import { collidesByName } from './useZoneWriteBack.js';
 import {
   emitSpatialZones,
@@ -52,9 +52,13 @@ import {
   type EmitRefusal,
   type ZoneMembership,
 } from '@/lib/zones/emit-spatial-zones.js';
-import { ModelShapesChangedError } from '@/lib/geometry-backing/stored-flat-meshes';
-import { assertNoDisplacedStoredModels, awaitZoneSceneReady } from '@/lib/zones/zone-stored-meshes';
-import { zoneSetRevision, type ZoneSet } from '@/lib/zones';
+import {
+  assertNoDisplacedStoredModels,
+  assertPreWaitZoneContextCurrent,
+  awaitZoneSceneReady,
+  capturePreWaitZoneContext,
+} from '@/lib/zones/zone-stored-meshes';
+import type { ZoneSet } from '@/lib/zones';
 
 /** What one model's emission did, named so the panel can say which model. */
 export interface ModelEmitOutcome {
@@ -295,18 +299,10 @@ export function removeZoneSpatialZones(zoneSet: ZoneSet): ZoneEmitRemoval {
 
 /** Wait for any in-flight stored-scene read, refresh assignments, and emit `IfcSpatialZone` entities. */
 export async function emitZoneSpatialZonesAsync(zoneSet: ZoneSet): Promise<ZoneEmitResult> {
-  const beforeRev = zoneSetRevision(zoneSet);
-  const beforeName = zoneSet.name;
-  await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
-  const after = useViewerStore.getState();
-  assertNoDisplacedStoredModels(after);
-  const liveSet = after.zoneSets.find((s) => s.id === zoneSet.id);
-  if (!liveSet || liveSet.name !== beforeName || zoneSetRevision(liveSet) !== beforeRev) {
-    throw new ModelShapesChangedError({
-      id: after.models.keys().next().value ?? '',
-      name: zoneSet.name,
-    });
-  }
+  const preWait = capturePreWaitZoneContext(zoneSet);
+  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent);
+  const liveSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, true);
+  assertNoDisplacedStoredModels(useViewerStore.getState());
   return emitZoneSpatialZones(liveSet);
 }
 

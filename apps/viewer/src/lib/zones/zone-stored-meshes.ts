@@ -22,7 +22,7 @@ import {
   type StoredMeshes,
 } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
-import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
+import { pendingStoredSceneIds, storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { zoneSetRevision } from '@/lib/zones/apportionment-cache';
 import { zoneAssignmentSignature } from '@/lib/zones/assignment-signature';
 import type { ZoneSet } from '@/lib/zones/types';
@@ -73,9 +73,9 @@ export function assertNoUnreadStoredModels(state: ViewerState, globalIds: Iterab
   }
 }
 
-/** Wait for any in-flight early-draw stored-scene read and refresh zone assignments if we waited. */
+/** Wait for any in-flight early-draw stored-scene read and ensure zone assignments are current. */
 export async function awaitZoneSceneReady(
-  refreshAssignments?: () => void,
+  refreshAssignments?: (waited: boolean) => void,
   signal?: AbortSignal,
   captured?: Promise<unknown>,
 ): Promise<void> {
@@ -92,7 +92,106 @@ export async function awaitZoneSceneReady(
     waited = true;
     signal?.throwIfAborted();
   }
-  if (waited) refreshAssignments?.();
+  refreshAssignments?.(waited);
+}
+
+interface PinnedModelStore {
+  readonly store: unknown;
+  readonly geometryResult: unknown;
+  readonly idOffset: number;
+}
+
+export interface PreWaitZoneContext {
+  readonly hadSet: boolean;
+  readonly revision: string;
+  readonly name: string;
+  readonly pendingIds: ReadonlySet<string>;
+  readonly existingStores: ReadonlyMap<string, PinnedModelStore>;
+  readonly legacyStore: unknown;
+  readonly existingMutationViews: ReadonlyMap<string, unknown>;
+}
+
+/**
+ * Pin the requested zone set and every already-loaded model store before
+ * waiting on in-flight `storedSceneRead` publications. Only models already
+ * pending when the action started may publish during the wait; replacing an
+ * existing model or editing the zone set causes the wait to refuse.
+ */
+export function capturePreWaitZoneContext(zoneSet: ZoneSet): PreWaitZoneContext {
+  const state = useViewerStore.getState();
+  const pendingIds = new Set(pendingStoredSceneIds());
+  const existingStores = new Map<string, PinnedModelStore>();
+  for (const [id, model] of state.models) {
+    if (pendingIds.has(id)) continue;
+    existingStores.set(id, {
+      store: model.ifcDataStore ?? null,
+      geometryResult: model.geometryResult ?? null,
+      idOffset: model.idOffset,
+    });
+  }
+  const existingMutationViews = new Map<string, unknown>();
+  for (const [id, view] of state.mutationViews) {
+    if (!pendingIds.has(id)) existingMutationViews.set(id, view);
+  }
+  return {
+    hadSet: state.zoneSets.some((s) => s.id === zoneSet.id),
+    revision: zoneSetRevision(zoneSet),
+    name: zoneSet.name,
+    pendingIds,
+    existingStores,
+    legacyStore: state.ifcDataStore ?? null,
+    existingMutationViews,
+  };
+}
+
+/**
+ * Verify that neither `zoneSet` nor any pinned non-pending model store changed
+ * while awaiting `storedSceneRead` publication, allowing only `before.pendingIds`
+ * to publish. Refuses with `ModelShapesChangedError` otherwise.
+ */
+export function assertPreWaitZoneContextCurrent(
+  zoneSet: ZoneSet,
+  before: PreWaitZoneContext,
+  requireLiveSet = false,
+): ZoneSet {
+  const state = useViewerStore.getState();
+  const liveSet = state.zoneSets.find((s) => s.id === zoneSet.id);
+  const setChanged = requireLiveSet || before.hadSet
+    ? !liveSet || liveSet.name !== before.name || zoneSetRevision(liveSet) !== before.revision
+    : Boolean(liveSet && (liveSet.name !== before.name || zoneSetRevision(liveSet) !== before.revision));
+  if (setChanged) {
+    throw new ModelShapesChangedError({ id: state.models.keys().next().value ?? '', name: zoneSet.name });
+  }
+  for (const [id, pinned] of before.existingStores) {
+    const afterModel = state.models.get(id);
+    if (!afterModel
+      || (afterModel.ifcDataStore ?? null) !== pinned.store
+      || (afterModel.geometryResult ?? null) !== pinned.geometryResult
+      || afterModel.idOffset !== pinned.idOffset) {
+      throw new ModelShapesChangedError({ id, name: afterModel?.name ?? zoneSet.name });
+    }
+  }
+  for (const [id, model] of state.models) {
+    if (!before.existingStores.has(id) && !before.pendingIds.has(id)) {
+      throw new ModelShapesChangedError({ id, name: model.name ?? zoneSet.name });
+    }
+  }
+  if (before.existingStores.size === 0 && state.models.size === 0
+    && (before.pendingIds.size === 0 || before.legacyStore !== null)
+    && (state.ifcDataStore ?? null) !== before.legacyStore) {
+    throw new ModelShapesChangedError({ id: 'legacy', name: zoneSet.name });
+  }
+  for (const [id, view] of before.existingMutationViews) {
+    if (state.mutationViews.get(id) !== view) {
+      throw new ModelShapesChangedError({ id, name: state.models.get(id)?.name ?? zoneSet.name });
+    }
+  }
+  for (const id of state.mutationViews.keys()) {
+    if (!before.existingMutationViews.has(id) && !before.existingStores.has(id) && !before.pendingIds.has(id)) {
+      throw new ModelShapesChangedError({ id, name: state.models.get(id)?.name ?? zoneSet.name });
+    }
+  }
+  return liveSet ?? zoneSet;
 }
 
 export interface ZoneInputsSnapshot {

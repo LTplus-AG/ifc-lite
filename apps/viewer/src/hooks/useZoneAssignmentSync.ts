@@ -25,16 +25,61 @@
  */
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { shallow } from 'zustand/shallow';
 import { useShallow } from 'zustand/react/shallow';
+import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedSceneRead, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import { selectModelEvidenceInputs } from '@/lib/model-evidence-inputs';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { gatherZoneElementBounds } from '@/lib/zones/element-bounds';
 import { recordZoneEvaluationOwner } from '@/lib/zones/evaluation-owner';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 import { assignElementsToZoneSets } from '../lib/zones/index.js';
 
 const RECOMPUTE_DEBOUNCE_MS = 200;
 const NO_MODEL_INPUTS: readonly unknown[] = [];
+
+interface AssignmentInputsStamp {
+  readonly modelInputs: readonly unknown[];
+  readonly geometryUpdateTick: number;
+  readonly geometryContentVersion: number;
+  readonly modelPlacementRevision: number;
+  readonly mutationVersion: number;
+  readonly zoneSets: ViewerState['zoneSets'];
+  readonly sceneReadRev: number;
+}
+
+const assignmentInputStamps = new WeakMap<ViewerState['zoneAssignments'], AssignmentInputsStamp>();
+let pendingSyncDebounce = false;
+
+function captureAssignmentInputs(state: ViewerState): AssignmentInputsStamp {
+  return {
+    modelInputs: state.zoneSets.length ? selectModelEvidenceInputs(state) : NO_MODEL_INPUTS,
+    geometryUpdateTick: state.geometryUpdateTick,
+    geometryContentVersion: state.geometryContentVersion,
+    modelPlacementRevision: state.modelPlacement.revision,
+    mutationVersion: state.mutationVersion,
+    zoneSets: state.zoneSets,
+    sceneReadRev: storedSceneReadRevision(),
+  };
+}
+
+function sameAssignmentInputs(a: AssignmentInputsStamp, b: AssignmentInputsStamp): boolean {
+  return a.geometryUpdateTick === b.geometryUpdateTick
+    && a.geometryContentVersion === b.geometryContentVersion
+    && a.modelPlacementRevision === b.modelPlacementRevision
+    && a.mutationVersion === b.mutationVersion
+    && a.zoneSets === b.zoneSets
+    && a.sceneReadRev === b.sceneReadRev
+    && (a.modelInputs === b.modelInputs || shallow(a.modelInputs, b.modelInputs));
+}
+
+function hasStoredFlatModel(state: ViewerState): boolean {
+  for (const model of state.models.values()) {
+    if (keepsFlatMeshesStored(model)) return true;
+  }
+  return false;
+}
 
 /** Run the assignment engine once, synchronously, and write the result +
  *  timing into the store. Exported for tests / manual re-trigger (e.g. a
@@ -42,11 +87,14 @@ const NO_MODEL_INPUTS: readonly unknown[] = [];
  * wiring. */
 export function recomputeZoneAssignmentsNow(): void {
   if (storedSceneRead()) return;
+  pendingSyncDebounce = false;
   const state = useViewerStore.getState();
+  const stamp = captureAssignmentInputs(state);
   if (state.zoneSets.length === 0) {
     if (state.zoneAssignments.size > 0 || state.zoneAssignmentTiming !== null) {
       state.setZoneAssignments(new Map(), { elapsedMs: 0, elementCount: 0, zoneSetCount: 0, computedAt: Date.now() });
     }
+    assignmentInputStamps.set(useViewerStore.getState().zoneAssignments, stamp);
     return;
   }
   const elements = gatherZoneElementBounds(state);
@@ -59,7 +107,38 @@ export function recomputeZoneAssignmentsNow(): void {
     zoneSetCount: state.zoneSets.length,
     computedAt: Date.now(),
   });
-  recordZoneEvaluationOwner(useViewerStore.getState(), elements);
+  const after = useViewerStore.getState();
+  assignmentInputStamps.set(after.zoneAssignments, stamp);
+  recordZoneEvaluationOwner(after, elements);
+}
+
+/**
+ * Flush stale `zoneAssignments` synchronously when `force` is set or when the
+ * computed map predates the live models, placement, mutations, zone sets, or
+ * stored-scene-read revision (including inside the 200 ms sync debounce window).
+ */
+export function ensureZoneAssignmentsCurrent(force = false): void {
+  if (storedSceneRead()) return;
+  if (force) {
+    recomputeZoneAssignmentsNow();
+    return;
+  }
+  const state = useViewerStore.getState();
+  const stamp = assignmentInputStamps.get(state.zoneAssignments);
+  if (stamp) {
+    if (!sameAssignmentInputs(stamp, captureAssignmentInputs(state))) {
+      recomputeZoneAssignmentsNow();
+    }
+    return;
+  }
+  if (pendingSyncDebounce) {
+    recomputeZoneAssignmentsNow();
+    return;
+  }
+  if (state.zoneAssignments.size === 0 && state.zoneSets.length > 0
+    && (getGlobalRenderer()?.getScene() || hasStoredFlatModel(state))) {
+    recomputeZoneAssignmentsNow();
+  }
 }
 
 /** Mount once (e.g. in `ViewportContainer`) to keep `zoneAssignments` live
@@ -75,12 +154,25 @@ export function useZoneAssignmentSync(): void {
 
   useEffect(() => {
     if (timerRef.current !== null) clearTimeout(timerRef.current);
+    pendingSyncDebounce = true;
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      recomputeZoneAssignmentsNow();
+      const shouldRun = pendingSyncDebounce;
+      pendingSyncDebounce = false;
+      if (shouldRun) {
+        const state = useViewerStore.getState();
+        const stamp = assignmentInputStamps.get(state.zoneAssignments);
+        if (!stamp || !sameAssignmentInputs(stamp, captureAssignmentInputs(state))) {
+          recomputeZoneAssignmentsNow();
+        }
+      }
     }, RECOMPUTE_DEBOUNCE_MS);
     return () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      pendingSyncDebounce = false;
     };
   }, [modelInputs, geometryUpdateTick, modelPlacement, mutationVersion, zoneSets, sceneReadRev]);
 }

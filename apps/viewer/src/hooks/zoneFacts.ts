@@ -23,8 +23,13 @@ import { useViewerStore, type ViewerState } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { zoneResultSource } from '@/lib/zones/result-source';
-import { assertNoDisplacedStoredModels, awaitZoneSceneReady } from '@/lib/zones/zone-stored-meshes';
-import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync';
+import {
+  assertNoDisplacedStoredModels,
+  assertPreWaitZoneContextCurrent,
+  awaitZoneSceneReady,
+  capturePreWaitZoneContext,
+} from '@/lib/zones/zone-stored-meshes';
+import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
 import {
   declaredVolumeBases,
   volumeBasisFromQuantityName,
@@ -275,10 +280,11 @@ export function ensureZoneApportionment(zoneSet: ZoneSet) {
 
 /** Async sibling of {@link ensureZoneApportionment} that waits for storedSceneRead and reads OPFS-stored meshes first (#14770). */
 export async function ensureZoneApportionmentAsync(zoneSet: ZoneSet, signal?: AbortSignal) {
-  await awaitZoneSceneReady(recomputeZoneAssignmentsNow, signal);
+  const preWait = capturePreWaitZoneContext(zoneSet);
+  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, signal);
+  const liveSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
   const state = useViewerStore.getState();
   assertNoDisplacedStoredModels(state);
-  const liveSet = state.zoneSets.find((s) => s.id === zoneSet.id) ?? zoneSet;
   return freshZoneApportionmentEntry(state, liveSet) ?? computeZoneApportionmentAsync(liveSet, signal);
 }
 

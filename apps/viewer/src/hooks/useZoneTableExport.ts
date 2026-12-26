@@ -35,6 +35,14 @@ import {
   type VolumeBasis,
   type ZoneSet,
 } from '@/lib/zones';
+import {
+  assertPreWaitZoneContextCurrent,
+  assertZoneInputsCurrent,
+  awaitZoneSceneReady,
+  capturePreWaitZoneContext,
+  captureZoneInputsSnapshot,
+} from '@/lib/zones/zone-stored-meshes';
+import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync.js';
 import { ensureZoneApportionmentAsync, gatherZoneFacts } from './zoneFacts.js';
 
 export type ZoneTableFormat = 'csv' | 'parquet';
@@ -95,23 +103,29 @@ export async function exportZoneTable(
   format: ZoneTableFormat,
   emit: (bytes: Uint8Array, filename: string, mime: string) => void = downloadFile,
 ): Promise<ZoneTableExportResult> {
-  await ensureZoneApportionmentAsync(zoneSet);
-  const rows = buildZoneTable(zoneSet, basis);
+  const preWait = capturePreWaitZoneContext(zoneSet);
+  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent);
+  const liveSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, false);
+  const before = captureZoneInputsSnapshot(liveSet);
+  await ensureZoneApportionmentAsync(liveSet);
+  const currentSet = assertZoneInputsCurrent(liveSet, before, false);
+  const rows = buildZoneTable(currentSet, basis);
   const empty = { rows: 0, elements: 0, unmeasured: 0, bytes: 0, filename: '' };
   if (rows.length === 0) return { ...empty, blocked: 'no-members' };
 
   const t = captureTranslation();
-  const job = beginActivity({ kind: 'export', title: 'activityTray.job.zoneTable', panel: 'zones', subject: zoneSet.name });
+  const job = beginActivity({ kind: 'export', title: 'activityTray.job.zoneTable', panel: 'zones', subject: currentSet.name });
   try {
     const bytes = format === 'csv'
       ? new TextEncoder().encode(toCsv(rows))
       : await columnsToParquet(toColumns(rows), new Set(ZONE_TABLE_FLOAT_COLUMNS), ZONE_TABLE_UINT_COLUMNS);
+    assertZoneInputsCurrent(currentSet, before, false);
     // `columnsToParquet` degrades to Arrow IPC when its wasm writer cannot load.
     // Those bytes are still useful, but a `.parquet` file that is not Parquet
     // opens in nothing, and the reader is told it is corrupt rather than that it
     // is a different format. So the EXTENSION follows the bytes.
     const extension = format === 'csv' ? 'csv' : (isParquet(bytes) ? 'parquet' : 'arrow');
-    const filename = `${sanitizeFilename(`${zoneSet.name}-zone-quantities`)}.${extension}`;
+    const filename = `${sanitizeFilename(`${currentSet.name}-zone-quantities`)}.${extension}`;
     const mime = extension === 'csv'
       ? 'text/csv'
       : extension === 'parquet' ? 'application/vnd.apache.parquet' : 'application/vnd.apache.arrow.stream';

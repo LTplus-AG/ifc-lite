@@ -77,13 +77,13 @@ export const zoneWriteOperations = [
       basis: { type: 'string', enum: ['mesh', 'net', 'gross', 'unqualified'] }, action: { type: 'string', enum: ['write', 'remove'] } }, required: ['set_id', 'model_ids', 'basis', 'action'], additionalProperties: false,
   }, async (i, c) => {
     const pendingRead = capturePendingSceneRead(c.signal);
-    const [{ buildZoneTable }, { planZoneRemoval }, { ensureZoneApportionmentAsync }, { awaitZoneSceneReady }, { recomputeZoneAssignmentsNow }] = await Promise.all([
+    const [{ buildZoneTable }, { planZoneRemoval }, { ensureZoneApportionmentAsync }, { awaitZoneSceneReady }, { ensureZoneAssignmentsCurrent }] = await Promise.all([
       import('@/hooks/useZoneTableExport'), import('@/hooks/useZoneWriteBack'), import('@/hooks/zoneFacts'),
       import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]);
     assertToolActive(c);
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal, pendingRead);
+      await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, c.signal, pendingRead);
     } catch (err) {
       assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);
@@ -166,11 +166,11 @@ export const zoneWriteOperations = [
     type: 'object', properties: { set_id: { type: 'string', minLength: 1, maxLength: 200 }, zone_id: { type: 'string', minLength: 1, maxLength: 200 } }, required: ['set_id', 'zone_id'], additionalProperties: false,
   }, async (i, c) => {
     const pendingRead = capturePendingSceneRead(c.signal);
-    const [{ exportZoneGeometry }, { awaitZoneSceneReady }, { recomputeZoneAssignmentsNow }] = await Promise.all([
+    const [{ exportZoneGeometry }, { awaitZoneSceneReady }, { ensureZoneAssignmentsCurrent }] = await Promise.all([
       import('@/hooks/useZoneGeometrySplit'), import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]); assertToolActive(c);
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal, pendingRead);
+      await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, c.signal, pendingRead);
     } catch (err) {
       assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);

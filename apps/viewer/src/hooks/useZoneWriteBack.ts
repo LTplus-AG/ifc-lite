@@ -54,9 +54,15 @@ import {
   type WriteBackSummary,
   type ZoneSet,
 } from '@/lib/zones';
-import { assertZoneInputsCurrent, awaitZoneSceneReady, captureZoneInputsSnapshot } from '@/lib/zones/zone-stored-meshes';
+import {
+  assertPreWaitZoneContextCurrent,
+  assertZoneInputsCurrent,
+  awaitZoneSceneReady,
+  capturePreWaitZoneContext,
+  captureZoneInputsSnapshot,
+} from '@/lib/zones/zone-stored-meshes';
 import { gatherProvedVolumes } from './useZoneApportionment.js';
-import { recomputeZoneAssignmentsNow } from './useZoneAssignmentSync.js';
+import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync.js';
 // The numbers themselves come from ONE place, shared with the table export:
 // two producers of a per-zone volume is exactly the disagreement #2508's
 // verification bar exists to prevent.
@@ -364,10 +370,12 @@ export function removeZoneWriteBack(zoneSet: ZoneSet, plan = planZoneRemoval(zon
 
 /** Wait for any in-flight stored-scene read, ensure apportionment is fresh, verify inputs did not change, and write back. */
 export async function applyZoneWriteBackAsync(zoneSet: ZoneSet, basis: VolumeBasis): Promise<ZoneWriteBackResult> {
-  await awaitZoneSceneReady(recomputeZoneAssignmentsNow);
-  const before = captureZoneInputsSnapshot(zoneSet);
-  await ensureZoneApportionmentAsync(zoneSet);
-  const liveSet = assertZoneInputsCurrent(zoneSet, before, true);
+  const preWait = capturePreWaitZoneContext(zoneSet);
+  await awaitZoneSceneReady(ensureZoneAssignmentsCurrent);
+  const checkedSet = assertPreWaitZoneContextCurrent(zoneSet, preWait, true);
+  const before = captureZoneInputsSnapshot(checkedSet);
+  await ensureZoneApportionmentAsync(checkedSet);
+  const liveSet = assertZoneInputsCurrent(checkedSet, before, true);
   return applyZoneWriteBack(liveSet, basis);
 }
 

@@ -30,6 +30,11 @@ export function storedSceneReadRevision(): number {
   return readRevision;
 }
 
+/** Model ids currently waiting for a drawn stored scene to publish its data. */
+export function pendingStoredSceneIds(): string[] {
+  return [...reads.keys()];
+}
+
 /** Whether the model's data was published. If not, its scene was withdrawn, and the file may be loaded instead. */
 type EndRead = (published: boolean) => void;
 

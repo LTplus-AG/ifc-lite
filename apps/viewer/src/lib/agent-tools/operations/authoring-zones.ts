@@ -182,14 +182,14 @@ export const zoneOperations = [
     if (i.zone_id) zoneOf(i.set_id, i.zone_id); else set(i.set_id); return out(c.commit(() => ({ selected: selectElementsInZone(i.set_id, i.zone_id || null) }))); }),
   operation<{ set_id: string }>(meta('zones.apportion', 'Run native proved-solid volume apportionment for a current zone set. Returns apportioned_count, refused_count, refusals by reason (no-geometry, unproved-solid, ...) and timing; the per-element rows are stored and read through zones.read as apportioned and refused rows.', 'configuration'), idInput, async (i, c) => {
     const pendingRead = capturePendingSceneRead(c.signal);
-    const [{ computeZoneApportionmentNow, straddlerIdsFor }, { getGlobalRenderer }, { assertZoneInputsCurrent, awaitZoneSceneReady, captureZoneInputsSnapshot, readZoneStoredPieces, verifyZoneStoredPieces }, { recomputeZoneAssignmentsNow }] = await Promise.all([
+    const [{ computeZoneApportionmentNow, straddlerIdsFor }, { getGlobalRenderer }, { assertZoneInputsCurrent, awaitZoneSceneReady, captureZoneInputsSnapshot, readZoneStoredPieces, verifyZoneStoredPieces }, { ensureZoneAssignmentsCurrent }] = await Promise.all([
       import('@/hooks/useZoneApportionment'), import('@/hooks/useBCF'), import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]); assertToolActive(c);
     if (!getGlobalRenderer()?.getScene()) throw unavailable('A mounted native renderer is required for apportionment.');
     let loaded: Awaited<ReturnType<typeof readZoneStoredPieces>>;
     let liveSet: ZoneSet;
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal, pendingRead);
+      await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, c.signal, pendingRead);
       assertToolActive(c);
       const targetSet = set(i.set_id);
       const before = captureZoneInputsSnapshot(targetSet);
@@ -215,12 +215,12 @@ export const zoneOperations = [
     type: 'object', properties: { ...idInput.properties, basis, format: { type: 'string', enum: ['csv', 'parquet'] } }, required: ['set_id', 'basis', 'format'], additionalProperties: false,
   }, async (i, c) => {
     const pendingRead = capturePendingSceneRead(c.signal);
-    const [{ exportZoneTable }, { ensureZoneApportionmentAsync }, { awaitZoneSceneReady }, { recomputeZoneAssignmentsNow }] = await Promise.all([
+    const [{ exportZoneTable }, { ensureZoneApportionmentAsync }, { awaitZoneSceneReady }, { ensureZoneAssignmentsCurrent }] = await Promise.all([
       import('@/hooks/useZoneTableExport'), import('@/hooks/zoneFacts'), import('@/lib/zones/zone-stored-meshes'), import('@/hooks/useZoneAssignmentSync'),
     ]);
     assertToolActive(c);
     try {
-      await awaitZoneSceneReady(recomputeZoneAssignmentsNow, c.signal, pendingRead);
+      await awaitZoneSceneReady(ensureZoneAssignmentsCurrent, c.signal, pendingRead);
     } catch (err) {
       assertToolActive(c);
       if (err instanceof ModelShapesChangedError) throw stale(err.message);

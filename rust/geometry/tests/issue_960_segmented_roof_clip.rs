@@ -340,8 +340,7 @@ fn segmented_roof_walls_boundary_area_vector_is_negligible() {
     // BOTH (a CI-only combination no shipping build enables) wall #2152 had a pinned exception
     // until #14474, for a 63 mm² hole: a `#635` box cut stood in for each opening cut the
     // topology gate refused. The walls are in millimetres and the router runs at scale 1.0, so
-    // each has its own origin here (#14474), and refused results are kept where the boxes
-    // leave the wall more open (#14533).
+    // each has its own origin here (#14474).
     //
     // Closed does not mean fully cut: the volumes and areas at the file's real scale are
     // checked in `segmented_roof_walls_openings_are_cut_with_their_reveals_14533`.

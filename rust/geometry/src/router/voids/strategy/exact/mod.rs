@@ -19,8 +19,6 @@ pub(in crate::router::voids) mod prepare;
 mod sequential;
 #[cfg(feature = "csg_manifold_gate")]
 mod shell_retry;
-#[cfg(feature = "csg_topology_gate")]
-mod whole_wall_choice;
 
 /// One host's exact-tail bookkeeping, indexed like the prepared openings.
 pub(in crate::router::voids) struct ExactState {
@@ -39,9 +37,6 @@ pub(in crate::router::voids) struct ExactState {
     host_mutated: bool,
     /// The host's triangles before `refine_dense_host` split them.
     unsplit_triangles: usize,
-    /// A #635 box replaced a cut that only the topology gate refused.
-    #[cfg(feature = "csg_topology_gate")]
-    box_replaced_open_cut: bool,
 }
 
 impl ExactState {
@@ -52,8 +47,6 @@ impl ExactState {
             group_of: FxHashMap::default(),
             host_mutated: false,
             unsplit_triangles,
-            #[cfg(feature = "csg_topology_gate")]
-            box_replaced_open_cut: false,
         }
     }
 
@@ -114,25 +107,13 @@ impl<'a> ExactTail<'a> {
         Self { host, all_openings, state }
     }
 
-    /// Cut the host and hand it back with whether any pass changed it.
-    pub(in crate::router::voids) fn run(self, context: CutContext<'_>) -> (Mesh, bool) {
-        #[cfg(feature = "csg_topology_gate")]
-        {
-            whole_wall_choice::run(self, context)
-        }
-        #[cfg(not(feature = "csg_topology_gate"))]
-        {
-            let (host, state) = self.run_passes(context);
-            (host, state.host_mutated)
-        }
-    }
-
-    /// Run the exact passes in their frozen order. The order is the statement order below:
+    /// Run the exact passes in their frozen order and hand back the host and
+    /// whether any pass changed it. The order is the statement order below:
     /// the coaxial union over the whole set, the batch plan over what it left,
     /// then per opening its batch (cut at the group's first member), its
     /// sequential cut and, on a kernel miss, its #635 fallback. Changing it
     /// is a geometry and diagnostics change (`mesh-determinism.md`).
-    fn run_passes(mut self, context: CutContext<'_>) -> (Mesh, ExactState) {
+    pub(in crate::router::voids) fn run(mut self, context: CutContext<'_>) -> (Mesh, bool) {
         let CutContext { execution, clipper, wall_min, wall_max, .. } = context;
         let (host, all_openings, state) = (&mut self.host, &self.all_openings, &mut self.state);
         // COAXIAL FOOTPRINT-UNION for OVERLAPPING clusters (issue #129, flag
@@ -181,6 +162,6 @@ impl<'a> ExactTail<'a> {
                 }
             }
         }
-        (self.host, self.state)
+        (self.host, self.state.host_mutated)
     }
 }

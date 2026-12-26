@@ -35,12 +35,13 @@ function agree(a: DeclaredUnit = SI, b: DeclaredUnit = SI): boolean {
   return unitScalesEqual(a.scale, b.scale, DECLARED_SCALE_TOLERANCE);
 }
 
-/** What an undeclared area or volume unit follows: the square or cube of the project's length unit (#14995); others are SI. */
+/** What an undeclared area or volume unit follows: the square or cube of a project's declared length unit (#14995); unitless projects and other kinds stay SI. */
 function effectiveUnit(project: UnitSource, unitType: ValueUnit): DeclaredUnit {
   const declared = project.units.get(unitType);
   if (declared) return declared;
-  if (unitType === 'AREAUNIT') return { scale: project.length ** 2, name: '' };
-  if (unitType === 'VOLUMEUNIT') return { scale: project.length ** 3, name: '' };
+  const length = project.units.get('LENGTHUNIT');
+  if (length && unitType === 'AREAUNIT') return { scale: length.scale ** 2, name: '' };
+  if (length && unitType === 'VOLUMEUNIT') return { scale: length.scale ** 3, name: '' };
   return SI;
 }
 

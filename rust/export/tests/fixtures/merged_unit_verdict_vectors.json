@@ -632,6 +632,14 @@
    "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": [],
    "dropped": []
+  },
+  {
+   "name": "unitless_secondary_project_omitted_area_stays_si",
+   "why": "A secondary project with no declared units inherits geometry length but keeps SI m²/m³ for omitted area and volume.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);"], "assigned": ["#1", "#2", "#3"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1", "#2", "#3"], "secondProject": []},
+   "apart": [],
+   "dropped": []
   }
  ]
 }

@@ -29,14 +29,31 @@ import { READ_ONLY } from './annotations.js';
  * (mirror of rust/core/src/project_units), issue #1573.
  */
 const projectUnitsCache = new WeakMap<object, ReturnType<typeof extractProjectUnits>>();
-function unitSymbol(store: IfcDataStore, unitType: string, fallback: string): string | null {
-  if (!store.source?.length || !store.entityIndex) return fallback;
+interface ResolvedProjectUnit {
+  symbol: string;
+  siScale: number;
+}
+function projectUnit(store: IfcDataStore, unitType: string, fallback: string): ResolvedProjectUnit | null {
+  if (!store.source?.length || !store.entityIndex) return { symbol: fallback, siScale: 1 };
   let units = projectUnitsCache.get(store);
   if (!units) {
     units = extractProjectUnits(store.source, store.entityIndex);
     projectUnitsCache.set(store, units);
   }
-  return units.unitForType(unitType, fallback)?.symbol ?? null;
+  const resolved = units.unitForType(unitType, fallback);
+  return resolved ? { symbol: resolved.symbol, siScale: resolved.siScale } : null;
+}
+
+function quantityInTargetUnit(
+  q: { value: number; explicitUnitSiScale?: number; explicitUnitUnresolved?: boolean },
+  target: ResolvedProjectUnit | null,
+): number | null {
+  if (q.explicitUnitUnresolved) return null;
+  if (q.explicitUnitSiScale !== undefined) {
+    if (!target || !(target.siScale > 0) || !Number.isFinite(q.explicitUnitSiScale)) return null;
+    return q.value * (q.explicitUnitSiScale / target.siScale);
+  }
+  return q.value;
 }
 
 const UNIT_NOT_KNOWN = '(in a unit that the file declares but that cannot be read)';
@@ -160,6 +177,8 @@ const geometryVolume: Tool = {
   handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const ids = resolveExpressIds(m, input);
+    const target = projectUnit(m.store, 'VOLUMEUNIT', 'm³');
+    const unit = target?.symbol ?? null;
     const results: Array<{ expressId: number; volume: number | null }> = [];
     let total = 0;
     let counted = 0;
@@ -169,13 +188,12 @@ const geometryVolume: Tool = {
       let volume: number | null = null;
       outer: for (const qset of qsets) {
         for (const q of qset.quantities) {
-          if (/Volume$/i.test(q.name)) { volume = q.value; break outer; }
+          if (/Volume$/i.test(q.name)) { volume = quantityInTargetUnit(q, target); break outer; }
         }
       }
       if (volume != null) { total += volume; counted++; }
       results.push({ expressId: id, volume });
     }
-    const unit = unitSymbol(m.store, 'VOLUMEUNIT', 'm³');
     return okResult(
       `${counted}/${results.length} entities reported a volume; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}.`,
       { total, counted, results, unit },
@@ -201,6 +219,8 @@ const geometryArea: Tool = {
   handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const ids = resolveExpressIds(m, input);
+    const target = projectUnit(m.store, 'AREAUNIT', 'm²');
+    const unit = target?.symbol ?? null;
     const results: Array<{ expressId: number; area: number | null }> = [];
     let total = 0;
     let counted = 0;
@@ -210,13 +230,12 @@ const geometryArea: Tool = {
       let area: number | null = null;
       outer: for (const qset of qsets) {
         for (const q of qset.quantities) {
-          if (/(GrossSideArea|GrossArea|NetArea|Area)$/i.test(q.name)) { area = q.value; break outer; }
+          if (/(GrossSideArea|GrossArea|NetArea|Area)$/i.test(q.name)) { area = quantityInTargetUnit(q, target); break outer; }
         }
       }
       if (area != null) { total += area; counted++; }
       results.push({ expressId: id, area });
     }
-    const unit = unitSymbol(m.store, 'AREAUNIT', 'm²');
     return okResult(
       `${counted}/${results.length} entities reported an area; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}.`,
       { total, counted, results, unit },

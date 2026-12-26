@@ -801,6 +801,25 @@ describe('shared-room move/turn edge cases, 3D remesh, sticky unknown, live orde
     assert.ok(Math.abs(frameAfterUndo?.carrierYaw ?? 999) < 1e-6, `carrierYaw after undoing ancestor @5 relink must be 0, got ${frameAfterUndo?.carrierYaw}`);
   });
 
+  it('L3-R3-small: repeated sub-YAW_EPS turns accumulate in owner file instead of being silently dropped', async () => {
+    const { doc, store } = await startOwnerRoom();
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+
+    // Seed a non-zero plain move so the !change branch runs on each tiny turn
+    peerTranslate(peerDoc, store, WALL, [1, 0, 0]);
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+
+    // Apply 20 tiny turns of 0.00006 rad (< YAW_EPS = 0.0001 rad) one by one -> total 0.0012 rad (~0.07°)
+    for (let i = 0; i < 20; i++) {
+      peerRotate(peerDoc, store, WALL, 0.00006);
+      roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+    }
+    const pose = await stepWorldPose(await ownerStepText(), WALL_GUID);
+    const yaw = Math.atan2(pose.xDir[1], pose.xDir[0]);
+    assert.ok(Math.abs(yaw - 0.0012) < 1.5e-4, `accumulated tiny turns must reach ~0.0012 rad in owner STEP, got ${yaw}`);
+  });
+
   it('design #5: takeEarlierPlacements reconciles an element moved back to start while owner was away', async () => {
     const { doc, store, attempt, pathOf } = await startOwnerRoom();
     const peerDoc = collab.createCollabDoc();

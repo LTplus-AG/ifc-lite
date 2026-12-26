@@ -156,7 +156,7 @@ function reconcileFile(
     file.set(entityId, { move: change.target, plainMove: rawTarget, yaw: change.targetYaw, carrierYaw: fileYawNow });
   } else if (!change) {
     if (has || rawTarget.some((v) => Math.abs(v) >= PLACEMENT_EPS) || target.some((v) => Math.abs(v) >= PLACEMENT_EPS) || Math.abs(targetYaw) >= YAW_EPS) {
-      file.set(entityId, { move: target, plainMove: rawTarget, yaw: targetYaw, carrierYaw: fileYawNow });
+      file.set(entityId, { move: hasMoveAtNow, plainMove: rawTarget, yaw: has?.yaw ?? 0, carrierYaw: fileYawNow });
     }
   } else if (!placementLeftOut.has(globalId)) {
     const name = get().getMutationView(modelId)?.getAttributeMutationsForEntity(entityId).find((edit) => edit.name === 'Name')?.value || store.entities.getName(entityId);

@@ -152,7 +152,7 @@ impl BaseSets<'_, '_> {
 
     pub(crate) fn edited_relation_owners(&self, o: &Overlay, id: u32) -> Vec<u32> {
         if o.attachment_ownership.is_empty()
-            || !self.attribute_class(o, id).is_some_and(|(ty, _)| ty == PROPERTY_RELATION)
+            || self.attribute_class(o, id).is_none_or(|(ty, _)| ty != PROPERTY_RELATION)
         {
             return Vec::new();
         }

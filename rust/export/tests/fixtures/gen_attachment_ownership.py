@@ -101,7 +101,8 @@ def run_case(kind, initial, sequence):
         edits=edits,
         occurrence=tokens if kind == 'occurrence' else [],
         ownerType=tokens if kind == 'type' else [],
-        expectedSession=dict(owner=owner, sets=[members for members in expected if members]),
+        keepGuids=[],
+        expectedSession=dict(owner=owner, ownerKind=kind, sets=[members for members in expected if members]),
         expectedPeer=[
             ', '.join(f"'{name}'=IFCLABEL('{value}')" for name, value in sorted(members.values()))
             for members in MEMBERS.values()

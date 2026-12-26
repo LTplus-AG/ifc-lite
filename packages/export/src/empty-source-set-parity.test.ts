@@ -4,7 +4,7 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, extractTypeEntityOwnProperties } from '@ifc-lite/parser';
 import { MutablePropertyView, type Mutation, type NewEntity } from '@ifc-lite/mutations';
 import { readStepSlots } from './step-argument-parser.js';
 import { StepExporter } from './step-exporter.js';
@@ -16,7 +16,7 @@ const original: {
   sources: Record<string, string[]>;
   cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; ownerTypeSlot?: string; keepGuids: string[]; keepRecords?: string[];
     noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; replaySavedPayload?: boolean; visibilityRoots?: number[]; newEntities?: NewEntity[];
-    expectedPeer?: string[]; ownedSourceAtoms?: string[]; expectedSession?: { owner: number; sets: Record<string, string>[] } }[];
+    expectedPeer?: string[]; ownedSourceAtoms?: string[]; expectedSession?: { owner: number; ownerKind: 'type' | 'occurrence'; sets: Record<string, string>[] } }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
 
 const chronological: Pick<typeof original, 'sources' | 'cases'> =
@@ -77,7 +77,7 @@ describe('empty source set ownership (#15105)', () => {
       }
       const text = exportStep(view);
       if (test.expectedSession) {
-        const { owner, sets } = test.expectedSession;
+        const { owner, ownerKind, sets } = test.expectedSession;
         const expected = sets.map(members => JSON.stringify(Object.entries(members)
           .sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, value, null]))).sort();
         const signature = (properties: ReadonlyArray<{ name: string; properties: ReadonlyArray<{ name: string; value: unknown; unit?: string }> }>) => properties
@@ -86,7 +86,8 @@ describe('empty source set ownership (#15105)', () => {
             .map(property => [property.name, property.value, property.unit ?? null]))).sort();
         // The live view still has a name-wide delete mask. This checks the writer's saved result.
         const reopened = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
-        expect.soft(signature(extractPropertiesOnDemand(reopened, owner)), 'property sets read from STEP').toEqual(expected);
+        const readProperties = ownerKind === 'type' ? extractTypeEntityOwnProperties : extractPropertiesOnDemand;
+        expect.soft(signature(readProperties(reopened, owner)), 'property sets read from STEP').toEqual(expected);
       }
 
       const rowsById = new Map(text.split('\n').flatMap(line => {

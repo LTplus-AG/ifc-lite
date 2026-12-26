@@ -17,7 +17,8 @@
    "source": "chronology type 0 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('Edited')"],
-   "expectedSession": {"owner": 50, "sets": [{"Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Added": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -33,7 +34,8 @@
    "source": "chronology type 0 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('Edited'), 'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A", "Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Original", "OriginalOnly": "A", "Added": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -49,7 +51,8 @@
    "source": "chronology type 0 initial sets",
    "occurrence": [],
    "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Edited'), 'ThirdOnly'=IFCLABEL('C')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"Reference": "Edited", "ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"Reference": "Edited", "ThirdOnly": "C"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -65,7 +68,8 @@
    "source": "chronology type 0 initial sets",
    "occurrence": [],
    "ownerType": ["'Reference'=IFCLABEL('Edited')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -81,7 +85,8 @@
    "source": "chronology type 0 initial sets",
    "occurrence": [],
    "ownerType": ["'AlternateOnly'=IFCLABEL('B')"],
-   "expectedSession": {"owner": 50, "sets": [{"AlternateOnly": "B"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"AlternateOnly": "B"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -97,7 +102,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('New'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -112,7 +118,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'AlternateOnly'=IFCLABEL('B')"],
-   "expectedSession": {"owner": 50, "sets": [{"AlternateOnly": "B"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"AlternateOnly": "B"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -125,7 +132,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('New'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}, {"Reference": "Third", "ThirdOnly": "C"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -139,7 +147,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('Changed'), 'Reference'=IFCLABEL('Alternate')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "Changed"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "Changed"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -153,7 +162,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Changed')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Changed", "OriginalOnly": "A"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Changed", "OriginalOnly": "A"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0},
@@ -165,7 +175,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Changed')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Changed", "AlternateOnly": "B"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Changed", "AlternateOnly": "B"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -179,7 +190,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -195,7 +207,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('Edited')"],
-   "expectedSession": {"owner": 50, "sets": [{"Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Added": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -211,7 +224,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('Edited'), 'OriginalOnly'=IFCLABEL('A')"],
-   "expectedSession": {"owner": 50, "sets": [{"OriginalOnly": "A", "Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"OriginalOnly": "A", "Added": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -227,7 +241,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "B"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "B"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -243,7 +258,8 @@
    "source": "chronology type 1 initial sets",
    "occurrence": [],
    "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Third", "ThirdOnly": "C"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -259,7 +275,8 @@
    "source": "chronology type 2 initial sets",
    "occurrence": [],
    "ownerType": [],
-   "expectedSession": {"owner": 50, "sets": []},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": []},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -275,7 +292,8 @@
    "source": "chronology type 2 initial sets",
    "occurrence": [],
    "ownerType": [],
-   "expectedSession": {"owner": 50, "sets": []},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": []},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -291,7 +309,8 @@
    "source": "chronology type 2 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('Edited'), 'Reference'=IFCLABEL('Edited')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Edited", "Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Edited", "Added": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -307,7 +326,8 @@
    "source": "chronology type 2 initial sets",
    "occurrence": [],
    "ownerType": [],
-   "expectedSession": {"owner": 50, "sets": []},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": []},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -323,7 +343,8 @@
    "source": "chronology type 2 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('Edited'), 'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A", "Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Original", "OriginalOnly": "A", "Added": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -339,7 +360,8 @@
    "source": "chronology type 3 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('Edited'), 'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Edited')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Edited", "OriginalOnly": "A", "Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Edited", "OriginalOnly": "A", "Added": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -355,7 +377,8 @@
    "source": "chronology type 3 initial sets",
    "occurrence": [],
    "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Original", "OriginalOnly": "A"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -371,7 +394,8 @@
    "source": "chronology type 3 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('Edited')"],
-   "expectedSession": {"owner": 50, "sets": [{"Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Added": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -387,7 +411,8 @@
    "source": "chronology type 3 initial sets",
    "occurrence": [],
    "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Edited')"],
-   "expectedSession": {"owner": 50, "sets": [{"Reference": "Edited", "OriginalOnly": "A"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "Edited", "OriginalOnly": "A"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -403,7 +428,8 @@
    "source": "chronology type 3 initial sets",
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('Edited')"],
-   "expectedSession": {"owner": 50, "sets": [{"Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Added": "Edited"}]},
    "expectedPeer": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
@@ -419,7 +445,8 @@
    "source": "chronology occurrence 0 initial sets",
    "occurrence": [],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": []},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": []},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -435,7 +462,8 @@
    "source": "chronology occurrence 0 initial sets",
    "occurrence": [],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": []},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": []},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -451,7 +479,8 @@
    "source": "chronology occurrence 0 initial sets",
    "occurrence": [],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": []},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": []},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -467,7 +496,8 @@
    "source": "chronology occurrence 0 initial sets",
    "occurrence": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'ThirdOnly'=IFCLABEL('C')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"ThirdOnly": "C"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -483,7 +513,8 @@
    "source": "chronology occurrence 0 initial sets",
    "occurrence": ["'Added'=IFCLABEL('Edited'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Edited')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "AlternateOnly": "B", "Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Edited", "AlternateOnly": "B", "Added": "Edited"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -499,7 +530,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'Added'=IFCLABEL('New'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -514,7 +546,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'AlternateOnly'=IFCLABEL('B')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"AlternateOnly": "B"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"AlternateOnly": "B"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -527,7 +560,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'Added'=IFCLABEL('New'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}, {"Reference": "Third", "ThirdOnly": "C"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -541,7 +575,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('Changed'), 'Reference'=IFCLABEL('Alternate')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "Changed"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "Changed"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -555,7 +590,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Changed')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Changed", "OriginalOnly": "A"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Changed", "OriginalOnly": "A"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0},
@@ -567,7 +603,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Changed')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Changed", "AlternateOnly": "B"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Changed", "AlternateOnly": "B"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -581,7 +618,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Edited')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "OriginalOnly": "A"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Edited", "OriginalOnly": "A"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -597,7 +635,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'Added'=IFCLABEL('Edited'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "Edited"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "Edited"}, {"Reference": "Third", "ThirdOnly": "C"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -613,7 +652,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'Reference'=IFCLABEL('Edited'), 'ThirdOnly'=IFCLABEL('C')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Edited", "ThirdOnly": "C"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -629,7 +669,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": [],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": []},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": []},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -645,7 +686,8 @@
    "source": "chronology occurrence 1 initial sets",
    "occurrence": ["'Reference'=IFCLABEL('Edited'), 'ThirdOnly'=IFCLABEL('C')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Edited", "ThirdOnly": "C"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -661,7 +703,8 @@
    "source": "chronology occurrence 2 initial sets",
    "occurrence": ["'Added'=IFCLABEL('Edited')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Added": "Edited"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -677,7 +720,8 @@
    "source": "chronology occurrence 2 initial sets",
    "occurrence": ["'Reference'=IFCLABEL('Edited'), 'ThirdOnly'=IFCLABEL('C')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Edited", "ThirdOnly": "C"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -693,7 +737,8 @@
    "source": "chronology occurrence 2 initial sets",
    "occurrence": [],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": []},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": []},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -709,7 +754,8 @@
    "source": "chronology occurrence 2 initial sets",
    "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Edited')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "B"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Edited", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "B"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -725,7 +771,8 @@
    "source": "chronology occurrence 2 initial sets",
    "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Third", "ThirdOnly": "C"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -741,7 +788,8 @@
    "source": "chronology occurrence 3 initial sets",
    "occurrence": ["'Added'=IFCLABEL('Edited'), 'Reference'=IFCLABEL('Edited')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Added": "Edited", "Reference": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Added": "Edited", "Reference": "Edited"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -757,7 +805,8 @@
    "source": "chronology occurrence 3 initial sets",
    "occurrence": ["'AlternateOnly'=IFCLABEL('B')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"AlternateOnly": "B"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"AlternateOnly": "B"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -773,7 +822,8 @@
    "source": "chronology occurrence 3 initial sets",
    "occurrence": ["'Reference'=IFCLABEL('Edited')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "Edited"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -789,7 +839,8 @@
    "source": "chronology occurrence 3 initial sets",
    "occurrence": [],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": []},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": []},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -805,7 +856,8 @@
    "source": "chronology occurrence 3 initial sets",
    "occurrence": ["'Added'=IFCLABEL('Edited')"],
    "ownerType": [],
-   "expectedSession": {"owner": 10, "sets": [{"Added": "Edited"}]},
+   "keepGuids": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Added": "Edited"}]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
@@ -822,6 +874,7 @@
    "ownedSourceAtoms": ["#45", "#53", "#54", "#55"],
    "occurrence": [],
    "ownerType": ["'Added'=IFCLABEL('New'), 'Choice'=IFCPROPERTYENUMERATEDVALUE((IFCLABEL('E1'))), 'Length'=IFCLENGTHMEASURE(2.)@#60, 'Nested'=IFCCOMPLEXPROPERTY('Usage'), 'Reference'=IFCLABEL('Alternate')"],
+   "keepGuids": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
     {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
@@ -834,6 +887,7 @@
    "ownedSourceAtoms": ["#45", "#53", "#54", "#55"],
    "occurrence": ["'Added'=IFCLABEL('New'), 'Choice'=IFCPROPERTYENUMERATEDVALUE((IFCLABEL('E1'))), 'Length'=IFCLENGTHMEASURE(2.)@#60, 'Nested'=IFCCOMPLEXPROPERTY('Usage'), 'Reference'=IFCLABEL('Alternate')"],
    "ownerType": [],
+   "keepGuids": [],
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
     {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},

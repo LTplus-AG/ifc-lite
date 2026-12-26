@@ -706,20 +706,49 @@ describe('storey placement order in packages/create (#15348 Part 2 red proofs)',
       ],
     }])));
 
-    // Splitting #42 and #43 via floorHeight 0.10 or 0.025 (or elevation on #43 alone) must refuse atomically.
+    // Splitting #42 and #43 via floorHeight 0.10 or 0.025 (or elevation on #43 alone) must refuse atomically with code 'dependent'.
     const plan010 = planStoreyLevelEdit(readStoreyInventory(s.store, s.view), { kind: 'floorHeight', storeyId: 42, Height: 0.10 });
-    expect(plan010.refusals.length).toBeGreaterThan(0);
+    expect(plan010.refusals).toHaveLength(1);
+    expect(plan010.refusals[0].code).toBe('dependent');
     expect(() => applyStoreyLevelEdit(s.store, s.editor, { kind: 'floorHeight', storeyId: 42, Height: 0.10 })).toThrow(/share one placement height/i);
 
     const plan0025 = planStoreyLevelEdit(readStoreyInventory(s.store, s.view), { kind: 'floorHeight', storeyId: 42, Height: 0.025 });
-    expect(plan0025.refusals.length).toBeGreaterThan(0);
+    expect(plan0025.refusals[0]?.code).toBe('dependent');
 
     const planElev = planStoreyLevelEdit(readStoreyInventory(s.store, s.view), { kind: 'elevation', storeyId: 43, Elevation: 3.5 });
-    expect(planElev.refusals.length).toBeGreaterThan(0);
+    expect(planElev.refusals[0]?.code).toBe('dependent');
 
     // Moving L2 alone (keeping the coincident pair together) still succeeds.
     applyStoreyLevelEdit(s.store, s.editor, { kind: 'elevation', storeyId: 44, Elevation: 6.5 });
     expect(storeyPlanFrame(s.store, 44, s.view)?.elevation).toBeCloseTo(6.5, 6);
+
+    // 23b: Z 0/0/0/3, Elev 0/3/6/9 -> first edit keeps L1/L2 coincident (succeeds and rereads 3.5); second removes last pair (refuses).
+    const sMulti = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 0,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+        { id: 43, guid: '0000000000000000000043', name: 'L2', storeyZ: 0, elevation: 6 },
+        { id: 44, guid: '0000000000000000000044', name: 'L3', storeyZ: 3, elevation: 9 },
+      ],
+    }])));
+    applyStoreyLevelEdit(sMulti.store, sMulti.editor, { kind: 'floorHeight', storeyId: 41, Height: 3.5 });
+    expect(summarizeStoreys(readStoreyInventory(sMulti.store, sMulti.view)).find((r) => r.expressId === 41)?.height).toBeCloseTo(3.5, 6);
+    const secondPlan = planStoreyLevelEdit(readStoreyInventory(sMulti.store, sMulti.view), { kind: 'floorHeight', storeyId: 42, Height: 3.5 });
+    expect(secondPlan.refusals[0]?.code).toBe('dependent');
+
+    // 23c: Z 0/3/3 plus one unplaced storey -> stays on Elevation forever, so editing #42 succeeds.
+    const sUnplaced = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 0,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1_Str', storeyZ: 3, elevation: 3 },
+        { id: 43, guid: '0000000000000000000043', name: 'L1_Fin', storeyZ: 3, elevation: 3.05 },
+        { id: 44, guid: '0000000000000000000044', name: 'L2', storeyZ: null, elevation: 6 },
+      ],
+    }])));
+    applyStoreyLevelEdit(sUnplaced.store, sUnplaced.editor, { kind: 'floorHeight', storeyId: 42, Height: 0.10 });
+    expect(summarizeStoreys(readStoreyInventory(sUnplaced.store, sUnplaced.view)).find((r) => r.expressId === 42)?.height).toBeCloseTo(0.10, 6);
   });
 
   it('24. deleting L0 moving an attached 3 m wall to L1 in a placeholder-Z building keeps 3 m height (and reports lifted walls unresized)', async () => {
@@ -760,5 +789,37 @@ describe('storey placement order in packages/create (#15348 Part 2 red proofs)',
     expect(readTopAttachment(readStoreyInventory(s3.store, s3.view), wLift)?.targetStoreyId).toBe(43);
     expect(readAttachedTop(target(s3), wLift, 'wall')).toBeCloseTo(2.5, 6);
     expect(del3.unresizedAttachments).toContain(wLift);
+
+    // 24d: attached beam on L0 moved to L1 when L0 is deleted -> binds to L2, keeps height, reported in unresizedAttachments.
+    const s4 = session(await parse(threeStoreyPlaceholder()));
+    const b0 = addOrdinaryElementInStore(s4.editor, anchor(s4, 41), {
+      kind: 'beam',
+      params: { Start: [0, 0, 2.8], End: [4, 0, 2.8], Width: 0.3, Height: 0.4 },
+    });
+    s4.editor.runAtomic((draft) => { applyNewElementTop(s4.store, draft, b0, { kind: 'storeyAbove' }, 41); });
+    const b0Before = readAttachedTop(target(s4), b0, 'linear')!;
+    const del4 = applyStoreyDelete(s4.store, s4.editor, 41, { kind: 'move', targetStoreyId: 42 });
+    expect(readTopAttachment(readStoreyInventory(s4.store, s4.view), b0)?.targetStoreyId).toBe(43);
+    expect(readAttachedTop(target(s4), b0, 'linear')).toBeCloseTo(b0Before, 6);
+    expect(del4.unresizedAttachments).toContain(b0);
+
+    // 24e: Z 412.37, Elev 0/3.1/6.2 with shared solid on 3.1 m wall -> floating-point 1e-14 noise does not rewrite or block deletion.
+    const s5 = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 412.37,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3.1 },
+        { id: 43, guid: '0000000000000000000043', name: 'L2', storeyZ: 0, elevation: 6.2 },
+      ],
+    }])));
+    const wShared = addWall(s5, 41, 3.1);
+    const wPeer = addWall(s5, 42, 3.1);
+    setTopConstraintInStore(s5.store, s5.editor, wShared, { kind: 'storeyAbove' });
+    const sharedRep = s5.view.getNewEntity(wShared)?.attributes[6];
+    expect(sharedRep).toBeTruthy();
+    s5.editor.runAtomic((draft) => { draft.setPositionalAttribute(wPeer, 6, sharedRep!); });
+    const del5 = applyStoreyDelete(s5.store, s5.editor, 41, { kind: 'move', targetStoreyId: 42 });
+    expect(readTopAttachment(readStoreyInventory(s5.store, s5.view), wShared)?.targetStoreyId).toBe(43);
+    expect(del5.reshaped).not.toContain(wShared);
   });
 });

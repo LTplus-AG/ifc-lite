@@ -11,13 +11,15 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
-import { NEXT_STOREY_ABOVE, readStoreyInventory, readTopAttachment, summarizeStoreys } from '@ifc-lite/create';
+import { NEXT_STOREY_ABOVE, planStoreyLevelEdit, readStoreyInventory, readTopAttachment, summarizeStoreys } from '@ifc-lite/create';
 import { createBimContext } from '@ifc-lite/sdk';
 import { useViewerStore } from '@/store';
 import { storeyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';
 import { reviewStoreyInsertion } from '@/components/viewer/model/storeys/insert-storey';
 import { previewStoreyLevel, revertStoreyPreview } from '@/lib/storeys/storey-preview';
+import { storeyRefusal } from '@/lib/storeys/storey-text';
 import { LocalBackend } from '@/sdk/local-backend';
 import { loadStoreyAdapter } from '@/sdk/adapters/store-adapter-storey';
 import { createMainViewerToolHost } from '../main-viewer-host';
@@ -226,5 +228,55 @@ describe('agent storey tools placement order (#15348 Part 2 red proofs)', () => 
     const s = useViewerStore.getState();
     const rows = summarizeStoreys(readStoreyInventory(s.models.get(MODEL_ID)!.ifcDataStore!, s.mutationViews.get(MODEL_ID)!));
     assert.deepEqual(rows.map((r) => [r.Name, r.elevation, r.height]), [['L1', 3, null], ['L0', 0, 3]]);
+  });
+
+  it('partial collapsed-pair split refusal preserves its message in storeyRefusal rather than empty spacing template', async () => {
+    const partialStep = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+      "FILE_NAME('partial.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#3),#4);",
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      "#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+      '#4=IFCUNITASSIGNMENT((#2));',
+      '#5=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
+      '#7=IFCLOCALPLACEMENT($,#6);',
+      "#8=IFCSITE('0000000000000000000002',$,'Site',$,$,#7,$,$,.ELEMENT.,$,$,$,$,$);",
+      "#13=IFCBUILDING('0000000000000000000003',$,'Bldg',$,$,#7,$,$,.ELEMENT.,$,$,$);",
+      '#20=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#21=IFCAXIS2PLACEMENT3D(#20,$,$);',
+      '#22=IFCLOCALPLACEMENT(#7,#21);',
+      "#41=IFCBUILDINGSTOREY('0000000000000000000041',$,'L0',$,$,#22,$,$,.ELEMENT.,0.);",
+      '#30=IFCCARTESIANPOINT((0.,0.,3.));',
+      '#31=IFCAXIS2PLACEMENT3D(#30,$,$);',
+      '#32=IFCLOCALPLACEMENT(#7,#31);',
+      "#42=IFCBUILDINGSTOREY('0000000000000000000042',$,'L1_Str',$,$,#32,$,$,.ELEMENT.,3.);",
+      '#33=IFCLOCALPLACEMENT(#7,#31);',
+      "#43=IFCBUILDINGSTOREY('0000000000000000000043',$,'L1_Fin',$,$,#33,$,$,.ELEMENT.,3.05);",
+      '#35=IFCCARTESIANPOINT((0.,0.,6.));',
+      '#36=IFCAXIS2PLACEMENT3D(#35,$,$);',
+      '#37=IFCLOCALPLACEMENT(#7,#36);',
+      "#44=IFCBUILDINGSTOREY('0000000000000000000044',$,'L2',$,$,#37,$,$,.ELEMENT.,6.);",
+      "#14=IFCRELAGGREGATES('0000000000000000000004',$,$,$,#1,(#8));",
+      "#15=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#8,(#13));",
+      "#16=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#13,(#41,#42,#43,#44));",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    await seedHost(partialStep);
+    const s = useViewerStore.getState();
+    const store = s.models.get(MODEL_ID)!.ifcDataStore!;
+    const view = s.mutationViews.get(MODEL_ID) ?? new MutablePropertyView(store.properties, MODEL_ID);
+    const inv = readStoreyInventory(store, view);
+    const plan = planStoreyLevelEdit(inv, { kind: 'floorHeight', storeyId: 42, Height: 0.10 });
+    assert.equal(plan.refusals.length, 1);
+    const formatted = storeyRefusal(plan.refusals[0]);
+    assert.notEqual(formatted.message?.labelKey, 'storeyManager.refusal.spacing');
+    assert.match(formatted.reason, /share one placement height/i);
   });
 });

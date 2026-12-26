@@ -56,30 +56,45 @@ export function isPlaceholderFallbackStorey(record: StoreyRecord): boolean {
 /**
  * In a building that fell back to `Elevation` because a subset of its storeys
  * share one placement Z (e.g. structural and finished floor records), refuse
- * edits that move those coincident peers by different amounts: splitting the
- * pair would flip the building to placement ordering and change or invert the
- * saved gap on reread.
+ * edits that eliminate the last coincident pair: doing so would flip the
+ * building to placement ordering and change or invert the saved gap on reread.
  */
 export function splitCollapsedPairRefusal(inventory: StoreyInventory, deltas: ReadonlyMap<number, number>): StoreyRefusal | null {
-  const candidates = inventory.storeys.filter((s) => !s.usesPlacementElevation && !isPlaceholderFallbackStorey(s));
-  for (let i = 0; i < candidates.length; i++) {
-    const a = candidates[i];
-    const za = rawPlacementRecords.get(a);
-    if (za === null || za === undefined) continue;
-    for (let j = i + 1; j < candidates.length; j++) {
-      const b = candidates[j];
-      if (a.parentId !== b.parentId) continue;
-      const zb = rawPlacementRecords.get(b);
-      if (zb === null || zb === undefined) continue;
-      if (Math.abs(a.elevation - b.elevation) <= DISTINCT_ELEVATION_EPS || Math.abs(za - zb) >= PLACEHOLDER_Z_EPS) continue;
-      const da = deltas.get(a.expressId) ?? 0;
-      const db = deltas.get(b.expressId) ?? 0;
-      if (Math.abs(da - db) > 1e-9) {
-        return {
-          code: 'spacing',
-          elementIds: [a.expressId, b.expressId],
-          message: `${a.Name} and ${b.Name} share one placement height despite different Elevation values; moving them by different amounts would make their saved placement gap disagree with their Elevation gap`,
-        };
+  const hasAnyBuilding = inventory.storeys.some((s) => s.parentId !== null);
+  const byGroup = new Map<number | string, StoreyRecord[]>();
+  for (const s of inventory.storeys) {
+    if (s.usesPlacementElevation || isPlaceholderFallbackStorey(s)) continue;
+    if (s.parentId === null && hasAnyBuilding) continue;
+    const key = s.parentId !== null ? s.parentId : 'unparented';
+    const list = byGroup.get(key);
+    if (list) list.push(s); else byGroup.set(key, [s]);
+  }
+  for (const group of byGroup.values()) {
+    const before = group.map((s) => ({
+      row: { expressId: s.expressId, elevation: s.elevation, parentId: s.parentId },
+      rawPlacement: rawPlacementRecords.get(s) ?? null,
+    }));
+    // A building with an unplaced storey stays on Elevation regardless of edits.
+    if (!before.every((item) => item.rawPlacement !== null)) continue;
+    if (!hasCollapsedPlaceholderZ(before)) continue;
+    const after = before.map((item) => {
+      const d = deltas.get(item.row.expressId) ?? 0;
+      return {
+        row: { ...item.row, elevation: item.row.elevation + d },
+        rawPlacement: item.rawPlacement! + d,
+      };
+    });
+    if (hasCollapsedPlaceholderZ(after)) continue;
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        if (Math.abs(before[i].row.elevation - before[j].row.elevation) > DISTINCT_ELEVATION_EPS
+          && Math.abs(before[i].rawPlacement! - before[j].rawPlacement!) < PLACEHOLDER_Z_EPS) {
+          return {
+            code: 'dependent',
+            elementIds: [group[i].expressId, group[j].expressId],
+            message: `${group[i].Name} and ${group[j].Name} share one placement height despite different Elevation values; moving them by different amounts would make their saved placement gap disagree with their Elevation gap`,
+          };
+        }
       }
     }
   }

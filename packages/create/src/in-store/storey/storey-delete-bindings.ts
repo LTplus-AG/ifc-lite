@@ -119,6 +119,7 @@ export function applyDeletionBindings(target: EditTarget, bindings: readonly Del
     if (binding.floorDelta !== null && Math.abs(binding.floorDelta) < 1e-9) continue;
     const top = bindingTop(target, binding);
     if (top === null) { unreadable.push(binding.elementId); continue; }
+    if (Math.abs(top.to - top.from) < 1e-9) continue;
     const outcome = writeAttachedTop(target, binding.elementId, binding.kind, top.from, top.to);
     if (!outcome.ok) throw new Error(`#${binding.elementId} cannot follow the next storey after deletion: ${outcome.reason}`);
     remesh.push(...outcome.remesh);

@@ -208,7 +208,7 @@ export function writePropertyOverlay(
   const mutation: Mutation = {
     id: generateMutationId(),
     type: old ? 'UPDATE_PROPERTY' : 'CREATE_PROPERTY',
-    ...((renamedFrom || renameDestination || prior?.renameDestination) && { propertyRename: true }),
+    ...((renamedFrom || renameDestination || prior?.renameDestination) && { propertyRename: true }), ...(!ctx.hasPropertyBase() && { blind: true as const }),
     timestamp: Date.now(),
     modelId: ctx.modelId,
     entityId,
@@ -267,7 +267,7 @@ export function removePropertyOverlay(
   }
 
   const mutation: Mutation = {
-    id: generateMutationId(), type: 'DELETE_PROPERTY', ...removal, timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName, propName,
+    id: generateMutationId(), type: 'DELETE_PROPERTY', ...removal, ...(!ctx.hasPropertyBase() && { blind: true as const }), timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName, propName,
     oldValue, newValue: null, valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
     ...deletedPropertyBefore(prior, newPset !== undefined), ...(!skipHistory && rowsOfEdit(prior, next)),
   };
@@ -348,7 +348,7 @@ export function createPropertySetOverlay(
   const mutation: Mutation = {
     id: generateMutationId(),
     type: 'CREATE_PROPERTY_SET',
-    ...(rename && { propertyRename: true }),
+    ...(rename && { propertyRename: true }), ...(!ctx.hasPropertyBase() && !besidePredefined && { blind: true as const }),
     timestamp: Date.now(),
     modelId: ctx.modelId,
     entityId,
@@ -383,7 +383,7 @@ export function deletePropertySetOverlay(
 
   const mutation: Mutation = {
     id: generateMutationId(),
-    type: 'DELETE_PROPERTY_SET',
+    type: 'DELETE_PROPERTY_SET', ...(!ctx.hasPropertyBase() && !besidePredefined && { blind: true as const }),
     timestamp: Date.now(),
     modelId: ctx.modelId,
     entityId,

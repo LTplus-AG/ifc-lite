@@ -95,9 +95,9 @@ export function refuseBlindEdits(
   }
 
   const refuseRename = (subject: string, reason: string): never => {
-    throw new Error(`Cannot export the rename of ${subject} on #${entityId}: the session had no property reader, ${reason}. Set one with setOnDemandExtractor before the first edit.`);
+    throw new Error(`Cannot export the rename of ${subject} on #${entityId}: edits made before its properties were loaded are mixed with later changes, ${reason}. Undo the mixed edits or repeat them after loading properties (setOnDemandExtractor).`);
   };
-  refuseBlindJournalConflicts(ctx, entityId, base, predefinedSet, created, refuseRename);
+  refuseBlindJournalConflicts(ctx, entityId, base, predefinedSet, created, lazy, refuseRename);
   // Every place that a rename wrote. A view with a reader names the file's property there, a blind one cannot.
   const targets = new Set([...ctx.propertyKeysByEntity.get(entityId) ?? []].map(key => ctx.propertyTargets.get(key)?.[0]));
   const written = [...targets].flatMap(set => set === undefined ? [] : rowsOf(set).map(([, row]) => row))
@@ -108,7 +108,7 @@ export function refuseBlindEdits(
     if (blindCreated && !ordinaryNames.has(name) && !masked(name)) {
       const ignored = blindDetached?.length ? new Set(blindDetached) : undefined;
       if (base.some(set => !set.predefined && set.name === name && !(ignored && set.globalId && ignored.has(set.globalId)))) {
-        throw new Error(`Cannot export the edit of "${name}" on #${entityId}: the session had no property reader when it was edited, and a source set of that name was later detached. Set one with setOnDemandExtractor before the first edit.`);
+        throw new Error(`Cannot export the edit of "${name}" on #${entityId}: edits made before its properties were loaded are mixed with later changes after a source set of that name was detached. Undo the mixed edits or repeat them after loading properties (setOnDemandExtractor).`);
       }
     }
     if (renamedFrom === undefined || (lazy && !blindRename)) continue;
@@ -155,7 +155,7 @@ export function refuseBlindEdits(
  */
 function refuseBlindJournalConflicts(
   ctx: Rows, entityId: number, base: readonly PropertySet[], predefinedSet: ReadonlySet<string>,
-  created: ReadonlyMap<string, PropertySet> | undefined,
+  created: ReadonlyMap<string, PropertySet> | undefined, lazy: boolean,
   refuseRename: (subject: string, reason: string) => never,
 ): void {
   const history = ctx.mutationHistory;
@@ -176,35 +176,37 @@ function refuseBlindJournalConflicts(
     throw new Error(`Cannot export the edit of "${set}" on #${entityId}: it is a predefined property set (its values are attributes of the IFC record), which is read-only.`);
   };
   const refuseDetachedMix = (set: string): never => {
-    throw new Error(`Cannot export the edit of "${set}" on #${entityId}: the session had no property reader when it was edited, and a source set of that name was later detached. Set one with setOnDemandExtractor before the first edit.`);
+    throw new Error(`Cannot export the edit of "${set}" on #${entityId}: edits made before its properties were loaded are mixed with later changes after a source set of that name was detached. Undo the mixed edits or repeat them after loading properties (setOnDemandExtractor).`);
   };
 
   for (const row of live) {
     if (row.undone) continue;
+    const isBlind = !lazy || row.blind === true;
     if (row.renamedPath) {
       const { from, to, operation } = row.renamedPath;
       if (seenRenames.has(operation)) continue;
       seenRenames.add(operation);
       for (const set of [from.psetName, to.psetName]) {
-        if (predefinedSet.has(set) && !attachedBase(set).length) refusePredefined(set);
+        if (isBlind && predefinedSet.has(set) && !attachedBase(set).length) refusePredefined(set);
         if (detachedAfterEdit.has(set)) refuseDetachedMix(set);
         if (hiddenByRewrite.has(set)) refuseRename(`"${set}"`, 'so earlier properties on that set were not seen');
       }
       const fromBase = attachedBase(from.psetName), toBase = attachedBase(to.psetName);
-      if (fromBase.length > 1) refuseRename(`"${from.psetName}"`, `and the file has multiple "${from.psetName}" sets`);
-      if (toBase.length > 1) refuseRename(`to "${to.psetName}"`, `and the file has multiple "${to.psetName}" sets`);
+      if (isBlind && fromBase.length > 1) refuseRename(`"${from.psetName}"`, `and the file has multiple "${from.psetName}" sets`);
+      if (isBlind && toBase.length > 1) refuseRename(`to "${to.psetName}"`, `and the file has multiple "${to.psetName}" sets`);
       if (from.propName === undefined || to.propName === undefined) {
-        if (toBase.length > 0 || renamedFromNonEmpty.has(to.psetName)) {
+        if ((isBlind && toBase.length > 0) || renamedFromNonEmpty.has(to.psetName)) {
           refuseRename(`"${from.psetName}"`, `and the file has a set "${to.psetName}" too`);
         }
-        const nonEmpty = fromBase.filter(set => set.properties.length > 0);
+        const nonEmpty = isBlind ? fromBase.filter(set => set.properties.length > 0) : [];
         if (nonEmpty.length) renamedFromNonEmpty.set(to.psetName, nonEmpty);
         else if (renamedFromNonEmpty.has(from.psetName)) renamedFromNonEmpty.set(to.psetName, renamedFromNonEmpty.get(from.psetName)!);
         renamedFromNonEmpty.delete(from.psetName);
         maskedSets.add(from.psetName);
       } else {
         const missingAtTarget = renamedFromNonEmpty.get(to.psetName) ?? [];
-        if ([...toBase, ...missingAtTarget].some(set => set.properties.some(p => p.name === to.propName)) && !deletedProps.has(`${to.psetName}\0${to.propName}`)) {
+        const targetSets = isBlind ? [...toBase, ...missingAtTarget] : missingAtTarget;
+        if (targetSets.some(set => set.properties.some(p => p.name === to.propName)) && !deletedProps.has(`${to.psetName}\0${to.propName}`)) {
           refuseRename(`a property to "${to.psetName}.${to.propName}"`, 'and the file has a property of that name too');
         }
         deletedProps.add(`${from.psetName}\0${from.propName}`);
@@ -215,7 +217,7 @@ function refuseBlindJournalConflicts(
     }
     const name = row.psetName;
     if (name === undefined) continue;
-    if (predefinedSet.has(name) && !row.besidePredefined && !attachedBase(name).length) refusePredefined(name);
+    if (isBlind && predefinedSet.has(name) && !row.besidePredefined && !attachedBase(name).length) refusePredefined(name);
     if (row.type === 'DETACH_PROPERTY_SET' && row.setGlobalId !== undefined) {
       const had = attachedBase(name);
       detachedGuids.add(`${name}\0${row.setGlobalId}`);
@@ -231,8 +233,8 @@ function refuseBlindJournalConflicts(
       if (detachedAfterEdit.has(name)) refuseDetachedMix(name);
       if (row.propName !== undefined) deletedProps.delete(`${name}\0${row.propName}`);
       if (attachedBase(name).length > 0) {
-        if (row.type === 'CREATE_PROPERTY_SET' && writtenWhileAttached.has(name)) hiddenByRewrite.add(name);
-        if (row.type !== 'CREATE_PROPERTY_SET') editedWhileAttached.add(name);
+        if (isBlind && row.type === 'CREATE_PROPERTY_SET' && writtenWhileAttached.has(name)) hiddenByRewrite.add(name);
+        if (isBlind && row.type !== 'CREATE_PROPERTY_SET') editedWhileAttached.add(name);
         writtenWhileAttached.add(name);
       }
     }

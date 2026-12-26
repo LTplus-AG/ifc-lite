@@ -669,4 +669,49 @@ describe('blind edits + late reader fixed-seed fuzz (#14977)', () => {
       ['S', [['A', 'a'], ['K', 'k'], ['N', 'old']]],
     ]);
   });
+
+  it('does not falsely refuse reader-attached edits after an unrelated blind edit on the same element (#14977)', () => {
+    const file = (): PropertySet[] => [
+      {
+        name: 'X', globalId: 'gx', properties: [
+          { name: 'A', value: 'a', type: PropertyValueType.Label, dataType: 'IFCIDENTIFIER' },
+          { name: 'B', value: 'b', type: PropertyValueType.Label },
+        ],
+      },
+      { name: 'O', globalId: 'go', properties: [{ name: 'K', value: 'k', type: PropertyValueType.Label }] },
+    ];
+    const sequences: Array<[string, (v: MutablePropertyView) => void]> = [
+      ['set X.A -> detach X -> set X.A', v => {
+        v.setProperty(1, 'X', 'A', 'n', PropertyValueType.Label);
+        v.deletePropertySet(1, 'X', { globalId: 'gx' });
+        v.setProperty(1, 'X', 'A', 'n', PropertyValueType.Label);
+      }],
+      ['set X.A -> createPropertySet X -> rename X -> Y', v => {
+        v.setProperty(1, 'X', 'A', 'n', PropertyValueType.Label);
+        v.createPropertySet(1, 'X', [{ name: 'C', value: 'c', type: PropertyValueType.Label }]);
+        v.renameProperty([1], { psetName: 'X' }, { psetName: 'Y' });
+      }],
+      ['rename O.K -> X.K -> rename X -> O', v => {
+        v.renameProperty([1], { psetName: 'O', propName: 'K' }, { psetName: 'X', propName: 'K' });
+        v.renameProperty([1], { psetName: 'X' }, { psetName: 'O' });
+      }],
+    ];
+    for (const [label, run] of sequences) {
+      const blindFirst = new MutablePropertyView(null, 'm');
+      const readerFirst = new MutablePropertyView(null, 'm');
+      readerFirst.setOnDemandExtractor(file);
+      // One unrelated blind edit on W before attaching the reader.
+      blindFirst.setProperty(1, 'W', 'w', '1', PropertyValueType.Label);
+      readerFirst.setProperty(1, 'W', 'w', '1', PropertyValueType.Label);
+      blindFirst.setOnDemandExtractor(file);
+      run(blindFirst);
+      run(readerFirst);
+      expect(() => blindFirst.refuseBlindEdits(1, file, []), label).not.toThrow();
+      const norm = (v: MutablePropertyView) => v.getForEntity(1, file).map(s => [
+        s.name,
+        s.properties.map(p => [p.name, p.value, p.type, p.dataType ?? null, p.unit ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      ]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+      expect(norm(blindFirst), label).toEqual(norm(readerFirst));
+    }
+  });
 });

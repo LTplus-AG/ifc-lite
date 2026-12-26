@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { PropertyTableBuilder, PropertyValueType, QuantityTableBuilder, QuantityType, StringTable } from '@ifc-lite/data';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { snapshotPropertyOverlay } from '../lib/ids/property-overlay-snapshot.js';
 import { createModelMutationView } from './model-mutation-view.js';
 
@@ -27,4 +27,46 @@ it('leaves nothing behind when a property or quantity is added and deleted in a 
   assert.deepEqual(snapshotPropertyOverlay(view), [], 'IDS judges the element as loaded');
   assert.deepEqual(view.getEffectiveChanges(), [], 'the edit list is empty');
   assert.equal(view.hasChanges(), false, 'there is nothing to export or publish');
+});
+
+it('connects the property reader from the start in the viewer setup so normal edits, detaches, and renames never trigger blind-edit refusal (#14977)', async () => {
+  const gx = '1Ce0tO3vL7gR2pN6mS4aX1';
+  const go = '1Ce0tO3vL7gR2pN6mS4aO1';
+  const step = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('','2026-12-26T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);
+#10=IFCWALL('2Z2BGIG3j5fRzbeoRb82W1',$,'W1',$,$,$,$,$,$);
+#20=IFCPROPERTYSINGLEVALUE('A',$,IFCIDENTIFIER('a'),$);
+#21=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('b'),$);
+#22=IFCPROPERTYSET('${gx}',$,'X',$,(#20,#21));
+#23=IFCRELDEFINESBYPROPERTIES('2Df1uP4wM8hS3qO7nT5bX1',$,$,$,(#10),#22);
+#24=IFCPROPERTYSINGLEVALUE('K',$,IFCLABEL('k'),$);
+#25=IFCPROPERTYSET('${go}',$,'O',$,(#24));
+#26=IFCRELDEFINESBYPROPERTIES('2Df1uP4wM8hS3qO7nT5bO1',$,$,$,(#10),#25);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer);
+
+  const v1 = createModelMutationView(store, 'viewer-1');
+  assert.equal(v1.hasPropertyBase(), true, 'viewer setup attaches the property reader immediately');
+  v1.setProperty(10, 'X', 'A', 'n', PropertyValueType.Label);
+  v1.deletePropertySet(10, 'X', { globalId: gx });
+  v1.setProperty(10, 'X', 'A', 'n', PropertyValueType.Label);
+  assert.doesNotThrow(() => v1.refuseBlindEdits(10));
+
+  const v2 = createModelMutationView(store, 'viewer-2');
+  v2.setProperty(10, 'X', 'A', 'n', PropertyValueType.Label);
+  v2.createPropertySet(10, 'X', [{ name: 'C', value: 'c', type: PropertyValueType.Label }]);
+  v2.renameProperty([10], { psetName: 'X' }, { psetName: 'Y' });
+  assert.doesNotThrow(() => v2.refuseBlindEdits(10));
+
+  const v3 = createModelMutationView(store, 'viewer-3');
+  v3.renameProperty([10], { psetName: 'O', propName: 'K' }, { psetName: 'X', propName: 'K' });
+  v3.renameProperty([10], { psetName: 'X' }, { psetName: 'O' });
+  assert.doesNotThrow(() => v3.refuseBlindEdits(10));
 });

@@ -37,7 +37,7 @@ export interface Mutation {
 
   // Property/Quantity specific fields
   /** Hint for exporters to consult the live overlay for renamed sets and members. */
-  propertyRename?: boolean;
+  propertyRename?: boolean; blind?: true;
   /** Retain the source set's visibility when replaying a standalone removal. */
   renameRemoval?: PropertyMutation['renameRemoval'];
   /** On both records of a rename, the source removal and the destination

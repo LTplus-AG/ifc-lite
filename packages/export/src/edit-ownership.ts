@@ -71,9 +71,16 @@ function sourceInverse(store: IfcDataStore, sourceClass?: string): Inverse {
   return inverse;
 }
 
-/** Source-only reverse references, optionally for ids of one exact STEP class. */
-export function sourceReferencers(store: IfcDataStore, sourceClass?: string): (id: number) => readonly number[] {
-  const inverse = sourceInverse(store, sourceClass);
+type Referencers = (id: number) => readonly number[];
+/** `stores.map(sourceReferencers)` passes an index and the array after the model. */
+const classOnly = (sourceClass: unknown): string | undefined => (typeof sourceClass === 'string' ? sourceClass : undefined);
+
+/** Source-only reverse references, for ids of one exact STEP class. */
+export function sourceReferencers(store: IfcDataStore, sourceClass: string | undefined): Referencers;
+/** Source-only reverse references. This form stays last, for `bind`, `Parameters` and `map` callbacks take the last one. */
+export function sourceReferencers(store: IfcDataStore): Referencers;
+export function sourceReferencers(store: IfcDataStore, sourceClass?: string): Referencers {
+  const inverse = sourceInverse(store, classOnly(sourceClass));
   return (id) => [...(inverse.get(id) ?? [])];
 }
 
@@ -86,7 +93,11 @@ export function sourceReferencers(store: IfcDataStore, sourceClass?: string): (i
  * restricts only the source scan. Always check live types for overlay candidates.
  * Omit it for ownership checks or when a retype could add a source parent.
  */
-export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass?: string): (id: number) => readonly number[] {
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass: string | undefined): Referencers;
+/** Every source class. This form stays last, for `bind`, `Parameters` and `map` callbacks take the last one. */
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView): Referencers;
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass?: string): Referencers {
+  const scanned = classOnly(sourceClass);
   let baseline: Map<number, number[]> | undefined;
   const encoder = new TextEncoder();
   const cached = new Map<number, readonly number[]>();
@@ -96,7 +107,7 @@ export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyV
     const found = cached.get(id);
     if (found) return found;
     // Newly allocated ids can only be referenced by creations or slot edits.
-    const sourceParents = view.hasNewEntity(id) ? undefined : (baseline ??= sourceInverse(store, sourceClass)).get(id);
+    const sourceParents = view.hasNewEntity(id) ? undefined : (baseline ??= sourceInverse(store, scanned)).get(id);
     const parents: number[] = [], original = new Set(sourceParents);
     const overrideCandidates = view.getAttributeOverrideReferenceCandidates?.(id);
     const overrideSet = overrideCandidates ? new Set(overrideCandidates) : undefined;

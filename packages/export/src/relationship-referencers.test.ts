@@ -45,3 +45,17 @@ it('#15259 scoped inverse preserves the full index order and duplicate multiplic
     expect(sourceReferencers(store, 'IFCRELASSOCIATES')(2)).toEqual([]);
   }
 });
+
+it('#15259 both readers still work as `map` callbacks, whose index is no class', async () => {
+  const parse = () => new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer, { disableWorkerScan: true });
+  const stores = [await parse(), await parse()];
+  for (const [i, referencing] of stores.map(sourceReferencers).entries()) {
+    expect(referencing(2)).toEqual(sourceReferencers(stores[i])(2));
+    expect(referencing(2)).toContain(30);
+  }
+  const views = [new MutablePropertyView(null, 'a'), new MutablePropertyView(null, 'b')];
+  views[1].deleteEntity(8);
+  const live = views.map(effectiveReferencers.bind(null, stores[0]));
+  expect(live.map(referencing => referencing(2))).toEqual(views.map(view => effectiveReferencers(stores[0], view)(2)));
+  expect(live[1](2)).toEqual([9, 20, 30]);
+});

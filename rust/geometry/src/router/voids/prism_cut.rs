@@ -260,6 +260,11 @@ mod select;
 mod slabs;
 mod ptri;
 
+pub(in crate::router::voids) use driver::PrismCut;
+pub(in crate::router::voids) use select::{
+    commit_telemetry, folded_edge_count, open_edge_count, prefer_base_after_residual, PassResult,
+};
+
 #[cfg(test)]
 use checks::*;
 use cut::*;

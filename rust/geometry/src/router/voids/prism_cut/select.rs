@@ -11,8 +11,8 @@ use crate::mesh::Mesh;
 use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
 
 /// Result and telemetry of one prism-cut pass (extended or base).
-pub(super) struct PassResult {
-    pub(super) outcome: Option<(Mesh, Option<VoidContext>)>,
+pub(in crate::router::voids) struct PassResult {
+    pub(in crate::router::voids) outcome: Option<(Mesh, Option<VoidContext>)>,
     pub(super) committed_ops: usize,
     pub(super) residual_len: usize,
     pub(super) defers: Vec<usize>,
@@ -31,11 +31,11 @@ impl PassResult {
 }
 
 #[inline(never)]
-pub(super) fn commit_telemetry(pass: &PassResult) {
+pub(in crate::router::voids) fn commit_telemetry(pass: &PassResult) {
     for &reason in &pass.defers {
         defer(reason);
     }
-    if pass.outcome.is_some() {
+    if pass.committed_ops > 0 {
         record_cut(pass.committed_ops, pass.residual_len);
     }
 }
@@ -57,7 +57,7 @@ pub(super) enum PassChoice {
 }
 
 /// Order-independent open-edge count on the 0.1 mm closure grid.
-pub(super) fn open_edge_count(mesh: &Mesh) -> usize {
+pub(in crate::router::voids) fn open_edge_count(mesh: &Mesh) -> usize {
     EdgeLedger::build(mesh, VertexKey::GridDiv(1.0e-4), Degenerate::SkipTriangle)
         .unbalanced()
         .count()
@@ -133,7 +133,7 @@ fn sift_down(pos: &[f32], idx: &[u32], s: &mut [u32], mut root: usize, end: usiz
 /// valid non-manifold pinch edges where four orthogonal faces meet along a
 /// line (e.g. `#14573` lower-edge step corners).
 #[inline(never)]
-pub(super) fn folded_edge_count(mesh: &Mesh) -> usize {
+pub(in crate::router::voids) fn folded_edge_count(mesh: &Mesh) -> usize {
     const FOLDED_COS: f64 = 0.9999;
     let pos = &mesh.positions;
     let idx = &mesh.indices;
@@ -235,9 +235,38 @@ pub(super) fn choose_prism_pass(
     }
 }
 
+/// Whether the unmodified base route's post-residual mesh beats an extended
+/// cut whose residuals regressed or gave up. A complete cut beats an
+/// incomplete one; never adopts an empty base.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(in crate::router::voids) fn prefer_base_after_residual(
+    host_folded: usize,
+    ext_open: usize,
+    ext_folded: usize,
+    ext_gave_up: bool,
+    base_open: usize,
+    base_folded: usize,
+    base_gave_up: bool,
+    base_nonempty: bool,
+) -> bool {
+    if !base_nonempty || (base_gave_up && !ext_gave_up) {
+        return false;
+    }
+    if ext_gave_up && !base_gave_up {
+        return true;
+    }
+    if base_open != ext_open {
+        return base_open < ext_open;
+    }
+    host_folded == 0 && base_folded < ext_folded
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{choose_prism_pass, folded_edge_count, PassChoice, PassMetrics};
+    use super::{
+        choose_prism_pass, folded_edge_count, prefer_base_after_residual, PassChoice, PassMetrics,
+    };
     use crate::mesh::Mesh;
 
     #[test]
@@ -348,5 +377,18 @@ mod tests {
             vec![0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2],
         );
         assert_eq!(folded_edge_count(&doubled), 4);
+    }
+
+    #[test]
+    fn prefer_base_after_residual_decision_table() {
+        assert!(prefer_base_after_residual(0, 40, 0, false, 9, 0, false, true));
+        assert!(!prefer_base_after_residual(0, 40, 0, false, 0, 0, true, true));
+        assert!(prefer_base_after_residual(0, 0, 0, true, 0, 0, false, true));
+        assert!(prefer_base_after_residual(0, 0, 0, true, 6, 0, false, true));
+        assert!(!prefer_base_after_residual(0, 40, 0, false, 0, 0, false, false));
+        assert!(prefer_base_after_residual(0, 40, 0, true, 9, 0, true, true));
+        assert!(prefer_base_after_residual(0, 0, 2, false, 0, 0, false, true));
+        assert!(!prefer_base_after_residual(4, 0, 6, false, 0, 4, false, true));
+        assert!(!prefer_base_after_residual(0, 6, 0, false, 9, 0, false, true));
     }
 }

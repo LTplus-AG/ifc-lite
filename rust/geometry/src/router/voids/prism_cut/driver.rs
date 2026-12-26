@@ -2,9 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The driver: `Execution::try_prism_cut` admits, detects, extends and cuts
-//! each merged opening in order, self-checks the result and returns the
-//! residual context for the exact kernel.
+//! The driver: `Execution::try_prism_cut_guarded` admits, detects, extends
+//! and cuts each merged opening in order, self-checks the result and returns
+//! the residual context for downstream stages.
 
 use super::super::admission::{aabb_engulfs, min_opening_volume, ENGULF_TOLERANCE};
 use super::super::{CutterKind, VoidContext};
@@ -117,39 +117,50 @@ fn refinement_region(pf: &PrismFrame) -> (V3, V3) {
     (lo.map(|x| x - REFINE_REGION_PAD), hi.map(|x| x + REFINE_REGION_PAD))
 }
 
+/// Outcome of [`Execution::try_prism_cut_guarded`].
+pub(in crate::router::voids) enum PrismCut {
+    /// Final or unguarded partial cut whose prism telemetry is already committed.
+    Direct(Mesh, Option<VoidContext>),
+    /// Extended partial cut awaiting downstream residual subtraction; prism
+    /// telemetry stays deferred until the post-residual mesh is verified
+    /// against `base`.
+    GuardedPartial { ext: PassResult, base: PassResult },
+}
+
 impl Execution {
-    /// Try the analytic prism subtraction on `mesh`.
-    ///
-    /// Iterates the merged openings in order; each opening whose cutter is a
-    /// clean prism AND whose cut passes every self-check is subtracted
-    /// analytically; every other opening lands in the returned residual
-    /// context (cut by the exact kernel on the analytic result — the caller
-    /// recurses through [`Execution::apply_void_context`], mirroring the
-    /// 2D path's residual composition). `None` ⇒ no opening was cut and the
-    /// caller must run the FULL original context through the exact kernel.
+    #[cfg(test)]
     pub(in crate::router::voids) fn try_prism_cut(
         &self,
         mesh: &Mesh,
         ctx: &VoidContext,
     ) -> Option<(Mesh, Option<VoidContext>)> {
+        match self.try_prism_cut_guarded(mesh, ctx)? {
+            PrismCut::Direct(out, residual) => Some((out, residual)),
+            PrismCut::GuardedPartial { ext, .. } => {
+                commit_telemetry(&ext);
+                ext.outcome
+            }
+        }
+    }
+
+    /// Try the analytic prism subtraction on `mesh`, deferring telemetry when
+    /// extended handling leaves residual openings for downstream stages.
+    pub(in crate::router::voids) fn try_prism_cut_guarded(
+        &self,
+        mesh: &Mesh,
+        ctx: &VoidContext,
+    ) -> Option<PrismCut> {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.prism_attempts = c.prism_attempts.saturating_add(1));
         if ctx.merged_openings.is_empty() || mesh.is_empty() || mesh.indices.len() < 12 {
             return None;
         }
-        // Promote to the f64 triangle list FIRST: `ptris_from_mesh` bounds-checks
-        // every index, whereas the closure audits index `mesh.positions` straight
-        // from `mesh.indices`. Auditing first would PANIC (abort under
-        // panic=abort) on a malformed host index instead of recording
-        // `host_promote_fail` and deferring. Post-promotion all indices are valid.
+        // Promote first: bounds-checks indices so closure cannot panic under
+        // panic=abort; parity/volume self-checks require a closed host.
         let Some(tris) = ptris_from_mesh(mesh) else {
             defer(1);
             return None;
         };
-        // The volume identity, the parity classification, and the closed
-        // self-check are only meaningful on a host that arrives as a
-        // consistently-wound closed solid (hairline subdivision mismatches
-        // tolerated — tessellated hosts routinely carry them).
         if !closed_enough_to_emit(mesh) {
             defer(0);
             return None;
@@ -159,7 +170,7 @@ impl Execution {
         let ext = Self::run_prism_pass(mesh, ctx, tris, &plan, min_vol, true);
         if !ext.used_ext {
             commit_telemetry(&ext);
-            return ext.outcome;
+            return ext.outcome.map(|(m, r)| PrismCut::Direct(m, r));
         }
         Self::resolve_extended_pass(mesh, ctx, &plan, min_vol, ext)
     }
@@ -171,12 +182,12 @@ impl Execution {
         plan: &CutPlan,
         min_vol: f64,
         ext: PassResult,
-    ) -> Option<(Mesh, Option<VoidContext>)> {
+    ) -> Option<PrismCut> {
         let ext_metrics = ext.metrics();
         if let Some(m) = ext_metrics {
             if m.residuals == 0 && m.open == 0 && m.folded == 0 {
                 commit_telemetry(&ext);
-                return ext.outcome;
+                return ext.outcome.map(|(m, r)| PrismCut::Direct(m, r));
             }
         }
         // Extended coplanar/step/acute handling changed this host without a
@@ -184,7 +195,7 @@ impl Execution {
         // unmodified base pass once, then select via `choose_prism_pass`.
         let Some(retry_tris) = ptris_from_mesh(mesh) else {
             commit_telemetry(&ext);
-            return ext.outcome;
+            return ext.outcome.map(|(m, r)| PrismCut::Direct(m, r));
         };
         let base = Self::run_prism_pass(mesh, ctx, retry_tris, plan, min_vol, false);
         match choose_prism_pass(
@@ -194,12 +205,16 @@ impl Execution {
             base.metrics(),
         ) {
             PassChoice::Extended => {
-                commit_telemetry(&ext);
-                ext.outcome
+                if ext.residual_len > 0 {
+                    Some(PrismCut::GuardedPartial { ext, base })
+                } else {
+                    commit_telemetry(&ext);
+                    ext.outcome.map(|(m, r)| PrismCut::Direct(m, r))
+                }
             }
             PassChoice::Base => {
                 commit_telemetry(&base);
-                base.outcome
+                base.outcome.map(|(m, r)| PrismCut::Direct(m, r))
             }
             PassChoice::ExactFallback => {
                 for &reason in &ext.defers { defer(reason); }

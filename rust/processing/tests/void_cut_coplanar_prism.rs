@@ -434,3 +434,132 @@ fn shallow_acute_edge_preserves_015mm_bottom_strip() {
         29.23075,
     );
 }
+
+#[test]
+fn own_origin_extended_prism_with_overlapping_residual_stays_closed() {
+    // Wall rotated by ~10 deg and placed away from origin so own-origin storage
+    // (`local_frame = true`) carries a non-zero per-element origin. Contains
+    // one flush acute-angle triangular opening (triggers extended prism edge
+    // extension, `used_ext = true`) plus two staggered overlapping through-cuts
+    // (vetoed in `prism_cut` and subtracted as residuals through the guarded
+    // partial path).
+    let lines: Vec<String> = [
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+        "#2=IFCDIRECTION((0.,0.,1.));",
+        "#3=IFCDIRECTION((1.,0.,0.));",
+        "#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);",
+        "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-7,#4,$);",
+        "#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+        "#7=IFCUNITASSIGNMENT((#6));",
+        "#8=IFCPROJECT('0OwnOriginRes00000001',$,'Project',$,$,$,$,(#5),#7);",
+        "#9=IFCCARTESIANPOINT((35.,-55.,20.));",
+        "#10=IFCDIRECTION((0.984807753012208,0.17364817766693033,0.));",
+        "#11=IFCAXIS2PLACEMENT3D(#9,#2,#10);",
+        "#12=IFCLOCALPLACEMENT($,#11);",
+        // Wall 10 m x 0.30 m x 3.0 m (vol = 9.0 m3), extruded along local +X
+        // (orthogonal to the -Y openings) so Bool2d skips and prism_cut runs.
+        "#15=IFCDIRECTION((0.,-1.,0.));",
+        "#150=IFCDIRECTION((0.,1.,0.));",
+        "#16=IFCAXIS2PLACEMENT3D(#1,#3,#150);",
+        "#20=IFCCARTESIANPOINT((0.15,1.5));",
+        "#21=IFCAXIS2PLACEMENT2D(#20,$);",
+        "#22=IFCRECTANGLEPROFILEDEF(.AREA.,$,#21,0.3,3.0);",
+        "#23=IFCEXTRUDEDAREASOLID(#22,#16,#2,10.0);",
+        "#24=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#23));",
+        "#25=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));",
+        "#30=IFCWALLSTANDARDCASE('0OwnOriginRes00000002',$,'Wall',$,$,#12,#25,$);",
+        // Opening 1: flush acute triangle (6,0)-(8,0)-(6,0.1) through y=[-0.1,0.4].
+        // Edge along z=0 is flush with wall bottom and has acute sin ~= 0.05 < 0.1.
+        "#39=IFCCARTESIANPOINT((0.,0.4,0.));",
+        "#40=IFCAXIS2PLACEMENT3D(#39,#15,#3);",
+        "#41=IFCCARTESIANPOINT((6.0,0.0));",
+        "#42=IFCCARTESIANPOINT((8.0,0.0));",
+        "#43=IFCCARTESIANPOINT((6.0,0.1));",
+        "#44=IFCPOLYLINE((#41,#42,#43,#41));",
+        "#45=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#44);",
+        "#46=IFCEXTRUDEDAREASOLID(#45,#40,#2,0.5);",
+        "#47=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#46));",
+        "#48=IFCPRODUCTDEFINITIONSHAPE($,$,(#47));",
+        "#49=IFCOPENINGELEMENT('0OwnOriginRes00000003',$,'AcuteFlush',$,'Opening',#12,#48,$,.OPENING.);",
+        "#490=IFCRELVOIDSELEMENT('0OwnOriginRes00000004',$,$,$,#30,#49);",
+        // Openings 2 & 3: staggered overlapping through-cuts:
+        // OpA x=[1.0,2.2], z=[0.4,1.8]; OpB x=[1.8,3.0], z=[0.9,2.2].
+        "#50=IFCCARTESIANPOINT((1.6,1.1));",
+        "#51=IFCAXIS2PLACEMENT2D(#50,$);",
+        "#52=IFCRECTANGLEPROFILEDEF(.AREA.,$,#51,1.2,1.4);",
+        "#55=IFCEXTRUDEDAREASOLID(#52,#40,#2,0.5);",
+        "#56=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#55));",
+        "#57=IFCPRODUCTDEFINITIONSHAPE($,$,(#56));",
+        "#58=IFCOPENINGELEMENT('0OwnOriginRes00000005',$,'OpA',$,'Opening',#12,#57,$,.OPENING.);",
+        "#59=IFCRELVOIDSELEMENT('0OwnOriginRes00000006',$,$,$,#30,#58);",
+        "#60=IFCCARTESIANPOINT((2.4,1.55));",
+        "#61=IFCAXIS2PLACEMENT2D(#60,$);",
+        "#62=IFCRECTANGLEPROFILEDEF(.AREA.,$,#61,1.2,1.3);",
+        "#63=IFCEXTRUDEDAREASOLID(#62,#40,#2,0.5);",
+        "#64=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#63));",
+        "#65=IFCPRODUCTDEFINITIONSHAPE($,$,(#64));",
+        "#66=IFCOPENINGELEMENT('0OwnOriginRes00000007',$,'OpB',$,'Opening',#12,#65,$,.OPENING.);",
+        "#67=IFCRELVOIDSELEMENT('0OwnOriginRes00000008',$,$,$,#30,#66);",
+    ]
+    .map(String::from)
+    .to_vec();
+    let ifc = step_file("IFC4", &lines);
+    assert_closed_with_exact_measure(
+        "own_origin_extended_prism_with_residual",
+        ifc.as_bytes(),
+        30,
+        8.106,
+        64.15075,
+    );
+}
+
+#[test]
+fn issue_098_wall_10185_own_origin_does_not_regress_open_edges() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/models/ara3d/ISSUE_098_R8_F1_MAB_AR_M3_XX_XXX_MO_7000.IFC");
+    if !path.exists() {
+        assert!(
+            std::env::var_os("IFC_LITE_REQUIRE_FIXTURES").is_none(),
+            "missing required fixture: {}",
+            path.display()
+        );
+        return;
+    }
+    let content = std::fs::read_to_string(&path).expect("read ISSUE_098");
+    let mut void_index: rustc_hash::FxHashMap<u32, Vec<u32>> = Default::default();
+    void_index.insert(10185, vec![10338, 1849846, 1850016, 1850202, 1850388]);
+    let rtc = (1507991.4022561687, 5039635.928772694, 0.07);
+    in_both_frames(|local| {
+        let mut decoder = ifc_lite_core::EntityDecoder::new(&content);
+        let mut router = ifc_lite_geometry::GeometryRouter::with_units(&content, &mut decoder);
+        router.set_rtc_offset(rtc);
+        let ent = decoder.decode_by_id(10185).expect("decode #10185");
+        let cut = router
+            .process_element_with_voids(&ent, &mut decoder, &void_index)
+            .expect("cut #10185");
+        let open_01 = open_edges(&cut.positions, &cut.indices, VertexKey::GridDiv(1.0e-4));
+        let open_1mm = open_edges(&cut.positions, &cut.indices, VertexKey::GridMul(1.0e3));
+        let vol = signed_volume(&cut.positions, &cut.indices);
+        let area = surface(&cut.positions, &cut.indices);
+        assert!(
+            (vol - 28.150).abs() < 0.01,
+            "ISSUE_098 #10185 local={local} volume {vol:.4} != 28.150"
+        );
+        assert!(
+            (area - 135.053).abs() < 0.05,
+            "ISSUE_098 #10185 local={local} area {area:.4} != 135.053"
+        );
+        if local {
+            assert!(
+                open_01 <= 9 && open_1mm <= 9,
+                "ISSUE_098 #10185 own-origin regressed open edges: 0.1mm={open_01}, 1mm={open_1mm} (base=9)"
+            );
+        } else {
+            assert_eq!(
+                (open_01, open_1mm),
+                (0, 0),
+                "ISSUE_098 #10185 world mode must remain closed"
+            );
+        }
+    });
+}

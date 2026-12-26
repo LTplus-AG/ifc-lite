@@ -48,7 +48,7 @@ export function placementText(value: unknown): string {
 /** Read open and closed models alike. A missing or ambiguous hash cannot safely bind a position. */
 export function readSavedPlacements(
   saved: SavedPlacements,
-  checkPivot?: (entry: PlacementManifestEntry) => void,
+  checkPivot: (entry: PlacementManifestEntry) => void,
   notify?: (problem: UnreadablePlacements) => void,
 ): PlacementManifest {
   let document: ReturnType<typeof placementDocument>;
@@ -66,7 +66,7 @@ export function readSavedPlacements(
       if (!hash) continue;
       if (entry.rotation?.angle) {
         if (entry.pivotOffset) assertRenderableTranslation(entry.pivotOffset);
-        checkPivot?.(entry);
+        checkPivot(entry);
       }
       counts.set(hash, (counts.get(hash) ?? 0) + 1);
       readable.push({ hash, entry, index });

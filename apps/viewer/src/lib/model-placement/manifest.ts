@@ -111,7 +111,11 @@ export function makePlacementManifest(
 
 /** The point `entry` turns about, measured from where `model` stands now. Throws when it could not be drawn. */
 export function pivotFrom(entry: PlacementManifestEntry, model: PlacementSource | undefined): Translation {
-  const { angle, pivot } = entry.rotation ?? ZERO_ROTATION, now = pivotFrameOffset(model), saved = entry.pivotOffset;
+  return pivotAtOffset(entry, pivotFrameOffset(model));
+}
+
+export function pivotAtOffset(entry: PlacementManifestEntry, now: Translation | undefined): Translation {
+  const { angle, pivot } = entry.rotation ?? ZERO_ROTATION, saved = entry.pivotOffset;
   if (angle === 0 || !now || !saved || equalTranslation(saved, now)) return pivot;
   const moved = addTranslation(pivot, subtractTranslation(saved, now));
   assertRenderableTranslation(moved);

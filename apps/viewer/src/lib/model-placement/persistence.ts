@@ -10,7 +10,7 @@ import type { FederatedModel, ViewerState } from '@/store';
 import { selectAnchorGeoref } from '@/lib/geo/select-anchor-georef';
 import { makePlacementManifest, pivotFrameOffset, pivotFrom, resolvePlacementManifest, type PlacementManifest, type PlacementManifestEntry, type PlacementSource } from './manifest.js';
 import { mergedPlacementText, placementText, readSavedPlacements, type SavedPlacements, type UnreadablePlacements } from './saved-placements.js';
-import { frameUnknown, isLoading, withPivotOffset, type RecordFrames } from './old-records.js';
+import { capturePivotCheck, frameUnknown, isLoading, withPivotOffset, type RecordFrames } from './old-records.js';
 import { placementFor, rebasePlacementPivots, type ModelPlacement, type PlacementState } from './state.js';
 import { equalTranslation, subtractTranslation, ZERO_TRANSLATION, type Translation } from './translation.js';
 
@@ -232,7 +232,7 @@ export function preparePlacementSave(state: ViewerState) {
     return placement && !placement.unread && hash && hashes.indexOf(hash) === hashes.lastIndexOf(hash);
   });
   const manifest = workspacePlacementManifest({ ...state, models: new Map(placed) }, keys.frame, state);
-  return { keys, manifest, placements };
+  return { keys, manifest, placements, checkPivot: capturePivotCheck(state.models, recordFrames(state)) };
 }
 
 /** Read the latest saved records under the lock. Only merge this tab's edits (#14889). */
@@ -244,8 +244,11 @@ export function saveWorkspacePlacements(
   const { keys, placements } = pending;
   if (!pending.manifest.models.length) return new Map();
   const previous = savedManifest(storage, keys);
-  const check = placementFrameKey(state) === keys.frame ? checkStoredPivot(state) : undefined;
-  const old = previous ? readSavedPlacements(previous, check).models : [];
+  const live = placementFrameKey(state) === keys.frame ? checkStoredPivot(state) : undefined;
+  const old = previous ? readSavedPlacements(previous, entry => {
+    pending.checkPivot(entry);
+    live?.(entry);
+  }).models : [];
   const stored = new Map(old.map(entry => [entry.sourceContentHash, entry]));
   const written = pending.manifest.models.filter(({ instanceId: id, sourceContentHash }) => {
     const entry = stored.get(sourceContentHash);

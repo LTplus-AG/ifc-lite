@@ -20,6 +20,13 @@ function onlyRebased(then: ModelPlacement, now: ModelPlacement, state: Placement
     state.undo.length === previous.undo.length && state.undo.at(-1)?.id === previous.undo.at(-1)?.id;
 }
 
+interface QueuedEdit {
+  frame: string;
+  source: string;
+  place: ModelPlacement;
+  saved: boolean;
+}
+
 export function useModelPlacementPersistence(): void {
   // Object identity distinguishes an automatic restore from a later explicit
   // move, lock, reset or import, including an edit subsequently undone.
@@ -30,6 +37,8 @@ export function useModelPlacementPersistence(): void {
   // of these nor `automatic` replaces what is saved: another tab, or this model in this frame, may have saved another
   // (#14889). One whose pivot `followed` the frame since replaces the record it was written as, and no other.
   const written = useRef(new Map<string, { place: ModelPlacement; record: string; followed?: true }>());
+  // Adjacent snapshots share the outcome of the same edit, even after close clears the live marks.
+  const queued = useRef(new Map<string, QueuedEdit>());
   const loading = useRef(new Map<string, LoadingPivot>());
   // Models whose load ended without a word on them, with their `loadedAt`: a record may be found only afterwards.
   const ended = useRef(new Map<string, number>());
@@ -59,15 +68,25 @@ export function useModelPlacementPersistence(): void {
     // information that distinguishes a local edit from a restored or already saved row.
     const pending = preparePlacementSave(state);
     const { placements, keys } = pending;
-    const sources = new Map(pending.manifest.models.map(row => [row.instanceId, row.sourceContentHash]));
+    const edits = new Map<string, QueuedEdit>();
+    for (const { instanceId: id, sourceContentHash: source } of pending.manifest.models) {
+      const place = placements.get(id);
+      if (!source || !place) continue;
+      const last = queued.current.get(id);
+      edits.set(id, last?.frame === keys.frame && last.source === source && last.place === place
+        ? last : { frame: keys.frame, source, place, saved: false });
+    }
+    queued.current = edits;
     const previous = new Map(written.current);
     const restored = new Map(automatic.current);
     const here = new Set(restoredHere.current);
     return (live: ViewerState) => {
+      if (queued.current === edits) queued.current = new Map();
       const sameFrame = placementFrameKey(live) === keys.frame;
-      const sameSource = (id: string) => sameFrame && sources.get(id) === live.models.get(id)?.sourceContentHash;
+      const sameSource = (id: string) => sameFrame && edits.get(id)?.source === live.models.get(id)?.sourceContentHash;
       const asSaved = (id: string, record?: string) => {
         const place = placements.get(id);
+        if (edits.get(id)?.saved && !(discarded && !record)) return true;
         const latest = sameSource(id) ? written.current.get(id) : undefined;
         const own = latest?.place === place ? latest : previous.get(id);
         if (discarded && !record && own?.place === place) {
@@ -78,11 +97,13 @@ export function useModelPlacementPersistence(): void {
         return (own ? own.place : restored.get(id)) === place && !(own?.followed && own.record === record);
       };
       const saved = saveWorkspacePlacements(localStorage, live, asSaved, pending);
-      if (!sameFrame) return;
-      if (saved.size) clearPlacementRecovery();
+      if (sameFrame && saved.size) clearPlacementRecovery();
       for (const [id, record] of saved) {
-        const place = placements.get(id);
-        if (place && sameSource(id) && place === live.modelPlacement.placements.get(id)) {
+        const edit = edits.get(id);
+        if (!edit) continue;
+        edit.saved = true;
+        const { place } = edit;
+        if (sameSource(id) && place === live.modelPlacement.placements.get(id)) {
           written.current.set(id, { place, record });
         }
       }

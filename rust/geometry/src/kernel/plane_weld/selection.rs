@@ -57,10 +57,7 @@ impl Face {
     /// Require a positive match against the finite band so NaN cannot win
     /// either nearest-face scan. Exact coplanarity needs no weld.
     fn weld_distance(&self, point: [f64; 3]) -> Option<(f64, f64)> {
-        self.in_weld_band(self.distance(point))
-    }
-
-    fn in_weld_band(&self, (distance2, d): (f64, f64)) -> Option<(f64, f64)> {
+        let (distance2, d) = self.distance(point);
         (d != 0.0 && distance2 <= self.band2).then_some((distance2, d))
     }
 
@@ -143,10 +140,11 @@ pub(super) fn select_noting_contacts<'a>(
     }
     let mut nearest: Option<(f64, f64, &Face)> = None;
     for (index, face) in faces.iter().enumerate() {
-        let offset = face.distance(point);
-        if offset.1 == 0.0 { if let Some(on) = on.as_mut() { on.push(index); } }
-        let Some((distance2, d)) = face.in_weld_band(offset) else { continue };
-        if nearest.is_none_or(|(old, ..)| distance2 < old) {
+        let (distance2, d) = face.distance(point);
+        if d == 0.0 {
+            // Exact coplanarity needs no weld.
+            if let Some(on) = on.as_mut() { on.push(index); }
+        } else if distance2 <= face.band2 && nearest.is_none_or(|(old, ..)| distance2 < old) {
             nearest = Some((distance2, d, face));
         }
     }

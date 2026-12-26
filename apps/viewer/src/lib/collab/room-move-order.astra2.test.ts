@@ -22,6 +22,7 @@ import { applyCollabRotateEntity, applyCollabTranslateEntity } from '@/store/sli
 import { reconcilePlacement, takeEarlierPlacements } from '@/store/slices/collabSlice.placement';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
+import { ancestorCarrierStateInSource, createSourceAncestorYawMemo } from '@/lib/collab/placement-move-frame';
 import { placementPoints } from '@/lib/collab/placement-point';
 import { prepareShareSeed } from '@/lib/collab/share-scope';
 import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic.js';
@@ -1273,6 +1274,133 @@ END-ISO-10303-21;`;
     assert.equal(s().collabGeometryNotice, null, 'follow-up nudge after takeEarlierPlacements shows no notice');
     const poseB = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
     nearVec([poseB.origin[0], poseB.origin[1]], [5, 5], 'owner STEP at wall +90° after [2, 0, 0] is exact at (5, 5)');
+  });
+
+  it('Astra2-R3-1: different-clock stale +90° note whose rotated totals match prior 0° entry must still refuse on reconnect', async () => {
+    const s = () => useViewerStore.getState();
+    const room = await startOwnerRoom();
+    const p1 = collab.createCollabDoc();
+    roomYjs.applyUpdate(p1, roomYjs.encodeStateAsUpdate(room.doc));
+    // Step 1: sync Win1 +1 X at wall 0° (owner records clock C1, move (1, 0) at 0°, plain (1, 0))
+    peerTranslate(p1, room.store, WINDOW, [1, 0, 0]);
+    roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(p1));
+    nearVec([(await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[0], (await stepWorldPose(await ownerStepText(), WINDOW_GUID)).origin[1]], [6, 3], 'owner STEP after +1 X at 0°');
+
+    // Step 2 (offline batch): wall +90°, framed Win1 +1 X then -1 X (NEW clock C2, yaw +90°, plain (1,0), framed (0,1)),
+    // old viewer sets [1.5, 0, 0], wall -90°. Owner gets all in ONE sync!
+    const batch = collab.createCollabDoc();
+    roomYjs.applyUpdate(batch, roomYjs.encodeStateAsUpdate(room.doc));
+    peerRotate(batch, room.store, WALL, Math.PI / 2);
+    peerTranslate(batch, room.store, WINDOW, [1, 0, 0]);
+    peerTranslate(batch, room.store, WINDOW, [-1, 0, 0]);
+    collab.setEntityPlacement(batch, room.pathOf(WINDOW), { location: [1.5, 0, 0] });
+    peerRotate(batch, room.store, WALL, -Math.PI / 2);
+    assert.equal(collab.placementMoveFrameInvalid(batch, room.pathOf(WINDOW)), 'turned');
+    roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(batch));
+
+    assert.ok(room.attempt.placementLeftOut.has(WINDOW), 'different-clock unseen +90° stale note must enter placementLeftOut');
+    assert.ok(s().collabGeometryNotice?.includes('Win1'), `owner must be warned for Win1, got: ${s().collabGeometryNotice}`);
+    const after = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([after.origin[0], after.origin[1]], [6, 3], 'owner STEP must stay at (6, 3), NOT silently drift to (6.5, 3)');
+  });
+
+  it('Astra2-R3-2: first valid zero-total note at +90° records clock/carrier so next live old-viewer move writes cleanly while joiner warns', async () => {
+    const s = () => useViewerStore.getState();
+    const zRoom = await startOwnerRoom();
+    const zPeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(zPeer, roomYjs.encodeStateAsUpdate(zRoom.doc));
+    peerRotate(zPeer, zRoom.store, WALL, Math.PI / 2);
+    peerTranslate(zPeer, zRoom.store, WINDOW, [1, 0, 0]);
+    peerTranslate(zPeer, zRoom.store, WINDOW, [-1, 0, 0]); // authoritative zero note at carrierYaw=+90°
+    roomYjs.applyUpdate(zRoom.doc, roomYjs.encodeStateAsUpdate(zPeer));
+
+    const zOld = collab.createCollabDoc();
+    roomYjs.applyUpdate(zOld, roomYjs.encodeStateAsUpdate(zRoom.doc));
+    const zCur = collab.getEntityPlacement(zOld, zRoom.pathOf(WINDOW))!;
+    collab.setEntityPlacement(zOld, zRoom.pathOf(WINDOW), { location: [zCur.location[0] + 0.5, zCur.location[1], zCur.location[2]] });
+    roomYjs.applyUpdate(zRoom.doc, roomYjs.encodeStateAsUpdate(zOld));
+
+    assert.equal(zRoom.attempt.placementLeftOut.size, 0, 'live old-viewer move after synced zero-total note must not be falsely refused');
+    assert.equal(s().collabGeometryNotice, null, 'live old-viewer move after synced zero-total note must show no owner notice');
+    const ownerPose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([ownerPose.origin[0], ownerPose.origin[1]], [3.5, 5], 'owner STEP writes exact +0.5 X at +90° -> (3.5, 5)');
+    const zJoined = await inspectJoiner(zRoom.doc, zRoom.blobs, WINDOW);
+    assert.equal(zJoined.omittedWarnings.length, 1, 'joiner STEP still warns on invalidated zero note at carrierYaw!=0');
+  });
+
+  it('Astra2-R3-3: cyclic placements + tails in ancestorCarrierStateInSource stay linear O(N) in memo.parent lookups', async () => {
+    const N = 400;
+    const T = 50;
+    const lines: string[] = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+      "FILE_NAME('cycle.ifc','2026-12-26T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#10),#20);",
+      "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);",
+      '#11=IFCAXIS2PLACEMENT3D(#12,$,$);',
+      '#12=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#20=IFCUNITASSIGNMENT((#21));',
+      '#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+    ];
+    const cycleIds: number[] = [];
+    const cyclePids: number[] = [];
+    for (let i = 0; i < N; i++) {
+      const id = 1000 + i * 2;
+      const pid = 1001 + i * 2;
+      const parentPid = 1001 + ((i + 1) % N) * 2;
+      cycleIds.push(id);
+      cyclePids.push(pid);
+      const guid = `C${String(i).padStart(21, '0')}`;
+      lines.push(`#${pid}=IFCLOCALPLACEMENT(#${parentPid},#11);`);
+      lines.push(`#${id}=IFCWALL('${guid}',$,'C${i}',$,$,#${pid},$,$);`);
+    }
+    const tailIds: number[] = [];
+    for (let i = 0; i < T; i++) {
+      const id = 3000 + i * 2;
+      const pid = 3001 + i * 2;
+      const parentPid = i === 0 ? cyclePids[0]! : 3001 + (i - 1) * 2;
+      tailIds.push(id);
+      const guid = `T${String(i).padStart(21, '0')}`;
+      lines.push(`#${pid}=IFCLOCALPLACEMENT(#${parentPid},#11);`);
+      lines.push(`#${id}=IFCWALL('${guid}',$,'T${i}',$,$,#${pid},$,$);`);
+    }
+    lines.push('ENDSEC;', 'END-ISO-10303-21;');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(lines.join('\n')).buffer as ArrayBuffer, { disableWorkerScan: true });
+
+    // Part A: 0 turns across 400-node cycle + 50-node tail -> O(N+T) memo.parent.get calls (NOT N*(N-1) = 160,000!)
+    const memo0 = createSourceAncestorYawMemo();
+    let parentGets0 = 0;
+    const origGet0 = memo0.parent.get.bind(memo0.parent);
+    memo0.parent.get = ((k: number) => { parentGets0++; return origGet0(k); }) as typeof origGet0;
+    const emptyTurns = new Map<number, number>();
+    for (const id of [...cycleIds, ...tailIds]) {
+      const st = ancestorCarrierStateInSource(store, id, emptyTurns, undefined, memo0);
+      assert.equal(st.yaw, null);
+      assert.equal(st.hasTurnedAncestor, false);
+    }
+    assert.ok(parentGets0 < (N + T) * 6, `expected linear memo.parent lookups (< ${(N + T) * 6}) on 0-turn cycle, got ${parentGets0}`);
+
+    // Part B: 1 turned node (cyclePids[0]) -> id[0] has hasTurnedAncestor=false, all other cycle & tail nodes have true, still O(N+T)!
+    const memo1 = createSourceAncestorYawMemo();
+    let parentGets1 = 0;
+    const origGet1 = memo1.parent.get.bind(memo1.parent);
+    memo1.parent.get = ((k: number) => { parentGets1++; return origGet1(k); }) as typeof origGet1;
+    const oneTurn = new Map<number, number>([[cyclePids[0]!, Math.PI / 2]]);
+    for (let i = 0; i < cycleIds.length; i++) {
+      const st = ancestorCarrierStateInSource(store, cycleIds[i]!, oneTurn, undefined, memo1);
+      assert.equal(st.yaw, null);
+      assert.equal(st.hasTurnedAncestor, i !== 0, `cycle node ${i} hasTurnedAncestor`);
+    }
+    for (let i = 0; i < tailIds.length; i++) {
+      const st = ancestorCarrierStateInSource(store, tailIds[i]!, oneTurn, undefined, memo1);
+      assert.equal(st.yaw, null);
+      assert.equal(st.hasTurnedAncestor, true, `tail node ${i} reaches turned cycle node`);
+    }
+    assert.ok(parentGets1 < (N + T) * 6, `expected linear memo.parent lookups (< ${(N + T) * 6}) on 1-turn cycle, got ${parentGets1}`);
   });
 
   it('reference-oracle random test (ARMY LEAD): 2-3 editors, nested storey/wall/window, tiny moves/turns, single & batched undo, return to 0°, old client, save/reopen', async () => {

@@ -34,6 +34,8 @@ export interface SourceAncestorYawMemo {
   readonly cyclic: Map<number, boolean>;
   /** Memoized presence of ANY turned placement at or above `pid` (independent of net yaw cancellation). */
   readonly hasTurned: Map<number, boolean>;
+  /** Number of turned placements on `pid`'s cycle (set only for nodes directly on a cycle, so cycle members answer in O(1)). */
+  readonly cycleTurnedCount: Map<number, number>;
   readonly resolved: Map<number, number | null>;
   omittedSize: number;
 }
@@ -49,6 +51,7 @@ export function createSourceAncestorYawMemo(): SourceAncestorYawMemo {
     tilted: new Map(),
     cyclic: new Map(),
     hasTurned: new Map(),
+    cycleTurnedCount: new Map(),
     resolved: new Map(),
     omittedSize: 0,
   };
@@ -83,6 +86,67 @@ function isPlacementCyclic(store: IfcDataStore, startPid: number, memo: SourceAn
 }
 
 /**
+ * O(N) memoized turned-ancestor presence for placements on or feeding into a
+ * placement cycle. Caches per-cycle turned counts (`cycleTurnedCount`) and tail
+ * reachability (`hasTurned`) so repeated queries never re-walk the cycle.
+ */
+function cyclicHasTurnedAncestor(
+  store: IfcDataStore,
+  ownPid: number,
+  turnedYawsByPlacement: ReadonlyMap<number, number>,
+  memo: SourceAncestorYawMemo,
+): boolean {
+  const isTurned = (pid: number): boolean => {
+    const dyaw = turnedYawsByPlacement.get(pid);
+    return dyaw !== undefined && Math.abs(dyaw) > FRAME_YAW_EPS;
+  };
+  const cachedCycle = memo.cycleTurnedCount.get(ownPid);
+  if (cachedCycle !== undefined) return cachedCycle > (isTurned(ownPid) ? 1 : 0);
+  const firstParent = parentPlacementMemo(store, ownPid, memo);
+  if (firstParent === undefined) return false;
+  const cachedTail = memo.hasTurned.get(firstParent);
+  if (cachedTail !== undefined) return cachedTail;
+
+  const walk: number[] = [ownPid];
+  const indexInWalk = new Map<number, number>([[ownPid, 0]]);
+  let cur: number | undefined = firstParent;
+  let acc = false;
+  let tailEnd = walk.length;
+  while (cur !== undefined) {
+    const known = memo.hasTurned.get(cur);
+    if (known !== undefined) {
+      acc = known;
+      tailEnd = walk.length;
+      break;
+    }
+    const cycleIdx = indexInWalk.get(cur);
+    if (cycleIdx !== undefined) {
+      let count = 0;
+      for (let i = cycleIdx; i < walk.length; i++) if (isTurned(walk[i]!)) count++;
+      const cycleAny = count > 0;
+      for (let i = cycleIdx; i < walk.length; i++) {
+        memo.cycleTurnedCount.set(walk[i]!, count);
+        memo.hasTurned.set(walk[i]!, cycleAny);
+      }
+      acc = cycleAny;
+      tailEnd = cycleIdx;
+      break;
+    }
+    indexInWalk.set(cur, walk.length);
+    walk.push(cur);
+    cur = parentPlacementMemo(store, cur, memo);
+  }
+  for (let i = tailEnd - 1; i >= 0; i--) {
+    const pid = walk[i]!;
+    acc = acc || isTurned(pid);
+    memo.hasTurned.set(pid, acc);
+  }
+  const ownCycle = memo.cycleTurnedCount.get(ownPid);
+  if (ownCycle !== undefined) return ownCycle > (isTurned(ownPid) ? 1 : 0);
+  return memo.hasTurned.get(firstParent) ?? false;
+}
+
+/**
  * Total turned-ancestor yaw (radians, model `+Z` CCW) AND separate memoized
  * presence of any turned ancestor for `sourceId` in a portable STEP source.
  * Iterative and O(N) memoized across an export pass via `memo` even when
@@ -98,15 +162,7 @@ export function ancestorCarrierStateInSource(
   const ownPid = asRef(attributesOf(store, sourceId)?.[5]);
   if (ownPid === undefined) return { yaw: 0, hasTurnedAncestor: false };
   if (isPlacementCyclic(store, ownPid, memo)) {
-    let hasTurned = false;
-    const seen = new Set<number>([ownPid]);
-    let cur = parentPlacementMemo(store, ownPid, memo);
-    while (cur !== undefined && !seen.has(cur)) {
-      seen.add(cur);
-      if (turnedYawsByPlacement.has(cur)) { hasTurned = true; break; }
-      cur = parentPlacementMemo(store, cur, memo);
-    }
-    return { yaw: null, hasTurnedAncestor: hasTurned };
+    return { yaw: null, hasTurnedAncestor: cyclicHasTurnedAncestor(store, ownPid, turnedYawsByPlacement, memo) };
   }
 
   const omittedSize = omittedTurnedPlacements?.size ?? 0;

@@ -4,7 +4,7 @@
 
 /** Placements of a shared room, taken into the picture and into the edits of the model it was shared from. */
 
-import type { CollabSession, LocalPlacement, PlacementMoveFrame } from '@ifc-lite/collab';
+import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
@@ -12,7 +12,7 @@ import { ancestorCarrierYawInFile, convertMoveFrameYup, FRAME_YAW_EPS, topologic
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
 import { PLACEMENT_EPS, placementChange, rendererDeltaForPlacement, YAW_EPS, yawOf } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
-import type { CollabAttempt, CollabAttemptApis, FilePlacement } from '@/lib/collab/session-attempt';
+import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { moveElementMesh, standsAt } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
@@ -138,38 +138,6 @@ function sameClock(a?: readonly [number, number], b?: readonly [number, number])
   return Boolean(a && b && a[0] === b[0] && a[1] === b[1]);
 }
 
-/**
- * True only when the owner's `file` already holds the exact state recorded by
- * an invalidated `'turned'` note (`plainMove` matches `note.location - baseline`
- * and `move` at `note.carrierYaw` matches `note.framedMove`). When false (e.g.
- * owner reconnected after missing the noted move), applying a plain delta over
- * the invalidated note would silently drift the file (#14913).
- */
-function ownerHasNoteState(
-  has: FilePlacement | undefined,
-  baseline: LocalPlacement,
-  note: PlacementMoveFrame | null,
-): boolean {
-  if (!has || !note || note.framedMove === null) return false;
-  const notePlainYup = rendererDeltaForPlacement(baseline, { location: [note.location[0], note.location[1], note.location[2]] });
-  const prevPlain = has.plainMove ?? has.move;
-  const tol = Math.max(PLACEMENT_EPS, 1e-11 * Math.max(
-    Math.abs(note.location[0]), Math.abs(note.location[1]), Math.abs(note.location[2]), 1,
-  ));
-  if (
-    Math.abs(prevPlain[0] - notePlainYup[0]) > tol
-    || Math.abs(prevPlain[1] - notePlainYup[1]) > tol
-    || Math.abs(prevPlain[2] - notePlainYup[2]) > tol
-  ) return false;
-  const noteFramedYup: Vec3 = [note.framedMove[0], note.framedMove[2], -note.framedMove[1]];
-  const hasAtNoteYaw = convertMoveFrameYup(has.move, has.carrierYaw ?? 0, note.carrierYaw);
-  return (
-    Math.abs(hasAtNoteYaw[0] - noteFramedYup[0]) <= tol
-    && Math.abs(hasAtNoteYaw[1] - noteFramedYup[1]) <= tol
-    && Math.abs(hasAtNoteYaw[2] - noteFramedYup[2]) <= tol
-  );
-}
-
 /** The file's half of `reconcilePlacement`: all that is missing in it, or nothing and a message. */
 function reconcileFile(
   attempt: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
@@ -211,8 +179,7 @@ function reconcileFile(
   const staleNote = !useFrame && invalidFrame === 'turned'
     ? (placementApi.getPlacementMoveFrame?.(doc, path, { includeInvalid: true }) ?? null)
     : null;
-  const sawTurnedNote = staleNote !== null
-    && (sameClock(has?.seenNoteClock, staleNote.xformClock) || ownerHasNoteState(has, baseline, staleNote));
+  const sawTurnedNote = staleNote !== null && sameClock(has?.seenNoteClock, staleNote.xformClock);
   const unseenTurnedNote = invalidFrame === 'turned' && !sawTurnedNote;
   const frameUnknown = moveFrame?.framedMove === null
     || invalidFrame === 'unknown'
@@ -246,7 +213,7 @@ function reconcileFile(
       seenNoteClock: nextSeenNoteClock,
     });
   } else if (!change && !ambiguousOrder) {
-    if (has || rawTarget.some((v) => Math.abs(v) >= PLACEMENT_EPS) || target.some((v) => Math.abs(v) >= PLACEMENT_EPS) || Math.abs(targetYaw) >= YAW_EPS) {
+    if (has || useFrame || rawTarget.some((v) => Math.abs(v) >= PLACEMENT_EPS) || target.some((v) => Math.abs(v) >= PLACEMENT_EPS) || Math.abs(targetYaw) >= YAW_EPS) {
       file.set(entityId, {
         move: hasMoveAtNow,
         plainMove: useFrame ? rawTarget : prevPlain,

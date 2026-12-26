@@ -2055,6 +2055,9 @@ Wide lists and charts can spend more checking each set against many names, so
 they read each entity's sets in one pass. Selecting an element in the Properties
 panel can create a live view, whose reads keep their existing limits. Models with
 complex properties keep the full read so the walk-budget diagnostic still appears.
+After the Properties panel opens a live view, exact property reads can still skip
+unrelated sets. Charts share reads within a synchronous row. Other live reads use
+the view's current records, and live quantity reads validate the full collection.
 
 ## Raycast keeps one index across visibility changes (#9504)
 

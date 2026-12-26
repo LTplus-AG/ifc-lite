@@ -117,7 +117,11 @@ describe('a view without a property base', () => {
     const view = new MutablePropertyView(null, 'm');
     view.deletePropertySet(1, 'Pset_X');
     view.setProperty(1, 'Pset_X', 'Tmp', 'v');
-    view.deleteProperty(1, 'Pset_X', 'Tmp');
+    const del = view.deleteProperty(1, 'Pset_X', 'Tmp')!;
+    expect(view.getPropertyMutation(1, 'Pset_X', 'Tmp')).toBeUndefined();
+    replayPropertyMutation(view, del, 'undo', true);
+    expect(view.getPropertyMutation(1, 'Pset_X', 'Tmp')?.value).toBe('v');
+    replayPropertyMutation(view, del, 'redo', true);
     expect(view.getPropertyMutation(1, 'Pset_X', 'Tmp')).toBeUndefined();
 
     const reader = new MutablePropertyView(null, 'm');

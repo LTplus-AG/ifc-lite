@@ -220,11 +220,15 @@ describe('#15109 late-connected quantity file units: A-before-B vs B-before-A', 
 
     // Deleting the quantity before connecting File B clears the unreadable-unit constraint,
     // so File B connects cleanly and keeps Q.L deleted (never File A's 31, #14977).
+    // Removing that mutation (undo) brings back File B's own quantity and unit, never File A's 31 or constraint.
     const deleted = new MutablePropertyView(null, 'm');
     deleted.importMutations(journal);
     deleted.deleteQuantity(1, SET, 'L');
     deleted.setQuantityExtractor(() => open(CM));
     expect(deleted.getQuantitiesForEntity(1)).toEqual([]);
+    expect(deleted.getQuantityMutation(1, SET, 'L')).toEqual({ operation: 'DELETE' });
+    deleted.removeQuantityMutation(1, SET, 'L');
+    expect(deleted.getQuantitiesForEntity(1)).toEqual(open(CM));
 
     // Undoing that deletion brings the unreadable-unit edit back, so File B refuses again.
     const undone = new MutablePropertyView(null, 'm');
@@ -233,13 +237,12 @@ describe('#15109 late-connected quantity file units: A-before-B vs B-before-A', 
     undone.restoreSetOverlay(undoneDel.setOverlay!.before);
     expect(() => undone.setQuantityExtractor(() => open(CM))).toThrow('Cannot restore the unit of quantity "Q.L" on #1');
 
-    // Dropping the mutation instead reverts to File B's own unmodified quantity.
+    // Dropping the mutation before connecting also reverts to File B's own unmodified quantity.
     const dropped = new MutablePropertyView(null, 'm');
     dropped.importMutations(journal);
     dropped.removeQuantityMutation(1, SET, 'L');
     dropped.setQuantityExtractor(() => open(CM));
     expect(dropped.getQuantitiesForEntity(1)).toEqual(open(CM));
-    expect(deleted.getQuantityMutation(1, SET, 'L')).toEqual({ operation: 'DELETE' });
   });
 
   it('does not carry a disconnected inherited unit across a kind change onto another kind', () => {

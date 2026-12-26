@@ -21,9 +21,10 @@ import type { Mutation } from './types.js';
 type Overlay = PropertyOverlayContext & { mutationHistory: Mutation[] };
 type Member = Pick<Mutation, 'entityId' | 'psetName' | 'propName'>;
 
-/** Mark a property as deleted where the view cannot see whether the file has it. */
+/** Mark a property as deleted where the view cannot see whether the file has it (unless the whole set is already masked). */
 export function markDeleted(ctx: PropertyOverlayContext, { entityId, psetName, propName }: Member): boolean {
   if (psetName === undefined || propName === undefined || ctx.hasPropertyBase()
+    || ctx.deletedPsets.has(`${entityId}:${psetName}`)
     || readPropertyMutation(ctx.propertyMutations, entityId, psetName, propName)) return false;
   ctx.setPropertyMutation(entityId, overlayRowKey(entityId, psetName, propName), { operation: 'DELETE' }, [psetName, propName]);
   return true;

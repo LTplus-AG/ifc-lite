@@ -17,7 +17,7 @@ import { useViewerStore } from '@/store';
 import { ensureMutationAuthoringRuntime, isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
 import { readCopyClipboard, selectedElements, subscribeCopyClipboard, type CopyVerdict } from './copy-clipboard-store.js';
 import { getRegisteredCopySelection, loadCopySelection } from '@/lib/commands/modeling/copy-clipboard-runner.entry';
-import { loadEditCommand } from './lazy-edit-commands.js';
+import { isCommandRuntimeLoaded, loadEditCommand } from './lazy-edit-commands.js';
 import { getModelingCommand } from './registry.js';
 import { commitCommand, updateCommandGesture } from './runtime.js';
 import type { PasteGesture } from './commands/element-paste.js';
@@ -90,7 +90,7 @@ function executePaste({ launch, inPlace }: PasteRequest): void {
 }
 
 function pasteRuntimeReady(): boolean {
-  return Boolean(getModelingCommand('element.paste')) && isMutationAuthoringRuntimeLoaded();
+  return Boolean(getModelingCommand('element.paste')) && isCommandRuntimeLoaded();
 }
 
 function queuePaste(request: PasteRequest, copy: Promise<boolean> | null): void {

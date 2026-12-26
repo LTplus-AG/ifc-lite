@@ -12,6 +12,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { firstProjAxis } from '@ifc-lite/data';
 import { asDirectionRatios, asExpressIdRef, readPlacementAttributes, resolvePlacementChain } from './placement-core.js';
+import { ensureOwnedPlacement } from './placement-ownership.js';
 
 /**
  * Snapshot of the placement's IfcAxis2Placement3D rotation.
@@ -38,6 +39,7 @@ export function resolveRotationState(
 ): RotationState | null {
   const chain = resolvePlacementChain(dataStore, view, editor, expressId);
   if (!chain) return null;
+  if (editor.getEntityType(chain.axisPlacementId)?.toUpperCase() !== 'IFCAXIS2PLACEMENT3D') return null;
   const axisAttrs = readPlacementAttributes(dataStore, view, editor, chain.axisPlacementId);
   if (!axisAttrs) return null;
   // IfcAxis2Placement3D index 1 = Axis, index 2 = RefDirection
@@ -77,7 +79,7 @@ export function verticalRefDirectionRefusal(state: RotationState): string | null
 }
 
 export type RotateResult =
-  | { ok: true; oldYawZ: number; newYawZ: number; newRefDirection: [number, number, number] }
+  | { ok: true; oldYawZ: number; newYawZ: number; newRefDirection: [number, number, number]; carried?: number[]; leftBehind?: number[] }
   | { ok: false; reason: string };
 
 /**
@@ -100,8 +102,9 @@ export function rotateProductYaw(
   expressId: number,
   deltaYaw: number,
 ): RotateResult {
-  const state = resolveRotationState(dataStore, view, editor, expressId);
-  if (!state) {
+  const chain = resolvePlacementChain(dataStore, view, editor, expressId);
+  const state = chain ? resolveRotationState(dataStore, view, editor, expressId) : null;
+  if (!chain || !state) {
     return {
       ok: false,
       reason:
@@ -115,18 +118,33 @@ export function rotateProductYaw(
   const inPlane = Math.hypot(state.refDirection[0], state.refDirection[1]);
   const newRatios: [number, number, number] = [inPlane * Math.cos(newYaw), inPlane * Math.sin(newYaw), state.refDirection[2]];
   if (!Number.isFinite(newYaw) || !newRatios.every(Number.isFinite)) return { ok: false, reason: 'Placement rotation overflow: derived direction must be finite' };
-  let refDirectionId = state.refDirectionId;
+  const owned = ensureOwnedPlacement(dataStore, view, editor, expressId, chain, { refDirection: true });
+  if (!owned.ok) return owned;
+  const effectiveDelta = deltaYaw * owned.yawSign;
+  const effectiveYaw = owned.hungUnderOriginalLp ? effectiveDelta : newYaw;
+  const effectiveRatios: [number, number, number] = owned.hungUnderOriginalLp
+    ? [Math.cos(effectiveDelta), Math.sin(effectiveDelta), 0]
+    : newRatios;
+  const axisPlacementId = owned.chain.axisPlacementId;
+  let refDirectionId = owned.refDirectionId;
   if (refDirectionId === null) {
     // Materialise the implicit defaults before rotating (#8446); the
     // finite check above runs first, so a refused rotation creates nothing.
-    if (state.axisDirectionId === null) {
+    if (owned.axisDirectionId === null) {
       const axis = editor.addEntity('IfcDirection', [[0, 0, 1]]);
-      editor.setPositionalAttribute(state.axisPlacementId, 1, `#${axis.expressId}`);
+      editor.setPositionalAttribute(axisPlacementId, 1, `#${axis.expressId}`);
     }
-    const refDirection = editor.addEntity('IfcDirection', [state.refDirection]);
-    editor.setPositionalAttribute(state.axisPlacementId, 2, `#${refDirection.expressId}`);
+    const refDirection = editor.addEntity('IfcDirection', [owned.hungUnderOriginalLp ? [1, 0, 0] : state.refDirection]);
+    editor.setPositionalAttribute(axisPlacementId, 2, `#${refDirection.expressId}`);
     refDirectionId = refDirection.expressId;
   }
-  editor.setPositionalAttribute(refDirectionId, 0, newRatios);
-  return { ok: true, oldYawZ: state.yawZ, newYawZ: newYaw, newRefDirection: newRatios };
+  editor.setPositionalAttribute(refDirectionId, 0, effectiveRatios);
+  return {
+    ok: true,
+    oldYawZ: owned.hungUnderOriginalLp ? 0 : state.yawZ,
+    newYawZ: effectiveYaw,
+    newRefDirection: effectiveRatios,
+    ...(owned.carriedIds.length > 0 ? { carried: [...owned.carriedIds] } : {}),
+    ...(owned.leftBehindIds.length > 0 ? { leftBehind: [...owned.leftBehindIds] } : {}),
+  };
 }

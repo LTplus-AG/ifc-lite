@@ -3,15 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Wall-specific placement + representation edits.
- *
- * A rectangular-profile wall created by `addWallToStore` encodes its
- * start/end as four coupled entities — the placement origin, the
- * RefDirection (start→end), the profile XDim, and the profile
- * origin (centred at XDim/2). Resizing means touching all four
- * coherently, so this module owns that ensemble.
- *
- * Generic placement reads / writes live in `placement-core.ts`.
+ * Wall-specific placement + representation edits for rectangular walls created
+ * by `addWallToStore` (placement origin, RefDirection, profile XDim, profile origin).
+ * Generic placement reads/writes live in `placement-core.ts`.
  */
 
 import { wallBaseSolid, ROOF_ATTACHMENT } from './wall-base-solid.js';
@@ -20,13 +14,12 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { fromNativeLength } from '../anchor.js';
 import { readWallJoinRels, readWallJoinTarget } from '../wall-join-read.js';
-import {
-  asExpressIdRef,
-  readAttributes,
-  resolvePlacementChain,
-} from './placement-core.js';
+import { editOwnershipRefusal } from '@ifc-lite/export';
+import { asExpressIdRef, readAttributes, resolvePlacementChain } from './placement-core.js';
+import { ensureOwnedPlacement } from './placement-ownership.js';
+import { hasSourceIndex } from './record-ownership.js';
 import { resolveRotationState } from './placement-rotate.js';
-import { moveWallAxis } from './wall-axis-edit.js';
+import { moveWallAxis, wallAxisParts } from './wall-axis-edit.js';
 
 /** Only these classes are walls; a beam or member built by the in-store
  * builders carries the same rectangle-profile + explicit-RefDirection shape,
@@ -367,25 +360,38 @@ export function resizeRectangleWall(
   if (read && (!read.plain || readWallJoinRels(dataStore, view, new Set([expressId])).length > 0)) {
     return { ok: false, reason: 'Wall has joins, cut ends or an offset body; resize it through reshapeWallsIn so its joins stay valid' };
   }
-  const dx = newEnd[0] - newStart[0];
-  const dy = newEnd[1] - newStart[1];
-  const dz = newEnd[2] - newStart[2];
+  const dx = newEnd[0] - newStart[0], dy = newEnd[1] - newStart[1], dz = newEnd[2] - newStart[2];
   const length = Math.hypot(dx, dy);
-  if (length < 1e-6) {
-    return { ok: false, reason: 'Wall length must be greater than zero' };
-  }
-  // Z mismatch would slope the wall — the builder rejects this, and
-  // so do we to keep the geometry consistent with the rest of the IFC.
-  if (Math.abs(dz) > Math.max(1e-6 * length, 1e-9)) {
-    return { ok: false, reason: 'Start and end must lie on the same storey plane' };
-  }
+  if (length < 1e-6) return { ok: false, reason: 'Wall length must be greater than zero' };
+  // Z mismatch would slope the wall — keep geometry on the storey plane.
+  if (Math.abs(dz) > Math.max(1e-6 * length, 1e-9)) return { ok: false, reason: 'Start and end must lie on the same storey plane' };
   const dir: [number, number, number] = [dx / length, dy / length, 0];
-
-  editor.setPositionalAttribute(chain.startPointId, 0, newStart);
-  editor.setPositionalAttribute(chain.refDirectionId, 0, dir);
-  editor.setPositionalAttribute(chain.profileId, 3, length);
-  editor.setPositionalAttribute(chain.profileOriginPointId, 0, [length / 2, 0]);
-  moveWallAxis(dataStore, view, editor, expressId, length);
-
+  const axisParts = wallAxisParts(dataStore, view, editor, expressId);
+  const ownedShapes = [chain.profileId, chain.profileOriginPointId, ...(axisParts ? [axisParts.productShapeId, axisParts.axisRepId] : [])];
+  const profileRefusal = hasSourceIndex(dataStore)
+    ? editOwnershipRefusal(dataStore, view, ownedShapes, new Set([expressId]))
+    : null;
+  if (profileRefusal) return { ok: false, reason: profileRefusal };
+  const placement = resolvePlacementChain(dataStore, view, editor, expressId);
+  if (!placement) return { ok: false, reason: 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain' };
+  try {
+    editor.runAtomic(draft => {
+      const draftView = draft.getMutationView();
+      const owned = ensureOwnedPlacement(dataStore, draftView, draft, expressId, placement, {
+        point: true,
+        refDirection: true,
+        targetCoordinates: newStart,
+        targetDirection: dir,
+      });
+      if (!owned.ok) throw new Error(owned.reason);
+      if (owned.refDirectionId === null) throw new Error('Wall placement RefDirection is missing');
+      const axis = moveWallAxis(dataStore, draftView, draft, expressId, length);
+      if (!axis.ok) throw new Error(axis.reason);
+      draft.setPositionalAttribute(owned.chain.cartesianPointId, 0, owned.targetCoordinates ?? newStart);
+      draft.setPositionalAttribute(owned.refDirectionId, 0, owned.targetDirection ?? dir);
+      draft.setPositionalAttribute(chain.profileId, 3, length);
+      draft.setPositionalAttribute(chain.profileOriginPointId, 0, [length / 2, 0]);
+    });
+  } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) }; }
   return { ok: true, newStart, newEnd, newLength: length };
 }

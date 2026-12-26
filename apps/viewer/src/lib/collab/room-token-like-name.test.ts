@@ -30,7 +30,7 @@ import { recordMutationBatch } from '@/store/slices/mutation-history-replay.js';
 import { fakeSession, joiner, localIdOf, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { entityForPath, pathForEntity, registerEntityPath, registerStoreSlot } from './entity-paths.js';
 import { roomSlotRef } from './model-slot-ref.js';
-import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute, type RemoteApplyHandlers } from './mutation-bridge.js';
+import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute } from './mutation-bridge.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
 
 const OWNER_MODEL = 'owner-model';
@@ -92,9 +92,17 @@ function client(doc: RoomDoc, modelId: string, store: IfcDataStore) {
     recordMutationBatch: (id, mutations, batchId) => recordMutationBatch(set, id, mutations, batchId),
   }));
   attachRemoteApply(collab as unknown as Parameters<typeof attachRemoteApply>[0], session, () => ({ modelId, store }), {
+    isLocallyDeleted: (_modelId, entityId) => view.isDeleted(entityId),
+    onRejectedWrite: (reason) => { rejected.push(reason); },
+    onProperty: () => {},
+    onPropertyDelete: () => {},
+    onAttribute: (_modelId, entityId, attrName, value) => {
+      const reason = applyRemoteAttribute(view, store, entityId, attrName, value);
+      if (reason) rejected.push(reason);
+    },
     onEntityCreate: (_target, path, ifcClass, attributes, sourceExpressId) =>
       createRemoteOverlayEntity(store, view, path, ifcClass, attributes, (reason) => rejected.push(reason), sourceExpressId),
-  } as RemoteApplyHandlers);
+  });
   return { store, view, rejected, viewer, adapter: createStoreAdapter(viewer) };
 }
 
@@ -274,7 +282,7 @@ describe('flattened IFCX overlay plain token-like text applied to a STEP room ow
     const model = roomModel(peer);
     const peerClient = client(peerDoc, model.id, model.ifcDataStore!);
     const peerWallId = localIdOf(model, path);
-    peerClient.adapter.setPositionalAttribute(model.id, peerWallId, 4, '$');
+    peerClient.adapter.setPositionalAttribute({ modelId: model.id, expressId: peerWallId }, 4, '$');
     roomYjs.applyUpdate(ownerDoc, roomYjs.encodeStateAsUpdate(peerDoc));
     assert.deepEqual(owner.rejected, []);
     const afterPositional = await exportStep(OWNER_MODEL, owner.store, owner.view);
@@ -300,7 +308,7 @@ describe('flattened IFCX overlay plain token-like text applied to a STEP room ow
   it('preserves file-sourced literal "$" text when pulled in by ensureSourceRoomEntities or mirrorSourceEntityRestore', async () => {
     const stepWithDollar = STEP.replace(
       'ENDSEC;\nEND-ISO-10303-21;',
-      [
+      () => [
         "#35=IFCMATERIAL('$',$,$);",
         "#36=IFCWALL('0filedollarwall0000001',$,'$',$,$,$,$,$,$);",
         'ENDSEC;',

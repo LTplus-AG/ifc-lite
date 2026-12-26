@@ -244,8 +244,8 @@ export function applyOwnerMeshBatches(
 
     for (const [globalId, entry] of entries) {
       if (view?.isDeleted(entry.entityId)) continue;
-      const ownerEdited = Boolean(keptOfflinePaths?.has(entry.entityPath))
-        || hasOwnEditForRoom(state, entry.store, attempt.roomId, modelId, entry.entityPath, entry.entityId);
+      // Undo can clear an offline edit after the initial scan. Check again at apply time.
+      const ownerEdited = hasOwnEditForRoom(state, entry.store, attempt.roomId, modelId, entry.entityPath, entry.entityId);
       const repRevisionMatched = !ownerEdited && entry.meshes.length > 0
         && repFreshness.consumeForHashes(entry.entityPath, entry.expectedHashesKey)
         && hasRoomStepRepresentation(view, entry.entityId);

@@ -39,7 +39,7 @@ export interface LocalEditLedger {
   directTokenSincePeer: number;
   replaceCauseIds: Set<string>;
   replaceCauseIdsSincePeer: Set<string>;
-  knownStackIds: Set<string>;
+  seenThrough: number;
   lastStackTopId: string;
   peerNonMoveUndoSig: string;
   netMove: [number, number, number];
@@ -66,7 +66,7 @@ export function ledgerFor(store: IfcDataStore, entityId: number): LocalEditLedge
       directTokenSincePeer: 0,
       replaceCauseIds: new Set(),
       replaceCauseIdsSincePeer: new Set(),
-      knownStackIds: new Set(),
+      seenThrough: 0,
       lastStackTopId: '',
       peerNonMoveUndoSig: '',
       netMove: [0, 0, 0],
@@ -106,30 +106,58 @@ function isShapeOrPlacementMutation(m: { type: string; attributeName?: string })
     || attr === '@5' || attr === '@6';
 }
 
-/** Never-reused `Mutation.id` signatures on `undoStacks` for `entityId`, split into shape/placement vs move steps. */
-export function entityUndoSignatures(
-  state: LedgerState,
-  modelId: string,
-  entityId: number,
-): { nonMove: string; move: string; stackTopId: string; stackIds: Set<string> } {
+// The store replaces the Undo array on edit, Undo and Redo. Share its index
+// across every path scanned on join/leave. Keep only a scalar watermark on
+// each mesh, so a mesh cannot retain old stacks or unrelated mutation ids.
+interface UndoIndex {
+  translations: LedgerState['mutationMeshTranslations'];
+  modelId: string;
+  offset?: number;
+  stackIds: Map<string, number>;
+  byEntity: Map<number, { nonMove: string[]; move: string[] }>;
+  through: number;
+}
+const indexes = new WeakMap<object, UndoIndex>();
+const ordinals = new WeakMap<object, number>();
+let sequence = 0;
+const noIds = new Map<string, number>();
+
+export function entityUndoSignatures(state: LedgerState, modelId: string, entityId: number) {
   const stack = state.undoStacks?.get(modelId);
-  const stackIds = new Set<string>();
-  if (!stack || stack.length === 0) return { nonMove: '', move: '', stackTopId: '', stackIds };
-  const meshMoves = state.mutationMeshTranslations;
-  const nonMoveIds: string[] = [];
-  const moveIds: string[] = [];
-  for (const m of stack) {
-    stackIds.add(m.id);
-    const meshMove = meshMoves?.get(m.id);
-    const movedMatch = meshMove !== undefined && resolveEntity(state, modelId, meshMove.globalId)?.entityId === entityId;
-    if (m.entityId !== entityId && !movedMatch) continue;
-    if (meshMove !== undefined) moveIds.push(m.id);
-    else if (isShapeOrPlacementMutation(m)) nonMoveIds.push(m.id);
+  if (!stack?.length) return { nonMove: '', move: '', stackTopId: '', stackIds: noIds, through: 0 };
+  const translations = state.mutationMeshTranslations;
+  const offset = state.models?.get(modelId)?.idOffset;
+  let index = indexes.get(stack);
+  if (!index || index.translations !== translations || index.modelId !== modelId || index.offset !== offset) {
+    const byEntity: UndoIndex['byEntity'] = new Map();
+    const stackIds = new Map<string, number>();
+    const append = (id: number, kind: 'move' | 'nonMove', mutationId: string) => {
+      let row = byEntity.get(id);
+      if (!row) byEntity.set(id, (row = { nonMove: [], move: [] }));
+      row[kind].push(mutationId);
+    };
+    for (const mutation of stack) {
+      let ordinal = ordinals.get(mutation);
+      if (ordinal === undefined) ordinals.set(mutation, (ordinal = ++sequence));
+      stackIds.set(mutation.id, ordinal);
+      const move = translations?.get(mutation.id);
+      if (move) {
+        append(mutation.entityId, 'move', mutation.id);
+        const moved = resolveEntity(state, modelId, move.globalId)?.entityId;
+        if (moved !== undefined && moved !== mutation.entityId) append(moved, 'move', mutation.id);
+      } else if (isShapeOrPlacementMutation(mutation)) append(mutation.entityId, 'nonMove', mutation.id);
+    }
+    index = { translations, modelId, offset, stackIds, byEntity, through: sequence };
+    indexes.set(stack, index);
   }
-  return { nonMove: nonMoveIds.join(','), move: moveIds.join(','), stackTopId: stack[stack.length - 1].id, stackIds };
+  const row = index.byEntity.get(entityId);
+  return {
+    nonMove: row?.nonMove.join(',') ?? '', move: row?.move.join(',') ?? '',
+    stackTopId: stack[stack.length - 1].id, stackIds: index.stackIds, through: index.through,
+  };
 }
 
-export function activeReplaceCausesSig(causeIds: ReadonlySet<string>, stackIds: ReadonlySet<string>): string {
+export function activeReplaceCausesSig(causeIds: ReadonlySet<string>, stackIds: ReadonlyMap<string, number>): string {
   if (causeIds.size === 0 || stackIds.size === 0) return '';
   const active: string[] = [];
   for (const id of causeIds) if (stackIds.has(id)) active.push(id);
@@ -150,7 +178,7 @@ export function carriedElementsOf(store: IfcDataStore, entityId: number): number
   return [...carried];
 }
 
-function resetPeerEpoch(ledger: LocalEditLedger, nonMoveUndoSig: string, stackTopId: string, stackIds: ReadonlySet<string>): void {
+function resetPeerEpoch(ledger: LocalEditLedger, nonMoveUndoSig: string, stackTopId: string, through: number): void {
   ledger.peerEpoch++;
   ledger.directTokenSincePeer = 0;
   ledger.replaceCauseIdsSincePeer.clear();
@@ -158,7 +186,7 @@ function resetPeerEpoch(ledger: LocalEditLedger, nonMoveUndoSig: string, stackTo
   ledger.netMove = [0, 0, 0];
   ledger.netTurn = 0;
   ledger.lastStackTopId = stackTopId;
-  for (const id of stackIds) ledger.knownStackIds.add(id);
+  ledger.seenThrough = Math.max(ledger.seenThrough, through);
 }
 
 /** Record an explicit `'own' | 'peer' | 'view'` mesh replacement from `dataSlice.replaceEntityMeshes`. */
@@ -174,21 +202,20 @@ export function recordMeshReplaceEdit(
     const target = resolveEntity(state, modelId, globalId);
     if (!target) continue;
     const ledger = ledgerFor(target.store, target.entityId);
-    const { nonMove, stackTopId, stackIds } = entityUndoSignatures(state, target.modelId, target.entityId);
+    const { nonMove, stackTopId, stackIds, through } = entityUndoSignatures(state, target.modelId, target.entityId);
     if (source === 'peer') {
-      resetPeerEpoch(ledger, nonMove, stackTopId, stackIds);
+      resetPeerEpoch(ledger, nonMove, stackTopId, through);
       continue;
     }
     if (causeId !== undefined) {
       // Explicit cause captured synchronously when the remesh was requested (empty/known id = Undo/Redo replay).
-      if (causeId && !ledger.knownStackIds.has(causeId)) {
+      if (causeId && (stackIds.get(causeId) ?? 0) > ledger.seenThrough) {
         ledger.replaceCauseIds.add(causeId);
         ledger.replaceCauseIdsSincePeer.add(causeId);
       }
-      if (causeId) ledger.knownStackIds.add(causeId);
     } else {
       const isMoveTop = Boolean(stackTopId && state.mutationMeshTranslations?.has(stackTopId));
-      if (!isMoveTop && stackTopId && !ledger.knownStackIds.has(stackTopId)) {
+      if (!isMoveTop && stackTopId && (stackIds.get(stackTopId) ?? 0) > ledger.seenThrough) {
         ledger.replaceCauseIds.add(stackTopId);
         ledger.replaceCauseIdsSincePeer.add(stackTopId);
       } else if (isMoveTop || stackTopId === ledger.lastStackTopId) {
@@ -196,7 +223,7 @@ export function recordMeshReplaceEdit(
         ledger.directTokenSincePeer = ledger.directToken;
       }
     }
-    for (const id of stackIds) ledger.knownStackIds.add(id);
+    ledger.seenThrough = Math.max(ledger.seenThrough, through);
     ledger.lastStackTopId = stackTopId;
   }
 }
@@ -209,17 +236,12 @@ export function recordMeshMoveEdit(
   move: Vec3,
   source: MeshEditSource,
 ): void {
-  if (source === 'view') return;
-  if (source === 'own' && Math.hypot(move[0], move[1], move[2]) < 1e-9) return;
+  // A peer placement changes neither our unsent shape nor our relative movement.
+  if (source !== 'own') return;
+  if (Math.hypot(move[0], move[1], move[2]) < 1e-9) return;
   for (const globalId of globalIds) {
     const target = resolveEntity(state, modelId, globalId);
     if (!target) continue;
-    if (source === 'peer') {
-      const ledger = ledgerFor(target.store, target.entityId);
-      const { nonMove, stackTopId, stackIds } = entityUndoSignatures(state, target.modelId, target.entityId);
-      resetPeerEpoch(ledger, nonMove, stackTopId, stackIds);
-      continue;
-    }
     for (const id of [target.entityId, ...carriedElementsOf(target.store, target.entityId)]) {
       const ledger = ledgerFor(target.store, id);
       ledger.netMove = [ledger.netMove[0] + move[0], ledger.netMove[1] + move[1], ledger.netMove[2] + move[2]];
@@ -234,17 +256,12 @@ export function recordMeshTurnEdit(
   updates: ReadonlyMap<number, { angle: number }>,
   source: MeshEditSource,
 ): void {
-  if (source === 'view') return;
+  // A peer placement changes neither our unsent shape nor our relative movement.
+  if (source !== 'own') return;
   for (const [globalId, { angle }] of updates) {
-    if (source === 'own' && Math.abs(angle) < 1e-9) continue;
+    if (Math.abs(angle) < 1e-9) continue;
     const target = resolveEntity(state, undefined, globalId);
     if (!target) continue;
-    if (source === 'peer') {
-      const ledger = ledgerFor(target.store, target.entityId);
-      const { nonMove, stackTopId, stackIds } = entityUndoSignatures(state, target.modelId, target.entityId);
-      resetPeerEpoch(ledger, nonMove, stackTopId, stackIds);
-      continue;
-    }
     for (const id of [target.entityId, ...carriedElementsOf(target.store, target.entityId)]) {
       const ledger = ledgerFor(target.store, id);
       ledger.netTurn += angle;

@@ -5,7 +5,7 @@
 import type { EntityWorldAabb } from '@ifc-lite/geometry';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import type { ViewerState } from '@/store/index.js';
-import type { MeshEditSource } from '@/lib/collab/owner-local-edits.js';
+import { recordMeshMoveEdit, type MeshEditSource } from '@/lib/collab/owner-local-edits.js';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { alignedMove, displayedMove, type Move } from './displayed-move.js';
 import { modelRotationBaker } from './rotation-bake.js';
@@ -20,7 +20,7 @@ export function moveStoredCopy(positions: Float32Array, box: EntityWorldAabb | u
 
 let holding = false;
 /** Moves made since `holdElementMoves`, in the order they were made. */
-interface HeldMove { modelId: string; globalId: number; move: Move; source: MeshEditSource; /** The mark of the queue it was released to. */ wait?: object }
+interface HeldMove { modelId: string; globalId: number; move: Move; /** The mark of the queue it was released to. */ wait?: object }
 let held: HeldMove[] = [];
 
 /**
@@ -80,7 +80,7 @@ export function releaseElementMoves(state: () => MoveState): void {
   held = [];
   holding = false;
   for (const entry of moves) {
-    moveElementMesh(state(), entry.modelId, entry.globalId, entry.move, entry.source);
+    moveElementMesh(state(), entry.modelId, entry.globalId, entry.move, 'view');
     entry.wait = state().pendingElementMoves?.get(entry.globalId)?.wait;
   }
 }
@@ -108,7 +108,12 @@ export function standsAt(state: MoveState, modelId: string, globalId: number): M
  * draws it first. While a re-alignment runs, the move waits for its end.
  */
 export function moveElementMesh(state: MoveState, modelId: string, globalId: number, move: Move, source: MeshEditSource): void {
-  if (holding) { held.push({ modelId, globalId, move, source }); return; }
+  if (holding) {
+    // Only drawing waits. The room can acknowledge the edit before release.
+    recordMeshMoveEdit(state, modelId, [globalId], move, source);
+    held.push({ modelId, globalId, move });
+    return;
+  }
   const model = state.models?.get(modelId), stored = model?.preAlignment;
   const at = standsAt(state, modelId, globalId), aligned = alignedMove(state, modelId, move, at);
   // Most models have no copies, and a shared session can move thousands of elements at once.

@@ -29,7 +29,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release.js';
 import { bringToLevel } from '@/lib/held-lift.js';
-import { moveElementMesh } from '@/lib/model-placement/move-element.js';
+import { holdElementMoves, moveElementMesh, releaseElementMoves } from '@/lib/model-placement/move-element.js';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake.js';
 import { ZERO_ROTATION } from '@/lib/model-placement/rotation.js';
 import { requestRemesh, setRemeshClientFactory, type RemeshClientLike } from '@/lib/remesh/remesh-service.js';
@@ -796,6 +796,22 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
     );
   });
 
+  it('indexes a bulk Undo stack once across seeded meshes, then refreshes on Undo (#14903)', async () => {
+    const { entityUndoSignatures } = await import('./owner-local-edits.js');
+    let reads = 0;
+    const stack = Array.from({ length: 2000 }, (_, i) => ({
+      id: String(i), type: 'CREATE_ENTITY' as const, timestamp: i, modelId: MODEL,
+      get entityId() { reads++; return i; },
+    }));
+    const undoStacks = new Map([[MODEL, stack]]);
+    for (let i = 0; i < 500; i++) {
+      assert.equal(entityUndoSignatures({ undoStacks }, MODEL, i).nonMove, String(i));
+    }
+    assert.ok(reads <= 4 * stack.length, 'each mutation is inspected a bounded number of times');
+    undoStacks.set(MODEL, stack.slice(0, -1));
+    assert.equal(entityUndoSignatures({ undoStacks }, MODEL, 1999).nonMove, '');
+  });
+
   it('keeps unsent offline moves protected after a later live move, including a carried window on a moved wall (#14903)', async () => {
     const blobStore = await collab.createIndexedDbBlobStore();
     const peerHash4 = (await blobStore.put(encodeMesh(makeMesh(4, 0, 8, undefined, 45)))).hash;
@@ -874,6 +890,62 @@ describe('owner-side 3D edit ledger seeded fuzz (#14903)', () => {
       };
       return { roomId, seedOf, meshOf, sendLivePeer, peerAway };
     };
+
+    const peerShape = (doc: RoomDoc) => {
+      collab.createGeometry(doc, peerHash4, { type: 'mesh', source: 'mesh-blob', blobHash: peerHash4 });
+      collab.setGeometryRef(doc, WALL_PATH, { geomIds: [peerHash4] });
+    };
+    const peerMove = (doc: RoomDoc) => collab.setEntityPlacement(doc, WALL_PATH, { location: [4, 0, 0] });
+    const state = useViewerStore.getState;
+    for (const mode of ['undo-offline', 'held', 'away-move-shape', 'failed-upload'] as const) {
+      const { roomId, seedOf, meshOf, sendLivePeer, peerAway } = await setupRoom(mode);
+      const own = makeMesh(3, 0, 5, undefined, 45);
+      if (mode === 'held') {
+        holdElementMoves();
+        try {
+          assert.ok(state().translateEntity(MODEL, 45, [2, 0, 0]).ok);
+          assert.deepEqual(collab.getEntityPlacement(state().collabSession!.doc, WALL_PATH)?.location, [2, 0, 0]);
+        } finally {
+          releaseElementMoves(state);
+        }
+        sendLivePeer(peerShape);
+      } else if (mode === 'failed-upload') {
+        const attempt = liveCollabAttempt()!;
+        const blobs = await attempt.blobStore();
+        attempt.setBlobStoreFactory(async () => ({
+          ...blobs, get: (hash: string) => blobs.get(hash),
+          put: async () => { throw new Error('upload failed'); },
+        }));
+        state().replaceEntityMeshes(MODEL, new Map([[45, [own]]]), undefined, 'own');
+        state().mirrorEntityGeometry(MODEL, 45, [own]);
+        await new Promise((r) => setTimeout(r, 60));
+        sendLivePeer(peerMove);
+        await new Promise((r) => setTimeout(r, 60));
+        sendLivePeer((pd) => collab.deleteEntity(pd, WALL_PATH));
+      } else {
+        state().stopCollab();
+        if (mode === 'undo-offline') {
+          assert.ok(state().translateEntity(MODEL, 45, [2, 0, 0]).ok);
+        } else {
+          state().replaceEntityMeshes(MODEL, new Map([[45, [own]]]), undefined, 'own');
+          await peerAway((pd) => { peerMove(pd); peerShape(pd); });
+        }
+        await state().startCollab({ roomId, role: 'admin', seed: seedOf() });
+        if (mode === 'undo-offline') {
+          assert.match(state().collabGeometryNotice ?? '', /not shared in the room yet/i);
+          state().undo(MODEL);
+          sendLivePeer(peerShape);
+        }
+      }
+      await new Promise((r) => setTimeout(r, 150));
+      const keep = mode === 'away-move-shape' || mode === 'failed-upload';
+      if (meshOf(45)?.indices.length !== (keep ? 9 : 12) || state().mutationViews.get(MODEL)?.isDeleted(45)) {
+        failures.push(mode + ': wrong wall after peer change, indices=' + meshOf(45)?.indices.length);
+      }
+      if (keep !== /changed both here and in the room/i.test(state().collabGeometryNotice ?? '')) {
+        failures.push(mode + ': wrong notice ' + state().collabGeometryNotice);
+      }
+    }
 
     // Cases 1–5: offline move (+2 m) -> rejoin -> live move (+1 m or -1 m) -> live delete / away delete / away reshape / plain rejoin.
     for (const mode of ['live-delete', 'away-delete', 'away-reshape', 'plain-rejoin', 'opposite-live-move-away-delete'] as const) {

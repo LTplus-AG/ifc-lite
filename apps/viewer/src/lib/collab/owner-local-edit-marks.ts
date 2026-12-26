@@ -62,8 +62,8 @@ export function captureRoomEditMark(
   afterPeerApply = false,
 ): void {
   const ledger = ledgerFor(store, entityId);
-  const { nonMove, move, stackTopId, stackIds } = entityUndoSignatures(state, modelId, entityId);
-  for (const id of stackIds) ledger.knownStackIds.add(id);
+  const { nonMove, move, stackTopId, stackIds, through } = entityUndoSignatures(state, modelId, entityId);
+  ledger.seenThrough = Math.max(ledger.seenThrough, through);
   ledger.lastStackTopId = stackTopId;
   if (afterPeerApply) ledger.peerNonMoveUndoSig = nonMove;
   const replaceCausesSig = activeReplaceCausesSig(ledger.replaceCauseIds, stackIds);
@@ -100,8 +100,8 @@ export function noteSentRoomPlacement(
     const mark = marks.get(path);
     if (!mark) return;
     const ledger = ledgerFor(store, id);
-    const { nonMove, move, stackIds } = entityUndoSignatures(state, modelId, id);
-    for (const sId of stackIds) ledger.knownStackIds.add(sId);
+    const { nonMove, move, stackIds, through } = entityUndoSignatures(state, modelId, id);
+    ledger.seenThrough = Math.max(ledger.seenThrough, through);
     if (ledger.peerEpoch !== mark.peerEpoch) {
       if (ledger.directTokenSincePeer !== 0
         || activeReplaceCausesSig(ledger.replaceCauseIdsSincePeer, stackIds).length > 0

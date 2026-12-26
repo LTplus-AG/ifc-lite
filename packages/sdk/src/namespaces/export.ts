@@ -11,7 +11,13 @@
  */
 
 import { validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
-import { escapeCsvCell, type UsdzExportOptions } from '@ifc-lite/export';
+import {
+  escapeCsvCell,
+  packRadianceBundle,
+  type RadianceExportOptions,
+  type RadianceExportResult,
+  type UsdzExportOptions,
+} from '@ifc-lite/export';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import type { BimBackend, EntityRef, EntityData, EntityAttributeData, PropertySetData, QuantitySetData } from '../types.js';
 
@@ -50,6 +56,11 @@ export interface ExportDfjsonOptions {
 
 export interface ExportUsdzOptions extends UsdzExportOptions {
   /** When set, also trigger a download of the USDZ archive with this filename. */
+  filename?: string;
+}
+
+export interface ExportRadianceOptions extends RadianceExportOptions {
+  /** When set, also trigger a browser download of the packed Radiance ZIP with this filename. */
   filename?: string;
 }
 
@@ -283,6 +294,23 @@ export class ExportNamespace {
       this.backend.export.download(content, filename, 'model/vnd.usdz+zip');
     }
     return content;
+  }
+
+  /**
+   * Export the model as Radiance daylight simulation files (`materials.rad`,
+   * `geometry.rad`, `glazing.rad`, `sky.rad`, `grids/*.pts`, `scene.rif`).
+   * Requires a geometry-capable backend.
+   */
+  async radiance(options: ExportRadianceOptions = {}): Promise<RadianceExportResult> {
+    if (!this.backend.export.radiance) {
+      throw new Error('Radiance export requires a geometry-capable backend; the active backend does not provide it.');
+    }
+    const { filename, ...exportOptions } = options;
+    const result = await this.backend.export.radiance(exportOptions);
+    if (filename) {
+      this.backend.export.download(packRadianceBundle(result), filename, 'application/zip');
+    }
+    return result;
   }
 
   /**

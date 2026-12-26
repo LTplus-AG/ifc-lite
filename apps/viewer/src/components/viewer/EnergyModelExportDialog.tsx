@@ -33,8 +33,10 @@ import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/
 import { toast } from '@/components/ui/toast';
 import { downloadBlob, modelExportFilename } from '@/lib/export/download';
 import { produceNativeEnergy } from '@/lib/export/native-energy';
+import { radianceRefusalReason } from '@/lib/export/radiance-export-messages';
 import { useTranslation } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
+import { RadianceSkySummary } from './RadianceSkySummary';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
 import {
   ExportMissingModelAlert,
@@ -43,7 +45,7 @@ import {
   useSelectedExportModel,
 } from './export-dialog-controls';
 
-type EnergyFormat = 'hbjson' | 'dfjson';
+type EnergyFormat = 'hbjson' | 'dfjson' | 'radiance';
 
 const FORMATS: Record<EnergyFormat, {
   label: string;
@@ -62,6 +64,12 @@ const FORMATS: Record<EnergyFormat, {
     tool: 'Dragonfly',
     ext: 'dfjson',
     blurbKey: 'geometryExport.energy.dfjsonBlurb',
+  },
+  radiance: {
+    label: 'Radiance',
+    tool: 'Radiance',
+    ext: 'radiance.zip',
+    blurbKey: 'geometryExport.energy.radianceBlurb',
   },
 };
 
@@ -101,7 +109,7 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
 
     const spec = FORMATS[format];
     try {
-      const { blob, hbjsonSkipNote } = await produceNativeEnergy(selectedModel, format);
+      const { blob, hbjsonSkipNote, warnings } = await produceNativeEnergy(selectedModel, format);
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
         return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       }
@@ -113,13 +121,14 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
         sizeKb: (blob.size / 1024).toFixed(0),
         skipNote: hbjsonSkipNote,
       });
-      toast.success(msg);
-      return { success: true, message: msg };
+      if (warnings.length > 0) toast.info(msg); else toast.success(msg);
+      return { success: true, message: msg, warnings, warningLimit: 50 };
     } catch (err) {
-      console.error(`${spec.label} export failed:`, err);
+      const refusal = radianceRefusalReason(err);
+      if (!refusal) console.error(`${spec.label} export failed:`, err);
       const errMsg = t('geometryExport.energy.failedMessage', {
         formatLabel: spec.label,
-        reason: err instanceof Error ? err.message : t('geometryExport.shared.unknownError'),
+        reason: refusal ?? (err instanceof Error ? err.message : t('geometryExport.shared.unknownError')),
       });
       toast.error(errMsg);
       return { success: false, message: errMsg };
@@ -177,6 +186,8 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
           </div>
 
           <p className="text-xs text-muted-foreground">{t(spec.blurbKey)}</p>
+
+          {format === 'radiance' && selectedModel && <RadianceSkySummary modelId={selectedModel.id} />}
 
           {!selectedModel && (
             <ExportMissingModelAlert

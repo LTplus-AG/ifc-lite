@@ -1845,6 +1845,9 @@ importers:
       '@ifc-lite/parser':
         specifier: workspace:^
         version: link:../parser
+      '@ifc-lite/solar':
+        specifier: workspace:^
+        version: link:../solar
       apache-arrow:
         specifier: ^21.2.0
         version: 21.2.0

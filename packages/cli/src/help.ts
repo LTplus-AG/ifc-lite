@@ -28,8 +28,12 @@ export function buildHelp(version: string): string {
               [--select "IfcWall, Pset_WallCommon.FireRating=2HR"]  IfcOpenShell-style selector (classes union with --type; properties AND with --where)
     structural <file.ifc> [--json]                Read analysis models, members, connections, loads, reactions and physical links
     props     <file.ifc> --id <N>                 All properties for a single entity
-    export    <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet  Export data / geometry / energy / city model
+    export    <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|radiance|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet  Export data / geometry / daylight / energy / city model
               usdz: --out <file.usdz> [--units centimeters|meters] [--up-axis Y|Z] [--no-center] [--no-textures]
+              radiance: --out <dir|file.zip> [--latitude D --longitude D] [--elevation M] [--date ISO]
+                        [--sky cie-clear|cie-overcast|uniform] [--turbidity 1.5-8.5] [--horizontal-illuminance LUX]
+                        [--workplane-height M] [--grid-spacing M] [--wall-offset M] [--north DEG]
+                        [--ground-reflectance R] [--glazing-transmittance T]
               3dm: --units source|meters|millimeters|centimeters|feet|inches
                    --coordinates local|world --layers spatial-class|class|presentation
                    --properties all|attributes|none --3dm-version 7|8

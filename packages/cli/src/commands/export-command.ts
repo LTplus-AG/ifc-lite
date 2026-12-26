@@ -70,6 +70,8 @@ const EXPORT_VALUE_FLAGS = new Set([
   '--format', '--out', '--type', '--columns', '--separator', '--limit', '--where',
   '--units', '--coordinates', '--layers', '--properties', '--3dm-version',
   '--storey', '--name', '--schema', '--scale', '--kernel', '--retained-engine', '--retained-report', '--up-axis',
+  '--latitude', '--longitude', '--elevation', '--date', '--sky', '--north', '--ground-reflectance',
+  '--turbidity', '--horizontal-illuminance', '--workplane-height', '--grid-spacing', '--wall-offset', '--glazing-transmittance',
 ]);
 
 /** The first positional argument, skipping the values of value-taking flags. */
@@ -114,10 +116,10 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
   const limit = getFlag(args, '--limit');
   const propFilter = getFlag(args, '--where');
   const storeyFilter = getFlag(args, '--storey');
-  const wholeModelFormat = WHOLE_MODEL_EXPORT_FORMATS.has(format) || format === 'usdz';
+  const wholeModelFormat = WHOLE_MODEL_EXPORT_FORMATS.has(format) || format === 'usdz' || format === 'radiance';
   const filterRequested = !!(type || propFilter || storeyFilter || limit);
 
-  if (!filePath) fatal('Usage: ifc-lite export <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet [--type IfcWall] [--columns Name,Type,GlobalId] [--where PsetName.Prop=Value] [--storey Name] [--name Model] [--out file]');
+  if (!filePath) fatal('Usage: ifc-lite export <file.ifc> --format csv|json|ifc|obj|gltf|glb|jsonld|step|ifcx|usd|usdz|radiance|3dm|hbjson|dfjson|cityjson|cityjsonseq|geoparquet [--type IfcWall] [--columns Name,Type,GlobalId] [--where PsetName.Prop=Value] [--storey Name] [--name Model] [--out file]');
   const geoParquetOut = format === 'geoparquet'
     ? (await import('./export-geoparquet.js')).geoParquetOutPath(args)
     : undefined;
@@ -289,6 +291,11 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
       await exportUsdzCli(args, filePath, store);
       break;
     }
+    case 'radiance': {
+      const { exportRadianceCli } = await import('./export-radiance.js');
+      await exportRadianceCli(args, filePath, store);
+      break;
+    }
     case 'hbjson': {
       const name = getFlag(args, '--name') ?? basename(filePath).replace(/\.(ifc|ifcx|ifczip)$/i, '');
       const hbjson = await bim.export.hbjson({ name });
@@ -302,6 +309,6 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
       break;
     }
     default:
-      fatal(`Unknown format: ${format}. Supported: csv, json, ifc, obj, gltf, glb, jsonld, step, ifcx, usd, usdz, 3dm, hbjson, dfjson, cityjson, cityjsonseq, geoparquet`);
+      fatal(`Unknown format: ${format}. Supported: csv, json, ifc, obj, gltf, glb, jsonld, step, ifcx, usd, usdz, radiance, 3dm, hbjson, dfjson, cityjson, cityjsonseq, geoparquet`);
   }
 }

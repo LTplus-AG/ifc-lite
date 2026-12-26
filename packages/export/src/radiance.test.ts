@@ -1,0 +1,612 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { zipSync } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import type { MeshData } from '@ifc-lite/geometry';
+import { parseModel } from '@ifc-lite/parser';
+import {
+  RadianceExportError,
+  exportRadianceFromIfc,
+  exportRadianceFromMeshes,
+  packRadianceBundle,
+  parseRadianceBundle,
+  parseRadiancePts,
+  parseRadianceRad,
+  radiancePhotopicValue,
+  srgbToLinear,
+  transmissivityToTransmittance,
+  transmittanceToTransmissivity,
+} from './index.js';
+
+const WASM_PATH = fileURLToPath(new URL('../../wasm/pkg/ifc-lite_bg.wasm', import.meta.url));
+const BUILDING_IFC = fileURLToPath(
+  new URL('../../../apps/viewer/public/samples/building-architecture.ifc', import.meta.url),
+);
+
+/** Build a Y-up axis-aligned box mesh (viewer convention: x=east, y=up, z=-north). */
+function boxMesh(
+  expressId: number,
+  ifcType: string,
+  min: [number, number, number],
+  max: [number, number, number],
+  color: [number, number, number, number],
+  material?: { metallic?: number; roughness?: number },
+): MeshData {
+  const [x0, y0, z0] = min;
+  const [x1, y1, z1] = max;
+  const positions = new Float32Array([
+    // bottom (y0)
+    x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1,
+    // top (y1)
+    x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1,
+  ]);
+  const normals = new Float32Array(24);
+  const indices = new Uint32Array([
+    0, 2, 1, 0, 3, 2, // bottom
+    4, 5, 6, 4, 6, 7, // top
+    0, 1, 5, 0, 5, 4, // front
+    2, 3, 7, 2, 7, 6, // back
+    0, 4, 7, 0, 7, 3, // left
+    1, 2, 6, 1, 6, 5, // right
+  ]);
+  return { expressId, ifcType, positions, normals, indices, color, material };
+}
+
+/** Build an L-shaped IfcSpace floor mesh in Y-up metres (0..6 x 0..6 minus 3..6 x 3..6 in Z-up XY). */
+function lShapedSpaceMesh(expressId: number, floorY = 0, ceilingY = 3): MeshData {
+  // In Radiance Z-up: X in [0, 6], Y in [0, 6] minus cutout X in (3, 6], Y in (3, 6].
+  // Convert Z-up (rx, ry, rz) to viewer Y-up (rx, rz, -ry):
+  const toYup = (rx: number, ry: number, rz: number): [number, number, number] => [rx, rz, -ry];
+  const verts = [
+    toYup(0, 0, floorY), // 0
+    toYup(6, 0, floorY), // 1
+    toYup(6, 3, floorY), // 2
+    toYup(3, 3, floorY), // 3
+    toYup(3, 6, floorY), // 4
+    toYup(0, 6, floorY), // 5
+    toYup(0, 0, ceilingY), // 6
+    toYup(6, 0, ceilingY), // 7
+    toYup(6, 3, ceilingY), // 8
+  ];
+  const positions = new Float32Array(verts.flat());
+  const normals = new Float32Array(verts.length * 3);
+  // Three floor triangles covering the L-shape: [0,1,2], [0,2,3], [0,3,4], [0,4,5]
+  const indices = new Uint32Array([
+    0, 1, 2,
+    0, 2, 3,
+    0, 3, 4,
+    0, 4, 5,
+    6, 7, 8,
+  ]);
+  return {
+    expressId,
+    ifcType: 'IfcSpace',
+    positions,
+    normals,
+    indices,
+    color: [0.5, 0.8, 1.0, 0.2],
+  };
+}
+
+describe('Radiance daylight simulation export', () => {
+  it('maps IFC surface styles to plastic, metal, trans, and glass with exact optical physics', () => {
+    // Verify transmittance <-> transmissivity roundtrip across architectural glazing range.
+    for (const t of [0.25, 0.5, 0.65, 0.78, 0.88]) {
+      const tn = transmittanceToTransmissivity(t);
+      expect(tn).toBeGreaterThan(t);
+      expect(transmissivityToTransmittance(tn)).toBeCloseTo(t, 4);
+    }
+
+    const meshes: MeshData[] = [
+      // Opaque painted wall (sRGB 0.8, 0.8, 0.8 -> linear ~0.604)
+      boxMesh(1, 'IfcWall', [0, 0, -4], [4, 3, -3.8], [0.8, 0.8, 0.8, 1.0]),
+      // Metallic mullion
+      boxMesh(2, 'IfcMember', [0, 0, -3.8], [0.1, 3, -3.7], [0.75, 0.75, 0.78, 1.0], {
+        metallic: 0.9,
+        roughness: 0.12,
+      }),
+      // Glazing panel (alpha 0.35 -> transparency 0.65)
+      boxMesh(3, 'IfcWindow', [1, 1, -3.8], [3, 2.5, -3.75], [0.85, 0.92, 0.95, 0.35]),
+      // Non-glazing translucent diffuser (trans)
+      boxMesh(4, 'IfcRoof', [0, 3, -4], [4, 3.1, 0], [0.9, 0.9, 0.9, 0.6]),
+    ];
+
+    const result = exportRadianceFromMeshes(meshes, {
+      latitude: 47.3769,
+      longitude: 8.5417,
+      date: '2026-06-21T10:00:00Z',
+    });
+
+    const byPrimitive = new Map(result.materials.map((m) => [m.primitive, m]));
+    expect(byPrimitive.has('plastic')).toBe(true);
+    expect(byPrimitive.has('metal')).toBe(true);
+    expect(byPrimitive.has('glass')).toBe(true);
+    expect(byPrimitive.has('trans')).toBe(true);
+
+    const plastic = byPrimitive.get('plastic')!;
+    const expectedLin = srgbToLinear(0.8);
+    expect(plastic.reflectance).toBeCloseTo(radiancePhotopicValue([expectedLin, expectedLin, expectedLin]), 3);
+    expect(plastic.transmittance).toBe(0);
+
+    const glass = byPrimitive.get('glass')!;
+    expect(glass.isGlazing).toBe(true);
+    expect(glass.transmittance).toBeCloseTo(0.65, 3);
+    expect(glass.transmissivity).toBeCloseTo(transmittanceToTransmissivity(0.65), 4);
+
+    // Glazing geometry is written into glazing.rad (collapsed to a single mid-plane sheet), opaque into geometry.rad.
+    expect(result.files['glazing.rad']).toBeDefined();
+    expect(result.stats.glazingTriangleCount).toBe(2);
+    expect(result.stats.opaqueTriangleCount).toBe(36);
+  });
+
+  it('applies defaultGlazingTransmittance to opaque-only windows with a warning and keeps multi-submesh frames opaque (B1, B2)', async () => {
+    // B1: single-submesh opaque-styled IfcWindow uses defaultGlazingTransmittance and emits a warning.
+    const opaqueWindow = boxMesh(10, 'IfcWindow', [1, 1, -3], [2, 2, -2.9], [0.5, 0.5, 0.5, 1.0]);
+    const b1Res = exportRadianceFromMeshes([opaqueWindow], {
+      latitude: 47.3769,
+      longitude: 8.5417,
+      date: '2026-06-21T12:00:00Z',
+      defaultGlazingTransmittance: 0.72,
+    });
+    expect(b1Res.stats.glazingTriangleCount).toBe(2);
+    expect(b1Res.stats.opaqueTriangleCount).toBe(0);
+    expect(b1Res.materials.find((m) => m.primitive === 'glass')?.transmittance).toBeCloseTo(0.72, 3);
+    expect(b1Res.warnings.some((w) => w.includes('no transparent submesh') && w.includes('0.72'))).toBe(true);
+
+    // B2: multi-submesh IfcWindow (opaque frame + transparent pane) with VLT property keeps frame opaque and applies VLT only to pane.
+    const vltStep = new TextEncoder().encode([
+      'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition'),'2;1');",
+      "FILE_NAME('win.ifc','2026-01-01T00:00:00',(''),(''),'','','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+      "#1=IFCPROJECT('0PROJ00000000000000001',$,'Proj',$,$,$,$,$,$);",
+      "#10=IFCWINDOW('0WIN000000000000000001',$,'Window',$,$,$,$,$,1.5,1.2,.WINDOW.,$,$);",
+      "#11=IFCPROPERTYSINGLEVALUE('VisibleLightTransmittance',$,IFCREAL(0.55),$);",
+      "#12=IFCPROPERTYSET('0PSET00000000000000001',$,'Pset_WindowCommon',$,(#11));",
+      "#13=IFCRELDEFINESBYPROPERTIES('0REL000000000000000001',$,$,$,(#10),#12);",
+      'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n'));
+    const parsedWin = await parseModel(vltStep);
+    const frameMesh = boxMesh(10, 'IfcWindow', [0, 0, -3], [0.1, 1.5, -2.9], [0.3, 0.3, 0.3, 1.0]);
+    const paneMesh = boxMesh(10, 'IfcWindow', [0.1, 0.1, -2.98], [1.1, 1.4, -2.95], [0.8, 0.9, 0.95, 0.3]);
+    const b2Res = exportRadianceFromMeshes(
+      [frameMesh, paneMesh],
+      { latitude: 47.3769, longitude: 8.5417, date: '2026-06-21T12:00:00Z' },
+      parsedWin.store,
+    );
+    expect(b2Res.stats.opaqueTriangleCount).toBe(12);
+    expect(b2Res.stats.glazingTriangleCount).toBe(2);
+    expect(b2Res.materials.some((m) => m.primitive === 'plastic')).toBe(true);
+    expect(b2Res.materials.find((m) => m.primitive === 'glass')?.transmittance).toBeCloseTo(0.55, 3);
+    expect(b2Res.warnings.some((w) => w.includes('no transparent submesh'))).toBe(false);
+  });
+
+  it('scales dark trans materials accurately and warns when saturated colours cap transmittance (B3)', () => {
+    // Dark neutral translucent panel (sRGB 0.1 -> linear ~0.01, alpha 0.4 -> requested transmittance 0.6).
+    const darkTrans = boxMesh(1, 'IfcRoof', [0, 3, -4], [4, 3.1, 0], [0.1, 0.1, 0.1, 0.4]);
+    const darkRes = exportRadianceFromMeshes([darkTrans], {
+      latitude: 47.3769,
+      longitude: 8.5417,
+      date: '2026-06-21T12:00:00Z',
+    });
+    const transMat = darkRes.materials.find((m) => m.primitive === 'trans')!;
+    expect(transMat).toBeDefined();
+    expect(transMat.transmittance).toBeCloseTo(0.6, 2);
+    const parsedMats = parseRadianceRad(darkRes.files['materials.rad']).materials;
+    const radTrans = parsedMats.find((m) => m.primitive === 'trans')!;
+    const radLuma = radiancePhotopicValue([radTrans.args[0], radTrans.args[1], radTrans.args[2]]);
+    const effectiveTrans = radLuma * (1 - radTrans.args[3]) * radTrans.args[5];
+    expect(effectiveTrans).toBeCloseTo(0.6, 2);
+
+    // Saturated pure blue cannot reach 60% photopic transmittance without clipping: report actual value and warn.
+    const pureBlue = boxMesh(2, 'IfcRoof', [0, 3, -4], [4, 3.1, 0], [0, 0, 1.0, 0.4]);
+    const blueRes = exportRadianceFromMeshes([pureBlue], {
+      latitude: 47.3769,
+      longitude: 8.5417,
+      date: '2026-06-21T12:00:00Z',
+    });
+    const blueMat = blueRes.materials.find((m) => m.primitive === 'trans')!;
+    expect(blueMat.transmittance).toBeLessThan(0.1);
+    expect(blueRes.warnings.some((w) => w.includes('capped Radiance trans transmittance'))).toBe(true);
+  });
+
+  it('sanitizes scene.rif names, warns on skipped degenerate triangles, and rejects oversized ZIP bundles before inflating (B6)', () => {
+    const validWall = boxMesh(1, 'IfcWall', [0, 0, -4], [4, 3, -3.8], [0.8, 0.8, 0.8, 1.0]);
+    const degenMesh: MeshData = {
+      expressId: 2,
+      ifcType: 'IfcWall',
+      positions: new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0]),
+      normals: new Float32Array(9),
+      indices: new Uint32Array([0, 1, 2, 0, 1, 99]),
+      color: [0.8, 0.8, 0.8, 1.0],
+    };
+    const res = exportRadianceFromMeshes([validWall, degenMesh], {
+      name: 'bad\nOCTREE= evil.oct\r\nmodel',
+      latitude: 47.3769,
+      longitude: 8.5417,
+      date: '2026-06-21T12:00:00Z',
+    });
+    expect(res.stats.skippedDegenerateTriangles).toBe(2);
+    expect(res.warnings.some((w) => w.includes('2 degenerate or out-of-range triangle'))).toBe(true);
+    expect(res.files['scene.rif'].split('\n')[0]).toBe('# Radiance input file generated by ifc-lite (bad OCTREE= evil.oct model)');
+    expect(res.files['scene.rif'].split('\n').filter((l) => l.startsWith('OCTREE='))).toHaveLength(1);
+
+    // Pre-inflate ZIP size limit check: patch declared uncompressed size in central directory to 10 MiB against 1 KiB cap.
+    const smallZip = zipSync({
+      'materials.rad': new TextEncoder().encode('# m\n'),
+      'geometry.rad': new TextEncoder().encode('# g\n'),
+      'sky.rad': new TextEncoder().encode('# s\n'),
+    });
+    const patched = new Uint8Array(smallZip);
+    const dv = new DataView(patched.buffer);
+    const cdOffset = dv.getUint32(patched.byteLength - 6, true);
+    dv.setUint32(cdOffset + 24, 10 * 1024 * 1024, true);
+    try {
+      parseRadianceBundle(patched, 1024);
+      expect.unreachable('should reject oversized declared ZIP before inflating');
+    } catch (err) {
+      expect(err).toBeInstanceOf(RadianceExportError);
+      expect((err as RadianceExportError).code).toBe('LIMIT_EXCEEDED');
+    }
+  });
+
+  it('builds accurate per-space sensor grids on rectangular and non-convex L-shaped spaces and roundtrips through ZIP', () => {
+    const meshes: MeshData[] = [
+      boxMesh(10, 'IfcWall', [0, 0, -6], [6, 3, -5.8], [0.85, 0.85, 0.85, 1]),
+      boxMesh(11, 'IfcWindow', [1, 1, -5.8], [2.5, 2.2, -5.75], [0.8, 0.9, 1.0, 0.3]),
+      // L-shaped space: Z-up [0..6, 0..6] minus cutout (3..6, 3..6)
+      lShapedSpaceMesh(20, 0.1, 3.0),
+      // Opening element must be excluded from opaque geometry
+      boxMesh(30, 'IfcOpeningElement', [1, 1, -6], [2.5, 2.2, -5.7], [1, 0, 0, 0.5]),
+    ];
+
+    const exported = exportRadianceFromMeshes(meshes, {
+      name: 'l-room',
+      latitude: 48.1351,
+      longitude: 11.582,
+      date: '2026-03-21T11:00:00Z',
+      workplaneHeight: 0.85,
+      gridSpacing: 0.5,
+      wallOffset: 0.4,
+    });
+
+    expect(exported.grids).toHaveLength(1);
+    const grid = exported.grids[0];
+    expect(grid.floorElevation).toBeCloseTo(0.1, 4);
+    expect(grid.workplaneElevation).toBeCloseTo(0.95, 4);
+    expect(grid.pointCount).toBeGreaterThan(20);
+    // Every sensor point must lie outside the L-shape cutout (x > 3 && y > 3).
+    for (const pt of grid.points) {
+      expect(pt.position[2]).toBeCloseTo(0.95, 4);
+      expect(pt.normal).toEqual([0, 0, 1]);
+      expect(pt.position[0] > 3.01 && pt.position[1] > 3.01).toBe(false);
+    }
+
+    // Roundtrip: pack to ZIP -> reopen -> compare materials, polygons, sky, and sensor points.
+    const zipBytes = packRadianceBundle(exported);
+    const reopened = parseRadianceBundle(zipBytes);
+    expect(reopened.materials.length).toBe(exported.materials.length);
+    expect(reopened.opaquePolygons.length).toBe(exported.stats.opaqueTriangleCount);
+    expect(reopened.glazingPolygons.length).toBe(exported.stats.glazingTriangleCount);
+    expect(reopened.rifText).toContain('scene= materials.rad sky.rad geometry.rad glazing.rad');
+
+    const reopenedGrid = reopened.grids[grid.filename];
+    expect(reopenedGrid).toBeDefined();
+    expect(reopenedGrid.length).toBe(grid.pointCount);
+    expect(reopenedGrid[0].position[2]).toBeCloseTo(0.95, 3);
+    expect(reopenedGrid[0].normal).toEqual([0, 0, 1]);
+
+    // Verify all polygon material references resolve to declared materials.
+    const matIds = new Set(reopened.materials.map((m) => m.id));
+    for (const poly of [...reopened.opaquePolygons, ...reopened.glazingPolygons]) {
+      expect(matIds.has(poly.materialId)).toBe(true);
+    }
+  });
+
+  it('refuses invalid options, empty geometry, malformed files, and limit violations with named errors', () => {
+    const wall = [boxMesh(1, 'IfcWall', [0, 0, -1], [2, 3, 0], [0.8, 0.8, 0.8, 1])];
+
+    expect(() => exportRadianceFromMeshes([], {})).toThrowError(RadianceExportError);
+    expect(() => exportRadianceFromMeshes([], {})).toThrow(/0 triangles/);
+
+    expect(() => exportRadianceFromMeshes(wall, { latitude: 95, longitude: 8 })).toThrow(/latitude/);
+    expect(() => exportRadianceFromMeshes(wall, { latitude: 47 })).toThrow(/latitude.*longitude|longitude.*latitude/i);
+    expect(() => exportRadianceFromMeshes(wall, { date: 'not-a-date' })).toThrow(/ISO-8601|date/i);
+    expect(() => exportRadianceFromMeshes(wall, { date: '2026-06-21T12:00' })).toThrow(/timezone/i);
+    expect(() => exportRadianceFromMeshes(wall, { gridSpacing: 0 })).toThrow(/gridSpacing/);
+    expect(() => exportRadianceFromMeshes(wall, { groundReflectance: 1.5 })).toThrow(/groundReflectance/);
+    expect(() => exportRadianceFromMeshes(wall, { maxTriangles: 4 })).toThrow(/maxTriangles/);
+
+    const space = [
+      ...wall,
+      boxMesh(2, 'IfcSpace', [0, 0, -10], [10, 3, 0], [0.5, 0.8, 1, 0.2]),
+    ];
+    try {
+      exportRadianceFromMeshes(space, { gridSpacing: 0.5, maxSensorPoints: 5 });
+      expect.unreachable('should enforce maxSensorPoints limit');
+    } catch (err) {
+      expect(err).toBeInstanceOf(RadianceExportError);
+      expect((err as RadianceExportError).code).toBe('LIMIT_EXCEEDED');
+    }
+
+    expect(() => parseRadiancePts('1 2 3')).toThrow(RadianceExportError);
+    expect(() => parseRadianceRad('void plastic broken 0 0 5 1 2')).toThrow(RadianceExportError);
+    expect(() => parseRadianceBundle(new Uint8Array([1, 2, 3]))).toThrow(RadianceExportError);
+  });
+
+  it('handles a multi-room building with thousands of triangles and hundreds of sensors', () => {
+    const meshes: MeshData[] = [];
+    let id = 1;
+    // 12 rooms in a 4x3 grid, each with walls, glazing, and an IfcSpace.
+    for (let gx = 0; gx < 4; gx++) {
+      for (let gy = 0; gy < 3; gy++) {
+        const x0 = gx * 5;
+        const z0 = -gy * 4;
+        for (let w = 0; w < 16; w++) {
+          meshes.push(
+            boxMesh(id++, 'IfcWall', [x0 + (w % 4), 0, z0 - 4], [x0 + (w % 4) + 1, 3, z0 - 3.8], [0.78, 0.78, 0.75, 1]),
+          );
+        }
+        meshes.push(boxMesh(id++, 'IfcWindow', [x0 + 1, 0.9, z0 - 3.8], [x0 + 4, 2.4, z0 - 3.75], [0.85, 0.92, 0.96, 0.3]));
+        meshes.push(boxMesh(id++, 'IfcSpace', [x0, 0, z0 - 4], [x0 + 5, 3, z0], [0.6, 0.8, 1.0, 0.2]));
+      }
+    }
+
+    const exported = exportRadianceFromMeshes(meshes, {
+      name: 'office-floor',
+      latitude: 47.3769,
+      longitude: 8.5417,
+      date: '2026-09-22T12:00:00Z',
+      gridSpacing: 0.75,
+      wallOffset: 0.5,
+    });
+
+    expect(exported.stats.opaqueTriangleCount).toBe(12 * 16 * 12); // 2,304 opaque triangles
+    expect(exported.stats.glazingTriangleCount).toBe(12 * 2); // 12 solid window panes collapsed to 12 mid-plane sheets (24 tris)
+    expect(exported.stats.spaceCount).toBe(12);
+    expect(exported.stats.totalSensorPoints).toBeGreaterThan(150);
+
+    const reopened = parseRadianceBundle(packRadianceBundle(exported));
+    expect(Object.keys(reopened.grids)).toHaveLength(12);
+    expect(reopened.opaquePolygons).toHaveLength(exported.stats.opaqueTriangleCount);
+  });
+
+  it('preserves exact visual transmittance along a ray through a sheet, solid pane, double pane, and twin casements', () => {
+    // Möller–Trumbore ray-triangle intersection (both sides) in Radiance Z-up space.
+    const rayHitsTri = (
+      orig: readonly [number, number, number],
+      dir: readonly [number, number, number],
+      verts: ReadonlyArray<readonly [number, number, number]>,
+    ): boolean => {
+      const [v0, v1, v2] = verts;
+      const e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
+      const e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
+      const px = dir[1] * e2z - dir[2] * e2y;
+      const py = dir[2] * e2x - dir[0] * e2z;
+      const pz = dir[0] * e2y - dir[1] * e2x;
+      const det = e1x * px + e1y * py + e1z * pz;
+      if (Math.abs(det) < 1e-10) return false;
+      const inv = 1 / det;
+      const tx = orig[0] - v0[0], ty = orig[1] - v0[1], tz = orig[2] - v0[2];
+      const u = (tx * px + ty * py + tz * pz) * inv;
+      if (u < -1e-6 || u > 1 + 1e-6) return false;
+      const qx = ty * e1z - tz * e1y;
+      const qy = tz * e1x - tx * e1z;
+      const qz = tx * e1y - ty * e1x;
+      const v = (dir[0] * qx + dir[1] * qy + dir[2] * qz) * inv;
+      if (v < -1e-6 || u + v > 1 + 1e-6) return false;
+      const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+      return t > 1e-6;
+    };
+
+    const rayTransmittance = (
+      result: ReturnType<typeof exportRadianceFromMeshes>,
+      orig: readonly [number, number, number],
+      dir: readonly [number, number, number],
+    ): { hits: number; productT: number } => {
+      const mats = new Map(parseRadianceRad(result.files['materials.rad']).materials.map((m) => [m.id, m]));
+      const polys = parseRadianceRad(result.files['glazing.rad']).polygons;
+      let hits = 0;
+      let productT = 1;
+      for (const poly of polys) {
+        if (!rayHitsTri(orig, dir, poly.vertices)) continue;
+        hits++;
+        const mat = mats.get(poly.materialId)!;
+        expect(mat.primitive).toBe('glass');
+        productT *= transmissivityToTransmittance(mat.args[0]);
+      }
+      return { hits, productT };
+    };
+
+    // 1. Single open glazing sheet (T = 0.60, viewer Y-up z=0 -> Radiance Y=0).
+    const openSheet: MeshData = {
+      expressId: 1001,
+      ifcType: 'IfcWindow',
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 2, 1.2, 0, 0, 1.2, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [1, 1, 1, 0.4],
+    };
+    const sheetRes = exportRadianceFromMeshes([openSheet], { latitude: 47.3769, longitude: 8.5417 });
+    const sheetRay = rayTransmittance(sheetRes, [0.7, -1, 0.4], [0, 1, 0]);
+    expect(sheetRay.hits).toBe(1);
+    expect(sheetRay.productT).toBeCloseTo(0.60, 2);
+
+    // 2. Extruded solid pane (2 x 0.02 x 1.2 m, T = 0.60): must transmit T (0.60), NOT T^2 (0.36).
+    const solidPane = boxMesh(1002, 'IfcWindow', [0, 0, -0.02], [2, 1.2, 0], [1, 1, 1, 0.4]);
+    const solidRes = exportRadianceFromMeshes([solidPane], { latitude: 47.3769, longitude: 8.5417 });
+    const solidRay = rayTransmittance(solidRes, [0.7, -1, 0.4], [0, 1, 0]);
+    expect(solidRay.hits).toBe(1);
+    expect(solidRay.productT).toBeCloseTo(0.60, 2);
+
+    // 3. Double-glazed unit (2 parallel solid panes in one IfcWindow, T = 0.70): ray transmits 0.70 once.
+    const paneOuter = boxMesh(1003, 'IfcWindow', [0, 0, -0.006], [2, 1.2, 0], [1, 1, 1, 0.3]);
+    const paneInner = boxMesh(1003, 'IfcWindow', [0, 0, -0.024], [2, 1.2, -0.018], [1, 1, 1, 0.3]);
+    const doubleRes = exportRadianceFromMeshes([paneOuter, paneInner], { latitude: 47.3769, longitude: 8.5417 });
+    const doubleRay = rayTransmittance(doubleRes, [0.7, -1, 0.4], [0, 1, 0]);
+    expect(doubleRay.hits).toBe(1);
+    expect(doubleRay.productT).toBeCloseTo(0.70, 2);
+
+    // 4. Side-by-side 2-casement window (same IfcWindow id, non-overlapping in X): BOTH panes kept.
+    const leftCasement = boxMesh(1004, 'IfcWindow', [0, 0, -0.02], [1, 1.2, 0], [1, 1, 1, 0.3]);
+    const rightCasement = boxMesh(1004, 'IfcWindow', [1.2, 0, -0.02], [2.2, 1.2, 0], [1, 1, 1, 0.3]);
+    const twinRes = exportRadianceFromMeshes([leftCasement, rightCasement], { latitude: 47.3769, longitude: 8.5417 });
+    expect(rayTransmittance(twinRes, [0.35, -1, 0.4], [0, 1, 0])).toMatchObject({ hits: 1 });
+    expect(rayTransmittance(twinRes, [1.55, -1, 0.4], [0, 1, 0])).toMatchObject({ hits: 1 });
+
+    // 5. Opaque-window fallback warning explicitly states total transmission is approximate.
+    const opaqueWin = boxMesh(1005, 'IfcWindow', [0, 0, -0.05], [1, 1, 0], [0.5, 0.5, 0.5, 1]);
+    const fallbackRes = exportRadianceFromMeshes([opaqueWin], { latitude: 47.3769, longitude: 8.5417 });
+    expect(fallbackRes.warnings.some((w) => w.includes('approximate'))).toBe(true);
+  });
+
+  it('excludes IfcOpeningStandardCase, IfcVirtualElement, IfcAnnotation, and IfcGrid from light-blocking geometry', () => {
+    const wall = boxMesh(1, 'IfcWall', [0, 0, 0], [4, 3, 0.2], [0.8, 0.8, 0.8, 1]);
+    const openingStd = boxMesh(2, 'IfcOpeningStandardCase', [1, 1, -0.1], [2, 2, 0.3], [0, 0, 1, 0.5]);
+    const virtualEl = boxMesh(3, 'IfcVirtualElement', [1, 1, -0.1], [2, 2, 0.3], [0.5, 0.5, 0.5, 1]);
+    const annotation = boxMesh(4, 'IfcAnnotation', [0, 0, 0], [1, 1, 1], [0.2, 0.2, 0.2, 1]);
+    const grid = boxMesh(5, 'IfcGrid', [0, 0, 0], [5, 0.05, 0.05], [0.1, 0.1, 0.1, 1]);
+
+    const res = exportRadianceFromMeshes([wall, openingStd, virtualEl, annotation, grid], {
+      latitude: 47.3769,
+      longitude: 8.5417,
+    });
+    expect(res.stats.elementCount).toBe(1);
+    expect(res.stats.opaqueTriangleCount).toBe(12);
+    expect(res.stats.glazingTriangleCount).toBe(0);
+    expect(res.warnings).toEqual([]);
+  });
+
+  it('reads VLT from IfcWindowType (with occurrence winning), promotes opaque VLT IfcPlate, and warns on opaque VLT IfcDoor', async () => {
+    const ifcText = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('vlt.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj00000000000000001',$,'P',$,$,$,$,$,$);
+#10=IFCWINDOWTYPE('0WinT00000000000000001',$,'DoubleGlazed',$,$,(#20),$,$,$,.WINDOW.,.NOTDEFINED.,$,$);
+#20=IFCPROPERTYSET('0Pset00000000000000001',$,'Pset_DoorWindowGlazingType',$,(#21));
+#21=IFCPROPERTYSINGLEVALUE('VisibleLightTransmittance',$,IFCPOSITIVERATIOMEASURE(0.70),$);
+#30=IFCWINDOW('0Win100000000000000001',$,'W1',$,$,$,$,$,1.2,1.5,.WINDOW.,$,$);
+#31=IFCWINDOW('0Win200000000000000001',$,'W2',$,$,$,$,$,1.2,1.5,.WINDOW.,$,$);
+#32=IFCRELDEFINESBYTYPE('0RelT00000000000000001',$,$,$,(#30,#31),#10);
+#40=IFCPROPERTYSET('0Pset00000000000000002',$,'Pset_DoorWindowGlazingType',$,(#41));
+#41=IFCPROPERTYSINGLEVALUE('VisibleLightTransmittance',$,IFCPOSITIVERATIOMEASURE(0.55),$);
+#42=IFCRELDEFINESBYPROPERTIES('0RelP00000000000000001',$,$,$,(#31),#40);
+#50=IFCPLATE('0Plt100000000000000001',$,'CWPanel',$,$,$,$,$,$);
+#51=IFCPROPERTYSET('0Pset00000000000000003',$,'Pset_DoorWindowGlazingType',$,(#52));
+#52=IFCPROPERTYSINGLEVALUE('VisibleLightTransmittance',$,IFCPOSITIVERATIOMEASURE(0.68),$);
+#53=IFCRELDEFINESBYPROPERTIES('0RelP00000000000000002',$,$,$,(#50),#51);
+#60=IFCDOOR('0Dor100000000000000001',$,'D1',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);
+#61=IFCPROPERTYSET('0Pset00000000000000004',$,'Pset_DoorWindowGlazingType',$,(#62));
+#62=IFCPROPERTYSINGLEVALUE('VisibleLightTransmittance',$,IFCPOSITIVERATIOMEASURE(0.62),$);
+#63=IFCRELDEFINESBYPROPERTIES('0RelP00000000000000003',$,$,$,(#60),#61);
+ENDSEC;
+END-ISO-10303-21;`;
+    const parsed = await parseModel(new TextEncoder().encode(ifcText));
+    const meshes: MeshData[] = [
+      // #30 inherits 0.70 from IfcWindowType (style alpha=0.40 -> 0.60 would be wrong)
+      boxMesh(30, 'IfcWindow', [0, 0, -0.02], [1, 1, 0], [1, 1, 1, 0.4]),
+      // #31 occurrence VLT 0.55 overrides type VLT 0.70
+      boxMesh(31, 'IfcWindow', [2, 0, -0.02], [3, 1, 0], [1, 1, 1, 0.4]),
+      // #50 opaque IfcPlate with VLT 0.68 -> promoted to glazing
+      boxMesh(50, 'IfcPlate', [4, 0, -0.02], [5, 1, 0], [0.7, 0.8, 0.85, 1]),
+      // #60 opaque IfcDoor with VLT 0.62 -> stays opaque + warns
+      boxMesh(60, 'IfcDoor', [6, 0, -0.05], [7, 2, 0], [0.6, 0.4, 0.3, 1]),
+    ];
+
+    const res = exportRadianceFromMeshes(meshes, { latitude: 47.3769, longitude: 8.5417 }, parsed.store);
+    const glassTrans = res.materials.filter((m) => m.primitive === 'glass').map((m) => Number(m.transmittance.toFixed(2))).sort();
+    expect(glassTrans).toEqual([0.55, 0.68, 0.7]);
+    expect(res.stats.glazingTriangleCount).toBe(6); // 3 glazing panels x 2 tris each
+    expect(res.stats.opaqueTriangleCount).toBe(12); // opaque door only
+    expect(res.warnings.some((w) => w.includes('opaque IfcDoor') && w.includes('VLT'))).toBe(true);
+  });
+
+  it('covers raised split-level floors at their own height and warns when workplane reaches the ceiling', () => {
+    const wall = boxMesh(1, 'IfcWall', [0, 0, 0], [10, 3, 0.2], [0.8, 0.8, 0.8, 1]);
+    // Split-level IfcSpace: two closed halves [0..5] floor z=0 and [5..10] floor z=0.3, both 6 m deep, ceiling z=3.
+    const lowerHalf = boxMesh(500, 'IfcSpace', [0, 0, -6], [5, 3, 0], [0.6, 0.8, 1, 0.2]);
+    const raisedHalf = boxMesh(500, 'IfcSpace', [5, 0.3, -6], [10, 3, 0], [0.6, 0.8, 1, 0.2]);
+    // Low-ceiling IfcSpace: 0.6 m high (workplane 0.8 m is above ceiling).
+    const lowSpace = boxMesh(501, 'IfcSpace', [12, 0, -4], [15, 0.6, 0], [0.6, 0.8, 1, 0.2]);
+
+    const res = exportRadianceFromMeshes([wall, lowerHalf, raisedHalf, lowSpace], {
+      latitude: 47.3769,
+      longitude: 8.5417,
+      gridSpacing: 0.5,
+      wallOffset: 0.5,
+      workplaneHeight: 0.8,
+    });
+
+    const splitGrid = res.grids.find((g) => g.spaceId === 500)!;
+    expect(splitGrid.areaM2).toBeCloseTo(60, 1);
+    const lowerPts = splitGrid.points.filter((p) => Math.abs(p.position[2] - 0.8) < 0.01);
+    const raisedPts = splitGrid.points.filter((p) => Math.abs(p.position[2] - 1.1) < 0.01);
+    expect(lowerPts.length).toBeGreaterThanOrEqual(80);
+    expect(raisedPts.length).toBeGreaterThanOrEqual(80);
+    expect(splitGrid.pointCount).toBeGreaterThanOrEqual(170);
+
+    expect(res.warnings.some((w) => w.includes('IfcSpace #501') && w.includes('ceiling'))).toBe(true);
+  });
+
+  it('produces byte-deterministic ZIP bundles and wraps invalid UTF-8 entry errors as RadianceExportError', () => {
+    const wall = boxMesh(1, 'IfcWall', [0, 0, 0], [2, 2, 0.2], [0.8, 0.8, 0.8, 1]);
+    const exported = exportRadianceFromMeshes([wall], { latitude: 47.3769, longitude: 8.5417 });
+    const zip1 = packRadianceBundle(exported);
+    const zip2 = packRadianceBundle(exported);
+    expect(zip1).toEqual(zip2);
+    // Fixed DOS epoch mtime (1980-01-01 00:00:00): local file header mod time/date bytes at offset 10..13.
+    expect(Array.from(zip1.subarray(10, 14))).toEqual([0x00, 0x00, 0x21, 0x00]);
+
+    const badUtf8Zip = zipSync({
+      'materials.rad': new Uint8Array([0xff, 0xfe, 0xfd]),
+      'geometry.rad': new TextEncoder().encode('# empty'),
+      'sky.rad': new TextEncoder().encode('# empty'),
+    });
+    let thrown: unknown;
+    try {
+      parseRadianceBundle(badUtf8Zip);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(RadianceExportError);
+    expect((thrown as RadianceExportError).code).toBe('INVALID_BUNDLE');
+  });
+
+  it.skipIf(!existsSync(WASM_PATH))('exports a real IFC architecture sample to Radiance and reopens cleanly', async () => {
+    const bytes = new Uint8Array(readFileSync(BUILDING_IFC));
+    const result = await exportRadianceFromIfc(bytes, {
+      name: 'building-architecture',
+      latitude: 47.3769,
+      longitude: 8.5417,
+      date: '2026-06-21T12:00:00Z',
+      gridSpacing: 1.0,
+    });
+
+    expect(result.stats.opaqueTriangleCount).toBeGreaterThan(0);
+    expect(result.stats.materialCount).toBeGreaterThan(0);
+    expect(result.stats.spaceCount).toBeGreaterThan(0);
+    expect(result.stats.totalSensorPoints).toBeGreaterThan(0);
+
+    const reopened = parseRadianceBundle(packRadianceBundle(result));
+    expect(reopened.materials.length).toBe(result.stats.materialCount);
+    expect(Object.keys(reopened.grids).length).toBe(result.stats.spaceCount);
+
+    // .ifcZIP input unwraps cleanly before GeometryProcessor.process.
+    const zipped = zipSync({ 'building-architecture.ifc': bytes }, { level: 1 });
+    const zipResult = await exportRadianceFromIfc(zipped, {
+      name: 'building-architecture-zip',
+      latitude: 47.3769,
+      longitude: 8.5417,
+      date: '2026-06-21T12:00:00Z',
+      gridSpacing: 1.0,
+    });
+    expect(zipResult.stats.opaqueTriangleCount).toBe(result.stats.opaqueTriangleCount);
+    expect(zipResult.stats.spaceCount).toBe(result.stats.spaceCount);
+  });
+});

@@ -15,6 +15,7 @@ import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { configureMutationView } from '@/utils/configureMutationView';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import { discoverFilterValues, discoverPropertyAndQuantitySchema, propValueKey } from './filter-schema.js';
+import { cappedKeys } from './filter-schema-effective.js';
 
 const guid = (id: number) => String(id).padStart(22, '0');
 
@@ -204,6 +205,24 @@ test('an edited element outside the sample of 5,000 joins the lists (#15259)', a
   }
   const after = listsOf(store, view).values;
   assert.deepEqual([after.materials.length, after.classifications, after.predefinedTypes], [3, ['Code 0', 'Code 1', 'Common'], ['PARAPET', 'SHEAR', 'SOLIDWALL']]);
+});
+
+test('a class bucket put in another order in place reads the model again (#15259)', async () => {
+  for (const without of [undefined, 'onDemandMaterialMap', 'onDemandClassificationMap'] as const) {
+    const special = [1001, 6199], store = await walls(5_200, { special });
+    if (without) store[without] = new Map(); // the list then samples the buckets as well
+    const view = createModelMutationView(store, 'm'), label = without ?? 'predefined types';
+    const before = listsOf(store, view).values.predefinedTypes;
+    assert.deepEqual(before, ['SOLIDWALL'], label);
+    // @raw-entity-enumeration-ok the test changes the parsed bucket itself
+    const bucket = store.entityIndex.byType.get('IFCWALL')! as number[], sampled = cappedKeys(undefined, store, view, 5_000);
+    const from = bucket.indexOf(special[0]), to = bucket.indexOf(sampled.find((id) => bucket.includes(id))!);
+    [bucket[from], bucket[to]] = [bucket[to], bucket[from]];
+    view.setAttribute(1010, 'Name', 'Renamed');
+    const after = listsOf(store, view);
+    assert.deepEqual(after, scanned(store, view), label);
+    assert.deepEqual(after.values.predefinedTypes, ['SHEAR', 'SOLIDWALL'], label);
+  }
 });
 
 function randomOf(seed: number) {

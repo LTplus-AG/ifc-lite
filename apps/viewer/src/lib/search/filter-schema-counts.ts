@@ -52,14 +52,15 @@ interface ModelCounts {
 const countsByStore = new WeakMap<IfcDataStore, ModelCounts>();
 
 /** The keys and targets of a map, in order: the sample and the order of the lists follow it. */
-function contentOf(map: ReadonlyMap<number, unknown> | undefined): string {
+function contentOf(map: ReadonlyMap<number | string, unknown> | undefined): string {
   let a = 0x811c9dc5, b = 0x9e3779b9;
   const add = (value: number) => {
     a = Math.imul(a ^ value, 0x01000193); a ^= a >>> 15;
     b = Math.imul(b + value, 0x85ebca6b); b ^= b >>> 13;
   };
-  for (const [id, targets] of map ?? []) {
-    add(id);
+  for (const [key, targets] of map ?? []) {
+    if (typeof key === 'number') add(key);
+    else for (let index = 0; index < key.length; index++) add(key.charCodeAt(index));
     if (!Array.isArray(targets)) continue;
     add(-targets.length);
     for (const target of targets) add(target);
@@ -70,11 +71,13 @@ function contentOf(map: ReadonlyMap<number, unknown> | undefined): string {
 /** Everything a read depends on. A host may replace any of it in place. */
 function partsOf(store: IfcDataStore): unknown[] {
   const maps = [store.onDemandPropertyMap, store.onDemandQuantityMap, store.onDemandMaterialMap, store.onDemandClassificationMap];
-  // @raw-entity-enumeration-ok compares the identity of the indexes, reads no entity
-  const indexes = [store.entityIndex.byId, store.entityIndex.byType, store.deferredEntityIndex];
+  // @raw-entity-enumeration-ok compares the indexes, reads no entity
+  const { byId, byType } = store.entityIndex;
   return [
     store.source, store.source.byteLength, store.schemaVersion, store.getEntity, store.entities, store.relationships,
-    store.properties, store.quantities, store.entityIndex, ...indexes, ...maps, ...maps.map(contentOf),
+    store.properties, store.quantities, store.entityIndex, byId, store.deferredEntityIndex, ...maps, ...maps.map(contentOf),
+    // A list without a map of its own samples the buckets of all classes, in their order.
+    byType, contentOf(byType),
   ];
 }
 

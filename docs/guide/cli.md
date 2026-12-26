@@ -474,6 +474,9 @@ ifc-lite export model.ifc --format 3dm --out model.3dm
 # OpenUSD (.usda) — a real Z-up USD stage (whole model; opens in usdview/Blender/Omniverse)
 ifc-lite export model.ifc --format usd --out model.usda
 
+# Phone-ready USDZ (.usdz) — uncompressed 64-byte-aligned Y-up package with textures
+ifc-lite export model.ifc --format usdz --units centimeters --out model.usdz
+
 # CityJSON 2.0 (.city.json) or CityJSONSeq (.city.jsonl) — buildings for city models / GIS,
 # in the model's EPSG CRS when its IfcMapConversion resolves (whole model)
 ifc-lite export model.ifc --format cityjson --out model.city.json
@@ -493,7 +496,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 
 | Flag | Description |
 |------|-------------|
-| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
+| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `usdz`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
 | `--type <T>` | Filter entities by type |
 | `--where <filter>` | Property filter: `PsetName.PropName=Value` |
 | `--storey <name>` | Filter to elements in a storey |
@@ -507,6 +510,7 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--scale <step>` | `cityjson`/`cityjsonseq`: vertex grid in output units (default `0.001`, millimetres) |
 | `--blocks-only` | `cityjson`/`cityjsonseq`: buildings as LoD0/LoD1 only; rooms and elements keep their attributes but no geometry |
 | `--name-by-global-id` | `gltf`/`glb`: make each element one node named by its `GlobalId`, with its mesh parts as children |
+| `--units`, `--up-axis`, `--no-center`, `--no-textures` | `usdz`: output units (`centimeters`/`meters`), vertical axis (`Y`/`Z`), disable origin centering, or omit embedded textures |
 | `--out <file>` | Write to file instead of stdout |
 
 The CityJSON mapping, LoD claims and georeferencing rules are in the

@@ -11,7 +11,7 @@
  */
 
 import { validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
-import { escapeCsvCell } from '@ifc-lite/export';
+import { escapeCsvCell, type UsdzExportOptions } from '@ifc-lite/export';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import type { BimBackend, EntityRef, EntityData, EntityAttributeData, PropertySetData, QuantitySetData } from '../types.js';
 
@@ -45,6 +45,11 @@ export interface ExportDfjsonOptions {
   /** Dragonfly model identifier / display name (defaults to the model name). */
   name?: string;
   /** When set, also trigger a download with this filename. */
+  filename?: string;
+}
+
+export interface ExportUsdzOptions extends UsdzExportOptions {
+  /** When set, also trigger a download of the USDZ archive with this filename. */
   filename?: string;
 }
 
@@ -259,6 +264,23 @@ export class ExportNamespace {
     const content = await this.backend.export.dfjson(options.name);
     if (options.filename) {
       this.backend.export.download(content, options.filename, 'application/json');
+    }
+    return content;
+  }
+
+  /**
+   * Export the model as an uncompressed, 64-byte-aligned USDZ archive ready
+   * for phone viewing (Y-up, centimetres/metres, embedded textures).
+   * Requires a geometry-capable backend.
+   */
+  async usdz(options: ExportUsdzOptions = {}): Promise<Uint8Array> {
+    if (!this.backend.export.usdz) {
+      throw new Error('USDZ export requires a geometry-capable backend; the active backend does not provide it.');
+    }
+    const { filename, ...exportOptions } = options;
+    const content = await this.backend.export.usdz(exportOptions);
+    if (filename) {
+      this.backend.export.download(content, filename, 'model/vnd.usdz+zip');
     }
     return content;
   }

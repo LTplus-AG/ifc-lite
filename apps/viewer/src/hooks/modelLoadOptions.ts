@@ -111,6 +111,8 @@ export interface SiteContextArrival {
   isCurrent(): boolean;
   /** Panel-owned handler when a valid footprint preview yields zero buildings (empty area, underground-only, or 0/N placed in source-heights mode). Return true if handled inline so global load-error UI is not shown. */
   onEmptyFootprintPreview?: (detail: EmptyFootprintPreviewDetail) => boolean;
+  /** Asked before a layer with known gaps goes into the scene. Return true to leave it out: the panel then reports why. */
+  onIncompleteLayer?: (issues: readonly SiteContextIssue[]) => boolean;
 }
 
 /** Federation placement/display options share loader ownership and source handles. */

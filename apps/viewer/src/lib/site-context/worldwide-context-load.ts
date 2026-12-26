@@ -77,8 +77,8 @@ export async function loadWorldwideContext(
       });
       const failures: Refusal[] = [];
       // A measured layer that covers this area stays: a source that is down now is no reason to draw it less exactly.
-      const keepsLayer = () => isKeptLayer(store().siteContextModels.get(store().siteContextCategories[layer.kind]?.modelId ?? '')?.worldwideAnchor,
-        modelId, declaration, radius);
+      const loadedLayer = () => store().siteContextModels.get(store().siteContextCategories[layer.kind]?.modelId ?? '');
+      const keepsLayer = () => isKeptLayer(loadedLayer()?.worldwideAnchor, modelId, declaration, radius);
       if (layer.approximatePreview && keepsLayer()) failures.push(featureRefusal('site.detailedKept'));
       else for (const choice of layer.fallback ? [layer, layer.fallback] : [layer]) {
         let failure: Refusal | null = null;
@@ -92,6 +92,13 @@ export async function loadWorldwideContext(
             siteContextArrival: {
               run, anchorModelId: modelId, isCurrent, wholeCategory: true,
               worldwideAnchor: { modelId, declaration, radius, approximate: choice.approximatePreview === true, ...(failures.length ? { standsIn: true } : {}) },
+              // A source that stops partway is no reason to replace a complete layer by a part of it.
+              onIncompleteLayer: gaps => {
+                if (!isCurrent() || !loadedLayer()?.complete || !keepsLayer()) return false;
+                if (gaps[0]) failures.push({ reason: gaps[0].message });
+                failure = featureRefusal('site.completeKept');
+                return true;
+              },
               ...(isFootprintChoice
                 ? {
                   onEmptyFootprintPreview: (detail) => {
@@ -189,7 +196,7 @@ export async function loadWorldwideContext(
       if (isCurrent()) store().setSiteContextCategory(run, layer.kind, {
         status: 'error', issues: [viewerIssue('site-context-load-failed', 'error', ...failures),
           // The layer that stays in the scene keeps its known gaps.
-          ...store().siteContextModels.get(store().siteContextCategories[layer.kind]?.modelId ?? '')?.issues ?? []],
+          ...loadedLayer()?.issues ?? []],
       });
     }
     if (includePlan && isCurrent()) {

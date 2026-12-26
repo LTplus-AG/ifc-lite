@@ -107,6 +107,8 @@ class Loader {
   finished = 0;
   /** What every source remarks about its own data. */
   issues: SiteContextIssue[] = [];
+  /** What the next buildings lack: they arrive incomplete. */
+  gap: string | null = null;
   /** The credit of every loaded layer, in place of a made-up one. */
   credit: { datasetId: string; text: string } | null = null;
   private readonly downloads = new Map<Kind, Deferred<void>>();
@@ -133,8 +135,12 @@ class Loader {
         options.onError?.(failure.message);
         return null;
       }
-      arriveInScene(id, kind, options.siteContextArrival, this.issues,
-        [{ ...this.credit ?? { datasetId: source.provider, text: `Loaded from ${source.provider}` }, licence: 'Test', termsUrl: 'https://example.com/', restrictions: [], termsVerifiedOn: null }]);
+      const gap = kind === 'buildings' ? this.gap : null;
+      if (gap) this.gap = null;
+      const issues: SiteContextIssue[] = gap ? [{ code: 'gap', severity: 'warning', message: gap }, ...this.issues] : this.issues;
+      if (gap && options.siteContextArrival?.onIncompleteLayer?.(issues)) return null;
+      arriveInScene(id, kind, options.siteContextArrival, issues,
+        [{ ...this.credit ?? { datasetId: source.provider, text: `Loaded from ${source.provider}` }, licence: 'Test', termsUrl: 'https://example.com/', restrictions: [], termsVerifiedOn: null }], !gap);
       this.arrived.push(id);
       await this.next(this.arrivals, kind)?.promise;
       return id;
@@ -435,6 +441,29 @@ test('a measured layer is not replaced by the approximate source while its own s
   await loadAll(root);
   assert.ok(says(root, 'siteContext.worldwide.standsIn'));
   assert.equal(root.textContent?.includes(standIn('siteContext.source.buildingsWorldwide')), false, 'the source in the scene is not named a second time');
+  expectSceneMatchesCategories();
+});
+
+test('a complete measured layer is not replaced by an incomplete load of the same area (#15339)', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  await choose(root, 200);
+  await loadAll(root);
+  loader.gap = 'HTTP 503 on page 3';
+  await loadAll(root);
+  assert.deepEqual(loader.calls.map(call => call.provider), Array(4).fill('ign-france'), 'the approximate source is not asked');
+  assert.deepEqual(scene().sort(), ['buildings-2', 'project', 'terrain-3']);
+  assert.match(issuesListed(root).at(-1)?.join(' ') ?? '', /complete detailed layer already loaded stays.*HTTP 503 on page 3|HTTP 503 on page 3.*complete detailed layer already loaded stays/);
+  expectSceneMatchesCategories();
+
+  // A wider area is not covered by the layer in the scene: part of it is better than nothing.
+  await choose(root, 300);
+  loader.gap = 'HTTP 503 on page 4';
+  await loadAll(root);
+  assert.deepEqual(scene().sort(), ['buildings-6', 'project', 'terrain-5']);
+  // An incomplete layer has nothing to protect: the next load replaces it, complete or not.
+  loader.gap = 'HTTP 503 on page 5';
+  await loadAll(root);
+  assert.deepEqual(scene().sort(), ['buildings-8', 'project', 'terrain-7']);
   expectSceneMatchesCategories();
 });
 

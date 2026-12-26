@@ -61,7 +61,9 @@ async function openPanels(page: Page): Promise<void> {
     state.showWorkspacePanel('clash');
     state.setSidebarActivePanel('clash');
   });
-  await expect(page.locator('[data-charts-panel]').first()).toBeVisible();
+  // #15338: cold Vite can still be loading both panels after 5 s. Give the
+  // initial mount the same budget as the first chart after reload (#14597).
+  await expect(page.locator('[data-charts-panel]').first()).toBeVisible({ timeout: 60_000 });
 }
 
 type RunSettings = { mode: 'hard' | 'clearance'; reportTouch: boolean; clearance?: number };

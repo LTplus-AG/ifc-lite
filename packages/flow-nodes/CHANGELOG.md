@@ -1,5 +1,19 @@
 # @ifc-lite/flow-nodes
 
+## 0.17.1
+
+### Patch Changes
+
+- [#15383](https://github.com/LTplus-AG/ifc-lite/pull/15383) [`397d063`](https://github.com/LTplus-AG/ifc-lite/commit/397d0635aa38077159e60a9acbc0c363edc6f722) Thanks [@louistrue](https://github.com/louistrue)! - Preserve redacted structured refusals across `sendBcfWrite` and multi-row `bcf.createTopic` failures, scrub colliding journal metadata on settlement fallback, summarize remote BCF failures safely by status and host, and localize Flow BCF write refusals and outbox failure causes across all five viewer languages.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`b6d413a`](https://github.com/LTplus-AG/ifc-lite/commit/b6d413ac6a7c4222abfb74ca6b1f5813276a0f39), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`6ef634e`](https://github.com/LTplus-AG/ifc-lite/commit/6ef634eae6d44c1caa7d9b2e8cef741e9223cad1), [`3cfe0c5`](https://github.com/LTplus-AG/ifc-lite/commit/3cfe0c5d96272b089541044d1886e7db72e19f72), [`5680b61`](https://github.com/LTplus-AG/ifc-lite/commit/5680b61237effa2792d59e8c5a05fa7e665b3f02), [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff), [`db36709`](https://github.com/LTplus-AG/ifc-lite/commit/db3670920185eef734be2366c3db340698a3f1f8), [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d), [`2f6ea40`](https://github.com/LTplus-AG/ifc-lite/commit/2f6ea40b795a413bb606a71497b477c5200bff07), [`084ad84`](https://github.com/LTplus-AG/ifc-lite/commit/084ad844fcf94142d7bd1db7fb1278f5df629553)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/mutations@6.1.0
+  - @ifc-lite/export@11.1.0
+  - @ifc-lite/query@3.1.1
+  - @ifc-lite/sdk@13.3.0
+  - @ifc-lite/ids@5.1.1
+  - @ifc-lite/ids-authoring@0.4.7
+
 ## 0.17.0
 
 ### Minor Changes

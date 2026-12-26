@@ -1396,7 +1396,7 @@ jobs:
     # A changed Playwright spec may add two viewer builds and two scoped
     # browser runs (#6267); the oracle step's own timeout below is the bound
     # that applies to each case, this is the ceiling over all of them.
-    timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 90 || 45 }}
+    timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 90 || 60 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1557,7 +1557,9 @@ jobs:
         # changes both keeps the wheel builds' 85 minutes (which also covers
         # the <= ~36-minute browser path); the browser path gets 40.
         # Rust can rebuild multiple feature targets before and after the revert (#11734).
-        timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 85 || steps.browser.outputs.needed == 'true' && 40 || needs.changes.outputs.rust == 'true' && 30 || 18 }}
+        # Tests in both CSG gate features need six cold geometry builds, ~36 minutes
+        # (#15362, #15376). Rust comes before the browser path, so a PR with both gets 50.
+        timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 85 || needs.changes.outputs.rust == 'true' && 50 || steps.browser.outputs.needed == 'true' && 40 || 18 }}
         env:
           # Type-only viewer changes compile the same test program as the Typecheck lane.
           NODE_OPTIONS: --max-old-space-size=8192

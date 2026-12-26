@@ -67,7 +67,13 @@ impl BaseSets<'_, '_> {
     /// `readPropertySets(store, id, view)` and the predefined sets beside them.
     pub(super) fn read_live(&mut self, o: &Overlay, id: u32) -> Live {
         let Some((ty, attrs)) = self.live(o, id) else { return Live::default() };
-        let (own, related) = self.property_sets_of(o, id, &ty, &attrs);
+        let (own, relations) = self.property_set_attachments(o, id, &ty, &attrs);
+        let mut related = Vec::new();
+        for (set, _) in relations {
+            if !related.contains(&set) {
+                related.push(set);
+            }
+        }
         let psets = if is_type_class(&ty) { self.type_sets(o, &own, &related) } else { self.psets_from_ids(o, &related) };
         let mut predefined = Vec::new();
         for pid in own.iter().chain(related.iter().filter(|p| !own.contains(p))) {
@@ -76,7 +82,7 @@ impl BaseSets<'_, '_> {
         Live { revision: o.entity_revision, psets, predefined }
     }
 
-    fn property_sets_of(&mut self, o: &Overlay, id: u32, ty: &str, attrs: &[JsVal]) -> (Vec<u32>, Vec<u32>) {
+    fn property_set_attachments(&mut self, o: &Overlay, id: u32, ty: &str, attrs: &[JsVal]) -> (Vec<u32>, Vec<(u32, u32)>) {
         let mut own: Vec<u32> = Vec::new();
         if is_type_class(ty) {
             for pid in refs(attrs.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index())) {
@@ -85,23 +91,20 @@ impl BaseSets<'_, '_> {
                 }
             }
         }
-        let mut related: Vec<u32> = Vec::new();
+        let mut related = Vec::new();
         for rel in self.property_relations(o, id) {
             let defs = self.live(o, rel).map(|(_, a)| refs(a.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())));
-            for pid in defs.unwrap_or_default() {
-                if !related.contains(&pid) {
-                    related.push(pid);
-                }
-            }
+            related.extend(defs.unwrap_or_default().into_iter().map(|set| (set, rel)));
         }
         (own, related)
     }
 
-    /// Explicit empty file sets this owner names at the moment a journal row deletes them.
-    pub(crate) fn empty_source_psets(&mut self, o: &Overlay, owner: u32, name: &str) -> Vec<u32> {
+    /// Attachments to explicit empty source sets at the moment a journal row deletes them.
+    pub(crate) fn empty_source_pset_attachments(&mut self, o: &Overlay, owner: u32, name: &str) -> Vec<(u32, Option<u32>)> {
         let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
-        let (own, related) = self.property_sets_of(o, owner, &ty, &attrs);
-        own.into_iter().chain(related).filter(|&set| {
+        let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
+        let occurrences = related.into_iter().map(|(set, rel)| (set, Some(rel)));
+        own.into_iter().map(|set| (set, None)).chain(occurrences).filter(|&(set, _)| {
             self.src.line(set).is_some_and(|line| super::super::readers::has_empty_source_members(&line, "IFCPROPERTYSET", HAS_PROPERTIES_SLOT))
                 && self.live(o, set).is_some_and(|(ty, attrs)| {
                     ty == "IFCPROPERTYSET" && attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str) == Some(name)
@@ -134,7 +137,8 @@ impl BaseSets<'_, '_> {
         candidates.sort_by_key(|&id| (self.src.span(id).map_or(usize::MAX, |(start, _)| start), id));
         let related = slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index();
         candidates.retain(|&id| {
-            self.live(o, id).is_some_and(|(ty, a)| ty == PROPERTY_RELATION && refs(a.get(related)).contains(&subject))
+            !o.pending_creates.contains(&id)
+                && self.live(o, id).is_some_and(|(ty, a)| ty == PROPERTY_RELATION && refs(a.get(related)).contains(&subject))
         });
         candidates
     }

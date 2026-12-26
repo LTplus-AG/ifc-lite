@@ -128,6 +128,19 @@
    "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43));",
    "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#10,#11),#41);",
    "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('A'),$);"
+  ],
+  "property shared through a typed definition list": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),IFCPROPERTYSETDEFINITIONSET((#31,#41)));",
+   "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#31),$,$,$,.STANDARD.);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Q',$,());"
+  ],
+  "property occurrence with another owner": [
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10),#31);",
+   "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,());",
+   "#42=IFCRELDEFINESBYPROPERTIES('1A00000000000000000042',$,$,$,(#60),#41);",
+   "#60=IFCWALL('1A00000000000000000060',$,'Other wall',$,$,$,$,$);"
   ]
  },
  "cases": [
@@ -937,6 +950,180 @@
    "keepRecords": [
     "#41=",
     "#42="
+   ]
+  },
+  {
+   "name": "an explicit empty member edit keeps the empty namesake beside a filled set",
+   "source": "property mixed occurrence",
+   "edits": [
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 31,
+     "attributeName": "@4",
+     "newValue": []
+    },
+    {
+     "entityId": 10,
+     "psetName": "P",
+     "type": "UPDATE_PROPERTY",
+     "propName": "Reference",
+     "newValue": "B",
+     "valueType": 0
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "IFCLABEL('B')"
+   ],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#31=",
+    "#32="
+   ]
+  },
+  {
+   "name": "deleting the type attachment preserves the occurrence typed definition list",
+   "source": "property shared through a typed definition list",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [
+    "empty",
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#31=",
+    "#32=",
+    "#41="
+   ]
+  },
+  {
+   "name": "a native relationship created after deletion attaches the other empty set",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#41=",
+    "#42=",
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a native relationship created before deletion detaches from the edited wall",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#41=",
+    "#42="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a new relationship reattaches the same empty set after deletion",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [],
+   "keepRecords": [
+    "#31=",
+    "#61="
+   ],
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#31"
+     ]
+    }
    ]
   }
  ]

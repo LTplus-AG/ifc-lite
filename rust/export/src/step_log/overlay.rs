@@ -71,7 +71,8 @@ pub(crate) struct Overlay {
     pub(crate) props: HashMap<(u32, String, String), PropMut>,
     pub(crate) new_psets: HashMap<u32, Vec<PSet>>,
     pub(crate) deleted_psets: HashSet<(u32, String)>,
-    pub(crate) deleted_empty_psets: HashMap<u32, HashSet<u32>>,
+    /// Owner -> (source set, defining relation; none for a direct type attachment).
+    pub(crate) deleted_empty_pset_attachments: HashMap<u32, HashSet<(u32, Option<u32>)>>,
     pub(crate) empty_only_pset_deletions: HashSet<(u32, String)>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
@@ -87,6 +88,8 @@ pub(crate) struct Overlay {
     pub(crate) history: Vec<Touched>,
     /// Created entities, in `newEntities` (insertion) order.
     pub(crate) new_entities: Vec<super::wire::LogNewEntity>,
+    /// Restored bodies whose creation rows have yet to take effect in replay.
+    pub(crate) pending_creates: HashSet<u32>,
     pub(crate) tombstones: HashSet<u32>,
     /// Positional edits per entity, slot order as `Map.set` leaves it.
     pub(crate) positional: HashMap<u32, Vec<(usize, Value)>>,
@@ -322,16 +325,16 @@ impl Overlay {
                 self.prop_keys.remove(&e);
             }
         }
-        let empty_sets = base.empty_source_psets(self, e, set);
+        let empty_attachments = base.empty_source_pset_attachments(self, e, set);
         let base_sets: Vec<_> = base.psets(self, e).into_iter().filter(|pset| pset.name == set).collect();
         let name_key = (e, set.to_string());
-        if !empty_sets.is_empty() && base_sets.is_empty() {
+        if !empty_attachments.is_empty() && base_sets.is_empty() {
             self.empty_only_pset_deletions.insert(name_key.clone());
         } else {
             self.empty_only_pset_deletions.remove(&name_key);
         }
-        if !empty_sets.is_empty() {
-            self.deleted_empty_psets.entry(e).or_default().extend(empty_sets);
+        if !empty_attachments.is_empty() {
+            self.deleted_empty_pset_attachments.entry(e).or_default().extend(empty_attachments);
         }
         if !base_sets.is_empty() {
             self.deleted_psets.insert(name_key);

@@ -640,6 +640,8 @@ fn empty_source_set_ownership_15105() {
         keep_records: Vec<String>,
         #[serde(default)]
         isolated_occurrence: bool,
+        #[serde(default)]
+        new_entities: Vec<serde_json::Value>,
     }
     #[derive(Deserialize)]
     struct EmptySetFixture {
@@ -649,6 +651,7 @@ fn empty_source_set_ownership_15105() {
         cases: Vec<EmptySetCase>,
     }
     fn references(slot: &str) -> impl Iterator<Item = &str> {
+        let slot = slot.strip_prefix("IFCPROPERTYSETDEFINITIONSET").unwrap_or(slot);
         slot.trim_matches(['(', ')']).split(',').map(str::trim).filter(|part| part.starts_with('#'))
     }
     let fixture: EmptySetFixture =
@@ -663,7 +666,7 @@ fn empty_source_set_ownership_15105() {
             edit["modelId"] = "model".into();
             edit
         }).collect();
-        let log = MutationLog::from_json(&serde_json::json!({"modelId":"model","mutations": edits}).to_string())
+        let log = MutationLog::from_json(&serde_json::json!({"modelId":"model","mutations":edits,"newEntities":case.new_entities}).to_string())
             .expect("set edit log parses");
         let (text, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export succeeds");
         let rows: BTreeMap<_, _> = text.lines().filter_map(|line| {

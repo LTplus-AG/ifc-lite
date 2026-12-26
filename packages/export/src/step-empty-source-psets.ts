@@ -20,7 +20,7 @@ const DEFINITIONS = 5;
 
 interface RecordSlots { type: string; slots: string[] }
 export interface EmptyPropertySetDeletions {
-  ids: Map<number, Set<number>>;
+  attachments: Map<number, Map<number | undefined, Set<number>>>;
   emptyOnly: Map<number, Set<string>>;
 }
 
@@ -44,21 +44,27 @@ function stepName(slot: string | undefined): string | null {
 }
 
 /** Replay native ownership and member-slot changes just for the owners with a
- * name-wide delete. The source set is identified before any later native edit. */
+ * name-wide delete. Capture the source attachments that exist at the delete row. */
 export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mutation[]): EmptyPropertySetDeletions {
-  const result: EmptyPropertySetDeletions = { ids: new Map(), emptyOnly: new Map() };
+  const result: EmptyPropertySetDeletions = { attachments: new Map(), emptyOnly: new Map() };
   if (!mutations.some(row => !row.undone && deletionName(row) !== undefined)) return result;
   const active = recordsInEffect(mutations);
   const related = new Map<number, Set<number>>();
   for (const row of active) if (deletionName(row) !== undefined && !related.has(row.entityId)) related.set(row.entityId, new Set());
 
   const made = new Map((ctx.mutationView?.getNewEntities?.() ?? []).map(entity => [entity.expressId, entity]));
+  const pending = new Map<number, string>();
+  for (const row of active) {
+    if (row.type === 'CREATE_ENTITY' && made.get(row.entityId)?.creationId === row.id) pending.set(row.entityId, row.id);
+  }
   const changed = new Map<number, RecordSlots>();
   function read(id: number): RecordSlots | undefined {
     const existing = changed.get(id);
     if (existing) return existing;
     const authored = made.get(id);
-    if (authored) return { type: authored.type.toUpperCase(), slots: authored.attributes.map(value => serializeStepValue(value)) };
+    if (authored && !pending.has(id)) {
+      return { type: authored.type.toUpperCase(), slots: authored.attributes.map(value => serializeStepValue(value)) };
+    }
     const source = entityLineText(ctx, id);
     const record = source === null ? null : readStepSlots(source);
     return record ? { type: record.type, slots: [...record.slots] } : undefined;
@@ -68,34 +74,55 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     const relation = readRelation(entityLineText(ctx, id));
     for (const owner of relation?.related ?? []) related.get(owner)?.add(id);
   }
+  function attachCreatedRelation(id: number): void {
+    const record = read(id);
+    if (record?.type !== RELATION) return;
+    for (const owner of slotReferences(record.slots[MEMBERS])) related.get(owner)?.add(id);
+  }
+  // Legacy restored bodies without a creation row are present at the start.
   for (const [id, entity] of made) {
-    if (entity.type.toUpperCase() !== RELATION) continue;
-    for (const owner of slotReferences(read(id)?.slots[MEMBERS])) related.get(owner)?.add(id);
+    if (!pending.has(id) && entity.type.toUpperCase() === RELATION) attachCreatedRelation(id);
   }
 
   const fileEmpty = new Map<number, boolean>();
   for (const row of active) {
     const id = row.entityId;
+    if (row.type === 'CREATE_ENTITY' && pending.get(id) === row.id) {
+      pending.delete(id);
+      attachCreatedRelation(id);
+      continue;
+    }
     const name = deletionName(row);
     if (name !== undefined) {
       const owner = read(id);
       if (owner?.type === '') continue;
-      const candidates = new Set(isTypeClass(owner?.type ?? '') ? slotReferences(owner?.slots[DEFINITIONS]) : []);
-      for (const rel of related.get(id) ?? []) {
-        for (const setId of slotReferences(read(rel)?.slots[DEFINITIONS])) candidates.add(setId);
-      }
+      const candidates = new Map<number, Set<number | undefined>>();
+      const add = (setIds: number[], rel?: number) => {
+        for (const setId of setIds) {
+          const relations = candidates.get(setId) ?? new Set<number | undefined>();
+          relations.add(rel);
+          candidates.set(setId, relations);
+        }
+      };
+      if (isTypeClass(owner?.type ?? '')) add(slotReferences(owner?.slots[DEFINITIONS]));
+      for (const rel of related.get(id) ?? []) add(slotReferences(read(rel)?.slots[DEFINITIONS]), rel);
+
       const emptyOnly = result.emptyOnly.get(id) ?? new Set<string>();
-      const ids = result.ids.get(id) ?? new Set<number>();
+      const attachments = result.attachments.get(id) ?? new Map<number | undefined, Set<number>>();
       let empty = false;
       let other = false;
-      for (const setId of candidates) {
+      for (const [setId, relations] of candidates) {
         const set = read(setId);
         if (set?.type !== PROPERTY_SET || stepName(set.slots[NAME]) !== name) continue;
         const sourceEmpty = fileEmpty.get(setId) ?? hasEmptySourceMembers(ctx, setId, PROPERTY_SET);
         fileEmpty.set(setId, sourceEmpty);
         const members = unwrapReferenceListSlot(set.slots[MEMBERS] ?? '');
         if (sourceEmpty && members && withoutComments(members.body).trim() === '') {
-          ids.add(setId);
+          for (const rel of relations) {
+            const sets = attachments.get(rel) ?? new Set<number>();
+            sets.add(setId);
+            attachments.set(rel, sets);
+          }
           empty = true;
         } else {
           other = true;
@@ -104,7 +131,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       if (empty && !other) emptyOnly.add(name);
       else emptyOnly.delete(name);
       result.emptyOnly.set(id, emptyOnly);
-      result.ids.set(id, ids);
+      result.attachments.set(id, attachments);
       continue;
     }
 

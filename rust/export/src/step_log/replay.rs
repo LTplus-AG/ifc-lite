@@ -169,11 +169,12 @@ pub(crate) fn replay(
             m.entity_id
         )));
     }
-    let skipped_creates: HashSet<u32> =
+    let creation_ids: HashSet<u32> =
         log.active_mutations().filter(|m| m.kind == MutationKind::CreateEntity).map(|m| m.entity_id).collect();
+    o.pending_creates.clone_from(&creation_ids);
     for m in log.active_mutations() {
         let e = m.entity_id;
-        if m.kind != MutationKind::CreateEntity && skipped_creates.contains(&e) && !o.is_created(e) {
+        if m.kind != MutationKind::CreateEntity && creation_ids.contains(&e) && !o.is_created(e) {
             continue;
         }
         let set = m.pset_name.as_deref().filter(|s| !s.is_empty());
@@ -250,9 +251,13 @@ pub(crate) fn replay(
                 }
                 o.set_retype(e, trimmed.to_string(), m.predefined_type.clone());
             }
-            // Restored from `newEntities` before the loop; one without a
-            // payload was refused there.
-            MutationKind::CreateEntity => {}
+            MutationKind::CreateEntity => {
+                // The payload was restored for references and write order. Its
+                // relationships start affecting set ownership at this row.
+                if o.pending_creates.remove(&e) {
+                    o.entity_revision += 1;
+                }
+            }
             MutationKind::DeleteEntity => o.delete_entity(e),
             // Refused before the loop.
             MutationKind::Unknown => {}

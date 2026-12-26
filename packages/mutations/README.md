@@ -203,8 +203,9 @@ view) **before** calling `importMutations`:
 Native `createEntity()` records carry `creationId`, matching their original
 `CREATE_ENTITY` mutation UUID. This is provenance metadata, not an IFC
 attribute. Preserve the original token when cloning an original record for
-undo or recovery. A tokenless replacement body cannot borrow an old journal
-entry as identity, even if its express ID and fields match.
+undo or recovery. Importing a journal with a matching token retains the
+creation row in its original order. A tokenless replacement body cannot
+borrow an old journal entry as identity, even if its express ID and fields match.
 
 ```typescript
 const json = view.exportMutations();

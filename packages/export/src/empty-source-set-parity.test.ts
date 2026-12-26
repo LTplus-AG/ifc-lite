@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
-import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
+import { MutablePropertyView, type Mutation, type NewEntity } from '@ifc-lite/mutations';
 import { readStepSlots } from './step-argument-parser.js';
 import { StepExporter } from './step-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
@@ -15,22 +15,47 @@ const fixture: {
   footer: string[];
   sources: Record<string, string[]>;
   cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; keepGuids: string[]; keepRecords?: string[];
-    noPropertyBase?: boolean; isolatedOccurrence?: boolean }[];
+    noPropertyBase?: boolean; isolatedOccurrence?: boolean; newEntities?: NewEntity[] }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
 
 const refs = (slot: string) => Array.from(slot.matchAll(/#\d+/g), match => match[0]);
 
 describe('empty source set ownership (#15105)', () => {
-  for (const test of fixture.cases) {
-    it(test.name, async () => {
+  const cases = fixture.cases.flatMap(test => test.newEntities
+    ? [{ test, reopen: false }, { test, reopen: true }]
+    : [{ test, reopen: false }]);
+  for (const { test, reopen } of cases) {
+    it(reopen ? `${test.name} (reopened)` : test.name, async () => {
       const input = [...fixture.header, ...fixture.sources[test.source], ...fixture.footer].join('\n');
       const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
-      const view = new MutablePropertyView(null, 'model');
-      if (!test.noPropertyBase) view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
-      view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+      function makeView(): MutablePropertyView {
+        const view = new MutablePropertyView(null, 'model');
+        if (!test.noPropertyBase) view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
+        view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+        return view;
+      }
+      const view = makeView();
       const mutations = test.edits.map((edit, timestamp) => ({ id: String(timestamp), timestamp, modelId: 'model', ...edit }));
-      view.importMutations(JSON.stringify({ modelId: 'model', mutations }));
-      const text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4' }).content);
+      if (test.newEntities) {
+        const sourceMax = Math.max(...store.entityIndex.byId.keys());
+        view.setExpressIdWatermark(sourceMax);
+      }
+      let from = 0;
+      for (const [index, row] of mutations.entries()) {
+        if (row.type !== 'CREATE_ENTITY') continue;
+        const entity = test.newEntities?.find(body => body.expressId === row.entityId);
+        if (!entity) throw new Error(`No fixture payload for entity #${row.entityId}`);
+        view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from, index) }));
+        expect(view.createEntity(entity.type, entity.attributes).expressId).toBe(entity.expressId);
+        from = index + 1;
+      }
+      view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from) }));
+      const savedView = reopen ? makeView() : view;
+      if (reopen) {
+        for (const entity of view.getNewEntities()) savedView.restoreNewEntity(entity);
+        savedView.importMutations(view.exportMutations());
+      }
+      const text = new TextDecoder().decode(new StepExporter(store, savedView).export({ schema: 'IFC4' }).content);
 
       const rows = new Map(text.split('\n').flatMap(line => {
         const id = /^#\d+/.exec(line)?.[0];

@@ -14,7 +14,7 @@ import { collectDetachedSets, retainDetachedReferences } from './step-detached-s
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
-import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, hasEmptySourceMembers } from './step-property-set-readers.js';
+import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, remainsEmptySourcePropertySet } from './step-property-set-readers.js';
 import { SharedSetDetachments, retainReusedSourceMembers, noteSourceSet, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceMember, type SourceSetMap } from './step-pset-copy-on-write.js';
 import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
@@ -22,7 +22,6 @@ import { overlayPropertyBase } from './step-overlay-property-base.js'; import { 
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
-import { attributeEdit } from './step-native-set-record.js';
 import type { EmptyPropertySetDeletions } from './step-empty-source-psets.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
@@ -132,9 +131,9 @@ export function collectPropertyAndQuantitySetMutations(
         pass.modifications.recordWithheld(entityId, 'property-set');
       }
     };
-    const deletedEmptyIds = groups.emptyDeletions.ids.get(entityId);
+    const deletedAttachments = groups.emptyDeletions.attachments.get(entityId);
     const collect = (setId: number, relId?: number) => {
-      if (deletedEmptyIds?.has(setId)) {
+      if (deletedAttachments?.get(relId)?.has(setId)) {
         detach(setId, relId);
         if (relId === undefined) removedEmptyTypeIds.add(setId);
         return;
@@ -143,8 +142,7 @@ export function collectPropertyAndQuantitySetMutations(
       if (!name) return;
       if (relId !== undefined) relDefinedPsetNames.add(name);
       if (!psetNames.has(name)) return;
-      const empty = attributeEdit(mutationView, setId, 4, 'HasProperties') === undefined && hasEmptySourceMembers(ctx, setId, 'IFCPROPERTYSET');
-      if (empty) {
+      if (remainsEmptySourcePropertySet(ctx, setId)) {
         emptyOffers.push([name, setId, relId]);
       } else {
         sourceSetOffers.push([name, setId, relId]);

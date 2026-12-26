@@ -284,7 +284,7 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
     try {
       // Partial batch: A fails (no STEP data), B fails (IFCX throw + refused schedule), C succeeds.
       useViewerStore.setState({
-        models: new Map([['A', modelA], ['B', modelB], ['C', modelC]]),
+        models: new Map<string, FederatedModel>([['A', modelA], ['B', modelB], ['C', modelC]]),
         mutationViews: new Map([['A', edit('A')], ['B', edit('B')], ['C', edit('C')]]),
         mutationVersion: 1,
         scheduleData,
@@ -301,7 +301,7 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
 
       // Zero-file batch: A fails (no STEP data), B fails (IFCX throw + refused schedule), no C.
       useViewerStore.setState({
-        models: new Map([['A', modelA], ['B', modelB]]),
+        models: new Map<string, FederatedModel>([['A', modelA], ['B', modelB]]),
         mutationViews: new Map([['A', edit('A')], ['B', edit('B')]]),
         mutationVersion: 2,
         scheduleData,
@@ -316,7 +316,7 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
 
       // Single failing B alone: skipReason already carries scheduleRefused, so leftOutNote must not duplicate it.
       useViewerStore.setState({
-        models: new Map([['B', modelB]]),
+        models: new Map<string, FederatedModel>([['B', modelB]]),
         mutationViews: new Map([['B', edit('B')]]),
         mutationVersion: 3,
         scheduleData,

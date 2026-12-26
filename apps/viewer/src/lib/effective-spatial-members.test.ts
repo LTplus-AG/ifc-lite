@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveSpatialMemberIds, IfcParser } from '@ifc-lite/parser';
+import { EMPTY_SOURCE_BYTES, effectiveSpatialMemberIds, IfcParser } from '@ifc-lite/parser';
 import {
   FIXTURE_MODEL,
   FIXTURE_REL_CONNECTS_B_C,
@@ -69,7 +69,7 @@ describe('effective spatial members (#5249)', () => {
     assert.deepEqual([...readable.supersededSourceIds], orderedIds);
     assert.deepEqual(effectiveSpatialMembers(store, view, FIXTURE_STOREY_1), [FIXTURE_WALL_A, FIXTURE_WALL_B, FIXTURE_WALL_C]);
 
-    const opaque = effectiveMutationRelationships({ ...store, source: new Uint8Array() }, view);
+    const opaque = effectiveMutationRelationships({ ...store, source: EMPTY_SOURCE_BYTES }, view);
     assert.deepEqual(opaque.relationships, []);
     assert.deepEqual([...opaque.supersededSourceIds], orderedIds);
 

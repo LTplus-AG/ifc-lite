@@ -42,7 +42,9 @@ describe('plane-angle unit shared vectors', () => {
       const source = encode(vector);
       const store = await parse(source);
       const displayed = extractProjectUnits(source, store.entityIndex).unitForMeasure('IfcPlaneAngleMeasure');
-      expect((displayed?.siScale ?? NaN) / vector.radians).toBeCloseTo(1, 12);
+      // Geometry has to assume a scale for an unknown prefix; a label names no unit instead (#15057).
+      if (vector.unknownPrefix !== undefined) expect(displayed).toBeNull();
+      else expect((displayed?.siScale ?? NaN) / vector.radians).toBeCloseTo(1, 12);
 
       const extractor = new EntityExtractor(source);
       const degrees = projectPlaneAngleUnitToDegrees([1], (id) => {

@@ -37,7 +37,42 @@ let activeCommand = '';
 /** True when --debug was passed (stack traces on error). */
 let debugFlag = false;
 
+const GIT_HEX_OR_DOT_RE = /^(?:\.|[0-9a-fA-F]{7,64})$/;
+const GIT_MODE_OR_DOT_RE = /^(?:\.|[0-7]{6})$/;
+
 async function main(): Promise<void> {
+  // Recognize Git's fixed-arity external diff invocation on the raw argv BEFORE
+  // global verbosity/--help/--version/--out handling so a tracked file named
+  // like an option (e.g. `--out=x.ifc`, `--help`, `--version`) is never parsed
+  // as a CLI flag.
+  const rawArgv = process.argv.slice(2);
+  if (rawArgv[0] === 'git-merge' && rawArgv.length === 6 && /^\d+$/.test(rawArgv[4])) {
+    activeCommand = 'git-merge';
+    routeConsoleDiagnosticsToStderr();
+    await (await import('./commands/git-merge.js')).gitMergeCommand(rawArgv.slice(1));
+    return;
+  }
+  if (
+    rawArgv[0] === 'git-diff' &&
+    (
+      (
+        rawArgv.length === 2 &&
+        Boolean(process.env.GIT_DIFF_PATH_COUNTER)
+      ) ||
+      (
+        (rawArgv.length === 8 || rawArgv.length === 10) &&
+        GIT_HEX_OR_DOT_RE.test(rawArgv[3]) &&
+        GIT_MODE_OR_DOT_RE.test(rawArgv[4]) &&
+        GIT_HEX_OR_DOT_RE.test(rawArgv[6]) &&
+        GIT_MODE_OR_DOT_RE.test(rawArgv[7])
+      )
+    )
+  ) {
+    activeCommand = 'git-diff';
+    await (await import('./commands/git-diff.js')).gitDiffCommand(rawArgv.slice(1));
+    return;
+  }
+
   // Global verbosity flags are parsed and STRIPPED before dispatch so a
   // command's positional-argument scan never mistakes them for a file path.
   const verbosity = parseVerbosity(process.argv.slice(2));
@@ -125,7 +160,7 @@ async function main(): Promise<void> {
       await (await import('./commands/props.js')).propsCommand(commandArgs);
       break;
     case 'export':
-      await (await import('./commands/export.js')).exportCommand(commandArgs);
+      await (await import('./commands/export-command.js')).exportCommand(commandArgs);
       break;
     case 'schedule':
       await (await import('./commands/schedule.js')).scheduleCommand(commandArgs);
@@ -168,6 +203,16 @@ async function main(): Promise<void> {
       break;
     case 'diff':
       await (await import('./commands/diff.js')).diffCommand(commandArgs);
+      break;
+    case 'git-diff':
+      await (await import('./commands/git-diff.js')).gitDiffCommand(commandArgs);
+      break;
+    case 'git-merge':
+      routeConsoleDiagnosticsToStderr();
+      await (await import('./commands/git-merge.js')).gitMergeCommand(commandArgs);
+      break;
+    case 'git-setup':
+      await (await import('./commands/git-setup.js')).gitSetupCommand(commandArgs);
       break;
     case 'rekey':
       await (await import('./commands/rekey.js')).rekeyCommand(commandArgs);

@@ -272,4 +272,68 @@ describe('a record of an earlier version', () => {
       expect(() => reopen(withForgotten)).toThrow(TypeError);
     }
   });
+
+  it.each(['property', 'quantity'] as const)('does not move a live %s row on #1 because of an unrelated pre-ownRows whole-set edit on #2', kind => {
+    const both = { Q: { 'X:A': 1 }, 'Q:X': { A: 2 } };
+    const session = open(both);
+    if (kind === 'property') {
+      session.setProperty(1, 'Q:X', 'A', 9, type);
+      session.removePropertyMutation(1, 'Q:X', 'A');
+      session.setProperty(1, 'Q', 'X:A', 9, type, undefined, true);
+      session.createQuantitySet(2, 'Z', [{ name: 'L', value: 1, quantityType: QuantityType.Length }]);
+    } else {
+      session.setQuantity(1, 'Q:X', 'A', 9, quantityType);
+      session.removeQuantityMutation(1, 'Q:X', 'A');
+      session.setQuantity(1, 'Q', 'X:A', 9, quantityType, undefined, true);
+      session.createPropertySet(2, 'Z', [{ name: 'L', value: 1, type }]);
+    }
+    const dto = JSON.parse(snapshotOverlay(session, options)) as { journal: Mutation[] };
+    // Simulate a 5.4.0 (pre-ownRows) whole-set record on #2.
+    for (const row of dto.journal) if (row.setOverlay) {
+      delete row.setOverlay.before.ownRows;
+      delete row.setOverlay.after.ownRows;
+    }
+    const reopened = open(both);
+    restoreOverlay(reopened, JSON.stringify(dto), options);
+    expect(listed(reopened, kind)).toEqual({ Q: { 'X:A': 9 }, 'Q:X': { A: 2 } });
+
+    // Even if Q:X.A = 9 is still active (not undone) and another entity has an old whole-set record, #1's Q.X:A = 9 stays with Q.
+    delete dto.journal[0]!.undone;
+    const reopenedActive = open(both);
+    restoreOverlay(reopenedActive, JSON.stringify(dto), options);
+    expect(listed(reopenedActive, kind)).toEqual({ Q: { 'X:A': 9 }, 'Q:X': { A: 2 } });
+  });
+
+  it.each(['property', 'quantity'] as const)('ignores undone %s writes when settling a live row, while still repairing genuine legacy misattribution', kind => {
+    const both = { Q: { 'X:A': 1 }, 'Q:X': { A: 2 } };
+    const base = structuredClone(saved['4.2.3']['Q:X edited, then a creation of Q undone'][kind]) as { journal: Mutation[] };
+    // Genuine legacy misattribution (writer Q:X is active) is still repaired to Q:X.A = 9.
+    const repaired = open(both);
+    restoreOverlay(repaired, JSON.stringify(base), options);
+    expect(listed(repaired, kind)).toEqual({ Q: { 'X:A': 1 }, 'Q:X': { A: 9 } });
+
+    // Once Q:X's write is marked undone, it must not steal the live Q.X:A = 9 row even with Q's legacy record on #1.
+    const withUndone = structuredClone(base);
+    withUndone.journal[0]!.undone = true;
+    const kept = open(both);
+    restoreOverlay(kept, JSON.stringify(withUndone), options);
+    expect(listed(kept, kind)).toEqual({ Q: { 'X:A': 9 }, 'Q:X': { A: 2 } });
+  });
+
+  it.each([
+    ['quantity', '5.4.0'],
+    ['property', '4.2.3'],
+  ] as const)('does not fall back to an active %s writer with incompatible unit/type after the matching writer was undone', (kind, ver) => {
+    const both = { Q: { 'X:A': 1 }, 'Q:X': { A: 2 } };
+    const dto = structuredClone(saved[ver]['the same value in both, then a creation of Q undone'][kind]) as { journal: Mutation[] };
+    // Make journal[0] an active Q:X write with the same number (9) but a different unit (cm vs mm) or valueType (Real vs Integer),
+    // and mark journal[1] (the matching 9 mm / 9 Integer write on Q:X) undone.
+    dto.journal[0]!.psetName = 'Q:X';
+    dto.journal[0]!.propName = 'A';
+    dto.journal[0]!.oldValue = 2;
+    dto.journal[1]!.undone = true;
+    const reopened = open(both);
+    restoreOverlay(reopened, JSON.stringify(dto), options);
+    expect(listed(reopened, kind)).toEqual({ Q: { 'X:A': 9 }, 'Q:X': { A: 2 } });
+  });
 });

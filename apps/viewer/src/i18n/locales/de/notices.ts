@@ -148,6 +148,8 @@ export const noticesDe = {
   'notices.export.serverLengthUnitNote': 'Der Server überträgt keine Einheiten einzelner Werte, sodass eine Länge mit eigener Einheit falsch exportiert werden kann; direktes Öffnen der Datei vermeidet dies',
   'notices.export.lostLags': { one: '{count} Abhängigkeit wurde ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war', other: '{count} Abhängigkeiten wurden ohne Zeitabstand exportiert, weil er in der Quelldatei nicht lesbar war' },
   'notices.export.scheduleNotInIfc2x3': 'Änderungen am Terminplan werden nicht exportiert, weil ein Terminplan nicht in eine IFC2X3-Datei geschrieben werden kann.',
+  'notices.export.scheduleNotInIfcx': 'Änderungen am Terminplan werden nicht exportiert, weil ein Terminplan nicht in eine IFCX-Datei geschrieben werden kann.',
+  'notices.export.scheduleNotInChangesJson': 'Änderungen am Terminplan werden nicht exportiert, weil eine Änderungs-JSON-Datei keine Terminpläne enthält.',
   'notices.export.scheduleDatesFromIfc2x3': 'Änderungen am Terminplan werden nicht exportiert, weil die Termine des IFC2X3-Terminplans verloren gingen.',
   'notices.export.scheduleNotInMerged': 'Änderungen am Terminplan werden nicht exportiert, weil eine zusammengeführte Datei sie nicht enthält. Das Modell einzeln exportieren, um sie zu behalten.',
   'notices.export.everythingElse': 'Alles andere wird exportiert.',

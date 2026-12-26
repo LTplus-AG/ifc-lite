@@ -148,6 +148,8 @@ export const noticesFr = {
   'notices.export.serverLengthUnitNote': 'Le serveur ne transmet pas les unités définies sur des valeurs individuelles, une longueur dotée de sa propre unité peut donc être exportée de façon incorrecte ; ouvrir le fichier directement évite ce problème',
   'notices.export.lostLags': { one: '{count} dépendance a été exportée sans son décalage, illisible dans le fichier source', many: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source', other: '{count} dépendances ont été exportées sans leur décalage, illisible dans le fichier source' },
   'notices.export.scheduleNotInIfc2x3': 'Les modifications du planning ne sont pas exportées, car un planning ne peut pas être écrit dans un fichier IFC2X3.',
+  'notices.export.scheduleNotInIfcx': 'Les modifications du planning ne sont pas exportées, car un planning ne peut pas être écrit dans un fichier IFCX.',
+  'notices.export.scheduleNotInChangesJson': 'Les modifications du planning ne sont pas exportées, car un fichier JSON de modifications ne contient pas de planning.',
   'notices.export.scheduleDatesFromIfc2x3': 'Les modifications du planning ne sont pas exportées, car les dates du planning IFC2X3 seraient perdues.',
   'notices.export.scheduleNotInMerged': 'Les modifications du planning ne sont pas exportées, car un fichier fusionné ne les contient pas. Exportez le modèle seul pour les conserver.',
   'notices.export.everythingElse': 'Tout le reste est exporté.',

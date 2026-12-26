@@ -18,7 +18,7 @@ export const exportNativeDataOperations = [
     type: 'object', properties: { target_model_id: targetSchema, table: { type: 'string', enum: ['entities', 'properties', 'quantities', 'spatial'] } }, required: ['target_model_id', 'table'], additionalProperties: false,
   } satisfies JSONSchemaType<{ target_model_id: string; table: CsvMode }>, async (i, c) => {
     const model = nativeExportTarget(i.target_model_id); if (!model.ifcDataStore?.source.byteLength) throw unavailable('Native CSV requires a parsed source store.');
-    const check = nativeExportGuard(c, [model.id]); check(); const content = await exportCsvFromBytes(editedModelBytes(model.ifcDataStore, useViewerStore.getState().getMutationView(model.id)), i.table, { includeProperties: i.table === 'entities' });
+    const check = nativeExportGuard(c, [model.id]); check(); const content = await exportCsvFromBytes(editedModelBytes(model.ifcDataStore, useViewerStore.getState().getMutationView(model.id)), i.table, { includeProperties: i.table === 'entities', signal: c.signal });
     return nativeArtifact(c, new Blob([content], { type: 'text/csv' }), modelExportFilename(model.name, 'csv', suffix[i.table]), { model_id: model.id, table: i.table, scope: 'one-model' }, check);
   }),
   viewerOperation<{ target_model_id: string }>(exportMetadata('exports.json', 'Produce the native toolbar JSON entity envelope for one explicit model using its effective pending-edit view and canonical row builder. Preserve exact IFC EXPRESS names and native JSON value representation.'), {

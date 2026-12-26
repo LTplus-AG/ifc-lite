@@ -55,7 +55,7 @@ test('a micro-chunk storm fails', async (t) => {
 test('#14777 the refusal catalogues may load on demand, not at startup', async (t) => {
   const edit = 'const e={a:`The element or its boundary is no longer there`};';
   const feature = 'const f={a:`Add at least one object filter before running a filtered IDS check.`};';
-  const others = 'const o=[`Existing saved scripts are unreadable. Export your session scripts before repairing browser storage.`,`A workflow requires its native loaded model and an idle runner.`,`: a class and a GlobalId here both add elements rather than narrow (IfcOpenShell unions additive facets), so this cannot be expressed as one AND filter `,` open or create topics (`,`The outline to cut out has a coordinate that is not a number, or is too large to cut.`];';
+  const others = 'const o=[`Existing saved scripts are unreadable. Export your session scripts before repairing browser storage.`,`A workflow requires its native loaded model and an idle runner.`,`: a class and a GlobalId here both add elements rather than narrow (IfcOpenShell unions additive facets), so this cannot be expressed as one AND filter `,` open or create topics (`,`The outline to cut out has a coordinate that is not a number, or is too large to cut.`,`Cannot export IDS BCF cameras: open the model in the 3D viewer and retry. Complete entity bounds and a live renderer are unavailable.`];';
   const chunks = { 'main.js': 'import"./boot.js";import("./refusals.js");', 'boot.js': 'export {};', 'refusals.js': edit + feature + others };
   assert.deepEqual((await checkRefusalsLazy(dist(t, chunks, ['boot.js']))).lazy, ['assets/refusals.js']);
   await assert.rejects(checkRefusalsLazy(dist(t, { ...chunks, 'boot.js': feature }, ['boot.js'])),

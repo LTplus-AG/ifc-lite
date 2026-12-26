@@ -27,9 +27,24 @@ export function writePickUniforms(
   device.queue.writeBuffer(buffer, slot * 256, scratch);
 }
 
+/** Lanes 0–47 are common to every lane draw except the anchor in clipFlags.y. */
+export function packFlatPickFrame(
+  scratch: Float32Array,
+  clipFlags: Uint32Array,
+  transform: Float32Array,
+  snapshot: RelativeToEyeSnapshot,
+  clip: PickClipState | null | undefined,
+): void {
+  scratch.set(snapshot.getViewProjection().m, 0);
+  scratch.set(transform, 16);
+  packPickClip(clip, scratch, clipFlags, 32);
+  const camera = snapshot.getCameraWorld();
+  packRteClipBox(clip?.clipBox, camera, scratch, 32);
+  if (clip?.sectionPlane) scratch[43] = rtePlaneDistance(clip.sectionPlane.distance, clip.sectionPlane.normal, camera);
+}
+
 /**
- * Write one flat mesh's pick uniforms into dynamic slot `slot`. The batch pick
- * pass reuses it with its draw's lane anchor as `expressId` (`clipFlags.y`). Returns false,
+ * Write one flat mesh's pick uniforms into dynamic slot `slot`. Returns false,
  * writing nothing, for a mesh outside the snapshot's camera-relative envelope:
  * the pick pass draws every visible mesh unculled, and such a mesh cannot be
  * rasterised in this frame, so the caller must skip its draw (#6128).
@@ -43,21 +58,13 @@ export function writeFlatPickUniform(
   snapshot: RelativeToEyeSnapshot,
   clip: PickClipState | null | undefined,
   slot: number,
-  quantized?: { readonly min: readonly [number, number, number]; readonly step: number },
 ): boolean {
   scratch.fill(0);
   if (!snapshot.tryPackDrawableOrigin(
     mesh.rteOrigin ?? [mesh.transform.m[12], mesh.transform.m[13], mesh.transform.m[14]], scratch, 48,
   )) return false;
-  scratch.set(snapshot.getViewProjection().m, 0);
-  scratch.set(mesh.transform.m, 16);
-  packPickClip(clip, scratch, clipFlags, 32);
-  const camera = snapshot.getCameraWorld();
-  packRteClipBox(clip?.clipBox, camera, scratch, 32);
-  if (clip?.sectionPlane) scratch[43] = rtePlaneDistance(clip.sectionPlane.distance, clip.sectionPlane.normal, camera);
+  packFlatPickFrame(scratch, clipFlags, mesh.transform.m, snapshot, clip);
   clipFlags[1] = mesh.expressId;
-  // The batch pick pass's `quantParams` (lanes 56-59): lattice min and step.
-  if (quantized) { scratch.set(quantized.min, 56); scratch[59] = quantized.step; }
   device.queue.writeBuffer(buffer, slot * 256, scratch);
   return true;
 }

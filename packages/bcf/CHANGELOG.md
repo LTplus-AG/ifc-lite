@@ -1,5 +1,11 @@
 # @ifc-lite/bcf
 
+## 6.2.2
+
+### Patch Changes
+
+- [#15272](https://github.com/LTplus-AG/ifc-lite/pull/15272) [`a15b6cb`](https://github.com/LTplus-AG/ifc-lite/commit/a15b6cb4f1ada9a8650c9b21a0c6b12b7eb1ce62) Thanks [@louistrue](https://github.com/louistrue)! - `readBCF` opens archives with many topics faster (about a third to a half of the CPU time at 1,000 topics): it lists the viewpoint files of all topics in one pass instead of scanning the whole archive once per topic, and encodes snapshot previews in chunks. Results, warnings and limits are unchanged.
+
 ## 6.2.1
 
 ### Patch Changes

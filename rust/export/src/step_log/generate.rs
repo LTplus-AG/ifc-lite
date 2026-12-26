@@ -285,15 +285,14 @@ fn qset_lines(
 }
 
 /// `resolveTypeOwnedPsetIds`.
-fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], replacements: &[(String, u32)]) -> Vec<u32> {
+fn resolve_owned(pass: &Pass<'_, '_>, owner: u32, original: &[u32], affected: &[String], replacements: &[(String, u32)]) -> Vec<u32> {
     let mut resolved = Vec::new();
     let mut used: HashSet<&str> = HashSet::new();
     for &set in original {
-        let name = current_set_name(pass, set).filter(|n| !n.is_empty());
+        let name = if pass.retained_empty_type_psets.get(&owner).is_some_and(|ids| ids.contains(&set)) { None } else { current_set_name(pass, set) };
         if let Some(name) = name.filter(|n| affected.contains(n)) {
             if let Some((n, id)) = replacements.iter().find(|(n, _)| *n == name) {
-                resolved.push(*id);
-                used.insert(n.as_str());
+                if used.insert(n.as_str()) { resolved.push(*id); }
             }
             continue;
         }
@@ -332,7 +331,7 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         }
         let replacements = owned_by_host.iter().rev().find(|(h, _)| *h == host).map(|(_, r)| r.clone()).unwrap_or_default();
         let original = pass.type_owned_ids.get(&host).cloned().unwrap_or_default();
-        let resolved = resolve_owned(pass, &original, &names, &replacements);
+        let resolved = resolve_owned(pass, host, &original, &names, &replacements);
         let emitted: Vec<u32> = resolved.iter().copied().filter(|&id| !pass.is_omitted(id)).collect();
         if pass.is_overlay_created(host) {
             let value = if emitted.is_empty() {

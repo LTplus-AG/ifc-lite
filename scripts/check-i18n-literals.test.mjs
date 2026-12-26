@@ -554,3 +554,37 @@ test('walk() never descends into a directory symlink, even a non-looping one', (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('THROWN_RE flags plain thrown English in gaussian ingest, IDS BCF viewpoints, and run-information-check (#14777)', () => {
+  const { dir, componentsDir } = makeTree();
+  try {
+    writeComponent(componentsDir, 'Clean.tsx', 'export const C = () => <div><span>IfcWall</span></div>;');
+    const writeSrc = (rel, content) => {
+      const full = join(dir, 'apps', 'viewer', 'src', rel);
+      mkdirSync(join(full, '..'), { recursive: true });
+      writeFileSync(full, content);
+    };
+    const thrown = "export function f() { throw new Error('Malformed glTF splat header.'); }\n";
+    writeSrc('hooks/ingest/gaussianGltf.ts', thrown);
+    // Prefix-similar files must NOT be excluded — only the exact two worker-side English tables are.
+    writeSrc('hooks/ingest/gaussianFailureDialog.ts', thrown);
+    writeSrc('hooks/ingest/gaussianGltfFailureBanner.ts', thrown);
+    writeSrc('hooks/ingest/gaussianFailure.ts', thrown);
+    writeSrc('hooks/ingest/gaussianGltfFailure.ts', thrown);
+    writeSrc('hooks/ids/idsBcfViewpoints.ts', "export function g() { throw new Error('Cannot capture IDS BCF snapshots.'); }\n");
+    writeSrc('lib/validation/run-information-check.ts', "export function h() { throw new Error('Cannot validate edited model.'); }\n");
+
+    const res = run(['--root', dir, '--update', '--allow-raise'], dir);
+    assert.equal(res.status, 0, res.stderr);
+    const baseline = JSON.parse(readFileSync(join(dir, 'scripts', 'i18n-literals-baseline.json'), 'utf8'));
+    assert.deepEqual(baseline, {
+      'apps/viewer/src/hooks/ids/idsBcfViewpoints.ts': 1,
+      'apps/viewer/src/hooks/ingest/gaussianFailureDialog.ts': 1,
+      'apps/viewer/src/hooks/ingest/gaussianGltf.ts': 1,
+      'apps/viewer/src/hooks/ingest/gaussianGltfFailureBanner.ts': 1,
+      'apps/viewer/src/lib/validation/run-information-check.ts': 1,
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

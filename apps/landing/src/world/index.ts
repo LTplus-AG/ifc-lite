@@ -43,5 +43,7 @@ export function createWorld(canvas: HTMLCanvasElement, options: WorldOptions = {
       state: { ...opening(options.start ?? 0, 'low'), metresPerPixel: 0, scaleDenominator: 0 },
     };
   }
+  // three would ask after every new shader whether it is sound, and the page waits for each answer.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   return new Engine(canvas, renderer, options);
 }

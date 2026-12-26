@@ -19,6 +19,7 @@ import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hydrateMutationRuntimeBridge, isMutationRuntimeBridgeLoaded, onMutationRuntimeBridgeHydrated } from '@/store/slices/mutationRuntimeBridge.entry';
+import { hydrateSnapSolve } from '@/lib/commands/modeling/snap-solve.entry';
 import { forgetGoneElements } from './mutation-room-gone.js';
 
 type MutationModule = typeof import('./mutationSlice.js');
@@ -60,6 +61,18 @@ function dropChangeSetIds(
   return next ? { changeSets: next } : {};
 }
 
+function hasPendingOverlayState(current: ViewerState): boolean {
+  // Never key off `mutationVersion > 0`: lifecycle clears (`clearMutations` /
+  // `clearAllMutations` during demo/model replacement) advance `mutationVersion`
+  // with zero pending edits, and a second bump on lazy hydration would falsely
+  // stale an in-flight/just-finished Compare or Clash analysis (#15338).
+  if (current.georefMutations.size > 0 || current.dirtyModels.size > 0 || current.storeEditors.size > 0) return true;
+  for (const view of current.mutationViews.values()) {
+    if (view.hasPendingChanges()) return true;
+  }
+  return false;
+}
+
 function hydrateBinding(mod: MutationModule, binding: StoreBinding): void {
   const {
     mutationViews: _mv, storeEditors: _se, removedNewEntities: _rne, removedMeshes: _rm,
@@ -68,8 +81,10 @@ function hydrateBinding(mod: MutationModule, binding: StoreBinding): void {
     mutationVersion: _ver, georefMutations: _gm, ...actions
   } = mod.createMutationSlice(binding.set, binding.get, binding.api);
   const current = binding.get();
-  const hasLoadedModel = (current.models?.size ?? 0) > 0 || Boolean(current.ifcDataStore) || current.mutationViews.size > 0;
-  binding.set(hasLoadedModel && !binding.bridgeVersionBumped
+  // Only bump mutationVersion when pending overlay state exists; bumping on an
+  // unedited model corrupts mutationRevision (0 -> 1) and falsely marks saved
+  // clash reports / comparisons as unverified (#15338).
+  binding.set(hasPendingOverlayState(current) && !binding.bridgeVersionBumped
     ? { ...actions, mutationVersion: current.mutationVersion + 1 }
     : actions);
 }
@@ -91,6 +106,7 @@ export function ensureMutationAuthoringRuntime(): Promise<void> {
     import('@/sdk/adapters/mutation-view'),
     import('@/lib/commands/modeling/transaction'),
     hydrateMutationRuntimeBridge(),
+    hydrateSnapSolve(),
   ]).then(
     ([mod, viewMod]) => { loadedModule = mod; loadedViewModule = viewMod; hydratePendingBindings(mod); },
     (error: unknown) => { loadingPromise = null; throw error; },
@@ -116,7 +132,7 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
   if (!isMutationRuntimeBridgeLoaded()) {
     onMutationRuntimeBridgeHydrated(() => {
       const current = get();
-      if ((current.models?.size ?? 0) > 0 || Boolean(current.ifcDataStore) || current.mutationViews.size > 0) {
+      if (hasPendingOverlayState(current)) {
         binding.bridgeVersionBumped = true;
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       }

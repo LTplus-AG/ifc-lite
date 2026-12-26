@@ -559,6 +559,8 @@ To use `effectiveSourceRecord`, `effectiveCreatedRecord`, `effectiveReferencers`
 
 With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `const referencing = sourceReferencers(store)` once, then `referencing(id)` for each entity. Each call returns a fresh array of IDs that reference the entity in the original STEP file. Use `effectiveReferencers(store, view)` to include pending edits, creations and deletions.
 
+If you know which class can hold the reference, pass its exact name, for example `sourceReferencers(store, 'IfcRelFillsElement')` or `effectiveReferencers(store, view, 'IfcRelFillsElement')`. The class comparison ignores case and excludes subclasses. It restricts the source scan to IDs with a record of that class. For duplicate IDs all records of the ID still contribute in scan order. The effective reader also checks created and overridden candidates, so check the live class of each result. Omit the class for ownership checks and when a retype could bring a source record into the class.
+
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 
 ### Reserving express IDs
@@ -596,6 +598,8 @@ view.configureExpressIdAllocator(() => 1, undefined, {
 Use `StoreEditor.runAtomic` to create or modify a related set of IFC entities together. The callback receives a detached editor; a thrown error leaves the live overlay, mutation history and express-ID allocator unchanged. `MutablePropertyView.runAtomic` provides the same operation with a draft view for property and quantity edits.
 
 A view created without a property table or on-demand extractor reports `hasPropertyBase() === false`. Readers with a parsed store can supply its properties to `view.getForEntity(id, baseId => store.getProperties(baseId))` so the view applies edits and deletions to the source values.
+
+To look for a few sets on many elements, pass a name test: `view.getForEntity(id, undefined, { asked: name => name === 'Pset_WallCommon' })` returns the same sets as a filter of the full answer, and a parsed STEP model does not decode the others. An extractor of your own is called as before and returns all sets, and the view leaves out the others. To save reading them, register it with `view.setOnDemandExtractor(extractor, { readsByName: true })`: it then receives `{ asked }` as its fourth argument in such a read, and may leave out the sets whose name `asked` refuses. A later `setOnDemandExtractor(other)` ends this. The test must give the same answer each time for the same name. Sets that the element inherits from its type are not part of this answer; a filter still decodes those in full.
 
 Use `MutablePropertyView.snapshotForInspection()` when a reader needs to retain the current overlay revision. It copies the overlay and shares the source tables and read configuration. Changes made to the copy are detached from the live view.
 

@@ -31,8 +31,10 @@ export interface Ifc5LeftOutQuantity {
    * `no-official-name`: only names of the official IFC5 schema were asked for, and it has none for this one,
    * or the name stands for something else there, such as an area called `Length`.
    * `name-taken`: another value of the same element is written under the same key.
-   * `unknown-unit`: the unit declared for it cannot be read, an edit of the project's units left its size open,
-   * or it is open whether the value is of the file or measured, and the two have different units.
+   * `unknown-unit`: its unit is not known. The unit declared for it cannot be read, or the file has several projects
+   * with different ones and does not say which of them the element belongs to, or the model no longer has its source to
+   * look it up, or a server opened it and does not say the unit. Or an edit of the project's units left its size open, or it is open whether the value is of the file or
+   * measured, and the two have different units.
    * `not-writable`: the value is no number or too large in SI units, or its name cannot be a part of a key.
    * `grouped`: an `IfcPhysicalComplexQuantity`, which groups other quantities. IFCX has no form for it.
    * `unreadable`: the record of the quantity or of its set has no value that can be read, for example after an edit,
@@ -61,9 +63,10 @@ export class Ifc5QuantityWriter {
   private readonly sourcelessTabular: boolean;
   private usedServerProjectLength = false;
 
-  constructor(store: IfcDataStore, view: MutablePropertyView | null, private readonly onlyKnown: boolean) {
+  /** `parentOf` is the tree of the export: it says which project, and so which units, an element belongs to. */
+  constructor(store: IfcDataStore, view: MutablePropertyView | null, private readonly onlyKnown: boolean, parentOf: ReadonlyMap<number, number>) {
     this.reader = new Ifc5QuantityReader(store, view);
-    this.units = store.schemaVersion === 'IFC5' ? null : new Ifc5QuantityUnits(store, view);
+    this.units = store.schemaVersion === 'IFC5' ? null : new Ifc5QuantityUnits(store, view, parentOf);
     this.sourcelessTabular = !store.source?.length && store.sourceKind === 'tabular';
   }
 
@@ -73,13 +76,13 @@ export class Ifc5QuantityWriter {
   }
 
   /** The value in SI units with the symbol of its unit; `null` where the unit cannot be read. */
-  private converted(quantity: Quantity, origins: readonly QuantityOrigin[]): { value: number; unit?: string; assumedProjectLength?: boolean } | null {
+  private converted(entityId: number, quantity: Quantity, origins: readonly QuantityOrigin[]): { value: number; unit?: string; assumedProjectLength?: boolean } | null {
     const { type, value, unit, explicitUnit, explicitUnitSiScale } = quantity;
     // A unit an edit names, or one an IFCX file states: the value belongs to it.
     if (unit !== undefined && unit !== explicitUnit) return { value, unit };
     const si = SI_UNITS[type];
     if (!this.units || !si) return { value };
-    const scale = this.units.scaleOf(quantity, origins);
+    const scale = this.units.scaleOf(quantity, origins, entityId);
     if (scale === null) return null;
     const assumedProjectLength = this.sourcelessTabular && type === QuantityType.Length && explicitUnitSiScale === undefined && scale !== 1;
     // 2.7 rather than the 2.7000000000000002 that a factor of 0.001 leaves.
@@ -88,17 +91,17 @@ export class Ifc5QuantityWriter {
 
   write(attributes: Record<string, unknown>, entityId: number): void {
     for (const { setName, quantity, origins, missing } of this.reader.read(entityId)) {
-      const reason = missing ?? this.writeOne(attributes, setName, quantity, origins);
+      const reason = missing ?? this.writeOne(attributes, entityId, setName, quantity, origins);
       if (reason) this.leftOut.push({ entityId, setName, quantityName: quantity.name, reason });
     }
   }
 
-  private writeOne(attributes: Record<string, unknown>, setName: string, quantity: Quantity, origins: readonly QuantityOrigin[]): Ifc5LeftOutQuantity['reason'] | null {
+  private writeOne(attributes: Record<string, unknown>, entityId: number, setName: string, quantity: Quantity, origins: readonly QuantityOrigin[]): Ifc5LeftOutQuantity['reason'] | null {
     const { name, type } = quantity;
     const key = `${V5A_ATTR_PREFIX}${setName}::${name}`;
     const parsed = parseV5aKey(key);
     if (!Number.isFinite(quantity.value) || parsed?.setName !== setName || parsed.name !== name) return 'not-writable';
-    const converted = this.converted(quantity, origins);
+    const converted = this.converted(entityId, quantity, origins);
     if (!converted) return 'unknown-unit';
     const { value, unit, assumedProjectLength } = converted;
     // JSON has no infinity: it would become `null` without a word.

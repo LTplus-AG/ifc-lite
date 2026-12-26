@@ -35,6 +35,13 @@ export type {
   TerrainSurfaceParams, TerrainSurfaceResult, TerrainWriter,
 } from './ifc-creator-terrain.js';
 
+// Geotechnical emitters (IFC4X3) & AGS 4 ground investigation -> IFC4X3 converter.
+export type {
+  BoreholeParams, BoreholeResult, GeotechnicalStratumParams,
+  GeotechnicalStratumPredefinedType, GeotechnicalStratumResult, GeotechnicalWriter,
+} from './ifc-creator-geotechnical.js';
+export * from './ags4/index.js';
+
 // LandXML → IFC4X3 v1. Contract: `docs/architecture/landxml-to-ifc-mapping.md`.
 export {
   LANDXML_IFC_MAPPING_VERSION, landXmlGlobalId, landXmlToIfc, type LandXmlIfcOptions,

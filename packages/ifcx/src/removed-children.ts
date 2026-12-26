@@ -25,8 +25,8 @@
  * that a remaining node uses, since that node still refers to it.
  */
 
-import { ATTR, type ComposedNode, type IfcClass } from './types.js';
-import { isMaterialEdge, materialDefinitions } from './definitions.js';
+import { type ComposedNode } from './types.js';
+import { ifcClassCode, isMaterialEdge, materialDefinitions } from './definitions.js';
 import { nameStarts, slashNodes, type NameStart } from './child-names.js';
 import { isOccurrenceOf, typeNodes } from './param/type-node.js';
 
@@ -262,7 +262,7 @@ function definitionUse(composed: ReadonlyMap<string, ComposedNode>) {
     if (isMaterialEdge(edge) && materials.has(target)) return true;
     if (!types.has(target)) return false;
     // A node of a type class (`IfcWallType`) is a type under any edge; `typeNodes` gives it its own class.
-    const own = (composed.get(target)?.attributes.get(ATTR.CLASS) as IfcClass | undefined)?.code;
+    const own = ifcClassCode(composed.get(target));
     return (own !== undefined && types.get(target) === own) || isOccurrenceOf(node, target);
   };
 }

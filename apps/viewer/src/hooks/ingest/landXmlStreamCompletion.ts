@@ -90,11 +90,26 @@ export function completeLandXmlStreamedGeometry(
     renderedFaceSourceIds: component.renderedFaceSourceIds,
     ...(component.pipeSourceId ? { pipeSourceId: component.pipeSourceId } : {}),
   }));
+  const renderedFacesBySurface = new Map<string, number>();
+  for (const component of components) {
+    if (component.surfaceSourceId !== null) {
+      renderedFacesBySurface.set(
+        component.surfaceSourceId,
+        (renderedFacesBySurface.get(component.surfaceSourceId) ?? 0) + component.renderedFaceSourceIds.length,
+      );
+    }
+  }
+  const skippedFacesBySurface = new Map<string, number>();
+  for (const component of skippedComponents) {
+    if (component.surfaceSourceId !== undefined && component.surfaceSourceId !== null) {
+      skippedFacesBySurface.set(
+        component.surfaceSourceId,
+        (skippedFacesBySurface.get(component.surfaceSourceId) ?? 0) + (component.renderedFaceSourceIds?.length ?? 0),
+      );
+    }
+  }
   const surfaceCounts = parsed.surfaces.map((surface) => {
-    const surfaceComponents = components.filter((component) => component.surfaceSourceId === surface.sourceId);
-    const skippedFaces = skippedComponents
-      .filter((component) => component.surfaceSourceId === surface.sourceId)
-      .reduce((count, component) => count + (component.renderedFaceSourceIds?.length ?? 0), 0);
+    const skippedFaces = skippedFacesBySurface.get(surface.sourceId) ?? 0;
     const diagnostic = diagnostics.get(surface.sourceId);
     if (diagnostic !== undefined) {
       warnings.push(...surfaceWarnings(diagnostic.surfaceName, diagnostic.droppedDegenerateFaces,
@@ -103,7 +118,7 @@ export function completeLandXmlStreamedGeometry(
     return {
       surfaceSourceId: surface.sourceId, sourcePoints: surface.points.length, sourceFaces: surface.faces.length,
       hiddenFaces: surface.hiddenFaceCount,
-      renderedFaces: surfaceComponents.reduce((count, component) => count + component.renderedFaceSourceIds.length, 0),
+      renderedFaces: renderedFacesBySurface.get(surface.sourceId) ?? 0,
       droppedDegenerateFaces: diagnostic?.droppedDegenerateFaces ?? 0,
       droppedPrecisionFaces: diagnostic?.droppedPrecisionFaces ?? 0,
       droppedReframeFaces: skippedFaces,

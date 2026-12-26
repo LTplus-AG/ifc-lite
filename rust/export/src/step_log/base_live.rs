@@ -66,7 +66,11 @@ impl BaseSets<'_, '_> {
 
     /// `readPropertySets(store, id, view)` and the predefined sets beside them.
     pub(super) fn read_live(&mut self, o: &Overlay, id: u32) -> Live {
-        let Some((ty, attrs)) = self.live(o, id) else { return Live::default() };
+        let revision = o.entity_revision;
+        let pending_creations = o.pending_creates.len();
+        let Some((ty, attrs)) = self.live(o, id) else {
+            return Live { revision, pending_creations, ..Live::default() };
+        };
         let (own, relations) = self.property_set_attachments(o, id, &ty, &attrs);
         let mut related = Vec::new();
         for (set, _) in relations {
@@ -79,7 +83,7 @@ impl BaseSets<'_, '_> {
         for pid in own.iter().chain(related.iter().filter(|p| !own.contains(p))) {
             predefined.extend(self.predefined_set(o, *pid));
         }
-        Live { revision: o.entity_revision, psets, predefined }
+        Live { revision, pending_creations, psets, predefined }
     }
 
     fn property_set_attachments(&mut self, o: &Overlay, id: u32, ty: &str, attrs: &[JsVal]) -> (Vec<u32>, Vec<(u32, u32)>) {

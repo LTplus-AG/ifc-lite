@@ -254,9 +254,9 @@ pub(crate) fn replay(
             MutationKind::CreateEntity => {
                 // The payload was restored for references and write order. Its
                 // relationships start affecting set ownership at this row.
-                if o.pending_creates.remove(&e) {
-                    o.entity_revision += 1;
-                }
+                // The property cache follows that visibility independently of
+                // the index of edited relationships, whose records are unchanged.
+                o.pending_creates.remove(&e);
             }
             MutationKind::DeleteEntity => o.delete_entity(e),
             // Refused before the loop.

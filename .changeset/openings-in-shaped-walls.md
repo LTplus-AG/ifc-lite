@@ -1,5 +1,6 @@
 ---
 "@ifc-lite/create": major
+"@ifc-lite/sdk": patch
 "@ifc-lite/viewer": patch
 ---
 
@@ -13,5 +14,7 @@ Breaking are these refusals of `addOpeningToStore`, `addHostedDoorToStore`, `add
 `editHostedElementInStore` refuses to move or widen an opening to such a place, if the opening cut its wall cleanly before. As an opening keeps its depth, it also refuses a place where the opening would no longer cut through, such as a thicker part or further along a curved wall.
 
 What to change: if your code places, moves or widens openings by itself, catch these errors, and choose another `Offset`, on a straight stretch of the wall and clear of its other parts. They are plain `Error`s; the messages begin with "The wall has a corner, leg or step here", "Another part of this wall lies in line with the opening" and "The opening does not cut through the wall there". For the last one, place a new opening there instead of moving the old one. A larger `CutDepth` does not avoid the first two.
+
+What to change if you use `@ifc-lite/sdk`: `bim.store.addOpening`, `addHostedDoor`, `addHostedWindow` and `editHostedElement` pass these errors on, so places that were accepted before can now throw. Handle them in the same way.
 
 The refusals need the wall's outline in plan. `resolveHostAnchor` reads it from bodies that are extruded vertically and have no holes in their profile, and returns it as the new optional `hostOutlines`. For other walls, such as meshes, the box around the wall is used as before.

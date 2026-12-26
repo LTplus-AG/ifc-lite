@@ -10,13 +10,14 @@
  *
  * 1. An opening goes through all of the wall that lies across it.
  * 2. It is deeper than that only near an end of the wall, where the wall only
- *    gets deeper from there on: within 0.5 m of the end, or on a mitre.
+ *    gets deeper from there on: within 0.5 m of the end, or on a mitre
+ *    of at most four times the depth.
  * 3. None goes over a gap of more than 0.5 m, or over a jump of more than 1 cm
  *    away from the ends.
  * 4. In an ordinary wall it is as deep as the bounds, wherever it goes.
  * 5. It is refused only for a reason: a gap, or a face that moves, or a leg that is deeper than it is long.
  *    A gap within one solid is a gap of any width: its other side is a leg, not a leaf.
- * 6. The unit, the side, the direction and extra points on a line do not matter.
+ * 6. The unit, the side, the direction, the order of the solids and extra points on a line do not matter.
  */
 import { describe, expect, it } from 'vitest';
 import { wallSectionAcross } from './wall-section.js';
@@ -77,7 +78,7 @@ function wrong(rings: P[][], from: number, to: number, answer: unknown): string 
     return parted ? null : 'has no gap';
   }
   if (answer === 'uneven') {
-    if (here.some(({ spans }) => Math.abs(hull(spans)[0] - live[0]) > 0.001 || Math.abs(hull(spans)[1] - live[1]) > 0.001)) return null;
+    if (here.some(({ spans }) => Math.abs(hull(spans)[0] - live[0]) > 0.0099 || Math.abs(hull(spans)[1] - live[1]) > 0.0099)) return null;
     // How long the wall is about as deep as here, without a gap.
     let run = here.at(-1)!.x - here[0].x;
     const beside = lines(rings, start, end, 200);
@@ -99,8 +100,9 @@ function wrong(rings: P[][], from: number, to: number, answer: unknown): string 
   const wide = here.filter(({ x, spans }) => inner(x, 0.151) && gap(spans) > 0.5015);
   if (wide.length > 1 && wide.at(-1)!.x - wide[0].x > 0.006) return `goes over a gap of ${gap(wide[0].spans)} at ${wide[0].x}`;
 
-  // How far in a mitre can reach: four times as far as the wall is deep.
-  const reach = 0.5 + 4 * (high - low);
+  // How far in the end can reach: 0.5 m, and on a mitre four times as far as the wall is deep.
+  const square = rings.every((ring) => ring.every(([x, y], i) => { const [u, v] = ring[(i + 1) % ring.length]; return x === u || y === v; }));
+  const reach = 0.5 + (square ? 0 : 4 * (high - low));
   for (const x of rings.flat().map(([v]) => v)) {
     if (!inner(x, reach + 0.01) || x <= from + 2 * HAIR || x >= to - 2 * HAIR) continue;
     const [before, after] = [x - HAIR, x + HAIR].map((v) => hull(rings.flatMap((ring) => cut(ring, v))));
@@ -198,13 +200,41 @@ function any(): P[][] {
     const y0 = i ? top + pick(0, 0, 0.1, 0.3, 0.45, upTo(0.8)) : 0;
     top = y0 + pick(0.012, 0.1, 0.25, upTo(0.6));
     const [a, b] = [0, 1].map(() => pick(0, 0, y0, upTo(0.6), upTo(length / 2)));
-    const [s, t] = [0, 1].map(() => pick(0, 0, 1, 3, upTo(3)) * (top - y0));
+    const [s, t] = [0, 1].map(() => pick(0, 0, 1, 3, upTo(3), upTo(20)) * (top - y0));
     const flat = length - b - a > s + t + 0.1;
     return flat ? [[a, y0], [length - b, y0], [length - b - t, top], [a + s, top]] : box(a, y0, Math.max(a + 0.1, length - b), top);
   });
   if (random() < 0.25) { const x = upTo(length - 0.4); rings.push(box(x, top, x + pick(0.1, 0.3, 0.4, 0.9), top + pick(0.1, 0.4, 0.8, 2))); }
   return rings;
 }
+
+/** Layers, thin and thick, that end on about the same mitre, each with a slant of its own. */
+function mitred(): P[][] {
+  const slope = pick(0.577, 1, 1.732, 3), length = 6 + upTo(4);
+  let top = 0;
+  return Array.from({ length: 2 + Math.floor(random() * 3) }, (_, i): P[] => {
+    const y0 = i ? top + pick(0, 0.1, 0.4, upTo(0.5)) : 0;
+    top = y0 + pick(0.1, 0.4, 0.6, upTo(0.8) + 0.01);
+    const own = slope * (0.6 + upTo(0.9)), start = slope * y0 + pick(0, upTo(0.3), upTo(0.6));
+    const end = Math.min(length - pick(0, 0, upTo(0.6)), 20);
+    return start + own * (top - y0) < end - 0.1 ? [[start, y0], [end, y0], [end, top], [start + own * (top - y0), top]] : box(Math.min(start, end - 0.1), y0, end, top);
+  });
+}
+
+/** Any wall with all sizes on a grid, so that they often lie exactly on a limit, or tie. */
+function grid(): P[][] {
+  const size = pick(0.05, 0.1), on = (v: number) => Math.round(v / size) * size;
+  const rings = any().map((ring) => ring.map(([x, y]): P => [Number(on(x).toFixed(2)), Number(on(y).toFixed(2))]));
+  const area = (ring: P[]) => ring.reduce((sum, [x, y], i) => { const [u, v] = ring[(i + 1) % ring.length]; return sum + x * v - u * y; }, 0);
+  const sound = rings.filter((ring) => area(ring) > 0.001);
+  return sound.length ? sound : [box(0, 0, 1, 0.1)];
+}
+
+/** The same solids in another order, each from another point on, and some the other way round. */
+const shuffled = (rings: P[][]): P[][] => rings.map((ring): [number, P[]] => {
+  const first = Math.floor(random() * ring.length), turned = [...ring.slice(first), ...ring.slice(0, first)];
+  return [random(), random() < 0.5 ? turned.reverse() : turned];
+}).sort((a, b) => a[0] - b[0]).map(([, ring]) => ring);
 
 /** The same outlines with more points on their lines, and with the first point again at the end, as files have it. */
 const denser = (rings: P[][]): P[][] => rings.map((ring) => [...ring, ring[0]]).map((ring) => ring.flatMap((a, i): P[] => {
@@ -221,18 +251,19 @@ function ask(rings: P[][], from: number, to: number, kx = 1, ky = 1): unknown {
 const same = (a: unknown, b: unknown): boolean => (Array.isArray(a) && Array.isArray(b) ? a.every((v, i) => Math.abs(v - b[i]) < 2e-5) : a === b);
 
 describe('the wall at an opening, against cuts through its outlines (#15251)', () => {
-  for (const [name, make] of [['ordinary walls', ordinary], ['any walls', any]] as const) {
+  for (const [name, make] of [['ordinary walls', ordinary], ['any walls', any], ['walls on a grid', grid], ['walls on a rough mitre', mitred]] as const) {
     it(`${name}: every rule holds`, () => {
       state = SEED;
       const faults: string[] = [];
       const answers = new Map<string, number>();
       for (let n = 0; n < WALLS && faults.length < 8; n++) {
-        const rings = make(), more = denser(rings);
+        const rings = make(), more = denser(rings), other = shuffled(rings);
         const xs = rings.flat().map(([x]) => x), start = Math.min(...xs), end = Math.max(...xs);
         const bounds = hull(rings.flat().map(([, y]): Span => [y, y]));
         for (let k = 0; k < 4; k++) {
           const width = pick(0.1, 0.3, 0.6, 0.9);
-          const from = pick(start - upTo(width * 0.9), start + upTo(1.5), end - width - upTo(1.5), start + upTo(end - start)), to = from + width;
+          const place = pick(start - upTo(width * 0.9), start + upTo(1.5), end - width - upTo(1.5), start + upTo(end - start));
+          const from = make === grid ? Number((Math.round(place * 10) / 10).toFixed(2)) : place, to = from + width;
           if (to <= start + 0.01 || from >= end - 0.01) continue;
           const answer = ask(rings, from, to);
           answers.set(Array.isArray(answer) ? 'depth' : String(answer), (answers.get(Array.isArray(answer) ? 'depth' : String(answer)) ?? 0) + 1);
@@ -242,11 +273,12 @@ describe('the wall at an opening, against cuts through its outlines (#15251)', (
           if (make === ordinary && !same(answer, bounds)) say(`is not the bounds ${bounds}`);
           for (const [kx, ky] of [[1000, 1000], [1 / 0.3048, 1 / 0.3048], [-1, 1], [1, -1]]) if (!same(ask(rings, from, to, kx, ky), answer)) say(`but ${JSON.stringify(ask(rings, from, to, kx, ky))} at ${kx}, ${ky}`);
           if (!same(ask(more, from, to), answer)) say(`but ${JSON.stringify(ask(more, from, to))} with more points: ${JSON.stringify(more)}`);
+          if (!same(ask(other, from, to), answer)) say(`but ${JSON.stringify(ask(other, from, to))} in another order: ${JSON.stringify(other)}`);
         }
       }
       expect(faults).toEqual([]);
       expect(answers.get('depth')).toBeGreaterThan(WALLS);
-      if (make === any) for (const refusal of ['uneven', 'split']) expect(answers.get(refusal)).toBeGreaterThan(WALLS / 20);
+      if (make === any || make === grid) for (const refusal of ['uneven', 'split']) expect(answers.get(refusal)).toBeGreaterThan(WALLS / 20);
     }, 60_000);
   }
 });

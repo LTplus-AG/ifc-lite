@@ -82,7 +82,7 @@ function sectionOver({ stretches, ends }: Profile, from: number, to: number, met
   const back = mirrored(stretches);
   const run = Math.max(...places.map((at) => runTo(stretches, at, least, tiny) + runTo(back, -at, least, tiny)));
   const length = stretches.reduce((sum, { x }) => sum + x[1] - x[0], 0);
-  if (run < deepest - tiny && length - run > run) return 'uneven';
+  if (run < deepest - tiny && length - run > run + tiny) return 'uneven';
 
   return [low, high];
 }

@@ -31,7 +31,7 @@ export const STEP = 1e-3 + NOISE;
 /** A gap in the wall over no more of its length than this is an overhang at an edge, not a gap, metres. */
 const SLIVER = 5e-3 + NOISE;
 /** A face that turns by more than this over the opening goes round a corner, and one this far off the wall's length is a leg at an angle. */
-export const CORNER = (40 * Math.PI) / 180;
+export const CORNER = (40 * Math.PI) / 180 + NOISE;
 /** The layers of a wall may end one after another, this far from its end and by this much, metres. */
 const END = 0.5 + NOISE, LAYERS = 0.3 + NOISE;
 /** A solid deeper than this that starts later than the wall is no leaf of it but a pilaster or a step, metres. */
@@ -43,7 +43,7 @@ const REBATE = 0.15 + NOISE;
 /** What is this much thinner than the wall at the opening is not the same piece of wall. */
 export const SAME = 0.75;
 /** A mitre is at most this many times as long as the wall is deep; one without a sharp point at most so long, metres. */
-const MITRE = 4, BLUNT = 1;
+const MITRE = 4 + NOISE, BLUNT = 1 + NOISE;
 /** Outlines of more points than this, or that cross each other more often, are left to the bounds. */
 export const MAX_POINTS = 2000;
 const MAX_CROSSINGS = 200;
@@ -149,7 +149,8 @@ function endOfWall(stretches: readonly Stretch[], metre: number): number {
       const heading = directions(stretch, metre);
       // A point or a thin layer at the very tip does not change where the mitre starts.
       if (!mitre && end === first && depth(from) <= step && near(stretch.x[0])) mitre = heading;
-      const onMitre = mitre !== null && heading !== null && (!before || widens || near(stretch.x[0]))
+      // One longer than a mitre is a wall that tapers.
+      const onMitre = mitre !== null && heading !== null && (!before || widens || near(stretch.x[0])) && stretch.x[1] - first <= MITRE * depth(to)
         && heading.every((d, i) => Math.abs(d - mitre![i]) < 0.1);
       if (onMitre) [base, hollow] = [to, air[1]];
       else if (!layers(to, air[1], stretch.x[1])) break;
@@ -256,9 +257,9 @@ function straight(ring: PlanRing, metre: number): Layer | null {
 
 /**
  * How far in each layer ends at the left (0) or right (1) of the wall, if they end together there: within 0.5 m of one
- * line, straight across the wall or a mitre through all of them. Null if they do not.
+ * line, straight across the wall or a mitre through all of them. One answer for every such line, none if there is none.
  */
-function endTogether(layers: readonly Layer[], side: 0 | 1, metre: number): number[] | null {
+function endsTogether(layers: readonly Layer[], side: 0 | 1, metre: number): number[][] {
   const inward = side === 0 ? 1 : -1, end = END * metre;
   const slants = layers.map(({ y, faces: [low, high] }) => (high[side] - low[side]) / depth(y));
   /** How far in each layer ends, measured from the line: at the face where that is less, and where it is more. */
@@ -268,14 +269,15 @@ function endTogether(layers: readonly Layer[], side: 0 | 1, metre: number): numb
     return ends.map(([near, far]) => [near - first, far - first]);
   };
   const late = from(0).map(([near]) => near > end);
-  for (const slant of new Set([0, ...slants])) {
+  return [...new Set([0, ...slants])].flatMap((slant) => {
     // It takes a layer at the very end and each one further in to show that a mitre goes on through them.
-    const along = slants.map((own) => Math.abs(own - slant) <= 0.4 * Math.abs(slant));
-    if (late.includes(true) && (late.some((is, i) => is && !along[i]) || !late.some((is, i) => !is && along[i]))) continue;
+    const along = slants.map((own) => Math.abs(own - slant) <= (0.4 + NOISE) * Math.abs(slant));
+    if (late.includes(true) && (late.some((is, i) => is && !along[i]) || !late.some((is, i) => !is && along[i]))) return [];
     const ends = from(slant);
-    if (ends.every(([, far]) => far <= end)) return ends.map(([near]) => near);
-  }
-  return null;
+    // One that ends earlier than the others is no thicker than a leaf.
+    const together = ends.every(([near, far], i) => far <= end && (near <= REBATE * metre || depth(layers[i].y) <= LEAF * metre));
+    return together ? [ends.map(([near]) => near)] : [];
+  });
 }
 
 /** Whether two neighbouring layers are further apart anywhere than a cavity is wide, where they are at that point. */
@@ -318,14 +320,12 @@ function ordinary(rings: readonly PlanRing[], metre: number): Interval | null {
   if (layers.length === 0) return null;
   const y = rangeOf(layers.flatMap((l) => l.y));
   if (layers.length === 1) return y;
-  const left = endTogether(layers, 0, metre), right = endTogether(layers, 1, metre);
-  if (!left || !right) return null;
-  for (const [i, layer] of layers.entries()) {
-    const long = depth(layer.x), short = left[i] + right[i];
-    if (long < depth(layer.y)) return null;
-    // One that ends earlier than the others is no thicker than a leaf, and runs along most of the wall.
-    if (Math.max(left[i], right[i]) > REBATE * metre && (depth(layer.y) > LEAF * metre || short > long + NOISE * metre)) return null;
-  }
+  const tiny = NOISE * metre;
+  if (layers.some((layer) => depth(layer.x) < depth(layer.y) - tiny)) return null;
+  const left = endsTogether(layers, 0, metre), right = endsTogether(layers, 1, metre);
+  // A layer that ends earlier than the others still runs along most of the wall.
+  const along = (l: number[], r: number[]) => layers.every(({ x }, i) => Math.max(l[i], r[i]) <= REBATE * metre || l[i] + r[i] <= depth(x) + tiny);
+  if (!left.some((l) => right.some((r) => along(l, r)))) return null;
   return apart(layers, metre) ? null : y;
 }
 

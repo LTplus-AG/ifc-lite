@@ -99,12 +99,22 @@ export function refuseBlindEdits(
     ? liveJournal(historyForEntity(ctx.mutationHistory, entityId), ctx.detachedSets)
       .filter(row => !row.undone && propertyOperations.has(row.type))
     : [];
-  // The journal checks each recorded edit at the time it happened. Check unjournalled
-  // rows (skipHistory) here, without judging a different set on the same entity.
-  const recorded = new Set(live.map(row => row.psetName));
-  for (const name of predefinedSet) {
-    if (ordinaryNames.has(name) || recorded.has(name)) continue;
-    if (created?.has(name) || masked(name) || rowsOf(name).length) refusePredefined(entityId, name);
+  // Check rows written with skipHistory too. A recorded set creation only
+  // accounts for its own members, never a subsequent unrecorded write.
+  if (predefinedSet.size) {
+    const recorded = new Set<string>();
+    for (const row of live) {
+      const name = row.psetName;
+      if (name === undefined || !predefinedSet.has(name)) continue;
+      if (row.propName !== undefined) recorded.add(overlayRowKey(entityId, name, row.propName));
+      if (row.setOverlay?.after.kind === 'property') {
+        for (const [member] of ownRows(row.setOverlay.after)) recorded.add(overlayRowKey(entityId, name, member));
+      }
+    }
+    for (const key of ctx.propertyKeysByEntity.get(entityId) ?? []) {
+      const name = ctx.propertyTargets.get(key)?.[0];
+      if (name !== undefined && predefinedSet.has(name) && !ordinaryNames.has(name) && !recorded.has(key)) refusePredefined(entityId, name);
+    }
   }
 
   const refuseRename = (subject: string, reason: string): never => {

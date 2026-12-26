@@ -704,9 +704,13 @@ describe('an edited property set of a view without a property reader (#14977)', 
       restoreOverlay(view, snapshotOverlay(original, hash), hash);
       view.setProperty(owner, 'Other', 'C', 'c');
       view.setOnDemandExtractor((id, current = view, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
-      const sets = extractPropertiesOnDemand(await parse(step(store, view)), owner);
-      expect(sets).toEqual(expect.arrayContaining([
-        expect.objectContaining({ name: 'Lining', predefined: true, properties: expect.arrayContaining([expect.objectContaining({ name: 'LiningDepth', value: 50 })]) }),
+      const reopened = await parse(step(store, view));
+      const reader = makeView(reopened, 'reader');
+      // Occurrences expose predefined records through the name lookup, types also show their values.
+      expect(extractPredefinedPropertySetNames(reopened, owner, reader)).toEqual(['Lining']);
+      const sets = extractPropertiesOnDemand(reopened, owner, reader);
+      if (owner === TYPE) expect(sets.find(s => s.predefined)?.properties).toMatchObject([{ name: 'LiningDepth', value: 50 }]);
+      expect(sets.filter(s => !s.predefined)).toEqual(expect.arrayContaining([
         expect.objectContaining({ name: 'Lining', properties: [expect.objectContaining({ name: 'B', value: 'b' })] }),
         expect.objectContaining({ name: 'Other', properties: [expect.objectContaining({ name: 'C', value: 'c' })] }),
       ]));

@@ -51,7 +51,7 @@ describe('mixed edits before properties and quantities load (#14977)', () => {
       };
       for (const beside of ['none', 'create', 'delete'] as const) {
         for (const late of [false, true]) {
-          for (const edit of ['quantity', 'delete quantity', 'other property', 'both', 'predefined'] as const) {
+          for (const edit of ['quantity', 'delete quantity', 'other property', 'both', 'predefined', 'unrecorded'] as const) {
             it(`#${id} visible=${visible} beside=${beside} late=${late} edit=${edit}`, () => {
               const original = new MutablePropertyView(null, 'm');
               attach(original);
@@ -64,9 +64,10 @@ describe('mixed edits before properties and quantities load (#14977)', () => {
               }
               if (edit === 'other property' || edit === 'both') view.setProperty(id, 'Other', 'C', 'c');
               if (edit === 'predefined') view.setProperty(id, 'Lining', 'LiningDepth', 60);
+              if (edit === 'unrecorded') view.setProperty(id, 'Lining', 'LiningDepth', 60, PropertyValueType.Real, undefined, true);
               if (late) attach(view);
               const check = () => view.refuseBlindEdits(id, late ? base : base(), ['Lining']);
-              if (edit === 'predefined') {
+              if (edit === 'predefined' || edit === 'unrecorded') {
                 expect(check).toThrow(/predefined property set/);
               } else {
                 expect(check).not.toThrow();

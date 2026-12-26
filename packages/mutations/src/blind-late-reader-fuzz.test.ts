@@ -322,7 +322,7 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
       predefined: true,
       properties: [{ name: 'LiningDepth', value: 40, type: PropertyValueType.Real, dataType: 'IFCLENGTHMEASURE', unit: 'MM' }],
     };
-    const predefinedChange = blind.getEffectiveChanges(ENTITY).find(c => 'psetName' in c && (c.psetName === 'Lining' || c.psetName === 'EmptyPredefined'));
+    const predefinedChange = blind.getEffectiveChanges(ENTITY).find(c => c.setName === 'Lining' || c.setName === 'EmptyPredefined');
     if (JSON.stringify(lining) !== JSON.stringify(expectedLining) || blindCanon.find(s => s.name === 'EmptyPredefined') !== undefined || predefinedChange !== undefined) {
       if (failures.length < 25) failures.push(`[PREDEFINED] seq=${seq} trace=${trace.join(' -> ')}\n  change=${JSON.stringify(predefinedChange)}\n  blind=${JSON.stringify(blindCanon)}`);
       continue;

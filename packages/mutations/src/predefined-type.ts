@@ -63,9 +63,9 @@ export function upgradeChoices(journal: Mutation[], attributes: SavedAttribute[]
     const id = row.entityId;
     const isClass = row.type === 'UPDATE_ENTITY_TYPE' && typeof row.entityType === 'string';
     if (!isClass && !(row.type === 'UPDATE_ATTRIBUTE' && row.attributeName === 'PredefinedType' && typeof row.newValue === 'string')) continue;
-    if (row.predefinedBefore) { if (!row.undone) choices.delete(id); continue; }
-    const before = choices.get(id) ?? { type: null, named: null };
     if (row.undone) continue;
+    if (row.predefinedBefore) { choices.delete(id); continue; }
+    const before = choices.get(id) ?? { type: null, named: null };
     if (isClass) {
       choices.set(id, nextClass(before, row.entityType!, row.predefinedType ?? null, typeof row.oldValue === 'string' ? row.oldValue : undefined));
     } else {
@@ -75,7 +75,12 @@ export function upgradeChoices(journal: Mutation[], attributes: SavedAttribute[]
     }
   }
   if (!choices.size) return;
-  const saved = new Map(attributes.filter(([, name]) => name === 'PredefinedType').map(([id, , edit]) => [id, edit]));
+  const saved = new Map<number, AttributeMutation>();
+  for (const [id, name, edit] of attributes) {
+    if (name !== 'PredefinedType') continue;
+    if (saved.has(id)) throw new Error('Duplicate overlay snapshot target.');
+    saved.set(id, edit);
+  }
   const drop = new Set<number>();
   for (const [id, { type, named }] of choices) {
     const current = types.get(id);
@@ -83,7 +88,11 @@ export function upgradeChoices(journal: Mutation[], attributes: SavedAttribute[]
     if (current.predefinedType && current.predefinedType !== type.predefinedType && !named) continue;
     current.predefinedType = type.predefinedType;
     if (!named) drop.add(id);
-    else if (!saved.has(id)) attributes.push([id, 'PredefinedType', named]);
+    else {
+      const previous = saved.get(id);
+      if (previous) previous.value = named.value;
+      else attributes.push([id, 'PredefinedType', named]);
+    }
   }
   if (drop.size) {
     let kept = 0;

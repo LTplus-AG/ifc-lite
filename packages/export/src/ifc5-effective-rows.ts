@@ -13,6 +13,7 @@ export interface Ifc5EntityRow {
   globalId: string;
   name: string;
   description: string;
+  predefinedType?: string;
 }
 
 function text(value: unknown): string {
@@ -21,15 +22,16 @@ function text(value: unknown): string {
     ? value.slice(1, -1).replaceAll("''", "'") : value;
 }
 
-function createdFields(names: readonly string[], attributes: readonly unknown[]): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'> {
+function createdFields(names: readonly string[], attributes: readonly unknown[]): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description' | 'predefinedType'> {
   const field = (name: string): string => text(attributes[names.indexOf(name)]);
-  return { globalId: field('GlobalId'), name: field('Name'), description: field('Description') };
+  const predefinedType = field('PredefinedType') || undefined;
+  return { globalId: field('GlobalId'), name: field('Name'), description: field('Description'), predefinedType };
 }
 
 function editedFields(
   id: number,
   type: string,
-  fields: Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'>,
+  fields: Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description' | 'predefinedType'>,
   view: MutablePropertyView | null,
 ): typeof fields {
   if (!view) return fields;
@@ -39,6 +41,7 @@ function editedFields(
     if (name === 'GlobalId') values.globalId = text(value);
     if (name === 'Name') values.name = text(value);
     if (name === 'Description') values.description = text(value);
+    if (name === 'PredefinedType') values.predefinedType = text(value);
   };
   for (const { name, value } of view.getAttributeMutationsForEntity(id)) set(name, value);
   for (const [slot, value] of view.getPositionalMutationsForEntity(id) ?? []) set(slots[slot] ?? '', value);

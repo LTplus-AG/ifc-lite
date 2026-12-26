@@ -96,6 +96,25 @@ function normalizePredefined(value: string): string {
   return (enumValue(value) ?? value).trim().toUpperCase();
 }
 
+/** The view exposes a class choice to attribute readers too. The retype itself
+ * serializes it once. A separate named choice must fit the new class (#15380). */
+export function namedAfterRetype(
+  edits: Map<string, string>, target: { newType: string; predefinedType?: string | null },
+  schema: IfcSchemaVersion, rejected?: (name: string, reason: string) => void,
+): Map<string, string> {
+  const name = 'PredefinedType', value = edits.get(name);
+  if (value === undefined) return edits;
+  if (!target.predefinedType || target.predefinedType !== value) {
+    const info = lookupEntityInfo(schema, target.newType);
+    const symbol = normalizePredefined(value);
+    if (!info?.predefinedTypes.length || !symbol || symbol === '$' || symbol === '*' || info.predefinedTypes.includes(symbol)) return edits;
+    rejected?.(name, `${JSON.stringify(value)} is not a PredefinedType of ${target.newType} in ${schema}`);
+  }
+  const remaining = new Map(edits);
+  remaining.delete(name);
+  return remaining;
+}
+
 export interface RetypeArgsResult {
   tokens: string[];
   /** True when the layout was resolved from schema; false ⇒ keyword-only swap. */

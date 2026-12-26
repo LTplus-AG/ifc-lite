@@ -125,6 +125,11 @@ export function collectModifications(
     // the source for psets, quantities, positional attributes and retypes
     // below, so attributes were the sole outlier.
     for (const [entityId, attrs] of mutationView.getAttributeMutationsByEntity()) {
+      // The class writer owns this choice. Counting its projection as a
+      // second edit would claim an undelivered attribute in a delta export.
+      const choice = attrs.has('PredefinedType') && mutationView.getEntityTypeMutation?.(entityId)?.predefinedType;
+      if (choice && attrs.get('PredefinedType') === choice) attrs.delete('PredefinedType');
+      if (!attrs.size) continue;
       pass.modifiedEntities.add(entityId);
       let target = pass.modifiedAttributes.get(entityId);
       if (!target) {

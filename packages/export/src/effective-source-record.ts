@@ -18,7 +18,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { serializeAttributeSlot, serializeEntityArgs } from './attribute-real-slots.js';
 import { noteSlot, refuseUnwritable, retypeRoundedSlots, type RoundedSlots } from './rounded-records.js';
-import { retypeArgTokens } from './retype.js';
+import { namedAfterRetype, retypeArgTokens } from './retype.js';
 import { applyOverlayEntityOverrides } from './step-overlay-attribute-overrides.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
@@ -112,7 +112,7 @@ export function effectiveCreatedRecord(
   }
   if (named.size > 0 || (positional && positional.size > 0)) {
     args = applyOverlayEntityOverrides(
-      args, type, named, positional, schema,
+      args, type, retype ? namedAfterRetype(named, retype, schema, reportRejected) : named, positional, schema,
       reportRejected,
       rounded,
     );

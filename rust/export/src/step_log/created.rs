@@ -32,6 +32,12 @@ fn overrides(
     let mut named: Vec<(usize, String, bool)> = Vec::new();
     let mut refused = Vec::new();
     for (name, value) in pass.attribute_edits(id).unwrap_or(&[]) {
+        if name == "PredefinedType" {
+            if let Some(reason) = pass.overlay.retypes.get(&id).and_then(|(class, _)| super::retype::rejected_choice(pass.schema, class, value)) {
+                refused.push(format!("entity #{id}: attribute {name} not written - {reason}"));
+                continue;
+            }
+        }
         match names.iter().position(|n| n == name) {
             Some(index) => named.push((index, value.clone(), pass.text_edits.contains(&(id, name.clone())))),
             None => refused.push(format!("entity #{id}: attribute {name} not written - {}", no_such_attribute(value, upper, pass.schema))),

@@ -355,6 +355,16 @@ pub(crate) fn apply_record_edits(
         working = new_type.to_uppercase();
         delivery.rounded = delivery.rounded.retyped(record_type, &working, to.schema);
     }
+    let filtered;
+    let named = if let Some((class, _)) = retype {
+        let refused = named.iter().find(|(name, _)| name == "PredefinedType")
+            .and_then(|(_, value)| super::retype::rejected_choice(to.schema, class, value));
+        if let Some(reason) = refused {
+            warnings.push(format!("entity #{id}: attribute PredefinedType not written - {reason}"));
+            filtered = named.iter().filter(|(name, _)| name != "PredefinedType").cloned().collect::<Vec<_>>();
+            filtered.as_slice()
+        } else { named }
+    } else { named };
     if !named.is_empty() {
         let (edited, rejected) = super::attrs::apply_named(&out, &working, named, to, text_edit, &mut delivery.rounded);
         warnings.extend(rejected.into_iter().map(|(attr, reason)| format!("entity #{id}: attribute {attr} not written - {reason}")));

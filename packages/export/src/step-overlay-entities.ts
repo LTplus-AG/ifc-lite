@@ -48,7 +48,7 @@ import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { styleEntityWithheldWarning } from './step-export-types.js';
-import { retypeArgTokens } from './retype.js';
+import { namedAfterRetype, retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
 import { serializeEntityArgs, serializeAttributeSlot } from './attribute-real-slots.js';
@@ -175,7 +175,8 @@ export function writeOverlayCreatedEntities(
     //
     // Order mirrors the source pass: retype (above) -> named attributes ->
     // positional overrides, all resolved against the EFFECTIVE class.
-    const attributeOverrides = pass.modifiedAttributes.get(entity.expressId) ?? null;
+    const named = pass.modifiedAttributes.get(entity.expressId);
+    const attributeOverrides = named && typeMut ? namedAfterRetype(named, typeMut, pass.sourceSchema, reportRejected) : named ?? null;
     const queuedPositional = typeof ctx.mutationView.getPositionalMutationsForEntity === 'function'
       ? ctx.mutationView.getPositionalMutationsForEntity(entity.expressId)
       : null;

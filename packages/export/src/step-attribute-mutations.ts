@@ -19,7 +19,7 @@
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, opensStepRecord, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
-import { retypeStepLine } from './retype.js';
+import { namedAfterRetype, retypeStepLine } from './retype.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
@@ -105,6 +105,7 @@ export function applySourceLineMutations(
     : null;
   let retyped = false;
   if (typeMutation) {
+    if (attributeMutations) attributeMutations = namedAfterRetype(attributeMutations, typeMutation, sourceSchema, onRejected);
     const beforeRetype = text;
     text = retypeStepLine(
       text,

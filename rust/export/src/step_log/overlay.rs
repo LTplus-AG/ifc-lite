@@ -335,6 +335,11 @@ impl Overlay {
 
     pub(crate) fn set_attribute(&mut self, e: u32, name: &str, value: String) {
         self.entity_revision += 1;
+        if name == "PredefinedType" {
+            if let Some((_, choice)) = self.retypes.get_mut(&e) {
+                *choice = None;
+            }
+        }
         let attrs = self.attributes.entry(e).or_default();
         if attrs.is_empty() && !self.attribute_order.contains(&e) {
             self.attribute_order.push(e);

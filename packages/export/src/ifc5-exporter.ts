@@ -220,7 +220,7 @@ export class Ifc5Exporter {
         attributes['bsi::ifc::prop::Name'] = name;
       }
 
-      // Description → bsi::ifc::prop::Description
+      if (row.predefinedType !== undefined) attributes['bsi::ifc::prop::PredefinedType'] = row.predefinedType;
       const description = row.description;
       if (description) {
         attributes['bsi::ifc::prop::Description'] = description;

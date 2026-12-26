@@ -15,6 +15,7 @@ export interface WriterEntity {
   globalId: string;
   name: string;
   description: string;
+  predefinedType?: string;
 }
 
 // Built on first use (the tables decode on first use too).
@@ -44,7 +45,7 @@ function textValue(value: unknown): string {
 function createdText(
   type: string,
   attributes: readonly unknown[] | undefined,
-  name: 'GlobalId' | 'Name' | 'Description',
+  name: 'GlobalId' | 'Name' | 'Description' | 'PredefinedType',
 ): string {
   const slot = getAttributesByType().get(type)?.indexOf(name) ?? -1;
   return slot < 0 ? '' : textValue(attributes?.[slot]);
@@ -97,7 +98,9 @@ export function writerEntities(data: IfcxExportData, applyMutations: boolean): W
       : createdText(entity.type, created?.attributes, 'Name');
     const description = row !== undefined ? strings?.get(entities.description[row]) ?? ''
       : createdText(entity.type, created?.attributes, 'Description');
-    result.push({ expressId: entity.expressId, typeName, globalId, name, description });
+    const choice = view?.getAttributeMutationsForEntity?.(entity.expressId).find(edit => edit.name === 'PredefinedType');
+    const predefinedType = choice?.value ?? (created ? createdText(created.type.toUpperCase(), created.attributes, 'PredefinedType') || undefined : undefined);
+    result.push({ expressId: entity.expressId, typeName, globalId, name, description, predefinedType });
   }
   return result;
 }

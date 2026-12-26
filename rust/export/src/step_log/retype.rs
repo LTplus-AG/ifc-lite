@@ -54,6 +54,17 @@ fn enum_value(token: &str) -> Option<&str> {
     (t.len() >= 2 && t.starts_with('.') && t.ends_with('.')).then(|| &t[1..t.len() - 1])
 }
 
+/// A named choice must be a member of the new class's domain (#15380).
+/// Keep the normal missing-attribute diagnostic for classes without this slot.
+pub(crate) fn rejected_choice(schema: &str, name: &str, value: &str) -> Option<String> {
+    let target = lookup(schema, name)?;
+    let symbol = enum_value(value).unwrap_or(value).trim().to_uppercase();
+    if target.predefined.is_empty() || matches!(symbol.as_str(), "" | "$" | "*") || target.predefined.contains(&symbol.as_str()) {
+        return None;
+    }
+    Some(format!("{} is not a PredefinedType of {name} in {schema}", serde_json::Value::from(value)))
+}
+
 /// `retypeArgTokens`: `(tokens, resolved)`.
 pub(crate) fn retype_tokens(
     tokens: &[String],

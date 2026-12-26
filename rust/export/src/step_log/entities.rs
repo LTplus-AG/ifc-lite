@@ -109,7 +109,21 @@ impl Overlay {
     /// `setEntityType`'s overlay write.
     pub(crate) fn set_retype(&mut self, id: u32, new_type: String, predefined: Option<String>) {
         self.entity_revision += 1;
-        if self.retypes.insert(id, (new_type, predefined)).is_none() {
+        // A class choice displaces the named edit. With no choice, keep
+        // the last one, validating it as a named attribute on a new class.
+        let mut choice = predefined.filter(|value| !value.is_empty());
+        if choice.is_some() {
+            if let Some(edits) = self.attributes.get_mut(&id) {
+                edits.retain(|(name, _)| name != "PredefinedType");
+            }
+        } else if let Some((previous, Some(value))) = self.retypes.get(&id) {
+            if previous.eq_ignore_ascii_case(&new_type) {
+                choice = Some(value.clone());
+            } else {
+                self.set_attribute(id, "PredefinedType", value.clone());
+            }
+        }
+        if self.retypes.insert(id, (new_type, choice)).is_none() {
             self.retype_order.push(id);
         }
     }

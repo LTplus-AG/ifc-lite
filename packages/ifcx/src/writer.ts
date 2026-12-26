@@ -213,6 +213,8 @@ export class IfcxWriter {
         attributes['bsi::ifc::prop::Description'] = row.description;
       }
 
+      if (row.predefinedType !== undefined) attributes['bsi::ifc::prop::PredefinedType'] = row.predefinedType;
+
       // Add properties if requested
       if (options.includeProperties !== false) {
         const props = this.getPropertiesForEntity(expressId, options, roundedIntegers);

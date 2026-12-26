@@ -348,7 +348,7 @@ fn property_unit_reference(
         "IFCPROPERTYBOUNDEDVALUE" => entity.attr(slot::IfcPropertyBoundedValue::UNIT),
         "IFCPROPERTYENUMERATEDVALUE" => {
             let Some(reference) = entity.attr(slot::IfcPropertyEnumeratedValue::ENUMERATION_REFERENCE) else {
-                return (None, false);
+                return (None, true);
             };
             if matches!(reference, AttributeValue::Null) {
                 return (None, false);
@@ -360,15 +360,20 @@ fn property_unit_reference(
             };
             return read_unit_reference(enumeration.attr(slot::IfcPropertyEnumeration::UNIT));
         }
-        _ => None,
+        _ => return (None, false),
     };
     read_unit_reference(value)
 }
 
 fn read_unit_reference(value: Option<&AttributeValue>) -> (Option<u32>, bool) {
-    let Some(value) = value.filter(|value| !matches!(value, AttributeValue::Null)) else { return (None, false) };
-    let reference = value.as_entity_ref();
-    (reference, reference.is_none())
+    match value {
+        Some(AttributeValue::Null) => (None, false),
+        Some(value) => {
+            let reference = value.as_entity_ref();
+            (reference, reference.is_none())
+        }
+        None => (None, true),
+    }
 }
 
 /// An enumerated / list value: the members joined, or the `null` kind when

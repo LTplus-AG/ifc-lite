@@ -227,6 +227,9 @@ fn resolve_unit_entity(
                 return None;
             }
             let name = entity.string_at(slot::IfcConversionBasedUnit::NAME).unwrap_or("");
+            if walk.wire && unit_type.as_deref().is_some_and(|kind| wire::temperature_needs_offset(kind, name)) {
+                return Some((unit_type, None, false));
+            }
             // A factor the file does not resolve falls back to the name's known
             // factor, from the linear table the geometry length scale reads, so
             // only for a LENGTHUNIT; anything else is left unresolved rather
@@ -350,7 +353,9 @@ fn conversion_factor_scale(
         resolve_unit_by_ref_walk(decoder, measure.ref_at(slot::IfcMeasureWithUnit::UNIT_COMPONENT)?, walk)?;
     if walk.wire {
         let actual = kind.as_deref().or(monetary.then_some("MONETARYUNIT"));
-        if actual.zip(expected_kind).is_some_and(|(actual, expected)| wire::kinds_conflict(actual, expected)) {
+        if actual.is_none_or(|actual| {
+            actual == "USERDEFINED" || expected_kind.is_some_and(|expected| wire::kinds_conflict(actual, expected))
+        }) {
             return None;
         }
     }

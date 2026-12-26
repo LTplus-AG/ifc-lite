@@ -161,8 +161,11 @@ undeclared unit has a status and no scale: the SI default is not sent as if the
 file declared it. A file that really declares square metres sends scale `1.0`
 with status `declared`. Quantity and property rows carry the same optional
 `unit_scale`, `unit_status` and `unit_symbol` columns. A value with its own
-`Unit` uses that unit. A set owned by two projects with different units, or by
-an element with no project, is `unknown`.
+compatible `Unit` uses that unit. An unreadable declaration or a unit of the
+wrong dimension has status `unreadable` and no scale. Offset units and
+temperature units without a known zero point send the symbol with status
+`not_convertible` and no scale. A set with more than one owning project or
+an unresolved owner has status `unknown`.
 
 ### Cache Endpoints
 

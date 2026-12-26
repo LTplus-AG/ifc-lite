@@ -9,7 +9,7 @@ use super::symbols::{conversion_unit_symbol, si_unit_kind, si_unit_symbol_and_sc
 use super::{resolve_declared_unit_with_walk, str_token, UnitWalk};
 use crate::decoder::EntityDecoder;
 use crate::slot;
-use crate::unit_labels::si_prefix_ignore_ascii_case;
+use crate::unit_labels::{si_prefix_ignore_ascii_case, SI_PREFIXES};
 use crate::{AttributeValue, DecodedEntity, IfcType};
 
 /// How a unit is sent on the server wire.
@@ -53,6 +53,18 @@ fn resolve_decoded_unit_wire(
                 .and_then(|(name, prefix)| si_unit_symbol_and_scale(name, prefix))
                 .map_or(UNREADABLE, |(symbol, _)| UnitWire::NotConvertible { symbol });
         }
+        IfcType::IfcConversionBasedUnit => {
+            let name = entity.string_at(slot::IfcConversionBasedUnit::NAME).unwrap_or("");
+            if entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).is_some_and(|kind| {
+                temperature_needs_offset(kind, name)
+            }) {
+                return if name.trim().is_empty() {
+                    UNREADABLE
+                } else {
+                    UnitWire::NotConvertible { symbol: conversion_unit_symbol(name) }
+                };
+            }
+        }
         IfcType::IfcConversionBasedUnitWithOffset => {
             let name = entity.string_at(slot::IfcConversionBasedUnitWithOffset::NAME).unwrap_or("");
             return UnitWire::NotConvertible { symbol: conversion_unit_symbol(name) };
@@ -94,8 +106,30 @@ pub(super) fn read_si_unit(entity: &DecodedEntity) -> Option<(&str, Option<&str>
     }
 }
 
+/// A plain conversion factor gives no zero point. Only a Kelvin symbol,
+/// optionally with a valid SI prefix, identifies a scale-only temperature.
+pub(super) fn temperature_needs_offset(kind: &str, name: &str) -> bool {
+    kind.trim().trim_matches('.').eq_ignore_ascii_case("THERMODYNAMICTEMPERATUREUNIT")
+        && !name.trim().strip_suffix('K').is_some_and(|prefix| {
+            prefix.is_empty() || SI_PREFIXES.iter().any(|row| row.symbol == prefix)
+        })
+}
+
 pub(super) fn kinds_conflict(actual: &str, expected: &str) -> bool {
-    actual != expected && actual != "USERDEFINED" && expected != "USERDEFINED"
+    if actual == "MONETARYUNIT" || expected == "MONETARYUNIT" {
+        return actual != expected;
+    }
+    actual != "USERDEFINED" && expected != "USERDEFINED"
+        && compatible_kind(actual) != compatible_kind(expected)
+}
+
+fn compatible_kind(kind: &str) -> &str {
+    // These measures can use the corresponding named SI unit with the same dimension.
+    match kind {
+        "MODULUSOFELASTICITYUNIT" | "SOUNDPRESSUREUNIT" => "PRESSUREUNIT",
+        "TORQUEUNIT" => "ENERGYUNIT",
+        _ => kind,
+    }
 }
 
 fn declared_kind(entity: &DecodedEntity) -> Option<String> {

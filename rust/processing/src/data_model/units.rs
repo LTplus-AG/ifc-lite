@@ -84,7 +84,7 @@ fn apply_unit(
         write_wire(resolve_unit_wire(&mut ctx.decoder, unit_ref, unit_type), row);
         return;
     }
-    let Some(unit_type) = unit_type else {
+    let Some(unit_type) = unit_type.filter(|kind| *kind != "MONETARYUNIT") else {
         return;
     };
     match *project.get_or_insert_with(|| ctx.owners.project_for_set(set_id)) {
@@ -139,7 +139,8 @@ fn quantity_unit_type(quantity_type: &str) -> Option<&'static str> {
 fn measure_unit_type(data_type: &str) -> Option<&'static str> {
     match measure_unit(data_type)? {
         MeasureUnit::Typed { unit_type, .. } => Some(unit_type),
-        MeasureUnit::Monetary | MeasureUnit::Dimensionless => None,
+        MeasureUnit::Monetary => Some("MONETARYUNIT"),
+        MeasureUnit::Dimensionless => None,
     }
 }
 

@@ -39,6 +39,7 @@ import { inWallOutline, wallOutline, type WallOutlineRings } from './hosted-wall
 
 /** A wall for any hosted fill, or a horizontal slab for a bare opening; metres. */
 export interface HostHit {
+  readonly anchor?: ReturnType<typeof resolveHostAnchor>;
   readonly expressId: number;
   readonly hostKind: 'wall' | 'slab';
   /** Slab outline in the host placement frame, metres. */
@@ -207,7 +208,7 @@ function readHostUncached(s: ViewerState, modelId: string, expressId: number): H
     footprint = chain.footprint.map(p => [p[0] - chain.placementOrigin[0], p[1] - chain.placementOrigin[1]]);
   }
   const outlines = anchor.hostOutlines?.map((ring): PlanRing => ring.map(([x, y]) => [x * k, y * k]));
-  return { expressId, hostKind: anchor.hostKind, footprint, outlines, unitScale: k, origin: frame.origin, axisX: frame.axisX, x: span(0), y: span(1), z: span(2) };
+  return { anchor, expressId, hostKind: anchor.hostKind, footprint, outlines, unitScale: k, origin: frame.origin, axisX: frame.axisX, x: span(0), y: span(1), z: span(2) };
 }
 
 /** A storey-local point in the host's own frame: [along, across]. */
@@ -300,12 +301,15 @@ export function hostUnderCursor(ctx: Pick<CommandContext, 'get' | 'modelId' | 's
   };
 
   const snappedTo = s.winner?.entity;
-  const named = slabOf(snappedTo) ?? wallOf(s.pointed) ?? slabOf(s.pointed);
+  const named = wallOf(s.pointed) ?? slabOf(s.pointed) ?? slabOf(snappedTo);
   if (named) return named;
   const snapped = wallOf(snappedTo);
   const { cursor } = s;
   const holdsCursor = (host: HostHit) => cursor !== undefined && inBody(state, ctx.modelId, host, cursor);
   if (snapped && holdsCursor(snapped)) return snapped;
   return (cursor && nearestWall(cursor, holdsCursor))
-    ?? snapped ?? nearestWall(s.local, (host) => over(host, s.local, REACH)) ?? slabsHere()[0] ?? null;
+    ?? snapped ?? nearestWall(s.local, (host) => {
+      if (!over(host, s.local, REACH)) return false;
+      return !host.anchor?.wallMesh || !host.outlines || inWallOutline(host.outlines, toHostLocal(host, s.local), REACH);
+    }) ?? slabsHere()[0] ?? null;
 }

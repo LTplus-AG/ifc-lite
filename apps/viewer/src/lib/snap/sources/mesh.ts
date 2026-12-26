@@ -21,7 +21,7 @@ import type { SnapCandidate, SnapKind, SnapQuery, SnapSource, Vec2 } from '../ty
 
 type RVec3 = { x: number; y: number; z: number };
 
-export type MeshPick = MagneticSnapResult & { intersection: { point: RVec3; expressId: number } | null };
+export type MeshPick = MagneticSnapResult & { intersection: { point: RVec3; expressId: number; normal?: RVec3 } | null };
 
 /** Read/write access to the viewer's edge-lock state (`edgeLockStateRef` + `setEdgeLock`/`clearEdgeLock`). */
 export interface EdgeLockPort {

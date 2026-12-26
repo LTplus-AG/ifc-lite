@@ -200,7 +200,6 @@ export const pack21De = {
   "hostedPlace.outsideHost": "Es passt nicht in dieses Bauteil: Position oder Größe ändern",
   "hostedPlace.unevenWall": "Diese Wand hat hier eine Ecke, einen Schenkel oder einen Absatz: auf ein gerades Stück zeigen",
   "hostedPlace.splitWall": "Ein anderer Teil dieser Wand liegt in derselben Flucht: daneben zeigen",
-  "hostedPlace.angledWall": "Diese Wand ist in der Datei schräg gezeichnet, sodass sich eine Tür oder ein Fenster nicht daran ausrichten lässt",
   "hostedPlace.shallowCut": "Die Öffnung ist für die Wand dort nicht tief genug: dort eine neue setzen",
   "commandPalette.tool.opening.label": "Öffnungen schneiden",
   "commandPalette.tool.door.label": "Türen platzieren",

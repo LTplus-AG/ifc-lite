@@ -154,4 +154,6 @@ export interface SnapResult {
   cursor?: Vec2;
   /** The element the 3D pointer ray hit, filled by the 3D pointer; the plan has no ray. */
   pointed?: SnapCandidate['entity'] | null;
+  /** Picked face normal on the workplane, before snapping. */
+  faceNormal?: Vec2;
 }

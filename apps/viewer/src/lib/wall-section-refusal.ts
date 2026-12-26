@@ -9,16 +9,13 @@ import type { TranslationKey } from '@/i18n';
 import { refusalFrom, type Refusal } from '@/lib/refusal';
 
 export const SECTION_REASON = {
-  uneven: 'hostedPlace.unevenWall',
-  split: 'hostedPlace.splitWall',
-  angled: 'hostedPlace.angledWall',
-  shallow: 'hostedPlace.shallowCut',
+  uneven: 'hostedPlace.unevenWall', split: 'hostedPlace.splitWall', shallow: 'hostedPlace.shallowCut',
 } as const satisfies Readonly<Record<keyof typeof SECTION_REFUSAL, TranslationKey>>;
 
 /** The refusal behind an error of the hosted builders; the builders themselves only speak English. */
 export function hostedRefusalFrom(error: unknown): Refusal {
   const refusal = refusalFrom(error);
-  for (const section of ['uneven', 'split', 'angled', 'shallow'] as const) {
+  for (const section of ['uneven', 'split', 'shallow'] as const) {
     if (refusal.reason === SECTION_REFUSAL[section]) return { ...refusal, message: { labelKey: SECTION_REASON[section] } };
   }
   return refusal;

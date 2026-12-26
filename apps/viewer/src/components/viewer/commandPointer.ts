@@ -198,6 +198,11 @@ function resolveCommandSnap(
   ctx.setSnapTarget(pick?.snapTarget ?? null);
   const pointed = hit && !section ? useViewerStore.getState().resolveGlobalIdFromModels(hit.expressId) : null;
   const solved = solveCommandSnap(runtime, plane, { cursor, metresPerPixel, sources, mods, aim, pointed });
+  if (solved && pointed && hit?.normal) {
+    const { point: p, normal: n } = hit;
+    const end = toLocal({ x: p.x + n.x, y: p.y + n.y, z: p.z + n.z }).local;
+    solved.faceNormal = [end[0] - cursor[0], end[1] - cursor[1]];
+  }
   alignCornerHighlight(ctx.renderer, solved?.render);
   return solved;
 }

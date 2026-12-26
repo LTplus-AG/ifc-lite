@@ -30,7 +30,7 @@ import { commandGhostId } from '../ghost.js';
 import { prismGhostMesh } from '../ghost-shapes.js';
 import type { CommandContext, CommandField, ModelingCommand } from '../types.js';
 import { defaultsField, dimOf, planeZ } from './placement-shared.js';
-import { isAngledWall } from '../../../../../../../packages/create/src/in-store/wall-section.js';
+import { faceFrame, faceOutline, pickedFace } from './hosted-face.js';
 import { SECTION_REASON } from '@/lib/wall-section-refusal';
 import { fromHostLocal, hostUnderCursor, sectionOf, toHostLocal, type HostHit } from './hosted-host.js';
 
@@ -42,6 +42,7 @@ export interface OpeningSize {
 
 export interface HostedPlaceGesture {
   readonly host: HostHit | null;
+  readonly face?: ReturnType<typeof pickedFace>;
   /** Along the host to the element's centre, metres; null with no host. */
   readonly offset: number | null;
   /** A typed offset: the centre stays this far along whichever wall is under the cursor. */
@@ -84,6 +85,8 @@ function fits(kind: HostedFillKind, g: HostedPlaceGesture, ctx: Ctx): boolean {
   if (!host || offset === null) return false;
   const { Width, Height, Sill } = hostedSize(kind, g, ctx);
   if (host.hostKind === 'slab') return kind === 'opening' && slabCutFits(host, g.position, g.shaft.Width, g.shaft.Depth);
+  const frame = faceFrame(host, g.face, { Width, Height, Sill }, offset);
+  if (frame) return frame !== 'outside' && Sill >= host.z[0] - FIT_EPS && Sill + Height <= host.z[1] + FIT_EPS;
   return offset - Width / 2 >= host.x[0] - FIT_EPS && offset + Width / 2 <= host.x[1] + FIT_EPS
     && Sill >= host.z[0] - FIT_EPS && Sill + Height <= host.z[1] + FIT_EPS;
 }
@@ -133,9 +136,10 @@ function specOf(kind: HostedFillKind, g: HostedPlaceGesture, ctx: Ctx): HostedFi
   const { Width, Height, Sill } = hostedSize(kind, g, ctx);
   if (kind === 'opening' && g.host?.hostKind === 'slab' && g.position) return { kind, params: { Position: [...g.position], ...g.shaft } };
   const Offset = g.offset ?? 0;
-  if (kind === 'opening') return { kind, params: { Offset, Sill, Width, Height } };
+  const face = g.face ? { WallFace: g.face } : {};
+  if (kind === 'opening') return { kind, params: { ...face, Offset, Sill, Width, Height } };
   const FrameThickness = dimOf(ctx, kind, 'FrameThickness');
-  return { kind, params: { Offset, Sill, Width, Height, FrameThickness } };
+  return { kind, params: { ...face, Offset, Sill, Width, Height, FrameThickness } };
 }
 
 function makeHostedPlace(kind: HostedFillKind): ModelingCommand<HostedPlaceGesture> {
@@ -151,7 +155,11 @@ function makeHostedPlace(kind: HostedFillKind): ModelingCommand<HostedPlaceGestu
     snapQuery: () => ({ anchor: null, chain: [], locks: {} }),
     pointerMove(g, s, ctx) {
       const host = hostUnderCursor(ctx, s, kind === 'opening');
-      return { ...g, host, position: host ? toHostLocal(host, s.local) : null, offset: placeOn(host, s.local, g.offsetLock, hostedSize(kind, g, ctx).Width) };
+      const size = hostedSize(kind, g, ctx);
+      const face = host ? pickedFace(host, s) : undefined;
+      const frame = host && faceFrame(host, face, size, g.offsetLock ?? undefined);
+      const offset = frame && frame !== 'outside' ? frame.offset : placeOn(host, s.local, g.offsetLock, size.Width);
+      return { ...g, host, face, position: host ? toHostLocal(host, s.local) : null, offset };
     },
     pointerDown: () => ({ commit: true }),
     // The first click of a double-click placed it; the second must not stack another in the same spot.
@@ -159,11 +167,10 @@ function makeHostedPlace(kind: HostedFillKind): ModelingCommand<HostedPlaceGestu
     validate(g, ctx) {
       if (!ctx.workplane || ctx.storeyId === null) return { ok: false, reasonKey: 'modelingCommand.noPlane' };
       if (!g.host) return { ok: false, reasonKey: 'hostedPlace.noHost' };
-      if (g.host.hostKind === 'wall' && g.host.outlines && isAngledWall(g.host.outlines)) {
-        return { ok: false, reasonKey: SECTION_REASON.angled };
-      }
+      const frame = faceFrame(g.host, g.face, hostedSize(kind, g, ctx), g.offsetLock ?? undefined);
+      if (frame === 'outside') return { ok: false, reasonKey: 'hostedPlace.outsideHost' };
       if (!fits(kind, g, ctx)) return { ok: false, reasonKey: 'hostedPlace.outsideHost' };
-      if (g.host.hostKind === 'slab' || g.offset === null) return { ok: true };
+      if (frame || g.host.hostKind === 'slab' || g.offset === null) return { ok: true };
       const half = hostedSize(kind, g, ctx).Width / 2;
       const section = sectionOf(g.host, g.offset - half, g.offset + half);
       return typeof section === 'string' ? { ok: false, reasonKey: SECTION_REASON[section] } : { ok: true };
@@ -195,6 +202,13 @@ function makeHostedPlace(kind: HostedFillKind): ModelingCommand<HostedPlaceGestu
         const outline = shaftOutline(host, g.position, g.shaft.Width, g.shaft.Depth);
         const z = host.origin[2] - planeZ(ctx.workplane);
         const mesh = prismGhostMesh(ctx.workplane, outline, z + host.z[0] - .01, z + host.z[1] + .01, commandGhostId(ctx.get()));
+        return mesh ? [mesh] : [];
+      }
+      const frame = faceFrame(host, g.face, { Width, Height, Sill }, g.offsetLock ?? undefined);
+      if (frame === 'outside') return [];
+      if (frame) {
+        const base = host.origin[2] - planeZ(ctx.workplane) + Sill;
+        const mesh = prismGhostMesh(ctx.workplane, faceOutline(host, frame, Width), base, base + Height, commandGhostId(ctx.get()));
         return mesh ? [mesh] : [];
       }
       // Through the wall's body and a hair beyond, so it reads inside the host.

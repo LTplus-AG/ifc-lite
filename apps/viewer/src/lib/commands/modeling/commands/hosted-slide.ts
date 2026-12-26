@@ -20,7 +20,7 @@ import { placedBodyExtent, readHostedFill } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';
 import type { ViewerState } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
-import { moveHostedFillIn } from '@/store/slices/mutation-hosted-fill';
+import { editHostedFillIn, moveHostedFillIn } from '@/store/slices/mutation-hosted-fill';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
 import type { Vec2 } from '@/lib/snap/types';
 import { commandGhostId } from '../ghost.js';
@@ -28,6 +28,8 @@ import { prismGhostMesh } from '../ghost-shapes.js';
 import { getCommandRuntime, releaseCommandDrag } from '../runtime.js';
 import type { CommandContext, ModelingCommand } from '../types.js';
 import { cutRefusal, type SectionRefusal } from '../../../../../../../packages/create/src/in-store/wall-section.js';
+import { localBodyExtent } from '../../../../../../../packages/create/src/in-store/resolve-host.js';
+import { faceFrame, faceOutline, pickedFace } from './hosted-face.js';
 import { SECTION_REASON } from '@/lib/wall-section-refusal';
 import { planeZ } from './placement-shared.js';
 import { fromHostLocal, readHost, sectionOf, toHostLocal, type HostHit } from './hosted-host.js';
@@ -47,12 +49,16 @@ export interface HostedSlideTarget {
   readonly across: readonly [number, number];
   /** The Offsets that keep the cut inside the host (`moveHostedFillIn`'s fit rule). */
   readonly range: readonly [number, number];
+  readonly faceSize?: { Width: number; Height: number; Sill: number };
+  readonly centre?: Vec2;
 }
 
 export interface HostedSlideGesture {
   readonly target: HostedSlideTarget | null;
   /** The Offset the drag has reached; null until the first move. */
   readonly offset: number | null;
+  readonly face?: ReturnType<typeof pickedFace>;
+  readonly frame?: ReturnType<typeof faceFrame>;
 }
 
 /**
@@ -75,7 +81,12 @@ export function readHostedSlide(s: ViewerState, modelId: string, expressId: numb
   const lo = host.x[0] - along[0], hi = host.x[1] - along[1];
   // A cut wider than its wall has nowhere to go: it stays where it is.
   const range = lo <= hi ? [lo, hi] as const : [fill.offset, fill.offset] as const;
-  return { modelId, expressId, host, offset: fill.offset, along, up, across, range };
+  const local = host.anchor && localBodyExtent(dataStore, fill.openingId, view);
+  const centre: Vec2 = [(cut.min[0] + cut.max[0]) * k / 2, (cut.min[1] + cut.max[1]) * k / 2];
+  const faceSize = local && { Width: (local.max[0] - local.min[0]) * k, Height: up[1] - up[0], Sill: up[0] };
+  const frame = faceSize && faceFrame(host, { point: centre }, faceSize);
+  return { modelId, expressId, host, offset: fill.offset, along, up, across, range,
+    ...(faceSize && frame && frame !== 'outside' && { faceSize, centre }) };
 }
 
 /** The Offset that puts the cut's centre at `cursor` (storey-local), clamped into the host. */
@@ -88,6 +99,7 @@ export function slideOffset(target: HostedSlideTarget, cursor: Vec2): number {
 /** The cut's centre on the wall's axis line, storey-local: where the plan draws the slide handle. */
 export function slideHandlePoint(target: HostedSlideTarget, offset = target.offset): Vec2 {
   const { host, along, across } = target;
+  if (target.centre && target.offset === offset) return fromHostLocal(host, target.centre);
   return fromHostLocal(host, [offset + (along[0] + along[1]) / 2, (across[0] + across[1]) / 2]);
 }
 
@@ -115,17 +127,26 @@ export const HOSTED_SLIDE: ModelingCommand<HostedSlideGesture> = {
   init,
   aimsAtElement: () => true,
   snapQuery: () => ({ anchor: null, chain: [], locks: {} }),
-  pointerMove: (g, s) => (g.target ? { ...g, offset: slideOffset(g.target, s.local) } : g),
+  pointerMove(g, s) {
+    const target = g.target;
+    if (!target) return g;
+    const face = target.faceSize && pickedFace(target.host, s);
+    const frame = target.faceSize && faceFrame(target.host, face, target.faceSize);
+    return { ...g, face, frame, offset: frame && frame !== 'outside' ? frame.offset : slideOffset(target, s.local) };
+  },
   pointerDown: (g) => g,
   validate(g) {
     if (!g.target || g.offset === null) return { ok: false, reasonKey: 'planHandles.slide.notHosted' };
+    if (g.frame === 'outside') return { ok: false, reasonKey: 'hostedPlace.outsideHost' };
+    if (g.frame) return { ok: true };
     const refusal = slideRefusal(g.target, g.offset);
     return refusal ? { ok: false, reasonKey: SECTION_REASON[refusal] } : { ok: true };
   },
   commit(g) {
     if (!g.target || g.offset === null) throw new Error('Nothing to slide');
     const { modelId, expressId } = g.target;
-    const moved = moveHostedFillIn(useViewerStore, modelId, expressId, { offset: g.offset });
+    const moved = g.frame && g.frame !== 'outside' ? editHostedFillIn(useViewerStore, modelId, expressId, { WallFace: g.face })
+      : moveHostedFillIn(useViewerStore, modelId, expressId, { offset: g.offset });
     if (!moved.ok) throw new RefusalError(moved);
     return { modelId, created: [], deleted: [], remesh: [...moved.remesh], select: [expressId] };
   },
@@ -134,6 +155,13 @@ export const HOSTED_SLIDE: ModelingCommand<HostedSlideGesture> = {
   ghost(g, ctx) {
     const { target, offset } = g;
     if (!target || offset === null || !ctx.workplane) return [];
+    if (g.frame === 'outside') return [];
+    if (g.frame && target.faceSize) {
+      const base = target.host.origin[2] - planeZ(ctx.workplane);
+      const outline = faceOutline(target.host, g.frame, target.faceSize.Width);
+      const mesh = prismGhostMesh(ctx.workplane, outline, base + target.up[0], base + target.up[1], commandGhostId(ctx.get()));
+      return mesh ? [mesh] : [];
+    }
     if (slideRefusal(target, offset)) return []; // refused there, so there is nothing to show
     const { host, along, up, across } = target;
     const a = offset + along[0], b = offset + along[1];
@@ -154,6 +182,9 @@ export function beginHostedSlide(): void {
     if (runtime.command?.id !== HOSTED_SLIDE.id) return; // cancelled with Escape
     const g = runtime.gesture as HostedSlideGesture;
     // A press without a drag, or a drag back to where it was, writes nothing.
-    releaseCommandDrag(!!g.target && g.offset !== null && Math.abs(g.offset - g.target.offset) > MIN_SLIDE);
+    const moved = g.frame && g.frame !== 'outside' && g.target?.centre
+      ? Math.hypot(g.frame.centre[0] - g.target.centre[0], g.frame.centre[1] - g.target.centre[1])
+      : g.target && g.offset !== null ? Math.abs(g.offset - g.target.offset) : 0;
+    releaseCommandDrag(moved > MIN_SLIDE);
   }, { once: true });
 }

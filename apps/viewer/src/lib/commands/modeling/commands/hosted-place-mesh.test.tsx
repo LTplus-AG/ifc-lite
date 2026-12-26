@@ -321,7 +321,7 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     near(cut.max[1] / 1000, 0.29, 'mm cut ends 50 mm behind wall');
   });
 
-  it('straight mesh wall rotated 45° gets hostedPlace.angledWall; 30° stays accepted', async () => {
+  it('previews and places the door in the mesh wall at 45° and 30°', async () => {
     const rotate = (ring: readonly P2[], deg: number): P2[] => {
       const r = (deg * Math.PI) / 180, c = Math.cos(r), sn = Math.sin(r);
       return ring.map(([x, y]): P2 => [x * c - y * sn, x * sn + y * c]);
@@ -333,11 +333,13 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     // Point inside the 45°-rotated wall at x_local = 3.1 (clear of existing FZK openings on #18698).
     move(3.1, WALL_Y + 3.1);
     assert.equal(gesture().host?.expressId, WALL);
-    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey: 'hostedPlace.angledWall' });
-    assert.deepEqual(DOOR_PLACE.ghost!(gesture(), ctx()), []);
-    const refused = addHostedFillIn(useViewerStore, MODEL_ID, WALL, { kind: 'door', params: { Offset: 3.1, Width: 0.9, Height: 2 } });
-    assert.ok('error' in refused);
-    assert.deepEqual(refused.message, { labelKey: 'hostedPlace.angledWall' });
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
+    assert.equal(DOOR_PLACE.ghost!(gesture(), ctx()).length, 1);
+    click(3.1, WALL_Y + 3.1);
+    assert.equal(doors().length, 1);
+    const handle = slideHandlePoint(readHostedSlide(s(), MODEL_ID, doors()[0].expressId)!);
+    near(handle[0], 3.1 - .12 * Math.SQRT1_2, 'door centred on the diagonal wall');
+    near(handle[1], WALL_Y + 3.1 + .12 * Math.SQRT1_2, 'door centred on the diagonal wall');
     s().exitModelWorkspace();
 
     const { step: step30 } = replaceWallBodyWithMesh(FZK, 18676, 'tri', prismSpec(rotate(plain, 30), 2.5, 'tri'));
@@ -349,36 +351,32 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     assert.equal(doors().length, 1);
   });
 
-  it('90° wall (0.9 m door and narrow opening) and 45° cavity wall get hostedPlace.angledWall; short stub stays accepted', async () => {
+  it('90° door and narrow opening, 45° cavity and short stub use the clicked face', async () => {
     const rotate = (ring: readonly P2[], deg: number): P2[] => {
       const r = (deg * Math.PI) / 180, c = Math.cos(r), sn = Math.sin(r);
       return ring.map(([x, y]): P2 => [x * c - y * sn, x * sn + y * c]);
     };
 
     // 1. 90° mesh wall on #18698 (0.24 m along X at x = 3.0..3.24, 7 m along Y, clear of west wall #21966):
-    // both 0.9 m door and 0.15 m narrow opening get angledWall.
+    // Both the 0.9 m door and a 0.15 m opening run in Y.
     const { step: step90 } = replaceWallBodyWithMesh(FZK, 18676, 'tri', prismSpec([[3, 0], [3.24, 0], [3.24, 7], [3, 7]], 2.5, 'tri'));
     await openFzk(step90);
     move(3.12, WALL_Y + 1.5);
     assert.equal(gesture().host?.expressId, WALL);
-    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey: 'hostedPlace.angledWall' });
-    assert.deepEqual(DOOR_PLACE.ghost!(gesture(), ctx()), []);
-    const refDoor90 = addHostedFillIn(useViewerStore, MODEL_ID, WALL, { kind: 'door', params: { Offset: 3.12, Width: 0.9, Height: 2 } });
-    assert.ok('error' in refDoor90);
-    assert.deepEqual(refDoor90.message, { labelKey: 'hostedPlace.angledWall' });
-
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
+    assert.equal(DOOR_PLACE.ghost!(gesture(), ctx()).length, 1);
+    click(3.12, WALL_Y + 1.5);
+    assert.equal(doors().length, 1);
     s().startCommand('opening.place');
     const widthField = OPENING_PLACE.fields!.findIndex((f) => f.id === 'width');
     act(() => { writeCommandField(widthField, 0.15); });
-    move(3.12, WALL_Y + 1.5);
+    move(3.12, WALL_Y + 3.5);
     assert.equal(gesture().host?.expressId, WALL);
-    assert.deepEqual(OPENING_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey: 'hostedPlace.angledWall' });
-    const refNarrow90 = addHostedFillIn(useViewerStore, MODEL_ID, WALL, { kind: 'opening', params: { Offset: 3.12, Sill: 0, Width: 0.15, Height: 1 } });
-    assert.ok('error' in refNarrow90);
-    assert.deepEqual(refNarrow90.message, { labelKey: 'hostedPlace.angledWall' });
+    assert.deepEqual(OPENING_PLACE.validate!(gesture(), ctx()), { ok: true });
+    assert.equal(OPENING_PLACE.ghost!(gesture(), ctx()).length, 1);
     s().exitModelWorkspace();
 
-    // 2. 45° two-leaf cavity mesh wall: refused as angledWall (not unevenWall).
+    // 2. A 45° two-leaf cavity mesh wall.
     const l1 = prismSpec(rotate([[0, 0], [7, 0], [7, 0.1], [0, 0.1]], 45), 2.5, 'tri');
     const l2 = prismSpec(rotate([[0, 0.15], [7, 0.15], [7, 0.3], [0, 0.3]], 45), 2.5, 'tri');
     const cavCoords = [...l1.coords, ...l2.coords];
@@ -387,7 +385,7 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     await openFzk(stepCav45);
     move(3.1, WALL_Y + 3.1);
     assert.equal(gesture().host?.expressId, WALL);
-    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey: 'hostedPlace.angledWall' });
+    assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
     s().exitModelWorkspace();
 
     // 3. Short stub (0.5 m long along X × 0.6 m thick along Y) accepts a 0.3 m opening.

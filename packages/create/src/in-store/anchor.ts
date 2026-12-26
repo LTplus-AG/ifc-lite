@@ -150,10 +150,8 @@ export interface HostAnchor extends SpatialAnchor {
   hostPlacementId: number;
   /** `null` when the host's Body is not a shape the resolver can bound. */
   hostBounds: HostBounds | null;
-  /**
-   * Constant Body outlines in the frame and unit of `hostBounds`.
-   */
   /** Closed mesh walls can also require height-specific sections. */
   wallMesh?: { rings: readonly import('./wall-profile.js').PlanRing[]; meshes: readonly import('./wall-slice.js').WallMesh[] };
+  /** Constant Body outlines in the frame and unit of `hostBounds`. */
   hostOutlines?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
 }

@@ -108,7 +108,7 @@ function section(rings: Rings, origin: XY, u: XY, half: number, metre: number): 
  * 'outside' means the chosen face stops inside the proposed cut. */
 export function wallFaceFrame(host: HostAnchor, request: FaceRequest): WallFrame | 'outside' | null {
   const mesh = host.wallMesh;
-  if (!mesh && (!host.hostOutlines || host.hostOutlines.some(r => r.length !== 4))) return null;
+  if (!mesh && (!host.hostOutlines || host.hostOutlines.length > 2 || host.hostOutlines.some(r => r.length !== 4))) return null;
   const native = (v: number) => toNativeLength(host, v);
   const metre = native(1), tiny = NOISE * metre;
   const sill = native(request.Sill ?? 0), height = native(request.Height), half = native(request.Width) / 2;
@@ -130,6 +130,13 @@ export function wallFaceFrame(host: HostAnchor, request: FaceRequest): WallFrame
     }
   } else levels.push(base);
   if (levels.some(rings => rings.reduce((n, r) => n + r.length, 0) > MAX_POINTS)) return null;
+  // Without a side-face hit, a rectangular wall's end cap is not a new
+  // direction. Keep the conventional clamp on plain host-X walls.
+  if (!mesh?.meshes.length && !pick?.normal && base.length === 1 && base[0].length === 4) {
+    const lengths = base[0].map((p, i) => minus(base[0][(i + 1) % 4], p));
+    const longest = lengths.reduce((a, b) => Math.hypot(...a) >= Math.hypot(...b) ? a : b);
+    if (Math.abs(longest[1]) <= tiny && Math.hypot(...longest) > 2 * Math.min(...lengths.map(d => Math.hypot(...d)))) return null;
+  }
   const u = direction(levels[0], point, pick?.normal, tiny);
   if (!u) return null;
   if (!mesh?.meshes.length && Math.abs(u[1]) < 1e-12) {

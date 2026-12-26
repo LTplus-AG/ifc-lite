@@ -7991,6 +7991,24 @@ explicitly, retain the current build policy and automatic lowering, and require
 a new measurement and maintainer decision for any later increase. Source-matched
 performance acceptance and transfer-size acceptance remain separate decisions.
 
+## Saving an edited STEP file (#15259)
+
+In paired Node runs on Schependomlaan and advanced_model, yielding between
+batches sharply reduced the longest event-loop pause. Median elapsed time
+for the first save also fell in each case. Most of the work still runs on
+the same thread, so the main gain is responsiveness. Under load, IFC2X3
+record indexing still caused the longest pause in the batch rename.
+These timings predate the replay of empty property set deletions and the
+fix that captures the quantity refresh setting. We did not repeat the
+timings after those changes or measure browser download time.
+
+A rename can give an untouched building and storey separate placements.
+The edit list alone cannot tell the writer which source records it can copy.
+Keep the synchronous and asynchronous writers on the same record passes,
+give the event loop a turn between batches, and keep the snapshot and ID
+allocation local to each save. Measure the longest pause alongside total
+elapsed time to see whether batching helps.
+
 ## Section-clipped IFC export (#7711)
 
 Section clipping is an opt-in export operation after the normal mutation-resolved
@@ -9511,19 +9529,3 @@ The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot
 The Model inspector subscribed to the entire viewer store. Moving the pointer or setting an absolute camera rotation made it resolve every selected element and render the list again. Subscribing to selection, models, mutation views and their revision removed that work in the mounted panel. Live orbit already uses callbacks outside the store. A click that replaces the selection still has to render the new inspector.
 
 Keep the permission check live. A readable, editable selection belongs to a single model, so the selector can check that model once on each notification. A role or write lock can change without replacing the model or selected IDs. Measure notifications separately from commits to distinguish those checks from rebuilding the list.
-
-## Let the page respond while writing edited STEP files
-
-After a rename the full writer still visits the source, resolves IFC2X3
-placements and styles, and encodes the entire file. A progress callback before
-and after that work left the page blocked throughout it. A rename can even
-give an untouched building and storey separate placements, so the edit list
-cannot tell the writer which source records it can copy.
-
-Keep the synchronous and asynchronous writers on the same record passes.
-The asynchronous driver gives the event loop a turn when its time budget
-expires. Take the read snapshot after the initial progress turns and keep ID
-allocation local to the export. Otherwise an edit or another save during a
-pause can mix revisions. Measure the longest gap between tasks alongside
-total CPU time: the page can respond sooner even when the file takes about
-the same amount of work.

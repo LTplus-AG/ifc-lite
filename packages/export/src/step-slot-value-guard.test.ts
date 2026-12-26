@@ -270,6 +270,29 @@ describe('#15350 PR 2: declared text, reference, and object guards', () => {
     expect(serializeAttributeSlot('IfcCartesianPointList3D', 1, ['IFCPARAMETERVALUE', '1.5'], 'IFC4X3'))
       .toBe("('IFCPARAMETERVALUE','1.5')");
 
+    // Aggregate defined-type SELECT members (IfcComplexNumber, IfcCompoundPlaneAngleMeasure)
+    expect(serializeAttributeSlot('IfcPropertySingleValue', 2, ['IFCCOMPLEXNUMBER', [1.5, 2.5]], 'IFC4'))
+      .toBe('IFCCOMPLEXNUMBER((1.5,2.5))');
+    expect(serializeAttributeSlot('IfcPropertySingleValue', 2, ['IFCCOMPOUNDPLANEANGLEMEASURE', [10, 20, 30]], 'IFC4'))
+      .toBe('IFCCOMPOUNDPLANEANGLEMEASURE((10,20,30))');
+    // Unsupported or non-member SELECT tuples refuse the whole slot with warning (no fallthrough or throw)
+    const rejNonMember: string[] = [];
+    expect(serializeAttributeSlot('IfcTrimmedCurve', 1, [['IFCPARAMETERVALUE', 1], ['IFCLABEL', 'x']], 'IFC4', undefined, undefined, (n, r) => rejNonMember.push(`${n}: ${r}`)))
+      .toBe('$');
+    expect(rejNonMember).toHaveLength(1);
+    expect(rejNonMember[0]).toContain('Trim1:');
+    expect(rejNonMember[0]).toContain('IfcTrimmingSelect');
+
+    const rejNestedRef: string[] = [];
+    expect(serializePositionalOverride('IfcTrimmedCurve', 1, [['#12']], '(#12)', new Set(), 'IFC4', undefined, undefined, (_v, r) => rejNestedRef.push(r ?? '')))
+      .toBeNull();
+    expect(rejNestedRef[0]).toContain('IfcTrimmingSelect');
+
+    const rejBadComplex: string[] = [];
+    expect(serializeAttributeSlot('IfcPropertySingleValue', 2, ['IFCCOMPLEXNUMBER', [1.5]], 'IFC4', undefined, undefined, (n, r) => rejBadComplex.push(`${n}: ${r}`)))
+      .toBe('$');
+    expect(rejBadComplex[0]).toContain('NominalValue:');
+
     // Unsupported object inside a typed tuple is refused with warning (both create and edit)
     const rejCreate: string[] = [];
     expect(serializeAttributeSlot('IfcTrimmedCurve', 1, [['IFCPARAMETERVALUE', ROOM_REF]], 'IFC4', undefined, undefined, (n, r) => rejCreate.push(`${n}: ${r}`)))

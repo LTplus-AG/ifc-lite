@@ -32,6 +32,7 @@ import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
 import { resolveExpressBase, serializeSlotValue, serializeTypedMarker, type SlotForm } from './step-serialization.js';
+import { serializeSelectTuple } from './step-slot-value-guard.js';
 
 function isSelectType(type: string, registry: SchemaRegistry = ifc4Registry()): boolean {
   return Object.prototype.hasOwnProperty.call(registry.selects, type);
@@ -121,27 +122,6 @@ function getSelectSlots(entityType: string, registry: SchemaRegistry = ifc4Regis
 }
 
 /**
- * Serialize a parser/room 2-tuple `['IFCTYPE', value]` (e.g. `['IFCPARAMETERVALUE', 1.5]`,
- * `['IFCMONETARYMEASURE', 5]`, `['IFCLINEINDEX', [1, 2]]`) when `type` names a
- * declared defined-type member of `selectName` (#15350). Returns `null` otherwise.
- */
-function serializeSelectTuple(
-  selectName: string,
-  value: unknown,
-  registry: SchemaRegistry,
-  form?: SlotForm,
-): string | null {
-  if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== 'string') return null;
-  let upper = value[0].trim().toUpperCase();
-  if (!upper.startsWith('IFC')) upper = `IFC${upper}`;
-  const member = getSelectMembers(selectName, registry).find(
-    (m) => m.toUpperCase() === upper && isDefinedType(m, registry),
-  );
-  if (!member) return null;
-  return serializeTypedMarker(member, value[1] as string | number | boolean | number[], form);
-}
-
-/**
  * A value that could stand in for a defined-type SELECT member: a bare boolean,
  * finite number, or plain string. Entity references (`#5`), null/derived
  * markers (`$`/`*`), and enum tokens (`.X.`) are entity/other members and are
@@ -207,31 +187,26 @@ export function serializeQualifiedSelectSlot(
   const registry = form?.registry ?? ifc4Registry();
   const slot = getSelectSlots(entityType, registry).get(index);
   if (slot === undefined) return null;
+  const members = getSelectMembers(slot.select, registry);
   if (slot.isAggregate) {
-    if (!Array.isArray(value)) return null;
-    if (!value.some((item) => Array.isArray(item) && item.length === 2 && typeof item[0] === 'string')) {
-      return null;
-    }
+    if (!Array.isArray(value) || !value.some(Array.isArray)) return null;
     const parts: string[] = [];
     for (const item of value) {
       let bad = false;
       const itemForm = form?.reject
         ? { ...form, reject: (x: unknown, r?: string) => { bad = true; form.reject?.(x, r); } }
         : form;
-      const tupleToken = serializeSelectTuple(slot.select, item, registry, itemForm);
+      const part = Array.isArray(item)
+        ? serializeSelectTuple(slot.select, item, members, registry, invalidSelectMember(JSON.stringify(item), slot.select), itemForm)
+        : serializeSlotValue(item, itemForm ?? {}, true);
       if (bad) return '$';
-      if (tupleToken !== null) {
-        parts.push(tupleToken);
-      } else {
-        const part = serializeSlotValue(item, itemForm ?? {}, true);
-        if (bad) return '$';
-        parts.push(part);
-      }
+      parts.push(part);
     }
     return `(${parts.join(',')})`;
   }
-  const tupleToken = serializeSelectTuple(slot.select, value, registry, form);
-  if (tupleToken !== null) return tupleToken;
+  if (Array.isArray(value)) {
+    return serializeSelectTuple(slot.select, value, members, registry, invalidSelectMember(JSON.stringify(value), slot.select), form);
+  }
   if (!isQualifiableScalar(value)) return null;
   const member = qualifyingMember(slot.select, value, registry);
   if (member === null) return null;

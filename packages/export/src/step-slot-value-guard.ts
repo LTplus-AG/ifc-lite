@@ -9,9 +9,9 @@
  * and created records omit the slot with a warning.
  */
 
-import type { IfcAttributeValue } from '@ifc-lite/parser';
+import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
 import type { StepSlotShape } from './attribute-slot-types.js';
-import { escapeStepString, TextEditValue, UNSUPPORTED_STEP_VALUE_REASON, type SlotForm } from './step-serialization.js';
+import { escapeStepString, resolveExpressBase, serializeSlotValue, serializeTypedMarker, TextEditValue, UNSUPPORTED_STEP_VALUE_REASON, type SlotForm } from './step-serialization.js';
 
 /** Refusal reason for a value whose kind or aggregate depth disagrees with `shape` (#15350). */
 export function slotShapeMismatchReason(shape: StepSlotShape): string {
@@ -85,4 +85,68 @@ export function serializeShapedSlotValue(
     return null;
   };
   return walk(value, shape.depth) ?? '$';
+}
+
+/**
+ * Serialize a parser/room 2-tuple `['IFCTYPE', value]` (e.g. `['IFCPARAMETERVALUE', 1.5]`,
+ * `['IFCMONETARYMEASURE', 5]`, `['IFCLINEINDEX', [1, 2]]`, `['IFCCOMPLEXNUMBER', [1.5, 2.5]]`)
+ * when `type` names a declared defined-type member of `selectName` (#15350).
+ * Refuses non-member tuples or invalid aggregate payloads via `form.reject` rather than
+ * falling through to a bare nested list or throwing.
+ */
+export function serializeSelectTuple(
+  selectName: string,
+  value: unknown[],
+  members: readonly string[],
+  registry: SchemaRegistry,
+  invalidReason: string,
+  form?: SlotForm,
+): string {
+  const refuse = (reason: string): '$' => {
+    if (!form?.reject) throw new Error(reason);
+    form.reject(value, reason);
+    return '$';
+  };
+  if (value.length !== 2 || typeof value[0] !== 'string') return refuse(invalidReason);
+  let upper = value[0].trim().toUpperCase();
+  if (!upper.startsWith('IFC')) upper = `IFC${upper}`;
+  const member = members.find(
+    (m) => m.toUpperCase() === upper && Object.prototype.hasOwnProperty.call(registry.types, m),
+  );
+  if (!member) return refuse(invalidReason);
+  const payload = value[1];
+  if (Array.isArray(payload)) {
+    const token = member.toUpperCase();
+    const underlying = registry.types[member] ?? '';
+    const agg = /^(?:LIST|ARRAY|SET|BAG)\s*\[(\d+):(\d+|\?)\]\s*OF\s+(?:UNIQUE\s+)?(\w+)/i.exec(underlying);
+    if (agg && token !== 'IFCLINEINDEX' && token !== 'IFCARCINDEX') {
+      const isFixedArray = /^ARRAY\b/i.test(underlying);
+      const min = isFixedArray ? Number(agg[2]) - Number(agg[1]) + 1 : Number(agg[1]);
+      const max = isFixedArray ? min : (agg[2] === '?' ? Infinity : Number(agg[2]));
+      const elemBase = resolveExpressBase(agg[3], registry) ?? agg[3].toUpperCase();
+      if (payload.length >= min && payload.length <= max && (elemBase === 'REAL' || elemBase === 'INTEGER')) {
+        const badObj = payload.find((item) => typeof item === 'object' && item !== null);
+        if (badObj !== undefined) return serializeTypedMarker(member, [badObj as number], form);
+        const ok = elemBase === 'REAL'
+          ? payload.every((n) => typeof n === 'number' && Number.isFinite(n))
+          : payload.every((n) => typeof n === 'number' && Number.isSafeInteger(n));
+        if (ok) {
+          const items = serializeSlotValue(payload, { real: elemBase === 'REAL', whole: elemBase === 'INTEGER', note: form?.note });
+          return `${token}(${items})`;
+        }
+      }
+      return refuse(invalidReason);
+    }
+    if (token === 'IFCLINEINDEX' || token === 'IFCARCINDEX') {
+      const badObj = payload.find((item) => typeof item === 'object' && item !== null);
+      if (badObj !== undefined) return serializeTypedMarker(member, [badObj as number], form);
+      const validLen = token === 'IFCLINEINDEX' ? payload.length >= 2 : payload.length === 3;
+      if (!validLen || !payload.every((n) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0)) {
+        return refuse(invalidReason);
+      }
+      return serializeTypedMarker(member, payload as number[], form);
+    }
+    return refuse(invalidReason);
+  }
+  return serializeTypedMarker(member, payload as string | number | boolean, form);
 }

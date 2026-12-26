@@ -235,7 +235,7 @@ export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string,
   const records = createRecords(target, edits, old, ids);
   for (const [id, record] of applyEdits(target.view, edits.filter(({ mutation }) => mutation.type !== 'CREATE_ENTITY'), ids)) records.set(id, record);
   const redo = carryUndone(api, modelId, target.view, undone, ids, ({ id }) => !wasSent(old, id), before.mutationBatchTags);
-  for (const id of [...records.keys()]) if (!unsentIds.has(id)) records.delete(id);
+  for (const id of records.keys()) if (!unsentIds.has(id)) records.delete(id);
   for (const step of hosted) if (ids.idOf(step.entityId) === step.entityId) records.set(step.id, step);
   for (const step of offered(before.redoStacks.get(modelId) ?? [], m => removed.has(m), before.mutationBatchTags)) redo.set(step.id, step);
   for (const { type, entityId } of records.values()) if (type === 'UPDATE_ENTITY_TYPE') syncTypeOverride(get, modelId, entityId);

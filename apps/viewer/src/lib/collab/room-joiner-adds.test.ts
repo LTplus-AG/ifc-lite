@@ -37,7 +37,7 @@ import { attachRemoteApply, type CollabDocApi } from './mutation-bridge.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
 import { deletedRoomEntity, noteDeletedRoomEntity } from './deleted-room-entities.js';
-import { exportModelStep } from '@/lib/export/model-step-export.js';
+import { exportFailureMessage, exportModelStep } from '@/lib/export/model-step-export.js';
 import { StepExporter } from '@ifc-lite/export';
 import { canExportRoomAsStep, roomStepExportSource } from './room-step-export.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from './schema-attribute-names.js';
@@ -938,6 +938,34 @@ describe('the records of the file in a room (#14903)', () => {
     const guest = await guestFile(room, room.store());
     assert.equal(guest.getEntitiesByType('IFCDOOR').length, 1);
     assert.equal(guest.getEntitiesByType('IFCRELVOIDSELEMENT').length, 1);
+  });
+
+  it('holds a named window when its wall loses the body, then restores the same path (#14903)', async () => {
+    const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
+    const result = state().addHostedFill(room.modelId, room.id(existing), specs[1]);
+    assert.ok('expressId' in result, JSON.stringify(result));
+    const path = pathForEntity(room.store(), result.expressId)!;
+    await settleRemesh();
+    await room.file();
+    const other = collab.createCollabDoc(), wall = roomPath(existing), key = 'bsi::ifc::prop::Representation';
+    roomYjs.applyUpdate(other, roomYjs.encodeStateAsUpdate(room.doc));
+    const previous = collab.entityToJSON(collab.getEntity(other, wall)!).attributes[key];
+    const replace = (value: unknown) => {
+      collab.setAttribute(other, wall, key, value);
+      roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(other));
+    };
+    replace(null);
+    assert.match(state().collabGeometryNotice ?? '', /East window/);
+    assert.equal((await room.file(/East window/)).getEntitiesByType('IFCWINDOW').length, 0);
+    await room.rebuilt();
+    assert.equal(entityForPath(room.store(), path), null);
+    await assert.rejects(guestFile(room, room.store()), (error: unknown) =>
+      /East window/.test(exportFailureMessage(error, key => key)));
+    replace(previous);
+    await room.rebuilt();
+    assert.ok(entityForPath(room.store(), path));
+    assert.equal((await room.file()).getEntitiesByType('IFCWINDOW').length, 1);
+    assert.equal((await guestFile(room, room.store())).getEntitiesByType('IFCWINDOW').length, 1);
   });
 
   for (const order of ['move first', 'place first', 'delete concurrently'] as const) {

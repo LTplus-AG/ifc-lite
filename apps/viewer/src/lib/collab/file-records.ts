@@ -144,6 +144,11 @@ function isValidPlacementWire(value: unknown): boolean {
 export function isPlacementUnchanged(
   store: IfcDataStore, slot: ModelSlotRef, expressId: number, inRoom: Readonly<Record<string, unknown>>,
 ): boolean {
+  // The portable snapshot can replay a rigid move. It cannot substitute a
+  // different representation graph for the file's wall.
+  const body = PROPERTY + 'Representation';
+  if (body in inRoom && /^IfcWall(StandardCase|ElementedCase)?$/i.test(store.entities.getTypeName(expressId))
+    && JSON.stringify(fileRecord(store, slot, expressId)?.attributes[body]) !== JSON.stringify(inRoom[body])) return false;
   if (!(PLACEMENT in inRoom)) return true;
   const given = inRoom[PLACEMENT];
   if (!isValidPlacementWire(given)) return true;

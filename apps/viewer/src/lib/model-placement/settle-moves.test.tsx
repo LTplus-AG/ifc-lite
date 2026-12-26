@@ -114,6 +114,27 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     assert.deepEqual(told, [[[2, [10, 0, 0]]]]);
   });
 
+  it('#14787 the stored copy is told of a move once, also after a shape could not be taken off its compact page', (t) => {
+    const told: unknown[] = [], asked: number[][] = [];
+    t.after(subscribeShapeMoves({ instancesMoved: (moves) => told.push([...moves]), rewritten() {}, instancesLifted() {}, instancesRemoved() {}, movesOf: () => undefined }));
+    t.mock.method(scene, 'isInstancedEntity', (id: number) => id === 2);
+    scene.compact = { demote: ({ ids }: { ids: Iterable<number> }) => {
+      asked.push([...ids]);
+      if (asked.length === 1) throw new RangeError('Array buffer allocation failed');
+      return false;
+    } } as unknown as NonNullable<Scene['compact']>;
+    const before = inModel();
+    for (const id of [1, 2]) state().setPendingMeshTranslations(new Map([[id, [10, 0, 0]]]), { modelId: 'ifc', move: [10, 0, 0] });
+    const drain = () => { render(<Drain pending={state().pendingMeshTranslations!} />); };
+    assert.throws(drain, RangeError);
+    cleanup();
+    assert.deepEqual([told, inModel()], [[], before]);
+    drain();
+    assert.deepEqual(told, [[[2, [10, 0, 0]]]]);
+    assert.deepEqual(inModel(), before.map((v, i) => (i % 3 === 0 ? v + 10 : v)));
+    assert.deepEqual(asked[0], [1, 2], 'only the moved elements leave their pages');
+  });
+
   for (const kind of ['a move', 'a turn'] as const) {
     it(`#14787 ${kind} of two elements the scene does not hold is made once and whole after memory ran out while the second was decoded`, () => {
       const { meshes } = state().models.get('ifc')!.geometryResult!;

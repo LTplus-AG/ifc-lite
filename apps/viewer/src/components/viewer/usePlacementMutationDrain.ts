@@ -56,6 +56,7 @@ const owns = (modelId: string, id: number) => getViewerStoreApi().getState().res
  */
 function takeMemoryFirst(scene: Scene, ids: Iterable<number>, lifts: boolean, preserve: (mesh: MeshData) => void): void {
   const state = getViewerStoreApi().getState(), moving = [...ids], { holds, note } = sceneWrites(scene, preserve);
+  scene.demoteCompact?.({ ids: moving });
   for (const id of moving) for (const mesh of scene.getMeshDataPieces?.(id) ?? []) if (!hostsOtherEntities(mesh)) note(mesh);
   const take = (mesh: MeshData) => { if (mesh.positions.length > 0) preserve(mesh); };
   undrawnShapes(state.models, moving, owns, holds).forEach(take);

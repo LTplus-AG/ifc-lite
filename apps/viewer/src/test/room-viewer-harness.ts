@@ -67,7 +67,9 @@ export function person(doc: RoomDoc, blobs: collab.BlobStore) {
 function ownerModel(own: IfcDataStore, owners: RoomDoc) {
   const view = new MutablePropertyView(own.properties, 'owner'), refused: string[] = [], refuse = (reason: string) => { refused.push(reason); };
   attachRemoteApply(collab as unknown as Parameters<typeof attachRemoteApply>[0], fakeSession(owners), () => ({ modelId: 'owner', store: own }), {
-    isLocallyDeleted: () => false, onRejectedWrite: refuse, onProperty: () => {}, onPropertyDelete: () => {},
+    isLocallyDeleted: () => false, onRejectedWrite: refuse,
+    onProperty: (_model, id, pset, prop, value, type, dataType) => { view.setProperty(id, pset, prop, value, type, undefined, false, dataType); },
+    onPropertyDelete: (_model, id, pset, prop) => { view.deleteProperty(id, pset, prop); },
     onAttribute: (_model, id, name, value) => { const reason = applyRemoteAttribute(view, own, id, name, value); if (reason) refuse(reason); },
     onEntityCreate: (target, path, ifcClass, attributes, source) => createRemoteOverlayEntity(target.store, view, path, ifcClass, attributes, refuse, source),
   });

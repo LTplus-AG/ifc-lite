@@ -287,6 +287,7 @@ export function attachRemoteApply(
       // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
       if (path.length === 0) {
         const fill: Array<[string, () => void]> = [];
+        const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
         for (const [entityPath, change] of ev.changes.keys) {
           const hit = resolve(entityPath);
           if (!hit) continue;
@@ -295,7 +296,7 @@ export function attachRemoteApply(
               const definition = remoteEntityDefinition(entities.get(entityPath));
               const write = definition && handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
                 definition.attributes, definition.sourceExpressId);
-              if (write) fill.push([entityPath, write]);
+              if (write) { fill.push([entityPath, write]); created.push([entityPath, hit]); }
             });
             continue;
           }
@@ -304,6 +305,19 @@ export function attachRemoteApply(
           if (id !== null) handlers.onEntityDelete(hit.modelId, id);
         }
         for (const [entityPath, write] of fill) attemptNewElement(handlers, entityPath, write);
+        for (const [entityPath, hit] of created) {
+          const entityId = entityForPath(hit.store, entityPath);
+          if (entityId === null) continue;
+          const psets = (entities.get(entityPath) as { get?(k: string): unknown } | undefined)?.get?.('psets') as
+            | { forEach?(fn: (v: unknown, k: string) => void): void }
+            | undefined;
+          psets?.forEach?.((pset, psetName) => {
+            (pset as { forEach?(fn: (v: unknown, k: string) => void): void } | undefined)?.forEach?.((v, prop) => {
+              const pv = v as { type?: string; value?: ScalarValue } | undefined;
+              if (pv) applyProperty(hit.modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
+            });
+          });
+        }
         continue;
       }
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;

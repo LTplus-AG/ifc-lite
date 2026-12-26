@@ -20,6 +20,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { evaluateFilterGroupsFederated } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
 import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame.js';
+import { recordWallTop, resolveWallTop } from '@/lib/commands/modeling/wall-top.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import type { AuthoredElement } from '@/store/slices/authoredElement.js';
 import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
@@ -586,5 +587,26 @@ describe('the records of the file in a room (#14903)', () => {
     const storeAgain = await parseStep(fileOf());
     await ownerShare(doc, blobs, [{ modelId: 'owner', name: 'a.ifc', store: storeAgain, isIfcx: false, meshes: [], idOffset: 0, schemaVersion: 'IFC4' }], new Map([['owner', slot]]));
     assert.equal([...collab.iterEntities(doc)].filter(([path]) => isFileRecord(path)).length, 0);
+  });
+
+  it('writes the plain storey GlobalId (not the room path) into TopConstraint when a joiner attaches a wall to the storey above', async () => {
+    const room = await joinRoom(fileOf());
+    state().setAuthoringDefaults({ wallTop: 'storeyAbove' });
+    const top = resolveWallTop(state(), room.modelId, room.id(PLACED), 0);
+    assert.equal(top.attachTo, UNPLACED, 'resolveWallTop returns the plain IFC GlobalId, not /m0/...');
+    const added = tryAdd(room, WALL, PLACED);
+    assert.ok('expressId' in added);
+    recordWallTop(state(), room.modelId, added.expressId, top.attachTo!);
+    await settleRemesh();
+    const guid = pathForEntity(room.store(), added.expressId)!.split('/').pop()!;
+    const file = await room.file();
+    const wallId = byGuid(file, guid);
+    const psetRel = file.getEntitiesByType('IFCRELDEFINESBYPROPERTIES').find(({ attributes }) => Array.isArray(attributes[4]) && attributes[4].includes(wallId));
+    assert.ok(psetRel, 'owner saved STEP has IfcRelDefinesByProperties for the new wall');
+    const pset = file.getEntity(psetRel.attributes[5] as number);
+    assert.equal(pset?.attributes[2], 'IfcLite_StoreyAttachment');
+    const propIds = (pset?.attributes[4] ?? []) as number[];
+    const topProp = propIds.map((id) => file.getEntity(id)).find((e) => e?.attributes[0] === 'TopConstraint');
+    assert.deepEqual(topProp?.attributes[2], ['IFCLABEL', UNPLACED], 'owner saved STEP holds the plain GlobalId in TopConstraint');
   });
 });

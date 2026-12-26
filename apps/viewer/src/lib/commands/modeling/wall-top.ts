@@ -57,8 +57,12 @@ export function resolveElementTop(s: State, modelId: string, storeyId: number | 
 function storeyGlobalId(s: State, modelId: string, storeyId: number): string | null {
   const created = s.mutationViews.get(modelId)?.getNewEntity(storeyId)?.attributes[0];
   if (typeof created === 'string') return created;
-  const guid = s.models.get(modelId)?.ifcDataStore?.entities.getGlobalId(storeyId);
-  return guid ? guid : null;
+  const store = s.models.get(modelId)?.ifcDataStore;
+  const guid = store?.entities.getGlobalId(storeyId);
+  if (!guid) return null;
+  if (!store?.sharedFile) return guid;
+  const slash = guid.lastIndexOf('/');
+  return slash >= 0 ? guid.slice(slash + 1) : guid;
 }
 
 /**

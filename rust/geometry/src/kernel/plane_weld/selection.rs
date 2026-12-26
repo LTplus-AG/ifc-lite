@@ -57,7 +57,10 @@ impl Face {
     /// Require a positive match against the finite band so NaN cannot win
     /// either nearest-face scan. Exact coplanarity needs no weld.
     fn weld_distance(&self, point: [f64; 3]) -> Option<(f64, f64)> {
-        let (distance2, d) = self.distance(point);
+        self.in_weld_band(self.distance(point))
+    }
+
+    fn in_weld_band(&self, (distance2, d): (f64, f64)) -> Option<(f64, f64)> {
         (d != 0.0 && distance2 <= self.band2).then_some((distance2, d))
     }
 
@@ -115,18 +118,34 @@ pub(super) fn projected_support_on_nondegenerate_plane(
         && projected_finite_support(point, plane, faces)
 }
 
+#[cfg(test)]
 pub(super) fn select<'a>(
     point: [f64; 3],
     faces: &'a [Face],
     band: &NearBand,
     host_vertices: &HashSet<[u64; 3], impl std::hash::BuildHasher>,
 ) -> Option<(f64, &'a Face)> {
+    select_noting_contacts(point, faces, band, host_vertices, |_| {})
+}
+
+/// The face to weld `point` onto. `on` is told of every face whose plane holds
+/// the point exactly, by index and in order: the search meets them anyway, and
+/// the separate-surface guard needs them (#15111).
+pub(super) fn select_noting_contacts<'a>(
+    point: [f64; 3],
+    faces: &'a [Face],
+    band: &NearBand,
+    host_vertices: &HashSet<[u64; 3], impl std::hash::BuildHasher>,
+    mut on: impl FnMut(usize),
+) -> Option<(f64, &'a Face)> {
     if !point.iter().all(|c| c.is_finite()) {
         return None;
     }
     let mut nearest: Option<(f64, f64, &Face)> = None;
-    for face in faces {
-        let Some((distance2, d)) = face.weld_distance(point) else { continue };
+    for (index, face) in faces.iter().enumerate() {
+        let offset = face.distance(point);
+        if offset.1 == 0.0 { on(index); }
+        let Some((distance2, d)) = face.in_weld_band(offset) else { continue };
         if nearest.is_none_or(|(old, ..)| distance2 < old) {
             nearest = Some((distance2, d, face));
         }

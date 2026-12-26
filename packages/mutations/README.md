@@ -212,8 +212,11 @@ Native `createEntity()` records carry `creationId`, matching their original
 attribute. Preserve the original token when cloning an original record for
 undo or recovery. Importing a journal with a matching token retains the
 creation row in its original order and reports no skipped-creation warning.
-A tokenless replacement body cannot
-borrow an old journal entry as identity, even if its express ID and fields match.
+When an older `IfcRelDefinesByProperties` payload has no token, a single
+creation row with the same EXPRESS ID and class can supply its attachment
+order. This leaves the payload tokenless. Other tokenless replacement
+bodies and mismatched tokens do not take their order from an older
+creation row.
 
 ```typescript
 const json = view.exportMutations();

@@ -11,7 +11,7 @@
 //! the record's own attributes) are read beside the ordinary ones for the edit
 //! guard only (`extractPredefinedPropertySetNames`): an edit of one is refused.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashSet};
 
 use ifc_lite_core::slot;
 
@@ -115,6 +115,21 @@ impl BaseSets<'_, '_> {
                         && matches!(attrs.get(HAS_PROPERTIES_SLOT), Some(JsVal::Arr(items)) if items.is_empty())
                 })
         }).collect()
+    }
+
+    /// An explicit HasPropertySets write restores every direct link it names.
+    pub(crate) fn restore_explicit_type_attachments(&self, o: &mut Overlay, owner: u32) {
+        if !o.deleted_empty_pset_attachments.contains_key(&owner) {
+            return;
+        }
+        let Some((ty, attrs)) = self.live(o, owner) else { return };
+        if is_type_class(&ty) {
+            let slot = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
+            let set_ids: HashSet<_> = refs(attrs.get(slot)).into_iter().collect();
+            if let Some(removed) = o.deleted_empty_pset_attachments.get_mut(&owner) {
+                removed.retain(|(set, rel)| rel.is_some() || !set_ids.contains(set));
+            }
+        }
     }
 
     /// `relations(…, 'IFCRELDEFINESBYPROPERTIES')`: the source relationships

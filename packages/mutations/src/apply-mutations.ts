@@ -15,7 +15,7 @@ import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-
 import { replayedPropertyUnit, shouldReplayRenamedOverlay, validatePropertyUnitMarks } from './property-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
-import { historyRow } from './indexed-mutation-history.js';
+import { historyForEntity, historyRow } from './indexed-mutation-history.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
@@ -98,7 +98,7 @@ export function applyMutationsBatch(
     retainHistory: boolean,
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
-  recordCreation?: (mutation: Mutation) => boolean,
+  recordCreation?: (mutation: Mutation, uniqueCreation: boolean) => boolean,
 ): void {
   mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
@@ -118,8 +118,10 @@ export function applyMutationsBatch(
   // when the importer did not restore the entity payload. A skipped delete
   // cannot leave a tombstone on an express ID a later creation might reuse.
   const creationIds = new Set<number>();
+  const repeatedCreations = new Set<number>();
   for (const mutation of mutations) {
     if (mutation.type === 'CREATE_ENTITY') {
+      if (creationIds.has(mutation.entityId)) repeatedCreations.add(mutation.entityId);
       creationIds.add(mutation.entityId);
     }
   }
@@ -339,7 +341,7 @@ export function applyMutationsBatch(
         break;
 
       case 'CREATE_ENTITY': {
-        if (recordCreation?.(mutation)) break;
+        if (recordCreation?.(mutation, !repeatedCreations.has(mutation.entityId))) break;
         // A journal row carries no body. Only a separately restored body can
         // supply a record, and only a matching one supplies its chronology.
         console.warn(
@@ -366,12 +368,24 @@ export function applyMutationsBatch(
 }
 
 /** Put a restored entity's creation at its journal position without writing the entity again. */
-export function recordRestoredCreation(history: Mutation[], mutation: Mutation, entity: NewEntity | undefined, modelId: string): boolean {
-  if (!entity?.creationId || entity.creationId !== mutation.id) return false;
-  if (!historyRow(history, mutation.id)) {
-    history.push({ id: mutation.id, type: 'CREATE_ENTITY', timestamp: mutation.timestamp, modelId,
-      entityId: entity.expressId, attributeName: entity.type });
+export function recordRestoredCreation(
+  history: Mutation[], mutation: Mutation, entity: NewEntity | undefined, modelId: string, uniqueCreation: boolean,
+): boolean {
+  if (!entity || typeof mutation.id !== 'string' || !mutation.id) return false;
+  if (entity.creationId === undefined) {
+    // Older relationship payloads have no provenance token. Use a single,
+    // class-matched row to recover attachment order without assigning a token.
+    const relation = 'IFCRELDEFINESBYPROPERTIES';
+    if (!uniqueCreation || entity.type.toUpperCase() !== relation
+      || typeof mutation.attributeName !== 'string' || mutation.attributeName.toUpperCase() !== relation) return false;
+    if (historyForEntity(history, entity.expressId).some(row => row.type === 'CREATE_ENTITY' && row.id !== mutation.id)) return false;
+  } else if (entity.creationId !== mutation.id) {
+    return false;
   }
+  const existing = historyRow(history, mutation.id);
+  if (existing) return existing.type === 'CREATE_ENTITY' && existing.entityId === entity.expressId;
+  history.push({ id: mutation.id, type: 'CREATE_ENTITY', timestamp: mutation.timestamp, modelId,
+    entityId: entity.expressId, attributeName: entity.type });
   return true;
 }
 
@@ -390,9 +404,9 @@ export function replayOverlayMutations(
     ensureQuantityDeletion,
     // A read-only set stays visible whatever a selector names (#14584).
     (id, kind, name, guid, record) => detachSet({ ...context(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
-    mutation => {
+    (mutation, uniqueCreation) => {
       const { mutationHistory, modelId, newEntities } = context();
-      return recordRestoredCreation(mutationHistory, mutation, newEntities.peek(mutation.entityId), modelId);
+      return recordRestoredCreation(mutationHistory, mutation, newEntities.peek(mutation.entityId), modelId, uniqueCreation);
     },
   );
 }

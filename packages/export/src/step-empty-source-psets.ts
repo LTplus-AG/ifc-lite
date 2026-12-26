@@ -53,16 +53,29 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
   for (const row of active) if (deletionName(row) !== undefined && !related.has(row.entityId)) related.set(row.entityId, new Set());
 
   const made = new Map((ctx.mutationView?.getNewEntities?.() ?? []).map(entity => [entity.expressId, entity]));
-  const pending = new Map<number, string>();
+  const pending = new Map<number, string | null>();
   for (const row of active) {
-    if (row.type === 'CREATE_ENTITY' && made.get(row.entityId)?.creationId === row.id) pending.set(row.entityId, row.id);
+    if (row.type !== 'CREATE_ENTITY') continue;
+    const entity = made.get(row.entityId);
+    if (!entity) continue;
+    if (entity.creationId !== undefined) {
+      if (entity.creationId === row.id) pending.set(row.entityId, row.id);
+      continue;
+    }
+    // An older payload can use one matching relationship row for attachment
+    // order. A second row makes that inference ambiguous.
+    if (entity.type.toUpperCase() === RELATION) {
+      const matches = !pending.has(row.entityId) && row.id && typeof row.attributeName === 'string'
+        && row.attributeName.toUpperCase() === RELATION;
+      pending.set(row.entityId, matches ? row.id : null);
+    }
   }
   const changed = new Map<number, RecordSlots>();
   function read(id: number): RecordSlots | undefined {
     const existing = changed.get(id);
     if (existing) return existing;
     const authored = made.get(id);
-    if (authored && !pending.has(id)) {
+    if (authored && pending.get(id) == null) {
       return { type: authored.type.toUpperCase(), slots: authored.attributes.map(value => serializeStepValue(value)) };
     }
     const source = entityLineText(ctx, id);
@@ -81,13 +94,13 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
   }
   // Legacy restored bodies without a creation row are present at the start.
   for (const [id, entity] of made) {
-    if (!pending.has(id) && entity.type.toUpperCase() === RELATION) attachCreatedRelation(id);
+    if (pending.get(id) == null && entity.type.toUpperCase() === RELATION) attachCreatedRelation(id);
   }
 
   const fileEmpty = new Map<number, boolean>();
   for (const row of active) {
     const id = row.entityId;
-    if (row.type === 'CREATE_ENTITY' && pending.get(id) === row.id) {
+    if (row.type === 'CREATE_ENTITY' && typeof row.id === 'string' && pending.get(id) === row.id) {
       pending.delete(id);
       attachCreatedRelation(id);
       continue;
@@ -157,6 +170,13 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       try {
         record.slots[slot] = row.type === 'UPDATE_ATTRIBUTE' && slot !== NAME && typeof value === 'string'
           ? value : serializeStepValue(value);
+        if (slot === DEFINITIONS && isTypeClass(record.type)) {
+          // An explicit HasPropertySets list restores its exact direct links.
+          const removed = result.attachments.get(id)?.get(undefined);
+          if (removed?.size) {
+            for (const setId of slotReferences(record.slots[slot])) removed.delete(setId);
+          }
+        }
       } catch {
         // swallow-ok: the normal mutation writer reports unreadable values at emission.
       }

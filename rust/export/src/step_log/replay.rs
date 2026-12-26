@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use ifc_lite_core::slot;
 use serde_json::Value;
 
 use super::attrs::attr_index;
@@ -233,6 +234,9 @@ pub(crate) fn replay(
                         }
                     }
                     o.set_attribute(e, attr, json_to_js_string(value));
+                    if attr == "HasPropertySets" {
+                        base.restore_explicit_type_attachments(&mut o, e);
+                    }
                 }
             }
             MutationKind::CreatePropertySet => {
@@ -258,6 +262,9 @@ pub(crate) fn replay(
                         }
                     }
                     o.set_positional(e, index, value.clone());
+                    if index == slot::IfcTypeObject::HAS_PROPERTY_SETS.index() {
+                        base.restore_explicit_type_attachments(&mut o, e);
+                    }
                 }
             }
             MutationKind::UpdateEntityType => {

@@ -11,7 +11,7 @@
  */
 
 import type { LensDataProvider, PropertySetInfo, ClassificationInfo } from '@ifc-lite/lens';
-import type { IfcDataStore, NamedSetReader } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { RelationshipType } from '@ifc-lite/data';
 import {
@@ -99,7 +99,7 @@ export function createLensDataProvider(
   }
 
   const groupOverlays = new Map<string, EffectiveGroups | null>();
-  const namedSets = new Map<ModelEntry, NamedSetReader | undefined>();
+  const namedSets = new Map<ModelEntry, ReturnType<typeof createNamedSourceSetReader>>();
   const namedSetsOf = (entry: ModelEntry) => {
     // Even an unedited view uses the live readers, with their own definition
     // sources and read limits.

@@ -16,7 +16,7 @@ afterEach(() => { setLocale('en'); useViewerStore.setState(initial); resetFeatur
 test('exports.changedModels delivers the file with its georeferencing warnings as English text (#14777)', async () => {
   resetFeaturesForTest();
   registerLocale('de', (await import('@/i18n/locales/de')).default);
-  seed([model('A', await parseOther())]);
+  seed([model('A', await parseOther(), { schemaVersion: 'IFC4' })]);
   useViewerStore.getState().getMutationView('A')!.setAttribute(50, 'Name', 'Renamed');
   useViewerStore.setState({ mutationVersion: 1, georefMutations: new Map([['A', {
     projectedCRS: { name: 'EPSG:2056', mapUnit: 'YARD' }, mapConversion: { eastings: 1, northings: 2, orthogonalHeight: 3 },

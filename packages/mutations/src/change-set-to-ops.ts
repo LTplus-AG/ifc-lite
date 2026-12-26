@@ -23,6 +23,7 @@
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { recordsInEffect } from './settled-journal.js';
+import { ownRows } from './stored-set-rows.js';
 import type { ChangeSet, Mutation, PropertyValue } from './types.js';
 
 /** Adapter over the store's id table, supplied by the caller at freeze time. */
@@ -191,8 +192,8 @@ type Values = Record<string, PropertyValue | null>;
 function editsKeptByNewSet(mutation: Mutation, earlier: Values | null | undefined): Values {
   const after = mutation.setOverlay?.after;
   if (!earlier || !after || after.masked) return {};
-  const rows = new Set(after.entries.map(([key]) => key));
-  return Object.fromEntries(Object.entries(earlier).filter(([name]) => rows.has(`${after.entityId}:${after.setName}:${name}`)));
+  const members = new Set(ownRows(after).map(([member]) => member));
+  return Object.fromEntries(Object.entries(earlier).filter(([name]) => members.has(name)));
 }
 
 function applyMutation(

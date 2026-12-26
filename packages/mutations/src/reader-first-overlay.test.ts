@@ -100,6 +100,12 @@ describe.each(['property', 'quantity'] as const)('%s edits', kind => {
     expect(shown(view)).toEqual({ A: 0, D: 7 });
   });
 
+  it('shows a member that was edited before its set was deleted and written again after', () => {
+    const view = session(HAS_A, set('D', 3), drop, set('D', 4));
+    expect(shown(view)).toEqual({ D: 4 });
+    expect(shown(loaded(view, HAS_A))).toEqual({ D: 4 });
+  });
+
   it('does not bring back an edit that a new set replaced, on a file without the set', () => {
     const view = loaded(session(HAS_C, set('D', 7), create({ C: 9 })), NONE);
     expect(shown(view)).toEqual({ C: 9 });

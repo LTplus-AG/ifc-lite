@@ -83,8 +83,13 @@ export function useGanttRowWindow({ count, rowHeight, paneRef, scrollTop, onScro
     return [...drawn].sort((a, b) => a - b);
   }, [first, last, count, pinned]);
 
+  // Where this pane was put to follow the other one. Its scroll event for that is no
+  // input: at the end it would pull the longer pane back to the shorter one's end.
+  const followed = useRef<number | null>(null);
   const handleScroll = useCallback((event: UIEvent<HTMLDivElement>) => {
     const top = event.currentTarget.scrollTop;
+    if (large && top === followed.current) return;
+    followed.current = null;
     // Draw the new rows in this frame, not in the next one.
     if (large) flushSync(() => onScroll(top));
     else onScroll(top);
@@ -93,7 +98,9 @@ export function useGanttRowWindow({ count, rowHeight, paneRef, scrollTop, onScro
   // The other pane was scrolled: follow it.
   useLayoutEffect(() => {
     const el = paneRef.current;
-    if (el && el.scrollTop !== scrollTop) el.scrollTop = scrollTop;
+    if (!el || el.scrollTop === scrollTop) return;
+    el.scrollTop = scrollTop;
+    followed.current = el.scrollTop;
   }, [paneRef, scrollTop]);
 
   // A pane that is too short for `scrollTop` stays where it can, for example after its

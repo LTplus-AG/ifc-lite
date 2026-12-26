@@ -945,6 +945,14 @@ test('the timeline reaches its own end, which its scrollbar puts below the end o
   Object.defineProperty(tree, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = Math.min(value, end); } });
   scrollPane(timeline, end + 15);
   assert.deepEqual([tree.scrollTop, timeline.scrollTop], [end, end + 15]);
+  // The browser reports the tree's own move a little later, and again with a sideways scroll.
+  for (let i = 0; i < 2; i++) act(() => { tree.dispatchEvent(new Event('scroll')); });
+  assert.deepEqual([tree.scrollTop, timeline.scrollTop], [end, end + 15]);
+  // The tree is still scrolled by hand, also back to the very same place.
+  for (const by of [end - 64, end]) {
+    scrollPane(tree, by);
+    assert.deepEqual([tree.scrollTop, timeline.scrollTop], [by, by]);
+  }
 });
 
 test('up to 500 rows the page is as it was: no counts, no spacers, and moving the focus renders nothing', () => {

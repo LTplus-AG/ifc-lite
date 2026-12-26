@@ -9,7 +9,7 @@ import { addRoofToStore } from './roof.js';
 import { addPlateToStore } from './plate.js';
 import { addSpaceToStore } from './space.js';
 import { reassignHostedOpeningsInStore } from './hosted-placement-edit.js';
-import { splitAnchor } from './element-split-placement.js';
+import { preserveSplitParentPlacement, readSplitPlacement, splitAnchor } from './element-split-placement.js';
 import { toNativeLength, type SpatialAnchor } from './anchor.js';
 import { computeSlabSplitGeometry } from './edit/slab-edit.js';
 import { keepsFirstPiece } from './edit/split-guid.js';
@@ -65,6 +65,7 @@ function buildPiece(editor: StoreEditor, anchor: SpatialAnchor, env: SplitEnviro
 }
 
 export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: SlabSplitChain, cutA: Point2D, cutB: Point2D): ElementSplitResult {
+  const parent = readSplitPlacement(env, expressId).parent;
   const ownership = editOwnershipRefusal(env.dataStore, env.view, [chain.extrudedSolidId], new Set([expressId]));
   if (ownership) throw new Error(ownership);
   const geo = computeSlabSplitGeometry(chain, cutA, cutB);
@@ -80,6 +81,7 @@ export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: 
   const { editor, dataStore, view } = env;
   const anchor = splitAnchor(env);
   const added = buildPiece(editor, anchor, env, chain.elementType, cut, geo.thickness, originZ, hanging);
+  preserveSplitParentPlacement(env, added.expressId, parent);
   const origin = chain.placementOrigin;
   const emitted = emitClippedProfile(editor, kept, origin, originZ - origin[2], env.lengthUnitScale, hanging);
   editor.setPositionalAttribute(chain.extrudedSolidId, 0, `#${emitted.profile}`);

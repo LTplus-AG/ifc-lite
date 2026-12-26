@@ -85,7 +85,7 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
    * Side-channel for the same reason as `mutationBatchTags`: keeps
    * the renderer coupling out of the published Mutation interface.
    */
-  mutationMeshTranslations: Map<string, { globalId: number; rendererDelta: [number, number, number] }>;
+  mutationMeshTranslations: Map<string, { globalId: number; rendererDelta: [number, number, number]; extraGlobalIds?: readonly number[] }>;
   /** Models with unsaved changes */
   dirtyModels: Set<string>;
   /** Version counter to trigger re-renders when mutations change */

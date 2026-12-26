@@ -3,6 +3,7 @@
  * rows; enumeration and explicit array rewrites still cost the rows requested. */
 import type { Mutation } from './types.js';
 import type { CompoundInverse } from './compound-inverse.js';
+import { observeMutationRow } from './mutation-row-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 
 type Node = { row: Mutation; previous: string | null; next: string | null; position: number };
@@ -25,19 +26,25 @@ class History {
   tail: string | null = null;
   length: number;
   position: number;
+  rewrites: number;
+  untrusted: boolean;
   base?: History;
   private order?: string[];
   private inheritedTail: string | null;
-  constructor(base?: History) {
+  constructor(base?: History, initialRewrites = 0) {
     this.base = base; this.length = base?.length ?? 0; this.position = base?.position ?? 0;
+    this.rewrites = base?.rewrites ?? initialRewrites;
+    this.untrusted = base?.untrusted ?? false;
     this.inheritedTail = base?.last() ?? null;
   }
+  private readonly onRowMutate = (): void => { this.rewrites++; };
+  private readonly onRowUntrusted = (): void => { this.untrusted = true; this.rewrites++; };
   has(id: string): boolean { return this.nodes.has(id) || (!this.removed.has(id) && !!this.base?.has(id)); }
   get(id: string): Mutation {
     const own = this.nodes.get(id)?.row;
     if (own) return own;
     let row = this.reads.get(id);
-    if (!row) { row = structuredClone(this.base!.get(id)); this.reads.set(id, row); }
+    if (!row) { row = observeMutationRow(structuredClone(this.base!.get(id)), this.onRowMutate, this.onRowUntrusted); this.reads.set(id, row); }
     return row;
   }
   /** A row to look at only: reading it in a draft makes no copy. */
@@ -90,15 +97,16 @@ class History {
   }
   append(row: Mutation): void {
     if (this.has(row.id)) throw new Error('Duplicate mutation journal identity');
-    const node: Node = { row, previous: this.tail, next: null, position: ++this.position };
-    if (this.tail !== null) this.nodes.get(this.tail)!.next = row.id;
-    else this.head = row.id;
-    this.tail = row.id; this.nodes.set(row.id, node);
-    this.indexEntity(row.entityId, row.id); this.length++; this.order = undefined;
-    const rows = this.ordered.get(row.entityId);
-    rows?.all.push(row.id);
-    if (!row.undone) rows?.live.push(row.id);
-    if (rows?.members) this.addMember(rows.members, row);
+    const stored = observeMutationRow(row, this.onRowMutate, this.onRowUntrusted);
+    const node: Node = { row: stored, previous: this.tail, next: null, position: ++this.position };
+    if (this.tail !== null) this.nodes.get(this.tail)!.next = stored.id;
+    else this.head = stored.id;
+    this.tail = stored.id; this.nodes.set(stored.id, node);
+    this.indexEntity(stored.entityId, stored.id); this.length++; this.order = undefined;
+    const rows = this.ordered.get(stored.entityId);
+    rows?.all.push(stored.id);
+    if (!stored.undone) rows?.live.push(stored.id);
+    if (rows?.members) this.addMember(rows.members, stored);
   }
   private addMember(members: Map<string, string[]>, row: Mutation): void {
     const key = memberKey(row), ids = members.get(key);
@@ -108,7 +116,7 @@ class History {
   reinstate(row: Mutation): boolean {
     const id = row.id;
     if (!this.removed.delete(id)) return false;
-    this.reads.set(id, row);
+    this.reads.set(id, observeMutationRow(row, this.onRowMutate, this.onRowUntrusted));
     let next = this.base!.next(id);
     while (next !== null && this.removed.has(next)) next = this.base!.next(next);
     if (next === null) this.inheritedTail = id;
@@ -120,7 +128,7 @@ class History {
       if (gone.beforeId === null || !between.has(gone.beforeId)) gone.beforeId = id;
       between.add(at);
     }
-    this.length++; this.order = undefined; this.ordered.delete(row.entityId);
+    this.length++; this.rewrites++; this.order = undefined; this.ordered.delete(row.entityId);
     return true;
   }
   erase(id: string): void {
@@ -141,24 +149,26 @@ class History {
       this.removed.set(id, { mutation: structuredClone(this.base.get(id)), beforeId: inBase ? next : null });
       this.reads.delete(id);
     } else return;
-    this.length--; this.order = undefined;
+    this.length--; this.rewrites++; this.order = undefined;
   }
   replaceRow(id: string, row: Mutation): void {
     const own = this.nodes.get(id);
     if (!own && !this.has(id)) return;
+    this.rewrites++;
+    const stored = observeMutationRow(row, this.onRowMutate, this.onRowUntrusted);
     const old = own?.row ?? this.peek(id), { entityId } = old, rows = this.ordered.get(entityId);
-    if (rows?.members && memberKey(old) !== memberKey(row)) rows.members = undefined;
+    if (rows?.members && memberKey(old) !== memberKey(stored)) rows.members = undefined;
     if (own) {
-      if (entityId !== row.entityId) this.unindexEntity(entityId, id);
-      own.row = row;
-    } else this.reads.set(id, row);
-    if (!own || entityId !== row.entityId) this.indexEntity(row.entityId, id);
-    if (entityId !== row.entityId) { this.ordered.delete(entityId); this.ordered.delete(row.entityId); return; }
+      if (entityId !== stored.entityId) this.unindexEntity(entityId, id);
+      own.row = stored;
+    } else this.reads.set(id, stored);
+    if (!own || entityId !== stored.entityId) this.indexEntity(stored.entityId, id);
+    if (entityId !== stored.entityId) { this.ordered.delete(entityId); this.ordered.delete(stored.entityId); return; }
     const live = rows?.live;
     if (!live) return;
     const at = this.placeOf(live, id), listed = live[at] === id;
-    if (listed && row.undone) live.splice(at, 1);
-    else if (!listed && !row.undone) live.splice(at, 0, id);
+    if (listed && stored.undone) live.splice(at, 1);
+    else if (!listed && !stored.undone) live.splice(at, 0, id);
   }
   /** Where a row stands among `ids`, which are in journal order, or where it belongs. */
   placeOf(ids: readonly string[], id: string): number {
@@ -223,7 +233,7 @@ class History {
   }
   replace(rows: Mutation[]): void {
     this.base = undefined; this.inheritedTail = null; this.nodes.clear(); this.entities.clear(); this.reads.clear(); this.removed.clear(); this.ordered.clear();
-    this.head = this.tail = null; this.length = this.position = 0; this.order = undefined;
+    this.head = this.tail = null; this.length = this.position = 0; this.rewrites++; this.order = undefined;
     for (const row of rows) this.append(row);
   }
 }
@@ -268,11 +278,16 @@ function facade(store: History): Mutation[] {
   stores.set(view, store); return view;
 }
 
-export function indexedHistory(rows: Mutation[]): Mutation[] {
+export function indexedHistory(rows: Mutation[], initialRewrites = 0): Mutation[] {
   if (stores.has(rows)) return rows;
-  const store = new History(); for (const row of rows) store.append(row);
+  const store = new History(undefined, initialRewrites); for (const row of rows) store.append(row);
   return facade(store);
 }
+export function historyRewriteCount(rows: Mutation[]): number {
+  const s = stores.get(rows);
+  return s?.untrusted ? -1 : (s?.rewrites ?? 0);
+}
+export function bumpHistoryRewrites(rows: Mutation[], minRewrites: number): void { const s = stores.get(rows); if (s && s.rewrites < minRewrites) s.rewrites = minRewrites; }
 export function materializeHistory(rows: Mutation[]): Mutation[] { return stores.has(rows) ? [...rows] : rows; }
 export function historyForEntity(rows: Mutation[], entityId: number): Mutation[] {
   const store = stores.get(rows);
@@ -352,6 +367,8 @@ export function finishHistory(original: Mutation[], next: Mutation[]) {
       for (const [id] of deleted) base.erase(id);
       for (const [id, row] of updates) base.replaceRow(id, row);
       for (const row of added) base.append(row);
+      if (draft.rewrites > base.rewrites) base.rewrites = draft.rewrites;
+      if (draft.untrusted) base.untrusted = true;
       return original;
     },
   };

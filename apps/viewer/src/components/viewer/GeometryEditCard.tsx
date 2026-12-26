@@ -137,7 +137,7 @@ export function GeometryEditCard({ modelId, entityId, entityLabel }: GeometryEdi
       toast.error(t('geometryExport.editCard.moveFailedError', { reason: shownRefusal(result, t) }));
       return;
     }
-    toast.success(t('geometryExport.editCard.movedSuccess', { coordinates: parsed.map(formatMetres).join(', ') }));
+    toast.success(t('geometryExport.editCard.movedSuccess', { coordinates: result.newCoordinates.map(formatMetres).join(', ') }));
   }, [modelId, entityId, coordinates, seeded, x, y, z, setEntityPosition, t]);
 
   const nudge = useCallback(

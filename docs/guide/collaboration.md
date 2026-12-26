@@ -108,9 +108,11 @@ and reconstructs the model:
 A recipient with the **Editor** role can add walls, slabs, columns and other
 elements with the modelling tools. They are written in the schema and the
 length unit of the shared file and stand in the frame of their storey, so the
-owner's IFC export has them like elements the owner added. Hosted openings,
-doors and windows cannot be placed by someone who joined a room yet — the
-person who shared the file can place them, and the tools say so.
+owner's IFC export has them like elements the owner added. Editors can place
+doors, windows and openings in walls whose placement and body the room
+contains. The opening follows the wall when it moves. Only the person who
+shared the file can place slab openings. Editors can assign materials and
+types to their new elements even after the room refreshes.
 `IfcOwnerHistory` references to people, organisations and applications are
 stripped before records are written to the room (models with `IfcAnnotation`
 still upload the full portable STEP file to room storage).

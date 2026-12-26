@@ -40,6 +40,7 @@ export interface HostPlanFrame {
 }
 
 function lengthScale(store: IfcDataStore, context: string): number {
+  if (store.sharedFile) return store.lengthUnitScale ?? 1;
   return store.source && store.source.byteLength > 0
     ? safeLengthUnitScale(store.source, store.entityIndex, context) ?? 1
     : 1;
@@ -57,7 +58,7 @@ export function hostPlanFrame(
   storeyExpressId: number,
   view?: MutablePropertyView | null,
 ): HostPlanFrame | null {
-  if (!store.source || store.source.byteLength === 0) return null;
+  if (!store.sharedFile && !store.source?.byteLength) return null;
   const extractor = new EntityExtractor(store.source);
   const overlay: OverlayWallReader | undefined = view ?? undefined;
   const host = readEntity(store, extractor, overlay, hostExpressId);

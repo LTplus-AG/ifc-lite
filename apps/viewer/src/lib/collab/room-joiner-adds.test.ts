@@ -825,41 +825,77 @@ describe('the records of the file in a room (#14903)', () => {
     assert.ok(delRefusals.length > 0 && /room joiner/i.test(delRefusals[0].message), JSON.stringify(delRefusals));
   });
 
-  it('refuses hosted openings, doors and windows for a joiner before and after rebuild, on any wall, without writing or sending anything, while the owner still can', async () => {
-    const withExistingWall = fileOf('IFC2X3').replace(
-      '\nENDSEC;\nEND-ISO',
-      "\n#206=IFCCARTESIANPOINT((0.,0.,0.));\n#207=IFCAXIS2PLACEMENT3D(#206,$,$);\n#208=IFCLOCALPLACEMENT(#17,#207);\n#210=IFCWALL('0existwall000000000000',#2,'Existing',$,$,#208,$,$,$);\n#211=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relexist0000000000000',#2,$,$,(#210),#41);\nENDSEC;\nEND-ISO",
-    );
-    const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
-    const ownWall = tryAdd(room, WALL, PLACED);
-    assert.ok('expressId' in ownWall, 'error' in ownWall ? ownWall.error : '');
-    const ownWallGuid = state().mutationViews.get(room.modelId)?.getNewEntity(ownWall.expressId)?.attributes[0] as string;
-    assert.equal(typeof ownWallGuid, 'string');
-
-    const assertRefusedCleanly = (hostId: number, label: string) => {
-      const view = state().mutationViews.get(room.modelId);
-      const newCountBefore = view?.getNewEntities().length ?? 0;
-      const undoBefore = state().undoStacks.get(room.modelId)?.length ?? 0;
-      const roomEntitiesBefore = room.doc.getMap('entities').size;
-      const specs = [
-        { kind: 'door', params: { Offset: 1, Width: 0.9, Height: 2.1, Name: 'D' } },
-        { kind: 'window', params: { Offset: 2, Sill: 0.9, Width: 1.0, Height: 1.2, Name: 'W' } },
-        { kind: 'opening', params: { Offset: 3, Width: 0.8, Height: 2.0, Name: 'O' } },
-      ] as const;
-      for (const spec of specs) {
-        const out = state().addHostedFill(room.modelId, hostId, spec);
-        assert.ok('error' in out, `${label} (${spec.kind}): refused`);
-        assert.match(out.error, /cannot be placed by someone who joined a room yet/i);
-        assert.match(out.error, /person who shared the file/i);
-        assert.doesNotMatch(out.error, /does not exist/i);
+  it('keeps type and material assignments editable across a room rebuild (#14903)', async () => {
+    const room = await joinRoom(fileOf());
+    const guid = await add(room, WALL);
+    await room.rebuilt();
+    const wall = room.id(guid);
+    const script = createStoreAdapter(useViewerStore);
+    const type = script.addElementType(room.modelId, { Type: 'IfcWallType', Name: 'Rebuilt type' });
+    script.assignType(room.modelId, type.expressId, [wall]);
+    assert.deepEqual(addMaterialAssociation(room.modelId, wall, { name: 'Brick', color: '#aa4422' }), { ok: true });
+    await room.rebuilt();
+    const owner = await room.file();
+    for (const file of [owner, room.store(), await room.late()]) {
+      const id = file === owner ? byGuid(file, guid) : entityForPath(file, roomPath(guid));
+      for (const [relation, target] of [['IFCRELDEFINESBYTYPE', 'IFCWALLTYPE'], ['IFCRELASSOCIATESMATERIAL', 'IFCMATERIAL']]) {
+        const links = file.getEntitiesByType(relation);
+        const link = links.find(r => Array.isArray(r.attributes[4]) && r.attributes[4].some(v => Number(String(v).replace('#', '')) === id));
+        assert.ok(link, relation);
+        assert.equal(file.getEntity(Number(String(link.attributes[5]).replace('#', '')))?.type.toUpperCase(), target);
       }
-      assert.equal(view?.getNewEntities().length ?? 0, newCountBefore, `${label}: no half element written`);
-      assert.equal(state().undoStacks.get(room.modelId)?.length ?? 0, undoBefore, `${label}: no undo step recorded`);
-      assert.equal(room.doc.getMap('entities').size, roomEntitiesBefore, `${label}: nothing sent to room`);
-    };
+    }
+  });
 
-    // 1. Immediately after creating own wall (before the 0.8 s rebuild) + script path + interactive pointer tool.
-    assertRefusedCleanly(ownWall.expressId, 'own wall before rebuild');
+  const withExistingWall = fileOf('IFC2X3').replace('\nENDSEC;\nEND-ISO', [
+    '',
+    '#206=IFCCARTESIANPOINT((0.,0.,0.));',
+    '#207=IFCAXIS2PLACEMENT3D(#206,$,$);',
+    '#208=IFCLOCALPLACEMENT(#17,#207);',
+    '#209=IFCEXTRUDEDAREASOLID(#214,#207,#14,2.5);',
+    "#210=IFCWALL('0existwall000000000000',#2,'Existing',$,$,#208,#216,$);",
+    "#211=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relexist0000000000000',#2,$,$,(#210),#41);",
+    '#212=IFCCARTESIANPOINT((3.,0.));',
+    '#213=IFCAXIS2PLACEMENT2D(#212,$);',
+    '#214=IFCRECTANGLEPROFILEDEF(.AREA.,$,#213,6.,0.2);',
+    "#215=IFCSHAPEREPRESENTATION(#70,'Body','SweptSolid',(#209));",
+    '#216=IFCPRODUCTDEFINITIONSHAPE($,$,(#215));',
+    'ENDSEC;', 'END-ISO',
+  ].join('\n'));
+
+  const specs = [
+    { kind: 'door', params: { Offset: 1, Width: 0.9, Height: 2.1, Name: 'South door' } },
+    { kind: 'window', params: { Offset: 3, Sill: 0.9, Width: 1, Height: 1.2, Name: 'East window' } },
+    { kind: 'opening', params: { Offset: 5, Width: 0.8, Height: 2, Name: 'Vent' } },
+  ] as const;
+  for (const spec of specs) {
+    it('a joiner places a ' + spec.kind + ' on an existing file wall for the owner and a third person (#14903)', async () => {
+      const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
+      const host = room.id('0existwall000000000000');
+      const result = state().addHostedFill(room.modelId, host, spec);
+      assert.ok('expressId' in result, JSON.stringify(result));
+      const path = pathForEntity(room.store(), result.expressId)!;
+      await settleRemesh();
+      const owner = await room.file();
+      const guid = path.split('/').pop()!;
+      assert.equal(owner.entities.getName(byGuid(owner, guid)), spec.params.Name);
+      const [rel] = owner.getEntitiesByType('IFCRELVOIDSELEMENT');
+      assert.equal(rel.attributes[4], 210);
+      assert.equal(owner.getEntity(Number(rel.attributes[5]))?.type.toUpperCase(), 'IFCOPENINGELEMENT');
+      await room.rebuilt();
+      for (const store of [room.store(), await room.late()]) {
+        const id = entityForPath(store, path);
+        assert.ok(id);
+        assert.equal(store.entities.getName(id), spec.params.Name);
+        const duplicate = state().addHostedFill(room.modelId, host, spec);
+        assert.ok('error' in duplicate && /overlap/i.test(duplicate.error), JSON.stringify(duplicate));
+      }
+    });
+  }
+
+  it('the interactive tools and script can use room walls before and after rebuild, and still work for the owner', async () => {
+    const room = await joinRoom(fileOf('IFC2X3'), { schema: 'IFC2X3' });
+    const ownWallGuid = await add(room, WALL);
     const makeCtx = (modelId: string, storeyId: number): CommandContext => ({
       get: state,
       modelId,
@@ -873,38 +909,18 @@ describe('the records of the file in a room (#14903)', () => {
         intersectRay: () => null,
       } satisfies Workplane,
     });
-    const joinerCtx = makeCtx(room.modelId, room.id(PLACED));
-    for (const cmd of [DOOR_PLACE, WINDOW_PLACE, OPENING_PLACE]) {
-      const moved = cmd.pointerMove(cmd.init(joinerCtx), { local: [3, 0], winner: null, guides: [], locked: false }, joinerCtx);
-      const verdict = cmd.validate!(moved, joinerCtx);
-      assert.deepEqual(verdict, { ok: false, reasonKey: 'notices.edit.hostedJoinedRoom' }, `${cmd.id} reports notices.edit.hostedJoinedRoom for a joiner`);
+    for (const rebuilt of [false, true]) {
+      if (rebuilt) await room.rebuilt();
+      const ctx = makeCtx(room.modelId, room.id(PLACED));
+      for (const cmd of [DOOR_PLACE, WINDOW_PLACE, OPENING_PLACE]) {
+        const moved = cmd.pointerMove(cmd.init(ctx), { local: [3, 0], winner: null, guides: [], locked: false }, ctx);
+        assert.deepEqual(cmd.validate!(moved, ctx), { ok: true }, cmd.id);
+      }
     }
     const script = createStoreAdapter(useViewerStore);
-    assert.throws(
-      () => script.addHostedDoor(room.modelId, ownWall.expressId, { Offset: 1, Width: 0.9, Height: 2.1 }),
-      /cannot be placed by someone who joined a room yet/i,
-    );
-
-    // 2. Original wall from the shared file.
-    assertRefusedCleanly(room.id('0existwall000000000000'), 'original shared-file wall');
-
-    // 3. Own wall after the 0.8 s rebuild.
-    await room.rebuilt();
-    assertRefusedCleanly(room.id(ownWallGuid), 'own wall after rebuild');
-
-    // 4. A colleague's wall added in the room (after rebuild).
-    const peerWallGuid = '0peerwall0000000000001';
-    room.doc.transact(() => {
-      collab.createEntity(room.doc, roomPath(peerWallGuid), { ifcClass: 'IfcWall', attributes: { 'bsi::ifc::prop::Name': 'Peer Wall' } });
-      collab.setChild(room.doc, roomPath(PLACED), peerWallGuid, roomPath(peerWallGuid));
-    });
-    await room.rebuilt();
-    const peerWall = room.id(peerWallGuid);
-    assert.ok(peerWall && room.id(PLACED));
-    assert.equal(room.store().spatialHierarchy?.elementToStorey.get(peerWall), room.id(PLACED));
-    assertRefusedCleanly(peerWall, 'colleague wall after rebuild');
-
-    // 5. The owner is unaffected and still places doors, windows and openings cleanly (both interactive tool & store, valid IFC2X3 STEP).
+    const door = script.addHostedDoor(room.modelId, room.id(ownWallGuid), { Offset: 1, Width: 0.9, Height: 2.1 });
+    assert.ok(door.expressId > 0);
+    assert.equal((await room.file()).getEntitiesByType('IFCRELFILLSELEMENT').length, 1);
     leaveRoom();
     const ownerRoom = await joinRoom(withExistingWall, { owner: true, schema: 'IFC2X3' });
     const ownerWall = tryAdd(ownerRoom, WALL, PLACED);

@@ -175,7 +175,7 @@ function recordsToShare(store: IfcDataStore, slot: ModelSlotRef) {
   const shared = contexts.filter((id) => addWhole(store, slot, id, records));
   if (contexts.length === 0 || shared.length < contexts.length) {
     for (const storey of storeys) unavailableStoreys.add(pathOf(store, slot, storey));
-    return { records: new Map<number, FileRecord>(), placements, unavailableStoreys };
+    return { records: new Map<number, FileRecord>(), placements, unavailableStoreys, hosts: new Map<string, Record<string, unknown>>() };
   }
   // IFC2X3 demands one of every element. Later schemas do not, but the owner's tools give one to each when the file has it.
   const [historyId] = idsOf('IFCOWNERHISTORY'), history = historyId === undefined ? null : fileRecord(store, slot, historyId);
@@ -191,7 +191,31 @@ function recordsToShare(store: IfcDataStore, slot: ModelSlotRef) {
       unavailableStoreys.add(pathOf(store, slot, storey));
     }
   }
-  return { records, placements, unavailableStoreys };
+  const hosts = new Map<string, Record<string, unknown>>();
+  // Keep the context/storey budget first. A host is usable only with its
+  // placement and complete representation, including any earlier openings.
+  for (const kind of ['IFCWALL', 'IFCWALLSTANDARDCASE', 'IFCWALLELEMENTEDCASE', 'IFCOPENINGELEMENT']) {
+    for (const id of idsOf(kind)) {
+      if (records.size >= MAX_FILE_RECORDS) break;
+      if (!store.entities.getGlobalId(id)) continue;
+      const entity = store.getEntity(id);
+      if (!entity) continue;
+      const placement = entity.attributes[5], body = entity.attributes[6];
+      if (typeof placement !== 'number' || typeof body !== 'number'
+        || !addWhole(store, slot, placement, records) || !addWhole(store, slot, body, records)) continue;
+      const attrs = fileRecord(store, slot, id)?.attributes;
+      if (attrs) hosts.set(pathOf(store, slot, id), { [PLACEMENT]: attrs[PLACEMENT], [PROPERTY + 'Representation']: attrs[PROPERTY + 'Representation'] });
+    }
+  }
+  for (const kind of ['IFCRELVOIDSELEMENT', 'IFCRELFILLSELEMENT']) {
+    for (const id of idsOf(kind)) {
+      const attrs = fileRecord(store, slot, id)?.attributes;
+      if (!attrs || !store.entities.getGlobalId(id)) continue;
+      const [a, b] = attributeNamesForStore(store, kind).slice(4, 6).map(name => PROPERTY + name);
+      hosts.set(pathOf(store, slot, id), { [a]: attrs[a], [b]: attrs[b] });
+    }
+  }
+  return { records, placements, unavailableStoreys, hosts };
 }
 
 /** Share the records that new elements refer to. The elements of the file are in the room already. */
@@ -219,6 +243,10 @@ export function shareFileRecords(
       collab.createEntity(session.doc, pathOf(store, slot, expressId), {
         ifcClass: type, attributes: { 'bsi::ifc::class': { code: type }, ...attributes }, meta: { [SOURCE_ID]: expressId }, stampCreatedAt: false,
       });
+    }
+    for (const [path, attrs] of found.hosts) {
+      if (!session.doc.getMap('entities').has(path)) continue;
+      for (const [name, value] of Object.entries(attrs)) collab.setAttribute(session.doc, path, name, value);
     }
     for (const [path, placement] of found.placements) collab.setAttribute(session.doc, path, PLACEMENT, placement);
     for (const path of found.unavailableStoreys) collab.setAttribute(session.doc, path, FILE_RECORDS_UNAVAILABLE, 'file');

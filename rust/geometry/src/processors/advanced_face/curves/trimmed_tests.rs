@@ -24,7 +24,7 @@ fn three_dips() -> BSplineCurve {
 fn a_point_on_the_curve_beats_a_nearer_grid_point() {
     let parsed = three_dips();
     for t in [0.05, 0.3, 0.48, 0.9] {
-        let found = nearest_parameter(&parsed, &parsed.at(t));
+        let found = nearest_parameter(&parsed, &parsed.at(t)).unwrap();
         assert!((found - t).abs() < 1e-9, "{t}: {found}");
     }
 }
@@ -42,7 +42,7 @@ fn no_other_pass_of_the_curve_is_nearer() {
         let scan: Vec<_> = (0..=2000).map(|i| parsed.at(lo + (hi - lo) * f64::from(i) / 2000.0)).collect();
         for (x, y) in (-5..=5).flat_map(|x| (-1..=10).map(move |y| (f64::from(x) * 6.0, f64::from(y)))) {
             let p = Point3::new(x, y, 0.0);
-            let found = (parsed.at(nearest_parameter(&parsed, &p)) - p).norm();
+            let found = (parsed.at(nearest_parameter(&parsed, &p).unwrap()) - p).norm();
             let nearest = scan.iter().map(|q| (q - p).norm()).fold(f64::INFINITY, f64::min);
             assert!(found <= nearest + 1e-6, "{p:?}: {found} but {nearest}");
         }
@@ -70,10 +70,10 @@ fn a_trim_from_a_point_keeps_the_whole_way_to_its_end() {
 #[test]
 fn a_corner_does_not_hide_the_place_just_before_it() {
     let parsed = curve(1, &[[0.0, 0.0], [10.0, 0.0], [0.0, 1.0]], vec![0.0, 0.0, 1.0, 2.0, 2.0]);
-    let found = nearest_parameter(&parsed, &Point3::new(9.5, 0.0, 0.0));
+    let found = nearest_parameter(&parsed, &Point3::new(9.5, 0.0, 0.0)).unwrap();
     assert!((found - 0.95).abs() < 1e-12, "{found}");
     // A knot is returned exactly.
-    assert_eq!(nearest_parameter(&parsed, &Point3::new(10.0, 0.0, 0.0)), 1.0);
+    assert_eq!(nearest_parameter(&parsed, &Point3::new(10.0, 0.0, 0.0)).unwrap(), 1.0);
 }
 
 /// Every control box holds both points, so no span can be left out unseen. The
@@ -90,7 +90,8 @@ fn only_an_unfinished_search_reports_a_cap() {
         knots.extend([spans as f64; 64]);
         let parsed = curve(64, &points, knots);
         take_curve_capped();
-        nearest_parameter(&parsed, &Point3::new(x, 0.0, 0.0));
+        let result = nearest_parameter(&parsed, &Point3::new(x, 0.0, 0.0));
+        assert_eq!(result.is_err(), unfinished);
         assert_eq!(take_curve_capped(), unfinished, "{count} control points, x = {x}");
     }
 }
@@ -112,9 +113,9 @@ fn an_unfinished_trim_reports_a_cap() {
         let basis = decoder.decode_by_id(11).unwrap();
         let ends = (TrimBound::Point([0.0; 3]), TrimBound::Point([1.0, 0.0, 0.0]));
         take_curve_capped();
-        let points = sample_bspline_trimmed(&basis, ends, true, &mut decoder, TessellationQuality::Medium)
-            .unwrap_or_else(|_| panic!("the basis reads"));
-        assert!(points.len() >= 2);
+        let result = sample_bspline_trimmed(&basis, ends, true, &mut decoder, TessellationQuality::Medium);
+        assert_eq!(result.is_err(), unfinished);
+        if let Ok(points) = result { assert!(points.len() >= 2); }
         assert_eq!(take_curve_capped(), unfinished, "{count} control points");
     }
 }
@@ -124,7 +125,7 @@ fn an_unfinished_trim_reports_a_cap() {
 fn spare_knots_are_searched_without_a_missing_point() {
     let parsed = curve(2, &[[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]], vec![0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0]);
     let p = Point3::new(2.0, 0.0, 0.0);
-    let found = (parsed.at(nearest_parameter(&parsed, &p)) - p).norm();
+    let found = (parsed.at(nearest_parameter(&parsed, &p).unwrap()) - p).norm();
     let nearest = (0..=2000).map(|i| (parsed.at(f64::from(i) / 1000.0) - p).norm()).fold(f64::INFINITY, f64::min);
     assert!(found <= nearest + 1e-6, "{found} but {nearest}");
 }
@@ -136,7 +137,7 @@ fn a_level_start_does_not_hide_the_place_after_it() {
     for lift in [0.0, 2.0_f64.powi(-32), -2.0_f64.powi(-32)] {
         let points = [[0.0, 0.0], [0.5, lift], [-255.0, 256.0]];
         let parsed = curve(2, &points, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-        let found = nearest_parameter(&parsed, &parsed.at(1.0 / 256.0));
+        let found = nearest_parameter(&parsed, &parsed.at(1.0 / 256.0)).unwrap();
         assert!((found - 1.0 / 256.0).abs() < 1e-9, "{lift}: {found}");
     }
 }
@@ -146,7 +147,7 @@ fn weights_of_any_size_find_the_same_place() {
     for (weight, end) in [1e-300, 1.0, 1e308].into_iter().flat_map(|w| [(w, 2.0), (w, 0.25)]) {
         let mut parsed = curve(1, &[[0.0, 0.0], [1.0, 0.0]], vec![0.0, 0.0, end, end]);
         parsed.weights = Some(vec![weight; 2]);
-        let found = nearest_parameter(&parsed, &Point3::new(0.1, 0.0, 0.0));
+        let found = nearest_parameter(&parsed, &Point3::new(0.1, 0.0, 0.0)).unwrap();
         assert!((found - 0.1 * end).abs() < 1e-9, "{weight} to {end}: {found}");
     }
 }
@@ -156,7 +157,7 @@ fn weights_of_any_size_find_the_same_place() {
 fn the_last_parameter_before_a_knot_counts() {
     let start = 2.0_f64.powi(50);
     let parsed = curve(1, &[[0.0, 0.0], [8.0, 0.0]], vec![start, start, start + 2.0, start + 2.0]);
-    assert_eq!(nearest_parameter(&parsed, &Point3::new(7.0, 0.0, 0.0)), start + 1.75);
+    assert_eq!(nearest_parameter(&parsed, &Point3::new(7.0, 0.0, 0.0)).unwrap(), start + 1.75);
 }
 
 /// The evaluator the samples come from agrees on the place: at the knot in the
@@ -168,14 +169,14 @@ fn a_point_between_light_control_points_is_found_beside_heavy_ones() {
     parsed.weights = Some(vec![1e160, 1.0, 2.0, 1e160]);
     let p = Point3::new(2.0, 0.0, 0.0);
     assert!((parsed.at(1.0) - p).norm() < 1e-12);
-    assert_eq!(nearest_parameter(&parsed, &p), 1.0);
+    assert_eq!(nearest_parameter(&parsed, &p).unwrap(), 1.0);
 }
 
 #[test]
 fn points_too_far_apart_to_subtract_are_searched() {
     let parsed = curve(1, &[[-1e308, 0.0], [1e308, 0.0]], vec![0.0, 0.0, 1.0, 1.0]);
     for (x, t) in [(1e308, 1.0), (-1e308, 0.0), (0.0, 0.5)] {
-        assert_eq!(nearest_parameter(&parsed, &Point3::new(x, 0.0, 0.0)), t);
+        assert_eq!(nearest_parameter(&parsed, &Point3::new(x, 0.0, 0.0)).unwrap(), t);
     }
 }
 
@@ -187,5 +188,21 @@ fn a_small_share_of_a_heavy_point_is_not_rounded() {
     let points = [[0.0, 0.001], [-1e5, 0.0], [1e5, 0.0], [0.0, 1e5]];
     let mut parsed = curve(2, &points, vec![knot - far, knot - far, knot - far, knot, knot + 1.0, knot + 1.0, knot + 1.0]);
     parsed.weights = Some(vec![1.0, far, 1.0, 1.0]);
-    assert_eq!(nearest_parameter(&parsed, &Point3::origin()), knot);
+    assert_eq!(nearest_parameter(&parsed, &Point3::origin()).unwrap(), knot);
+}
+
+#[test]
+fn unsafe_scaling_and_unrepresentable_trims_are_refused() {
+    let q = f64::from_bits(1);
+    let parsed = curve(1, &[[0.0, 0.0], [4.0 * q, 0.0], [1e308, 0.0]], vec![0.0, 0.0, 1.0, 2.0, 2.0]);
+    assert!(nearest_parameter(&parsed, &Point3::new(q, 0.0, 0.0)).is_err());
+
+    let source = "#1=IFCCARTESIANPOINT((0.,0.25,0.));#2=IFCCARTESIANPOINT((1.,0.,0.));\
+                  #3=IFCCARTESIANPOINT((-1.,0.,0.));#4=IFCCARTESIANPOINT((0.,0.,0.));\
+                  #11=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(2,1,1,2),\
+                  (4503599627370496.,4503599627370497.,4503599627370498.,4503599627370499.),.UNSPECIFIED.);";
+    let mut decoder = EntityDecoder::new(source);
+    let basis = decoder.decode_by_id(11).unwrap();
+    let ends = (TrimBound::Point([0.0; 3]), TrimBound::Point([1.0, 0.0, 0.0]));
+    assert!(sample_bspline_trimmed(&basis, ends, true, &mut decoder, TessellationQuality::Medium).is_err());
 }

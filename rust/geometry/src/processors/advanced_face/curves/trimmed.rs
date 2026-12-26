@@ -35,14 +35,16 @@ pub(in super::super) fn sample_bspline_trimmed(
         });
     };
     let (lo, hi) = parsed.domain();
-    let on_curve = |bound| match bound {
-        TrimBound::Point(p) => (nearest_parameter(&parsed, &p.into()), p.into()),
-        TrimBound::Parameter(t) => {
-            let t = t.max(lo).min(hi);
-            (t, parsed.at(t))
-        }
+    let on_curve = |bound| -> Result<_, Refused> {
+        Ok(match bound {
+            TrimBound::Point(p) => (nearest_parameter(&parsed, &p.into())?, p.into()),
+            TrimBound::Parameter(t) => {
+                let t = t.max(lo).min(hi);
+                (t, parsed.at(t))
+            }
+        })
     };
-    let ((from, start), (to, end)) = (on_curve(first), on_curve(second));
+    let ((from, start), (to, end)) = (on_curve(first)?, on_curve(second)?);
     let closed = (parsed.at(lo) - parsed.at(hi)).norm() <= tol::ARC_COINCIDENT_REL * extent(&parsed);
     if !closed && (from - to).abs() <= tol::TRIM_SPAN_MIN {
         return Ok(vec![start, end]); // Nothing lies between them.
@@ -76,36 +78,40 @@ fn extent(parsed: &BSplineCurve) -> f64 {
     parsed.control_points.iter().map(|p| (p - first).norm()).fold(0.0, f64::max)
 }
 
-/// Where the curve passes `p`, or comes closest to it: the first of equally near
-/// places. A search cut short reports the curve as capped.
-fn nearest_parameter(parsed: &BSplineCurve, p: &Point3<f64>) -> f64 {
-    let (lo, _) = parsed.domain();
+/// A capped or numerically unresolved search cannot locate a trim. Propagate
+/// refusal through the same path as an unreadable control point (#14574).
+fn nearest_parameter(parsed: &BSplineCurve, p: &Point3<f64>) -> Result<f64, Refused> {
     let (degree, knots) = (parsed.degree, &parsed.knots);
     let count = knots.len() - degree - 1;
-    // A difference could be too large for a number: a quarter of it never is. Beside
-    // such coordinates the very smallest numbers (below 1e-307) are rounded.
-    let huge = parsed.control_points.iter().chain([p]).flat_map(|c| c.iter()).any(|c| c.abs() > f64::MAX / 4.0);
-    let scale = if huge { 0.25 } else { 1.0 };
+    // Make room for subtraction and the norm. Refuse if this would round
+    // away even part of a subnormal input beside a huge one.
+    let coordinates = || parsed.control_points.iter().chain([p]).flat_map(|c| c.iter());
+    let scale = if coordinates().any(|c| c.abs() > f64::MAX / 8.0) {
+        0.125
+    } else {
+        1.0
+    };
+    if coordinates().any(|&c| (c * scale) / scale != c) {
+        return Err(Refused);
+    }
     let points: Vec<_> = (0..count)
         .map(|i| {
-            // Knots without a point of their own add nothing to the sum, as in
-            // `evaluate_bspline_curve`: the origin, or no weight at all.
+            // The non-rational evaluator treats spare knots as origin controls.
             let weight = parsed.weights.as_ref().map_or(1.0, |w| w.get(i).copied().unwrap_or(0.0));
             let own = parsed.control_points.get(i).copied().unwrap_or_else(Point3::origin);
             ((own * scale - p * scale).into(), weight)
         })
         .collect();
-    // Shorter spans are empty to `evaluate_bspline_curve` too.
-    let spans: Vec<_> = (degree..count).filter(|&k| knots[k + 1] - knots[k] >= tol::BASIS_EPS).collect();
-    let Some((t, capped)) = nearest_place(degree, &points, knots, &spans, MAX_WORK) else {
-        return lo;
-    };
+    // A positive span below BASIS_EPS is invisible to the shared sampler.
+    let spans: Vec<_> = (degree..count)
+        .filter(|&k| knots[k + 1] - knots[k] >= tol::BASIS_EPS)
+        .collect();
+    let (t, capped) = nearest_place(degree, &points, knots, &spans, MAX_WORK).ok_or(Refused)?;
     if capped {
         note_curve_capped();
+        return Err(Refused);
     }
-    // The search includes the endpoints. Snapping again by parameter distance
-    // alone can cross several short spans and move far in space (#14574).
-    t
+    Ok(t)
 }
 
 #[cfg(test)]

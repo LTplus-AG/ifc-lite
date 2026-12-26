@@ -219,9 +219,11 @@ fn weights_and_knots_of_mixed_size_find_the_place() {
             .collect();
         let mut knots = vec![0.0; degree + 1];
         for i in degree + 1..count {
-            knots.push(knots[i - 1] + 2.0_f64.powf(random() * 60.0 - 30.0));
+            // A small increment at a large knot must not create a discontinuity.
+            let next = knots[i - 1] + 2.0_f64.powf(random() * 60.0 - 30.0);
+            knots.push(next.max(knots[i - 1].next_up()));
         }
-        let end = knots[count - 1] + 2.0_f64.powf(random() * 60.0 - 30.0);
+        let end = (knots[count - 1] + 2.0_f64.powf(random() * 60.0 - 30.0)).max(knots[count - 1].next_up());
         knots.extend(vec![end; degree + 1]);
         // A knot inside the curve, or anywhere in one of its spans.
         let k = degree + (random() * (count - degree) as f64) as usize;
@@ -270,7 +272,7 @@ fn the_first_of_equally_near_places_off_the_curve_is_kept() {
 
 #[test]
 fn a_search_cut_short_keeps_the_nearest_end_it_saw() {
-    let points = line(&[1.0, 0.0], &[1.0; 2], 0.0);
+    let points = line(&[1.0, -0.5], &[1.0; 2], 0.0);
     assert_eq!(nearest_place(1, &points, &[0.0, 0.0, 1.0, 1.0], &[1], 4), Some((1.0, true)));
 }
 
@@ -329,4 +331,63 @@ fn a_tiny_weight_still_lifts_a_quadratic_above_its_chord() {
         .map(|[x, y]| ([x, y, 0.0], heavy));
     points[1].1 = 2.0_f64.powi(-511);
     assert_eq!(bezier_chain(2, 0.0, &points), Some((2.0, false)));
+}
+
+/// #14574. Compare every returned parameter against an independent Cox–de
+/// Boor scan in units of the model scale so the oracle itself cannot overflow.
+/// Include each distinct knot exactly, even where a short span meets a long one.
+#[test]
+fn dense_oracle_over_repeated_knots_weights_and_coordinate_scales() {
+    let mut seed = 14574_u64;
+    let mut rand = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    for case in 0..96 {
+        let degree = 1 + case % 6;
+        let mut knots = vec![0.0; degree + 1];
+        for i in 1..=3 {
+            let multiplicity = if i == 2 { degree } else { 1 + (rand() * degree as f64) as usize };
+            let t = *knots.last().unwrap() + 0.25 + rand();
+            knots.extend(std::iter::repeat_n(t, multiplicity));
+        }
+        let n = knots.len();
+        knots.extend(std::iter::repeat_n(knots[n - 1] + 1.0, degree + 1));
+        let spans: Vec<_> = (degree..n).filter(|&k| knots[k] < knots[k+1]).collect();
+        let controls: Vec<Control> = (0..n).map(|_| {
+            let w = 2.0_f64.powf(12.0 * rand() - 6.0);
+            (std::array::from_fn(|_| 2.0 * rand() - 1.0), w)
+        }).collect();
+        let distance = |t| length(at(degree, &controls, &knots, t));
+        let mut minimum = f64::INFINITY;
+        for &k in &spans {
+            for i in 0..=512 {
+                let t = knots[k] + (knots[k+1] - knots[k]) * (f64::from(i) / 512.0);
+                minimum = minimum.min(distance(t));
+            }
+        }
+        for exponent in [-1000, 0, 1000] {
+            let scale = 2.0_f64.powi(exponent);
+            let scaled: Vec<_> = controls.iter().map(|&(p,w)| (p.map(|x| x * scale), w)).collect();
+            let (t, capped) = nearest_place(degree, &scaled, &knots, &spans, MAX_WORK)
+                .unwrap_or_else(|| panic!("case {case} at 2^{exponent} was refused"));
+            let k = *spans.iter().rev().find(|&&k| knots[k] <= t).unwrap();
+            let far = controls[k-degree..=k].iter().flat_map(|(p,_)| p).map(|c| c.abs()).fold(0.0, f64::max);
+            let found = distance(t);
+            assert!(!capped && found <= minimum * (1.0 + REL) + ABS * far,
+                "case {case} at 2^{exponent}: {found} at {t}, scan {minimum}, capped {capped}");
+        }
+    }
+}
+
+#[test]
+fn incomplete_or_discontinuous_domains_are_refused() {
+    let points = line(&[-2.0, 0.0, 3.0, 4.0], &[1.0; 4], 0.0);
+    let knots = [0.0, 0.0, 1.0, 1.0, 2.0, 2.0];
+    assert!(nearest_place(1, &points, &knots, &[1, 3], MAX_WORK).is_none());
+    let knots = [0.0, 0.0, 1.0, 1.5, 2.0, 2.0];
+    assert!(nearest_place(1, &points, &knots, &[2, 3], MAX_WORK).is_none());
+    assert!(nearest_place(1, &points, &knots, &[1, 2, 3, 99], MAX_WORK).is_none());
 }

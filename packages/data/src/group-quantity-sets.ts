@@ -6,6 +6,11 @@ import type { StringTable } from './string-table.js';
 import type { QuantitySet, Quantity } from './quantity-table.js';
 import type { QuantityType } from './types.js';
 import { readLiteralUnit } from './literal-unit.js';
+import { groupSetRows } from './group-property-sets.js';
+
+function createQuantitySet(name: string, globalId: string): QuantitySet & { globalId: string } {
+  return { name, globalId, quantities: [] };
+}
 
 /**
  * Group a row-index list into `QuantitySet`s keyed on `(qsetName, qsetGlobalId)`,
@@ -31,15 +36,7 @@ export function groupQuantitySetsByInstance(
   strings: StringTable,
   unitId?: Int32Array,
 ): QuantitySet[] {
-  const qsets = new Map<string, QuantitySet>();
-  for (const idx of rowIndices) {
-    const qsetNameStr = strings.get(qsetName[idx]);
-    const qsetGlobalIdStr = strings.get(qsetGlobalId[idx]);
-    const key = qsetNameStr + '\u0000' + qsetGlobalIdStr;
-    if (!qsets.has(key)) {
-      qsets.set(key, { name: qsetNameStr, globalId: qsetGlobalIdStr, quantities: [] });
-    }
-    const qset = qsets.get(key)!;
+  return groupSetRows(rowIndices, qsetName, qsetGlobalId, strings, createQuantitySet, (qset, idx) => {
     const unit = readLiteralUnit(unitId?.[idx], strings);
     const quant: Quantity = {
       ...(unit ? { unit } : {}),
@@ -49,6 +46,5 @@ export function groupQuantitySetsByInstance(
       formula: formula[idx] > 0 ? strings.get(formula[idx]) : undefined,
     };
     qset.quantities.push(quant);
-  }
-  return Array.from(qsets.values());
+  });
 }

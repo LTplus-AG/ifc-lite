@@ -203,16 +203,43 @@ test('nine flights in a row, none of which lets the picture come to rest, leave 
   assert.equal(held.size, 0, 'some are never freed');
 });
 
-test('on a slow machine it comes at rest also where data is saved and the level was there before any still', async () => {
+test('on a slow machine it comes at rest and not before, also where data is saved, and stays when the visitor goes on', async () => {
   save(true);
   start(1).engine.dispose();
   const plates = new Plates('low', () => undefined);
-  const streamer = { isReal: () => true, isLost: () => false, layer: () => ({ level: {} }), hasFiles: () => true } as unknown as Streamer;
+  let real = false;
+  // The level was there before any still.
+  const streamer = { isReal: () => real, isLost: () => false, layer: () => ({ level: {} }), hasFiles: () => true } as unknown as Streamer;
   for (const aspect of [1.6, 0.5]) {
     plates.aspect = aspect;
+    real = false;
+    await pass(() => plates.plan(1, streamer, 1), 200);
+    assert.equal(plates.hasFull(1), false, `${aspect} wide, before the level`);
+    real = true;
     await pass(() => plates.plan(1, streamer, 1), 200);
     assert.equal(plates.hasFull(1), true, `${aspect} wide`);
   }
+  const still = plates.get(1);
+  await pass(() => plates.plan(6, streamer, 1), 200);
+  assert.ok(plates.get(1) === still, 'a small one was let go of like a large one');
+  plates.dispose();
+});
+
+test('the small ones come two at a time, and all of them come', async () => {
+  testPage();
+  let [now, most] = [0, 0];
+  const files = new Set<string>();
+  globalThis.fetch = async (url) => {
+    files.add(String(url));
+    most = Math.max(most, now += 1);
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    now -= 1;
+    return new Response('a still');
+  };
+  const plates = new Plates('low', () => undefined);
+  const streamer = { isReal: () => true, isLost: () => false, layer: () => null, hasFiles: () => true } as unknown as Streamer;
+  await pass(() => plates.plan(1, streamer, 1), 10_000);
+  assert.deepEqual([most, files.size], [2, STOPS.length]);
   plates.dispose();
 });
 

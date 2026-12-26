@@ -303,7 +303,6 @@ test('all pre-send and settle refusals translate in all five languages with dist
     code: 'no-response',
     cause: 'journal-unrecorded',
     message: 'BCF write outcome unknown',
-    at: '2026-12-20T00:00:01.000Z',
   });
   t.mock.restoreAll();
 
@@ -411,7 +410,7 @@ test('partial-batch bcf.createTopic keeps created GUIDs and translates both wrap
   });
   assert.equal(batchRun.ok, false);
   const createdGuids = [...peer.state.topics.entries()]
-    .filter(([, item]) => item.topic.title.startsWith('Fresh topic '))
+    .filter(([, item]) => item.topic.title?.startsWith('Fresh topic '))
     .map(([guid]) => guid);
   assert.equal(createdGuids.length, 2);
   const errEntry = batchRun.log.find(e => e.nodeId === 'create' && e.level === 'error');
@@ -640,6 +639,20 @@ test('flowRefusalFrom accepts complete carried refusals and falls back to the re
   assert.equal(refused.message, undefined, 'missing {dialog} placeholder must fall back to plain reason');
   assert.equal(shownRefusal(refused), 'fallback redacted reason');
   assert.equal(shownRefusal(refused).includes('{dialog}'), false);
+
+  const booleanParamErr = new Error('boolean fallback reason');
+  Object.assign(booleanParamErr, {
+    refusal: {
+      reason: 'boolean fallback reason',
+      message: {
+        labelKey: 'workflowRefusal.bcf.unresolved',
+        params: { node: 'bcf.createTopic', host: true, dialog: { reason: 'BCF', message: { labelKey: 'bcfDrafts.dialog.title' } } },
+      },
+    },
+  });
+  const boolRefused = flowRefusalFrom(booleanParamErr);
+  assert.equal(boolRefused.message, undefined, 'boolean placeholder value must not interpolate raw true/false');
+  assert.equal(shownRefusal(boolRefused), 'boolean fallback reason');
 });
 
 test('bearer colliding with classification code ("server-error") still settles HTTP 503 to uncertain', async () => {

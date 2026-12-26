@@ -78,7 +78,7 @@ function readStructuredRefusal(raw: unknown, depth = 0): Refusal | undefined {
   if (rawParams !== undefined) {
     if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) return { reason };
     for (const [key, value] of Object.entries(rawParams)) {
-      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') params[key] = value;
+      if (typeof value === 'string' || typeof value === 'number') params[key] = value;
       else {
         const nested = readStructuredRefusal(value, depth + 1);
         if (nested) params[key] = nested;

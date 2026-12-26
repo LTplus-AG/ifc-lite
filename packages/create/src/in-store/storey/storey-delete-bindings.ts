@@ -8,6 +8,7 @@ import type { EditTarget } from '../edit/target.js';
 import { heightRefusal } from '../edit/hosted-opening-refit.js';
 import { attachedKind, attachedTopWorldOrigin, levelTopFaceAbove, linearTopRefusal, readAttachedTop, writeAttachedTop, MIN_ATTACHED_EXTENT, type AttachedKind } from './storey-attached.js';
 import { NEXT_STOREY_ABOVE, readTopAttachment, writeTopAttachment } from './storey-attachment.js';
+import { PLACEHOLDER_Z_EPS, isPlaceholderFallbackStorey } from './storey-placement-order.js';
 import { storeyContents, storeyNeighbour, type StoreyInventory } from './storey-model.js';
 import type { StoreyDeleteMode } from './storey-delete.js';
 
@@ -42,10 +43,33 @@ export function planDeletionBindings(inventory: StoreyInventory, deleted: number
       if (!kind || attachment?.kind !== 'storey' || attachment.binding !== 'relative'
         || (attachment.targetStoreyId !== deleted && home.expressId !== deleted)) continue;
       const next = storeyNeighbour(remaining, homeId, 1);
+      const placeholder = next !== null && isPlaceholderFallbackStorey(next);
+      const prev = attachment.targetStoreyId !== null
+        ? inventory.storeys.find(s => s.expressId === attachment.targetStoreyId) ?? null
+        : null;
+      const homeRecord = inventory.storeys.find(s => s.expressId === homeId) ?? null;
+      let targetWorldZ: number | null = null;
+      let floorDelta: number | null = null;
+      if (next) {
+        if (placeholder) {
+          floorDelta = prev ? next.elevation - prev.elevation : null;
+          if (prev) {
+            targetWorldZ = floorZ(inventory, next.expressId);
+          } else if (homeRecord) {
+            const sharedZ = floorZ(inventory, homeRecord.expressId);
+            const target = { dataStore: inventory.store, view: inventory.view, editor: new StoreEditor(inventory.store, inventory.view) };
+            const origin = attachedTopWorldOrigin(target, id, kind);
+            if (origin !== null && Math.abs(origin - sharedZ) <= PLACEHOLDER_Z_EPS) {
+              targetWorldZ = sharedZ + (next.elevation - homeRecord.elevation);
+            }
+          }
+        } else {
+          targetWorldZ = floorZ(inventory, next.expressId);
+          floorDelta = prev ? floorZ(inventory, next.expressId) - floorZ(inventory, prev.expressId) : null;
+        }
+      }
       bindings.push({ elementId: id, kind, targetStoreyId: next?.expressId ?? null,
-        targetGlobalId: next?.GlobalId ?? NEXT_STOREY_ABOVE, targetWorldZ: next ? floorZ(inventory, next.expressId) : null,
-        floorDelta: next && attachment.targetStoreyId !== null
-          ? floorZ(inventory, next.expressId) - floorZ(inventory, attachment.targetStoreyId) : null });
+        targetGlobalId: next?.GlobalId ?? NEXT_STOREY_ABOVE, targetWorldZ, floorDelta });
     }
   }
   return bindings;

@@ -72,11 +72,34 @@ const OP = 'addStoreyInStore';
  * can clash: another building may well have a storey at the same elevation.
  */
 export function addStoreyRefusal(
-  inventory: StoreyInventory, params: Pick<AddStoreyParams, 'Name' | 'Elevation'>, parentId?: number | null,
+  inventory: StoreyInventory,
+  params: Pick<AddStoreyParams, 'Name' | 'Elevation' | 'referenceStoreyId'>,
+  parentId?: number | null,
 ): string | null {
   if (!params.Name.trim()) return 'A storey needs a name';
   if (!Number.isFinite(params.Elevation)) return 'Enter an elevation in metres';
-  const clash = inventory.storeys.find((storey) => (parentId === undefined || storey.parentId === parentId)
+  let resolvedParent = parentId;
+  let reference: StoreyRecord | null = null;
+  if (params.referenceStoreyId !== undefined) {
+    reference = inventory.storeys.find((storey) => storey.expressId === params.referenceStoreyId) ?? null;
+    if (resolvedParent === undefined && reference) resolvedParent = reference.parentId;
+  } else {
+    if (resolvedParent === undefined) {
+      const parents = [...new Set(inventory.storeys.map((storey) => storey.parentId))];
+      if (parents.length === 1 && parents[0] !== null) resolvedParent = parents[0];
+    }
+    if (resolvedParent !== undefined && resolvedParent !== null) {
+      reference = nearest(inventory, params.Elevation, resolvedParent);
+    }
+  }
+  if (reference?.usesPlacementElevation) {
+    const newPlacementZ = reference.placementElevation + (params.Elevation - reference.elevation);
+    const clash = inventory.storeys.find((storey) => (resolvedParent === undefined || storey.parentId === resolvedParent)
+      && Math.abs(storey.placementElevation - newPlacementZ) < MIN_STOREY_SPACING);
+    if (clash) return `${clash.Name} is already at ${describeElevation(clash.elevation)}: storeys need a positive floor-to-floor height`;
+    return null;
+  }
+  const clash = inventory.storeys.find((storey) => (resolvedParent === undefined || storey.parentId === resolvedParent)
     && Math.abs(storey.elevation - params.Elevation) < MIN_STOREY_SPACING);
   if (clash) return `${clash.Name} is already at ${describeElevation(clash.elevation)}: storeys need a positive floor-to-floor height`;
   return null;
@@ -167,17 +190,7 @@ export function addStoreyInStore(store: IfcDataStore, editor: StoreEditor, param
     const { parentId, requested } = joinedBuilding(inventory, params);
     const reference = requested ?? nearest(inventory, params.Elevation, parentId);
     const refusal = addStoreyRefusal(inventory, params, parentId);
-    // On a placed building whose Elevation disagrees with placement Z, check physical clash against placementElevation.
-    if (reference?.usesPlacementElevation) {
-      if (!params.Name.trim()) throw new Error('A storey needs a name');
-      if (!Number.isFinite(params.Elevation)) throw new Error('Enter an elevation in metres');
-      const newPlacementZ = reference.placementElevation + (params.Elevation - reference.elevation);
-      const clash = inventory.storeys.find((storey) => storey.parentId === parentId
-        && Math.abs(storey.placementElevation - newPlacementZ) < MIN_STOREY_SPACING);
-      if (clash) throw new Error(`${clash.Name} is already at ${describeElevation(clash.elevation)}: storeys need a positive floor-to-floor height`);
-    } else if (refusal) {
-      throw new Error(refusal);
-    }
+    if (refusal) throw new Error(refusal);
     const placementId = emitStoreyPlacement(draft, inventory, reference, parentId, params.Elevation);
     const elevationAttribute = reference?.elevationAttribute !== null && reference?.elevationAttribute !== undefined
       ? reference.elevationAttribute + (params.Elevation - reference.elevation) / inventory.scale

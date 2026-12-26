@@ -21,11 +21,13 @@ import { parse, session, type Session } from '../__test__/storey-fixtures.oracle
 
 const {
   addStoreyInStore,
+  addStoreyRefusal,
   applyStoreyLevelEdit,
   planStoreyLevelEdit,
   readStoreyInventory,
   readTopAttachment,
   setTopConstraintInStore,
+  storeyPlanFrame,
   suggestStorey,
   summarizeStoreys,
 } = create;
@@ -461,5 +463,141 @@ describe('storey placement order in packages/create (#15348 Part 2 red proofs)',
     expect(plan.refusals[0].code).toBe('crossing');
     expect(plan.refusals[0].message).toContain('3.50 m');
     expect(plan.refusals[0].message).not.toContain('+2.00 m');
+  });
+
+  it('16. placeholder-Z home level edit keeps identical storeyAbove reapply idempotent and guards unattached walls/auto-attach', async () => {
+    const s = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 400,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+      ],
+    }])));
+    const w0 = addWall(s, 41, 2.5);
+    setTopConstraintInStore(s.store, s.editor, w0, { kind: 'storeyAbove' });
+    expect(readAttachedTop(target(s), w0, 'wall')).toBeCloseTo(3, 6);
+
+    // Move L0 Elevation 0 -> 0.5 leaving L1 at 3: w0 lifts to 400.5 and resizes to 2.5 (top 403).
+    applyStoreyLevelEdit(s.store, s.editor, { kind: 'elevation', storeyId: 41, Elevation: 0.5 });
+    expect(s.worldZ(w0)).toBeCloseTo(400.5, 6);
+    expect(readAttachedTop(target(s), w0, 'wall')).toBeCloseTo(2.5, 6);
+
+    // Reapplying the identical storeyAbove constraint is idempotent (must not double-count shift to 2.0 m).
+    const reapply = setTopConstraintInStore(s.store, s.editor, w0, { kind: 'storeyAbove' });
+    expect(reapply.remesh).toEqual([]);
+    expect(readAttachedTop(target(s), w0, 'wall')).toBeCloseTo(2.5, 6);
+    expect(readTopAttachment(readStoreyInventory(s.store, s.view), w0)?.targetStoreyId).toBe(42);
+
+    // Detaching and re-attaching a wall whose base is off the shared placeholder Z refuses instead of shrinking to 2.0 m.
+    setTopConstraintInStore(s.store, s.editor, w0, { kind: 'fixed' });
+    expect(() => setTopConstraintInStore(s.store, s.editor, w0, { kind: 'storeyAbove' })).toThrow(/shared placeholder placement/i);
+    expect(readAttachedTop(target(s), w0, 'wall')).toBeCloseTo(2.5, 6);
+
+    // Auto-attach must not bind a lifted wall against the stale shared placement origin.
+    s.editor.runAtomic((draft) => { applyNewElementTop(s.store, draft, w0, 'auto', 41); });
+    expect(readTopAttachment(readStoreyInventory(s.store, s.view), w0)).toBeNull();
+  });
+
+  it('17. placeholder-Z 3-storey edit refuses attaching lifted L1 wall, binds pending L1 wall as unresized, and reports lifted stair in stairNotRefit', async () => {
+    // 17a & 17c: L0/L1/L2 all Z=400, Elevation 0/3/6.
+    const s3 = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 400,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+        { id: 43, guid: '0000000000000000000043', name: 'L2', storeyZ: 0, elevation: 6 },
+      ],
+    }])));
+    const w1 = addWall(s3, 42, 3);
+    const stair1 = s3.editor.runAtomic((draft) => addStairToStore(draft, anchor(s3, 42)(draft), {
+      Position: [5, 0, 0], NumberOfRisers: 15, RiserHeight: 0.2, TreadLength: 0.28, Width: 1.2,
+    })).stairId;
+
+    // floorHeight 3.5 on L0 lifts L1's wall and stair to 400.5 while placements stay at 400.
+    applyStoreyLevelEdit(s3.store, s3.editor, { kind: 'floorHeight', storeyId: 41, Height: 3.5 });
+    expect(s3.worldZ(w1)).toBeCloseTo(400.5, 6);
+
+    // 17a: setTopConstraint(storeyAbove) on lifted w1 refuses cleanly instead of shrinking it to 2.5 m.
+    expect(() => setTopConstraintInStore(s3.store, s3.editor, w1, { kind: 'storeyAbove' })).toThrow(/shared placeholder placement/i);
+    expect(readAttachedTop(target(s3), w1, 'wall')).toBeCloseTo(3, 6);
+
+    // 17c: next edit changing L1->L2 gap reports the lifted stair in stairNotRefit rather than staying silent.
+    const planNext = planStoreyLevelEdit(readStoreyInventory(s3.store, s3.view), { kind: 'floorHeight', storeyId: 42, Height: 4 });
+    expect(planNext.refusals).toEqual([]);
+    expect(planNext.notices.find((n) => n.code === 'stairNotRefit')?.elementIds).toContain(stair1);
+
+    // 17b: 2-storey L0/L1 all Z=400, pending NextStoreyAbove wall on L1 lifted by floorHeight 3.5, then add L2 at 6.5.
+    const s2 = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 400,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+      ],
+    }])));
+    const pendingWall = addWall(s2, 42, 3);
+    setTopConstraintInStore(s2.store, s2.editor, pendingWall, { kind: 'storeyAbove' });
+    applyStoreyLevelEdit(s2.store, s2.editor, { kind: 'floorHeight', storeyId: 41, Height: 3.5 });
+    const added = addStoreyInStore(s2.store, s2.editor, { Name: 'L2', Elevation: 6.5, referenceStoreyId: 42 });
+    expect(readTopAttachment(readStoreyInventory(s2.store, s2.view), pendingWall)?.targetStoreyId).toBe(added.storeyId);
+    expect(added.unresizedWalls).toContain(pendingWall);
+    expect(readAttachedTop(target(s2), pendingWall, 'wall')).toBeCloseTo(3, 6);
+  });
+
+  it('18. structural/finished floor pair (Z 0/3/3/6, Elev 0/3/3.05/6) falls back to Elevation for heights but still moves placements', async () => {
+    const s = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 0,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1_Str', storeyZ: 3, elevation: 3 },
+        { id: 43, guid: '0000000000000000000043', name: 'L1_Fin', storeyZ: 3, elevation: 3.05 },
+        { id: 44, guid: '0000000000000000000044', name: 'L2', storeyZ: 6, elevation: 6 },
+      ],
+    }])));
+    const existingL1Wall = addWall(s, 42, 2.5);
+    expect(readStoreyInventory(s.store, s.view).storeys.every((st) => !st.usesPlacementElevation)).toBe(true);
+
+    applyStoreyLevelEdit(s.store, s.editor, { kind: 'floorHeight', storeyId: 41, Height: 4 });
+    expect(s.worldZ(existingL1Wall)).toBeCloseTo(4, 6);
+
+    // Save and reopen: storey placements moved to 0 / 4 / 4 / 7, not left behind at 0 / 3 / 3 / 6.
+    const reopened = session(await parse(s.text()));
+    const reopenedFrames = [41, 42, 43, 44].map((id) => storeyPlanFrame(reopened.store, id, reopened.view)?.elevation);
+    expect(reopenedFrames).toEqual([0, 4, 4, 7]);
+    expect(summarizeStoreys(readStoreyInventory(reopened.store, reopened.view)).map((r) => [r.Name, r.elevation])).toEqual([
+      ['L2', 7], ['L1_Fin', 4.05], ['L1_Str', 4], ['L0', 0],
+    ]);
+
+    // A new wall drawn on L1_Str after the edit lands at Z = 4 alongside the moved existing wall.
+    const newL1Wall = addWall(s, 42, 2.5);
+    expect(s.worldZ(newL1Wall)).toBeCloseTo(4, 6);
+  });
+
+  it('19. placeholder-Z building preserves legal minimum floorHeight = 0.001 m after rounded write and reread', async () => {
+    const s = session(await parse(makeStep([{
+      id: 13, guid: '0000000000000000000013', name: 'Bldg', buildingZ: 400,
+      storeys: [
+        { id: 41, guid: '0000000000000000000041', name: 'L0', storeyZ: 0, elevation: 0 },
+        { id: 42, guid: '0000000000000000000042', name: 'L1', storeyZ: 0, elevation: 3 },
+      ],
+    }])));
+
+    applyStoreyLevelEdit(s.store, s.editor, { kind: 'floorHeight', storeyId: 41, Height: 0.001 });
+    const inv = readStoreyInventory(s.store, s.view);
+    expect(inv.storeys.every((st) => !st.usesPlacementElevation)).toBe(true);
+    const rows = summarizeStoreys(inv);
+    expect(rows.map((r) => [r.Name, r.elevation, r.height])).toEqual([
+      ['L1', 0.001, null],
+      ['L0', 0, 0.001],
+    ]);
+  });
+
+  it('20. exported addStoreyRefusal agrees with addStoreyInStore on physical placement clashes', async () => {
+    const s = session(await parse(invertedBuilding()));
+    const inv = readStoreyInventory(s.store, s.view);
+    // Relative to Ground (Z=400, Elev=10), Elevation 13.5 lands on Upper (Z=403.5, Elev=2) -> physical clash.
+    expect(addStoreyRefusal(inv, { Name: 'Clash', Elevation: 13.5, referenceStoreyId: 41 }, 13)).toMatch(/Upper is already at/);
+    expect(addStoreyRefusal(inv, { Name: 'Clash', Elevation: 13.5, referenceStoreyId: 41 })).toMatch(/Upper is already at/);
+    // Midpoint 11.75 lands at Z=401.75 -> no clash.
+    expect(addStoreyRefusal(inv, { Name: 'Mid', Elevation: 11.75, referenceStoreyId: 41 }, 13)).toBeNull();
   });
 });

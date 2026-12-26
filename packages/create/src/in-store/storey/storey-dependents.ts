@@ -31,7 +31,7 @@ import { readTopAttachment } from './storey-attachment.js';
 import { attachedTopTarget } from './storey-attachment-target.js';
 import { wallQuantitySetCount } from './storey-level-write.js';
 import { siblingStoreys, storeyContents, storeyNeighbour, type StoreyInventory, type StoreyRecord } from './storey-model.js';
-import { isPlaceholderFallbackStorey, sortedBuildingSiblings } from './storey-placement-order.js';
+import { PLACEHOLDER_Z_EPS, isPlaceholderFallbackStorey, sortedBuildingSiblings } from './storey-placement-order.js';
 import { storeyFloorWorld } from './storey-floor-frame.js';
 import { describeLength, storeyDeltasDiffer, type StoreyNotice, type StoreyRefusal } from './storey-validation.js';
 
@@ -211,6 +211,14 @@ function planStairRefit(
     const above = storeyNeighbour(inventory, storeyId, 1);
     return above && Math.abs(delta(above.expressId) - delta(storeyId)) > 1e-9 ? 'unreadable' : null;
   }
+  if (isPlaceholderFallbackStorey(storey) && Math.abs(base) > PLACEHOLDER_Z_EPS) {
+    // Contents of a placeholder-Z storey lifted independently of its unmoved placement,
+    // so `heightAboveStorey` cannot identify which storey above the stair lands on.
+    const aboveMoves = siblingStoreys(inventory, storeyId).some((candidate) =>
+      candidate.placementElevation > storey.placementElevation
+      && Math.abs(delta(candidate.expressId) - delta(storeyId)) > 1e-9);
+    return aboveMoves ? 'unreadable' : null;
+  }
   const top = storey.placementElevation + base + rise;
   // A flight lands on a storey of its own building.
   const landing = siblingStoreys(inventory, storeyId).find((candidate) => candidate.expressId !== storeyId
@@ -300,9 +308,10 @@ export function planAttachmentBindings(
   const above = storeys.find((storey) => heightOf(storey) > heightOf(below)) ?? null;
   const target = editTarget(inventory);
   const placeholder = isPlaceholderFallbackStorey(below);
+  const belowFloor = placeholder ? storeyFloorWorld(inventory, below) : 0;
   const newFloor = floorWorldZ !== undefined && !placeholder
     ? floorWorldZ
-    : storeyFloorWorld(inventory, below) + (elevation - below.elevation);
+    : (placeholder ? belowFloor : storeyFloorWorld(inventory, below)) + (elevation - below.elevation);
   if (!Number.isFinite(newFloor)) throw new Error('The new storey floor cannot be read');
   const bindings: StoreyBinding[] = [];
   const unreadable: number[] = [];
@@ -319,11 +328,13 @@ export function planAttachmentBindings(
     // so later edits report it as not resized) but cannot be resized now.
     if (from === null) { unreadable.push(id); continue; }
     if (attachment.targetStoreyId !== null) {
-      const aboveFloor = placeholder ? storeyFloorWorld(inventory, below) + (above!.elevation - below.elevation) : storeyFloorWorld(inventory, above!);
+      const aboveFloor = placeholder ? belowFloor + (above!.elevation - below.elevation) : storeyFloorWorld(inventory, above!);
       bindings.push({ elementId: id, kind, storeyId: lower.expressId, previousTargetId: attachment.targetStoreyId, from, to: from + newFloor - aboveFloor });
       continue;
     }
     if (origin === null || !Number.isFinite(origin)) { unreadable.push(id); continue; }
+    // On a placeholder-Z storey whose contents lifted off the shared placement, bind without resizing.
+    if (placeholder && Math.abs(origin - belowFloor) > PLACEHOLDER_Z_EPS) { unreadable.push(id); continue; }
     // The top reaches the new floor: from + (new floor above this storey's) − (where the top is above it now).
     bindings.push({ elementId: id, kind, storeyId: lower.expressId, previousTargetId: null, from, to: newFloor - origin - levelTopFaceAbove(target, id, kind) });
   }

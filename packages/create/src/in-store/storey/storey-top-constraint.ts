@@ -31,9 +31,9 @@ import { scaleWallQuantities, snapshotWallQuantities, wallQuantityBaseline, wall
 import { getModelLengthUnitScale } from '../edit/length-unit-scale.js';
 import { AnchorEntityReader } from '../resolve-anchor.js';
 import { effectiveStoreyElevation } from '../room-storey-elevation.js';
-import { isPlaceholderFallbackStorey, resolveStoreyPlacementHeights } from './storey-placement-order.js';
+import { PLACEHOLDER_Z_EPS, isPlaceholderFallbackStorey, resolveStoreyPlacementHeights } from './storey-placement-order.js';
 import { attachedKind, attachedTopWorldOrigin, levelTopFaceAbove, readAttachedTop, writeAttachedTop, MIN_ATTACHED_EXTENT } from './storey-attached.js';
-import { clearTopAttachment, homeStoreyOf, writeTopAttachment, NEXT_STOREY_ABOVE } from './storey-attachment.js';
+import { clearTopAttachment, homeStoreyOf, readTopAttachment, writeTopAttachment, NEXT_STOREY_ABOVE } from './storey-attachment.js';
 import { clearWallRoofClip, clipWallToRoof, roofUndersideWorld } from '../wall-roof-clip.js';
 import { slabUndersideWorld } from './storey-attachment-target.js';
 import { readStoreyInventory, storeyNeighbour, type StoreyInventory } from './storey-model.js';
@@ -104,12 +104,27 @@ export function setTopConstraintInStore(store: IfcDataStore, editor: StoreEditor
         if (!current) throw new Error(`#${elementId} has a body this editor cannot resize, so its top cannot be fitted`);
         reach = current.world;
       } else {
-        writeTopAttachment(view, elementId, storey.GlobalId, constraint.kind === 'storeyAbove' ? 'relative' : 'explicit');
-        // Storey floors in world Z: when a building uses shared placeholder placements,
-        // offset from the home floor by the Elevation difference so the top is not collapsed to 0.
-        reach = isPlaceholderFallbackStorey(storey)
-          ? storeyFloorWorld(inventory, home) + (storey.elevation - home.elevation)
-          : storeyFloorWorld(inventory, storey);
+        const desiredBinding = constraint.kind === 'storeyAbove' ? 'relative' : 'explicit';
+        if (isPlaceholderFallbackStorey(storey)) {
+          const sharedZ = storeyFloorWorld(inventory, home);
+          const currentTop = topWorld(inventory, draft, elementId);
+          if (!currentTop) throw new Error(`#${elementId} has a body this editor cannot resize, so its top cannot be fitted`);
+          const origin = currentTop.world - currentTop.from;
+          if (Math.abs(origin - sharedZ) > PLACEHOLDER_Z_EPS) {
+            const existing = readTopAttachment(inventory, elementId);
+            if (!wasClipped && existing?.kind === 'storey'
+              && existing.targetStoreyId === storey.expressId && existing.binding === desiredBinding) {
+              return { remesh: [] };
+            }
+            throw new Error(
+              `#${elementId} sits at ${origin.toFixed(3)} m rather than ${home.Name}'s shared placeholder placement (${sharedZ.toFixed(3)} m), so its height to ${storey.Name} cannot be measured reliably`,
+            );
+          }
+          reach = sharedZ + (storey.elevation - home.elevation);
+        } else {
+          reach = storeyFloorWorld(inventory, storey);
+        }
+        writeTopAttachment(view, elementId, storey.GlobalId, desiredBinding);
       }
     }
     const top = topWorld(inventory, draft, elementId);
@@ -144,7 +159,9 @@ export function setTopConstraintInStore(store: IfcDataStore, editor: StoreEditor
  * storeys and their aggregation alone: the authoring default runs once per
  * drawn element, so it must not read the whole model's relationships.
  */
-function storeyAboveOf(store: IfcDataStore, draft: StoreEditor, storeyId: number): { GlobalId: string; floor: number } | null {
+function storeyAboveOf(
+  store: IfcDataStore, draft: StoreEditor, storeyId: number,
+): { GlobalId: string; floor: number; placeholderOrigin?: number } | null {
   const view = draft.getMutationView();
   const reader = new AnchorEntityReader(store, view);
   const storeys = new Set(reader.ids('IFCBUILDINGSTOREY'));
@@ -176,8 +193,10 @@ function storeyAboveOf(store: IfcDataStore, draft: StoreEditor, storeyId: number
   if (!best) return null;
   const guid = reader.entity(best.expressId)?.attributes[0];
   let floor: number;
+  let placeholderOrigin: number | undefined;
   if (best.collapsedPlaceholderZ && own.rawPlacement !== null) {
     floor = own.rawPlacement + (best.elevation - own.elevation);
+    placeholderOrigin = own.rawPlacement;
   } else if (best.rawPlacement !== null) {
     floor = best.rawPlacement;
   } else {
@@ -186,7 +205,7 @@ function storeyAboveOf(store: IfcDataStore, draft: StoreEditor, storeyId: number
     const frame = placement === null ? null : placementInAncestor(reader, placement, null);
     floor = frame ? frame.o[2] * safeScale(store) : best.elevation;
   }
-  return typeof guid === 'string' ? { GlobalId: guid, floor } : null;
+  return typeof guid === 'string' ? { GlobalId: guid, floor, placeholderOrigin } : null;
 }
 
 const safeScale = (store: IfcDataStore) => {
@@ -210,8 +229,10 @@ export function applyNewElementTop(
   const target = { dataStore: store, view: draft.getMutationView(), editor: draft };
   const from = readAttachedTop(target, elementId, kind);
   const origin = from === null ? null : attachedTopWorldOrigin(target, elementId, kind);
+  if (origin === null) return [];
+  if (above.placeholderOrigin !== undefined && Math.abs(origin - above.placeholderOrigin) > PLACEHOLDER_Z_EPS) return [];
   // A level beam reaches the floor above with its top face, and is lifted whole to stay there.
-  if (from !== null && origin !== null && Math.abs(origin + from + levelTopFaceAbove(target, elementId, kind) - above.floor) <= LANDS) {
+  if (from !== null && Math.abs(origin + from + levelTopFaceAbove(target, elementId, kind) - above.floor) <= LANDS) {
     writeTopAttachment(draft.getMutationView(), elementId, above.GlobalId, 'relative');
   }
   return [];

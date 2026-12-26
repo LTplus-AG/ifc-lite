@@ -18,8 +18,9 @@ import { storeyPlanFrames } from '../storey-plan-frame.js';
 import type { StoreyInventory, StoreyRecord } from './storey-model.js';
 
 /** Below `MIN_STOREY_SPACING` (1 mm) so an exact 1 mm gap is never treated as collapsed. */
-const PLACEHOLDER_Z_EPS = 1e-4;
-const DISTINCT_ELEVATION_EPS = 1e-3;
+export const PLACEHOLDER_Z_EPS = 1e-4;
+/** Strictly below `MIN_STOREY_SPACING` (1 mm) so a legal 1 mm Elevation gap keeps placeholder fallback. */
+const DISTINCT_ELEVATION_EPS = 1e-4;
 
 export interface PlacementOrderInput {
   readonly expressId: number;
@@ -32,7 +33,7 @@ export interface PlacementOrderOutput {
   readonly usesPlacementElevation: boolean;
   /** Raw composed placement Z in world-frame metres when usable, else null. */
   readonly rawPlacement: number | null;
-  /** True when the building fell back because distinct `Elevation` levels share one placeholder Z. */
+  /** True when EVERY storey of the building shares one placeholder placement Z. */
   readonly collapsedPlaceholderZ: boolean;
 }
 
@@ -44,7 +45,7 @@ export function markPlaceholderFallbackStorey(record: StoreyRecord, collapsed: b
   return record;
 }
 
-/** True when `record` belongs to a building that fell back due to collapsed placeholder placements. */
+/** True when `record` belongs to a building where every storey shares one placeholder placement Z. */
 export function isPlaceholderFallbackStorey(record: StoreyRecord): boolean {
   return placeholderRecords.has(record);
 }
@@ -63,6 +64,14 @@ function hasCollapsedPlaceholderZ(
     }
   }
   return false;
+}
+
+function allShareOnePlaceholderZ(
+  items: ReadonlyArray<{ readonly row: PlacementOrderInput; readonly rawPlacement: number | null }>,
+): boolean {
+  if (items.length < 2) return false;
+  const first = items[0].rawPlacement!;
+  return items.every((item) => Math.abs(item.rawPlacement! - first) < PLACEHOLDER_Z_EPS);
 }
 
 /**
@@ -94,11 +103,13 @@ export function resolveStoreyPlacementHeights<T extends PlacementOrderInput>(
   const buildingState = new Map<number, { usesPlacement: boolean; collapsed: boolean }>();
   for (const [parentId, items] of byBuilding) {
     const allPlaced = items.every((item) => item.rawPlacement !== null);
-    const collapsed = allPlaced && hasCollapsedPlaceholderZ(items);
-    buildingState.set(parentId, { usesPlacement: allPlaced && !collapsed, collapsed });
+    const hasCollapsedPair = allPlaced && hasCollapsedPlaceholderZ(items);
+    const collapsed = hasCollapsedPair && allShareOnePlaceholderZ(items);
+    buildingState.set(parentId, { usesPlacement: allPlaced && !hasCollapsedPair, collapsed });
   }
   const unparentedAllPlaced = !hasAnyBuilding && raw.every((item) => item.rawPlacement !== null);
-  const unparentedCollapsed = unparentedAllPlaced && hasCollapsedPlaceholderZ(raw);
+  const unparentedCollapsedPair = unparentedAllPlaced && hasCollapsedPlaceholderZ(raw);
+  const unparentedCollapsed = unparentedCollapsedPair && allShareOnePlaceholderZ(raw);
 
   const entries = raw.map(({ row, rawPlacement }) => {
     let usesPlacementElevation: boolean;
@@ -110,7 +121,7 @@ export function resolveStoreyPlacementHeights<T extends PlacementOrderInput>(
     } else if (hasAnyBuilding) {
       usesPlacementElevation = rawPlacement !== null;
     } else {
-      usesPlacementElevation = unparentedAllPlaced && !unparentedCollapsed;
+      usesPlacementElevation = unparentedAllPlaced && !unparentedCollapsedPair;
       collapsedPlaceholderZ = unparentedCollapsed;
     }
     return {

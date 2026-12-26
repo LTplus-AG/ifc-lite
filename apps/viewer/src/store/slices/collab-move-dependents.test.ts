@@ -153,11 +153,21 @@ for (const grid of [false, true]) it(`a refused ${grid ? 'grid-bound' : 'ambiguo
     assert.deepEqual(round(state().pendingMeshTranslations?.get(toGlobalIdFromModels(state().models, WALL_MODEL, WALL)) ?? []), [1, 0, 0]);
     assert.equal(state().pendingMeshTranslations?.get(toGlobalIdFromModels(state().models, WALL_MODEL, WINDOW)), undefined);
     await guest.reconstructor.reconstruct();
-    const { models, pendingMeshTranslations } = recipient.get(), joined = [...models.values()][0];
-    const move = (id: number) => pendingMeshTranslations?.get(toGlobalIdFromModels(models, joined.id, localIdOf(joined, pathOf(id))));
+    const move = (id: number) => {
+      const { models, pendingMeshTranslations } = recipient.get(), joined = [...models.values()][0];
+      return pendingMeshTranslations?.get(toGlobalIdFromModels(models, joined.id, localIdOf(joined, pathOf(id))));
+    };
     assert.deepEqual(round(move(WALL) ?? []), [1, 0, 0], 'the edited wall still moves in the picture');
     assert.equal(move(SHELF), undefined, 'the other product on the same placement stays still');
     assert.equal(move(WINDOW), undefined, 'the subtree of the refused placement stays still too');
+    otherMoves(WALL, [-1, 0, 0]);
+    await guest.reconstructor.reconstruct();
+    for (const id of [WALL, SHELF, WINDOW]) {
+      assert.deepEqual(round(move(id) ?? [0, 0, 0]), [0, 0, 0], `guest restores ${NAMES.get(id)}`);
+      const globalId = toGlobalIdFromModels(state().models, WALL_MODEL, id);
+      assert.deepEqual(round(state().pendingMeshTranslations?.get(globalId) ?? [0, 0, 0]), [0, 0, 0], `owner restores ${NAMES.get(id)}`);
+    }
+    if (!grid) await bothShow(new Map());
   } finally {
     guest.reconstructor.teardown();
   }

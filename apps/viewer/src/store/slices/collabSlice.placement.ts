@@ -131,6 +131,9 @@ function reconcileFile(
   const { file } = attempt.placementsFor(store), { placementLeftOut } = attempt;
   const has = file.get(entityId), change = placementChange(baseline, placement, has?.move, has?.yaw);
   const written = change && placementIntoFile(get, modelId, entityId, change.move, change.yaw);
+  // Returning a refused display-only move to the file position clears the
+  // notice, but its children never moved and must not receive the inverse.
+  const undoDisplayOnly = !change && placementLeftOut.has(globalId);
   if (!change || written) placementLeftOut.delete(globalId);
   if (written) {
     // Undoing an older edit of these records would take this move out of the file, or move only the picture.
@@ -143,7 +146,7 @@ function reconcileFile(
     const names = [...placementLeftOut.values()];
     set({ collabGeometryNotice: translate('notices.collab.placementNotInFile', { name: names.slice(-5).join(', ') + (names.length > 5 ? ', …' : '') }) });
   }
-  return !change || Boolean(written);
+  return change ? Boolean(written) : !undoDisplayOnly;
 }
 
 /** The person who shares follows the room only once it is filled. Take what others moved until then. */

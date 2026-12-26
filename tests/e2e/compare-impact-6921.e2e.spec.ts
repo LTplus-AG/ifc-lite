@@ -108,7 +108,7 @@ async function shoot(page: Page, region: ReturnType<Page['getByRole']>, path: (n
 
 test('comparison impact and run reconciliation on the demo revision pair', async ({ page }, testInfo) => {
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup({ until: 'viewport-ready' });
+  await viewer.setup({ until: 'file-input' });
   await state(page, s => s.openPanelInHome('compare'));
   await page.getByRole('button', { name: 'Try with demo data', exact: true }).click();
   await expect.poll(() => state(page, s => s.models.size === 2 && !s.loading && !s.geometryStreamingActive), { timeout: 120_000 }).toBe(true);
@@ -185,7 +185,7 @@ comparisonGpuTest('comparison categories isolate results and remain reachable on
   const gpu = await watchGpuDeviceLoss(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup({ until: 'viewport-ready' });
+  await viewer.setup({ until: 'file-input' });
   await state(page, s => s.openPanelInHome('compare'));
   await page.getByRole('button', { name: 'Try with demo data', exact: true }).click();
   await expect.poll(() => state(page, s => s.models.size === 2 && !s.loading && !s.geometryStreamingActive), { timeout: 120_000 }).toBe(true);

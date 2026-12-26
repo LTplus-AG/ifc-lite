@@ -142,12 +142,13 @@ export class ViewerBenchmarkPage {
    * global can never shadow the literal query (flags read a global first).
    * The upload mode and worker count are read back from the query itself.
    *
-   * `until` says when the app counts as ready. `quiet-network` is what the benchmarks have always
-   * measured from. In CI it runs into its 30 s limit: the network never counts as idle there (the one
-   * request left open in the trace of run 51894160221 was the model-tabs SharedWorker script). A
-   * functional test asks for `viewport-ready`: the 3D view has its renderer and nothing is loading.
+   * `until` says when `setup` returns. `quiet-network` is what the benchmarks have always measured
+   * from. The network never went idle in the CI trace of run 51894160221 (the model-tabs SharedWorker
+   * script stayed open), so the wait took its full 30 s and went on. `file-input` returns as soon as a
+   * file can be opened, like a user who does not wait. It must not wait for the 3D view: opening a file
+   * before the renderer is up is covered by tests, and after a device loss only a file brings it back.
    */
-  async setup(options: { query?: string; until?: 'quiet-network' | 'viewport-ready' } = {}) {
+  async setup(options: { query?: string; until?: 'quiet-network' | 'file-input' } = {}) {
     // Capture all console logs
     this.page.on('console', (msg: ConsoleMessage) => {
       const text = msg.text();
@@ -336,8 +337,7 @@ export class ViewerBenchmarkPage {
     await this.page.waitForSelector('input[type="file"]', { state: 'attached', timeout: 30000 });
     
     // Also wait for the app to be interactive
-    if (options.until === 'viewport-ready') await this.waitForViewport();
-    else await this.page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {
+    if (options.until !== 'file-input') await this.page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {
       // Ignore if networkidle times out, app might still be loading
     });
 
@@ -345,15 +345,7 @@ export class ViewerBenchmarkPage {
       await this.clearBrowserCaches();
       await this.page.reload();
       await this.page.waitForSelector('input[type="file"]', { state: 'attached', timeout: 30000 });
-      if (options.until === 'viewport-ready') await this.waitForViewport();
     }
-  }
-
-  /** The viewport installs this hook once its renderer is up; unlike the network wait, a miss fails the test. */
-  private async waitForViewport(): Promise<void> {
-    await this.page.waitForFunction(() =>
-      (globalThis as { __ifc_lite_scene_settled__?: () => boolean }).__ifc_lite_scene_settled__?.() === true,
-    undefined, { timeout: 60_000 });
   }
 
   private async setupExactQuery(query: string) {

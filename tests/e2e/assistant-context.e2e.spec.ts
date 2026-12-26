@@ -25,7 +25,7 @@ test('native clash evidence reaches the assistant without executing model output
   const gpu = await watchGpuDeviceLoss(page);
   await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup({ until: 'viewport-ready' });
+  await viewer.setup({ until: 'file-input' });
   await viewer.loadFile(fixture);
   await expect.poll(() => page.evaluate(() => {
     const store = (globalThis as unknown as { __ifc_lite_viewer_store__?: {

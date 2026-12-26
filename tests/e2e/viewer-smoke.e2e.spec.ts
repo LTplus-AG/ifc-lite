@@ -176,7 +176,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     page.on('pageerror', (err) => pageErrors.push(String(err)));
 
     const viewer = new ViewerBenchmarkPage(page);
-    await viewer.setup({ until: 'viewport-ready' });
+    await viewer.setup({ until: 'file-input' });
     await viewer.loadFile(join(process.cwd(), FIXTURE));
 
     // ── 1. Geometry made it through the real WASM pipeline ──────────
@@ -327,7 +327,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     });
 
     const viewer = new ViewerBenchmarkPage(page);
-    await viewer.setup({ until: 'viewport-ready' });
+    await viewer.setup({ until: 'file-input' });
     await viewer.loadFile(join(process.cwd(), FIXTURE));
     await waitForMeshCount(() => viewer.getConsoleLogs(), page, 120000);
     await page.waitForTimeout(2000); // let post-load work (metadata, spatial) settle
@@ -351,7 +351,12 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
   // states are scanned before asserting so one failure reports both.
   test('axe finds no accessibility violations beyond the committed baseline', async ({ page }) => {
     const viewer = new ViewerBenchmarkPage(page);
-    await viewer.setup({ until: 'viewport-ready' });
+    await viewer.setup({ until: 'file-input' });
+    // The first-visit privacy notice comes a few seconds after the start and is part of the empty
+    // screen. Scan once it has faded in: half-faded text has too little contrast.
+    const notice = page.locator('[data-toast-seq]').first();
+    await expect(notice).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => notice.evaluate((toast) => toast.getAnimations().length)).toBe(0);
     const empty = await checkAxeBaseline(page, 'empty');
 
     await viewer.loadFile(join(process.cwd(), FIXTURE));

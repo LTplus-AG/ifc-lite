@@ -26,7 +26,7 @@ async function modelsReady(page: Page, count: number): Promise<void> {
 test('review workspace joins clash findings and a BCF topic into one card with original evidence one click away', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 1200 });
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup({ until: 'viewport-ready' });
+  await viewer.setup({ until: 'file-input' });
   await viewer.loadFile(sample('building-architecture.ifc'));
   await modelsReady(page, 1);
 

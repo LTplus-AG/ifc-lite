@@ -65,7 +65,7 @@ test('#6919 Flow authoring and debugging with the assistant on a real sample', a
   await page.addInitScript(() => localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e'));
   await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup({ until: 'viewport-ready' });
+  await viewer.setup({ until: 'file-input' });
   await viewer.loadFile(fixture);
   await expect.poll(async () => { const s = await store(page); return s.models === 1 && !s.loading && !s.streaming && s.entities > 100; },
     { timeout: 120_000 }).toBe(true);

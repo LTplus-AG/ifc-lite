@@ -75,7 +75,7 @@ test('assistant check drafts are dry-run natively and saved only after review', 
   await page.addInitScript(() => localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e'));
   await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup({ until: 'viewport-ready' });
+  await viewer.setup({ until: 'file-input' });
   await viewer.loadFile(fixture);
   await expect.poll(async () => page.evaluate(() => {
     const s = (globalThis as unknown as { __ifc_lite_viewer_store__?: { getState(): StoreState } }).__ifc_lite_viewer_store__?.getState();

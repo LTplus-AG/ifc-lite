@@ -4,7 +4,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Every changeset must name a package Changesets can actually release.
+ * Every changeset must name a package Changesets can actually release, and must
+ * not have an IFC record such as `#7` in code: the changelog would link it to an
+ * issue (`lib/changeset-code-refs.mjs`).
  *
  * Until this existed, a changeset naming something outside the workspace passed
  * every PR check — nothing on a PR read changesets — and failed the **Release**
@@ -29,6 +31,7 @@ import parseChangeset from '@changesets/parse';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { linkedRefsInCode } from './lib/changeset-code-refs.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const changesetDir = join(repoRoot, '.changeset');
@@ -128,6 +131,17 @@ if (bad.length > 0) {
   console.error('\nName a workspace package. A change with no package behind it - CI,');
   console.error('scripts, workflows, tests - needs no changeset at all; naming the repo');
   console.error('root is not a way to give it one.');
+  process.exit(1);
+}
+
+const linked = files.flatMap((file) =>
+  linkedRefsInCode(readFileSync(join(changesetDir, file), 'utf8')).map((hit) => ({ file, ...hit })));
+if (linked.length > 0) {
+  console.error('❌ These changesets have `#` and a number inside code. The changelog turns');
+  console.error('   that into a link to the issue with this number, also in code:\n');
+  for (const { file, line, ref } of linked) console.error(`   .changeset/${file}:${line}: ${ref}`);
+  console.error('\nWrite it without the `#`, for example "record 7" or "entity 7". For a colour of');
+  console.error('digits only, give its name or its RGB values. An issue number outside code is fine.');
   process.exit(1);
 }
 

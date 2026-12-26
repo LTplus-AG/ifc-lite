@@ -895,10 +895,14 @@ describe('the records of the file in a room (#14903)', () => {
     // 4. A colleague's wall added in the room (after rebuild).
     const peerWallGuid = '0peerwall0000000000001';
     room.doc.transact(() => {
-      collab.createEntity(room.doc, roomPath(peerWallGuid), { ifcClass: 'IfcWall', attributes: { 'bsi::ifc::prop::Name': 'Peer Wall' }, parentPath: roomPath(PLACED) });
+      collab.createEntity(room.doc, roomPath(peerWallGuid), { ifcClass: 'IfcWall', attributes: { 'bsi::ifc::prop::Name': 'Peer Wall' } });
+      collab.setChild(room.doc, roomPath(PLACED), peerWallGuid, roomPath(peerWallGuid));
     });
     await room.rebuilt();
-    assertRefusedCleanly(room.id(peerWallGuid), 'colleague wall after rebuild');
+    const peerWall = room.id(peerWallGuid);
+    assert.ok(peerWall && room.id(PLACED));
+    assert.equal(room.store().spatialHierarchy?.elementToStorey.get(peerWall), room.id(PLACED));
+    assertRefusedCleanly(peerWall, 'colleague wall after rebuild');
 
     // 5. The owner is unaffected and still places doors, windows and openings cleanly (both interactive tool & store, valid IFC2X3 STEP).
     leaveRoom();

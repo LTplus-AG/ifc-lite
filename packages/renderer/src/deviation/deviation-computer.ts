@@ -27,13 +27,30 @@ import type { PointCloudNode } from '../pointcloud/point-cloud-node.js';
 import { readDeviationAssetStats, readDeviationDistances, type DeviationAssetStats } from './deviation-readback.js';
 import type { DeviationDistances } from './deviation-statistics.js';
 
+function hashWords(arr: Float32Array | Uint32Array | Uint16Array): string {
+    let h = 0x811c9dc5;
+    if (arr instanceof Float32Array) {
+        const words = new Uint32Array(arr.buffer, arr.byteOffset, arr.length);
+        for (let i = 0; i < words.length; i++) {
+            h ^= words[i];
+            h = Math.imul(h, 0x01000193);
+        }
+    } else {
+        for (let i = 0; i < arr.length; i++) {
+            h ^= arr[i];
+            h = Math.imul(h, 0x01000193);
+        }
+    }
+    return (h >>> 0).toString(16);
+}
+
 /**
  * Build a deterministic fingerprint of the BVH input mesh set so
  * `Renderer.computeDeviations` can skip the rebuild when the source
- * geometry hasn't changed. Folds in expressId / modelIndex / position
- * + index lengths per mesh so two distinct mesh sets that happen to
- * share the same aggregate position-length total can't collide on the
- * same fingerprint and reuse a stale BVH.
+ * geometry hasn't changed. Hashes every vertex coordinate and index
+ * alongside expressId / modelIndex / origin so remeshing a wall in place
+ * (even keeping vertex 0, origin, IDs and buffer lengths identical)
+ * always invalidates the cached BVH.
  */
 function computeBvhFingerprint(meshes: ReadonlyArray<MeshData>): string {
     const parts: string[] = [String(meshes.length)];
@@ -42,7 +59,9 @@ function computeBvhFingerprint(meshes: ReadonlyArray<MeshData>): string {
         const mi = m.modelIndex ?? -1;
         const posLen = m.positions?.length ?? 0;
         const idxLen = m.indices?.length ?? 0;
-        parts.push(`${id}:${mi}:${posLen}:${idxLen}:${m.origin?.join(',') ?? ''}:${m.positions[0]},${m.positions[1]},${m.positions[2]}`);
+        const posHash = m.positions ? hashWords(m.positions) : '0';
+        const idxHash = m.indices ? hashWords(m.indices) : '0';
+        parts.push(`${id}:${mi}:${posLen}:${idxLen}:${m.origin?.join(',') ?? ''}:${posHash}:${idxHash}`);
     }
     return parts.join('|');
 }
@@ -73,6 +92,19 @@ export interface DeviationComputeOptions {
     /** Clip range applied during compute. 0 → no clip. Default 1m. */
     maxRange?: number;
     forceRebuild?: boolean;
+    /**
+     * Explicit triangle meshes to build the BVH from instead of scanning
+     * `scene.forEachMeshData(...)` (#14770). Used when flat meshes live
+     * outside the Scene CPU map (reopened OPFS models or released geometry).
+     */
+    meshes?: ReadonlyArray<MeshData>;
+    /**
+     * Reuse the already-uploaded GPU BVH and its anchor without re-collecting
+     * scene meshes (used by COPC LOD chunk refreshes when only scan chunks
+     * changed). Ignored when `forceRebuild` or `meshes` is passed or no BVH
+     * has been uploaded yet.
+     */
+    reuseBvh?: boolean;
 }
 
 /**
@@ -113,6 +145,7 @@ export class DeviationComputer {
      * want to pay that on every slider drag.
      */
     private bvhFingerprint: string | null = null;
+    private bvhAnchor: [number, number, number] = [0, 0, 0];
 
     /**
      * Create the compute pipeline for the BIM↔scan deviation heatmap.
@@ -132,6 +165,7 @@ export class DeviationComputer {
         this.pipeline?.destroy();
         this.pipeline = new DeviationPipeline(device);
         this.bvhFingerprint = null;
+        this.bvhAnchor = [0, 0, 0];
         this.computedBuffers = null;
     }
 
@@ -188,26 +222,36 @@ export class DeviationComputer {
             throw new Error('Renderer not initialised — call init() first.');
         }
         this.computedBuffers = null;
-        const meshes = collectAllSceneMeshes(ctx.scene);
         const nodes = Array.from(ctx.pointCloudRenderer.getInternalNodes());
-        // One shared frame keeps both points and triangles small (#10094
-        // item 1). It is anchored on the meshes, so it moves only with them
-        // (and the BVH cache with it), not with cloud order or streaming: the
-        // first mesh's f64 origin; a mesh without one is absolute already.
-        const origin = meshes.find((mesh) => mesh.origin)?.origin;
-        const anchor: [number, number, number] = origin ? [origin[0], origin[1], origin[2]] : [0, 0, 0];
-        // Fingerprint folds in per-mesh expressId / modelIndex /
-        // positions length / triangle count, so two distinct meshes
-        // that happen to share an aggregate position-length total
-        // can't alias each other. A federation reload that swaps one
-        // model for another with the same total triangle count would
-        // otherwise reuse the previous BVH and report wrong distances.
-        // The anchor is a mesh origin, which the fingerprint already covers.
-        const fingerprint = computeBvhFingerprint(meshes);
-        if (opts.forceRebuild || fingerprint !== this.bvhFingerprint) {
-            const bvh = buildTriangleBVH(meshes, { anchor });
-            this.pipeline.uploadBvh(bvh);
-            this.bvhFingerprint = fingerprint;
+        let anchor: [number, number, number];
+        if (opts.reuseBvh && !opts.forceRebuild && !opts.meshes && this.bvhFingerprint !== null) {
+            anchor = this.bvhAnchor;
+        } else {
+            const meshes = opts.meshes
+                ? opts.meshes.filter((md) => md.positions && md.positions.length > 0)
+                : collectAllSceneMeshes(ctx.scene);
+            // One shared frame keeps both points and triangles small (#10094
+            // item 1). It is anchored on the meshes, so it moves only with them
+            // (and the BVH cache with it), not with cloud order or streaming: the
+            // first mesh's f64 origin; a mesh without one is absolute already.
+            const origin = meshes.find((mesh) => mesh.origin)?.origin;
+            anchor = origin ? [origin[0], origin[1], origin[2]] : [0, 0, 0];
+            // Fingerprint folds in per-mesh expressId / modelIndex /
+            // positions length / triangle count, so two distinct meshes
+            // that happen to share an aggregate position-length total
+            // can't alias each other. A federation reload that swaps one
+            // model for another with the same total triangle count would
+            // otherwise reuse the previous BVH and report wrong distances.
+            // The anchor is a mesh origin, which the fingerprint already covers.
+            const fingerprint = computeBvhFingerprint(meshes);
+            if (opts.forceRebuild || fingerprint !== this.bvhFingerprint) {
+                const bvh = buildTriangleBVH(meshes, { anchor });
+                this.pipeline.uploadBvh(bvh);
+                this.bvhFingerprint = fingerprint;
+                this.bvhAnchor = anchor;
+            } else {
+                anchor = this.bvhAnchor;
+            }
         }
         const stats = this.pipeline.getBvhStats();
         const maxRange = opts.maxRange ?? 1.0;
@@ -293,6 +337,7 @@ export class DeviationComputer {
         this.pipeline?.destroy();
         this.pipeline = null;
         this.bvhFingerprint = null;
+        this.bvhAnchor = [0, 0, 0];
         this.computedBuffers = null;
     }
 }

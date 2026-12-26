@@ -47,7 +47,6 @@ import type { RecordedUnit } from './quantity-unit-size.js';
 
 export type { AttributeExtractor } from './effective-changes.js';
 export type { PropertyExtractor, QuantityExtractor, QuantityBaseRevision } from './base-property-sets.js';
-
 export class MutablePropertyView extends MutableOverlayState {
   trackEntityChanges(): EntityChangeTracker { return trackEntityChanges(this); }
   private onDemandExtractor: PropertyExtractor | null = null;

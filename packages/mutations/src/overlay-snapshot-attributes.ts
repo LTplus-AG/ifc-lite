@@ -14,13 +14,14 @@ type AttributeNames = readonly string[] | undefined;
 type Layout = (id: number) => AttributeNames;
 type LayoutForType = (id: number, type: string | null) => AttributeNames;
 type Written = { order: number; value: unknown };
+type AttributeWrites = Record<'UPDATE_ATTRIBUTE' | 'UPDATE_POSITIONAL_ATTRIBUTE', Map<string, Written>>;
 type LegacyMode = 'reconcile' | 'retain' | null;
 
-function latestAttributeWrites(journal: readonly Mutation[]): Map<string, Written> {
-  const writes = new Map<string, Written>();
+function latestAttributeWrites(journal: readonly Mutation[]): AttributeWrites {
+  const writes: AttributeWrites = { UPDATE_ATTRIBUTE: new Map(), UPDATE_POSITIONAL_ATTRIBUTE: new Map() };
   journal.forEach((row, order) => {
     if (!row.undone && row.attributeName && (row.type === 'UPDATE_ATTRIBUTE' || row.type === 'UPDATE_POSITIONAL_ATTRIBUTE')) {
-      writes.set(attributeKey(row.entityId, row.attributeName), { order, value: row.newValue });
+      writes[row.type].set(attributeKey(row.entityId, row.attributeName), { order, value: row.newValue });
     }
   });
   return writes;
@@ -30,7 +31,7 @@ function latestAttributeWrites(journal: readonly Mutation[]): Map<string, Writte
  * and journal agree and there is no intervening class or host history to preserve. */
 function legacyRows(
   id: number, named: Iterable<[string, AttributeMutation]>, positional: Map<number, IfcAttributeValue>,
-  layout: AttributeNames, canReconcile: boolean, writes: () => ReadonlyMap<string, Written>,
+  layout: AttributeNames, canReconcile: boolean, writes: () => AttributeWrites,
 ): { remove: Set<string>; retained: boolean } {
   const remove = new Set<string>();
   let retained = false;
@@ -39,7 +40,9 @@ function legacyRows(
     const slot = layout.indexOf(row.attribute);
     if (!positional.has(slot)) continue;
     if (!canReconcile) { retained = true; continue; }
-    const namedWrite = writes().get(key), slotWrite = writes().get(attributeKey(id, `@${slot}`));
+    const history = writes();
+    const namedWrite = history.UPDATE_ATTRIBUTE.get(key);
+    const slotWrite = history.UPDATE_POSITIONAL_ATTRIBUTE.get(attributeKey(id, `@${slot}`));
     if (!namedWrite || !slotWrite || !sameOverlayValue(namedWrite.value, row.value)
       || !sameOverlayValue(slotWrite.value, positional.get(slot))) {
       retained = true;
@@ -144,7 +147,7 @@ export function settleSnapshotAttributes(
       if (row.type === 'UPDATE_ENTITY_TYPE') retyped.add(row.entityId);
     }
     const canReconcile = (id: number) => legacy === 'reconcile' && !retyped.has(id);
-    let activeWrites: Map<string, Written> | undefined;
+    let activeWrites: AttributeWrites | undefined;
     const liveWrites = () => activeWrites ??= latestAttributeWrites(snapshot.mutationHistory);
     for (const [id, positional] of snapshot.positionalAttrMutations) {
       const keys = snapshot.attributeKeysByEntity.get(id);
@@ -158,7 +161,7 @@ export function settleSnapshotAttributes(
     }
     for (const [id, rows] of snapshot.forgottenEntityOverlay) {
       if (!rows.positionalAttrs?.size || !rows.attributeEntries.length) continue;
-      let recorded: Map<string, Written> | undefined;
+      let recorded: AttributeWrites | undefined;
       const result = legacyRows(id, rows.attributeEntries, rows.positionalAttrs, layoutFor(id),
         canReconcile(id) && rows.typeMutation === null, () => recorded ??= latestAttributeWrites(rows.historyEntries));
       rows.attributeEntries = rows.attributeEntries.filter(([key]) => !result.remove.has(key));

@@ -242,6 +242,33 @@ it('retains a V1 overlap whose effective edit has no verifiable journal order (#
   assert.equal(restored.getAttributeMutationsForEntity(50).find(({ name }) => name === 'Description')?.value, 'New');
 });
 
+it('retains V1 overlaps when the journal write kinds do not match and warns once (#15337)', async t => {
+  const store = await parse(), from = new MutablePropertyView(null, 'm'), restored = new MutablePropertyView(null, 'm');
+  for (const view of [from, restored]) configureMutationView(view, store);
+  const descriptionSlot = from.setPositionalAttribute(50, 3, 'Positional description');
+  from.setAttribute(50, 'Description', 'Named description');
+  from.setPositionalAttribute(50, 2, 'Positional name');
+  const name = from.setAttribute(50, 'Name', 'Named name');
+
+  const dto = JSON.parse(snapshotOverlay(from, snapshotSource)) as OverlaySnapshotV1;
+  delete dto.state.attributeRows;
+  dto.state.positional.push([50, 3, 'Positional description'], [50, 2, 'Positional name']);
+  dto.journal.find(row => row.id === descriptionSlot.id)!.type = 'UPDATE_ATTRIBUTE';
+  dto.journal.find(row => row.id === name.id)!.type = 'UPDATE_POSITIONAL_ATTRIBUTE';
+
+  const warn = t.mock.method(console, 'warn', () => undefined);
+  restoreOverlay(restored, JSON.stringify(dto), snapshotSource);
+  assert.equal(warn.mock.callCount(), 1, 'one warning covers both unverified pairs');
+  assert.match(String(warn.mock.calls[0].arguments[0]), /retained legacy attribute rows/);
+  const step = saved(store, restored);
+  assert.equal(slot(step, 50, 2), "'Positional name'");
+  assert.equal(slot(step, 50, 3), "'Positional description'");
+  assert.deepEqual(
+    restored.getAttributeMutationsForEntity(50).map(({ name: attribute, value }) => [attribute, value]),
+    [['Description', 'Named description'], ['Name', 'Named name']],
+  );
+});
+
 it('validates snapshot Undo against the bound layout before restoring displaced attributes (#15337)', async () => {
   const store = await parse(), from = new MutablePropertyView(null, 'm');
   configureMutationView(from, store);

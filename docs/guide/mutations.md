@@ -1558,8 +1558,10 @@ compares hashes; it cannot check which bytes the caller hashed. A mismatch
 throws `OverlaySourceMismatchError` before changing the view. Schema and
 creation time are informational. A newer snapshot version is refused.
 
-Prepare the destination against the same parsed source, attaching its normal
-base table/extractors before restore. Restore refuses an occupied view unless `{ replace: true }` is supplied.
+Prepare the destination against the same parsed source and attach its normal
+base table and extractors. Call `destination.setAttributeSource(store)` before
+`restoreOverlay` so saved Undo and Redo can be validated against the IFC
+attribute layout. Restore refuses an occupied view unless `{ replace: true }` is supplied.
 Successful replacement advances the live mutation revision, invalidating old
 prepared edits; it never lowers the allocator below the target's watermark.
 Malformed rows and input over the default 64 MiB UTF-8 limit are refused before

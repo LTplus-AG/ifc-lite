@@ -1125,6 +1125,107 @@
      ]
     }
    ]
+  },
+  {
+   "name": "a later HasPropertySets edit restores the same type attachment (#15365)",
+   "source": "property single type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty"
+   ],
+   "keepGuids": [
+    "1A00000000000000000031"
+   ],
+   "keepRecords": [
+    "#31="
+   ]
+  },
+  {
+   "name": "a saved tokenless relationship keeps its later creation position (#15365)",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#42=",
+    "#61="
+   ],
+   "restoreWithoutCreationToken": true,
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "restoring one type attachment leaves the other one deleted (#15365)",
+   "source": "property two empty type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#31)"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty"
+   ],
+   "keepGuids": [
+    "1A00000000000000000031"
+   ],
+   "keepRecords": [
+    "#31="
+   ]
   }
  ]
 }

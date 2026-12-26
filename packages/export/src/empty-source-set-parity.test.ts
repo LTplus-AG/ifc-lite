@@ -15,7 +15,7 @@ const fixture: {
   footer: string[];
   sources: Record<string, string[]>;
   cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; keepGuids: string[]; keepRecords?: string[];
-    noPropertyBase?: boolean; isolatedOccurrence?: boolean; newEntities?: NewEntity[] }[];
+    noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; newEntities?: NewEntity[] }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
 
 const refs = (slot: string) => Array.from(slot.matchAll(/#\d+/g), match => match[0]);
@@ -89,7 +89,9 @@ describe('empty source set ownership (#15105)', () => {
 
       const reopened = makeView();
       const created = view.getNewEntities();
-      for (const entity of created) reopened.restoreNewEntity(entity);
+      for (const entity of created) {
+        reopened.restoreNewEntity(test.restoreWithoutCreationToken ? { ...entity, creationId: undefined } : entity);
+      }
       const journal = view.exportMutations();
       reopened.importMutations(journal);
       const lastAuthoredId = Math.max(sourceMax, ...created.map(entity => entity.expressId));

@@ -35,3 +35,42 @@ it.each([undefined, 'different-creation'])('does not take chronology from a diff
     warn.mockRestore();
   }
 });
+
+it('keeps one matching creation row for a tokenless property relationship (#15365)', () => {
+  const source = new MutablePropertyView(null, 'source');
+  source.deletePropertySet(1, 'P');
+  const { expressId, type, attributes } = source.createEntity('IfcRelDefinesByProperties',
+    ['1A00000000000000000002', null, null, null, ['#1'], '#3']);
+  const received = new MutablePropertyView(null, 'received');
+  received.restoreNewEntity({ expressId, type, attributes });
+
+  const journal = source.exportMutations();
+  received.importMutations(journal);
+  expect(received.getMutations().map(row => row.type)).toEqual(['DELETE_PROPERTY_SET', 'CREATE_ENTITY']);
+  expect(received.getNewEntity(expressId)?.creationId).toBeUndefined();
+  received.importMutations(journal);
+  expect(received.getMutations().filter(row => row.type === 'CREATE_ENTITY')).toHaveLength(1);
+});
+
+it.each(['duplicate', 'wrong class', 'different token'] as const)(
+  'leaves an ambiguous property relationship creation unrecorded (%s) (#15365)', scenario => {
+    const source = new MutablePropertyView(null, 'source');
+    const { expressId, type, attributes } = source.createEntity('IfcRelDefinesByProperties',
+      ['1A00000000000000000002', null, null, null, ['#1'], '#3']);
+    const [creation] = source.getMutations();
+    const received = new MutablePropertyView(null, 'received');
+    received.restoreNewEntity({ expressId, type, attributes, creationId: scenario === 'different token' ? 'other' : undefined });
+    const rows = scenario === 'duplicate' ? [creation, { ...creation, id: 'another' }]
+      : scenario === 'wrong class' ? [{ ...creation, attributeName: 'IfcRelDefinesByType' }]
+      : [creation];
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      received.applyMutations(rows);
+      expect(received.getMutations()).toHaveLength(0);
+      expect(received.getNewEntities()).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);

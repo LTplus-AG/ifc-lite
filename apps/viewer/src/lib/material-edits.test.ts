@@ -50,11 +50,11 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `;
-const parse = () => new IfcParser().parseColumnar(new TextEncoder().encode(MODEL).buffer as ArrayBuffer, { disableWorkerScan: true });
+const parse = (model = MODEL) => new IfcParser().parseColumnar(new TextEncoder().encode(model).buffer as ArrayBuffer, { disableWorkerScan: true });
 
 /** The store the material tree and the material totals read after `edit`. */
-async function materialStore(edit: (view: MutablePropertyView) => void): Promise<{ store: IfcDataStore; view: MutablePropertyView; read: IfcDataStore }> {
-  const store = await parse(), view = createModelMutationView(store, 'm');
+async function materialStore(edit: (view: MutablePropertyView) => void, model = MODEL): Promise<{ store: IfcDataStore; view: MutablePropertyView; read: IfcDataStore }> {
+  const store = await parse(model), view = createModelMutationView(store, 'm');
   edit(view);
   const stores = await loadEffectiveMaterialStores([{ modelId: 'm', store, schemaVersion: 'IFC4' }], new Map([['m', view]]), 1);
   return { store, view, read: stores.get('m')! };
@@ -118,4 +118,15 @@ test('taking the last reaching edit back returns to the store of the file (#1525
     view.removeTypeMutation(1);
   });
   assert.equal(read, store);
+});
+
+test('a harmless edit of an element with unreadable quantities still shows its materials (#15259)', async () => {
+  for (const members of ['$', "'text'", '#22', '((#22))']) {
+    const model = MODEL.replace("'Mixed',$,$,(#22))", `'Mixed',$,$,${members})`);
+    assert.notEqual(model, MODEL);
+    const { store, view, read } = await materialStore((edited) => { edited.setAttribute(1, 'Name', 'Renamed'); }, model);
+    assert.throws(() => view.getQuantitiesForEntity(1), members);
+    assert.notEqual(read, store, members);
+    assert.deepEqual([...buildMaterialUsageIndex(read).values()], [...buildMaterialUsageIndex(store).values()], members);
+  }
 });

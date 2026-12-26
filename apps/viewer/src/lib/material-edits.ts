@@ -38,6 +38,14 @@ export function editsCanReachMaterials(store: IfcDataStore, view: MutablePropert
   if (mutationViewBaseStore(view) !== store) return true;
   const unedited = uneditedView(store);
   const quantities = (from: MutablePropertyView, id: number) => JSON.stringify(from.getQuantitiesForEntity(id));
+  const sameQuantities = (id: number): boolean => {
+    try {
+      return quantities(view, id) === quantities(unedited, id);
+    } catch {
+      // swallow-ok: quantities that cannot be read cannot be compared; the copy reads and reports them as always
+      return false;
+    }
+  };
   const occurrences = new Map<string, boolean>();
   for (const id of view.getEditedEntityIds()) {
     if (view.hasNewEntity(id) || view.isDeleted(id) || view.getEntityTypeMutation(id) || view.getEntityAlias(id) !== null
@@ -48,7 +56,7 @@ export function editsCanReachMaterials(store: IfcDataStore, view: MutablePropert
     if (!type) return true;
     let occurrence = occurrences.get(type);
     if (occurrence === undefined) occurrences.set(type, occurrence = getInheritanceChainAcrossSchemas(type).includes('IfcObject'));
-    if (!occurrence || quantities(view, id) !== quantities(unedited, id)) return true;
+    if (!occurrence || !sameQuantities(id)) return true;
   }
   return false;
 }

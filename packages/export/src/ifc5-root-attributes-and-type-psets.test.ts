@@ -1860,6 +1860,13 @@ END-ISO-10303-21;`;
       const typeFull = new Ifc5Exporter(typeStore).export({ includeGeometry: false, onlyKnownProperties: false, onlyTreeEntities: false });
       const wallTypeAttrs = nodeByPath(typeFull.content, guid(50))?.attributes;
       expect(wallTypeAttrs?.['bsi::ifc::v5a::Pset_WallCommon::FireRating']).toEqual({ type: 'IfcText', value: 'EI60' });
+
+      // A legacy/cached STEP store without `sourceKind` must still not be parsed as IFCX JSON.
+      const legacyStepStore: IfcDataStore = { ...store, sourceKind: undefined };
+      const legacyFull = new Ifc5Exporter(legacyStepStore).export({ includeGeometry: false, onlyKnownProperties: false });
+      const legacyWall = nodeByPath(legacyFull.content, guid(20))?.attributes;
+      expect(legacyWall?.['bsi::ifc::prop::Description']).toBe('An external wall');
+      expect(legacyWall?.['bsi::ifc::prop::Tag']).toBe('W-01');
     },
   );
 

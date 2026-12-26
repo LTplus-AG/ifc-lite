@@ -29,25 +29,39 @@ function parseLayer(buffer: ArrayBuffer | Uint8Array): IfcxFile {
   return parseIfcxJson(text) as IfcxFile;
 }
 
+function isStepSourceBytes(source: IfcDataStore['source'] | undefined): boolean {
+  if (!source?.byteLength) return false;
+  const end = Math.min(source.byteLength, 32);
+  const raw = typeof source.decodeUtf8 === 'function'
+    ? source.decodeUtf8(0, end)
+    : source instanceof Uint8Array
+      ? new TextDecoder().decode(source.subarray(0, end))
+      : '';
+  return raw.replace(/^\uFEFF/, '').trimStart().startsWith('ISO-10303-');
+}
+
 /**
  * True when `store` carries IFCX JSON data rather than STEP records.
  * `sourceKind` is authoritative (`'step'` is never IFCX even when `FILE_SCHEMA`
- * says `'IFC5'`); stores without `sourceKind` keep the legacy `'IFC5'` check.
+ * says `'IFC5'`); stores without `sourceKind` reject STEP bytes and keep the
+ * legacy `'IFC5'` check otherwise.
  */
-export function isIfcxStore(store: Pick<IfcDataStore, 'schemaVersion' | 'sourceKind'>): boolean {
+export function isIfcxStore(store: Pick<IfcDataStore, 'schemaVersion' | 'sourceKind' | 'source'>): boolean {
   if (store.sourceKind === 'step') return false;
+  if (store.sourceKind === undefined && isStepSourceBytes(store.source)) return false;
   return store.schemaVersion === 'IFC5';
 }
 
 /**
  * True when `store` carries raw STEP records in `store.source`.
  * `sourceKind` is authoritative when present (`'step'` even for `FILE_SCHEMA(('IFC5'))`,
- * `'tabular'` is never STEP); stores without `sourceKind` fall back to `schemaVersion !== 'IFC5'`.
+ * `'tabular'` is never STEP); stores without `sourceKind` accept STEP bytes or fall
+ * back to `schemaVersion !== 'IFC5'`.
  */
 export function isStepBackedStore(store: Pick<IfcDataStore, 'schemaVersion' | 'sourceKind' | 'source'>): boolean {
   if (!store.source?.length) return false;
   if (store.sourceKind !== undefined) return store.sourceKind === 'step';
-  return store.schemaVersion !== 'IFC5';
+  return store.schemaVersion !== 'IFC5' || isStepSourceBytes(store.source);
 }
 
 /** Parse each opened IFCX layer once: header from layer 0, data weakest first. */

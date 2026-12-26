@@ -147,6 +147,11 @@
    "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
    "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,$,$,$,$,.STANDARD.);",
    "#51=IFCRELDEFINESBYTYPE('1A00000000000000000051',$,$,$,(#10),#50);"
+  ],
+  "visible wall and an unowned source property set": [
+   "#10=IFCWALL('1A00000000000000000010',$,'Visible wall',$,$,$,$,$);",
+   "#31=IFCPROPERTYSET('1A00000000000000000031',$,'P',$,());",
+   "#49=IFCWALL('1A00000000000000000049',$,'Outside visibility',$,$,$,$,$);"
   ]
  },
  "cases": [
@@ -1580,6 +1585,165 @@
    "ownerType": [],
    "ownerTypeSlot": "$",
    "keepGuids": []
+  },
+  {
+   "name": "a filled source set is restored without reviving its deleted namesake (#15365)",
+   "source": "property mixed type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#41)"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "IFCLABEL('A')"
+   ],
+   "ownerTypeSlot": "(#41)",
+   "keepGuids": [
+    "1A00000000000000000041"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#43="
+   ]
+  },
+  {
+   "name": "rewriting RelatedObjects reattaches an empty set through its existing relationship (#15365)",
+   "source": "property single occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "@4",
+     "newValue": [
+      "#10"
+     ]
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000031"
+   ],
+   "keepRecords": [
+    "#31=",
+    "#32="
+   ]
+  },
+  {
+   "name": "rewriting RelatingPropertyDefinition reattaches an empty set through its existing relationship (#15365)",
+   "source": "property single occurrence",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 32,
+     "attributeName": "RelatingPropertyDefinition",
+     "newValue": "#31"
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000031"
+   ],
+   "keepRecords": [
+    "#31=",
+    "#32="
+   ]
+  },
+  {
+   "name": "visible-only export follows a named set from a created type (#15365)",
+   "source": "visible wall and an unowned source property set",
+   "edits": [
+    {
+     "type": "CREATE_ENTITY",
+     "entityId": 50,
+     "attributeName": "IfcWallType"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "entityId": 51,
+     "attributeName": "IfcRelDefinesByType"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#31)"
+    }
+   ],
+   "visibilityRoots": [
+    1,
+    10,
+    50,
+    51
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty"
+   ],
+   "ownerTypeSlot": "(#31)",
+   "keepGuids": [
+    "1A00000000000000000031"
+   ],
+   "keepRecords": [
+    "#31=",
+    "#51="
+   ],
+   "newEntities": [
+    {
+     "expressId": 50,
+     "type": "IfcWallType",
+     "attributes": [
+      "1A00000000000000000050",
+      null,
+      "Type",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      ".STANDARD."
+     ]
+    },
+    {
+     "expressId": 51,
+     "type": "IfcRelDefinesByType",
+     "attributes": [
+      "1A00000000000000000051",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#50"
+     ]
+    }
+   ]
   }
  ]
 }

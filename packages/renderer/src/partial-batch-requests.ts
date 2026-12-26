@@ -29,7 +29,7 @@
  */
 
 import type { BatchedMesh } from './types.js';
-import { splitVisibleIdsByPromotion, OPAQUE_ALPHA_CUTOFF, type RGBAOverrideMap } from './overlay-routing.js';
+import { mixedPromotion, OPAQUE_ALPHA_CUTOFF, type PromotionCache, type RGBAOverrideMap } from './overlay-routing.js';
 import { alphaSlotSuffix, type AlphaGroup, type XRayAlpha } from './xray-alpha.js';
 
 /** One sub-batch the frame wants drawn: a subset of `colorKey`'s batch. */
@@ -59,12 +59,14 @@ export class PartialBatchRequests {
    *                       reached for, so the split logic stays testable without
    *                       a Scene or a GPU.
    * @param userFaded      This frame's user-fade test (#13179): a faded id is never promoted.
+   * @param promotions     Only supplied for the renderer's immutable frame snapshots.
    */
   constructor(
     private readonly colorOverrides: RGBAOverrideMap | null,
     private readonly xray: XRayAlpha,
     private readonly canPartition: (batch: BatchedMesh) => boolean,
     private readonly userFaded: ((expressId: number) => boolean) | undefined,
+    private readonly promotions?: PromotionCache,
   ) {}
 
   /** The slots requested so far, for the cache's retire sweep. */
@@ -98,11 +100,11 @@ export class PartialBatchRequests {
       // frames while its content is unchanged. Each may split by promotion too.
       for (let i = 0; i < groups.length; i++) {
         const g = groups[i];
-        this.emit(batch, mixedPromotion(g.ids, this.colorOverrides, g.alpha < OPAQUE_ALPHA_CUTOFF, this.userFaded) ?? g.ids, alphaSlotSuffix(i));
+        this.emit(batch, this.split(batch, g.ids, g.alpha < OPAQUE_ALPHA_CUTOFF) ?? g.ids, alphaSlotSuffix(i));
       }
       return true;
     }
-    const split = mixedPromotion(ids ?? batch.expressIds, this.colorOverrides, isTransparent, this.userFaded);
+    const split = this.split(batch, ids, isTransparent);
     if (split == null || !this.canPartition(batch)) return false;
     this.emit(batch, split, '');
     return true;
@@ -118,14 +120,14 @@ export class PartialBatchRequests {
    * asking whether the batch can be partitioned; null when one draw is enough.
    */
   subsets(batch: BatchedMesh, isTransparent: boolean, ids: Set<number> | null = null): Set<number>[] | null {
-    const halves = (set: Iterable<number>, transparent: boolean): Set<number>[] | null => {
-      const split = mixedPromotion(set, this.colorOverrides, transparent, this.userFaded);
+    const halves = (set: Set<number> | null, transparent: boolean): Set<number>[] | null => {
+      const split = this.split(batch, set, transparent);
       return split && [split.promoted, split.remaining];
     };
     const groups = this.alphaGroups(batch, ids);
     return groups != null
       ? groups.flatMap((g) => halves(g.ids, g.alpha < OPAQUE_ALPHA_CUTOFF) ?? [g.ids])
-      : halves(ids ?? batch.expressIds, isTransparent);
+      : halves(ids, isTransparent);
   }
 
   /**
@@ -134,7 +136,12 @@ export class PartialBatchRequests {
    * now. A cold batch cannot be until its pieces are back from disk (#9136).
    */
   wantsSplit(batch: BatchedMesh, isTransparent: boolean, ids: Set<number> | null = null): boolean {
-    return this.alphaGroups(batch, ids) != null || mixedPromotion(ids ?? batch.expressIds, this.colorOverrides, isTransparent, this.userFaded) != null;
+    return this.alphaGroups(batch, ids) != null || this.split(batch, ids, isTransparent) != null;
+  }
+
+  private split(batch: BatchedMesh, ids: Set<number> | null, transparent: boolean): PromotionSplit | null {
+    return mixedPromotion(ids ?? batch.expressIds, this.colorOverrides, transparent, this.userFaded,
+      this.promotions, ids ? undefined : batch.entryRevision);
   }
 
   private alphaGroups(batch: BatchedMesh, ids: Set<number> | null): AlphaGroup[] | null {
@@ -165,11 +172,4 @@ export class PartialBatchRequests {
   }
 }
 
-type PromotionSplit = NonNullable<ReturnType<typeof splitVisibleIdsByPromotion>>;
-
-/** A transparent id set with both promoted and remaining members (#677), else null. */
-function mixedPromotion(ids: Iterable<number>, overrides: RGBAOverrideMap | null, isTransparent: boolean, userFaded?: (id: number) => boolean): PromotionSplit | null {
-  if (!isTransparent) return null;
-  const split = splitVisibleIdsByPromotion(ids, overrides, userFaded);
-  return split != null && split.remaining.size > 0 ? split : null;
-}
+type PromotionSplit = NonNullable<ReturnType<typeof mixedPromotion>>;

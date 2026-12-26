@@ -17,7 +17,7 @@ import type { PickClipState } from './pick-types.js';
 import type { PickResult } from './pick-resolve.js';
 import { bindSectionExclusions, sectionExclusions, withSectionExclusions } from './section-exclusions.js';
 import { EXTRA_CLIP_BYTES } from './extra-clip-planes.js';
-import { writeFlatPickUniform } from './picker-rte-uniforms.js';
+import { packFlatPickFrame } from './picker-rte-uniforms.js';
 import { lanePickShaderWgsl } from './picker-shaders.js';
 import { EntityVisibilityCache } from './entity-visibility-table.js';
 
@@ -52,16 +52,24 @@ export interface LanePickInput {
 
 const SLOT_BYTES = 256;
 const MIN_SLOTS = 64;
-const IDENTITY = { m: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) };
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+interface LaneSlots {
+  buffer: GPUBuffer;
+  staging: Float32Array<ArrayBuffer>;
+  capacity: number;
+}
 
 export class LanePickPass {
   private readonly pipelines: Record<LanePickLayout, GPURenderPipeline>;
   private readonly layout: GPUBindGroupLayout;
-  private slots: { buffer: GPUBuffer; capacity: number } | null = null;
+  private readonly stride: number;
+  private slots: LaneSlots | null = null;
   private bindGroup: GPUBindGroup | null = null;
   private readonly visibilityCache = new EntityVisibilityCache();
-  private readonly scratch = new Float32Array(SLOT_BYTES / 4);
-  private readonly clipFlags = new Uint32Array(this.scratch.buffer, 44 * 4, 4);
+  private readonly frame = new Float32Array(48);
+  private readonly clipFlags = new Uint32Array(this.frame.buffer, 44 * 4, 4);
+  private readonly dynamicOffset = new Uint32Array(1);
 
   /**
    * True once WebGPU confirmed every pipeline is valid. A rejected pipeline is
@@ -77,6 +85,8 @@ export class LanePickPass {
 
   /** Throws when pipeline creation throws; `Picker` then leaves the pass off. */
   constructor(private readonly device: GPUDevice, private readonly extraClipBuffer: GPUBuffer) {
+    const alignment = device.limits?.minUniformBufferOffsetAlignment || SLOT_BYTES;
+    this.stride = Math.ceil(SLOT_BYTES / alignment) * alignment;
     device.pushErrorScope('internal');
     device.pushErrorScope('validation');
     const settle = () => Promise.all([device.popErrorScope(), device.popErrorScope()]);
@@ -160,36 +170,64 @@ export class LanePickPass {
   ): number {
     if (input.draws.length === 0) return 0;
     const slots = this.ensureSlots(input.draws.length);
-    const bindGroup = this.ensureBindGroup(slots);
+    const bindGroup = this.ensureBindGroup(slots.buffer);
+    const staging = slots.staging;
     let current: LanePickLayout | null = null;
     let drawn = 0;
+    let first = 0;
+    let end = 0;
     for (let i = 0; i < input.draws.length; i++) {
       const draw = input.draws[i]!;
-      const rteOrigin: [number, number, number] = [draw.origin[0], draw.origin[1], draw.origin[2]];
-      const mesh = { transform: IDENTITY, rteOrigin, expressId: draw.anchor };
-      if (!writeFlatPickUniform(this.device, slots, this.scratch, this.clipFlags, mesh, snapshot, clip, i, draw.quantized)) continue;
+      const offset = i * this.stride;
+      const word = offset / 4;
+      if (!snapshot.tryPackDrawableOrigin(draw.origin, staging, word + 48)) continue;
+      if (drawn === 0) {
+        first = offset;
+        packFlatPickFrame(this.frame, this.clipFlags, IDENTITY, snapshot, clip);
+      }
+      this.clipFlags[1] = draw.anchor;
+      // Same-type set preserves the anchor's raw u32 bits, including NaN payloads.
+      staging.set(this.frame, word);
+      if (draw.quantized) {
+        staging.set(draw.quantized.min, word + 56);
+        staging[word + 59] = draw.quantized.step;
+      } else {
+        staging.fill(0, word + 56, word + 60);
+      }
+      // Words 60–63 and any inter-slot padding stay zero from allocation.
+      end = offset + SLOT_BYTES;
       if (draw.layout !== current) {
         current = draw.layout;
         pass.setPipeline(this.pipelines[current]);
         bindSectionExclusions(pass, this.device, 1);
       }
-      pass.setBindGroup(0, bindGroup, [i * SLOT_BYTES]);
+      this.dynamicOffset[0] = offset;
+      pass.setBindGroup(0, bindGroup, this.dynamicOffset, 0, 1);
       pass.setVertexBuffer(0, draw.vertexBuffer);
       pass.setIndexBuffer(draw.indexBuffer, draw.indexFormat ?? 'uint32');
       pass.drawIndexed(draw.indexCount);
       drawn++;
     }
+    // Encoding only records commands. The queue sees this write before submit.
+    // Keep skipped slots in place so draw indices still name the original slots.
+    if (drawn) this.device.queue.writeBuffer(slots.buffer, first, staging.buffer, first, end - first);
     return drawn;
   }
 
-  private ensureSlots(count: number): GPUBuffer {
-    if (this.slots && count <= this.slots.capacity) return this.slots.buffer;
+  private ensureSlots(count: number): LaneSlots {
+    if (this.slots && count <= this.slots.capacity) return this.slots;
+    // Dynamic offsets are u32. Don't let growth slack take a valid pick over the limit.
+    const limit = Math.min(this.device.limits?.maxBufferSize ?? 2 ** 32, 2 ** 32);
+    const maxSlots = Math.floor((limit - SLOT_BYTES) / this.stride) + 1;
+    if (count > maxSlots) throw new RangeError('Lane pick uniforms exceed the GPU buffer limit');
+    const capacity = Math.min(maxSlots, Math.max(MIN_SLOTS, Math.ceil(count * 1.5)));
+    const size = (capacity - 1) * this.stride + SLOT_BYTES;
+    const staging = new Float32Array(size / 4);
+    const buffer = this.device.createBuffer({ label: 'lane-pick-uniforms', size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.slots?.buffer.destroy();
-    const capacity = Math.max(MIN_SLOTS, Math.ceil(count * 1.5));
-    const buffer = this.device.createBuffer({ label: 'lane-pick-uniforms', size: capacity * SLOT_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.slots = { buffer, capacity };
+    this.slots = { buffer, staging, capacity };
     this.bindGroup = null;
-    return buffer;
+    return this.slots;
   }
 
   private ensureBindGroup(slots: GPUBuffer): GPUBindGroup {

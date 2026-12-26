@@ -56,6 +56,12 @@ export const MAX_RTE_LOCAL_METRES = 8_192;
  * ordinary numbers so callers cannot accidentally retain a mutable buffer.
  */
 export function splitFloat64ForRte(value: number): readonly [number, number] {
+  const high = checkedRteHigh(value);
+  return [high, Math.fround(value - high)];
+}
+
+/** Share the split's checks without allocating a pair for each axis of a draw. */
+function checkedRteHigh(value: number): number {
   if (!Number.isFinite(value)) {
     throw new RangeError(`RTE origins must be finite f64 coordinates; received ${value}.`);
   }
@@ -66,12 +72,12 @@ export function splitFloat64ForRte(value: number): readonly [number, number] {
   if (!Number.isFinite(high)) {
     throw new RangeError(`RTE origin ${value} exceeds the finite f32 GPU range.`);
   }
-  return [high, Math.fround(value - high)];
+  return high;
 }
 
 /** Validate a source/world f64 point before any subtraction changes its meaning. */
 function validateRteSourcePoint(point: WorldPoint): void {
-  for (let axis = 0; axis < 3; axis++) splitFloat64ForRte(point[axis]);
+  for (let axis = 0; axis < 3; axis++) checkedRteHigh(point[axis]);
 }
 
 /** First axis on which `origin - cameraWorld` leaves the eye envelope, or -1. */
@@ -102,11 +108,7 @@ export function tryPackRteDrawableDelta(
   // same source envelope, two equally invalid large coordinates could cancel.
   validateRteSourcePoint(cameraWorld);
   if (rteEyeEnvelopeViolation(origin, cameraWorld) >= 0) return false;
-  packRteOrigin([
-    origin[0] - cameraWorld[0],
-    origin[1] - cameraWorld[1],
-    origin[2] - cameraWorld[2],
-  ], out, floatOffset);
+  packOriginComponents(origin, cameraWorld, out, floatOffset);
   return true;
 }
 
@@ -139,13 +141,23 @@ export function packRteOrigin(
   out: Float32Array,
   floatOffset = 0,
 ): void {
+  packOriginComponents(origin, null, out, floatOffset);
+}
+
+function packOriginComponents(
+  origin: WorldPoint,
+  camera: WorldPoint | null,
+  out: Float32Array,
+  floatOffset: number,
+): void {
   if (out.length < floatOffset + RTE_ORIGIN_FLOATS) {
     throw new RangeError(`RTE origin needs ${RTE_ORIGIN_FLOATS} floats at offset ${floatOffset}.`);
   }
   for (let axis = 0; axis < 3; axis++) {
-    const [high, low] = splitFloat64ForRte(origin[axis]);
+    const value = camera ? origin[axis] - camera[axis] : origin[axis];
+    const high = checkedRteHigh(value);
     out[floatOffset + axis] = high;
-    out[floatOffset + 4 + axis] = low;
+    out[floatOffset + 4 + axis] = Math.fround(value - high);
   }
   out[floatOffset + 3] = 0;
   out[floatOffset + 7] = 0;

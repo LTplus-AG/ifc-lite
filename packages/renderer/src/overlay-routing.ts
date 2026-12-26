@@ -27,6 +27,7 @@
  */
 
 import { OVERRIDE_PROMOTION_MIN_ALPHA } from './entity-color-table.js';
+import type { XRayAlpha } from './xray-alpha.js';
 
 export type RGBAOverrideMap = ReadonlyMap<number, readonly [number, number, number, number]>;
 
@@ -86,25 +87,27 @@ export function shouldRouteMeshTransparent(
  * pipeline. A batch is promoted to opaque **only when every id in it** carries
  * a deliberate override — i.e. when promotion can't make any unrelated
  * batchmate opaque. Mixed batches must be split upstream via
- * {@link splitVisibleIdsByPromotion}; the splitter calls this helper on each
- * homogeneous sub-batch.
+ * {@link mixedPromotion}; the renderer calls this helper on each draw.
  *
  * @param alpha          Resolved batch alpha (post `transparencyOverrides`).
  * @param expressIds     The (sub-)batch's expressIds.
  * @param colorOverrides Active lens / Pset override map, or null when none.
  * @param userFaded      Whether the user faded an id (#13179). A batch holding
  *                       one stays transparent; its draw paints with the fade kept.
+ * @param known          Promotion already computed for these exact ids this epoch.
  */
 export function shouldRouteBatchTransparent(
   alpha: number,
   expressIds: ReadonlyArray<number>,
   colorOverrides: RGBAOverrideMap | null,
   userFaded?: (expressId: number) => boolean,
+  known?: Promotion,
 ): boolean {
   if (alpha >= OPAQUE_ALPHA_CUTOFF) return false;
   if (colorOverrides == null || colorOverrides.size === 0 || expressIds.length === 0) {
     return true;
   }
+  if (known !== undefined) return known !== 'all';
   // Promote ONLY when every id carries a deliberate override. Mixed batches
   // must be split upstream — promoting them whole would turn non-overridden
   // batchmates opaque (regression flagged on PR #682).
@@ -114,30 +117,114 @@ export function shouldRouteBatchTransparent(
   return false;
 }
 
+type PromotionSplit = { promoted: Set<number>; remaining: Set<number> };
+type Promotion = 'none' | 'all' | PromotionSplit;
+type BatchIds = readonly number[] | Set<number>;
+
+/**
+ * Until the first change of membership, the entire prefix belongs to one
+ * side. Replay just those ids into that side on a split, without repeating
+ * the override or fade lookups. Arbitrary iterators may be single-use, so
+ * the standalone helper still collects those eagerly.
+ */
+function partition(
+  ids: Iterable<number>,
+  overrides: RGBAOverrideMap,
+  userFaded?: (id: number) => boolean,
+): Promotion {
+  let split: PromotionSplit | undefined;
+  if (!Array.isArray(ids) && !(ids instanceof Set)) {
+    split = { promoted: new Set(), remaining: new Set() };
+  }
+  let first = false;
+  let count = 0;
+  for (const id of ids) {
+    const promote = isDeliberateOverride(overrides.get(id)) && !userFaded?.(id);
+    if (count === 0) first = promote;
+    if (!split && promote !== first) {
+      split = { promoted: new Set(), remaining: new Set() };
+      const prefix = first ? split.promoted : split.remaining;
+      let i = 0;
+      for (const previous of ids) {
+        if (i++ === count) break;
+        prefix.add(previous);
+      }
+    }
+    if (split) (promote ? split.promoted : split.remaining).add(id);
+    count++;
+  }
+  if (split) return split.promoted.size === 0 ? 'none' : split;
+  return first ? 'all' : 'none';
+}
+
+/**
+ * The frame loop owns immutable override and fade snapshots. Its XRayAlpha
+ * instance changes with the partial-batch epoch (renderer-frame-visibility.ts).
+ * Never infer immutability from a ReadonlyMap passed to the standalone helpers.
+ * Visible and alpha-group sets are snapshots too. Primary arrays can grow
+ * or change at constant length on compact pages, hence the entry revision.
+ */
+export class PromotionCache {
+  private static readonly epochs = new WeakMap<XRayAlpha, PromotionCache>();
+  private readonly entries = new WeakMap<BatchIds, { size: number; revision?: number; result: Promotion }>();
+
+  private constructor(private readonly overrides: RGBAOverrideMap) {}
+
+  static forFrame(xray: XRayAlpha, overrides: RGBAOverrideMap | null): PromotionCache | undefined {
+    if (!overrides?.size) return undefined;
+    let cache = this.epochs.get(xray);
+    if (cache?.overrides !== overrides) {
+      cache = new PromotionCache(overrides);
+      this.epochs.set(xray, cache);
+    }
+    return cache;
+  }
+
+  get(ids: BatchIds, revision?: number): Promotion | undefined {
+    const entry = this.entries.get(ids);
+    const size = ids instanceof Set ? ids.size : ids.length;
+    return entry && entry.size === size && entry.revision === revision ? entry.result : undefined;
+  }
+
+  set(ids: BatchIds, result: Promotion, revision?: number): void {
+    const size = ids instanceof Set ? ids.size : ids.length;
+    this.entries.set(ids, { size, revision, result });
+  }
+}
+
+/** Only a mixed batch needs new draw slots. Cached sets are borrowed read-only. */
+export function mixedPromotion(
+  ids: BatchIds,
+  overrides: RGBAOverrideMap | null,
+  isTransparent: boolean,
+  userFaded?: (id: number) => boolean,
+  cache?: PromotionCache,
+  revision?: number,
+): PromotionSplit | null {
+  if (!isTransparent || !overrides?.size) return null;
+  let result = cache?.get(ids, revision);
+  if (result === undefined) {
+    result = partition(ids, overrides, userFaded);
+    cache?.set(ids, result, revision);
+  }
+  return typeof result === 'string' ? null : result;
+}
+
 /**
  * Partition a visible-id set into the subset that needs opaque-pipeline
  * promotion (deliberate colour overrides, alpha ≥ 0.2) and the rest.
  *
- * Used by the renderer's batch loop when a transparent parent batch has
- * mixed override membership: each subset becomes its own partial sub-batch
- * so non-overridden batchmates keep their native transparent routing.
- *
- * Returns `null` when no split is needed — either the override map is empty
- * or no id in `visibleIds` carries a deliberate override. The caller should
- * then route the whole input through its native pipeline.
+ * Unlike the frame loop, callers here want the sets even for full promotion.
+ * Returns null when no id is promoted.
  */
 export function splitVisibleIdsByPromotion(
   visibleIds: Iterable<number>,
   colorOverrides: RGBAOverrideMap | null,
   userFaded?: (expressId: number) => boolean,
-): { promoted: Set<number>; remaining: Set<number> } | null {
+): PromotionSplit | null {
   if (colorOverrides == null || colorOverrides.size === 0) return null;
-  const promoted = new Set<number>();
-  const remaining = new Set<number>();
-  for (const id of visibleIds) {
-    if (isDeliberateOverride(colorOverrides.get(id)) && !userFaded?.(id)) promoted.add(id);
-    else remaining.add(id);
-  }
-  if (promoted.size === 0) return null;
-  return { promoted, remaining };
+  const result = partition(visibleIds, colorOverrides, userFaded);
+  if (result === 'none') return null;
+  if (result === 'all') return { promoted: new Set(visibleIds), remaining: new Set() };
+  return result;
 }

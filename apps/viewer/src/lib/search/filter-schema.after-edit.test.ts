@@ -15,7 +15,7 @@ import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { configureMutationView } from '@/utils/configureMutationView';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import { discoverFilterValues, discoverPropertyAndQuantitySchema, propValueKey } from './filter-schema.js';
-import { cappedKeys } from './filter-schema-effective.js';
+import { effectiveCandidateIds } from './filter-schema-effective.js';
 
 const guid = (id: number) => String(id).padStart(22, '0');
 
@@ -278,7 +278,7 @@ test('a class bucket put in another order in place reads the model again (#15259
     const before = listsOf(store, view).values.predefinedTypes;
     assert.deepEqual(before, ['SOLIDWALL'], label);
     // @raw-entity-enumeration-ok the test changes the parsed bucket itself
-    const bucket = store.entityIndex.byType.get('IFCWALL')! as number[], sampled = cappedKeys(undefined, store, view, 5_000);
+    const bucket = store.entityIndex.byType.get('IFCWALL')! as number[], sampled = effectiveCandidateIds(store, view, undefined, 5_000);
     const from = bucket.indexOf(special[0]), to = bucket.indexOf(sampled.find((id) => bucket.includes(id))!);
     [bucket[from], bucket[to]] = [bucket[to], bucket[from]];
     view.setAttribute(1010, 'Name', 'Renamed');

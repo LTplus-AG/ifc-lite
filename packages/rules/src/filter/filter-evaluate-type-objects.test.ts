@@ -1,0 +1,216 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Filter parity without vs with an untouched `MutablePropertyView` (#15341).
+ *
+ * Selecting an element in the viewer creates a `MutablePropertyView` wired the
+ * same way `configureMutationView` does (`extractPropertiesOnDemand(store, id,
+ * current, occurrenceId)`), where `readPropertySets` follows `HasPropertySets`
+ * on `IfcTypeObject` rows while the view-less path does not.
+ *
+ * Option 2 semantics:
+ * - A property rule without a class rule naming a type class returns NO type
+ *   objects, both with and without an untouched view, for present AND missing
+ *   property rules alike.
+ * - A rule set that explicitly names a type class (`IfcWallType`, `IfcDoorType`)
+ *   evaluates the type object's own `HasPropertySets` and returns the SAME
+ *   result with and without a view.
+ */
+
+import assert from 'node:assert/strict';
+import { describe, it } from 'vitest';
+import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyValueType } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { evaluateFilterRules, evaluateFilterRulesFederated } from './filter-evaluate.js';
+import { evaluateFilterGroups } from './filter-evaluate-groups.js';
+import { Rule, type Combinator, type FilterRule } from './filter-rules.js';
+
+const FIXTURE = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('type-objects.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj00000000000000001',$,'P',$,$,$,$,$,#30);
+#30=IFCUNITASSIGNMENT((#31));
+#31=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#100=IFCWALL('0Wall0000000000000001A',$,'Wall-A',$,$,$,$,$,.SOLIDWALL.);
+#110=IFCWALL('0Wall0000000000000001B',$,'Wall-B',$,$,$,$,$,.SOLIDWALL.);
+#120=IFCDOOR('0Door0000000000000001C',$,'Door-C',$,$,$,$,$,$);
+#200=IFCWALLTYPE('0WType000000000000001A',$,'WT-Std',$,$,(#210),$,$,$,.STANDARD.);
+#205=IFCDOORTYPE('0DType000000000000001A',$,'DT-Plain',$,$,(#215),$,$,$,.DOOR.,.NOTDEFINED.);
+#208=IFCWALLTYPE('0WType000000000000002A',$,'WT-Unused',$,$,(#210),$,$,$,.STANDARD.);
+#210=IFCPROPERTYSET('0Pset0000000000000001A',$,'Pset_WallCommon',$,(#211,#212,#213,#214));
+#211=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#212=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('TYPE-REF'),$);
+#213=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.25),$);
+#214=IFCPROPERTYSINGLEVALUE('NominalHeight',$,IFCLENGTHMEASURE(2500.),$);
+#215=IFCPROPERTYSET('0Pset0000000000000001B',$,'Pset_DoorCommon',$,(#216));
+#216=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);
+#230=IFCRELDEFINESBYTYPE('0Rdbt0000000000000001A',$,$,$,(#100,#110),#200);
+#235=IFCRELDEFINESBYTYPE('0Rdbt0000000000000001B',$,$,$,(#120),#205);
+#250=IFCPROPERTYSET('0Pset0000000000000002A',$,'Pset_WallCommon',$,(#251));
+#251=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('INSTANCE-REF'),$);
+#260=IFCRELDEFINESBYPROPERTIES('0Rdbp0000000000000001A',$,$,$,(#100),#250);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+const TYPE_IDS = new Set([200, 205, 208]);
+
+async function buildStore(): Promise<IfcDataStore> {
+  const bytes = new TextEncoder().encode(FIXTURE);
+  return new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as Promise<IfcDataStore>;
+}
+
+function untouchedViewerView(store: IfcDataStore): MutablePropertyView {
+  const view = new MutablePropertyView(store.properties ?? null, 'm1');
+  view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
+  return view;
+}
+
+/** View after an unrelated edit on both an occurrence (#100) and a type object (#200). */
+function viewAfterUnrelatedEdit(store: IfcDataStore): MutablePropertyView {
+  const view = untouchedViewerView(store);
+  view.setProperty(100, 'Pset_Unrelated', 'Note', 'edited-wall', PropertyValueType.Label);
+  view.setProperty(200, 'Pset_Unrelated', 'Note', 'edited-type', PropertyValueType.Label);
+  return view;
+}
+
+function idsFor(store: IfcDataStore, rules: readonly FilterRule[], combinator: Combinator, view?: MutablePropertyView): number[] {
+  return evaluateFilterRules('m1', store, rules, combinator, view ? { mutationView: view } : {})
+    .map((r) => r.expressId)
+    .sort((a, b) => a - b);
+}
+
+function assertAllThreeStates(
+  store: IfcDataStore,
+  rules: readonly FilterRule[],
+  combinator: Combinator,
+  expected: number[] | ((ids: number[]) => void),
+): void {
+  const withoutView = idsFor(store, rules, combinator);
+  const withUntouched = idsFor(store, rules, combinator, untouchedViewerView(store));
+  const withUnrelatedEdit = idsFor(store, rules, combinator, viewAfterUnrelatedEdit(store));
+  assert.deepStrictEqual(withUntouched, withoutView, 'untouched view must match no-view');
+  assert.deepStrictEqual(withUnrelatedEdit, withoutView, 'unrelated edit must match no-view');
+  if (typeof expected === 'function') expected(withoutView);
+  else assert.deepStrictEqual(withoutView, expected);
+}
+
+describe('evaluateFilterRules — type object parity with and without mutation view (#15341)', () => {
+  it('property rule without class rule (present property, plain and subject/SI) returns no type objects across all three states', async () => {
+    const store = await buildStore();
+
+    for (const rule of [
+      Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', ''),
+      Rule.property('Pset_WallCommon', 'IsExternal', 'eq', 'true'),
+      { ...Rule.property('Pset_WallCommon', 'ThermalTransmittance', 'gt', '0.1'), valueUnit: 'si' as const },
+    ]) {
+      assertAllThreeStates(store, [rule], 'AND', [100, 110]);
+    }
+  });
+
+  it('property rule without class rule (missing property) returns no type objects across all three states', async () => {
+    const store = await buildStore();
+
+    assertAllThreeStates(store, [Rule.property('Pset_WallCommon', 'IsExternal', 'isNotSet', '')], 'AND', (ids) => {
+      assert.ok(ids.includes(120), 'Door-C lacks Pset_WallCommon.IsExternal and must still match');
+      assert.deepStrictEqual(ids.filter((id) => TYPE_IDS.has(id)), [], 'type objects must not match a class-less missing-property rule');
+    });
+
+    assertAllThreeStates(store, [Rule.property('Pset_WallCommon', 'Reference', 'ne', 'TYPE-REF')], 'AND', (ids) => {
+      assert.ok(ids.includes(100), 'Wall-A overrides Reference to INSTANCE-REF and must match ne TYPE-REF');
+      assert.deepStrictEqual(ids.filter((id) => TYPE_IDS.has(id)), [], 'type objects must not match a class-less ne property rule');
+    });
+  });
+
+  it('rule set naming a type class evaluates the type object own sets identically across all three states', async () => {
+    const store = await buildStore();
+
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType']),
+      Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', ''),
+    ], 'AND', [200, 208]);
+
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType']),
+      Rule.property('Pset_WallCommon', 'IsExternal', 'isNotSet', ''),
+    ], 'AND', []);
+
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType', 'IfcDoorType']),
+      Rule.property('Pset_WallCommon', 'IsExternal', 'isNotSet', ''),
+    ], 'AND', [205]);
+
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType']),
+      { ...Rule.property('Pset_WallCommon', 'ThermalTransmittance', 'gt', '0.1'), valueUnit: 'si' as const },
+    ], 'AND', [200, 208]);
+
+    // Project LENGTHUNIT is mm; NominalHeight = 2500 mm = 2.5 m (between 2 and 3 m in SI).
+    // Verifies dataType survives overlay reads on type objects after an unrelated edit.
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType']),
+      { ...Rule.property('Pset_WallCommon', 'NominalHeight', 'gt', '2'), valueUnit: 'si' as const },
+      { ...Rule.property('Pset_WallCommon', 'NominalHeight', 'lt', '3'), valueUnit: 'si' as const },
+    ], 'AND', [200, 208]);
+
+    // Live edit on the type object's queried property still takes effect when its type class is named.
+    const edited = untouchedViewerView(store);
+    edited.setProperty(200, 'Pset_WallCommon', 'ThermalTransmittance', 0.05, PropertyValueType.Real);
+    assert.deepStrictEqual(idsFor(store, [
+      Rule.ifcType(['IfcWallType']),
+      { ...Rule.property('Pset_WallCommon', 'ThermalTransmittance', 'gt', '0.1'), valueUnit: 'si' as const },
+    ], 'AND', edited), [208]);
+  });
+
+  it('notIn class rule and OR property rules keep type objects out, while OR with explicit type class includes them identically', async () => {
+    const store = await buildStore();
+
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcSlab'], 'notIn'),
+      Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', ''),
+    ], 'AND', [100, 110]);
+
+    assertAllThreeStates(store, [
+      Rule.property('Pset_WallCommon', 'IsExternal', 'eq', 'true'),
+      Rule.property('Pset_DoorCommon', 'IsExternal', 'eq', 'false'),
+    ], 'OR', [100, 110, 120]);
+
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType']),
+      Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', ''),
+    ], 'OR', [100, 110, 200, 208]);
+
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType']),
+      Rule.property('Pset_DoorCommon', 'IsExternal', 'isSet', ''),
+    ], 'OR', [120, 200, 208]);
+  });
+
+  it('federated and group evaluators match sync parity across all three states', async () => {
+    const store = await buildStore();
+    const untouched = untouchedViewerView(store);
+    const edited = viewAfterUnrelatedEdit(store);
+    const rules = [Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', '')];
+
+    const fedWithout = (await evaluateFilterRulesFederated([{ id: 'm1', store }], rules, 'AND')).map((r) => r.expressId).sort((a, b) => a - b);
+    const fedUntouched = (await evaluateFilterRulesFederated([{ id: 'm1', store, mutationView: untouched }], rules, 'AND')).map((r) => r.expressId).sort((a, b) => a - b);
+    const fedEdited = (await evaluateFilterRulesFederated([{ id: 'm1', store, mutationView: edited }], rules, 'AND')).map((r) => r.expressId).sort((a, b) => a - b);
+    assert.deepStrictEqual(fedWithout, [100, 110]);
+    assert.deepStrictEqual(fedUntouched, fedWithout);
+    assert.deepStrictEqual(fedEdited, fedWithout);
+
+    const grpWithout = evaluateFilterGroups('m1', store, [{ combinator: 'AND', rules }]).map((r) => r.expressId).sort((a, b) => a - b);
+    const grpUntouched = evaluateFilterGroups('m1', store, [{ combinator: 'AND', rules }], { mutationView: untouched }).map((r) => r.expressId).sort((a, b) => a - b);
+    const grpEdited = evaluateFilterGroups('m1', store, [{ combinator: 'AND', rules }], { mutationView: edited }).map((r) => r.expressId).sort((a, b) => a - b);
+    assert.deepStrictEqual(grpWithout, [100, 110]);
+    assert.deepStrictEqual(grpUntouched, grpWithout);
+    assert.deepStrictEqual(grpEdited, grpWithout);
+  });
+});

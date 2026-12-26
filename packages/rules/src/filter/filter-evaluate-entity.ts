@@ -14,7 +14,10 @@ import {
   mergeInheritedPropertySets, type IfcDataStore, type ClassificationInfo,
 } from '@ifc-lite/parser';
 import { askedSetReads, type AskedSetReads } from './asked-set-reads.js';
-import { ownPropertySetsFor, typePropertySetsFor, quantitySetsFor, attributesFor, mutatedAttributeValue } from './filter-evaluate-mutations.js';
+import {
+  ownPropertySetsFor, ownTypeObjectPropertySetsFor, typePropertySetsFor,
+  quantitySetsFor, attributesFor, mutatedAttributeValue, isTypeObjectClass,
+} from './filter-evaluate-mutations.js';
 
 import { RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -75,6 +78,10 @@ interface EvalContext {
   table: IfcDataStore['entities'];
   options: EntityEvalOptions;
   hasPropertyRule: boolean;
+  /** True only when the group's own AND rules explicitly include a type class
+   *  (`IfcTypeObject` subtype). Otherwise a `property` rule excludes type
+   *  objects so results match before and after a mutation view exists (#15341). */
+  allowTypeProperty: boolean;
   hasQuantityRule: boolean;
   hasMaterialRule: boolean;
   hasClassificationRule: boolean;
@@ -95,12 +102,14 @@ interface EvalContext {
 
 export function evalContext(
   store: IfcDataStore, modelId: string, scope: ModelScope, options: EntityEvalOptions,
-  rules: readonly FilterRule[], mutationView?: MutablePropertyView, host: HostReaders = {}, parent?: EvalContext,
+  rules: readonly FilterRule[], combinator: Combinator, mutationView?: MutablePropertyView, host: HostReaders = {}, parent?: EvalContext,
 ): EvalContext {
   const has = (kind: FilterRule['kind']) => rules.some((r) => r.kind === kind);
+  const allowTypeProperty = combinator === 'AND'
+    && rules.some((r) => r.kind === 'ifcType' && r.op === 'in' && r.values.some(isTypeObjectClass));
   return {
     store, modelId, scope, mutationView, table: store.entities, options, host,
-    hasPropertyRule: has('property'), hasQuantityRule: has('quantity'), hasMaterialRule: has('material'),
+    hasPropertyRule: has('property'), allowTypeProperty, hasQuantityRule: has('quantity'), hasMaterialRule: has('material'),
     hasClassificationRule: has('classification'), hasAttributeRule: has('attribute'),
     asked: askedSetReads(store, rules, mutationView),
     typePsetCache: parent?.typePsetCache ?? new Map(),
@@ -113,7 +122,7 @@ function nestedGroupMatches(ctx: EvalContext, expressId: number, group: FilterGr
   if (group.rules.length === 0) return false;
   let sub = ctx.nested.get(group.rules);
   if (!sub) {
-    sub = [orderRulesByCost(group.rules), evalContext(ctx.store, ctx.modelId, ctx.scope, ctx.options, group.rules, ctx.mutationView, ctx.host, ctx)];
+    sub = [orderRulesByCost(group.rules), evalContext(ctx.store, ctx.modelId, ctx.scope, ctx.options, group.rules, group.combinator, ctx.mutationView, ctx.host, ctx)];
     ctx.nested.set(group.rules, sub);
   }
   return evaluateOneEntity(sub[1], expressId, sub[0], group.combinator) !== null;
@@ -138,12 +147,17 @@ export function evaluateOneEntity(
   let matCache: string[] | null = null;
   let classCache: readonly ClassificationInfo[] | null = null;
   let attrCache: AttrRows | null = null;
+  const isTypeObject = isTypeObjectClass(fields.ifcType);
   const psetsFor = (legacyListFirst = false): PsetRows => {
     if (!sourcePsets) {
-      const asked = ctx.asked.ownPropertySets(expressId);
-      const inherited = getInheritedTypePsets(ctx, expressId); // #4946, mutation-aware
-      sourcePsets = asked ? [asked, ctx.asked.namedOf(inherited)]
-        : [ownPropertySetsFor(ctx.store, expressId, ctx.mutationView), inherited];
+      if (isTypeObject) {
+        sourcePsets = [ownTypeObjectPropertySetsFor(ctx.store, expressId, ctx.mutationView), []];
+      } else {
+        const asked = ctx.asked.ownPropertySets(expressId);
+        const inherited = getInheritedTypePsets(ctx, expressId); // #4946, mutation-aware
+        sourcePsets = asked ? [asked, ctx.asked.namedOf(inherited)]
+          : [ownPropertySetsFor(ctx.store, expressId, ctx.mutationView), inherited];
+      }
     }
     if (legacyListFirst) {
       // V1 Lists search ALL occurrence sets before the TYPE fallback. A
@@ -280,6 +294,7 @@ function evaluateRule(
       return matchAttributeRule(rule, attrsFor());
     }
     case 'property':
+      if (isTypeObjectClass(fields.ifcType) && !ctx.allowTypeProperty) return false;
       if (readsThroughSubject(rule)) return matchRuleThroughSubject(rule, ctx.store, expressId, ctx.mutationView);
       return psetsFor ? matchPropertyRule(rule, psetsFor(rule.legacyListFirst)) : false;
     case 'quantity':

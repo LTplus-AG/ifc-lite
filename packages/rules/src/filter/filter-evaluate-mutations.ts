@@ -16,18 +16,56 @@
  * TYPE-inherited property (`mergeInheritedPropertySets` has no delete
  * concept) remain base-store-only; both are follow-up scope.
  */
-import { extractPropertiesOnDemand, extractQuantitiesOnDemand, extractAllEntityAttributes, type IfcDataStore } from '@ifc-lite/parser';
+import {
+  extractPropertiesOnDemand, extractQuantitiesOnDemand, extractAllEntityAttributes,
+  extractTypeEntityOwnProperties, getInheritanceChainAcrossSchemas, normalizeIfcTypeName, type IfcDataStore,
+} from '@ifc-lite/parser';
+import type { PropertyValueType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { AttrRows } from './filter-match.js';
 import { createdFilterRecord } from './effective-filter-fields.js';
 
 type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
 
+const typeObjectClassCache = new Map<string, boolean>();
+
+/** True when `ifcType` inherits from `IfcTypeObject` (e.g. `IfcWallType`, `IfcDoorStyle`). */
+export function isTypeObjectClass(ifcType: string): boolean {
+  if (!ifcType) return false;
+  let cached = typeObjectClassCache.get(ifcType);
+  if (cached === undefined) {
+    cached = getInheritanceChainAcrossSchemas(normalizeIfcTypeName(ifcType)).includes('IfcTypeObject');
+    typeObjectClassCache.set(ifcType, cached);
+  }
+  return cached;
+}
+
 /** The occurrence's own property sets, WITH mutations applied when a
  *  `mutationView` is present — the same call `element-field-reader.ts`'s
  *  `setsFor` makes for the Elements chart's own field column. */
 export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): PsetSets {
   return mutationView ? mutationView.getForEntity(expressId) : extractPropertiesOnDemand(store, expressId);
+}
+
+/** A type object's own property sets (`HasPropertySets` + `IfcRelDefinesByProperties`),
+ *  with live edits applied when `mutationView` has pending changes — identical
+ *  with and without an untouched view (#15341). */
+export function ownTypeObjectPropertySetsFor(
+  store: IfcDataStore,
+  expressId: number,
+  mutationView: MutablePropertyView | undefined,
+): PsetSets {
+  if (mutationView?.isDeleted(expressId)) return [];
+  if (!mutationView?.hasPendingChanges()) {
+    return store.source && store.source.length > 0 && store.sourceKind !== 'tabular'
+      ? extractTypeEntityOwnProperties(store, expressId)
+      : store.properties?.getForEntity?.(expressId) ?? [];
+  }
+  return mutationView.getForEntity(expressId, (baseId) => extractTypeEntityOwnProperties(store, baseId, mutationView).map((set) => ({
+    ...set,
+    globalId: set.globalId ?? '',
+    properties: set.properties.map((prop) => ({ ...prop, type: prop.type as PropertyValueType })),
+  })));
 }
 
 /** `typeBasePsets` (the defining TYPE object's own property sets, as

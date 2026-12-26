@@ -124,7 +124,7 @@ export function evaluateFilterRules(
     filterIdentity: options.modelFilterIdentity ?? modelId,
     tagIds: options.modelTagIds,
     definedModelTagIds: options.definedModelTagIds ?? NO_MODEL_TAGS,
-  }, options, orderedRules, options.mutationView, options);
+  }, options, orderedRules, combinator, options.mutationView, options);
 
   for (const expressId of iterIds) {
     if (out.length >= limit) break;
@@ -236,7 +236,7 @@ export async function evaluateFilterRulesFederated(
     if (out.length >= limit) break;
     if (signal?.aborted) throwAbort(signal);
 
-    const ctx = evalContext(plan.store, plan.modelId, plan.scope, options, orderedRules, plan.mutationView, plan.host);
+    const ctx = evalContext(plan.store, plan.modelId, plan.scope, options, orderedRules, combinator, plan.mutationView, plan.host);
 
     // Walk the per-model iter in chunkSize-sized strides, yielding the
     // event loop between chunks. ArrayLike fast-path uses index access;

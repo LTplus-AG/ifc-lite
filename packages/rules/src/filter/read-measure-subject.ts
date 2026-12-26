@@ -42,7 +42,8 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { nameMatches, propertyCandidates, stringifyValue } from './filter-match.js';
 import { ownUnitSiScale, projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
-import { ownPropertySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
+import { isTypeObjectClass, ownPropertySetsFor, ownTypeObjectPropertySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
+import { effectiveFilterFields } from './effective-filter-fields.js';
 
 type MeasureSubject = Omit<PropertyRule, 'op' | 'value' | 'valueKind'> | Omit<QuantityRule, 'op' | 'value'>;
 
@@ -97,7 +98,10 @@ function complexMembers(property: ExtractedProperty, memberPath: readonly string
 function readProperty(subject: Extract<MeasureSubject, { kind: 'property' }>, store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): MeasureValue {
   // The overlay drops complex members, so a member read stays on the file.
   const view = subject.memberPath ? undefined : mutationView;
-  const merged = mergeInheritedPropertySets(ownPropertySetsFor(store, expressId, editsOf(view, expressId)), inheritedTypePsets(store, expressId, view));
+  const own = isTypeObjectClass(effectiveFilterFields(store, view, expressId).ifcType)
+    ? ownTypeObjectPropertySetsFor(store, expressId, view)
+    : ownPropertySetsFor(store, expressId, editsOf(view, expressId));
+  const merged = mergeInheritedPropertySets(own, inheritedTypePsets(store, expressId, view));
   const values: string[] = [];
   const valueUnits: Array<string | undefined> = [];
   const valueSiScales: Array<number | undefined> = [];

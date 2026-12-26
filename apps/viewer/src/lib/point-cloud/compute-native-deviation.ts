@@ -23,10 +23,11 @@ import { noteDeviationWrite } from '../model-placement/preview-analysis';
 import {
   activeBvhMatchesState,
   activeDeviationBvh,
+  activeDeviationDispatch,
   assertBvhModelsCurrent,
+  beginDeviationDispatch,
   bvhModelsCurrent,
   captureBvhModels,
-  claimDeviationDispatchSeq,
   collectDeviationMeshes,
   deviationOwners,
   identityToken,
@@ -73,8 +74,13 @@ export async function refreshDeviationForLod(
   renderer: Pick<Renderer, 'computeDeviations'>,
   maxRange: number,
 ): Promise<boolean> {
-  while (storedSceneRead()) {
-    try { await awaitStoredSceneRead(); } catch { /* swallow-ok: re-check live state after withdrawal */ }
+  while (storedSceneRead() || activeDeviationDispatch(renderer)) {
+    if (storedSceneRead()) {
+      try { await awaitStoredSceneRead(); } catch { /* swallow-ok: re-check live state after withdrawal */ }
+      continue;
+    }
+    const dispatch = activeDeviationDispatch(renderer);
+    if (dispatch) await dispatch;
   }
   const before = useViewerStore.getState();
   if (!before.pointCloudDeviationComputed) {
@@ -90,7 +96,9 @@ export async function refreshDeviationForLod(
     await renderer.computeDeviations({ maxRange, reuseBvh: true });
     const after = useViewerStore.getState();
     if (activeDeviationBvh.get(renderer) !== active || !activeBvhMatchesState(renderer, active, after)) {
-      if (activeDeviationBvh.get(renderer) === active) invalidateOwnedRun(renderer, active.revision, after);
+      if (activeDeviationBvh.get(renderer) === active && !activeDeviationDispatch(renderer)) {
+        invalidateOwnedRun(renderer, active.revision, after);
+      }
       return false;
     }
     after.bumpPointCloudDeviationRevision();
@@ -153,7 +161,11 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   };
   const invalidateAfterDispatch = (s: ViewerState, myDispatchSeq: number): void => {
     if (!isLatestDeviationDispatch(renderer, myDispatchSeq)) return;
-    invalidateOwnedRun(renderer, previousActive?.revision ?? previousRevision, s);
+    const currentActive = activeDeviationBvh.get(renderer);
+    const ownedRevision = currentActive && currentActive.dispatchSeq < myDispatchSeq
+      ? currentActive.revision
+      : (previousActive?.revision ?? previousRevision);
+    invalidateOwnedRun(renderer, ownedRevision, s);
   };
   const assertCurrent = (s: ViewerState, checkPlacement = true, dispatchedSeq?: number): void => {
     try {
@@ -201,61 +213,65 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   const runAdmitted = async (): Promise<NativeDeviationOutput> => {
     assertCurrent(useViewerStore.getState());
 
-    const myDispatchSeq = claimDeviationDispatchSeq(renderer);
-    const meshesToUpload = preparedMeshes;
-    preparedMeshes = undefined;
-    noteDeviationWrite(renderer);
-    let result: DeviationResult;
+    const { seq: myDispatchSeq, finish: finishDispatch } = beginDeviationDispatch(renderer);
     try {
-      result = meshesToUpload !== undefined
-        ? await renderer.computeDeviations({ maxRange: clipRange, meshes: meshesToUpload, forceRebuild: sourceChanged })
-        : await renderer.computeDeviations({ maxRange: clipRange, forceRebuild: sourceChanged });
-    } catch (err) {
-      invalidateAfterDispatch(useViewerStore.getState(), myDispatchSeq);
-      throw err;
-    }
+      const meshesToUpload = preparedMeshes;
+      preparedMeshes = undefined;
+      noteDeviationWrite(renderer);
+      let result: DeviationResult;
+      try {
+        result = meshesToUpload !== undefined
+          ? await renderer.computeDeviations({ maxRange: clipRange, meshes: meshesToUpload, forceRebuild: sourceChanged })
+          : await renderer.computeDeviations({ maxRange: clipRange, forceRebuild: sourceChanged });
+      } catch (err) {
+        invalidateAfterDispatch(useViewerStore.getState(), myDispatchSeq);
+        throw err;
+      }
 
-    const postDispatch = useViewerStore.getState();
-    assertCurrent(postDispatch, true, myDispatchSeq);
-    if (result.bvhTriangles === 0 || result.pointsProcessed === 0) {
-      invalidateAfterDispatch(postDispatch, myDispatchSeq);
-      throw new NativeDeviationError(result.bvhTriangles === 0 ? 'deviationPanel.noMeshError' : 'deviationPanel.noPointsError');
-    }
+      const postDispatch = useViewerStore.getState();
+      assertCurrent(postDispatch, true, myDispatchSeq);
+      if (result.bvhTriangles === 0 || result.pointsProcessed === 0) {
+        invalidateAfterDispatch(postDispatch, myDispatchSeq);
+        throw new NativeDeviationError(result.bvhTriangles === 0 ? 'deviationPanel.noMeshError' : 'deviationPanel.noPointsError');
+      }
 
-    postDispatch.bumpPointCloudDeviationRevision();
-    postDispatch.setPointCloudDeviationComputed(true);
-    if (postDispatch.pointCloudDeviationHalfRange === 0.05 && result.suggestedHalfRange !== 0.05) {
-      postDispatch.setPointCloudDeviationHalfRange(result.suggestedHalfRange);
+      postDispatch.bumpPointCloudDeviationRevision();
+      postDispatch.setPointCloudDeviationComputed(true);
+      if (postDispatch.pointCloudDeviationHalfRange === 0.05 && result.suggestedHalfRange !== 0.05) {
+        postDispatch.setPointCloudDeviationHalfRange(result.suggestedHalfRange);
+      }
+      postDispatch.setPointCloudColorMode('deviation');
+      const revision = useViewerStore.getState().pointCloudDeviationRevision;
+      activeDeviationBvh.set(renderer, {
+        modelsSnapshot,
+        pendingBeforeToken,
+        placement,
+        geometryContentVersion: contentBefore,
+        dispatchSeq: myDispatchSeq,
+        revision,
+      });
+      // Publish the admitted run before awaiting readback: native COPC can replace
+      // it during this await, and the UI needs this revision to queue its refresh.
+      onComputed?.({ result, revision, durationMs: performance.now() - t0, stamp });
+      let read: DeviationRead;
+      try { read = await renderer.readDeviationDistances(); }
+      catch (error) { throw new NativeDeviationReadError(revision, error); }
+      const after = useViewerStore.getState();
+      if (after.pointCloudDeviationRevision !== revision || !isLatestDeviationDispatch(renderer, myDispatchSeq)) {
+        throw new NativeDeviationReadError(revision, new Error('The native deviation run was superseded.'));
+      }
+      if (!bvhModelsCurrent(modelsSnapshot, pendingBeforeToken, after) || after.geometryContentVersion !== contentBefore) {
+        invalidateOwnedRun(renderer, revision, after);
+        throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
+      }
+      if (!placementSnapshotIsCurrent(placement, after) || !after.pointCloudDeviationComputed) {
+        invalidateOwnedRun(renderer, revision, after);
+        throw new NativeDeviationError('deviationPanel.positionsChangedError');
+      }
+      return { result, read, revision, durationMs: performance.now() - t0, stamp, placement };
+    } finally {
+      finishDispatch();
     }
-    postDispatch.setPointCloudColorMode('deviation');
-    const revision = useViewerStore.getState().pointCloudDeviationRevision;
-    activeDeviationBvh.set(renderer, {
-      modelsSnapshot,
-      pendingBeforeToken,
-      placement,
-      geometryContentVersion: contentBefore,
-      dispatchSeq: myDispatchSeq,
-      revision,
-    });
-    // Publish the admitted run before awaiting readback: native COPC can replace
-    // it during this await, and the UI needs this revision to queue its refresh.
-    onComputed?.({ result, revision, durationMs: performance.now() - t0, stamp });
-    let read: DeviationRead;
-    try { read = await renderer.readDeviationDistances(); }
-    catch (error) { throw new NativeDeviationReadError(revision, error); }
-    const after = useViewerStore.getState();
-    if (after.pointCloudDeviationRevision !== revision || !isLatestDeviationDispatch(renderer, myDispatchSeq)) {
-      throw new NativeDeviationReadError(revision, new Error('The native deviation run was superseded.'));
-    }
-    if (!bvhModelsCurrent(modelsSnapshot, pendingBeforeToken, after) || after.geometryContentVersion !== contentBefore) {
-      invalidateOwnedRun(renderer, revision, after);
-      throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
-    }
-    if (!placementSnapshotIsCurrent(placement, after) || !after.pointCloudDeviationComputed) {
-      invalidateOwnedRun(renderer, revision, after);
-      throw new NativeDeviationError('deviationPanel.positionsChangedError');
-    }
-    return { result, read, revision, durationMs: performance.now() - t0, stamp, placement };
   };
 
   return options?.admit ? options.admit(runAdmitted) : (runAdmitted() as Promise<R>);

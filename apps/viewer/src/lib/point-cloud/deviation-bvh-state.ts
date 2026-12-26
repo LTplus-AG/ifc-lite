@@ -94,12 +94,39 @@ export const activeDeviationBvh = new WeakMap<object, ActiveDeviationBvh>();
 
 /** Monotonic dispatch sequence per renderer: raised before every GPU dispatch that mutates BVH/deviation buffers. */
 const latestDispatchSeq = new WeakMap<object, number>();
+const inFlightDispatches = new WeakMap<object, { count: number; promise: Promise<void>; resolve: () => void }>();
 let nextDispatchSeq = 1;
 
-export function claimDeviationDispatchSeq(renderer: object): number {
+export function beginDeviationDispatch(renderer: object): { seq: number; finish: () => void } {
   const seq = nextDispatchSeq++;
   latestDispatchSeq.set(renderer, seq);
-  return seq;
+  let entry = inFlightDispatches.get(renderer);
+  if (!entry) {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => { resolve = r; });
+    entry = { count: 0, promise, resolve };
+    inFlightDispatches.set(renderer, entry);
+  }
+  entry.count += 1;
+  let done = false;
+  return {
+    seq,
+    finish: () => {
+      if (done) return;
+      done = true;
+      const current = inFlightDispatches.get(renderer);
+      if (!current) return;
+      current.count -= 1;
+      if (current.count <= 0) {
+        inFlightDispatches.delete(renderer);
+        current.resolve();
+      }
+    },
+  };
+}
+
+export function activeDeviationDispatch(renderer: object): Promise<void> | undefined {
+  return inFlightDispatches.get(renderer)?.promise;
 }
 
 export function isLatestDeviationDispatch(renderer: object, seq: number): boolean {

@@ -1356,3 +1356,121 @@ it('#14770 deleting an element while GPU recomputes invalidates stale colours wh
   assert.equal(state().pointCloudColorMode, 'deviation', 'newer completed run 3 keeps deviation colour mode');
   assert.equal(state().pointCloudDeviationRevision, rev3, 'newer completed run 3 revision is unchanged');
 });
+
+it('#14770 COPC tiles appended or removed during a deviation Recompute stay in deviation mode and are coloured after Recompute settles', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  let holdGpu = false;
+  let gpuEntered = false;
+  let releaseGpu = () => {};
+  const residentTiles = new Set<string>(['base']);
+  const coveredPerCompute: Array<string[]> = [];
+
+  const baseHarness = installDeviationRenderer(scene, {
+    onBeforeCompute: () => {
+      coveredPerCompute.push([...residentTiles].sort());
+    },
+    delayCompute: () => {
+      if (!holdGpu) return Promise.resolve();
+      gpuEntered = true;
+      return new Promise<void>((resolve) => { releaseGpu = resolve; });
+    },
+  });
+  const renderer = {
+    ...baseHarness.renderer,
+    appendPointCloudChunk(_handle: unknown, _chunk: unknown, key?: string) {
+      if (key) residentTiles.add(key);
+    },
+    removePointCloudChunk(_handle: unknown, key?: string) {
+      if (key) residentTiles.delete(key);
+      return 1;
+    },
+  } as unknown as Renderer;
+
+  const sink = createCopcLodSink({ renderer, handle: { id: 1 } });
+  const nodeOf = (id: string) => ({ id, entry: { key: { d: 3, x: 0, y: 0, z: 0 } } }) as unknown as CopcLodNode;
+  const chunk = { positions: new Float32Array(3), normalState: 'absent' as const, pointCount: 1, bbox: { min: [0, 0, 0] as [number, number, number], max: [0, 0, 0] as [number, number, number] } };
+
+  // Initial deviation run over 'base'.
+  await computeNativeDeviation(renderer, 1.0);
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+  assert.deepEqual(coveredPerCompute.at(-1), ['base']);
+
+  // 1. Single tile arrives and settles during a Recompute: must not flash RGB, and must be coloured after Recompute settles.
+  holdGpu = true;
+  gpuEntered = false;
+  const recompute1 = computeNativeDeviation(renderer, 1.0);
+  for (let i = 0; i < 50 && !gpuEntered; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(gpuEntered, 'recompute 1 entered GPU');
+
+  sink.append(nodeOf('tile-1'), chunk);
+  sink.passSettled();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(state().pointCloudDeviationComputed, true, 'tile settling during Recompute must not flip computed to false');
+  assert.equal(state().pointCloudColorMode, 'deviation', 'tile settling during Recompute must not jump colours to rgb');
+
+  holdGpu = false;
+  releaseGpu();
+  const out1 = await recompute1;
+  for (let i = 0; i < 40 && state().pointCloudDeviationRevision === out1.revision; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+  assert.equal(state().pointCloudDeviationRevision, out1.revision + 1, 'deferred LOD refresh bumped revision after Recompute');
+  assert.deepEqual(coveredPerCompute.at(-1), ['base', 'tile-1'], 'new tile-1 is coloured without any further load');
+
+  // 2. Two tiles arrive during the same Recompute run: both are coloured after Recompute settles.
+  const uploadsBefore2 = baseHarness.bvhUploads;
+  holdGpu = true;
+  gpuEntered = false;
+  const recompute2 = computeNativeDeviation(renderer, 1.0);
+  for (let i = 0; i < 50 && !gpuEntered; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(gpuEntered, 'recompute 2 entered GPU');
+
+  sink.append(nodeOf('tile-2a'), chunk);
+  sink.passSettled();
+  sink.append(nodeOf('tile-2b'), chunk);
+  sink.passSettled();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+
+  holdGpu = false;
+  releaseGpu();
+  const out2 = await recompute2;
+  for (let i = 0; i < 40 && state().pointCloudDeviationRevision === out2.revision; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+  assert.ok(state().pointCloudDeviationRevision > out2.revision, 'refresh ran after Recompute 2');
+  assert.deepEqual(coveredPerCompute.at(-1), ['base', 'tile-1', 'tile-2a', 'tile-2b'], 'both tiles arriving mid-Recompute are coloured');
+  assert.equal(baseHarness.bvhUploads, uploadsBefore2, 'refresh reused cached BVH');
+
+  // 3. A tile is removed during a Recompute run: refresh runs afterwards over the post-removal tile set.
+  holdGpu = true;
+  gpuEntered = false;
+  const recompute3 = computeNativeDeviation(renderer, 1.0);
+  for (let i = 0; i < 50 && !gpuEntered; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(gpuEntered, 'recompute 3 entered GPU');
+
+  sink.remove(nodeOf('tile-1'));
+  sink.passSettled();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+
+  holdGpu = false;
+  releaseGpu();
+  const out3 = await recompute3;
+  for (let i = 0; i < 40 && state().pointCloudDeviationRevision === out3.revision; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+  assert.equal(state().pointCloudDeviationRevision, out3.revision + 1, 'post-removal refresh bumped revision');
+  assert.deepEqual(coveredPerCompute.at(-1), ['base', 'tile-2a', 'tile-2b'], 'removed tile-1 is excluded from post-Recompute refresh');
+});

@@ -397,4 +397,56 @@ describe('cold-boot analytical visibility, physical-object counts, and .lazy bri
       }
     }
   });
+
+  it('hydrating mutationSlice.lazy after loading an unedited model keeps mutationVersion at 0 (#15338)', async () => {
+    const { createStore } = await import('zustand/vanilla');
+    const { clashReportRevision } = await import('@/lib/clash/saved-report-revision');
+    const lazySlice = await importOptionalLazy<{
+      createMutationSlice: typeof import('@/store/slices/mutationSlice.js').createMutationSlice;
+      ensureMutationAuthoringRuntime: () => Promise<void>;
+    }>('../../store/slices/mutationSlice.lazy.js');
+    if (!lazySlice) return;
+
+    const loaded = { ...fixtureModel('m1', { idOffset: 0 }), name: 'building.ifc', sourceContentHash: 'sha256:same' };
+    const uneditedStore = createStore<Record<string, unknown>>()((set, get, api) => ({
+      models: new Map([['m1', loaded]]),
+      ifcDataStore: loaded.ifcDataStore ?? null,
+      ...lazySlice.createMutationSlice(set as never, get as never, api as never),
+    }));
+
+    const editedView = new MutablePropertyView(null, 'm1');
+    editedView.setAttribute(10, 'Name', 'Edited Wall');
+    const editedStore = createStore<Record<string, unknown>>()((set, get, api) => ({
+      models: new Map([['m1', loaded]]),
+      ifcDataStore: loaded.ifcDataStore ?? null,
+      ...lazySlice.createMutationSlice(set as never, get as never, api as never),
+      mutationViews: new Map([['m1', editedView]]),
+    }));
+
+    await lazySlice.ensureMutationAuthoringRuntime();
+
+    assert.equal(
+      uneditedStore.getState().mutationVersion,
+      0,
+      'hydrating the authoring runtime on an unedited loaded model must not bump mutationVersion',
+    );
+    const report = {
+      models: [{ id: 'm1', name: 'building.ifc', sourceContentHash: 'sha256:same' }],
+      run: {
+        settings: { tolerance: 0.002, excludeVoidsAndHosts: true },
+        rules: [],
+        mutationRevision: uneditedStore.getState().mutationVersion as number,
+      },
+    };
+    assert.equal(
+      clashReportRevision(report, [loaded], uneditedStore.getState().mutationVersion as number),
+      'same',
+      'saved clash report recorded after lazy runtime hydration on an unedited model must verify as same revision',
+    );
+    assert.equal(
+      editedStore.getState().mutationVersion,
+      1,
+      'hydrating when a registered mutation view has pending changes must still bump mutationVersion to invalidate memos',
+    );
+  });
 });

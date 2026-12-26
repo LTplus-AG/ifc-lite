@@ -61,6 +61,14 @@ function dropChangeSetIds(
   return next ? { changeSets: next } : {};
 }
 
+function hasPendingOverlayState(current: ViewerState): boolean {
+  if (current.georefMutations.size > 0 || current.dirtyModels.size > 0 || current.mutationVersion > 0) return true;
+  for (const view of current.mutationViews.values()) {
+    if (view.hasPendingChanges()) return true;
+  }
+  return false;
+}
+
 function hydrateBinding(mod: MutationModule, binding: StoreBinding): void {
   const {
     mutationViews: _mv, storeEditors: _se, removedNewEntities: _rne, removedMeshes: _rm,
@@ -69,8 +77,10 @@ function hydrateBinding(mod: MutationModule, binding: StoreBinding): void {
     mutationVersion: _ver, georefMutations: _gm, ...actions
   } = mod.createMutationSlice(binding.set, binding.get, binding.api);
   const current = binding.get();
-  const hasLoadedModel = (current.models?.size ?? 0) > 0 || Boolean(current.ifcDataStore) || current.mutationViews.size > 0;
-  binding.set(hasLoadedModel && !binding.bridgeVersionBumped
+  // Only bump mutationVersion when pending overlay state exists; bumping on an
+  // unedited model corrupts mutationRevision (0 -> 1) and falsely marks saved
+  // clash reports / comparisons as unverified (#15338).
+  binding.set(hasPendingOverlayState(current) && !binding.bridgeVersionBumped
     ? { ...actions, mutationVersion: current.mutationVersion + 1 }
     : actions);
 }
@@ -118,7 +128,7 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
   if (!isMutationRuntimeBridgeLoaded()) {
     onMutationRuntimeBridgeHydrated(() => {
       const current = get();
-      if ((current.models?.size ?? 0) > 0 || Boolean(current.ifcDataStore) || current.mutationViews.size > 0) {
+      if (hasPendingOverlayState(current)) {
         binding.bridgeVersionBumped = true;
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       }

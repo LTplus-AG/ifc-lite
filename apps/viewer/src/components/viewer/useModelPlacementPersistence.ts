@@ -112,6 +112,7 @@ export function useModelPlacementPersistence(): void {
         // In the frame of now, a place without a heading may be saved for it: that one needs no shapes.
         if (lastFrameKey.current !== foundIn && savedWithoutHeading(id)) { if (replaceWaiting()) restore(); return; }
         const failed = asOpened('failed');
+        loading.current.delete(id); // looked up again within the commit that was taken back
         if (replaceWaiting(failed)) automatic.current.set(id, failed);
         if (error instanceof StoredModelChangeRefused && error.reason === 'closed') return;
         console.warn('[Reposition] The shapes of a model with a saved heading were not read:', error);
@@ -183,7 +184,10 @@ export function useModelPlacementPersistence(): void {
         const turned = [...restored].filter(([, { rotation }]) => !isZeroRotation(rotation));
         if (inCommit || turned.length === 0) throw error;
         // The models stand as they were opened, and what is saved for them stays saved. The others only move.
-        for (const [id] of turned) restored.set(id, asOpened('failed'));
+        for (const [id] of turned) {
+          restored.set(id, asOpened('failed'));
+          loading.current.delete(id); // the end of its load would make this an ordinary place, which is saved
+        }
         void apply();
         console.warn('[Reposition] A saved heading was not applied:', error);
         toast.error(translate('notices.placement.notRestored'));

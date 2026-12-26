@@ -146,6 +146,26 @@ for (const [how, opening] of [['reopened', reopen], ['first opened', firstOpenin
     assert.deepEqual(await shapes(), turned, 'the next opening applies it');
   });
 }
+
+for (const end of ['complete', 'error'] as const) {
+  it(`#14787 a saved heading that memory did not suffice for while the model was loading is still saved after a move (load ends: ${end})`, async () => {
+    const turned = await saveHeading();
+    await open(firstOpening);
+    act(() => state().updateModel(MODEL, { loadState: 'streaming-geometry' }));
+    await withoutMemoryToTurn(async () => { identify(); });
+    const unread = () => placementFor(state().modelPlacement, MODEL).unread;
+    assert.deepEqual([heading(), unread()], [0, 'failed']);
+    act(() => state().updateModel(MODEL, { loadState: end }));
+    assert.deepEqual([heading(), unread()], [0, 'failed'], 'the end of the load does not make it an ordinary place');
+    act(() => { state().openReposition([MODEL]); state().previewModelTranslation([5, 0, 0]); state().applyModelTranslation(); });
+    assert.deepEqual(placementFor(state().modelPlacement, MODEL).translation, [5, 0, 0]);
+    assert.equal(savedHeading(), QUARTER.angle);
+    await open(firstOpening);
+    identify();
+    await settled(() => heading() === QUARTER.angle);
+    assert.deepEqual(await shapes(), turned, 'the next opening applies it');
+  });
+}
 const heldBack = () => getToasts().find(({ message }) => message === t('modelLoad.savedPositionHeldBack', { model: 'house' }));
 /** What is left in the browser when the tab is lost while the saved heading is applied. */
 async function loseTab(): Promise<string> {

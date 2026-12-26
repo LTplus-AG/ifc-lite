@@ -1199,6 +1199,16 @@ Both used to copy, freeze and measure every stored row and then trim the excess 
 
 Lesson: once #9855 holds the store's panel work behind the window, the after-load jobs most likely no longer start before interactive on a reopen. This was not traced on this build. Size a change of start order from a trace of the current main, not from a trace taken before the change it builds on landed. Uncapped floors on Pop (8-25%) cannot decide a 5-10% effect; time such changes capped.
 
+## Reopening a downloaded model (#15259)
+
+Keep the modification date unknown when a download becomes a File. Using
+the time of the download discarded the stored model on every repeat open.
+Verifying the full source before display still beat parsing and meshing
+again on a cacheable IFC. A matching sample alone can miss a same-length
+edit, and a later load can cancel background correction. The streamed index
+only has samples. Give each undated File its own folder so another tab can
+scan a fresh download while the original remains open.
+
 ## Cache-hit chunk decode on the workers (#9925) and lazy relationship maps (#9932, closed)
 
 **Rejected: decoding a cache hit's geometry chunks on the cache workers (#9925) makes the Holter snapshot reopen ~60 ms slower, not faster.**
@@ -9487,12 +9497,3 @@ The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot
 **Rejected:** actions on a prototype. The gain is the same, but about 18 places in the viewer spread the whole state and some call an action on the copy, which type checks and then fails at run time. A `Proxy` that hides the split makes a write cheaper still, but every read of the state and every spread dearer.
 
 **Open:** with the whole layout mounted, most of what is left of one write is its subscribers' selectors, not the copy.
-
-## Reopening a downloaded model (#15259)
-
-Keep the modification date unknown when a download becomes a File. Using
-the time of the download discarded the stored model on every repeat open.
-Verifying the full source before display still beat parsing and meshing
-again on a cacheable IFC. A matching sample alone can miss a same-length
-edit, and a later load can cancel background correction. The streamed index
-only has samples, so a new undated file needs a fresh scan.

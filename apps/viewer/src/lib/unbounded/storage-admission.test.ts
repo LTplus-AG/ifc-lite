@@ -6,9 +6,12 @@
 
 import '../../test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { afterEach, it, mock } from 'node:test';
+import { afterEach, it, mock, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { File as NativeFile } from 'node:buffer';
+import { Blob as NativeBlob, File as NativeFile } from 'node:buffer';
+import { FolderOpfs } from '../../test/folder-opfs.js';
+import { createViewerOpenModel } from '../flow/open-model.js';
+import { STRIPE_SAMPLE_BYTES } from './unbounded-stripe-hash.js';
 import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { __resetStaleDeploymentForTests } from '../stale-deployment.js';
 import { noteOpenedHere, openHere } from './opfs-folder-owner.js';
@@ -39,23 +42,65 @@ const room = (quota: number, usage = 0) => Object.defineProperty(navigator, 'sto
 const admit = (client: OpfsStorageClient, file: File) => admitStorage(client, file, new AbortController().signal);
 const reasonOf = (error: unknown) => (error instanceof UnboundedPreAdmissionError ? error.storage?.reason : String(error));
 
-it('#15259 streamed downloads rescan even if a stored index matches every sample', async t => {
+function useNativeFiles(t: TestContext) {
+  const prior = { File, Blob };
+  Object.assign(globalThis, { File: NativeFile, Blob: NativeBlob }); // happy-dom replaces a zero date with now
+  t.after(() => { Object.assign(globalThis, prior); });
+}
+
+// Use the Flow download entry point, which hands the loader a downloadedModelFile.
+async function download(bytes: Uint8Array<ArrayBuffer>): Promise<File> {
+  const files: File[] = [];
+  await createViewerOpenModel(async file => { files.push(file); return 'loaded'; })(bytes, 'streamed.ifc');
+  return files[0];
+}
+
+for (const kind of ['dated', 'identical download', 'changed download'] as const) {
+  it(`#15259 a second tab can open its own streamed file (${kind})`, async t => {
+    room(80 * GIB);
+    useNativeFiles(t);
+    const bytes = new Uint8Array(2 * STRIPE_SAMPLE_BYTES + 1);
+    const first = kind === 'dated' ? new File([bytes], 'streamed.ifc', { lastModified: 1 }) : await download(bytes);
+    if (kind === 'changed download') bytes[STRIPE_SAMPLE_BYTES] = 1; // the only byte outside the key samples
+    const second = kind === 'dated' ? new File([bytes], first.name, { lastModified: 2 }) : await download(bytes);
+    const opfs = new FolderOpfs(), other = new MemoryStorageWorker(opfs);
+    t.after(() => other.terminate());
+    const key = await streamingFileKey(first);
+    // A client would register the first open in this tab, hiding the cross-tab conflict.
+    await new Promise<void>((resolve, reject) => {
+      other.onmessage = ({ data }) => {
+        if (data.id === 1) {
+          if (data.ok) resolve();
+          else reject(new Error(data.error));
+        }
+      };
+      other.postMessage({ id: 1, kind: 'beginCold', key, requiredBytes: 0 }, []);
+    });
+    const client = open(new MemoryStorageWorker(opfs));
+    assert.ok(await client.isInUse(key), 'the first worker holds the original folder');
+    const admission = await admit(client, second).catch(reasonOf);
+    assert.notEqual(admission, 'already-open', 'the other tab owns a different file');
+    assert.ok(admission && typeof admission !== 'string', String(admission));
+    assert.equal((await admission.open()).hit, false);
+    await client.beginCold(admission.fingerprint);
+    assert.deepEqual(opfs.keys(), [key, admission.fingerprint].sort());
+  });
+}
+
+it('#15259 the same undated File can reuse its own completed scan', async t => {
   room(80 * GIB);
-  const prior = globalThis.File;
-  Reflect.set(globalThis, 'File', NativeFile); // happy-dom substitutes Date.now() for zero
-  t.after(() => { Reflect.set(globalThis, 'File', prior); });
+  useNativeFiles(t);
   const opfs = new MemoryOpfs(), client = open(new MemoryStorageWorker(opfs));
-  const file = new File([new Uint8Array(STREAMED.fileSize)], 'streamed.ifc', { lastModified: 0 });
+  const file = await download(new Uint8Array(STREAMED.fileSize));
+  assert.equal(file.lastModified, 0);
   const key = await streamingFileKey(file);
   await indexStreamed(client, 1, key);
   await client.close();
   const manifest = JSON.parse(new TextDecoder().decode(opfs.files.get('manifest.json')));
   opfs.files.set('manifest.json', new TextEncoder().encode(JSON.stringify({ ...manifest, fingerprint: key, lastModified: 0 })));
-  const reader = open(new MemoryStorageWorker(opfs));
-  assert.equal((await reader.checkWarm(key, file.size, 0)).hit, true, 'the stored index is readable');
-  await reader.close();
   const admission = await admit(open(new MemoryStorageWorker(opfs)), file);
-  assert.equal((await admission.open()).hit, false);
+  assert.equal(admission.fingerprint, key);
+  assert.equal((await admission.open()).hit, true);
 });
 
 for (const taken of [false, true]) {

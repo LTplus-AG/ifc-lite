@@ -15,6 +15,7 @@ import { keepsFlatMeshesStored } from '@/lib/geometry-backing/stored-flat-meshes
 import { StoredModelChangeRefused, withStoredModelsInMemory } from '@/lib/geometry-backing/stored-model-residency';
 import { subscribeModelLoadEnded } from '@/hooks/modelLoadEnd';
 import { subscribeUnsavedPlacementNotice } from './unsavedPlacementNotice';
+import { isTurningModels } from './useModelRotationSync';
 
 /** Whether `now` is `then` with its pivot in a workspace frame that moved, which no command does (`rebasePlacementPivots`). */
 function onlyRebased(then: ModelPlacement, now: ModelPlacement, state: PlacementState, previous: PlacementState): boolean {
@@ -250,6 +251,7 @@ export function useModelPlacementPersistence(subscribeTurns: () => () => void = 
     // state in between, a heading set by the user would look like one that only followed its frame.
     let seen = useViewerStore.getState();
     const stopSaving = useViewerStore.subscribe(() => {
+      if (isTurningModels()) return; // heard of again once they are turned
       const state = useViewerStore.getState(), previous = seen, readOtherwise = readElsewhere;
       seen = state;
       if (restoring.current) return;

@@ -27,6 +27,8 @@ import { syncInstanceFrames } from '@/lib/geo/instance-alignment';
  * for `queryByBounds` / `raycast` / `queryFrustum` (#2013).
  */
 let reconciling = false;
+/** Whether the shapes are being turned right now. That writes to the store as well, and it can still fail and be taken back. */
+export const isTurningModels = (): boolean => reconciling;
 /** Depth of {@link withModelRotationsUnbaked} passes in flight. */
 let suspended = 0;
 

@@ -237,6 +237,20 @@ it('#14787 an edit made while a turn waits does not refuse it', async () => {
   } finally { useViewerStore.setState({ editEnabled: false, undoStacks: new Map(), redoStacks: new Map() }); }
 });
 
+it('#14787 an edit that is previewed and put back while a turn waits does not refuse it', async () => {
+  try {
+    HISTORIES['an edit of another model'].make();
+    state().undo('other');
+    const redoable = state().redoStacks, read = holdReads(MODEL), turning = turn();
+    HISTORIES['an edit of another model'].make();
+    state().undo('other');
+    useViewerStore.setState({ redoStacks: redoable }); // as `revertStoreyPreview` and a failed transaction do it
+    read.release();
+    await turning;
+    assert.equal(at()[1], QUARTER.angle);
+  } finally { useViewerStore.setState({ editEnabled: false, undoStacks: new Map(), redoStacks: new Map() }); }
+});
+
 it('#14787 undo with nothing to undo leaves the waiting turn alone', async () => {
   const read = holdReads(MODEL), turning = turn();
   state().undoModelTranslation();

@@ -181,16 +181,21 @@ async function inTheApp(run: () => Promise<void>): Promise<void> {
 }
 const applyTurn = async (rotation = QUARTER) => { await act(async () => { await state().setModelRotation([MODEL], rotation); }); };
 
-it('#14787 a turn that memory does not suffice for is not saved, and is not there at the next opening', () => inTheApp(async () => {
+for (const queued of [false, true]) it(`#14787 a turn that memory does not suffice for is not saved, and is not there at the next opening${queued ? ', also with a moved element that is not drawn yet' : ''}`, () => inTheApp(async () => {
   await open(firstOpening);
   identify();
   const unturned = await shapes();
+  if (queued) {
+    const mesh = modelNamed(MODEL).geometryResult?.meshes[0];
+    assert.ok(mesh);
+    act(() => state().setPendingMeshTranslations(new Map([[mesh.expressId, [0, 0, 1]]]), { modelId: MODEL, move: [0, 0, 1] })); // the turn writes it to the store first
+  }
   await withoutMemoryToTurn(() => assert.rejects(applyTurn(), RangeError));
   assert.deepEqual([heading(), savedHeading()], [0, undefined]);
   await open(firstOpening);
   identify();
   assert.equal(heading(), 0);
-  assert.deepEqual(await shapes(), unturned);
+  if (!queued) assert.deepEqual(await shapes(), unturned);
   await applyTurn();
   assert.equal(savedHeading(), QUARTER.angle, 'one that is carried out is saved');
 }));

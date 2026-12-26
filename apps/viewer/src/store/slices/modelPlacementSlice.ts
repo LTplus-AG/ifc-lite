@@ -119,7 +119,7 @@ function commitTurn(
     else if (placementFrameKey(state) !== frame || pendingMoveOtherThan(asked.modelPlacement.preview, state)) throw placementMovedMeanwhile();
     return next(state, waited);
   };
-  const overtaken = new AbortController(), turn: WaitingTurn = { asked, ids: new Set(ids), replaces, overtaken };
+  const overtaken = new AbortController(), turn: WaitingTurn = { ids: new Set(ids), replaces, overtaken };
   const signal = guard?.signal ? AbortSignal.any([guard.signal, overtaken.signal]) : overtaken.signal;
   const done = withStoredModelsInMemory(api, { modelIds: turn.ids, rewrites: turned, guard: { ...guard, signal }, check: () => { compute(); }, commit: () => {
     const state = api.getState();
@@ -128,14 +128,11 @@ function commitTurn(
   } });
   if (!done) return undefined;
   waiting.add(turn);
-  const unwatch = api.subscribe(() => { const now = api.getState(); overtake(waiting, (one) => replayedSince(one.asked, now), replayedMeanwhile); });
-  return done.finally(() => { waiting.delete(turn); unwatch(); });
+  return done.finally(() => { waiting.delete(turn); });
 }
 
 /** A command that waits for the shapes of a reopened model. */
 interface WaitingTurn {
-  /** The state it was asked for in. */
-  asked: ViewerState;
   ids: ReadonlySet<string>;
   /** It sets the whole place of its models, so it would wipe a move made while it waits. */
   replaces: boolean;
@@ -144,10 +141,10 @@ interface WaitingTurn {
   refused?: Error;
 }
 /** Refuse the waiting commands that would undo what the user did since. Call directly before that is carried out. */
-function overtake(waiting: ReadonlySet<WaitingTurn>, by: (turn: WaitingTurn) => boolean, reason = placementMovedMeanwhile): void {
+function overtake(waiting: ReadonlySet<WaitingTurn>, by: (turn: WaitingTurn) => boolean): void {
   const turns = [...waiting].filter(by);
   // All before the first is taken out: that lets the next one in the queue commit at once.
-  for (const turn of turns) turn.refused = reason();
+  for (const turn of turns) turn.refused = placementMovedMeanwhile();
   for (const turn of turns) turn.overtaken.abort(turn.refused);
 }
 /** Those that would wipe a move, or a lock, of one of `ids`. */
@@ -161,7 +158,8 @@ function pendingMoveOtherThan(asked: PlacementState['preview'], { modelPlacement
 }
 /**
  * Whether the user took back or did again a command of any kind since `then`: an edit, a reference or a move. The command
- * that waited would come on top of that as a new one, and clear what can be redone.
+ * that waited would come on top of that as a new one, and clear what can be redone. Asked when it is about to be carried
+ * out: a preview that is put back uses Undo as well, and restores the rest at once.
  */
 function replayedSince(then: ViewerState, now: ViewerState): boolean {
   if (then.redoStacks === now.redoStacks && then.referenceRedo === now.referenceRedo && then.modelPlacement.redo === now.modelPlacement.redo) return false;

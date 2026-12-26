@@ -100,3 +100,17 @@ export function effectiveCandidateIds(
   }
   return out;
 }
+
+/**
+ * Up to `cap` live entity ids to sample. Prefers the supplied on-demand map
+ * keys, then spreads the sample over the effective model when that map is
+ * absent. Creations remain candidates in either case.
+ */
+export function cappedKeys(
+  map: ReadonlyMap<number, unknown> | undefined,
+  store: IfcDataStore,
+  view: MutablePropertyView | null | undefined,
+  cap: number,
+): number[] {
+  return effectiveCandidateIds(store, view, map && map.size > 0 ? map.keys() : undefined, cap);
+}

@@ -66,7 +66,7 @@ export function writtenRelationLine(ctx: PropertySetContext, relId: number): str
 }
 
 /** What a relation's line names, or `null` when it names no set. */
-function readRelation(line: string | null): DefinedRelation | null {
+export function readRelation(line: string | null): DefinedRelation | null {
   if (line === null) return null;
   // The 5th argument is the list of related objects, the 6th nearly always one
   // set. No `(` in the class: the list must not open inside the match, or it

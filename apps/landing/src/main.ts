@@ -175,6 +175,7 @@ async function open(): Promise<void> {
       waiting.end();
       setWorld('live');
       read(state);
+      block.drawnAs(state.mode);
       sheets.frame(state);
       address?.at(state.stop);
       if (lost.has(state.stop)) void meet(state.stop);

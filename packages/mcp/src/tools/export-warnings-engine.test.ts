@@ -34,6 +34,17 @@ vi.mock('@ifc-lite/export', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@ifc-lite/export')>()),
   exportRustArtifact: () => FILE_BYTES,
   exportEnergyArtifact: async () => ({ text: '{}', warnings: [ENGINE_WARNING] }),
+  exportUsdzFromIfc: async () => ({
+    bytes: FILE_BYTES,
+    stageName: 'scene.usda',
+    units: 'centimeters',
+    metersPerUnit: 0.01,
+    upAxis: 'Y',
+    meshCount: 1,
+    textureCount: 0,
+    entryCount: 1,
+    warnings: [ENGINE_WARNING],
+  }),
   countGlbMeshes: () => 1, countObjVertices: () => 1, countJsonldNodes: () => 1, countUsdMeshes: () => 1,
   generateLod0: async () => ({ elements: [{}] }),
   generateLod1: async () => ({ glb: FILE_BYTES, meta: { status: 'ok', failedElements: [] } }),
@@ -79,7 +90,7 @@ const TOOLS: [string, Record<string, unknown>, string[]][] = [
     .map((name): [string, Record<string, unknown>, string[]] => [name, {}, []]),
   ['model_lod', { level: 0 }, []],
   ['model_lod', { level: 1 }, []],
-  ...['export_3dm', 'export_cityjson', 'export_cityjsonseq', 'export_hbjson', 'export_dfjson']
+  ...['export_3dm', 'export_cityjson', 'export_cityjsonseq', 'export_hbjson', 'export_dfjson', 'export_usdz']
     .map((name): [string, Record<string, unknown>, string[]] => [name, {}, [ENGINE_WARNING]]),
 ];
 

@@ -42,7 +42,8 @@ import {
 } from '../filter/filter-rules.js';
 import type { FilterGroup } from '../filter/filter-groups.js';
 import type { FilteredElement } from '../filter/filter-evaluate.js';
-import { readSubject, type ReadSubjectContext, type SubjectValue } from '../filter/read-subject.js';
+import { readSubjectWithCache, type ReadSubjectContext, type SubjectValue } from '../filter/read-subject.js';
+import type { RunCache } from './run-cache.js';
 import { toSiValues } from '../filter/subject-match.js';
 import { memberPathLabel } from '../filter/subject-read-options.js';
 import {
@@ -175,11 +176,11 @@ function isElementRule(rule: FilterRule): rule is ElementRule {
   }
 }
 
-function checkFilterRule(rule: ElementRule, ctx: ReadSubjectContext, opts: ValidationOpts): RuleOutcome {
+function checkFilterRule(rule: ElementRule, ctx: ReadSubjectContext, opts: ValidationOpts, runCache?: RunCache, knownIfcType?: string): RuleOutcome {
   // `valueUnit: 'si'` (#5225): compare SI values, the same reading search uses.
   const subject = (rule.kind === 'property' || rule.kind === 'quantity') && rule.valueUnit === 'si'
-    ? toSiValues(readSubject(rule, ctx), rule)
-    : readSubject(rule, ctx);
+    ? toSiValues(readSubjectWithCache(rule, ctx, runCache, knownIfcType), rule)
+    : readSubjectWithCache(rule, ctx, runCache, knownIfcType);
   const facetType = checkKindOf(rule.kind);
   const label = subjectLabel(rule);
   const actual = actualOf(subject);
@@ -310,9 +311,9 @@ function foldBetweenPairs(rules: readonly ElementRule[]): CheckItem[] {
   return out;
 }
 
-function evaluateBetween(pair: BetweenPair, ctx: ReadSubjectContext, opts: ValidationOpts): RuleOutcome {
-  const low = checkFilterRule(pair.low, ctx, opts);
-  const high = checkFilterRule(pair.high, ctx, opts);
+function evaluateBetween(pair: BetweenPair, ctx: ReadSubjectContext, opts: ValidationOpts, runCache?: RunCache, knownIfcType?: string): RuleOutcome {
+  const low = checkFilterRule(pair.low, ctx, opts, runCache, knownIfcType);
+  const high = checkFilterRule(pair.high, ctx, opts, runCache, knownIfcType);
   const passed = low.passed && high.passed;
   const label = subjectLabel(pair.low);
   const lowVal = 'value' in pair.low ? pair.low.value : '';
@@ -330,7 +331,7 @@ function evaluateBetween(pair: BetweenPair, ctx: ReadSubjectContext, opts: Valid
 
 interface GroupOutcome { passed: boolean; failingCount: number; representative: RuleOutcome }
 
-function evaluateGroup(group: FilterGroup, ctx: ReadSubjectContext, opts: ValidationOpts): GroupOutcome {
+function evaluateGroup(group: FilterGroup, ctx: ReadSubjectContext, opts: ValidationOpts, runCache?: RunCache, knownIfcType?: string): GroupOutcome {
   const elementRules = group.rules.filter(isElementRule);
   if (elementRules.length !== group.rules.length) {
     throw new Error(`rule-engine: applicability-only rule kind used in an element requirement (group has ${group.rules.length - elementRules.length} such rule(s))`);
@@ -342,7 +343,7 @@ function evaluateGroup(group: FilterGroup, ctx: ReadSubjectContext, opts: Valida
   // silently require BOTH, changing what the group matches (review finding).
   const items = group.combinator === 'AND' ? foldBetweenPairs(elementRules) : elementRules;
   const outcomes = items.map((item) =>
-    'kind' in item && item.kind === 'between' ? evaluateBetween(item, ctx, opts) : checkFilterRule(item, ctx, opts),
+    'kind' in item && item.kind === 'between' ? evaluateBetween(item, ctx, opts, runCache, knownIfcType) : checkFilterRule(item, ctx, opts, runCache, knownIfcType),
   );
   if (outcomes.length === 0) return { passed: false, failingCount: 0, representative: { passed: false, actual: '', expected: '', facetType: 'attribute', checkedDescription: 'empty group' } };
   const passed = combineRuleResults(group.combinator, outcomes.map((o) => o.passed));
@@ -365,9 +366,10 @@ export function checkElementForEntity(
   el: FilteredElement,
   store: IfcDataStore,
   opts: ValidationOpts,
+  runCache?: RunCache,
 ): EntityResult {
   const ctx: ReadSubjectContext = { store, expressId: el.expressId };
-  const groupOutcomes = block.groups.map((g) => evaluateGroup(g, ctx, opts));
+  const groupOutcomes = block.groups.map((g) => evaluateGroup(g, ctx, opts, runCache, el.ifcType));
   const passedGroup = groupOutcomes.find((g) => g.passed);
   const chosen = passedGroup
     ?? groupOutcomes.reduce((best, g) => (g.failingCount < best.failingCount ? g : best), groupOutcomes[0]);

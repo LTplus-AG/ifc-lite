@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Taking the outermost CPU limit, as libuv does, must fail the nested-limit test (#15207).",
+  "key": "scripts/lib/vitest-workers.mjs",
+  "mutation": "tests/evidence/vitest-nested-cpu-limit-15207/outermost-limit.oracle.patch",
+  "test": "scripts/lib/vitest-workers.test.mjs"
+}

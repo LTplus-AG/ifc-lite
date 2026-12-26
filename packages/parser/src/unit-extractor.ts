@@ -301,7 +301,8 @@ function resolveLengthUnitForProjectId(
  * rescale a millimetre-authored value owned by such a project by 1000x
  * instead of taking the file-wide answer, the same safe-miss direction
  * {@link extractLengthUnitScale} already documents for every other ambiguous
- * case.
+ * case. A `LENGTHUNIT` that is declared but unreadable is not absence: the
+ * other project's unit is not its unit either.
  */
 export function resolveEntityLengthUnitScale(
   source: Uint8Array | IfcSourceBytes,
@@ -312,9 +313,8 @@ export function resolveEntityLengthUnitScale(
   const ownerId = resolveOwningIfcProjectId(entityIndex, relationships, expressId);
   if (ownerId === undefined) return extractLengthUnitScale(source, entityIndex);
 
-  const declaresLengthUnit = extractProjectUnits(source, entityIndex, ownerId)
-    .resolvedForUnitType('LENGTHUNIT') !== undefined;
-  return declaresLengthUnit
+  const units = extractProjectUnits(source, entityIndex, ownerId);
+  return units.resolvedForUnitType('LENGTHUNIT') !== undefined || units.isUnreadable('LENGTHUNIT')
     ? extractLengthUnitScale(source, entityIndex, ownerId)
     : extractLengthUnitScale(source, entityIndex);
 }

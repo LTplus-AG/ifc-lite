@@ -321,6 +321,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     typeOwnedQuantityIdsByEntity: new Map(),
     addedTypeOwnedQuantityIds: new Map(),
     typeOwnedPsetNamesByEntity: new Map<number, Set<string>>(),
+    retainedEmptyTypePsets: new Map<number, Set<number>>(),
     typeOwnedPsetIdsByEntity: new Map<number, number[]>(),
     rewrittenEntityIds: new Set<number>(),
     rewrittenEntityLines: new Map<number, string>(),
@@ -330,6 +331,8 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
 
     // Track property set IDs and relationship IDs to skip
     skipPropertySetIds: new Set<number>(),
+    sourceMembersOfWithheldSets: new Set<number>(),
+    membersRetainedForOmittedOwners: new Set<number>(),
     skipRelationshipIds: new Set<number>(),
     relationSplits: new Map(),
     anchoredQuantityRels: { positions: new Map(), pending: [] },
@@ -338,6 +341,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     // assembly, which is why they are pass state and not phase locals.
     newGeorefLines: [],
     warnings: [],
+    warningDetails: [],
     georeferencingWarnings: [],
     changedValues: [],
     recordWarnings: [],

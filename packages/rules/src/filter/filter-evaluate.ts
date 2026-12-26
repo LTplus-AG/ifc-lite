@@ -91,6 +91,10 @@ export interface EvaluateOptions {
   definedModelTagIds?: ReadonlySet<string>;
   /** Host readers and live edits for this model; see `EvaluatorModel` and `evaluateOptionsOf`. */
   listConditions?: ListConditionMatcher; customGroupings?: readonly CustomGroupingDefinition[]; mutationView?: MutablePropertyView;
+  /** Type classes explicitly named by the caller's outer class scope (e.g. a
+   *  List's `entityTypes` containing `IfcWallType`), so property rules evaluate
+   *  those type objects in a single pass without duplicating OR groups (#15341). */
+  scopedTypeClasses?: readonly string[];
 }
 
 const DEFAULT_LIMIT = 5_000;
@@ -124,7 +128,7 @@ export function evaluateFilterRules(
     filterIdentity: options.modelFilterIdentity ?? modelId,
     tagIds: options.modelTagIds,
     definedModelTagIds: options.definedModelTagIds ?? NO_MODEL_TAGS,
-  }, options, orderedRules, options.mutationView, options);
+  }, options, orderedRules, combinator, options.mutationView, options, undefined, options.scopedTypeClasses);
 
   for (const expressId of iterIds) {
     if (out.length >= limit) break;
@@ -236,7 +240,7 @@ export async function evaluateFilterRulesFederated(
     if (out.length >= limit) break;
     if (signal?.aborted) throwAbort(signal);
 
-    const ctx = evalContext(plan.store, plan.modelId, plan.scope, options, orderedRules, plan.mutationView, plan.host);
+    const ctx = evalContext(plan.store, plan.modelId, plan.scope, options, orderedRules, combinator, plan.mutationView, plan.host, undefined, options.scopedTypeClasses);
 
     // Walk the per-model iter in chunkSize-sized strides, yielding the
     // event loop between chunks. ArrayLike fast-path uses index access;

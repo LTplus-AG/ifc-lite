@@ -5,6 +5,7 @@
 import { useViewerStore } from '@/store';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import { exportChangedModelToStep } from '@/lib/export/changed-model-export';
+import type { ExportWarning } from '@/lib/export/shown-warning';
 import { collectChangedModels } from '@/lib/export/model-changes';
 import { mapStepSchema } from '@/lib/export/artifact-naming';
 import { sanitizeFilename } from '@/lib/export/download';
@@ -17,7 +18,7 @@ export function registryExportModelId(state: ReturnType<typeof useViewerStore.ge
 }
 
 /** Export the active model through the same complete, mutation-aware path as Export modified IFC. */
-export async function exportRegistryModel(): Promise<{ bytes: Uint8Array<ArrayBuffer>; filename: string; warnings: readonly string[] }> {
+export async function exportRegistryModel(): Promise<{ bytes: Uint8Array<ArrayBuffer>; filename: string; warnings: readonly ExportWarning[] }> {
   const state = useViewerStore.getState();
   const id = registryExportModelId(state);
   if (!id) throw new RegistryError('Open and select an IFC model before publishing.');

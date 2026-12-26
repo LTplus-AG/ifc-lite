@@ -22,6 +22,7 @@
 
 import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { extractGeoreferenceCandidatesOnDemand, type IfcDataStore, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
+import { warningDetail, withMoreSentences, type ExportWarningDetail } from './export-warning-details.js';
 import { COORDINATE_OPERATION_STEP_TYPES, MAP_CONVERSION_STEP_TYPES } from './georef-closure.js';
 import { refsIn } from './merged-project-contexts.js';
 import { decodeEntity, getStepAttr } from './merged-subcontext.js';
@@ -105,20 +106,16 @@ const label = (raw: string | null) => { const text = stepString(raw ?? undefined
 const typeOf = (dataStore: IfcDataStore, id: number) => (dataStore.entityIndex.byId.get(id) ?? dataStore.deferredEntityIndex?.get(id))?.type?.toUpperCase();
 
 /** The normalize advisory for a model's georeference, or null when it carries none. */
-export function georefNormalizeCaveat(name: string, dataStore: IfcDataStore, plan: GeorefNormalizePlan | undefined): string | null {
+export function georefNormalizeCaveat(model: string, dataStore: IfcDataStore, plan: GeorefNormalizePlan | undefined): ExportWarningDetail | null {
   if (idsOf(dataStore, COORDINATE_OPERATION_STEP_TYPES).length === 0 && !plan?.records.size && !plan?.implicitUnit.length
     && !plan?.scaleLeft.length) return null;
-  const idsIn = (ids: readonly number[]) => `${ids.map(id => `#${id}`).join(', ')} (${ids.length === 1 ? 'an id' : 'ids'} in "${name}")`;
-  const unkeptIds = plan?.unkept ?? [], implicitIds = plan?.implicitUnit ?? [], leftIds = plan?.scaleLeft ?? [];
-  const unkept = unkeptIds.length === 0 ? '' : unkeptIds.length === 1
-    ? ` The viewer cannot show its map conversion ${idsIn(unkeptIds)} at its own scale in the merged unit, so its Scale is written as the IFC specification reads it.`
-    : ` The viewer cannot show its map conversions ${idsIn(unkeptIds)} at their own scale in the merged unit, so their Scale is written as the IFC specification reads it.`;
-  const implicit = implicitIds.length === 0 ? '' : ` The map unit of ePSet_MapConversion ${idsIn(implicitIds)} stays ` +
-    'implicit, with no ePSet_ProjectedCRS or no MapUnit normalize could write; the viewer reads it as metres.';
-  const left = leftIds.length === 0 ? '' : ` Normalize could not rewrite the Scale property of ePSet_MapConversion ` +
-    `${idsIn(leftIds)}, so the viewer shows it at another scale in the merged unit.`;
-  return `Model "${name}" carries georeferencing, whose offsets normalize leaves in the CRS unit (a CRS without one ` +
-    `is written in metres). If the model was georeferenced in its own unit, review the merged georeference.${unkept}${implicit}${left}`;
+  const about = (code: 'mergeConversionScale' | 'mergeImplicitMapUnit' | 'mergeScaleLeft', ids: readonly number[] = []) =>
+    ids.length === 0 ? [] : [warningDetail(code, { ids: ids.map(id => `#${id}`).join(', '), model })];
+  return withMoreSentences(warningDetail('mergeGeorefKept', { model }), [
+    ...about('mergeConversionScale', plan?.unkept),
+    ...about('mergeImplicitMapUnit', plan?.implicitUnit),
+    ...about('mergeScaleLeft', plan?.scaleLeft),
+  ]);
 }
 
 /**

@@ -12,9 +12,9 @@ export const EXACT_ONLY_EXPORTS: ReadonlySet<string> = new Set(['usd', '3dm', 'e
 // points can write effective rows, including creations with no source layers.
 // CSV also needs STEP, but reads just the active model.
 export const STEP_MODEL_EXPORTS: ReadonlySet<ExportCommandId> = new Set([
-  'anonymized', 'usd', '3dm', 'cityjson', 'energy',
+  'anonymized', 'usd', '3dm', 'cityjson', 'energy', 'landxml-terrain',
 ]);
-const requiresLayers: ReadonlySet<ExportCommandId> = new Set(['glb', 'kmz', 'ion', 'landxml-terrain']);
+const requiresLayers: ReadonlySet<ExportCommandId> = new Set(['glb', 'kmz']);
 export function needsEnabledLayers(command: ExportCommandId): boolean {
   return requiresLayers.has(command);
 }

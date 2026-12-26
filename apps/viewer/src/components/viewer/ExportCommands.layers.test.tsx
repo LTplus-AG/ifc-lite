@@ -65,13 +65,18 @@ async function setup(created: boolean, enabled = false, otherModel?: ReturnType<
 const expected = {
   ifc: 'rows', 'modified-ifc': 'changes', json: 'rows',
   csv: 'step', energy: 'step', anonymized: 'step', glb: 'refuse', kmz: 'refuse',
-  ion: 'refuse', usd: 'step', '3dm': 'step', cityjson: 'step', 'landxml-terrain': 'refuse',
+  ion: 'ion', usd: 'step', '3dm': 'step', cityjson: 'step', 'landxml-terrain': 'step',
   screenshot: 'view', pdf: 'view', 'render-still': 'view', 'render-video': 'view',
 } satisfies Record<ExportCommandId, string>;
 
 it('#15115 enabling an IFCX layer does not supply STEP records for anonymized or table exports', async () => {
   const { commands, store } = await setup(false, true);
   for (const { command, disabled, disabledReasonKey } of commands.commands) {
+    if (command.id === 'ion') {
+      assert.equal(disabled, true);
+      assert.equal(disabledReasonKey, 'ionUpload.noModel');
+      continue;
+    }
     if (expected[command.id] !== 'step') continue;
     assert.equal(disabled, true, command.id);
     assert.equal(disabledReasonKey, 'notices.export.noStepSource', command.id);
@@ -83,7 +88,9 @@ it('#15115 enabling an IFCX layer does not supply STEP records for anonymized or
 it('#15115 a second model keeps the anonymized dialog available while CSV targets the active IFCX model', async () => {
   const other = fixtureModel('other', { idOffset: 1_000_000, entities: [{ expressId: 1, type: 'IfcWall' }] });
   const { commands } = await setup(false, true, other);
-  assert.equal(commands.commands.find(row => row.command.id === 'anonymized')?.disabled, false);
+  for (const id of ['anonymized', 'landxml-terrain', 'ion']) {
+    assert.equal(commands.commands.find(row => row.command.id === id)?.disabled, false, id);
+  }
   assert.equal(commands.commands.find(row => row.command.id === 'csv')?.disabledReasonKey, 'notices.export.noStepSource');
 });
 
@@ -94,7 +101,8 @@ for (const created of [false, true]) {
     assert.deepEqual(commands.commands.map(row => row.command.id), EXPORT_COMMANDS.map(row => row.id));
     for (const { command, disabled, disabledReasonKey } of commands.commands) {
       const mode = expected[command.id];
-      assert.equal(disabled, mode === 'step' || mode === 'refuse' || (mode === 'changes' && !created), command.id);
+      assert.equal(disabled, mode === 'step' || mode === 'refuse' || mode === 'ion' || (mode === 'changes' && !created), command.id);
+      if (mode === 'ion') assert.equal(disabledReasonKey, 'ionUpload.noModel');
       if (mode === 'step') assert.equal(disabledReasonKey, 'notices.export.noStepSource', command.id);
       if (mode === 'refuse') assert.equal(disabledReasonKey, 'notices.export.allLayersDisabled', command.id);
     }

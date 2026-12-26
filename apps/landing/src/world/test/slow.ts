@@ -68,8 +68,11 @@ export const driver = {
   now: 0,
 };
 
-/** Gives the test card a driver: a shader is ready a while after it was handed over, or never. Drawing with one before is written down. */
-export function slow(renderer: WebGLRenderer, never: (name: string, attributes: readonly string[]) => boolean = () => false) {
+/**
+ * Gives the test card a driver: a shader is ready a while after it was handed over, or never. Drawing with one before is
+ * written down. A number from `never` is so many milliseconds more for that one, which hold up no other.
+ */
+export function slow(renderer: WebGLRenderer, never: (name: string, attributes: readonly string[]) => boolean | number = () => false) {
   const ready = new Map<string, number>();
   const books = new Map<Material, { programs: Map<string, object>; currentProgram?: object }>();
   const [early, drawn, handed]: [string[], Set<string>, string[]] = [[], new Set(), []];
@@ -108,7 +111,8 @@ export function slow(renderer: WebGLRenderer, never: (name: string, attributes: 
         // Most drivers build one at a time, however many they are handed.
         busy = (driver.sideBySide ? driver.now : Math.max(busy, driver.now)) + driver.takes;
         together.push([...ready.values()].filter((at) => at > driver.now).length + 1);
-        const at = never(nameOf(material), Object.keys(mesh.geometry.attributes)) ? Infinity : busy;
+        const late = never(nameOf(material), Object.keys(mesh.geometry.attributes));
+        const at = late === true ? Infinity : busy + Number(late);
         ready.set(key, at);
         const [{ mute }, its] = [driver, card];
         book.currentProgram = { isReady: () => mute || its !== card || driver.now >= (ready.get(key) ?? Infinity), program: { at } };

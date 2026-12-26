@@ -279,7 +279,7 @@ export class Engine implements World {
 
   private draw(p: number, dt: number): void {
     const { parts: { pipeline, composer }, size: { width, height }, refine, time, modes: { from: modeFrom, to: modeTo, wipe } } = this;
-    const picture = pipeline.canDraw ? composer.picture(p, modeTo) : null;
+    const picture = pipeline.canDraw ? composer.picture(p, { modeFrom, modeTo, wipe }) : null;
     this.tell(p);
     // With nothing to show, the page keeps its poster at first and the last picture later on. A new size would wipe it.
     Object.assign(pipeline.effects, this.governor.effects);

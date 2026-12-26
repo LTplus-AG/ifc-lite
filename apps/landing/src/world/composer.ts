@@ -54,6 +54,10 @@ export interface View {
   wipe: number;
 }
 
+/** How it is drawn, maybe in the middle of a wipe. */
+type Way = Pick<View, 'modeFrom' | 'modeTo' | 'wipe'>;
+const only = (mode: Mode): Way => ({ modeFrom: mode, modeTo: mode, wipe: 1 });
+
 /** Something to draw when no level is ready: plain ground in the last level's colour. */
 const emptyLook: LevelLook = { exposure: 1, background: new Color(0x0e0e0c), ink: 'light' };
 const empty: Level = { root: new Group(), look: emptyLook, update() {}, dispose() {} };
@@ -67,11 +71,11 @@ export class Composer {
   constructor(
     private readonly streamer: Pick<Streamer, 'layer'>,
     private readonly plates: Pick<Plates, 'get' | 'view'>,
-    private readonly can: Pick<Pipeline, 'shows' | 'fails' | 'canJoin'> = { shows: () => true, fails: () => false, canJoin: true },
+    private readonly can: Pick<Pipeline, 'shows' | 'fails' | 'canJoin' | 'neverJoins'> = { shows: () => true, fails: () => false, canJoin: true, neverJoins: false },
   ) {}
 
   /** The level of a stop, if it can be drawn. */
-  private layer(k: number, { modeFrom, modeTo, wipe }: Pick<View, 'modeFrom' | 'modeTo' | 'wipe'>): LevelScene | null {
+  private layer(k: number, { modeFrom, modeTo, wipe }: Way): LevelScene | null {
     const layer = this.streamer.layer(k);
     return layer && this.can.shows(layer, modeTo) && (wipe >= 1 || this.can.shows(layer, modeFrom)) ? layer : null;
   }
@@ -122,27 +126,26 @@ export class Composer {
   }
 
   /** Whether this place can be shown: by a level, or by a still that covers the screen on its own. */
-  hasPicture(p: number, mode: Mode = 'render'): boolean {
+  hasPicture(p: number, way = only('render')): boolean {
     const base = Math.floor(p);
     const { plates } = this;
-    const alone = { modeFrom: mode, modeTo: mode, wipe: 1 };
-    if (this.layer(base, alone) || this.layer(base + 1, alone) || plates.get(wrap(base))) return true;
+    if (this.layer(base, way) || this.layer(base + 1, way) || plates.get(wrap(base))) return true;
     return p - base >= 1 + STILL_IN[1] && plates.get(wrap(base + 1)) !== null;
   }
 
   /**
-   * How a picture at p looks when it is drawn in this mode: a photograph where a still that stands in covers more of it
+   * How a picture at p looks when it is drawn in this way: a photograph where a still that stands in covers more of it
    * than what is drawn below. Only for a place that has a picture.
    */
-  shownAs(p: number, mode: Mode): Mode {
+  shownAs(p: number, way: Way): Mode {
     const base = Math.floor(p);
-    const levels = this.levels(base, p - base, { modeFrom: mode, modeTo: mode, wipe: 1 });
-    return [0, 1].some((at) => this.instead(at, p - base, levels) >= 0.5 && this.plates.get(wrap(base + at))) ? 'render' : mode;
+    const levels = this.levels(base, p - base, way);
+    return [0, 1].some((at) => this.instead(at, p - base, levels) >= 0.5 && this.plates.get(wrap(base + at))) ? 'render' : way.modeTo;
   }
 
   /** The two levels a picture between their stops is made of, each only if it can be drawn. */
-  private levels(base: number, f: number, view: Pick<View, 'modeFrom' | 'modeTo' | 'wipe'>): readonly [LevelScene | null, LevelScene | null] {
-    const [outer, inner] = [this.layer(base, view), this.layer(base + 1, view)];
+  private levels(base: number, f: number, way: Way): readonly [LevelScene | null, LevelScene | null] {
+    const [outer, inner] = [this.layer(base, way), this.layer(base + 1, way)];
     // Until the pass that joins two levels is ready, the nearer one is there alone, and the other one's still if need be.
     if (!this.pair(outer, inner, wrap(base + 1) === 0, f).both || this.can.canJoin) return [outer, inner];
     return f < 0.5 ? [outer, null] : [null, inner];
@@ -158,15 +161,17 @@ export class Composer {
     return next ? 1 - within(next.level.fade?.veil ? STILL_OUT_LATE : STILL_OUT, f) : 1;
   }
 
-  /** What a picture at p shows when it is drawn in this mode, or null where there is nothing to show. */
-  picture(p: number, mode: Mode): Picture | null {
-    if (!this.hasPicture(p, mode)) return null;
-    const near = Math.round(p);
-    const shown = this.shownAs(p, mode);
-    const missing = (k: number): boolean => !this.layer(k, { modeFrom: mode, modeTo: mode, wipe: 1 });
+  /** What a picture at p shows when it is drawn in this way, or null where there is nothing to show. */
+  picture(p: number, way: Way): Picture | null {
+    if (!this.hasPicture(p, way)) return null;
+    const [near, base, mode] = [Math.round(p), Math.floor(p), way.modeTo];
+    const levels = this.levels(base, p - base, way);
+    const shown = this.shownAs(p, way);
     // Where the nearest level is there and the picture is a photograph all the same, that is the one of its neighbour.
     const other = near + (near > p ? -1 : 1);
-    const lacks = missing(near) ? wrap(near) : shown !== mode && missing(other) ? wrap(other) : null;
+    // One that could be drawn is only left out until two can be joined, or for good if they never can.
+    const waits = (): boolean => shown !== mode && !levels[other - base] && !(this.can.neverJoins && this.layer(other, way));
+    const lacks = !levels[near - base] ? wrap(near) : waits() ? wrap(other) : null;
     return { shown, last: { stop: wrap(near), mode, lacks }, ink: this.streamer.layer(near)?.level.look.ink };
   }
 

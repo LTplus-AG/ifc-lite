@@ -7,19 +7,20 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Coming } from '../ui/coming.js';
 import { STOPS } from './journey.js';
+import type { Parts } from './parts.js';
 import { testPage } from './test-page.js';
-import { drew, driver, Engine, FILES, GONE, pass, slow } from './test/slow.js';
+import { APART, drew, driver, Engine, FILES, GONE, pass, slow } from './test/slow.js';
 
 /** A page whose lines are never ready for a level of another shape: stop 2 is one, the others are not. */
 const never = (name: string, attributes: readonly string[]): boolean => name === 'MeshBasicMaterial' && !attributes.includes('uv');
-function start(at: number, fails = never) {
+function start(at: number, fails: Parameters<typeof slow>[1] = never, reducedMotion = false) {
   const { canvas, renderer, frame } = testPage();
   const card = slow(renderer, fails);
   const seen: { mode: string | null; at: number; flies: boolean }[] = [];
   const coming = new Coming((mode) => seen.push({ mode, at: driver.now, flies: Reflect.get(engine, 'flight') !== null }), () => { said += 1; });
-  let said = 0;
-  const engine = new Engine(canvas, renderer, { start: at, quality: 'high', onFrame: (state) => coming.frame(state) });
-  return { canvas, engine, coming, card, frame, seen, said: () => said, close: () => { coming.end(); engine.dispose(); } };
+  let [said, told] = [0, 0];
+  const engine = new Engine(canvas, renderer, { start: at, quality: 'high', reducedMotion, onFrame: (state) => { told += 1; coming.frame(state); } });
+  return { canvas, engine, coming, card, frame, seen, said: () => said, told: () => told, close: () => { coming.end(); engine.dispose(); } };
 }
 
 test('a level whose lines are not ready is still coming, whether its still is late or cannot be had', async () => {
@@ -83,12 +84,11 @@ test('under the index nothing is said, and it is still said once the picture is 
 test('a flight that begins in the last moment of the second is asked about, though no picture has told of it', async () => {
   const { engine, coming, frame, seen, said, close } = start(2);
   await pass(frame, 6000);
-  // The lines never come, so the engine sleeps until somebody does something.
+  // The lines never come, and the next frame would say so.
   engine.setMode('mesh');
   const due = (): boolean => Reflect.get(coming, 'look') !== undefined;
   for (let i = 0; i < 200 && !due(); i += 1) await pass(() => { if (!due()) frame(); }, 20);
   assert.ok(due(), 'nothing was about to be said');
-  assert.equal(Reflect.get(engine, 'queued'), 0, 'the engine is awake, so this tells nothing');
   void engine.flyTo(3);
   await pass(frame, 500);
   assert.deepEqual([seen, said()], [[], 0]);
@@ -196,14 +196,70 @@ test('a photograph of the stop before that covers the level is waited for too, b
 
 test('two levels that can never be shown in one picture are not said to be loading', async () => {
   driver.fades = true;
-  const { engine, card, frame, close } = start(3, (name) => name.includes('parentDepth'));
+  const { engine, card, frame, seen, close } = start(3, (name) => name.includes('parentDepth'));
   await pass(frame, 5000);
   engine.setMode('mesh');
   await pass(frame, 5000);
   engine.setPosition(1.6);
   await pass(frame, 90_000, undefined, 50);
   assert.ok(!drew(card.drawn, 'parentDepth'));
-  assert.deepEqual([engine.state.mode, engine.state.shown, engine.state.coming], ['mesh', 'render', false]);
+  assert.deepEqual([engine.state.mode, engine.state.shown, engine.state.coming, seen.at(-1)?.mode ?? null], ['mesh', 'render', false, null]);
+  close();
+  await pass(frame, 60_000, undefined, 100);
+});
+
+test('a level that is loaded and left out until two can be shown in one picture is waited for', async () => {
+  for (const mode of ['drawing', 'mesh'] as const) {
+    driver.fades = true;
+    const { engine, frame, seen, close } = start(3, (name) => name.includes('parentDepth') && 40_000);
+    await pass(frame, 5000);
+    engine.setMode(mode);
+    await pass(frame, 10_000);
+    seen.length = 0;
+    // The building stands there as chosen, and over it lies the photograph of the city, which is loaded too.
+    engine.setPosition(1.6);
+    const from = driver.now;
+    await pass(frame, 5000);
+    assert.equal(Reflect.get(engine, 'parts').streamer.isReal(1), true, 'the city is not loaded, so this tells nothing');
+    assert.deepEqual([engine.state.shown, engine.state.coming, seen.map((one) => one.mode)], ['render', true, [mode]]);
+    assert.ok(seen[0].at >= from + 1000 && seen[0].at < from + 2000, `it came after ${seen[0].at - from} milliseconds`);
+    await pass(frame, 30_000);
+    assert.deepEqual([engine.state.shown, engine.state.coming, seen.map((one) => one.mode)], [mode, false, [mode, null]]);
+    close();
+    await pass(frame, 60_000, undefined, 100);
+  }
+});
+
+test('a level that comes in the middle of a wipe and is left out until its end is told as it is drawn', async () => {
+  const { id } = STOPS[3];
+  driver.fades = true;
+  APART.add(id);
+  FILES.set(id, 3000);
+  const { engine, frame, close } = start(8, (name, attributes) => name === 'MeshBasicMaterial' && !attributes.includes('normal'));
+  await pass(frame, 3000);
+  for (const mode of ['drawing', 'mesh'] as const) {
+    engine.setMode(mode);
+    await pass(frame, 4000);
+  }
+  // Over the building lies the photograph of the storey. That comes while the lines give way to the drawing, and has none.
+  engine.setPosition(2.7);
+  await pass(frame, 2600);
+  const { pipeline, streamer } = Reflect.get(engine, 'parts') as Parts;
+  const [seen, render]: [string[], Parts['pipeline']['render']] = [[], pipeline.render];
+  pipeline.render = (shot, ...rest) => {
+    render.call(pipeline, shot, ...rest);
+    const photograph = shot.plates.some(({ instead }) => instead >= 0.5);
+    seen.push(`${streamer.isReal(3)} ${photograph ? 'render' : shot.modeTo}`);
+  };
+  const told: string[] = [];
+  engine.setMode('drawing');
+  await pass(() => {
+    const before = seen.length;
+    frame();
+    if (seen.length > before) told.push(engine.state.shown);
+  }, 2000);
+  assert.deepEqual([...new Set(seen)], ['false render', 'true render', 'true drawing'], 'it did not come in the middle of the wipe, so this tells nothing');
+  assert.deepEqual(told, seen.map((one) => one.split(' ')[1]));
   close();
   await pass(frame, 60_000, undefined, 100);
 });

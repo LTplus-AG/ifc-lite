@@ -30,7 +30,7 @@ function resolve(
   context: Parameters<ResolveHookSync>[1],
   nextResolve: Parameters<ResolveHookSync>[2],
 ) {
-  if (failPattern && specifier.includes(failPattern)) {
+  if (failPattern && specifier === failPattern) {
     failures++;
     throw new TypeError(`Failed to fetch dynamically imported module: ${specifier}`);
   }

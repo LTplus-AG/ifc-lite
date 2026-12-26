@@ -16,6 +16,7 @@ import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import { fakeSession, joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
+import { decodeRoomSlotValue } from './entity-reference-wire.js';
 import { entityForPath, registerEntityMaps, registerStoreSlot } from './entity-paths.js';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes.js';
 import { roomSlotRef } from './model-slot-ref.js';
@@ -192,6 +193,11 @@ it('#15350 refuses unknown structured attributes without breaking reference arra
     assert.match(applyRemoteAttribute(view, source, 41, 'RelatedElements', damage) ?? '', /expected IFC references/);
   }
   assert.deepEqual(view.getPositionalMutationsForEntity(41)?.get(4), ['#50'], 'refusal preserves the previous reference list');
+  for (const kind of ['IfcRelAggregates', 'IfcRelNests']) {
+    assert.deepEqual(decodeRoomSlotValue(source, kind, 5, []), {
+      ok: false, reason: 'expected IFC references in this room attribute',
+    }, `${kind} in source STEP still requires a related object`);
+  }
   assert.match(applyRemoteAttribute(view, source, 22, 'RelativePlacement', { literal: '[object Object]' }) ?? '', /expected IFC references/);
   assert.match(applyRemoteAttribute(view, source, 70, 'Name', { literal: 'wrong', typed: { type: 'IfcLabel', value: 'value' } })
     ?? '', /no IFC slot for structured attribute/);

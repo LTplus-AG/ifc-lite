@@ -333,20 +333,25 @@ export function decodeRoomSlotValue(
   const decoded = decodeRoomAttributeValue(store, value);
   if (!decoded.ok) return decoded;
   const slot = referenceOnlyAttributeSlotsForStore(store, type)[index];
+  const name = attributeNamesForStore(store, type)[index];
   const candidate = decoded.value;
   if (!isIfcSlotValue(candidate)) return { ok: false, reason: 'unsupported IFC attribute value' };
   const vector = placementVectorAttribute(type);
-  if (vector && attributeNamesForStore(store, type)[index] === vector && !validPlacementVector(candidate, vector === 'DirectionRatios')) {
+  if (vector && name === vector && !validPlacementVector(candidate, vector === 'DirectionRatios')) {
     return { ok: false, reason: 'expected a valid numeric placement vector' };
   }
   const omitted = candidate === null || candidate === '$' || candidate === '*';
+  // Projected room records use an empty RelatedObjects to unlink the last
+  // child while retaining the relation's identity for undo and redo.
+  const projectedUnlink = store.schemaVersion === 'IFC5' && name === 'RelatedObjects'
+    && /^(IFCRELAGGREGATES|IFCRELNESTS)$/i.test(type);
   const matchesSlot = slot === 'one' ? isReferenceToken(candidate)
-    : Array.isArray(candidate) && (slot !== 'nonempty-list' || candidate.length > 0) && candidate.every(isReferenceToken);
+    : Array.isArray(candidate) && (slot !== 'nonempty-list' || candidate.length > 0 || projectedUnlink)
+      && candidate.every(isReferenceToken);
   if (slot && !omitted && !matchesSlot) {
     return { ok: false, reason: 'expected IFC references in this room attribute' };
   }
   if (sourceMixedReferenceType) {
-    const name = attributeNamesForStore(store, type)[index];
     if (type.toUpperCase() === 'IFCTRIMMEDCURVE' && (name === 'Trim1' || name === 'Trim2')) {
       const trims = trimValues(candidate, sourceMixedReferenceType);
       return trims ? { ok: true, value: trims } : { ok: false, reason: 'invalid IFC curve trim' };

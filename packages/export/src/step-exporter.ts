@@ -16,7 +16,7 @@ import { EntityExtractor, parseSourceHeader } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { fileSchemaIdentifier, validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
 import { needsConversion, type IfcSchemaVersion } from './schema-converter.js';
-import { getCompleteEntityIndex, getMaxExpressId } from './entity-iteration.js';
+import { getCompleteEntityIndex, scanMaxExpressId } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { writeSourceEntityLines } from './step-source-iteration.js';
 import { reportRoundedRecords } from './rounded-records.js';
@@ -33,9 +33,11 @@ import { type GeorefContext } from './step-georeferencing.js';
 import { collectModifications, type CollectionContext } from './step-collection.js';
 import { normalizeCoordinateMetadata } from './step-map-unit-normalization.js';
 import { normalizeMapGeometry } from './step-map-transform.js';
+import { finishStepWork, runStepWork, snapshotStepOptions } from './step-work.js';
 import { reportStepExportProgress } from './step-export-progress.js';
 import { assembleExportResult } from './step-header.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
+import { snapshotStepView } from './step-property-set-collection.js';
 import { trySourceSave } from './step-source-save.js';
 import { assertStepRecordsAvailable } from './step-tabular-refusal.js';
 
@@ -103,14 +105,14 @@ export class StepExporter {
     if (options.normalizeMapGeometry) {
       throw new Error('Map geometry normalization requires exportAsync().');
     }
-    const prepared = this.preparePass(options, target);
-    return 'result' in prepared ? prepared.result : assembleExportResult(prepared.pass);
+    const prepared = finishStepWork(this.preparePass(options, target));
+    return 'result' in prepared ? prepared.result : finishStepWork(assembleExportResult(prepared.pass));
   }
 
-  private preparePass(
+  private *preparePass(
     options: StepExportOptions,
     explicitTarget: ResolvedStepTargetSchema | undefined = validateStepTargetSchema(options.schema),
-  ): { pass: ExportPass } | { result: StepExportResult } {
+  ): Generator<void, { pass: ExportPass } | { result: StepExportResult }> {
     assertStepRecordsAvailable(this.dataStore);
     const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
     const schema: IfcSchemaVersion = explicitTarget?.family ?? sourceSchema;
@@ -118,7 +120,7 @@ export class StepExporter {
     const sourceSave = trySourceSave(this.dataStore, this.mutationView, normalizedOptions);
     if (sourceSave) return { result: sourceSave };
     const overlayNextId = this.mutationView?.peekNextExpressId?.() ?? 1;
-    this.nextExpressId = Math.max(this.findMaxExpressId() + 1, overlayNextId);
+    this.nextExpressId = Math.max((yield* scanMaxExpressId(getCompleteEntityIndex(this.dataStore))) + 1, overlayNextId);
 
     // Both owner-history caches are per-EXPORT, not per-exporter: they now
     // depend on `willBeEmitted`, which depends on this call's options. Reusing
@@ -203,7 +205,7 @@ export class StepExporter {
     if (options.normalizeMapGeometry && (notFullSourceExport || excludeGeometry)) {
       throw new Error('Map geometry normalization requires a full geometry export to the source IFC4 or IFC4X3 schema.');
     }
-    collectModifications(pass, options, applyMutations, this.collectionContext());
+    yield* collectModifications(pass, options, applyMutations, this.collectionContext());
     // Edited source style assignments reach the D57 flatten before any styled item is written (#7801).
     pass.styleFlatten?.noteEdited(this.dataStore, (id, text, type) => { const t = applySourceLineMutations(this.mutationView, id, text, type, pass.modifiedAttributes.get(id), pass.sourceSchema, pass.overlayActive).text; return t === text ? null : t; });
     noteBoundariesLeftOut(pass, this.dataStore); // #11457, before any record is converted
@@ -212,7 +214,7 @@ export class StepExporter {
     // decided which ids it is WRITING (#2475). Must stay here, between those
     // two -- see `step-omission-predicates.ts` for why the position is load
     // bearing rather than stylistic.
-    const omission = evaluateOmissionPredicates(
+    const omission = yield* evaluateOmissionPredicates(
       pass,
       options,
       applyMutations,
@@ -232,14 +234,14 @@ export class StepExporter {
     // Write every source-backed record this export keeps (#2475 step 2d),
     // preceded — inside that call — by the shared-atom retention that decides
     // which member atoms the skip sets may still drop.
-    writeSourceEntityLines(pass, options, mayNameOmittedRefs, isOmittedFromOutput, buildSourceIterationContext(this.dataStore, this.mutationView, () => this.propertySetContext()));
+    yield* writeSourceEntityLines(pass, options, mayNameOmittedRefs, isOmittedFromOutput, buildSourceIterationContext(this.dataStore, this.mutationView, () => this.propertySetContext()));
 
     // Generated property/quantity sets and the type-object `HasPropertySets`
     // rewrite that resolves against them, in that one order (#2475 steps 2b
     // and 2c). `pass.rewrittenEntityLines`, this call's output, is flushed
     // just below — after the quantity-set loop inside it, as it always was.
     const generatedSetsStart = pass.entities.length;
-    generatePropertyAndQuantitySetEntities(pass, options, this.propertySetContext(), mayNameOmittedRefs, isOmittedFromOutput);
+    yield* generatePropertyAndQuantitySetEntities(pass, options, this.propertySetContext(), mayNameOmittedRefs, isOmittedFromOutput);
     const generatedRanges = placeAnchoredQuantityRelations(pass, generatedSetsStart, pass.entities.length);
 
     // The rewritten type-object lines, then the new georeferencing entities
@@ -251,7 +253,7 @@ export class StepExporter {
 
     // Add overlay-created entities (store.addEntity / mutationView.createEntity),
     // applying the same filters as the source-iteration pass (#2475 step 2e).
-    writeOverlayCreatedEntities(
+    yield* writeOverlayCreatedEntities(
       pass,
       options,
       excludeGeometry,
@@ -263,35 +265,43 @@ export class StepExporter {
 
     // Complete map metadata adaptation before optional Rust planning and assembly.
     normalizeCoordinateMetadata(pass, options, () => allocatedExpressId(this.nextExpressId++));
-    this.nextExpressId = finishStepConversion(pass, this.nextExpressId, [
+    this.nextExpressId = yield* finishStepConversion(pass, this.nextExpressId, [
       ...generatedRanges, [appendedStart, pass.entities.length],
     ], options.keepQuantityNumbers, applyMutations ? this.mutationView?.getTypeMutations?.() : undefined);
     reportRoundedRecords(pass);
     return { pass };
   }
 
-  /**
-   * Async export that yields to the event loop periodically, keeping the
-   * UI responsive during large exports. Calls onProgress with live stats.
-   */
+  /** Yield between batches without exposing partially written edits. */
   async exportAsync(options: StepExportOptions): Promise<StepExportResult> {
     const target = validateStepTargetSchema(options.schema);
     const totalEntities = getCompleteEntityIndex(this.dataStore).size;
     await reportStepExportProgress(options.onProgress, 'preparing', 0, totalEntities);
-    // Sync and async share the mutation-resolved pass. Optional Rust domain
-    // planning happens before the shared ledger/header assembly.
     await reportStepExportProgress(options.onProgress, 'entities', 0.1, totalEntities);
-
-    const prepared = this.preparePass(options, target);
-    if ('pass' in prepared && options.normalizeMapGeometry) {
-      await normalizeMapGeometry(prepared.pass, id => { this.nextExpressId = Math.max(this.nextExpressId, id + 1); });
-    }
-
-    const result = 'result' in prepared ? prepared.result : assembleExportResult(prepared.pass);
-
+    const result = await this.writeSnapshot(options, target);
     await reportStepExportProgress(options.onProgress, 'assembling', 0.95, totalEntities);
-
     return result;
+  }
+
+  /** Capture edits at invocation, before yielding. Use for a confirmed upload
+   * that must exclude even edits made during the first progress turns. */
+  async exportSnapshotAsync(options: Omit<StepExportOptions, 'onProgress'>): Promise<StepExportResult> {
+    return this.writeSnapshot(options, validateStepTargetSchema(options.schema));
+  }
+
+  private async writeSnapshot(options: StepExportOptions, target: ResolvedStepTargetSchema | undefined): Promise<StepExportResult> {
+    const started = performance.now();
+    const live = this.mutationView;
+    const captured = snapshotStepOptions(options);
+    const snapshot = live ? snapshotStepView(live) : undefined;
+    const writer = new StepExporter({ ...this.dataStore }, snapshot ?? live ?? undefined);
+    const work = writer.preparePass(captured, target);
+    // Partial views without snapshot support must finish the live read synchronously.
+    const prepared = live && !snapshot ? finishStepWork(work) : await runStepWork(work, started);
+    if ('pass' in prepared && captured.normalizeMapGeometry) {
+      await normalizeMapGeometry(prepared.pass, id => { writer.nextExpressId = Math.max(writer.nextExpressId, id + 1); });
+    }
+    return 'result' in prepared ? prepared.result : runStepWork(assembleExportResult(prepared.pass));
   }
 
   /**
@@ -303,15 +313,6 @@ export class StepExporter {
       includeGeometry: false,
       deltaOnly: true,
     });
-  }
-
-  /**
-   * Find the maximum EXPRESS ID in the data store
-   */
-  private findMaxExpressId(): number {
-    // Span deferred property atoms too, so newly allocated ids can't collide
-    // with a deferred entity sitting at a higher express id than anything in byId.
-    return getMaxExpressId(getCompleteEntityIndex(this.dataStore));
   }
 
   /**

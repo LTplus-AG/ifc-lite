@@ -4,7 +4,7 @@
 
 import type { SourceTag, UploadResult, UploadTarget, WriteBackMode } from '@ifc-lite/plugin-api';
 import { useViewerStore } from '@/store';
-import { editedModelBytes } from '@/lib/export/edited-model-bytes';
+import { editedModelBytesAsync } from '@/lib/export/edited-model-bytes';
 import { loadResolvedSourcePrefs } from '@/lib/sources/preferences';
 import { clearSourceCatalogCache, recordDownloadedSourceFile } from '@/lib/sources/persistence';
 import type { SourceHost } from './source-host';
@@ -44,7 +44,10 @@ export async function saveSourceModel(
   // mutation view; a successful upload must never clear someone else's new work.
   const state = useViewerStore.getState();
   const warnings: string[] = [];
-  const bytes = editedModelBytes(binding.store, state.mutationViews.get(binding.modelId) ?? null, message => warnings.push(message)).slice().buffer;
+  const bytes = (await editedModelBytesAsync(binding.store, state.mutationViews.get(binding.modelId) ?? null, message => warnings.push(message))).slice().buffer;
+  signal?.throwIfAborted();
+  if (!isSourceBindingCurrent(binding)) return { kind: 'model-changed' };
+  if (host.get(tag.provider) !== provider || !provider.uploadFile) return { kind: 'unavailable' };
   const ctx = host.createContext(provider.manifest, loadResolvedSourcePrefs(provider.manifest));
   let result: UploadResult;
   try {

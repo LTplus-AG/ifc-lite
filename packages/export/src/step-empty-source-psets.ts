@@ -46,7 +46,8 @@ function stepName(slot: string | undefined): string | null {
 
 /** Replay native ownership and member-slot changes just for the owners with a
  * name-wide delete. Capture the source attachments that exist at the delete row. */
-export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mutation[]): EmptyPropertySetDeletions {
+export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mutation[]): Generator<void, EmptyPropertySetDeletions> {
+  let processed = 0;
   const result: EmptyPropertySetDeletions = { attachments: new Map(), emptyOnly: new Map() };
   if (!mutations.some(row => !row.undone && deletionName(row) !== undefined)) return result;
   const active = recordsInEffect(mutations);
@@ -74,6 +75,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
 
   // @raw-entity-enumeration-ok seed pre-edit relationships from the source; journal rows replay authored links, edits, and deletions in order.
   for (const id of ctx.dataStore.entityIndex.byType.get(RELATION) ?? []) {
+    if ((++processed & 63) === 0) yield;
     const relation = readRelation(entityLineText(ctx, id));
     for (const owner of relation?.related ?? []) related.get(owner)?.add(id);
   }
@@ -89,6 +91,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
 
   const fileEmpty = new Map<number, boolean>();
   for (const row of active) {
+    if ((++processed & 63) === 0) yield;
     const id = row.entityId;
     if (row.type === 'CREATE_ENTITY' && pending.get(id) === row.id) {
       pending.delete(id);

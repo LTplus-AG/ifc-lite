@@ -25,6 +25,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { finishStepWork } from './step-work.js';
 import { warnAboutRecords, type WarningSink } from './record-warnings.js';
 
 /** The subset of an entity reference the exporters read. */
@@ -89,14 +90,18 @@ export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityInde
  * then deferred atoms) is merged as two runs without a copy.
  */
 export function inSourceOrder(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
+  return finishStepWork(orderSourceRecords(index));
+}
+
+function* orderSourceRecords(index: CompleteEntityIndex): Generator<void, Iterable<[number, ExportEntityRef]>> {
   let prev = -1, descents = 0, split = 0, position = 0;
   for (const [, ref] of index) {
     if (ref.byteOffset < prev && descents++ === 0) split = position;
     prev = ref.byteOffset;
-    position++;
+    if ((++position & 4095) === 0) yield;
   }
   if (descents === 0) return index;
-  return descents === 1 ? mergedRuns(index, split) : sortedBySource(index);
+  return descents === 1 ? mergedRuns(index, split) : yield* sortedBySource(index);
 }
 
 /** The ascending runs `[0, split)` and `[split, size)` of `index`, merged by byte offset. */
@@ -115,10 +120,13 @@ function mergedRuns(index: CompleteEntityIndex, split: number): Iterable<[number
 }
 
 /** `index` sorted by byte offset, held as columns rather than one ref object per record. */
-function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
+function* sortedBySource(index: CompleteEntityIndex): Generator<void, Iterable<[number, ExportEntityRef]>> {
   const n = index.size, ids = new Uint32Array(n), offsets = new Float64Array(n), lengths = new Float64Array(n), types = new Array<string>(n);
   let i = 0;
-  for (const [id, ref] of index) { ids[i] = id; offsets[i] = ref.byteOffset; lengths[i] = ref.byteLength; types[i++] = ref.type; }
+  for (const [id, ref] of index) {
+    ids[i] = id; offsets[i] = ref.byteOffset; lengths[i] = ref.byteLength; types[i++] = ref.type;
+    if ((i & 4095) === 0) yield;
+  }
   const order = new Uint32Array(n).map((_, k) => k).sort((x, y) => offsets[x] - offsets[y]);
   return {
     *[Symbol.iterator]() {
@@ -144,9 +152,15 @@ function* byNumber(index: CompleteEntityIndex): Generator<[number, ExportEntityR
  * twin is `step_index::RecordIndex`). `onReplaced` gets the id once per such record.
  */
 export function replacedRecords(index: CompleteEntityIndex, onReplaced?: (id: number) => void): ReadonlySet<number> {
+  return finishStepWork(findReplacedRecords(index, onReplaced));
+}
+
+function* findReplacedRecords(index: CompleteEntityIndex, onReplaced?: (id: number) => void): Generator<void, ReadonlySet<number>> {
+  let scanned = 0;
   const replaced = new Set<number>();
   let heldId = -1, heldOffset = -1;
   for (const [id, { byteOffset }] of byNumber(index)) {
+    if ((++scanned & 4095) === 0) yield;
     if (id === heldId && byteOffset !== heldOffset) {
       replaced.add(Math.min(heldOffset, byteOffset));
       onReplaced?.(id);
@@ -180,18 +194,34 @@ export function* writtenSourceRecords(
   isDeleted: (id: number) => boolean,
   sink: WarningSink,
 ): Generator<[number, ExportEntityRef]> {
-  const replaced = replacedRecords(index, (id) => {
+  yield* finishStepWork(prepareSourceRecords(index, isDeleted, sink));
+}
+
+export function* prepareSourceRecords(
+  index: CompleteEntityIndex,
+  isDeleted: (id: number) => boolean,
+  sink: WarningSink,
+): Generator<void, Iterable<[number, ExportEntityRef]>> {
+  const replaced = yield* findReplacedRecords(index, (id) => {
     if (!isDeleted(id)) warnAboutRecords(sink, [id], repeatedIdWarning(id));
   });
-  for (const entry of inSourceOrder(index)) {
-    if (!replaced.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;
-  }
+  const ordered = yield* orderSourceRecords(index);
+  return (function* () {
+    for (const entry of ordered) {
+      if (!replaced.has(entry[1].byteOffset) && !isDeleted(entry[0])) yield entry;
+    }
+  })();
 }
 
 /** Largest EXPRESS id across a (complete) entity index. */
 export function getMaxExpressId(index: CompleteEntityIndex): number {
-  let max = 0;
+  return finishStepWork(scanMaxExpressId(index));
+}
+
+export function* scanMaxExpressId(index: CompleteEntityIndex): Generator<void, number> {
+  let max = 0, scanned = 0;
   for (const [id] of index) {
+    if ((++scanned & 4095) === 0) yield;
     if (id > max) max = id;
   }
   return max;

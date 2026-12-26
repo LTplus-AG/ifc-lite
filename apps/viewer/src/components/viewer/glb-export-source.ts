@@ -11,7 +11,7 @@
  * from-meshes assembler over the meshes the viewer already holds.
  *
  * The bytes have to be the model as edited, not the file as loaded (#9026 item 18,
- * the same rule as `editedModelBytes` and the USD export). Reading the loaded file
+ * the same rule as `editedModelBytesAsync` and the USD export). Reading the loaded file
  * made a Start blank session fail with "0 meshes" and made a loaded model silently
  * lose everything it authored and regain everything it deleted.
  */
@@ -53,7 +53,7 @@ export function resolveGlbSourceBytes(
   const store = model.ifcDataStore;
   if (!store || store.source.byteLength === 0) return null;
   return async () => {
-    const { editedModelBytes } = await import('@/lib/export/edited-model-bytes');
-    return editedModelBytes(store, view);
+    const { editedModelBytesAsync } = await import('@/lib/export/edited-model-bytes');
+    return editedModelBytesAsync(store, view);
   };
 }

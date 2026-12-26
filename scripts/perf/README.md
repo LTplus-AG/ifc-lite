@@ -7991,6 +7991,24 @@ explicitly, retain the current build policy and automatic lowering, and require
 a new measurement and maintainer decision for any later increase. Source-matched
 performance acceptance and transfer-size acceptance remain separate decisions.
 
+## Saving an edited STEP file (#15259)
+
+In paired Node runs on Schependomlaan and advanced_model, yielding between
+batches sharply reduced the longest event-loop pause. Median elapsed time
+for the first save also fell in each case. Most of the work still runs on
+the same thread, so the main gain is responsiveness. Under load, IFC2X3
+record indexing still caused the longest pause in the batch rename.
+These timings predate the replay of empty property set deletions and the
+fix that captures the quantity refresh setting. We did not repeat the
+timings after those changes or measure browser download time.
+
+A rename can give an untouched building and storey separate placements.
+The edit list alone cannot tell the writer which source records it can copy.
+Keep the synchronous and asynchronous writers on the same record passes,
+give the event loop a turn between batches, and keep the snapshot and ID
+allocation local to each save. Measure the longest pause alongside total
+elapsed time to see whether batching helps.
+
 ## Section-clipped IFC export (#7711)
 
 Section clipping is an opt-in export operation after the normal mutation-resolved

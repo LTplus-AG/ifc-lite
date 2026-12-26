@@ -45,6 +45,7 @@
  * pinned for both by `rust/export/tests/fixtures/schema_grid_placement_vectors.json`.
  */
 
+import { finishStepWork } from './step-work.js';
 import { wrapDirectStyles } from './schema-ifc2x3-style-assignments.js';
 import { forEachExpressRef } from './step-ref-scan.js';
 import { withoutComments } from './step-comment-skip.js';
@@ -72,17 +73,20 @@ function append<T>(map: Map<number, T[]>, key: number, value: T): void {
 }
 
 /** Who names each placement and intersection. */
-function users(records: Records): Users {
+function* users(records: Records): Generator<void, Users> {
+  let scanned = 0;
   const placements = new Set<number>();
   const crossings = new Map<number, number>();
   for (const rec of records.list) {
+    if ((++scanned & 1023) === 0) yield;
     if (rec?.type === LOCAL || rec?.type === GRID_PLACEMENT) placements.add(rec.id);
     else if (rec?.type === INTERSECTION) crossings.set(rec.id, 0);
   }
   const found: Users = { children: new Map(), products: new Map(), others: new Set(), crossings };
   if (placements.size === 0) return found;
   for (const rec of records.list) {
-    if (!rec) continue;
+    if ((++scanned & 1023) === 0) yield;
+    if (!rec || !rec.text.includes('#', rec.open)) continue;
     const hits: number[] = [];
     forEachExpressRef(rec.text.slice(rec.open), (id) => {
       if (placements.has(id)) hits.push(id);
@@ -106,11 +110,16 @@ function users(records: Records): Users {
  * null when nothing changes. See the module comment.
  */
 export function placeEachObjectOnce(lines: readonly string[]): string[] | null {
-  const records = new Records(lines);
+  return finishStepWork(placeObjects(lines));
+}
+
+function* placeObjects(lines: readonly string[]): Generator<void, string[] | null> {
+  let scanned = 0;
+  const records = yield* Records.read(lines);
   // A record adds at most four (a freed child's point, two directions and
   // axes); a file whose ids leave no room for them is left as it was.
   if (records.maxId + 4 * records.list.length >= 0xffffffff) return null;
-  const { children, products, others, crossings } = users(records);
+  const { children, products, others, crossings } = yield* users(records);
   const rewrites = new Map<number, string>();
   /** New records, in id order: written after the last record, where a re-read writes them back. */
   const added: string[] = [];
@@ -126,6 +135,7 @@ export function placeEachObjectOnce(lines: readonly string[]): string[] | null {
   };
 
   for (const rec of records.list) {
+    if ((++scanned & 1023) === 0) yield;
     if (rec?.type === 'IFCSTYLEDITEM') {
       const wrapped = wrapDirectStyles(records, rec, next);
       if (wrapped) {
@@ -168,6 +178,7 @@ export function placeEachObjectOnce(lines: readonly string[]): string[] | null {
   }
 
   for (const rec of records.list) {
+    if ((++scanned & 1023) === 0) yield;
     const placed = rec && products.get(rec.id);
     if (!rec || !placed || placed.length < 2 || drops.has(rec.id)) continue;
     const own = rewrites.get(rec.id) ?? rec.text;
@@ -186,11 +197,12 @@ export function placeEachObjectOnce(lines: readonly string[]): string[] | null {
 
   if (rewrites.size === 0 && drops.size === 0) return null;
   const out: string[] = [];
-  lines.forEach((line, i) => {
+  for (let i = 0; i < lines.length; i++) {
+    if ((i & 4095) === 0) yield;
     const rec = records.list[i];
-    if (rec && drops.has(rec.id)) return;
-    out.push(rec ? rewrites.get(rec.id) ?? line : line);
-  });
+    if (rec && drops.has(rec.id)) continue;
+    out.push(rec ? rewrites.get(rec.id) ?? lines[i] : lines[i]);
+  }
   for (const line of added) out.push(line); // not spread: there can be more than a call takes
   return out;
 }
@@ -201,10 +213,17 @@ export function placeEachObjectOnce(lines: readonly string[]): string[] | null {
  * on its finished records.
  */
 export function placeObjectsForSchema(schema: string, lines: string[]): string[] {
-  const placed = schema === 'IFC2X3' ? placeEachObjectOnce(lines) : null;
+  return finishStepWork(placeObjectsForSchemaSteps(schema, lines));
+}
+
+export function* placeObjectsForSchemaSteps(schema: string, lines: string[]): Generator<void, string[]> {
+  const placed = schema === 'IFC2X3' ? yield* placeObjects(lines) : null;
   if (placed) {
     lines.length = 0;
-    for (const line of placed) lines.push(line);
+    for (const line of placed) {
+      if ((lines.length & 4095) === 0) yield;
+      lines.push(line);
+    }
   }
   return lines;
 }

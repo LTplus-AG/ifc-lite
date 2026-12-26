@@ -4,7 +4,7 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { registerHooks, type ResolveHookSync } from 'node:module';
 import { it } from 'node:test';
 import type { WallEndpointGesture } from './commands/wall-move-endpoint.js';
 
@@ -17,24 +17,25 @@ it('#15338 a missing snap chunk permits georeference edits but blocks drawing un
   const delay = new Promise<void>((resolve) => { release = resolve; });
   Object.assign(globalThis, { __snapDelay: delay });
   t.after(() => { release(); Reflect.deleteProperty(globalThis, '__snapDelay'); });
-  const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-    if (specifier === '@/store/slices/mutationSlice.entry') {
-      return nextResolve('@/store/slices/mutationSlice.lazy', context);
+  function resolve(specifier: string, context: Parameters<ResolveHookSync>[1], nextResolve: Parameters<ResolveHookSync>[2]) {
+    const resolved = nextResolve(specifier, context);
+    if (resolved.url.endsWith('/store/slices/mutationSlice.entry.ts')) {
+      return nextResolve(new URL('./mutationSlice.lazy.js', resolved.url).href, context);
     }
-    if (specifier === '@/lib/commands/modeling/snap-solve.entry') {
-      return nextResolve('@/lib/commands/modeling/snap-solve.lazy', context);
+    if (resolved.url.endsWith('/lib/commands/modeling/snap-solve.entry.ts')) {
+      return nextResolve(new URL('./snap-solve.lazy.js', resolved.url).href, context);
     }
-    if (specifier === './snap-solve.js' && context.parentURL?.includes('/snap-solve.lazy.ts')) {
+    if (resolved.url.endsWith('/snap-solve.ts') && context.parentURL?.endsWith('/snap-solve.lazy.ts')) {
       if (offline) {
         failures++;
         throw new TypeError('Snap chunk unavailable');
       }
-      const { url } = nextResolve(specifier, context);
-      const code = `export * from ${JSON.stringify(url)}; await globalThis.__snapDelay;`;
+      const code = `export * from ${JSON.stringify(resolved.url)}; await globalThis.__snapDelay;`;
       return { shortCircuit: true, format: 'module', url: 'data:text/javascript,' + encodeURIComponent(code) };
     }
-    return nextResolve(specifier, context);
-  } });
+    return resolved;
+  }
+  const hooks = registerHooks({ resolve });
   t.after(() => hooks.deregister());
 
   const { useViewerStore } = await import('@/store');

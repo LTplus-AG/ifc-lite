@@ -2,10 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useRef } from 'react';
 import { MessageSquare } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import type { PanelHeaderAction } from '@/components/ui/panel-header';
+import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { useTranslation } from '@/i18n';
 import { isFeatureEnabled } from '@/lib/features';
 import { handleChunkImportError } from '@/lib/lazy-chunk';
@@ -18,8 +18,7 @@ import { useAssistantSourcePanel } from './assistant-source-context';
 export function useDeferredAssistantAction(): PanelHeaderAction | null {
   const panel = useAssistantSourcePanel();
   const { t } = useTranslation();
-  const pending = useRef<Promise<unknown> | null>(null);
-  useEffect(() => () => { pending.current = null; }, [panel]);
+  const discussion = useAsyncRun({ key: panel });
 
   if ((panel !== 'charts' && panel !== 'clash') || !isFeatureEnabled('ai.assistant')) return null;
   return {
@@ -27,13 +26,14 @@ export function useDeferredAssistantAction(): PanelHeaderAction | null {
     label: t('assistant.explain'),
     icon: <MessageSquare className="h-4 w-4" />,
     onSelect: () => {
-      if (pending.current) return;
-      const request = import('./AssistantAction');
-      pending.current = request;
-      void request.then(({ discussPanel }) => {
-        if (pending.current === request) discussPanel(panel);
-      }).catch((error: unknown) => handleChunkImportError(error, 'assistant-action'))
-        .finally(() => { if (pending.current === request) pending.current = null; });
+      void discussion.start(async ({ isCurrent }) => {
+        try {
+          const { discussPanel } = await import('./AssistantAction');
+          if (isCurrent()) discussPanel(panel);
+        } catch (error) {
+          handleChunkImportError(error, 'assistant-action');
+        }
+      });
     },
   };
 }

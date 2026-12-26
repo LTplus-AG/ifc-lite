@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { registerHooks, type ResolveHookSync } from 'node:module';
 import { it } from 'node:test';
 import { waitFor } from '@/test/render.js';
 
@@ -9,17 +9,18 @@ it('#15338 Paste in Place waits for snapping after registration and cancels on E
   let release!: () => void;
   const delay = new Promise<void>((resolve) => { release = resolve; });
   Object.assign(globalThis, { __pasteSnapDelay: delay });
-  const hooks = registerHooks({ resolve(specifier, context, nextResolve) {
-    if (specifier === '@/lib/commands/modeling/snap-solve.entry') {
-      return nextResolve('@/lib/commands/modeling/snap-solve.lazy', context);
+  function resolve(specifier: string, context: Parameters<ResolveHookSync>[1], nextResolve: Parameters<ResolveHookSync>[2]) {
+    const resolved = nextResolve(specifier, context);
+    if (resolved.url.endsWith('/lib/commands/modeling/snap-solve.entry.ts')) {
+      return nextResolve(new URL('./snap-solve.lazy.js', resolved.url).href, context);
     }
-    if (specifier === './snap-solve.js' && context.parentURL?.includes('/snap-solve.lazy.ts')) {
-      const { url } = nextResolve(specifier, context);
-      const code = `export * from ${JSON.stringify(url)}; await globalThis.__pasteSnapDelay;`;
+    if (resolved.url.endsWith('/snap-solve.ts') && context.parentURL?.endsWith('/snap-solve.lazy.ts')) {
+      const code = `export * from ${JSON.stringify(resolved.url)}; await globalThis.__pasteSnapDelay;`;
       return { shortCircuit: true, format: 'module', url: 'data:text/javascript,' + encodeURIComponent(code) };
     }
-    return nextResolve(specifier, context);
-  } });
+    return resolved;
+  }
+  const hooks = registerHooks({ resolve });
   t.after(() => { release(); hooks.deregister(); Reflect.deleteProperty(globalThis, '__pasteSnapDelay'); });
 
   const { useViewerStore } = await import('@/store');

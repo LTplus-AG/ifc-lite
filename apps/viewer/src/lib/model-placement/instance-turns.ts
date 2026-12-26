@@ -4,7 +4,8 @@
 
 /**
  * The turn the renderer has applied to a model's repeated (GPU-instanced) shapes. It is the declared heading, except
- * while the models are aligned again: `withModelRotationsUnbaked` takes every turn out until that is over (#14787).
+ * while the models are aligned again: `withModelRotationsUnbaked` takes every turn out until that is over. If memory
+ * runs out then, they stay out until the next change that puts them back (#14787).
  */
 
 import type { ModelRotation } from './rotation';
@@ -13,7 +14,8 @@ import { placementFor, type PlacementState } from './state';
 
 let takenOut = false;
 
-/** For `withModelRotationsUnbaked` only. */
+export const instanceTurnsTakenOut = (): boolean => takenOut;
+/** Only for what takes the renderer's turns out or puts them all back (`useModelRotationSync.ts`). */
 export function setInstanceTurnsTakenOut(value: boolean): void { takenOut = value; }
 
 export function drawnInstanceRotation(placements: PlacementState, modelId: string): ModelRotation {

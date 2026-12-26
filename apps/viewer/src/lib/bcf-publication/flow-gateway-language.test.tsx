@@ -513,11 +513,13 @@ test('bearer "receipt" with a missing GUID still settles the entry to uncertain 
     version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'Clean topic' },
   };
   let caught: unknown;
+  let sendCalls = 0;
   try {
-    await createViewerBcfWriteGateway().write(intent, async () => ({ guid: '' }), [token]);
+    await createViewerBcfWriteGateway().write(intent, async () => { sendCalls += 1; return { guid: '' }; }, [token]);
   } catch (error) {
     caught = error;
   }
+  assert.equal(sendCalls, 1, 'bearer "receipt" must pass pre-send admission and reach send');
   const refused = flowRefusalFrom(caught);
   assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic',
     'colliding bearer must not replace the receipt refusal with JournalUnrecordedError');
@@ -679,15 +681,17 @@ test('bearer colliding with classification code ("server-error") still settles H
     version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'Code collision topic' },
   };
   let caught: unknown;
+  let sendCalls = 0;
   try {
     await createViewerBcfWriteGateway(() => new Date('2026-12-26T00:00:00.000Z')).write(
       write,
-      async () => { throw new BcfApiError('Service unavailable', { status: 503, url: `${baseUrl}/2.1/projects/${LOCAL_BCF_PROJECT}/topics` }); },
+      async () => { sendCalls += 1; throw new BcfApiError('Service unavailable', { status: 503, url: `${baseUrl}/2.1/projects/${LOCAL_BCF_PROJECT}/topics` }); },
       [token],
     );
   } catch (error) {
     caught = error;
   }
+  assert.equal(sendCalls, 1, 'bearer "server-error" must pass pre-send admission and reach send');
   const refused = flowRefusalFrom(caught);
   assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
   assert.equal(inspect(caught, { depth: null }).includes(token), false, 'error must not echo colliding code bearer');
@@ -706,15 +710,17 @@ test('bearer colliding with HTTP status ("503") omits status in storage and sett
     version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'Status collision topic' },
   };
   let caught: unknown;
+  let sendCalls = 0;
   try {
     await createViewerBcfWriteGateway(() => new Date('2026-12-26T00:00:00.000Z')).write(
       write,
-      async () => { throw new BcfApiError('Service unavailable', { status: 503, url: `${baseUrl}/2.1/projects/${LOCAL_BCF_PROJECT}/topics` }); },
+      async () => { sendCalls += 1; throw new BcfApiError('Service unavailable', { status: 503, url: `${baseUrl}/2.1/projects/${LOCAL_BCF_PROJECT}/topics` }); },
       [token],
     );
   } catch (error) {
     caught = error;
   }
+  assert.equal(sendCalls, 1, 'bearer "503" must pass pre-send admission and reach send');
   const refused = flowRefusalFrom(caught);
   assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
   assert.equal(inspect(caught, { depth: null }).includes(token), false, 'error must not echo colliding status bearer');
@@ -912,22 +918,24 @@ test('dispatchPublication preserves receipt-id cause for blank and oversized rec
 
 test('bearer colliding with "no-response" settles to neutral code and reports unreachable server rather than page close', async () => {
   const token = 'no-response';
-  const hostname = 'bcf-no-response-bearer.example.test';
+  const hostname = 'bcf-fallback-net.example.test';
   const baseUrl = `https://${hostname}/bcf`;
   const write: BcfWriteIntent = {
     nodeType: 'bcf.createTopic', operation: 'createTopic', baseUrl,
-    version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'No-response collision topic' },
+    version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'Offline collision topic' },
   };
   let caught: unknown;
+  let netCalls = 0;
   try {
     await createViewerBcfWriteGateway(() => new Date('2026-12-26T00:00:00.000Z')).write(
       write,
-      async () => { throw new TypeError('Failed to fetch'); },
+      async () => { netCalls += 1; throw new TypeError('Failed to fetch'); },
       [token],
     );
   } catch (error) {
     caught = error;
   }
+  assert.equal(netCalls, 1, 'bearer "no-response" must pass pre-send admission and reach network send');
   const refused = flowRefusalFrom(caught);
   assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
   assert.equal(inspect(caught, { depth: null }).includes(token), false, 'error must not echo colliding no-response bearer');
@@ -946,7 +954,7 @@ test('bearer colliding with "no-response" settles to neutral code and reports un
   const texts = assertAllLocalesTranslated(localized, 'bearer no-response unreachable');
   setLocale('de');
   const interruptedDe = shownRefusal(failureRefusal({ code: 'interrupted', message: '' }));
-  const container = render(<BCFOutboxEntry record={stored} entry={entry} label="No-response collision topic" connection={null} />);
+  const container = render(<BCFOutboxEntry record={stored} entry={entry} label="Offline collision topic" connection={null} />);
   assert.ok(container.textContent?.includes(texts.de), `German outbox entry must show unreachable server: ${container.textContent}`);
   assert.equal(container.textContent?.includes(interruptedDe), false, 'German outbox entry must not report a page close');
   cleanup();
@@ -964,20 +972,22 @@ test('bearer colliding with "no-response" settles to neutral code and reports un
   );
 
   // Bearer "no-response" with a blank receipt GUID must also keep receipt-id cause rather than falling back to interrupted.
-  const receiptBaseUrl = 'https://bcf-no-response-receipt.example.test/bcf';
+  const receiptBaseUrl = 'https://bcf-fallback-receipt.example.test/bcf';
   let receiptCaught: unknown;
+  let receiptCalls = 0;
   try {
     await createViewerBcfWriteGateway(() => new Date('2026-12-26T00:00:00.000Z')).write(
       {
         nodeType: 'bcf.createTopic', operation: 'createTopic', baseUrl: receiptBaseUrl,
-        version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'No-response blank receipt' },
+        version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'Blank receipt topic' },
       },
-      async () => ({ guid: '' }),
+      async () => { receiptCalls += 1; return { guid: '' }; },
       [token],
     );
   } catch (error) {
     receiptCaught = error;
   }
+  assert.equal(receiptCalls, 1, 'bearer "no-response" blank-receipt case must pass pre-send admission and reach send');
   assert.equal(flowRefusalFrom(receiptCaught).message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
   assert.equal(inspect(receiptCaught, { depth: null }).includes(token), false);
   const receiptStored = (await readPublication(flowPublicationId({ serverUrl: receiptBaseUrl, projectId: LOCAL_BCF_PROJECT })))?.record;

@@ -57,7 +57,7 @@ export function GeorefEmptyState({ georef, modelId, editable, schemaNotice, coor
             <Globe className="h-3 w-3 text-muted-foreground" />
             <span className="text-xs text-muted-foreground flex-1">{t('properties.georef.noGeoreferencing')}</span>
             <EpsgLookupDialog onSelect={setChoice} onCity={setChoice}>
-              <Button type="button" variant="outline" size="segment" className="min-h-6 gap-1 px-1.5 text-xs [&_svg]:size-2.5">
+              <Button type="button" variant="outline" size="segment" className="button-label min-h-6 gap-1 px-1.5 text-xs [&_svg]:size-2.5">
                 <Globe />
                 {t('properties.georef.addGeoreferencing')}
               </Button>

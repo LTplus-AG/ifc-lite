@@ -234,7 +234,8 @@ pub(crate) fn named_attribute(
         }
         super::select_named::NamedSelect::NotNumericSelect => {}
     }
-    if is_real_slot(upper, index, to.schema) {
+    // A named edit cannot give a list of point records for `IfcOffsetCurveByDistances.OffsetValues` (#14967, #15069).
+    if is_real_slot(upper, index, to.schema) || (upper == "IFCOFFSETCURVEBYDISTANCES" && index == 1) {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             return Ok(Some("$".to_string()));
@@ -296,9 +297,13 @@ pub(crate) fn argument_list_scans(text: &str) -> bool {
     }
 }
 
-/// `notANumber`: why [`named_attribute`] refuses a value.
+/// `notANumber`: why [`named_attribute`] or a numeric positional/creation slot refuses a value.
 pub(crate) fn not_a_number(value: &str, real: bool) -> String {
-    format!("{} is not a number and the slot {}", Value::from(value), if real { "is REAL-typed" } else { "holds numbers only" })
+    not_a_number_value(&Value::from(value), real)
+}
+
+pub(crate) fn not_a_number_value(value: &Value, real: bool) -> String {
+    format!("{value} is not a number and the slot {}", if real { "is REAL-typed" } else { "holds numbers only" })
 }
 
 /// `noSuchAttribute`: why a name `upper` does not have in `schema` is not written.
@@ -348,29 +353,40 @@ pub(crate) fn apply_named(
 }
 
 /// `applyPositionalMutations`: every in-range slot is rewritten, in the order
-/// the edits were queued.
+/// the edits were queued. Returns the text and any numeric-slot refusals.
 pub(crate) fn apply_positional(
     text: &str,
     upper: &str,
     positionals: &[(usize, Value)],
     to: WriteAs,
     rounded: &mut Rounded,
-) -> String {
-    let Some((frame, mut args)) = split_record(text) else { return text.to_string() };
+) -> (String, Vec<(String, String)>) {
+    let Some((frame, mut args)) = split_record(text) else { return (text.to_string(), Vec::new()) };
+    let names = schema_names(upper, to.schema);
     let mut changed = false;
+    let mut rejected = Vec::new();
     for (index, value) in positionals {
         if *index >= args.len() {
             continue;
         }
-        if let Some(token) = rounded.slot(*index, |notes| super::values::positional_override(upper, *index, value, &args[*index], to, notes).map(Some)) {
-            args[*index] = token;
-            changed = true;
+        let mut bad = None;
+        match rounded.slot(*index, |notes| super::values::positional_override(upper, *index, value, &args[*index], to, notes, &mut bad)) {
+            Some(token) => {
+                args[*index] = token;
+                changed = true;
+            }
+            None => {
+                if let Some(val) = bad {
+                    let name = names.get(*index).map_or_else(|| index.to_string(), |n| (*n).to_string());
+                    rejected.push((name, not_a_number_value(&val, is_real_slot(upper, *index, to.schema))));
+                }
+            }
         }
     }
     if !changed {
-        return text.to_string();
+        return (text.to_string(), rejected);
     }
-    frame.with_args(text, &args.join(","))
+    (frame.with_args(text, &args.join(",")), rejected)
 }
 
 #[cfg(test)]

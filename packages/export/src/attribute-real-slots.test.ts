@@ -54,4 +54,19 @@ describe('attributes that hold a REAL (#14996)', () => {
     // A SELECT of integer, real and other types.
     expect(getRealTypedSlots('IfcPropertySingleValue', version).has(2)).toBe(false);
   });
+
+  it.each(VERSIONS)('never marks an entity, SELECT, or STRING attribute as REAL in %s (#15069)', (version) => {
+    const registry = getSchemaRegistryForVersion(version);
+    const bad: string[] = [];
+    for (const [type, { allAttributes = [] }] of Object.entries(registry.entities)) {
+      for (const index of getRealTypedSlots(type, version)) {
+        const attr = allAttributes[index];
+        const member = attr?.type.replace(/(\[\])+$/, '') ?? '';
+        const inner = / OF (\w+)$/.exec(registry.types[member] ?? '')?.[1] ?? member;
+        const base = resolveExpressBase(inner, registry) ?? inner.toUpperCase();
+        if (base !== 'REAL' && base !== 'NUMBER') bad.push(`${type}.${attr?.name ?? index}:${attr?.type}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
 });

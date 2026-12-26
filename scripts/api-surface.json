@@ -5512,6 +5512,7 @@
     "LogContext: interface",
     "LogLevel: type",
     "LookupEpsgByCodeOptions: interface",
+    "PARAMETER_VALUES_SET: const",
     "PartOfRelationInfo: interface",
     "PerfFlagBinding: interface",
     "PerfFlagGlobalName: type",
@@ -6406,6 +6407,7 @@
     "effectiveReferencers: function",
     "effectiveSourceRecord: function",
     "serializeStepValue: function",
+    "stepArgumentListOpenInBytes: function",
     "unroundedPropertyValue: function"
   ],
   "@ifc-lite/extensions": [
@@ -10146,6 +10148,7 @@
     "MaterialVolumeShare: interface",
     "MaterialsData: interface",
     "MeasureUnit: type",
+    "NamedSetReader: interface",
     "OccurrenceQuantityReadError: class",
     "ParseModelOptions: interface",
     "ParseOptions: interface",
@@ -10257,6 +10260,7 @@
     "computeTransformMatrix: function",
     "contiguousSourceBytes: function",
     "createLayerStack: function",
+    "createNamedSetReader: function",
     "createPathIndex: function",
     "createSchemaEntityNameSnapshot: function",
     "createSyntheticDataStore: function",
@@ -11962,6 +11966,15 @@
     "quantifiableTypes: const",
     "renderDeliveryHtml: function",
     "runDeliveryRecipe: function"
+  ],
+  "@ifc-lite/sdk/headless/read": [
+    "HeadlessReadBim: interface",
+    "ValidationIssue: interface",
+    "computeModelStats: function",
+    "computeValidationIssuesAsync: function",
+    "createHeadlessReadBim: function",
+    "filterBuildingElements: function",
+    "readGeoreferencing: function"
   ],
   "@ifc-lite/sdk/review": [
     "AutomationJsonValue: type",

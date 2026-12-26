@@ -22,7 +22,7 @@ export function EntryHeading({ icon, title, description }: { icon: ReactNode; ti
     <>
       <div className="flex items-center gap-2">
         <span aria-hidden="true" className="flex shrink-0 text-muted-foreground [&>svg]:h-4 [&>svg]:w-4">{icon}</span>
-        <h3 className="text-sm font-semibold">{title}</h3>
+        <h3 className="min-w-0 text-sm font-semibold">{title}</h3>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">{description}</p>
     </>

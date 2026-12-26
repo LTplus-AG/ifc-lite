@@ -24,6 +24,7 @@ import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags
 import { canMutateData, canMutate } from '../mutation-permission.js';
 import { syncTypeOverride } from './mutation-history-apply.js';
 import { recordMutationBatch } from './mutation-history-replay.js';
+import { historyRecorder } from './mutation-held-history.js';
 import { dropFromChangeSets, recordHistory } from './mutation-history-record.js';
 import { positionalMutations } from './mutation-positional-batch.js';
 import {
@@ -37,7 +38,7 @@ import { getOrCreateStoreEditor, writeView, type MutationGet, type MutationSet }
 import type { GeorefMutationData, MutationSlice } from './mutationSlice.types.js';
 
 type DataActions = Pick<MutationSlice,
-  | 'setGeorefField' | 'setGeorefFields' | 'getGeorefMutations' | 'getMutationView' | 'registerMutationView'
+  | 'editTogether' | 'setGeorefField' | 'setGeorefFields' | 'getGeorefMutations' | 'getMutationView' | 'registerMutationView'
   | 'clearMutationView' | 'setProperty' | 'deleteProperty' | 'createPropertySet' | 'deletePropertySet'
   | 'setQuantity' | 'createQuantitySet' | 'setAttribute' | 'setEntityType' | 'setPositionalAttribute'
   | 'setPositionalAttributesBatch' | 'recordMutationBatch' | 'tagMutationBatch'>;
@@ -49,7 +50,9 @@ function sharePropertySet(get: MutationGet, modelId: string, mutation: Mutation)
   if (session) rememberPublishedEdit(mutation, session);
 }
 
-export const createDataActions = (set: MutationSet, get: MutationGet): DataActions => ({
+export const createDataActions = (set: MutationSet, get: MutationGet, { record, editTogether } = historyRecorder(set, get)): DataActions => ({
+  editTogether,
+
   // Georeferencing Mutations
   setGeorefField: (modelId, entity, field, value, oldValue) => {
     get().setGeorefFields(modelId, entity, [{ field, value, oldValue }]);
@@ -199,7 +202,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const session = mirroredSession(get(), modelId), previous = session ? propertyBefore(view, entityId, psetName, propName) : undefined;
     const mutation = view.setProperty(entityId, psetName, propName, value, valueType, undefined, false, dataType);
 
-    set((state) => recordHistory(state, modelId, [mutation]));
+    record(modelId, mutation);
 
     // Mirror into the collab CRDT (no-op without a session, and no-op unless
     // `modelId` is the ROOM's model — the mirror gates itself on the modelId it
@@ -220,7 +223,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     const mutation = view.deleteProperty(entityId, psetName, propName);
     if (!mutation) return null;
 
-    set((state) => recordHistory(state, modelId, [mutation]));
+    record(modelId, mutation);
 
     // Mirror into the collab CRDT — room model only, gated in the callee. See
     // the note in `setProperty`.
@@ -283,7 +286,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
 
     const mutation = view.setQuantity(entityId, qsetName, quantName, value, quantityType, unit);
 
-    set((state) => recordHistory(state, modelId, [mutation]));
+    record(modelId, mutation);
 
     return mutation;
   },
@@ -311,7 +314,7 @@ export const createDataActions = (set: MutationSet, get: MutationGet): DataActio
     // An unset prior has no value to restore locally: the undo drops the overlay.
     const mutation = view.setAttribute(entityId, attrName, value, oldValue ?? undefined);
 
-    set((state) => recordHistory(state, modelId, [mutation]));
+    record(modelId, mutation);
 
     // Mirror into the collab CRDT — room model only, gated in the callee. See
     // the note in `setProperty`.

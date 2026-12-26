@@ -7,6 +7,7 @@
 import { resolve as translate } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast';
 import { commitRealignmentFrame } from '@/lib/model-placement/realignment-frame';
+import { loadingPlacementRefusal } from '@/lib/model-placement/loading-refusal';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { remeshOversizedInstances } from '@/lib/geo/oversized-instances';
 import { remeshAlignedGpuParametricModels } from '@/components/viewer/gpu-parametric-fallback';
@@ -74,6 +75,8 @@ async function realign(requiredAnchorId: string | undefined): Promise<boolean> {
   const request = ++latestRequest;
   const state = useViewerStore.getState();
   if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return false; }
+  const refusal = loadingPlacementRefusal(state.modelPlacement, state.models.keys());
+  if (refusal) { chooseAlignedReference(); toast.info(refusal); return false; }
 
   const selection = findReferenceSpatialModel();
   if (!selection) {

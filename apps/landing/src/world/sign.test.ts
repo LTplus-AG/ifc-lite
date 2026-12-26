@@ -18,9 +18,11 @@ function start(at: number, fails: Parameters<typeof slow>[1] = never, reducedMot
   const card = slow(renderer, fails);
   const seen: { mode: string | null; at: number; flies: boolean }[] = [];
   const coming = new Coming((mode) => seen.push({ mode, at: driver.now, flies: Reflect.get(engine, 'flight') !== null }), () => { said += 1; });
-  let [said, told] = [0, 0];
-  const engine = new Engine(canvas, renderer, { start: at, quality: 'high', reducedMotion, onFrame: (state) => { told += 1; coming.frame(state); } });
-  return { canvas, engine, coming, card, frame, seen, said: () => said, told: () => told, close: () => { coming.end(); engine.dispose(); } };
+  let said = 0;
+  /** What the page heard, each time: how the picture looks and the colour of the letters. */
+  const told: string[] = [];
+  const engine = new Engine(canvas, renderer, { start: at, quality: 'high', reducedMotion, onFrame: (state) => { told.push(`${state.shown} ${state.ink}`); coming.frame(state); } });
+  return { canvas, engine, coming, card, frame, seen, said: () => said, told, close: () => { coming.end(); engine.dispose(); } };
 }
 
 test('a level whose lines are not ready is still coming, whether its still is late or cannot be had', async () => {
@@ -259,21 +261,21 @@ test('what the visitor does is told to nobody before the first picture, under th
     engine.setMode('render');
   };
   act();
-  assert.equal(told(), 0, 'there is no picture yet');
+  assert.equal(told.length, 0, 'there is no picture yet');
   await pass(frame, 6000);
   engine.setCovered(true);
-  let before = told();
+  let before = told.length;
   act();
-  assert.equal(told(), before, 'under the index');
+  assert.equal(told.length, before, 'under the index');
   engine.setCovered(false);
   await pass(frame, 1000);
-  before = told();
+  before = told.length;
   act();
-  assert.ok(told() > before, 'nothing is told at all, so this tells nothing');
+  assert.ok(told.length > before, 'nothing is told at all, so this tells nothing');
   close();
-  before = told();
+  before = told.length;
   act();
-  assert.equal(told(), before, 'on a closed page');
+  assert.equal(told.length, before, 'on a closed page');
   await pass(frame, 60_000, undefined, 100);
 });
 
@@ -282,7 +284,7 @@ test('a level that comes in the middle of a wipe and is left out until its end i
   driver.fades = true;
   APART.add(id);
   FILES.set(id, 3000);
-  const { engine, frame, close } = start(8, (name, attributes) => name === 'MeshBasicMaterial' && !attributes.includes('normal'));
+  const { engine, frame, told, close } = start(8, (name, attributes) => name === 'MeshBasicMaterial' && !attributes.includes('normal'));
   await pass(frame, 3000);
   for (const mode of ['drawing', 'mesh'] as const) {
     engine.setMode(mode);
@@ -298,15 +300,12 @@ test('a level that comes in the middle of a wipe and is left out until its end i
     const photograph = shot.plates.some(({ instead }) => instead >= 0.5);
     seen.push(`${streamer.isReal(3)} ${photograph ? 'render' : shot.modeTo}`);
   };
-  const told: string[] = [];
   engine.setMode('drawing');
-  await pass(() => {
-    const before = seen.length;
-    frame();
-    if (seen.length > before) told.push(engine.state.shown);
-  }, 2000);
+  // It has heard of the choice. Now it hears of every picture, and once more at rest, how bright that one is.
+  told.length = 0;
+  await pass(frame, 2000);
   assert.deepEqual([...new Set(seen)], ['false render', 'true render', 'true drawing'], 'it did not come in the middle of the wipe, so this tells nothing');
-  assert.deepEqual(told, seen.map((one) => one.split(' ')[1]));
+  assert.deepEqual(told, [...seen.map((one) => (one.endsWith('drawing') ? 'drawing dark' : 'render light')), 'drawing dark']);
   close();
   await pass(frame, 60_000, undefined, 100);
 });

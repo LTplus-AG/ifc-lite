@@ -108,7 +108,8 @@ export function replayRecorded<T>(
   journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T, replaying: Replaying,
 ): T {
   const result = settleReplay(journal, context, record, direction, write, replaying);
-  if (direction === 'undo' && replaying.id === null && !replaying.hasPropertyBase() && scopeOf(record)?.[0] === 'property') keepDeletion(journal(), context, record, record);
+  if (direction === 'undo' && replaying.id === null && scopeOf(record)?.[0] === 'property'
+    && (!replaying.hasPropertyBase() || record.type === 'CREATE_PROPERTY')) keepDeletion(journal(), context, record, record);
   return result;
 }
 

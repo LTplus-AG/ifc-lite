@@ -754,6 +754,42 @@ describe('an edited property set of a view without a property reader (#14977)', 
     propThenSet.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
     expect(() => step(store, propThenSet)).toThrow(/rename of "Pset_X\.B".*type and unit/);
 
+    // 4b. Moving the last visible property out of a blind-renamed set after attaching a reader still refuses (other set or original name).
+    for (const targetSet of ['Pset_W', 'Pset_X']) {
+      const movedOut = new MutablePropertyView(null, 'm');
+      movedOut.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+      movedOut.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
+      attach(movedOut);
+      movedOut.renameProperty([WALL], { psetName: 'Pset_Y', propName: 'B' }, { psetName: targetSet, propName: 'B' });
+      expect(() => step(store, movedOut)).toThrow(/rename of "Pset_X".*other properties were not renamed/);
+    }
+
+    // 4c. Deleting the original set after attaching a reader cannot erase a blind rename's mark (whole set or moved member).
+    const blindSetThenDel = new MutablePropertyView(null, 'm');
+    blindSetThenDel.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+    blindSetThenDel.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_Z' });
+    attach(blindSetThenDel);
+    blindSetThenDel.deletePropertySet(WALL, 'Pset_X');
+    expect(() => step(store, blindSetThenDel)).toThrow(/rename of "Pset_X".*other properties were not renamed/);
+
+    const blindMoveThenDel = new MutablePropertyView(null, 'm');
+    blindMoveThenDel.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+    blindMoveThenDel.renameProperty([WALL], { psetName: 'Pset_X', propName: 'B' }, { psetName: 'Pset_W', propName: 'B2' });
+    attach(blindMoveThenDel);
+    blindMoveThenDel.deletePropertySet(WALL, 'Pset_X');
+    expect(() => step(store, blindMoveThenDel)).toThrow(/rename of "Pset_X\.B".*type and unit/);
+
+    // 4d. Undoing a blind edit of an existing file property after attaching a reader restores the file's value instead of deleting it.
+    const blindEditThenUndo = new MutablePropertyView(null, 'm');
+    const blindEdit = blindEditThenUndo.setProperty(WALL, 'Pset_X', 'Depth', 'v1', PropertyValueType.Label);
+    attach(blindEditThenUndo);
+    replayPropertyMutation(blindEditThenUndo, blindEdit, 'undo', true);
+    expect(await readBack(step(store, blindEditThenUndo), WALL)).toMatchObject({
+      'Pset_X.A': ['a', 'IFCLABEL', undefined],
+      'Pset_X.B': ['b', 'IFCIDENTIFIER', undefined],
+      'Pset_X.Depth': [120, 'IFCLENGTHMEASURE', 'mm'],
+    });
+
     // 5. Reader-made besidePredefined set restored before attaching the reader is NOT falsely refused.
     const beside = makeView(store, 'reader');
     beside.createPropertySet(TYPE, 'Lining', [{ name: 'B', value: 'b', type: PropertyValueType.Label }], true);

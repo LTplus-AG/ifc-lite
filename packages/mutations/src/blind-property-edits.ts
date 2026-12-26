@@ -23,8 +23,8 @@ type Overlay = PropertyOverlayContext & { mutationHistory: Mutation[] };
 type Member = Pick<Mutation, 'entityId' | 'psetName' | 'propName'>;
 
 /** Mark a property as deleted where the view cannot see whether the file has it (unless the whole set is already masked). */
-export function markDeleted(ctx: PropertyOverlayContext, { entityId, psetName, propName }: Member): boolean {
-  if (psetName === undefined || propName === undefined || ctx.hasPropertyBase()
+export function markDeleted(ctx: PropertyOverlayContext, { entityId, psetName, propName }: Member, force = false): boolean {
+  if (psetName === undefined || propName === undefined || (!force && ctx.hasPropertyBase())
     || ctx.deletedPsets.has(`${entityId}:${psetName}`)
     || readPropertyMutation(ctx.propertyMutations, entityId, psetName, propName)) return false;
   ctx.setPropertyMutation(entityId, overlayRowKey(entityId, psetName, propName), { operation: 'DELETE' }, [psetName, propName]);
@@ -36,14 +36,20 @@ export function markDeleted(ctx: PropertyOverlayContext, { entityId, psetName, p
 export function keepDeletion(history: Mutation[], context: () => Overlay, member: Member, undone?: Mutation): void {
   const { entityId, psetName, propName } = member;
   if (psetName === undefined || propName === undefined) return;
+  const restore = () => {
+    const ctx = context();
+    if (!ctx.hasPropertyBase() || ctx.getBasePropertiesForEntity(entityId).some(set => !set.predefined && set.name === psetName && set.properties.some(prop => prop.name === propName))) {
+      markDeleted(ctx, member, true);
+    }
+  };
   for (const row of historyForMemberBefore(history, entityId, psetName, propName, undone)) {
     if (row.undone) continue;
     if (row.setOverlay?.after.kind === 'property') {
-      if (ownRows(row.setOverlay.after).some(([name, entry]) => name === propName && entry.operation === 'DELETE')) markDeleted(context(), member);
+      if (ownRows(row.setOverlay.after).some(([name, entry]) => name === propName && entry.operation === 'DELETE')) restore();
       return;
     }
     if ((row.type !== 'CREATE_PROPERTY' && row.type !== 'UPDATE_PROPERTY' && row.type !== 'DELETE_PROPERTY') || row.propName !== propName) continue;
-    if (row.type === 'DELETE_PROPERTY') markDeleted(context(), member);
+    if (row.type === 'DELETE_PROPERTY') restore();
     return;
   }
 }
@@ -95,21 +101,21 @@ export function refuseBlindEdits(
     .filter(row => row.operation === 'SET' && row.renameDestination && (!lazy || row.blindRename));
   const claimed = new Set(written.map(row => row.renamedFrom && JSON.stringify([row.renamedFrom.psetName, row.renamedFrom.property.name])));
   const blind = written.some(row => !row.renamedFrom);
-  for (const { renamedFrom, name, blindRename, blindRemoved } of created?.values() ?? []) {
+  for (const { renamedFrom, name, blindRename } of created?.values() ?? []) {
     if (renamedFrom === undefined || (lazy && !blindRename)) continue;
-    const seen = new Set(rowsOf(renamedFrom).map(([member]) => member));
-    // A deletion with a reader leaves a row for each property of the set.
-    if (masked(renamedFrom) && ordinary.some(set => set.name === renamedFrom && set.properties.some(property => !seen.has(property.name)))) {
+    // A blind set rename moved none of the file's other properties; a later deletePropertySet cannot retroactively move them.
+    const seen = blindRename ? undefined : new Set(rowsOf(renamedFrom).map(([member]) => member));
+    if (masked(renamedFrom) && ordinary.some(set => set.name === renamedFrom && set.properties.some(property => !seen?.has(property.name)))) {
       refuseRename(`"${renamedFrom}"`, 'so the set\'s other properties were not renamed');
     }
-    if (blind && blindRemoved?.length) {
-      for (const prop of blindRemoved) {
-        if (ordinary.some(set => set.name === renamedFrom && set.properties.some(property => property.name === prop))) {
-          refuseRename(`"${renamedFrom}.${prop}"`, 'so the type and unit it has in the file are unknown');
-        }
-      }
-    }
     if (ordinaryNames.has(name) && !masked(name)) refuseRename(`"${renamedFrom}"`, `and the file has a set "${name}" too`);
+  }
+  for (const row of written) {
+    if (row.renamedFrom || !row.blindFrom) continue;
+    const [srcSet, srcProp] = row.blindFrom;
+    if (ordinary.some(set => set.name === srcSet && set.properties.some(property => property.name === srcProp))) {
+      refuseRename(`"${srcSet}.${srcProp}"`, 'so the type and unit it has in the file are unknown');
+    }
   }
   for (const set of ordinary) {
     if (masked(set.name)) continue;

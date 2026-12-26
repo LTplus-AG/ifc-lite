@@ -30,7 +30,7 @@ import { collectEffectiveChanges, type AttributeExtractor } from './effective-ch
 import { applyMutationsBatch } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
 import {
-  createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
+  createPropertySetOverlay, deletePropertySetOverlay, pruneNewPsetMember, readPropertiesForEntity,
   readPropertyMutation, readPropertyValue, removePropertyOverlay, writePropertyOverlay, type OverlayPropertySet, type PropertyOverlayContext,
 } from './property-overlay-ops.js';
 import {
@@ -202,7 +202,7 @@ export class MutablePropertyView extends MutableOverlayState {
     return deletion;
   }
   /** Drop the edit or deletion of a property, not recorded, so that the file's own shows again (#14668). */
-  removePropertyMutation(entityId: number, psetName: string, propName: string): void { if (this.getPropertyMutation(entityId, psetName, propName)) this.write(true, entityId, ['property', psetName, propName], () => this.deletePropertyMutation(entityId, overlayRowKey(entityId, psetName, propName))); }
+  removePropertyMutation(entityId: number, psetName: string, propName: string): void { if (this.getPropertyMutation(entityId, psetName, propName)) this.write(true, entityId, ['property', psetName, propName], () => { this.deletePropertyMutation(entityId, overlayRowKey(entityId, psetName, propName)); pruneNewPsetMember(this.newPsets, entityId, psetName, propName, () => this.hasPropertyBase()); }); }
   /** Undo or redo one record that keeps its rows, not recorded (#14640). */
   restoreRenamedRow(mutation: Mutation, side: 'before' | 'after'): void { this.write(true, mutation.entityId, ['property', mutation.psetName ?? '', mutation.propName], () => restorePropertyRow(this.overlayContext(), mutation, side)); }
   createPropertySet(

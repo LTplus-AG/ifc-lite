@@ -18,6 +18,10 @@ export interface ForgottenEntityOverlayV1 {
   createdSets: { property: PropertySet[]; quantity: QuantitySet[] };
   detachedSets?: DetachedSet[];
   deletedSets: { property: string[]; quantity: string[] };
+  /** Creation body stashed at deletion for copy-on-write isolation (#15403).
+   * Older V1 snapshot DTOs omit this field and still load cleanly, though they
+   * cannot recover an absent creation body from `CREATE_ENTITY` alone. */
+  createdEntity?: NewEntity;
   journal: Mutation[];
 }
 

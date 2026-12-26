@@ -171,6 +171,7 @@ export const pack24It = {
   "hierarchy.panel.grouping.presentationLayersTooltip": "Livelli di presentazione",
   "hierarchy.panel.loadingPresentationLayers": "Caricamento livelli di presentazione…",
   "hierarchy.panel.presentationLayersError": "Impossibile caricare i livelli di presentazione",
+  "hierarchy.panel.groupingError": "Impossibile caricare questo raggruppamento",
   "hierarchy.panel.noPresentationLayersTitle": "Nessun livello di presentazione",
   "hierarchy.panel.noPresentationLayersHint": "Questo modello non ha assegnazioni a livelli di presentazione con elementi membri.",
   "hierarchy.panel.groupFilter.systems": "Sistemi",

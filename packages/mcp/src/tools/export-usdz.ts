@@ -18,6 +18,7 @@ import {
 import { unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { readRegularFile } from '../open-file.js';
+import { getLoadedSource } from '../loaded-source.js';
 import { recheckReadFiles, resolveSafePath } from '../safe-path.js';
 import { withIfcBytes } from './export-source.js';
 import { writeTransformOutput } from './transform-schema.js';
@@ -72,19 +73,21 @@ export const exportUsdzTool: Tool = {
     let resources: ReadonlyMap<string, Uint8Array> | undefined;
     const archiveWarnings: string[] = [];
     if (model.filePath && /\.ifczip$/i.test(model.filePath)) {
-      const canonical = await resolveSafePath(model.filePath, ctx, 'read');
       let raw: Buffer;
-      let opened: { readonly dev: bigint; readonly ino: bigint };
       try {
-        ({ bytes: raw, opened } = await readRegularFile(canonical, model.filePath));
-      } catch (err) {
+        const source = getLoadedSource(model);
+        const path = source?.path ?? model.filePath;
+        const canonical = await resolveSafePath(path, ctx, 'read');
+        const { bytes, opened } = await readRegularFile(source?.path ?? canonical, model.filePath, source);
+        let unchanged: () => boolean;
+        do unchanged = await recheckReadFiles([{ path: canonical, source: model.filePath, opened }], ctx); while (!unchanged());
+        raw = bytes;
+      } catch {
         throw new ToolExecutionError({
           code: ToolErrorCode.PERMISSION_DENIED,
-          message: err instanceof Error ? err.message : `Cannot read regular source file '${model.filePath}'.`,
+          message: 'Cannot re-read the original model archive.',
         });
       }
-      let unchanged: () => boolean;
-      do unchanged = await recheckReadFiles([{ path: canonical, source: model.filePath, opened }], ctx); while (!unchanged());
       const copied = new Uint8Array(raw.byteLength);
       copied.set(raw);
       const unwrapped = await unwrapIfcZipWithResources(copied.buffer);

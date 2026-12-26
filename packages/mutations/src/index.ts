@@ -75,6 +75,11 @@ export type { EntityOperation, EntityOperationEffect, EntityPreparationOptions, 
 
 export { snapshotOverlay, restoreOverlay, OverlaySourceMismatchError } from './overlay-snapshot.js';
 export { overlayRestoreCount } from './overlay-restores.js';
+export {
+  journalRewriteCount,
+  forgottenCreatedEntities,
+  type ForgottenCreatedEntitySnapshot,
+} from './overlay-ownership-state.js';
 export type { OverlaySnapshotV1, OverlaySnapshotHistory, OverlaySnapshotOptions, OverlayRestoreOptions, OverlayRestoreResult } from './overlay-snapshot-types.js';
 
 export type { EntityChangeTracker } from './overlay-change-tracker.js';

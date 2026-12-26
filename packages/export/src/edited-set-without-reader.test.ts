@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { PropertyTableBuilder, PropertyValueType, QuantityType } from '@ifc-lite/data';
-import { IfcParser, extractPredefinedPropertySetNames, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { buildTabularDataStore, IfcParser, extractPredefinedPropertySetNames, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor, replayPropertyMutation, replayQuantityMutation, restoreOverlay, snapshotOverlay, type Mutation } from '@ifc-lite/mutations';
 import { ATTR, IfcxWriter, type IfcxFile } from '@ifc-lite/ifcx';
 import { Ifc5Exporter, exportIfcxToStep } from './ifc5-exporter.js';
@@ -200,6 +200,42 @@ describe('an edited property set of a view without a property reader (#14977)', 
     const bare = await run('none');
     expect(bare).toEqual(await run('reader'));
     for (const lines of bare) expect(lines.filter(line => line.includes("'Pset_X'"))).toHaveLength(2);
+  });
+
+  it('keeps a restored STEP edit when retrying a merge without the refused tabular model (#14977)', async () => {
+    const store = await parse();
+    const original = makeView(store, 'none');
+    editB(original);
+    const hash = { sourceContentHash: 'a'.repeat(64) };
+    const view = makeView(store, 'empty table');
+    restoreOverlay(view, snapshotOverlay(original, hash), hash);
+    const local = { id: 'm', name: 'Local.ifc', dataStore: store, mutationView: view };
+
+    // The same schema and entity tables do not imply the presence of STEP records.
+    const tabular = buildTabularDataStore(await parse(), {
+      schemaVersion: 'IFC4', source: new ArrayBuffer(0), fileSize: 0, parseTime: 0,
+      lengthUnitScale: 1, lengthUnitSource: 'declared',
+    });
+    const mixed = new MergedExporter([local, { id: 'table', name: 'Table.ifc', dataStore: tabular }]);
+    await expect(mixed.exportAsync({ schema: 'IFC4' })).rejects.toThrow(/Table\.ifc.*no IFC STEP source records/i);
+    expect(view.hasPropertyBase()).toBe(false);
+
+    // Reuse the same restored session. The control has a reader and never saw the refused export.
+    const retry = decode((await new MergedExporter([local]).exportAsync({ schema: 'IFC4' })).content);
+    const control = await parse();
+    const reader = makeView(control, 'reader');
+    editB(reader);
+    const expected = decode((await new MergedExporter([
+      { id: 'm', name: 'Local.ifc', dataStore: control, mutationView: reader },
+    ]).exportAsync({ schema: 'IFC4' })).content);
+    const edited = await readBack(retry, WALL);
+    expect(edited).toEqual(await readBack(expected, WALL));
+    expect(edited).toMatchObject({
+      'Pset_X.A': ['a', 'IFCLABEL', undefined],
+      'Pset_X.B': ['new', 'IFCIDENTIFIER', undefined],
+      'Pset_X.Depth': [120, 'IFCLENGTHMEASURE', 'mm'],
+    });
+    expect(await readBack(retry, 9)).toMatchObject({ 'Pset_X.B': ['b', 'IFCIDENTIFIER', undefined] });
   });
 
   it('IFCX: keeps the properties of every element, edited or not', async () => {

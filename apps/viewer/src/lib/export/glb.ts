@@ -3,15 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * GLB export helper — assembles the binary in Rust (`ifc-lite-export`) over the
- * meshes the viewer already holds, with no re-meshing. Replaces the per-call-site
- * `new GLTFExporter(...).exportGLB(...)` usage.
+ * Binary glTF export from STEP or the viewer's meshes. A large export
+ * runs in a fresh worker so the page can keep drawing during assembly.
  */
 
-import { GeometryProcessor, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { renderFrameWorldMatrix } from '@ifc-lite/geometry/world-frame';
+import { oneShotWorkerRun } from '@/lib/workers/one-shot-worker';
+import { runGlbJob, type GlbJob, type GlbProcessor, type GlbResponse } from './glb-job';
+
+export type { GlbProcessor };
 
 export interface GlbFromGeometryOptions {
+  signal?: AbortSignal;
   includeMetadata?: boolean;
   /** Pre-filtered meshes to emit (visibility/colour selection already applied). */
   meshes?: MeshData[];
@@ -32,10 +36,6 @@ export interface GlbFromGeometryOptions {
   emissive?: boolean;
 }
 
-/** The slice of `GeometryProcessor` this helper drives — a test seam (see glb.test.ts). */
-export type GlbProcessor = Pick<GeometryProcessor, 'init' | 'exportGlbFromMeshes' | 'dispose'>
-  & Partial<Pick<GeometryProcessor, 'ensureExtras'>>;
-
 /**
  * Build a GLB from a `GeometryResult` (or a pre-filtered mesh list) via the Rust
  * from-meshes assembler. Per-element RTC origin rides a glTF node translation.
@@ -45,25 +45,97 @@ export type GlbProcessor = Pick<GeometryProcessor, 'init' | 'exportGlbFromMeshes
 export async function exportGlbFromGeometry(
   geometryResult: GeometryResult,
   opts: GlbFromGeometryOptions = {},
-  createProcessor: () => GlbProcessor = () => new GeometryProcessor(),
+  createProcessor?: () => GlbProcessor,
 ): Promise<Uint8Array> {
-  const meshes = opts.meshes ?? (geometryResult.meshes as MeshData[]);
-  const gp = createProcessor();
-  try {
-    await gp.init();
-    await gp.ensureExtras?.();
-    // The meshes are in the viewer's shifted render frame; hand the exporter the
-    // frame so the GLB root puts them back at their IFC world position (#7734).
-    const glb = gp.exportGlbFromMeshes(
-      meshes,
-      opts.includeMetadata ?? false,
-      opts.lit ?? true,
-      opts.emissive ?? false,
-      renderFrameWorldMatrix(geometryResult.coordinateInfo),
-    );
-    if (!glb) throw new Error('GLB assembly returned no data');
-    return glb;
-  } finally {
-    gp.dispose();
+  const meshes = opts.meshes ?? geometryResult.meshes;
+  // Restore the shifted render frame on the GLB root (#7734).
+  const world = renderFrameWorldMatrix(geometryResult.coordinateInfo);
+  return exportGlb({
+    type: 'meshes', args: [meshes, opts.includeMetadata ?? false, opts.lit ?? true, opts.emissive ?? false, world],
+  }, opts.signal, undefined, createProcessor);
+}
+
+class GlbWorkerFailed extends Error {}
+
+function inputSize(job: GlbJob): number {
+  if (job.type === 'source') return job.args[0].byteLength;
+  let bytes = 0;
+  for (const mesh of job.args[0]) bytes += mesh.positions.byteLength + (mesh.normals?.byteLength ?? 0) + mesh.indices.byteLength;
+  return bytes;
+}
+
+function postCopy(worker: Worker, job: GlbJob, size: number) {
+  if (job.type === 'source') {
+    const [source, ...options] = job.args;
+    const bytes = new Uint8Array(source);
+    worker.postMessage({ ...job, args: [bytes, ...options] } satisfies GlbJob, [bytes.buffer]);
+    return;
   }
+  // Mesh views can point into much larger buffers, even shared ones. Copy just
+  // the writer's inputs into one transferable buffer. The originals stay for
+  // the loaded model and a possible retry.
+  const buffer = new ArrayBuffer(size);
+  let offset = 0;
+  const [original, ...options] = job.args;
+  const meshes = original.map(({ expressId, positions, normals = new Float32Array(), indices, color, origin, material }) => {
+    const p = new Float32Array(buffer, offset, positions.length);
+    offset += positions.byteLength;
+    const n = new Float32Array(buffer, offset, normals.length);
+    offset += normals.byteLength;
+    const i = new Uint32Array(buffer, offset, indices.length);
+    offset += indices.byteLength;
+    p.set(positions);
+    n.set(normals);
+    i.set(indices);
+    return { expressId, positions: p, normals: n, indices: i, color, origin, material };
+  });
+  worker.postMessage({ type: 'meshes', args: [meshes, ...options] } satisfies GlbJob, [buffer]);
+}
+
+/** Small jobs avoid starting another WASM engine. Retry only a worker failure. */
+export async function exportGlb(
+  job: GlbJob,
+  signal?: AbortSignal,
+  checkpoint?: () => void,
+  createProcessor?: () => GlbProcessor,
+): Promise<Uint8Array> {
+  const check = () => { signal?.throwIfAborted(); checkpoint?.(); };
+  check();
+  if (job.type === 'meshes') {
+    // Hold the arrays themselves. Freeing the CPU geometry of a loaded model swaps those of its
+    // meshes for empty ones, and it may do so while an export waits for its worker or engine:
+    // assembling what is left would write a file with elements missing.
+    const [meshes, ...rest] = job.args;
+    job = { ...job, args: [meshes.map(mesh => ({ ...mesh })), ...rest] };
+  }
+  // Source exports re-mesh even a compact STEP file. Assembling resident
+  // meshes is much cheaper per input byte.
+  const size = typeof Worker === 'undefined' ? 0 : inputSize(job);
+  if (size >= (job.type === 'source' ? 1_000_000 : 8_000_000)) {
+    try {
+      return await oneShotWorkerRun<Worker, GlbResponse, Uint8Array>({
+        createWorker: () => new Worker(new URL('../../workers/glbExport.worker.ts', import.meta.url), { type: 'module' }),
+        hasFallback: true,
+        signal,
+        createAbortError: () => signal?.reason,
+        timeoutMs: 60_000 + size / 1_000,
+        createStartError: error => new GlbWorkerFailed(String(error)),
+        createTimeoutError: () => new GlbWorkerFailed('it stopped responding'),
+        createCrashError: ({ message }) => new GlbWorkerFailed(message),
+        createMessageError: () => new GlbWorkerFailed('its message could not be read'),
+        createPostError: error => new GlbWorkerFailed(String(error)),
+        onMessage: (message, { resolve, reject }) => {
+          if (message?.type === 'complete' && message.bytes instanceof Uint8Array) resolve(message.bytes);
+          else if (message?.type === 'error' && message.verdict) reject(message.error);
+          else reject(new GlbWorkerFailed(message?.type === 'error' ? String(message.error) : 'invalid reply'));
+        },
+        post: worker => postCopy(worker, job, size),
+      });
+    } catch (error) {
+      if (!(error instanceof GlbWorkerFailed)) throw error;
+      check();
+      console.warn(`GLB export worker failed, exporting on the main thread: ${error.message}`);
+    }
+  }
+  return runGlbJob(job, { checkpoint: check, createProcessor });
 }

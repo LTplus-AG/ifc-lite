@@ -149,6 +149,8 @@ export const noticesIt = {
   'notices.export.serverLengthUnitNote': 'Il server non invia le unità impostate sui singoli valori, quindi una lunghezza con una propria unità può essere esportata in modo errato; aprire il file direttamente evita questo problema',
   'notices.export.lostLags': { one: '{count} dipendenza è stata esportata senza il suo ritardo, illeggibile nel file di origine', many: '{count} dipendenze sono state esportate senza il loro ritardo, illeggibile nel file di origine', other: '{count} dipendenze sono state esportate senza il loro ritardo, illeggibile nel file di origine' },
   'notices.export.scheduleNotInIfc2x3': 'Le modifiche al programma non vengono esportate, perché un programma non può essere scritto in un file IFC2X3.',
+  'notices.export.scheduleNotInIfcx': 'Le modifiche al programma non vengono esportate, perché un programma non può essere scritto in un file IFCX.',
+  'notices.export.scheduleNotInChangesJson': 'Le modifiche al programma non vengono esportate, perché un file JSON delle modifiche non contiene programmi.',
   'notices.export.scheduleDatesFromIfc2x3': 'Le modifiche al programma non vengono esportate, perché le date del programma IFC2X3 andrebbero perse.',
   'notices.export.scheduleNotInMerged': 'Le modifiche al programma non vengono esportate, perché un file unito non le contiene. Esporta il modello da solo per conservarle.',
   'notices.export.everythingElse': 'Tutto il resto viene esportato.',

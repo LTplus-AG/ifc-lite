@@ -4,12 +4,15 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { EntityTableBuilder, PropertyTableBuilder, QuantityTableBuilder, RelationshipGraphBuilder, StringTable } from '@ifc-lite/data';
+import { EntityTableBuilder, PropertyTableBuilder, PropertyValueType, QuantityTableBuilder, RelationshipGraphBuilder, StringTable } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { buildIfcxDataStore, type IfcDataStore } from '@ifc-lite/parser';
+import { buildChangedArtifacts, type BuildArtifactsDeps } from './changed-artifacts.js';
+import { LEGACY_MODEL_ID, type ChangesExportState } from './model-changes.js';
 import { exportModelIfcx } from './model-ifcx-export.js';
 import { exportFailureMessage } from './step-records.js';
 import * as stepRecordsReason from './step-records-reason.js';
+import { registerLocale, resolve, resolveEnglish, setLocale } from '@/i18n/registry.js';
 import { noticesEn } from '@/i18n/catalogues/notices.en.js';
 import { noticesDe } from '@/i18n/locales/de/notices.js';
 import { noticesFr } from '@/i18n/locales/fr/notices.js';
@@ -176,6 +179,77 @@ describe('viewer all-layers-disabled export refusal (#15115)', () => {
           `${locale} must be translated`,
         );
       }
+    }
+  });
+
+  it('reports both all-layers-disabled and left-out schedule refusals in localized UI text and English assistant text (#15115, #14804)', async () => {
+    registerLocale('de', (await import('@/i18n/locales/de')).default);
+    const allOff = makeStore([]);
+    const view = new MutablePropertyView(allOff.properties ?? null, LEGACY_MODEL_ID);
+    view.setProperty(1, 'Pset_WallCommon', 'Reference', 'W-1', PropertyValueType.String);
+    const state: ChangesExportState = {
+      models: new Map(),
+      ifcDataStore: allOff,
+      geometryResult: null,
+      mutationViews: new Map([[LEGACY_MODEL_ID, view]]),
+      georefMutations: new Map(),
+      scheduleData: {
+        hasSchedule: true,
+        workCalendars: [],
+        workSchedules: [],
+        sequences: [],
+        tasks: [{
+          expressId: 0,
+          globalId: 'gen-task-1',
+          name: 'Pour slab',
+          isMilestone: false,
+          childGlobalIds: [],
+          productExpressIds: [],
+          productGlobalIds: [],
+          controllingScheduleGlobalIds: [],
+        }],
+      },
+      scheduleIsEdited: true,
+      scheduleSourceModelId: LEGACY_MODEL_ID,
+      collabRoomId: null,
+      collabRoomModels: new Map(),
+    };
+    const deps: BuildArtifactsDeps = {
+      resolveStepDataStore: async () => null,
+      exportStep: async () => { throw new Error('unexpected STEP export'); },
+      exportIfcx: async (modelId, dataStore, mutationView, invocation) => {
+        const res = await exportModelIfcx({
+          modelId,
+          dataStore,
+          geometryResult: invocation.geometryResult,
+          mutationView,
+          idOffset: invocation.idOffset,
+          maxExpressId: invocation.maxExpressId,
+          models: invocation.models,
+          options: { includeGeometry: false, includeProperties: true, applyMutations: true },
+        });
+        return { content: res.content, ext: 'ifcx', mime: 'application/json', skippedCount: res.stats.skippedCount };
+      },
+    };
+
+    try {
+      setLocale('de');
+      const germanAllOff = resolve('notices.export.allLayersDisabled');
+      const germanSchedule = resolve('notices.export.scheduleNotInIfcx');
+      const englishAllOff = resolveEnglish('notices.export.allLayersDisabled');
+      const englishSchedule = resolveEnglish('notices.export.scheduleNotInIfcx');
+      assert.notEqual(germanAllOff, englishAllOff, 'German all-layers-disabled text must differ from English');
+      assert.notEqual(germanSchedule, englishSchedule, 'German schedule refusal text must differ from English');
+
+      const result = await buildChangedArtifacts(state, deps);
+      assert.equal(result.files.length, 0);
+      assert.equal(result.skipped.length, 1);
+      assert.equal(result.skipped[0].reason, `${germanAllOff} ${germanSchedule}`);
+      assert.equal(result.skipped[0].english, `${englishAllOff} ${englishSchedule}`);
+      assert.equal(result.scheduleRefused, germanSchedule);
+      assert.equal(result.scheduleRefusedEnglish, englishSchedule);
+    } finally {
+      setLocale('en');
     }
   });
 });

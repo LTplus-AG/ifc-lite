@@ -17,8 +17,7 @@ import { useCallback, useMemo } from 'react';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { selectHasModelsLoaded, selectModelCount } from '@/hooks/model-presence';
-import { useChangedModels } from '@/hooks/useUnexportedChanges';
-import { totalChangeCount } from '@/lib/export/model-changes';
+import { useHasChangesToReview } from '@/hooks/useUnexportedChanges';
 import { useExtensionExporters } from '@/components/extensions/useExtensionExporters';
 import { useViewerStore } from '@/store';
 import { listIonExportModels } from '../export-model-selection';
@@ -85,8 +84,8 @@ export function useExportCommands(surface: ExportSurface) {
   // `models` and leave the legacy single-model `geometryResult` null.
   const hasModelsLoaded = useViewerStore(selectHasModelsLoaded);
   const canExport = hasModelsLoaded || Boolean(ifcDataStore);
-  // The same live change set the amber Export modified IFC button counts.
-  const hasChanges = totalChangeCount(useChangedModels()) > 0;
+  // The same live change set (or left-out IFCX schedule) the amber Export modified IFC button opens for.
+  const hasChanges = useHasChangesToReview();
   const shapeOnly = useViewerStore((s) => hasRetainedShapeOnlyModel(s.models));
   const retained = useViewerStore((s) => hasRetainedGeometryModel(s.models));
   const unboundedStreaming = useViewerStore((s) => hasUnboundedStreamingModel(s.models));

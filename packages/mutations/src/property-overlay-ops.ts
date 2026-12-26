@@ -265,11 +265,15 @@ export function removePropertyOverlay(
   const prior = deleted && baseSets.length && fromSetDeletion(recorded) ? undefined : recorded;
   const hidden = setHiddenIds(ctx, entityId, psetName, ignoreClaimProp);
   const claimedElsewhere = setHiddenIds(ctx, entityId, psetName, propName)?.claimed;
+  const baseMember = survivingBaseMember(baseSets, propName, prior, hidden);
   const row = skipHistory ? undefined
-    : (prior?.operation === 'SET' ? undefined : survivingBaseMember(baseSets, propName, prior, hidden))
+    : (prior?.operation === 'SET' ? undefined : baseMember)
       ?? editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
   const removal = renameRemoval && { renameRemoval };
   const next = resolveDeleteMutation(baseSets, psetName, propName, prior, hidden, claimedElsewhere, renameRemoval);
+  // A member explicitly removed from a restored set must keep its own tombstone.
+  const restoredMemberId = deleted && baseMember && !renameRemoval ? memberId(baseMember) : undefined;
+  if (next && restoredMemberId !== undefined && !next.deleteAll) next.removedId = restoredMemberId;
   if (next) ctx.setPropertyMutation(entityId, key, next, [psetName, propName]);
   else ctx.deletePropertyMutation(entityId, key);
 

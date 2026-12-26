@@ -11,6 +11,7 @@ import { loadPhase } from '../file-opening-text.js';
 import { RefusalError } from '../refusal.js';
 import { browserStorageRefusal, browserStorageRefusalError } from '../storage/storage-refusals.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
+import { refreshReplayPreview } from './replay-preview.js';
 import { admitStorage } from './storage-admission.js';
 import { UnboundedDataStore } from './unbounded-data-store.js';
 import { RecyclingMesherPool } from './unbounded-mesher-pool.js';
@@ -169,7 +170,7 @@ export class UnboundedSessionCoordinator {
     try {
       signal.throwIfAborted();
       const frame = buildTileFrame(scout);
-      const preview = await meshPreviewTile(file, scout, frame, signal, callbacks.onWarning);
+      const preview = scout.lengthUnitRefused ? null : await meshPreviewTile(file, scout, frame, signal, callbacks.onWarning);
       signal.throwIfAborted();
       // Acquire the live renderer right before synchronous GPU upload + attach so a viewport
       // remount during scout/preview meshing cannot orphan the tile layer, and cancellation
@@ -177,11 +178,10 @@ export class UnboundedSessionCoordinator {
       const device = await this.ensureLiveRenderer();
       signal.throwIfAborted();
       const layer = this.createTileLayerSync(device);
-      let blob: ArrayBuffer | null = null;
       const uploadedPreview = preview ? uploadPreviewTile(layer, preview.buffer) : false;
-      if (preview && uploadedPreview && preview.complete) blob = preview.buffer;
+      let blob = preview?.complete && uploadedPreview ? preview.buffer : null;
       const store = this.dataStore = new UnboundedDataStore(
-        file, EntityBlockIndex.fromSerialized(scout.blocks), opfs, scout.schema, frame.lengthScale,
+        file, EntityBlockIndex.fromSerialized(scout.blocks), opfs, scout.schema, frame.lengthScale, scout.shadowedRecords,
       );
       const session: AttachedSession<SessionCallbacks> = {
         store, opfs, callbacks, warm: false,
@@ -195,8 +195,7 @@ export class UnboundedSessionCoordinator {
         boundsMinYup: scout.window0BoundsMin, boundsMaxYup: scout.window0BoundsMax });
       signal.throwIfAborted();
       handedOff = true;
-      const scan = driveFullBackgroundScan({
-        worker, file, signal, scout, fingerprint, opfs, onProgress: callbacks.onProgress,
+      const scan = driveFullBackgroundScan({ worker, file, signal, scout, fingerprint, opfs, onProgress: callbacks.onProgress,
         takeWindow0Blob: () => {
           const cached = blob;
           blob = null;
@@ -204,9 +203,12 @@ export class UnboundedSessionCoordinator {
         },
       });
       this.track(scan.then(async result => {
+        const finalFrame = result.replayUnits ? { ...frame, ...result.replayUnits } : frame;
         await addPlacementElevations(file, result, signal);
+        if (result.shadowedRecords) await refreshReplayPreview({ file, scout, frame: finalFrame, result, session,
+          opfs, signal, liveLayer: () => this.layer, onWarning: callbacks.onWarning });
         signal.throwIfAborted();
-        this.installIndex(frame, result, store, opfs, callbacks, started);
+        this.installIndex(finalFrame, result, store, opfs, callbacks, started);
       }), callbacks);
       return store;
     } finally {
@@ -344,18 +346,16 @@ export class UnboundedSessionCoordinator {
     frame: TileFrame, result: ScanCompletePayload, store: UnboundedDataStore,
     opfs: OpfsStorageClient, cb: SessionCallbacks, started: number,
   ) {
-    if (this.signal.aborted || this.dataStore !== store) {
-      throw new Error('The streaming session was detached before indexing finished');
-    }
-    const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup,
-      totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys } = result;
+    if (this.signal.aborted || this.dataStore !== store) throw new Error('The streaming session was detached before indexing finished');
+    const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup, shadowedRecords,
+      totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates } = result;
     const scanMs = performance.now() - started;
     store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, frame.lengthScale));
     const meshers = this.meshers = new RecyclingMesherPool({
-      file: this.file, blocks, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
+      file: this.file, blocks, shadowedRecords, frame: { ...frame, repMapIds: knownRepMapIds }, wasmModule: null,
     }, ids => opfs.lookupTileSideData(ids));
     opfs.onFailure = store.onStorageLost = error => this.track(Promise.reject(error), cb);
-    store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs);
+    store.updateIndex(EntityBlockIndex.fromSerialized(blocks), totalEntities, scanMs, shadowedRecords, frame.lengthScale);
     const indexState = this.boundIndex = { tiles, boundsMinYup, boundsMaxYup, callbacks: cb, unshown: new UnshownObjects(cb.onUnshown) };
     if (this.attachedSession) {
       this.attachedSession.boundsMinYup = boundsMinYup;
@@ -368,7 +368,7 @@ export class UnboundedSessionCoordinator {
     } else if (!this.watchRenderer || (this.attachedDevice !== undefined && liveDevice === this.attachedDevice)) {
       throw new Error('The active WebGPU tile layer was detached before indexing finished');
     }
-    cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys,
+    cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates,
       boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs, projectIds: projectIdsOf(spatialTree), frame });
   }
 

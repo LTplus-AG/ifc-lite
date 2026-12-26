@@ -21,6 +21,7 @@ import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js'; import { withCurrentSetNames } from './step-renamed-quantity-sets.js'; import { collectElementQuantitySets, retainQuantityMembers } from './step-quantity-set-sources.js'; import type { DefinedRelation } from './step-relation-splits.js';
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
+import { retainReusedMember } from './step-shared-atom-retention.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
@@ -321,9 +322,9 @@ export function collectPropertyAndQuantitySetMutations(
   retainReusedSourceMembers(pass);
   retainQuantityMembers(pass);
   // The native type copy may retain opaque members absent from the numeric projection.
-  for (const { sourceSets } of pass.newQuantitySets) {
+  for (const { entityId, sourceSets } of pass.newQuantitySets) {
     for (const source of sourceSets ?? []) {
-      for (const id of source?.members ?? []) pass.skipPropertySetIds.delete(id);
+      for (const id of source?.members ?? []) retainReusedMember(pass, entityId, id);
     }
   }
 }

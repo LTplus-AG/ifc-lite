@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Git-native IFC diff and setup drivers (`git-diff` and `git-setup`).
+ * Git-native IFC diff, three-way merge, and setup drivers (`git-diff`, `git-merge`, and `git-setup`).
  */
 
 export {
@@ -12,7 +12,11 @@ export {
   GitIfcError,
   GitIfcInputError,
   GitIfcLimitError,
+  MAX_STEP_GRAPH_NODES,
   isGitNullPath,
+  loadGitStepModel,
+  parseGitStepBytes,
+  readBoundedIfcBytes,
   resolveMaxBytes,
   resolveMaxEntities,
   sanitizeTerminalText,
@@ -34,6 +38,15 @@ export type {
   PropertyChange,
   QuantityChange,
 } from './element-details.js';
+
+export { formatGitMergeConflicts, runGitMerge } from './git-merge-engine.js';
+export type {
+  GitMergeConflictReport,
+  GitMergeContentAlignment,
+  GitMergeInput,
+  GitMergeResult,
+} from './git-merge-engine.js';
+export type { MergeResolveStrategy } from './step-merge-apply.js';
 
 export { buildGitSetupPlan, formatGitSetupOutput, runGitSetup } from './git-setup-engine.js';
 export type { GitSetupOptions, GitSetupPlan, GitSetupResult, GitSetupScope } from './git-setup-engine.js';

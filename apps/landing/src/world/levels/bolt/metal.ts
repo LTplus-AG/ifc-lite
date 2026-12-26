@@ -4,7 +4,6 @@
 
 /** Materials for the bolt and the steel it holds, shared by the stops `bolt` and `mesh`. */
 import {
-  type Camera,
   Color,
   DataTexture,
   DataUtils,
@@ -13,23 +12,23 @@ import {
   HalfFloatType,
   LinearFilter,
   LinearSRGBColorSpace,
-  type Material,
   Matrix4,
   MeshStandardMaterial,
-  type Object3D,
   PMREMGenerator,
   RGBAFormat,
   ShaderChunk,
   Texture,
   Vector3,
   Vector4,
+  WebGLCubeRenderTarget,
   type WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
 import { yieldForPaint } from '@ifc-lite/data/yield';
 import { fetchFile } from '../../again.js';
-import { buildBy } from '../../building.js';
+import { buildSteps, rehearse as rehearseDraw } from '../../building.js';
 import type { LevelContext } from '../../contract.js';
+import { RANK } from '../../ready.js';
 import type { Mood } from './mood.js';
 import { studioPixel } from './studio.js';
 import { SURFACE_ENVIRONMENT, SURFACE_LIGHT, SURFACE_NORMAL, SURFACE_PARS, SURFACE_VERTEX, SURFACE_VERTEX_PARS } from './surface.js';
@@ -84,17 +83,17 @@ const surroundings = new WeakMap<WebGLRenderer, Promise<Surroundings>>();
  * What it returns must be kept until the real filtering is done: with it the shaders would go.
  */
 export async function rehearse(renderer: WebGLRenderer): Promise<PMREMGenerator> {
-  const materials = new Set<Material>();
-  const building: WebGLRenderer = Object.create(renderer, {
-    render: { value: (scene: Object3D, camera: Camera) => { for (const material of renderer.compile(scene, camera)) materials.add(material); } },
+  let rehearsal: PMREMGenerator | undefined;
+  const steps = rehearseDraw(renderer, (stand) => {
+    rehearsal = new PMREMGenerator(stand);
+    prefilter(rehearsal, equirect(4, () => undefined)).dispose();
   });
-  const rehearsal = new PMREMGenerator(building);
-  const blank = new WebGLRenderTarget(1, 1);
+  if (!rehearsal) throw new Error('Nothing was rehearsed.');
+  // The targets of the rehearsal are gone by now. One of the same kind will do.
+  const blank = new WebGLCubeRenderTarget(1, { type: HalfFloatType });
   try {
-    await buildBy(renderer, rehearsal, blank, () => {
-      prefilter(rehearsal, equirect(4, () => undefined)).dispose();
-      return materials;
-    });
+    // Both stops need this, so it does not leave with the one that asked first.
+    await buildSteps(renderer, rehearsal, steps.map((step) => ({ ...step, target: blank })), { rank: () => RANK.near });
   } catch (error) {
     rehearsal.dispose();
     throw error;

@@ -25,10 +25,11 @@
 
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { Download } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -37,7 +38,8 @@ import { isNoRenderGeometryError } from '@ifc-lite/geometry';
 import { downloadBlob, buildExportFilename, stripExtension } from '@/lib/export/download';
 import { isStepSourceModel } from './step-export-source';
 import { useTranslation } from '@/i18n';
-import { produceNativeUsd } from '@/lib/export/native-scenes';
+import { produceNativeUsd, produceNativeUsdz } from '@/lib/export/native-scenes';
+import { usdzRefusalReason } from '@/lib/export/usdz-export-messages';
 import { ExportDialogShell, type ExportDialogShellResult } from './ExportDialogShell';
 import {
   ExportMissingModelAlert,
@@ -45,6 +47,8 @@ import {
   ExportTriggerButton,
   useSelectedExportModel,
 } from './export-dialog-controls';
+
+type UsdFormat = 'usda' | 'usdz';
 
 interface UsdExportDialogProps {
   surface: ExportSurface;
@@ -55,6 +59,7 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
   const { t } = useTranslation();
   const models = useViewerStore((s) => s.models);
   const getMutationView = useViewerStore((s) => s.getMutationView);
+  const [format, setFormat] = useState<UsdFormat>('usda');
 
   // Only STEP-backed IFC models can be exported — USD is rebuilt from the
   // source, not the tessellated geometry. `isStepSourceModel` also excludes
@@ -84,32 +89,36 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
     }
 
     try {
-      const blob = await produceNativeUsd(selectedModel, getMutationView);
+      const { blob, warnings } =
+        format === 'usdz'
+          ? await produceNativeUsdz(selectedModel, { units: 'centimeters', upAxis: 'Y', centerAtOrigin: true }, getMutationView)
+          : { blob: await produceNativeUsd(selectedModel, getMutationView), warnings: [] };
       if (hasUnboundedStreamingModel(useViewerStore.getState().models)) {
         return { success: false, message: t(UNBOUNDED_READ_ONLY_REASON) };
       }
-      downloadBlob(blob, buildExportFilename(stripExtension(selectedModel.name), 'usda'));
-      trackExportCompleted({ format: 'usda', surface, size_kb: Math.round(blob.size / 1024) });
+      downloadBlob(blob, buildExportFilename(stripExtension(selectedModel.name), format));
+      trackExportCompleted({ format, surface, size_kb: Math.round(blob.size / 1024) });
 
       const msg = t('geometryExport.usd.exportedMessage', { sizeKb: (blob.size / 1024).toFixed(0) });
-      toast.success(msg);
-      return { success: true, message: msg };
+      if (warnings.length > 0) toast.info(msg); else toast.success(msg);
+      return { success: true, message: msg, warnings, warningLimit: 50 };
     } catch (err) {
-      if (!isNoRenderGeometryError(err)) console.error('USD export failed:', err); // a typed refusal is expected (#7766)
+      const refusal = usdzRefusalReason(err);
+      if (!refusal && !isNoRenderGeometryError(err)) console.error('USD export failed:', err); // a typed refusal is expected (#7766)
       // The Rust boundary refuses a model with nothing to draw (#7695); say
       // so rather than forwarding the engine's error code.
       const errMsg = isNoRenderGeometryError(err)
         ? t('geometryExport.usd.noRenderGeometryError')
         : t('geometryExport.usd.failedMessage', {
-            reason: err instanceof Error ? err.message : t('geometryExport.shared.unknownError'),
+            reason: refusal ?? (err instanceof Error ? err.message : t('geometryExport.shared.unknownError')),
           });
       toast.error(errMsg);
       return { success: false, message: errMsg };
     }
-  }, [selectedModel, getMutationView, t, surface]);
+  }, [selectedModel, format, getMutationView, t, surface]);
 
   const filenamePreview = selectedModel
-    ? buildExportFilename(stripExtension(selectedModel.name), 'usda')
+    ? buildExportFilename(stripExtension(selectedModel.name), format)
     : undefined;
 
   return (
@@ -128,37 +137,66 @@ export function UsdExportDialog({ surface, trigger }: UsdExportDialogProps) {
       exportDisabled={!selectedModel}
       onExport={handleExport}
     >
-      <ExportModelSelectRow
-        models={modelList}
-        value={selectedModelId}
-        onValueChange={setSelectedModelId}
-        label={t('common.model')}
-        placeholder={t('geometryExport.usd.selectModelPlaceholder')}
-      />
+      {(state) => (
+        <>
+          <ExportModelSelectRow
+            models={modelList}
+            value={selectedModelId}
+            onValueChange={setSelectedModelId}
+            label={t('common.model')}
+            placeholder={t('geometryExport.usd.selectModelPlaceholder')}
+            disabled={state.isExporting}
+          />
 
-      {/* Output format indicator */}
-      <div className="flex items-center gap-4">
-        <Label className="w-32 text-muted-foreground">{t('geometryExport.usd.outputLabel')}</Label>
-        <Badge variant="secondary">{t('geometryExport.usd.outputFormat')}</Badge>
-        <span className="text-xs text-muted-foreground">{t('geometryExport.usd.fileExtension')}</span>
-      </div>
+          {/* Output format selector (USDA desktop stage vs USDZ phone package) */}
+          <div className="flex items-center gap-4">
+            <span className="w-32 text-sm text-muted-foreground">{t('geometryExport.usd.formatLabel')}</span>
+            <SegmentedControl
+              label={t('geometryExport.usd.formatLabel')}
+              value={format}
+              options={[
+                { value: 'usda', label: 'USDA' },
+                { value: 'usdz', label: 'USDZ' },
+              ]}
+              onValueChange={setFormat}
+              disabled={state.isExporting}
+            />
+          </div>
 
-      <p className="text-xs text-muted-foreground">
-        {t('geometryExport.usd.blurb', {
-          upAxis: 'upAxis = "Z"',
-          metersPerUnit: 'metersPerUnit = 1',
-          xform: 'Xform',
-          usdGeomMesh: 'UsdGeomMesh',
-          usdPreviewSurface: 'UsdPreviewSurface',
-          purposeGuide: 'purpose = "guide"',
-        })}
-      </p>
+          {/* Output format indicator */}
+          <div className="flex items-center gap-4">
+            <Label className="w-32 text-muted-foreground">{t('geometryExport.usd.outputLabel')}</Label>
+            <Badge variant="secondary">
+              {format === 'usdz' ? t('geometryExport.usd.usdzOutputFormat') : t('geometryExport.usd.outputFormat')}
+            </Badge>
+            <span className="text-xs text-muted-foreground">
+              {format === 'usda' ? t('geometryExport.usd.fileExtension') : `.${format}`}
+            </span>
+          </div>
 
-      {!selectedModel && (
-        <ExportMissingModelAlert
-          title={t('geometryExport.usd.noSourceTitle')}
-          description={t('geometryExport.usd.noSourceDescription')}
-        />
+          <p className="text-xs text-muted-foreground">
+            {format === 'usdz'
+              ? t('geometryExport.usd.usdzBlurb', {
+                  upAxis: 'upAxis = "Y"',
+                  metersPerUnit: 'metersPerUnit = 0.01',
+                })
+              : t('geometryExport.usd.blurb', {
+                  upAxis: 'upAxis = "Z"',
+                  metersPerUnit: 'metersPerUnit = 1',
+                  xform: 'Xform',
+                  usdGeomMesh: 'UsdGeomMesh',
+                  usdPreviewSurface: 'UsdPreviewSurface',
+                  purposeGuide: 'purpose = "guide"',
+                })}
+          </p>
+
+          {!selectedModel && (
+            <ExportMissingModelAlert
+              title={t('geometryExport.usd.noSourceTitle')}
+              description={t('geometryExport.usd.noSourceDescription')}
+            />
+          )}
+        </>
       )}
     </ExportDialogShell>
   );

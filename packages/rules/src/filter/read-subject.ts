@@ -61,6 +61,9 @@ export interface ReadSubjectContext {
   store: IfcDataStore;
   expressId: number;
   mutationView?: MutablePropertyView;
+  /** Optional per-entity merged property-set cache shared across repeated
+   *  subject rules on the same entity inside one filter evaluation (#15341). */
+  propertySetCache?: Map<string, ReturnType<typeof import('@ifc-lite/parser').extractPropertiesOnDemand>>;
 }
 
 /** The result `readSubject` returns for every `Subject` kind. */
@@ -99,8 +102,8 @@ export function readSubjectWhole(subject: Subject, ctx: ReadSubjectContext): Sub
 }
 
 /** Internal run-cached variant used by `runRuleSet` (not exported from package index). */
-export function readSubjectWholeWithCache(subject: Subject, ctx: ReadSubjectContext, runCache?: RunCache): SubjectValue {
-  const read = readSubjectWithCache(subject, ctx, runCache);
+export function readSubjectWholeWithCache(subject: Subject, ctx: ReadSubjectContext, runCache?: RunCache, knownIfcType?: string): SubjectValue {
+  const read = readSubjectWithCache(subject, ctx, runCache, knownIfcType);
   if (!read.displayValues) return read;
   // Per-member unit arrays no longer line up with one value per property; drop them.
   return {
@@ -136,7 +139,7 @@ export function readSubject(subject: Subject, ctx: ReadSubjectContext): SubjectV
 }
 
 /** Internal run-cached variant used by `runRuleSet` (not exported from package index). */
-export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, runCache?: RunCache): SubjectValue {
+export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, runCache?: RunCache, knownIfcType?: string): SubjectValue {
   const { store, expressId } = ctx;
   const cache = ctx.mutationView ? undefined : runCache;
   const sc = storeCacheOf(cache, store);
@@ -149,7 +152,7 @@ export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, 
     }
     case 'property':
     case 'quantity':
-      return readMeasureSubject(subject, store, expressId, ctx.mutationView, cache);
+      return readMeasureSubject(subject, store, expressId, ctx.mutationView, ctx.propertySetCache, cache, knownIfcType);
     case 'classification': {
       const sys = subject.system?.trim().toLowerCase();
       const allRefs = cachedGet(sc?.classifications, expressId, () => extractClassificationsOnDemand(store, expressId, ctx.mutationView));

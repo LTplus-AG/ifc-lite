@@ -54,6 +54,9 @@ import { AnchorEntityReader } from '../../../../../packages/create/src/in-store/
 import { placementInAncestor, refId } from '../../../../../packages/create/src/in-store/host-geometry-frame.js';
 import { addSlabToStore } from '../../../../../packages/create/src/in-store/slab.js';
 import { addWallToStore } from '../../../../../packages/create/src/in-store/wall.js';
+import { setWallSectionInStore } from '../../../../../packages/create/src/in-store/wall-section-edit.js';
+import { readWallJoinEndpoints } from '../../../../../packages/create/src/in-store/wall-join-read.js';
+import { resolveWallEditChain } from '@/lib/placement-edit.js';
 import { setTopConstraintInStore } from '../../../../../packages/create/src/in-store/storey/storey-top-constraint.js';
 import { newStorey } from '../../../../../packages/create/src/in-store/wall-join-mesh.oracle.js';
 import { duplicateInStore } from '../../../../../packages/create/src/in-store/duplicate.js';
@@ -2024,6 +2027,133 @@ END-ISO`);
     } finally {
       state().stopCollab();
     }
+  });
+
+  it('refuses composed display-origin overflow on hung translate/set before writing to journal or room (#15403)', async () => {
+    const extremeShared = (step: string) => step
+      .replace('#53=IFCCARTESIANPOINT((2.,1.,0.));', '#53=IFCCARTESIANPOINT((1.E+308,0.,0.));')
+      .replace('ENDSEC;\nEND-ISO', [
+        "#95=IFCBUILDINGELEMENTPART('9rUkl32yn9qRSPvBJVyWY5',$,'HugePart',$,$,#51,#80,$,$);",
+        "#96=IFCRELAGGREGATES('9sUkl32yn9qRSPvBJVyWY6',$,$,$,#50,(#95));",
+        "#110=IFCANNOTATION('1bbbbbbbbbbbbbbbbbbbbb',$,'Note',$,$,#111,$);",
+        '#111=IFCLOCALPLACEMENT(#41,#21);',
+        'ENDSEC;\nEND-ISO',
+      ].join('\n'));
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, extremeShared);
+    const m = state().models.get(WALL_MODEL)!;
+    const baseMesh = m.geometryResult!.meshes[0]!;
+    const models = new Map(state().models);
+    models.set(WALL_MODEL, { ...m, geometryResult: { ...m.geometryResult!, meshes: [...m.geometryResult!.meshes, { ...baseMesh, expressId: 95 }] } });
+    useViewerStore.setState({ models });
+    const seed = await prepareShareSeed(state().models, state().mutationViews, WALL_MODEL, 'all');
+    await state().startCollab({ roomId: `overflow-hung-${crypto.randomUUID()}`, role: 'admin', seed: { models: seed.models } });
+    try {
+      // Rotate B +90° so B hangs at local (0,0,0) under #51 at (1e308,0,0).
+      assert.equal(state().rotateEntity(WALL_MODEL, 95, Math.PI / 2).ok, true);
+      close(state().readEntityPosition(WALL_MODEL, 95), [1e308, 0, 0], 1e295, 'hung B readable at (1e308,0,0)');
+
+      const view = state().getMutationView(WALL_MODEL)!;
+      const mutsBefore = view.getMutationCount();
+      const newBefore = view.getNewEntityCount();
+      const p95 = pathForEntity(m.ifcDataStore!, 95)!;
+      const roomLocBefore = [...(collab.getEntityPlacement(state().collabSession!.doc, p95)?.location ?? [0, 0, 0])];
+
+      // Translating B by (+1e308, 0, 0) makes local point finite (1e308) but composed display X = 2e308 (Infinity).
+      // Must refuse BEFORE writing with 0 journal changes, 0 room changes, and readable old position.
+      const tr = state().translateEntity(WALL_MODEL, 95, [1e308, 0, 0]);
+      assert.equal(tr.ok, false, 'translateEntity must refuse composed display overflow');
+      if (!tr.ok) assert.match(tr.reason, /finite/i);
+      assert.equal(view.getMutationCount(), mutsBefore, '0 journal mutations on overflow refusal');
+      assert.equal(view.getNewEntityCount(), newBefore, '0 new entities on overflow refusal');
+      close(collab.getEntityPlacement(state().collabSession!.doc, p95)?.location ?? [0, 0, 0], roomLocBefore, 1e-6, '0 room changes on overflow refusal');
+      close(state().readEntityPosition(WALL_MODEL, 95), [1e308, 0, 0], 1e295, 'old position remains readable after refusal');
+
+      // setEntityPosition to (-1e308, 0, 0) also overflows local target (-2e308) -> refused with 0 changes.
+      const sp = state().setEntityPosition(WALL_MODEL, 95, [-1e308, 0, 0]);
+      assert.equal(sp.ok, false, 'setEntityPosition must refuse local target overflow');
+      if (!sp.ok) assert.match(sp.reason, /finite/i);
+      assert.equal(view.getMutationCount(), mutsBefore, '0 journal mutations on setEntityPosition overflow');
+      close(state().readEntityPosition(WALL_MODEL, 95), [1e308, 0, 0], 1e295, 'old position remains readable after setEntityPosition refusal');
+    } finally {
+      state().stopCollab();
+    }
+
+    // Millimetre model: translating by 1e306 m overflows native mm (1e309) -> refused before any write.
+    await seedRectangleWall(WALL_UNITS[1].unit, WALL_UNITS[1].scale, extremeShared);
+    const vMm = state().getMutationView(WALL_MODEL)!;
+    const mmMutsBefore = vMm.getMutationCount();
+    const mmTr = state().translateEntity(WALL_MODEL, 95, [1e306, 0, 0]);
+    assert.equal(mmTr.ok, false, 'mm native overflow refused');
+    if (!mmTr.ok) assert.match(mmTr.reason, /finite/i);
+    assert.equal(vMm.getMutationCount(), mmMutsBefore, '0 mutations on mm native overflow');
+  });
+
+  it('wall split off its storey placement by a pure move stays editable (endpoints, height/thickness, split) both live and after export+reopen (#15403)', async () => {
+    // Storey #40 and rectangle Wall #50 share placement #51 with explicit Axis (#54) and RefDirection (#55=(1,0,0)).
+    const sharedStoreyWall = (step: string) => step
+      .replace('#51=IFCLOCALPLACEMENT(#41,#52);', '#51=IFCLOCALPLACEMENT($,#52);')
+      .replace("#40=IFCBUILDINGSTOREY('2hQBAVPOr5VxhS3Jl0O47h',$,'L0',$,$,#41,$,$,.ELEMENT.,0.);", "#40=IFCBUILDINGSTOREY('2hQBAVPOr5VxhS3Jl0O47h',$,'L0',$,$,#51,$,$,.ELEMENT.,0.);");
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, sharedStoreyWall);
+
+    const checkWallEditable = (label: string, modelId: string) => {
+      const store = state().models.get(modelId)!.ifcDataStore!;
+      const view = state().getMutationView(modelId)!;
+      const editor = state().storeEditors.get(modelId) ?? new StoreEditor(store, view);
+      const wallEnds = state().readWallEndpoints(modelId, WALL);
+      assert.ok(wallEnds !== null, `${label}: readWallEndpoints non-null`);
+      const joinEnds = readWallJoinEndpoints(store, view, WALL, 1);
+      assert.ok(joinEnds !== null, `${label}: readWallJoinEndpoints non-null`);
+      const editChain = resolveWallEditChain(store, view, editor, WALL, 1);
+      assert.ok(editChain !== null, `${label}: resolveWallEditChain non-null`);
+      const splitTarget = state().readSplitTarget(modelId, WALL);
+      assert.equal(splitTarget.ok, true, `${label}: readSplitTarget ok`);
+      if (splitTarget.ok) assert.equal(splitTarget.kind, 'wall', `${label}: readSplitTarget kind is wall`);
+      const sec = setWallSectionInStore({ dataStore: store, view, editor }, WALL, { height: 3.5, thickness: 0.3 });
+      assert.equal(sec.ok, true, `${label}: setWallSectionInStore succeeds (${sec.ok ? '' : sec.reason})`);
+      const splitRes = state().splitWallAtDistance(modelId, WALL, 2);
+      assert.equal(splitRes.ok, true, `${label}: splitWallAtDistance succeeds (${splitRes.ok ? '' : splitRes.reason})`);
+    };
+
+    // Before pure move: readable and sharing #51 with storey #40.
+    const initStore = state().models.get(WALL_MODEL)!.ifcDataStore!;
+    const initView = state().getMutationView(WALL_MODEL)!;
+    assert.equal(refId(new AnchorEntityReader(initStore, initView).entity(40)?.attributes[5]), 51, 'storey #40 starts on #51');
+    assert.equal(refId(new AnchorEntityReader(initStore, initView).entity(WALL)?.attributes[5]), 51, 'wall #50 starts on #51');
+    assert.ok(state().readWallEndpoints(WALL_MODEL, WALL) !== null, 'before move: readWallEndpoints readable');
+    assert.ok(readWallJoinEndpoints(initStore, initView, WALL, 1) !== null, 'before move: join endpoints readable');
+    const initSplit = state().readSplitTarget(WALL_MODEL, WALL);
+    assert.equal(initSplit.ok && initSplit.kind, 'wall', 'before move: split target is wall');
+
+    // Pure move via setEntityPosition hangs wall #50 below storey #40's placement #51.
+    const moveRes = state().setEntityPosition(WALL_MODEL, WALL, [5, 1, 0]);
+    assert.equal(moveRes.ok, true);
+    const afterReader = new AnchorEntityReader(initStore, initView);
+    const afterLp = refId(afterReader.entity(WALL)?.attributes[5]);
+    assert.ok(afterLp !== null && afterLp !== 51, 'wall #50 split onto a new placement');
+    assert.equal(refId(afterReader.entity(afterLp)?.attributes[0]), 51, 'wall #50 new placement hangs below storey #40 placement #51');
+    close(state().readEntityPosition(WALL_MODEL, WALL), [5, 1, 0], 1e-6, 'moved wall fields stay (5,1,0)');
+
+    // Export BEFORE section/split so we can test editing the reopened moved file too!
+    const reopenedStep = exportLiveStep(WALL_MODEL);
+
+    // Live after pure move: endpoints, section (height/thickness), and split ALL work!
+    checkWallEditable('live after pure move', WALL_MODEL);
+
+    // Reopen exported STEP into a fresh model and verify endpoints, section, and split ALL still work!
+    const reopenedStore = await parseStep(reopenedStep);
+    const reopenedId = 'reopened-moved-wall';
+    const reopenedModel = { ...fixtureModel(reopenedId), maxExpressId: sourceWatermark(reopenedStore), ifcDataStore: reopenedStore } as unknown as FederatedModel;
+    useViewerStore.setState({
+      ...fixtureModels(reopenedModel),
+      editEnabled: true, collabRoomId: null, collabSession: null,
+      modelPlacement: emptyPlacementState(),
+      mutationViews: new Map([[reopenedId, new MutablePropertyView(reopenedStore.properties || null, reopenedId)]]),
+      storeEditors: new Map(), undoStacks: new Map(), redoStacks: new Map(),
+      mutationBatchTags: new Map(), mutationMeshTranslations: new Map(),
+      pendingMeshTranslations: null, pendingMeshRemovals: null, pendingMeshEdits: null,
+      dirtyModels: new Set(), mutationVersion: 0,
+    });
+    checkWallEditable('reopened after export', reopenedId);
   });
 
   const duplexPath = [

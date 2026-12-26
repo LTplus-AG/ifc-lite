@@ -313,9 +313,12 @@ export function ensureOwnedPlacement(
     copied = true;
   }
   if (hangUnderOriginalLp) {
-    if (!is2D && (options.refDirection || options.axisDirection)) {
+    if (!is2D && (options.refDirection || options.axisDirection || refDirectionId !== null)) {
       axisDirectionId = editor.addEntity('IfcDirection', [[0, 0, 1]]).expressId;
       refDirectionId = editor.addEntity('IfcDirection', [[1, 0, 0]]).expressId;
+    } else if (is2D && refDirectionId !== null) {
+      axisDirectionId = null;
+      refDirectionId = editor.addEntity('IfcDirection', [[1, 0]]).expressId;
     } else {
       axisDirectionId = null;
       refDirectionId = null;

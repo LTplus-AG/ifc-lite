@@ -75,12 +75,19 @@ export function applyFrameDirection(frame: LocalFrame3, v: Vec3): [number, numbe
   ];
 }
 
-function composeFrames(parent: LocalFrame3, child: LocalFrame3): LocalFrame3 {
-  const dO = applyFrameDirection(parent, child.o);
-  const o: Vec3 = [parent.o[0] + dO[0], parent.o[1] + dO[1], parent.o[2] + dO[2]];
+/** Compute `frame`'s origin plus `localNative` transformed into `frame`'s parent basis, or `null` on overflow. */
+export function composedDisplayOrigin(frame: LocalFrame3, localNative: Vec3): [number, number, number] | null {
+  const dO = applyFrameDirection(frame, localNative);
+  const o: [number, number, number] = [frame.o[0] + dO[0], frame.o[1] + dO[1], frame.o[2] + dO[2]];
+  return o.every(Number.isFinite) ? o : null;
+}
+
+function composeFrames(parent: LocalFrame3, child: LocalFrame3): LocalFrame3 | null {
+  const o = composedDisplayOrigin(parent, child.o);
   const x = applyFrameDirection(parent, child.x);
   const y = applyFrameDirection(parent, child.y);
   const z = applyFrameDirection(parent, child.z);
+  if (!o || !x.every(Number.isFinite) || !y.every(Number.isFinite) || !z.every(Number.isFinite)) return null;
   const isIdentityAxes = isUnitAxis(x, 1, 0, 0) && isUnitAxis(y, 0, 1, 0) && isUnitAxis(z, 0, 0, 1);
   return { o, x, y, z, isIdentityAxes };
 }
@@ -159,7 +166,9 @@ function composePlacementInAncestor(
     if (!lpAttrs) return null;
     const local = extractAxisPlacementFrame(dataStore, view, editor, lpAttrs[1]);
     if (!local) return null;
-    acc = composeFrames(acc, local);
+    const next = composeFrames(acc, local);
+    if (!next) return null;
+    acc = next;
   }
   return acc;
 }
@@ -205,13 +214,32 @@ export function resolveHungDisplayFrame(
   return { curLp, curParent, origParentLp, parentFrame, curFrame };
 }
 
+function isUnturnedHangAxis(
+  axisAttrs: readonly unknown[],
+  is2D: boolean,
+  rawRef: readonly number[],
+  readAttrs: (id: number) => readonly unknown[] | null,
+): boolean {
+  const rx = rawRef[0] ?? 0, ry = rawRef[1] ?? 0, rz = is2D ? 0 : (rawRef[2] ?? 0);
+  const refLen = Math.hypot(rx, ry, rz);
+  if (!(refLen > 1e-12) || rx <= 0 || Math.hypot(ry, rz) > 1e-12 * refLen) return false;
+  if (is2D) return true;
+  const axisDirId = asExpressIdRef(axisAttrs[1]);
+  if (axisDirId === null) return true;
+  const axisRatios = asRatios(readAttrs(axisDirId)?.[0]);
+  if (!axisRatios) return false;
+  const ax = axisRatios[0] ?? 0, ay = axisRatios[1] ?? 0, az = axisRatios[2] ?? 0;
+  const axisLen = Math.hypot(ax, ay, az);
+  return axisLen > 1e-12 && az > 0 && Math.hypot(ax, ay) <= 1e-12 * axisLen;
+}
+
 /**
  * Recover the entity's effective `RefDirection` in `hung.origParentLp`'s axes.
  *
- * When `curLp` has an explicit `RefDirection`, transforms it through
+ * When `curLp` has a non-identity `RefDirection`, transforms it through
  * `hung.parentFrame` so tilted/flipped turns invert cleanly to machine epsilon.
- * When `curLp`'s `RefDirection` is still implicit (`$`, e.g. after a pure move
- * with no rotation), walks up the hung chain to the nearest explicit raw
+ * When `curLp` is still unturned (`$` or identity `(0,0,1)/(1,0,0)` after a
+ * pure move), walks past it up the hung chain to the nearest turned or owner
  * `RefDirection` so a pure move on a tilted owner never shifts the shown angle.
  */
 export function resolveHungRotationRef(
@@ -220,21 +248,26 @@ export function resolveHungRotationRef(
   editor: StoreEditor | MutablePropertyView,
   hung: HungDisplayFrame,
 ): [number, number, number] {
+  const readAttrs = (id: number) => readPlacementAttributes(dataStore, view, editor, id);
   let lp: number | null = hung.curLp;
   const seen = new Set<number>();
   while (lp !== null && lp !== hung.origParentLp && !seen.has(lp)) {
     seen.add(lp);
-    const lpAttrs = readPlacementAttributes(dataStore, view, editor, lp);
+    const lpAttrs = readAttrs(lp);
+    const parentLp = asExpressIdRef(lpAttrs?.[0]);
     const axisId = asExpressIdRef(lpAttrs?.[1]);
     const axisType = axisId !== null ? entityTypeOf(dataStore, view, axisId) : '';
     const is2D = axisType === 'IFCAXIS2PLACEMENT2D';
-    const axisAttrs = axisId !== null ? readPlacementAttributes(dataStore, view, editor, axisId) : null;
+    const axisAttrs = axisId !== null ? readAttrs(axisId) : null;
     const refDirId = axisAttrs ? asExpressIdRef(is2D ? axisAttrs[1] : axisAttrs[2]) : null;
-    if (refDirId !== null) {
-      const raw = asRatios(readPlacementAttributes(dataStore, view, editor, refDirId)?.[0]);
+    if (axisAttrs && refDirId !== null) {
+      const raw = asRatios(readAttrs(refDirId)?.[0]);
       if (raw) {
+        if (parentLp !== hung.origParentLp && isUnturnedHangAxis(axisAttrs, is2D, raw, readAttrs)) {
+          lp = parentLp;
+          continue;
+        }
         const vec: [number, number, number] = [raw[0] ?? 1, raw[1] ?? 0, is2D ? 0 : (raw[2] ?? 0)];
-        const parentLp = asExpressIdRef(lpAttrs?.[0]);
         if (parentLp === hung.origParentLp) return vec;
         const parentFrame = parentLp === hung.curParent
           ? hung.parentFrame
@@ -242,7 +275,7 @@ export function resolveHungRotationRef(
         if (parentFrame) return applyFrameDirection(parentFrame, vec);
       }
     }
-    lp = asExpressIdRef(lpAttrs?.[0]);
+    lp = parentLp;
   }
   const fill = firstProjAxis([hung.curFrame.z[0], hung.curFrame.z[1], hung.curFrame.z[2]]);
   return [fill[0], fill[1], fill[2]];

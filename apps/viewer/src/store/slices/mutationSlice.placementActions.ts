@@ -20,7 +20,7 @@ import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission'
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { formatPlacementRefusal, notifyLeftBehindFollowers, presentEntityRotation, rotateStepEntity, writeOwnedPosition, writeOwnedTranslation } from './mutation-rotate-entity.js';
-import { directionInLocalFrame, pointInLocalFrame, resolveHungDisplayFrame, resolveHungRotationRef } from './mutation-placement-frame.js';
+import { composedDisplayOrigin, directionInLocalFrame, pointInLocalFrame, resolveHungDisplayFrame, resolveHungRotationRef } from './mutation-placement-frame.js';
 import { publishMove } from './mutation-room-history.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
@@ -29,13 +29,27 @@ import {
   resolvePlacementChain,
   resolveRotationState,
 } from '@/lib/placement-edit.js';
-import { pointToMetres, pointToNative } from '@/lib/length-unit-scale.js';
+import { getModelLengthUnitScale, pointToMetres, pointToNative } from '@/lib/length-unit-scale.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import { getOrCreateStoreEditor, writeView, type MutationApi, type MutationGet, type MutationSet } from './mutationSlice.editor.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 
 type PlacementActions = Pick<MutationSlice,
   'translateEntity' | 'setEntityPosition' | 'rotateEntity' | 'readEntityRotation' | 'readEntityPosition'>;
+
+const TRANSLATION_OVERFLOW = 'Placement translation overflow: derived coordinates must be finite';
+
+function tryPointToNative(dataStore: IfcDataStore, point: readonly [number, number, number]): [number, number, number] | null {
+  const scale = getModelLengthUnitScale(dataStore);
+  if (!point.every((v) => Number.isFinite(v) && Number.isFinite(v / scale))) return null;
+  return pointToNative(dataStore, point);
+}
+
+function tryPointToMetres(dataStore: IfcDataStore, point: readonly [number, number, number]): [number, number, number] | null {
+  const scale = getModelLengthUnitScale(dataStore);
+  if (!point.every((v) => Number.isFinite(v) && Number.isFinite(v * scale))) return null;
+  return pointToMetres(dataStore, point);
+}
 
 /** True when `candidateId`'s `PlacementRelTo` chain runs through `targetLpId`. */
 function dependsOnPlacement(
@@ -98,21 +112,34 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       return refused(refusal('notices.edit.placementChain'));
     }
     // `delta` is metres along the pre-split parent axes (converting into `curParent` if a split hung the element below its owner, #15403).
+    if (!delta.every(Number.isFinite)) return refused({ reason: TRANSLATION_OVERFLOW });
     const hungBefore = resolveHungDisplayFrame(dataStore, view, editor, expressId, chain.localPlacementId);
     const localDeltaMetres: [number, number, number] = hungBefore
       ? directionInLocalFrame(hungBefore.parentFrame, delta)
       : [delta[0], delta[1], delta[2]];
-    if (!localDeltaMetres.every(Number.isFinite)) {
-      return refused({ reason: 'Placement translation overflow: derived coordinates must be finite' });
-    }
+    if (!localDeltaMetres.every(Number.isFinite)) return refused({ reason: TRANSLATION_OVERFLOW });
     const [x, y, z] = chain.coordinates;
-    const [nx, ny, nz] = pointToNative(dataStore, localDeltaMetres);
+    const nativeDelta = tryPointToNative(dataStore, localDeltaMetres);
+    if (!nativeDelta) return refused({ reason: TRANSLATION_OVERFLOW });
+    const [nx, ny, nz] = nativeDelta;
     if (nx === 0 && ny === 0 && nz === 0) {
-      return { ok: true, newCoordinates: pointToMetres(dataStore, hungBefore ? hungBefore.curFrame.o : chain.coordinates) };
+      const currentDisplay = tryPointToMetres(dataStore, hungBefore ? hungBefore.curFrame.o : chain.coordinates);
+      if (!currentDisplay) return refused({ reason: TRANSLATION_OVERFLOW });
+      return { ok: true, newCoordinates: currentDisplay };
     }
     const nativeNext: [number, number, number] = [x + nx, y + ny, z + nz];
+    if (!nativeNext.every(Number.isFinite) || !tryPointToMetres(dataStore, nativeNext)) {
+      return refused({ reason: TRANSLATION_OVERFLOW });
+    }
+    if (hungBefore) {
+      const composedNative = composedDisplayOrigin(hungBefore.parentFrame, nativeNext);
+      if (!composedNative || !tryPointToMetres(dataStore, composedNative)) {
+        return refused({ reason: TRANSLATION_OVERFLOW });
+      }
+    }
     // Capture model-space delta before the write in case a split hangs the element below a rotated ancestor LP (#15403).
     const rendererDelta = moveInModelAxes(get(), modelId, expressId, localDeltaMetres);
+    if (!rendererDelta.every(Number.isFinite)) return refused({ reason: TRANSLATION_OVERFLOW });
     const displayAfter = (fallbackNative: [number, number, number]): [number, number, number] => {
       const hungAfter = resolveHungDisplayFrame(dataStore, view, editor, expressId);
       return pointToMetres(dataStore, hungAfter ? hungAfter.curFrame.o : fallbackNative);
@@ -196,8 +223,11 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     // Push the IFC → renderer delta for the rendered mesh, converted
     // as in `translateEntity` above. `position` is metres in the pre-split
     // parent frame (#6233, #15403); the point holds the file's native unit.
+    if (!position.every(Number.isFinite)) return refused({ reason: TRANSLATION_OVERFLOW });
     const hungBefore = resolveHungDisplayFrame(dataStore, view, editor, expressId, chain.localPlacementId);
-    const [oldX, oldY, oldZ] = pointToMetres(dataStore, hungBefore ? hungBefore.curFrame.o : chain.coordinates);
+    const oldDisplay = tryPointToMetres(dataStore, hungBefore ? hungBefore.curFrame.o : chain.coordinates);
+    if (!oldDisplay) return refused({ reason: TRANSLATION_OVERFLOW });
+    const [oldX, oldY, oldZ] = oldDisplay;
     const dx = position[0] - oldX;
     const dy = position[1] - oldY;
     const dz = position[2] - oldZ;
@@ -205,17 +235,25 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     if (Math.abs(dx) <= sameEps && Math.abs(dy) <= sameEps && Math.abs(dz) <= sameEps) {
       return { ok: true, newCoordinates: [oldX, oldY, oldZ] };
     }
-    const targetNative = pointToNative(dataStore, position);
+    const targetNative = tryPointToNative(dataStore, position);
+    if (!targetNative) return refused({ reason: TRANSLATION_OVERFLOW });
     const nativeNext: [number, number, number] = hungBefore
       ? pointInLocalFrame(hungBefore.parentFrame, targetNative)
       : targetNative;
     const localDeltaMetres: [number, number, number] = hungBefore
       ? directionInLocalFrame(hungBefore.parentFrame, [dx, dy, dz])
       : [dx, dy, dz];
-    if (!nativeNext.every(Number.isFinite) || !localDeltaMetres.every(Number.isFinite)) {
-      return refused({ reason: 'Placement translation overflow: derived coordinates must be finite' });
+    if (!nativeNext.every(Number.isFinite) || !localDeltaMetres.every(Number.isFinite) || !tryPointToMetres(dataStore, nativeNext)) {
+      return refused({ reason: TRANSLATION_OVERFLOW });
+    }
+    if (hungBefore) {
+      const composedNative = composedDisplayOrigin(hungBefore.parentFrame, nativeNext);
+      if (!composedNative || !tryPointToMetres(dataStore, composedNative)) {
+        return refused({ reason: TRANSLATION_OVERFLOW });
+      }
     }
     const rendererDelta = moveInModelAxes(get(), modelId, expressId, localDeltaMetres);
+    if (!rendererDelta.every(Number.isFinite)) return refused({ reason: TRANSLATION_OVERFLOW });
     const displayAfter = (fallbackNative: [number, number, number]): [number, number, number] => {
       const hungAfter = resolveHungDisplayFrame(dataStore, view, editor, expressId);
       return pointToMetres(dataStore, hungAfter ? hungAfter.curFrame.o : fallbackNative);
@@ -345,7 +383,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
         const chain = resolvePlacementChain(dataStore, view, editor, expressId);
         if (chain) {
           const hung = resolveHungDisplayFrame(dataStore, view, editor, expressId, chain.localPlacementId);
-          return pointToMetres(dataStore, hung ? hung.curFrame.o : chain.coordinates);
+          return tryPointToMetres(dataStore, hung ? hung.curFrame.o : chain.coordinates);
         }
       }
     }

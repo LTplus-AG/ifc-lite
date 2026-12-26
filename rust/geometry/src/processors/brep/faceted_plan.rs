@@ -4,7 +4,9 @@
 //! Loop admission/refusals stay in lowering; triangulation refusals are emitted
 //! on the evaluating thread. RTC is removed before f32 output narrowing.
 use super::super::advanced_face::note_face_refused;
-use super::super::helpers::{read_loop_points_by_id, FaceData, FaceResult};
+use super::super::helpers::{read_loop_points_by_id, FaceData};
+#[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+use super::super::helpers::FaceResult;
 use super::faceted::FacetedBrepProcessor;
 use crate::{Error, Mesh, Point3, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -173,64 +175,53 @@ pub(crate) fn lower(
 
 impl FacetedBrepPlan {
     pub(crate) fn evaluate(self) -> Mesh {
-        let face_data_list = self.faces;
-        let rtc_file_units = self.rtc_file_units;
-        // PHASE 2: Triangulate all faces (serial below PAR_FACE_THRESHOLD and
-        // on single-threaded wasm32, so rayon_core is not linked into the
-        // browser bundle; both orders are byte-identical).
-        let rtc = rtc_file_units.unwrap_or((0.0, 0.0, 0.0));
+        let rtc = self.rtc_file_units.unwrap_or((0.0, 0.0, 0.0));
         #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-        let face_results: Vec<FaceResult> = if face_data_list.len() < PAR_FACE_THRESHOLD {
-            face_data_list
-                .iter()
-                .map(|face| FacetedBrepProcessor::triangulate_face(face, rtc))
-                .collect()
+        let result = if self.faces.len() < PAR_FACE_THRESHOLD {
+            FacetedBrepProcessor::triangulate_faces(&self.faces, rtc)
         } else {
-            use rayon::prelude::*;
-            // While waiting, this worker may run another element's job, which
-            // must not share this product's resource state (#7955).
-            crate::resource::detached(|| {
-                face_data_list
-                    .par_iter()
-                    .map(|face| FacetedBrepProcessor::triangulate_face(face, rtc))
-                    .collect()
-            })
+            self.triangulate_parallel(rtc)
         };
         #[cfg(all(target_arch = "wasm32", not(feature = "wasm-threads")))]
-        let face_results: Vec<FaceResult> = face_data_list
-            .iter()
-            .map(|face| FacetedBrepProcessor::triangulate_face(face, rtc))
-            .collect();
+        let result = FacetedBrepProcessor::triangulate_faces(&self.faces, rtc);
 
-        // PHASE 3: Sequential - Merge all face results into final mesh
-        let total_positions: usize = face_results.iter().map(|r| r.positions.len()).sum();
-        let total_indices: usize = face_results.iter().map(|r| r.indices.len()).sum();
-        let mut positions = Vec::with_capacity(total_positions);
-        let mut indices = Vec::with_capacity(total_indices);
-        for result in face_results {
-            if result.refused {
-                note_face_refused(&IfcType::IfcFace);
-            }
-            let base_idx = (positions.len() / 3) as u32;
-            positions.extend(result.positions);
-            for idx in result.indices {
-                indices.push(base_idx + idx);
-            }
+        // Refusals are recorded once per item and type, on this thread.
+        if result.refused {
+            note_face_refused(&IfcType::IfcFace);
         }
-
         Mesh {
-            positions,
-            normals: Vec::new(),
-            indices,
-            rtc_applied: rtc_file_units.is_some(),
-            origin: [0.0; 3],
-            instance_meta: None,
-            local_bounds: None,
-            local_to_world: None,
-            welded_in_object_frame: false,
-            plane_tags: None,
-            restored_needles: Vec::new(),
+            positions: result.positions,
+            indices: result.indices,
+            rtc_applied: self.rtc_file_units.is_some(),
+            ..Mesh::new()
         }
+    }
+
+    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+    fn triangulate_parallel(&self, rtc: (f64, f64, f64)) -> FaceResult {
+        use rayon::prelude::*;
+        // Bound buffer pairs by pool size, with several jobs per worker for
+        // uneven face costs. Keep at least 16 faces per full chunk.
+        // While waiting, this worker may run another element's job; isolate
+        // its resource state (#7955).
+        let chunks: Vec<FaceResult> = crate::resource::detached(|| {
+            let chunk_size = self.faces.len().div_ceil(4 * rayon::current_num_threads()).max(16);
+            self.faces
+                .par_chunks(chunk_size)
+                .map(|faces| FacetedBrepProcessor::triangulate_faces(faces, rtc))
+                .collect()
+        });
+        let mut chunks = chunks.into_iter();
+        let mut result = chunks.next().expect("parallel shell has at least one chunk");
+        result.positions.reserve(chunks.as_slice().iter().map(|c| c.positions.len()).sum());
+        result.indices.reserve(chunks.as_slice().iter().map(|c| c.indices.len()).sum());
+        for chunk in chunks {
+            let base = (result.positions.len() / 3) as u32;
+            result.positions.extend(chunk.positions);
+            result.indices.extend(chunk.indices.into_iter().map(|i| base + i));
+            result.refused |= chunk.refused;
+        }
+        result
     }
 }
 

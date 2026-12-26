@@ -4,7 +4,7 @@
 
 //! Project a planar face and its holes onto a common basis.
 
-use super::{safe_earcut, triangulate_polygon, triangulate_polygon_with_holes};
+use super::{safe_earcut, triangulate_polygon_using};
 use crate::{Error, Point2, Point3, Result, Vector3};
 
 /// Triangulate one planar 3D face, the single home for every planar-face
@@ -22,50 +22,96 @@ pub fn triangulate_planar_face(
     outer: &[Point3<f64>],
     holes: &[Vec<Point3<f64>>],
 ) -> Result<Vec<u32>> {
-    if outer.len() < 3 {
-        return Err(Error::TriangulationError(
-            "Need at least 3 points in a planar face".to_string(),
-        ));
-    }
-    let normal = calculate_polygon_normal(outer);
-    let (outer_2d, u_axis, v_axis, origin) = project_to_2d(outer, &normal);
-    let holes_2d: Vec<Vec<Point2<f64>>> = holes
-        .iter()
-        .map(|hole| project_to_2d_with_basis(hole, &u_axis, &v_axis, &origin))
-        .collect();
-    // Hole-free rings of five or more corners keep the
-    // exact dominant-axis projection every polygonal face used before the planar home: it never
-    // perturbs exactly collinear or axis-aligned corners, so the triangulation
-    // (and the booleans downstream of it) does not shift with Newell-basis
-    // rounding, and a convex ring with a collinear corner is never fanned
-    // through a degenerate zero-area triangle (which opens the edges its
-    // neighbour shares through that corner).
-    // Ear-clipping on either projection can still cut a zero-area ear at a
-    // collinear corner; the Newell result is kept where it has strictly fewer
-    // of them (duplex IfcSpace surface models tore on the axis ears).
-    let held = if holes_2d.is_empty() && outer.len() >= 5 {
-        match axis_earcut(outer, &normal) {
-            Ok(axis) if zero_area_triangles(outer, &axis) > 0 => match triangulate_polygon(&outer_2d) {
-                Ok(newell) if zero_area_triangles(outer, &newell) < zero_area_triangles(outer, &axis) => Ok(newell),
-                _ => Ok(axis),
-            },
-            held => held,
+    PlanarScratch::default()
+        .triangulate(outer, holes)
+        .map(|idx| idx.into_iter().map(|i| i as u32).collect())
+}
+
+/// Projection storage shared across a run of faces. The guarded clipper
+/// owns its returned indices; a BREP can offset those directly into its
+/// output without materialising another face-local Vec<u32>.
+#[derive(Default)]
+pub(crate) struct PlanarScratch {
+    simple: Vec<Point2<f64>>,
+    flat: Vec<f64>,
+    hole_indices: Vec<usize>,
+}
+
+impl PlanarScratch {
+    pub(crate) fn triangulate(
+        &mut self,
+        outer: &[Point3<f64>],
+        holes: &[Vec<Point3<f64>>],
+    ) -> Result<Vec<usize>> {
+        if outer.len() < 3 {
+            return Err(Error::TriangulationError(
+                "Need at least 3 points in a planar face".to_string(),
+            ));
         }
-    } else {
-        triangulate_polygon_with_holes(&outer_2d, &holes_2d)
-    };
-    match held {
-        Ok(idx) => Ok(idx.into_iter().map(|i| i as u32).collect()),
-        Err(_) if holes.is_empty() => {
-            let mut idx = Vec::with_capacity((outer.len() - 2) * 3);
-            for i in 1..outer.len() as u32 - 1 {
-                idx.extend_from_slice(&[0, i, i + 1]);
+        let normal = calculate_polygon_normal(outer);
+        // Keep exact axis projection for hole-free rings of five or more
+        // corners. Only pay for the Newell projection if it can win: a
+        // strict reduction in zero-area ears (duplex IfcSpace surfaces).
+        let held = if holes.is_empty() && outer.len() >= 5 {
+            match axis_earcut_into(outer, &normal, &mut self.flat) {
+                Ok(axis) if zero_area_triangles(outer, &axis) > 0 => {
+                    match self.project_and_clip(outer, holes, &normal) {
+                        Ok(newell) if zero_area_triangles(outer, &newell)
+                            < zero_area_triangles(outer, &axis) => Ok(newell),
+                        _ => Ok(axis),
+                    }
+                }
+                held => held,
             }
-            Ok(idx)
+        } else {
+            self.project_and_clip(outer, holes, &normal)
+        };
+        match held {
+            Ok(idx) => Ok(idx),
+            Err(_) if holes.is_empty() => {
+                let mut idx = Vec::with_capacity((outer.len() - 2) * 3);
+                for i in 1..outer.len() as u32 - 1 {
+                    idx.extend_from_slice(&[0, i as usize, (i + 1) as usize]);
+                }
+                Ok(idx)
+            }
+            Err(error) => Err(Error::TriangulationError(format!(
+                "planar face triangulation with holes failed: {error}"
+            ))),
         }
-        Err(error) => Err(Error::TriangulationError(format!(
-            "planar face triangulation with holes failed: {error}"
-        ))),
+    }
+
+    fn project_and_clip(
+        &mut self,
+        outer: &[Point3<f64>],
+        holes: &[Vec<Point3<f64>>],
+        normal: &Vector3<f64>,
+    ) -> Result<Vec<usize>> {
+        let (u, v) = projection_axes(normal);
+        let project = |p: &Point3<f64>| {
+            let d = p - outer[0];
+            Point2::new(d.dot(&u), d.dot(&v))
+        };
+        // Match triangulate_polygon_with_holes: filter short holes, then
+        // use the simple polygon path if none survived.
+        let mut valid = holes.iter().filter(|h| h.len() >= 3).peekable();
+        if valid.peek().is_none() {
+            self.simple.clear();
+            self.simple.extend(outer.iter().map(project));
+            return triangulate_polygon_using(&self.simple, &mut self.flat);
+        }
+        self.flat.clear();
+        self.hole_indices.clear();
+        for ring in std::iter::once(outer).chain(valid.map(Vec::as_slice)) {
+            if !self.flat.is_empty() {
+                self.hole_indices.push(self.flat.len() / 2);
+            }
+            for point in ring {
+                let p = project(point);
+                self.flat.extend_from_slice(&[p.x, p.y]);
+            }
+        }
+        safe_earcut(&self.flat, &self.hole_indices, 2).map_err(Error::TriangulationError)
     }
 }
 
@@ -125,6 +171,14 @@ pub(super) fn zero_area_triangles(ring: &[Point3<f64>], idx: &[usize]) -> usize 
 /// winding the triangles with the ring (earcut itself re-winds counter-clockwise
 /// in the projected frame, which mirrors for a ring that runs clockwise there).
 pub(super) fn axis_earcut(ring: &[Point3<f64>], normal: &Vector3<f64>) -> Result<Vec<usize>> {
+    axis_earcut_into(ring, normal, &mut Vec::new())
+}
+
+fn axis_earcut_into(
+    ring: &[Point3<f64>],
+    normal: &Vector3<f64>,
+    flat: &mut Vec<f64>,
+) -> Result<Vec<usize>> {
     let (a, b) = if normal.z.abs() >= normal.x.abs() && normal.z.abs() >= normal.y.abs() {
         (0, 1)
     } else if normal.y.abs() >= normal.x.abs() {
@@ -132,7 +186,8 @@ pub(super) fn axis_earcut(ring: &[Point3<f64>], normal: &Vector3<f64>) -> Result
     } else {
         (1, 2)
     };
-    let flat: Vec<f64> = ring.iter().flat_map(|p| [p[a], p[b]]).collect();
+    flat.clear();
+    flat.extend(ring.iter().flat_map(|p| [p[a], p[b]]));
     let n = ring.len();
     let area2: f64 = (0..n)
         .map(|i| {
@@ -140,7 +195,7 @@ pub(super) fn axis_earcut(ring: &[Point3<f64>], normal: &Vector3<f64>) -> Result
             p[a] * q[b] - q[a] * p[b]
         })
         .sum();
-    let mut idx = safe_earcut(&flat, &[], 2).map_err(Error::TriangulationError)?;
+    let mut idx = safe_earcut(flat, &[], 2).map_err(Error::TriangulationError)?;
     if area2 < 0.0 {
         for tri in idx.chunks_exact_mut(3) {
             tri.swap(1, 2);
@@ -168,6 +223,13 @@ pub fn project_to_2d(
     // Use first point as origin
     let origin = points_3d[0];
 
+    let (u_axis, v_axis) = projection_axes(normal);
+    let points_2d = project_to_2d_with_basis(points_3d, &u_axis, &v_axis, &origin);
+    (points_2d, u_axis, v_axis, origin)
+}
+
+#[inline]
+fn projection_axes(normal: &Vector3<f64>) -> (Vector3<f64>, Vector3<f64>) {
     // Create orthonormal basis on the plane
     // Find the axis least parallel to the normal for stable cross product
     let abs_x = normal.x.abs();
@@ -185,16 +247,7 @@ pub fn project_to_2d(
     let u_axis = normal.cross(&reference).normalize();
     let v_axis = normal.cross(&u_axis).normalize();
 
-    // Project all points to 2D
-    let points_2d = points_3d
-        .iter()
-        .map(|p| {
-            let v = p - origin;
-            Point2::new(v.dot(&u_axis), v.dot(&v_axis))
-        })
-        .collect();
-
-    (points_2d, u_axis, v_axis, origin)
+    (u_axis, v_axis)
 }
 
 /// Project 3D points using an existing coordinate system

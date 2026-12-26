@@ -486,6 +486,24 @@ test('a layer is not kept for a model that moved to another place under the same
   expectSceneMatchesCategories();
 });
 
+test('moving the model in the workspace during a load ends it, and the loaded layers stay (#15385)', async () => {
+  const { root, loader } = await openReady(await projectAt(PARIS));
+  await loadAll(root);
+  const download = loader.holdDownload('terrain');
+  pressLoad(root);
+  await waitFor(() => loader.calls.length === 3, 'the terrain is requested again');
+  await act(() => {
+    state().openReposition(['project']);
+    state().previewModelTranslation([500, 0, 0]);
+    state().applyModelTranslation();
+  });
+  assert.equal(state().siteContextAbort?.signal.aborted ?? true, true, 'the load has ended');
+  await letGo(download, loader, 3);
+  await waitFor(() => state().siteContextAbort === null, 'the load is over');
+  assert.deepEqual(scene().sort(), ['buildings-2', 'project', 'terrain-1']);
+  expectSceneMatchesCategories();
+});
+
 test('a smaller area next door that reaches past the loaded metres is not covered (#15385)', async () => {
   const project = await projectAt(PARIS);
   const { root, loader } = await openReady(project);

@@ -196,10 +196,24 @@ test('complete Swiss terrain stays when a reload of the same area comes back inc
     'geometry alone': () => useViewerStore.getState().updateModel('anchor', {
       geometryResult: { ...anchor.geometryResult!, coordinateInfo: { ...coordinateInfo, shiftedBounds: shifted, originalBounds: shifted } },
     }),
+    'the workspace': () => {
+      const { openReposition, previewModelTranslation, applyModelTranslation } = useViewerStore.getState();
+      openReposition(['anchor']);
+      previewModelTranslation([500, 0, 0]);
+      assert.notEqual(useViewerStore.getState().siteContextAbort, null, 'a move that is only being dragged does not count');
+      applyModelTranslation();
+    },
+    'a turn': () => useViewerStore.getState().setModelRotation(['anchor'], { angle: Math.PI / 2, pivot: [500, 0, 0] }),
+    'bounds rewritten in place': () => {
+      // As the rotation bake does it: the store publishes nothing.
+      const { geometryResult } = useViewerStore.getState().models.get('anchor')!;
+      geometryResult!.coordinateInfo = { ...coordinateInfo, shiftedBounds: shifted };
+    },
   };
+  const unmoved = useViewerStore.getState().modelPlacement;
   for (const [by, whileLoading] of Object.entries(moves)) for (const gap of ['tile 3 answered 503', '']) {
-    useViewerStore.setState({ georefMutations: new Map() });
-    useViewerStore.getState().updateModel('anchor', { geometryResult: anchor.geometryResult });
+    useViewerStore.setState({ georefMutations: new Map(), modelPlacement: unmoved });
+    useViewerStore.getState().updateModel('anchor', { geometryResult: { ...anchor.geometryResult!, coordinateInfo } });
     assert.equal(await loadFromPanel('terrain', 'anchor', { gap, whileLoading }), again, by);
     assert.deepEqual(inScene(), ['anchor', again], by);
     assert.deepEqual([category()?.status, category()?.modelId], ['done', again], by);

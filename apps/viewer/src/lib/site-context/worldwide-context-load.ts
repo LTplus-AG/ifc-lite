@@ -8,7 +8,7 @@ import { readStreetscapePlan } from '@/hooks/ingest/streetscapeContextClient';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { watchLoadSupersession } from '@/hooks/modelLoadCanceller';
 import type { EmptyFootprintPreviewDetail, FederationAddModelOptions } from '@/hooks/modelLoadOptions';
-import { isKeptLayer, worldwideAnchorDeclaration, watchWorldwideContextPlacement } from './worldwide-context-lifetime';
+import { isKeptLayer, placementInputsChanged, watchModelPlace, worldwideAnchorDeclaration, watchWorldwideContextPlacement } from './worldwide-context-lifetime';
 import { captureSiteContextAnchorInputs } from './site-context-anchor';
 import { useViewerStore } from '@/store';
 import type { SiteContextRadius } from '@/store/slices/siteContextSlice';
@@ -51,7 +51,12 @@ export async function loadWorldwideContext(
   const supersession = watchLoadSupersession('primary');
   const cancel = () => run.abort();
   supersession.signal.addEventListener('abort', cancel, { once: true });
-  const isCurrent = () => store().siteContextAbort === run && !run.signal.aborted;
+  const hasMoved = watchModelPlace(modelId);
+  const isCurrent = () => {
+    if (store().siteContextAbort !== run || run.signal.aborted) return false;
+    if (hasMoved()) run.abort();
+    return !run.signal.aborted;
+  };
   store().beginSiteContextRequest({
     anchorModelId: modelId, centre: { x: plan.lon, y: plan.lat, crs: 'EPSG:4326' }, radius,
     categories: layers.map(layer => layer.kind), imagery: false, startedAt: Date.now(),
@@ -59,7 +64,7 @@ export async function loadWorldwideContext(
   const unsubscribe = useViewerStore.subscribe((state, previous) => {
     if (state.siteContextAbort !== run) {
       run.abort();
-    } else if (state.models.get(modelId)?.ifcDataStore !== start.data || !state.models.has(modelId)
+    } else if ((placementInputsChanged(state, previous) && hasMoved()) || state.models.get(modelId)?.ifcDataStore !== start.data || !state.models.has(modelId)
       || state.georefMutations.get(modelId) !== start.mutations.get(modelId)
       || state.georefMutations.get(referenceId) !== start.mutations.get(referenceId) || state.anchorModelIdOverride !== start.override
       || (state.models.get(modelId)?.spatialReference !== previous.models.get(modelId)?.spatialReference

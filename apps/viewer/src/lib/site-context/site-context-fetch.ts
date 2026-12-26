@@ -24,9 +24,7 @@ import { refusal, refusalFrom } from '../refusal';
 import { viewerIssue } from './shown-issue';
 import { siteContextFileName } from './site-context-glb';
 import { siteContextModelName } from './site-context-model';
-import { modelProjectedCentre } from './site-context-anchor';
-import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
-import { worldwideAnchorDeclaration } from './worldwide-context-lifetime';
+import { declaredPlacement, placementInputsChanged, watchModelPlace } from './worldwide-context-lifetime';
 
 export type SiteContextAddModel = (file: File, options: { name: string; siteContextArrival: SiteContextArrival; onError: (message: string) => void }) => Promise<string | null>;
 
@@ -54,26 +52,6 @@ function swissContextArea({ anchorModelId, centre, radius }: LoadSiteContextOpti
   return declared && JSON.stringify([anchorModelId, declared, centre.x.toFixed(1), centre.y.toFixed(1), radius]);
 }
 
-function declaredPlacement(anchorModelId: string): string | null {
-  const own = worldwideAnchorDeclaration(anchorModelId);
-  const reference = findReferenceSpatialModel()?.modelId;
-  return own && JSON.stringify([own, reference ? worldwideAnchorDeclaration(reference) : null]);
-}
-
-/** Editing shapes shifts the centre of a model a little; the area asked for still fits it. */
-const MOVED_METRES = 1;
-
-/** Tells whether the model has left the place it has now, by its georeference or by its geometry alone. */
-function watchPlace(anchorModelId: string): () => boolean {
-  const declared = declaredPlacement(anchorModelId);
-  const from = modelProjectedCentre(anchorModelId);
-  return () => {
-    if (declaredPlacement(anchorModelId) !== declared) return true;
-    const now = modelProjectedCentre(anchorModelId);
-    return from && now ? Math.hypot(now[0] - from[0], now[1] - from[1], now[2] - from[2]) > MOVED_METRES : from !== now;
-  };
-}
-
 const isAbort = (error: unknown): boolean => error instanceof DOMException && error.name === 'AbortError';
 
 export async function loadSiteContext(options: LoadSiteContextOptions): Promise<void> {
@@ -89,12 +67,11 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
   // A run detached by the slice (its anchor model removed, all models cleared) is aborted
   // here, by the run itself: a teardown only drops the handle, since it may not act (#10481 review).
   let settled = false;
-  const hasMoved = watchPlace(options.anchorModelId);
+  const hasMoved = watchModelPlace(options.anchorModelId);
   const unsubscribe = useViewerStore.subscribe((state, previous) => {
     if (settled || abort.signal.aborted) return;
     // What is on its way belongs to the place the model had: once it moves, none of it may come in.
-    const placed = state.models !== previous.models || state.georefMutations !== previous.georefMutations || state.anchorModelIdOverride !== previous.anchorModelIdOverride;
-    if (state.siteContextAbort !== abort || (placed && hasMoved())) abort.abort();
+    if (state.siteContextAbort !== abort || (placementInputsChanged(state, previous) && hasMoved())) abort.abort();
   });
   const started = performance.now();
   const fetchedArea = swissContextArea(options);
@@ -103,7 +80,12 @@ export async function loadSiteContext(options: LoadSiteContextOptions): Promise<
 
   // This run's identity is its controller: it writes only while it is the current run, so a
   // cancelled, replaced or detached run never touches a newer run's state (#10481 review).
-  const current = (): boolean => !abort.signal.aborted && store().isSiteContextRunCurrent(abort);
+  const current = (): boolean => {
+    if (abort.signal.aborted || !store().isSiteContextRunCurrent(abort)) return false;
+    // A turn rewrites the bounds in place, which publishes nothing.
+    if (!settled && hasMoved()) abort.abort();
+    return !abort.signal.aborted;
+  };
 
   const drapeWhenAsked = async (kind: SiteContextLayerKind, modelId: string): Promise<void> => {
     if (kind !== 'terrain' || !options.imagery) return;

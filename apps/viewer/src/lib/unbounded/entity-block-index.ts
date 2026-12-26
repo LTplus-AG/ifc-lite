@@ -250,6 +250,13 @@ export class EntityBlockIndex {
     for (const row of this.rowsFor(sortedIds, probes)) yield this.span(row);
   }
 
+  /** Visit each candidate block (with its ID bounds) once for a sorted batch of IDs, charging `probes` for every visit. */
+  *findBlocksForSortedIds(sortedIds: Uint32Array, probes?: { remaining: number }): Iterable<EntityBlock> {
+    for (const row of this.rowsFor(sortedIds, probes)) {
+      yield { ...this.span(row), minId: this.minIds[row]!, maxId: this.maxIds[row]! };
+    }
+  }
+
   /** Every block that can hold one of the ids, once, in the order of the file. Nothing when it takes more than `probes` to tell. */
   blocksInFileOrder(sortedIds: Uint32Array, probes: number): EntityBlock[] | undefined {
     const blocks: EntityBlock[] = [];

@@ -514,6 +514,86 @@ describe('replay unit search (#14979)', () => {
     assert.ok(tailScanned < 10 * 1024 * 1024, `expected <10 MiB scanned without reading 72 MiB prefix, got ${tailScanned}`);
   });
 
+  it('does not re-read a 2.5 MiB head on 2^27-aliased non-unit IDs (ASTRA 2 round 2 #1)', async () => {
+    const headLines = [
+      "#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#100);",
+      "#134217828=IFCPERSON($,'Alias100',$,$,$,$,$,$);", // 100 + 2^27
+      "#134217829=IFCPERSON($,'Alias101',$,$,$,$,$,$);", // 101 + 2^27
+      ...Array.from({ length: 518 }, (_, i) => `#${1000 + i}=IFCCARTESIANPOINT((${i}.,0.,0.));`),
+    ];
+    const model = buildVirtualBudgetModel([
+      { minId: 20, maxId: 134217829, byteLength: Math.floor(2.5 * 1024 * 1024), lines: headLines },
+      { minId: 100, maxId: 100, byteLength: 256, lines: ['#100=IFCUNITASSIGNMENT((#101));'] },
+      { minId: 101, maxId: 101, byteLength: 1024 * 1024, lines: ['#101=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);'] },
+      ...Array.from({ length: 24 }, () => ({ minId: 90, maxId: 110, byteLength: 3 * 1024 * 1024 })),
+    ]);
+    let scanned = 0;
+    const units = await resolveReplayUnits([20], () => yieldIds([]), model.blocks, model.read, {
+      onScan: b => { scanned += b; },
+    });
+    assert.equal(units.lengthScale, 0.001);
+    assert.ok(scanned < 4 * 1024 * 1024, `head must not be re-read on 2^27 alias, scanned=${scanned}`);
+
+    // Also verify proven-miss retention even when exact-presence storage cap is 0 bytes.
+    let zeroCapScanned = 0;
+    const zeroCap = await resolveReplayUnits([20], () => yieldIds([]), model.blocks, model.read, {
+      onScan: b => { zeroCapScanned += b; },
+      maxPresenceBytes: 0,
+    });
+    assert.equal(zeroCap.lengthScale, 0.001);
+    assert.ok(zeroCapScanned < 7 * 1024 * 1024, `proven misses prevent double head re-read, scanned=${zeroCapScanned}`);
+  });
+
+  it('bounds probe work and avoids per-block Set rebuilds on 4,093 masked project IDs across 40,000 blocks (ASTRA 2 round 2 #2)', async () => {
+    const maskedIds = Array.from({ length: 4093 }, (_, i) => 1001 + i);
+    const liveId = 5094;
+    const tailLines = [
+      ...maskedIds.map(id => `#${id}=IFCPERSON($,'P',$,$,$,$,$,$);`),
+      `#${liveId}=IFCPROJECT('0000000000000000005094',$,'MM',$,$,$,$,$,#5095);`,
+      '#5095=IFCUNITASSIGNMENT((#5096));',
+      '#5096=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    ];
+    const specs: Parameters<typeof buildVirtualBudgetModel>[0] = [
+      ...Array.from({ length: 40_000 }, () => ({ minId: 1, maxId: 1_000_000, byteLength: 128 })),
+      { minId: 1001, maxId: 5096, byteLength: 256 * 1024, lines: tailLines },
+    ];
+    const model = buildVirtualBudgetModel(specs);
+    const started = performance.now();
+    const units = await resolveReplayUnits([...maskedIds, liveId], () => yieldIds([]), model.blocks, model.read);
+    const elapsedMs = performance.now() - started;
+    assert.equal(units.lengthScale, 0.001);
+    assert.ok(elapsedMs < 5_000, `40k overlapping blocks with 4,094 project IDs must finish quickly, took ${elapsedMs.toFixed(0)} ms`);
+
+    // Exceeding the 65,536 probe budget across actual index visits must refuse cleanly without scanning 2^21 entries.
+    const tooMany = buildVirtualBudgetModel([
+      ...Array.from({ length: 70_000 }, () => ({ minId: 1, maxId: 1_000_000, byteLength: 64 })),
+      { minId: 1001, maxId: 5096, byteLength: 256 * 1024, lines: tailLines },
+    ]);
+    await assert.rejects(
+      resolveReplayUnits([...maskedIds, liveId], () => yieldIds([]), tooMany.blocks, tooMany.read),
+      ReplayUnitBudgetError,
+    );
+
+    // Miss probes across waves must be charged against the shared probe budget (not only hit counts).
+    // 120 distinct-minId groups of [1 hit [10+g,1000] + 7 misses [10+g,150]] yield ~121 hits/wave but ~1,200 real
+    // index probes/wave: under maxUnitIds=100 (1,600 probes), Phase 1 + Phase 2 exceed 1,600 real probes while total hits < 400.
+    const missHeavy = buildVirtualBudgetModel([
+      { minId: 1, maxId: 1000, byteLength: 256, lines: ["#200=IFCPROJECT('0000000000000000000200',$,'MM',$,$,$,$,$,#201);"] },
+      ...Array.from({ length: 120 * 8 }, (_, idx) => {
+        const minId = 10 + Math.floor(idx / 8);
+        return idx % 8 === 0
+          ? { minId, maxId: 1000, byteLength: 64 }
+          : { minId, maxId: 150, byteLength: 64 };
+      }),
+      { minId: 201, maxId: 201, byteLength: 256, lines: ['#201=IFCUNITASSIGNMENT((#202));'] },
+      { minId: 202, maxId: 202, byteLength: 256, lines: ['#202=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);'] },
+    ]);
+    await assert.rejects(
+      resolveReplayUnits([200], () => yieldIds([]), missHeavy.blocks, missHeavy.read, { maxUnitIds: 100 }),
+      ReplayUnitBudgetError,
+    );
+  });
+
   it('refuses cleanly instead of guessing metres when >64 MiB separates a mid-file project from both ends', async () => {
     const specs: Parameters<typeof buildVirtualBudgetModel>[0] = [
       ...Array.from({ length: 4 }, () => ({ minId: 10, maxId: 30, byteLength: 3 * 1024 * 1024 })), // 12 MiB (> 8 MiB near)

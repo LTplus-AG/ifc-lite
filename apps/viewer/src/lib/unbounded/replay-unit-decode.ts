@@ -9,8 +9,8 @@ import { scanStepRecordsBytes, type DecodedStepRecord } from './step-record-deco
 import { MAX_BLOCK_READ_BYTES } from './step-record-fetch.js';
 import { projectUnitReferences, UNIT_RECORD_TYPES } from './step-unit-decode.js';
 import {
-  blockMayHaveUncachedId, buildBlockPresence, createBloomBudget, decodeReplayUnitSpan, lowerBoundU32,
-  type BlockPresence,
+  blockMayHaveUncachedId, buildBlockPresence, collectIdsCoveredByBlocks, compactSortedIds, createPresenceBudget,
+  decodeReplayUnitSpan, hasAnyLiveIdInRange, lowerBoundU32, type BlockPresence,
 } from './replay-unit-scan.js';
 
 export const MAX_REPLAY_UNIT_IDS = 4096;
@@ -39,18 +39,21 @@ export interface ReplayUnitOptions {
   maxCachedUnits?: number;
   /** Cap on unit/project IDs visited or enqueued (defaults to `MAX_REPLAY_UNIT_IDS`). */
   maxUnitIds?: number;
+  /** Cap on exact per-block negative-evidence storage in bytes (defaults to 2 MiB). */
+  maxPresenceBytes?: number;
 }
 
 /**
  * Resolve the earliest surviving project's units through the same reader as the scout.
  * Scout units are a fallback for files without a project.
  *
- * Candidate blocks are looked up in batches (`blocksInFileOrder`) rather than per ID. Each phase probes near the
- * head / project using a separate allowance (`nearReadBytes`, at least one readable block when non-zero) before
- * falling back to descending file order with the full `maxReadBytes` budget. Every scanned block keeps negative
- * evidence (`BlockPresence`) for its uncached records (non-unit records and any unit records that overflowed
- * `cachedUnits`): absent IDs skip the block even after a cache overflow, while present/uncertain IDs re-read and
- * re-charge the block honestly in its natural pass order.
+ * Candidate blocks are looked up in batches (`findBlocksForSortedIds`) charging the shared probe budget for every
+ * index visit (hits and misses). Scans check membership directly against shared unresolved sets (no per-block Set
+ * rebuild). Each phase probes near the head / project using a separate allowance (`nearReadBytes`, at least one
+ * readable block when non-zero) before falling back to descending file order with the full `maxReadBytes` budget.
+ * Every scanned block keeps exact sorted-ID negative evidence (`BlockPresence`, up to 2 MiB = 524,288 IDs, plus
+ * proven misses if the cap is reached) for records not stored in `cachedUnits`: absent IDs skip the block even after
+ * cache overflow, while present/uncertain IDs re-read and re-charge the block honestly in its natural pass order.
  */
 export async function resolveReplayUnits(
   projectIds: Iterable<number>, scoutSeeds: () => AsyncIterable<number>,
@@ -65,29 +68,43 @@ export async function resolveReplayUnits(
 
   const blocks = EntityBlockIndex.fromSerialized(serialized);
   const units = new Map<number, DecodedStepRecord>();
-  let probeBudget = maxUnitIds * 16;
+  const probes = { remaining: maxUnitIds * 16 };
   let visits = 0;
   let mainRemaining = maxReadBytes;
   let nearRemaining = nearReadBytes;
-  // Every scanned block mapped to negative evidence for IDs in that block not stored in `cachedUnits`.
+  // Every scanned block mapped to exact negative evidence for IDs in that block not stored in `cachedUnits`.
   const scannedBlocks = new Map<number, BlockPresence>();
-  const bloomBudget = createBloomBudget();
+  const presenceBudget = createPresenceBudget(options.maxPresenceBytes);
+  // Proven absences for blocks whose presence fell back to `null` after `presenceBudget` ran out.
+  const provenMisses = new Map<number, Set<number>>();
+  let provenMissCount = 0;
   const cachedUnits = new Map<number, DecodedStepRecord>();
   // Records reached directly by `projectUnitReferences` within an already-scanned block (immune to cache overflow,
   // and keeps non-unit replacements such as `#21=IFCPERSON`).
   const resolvedByRef = new Map<number, DecodedStepRecord>();
 
+  function noteProvenMiss(start: number, id: number): void {
+    if (provenMissCount >= maxUnitIds) return;
+    let set = provenMisses.get(start);
+    if (!set) provenMisses.set(start, set = new Set());
+    if (!set.has(id)) { set.add(id); provenMissCount++; }
+  }
+
   function blocksForBatch(sortedIds: Uint32Array): EntityBlock[] {
     if (sortedIds.length === 0) return [];
-    const found = blocks.blocksInFileOrder(sortedIds, probeBudget);
-    if (!found) throw new ReplayUnitBudgetError('IFC block lookup budget exceeded');
-    probeBudget -= Math.max(1, found.length);
-    if (probeBudget < 0) throw new ReplayUnitBudgetError('IFC block lookup budget exceeded');
-    return found;
+    const found: EntityBlock[] = [];
+    try {
+      for (const block of blocks.findBlocksForSortedIds(sortedIds, probes)) found.push(block);
+    } catch (error) {
+      if (error instanceof RangeError) throw new ReplayUnitBudgetError(error.message);
+      throw error;
+    }
+    return found.sort((a, b) => a.start - b.start);
   }
 
   async function scanBlock(
-    start: number, byteLength: number, wantedIds: ReadonlySet<number>, budget: 'main' | 'near', skipCache = false,
+    start: number, byteLength: number, wantedIds: ReadonlySet<number>, budget: 'main' | 'near',
+    skipCache = false, recordWantedMisses = false,
   ): Promise<Map<number, DecodedStepRecord>> {
     if (byteLength > maxBlockBytes) throw new ReplayUnitBudgetError('IFC replay unit block exceeds read budget');
     if (budget === 'main') {
@@ -119,7 +136,8 @@ export async function resolveReplayUnits(
         return false;
       },
     });
-    if (!skipCache) scannedBlocks.set(start, buildBlockPresence(uncachedIds, bloomBudget));
+    const presence = skipCache ? (scannedBlocks.get(start) ?? null) : buildBlockPresence(uncachedIds, presenceBudget);
+    if (!skipCache) scannedBlocks.set(start, presence);
 
     // Transitively follow unit references inside this same block so cache overflow on unrelated IFCSIUNITs
     // never forces a re-read, and same-block non-unit replacements (e.g. `#21=IFCPERSON`) are captured immediately.
@@ -138,12 +156,21 @@ export async function resolveReplayUnits(
         for (let i = 0; i < spanIds.length; i++) byId.set(spanIds[i]!, i);
         for (let i = 0; i < follow.length && resolvedByRef.size < maxUnitIds; i++) {
           const refId = follow[i]!, idx = byId.get(refId);
-          if (idx === undefined) continue;
+          if (idx === undefined) {
+            if (presence === null) noteProvenMiss(start, refId);
+            continue;
+          }
           const rec = decodeReplayUnitSpan(bytes, refId, spanStarts[idx]!, spanEnds[idx]!, false);
           if (!rec) continue;
           resolvedByRef.set(refId, rec);
           pushRefs(rec);
         }
+      }
+    }
+    if (presence === null && recordWantedMisses && provenMissCount < maxUnitIds) {
+      for (const id of wantedIds) {
+        if (provenMissCount >= maxUnitIds) break;
+        if (!found.has(id)) noteProvenMiss(start, id);
       }
     }
     return found;
@@ -157,108 +184,88 @@ export async function resolveReplayUnits(
     if (++visits > maxUnitIds) throw new ReplayUnitBudgetError('IFC replay unit reference budget exceeded');
     uniqueProjectIds.push(id);
   }
-  const sortedProjectIds = Uint32Array.from(uniqueProjectIds).sort();
+  let liveProjectSorted: Uint32Array = Uint32Array.from(uniqueProjectIds).sort();
+  const orderedProjectBlocks = blocksForBatch(liveProjectSorted);
 
   let project: { id: number; rec: DecodedStepRecord; offset: number } | undefined;
-  const resolved = new Set<number>();
-  const blockedById = new Map<number, { minStart: number; error: ReplayUnitBudgetError }>();
+  const unresolvedProjects = new Set<number>(uniqueProjectIds);
+  const oversizedProjectBlocks: EntityBlock[] = [];
+  let blockedBeforeProject = new Set<number>();
+  let blockedBeforeSorted: Uint32Array = new Uint32Array(0);
   const phase1Scanned = new Set<number>();
 
-  const noteOversizedProject = (start: number, openIds: ReadonlySet<number>) => {
-    const error = new ReplayUnitBudgetError('IFC replay unit block exceeds read budget');
-    for (const id of openIds) {
-      const prev = blockedById.get(id);
-      if (!prev || start < prev.minStart) blockedById.set(id, { minStart: start, error });
+  const refreshBlockedBeforeProject = () => {
+    if (!project || oversizedProjectBlocks.length === 0) {
+      blockedBeforeProject = new Set();
+      blockedBeforeSorted = new Uint32Array(0);
+      return;
     }
+    const covered = collectIdsCoveredByBlocks(oversizedProjectBlocks, project.offset, liveProjectSorted, unresolvedProjects);
+    blockedBeforeProject = covered.set;
+    blockedBeforeSorted = covered.sorted;
   };
   const applyProjectFound = (start: number, found: ReadonlyMap<number, DecodedStepRecord>) => {
+    let projectMoved = false;
     for (const [id, rec] of found) {
-      resolved.add(id);
-      blockedById.delete(id);
+      unresolvedProjects.delete(id);
+      blockedBeforeProject.delete(id);
       if (rec.upperType !== 'IFCPROJECT') continue;
       const offset = start + rec.localOffset;
-      if (!project || offset < project.offset) project = { id, rec, offset };
+      if (!project || offset < project.offset) { project = { id, rec, offset }; projectMoved = true; }
     }
+    if (found.size > 0) {
+      liveProjectSorted = compactSortedIds(liveProjectSorted, unresolvedProjects);
+      if (blockedBeforeSorted.length > 0) blockedBeforeSorted = compactSortedIds(blockedBeforeSorted, blockedBeforeProject);
+    }
+    if (projectMoved) refreshBlockedBeforeProject();
   };
-  const openProjectIdsFor = (block: EntityBlock): Set<number> => {
-    const open = new Set<number>();
+  const projectWantedSetFor = (block: EntityBlock): ReadonlySet<number> | null => {
     if (project && block.start >= project.offset) {
-      for (const [id, info] of blockedById) {
-        if (!resolved.has(id) && info.minStart < project.offset && id >= block.minId && id <= block.maxId) open.add(id);
-      }
-      return open;
+      if (blockedBeforeProject.size === 0) return null;
+      return hasAnyLiveIdInRange(blockedBeforeSorted, block.minId, block.maxId, blockedBeforeProject)
+        ? blockedBeforeProject
+        : null;
     }
-    for (let i = lowerBoundU32(sortedProjectIds, block.minId); i < sortedProjectIds.length; i++) {
-      const id = sortedProjectIds[i]!;
-      if (id > block.maxId) break;
-      if (!resolved.has(id)) open.add(id);
-    }
-    return open;
+    return hasAnyLiveIdInRange(liveProjectSorted, block.minId, block.maxId, unresolvedProjects) ? unresolvedProjects : null;
   };
 
   // Pass 1A: head-first scan within the separate near allowance (at least one readable block when allowance > 0).
   let usedNearPhase1 = false, phase1ExhaustedAscending = true;
-  async function resolveHighFanoutProjects(firstId: number, allSorted: Uint32Array): Promise<EntityBlock[]> {
-    const firstBlocks = blocksForBatch(Uint32Array.of(firstId));
-    for (const block of firstBlocks) {
-      if (block.byteLength > maxBlockBytes) throw new ReplayUnitBudgetError('IFC block lookup budget exceeded');
-      if (nearReadBytes <= 0 || (usedNearPhase1 && block.byteLength > nearRemaining)) break;
-      usedNearPhase1 = true;
-      phase1Scanned.add(block.start);
-      applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, seenProjectIds, 'near'));
-      if (project) break;
-    }
-    if (!project) throw new ReplayUnitBudgetError('IFC block lookup budget exceeded');
-    const earlier: EntityBlock[] = [];
-    for (let i = 0; i < serialized.count; i++) {
-      const start = serialized.startHi[i]! * 4294967296 + serialized.startLo[i]!;
-      if (start >= project.offset) continue;
-      const minId = serialized.minIds[i]!, maxId = serialized.maxIds[i]!;
-      const idx = lowerBoundU32(allSorted, minId);
-      if (idx >= allSorted.length || allSorted[idx]! > maxId) continue;
-      if (earlier.length >= probeBudget) throw new ReplayUnitBudgetError('IFC block lookup budget exceeded');
-      earlier.push({ start, byteLength: serialized.byteLens[i]!, minId, maxId });
-    }
-    return earlier.sort((a, b) => a.start - b.start);
-  }
-  let orderedProjectBlocks: EntityBlock[];
-  try {
-    orderedProjectBlocks = blocksForBatch(sortedProjectIds);
-  } catch (error) {
-    if (!(error instanceof ReplayUnitBudgetError) || uniqueProjectIds.length <= 1) throw error;
-    orderedProjectBlocks = await resolveHighFanoutProjects(uniqueProjectIds[0]!, sortedProjectIds);
-  }
   for (const block of orderedProjectBlocks) {
-    if (phase1Scanned.has(block.start)) continue;
-    const openIds = openProjectIdsFor(block);
-    if (openIds.size === 0) {
-      if (project && block.start >= project.offset && blockedById.size === 0) break;
+    const wanted = projectWantedSetFor(block);
+    if (!wanted) {
+      if (project && block.start >= project.offset && blockedBeforeProject.size === 0) break;
       continue;
     }
-    if (block.byteLength > maxBlockBytes) { noteOversizedProject(block.start, openIds); continue; }
+    if (block.byteLength > maxBlockBytes) { phase1Scanned.add(block.start); oversizedProjectBlocks.push(block); continue; }
     if (nearReadBytes <= 0 || (usedNearPhase1 && block.byteLength > nearRemaining)) { phase1ExhaustedAscending = false; break; }
     usedNearPhase1 = true;
     phase1Scanned.add(block.start);
-    applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, openIds, 'near'));
-    if (resolved.size === uniqueProjectIds.length) break;
+    applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, wanted, 'near'));
+    if (unresolvedProjects.size === 0) break;
   }
 
   // Pass 1B: descending fallback with the full main budget when Pass 1A did not finish.
-  if (!phase1ExhaustedAscending && resolved.size < uniqueProjectIds.length) {
+  if (!phase1ExhaustedAscending && unresolvedProjects.size > 0) {
     for (let i = orderedProjectBlocks.length - 1; i >= 0; i--) {
       const block = orderedProjectBlocks[i]!;
       if (phase1Scanned.has(block.start)) continue;
-      const openIds = openProjectIdsFor(block);
-      if (openIds.size === 0) continue;
-      if (block.byteLength > maxBlockBytes) { noteOversizedProject(block.start, openIds); continue; }
+      const wanted = projectWantedSetFor(block);
+      if (!wanted) continue;
+      if (block.byteLength > maxBlockBytes) { phase1Scanned.add(block.start); oversizedProjectBlocks.push(block); continue; }
       phase1Scanned.add(block.start);
-      applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, openIds, 'main'));
-      if (resolved.size === uniqueProjectIds.length) break;
+      applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, wanted, 'main'));
+      if (unresolvedProjects.size === 0) break;
     }
   }
 
-  for (const { minStart, error } of blockedById.values()) {
-    if (!project || minStart < project.offset) throw error;
+  if (unresolvedProjects.size > 0) {
+    for (const block of oversizedProjectBlocks) {
+      if (project && block.start >= project.offset) continue;
+      if (hasAnyLiveIdInRange(liveProjectSorted, block.minId, block.maxId, unresolvedProjects)) {
+        throw new ReplayUnitBudgetError('IFC replay unit block exceeds read budget');
+      }
+    }
   }
 
   // Phase 2: resolve the unit graph in waves.
@@ -300,47 +307,45 @@ export async function resolveReplayUnits(
     if (waveOrder.length === 0) break;
 
     if (wave.length > 0) {
-      const sortedWave = Uint32Array.from(wave).sort();
-      const candidateBlocks = blocksForBatch(sortedWave);
-      const waveRemaining = new Set(wave), waveBlocked = new Map<number, ReplayUnitBudgetError>(), nearTried = new Set<number>();
+      let liveWaveSorted: Uint32Array = Uint32Array.from(wave).sort();
+      const candidateBlocks = blocksForBatch(liveWaveSorted);
+      const waveRemaining = new Set(wave), oversizedWaveBlocks: EntityBlock[] = [], nearTried = new Set<number>();
 
-      const wantedInBlock = (block: EntityBlock): Set<number> => {
-        const wanted = new Set<number>();
-        const hasPresence = scannedBlocks.has(block.start);
-        const presence = hasPresence ? scannedBlocks.get(block.start)! : null;
-        for (let i = lowerBoundU32(sortedWave, block.minId); i < sortedWave.length; i++) {
-          const id = sortedWave[i]!;
-          if (id > block.maxId) break;
-          if (!waveRemaining.has(id)) continue;
-          if (hasPresence && !blockMayHaveUncachedId(presence, id)) continue;
-          wanted.add(id);
+      const waveBlockRelevant = (block: EntityBlock): boolean => {
+        if (!scannedBlocks.has(block.start)) {
+          return hasAnyLiveIdInRange(liveWaveSorted, block.minId, block.maxId, waveRemaining);
         }
-        return wanted;
+        const presence = scannedBlocks.get(block.start)!;
+        if (presence?.kind === 'empty') return false;
+        const misses = provenMisses.get(block.start);
+        for (let i = lowerBoundU32(liveWaveSorted, block.minId); i < liveWaveSorted.length; i++) {
+          const id = liveWaveSorted[i]!;
+          if (id > block.maxId) break;
+          if (!waveRemaining.has(id) || misses?.has(id)) continue;
+          if (blockMayHaveUncachedId(presence, id)) return true;
+        }
+        return false;
       };
       const applyWaveFound = (found: ReadonlyMap<number, DecodedStepRecord>) => {
-        for (const [id, rec] of found) { waveRemaining.delete(id); waveBlocked.delete(id); waveFound.set(id, rec); }
+        for (const [id, rec] of found) { waveRemaining.delete(id); waveFound.set(id, rec); }
         for (const id of [...waveRemaining]) {
           const rec = resolvedByRef.get(id) ?? cachedUnits.get(id);
           if (!rec) continue;
-          waveRemaining.delete(id); waveBlocked.delete(id); waveFound.set(id, rec);
+          waveRemaining.delete(id); waveFound.set(id, rec);
         }
-      };
-      const noteOversizedWave = (wanted: ReadonlySet<number>) => {
-        const error = new ReplayUnitBudgetError('IFC replay unit block exceeds read budget');
-        for (const id of wanted) if (!waveBlocked.has(id)) waveBlocked.set(id, error);
+        liveWaveSorted = compactSortedIds(liveWaveSorted, waveRemaining);
       };
 
       // Pass 2A: nearest-to-project probe using the separate near allowance (at least one readable block when > 0).
       const anchor = project?.offset ?? 0;
       const nearest = [...candidateBlocks].sort((a, b) => Math.abs(a.start - anchor) - Math.abs(b.start - anchor) || a.start - b.start);
       for (const block of nearest) {
-        const wanted = wantedInBlock(block);
-        if (wanted.size === 0) continue;
-        if (block.byteLength > maxBlockBytes) { noteOversizedWave(wanted); continue; }
+        if (!waveBlockRelevant(block)) continue;
+        if (block.byteLength > maxBlockBytes) { nearTried.add(block.start); oversizedWaveBlocks.push(block); continue; }
         if (nearReadBytes <= 0 || (usedNearPhase2 && block.byteLength > nearRemaining)) break;
         usedNearPhase2 = true;
         nearTried.add(block.start);
-        applyWaveFound(await scanBlock(block.start, block.byteLength, wanted, 'near', scannedBlocks.has(block.start)));
+        applyWaveFound(await scanBlock(block.start, block.byteLength, waveRemaining, 'near', scannedBlocks.has(block.start), true));
         if (waveRemaining.size === 0) break;
       }
 
@@ -350,17 +355,20 @@ export async function resolveReplayUnits(
       if (waveRemaining.size > 0) {
         for (let i = candidateBlocks.length - 1; i >= 0; i--) {
           const block = candidateBlocks[i]!;
-          if (nearTried.has(block.start)) continue;
-          const wanted = wantedInBlock(block);
-          if (wanted.size === 0) continue;
-          if (block.byteLength > maxBlockBytes) { noteOversizedWave(wanted); continue; }
-          applyWaveFound(await scanBlock(block.start, block.byteLength, wanted, 'main', scannedBlocks.has(block.start)));
+          if (nearTried.has(block.start) || !waveBlockRelevant(block)) continue;
+          if (block.byteLength > maxBlockBytes) { nearTried.add(block.start); oversizedWaveBlocks.push(block); continue; }
+          applyWaveFound(await scanBlock(block.start, block.byteLength, waveRemaining, 'main', scannedBlocks.has(block.start), true));
           if (waveRemaining.size === 0) break;
         }
       }
 
-      const firstBlocked = waveBlocked.values().next().value;
-      if (firstBlocked) throw firstBlocked;
+      if (waveRemaining.size > 0) {
+        for (const block of oversizedWaveBlocks) {
+          if (hasAnyLiveIdInRange(liveWaveSorted, block.minId, block.maxId, waveRemaining)) {
+            throw new ReplayUnitBudgetError('IFC replay unit block exceeds read budget');
+          }
+        }
+      }
     }
 
     // Commit in deterministic `pending` order so `scoutUnitScales` sees identical insertion order regardless of scan order.

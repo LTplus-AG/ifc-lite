@@ -8,61 +8,28 @@ import { UNIT_RECORD_TYPES } from './step-unit-decode.js';
 
 const UTF8_DECODER = new TextDecoder('utf-8');
 
-const EXACT_ID_LIMIT = 32;
-const MAX_BLOOM_BITS = 524_288; // 64 KiB max per block (~1.5% FP even at 50k uncached records)
-const MAX_TOTAL_BLOOM_BYTES = 2 * 1024 * 1024;
+/** Cap on exact per-block negative-evidence storage across one call (2 MiB = 524,288 exact u32 IDs, 0% false positives). */
+const MAX_TOTAL_PRESENCE_BYTES = 2 * 1024 * 1024;
 
-/** Negative-evidence summary of records in a scanned block that were not stored in `cachedUnits`. */
+/** Exact negative-evidence summary of records in a scanned block that were not stored in `cachedUnits`. */
 export type BlockPresence =
   | { readonly kind: 'empty' }
-  | { readonly kind: 'exact'; readonly ids: ReadonlySet<number> }
-  | { readonly kind: 'bloom'; readonly bits: Uint32Array; readonly mask: number }
-  | null; // total Bloom memory cap reached: conservatively treated as possibly present
+  | { readonly kind: 'sorted'; readonly ids: Uint32Array }
+  | null; // total exact-presence memory cap reached: conservatively treated as possibly present
 
 const EMPTY_PRESENCE: BlockPresence = { kind: 'empty' };
 
-function nextPow2(value: number): number {
-  let n = 64;
-  while (n < value && n < MAX_BLOOM_BITS) n <<= 1;
-  return n;
-}
-
-export function buildBlockPresence(uncachedIds: readonly number[], bloomBudget: { remainingBytes: number }): BlockPresence {
-  if (uncachedIds.length === 0) return EMPTY_PRESENCE;
-  if (uncachedIds.length <= EXACT_ID_LIMIT) return { kind: 'exact', ids: new Set(uncachedIds) };
-  const bitCount = nextPow2(Math.max(256, uncachedIds.length * 16));
-  const bytes = bitCount >>> 3;
-  if (bloomBudget.remainingBytes < bytes) return null;
-  bloomBudget.remainingBytes -= bytes;
-  const bits = new Uint32Array(bitCount >>> 5);
-  const mask = bitCount - 1;
-  for (let i = 0; i < uncachedIds.length; i++) {
-    const id = uncachedIds[i]!;
-    const h1 = Math.imul(id ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
-    const h2 = Math.imul(h1 ^ (h1 >>> 13), 0xc2b2ae35) >>> 0;
-    for (let k = 0; k < 3; k++) {
-      const bit = (h1 + Math.imul(k, h2)) & mask;
-      bits[bit >>> 5]! |= 1 << (bit & 31);
-    }
-  }
-  return { kind: 'bloom', bits, mask };
-}
-
-export function createBloomBudget(maxBytes = MAX_TOTAL_BLOOM_BYTES): { remainingBytes: number } {
+export function createPresenceBudget(maxBytes = MAX_TOTAL_PRESENCE_BYTES): { remainingBytes: number } {
   return { remainingBytes: maxBytes };
 }
 
-export function blockMayHaveUncachedId(presence: BlockPresence, id: number): boolean {
-  if (presence === null) return true;
-  if (presence.kind === 'empty') return false;
-  if (presence.kind === 'exact') return presence.ids.has(id);
-  const h1 = Math.imul(id ^ 0x9e3779b9, 0x85ebca6b) >>> 0;
-  const h2 = Math.imul(h1 ^ (h1 >>> 13), 0xc2b2ae35) >>> 0;
-  for (let k = 0; k < 3; k++) {
-    const bit = (h1 + Math.imul(k, h2)) & presence.mask;
-    if ((presence.bits[bit >>> 5]! & (1 << (bit & 31))) === 0) return false;
-  }
-  return true;
+export function buildBlockPresence(uncachedIds: readonly number[], budget: { remainingBytes: number }): BlockPresence {
+  if (uncachedIds.length === 0) return EMPTY_PRESENCE;
+  const bytes = uncachedIds.length * 4;
+  if (budget.remainingBytes < bytes) return null;
+  budget.remainingBytes -= bytes;
+  const ids = Uint32Array.from(uncachedIds).sort();
+  return { kind: 'sorted', ids };
 }
 
 export function lowerBoundU32(sorted: Uint32Array, target: number): number {
@@ -73,6 +40,64 @@ export function lowerBoundU32(sorted: Uint32Array, target: number): number {
     else hi = mid;
   }
   return lo;
+}
+
+export function blockMayHaveUncachedId(presence: BlockPresence, id: number): boolean {
+  if (presence === null) return true;
+  if (presence.kind === 'empty') return false;
+  const idx = lowerBoundU32(presence.ids, id);
+  return idx < presence.ids.length && presence.ids[idx] === id;
+}
+
+export function hasAnyLiveIdInRange(sorted: Uint32Array, minId: number, maxId: number, live: ReadonlySet<number>): boolean {
+  for (let i = lowerBoundU32(sorted, minId); i < sorted.length; i++) {
+    const id = sorted[i]!;
+    if (id > maxId) return false;
+    if (live.has(id)) return true;
+  }
+  return false;
+}
+
+export function compactSortedIds(sorted: Uint32Array, live: ReadonlySet<number>): Uint32Array {
+  const dead = sorted.length - live.size;
+  if (dead === 0 || (sorted.length > 64 && dead < 16)) return sorted;
+  const next = new Uint32Array(live.size);
+  let n = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    const id = sorted[i]!;
+    if (live.has(id)) next[n++] = id;
+  }
+  return next;
+}
+
+/** Collect live IDs from `sortedIds` covered by any block starting before `maxStart`, via merged intervals in O(K log K + P). */
+export function collectIdsCoveredByBlocks(
+  blocks: readonly { start: number; minId: number; maxId: number }[],
+  maxStart: number,
+  sortedIds: Uint32Array,
+  live: ReadonlySet<number>,
+): { set: Set<number>; sorted: Uint32Array } {
+  const ranges: { minId: number; maxId: number }[] = [];
+  for (const b of blocks) if (b.start < maxStart) ranges.push(b);
+  const set = new Set<number>();
+  const out: number[] = [];
+  if (ranges.length === 0 || sortedIds.length === 0) return { set, sorted: new Uint32Array(0) };
+  ranges.sort((a, b) => a.minId - b.minId);
+  let i = 0, curMin = ranges[0]!.minId, curMax = ranges[0]!.maxId;
+  const flush = (lo: number, hi: number) => {
+    if (i < sortedIds.length && sortedIds[i]! < lo) i = lowerBoundU32(sortedIds, lo);
+    while (i < sortedIds.length && sortedIds[i]! <= hi) {
+      const id = sortedIds[i++]!;
+      if (live.has(id)) { set.add(id); out.push(id); }
+    }
+  };
+  for (let r = 1; r < ranges.length; r++) {
+    const { minId, maxId } = ranges[r]!;
+    if (minId <= curMax + 1) { if (maxId > curMax) curMax = maxId; }
+    else { flush(curMin, curMax); curMin = minId; curMax = maxId; }
+  }
+  flush(curMin, curMax);
+  return { set, sorted: Uint32Array.from(out) };
 }
 
 function isIdentCode(ch: number): boolean {

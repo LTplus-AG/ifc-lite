@@ -23,6 +23,7 @@ import { useTranslation } from '@/i18n';
 import { getMapUnitScale, metersToMapUnits } from '@/lib/geo/cesium-placement';
 import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { useViewerStore, type CesiumPlacementDraft } from '@/store';
+import { shownRefusal } from '@/lib/refusal';
 import { canMutate } from '@/store/mutation-permission';
 import type { Vec3 } from '@ifc-lite/geometry';
 import { placementDraftConversion, placementTransformOf, samePlacementTransform } from '@/lib/geo/placement-draft';
@@ -128,7 +129,7 @@ export function useCesiumPlacementController({
     const movedN = Math.abs(deltaN) > 1e-6;
     const movedH = Math.abs(deltaH) > 1e-6;
     const turned = Math.abs(deltaAngle) > 1e-6;
-    setGeorefFields(modelId, 'mapConversion', [
+    const refused = setGeorefFields(modelId, 'mapConversion', [
       { field: 'eastings', value: activeDraft.eastings, oldValue: baseMapConversion.eastings, explicit: movedE },
       { field: 'northings', value: activeDraft.northings, oldValue: baseMapConversion.northings, explicit: movedN },
       { field: 'orthogonalHeight', value: activeDraft.orthogonalHeight, oldValue: baseMapConversion.orthogonalHeight, explicit: movedH },
@@ -140,6 +141,10 @@ export function useCesiumPlacementController({
         { field: 'xAxisOrdinate', value: activeDraft.xAxisOrdinate, oldValue: baseMapConversion.xAxisOrdinate, explicit: true },
       ] : []),
     ]);
+    if (refused) {
+      toast.error(shownRefusal(refused, t));
+      return;
+    }
     resetDraft();
     toast.success(t('cesiumGeo.placement.toastApplied'));
   }, [activeDraft, baseMapConversion, canEdit, deltaAngle, deltaE, deltaH, deltaN, dirty, modelId, resetDraft, setGeorefFields, t]);

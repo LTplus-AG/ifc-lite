@@ -27,6 +27,7 @@ import type { StoreApi } from 'zustand';
 import type { ViewerState } from '@/store';
 import { mutationRefusal } from '@/store/mutation-permission';
 import { toGlobalIdFromModels } from '@/store/globalId';
+import { assertHistoryComplete } from '@/store/slices/mutation-held-history';
 import { mutationsSince, newMutationBatchId, undoStackLengths } from '@/store/slices/mutation-batch-tags';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import type { RemeshCause } from '@/lib/remesh/affected-set';
@@ -70,6 +71,7 @@ export function runTransaction(
   g: unknown,
   ctx: CommandContext,
 ): TransactionOutcome {
+  assertHistoryComplete();
   const { modelId, storeyId, workplane } = ctx;
   const get = store.getState;
   const denial = mutationRefusal(get(), modelId);

@@ -47,6 +47,9 @@ export const fileOpeningFr = {
   'fileOpening.phase.pointsDownsampled': 'Chargement des points (échantillonnage 1/{stride}, {points})',
   'fileOpening.phase.pointsLoaded': 'Chargement des points ({loaded} / {total})',
   'fileOpening.phase.pointsComplete': 'Chargement des points terminé',
+  'fileOpening.phase.unboundedHeader': 'Lecture de l’en-tête IFC et des premiers éléments…',
+  'fileOpening.phase.unboundedIndexing': { one: 'Indexation : {countDisplay} entité…', many: 'Indexation : {countDisplay} d’entités…', other: 'Indexation : {countDisplay} entités…' },
+  'fileOpening.phase.unboundedMergeIndex': 'Fusion des index OPFS externes…',
   // Why a load failed (`lib/load-error-message.ts`). `subject` is the quoted file name or `theModel`
   'fileOpening.theModel': 'Modèle',
   'fileOpening.error.unknown': 'Erreur inconnue',

@@ -340,4 +340,47 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
       api.free();
     }
   });
+
+  it('reports an unknown unit prefix once, however often the units are read (#14565)', async () => {
+    const api = await loadApi();
+    const warn = console.warn;
+    const warnings = [];
+    console.warn = (message) => warnings.push(message);
+    try {
+      const bytes = new TextEncoder().encode(SAMPLE_IFC.replace('.MILLI.', '.BANANA.'));
+      const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength, true);
+      api.sparseBegin(bytes.subarray(0, shard.starts[0]), 0);
+      const install = (wanted) => api.sparseInstall(
+        Uint32Array.from(Array.from(shard.ids).flatMap((id, i) => (wanted(id) ? [id, shard.starts[i], shard.lengths[i]] : []))), bytes,
+      );
+      const readUnits = () => api.sparsePrepass(1, packU32Slices(
+        Uint32Array.of(1, 1, 1, 7, shard.ids.length, shard.ids.length, 0),
+        Uint32Array.of(41), Uint32Array.of(1), Uint32Array.of(7), EMPTY_U32, EMPTY_U32,
+      ), EMPTY_F64);
+      install((id) => id !== 7);
+      assert.ok(readUnits().misses.includes(7), 'the first attempt lacks the site');
+      install((id) => id === 7);
+      assert.equal(readUnits().misses.length, 0);
+      readUnits();
+      for (let run = 0; run < 2; run++) {
+        api.sparsePrepass(2, packU32Slices(Uint32Array.of(0), ...Array(9).fill(EMPTY_U32)), Float64Array.of(1));
+      }
+      assert.deepEqual(warnings, [], 'nothing is said before sparse pre-pass commits');
+      // Aborting after stage 2 (fallback to whole-file pre-pass) drops held warnings rather than repeating them.
+      api.sparseEnd();
+      assert.deepEqual(warnings, []);
+
+      // A committed sparse pre-pass emits the warning once, even if commit is called again.
+      api.sparseBegin(bytes.subarray(0, shard.starts[0]), 0);
+      install(() => true);
+      assert.equal(readUnits().misses.length, 0);
+      api.sparsePrepass(4, EMPTY_U32, EMPTY_F64);
+      api.sparsePrepass(4, EMPTY_U32, EMPTY_F64);
+      assert.equal(warnings.length, 1, warnings.join('\n'));
+      assert.match(warnings[0], /Unrecognized SI prefix "BANANA" on unit #2/);
+    } finally {
+      console.warn = warn;
+      api.free();
+    }
+  });
 });

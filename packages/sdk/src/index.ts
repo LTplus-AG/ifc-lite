@@ -70,3 +70,4 @@ export type * from './exports/types.js';
 export * from './exports/namespaces.js';
 export * from './exports/authoring.js';
 export * from './exports/create.js';
+export * from './ags4-exports.js';

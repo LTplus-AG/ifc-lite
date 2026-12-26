@@ -63,7 +63,7 @@ const projectUnitsCache = new WeakMap<object, ReturnType<typeof extractProjectUn
 
 /**
  * The declared AREAUNIT/VOLUMEUNIT scale of `units`. One that is declared but
- * cannot be resolved (`unitForMeasure` null) gives 1: the value stays
+ * cannot be resolved gives 1: the value stays
  * unconverted, as `projectUnitConversion` does for other measures, rather
  * than being derived from the length scale or taken from another project.
  * `otherwise` answers a unit that is not declared at all.
@@ -75,23 +75,19 @@ function declaredScale(
 ): number | undefined {
   const resolved = units.resolvedForUnitType(unitType)?.siScale;
   if (resolved !== undefined) return resolved;
-  const measure = unitType === 'AREAUNIT' ? 'IFCAREAMEASURE' : 'IFCVOLUMEMEASURE';
-  return units.unitForMeasure(measure) === null ? 1 : otherwise;
+  return units.isUnreadable(unitType) ? 1 : otherwise;
 }
 
 /**
- * Resolve the file-declared area/volume scale for `store`, reusing the
- * canonical `ProjectUnits` resolver (`@ifc-lite/parser`, mirror of
- * `rust/core/src/project_units`) that already backs unit *display* in the
- * viewer and MCP tools (`packages/mcp/src/tools/geometry.ts`,
- * `apps/viewer/src/hooks/zoneFacts.ts`). Memoised per store so repeated
- * property lookups on the same model don't re-walk `IfcUnitAssignment`.
- *
- * `undefined` fields mean "no explicit AREAUNIT/VOLUMEUNIT declared" —
- * the caller is expected to fall back to `lengthScale ** 2` / `** 3`.
+ * Resolve the file-declared area/volume scale for `store`, memoised per store.
+ * `undefined` fields fall back to `lengthScale ** 2` / `** 3`; a tabular store
+ * without STEP bytes (server-opened model) carries no `IfcUnitAssignment`, so
+ * area/volume stay raw (`1`) like `declaredScale`'s unresolvable-unit rule (#15311).
  */
 function resolveMeasureScales(store: IfcDataStore): MeasureScales {
-  if (!store.source?.length || !store.entityIndex) return {};
+  if (!store.source?.length || !store.entityIndex) {
+    return store.sourceKind === 'tabular' ? { area: 1, volume: 1 } : {};
+  }
   let units = projectUnitsCache.get(store);
   if (!units) {
     units = extractProjectUnits(store.source, store.entityIndex);
@@ -139,8 +135,10 @@ export function resolveEntityMeasureScales(
   store: IfcDataStore,
   expressId: number
 ): EntityMeasureScales {
+  // @raw-entity-enumeration-ok count IfcProject records on a sourceless tabular store to detect multi-project ambiguity
+  const multiProjectTabular = !store.source?.length && store.sourceKind === 'tabular' && (store.entityIndex?.byType?.get('IFCPROJECT')?.length ?? 0) > 1;
   const fallback = (): EntityMeasureScales => ({
-    length: store.lengthUnitScale,
+    length: store.lengthUnitUnknown || multiProjectTabular ? undefined : store.lengthUnitScale,
     ...resolveMeasureScales(store),
   });
 
@@ -168,7 +166,7 @@ export function resolveEntityMeasureScales(
     // tells the two apart, so only a DECLARED length unit overrides the
     // store-wide scale; an undeclared one keeps the file-wide answer, which is
     // the same safe-miss direction the walk-failed fallback already takes.
-    const declaresLengthUnit = units.resolvedForUnitType('LENGTHUNIT') !== undefined;
+    const declaresLengthUnit = units.resolvedForUnitType('LENGTHUNIT') !== undefined || units.isUnreadable('LENGTHUNIT');
     if (!declaresLengthUnit) {
       // The owner's UnitsInContext is missing or declares no LENGTHUNIT at
       // all, so it has no AREAUNIT/VOLUMEUNIT either (both are read off that

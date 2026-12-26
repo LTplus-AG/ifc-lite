@@ -13,6 +13,11 @@ export type PropertyExtractor = (entityId: number, view?: MutablePropertyView, o
   properties: Array<{ expressId?: number; name: string; type: number; value: unknown; values?: string[]; unit?: string; unitSiScale?: number; unitSiOffset?: number; dataType?: string; structure?: Property['structure'] }>;
   predefined?: true;
 }>;
+/**
+ * A property extractor that can read by name, registered with `{ readsByName: true }`. With `options.asked`, it may
+ * leave out the sets whose name the test refuses, which saves reading them.
+ */
+export type NamedPropertyExtractor = (...args: [...Parameters<PropertyExtractor>, options?: { asked?: (setName: string) => boolean }]) => ReturnType<PropertyExtractor>;
 
 /** Function type for on-demand quantity extraction. */
 export type QuantityExtractor = (entityId: number, view: MutablePropertyView, occurrenceId: number) => QuantitySet[];

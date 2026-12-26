@@ -7,4 +7,5 @@ export { loadModelForDelivery } from './delivery-checks.js';
 export { runDeliveryRecipe } from './delivery-runner.js';
 export { buildDeliveryReport, renderDeliveryHtml } from './delivery-report.js';
 export { collectDanglingReferences } from './validate-references.js';
-export { computeValidationIssues, namedElementTypes, quantifiableTypes, NAMED_ELEMENT_BASE_TYPES, QUANTIFIABLE_BASE_TYPES, type ValidationIssue } from './validation-issues.js';
+export { computeValidationIssues } from './compute-validation-issues.js';
+export { namedElementTypes, quantifiableTypes, NAMED_ELEMENT_BASE_TYPES, QUANTIFIABLE_BASE_TYPES, type ValidationIssue } from './validation-issues.js';

@@ -205,6 +205,7 @@ function nativeReaders(store: IfcDataStore, extractor: EntityExtractor, view: Me
 export function readOccurrenceQuantities(
     store: IfcDataStore, qsetIds: readonly number[], view?: MetadataReadView, onComplex?: ComplexVisitor,
     deleted?: ReadonlySet<string>, unitSources?: ReadonlySet<string>, refuseSet?: () => void, checkComplex = false,
+    asked?: (setName: string) => boolean,
 ): CollectedQuantitySet[] {
     if (view && qsetIds.length > MAX_SETS) {
         throw new OccurrenceQuantityReadError('Native occurrence quantity sets exceed the read limit');
@@ -243,6 +244,7 @@ export function readOccurrenceQuantities(
         }
         if (native && record.type.toUpperCase() !== 'IFCELEMENTQUANTITY') continue;
         const name = record.attributes[2];
+        if (asked && typeof name === 'string' && !asked(name)) continue;
         const removed = typeof name === 'string' && deleted?.has(name);
         if (removed && !unitSources?.has(name)) continue;
         const attributes = [...record.attributes];

@@ -3,7 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EntityExtractor, getAttributeNamesForSchema, type IfcDataStore } from '@ifc-lite/parser';
-import { asExpressIdRef } from '@/lib/placement-core.js';
+import { StoreEditor } from '@ifc-lite/mutations';
+import { createModelMutationView } from '@/utils/model-mutation-view';
+import { placementGraph } from '@/lib/model-placement/placement-dependents';
+import { ensureOwnedPlacement } from '../../../../../packages/create/src/in-store/edit/placement-ownership.js';
+import { asExpressIdRef, resolvePlacementChain } from '@/lib/placement-core.js';
 
 interface SourcePlacements { counts: Map<number, number>; byProduct: Map<number, number> }
 const placedAt = new WeakMap<IfcDataStore, SourcePlacements>();
@@ -44,9 +48,28 @@ export function isSharedSourcePlacement(store: IfcDataStore, placementId: number
   return (sourcePlacements(store).counts.get(placementId) ?? 0) > 1;
 }
 
-/** Match the native room writer's refusal when several source products use one placement. */
-export function sharesSourcePlacement(store: IfcDataStore, entityId: number): boolean {
-  const { byProduct, counts } = sourcePlacements(store);
-  const placement = byProduct.get(entityId);
-  return placement !== undefined && (counts.get(placement) ?? 0) > 1;
+// A guest has no editable IFC view. Resolve shared roots once against a
+// detached copy of the portable file, using the same ownership rules as export.
+const splitChildren = new WeakMap<IfcDataStore, Map<number, ReadonlySet<number>>>();
+export function portableChildren(store: IfcDataStore, id: number): ReadonlySet<number> | null {
+  const placement = sourcePlacements(store).byProduct.get(id);
+  if (placement === undefined || store.getEntity(placement)?.type.toUpperCase() !== 'IFCLOCALPLACEMENT') {
+    // Grid-bound products cannot be written. Only their own mesh moves.
+    return new Set();
+  }
+  if (!isSharedSourcePlacement(store, placement)) return null;
+  let cache = splitChildren.get(store);
+  if (!cache) {
+    cache = new Map();
+    splitChildren.set(store, cache);
+  }
+  const known = cache.get(id);
+  if (known) return known;
+  const view = createModelMutationView(store, 'portable-placement');
+  const editor = new StoreEditor(store, view);
+  const chain = resolvePlacementChain(store, view, editor, id);
+  const owned = chain && ensureOwnedPlacement(store, view, editor, id, chain, { point: true });
+  const children = owned?.ok ? placementGraph(store, view).dependents([id]) : new Set<number>();
+  cache.set(id, children);
+  return children;
 }

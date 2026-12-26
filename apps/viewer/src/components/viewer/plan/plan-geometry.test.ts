@@ -11,13 +11,14 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Vec2 } from '@/lib/snap/types';
+import type { SnapCandidate, Vec2 } from '@/lib/snap/types';
 import type { Workplane } from '@/lib/commands/modeling/types';
+import { query } from '@/test/snap-fixture.js';
 import { sX, sY } from '@/lib/rooms/plate-geometry';
 import { GRID_MIN_PX_PER_M, fitPlan, pickPlanEntity, planGrid, screenToLocal } from './plan-fit';
-import { planCutLinework } from './plan-cut-source';
+import { createPlanCutSource, planCutLinework } from './plan-cut-source';
 import { convexHull, ghostFootprints } from './plan-ghost';
-import type { PlanCutPolygon } from './usePlanCut';
+import type { PlanCutLine, PlanCutPolygon } from './usePlanCut';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const poly = (entityId: number, outer: Vec2[], holes: Vec2[][] = []): PlanCutPolygon => ({ entityId, ifcType: 'IfcWall', outer, holes });
@@ -106,6 +107,31 @@ describe('planCutLinework', () => {
     assert.equal(lines.segments?.length, 4 + 4 + 1);
     assert.equal(lines.midpoints, true);
     assert.ok(!lines.segments?.some(([a]) => a[0] === 7), 'occluded lines are not snap targets');
+  });
+
+  it('skips reading distant coordinates on a warm plan cut (#15259)', () => {
+    let reads = 0;
+    const far: Vec2 = [100, 100];
+    Object.defineProperty(far, 0, { get() { reads++; return 100; } });
+    const line = (a: Vec2, b: Vec2): PlanCutLine => ({ a, b, entityId: 1, category: 'projection', hidden: false });
+    const cut = planCutLinework([], [
+      line([0, 0], [1, 0]),
+      ...Array.from({ length: 1024 }, () => line(far, far)),
+    ]);
+    const source = createPlanCutSource(() => cut);
+    const q = query([0, 0]);
+    const collect = () => {
+      const out: SnapCandidate[] = [];
+      source.collect(q, 1, out, { locus: { kind: 'free' }, cursor: q.cursor });
+      return out;
+    };
+
+    const expected = collect();
+    assert.deepEqual(expected.map(({ kind }) => kind), ['endpoint', 'endpoint', 'midpoint', 'edge']);
+    collect();
+    reads = 0;
+    assert.deepEqual(collect(), expected);
+    assert.equal(reads, 0);
   });
 });
 

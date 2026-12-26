@@ -69,7 +69,7 @@ it('after a release, the steps of a drag look for its shapes once, until the lis
   watch();
   const first = await drag(5, 1);
   assert.ok(first > 0, 'setup: the list is watched');
-  assert.equal(await drag(5, 5), 5 * (first - 1), 'only the first step looks for the shapes');
+  assert.equal(await drag(5, 5), 0, 'both the merged-id and shape indexes stay warm across the drag (#14992)');
   assert.deepEqual(at(part), [0, 6, 0]);
 
   const added = triangle(5);

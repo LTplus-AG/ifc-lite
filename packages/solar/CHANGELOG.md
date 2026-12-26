@@ -1,5 +1,11 @@
 # @ifc-lite/solar
 
+## 1.15.7
+
+### Patch Changes
+
+- [#15215](https://github.com/LTplus-AG/ifc-lite/pull/15215) [`5dc8d3f`](https://github.com/LTplus-AG/ifc-lite/commit/5dc8d3f02c384952c33ec843a66e66e090383d8b) Thanks [@louistrue](https://github.com/louistrue)! - Fix sunrise and sunset times far from Greenwich and at high latitudes. `sunTimes` used the sun's position at 12:00 UTC for every event. It now uses the position at the event itself. Times move by up to about two and a half minutes at 61° latitude, and by up to half an hour next to the days without a sunset. On the first and last day of the midnight sun, a sunrise without a sunset (or the reverse) is now reported.
+
 ## 1.15.6
 
 ### Patch Changes

@@ -24,9 +24,8 @@
  *   no stronger evidence here than there. When the run finishes, C-5 reuses
  *   this decision instead of asking again (plan-failure.ts `askUnknown`).
  * - `flake-suspect`, `infra`: nothing early. The run finishes and C-5 judges
- *   the aggregate unchanged: "Gate on dependencies" is `unknown`, so a
- *   `classify_unknown` decision, and a `flake` answer reruns the failed jobs
- *   once. GitHub reruns failed jobs only once a run has completed. Cancelling
+ *   the aggregate, including any timeout that explains the gate failure
+ *   (#15101). GitHub reruns failed jobs only once a run has completed. Cancelling
  *   the run to rerun it sooner would restart every long job still going from
  *   scratch (no time saved for the slowest lane) and add a cancelled-then-
  *   rerun attempt the failure policy was never built to judge.

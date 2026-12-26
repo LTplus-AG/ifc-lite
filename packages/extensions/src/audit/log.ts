@@ -79,15 +79,28 @@ export class AuditLog {
     this.events = [];
     this.sizes = [];
     this.totalBytes = 0;
-    for (const event of events) {
-      const frozen = deepFreeze({ ...event } as AuditEvent);
-      const byteSize = textByteSize(JSON.stringify(frozen));
-      this.events.push(frozen);
-      this.sizes.push(byteSize);
-      this.totalBytes += byteSize;
-      if (event.seq >= this.nextSeq) this.nextSeq = event.seq + 1;
+    for (const { seq } of events) {
+      if (seq >= this.nextSeq) this.nextSeq = seq + 1;
     }
-    this.evict();
+    // Walk back from the newest row, so rows over the limits are never
+    // copied or measured, and nothing is trimmed one by one.
+    const keptEvents: AuditEvent[] = [];
+    const keptSizes: number[] = [];
+    let totalBytes = 0;
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      if (keptEvents.length + 1 > this.maxEvents) break;
+      const frozen = deepFreeze({ ...events[i] } as AuditEvent);
+      const byteSize = textByteSize(JSON.stringify(frozen));
+      if (totalBytes + byteSize > this.maxBytes) break;
+      totalBytes += byteSize;
+      keptEvents.push(frozen);
+      keptSizes.push(byteSize);
+    }
+    keptEvents.reverse();
+    keptSizes.reverse();
+    this.events = keptEvents;
+    this.sizes = keptSizes;
+    this.totalBytes = totalBytes;
   }
 
   /**

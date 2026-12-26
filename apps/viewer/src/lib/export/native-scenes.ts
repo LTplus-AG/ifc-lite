@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { GeometryProcessor } from '@ifc-lite/geometry';
+import { exportUsdzFromIfc, normalizeUsdzArchiveResources, type UsdzExportOptions } from '@ifc-lite/export';
+import { unwrapIfcZipWithResources } from '@ifc-lite/parser';
+import { modelAppearanceAssets } from '../appearance/model-assets.js';
 import { useViewerStore } from '@/store';
 import { hasRetainedGeometryModel, RETAINED_EXACT_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -9,6 +12,11 @@ import { resolveStepExportBytes, type StepExportModel } from '@/components/viewe
 import { resolveRhinoVisibility, rhinoSceneOptions, type RhinoExportSettings } from '@/components/viewer/rhino-export-options';
 import { exportRhino3dmInWorker, type RhinoExportProgress } from './rhino-export-client';
 import { resolve as t } from '@/i18n/registry';
+import { translateUsdzWarnings } from './usdz-export-messages';
+
+/** An object so tests can stand in for the WASM-backed exporter. */
+export const usdzEngine = { exportFromIfc: exportUsdzFromIfc };
+
 function gate(model: StepExportModel) {
   const models = useViewerStore.getState().models;
   if (hasUnboundedStreamingModel(models)) throw new Error(t(UNBOUNDED_READ_ONLY_REASON));
@@ -30,6 +38,31 @@ export async function produceNativeUsd(model: StepExportModel, getMutationView =
   } finally {
     processor.dispose();
   }
+}
+export async function produceNativeUsdz(model: StepExportModel, options: UsdzExportOptions = {}, getMutationView = useViewerStore.getState().getMutationView, checkpoint = () => {}) {
+  gate(model); checkpoint(); const bytes = await resolveStepExportBytes(model, getMutationView); checkpoint();
+  const retainedExport = modelAppearanceAssets.exportResources(model.id);
+  const mergedResources = normalizeUsdzArchiveResources({
+    originalResources: retainedExport.resources,
+    modelPath: retainedExport.modelPath,
+  });
+  const archiveWarnings: string[] = [];
+  if (mergedResources.size === 0 && /\.ifczip$/i.test(model.sourceFile.name)) {
+    const archive = await unwrapIfcZipWithResources(await model.sourceFile.arrayBuffer());
+    if (archive.resourcesIncomplete) {
+      archiveWarnings.push('Some sibling image resources in the .ifczip archive were omitted because they exceeded archive extraction limits.');
+    }
+    for (const [k, v] of normalizeUsdzArchiveResources(archive)) mergedResources.set(k, v);
+  }
+  if (options.resources) {
+    for (const [k, v] of options.resources) mergedResources.set(k, v);
+  }
+  const result = await usdzEngine.exportFromIfc(bytes, mergedResources.size > 0 ? { ...options, resources: mergedResources } : options);
+  checkpoint();
+  return {
+    blob: new Blob([result.bytes as BlobPart], { type: 'model/vnd.usdz+zip' }),
+    warnings: translateUsdzWarnings([...archiveWarnings, ...result.warnings]),
+  };
 }
 export async function produceNativeRhino(model: StepExportModel, settings: RhinoExportSettings, getMutationView = useViewerStore.getState().getMutationView, onProgress?: (p: RhinoExportProgress) => void, signal?: AbortSignal, checkpoint = () => {}) {
   gate(model); signal?.throwIfAborted(); checkpoint();

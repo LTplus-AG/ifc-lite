@@ -6,7 +6,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import { roomSymbolicSource } from './room-symbolic-source';
-import { sharesSourcePlacement } from './source-placement-ownership';
+import { portableChildren } from './source-placement-ownership';
 
 const sourceIds = new WeakMap<ReadonlyMap<number, number>, ReadonlyMap<number, number>>();
 
@@ -36,11 +36,11 @@ function roomPlacementProducts(
 
 export function roomPlacementDependents(store: IfcDataStore, view: MutablePropertyView | null, id: number): Iterable<number> {
   const source = roomSymbolicSource(store);
-  return roomPlacementProducts(store, view, id, (graph, root) => source && sharesSourcePlacement(source.dataStore, root) ? [] : graph.dependents([root]));
+  return roomPlacementProducts(store, view, id, (graph, root) => (source ? portableChildren(source.dataStore, root) : null) ?? graph.dependents([root]));
 }
 
 export function roomPlacementCarriers(store: IfcDataStore, view: MutablePropertyView | null, id: number): Iterable<number> {
   const source = roomSymbolicSource(store);
   return roomPlacementProducts(store, view, id, (graph, child) => [...graph.carriers(child)]
-    .filter((carrier) => !source || !sharesSourcePlacement(source.dataStore, carrier)));
+    .filter((carrier) => !source || (portableChildren(source.dataStore, carrier)?.has(child) ?? true)));
 }

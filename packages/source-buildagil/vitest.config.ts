@@ -3,9 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { defineConfig } from 'vitest/config';
+import { cgroupWorkerLimit } from '../../scripts/lib/vitest-workers.mjs';
 
 export default defineConfig({
   test: {
+    ...cgroupWorkerLimit(),
     include: ['test/**/*.test.ts'],
   },
 });

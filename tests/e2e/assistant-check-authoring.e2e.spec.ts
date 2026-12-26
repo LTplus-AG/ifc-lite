@@ -6,6 +6,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
+import { interceptFromStart } from './request-interception';
 
 const fixture = join(process.cwd(), 'tests/models/ara3d/AC20-FZK-Haus.ifc');
 
@@ -72,6 +73,7 @@ const outlineAnswer = (specification: string) => ({
 test('assistant check drafts are dry-run natively and saved only after review', async ({ page }, testInfo) => {
   test.skip(!existsSync(fixture), 'AC20-FZK-Haus.ifc missing — run pnpm fixtures');
   await page.addInitScript(() => localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e'));
+  await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
   await viewer.setup();
   await viewer.loadFile(fixture);

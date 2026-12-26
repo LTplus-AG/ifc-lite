@@ -16,6 +16,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ViewerState } from '../../apps/viewer/src/store';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
 import { loadThroughViewer } from './federation-control-triplet.helpers';
+import { interceptFromStart } from './request-interception';
 
 declare global {
   var __ifc_lite_viewer_store__: { getState(): ViewerState };
@@ -51,6 +52,7 @@ async function store<T>(page: Page, read: (state: ViewerState) => T): Promise<T>
 }
 
 test('assistant artifact proposals are reviewed by the native engines and saved into native libraries', async ({ page }, testInfo) => {
+  await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
   await viewer.setup();
   await loadThroughViewer(page, `${SAMPLES}/building-architecture.ifc`, 1, 120_000);

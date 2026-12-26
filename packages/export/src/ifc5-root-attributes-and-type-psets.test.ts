@@ -1114,6 +1114,54 @@ END-ISO-10303-21;`;
       ?.attributes?.['bsi::ifc::prop::Tag']).toBe('A');
   });
 
+  it('IFCX: deleting the projected IFC Properties set clears the projected root fields', async () => {
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const exported = new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const store = await readIfcx(exported);
+    const wallId = Array.from(store.entities.expressId).find((id) => store.entities.getGlobalId(id) === guid(20))!;
+    const view = makeView(store, '3arg');
+    view.deletePropertySet(wallId, 'IFC Properties');
+
+    const full = new Ifc5Exporter(store, null, view).export({ includeGeometry: false }).content;
+    const fullWall = nodeByPath(full, guid(20))?.attributes ?? {};
+    expect(fullWall['bsi::ifc::prop::Name']).toBeUndefined();
+    expect(fullWall['bsi::ifc::prop::Description']).toBeUndefined();
+    expect(fullWall['bsi::ifc::prop::ObjectType']).toBeUndefined();
+    expect(fullWall['bsi::ifc::prop::Tag']).toBeUndefined();
+
+    const delta = new Ifc5Exporter(store, null, view).export({
+      includeGeometry: false, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([wallId]),
+    }).content;
+    const deltaWall = nodeByPath(delta, guid(20))?.attributes ?? {};
+    expect(deltaWall['bsi::ifc::prop::Name']).toBe('');
+    expect(deltaWall['bsi::ifc::prop::Description']).toBeNull();
+    expect(deltaWall['bsi::ifc::prop::ObjectType']).toBeNull();
+    expect(deltaWall['bsi::ifc::prop::Tag']).toBeNull();
+
+    const reopened = await parseFederatedIfcx([
+      { name: 'base.ifcx', buffer: bytesOf(exported) }, { name: 'changes.ifcx', buffer: bytesOf(delta) },
+    ]);
+    const reopenedWall = Array.from(reopened.entities.expressId).find((id) => reopened.entities.getGlobalId(id) === guid(20))!;
+    expect(reopened.entities.getName(reopenedWall)).toBe('');
+    expect(reopened.entities.getDescription(reopenedWall) || '').toBe('');
+    expect(reopened.entities.getObjectType(reopenedWall) || '').toBe('');
+  });
+
+  it('IFCX: deleting projected IFC Properties after a Tag member edit drops both the edit and the source Tag', async () => {
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const store = await readIfcx(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content);
+    const wallId = Array.from(store.entities.expressId).find((id) => store.entities.getGlobalId(id) === guid(20))!;
+    const view = makeView(store, '3arg');
+    view.setProperty(wallId, 'IFC Properties', 'Tag', 'edited Tag', PropertyValueType.Label);
+    view.deletePropertySet(wallId, 'IFC Properties');
+    const full = new Ifc5Exporter(store, null, view).export({ includeGeometry: false }).content;
+    expect(nodeByPath(full, guid(20))?.attributes?.['bsi::ifc::prop::Tag']).toBeUndefined();
+    const delta = new Ifc5Exporter(store, null, view).export({
+      includeGeometry: false, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([wallId]),
+    }).content;
+    expect(nodeByPath(delta, guid(20))?.attributes?.['bsi::ifc::prop::Tag']).toBeNull();
+  });
+
   it('IFCX: undoing a projected IFC Properties set deletion still lets a later Name deletion clear the root Name', async () => {
     const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
     const store = await readIfcx(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content);

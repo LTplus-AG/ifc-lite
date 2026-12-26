@@ -132,6 +132,7 @@ function latestRootEdit(view: MutablePropertyView, id: number, name: string, typ
       && slots[Number(mutation.attributeName.slice(1))] === name) latest = 'attribute';
     if ((mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY')
       && mutation.psetName === 'IFC Properties' && mutation.propName === name) latest = 'property';
+    if (mutation.type === 'DELETE_PROPERTY_SET' && mutation.psetName === 'IFC Properties') latest = 'property';
   }
   return latest;
 }
@@ -194,7 +195,6 @@ function applyProjectedRootPropertyEdits(
     if (latestRootEdit(view, id, name, type, schemaVersion) === 'attribute') return;
     const mut = view.getPropertyMutation(id, 'IFC Properties', name);
     if (!mut) return;
-    if (mut.operation === 'DELETE' && view.getMutationsForEntity?.(id).some((row) => !row.undone && row.type === 'DELETE_PROPERTY_SET' && row.psetName === 'IFC Properties')) return;
     values[field] = mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
   };
   apply('description', 'Description');
@@ -219,7 +219,6 @@ export function effectiveIfc5Name(
   if (latestRootEdit(view, id, 'Name', type, schemaVersion) === 'attribute') return sourceName;
   const mut = view.getPropertyMutation(id, 'IFC Properties', 'Name');
   if (!mut) return sourceName;
-  if (mut.operation === 'DELETE' && view.getMutationsForEntity?.(id).some((row) => !row.undone && row.type === 'DELETE_PROPERTY_SET' && row.psetName === 'IFC Properties')) return sourceName;
   return mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
 }
 

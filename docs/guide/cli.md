@@ -1338,6 +1338,37 @@ Membership comes from the schema inheritance chain, so an entity that is not an 
 
 ---
 
+### `git-diff` & `git-setup` — Semantic IFC Diffs in Git
+
+Configure a standard Git repository so `git diff` renders element-level semantic changes (attributes, property sets, quantities, materials, type assignments, classifications, spatial containment, GlobalId content matches, and IFC Z-up geometry/placement) instead of raw STEP line churn.
+
+```bash
+# Dry-run: print .gitattributes and git config snippet without writing
+ifc-lite git-setup
+
+# Write .gitattributes (*.ifc diff=ifc) and local .git/config (diff.ifc.command)
+ifc-lite git-setup --write
+
+# Override an existing conflicting .gitattributes rule or diff.ifc.command
+ifc-lite git-setup --write --force
+
+# Run directly on two files (or automatically via `git diff` after setup)
+ifc-lite git-diff old.ifc new.ifc
+ifc-lite git-diff old.ifc new.ifc --json
+```
+
+`git-setup` installs only the read-only external diff driver (`*.ifc diff=ifc` and `diff.ifc.command`). In `--global` mode, it updates the resolved user global attributes file (`core.attributesfile` via `git config --global --includes`, or Git's default `$XDG_CONFIG_HOME/git/attributes` / `~/.config/git/attributes` without rewriting `core.attributesfile`) and refuses to modify a system-configured shared attributes file. Before writing, it refuses symlinked `.gitattributes` targets, existing conflicting Git `diff` attributes on `sample.ifc`, tracked `.ifc` files, or narrower `.ifc` globs (such as `models/*.ifc`, `**/*.ifc`, `*.[iI][fF][cC]`, macros, and subfolder `.gitattributes`), and differing `diff.ifc.command` values unless `--force` is passed. It preserves non-UTF-8 bytes when appending, shell-quotes a single `--command` executable path containing spaces or metacharacters (multi-word `--command` values such as `node /path/cli.js` must quote their own arguments), and verifies the resulting `diff` attribute with `git check-attr`.
+
+`git-diff` accepts direct two-file calls (`<old.ifc> <new.ifc>`) as well as Git's 1-argument (unmerged/conflicted path during `git diff --cached`), 7-argument, and 9-argument (rename) external diff invocations, dispatching Git's fixed-arity calls before global CLI flag parsing so tracked filenames resembling options (such as `--out=x.ifc` or `--help`) work safely. Displacements are reported in IFC Z-up coordinates (`dx`, `dy`, `dz`). Uncompressed `.ifczip` size limits (`--max-bytes`, default 256 MiB) are enforced during ZIP extraction, Latin-1 STEP files are decoded without collapsing extended characters, and terminal control characters from model strings are escaped in human-readable output.
+
+**Git workflow notes and limits:**
+- **Patches (`git diff > file.patch`)**: with an external diff driver active, `git diff` emits the human-readable semantic report rather than a Git patch (`git apply` will skip the IFC change). Use `git diff --no-ext-diff > file.patch` whenever generating patches.
+- **`git show` and `git log -p`**: Git disables external diff drivers in `show` and `log` by default; pass `--ext-diff` (`git show --ext-diff`, `git log -p --ext-diff`) to view semantic IFC diffs there.
+- **Unreadable / oversized files**: a corrupt, non-STEP, or over-limit IFC file causes `git-diff` to exit 2, which stops Git from diffing subsequent files in the same `git diff` invocation.
+- **Comparison scope & tolerances**: `git-diff` compares elements, attributes, properties, quantities, materials, type assignments, classifications, spatial containment, and geometry; other IFC data (for example presentation styles/colours, `IfcMapConversion`, `FILE_SCHEMA`/STEP headers, `OwnerHistory`, groups/systems, property/pset descriptions, wall connections (`IfcRelConnectsPathElements`), document links, material layer flags such as `IsVentilated`, and reference-typed attributes) is not compared. Every report notes this scope, and when file bytes differ with no compared change, the output states it explicitly. Geometry hashes use a 1 mm quantization tolerance and quantities are rounded in base SI. Duplicate `GlobalId`s and geometry fallback are surfaced as warnings.
+
+---
+
 ### `rekey` — Carry a Table Across a Revision
 
 Rewrite a CSV or JSON table keyed on one revision's element keys to the next revision, through a lineage `diff --lineage-out` (or the viewer) wrote.
@@ -2167,6 +2198,8 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `merge` | Merge multiple IFC files |
 | `convert` | Convert between IFC schemas (--schema required for IFC/IFCX) |
 | `diff` | Compare two IFC files |
+| `git-diff` | Git external diff driver (element-level IFC semantic diff; also accepts Git's 1/7/9-arg forms) |
+| `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
 | `bsdd` | buildingSMART Data Dictionary lookup |

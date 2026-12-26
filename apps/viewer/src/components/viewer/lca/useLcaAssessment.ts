@@ -5,7 +5,7 @@
 /**
  * The LCA panel's assessment (#13356): shares from every loaded model, the
  * pinned KBOB edition, lexical matches, and the calculation with the
- * current what-if overrides layered on. Re-reads on any model edit.
+ * current what-if overrides layered on. Collected again on any model edit.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';

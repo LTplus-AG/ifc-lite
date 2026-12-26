@@ -107,7 +107,7 @@ export function withStoredModelsInMemory(api: ViewerStoreAccess, change: ModelCh
   const stored = rewrites.some((id) => { const model = models.get(id); return model && keepsFlatMeshesStored(model); });
   const signal = change.guard?.signal;
   signal?.throwIfAborted();
-  if (!stored && !waiting.some((other) => ids.some((id) => other.models.has(id)))) return carryOut(change, change.commit);
+  if (!stored && !waiting.some((other) => ids.some((id) => other.models.has(id)))) return carryOut(change, () => commitWhole(api, change));
 
   change.check?.();
   return new Promise<void>((resolve, reject) => {
@@ -124,6 +124,18 @@ export function withStoredModelsInMemory(api: ViewerStoreAccess, change: ModelCh
 }
 
 const carryOut = ({ guard }: ModelChange, write: () => void) => guard?.commit ? guard.commit(write) : write();
+/**
+ * Commit `change`, or leave the store and the vertices as they were and throw. The commit can run out of memory after it
+ * wrote to the store, while the vertices are turned; also for models that were in memory all along.
+ */
+function commitWhole(api: ViewerStoreAccess, change: ModelChange): void {
+  const before = api.getState();
+  try { modelRotationBaker.atomically(() => change.commit()); } catch (error) {
+    const now = api.getState();
+    if (now !== before) api.setState({ ...before, geometryUpdateTick: now.geometryUpdateTick + 1, geometryContentVersion: now.geometryContentVersion + 1 });
+    throw error;
+  }
+}
 const reasonOf = (signal: AbortSignal | undefined): Error => signal?.reason instanceof Error ? signal.reason : new DOMException('Withdrawn', 'AbortError');
 
 function leave(change: WaitingChange): void {
@@ -241,12 +253,8 @@ function settle(next: WaitingChange): boolean {
       const publish = ready.length > 0 ? prepareReadModels(ready, true) : undefined;
       changed = true;
       publish?.();
-      const { api, change } = next, before = api.getState();
-      try { modelRotationBaker.atomically(() => change.commit()); } catch (error) {
-        // The commit can run out of memory after it wrote to the store, while the vertices are turned: they stand as before again. The shapes stay.
-        const now = api.getState();
-        api.setState({ ...before, geometryUpdateTick: now.geometryUpdateTick + 1, geometryContentVersion: now.geometryContentVersion + 1 });
-        changed = false;
+      try { commitWhole(next.api, next.change); } catch (error) {
+        changed = false; // but for the shapes, which stay in memory
         throw error;
       }
     });

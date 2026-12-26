@@ -231,9 +231,9 @@ it('memory that runs out while the shapes are turned leaves the model in its old
 it('memory that stays out while a second model is turned leaves the first in its old heading, in its own arrays', async ({ mock }) => {
   await asked(); // the first one is in memory and turned
   addStoredModel('annex', [wall(1, 0, [1, 0, 0, 1])]);
-  const before = await shapes(), meshes = modelNamed(MODEL).geometryResult?.meshes ?? [], arrays = meshes.map((mesh) => mesh.positions);
-  const both = () => Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [MODEL, 'annex'], rewrites: [MODEL, 'annex'],
-    commit: () => state().setModelRotation([MODEL, 'annex'], { angle: 1, pivot: [0, 0, 0] }) }));
+  const before = await shapes(), placement = state().modelPlacement, meshes = modelNamed(MODEL).geometryResult?.meshes ?? [], arrays = meshes.map((mesh) => mesh.positions);
+  const both = () => withStoredModelsInMemory(useViewerStore, { modelIds: [MODEL, 'annex'], rewrites: [MODEL, 'annex'],
+    commit: () => state().setModelRotation([MODEL, 'annex'], { angle: 1, pivot: [0, 0, 0] }) });
   const clone = globalThis.structuredClone;
   let calls = 0;
   const failing = mock.method(globalThis, 'structuredClone', (value: unknown) => {
@@ -241,12 +241,25 @@ it('memory that stays out while a second model is turned leaves the first in its
     if (calls > 1) throw new RangeError('Array buffer allocation failed'); // the first model gets its new heading, then nothing is left
     return clone(value);
   });
-  try { await assert.rejects(both(), refusedAs('memory')); } finally { failing.mock.restore(); }
-  assert.equal(calls, 2, 'turning back needs no memory');
-  assert.equal(heading(), Math.PI / 2);
-  assert.ok(meshes.length > 0 && meshes.every((mesh, i) => mesh.positions === arrays[i]));
+  const asBefore = () => {
+    assert.equal(calls, 2, 'turning back needs no memory');
+    assert.equal(heading(), Math.PI / 2);
+    assert.equal(state().modelPlacement, placement, 'also what can be undone');
+    assert.ok(meshes.length > 0 && meshes.every((mesh, i) => mesh.positions === arrays[i]));
+  };
+  try {
+    const queued = both();
+    assert.ok(queued);
+    await assert.rejects(queued, refusedAs('memory'));
+    asBefore();
+    // Now both are in memory, so the next attempt does not wait.
+    assert.deepEqual([isStored(), keepsFlatMeshesStored(modelNamed('annex'))], [false, false]);
+    calls = 0;
+    assert.throws(both, RangeError);
+    asBefore();
+  } finally { failing.mock.restore(); }
   assert.deepEqual(await shapes(), before);
-  await both();
+  assert.equal(both(), undefined);
   assert.equal(heading(), 1);
 });
 

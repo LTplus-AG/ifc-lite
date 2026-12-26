@@ -136,3 +136,17 @@ test('the page that comes back from under the index with its card lost is told t
   engine.dispose();
   await pass(frame, 500);
 });
+
+test('a choice that is taken back in the last moment of the second is not announced', async () => {
+  const { engine, coming, frame, seen, said, close } = start(2);
+  await pass(frame, 6000);
+  engine.setMode('mesh');
+  const due = (): boolean => Reflect.get(coming, 'look') !== undefined;
+  for (let i = 0; i < 200 && !due(); i += 1) await pass(() => { if (!due()) frame(); }, 20);
+  assert.ok(due(), 'nothing was about to be said');
+  engine.setMode('render');
+  await pass(frame, 1500);
+  assert.deepEqual([seen, said()], [[], 0]);
+  close();
+  await pass(frame, 60_000, undefined, 100);
+});

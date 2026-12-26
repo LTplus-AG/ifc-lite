@@ -165,7 +165,8 @@ export class Engine implements World {
     const dt = Math.min(this.gap > 120 ? 0.4 : 0.05, gap / 1000);
     const moved = this.move(now, dt);
     const { streamer, plates } = this.parts;
-    const [p, goal] = [this.position, this.flight?.goal ?? null];
+    const p = this.position;
+    const goal = this.flight?.goal ?? null;
     streamer.update(this.still ? Math.round(p) : p, this.follow.heading, goal);
     plates.aspect = this.size.width / this.size.height;
     plates.plan(p, streamer, this.flight ? 0 : this.still ? 1 : this.settle);
@@ -318,6 +319,7 @@ export class Engine implements World {
   setMode(mode: Mode): void {
     if (mode === this.modes.chosen) return;
     this.modes.choose(mode);
+    this.tell(this.position);
     this.invalidate();
   }
 

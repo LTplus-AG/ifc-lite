@@ -259,6 +259,7 @@ export const noticesFr = {
   'notices.placement.partial': '« Abandonner » supprime définitivement les seules positions de modèles endommagées sur ce site du projet. L’enregistrement reprend.',
   'notices.placement.affected': { one: '{count} modèle concerné.', many: '{count} modèles concernés.', other: '{count} modèles concernés.' },
   'notices.placement.changed': 'Les positions enregistrées ou le site du projet ont changé. Rien n’a été supprimé. Rouvrez les modèles pour voir les positions actuelles.',
+  'notices.placement.noLock': 'Ce navigateur ne peut pas coordonner les enregistrements entre onglets. L’enregistrement des positions est désactivé. Exportez les positions dans un fichier pour conserver vos modifications.',
   'notices.placement.notRestored': 'Les placements de modèles enregistrés n’ont pas pu être restaurés. Vous pouvez importer un manifeste de placement.',
   'notices.placement.notSaved': 'Le placement du modèle est actif mais n’a pas pu être enregistré. Exportez un manifeste de placement pour le conserver.',
   'notices.placement.notStarted': 'Impossible de démarrer le repositionnement.',

@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { dismiss, getToasts, toast } from '@/components/ui/toast-store';
 import { resolve as translate } from '@/i18n/registry';
-import { discardUnreadablePlacements } from '@/lib/model-placement/persistence';
-import type { UnreadablePlacements } from '@/lib/model-placement/saved-placements';
+import { discardUnreadablePlacements, placementFrameKey } from '@/lib/model-placement/persistence';
+import { UnreadablePlacements } from '@/lib/model-placement/saved-placements';
 import { useViewerStore, type ViewerState } from '@/store';
 
 const key = 'placement-recovery';
@@ -14,7 +14,42 @@ export function clearPlacementRecovery() {
   if (open) dismiss(open.id);
 }
 
-export function showPlacementRecovery(problem: UnreadablePlacements, save: (state: ViewerState) => void) {
+type Save = (state: ViewerState, discarded?: UnreadablePlacements) => void;
+
+function unavailable() {
+  toast.error(translate('notices.placement.noLock'), key);
+}
+
+/** All tabs share one exclusive lock, including saves migrating a legacy key to the current key.
+ * Never wait for a lock with a snapshot of the records we intend to merge or replace. */
+export function writePlacements(save: Save, problem?: UnreadablePlacements) {
+  const frame = placementFrameKey(useViewerStore.getState());
+  try {
+    if (!navigator.locks) return unavailable();
+    void navigator.locks.request('ifc-lite:placements', () => {
+      const state = useViewerStore.getState();
+      if (!state.models.size || placementFrameKey(state) !== frame) return;
+      try {
+        if (problem) {
+          if (!discardUnreadablePlacements(localStorage, state, problem)) {
+            toast.error(translate('notices.placement.changed'), key);
+            return;
+          }
+          clearPlacementRecovery();
+        }
+        // Retry inside the same lock so no tab can write between Discard and the pending moves.
+        save(state, problem);
+      } catch (error) {
+        if (error instanceof UnreadablePlacements) return showPlacementRecovery(error, save);
+        console.warn('[Reposition] Position save failed', error);
+        toast.error(translate('notices.placement.notSaved'));
+      }
+    }).catch(unavailable);
+  } catch { unavailable(); }
+}
+
+export function showPlacementRecovery(problem: UnreadablePlacements, save: Save) {
+  if (!navigator.locks) return unavailable();
   const reason = {
     newer: 'notices.placement.newer',
     damaged: 'notices.placement.damaged',
@@ -24,19 +59,6 @@ export function showPlacementRecovery(problem: UnreadablePlacements, save: (stat
   toast.error(count + translate(reason[problem.reason]), key, {
     label: translate('common.discard'),
     dismiss: false,
-    onClick: () => {
-      const state = useViewerStore.getState();
-      try {
-        if (!discardUnreadablePlacements(localStorage, state, problem)) {
-          toast.error(translate('notices.placement.changed'), key);
-          return;
-        }
-        clearPlacementRecovery();
-        save(state);
-      } catch (error) {
-        console.warn('[Reposition] Position recovery failed', error);
-        toast.error(translate('notices.placement.notSaved'));
-      }
-    },
+    onClick: () => writePlacements(save, problem),
   });
 }

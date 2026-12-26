@@ -53,35 +53,27 @@ export function pivotFrameOffset(model: PlacementSource | undefined): Translatio
   return [x, y, z];
 }
 
-/**
- * Validate the entire document before applying any member of an imported group. `stored` reads what a viewer saved for
- * itself: two entries may have the same id there, when a model was refreshed from a changed file (#14889). They are told
- * apart by their contents. In a file the id says which model is meant.
- */
-export function parsePlacementManifest(text: string, stored = false, onInvalidStoredEntry?: () => void): PlacementManifest {
+export function placementDocument(text: string): Omit<PlacementManifest, 'models'> & { models: unknown[] } {
   if (text.length > MAX_MANIFEST_LENGTH) throw new Error('Placement manifest exceeds 2 MB.');
   const value: unknown = JSON.parse(text);
   if (!record(value) || value.version !== 1 || value.units !== 'm' || value.axes !== 'engineering-z-up' ||
     !shortString(value.frameKey) || !Array.isArray(value.models) || value.models.length > 1000) {
     throw new Error('Unsupported placement manifest. Expected version 1, metres, and engineering Z-up axes.');
   }
-  const seen = new Set<string>();
-  const models: PlacementManifestEntry[] = [];
-  for (const entry of value.models) {
-    try { models.push(readEntry(entry, seen, stored)); }
-    catch (error) {
-      // Only browser storage can be recovered in part. A file import remains all or nothing.
-      if (!stored || !onInvalidStoredEntry) throw error;
-      onInvalidStoredEntry();
-    }
-  }
-  return { version: 1, units: 'm', axes: 'engineering-z-up', frameKey: value.frameKey, models };
+  return { version: 1, units: 'm', axes: 'engineering-z-up', frameKey: value.frameKey, models: value.models };
 }
 
-function readEntry(entry: unknown, seen: Set<string>, stored: boolean): PlacementManifestEntry {
+/** A file uses IDs to bind its models. Storage distinguishes refreshed files by source hash (#14889). */
+export function parsePlacementManifest(text: string, stored = false): PlacementManifest {
+  const document = placementDocument(text);
+  const seen = stored ? undefined : new Set<string>();
+  return { ...document, models: document.models.map(entry => readPlacementEntry(entry, seen)) };
+}
+
+export function readPlacementEntry(entry: unknown, seen?: Set<string>): PlacementManifestEntry {
   if (!record(entry) || !shortString(entry.instanceId) ||
     !(entry.sourceContentHash === null || shortString(entry.sourceContentHash)) ||
-    !finiteTranslation(entry.translation) || typeof entry.locked !== 'boolean' || (!stored && seen.has(entry.instanceId))) {
+    !finiteTranslation(entry.translation) || typeof entry.locked !== 'boolean' || seen?.has(entry.instanceId)) {
     throw new Error('Invalid or duplicate model placement entry.');
   }
   // Absent is the pre-rotation shape and reads as no rotation. PRESENT and
@@ -97,7 +89,7 @@ function readEntry(entry: unknown, seen: Set<string>, stored: boolean): Placemen
   const rotation: ModelRotation = entry.rotation
     ? { angle: normalizeAngle(entry.rotation.angle), pivot: [...entry.rotation.pivot] } : ZERO_ROTATION;
   assertRenderableTranslation(rotation.pivot);
-  seen.add(entry.instanceId);
+  seen?.add(entry.instanceId);
   return { instanceId: entry.instanceId, sourceContentHash: entry.sourceContentHash,
     translation: [...entry.translation], rotation, locked: entry.locked,
     ...(entry.pivotOffset ? { pivotOffset: [...entry.pivotOffset] as const } : {}) };

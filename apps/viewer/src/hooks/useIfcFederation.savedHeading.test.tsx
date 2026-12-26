@@ -9,6 +9,7 @@
  */
 
 import '@/test/setup-dom.js';
+import '@/test/placement-locks.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, it } from 'node:test';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';

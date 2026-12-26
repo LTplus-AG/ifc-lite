@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import '@/test/setup-dom.js';
+import '@/test/placement-locks.js';
 import { afterEach, beforeEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
@@ -109,7 +110,7 @@ it('#15032 dismissing the warning leaves malformed JSON intact, including after 
 });
 
 it('#15032 a failed discard preserves the original and the option to retry', (t) => {
-  const original = record(2, entry('closed'));
+  const original = record(1, entry('closed'), null);
   localStorage.setItem(key(), original);
   const ui = render(<Harness />);
   const fail = t.mock.method(localStorage, 'setItem', () => { throw new DOMException('full', 'QuotaExceededError'); });
@@ -118,5 +119,131 @@ it('#15032 a failed discard preserves the original and the option to retry', (t)
   assert.ok(fail.mock.callCount() > 0);
   fail.mock.restore();
   discard(ui);
-  assert.deepEqual(JSON.parse(localStorage.getItem(key())!).models, []);
+  assert.deepEqual(JSON.parse(localStorage.getItem(key())!).models, [entry('closed')]);
+});
+
+it('#15032 keeps moves made here before a newer viewer replaced the record', () => {
+  const ui = render(<Harness />);
+  move();
+  localStorage.setItem(key(), record(2, entry('closed')));
+  move('second');
+  discard(ui);
+  cleanup();
+  open();
+  render(<Harness />);
+  assert.equal(x(), 3);
+  assert.equal(displayedTranslation(state().modelPlacement, 'second')[0], 3);
+});
+
+it('#15032 can discard a tiny broken record even at full quota', t => {
+  localStorage.setItem(key(), '{broken');
+  const ui = render(<Harness />);
+  const full = t.mock.method(localStorage, 'setItem', () => { throw new DOMException('full', 'QuotaExceededError'); });
+  discard(ui);
+  assert.equal(localStorage.getItem(key()), null);
+  assert.equal(full.mock.callCount(), 0);
+});
+
+it('#15032 an empty unknown format cannot tell us how many models are affected', () => {
+  localStorage.setItem(key(), record(2));
+  const ui = render(<Harness />);
+  assert.match(ui.textContent ?? '', /newer/i);
+  assert.doesNotMatch(ui.textContent ?? '', /0 models affected/i);
+});
+
+for (const [name, target, bad] of [
+  ['duplicate hashes of closed models', 'second', [entry('closed'), { ...entry('closed'), instanceId: 'other' }]],
+  ['two positions for an open source', 'second', [entry('first'), { ...entry('first'), instanceId: 'other' }]],
+  ['a missing source hash', 'second', [{ ...entry('closed'), sourceContentHash: null }]],
+  ['an unrenderable rotation offset', 'first', [{ ...entry('first'), rotation: { angle: 1, pivot: [0, 0, 0] }, pivotOffset: [1e40, 0, 0] }]],
+] as const) {
+  it(`#15032 requires consent before replacing ${name}`, () => {
+    const raw = record(1, ...bad, entry('good'));
+    localStorage.setItem(key(), raw);
+    const ui = render(<Harness />);
+    assert.equal(x(), 0);
+    move(target);
+    assert.ok(localStorage.getItem(key()) === raw, 'a move must leave the original untouched');
+    assert.match(ui.textContent ?? '', new RegExp(String(bad.length)));
+    discard(ui);
+    const rows = JSON.parse(localStorage.getItem(key())!).models;
+    assert.deepEqual(rows.map((row: { translation: number[] }) => row.translation[0]), [3, 25]);
+  });
+}
+
+it('#15032 the same instance ID with distinct sources remains readable', () => {
+  localStorage.setItem(key(), record(1, entry('first'), { ...entry('second'), instanceId: 'first' }));
+  const ui = render(<Harness />);
+  assert.equal(x(), 25);
+  assert.equal(displayedTranslation(state().modelPlacement, 'second')[0], 25);
+  assert.doesNotMatch(ui.textContent ?? '', /Discard/);
+});
+
+it('#15032 partial recovery near the size limit never writes an unreadable record', () => {
+  const rows = Array.from({ length: 480 }, (_, i) => entry(String(i).padStart(2036, 'a')));
+  const raw = record(1, ...rows, entry('first'), null);
+  assert.ok(raw.length > 1_985_000 && raw.length <= 2_000_000, String(raw.length));
+  localStorage.setItem(key(), raw);
+  const ui = render(<Harness />);
+  discard(ui);
+  const saved = localStorage.getItem(key())!;
+  assert.ok(saved.length <= 2_000_000, String(saved.length));
+  assert.equal(JSON.parse(saved).models.length, rows.length + 1);
+  move();
+  cleanup();
+  open();
+  render(<Harness />);
+  assert.equal(x(), 28);
+});
+
+for (const operation of ['save', 'discard']) {
+  it(`#15032 ${operation} waits for another tab’s overlapping write and reads its result`, async () => {
+    const before = record(1, entry('closed'), ...(operation === 'discard' ? [null] : []));
+    localStorage.setItem(key(), before);
+    const ui = render(<Harness />);
+    const other = record(1, entry('other'));
+    await act(async () => {
+      await navigator.locks.request('ifc-lite:placements', async () => {
+        if (operation === 'discard') discard(ui);
+        else move();
+        assert.equal(localStorage.getItem(key()), before, 'the first tab still holds the write lock');
+        await Promise.resolve();
+        localStorage.setItem(key(), other);
+      });
+    });
+    if (operation === 'discard') assert.equal(localStorage.getItem(key()), other);
+    else assert.deepEqual(JSON.parse(localStorage.getItem(key())!).models.map((m: { instanceId: string }) => m.instanceId), ['first', 'other']);
+  });
+}
+
+it('#15032 missing Web Locks keeps storage untouched and explains why saving is off', () => {
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+  const ui = render(<Harness />);
+  move();
+  assert.equal(localStorage.getItem(key()), null);
+  assert.match(ui.textContent ?? '', /saving.*unavailable/i);
+});
+
+it('#15032 retries an earlier move when only its own saved row became damaged', () => {
+  const ui = render(<Harness />);
+  move();
+  localStorage.setItem(key(), record(1, { ...entry('first'), locked: 42 }, entry('closed')));
+  move('second');
+  discard(ui);
+  cleanup();
+  open();
+  render(<Harness />);
+  assert.equal(x(), 3);
+  assert.equal(displayedTranslation(state().modelPlacement, 'second')[0], 3);
+});
+
+it('#15032 refuses to overwrite the previous record if a merge would exceed the read limit', () => {
+  const rows = Array.from({ length: 480 }, (_, i) => entry(String(i).padStart(2043, 'a')));
+  const raw = record(1, ...rows, { ...entry('closed'), instanceId: 'c'.repeat(590) });
+  assert.ok(raw.length <= 2_000_000, String(raw.length));
+  localStorage.setItem(key(), raw);
+  const ui = render(<Harness />);
+  move();
+  assert.ok(localStorage.getItem(key()) === raw, 'keep the last readable record');
+  assert.match(ui.textContent ?? '', /could not be saved/i);
 });

@@ -7,7 +7,7 @@ import { useViewerStore, type ViewerState } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { followLoadingPivots, restoreWorkspacePlacements, saveWorkspacePlacements, placementFrameKey, type LoadingPivot } from '@/lib/model-placement/persistence';
 import { UnreadablePlacements } from '@/lib/model-placement/saved-placements';
-import { clearPlacementRecovery, showPlacementRecovery } from './placementRecovery';
+import { clearPlacementRecovery, showPlacementRecovery, writePlacements } from './placementRecovery';
 import { isLoading } from '@/lib/model-placement/old-records';
 import type { ModelPlacement, PlacementState } from '@/lib/model-placement/state';
 import { equalTranslation } from '@/lib/model-placement/translation';
@@ -54,9 +54,12 @@ export function useModelPlacementPersistence(): void {
     }
     return changed;
   }, []);
-  const save = useCallback((state: ViewerState) => {
+  const save = useCallback((state: ViewerState, discarded?: UnreadablePlacements) => {
+    // Retry positions authored in this tab if Discard removed their saved copy.
+    // Keep restored positions separate, so an unrelated move cannot revive a discarded one.
     const { placements } = state.modelPlacement;
     const asSaved = (id: string, record?: string) => {
+      if (discarded && !record) written.current.delete(id);
       const own = written.current.get(id);
       if (!record && !own && !restoredHere.current.has(id)) return false;
       return (own ? own.place : automatic.current.get(id)) === placements.get(id) && !(own?.followed && own.record === record);
@@ -90,7 +93,7 @@ export function useModelPlacementPersistence(): void {
       if (!state.models.size) { clearPlacementRecovery(); return; }
       const restored = restoreWorkspacePlacements(localStorage, state, loading.current, ended.current, recover);
       if (restored.size === 0 && revoked.size === 0) {
-        if (identityCompleted) save(state);
+        if (identityCompleted) writePlacements(save);
         return;
       }
       const placements = new Map([...state.modelPlacement.placements, ...restored]);
@@ -109,7 +112,7 @@ export function useModelPlacementPersistence(): void {
           placements, preview: cancelPreview ? null : preview,
           revision: state.modelPlacement.revision + 1 }, ...(cancelPreview ? { repositionOpen: false } : {}) });
       } finally { restoring.current = false; }
-      if (identityCompleted) save(useViewerStore.getState());
+      if (identityCompleted) writePlacements(save);
     } catch (error) {
       if (error instanceof UnreadablePlacements) return recover(error);
       console.warn('[Reposition] Placement restore failed:', error);
@@ -174,13 +177,8 @@ export function useModelPlacementPersistence(): void {
         : state.models !== previous.models ||
           (state.modelPlacement.placements === previous.modelPlacement.placements &&
             state.modelPlacement.realignedFrameKey === previous.modelPlacement.realignedFrameKey))) return;
-      try { save(state); }
-      catch (error) {
-        if (error instanceof UnreadablePlacements) return recover(error);
-        console.warn('[Reposition] Placement persistence failed:', error);
-        toast.error(translate('notices.placement.notSaved'));
-      }
+      writePlacements(save);
     });
     return () => { stopNotice(); stopEnded(); stopStore(); clearPlacementRecovery(); };
-  }, [follow, enterFrame, save, recover]);
+  }, [follow, enterFrame, save]);
 }

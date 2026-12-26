@@ -17,13 +17,14 @@
  *  2. Collapses a thin planar solid pane (all vertices within its slab, no
  *     significant projected non-rim faces, opposite face fully covered in 2D)
  *     onto one single-sided mid-plane sheet carrying the unit's full `T`.
- *  3. Deduplicates stacked parallel panes (and nested non-planar bodies) of the
- *     same glazing unit ONLY when the kept sheet completely covers the removed
- *     part in 2D triangle area — never deleting rotated skylights, diagonal
- *     panes, bent bay-window legs, or frame/pane regions.
+ *  3. Deduplicates stacked or coplanar panes (and nested planar/non-planar
+ *     glazing pairs) of the same glazing unit ONLY when exact 2D triangle
+ *     clipping (0.1 mm edge tolerance) confirms the kept part completely covers
+ *     the removed part — preserving cutouts, rotated skylights, diagonal panes,
+ *     bent bay-window legs, and frame/pane regions.
  *  4. Splits transmittance (`sqrt(T)`) on non-planar closed solids that cannot
- *     be collapsed to a plane, and flags any residual overlapping glazing layers
- *     so the exporter warns explicitly instead of silently double-attenuating.
+ *     be collapsed to a plane, and flags residual overlapping glazing layers
+ *     detected by sampled normal rays so the exporter warns explicitly.
  */
 
 import type { RadianceMaterialLibrary } from './radiance-materials.js';
@@ -139,6 +140,7 @@ interface PlanarSheet {
 
 interface GeneralGlazing {
   readonly kind: 'general';
+  readonly isClosed: boolean;
   readonly triangles: Tri3D[];
   readonly material: RadianceMaterialInfo;
 }
@@ -254,9 +256,9 @@ function simplifyComponent(
   // Case 3: Non-planar or multi-angled glazing — split transmittance across entry/exit faces if closed.
   if (isClosedWeldedMesh(triangles)) {
     const splitMat = materialLib.resolveSplitTransmittance(material, 2);
-    return { kind: 'general', triangles: [...triangles], material: splitMat };
+    return { kind: 'general', isClosed: true, triangles: [...triangles], material: splitMat };
   }
-  return { kind: 'general', triangles: [...triangles], material };
+  return { kind: 'general', isClosed: false, triangles: [...triangles], material };
 }
 
 interface KeptPlanarCluster {
@@ -298,8 +300,7 @@ export function simplifyGlazingElement(
       if (Math.abs(align) <= PARALLEL_COS) continue;
       const candD = align >= 0 ? cand.d : -cand.d;
       const gap = Math.abs(candD - rep.sheet.d);
-      // Coplanar panes (e.g. side-by-side skylights or diagonal triangles) are never stacked.
-      if (gap <= PLANE_TOL_M || gap > MAX_PANE_THICKNESS_M) continue;
+      if (gap > MAX_PANE_THICKNESS_M) continue;
       const nextMin = Math.min(rep.minD, candD);
       const nextMax = Math.max(rep.maxD, candD);
       if (nextMax - nextMin > MAX_PANE_THICKNESS_M) continue;
@@ -352,11 +353,36 @@ export function simplifyGlazingElement(
     if (!coveredByPlanar) survivingGeneral.push(part);
   }
 
+  // Also drop a planar sheet that is 100% covered in 2D by a surviving closed
+  // non-planar glazing body within the same assembly thickness (e.g., an inner
+  // pane nested inside a full-area closed glazing solid), avoiding double dimming.
+  const survivingPlanar = shiftedPlanar.filter((sp) => {
+    for (const gp of survivingGeneral) {
+      if (!gp.isClosed) continue;
+      if (
+        allVerticesInSlab(
+          gp.triangles,
+          sp.cluster.sheet.axis,
+          sp.midD - MAX_PANE_THICKNESS_M,
+          sp.midD + MAX_PANE_THICKNESS_M,
+          PLANE_TOL_M,
+        ) &&
+        isSheetCovered2D(sp.triangles, gp.triangles, sp.cluster.u, sp.cluster.v)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+
   const groups: GlazingOutputGroup[] = [
-    ...shiftedPlanar.map((p) => ({ material: p.material, triangles: p.triangles })),
+    ...survivingPlanar.map((p) => ({ material: p.material, triangles: p.triangles })),
     ...survivingGeneral.map((p) => ({ material: p.material, triangles: p.triangles })),
   ];
 
-  const hasOverlappingLayers = hasOverlappingGlazingLayers(groups);
+  const hasOverlappingLayers = hasOverlappingGlazingLayers([
+    ...survivingPlanar.map((p) => ({ triangles: p.triangles, checkSelfOverlap: false })),
+    ...survivingGeneral.map((p) => ({ triangles: p.triangles, checkSelfOverlap: !p.isClosed })),
+  ]);
   return { groups, hasOverlappingLayers };
 }

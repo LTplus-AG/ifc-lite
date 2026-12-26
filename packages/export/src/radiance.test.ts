@@ -718,6 +718,138 @@ describe('Radiance daylight simulation export', () => {
     expect(transOfRad(overlapRes, [1.0, -1, 0.75], [0, 1, 0]).hits).toBeGreaterThanOrEqual(1);
     expect(transOfRad(overlapRes, [2 + 0.5 * Math.SQRT1_2 + 0.5, 0.5 * Math.SQRT1_2 - 0.5, 0.75], [-Math.SQRT1_2, Math.SQRT1_2, 0]).hits).toBeGreaterThanOrEqual(1);
     expect(overlapRes.warnings.some((w) => w.includes('overlapping glazing layers'))).toBe(true);
+
+    // 6. Outer glazing sheet with a rectangular cutout + full inner pane behind it -> inner pane MUST survive.
+    const sheetWithCutout = (
+      expressId: number,
+      w: number,
+      h: number,
+      hx0: number,
+      hz0: number,
+      hx1: number,
+      hz1: number,
+      y0: number,
+      y1: number,
+    ): MeshData => {
+      // Build one welded solid with a rectangular hole from 4 touching strips around the cutout (viewer Y-up: vx=rx, vy=rz, vz=-ry).
+      const rects: Array<[number, number, number, number]> = [
+        [0, 0, w, hz0],
+        [0, hz1, w, h],
+        [0, hz0, hx0, hz1],
+        [hx1, hz0, w, hz1],
+      ];
+      const pts: number[] = [];
+      const idx: number[] = [];
+      let base = 0;
+      for (const [x0, z0, x1, z1] of rects) {
+        if (x1 - x0 <= 1e-6 || z1 - z0 <= 1e-6) continue;
+        // Front (y0) and back (y1) quads + 4 perimeter rim quads
+        pts.push(
+          x0, z0, -y0, x1, z0, -y0, x1, z1, -y0, x0, z1, -y0,
+          x0, z0, -y1, x1, z0, -y1, x1, z1, -y1, x0, z1, -y1,
+        );
+        const q: number[] = [
+          0, 1, 2, 0, 2, 3,
+          4, 6, 5, 4, 7, 6,
+          0, 4, 5, 0, 5, 1,
+          1, 5, 6, 1, 6, 2,
+          2, 6, 7, 2, 7, 3,
+          3, 7, 4, 3, 4, 0,
+        ];
+        for (const i of q) idx.push(base + i);
+        base += 8;
+      }
+      return {
+        expressId, ifcType: 'IfcWindow',
+        positions: new Float32Array(pts), normals: new Float32Array(pts.length),
+        indices: new Uint32Array(idx), color: [1, 1, 1, 0.4],
+      };
+    };
+    const cutoutCases: Array<{ label: string; w: number; h: number; hx0: number; hz0: number; hx1: number; hz1: number }> = [
+      { label: '0.3x0.3 cutout', w: 2, h: 2, hx0: 1.3, hz0: 0.9, hx1: 1.6, hz1: 1.2 },
+      { label: '0.5x0.9 cutout', w: 2, h: 2, hx0: 0.1, hz0: 0.7, hx1: 0.6, hz1: 1.6 },
+      { label: '0.2x1.7 cutout', w: 2, h: 2, hx0: 0.1, hz0: 0.1, hx1: 0.3, hz1: 1.8 },
+      { label: '3x2 with 0.35x0.8 cutout', w: 3, h: 2, hx0: 1.0, hz0: 0.8, hx1: 1.35, hz1: 1.6 },
+    ];
+    for (const c of cutoutCases) {
+      const outer = sheetWithCutout(96, c.w, c.h, c.hx0, c.hz0, c.hx1, c.hz1, 0, 0.006);
+      const inner = boxMesh(96, 'IfcWindow', [0.06, 0.06, -0.036], [c.w - 0.06, c.h - 0.06, -0.03], [1, 1, 1, 0.4]);
+      const res = exportRadianceFromMeshes([outer, inner], { latitude: 47.3769, longitude: 8.5417 });
+      const holeHit = transOfRad(res, [0.5 * (c.hx0 + c.hx1), -1, 0.5 * (c.hz0 + c.hz1)], [0, 1, 0]);
+      expect(holeHit.hits, `${c.label} must not be an open hole`).toBe(1);
+      expect(holeHit.t, `${c.label} transmittance`).toBeCloseTo(0.6, 2);
+      expect(res.warnings.some((w) => w.includes('overlapping glazing layers'))).toBe(true);
+    }
+
+    // 7. Identical coplanar panes (0 mm apart) and nearly-touching panes (2 mm apart) collapse cleanly to one sheet.
+    for (const gap of [0, 0.002]) {
+      const a = boxMesh(97, 'IfcWindow', [0, 0, -0.002], [2, 2, 0], [1, 1, 1, 0.4]);
+      const b = boxMesh(97, 'IfcWindow', [0, 0, -(0.002 + gap)], [2, 2, -gap], [1, 1, 1, 0.4]);
+      const res = exportRadianceFromMeshes([a, b], { latitude: 47.3769, longitude: 8.5417 });
+      const hit = transOfRad(res, [0.7, -1, 0.5], [0, 1, 0]);
+      expect(hit.hits, `doubled panes gap=${gap}`).toBe(1);
+      expect(hit.t, `doubled panes gap=${gap} T`).toBeCloseTo(0.6, 2);
+      expect(res.warnings, `doubled panes gap=${gap} warnings`).toEqual([]);
+    }
+
+    // 8. Two 1 m sliding panels overlapping by 0.3 m (30%) -> both survive and overlap warning fires.
+    const slideA = boxMesh(98, 'IfcWindow', [0, 0, -0.02], [1, 1.5, 0], [1, 1, 1, 0.4]);
+    const slideB = boxMesh(98, 'IfcWindow', [0.7, 0, -0.07], [1.7, 1.5, -0.05], [1, 1, 1, 0.4]);
+    const slideRes = exportRadianceFromMeshes([slideA, slideB], { latitude: 47.3769, longitude: 8.5417 });
+    expect(transOfRad(slideRes, [0.25, -1, 0.6], [0, 1, 0]).t).toBeCloseTo(0.6, 2);
+    expect(transOfRad(slideRes, [1.45, -1, 0.6], [0, 1, 0]).t).toBeCloseTo(0.6, 2);
+    expect(slideRes.warnings.some((w) => w.includes('overlapping glazing layers'))).toBe(true);
+
+    // 9. Closed non-planar 35 mm glazing body completely covering an inner planar pane -> drops duplicate inner pane.
+    // Build a closed wedge/tapered glazing body (3.10 x 2.34 m, y=0 on front, y=0.035..0.055 angled back -> non-planar closed).
+    const taperedBody: MeshData = (() => {
+      const pts = [
+        // front y=0
+        0, 0, 0, 3.1, 0, 0, 3.1, 2.34, 0, 0, 2.34, 0,
+        // angled back (y=0.035 at x=0, y=0.06 at x=3.1 -> non-coplanar with front, stays general closed)
+        0, 0, -0.035, 3.1, 0, -0.06, 3.1, 2.34, -0.06, 0, 2.34, -0.035,
+      ];
+      const idx = new Uint32Array([
+        0, 1, 2, 0, 2, 3,
+        4, 6, 5, 4, 7, 6,
+        0, 4, 5, 0, 5, 1,
+        1, 5, 6, 1, 6, 2,
+        2, 6, 7, 2, 7, 3,
+        3, 7, 4, 3, 4, 0,
+      ]);
+      return {
+        expressId: 99, ifcType: 'IfcWindow',
+        positions: new Float32Array(pts), normals: new Float32Array(pts.length),
+        indices: idx, color: [1, 1, 1, 0.25],
+      };
+    })();
+    const coveredInnerPane = boxMesh(99, 'IfcWindow', [0.05, 0.05, -0.02], [3.05, 2.29, -0.01], [1, 1, 1, 0.25]);
+    const reverseAbsorbRes = exportRadianceFromMeshes([taperedBody, coveredInnerPane], { latitude: 47.3769, longitude: 8.5417 });
+    const revHit = transOfRad(reverseAbsorbRes, [1.5, -1, 1.1], [0, 1, 0]);
+    expect(revHit.hits).toBe(2); // closed split-T body only (inner planar pane absorbed)
+    expect(revHit.t).toBeCloseTo(0.75, 2);
+    expect(reverseAbsorbRes.warnings).toEqual([]);
+
+    // 10. Single unclosed non-planar self-overlapping glazing component -> emits overlapping glazing layers warning.
+    const selfOverlapOpen: MeshData = {
+      expressId: 100,
+      ifcType: 'IfcWindow',
+      positions: new Float32Array([
+        // Front open sheet (y=0)
+        0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0,
+        // Tilted back open sheet (y=0.04 at x=0, y=0.08 at x=2 -> non-coplanar so cannot collapse; open so cannot split T)
+        0, 0, -0.04, 2, 0, -0.08, 2, 2, -0.08, 0, 2, -0.04,
+      ]),
+      normals: new Float32Array(24),
+      indices: new Uint32Array([
+        0, 1, 2, 0, 2, 3,
+        4, 6, 5, 4, 7, 6,
+        0, 4, 7, 0, 7, 3, // single connecting edge (leaves the rest open)
+      ]),
+      color: [1, 1, 1, 0.25],
+    };
+    const selfOverlapRes = exportRadianceFromMeshes([selfOverlapOpen], { latitude: 47.3769, longitude: 8.5417 });
+    expect(selfOverlapRes.warnings.some((w) => w.includes('overlapping glazing layers'))).toBe(true);
   });
 
   it('reads VLT from IfcWindowType (with occurrence winning), promotes opaque VLT IfcPlate, and warns on opaque VLT IfcDoor', async () => {

@@ -3,24 +3,26 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Exact 2D triangle coverage and 3D ray-overlap predicates for Radiance
- * glazing simplification.
+ * Exact 2D triangle-clipping coverage (within 0.1 mm edge tolerance) and
+ * sampled 3D ray-overlap detection for Radiance glazing simplification.
  *
- * Used by `radiance-glazing.ts` to guarantee that simplifying or deduplicating
- * glazing sheets never deletes uncovered glass (zero open holes) and to detect
- * any residual overlapping glazing layers within an element so they are
- * reported explicitly rather than silently doubling attenuation.
+ * Used by `radiance-glazing.ts` to verify that simplifying or deduplicating
+ * glazing sheets leaves no uncovered glass openings (including cutouts inside
+ * a kept sheet) and to detect residual overlapping glazing layers within an
+ * element so they are reported explicitly.
  */
 
 export type Vec3 = readonly [number, number, number];
 export type Tri3D = readonly [Vec3, Vec3, Vec3];
 type Pt2 = readonly [number, number];
-type Tri2D = readonly [Pt2, Pt2, Pt2];
+type Poly2D = readonly Pt2[];
 
 const EDGE_TOL_M = 1e-4; // 0.1 mm inclusive boundary tolerance
-const INSET_FRAC = 0.02; // pull vertices/midpoints 2% toward centroid to stay strictly interior
+const UNCOVERED_AREA_TOL_M2 = 1e-6; // 1 mm² residual sliver tolerance
+const MAX_CLIP_POLYS = 512;
 const MAX_SAMPLE_TRIS_PER_PART = 24;
 const MAX_OVERLAP_RAY_M = 0.35;
+const SELF_OVERLAP_MIN_GAP_M = 1e-3;
 
 export function dot(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -95,38 +97,119 @@ function project2D(p: Vec3, u: Vec3, v: Vec3): Pt2 {
   return [dot(p, u), dot(p, v)];
 }
 
-function pointInTri2D(px: number, py: number, tri: Tri2D, edgeTol = EDGE_TOL_M): boolean {
-  const [[ax, ay], [bx, by], [cx, cy]] = tri;
-  const e0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
-  const e1 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
-  const e2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
-  const l0 = Math.hypot(bx - ax, by - ay);
-  const l1 = Math.hypot(cx - bx, cy - by);
-  const l2 = Math.hypot(ax - cx, ay - cy);
-  const t0 = edgeTol * l0;
-  const t1 = edgeTol * l1;
-  const t2 = edgeTol * l2;
-  const allPos = e0 >= -t0 && e1 >= -t1 && e2 >= -t2;
-  const allNeg = e0 <= t0 && e1 <= t1 && e2 <= t2;
-  return allPos || allNeg;
+function polyArea2D(poly: Poly2D): number {
+  let sum = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    sum += poly[j][0] * poly[i][1] - poly[i][0] * poly[j][1];
+  }
+  return 0.5 * Math.abs(sum);
+}
+
+function polyBounds2D(poly: Poly2D): { minU: number; maxU: number; minV: number; maxV: number } {
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  for (const [u, v] of poly) {
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+  return { minU, maxU, minV, maxV };
+}
+
+function clipConvexHalfPlane(
+  poly: Poly2D,
+  ax: number,
+  ay: number,
+  dx: number,
+  dy: number,
+  invLen: number,
+  edgeTol: number,
+  keepSign: 1 | -1,
+): Pt2[] {
+  const out: Pt2[] = [];
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const curr = poly[i];
+    const next = poly[(i + 1) % n];
+    const dc = keepSign * (((dx * (curr[1] - ay) - dy * (curr[0] - ax)) * invLen) + edgeTol);
+    const dn = keepSign * (((dx * (next[1] - ay) - dy * (next[0] - ax)) * invLen) + edgeTol);
+    const cIn = dc >= 0;
+    const nIn = dn >= 0;
+    if (cIn) out.push(curr);
+    if (cIn !== nIn) {
+      const denom = dc - dn;
+      const t = Math.abs(denom) > 1e-15 ? dc / denom : 0;
+      const ix = curr[0] + t * (next[0] - curr[0]);
+      const iy = curr[1] + t * (next[1] - curr[1]);
+      const prev = out[out.length - 1];
+      if (!prev || Math.hypot(ix - prev[0], iy - prev[1]) > 1e-12) {
+        out.push([ix, iy]);
+      }
+    }
+  }
+  if (out.length >= 2) {
+    const first = out[0], last = out[out.length - 1];
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-12) out.pop();
+  }
+  return out.length >= 3 ? out : [];
+}
+
+interface CoverTriEdge {
+  readonly ax: number;
+  readonly ay: number;
+  readonly dx: number;
+  readonly dy: number;
+  readonly invLen: number;
 }
 
 interface CoverTri2D {
-  readonly tri: Tri2D;
+  readonly edges: readonly [CoverTriEdge, CoverTriEdge, CoverTriEdge];
   readonly minU: number;
   readonly maxU: number;
   readonly minV: number;
   readonly maxV: number;
 }
 
+function makeEdge(a: Pt2, b: Pt2): CoverTriEdge {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  return { ax: a[0], ay: a[1], dx, dy, invLen: len > 1e-12 ? 1 / len : 0 };
+}
+
+function subtractCoverTri(poly: Poly2D, cover: CoverTri2D, out: Poly2D[]): void {
+  const b = polyBounds2D(poly);
+  if (b.maxU < cover.minU || b.minU > cover.maxU || b.maxV < cover.minV || b.minV > cover.maxV) {
+    out.push(poly);
+    return;
+  }
+  // Check whether `poly` genuinely intersects the expanded cover triangle before splitting.
+  let overlap: Poly2D = poly;
+  for (const e of cover.edges) {
+    overlap = clipConvexHalfPlane(overlap, e.ax, e.ay, e.dx, e.dy, e.invLen, EDGE_TOL_M, 1);
+    if (overlap.length < 3) {
+      out.push(poly);
+      return;
+    }
+  }
+  if (polyArea2D(overlap) <= 1e-10) {
+    out.push(poly);
+    return;
+  }
+  let inside: Poly2D = poly;
+  for (const e of cover.edges) {
+    const outside = clipConvexHalfPlane(inside, e.ax, e.ay, e.dx, e.dy, e.invLen, EDGE_TOL_M, -1);
+    if (outside.length >= 3 && polyArea2D(outside) > 1e-10) out.push(outside);
+    inside = clipConvexHalfPlane(inside, e.ax, e.ay, e.dx, e.dy, e.invLen, EDGE_TOL_M, 1);
+    if (inside.length < 3) break;
+  }
+}
+
 /**
  * Return `true` only when every triangle in `subjectTris` is completely covered
- * in the `(u, v)` plane by the union of `coverTris` (checked at each subject
- * triangle's centroid, inset vertices, and inset edge midpoints).
- *
- * Disjoint rotated panes, diagonal-split triangles, and frames around panes
- * return `false`, guaranteeing that removing a covered sheet never creates a
- * hole.
+ * in the `(u, v)` plane by the union of `coverTris` (exact 2D convex polygon
+ * subtraction with a 0.1 mm edge tolerance, counting overlapping cover triangles
+ * only once). Any cutout/opening, disjoint rotated pane, diagonal triangle, or
+ * frame/pane mismatch leaves uncovered area > 1 mm² and returns `false`.
  */
 export function isSheetCovered2D(
   subjectTris: readonly Tri3D[],
@@ -137,51 +220,41 @@ export function isSheetCovered2D(
   if (subjectTris.length === 0 || coverTris.length === 0) return false;
 
   const covers: CoverTri2D[] = [];
-  let cMinU = Infinity, cMaxU = -Infinity, cMinV = Infinity, cMaxV = -Infinity;
   for (const [p0, p1, p2] of coverTris) {
     const a = project2D(p0, u, v);
-    const b = project2D(p1, u, v);
-    const c = project2D(p2, u, v);
-    const minU = Math.min(a[0], b[0], c[0]) - EDGE_TOL_M;
-    const maxU = Math.max(a[0], b[0], c[0]) + EDGE_TOL_M;
-    const minV = Math.min(a[1], b[1], c[1]) - EDGE_TOL_M;
-    const maxV = Math.max(a[1], b[1], c[1]) + EDGE_TOL_M;
-    covers.push({ tri: [a, b, c], minU, maxU, minV, maxV });
-    if (minU < cMinU) cMinU = minU;
-    if (maxU > cMaxU) cMaxU = maxU;
-    if (minV < cMinV) cMinV = minV;
-    if (maxV > cMaxV) cMaxV = maxV;
-  }
-
-  const pointCovered = (pu: number, pv: number): boolean => {
-    if (pu < cMinU || pu > cMaxU || pv < cMinV || pv > cMaxV) return false;
-    for (const ct of covers) {
-      if (pu < ct.minU || pu > ct.maxU || pv < ct.minV || pv > ct.maxV) continue;
-      if (pointInTri2D(pu, pv, ct.tri)) return true;
+    let b = project2D(p1, u, v);
+    let c = project2D(p2, u, v);
+    const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    if (Math.abs(cross) <= 1e-10) continue;
+    if (cross < 0) {
+      const tmp = b;
+      b = c;
+      c = tmp;
     }
-    return false;
-  };
+    covers.push({
+      edges: [makeEdge(a, b), makeEdge(b, c), makeEdge(c, a)],
+      minU: Math.min(a[0], b[0], c[0]) - EDGE_TOL_M,
+      maxU: Math.max(a[0], b[0], c[0]) + EDGE_TOL_M,
+      minV: Math.min(a[1], b[1], c[1]) - EDGE_TOL_M,
+      maxV: Math.max(a[1], b[1], c[1]) + EDGE_TOL_M,
+    });
+  }
+  if (covers.length === 0) return false;
 
   for (const [p0, p1, p2] of subjectTris) {
-    const a = project2D(p0, u, v);
-    const b = project2D(p1, u, v);
-    const c = project2D(p2, u, v);
-    const cu = (a[0] + b[0] + c[0]) / 3;
-    const cv = (a[1] + b[1] + c[1]) / 3;
-    if (!pointCovered(cu, cv)) return false;
-
-    const k = 1 - INSET_FRAC;
-    const pts: readonly Pt2[] = [
-      [k * a[0] + INSET_FRAC * cu, k * a[1] + INSET_FRAC * cv],
-      [k * b[0] + INSET_FRAC * cu, k * b[1] + INSET_FRAC * cv],
-      [k * c[0] + INSET_FRAC * cu, k * c[1] + INSET_FRAC * cv],
-      [k * 0.5 * (a[0] + b[0]) + INSET_FRAC * cu, k * 0.5 * (a[1] + b[1]) + INSET_FRAC * cv],
-      [k * 0.5 * (b[0] + c[0]) + INSET_FRAC * cu, k * 0.5 * (b[1] + c[1]) + INSET_FRAC * cv],
-      [k * 0.5 * (c[0] + a[0]) + INSET_FRAC * cu, k * 0.5 * (c[1] + a[1]) + INSET_FRAC * cv],
-    ];
-    for (const [pu, pv] of pts) {
-      if (!pointCovered(pu, pv)) return false;
+    const tri: Poly2D = [project2D(p0, u, v), project2D(p1, u, v), project2D(p2, u, v)];
+    if (polyArea2D(tri) <= 1e-10) continue;
+    let rem: Poly2D[] = [tri];
+    for (const ct of covers) {
+      const nextRem: Poly2D[] = [];
+      for (const poly of rem) subtractCoverTri(poly, ct, nextRem);
+      rem = nextRem;
+      if (rem.length === 0) break;
+      if (rem.length > MAX_CLIP_POLYS) return false;
     }
+    let uncoveredArea = 0;
+    for (const poly of rem) uncoveredArea += polyArea2D(poly);
+    if (uncoveredArea > UNCOVERED_AREA_TOL_M2) return false;
   }
   return true;
 }
@@ -246,20 +319,24 @@ function rayCouldHitBox(orig: Vec3, dir: Vec3, box: PartBox, maxT: number): bool
 }
 
 /**
- * Detect whether two or more surviving glazing parts of one element still
- * overlap along surface-normal rays (so rays crossing the overlap will
- * attenuate through multiple glazing surfaces).
+ * Detect whether surviving glazing parts of one element still overlap along
+ * sampled surface-normal rays (centroid + 3 inset-corner origins per sampled
+ * triangle), either across distinct parts or across non-coplanar faces of a
+ * single unclosed glazing part.
  */
 export function hasOverlappingGlazingLayers(
-  parts: readonly { readonly triangles: readonly Tri3D[] }[],
+  parts: readonly { readonly triangles: readonly Tri3D[]; readonly checkSelfOverlap?: boolean }[],
   minGapM = -1e-4,
 ): boolean {
-  if (parts.length < 2) return false;
+  if (parts.length === 0) return false;
   const boxes = parts.map((p) => partBounds(p.triangles));
 
   for (let i = 0; i < parts.length; i++) {
     const tris = parts[i].triangles;
     if (tris.length === 0) continue;
+    const checkSelf = parts[i].checkSelfOverlap === true;
+    if (parts.length < 2 && !checkSelf) continue;
+
     const step = Math.max(1, Math.floor(tris.length / MAX_SAMPLE_TRIS_PER_PART));
     for (let k = 0; k < tris.length; k += step) {
       const [p0, p1, p2] = tris[k];
@@ -272,16 +349,28 @@ export function hasOverlappingGlazingLayers(
       if (mag <= 1e-12) continue;
       const posDir: Vec3 = [nx / mag, ny / mag, nz / mag];
       const negDir: Vec3 = [-posDir[0], -posDir[1], -posDir[2]];
-      const c: Vec3 = [(p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3, (p0[2] + p1[2] + p2[2]) / 3];
+      const cx = (p0[0] + p1[0] + p2[0]) / 3;
+      const cy = (p0[1] + p1[1] + p2[1]) / 3;
+      const cz = (p0[2] + p1[2] + p2[2]) / 3;
+      const origins: readonly Vec3[] = [
+        [cx, cy, cz],
+        [0.8 * p0[0] + 0.2 * cx, 0.8 * p0[1] + 0.2 * cy, 0.8 * p0[2] + 0.2 * cz],
+        [0.8 * p1[0] + 0.2 * cx, 0.8 * p1[1] + 0.2 * cy, 0.8 * p1[2] + 0.2 * cz],
+        [0.8 * p2[0] + 0.2 * cx, 0.8 * p2[1] + 0.2 * cy, 0.8 * p2[2] + 0.2 * cz],
+      ];
 
       for (let j = 0; j < parts.length; j++) {
-        if (i === j) continue;
+        if (i === j && !checkSelf) continue;
         const box = boxes[j];
-        for (const dir of [posDir, negDir]) {
-          if (!rayCouldHitBox(c, dir, box, MAX_OVERLAP_RAY_M)) continue;
-          for (const otherTri of parts[j].triangles) {
-            if (rayHitsTri3D(c, dir, otherTri, minGapM, MAX_OVERLAP_RAY_M)) {
-              return true;
+        const minT = i === j ? SELF_OVERLAP_MIN_GAP_M : minGapM;
+        for (const orig of origins) {
+          for (const dir of [posDir, negDir]) {
+            if (!rayCouldHitBox(orig, dir, box, MAX_OVERLAP_RAY_M)) continue;
+            for (let m = 0; m < parts[j].triangles.length; m++) {
+              if (i === j && m === k) continue;
+              if (rayHitsTri3D(orig, dir, parts[j].triangles[m], minT, MAX_OVERLAP_RAY_M)) {
+                return true;
+              }
             }
           }
         }

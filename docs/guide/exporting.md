@@ -1534,12 +1534,13 @@ Export an IFC model for daylight simulation as a complete set of **Radiance** fi
   and optical properties.
 - `geometry.rad` and `glazing.rad` — Z-up metric `polygon` geometry with glazing separated for
   daylight workflows (`IfcSpace`, opening volumes, `IfcVirtualElement`, `IfcAnnotation`, and
-  `IfcGrid` excluded from solid geometry). Simple closed planar window panes and stacked parallel
-  multi-pane glazing units within one element are simplified to single mid-plane `glass` surfaces
-  when the kept sheet fully covers the removed pane (never removing uncovered glass, rotated
-  skylights, diagonal panes, or bent bay legs); non-planar closed glazing solids split
-  transmittance (`sqrt(T)`), and when an element still contains overlapping glazing layers that
-  cannot be reduced without opening holes, all parts are kept and a warning is emitted.
+  `IfcGrid` excluded from solid geometry). Simple closed planar window panes and stacked or
+  coplanar multi-pane glazing units within one element are simplified to single mid-plane `glass`
+  surfaces when 2D triangle-clipping coverage (within 0.1 mm edge tolerance) confirms the kept
+  part covers the removed part — preserving cutouts, rotated skylights, diagonal panes, and bent
+  bay legs; non-planar closed glazing solids split transmittance (`sqrt(T)`), and when sampled
+  normal rays detect overlapping glazing layers across surviving parts (or self-overlapping open
+  glazing parts), all parts are kept and a warning is emitted.
   Georeferenced models are exported in the engine's shifted local coordinates (near the origin)
   rather than large map coordinates, and image textures are not exported (each surface uses its
   uniform material reflectance or transmittance).
@@ -1550,7 +1551,9 @@ Export an IFC model for daylight simulation as a complete set of **Radiance** fi
   explicit `Z` or `±HH:MM` timezone), and True North offset.
 - `grids/<space>.pts` — per-`IfcSpace` workplane sensor grids (`px py pz nx ny nz`) sampled
   across all floor faces (including split-level floors) at configurable workplane height, spacing,
-  and wall offset.
+  and wall offset. Repeat CLI exports to an existing directory remove previously generated
+  `grids/*_<id>.pts` files (any filename matching `_<digits>.pts`) and stale `glazing.rad` while
+  leaving other custom `.pts` files intact.
 - `scene.rif` — Radiance control file tying the scene together.
 
 ```bash

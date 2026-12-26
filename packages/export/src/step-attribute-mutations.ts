@@ -18,7 +18,7 @@
 
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, opensStepRecord, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
-import { getAggregateSlots } from './attribute-slot-types.js';
+import { earlierList } from './step-earlier-list.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
 import { retypeStepLine } from './retype.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
@@ -139,10 +139,10 @@ export function applySourceLineMutations(
       sourceSchema,
       (name, reason) => {
         onRejected?.(name, reason);
-        const list = overlayActive ? mutationView?.getDisplacedList?.(expressId, name) : undefined;
-        if (list === undefined) return;
+        if (!overlayActive) return;
         const index = attrIndex(workingType, name, stepSourceSchema(sourceSchema));
-        if (getAggregateSlots(workingType, sourceSchema).has(index) && !positionals?.has(index)) {
+        const list = earlierList(mutationView, expressId, workingType, sourceSchema, name, index);
+        if (list !== undefined && !positionals?.has(index)) {
           positionals = new Map(positionals).set(index, list);
         }
       },

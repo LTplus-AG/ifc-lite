@@ -59,3 +59,14 @@ fn ref_list_slot(trimmed: &str) -> Option<String> {
     }
     None
 }
+
+/// A previously accepted named list becomes the positional value behind a
+/// refused edit. Keep reference digits as text, including very large ids.
+pub(super) fn list_value(token: &str) -> Value {
+    match token {
+        "$" => Value::Null,
+        "*" => Value::from("*"),
+        "()" => Value::Array(Vec::new()),
+        _ => Value::Array(token[1..token.len() - 1].split(',').map(Value::from).collect()),
+    }
+}

@@ -476,3 +476,35 @@ it('preserves STEP and truncated Undo and Redo in fixed-seed mixed edit sessions
     assert.deepEqual(trace(reopened, restored, replay), expected, `trial ${trial} preserves the STEP and history before and after replay`);
   }
 });
+
+for (const [order, expected] of [
+  ['PEF', "('C','D')"], ['PEE', "('C','D')"], ['EP', "('A','B')"],
+  ['EZ', "('A','B')"], ['PEX', "('C','D')"], ['PCE', '$'],
+]) {
+  it(`restores the prior list after Undo of ${order}, including on reopen (#15337)`, async () => {
+    const data = source.replace('#50=IFCWALL', "#40=IFCPERSON('p','F','G',('A','B'),$,$,$,$);\n#50=IFCWALL");
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(data).buffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(null, 'm');
+    configureMutationView(view, store);
+    useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }), mutationViews: new Map([['m', view]]),
+      undoStacks: new Map(), redoStacks: new Map(), mutationVersion: 0, mutationBatchTags: new Map(), storeEditors: new Map(), editEnabled: true });
+    const state = useViewerStore.getState;
+    for (const op of order) {
+      if (op === 'P' || op === 'X' || op === 'Z') {
+        assert.ok(state().setPositionalAttribute('m', 40, 3, op === 'Z' ? null : op === 'P' ? ['C', 'D'] : ['X']));
+      } else {
+        const value = op === 'C' ? '$' : op;
+        assert.ok(state().setAttribute('m', 40, 'MiddleNames', value));
+        const shown = mergeAttributeMutations([], view, 40, 'IfcPerson', 'IFC4');
+        assert.equal(shown.find(a => a.name === 'MiddleNames')?.value, op === 'C' ? '' : value);
+      }
+    }
+    state().undo('m');
+    const reopened = new MutablePropertyView(null, 'm');
+    configureMutationView(reopened, store);
+    restoreOverlay(reopened, snapshotOverlay(view, snapshotSource), snapshotSource);
+    for (const current of [view, reopened]) {
+      assert.equal(line(saved(store, current), 40), `#40=IFCPERSON('p','F','G',${expected},$,$,$,$);`);
+    }
+  });
+}

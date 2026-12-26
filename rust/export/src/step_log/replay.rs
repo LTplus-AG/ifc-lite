@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::attrs::attr_index;
+use super::ref_lists::{list_value, named_list};
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
@@ -223,17 +224,27 @@ pub(crate) fn replay(
             MutationKind::UpdateAttribute => {
                 if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
                     let text = json_to_js_string(value);
-                    let target = o.positional.contains_key(&e)
+                    let previous = o.attributes.get(&e)
+                        .and_then(|entries| entries.iter().find(|(name, _)| name == attr));
+                    let target = (o.positional.contains_key(&e) || previous.is_some())
                         .then(|| base.attribute_class(&o, e))
                         .flatten()
                         .and_then(|(kind, schema)| attr_index(&kind, attr, schema).map(|i| (kind, schema, i)));
-                    if let (Some((kind, schema, index)), Some(slots)) = (target, o.positional.get_mut(&e)) {
-                        // Refusals are still queued by name for the warning, but must
-                        // leave the last positional list available to the writer.
-                        slots.retain(|(slot, prior)| *slot != index || ((prior.is_null() || prior.is_array())
-                            && matches!(super::ref_lists::named_list(&kind, index, schema, &text), Some(Err(_)))));
-                        if slots.is_empty() {
-                            o.positional.remove(&e);
+                    if let Some((kind, schema, index)) = target {
+                        // Leave the last writable list in the positional pass. The
+                        // newest named edit still reaches the writer for its warning.
+                        let refused = matches!(named_list(&kind, index, schema, &text), Some(Err(_)));
+                        let prior = previous.filter(|_| refused)
+                            .and_then(|(_, value)| named_list(&kind, index, schema, value));
+                        if let Some(Ok(token)) = prior {
+                            o.set_positional(e, index, list_value(&token));
+                        }
+                        if let Some(slots) = o.positional.get_mut(&e) {
+                            slots.retain(|(slot, prior)| *slot != index || (refused &&
+                                (prior.is_array() || prior.is_null() || matches!(prior.as_str(), Some("$" | "*")))));
+                            if slots.is_empty() {
+                                o.positional.remove(&e);
+                            }
                         }
                     }
                     o.set_attribute(e, attr, text);

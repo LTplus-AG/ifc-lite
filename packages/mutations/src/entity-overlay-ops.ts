@@ -9,6 +9,7 @@
  * probes, and full overlay clearing.
  */
 
+import { copyOrder } from './list-edit-order.js';
 import type { DetachedSets } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { entityHistoryAnchors, purgeEntityHistory, restoreEntityHistory } from './indexed-mutation-history.js';
@@ -101,6 +102,7 @@ export function writePositionalAttributeOverlay(
     oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
     ...(wasCleared ? { oldValueCleared: true as const } : {}),
+    ...copyOrder(displaced),
     ...(name !== undefined && displaced ? { displacedAttribute: { name, value: snapshotAttributeValue(displaced.value) } } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());
@@ -356,15 +358,14 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
   return true;
 }
 
-/** Read current attribute overrides for one entity. */
 export function readAttributeMutationsForEntity(
   ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations'>,
-  entityId: number,
-): Array<{ name: string; value: string }> {
-  const result: Array<{ name: string; value: string }> = [];
+  entityId: number, includeEarlier = false,
+) {
+  const result: Array<{ name: string; value: string; earlierLists?: (IfcAttributeValue[] | string | null)[] }> = [];
   for (const key of ctx.attributeKeysByEntity.get(entityId) ?? []) {
     const mutation = ctx.attributeMutations.get(key);
-    if (mutation) result.push({ name: mutation.attribute, value: mutation.value });
+    if (mutation) result.push({ name: mutation.attribute, value: mutation.value, ...(includeEarlier && copyOrder(mutation)) });
   }
   return result;
 }

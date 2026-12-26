@@ -86,7 +86,7 @@ function attributes(value: unknown, entityId?: number): void {
   for (const item of list(value)) {
     const row = tuple(item, 3); id(row[0]); text(row[1]);
     const edit = record(row[2]); text(edit.attribute); text(edit.value); optionalText(edit.oldValue);
-    if (edit.displacedList != null) validateAttributeValue(list(edit.displacedList));
+    validateListOrder(edit.earlierLists);
     if (edit.attribute !== row[1] || (entityId !== undefined && row[0] !== entityId)) throw new TypeError('Mismatched snapshot attribute target.');
   }
 }
@@ -101,10 +101,21 @@ function members(value: unknown, entityId?: number, quantity = false): void {
     if (entityId !== undefined && row[0] !== entityId) throw new TypeError('Mismatched forgotten row target.');
   }
 }
+function validateListOrder(value: unknown) {
+  if (value === undefined) return;
+  const candidates = list(value);
+  if (candidates.length > 4) throw new TypeError('Invalid list edit count.');
+  for (const [i, item] of candidates.entries()) {
+    if (typeof item === 'string') continue;
+    if (i !== candidates.length - 1) throw new TypeError('Invalid list edit order.');
+    if (item !== null) validateAttributeValue(list(item));
+  }
+}
 function journal(value: unknown): void {
   const ids = new Set<string>();
   for (const item of list(value)) {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
+    validateListOrder(row.earlierLists);
     optionalText(row.psetName); optionalText(row.propName);
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');

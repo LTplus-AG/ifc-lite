@@ -17,6 +17,7 @@ import type { ExpressIdLimit } from './express-id-watermark.js';
 import { setPropertyMutations } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
+import { earlierLists } from './list-edit-order.js';
 import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
   EntityTypeMutation, Mutation, SetOverlaySnapshot } from './types.js';
 import { propertyKey } from './types.js';
@@ -157,7 +158,6 @@ export class MutableOverlayState extends OverlayRevisions {
   protected get mutationHistory(): Mutation[] { return this.journal; }
   protected set mutationHistory(rows: Mutation[]) { this.journal = indexedHistory(rows); }
 
-  /** Current quantity override, including skipHistory and Undo. */
   getQuantityMutation(entityId: number, qsetName: string, quantityName: string): Readonly<QuantityMutation> | undefined {
     return this.quantityMutations.get(overlayRowKey(entityId, qsetName, quantityName));
   }
@@ -176,7 +176,7 @@ export class MutableOverlayState extends OverlayRevisions {
     const created = this.newEntities.get(entityId);
     const values: unknown[] = [...(this.positionalAttrMutations.get(entityId)?.values() ?? [])];
     for (const key of this.attributeKeysByEntity.get(entityId) ?? []) {
-      const edit = this.attributeMutations.get(key); values.push(edit?.value, edit?.displacedList);
+      const edit = this.attributeMutations.get(key); values.push(edit?.value, earlierLists(edit));
     }
     const type = this.typeMutations.get(entityId)?.newType ?? created?.type ?? '';
     const attributes = overlayReferenceCandidates(values, type.toUpperCase().startsWith('IFCREL'));

@@ -555,7 +555,9 @@ Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. The
 
 Use `setPositionalAttribute` with an array for a LIST, SET or ARRAY. For a one-dimensional list of references, a named edit also accepts `#18` or `(#14,#18)`. This works for mixed SELECTs that admit references, including `IfcPresentationStyleAssignment.Styles`. Use the positional API for `IfcOffsetCurveByDistances.OffsetValues`, numeric or text lists, typed values and nested lists. To clear an optional list by name, pass `$` or an empty string. The writer refuses a clear on a required list and refuses `()` when the declared minimum is positive.
 
-If a named edit is refused, the writer warns and keeps the positional array or explicit clear that the edit displaced. `view.getDisplacedList(id, name)` returns a copy of that array, `null` for a clear or `undefined` when there is no such edit. Without a displaced edit the writer keeps the value from the file or the creation payload.
+A refused named edit produces a warning. STEP export keeps the last list it can write, including an earlier named reference or an explicit clear. For example, after a positional `['C', 'D']` and two refused text edits, `MiddleNames` still saves as `('C','D')`. Undo restores the edit order that existed before the reversed change. With no earlier edit, the file or creation payload supplies the value.
+
+`view.getAttributeMutationsForEntity(id)` returns the current named edits for display. Writers can pass `true` as the second argument to also read `earlierLists` in newest-first order. These candidates still need the file's schema to decide which are valid.
 
 Decoding a pending edit does not tell you whether export will accept it. For example, a nonnumeric edit to a REAL attribute leaves the previous value in the file. For the actual STEP record and any rejected edits, use `effectiveSourceRecord` or `effectiveCreatedRecord` from `@ifc-lite/export` and check `notWritten` (plus `unreadable` on `effectiveSourceRecord`, which is `true` when pending edits were dropped because the source argument list does not scan).
 

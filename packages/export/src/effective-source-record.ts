@@ -116,7 +116,7 @@ export function effectiveCreatedRecord(
       reportRejected,
       rounded,
       undefined,
-      name => view.getDisplacedList?.(expressId, name),
+      { view, id: expressId },
     );
   }
   refuseUnwritable(rounded);

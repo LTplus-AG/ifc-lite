@@ -5,6 +5,7 @@
 /** Writes of single attribute overrides, for `MutablePropertyView`. */
 
 import { resolveSchemaEntityAttributeNames } from '@ifc-lite/data';
+import { copyOrder, listOrderBefore } from './list-edit-order.js';
 import { sourceEntityRef } from './source-entity-index.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
@@ -22,18 +23,17 @@ export function attributeLayout(store: MutationStoreShape | undefined, id: numbe
 export function writeAttributeOverlay(
   ctx: Pick<EntityOverlayStateRefs, 'modelId' | 'mutationHistory' | 'positionalAttrMutations' | 'markAttributeChanged' | 'indexAttributeOverride' | 'attributeMutations'>
     & { setAttributeMutation(entityId: number, key: string, mutation: AttributeMutation): void },
-  entityId: number, attrName: string, value: string, oldValue: string | undefined, skipHistory: boolean, slot?: number,
+  entityId: number, attrName: string, value: string, oldValue: string | undefined, skipHistory: boolean, slot?: number, undo?: Mutation,
 ): Mutation {
   const storedValue = snapshotAttributeValue(value);
   const key = attributeKey(entityId, attrName);
-  const storedOldValue = snapshotAttributeValue(ctx.attributeMutations.get(key)?.value ?? oldValue);
+  const previous = ctx.attributeMutations.get(key);
+  const storedOldValue = snapshotAttributeValue(previous?.value ?? oldValue);
   const displaced = slot === undefined ? undefined : ctx.positionalAttrMutations.get(entityId)?.get(slot);
   if (slot !== undefined && displaced !== undefined) removePositionalAttributeOverlay(ctx, entityId, slot);
   ctx.setAttributeMutation(entityId, key, {
     attribute: attrName, value: storedValue, oldValue: storedOldValue,
-    // The writer can refuse the new spelling. Keep the array with the live
-    // row even for edits made without history or reopened from a snapshot.
-    ...(displaced === null || Array.isArray(displaced) ? { displacedList: snapshotAttributeValue(displaced) } : {}),
+    ...listOrderBefore(previous, displaced, undo),
   });
   const id = generateMutationId();
   const timestamp = Date.now();
@@ -41,6 +41,7 @@ export function writeAttributeOverlay(
   const record = (): Mutation => ({
     id, type: 'UPDATE_ATTRIBUTE', timestamp,
     modelId: ctx.modelId, entityId, attributeName: attrName,
+    ...copyOrder(previous),
     newValue: snapshotAttributeValue(storedValue),
     oldValue: snapshotAttributeValue(storedOldValue ?? null),
     ...(slot !== undefined && displaced !== undefined ? { displacedAttribute: { index: slot, value: snapshotAttributeValue(displaced) } } : {}),

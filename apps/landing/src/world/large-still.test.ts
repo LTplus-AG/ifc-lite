@@ -243,6 +243,51 @@ test('the small ones come two at a time, and all of them come', async () => {
   plates.dispose();
 });
 
+/** A page whose stills take as long as this says, and which of them the last picture is made of. */
+function each(at: number, takes: (file: string) => number, late: string[]) {
+  driver.takes = 50;
+  driver.fades = true;
+  const { canvas, renderer, frame } = testPage();
+  slow(renderer, (name) => (late.includes(name) ? 11_000 : 0));
+  globalThis.fetch = async (url) => {
+    const file = String(url).split('/').slice(-2).join('/');
+    await new Promise((resolve) => { setTimeout(resolve, takes(file)); });
+    return new Response(null, { headers: { 'content-type': file } });
+  };
+  mock.method(globalThis, 'createImageBitmap', async ({ type }: Blob) => ({ type, width: type.includes('-p') ? 8 : 16, height: type.includes('-p') ? 10 : 9 }));
+  const engine = new Engine(canvas, renderer, { start: at, quality: 'high' });
+  const { finishQuad } = Reflect.get(engine, 'parts').pipeline as { finishQuad: { uniforms: Record<string, { value: Texture | null }> } };
+  const seen = (): string[] => [finishQuad.uniforms.plateA, finishQuad.uniforms.plateB].flatMap(({ value }) => (value ? [Reflect.get(value.image as object, 'type') as string] : []));
+  return { engine, canvas, frame, seen };
+}
+
+test('a flight ends on the still of its goal, also while a large one and a small one are slow', async () => {
+  for (const { id } of STOPS) if (id !== STOPS[1].id && id !== STOPS[5].id) FILES.set(id, 20_000);
+  const slowly = (file: string): boolean => file === `${STOPS[2].id}/plate-s.avif` || !file.endsWith('-s.avif');
+  const { engine, frame, seen } = each(1, (file) => (slowly(file) ? 10_000 : 80), [STOPS[1].id, STOPS[5].id]);
+  await pass(frame, 1000);
+  void engine.flyTo(5);
+  await pass(frame, 5000);
+  assert.deepEqual([engine.state.stop, engine.state.flying, engine.state.ready], [5, false, false]);
+  assert.deepEqual(seen(), [`${STOPS[5].id}/plate-s.avif`]);
+  engine.dispose();
+  await pass(frame, 15_000);
+});
+
+test('a screen that is turned shows its own still soon, also while the large one is slow', async () => {
+  FILES.set(STOPS[3].id, 25_000);
+  const takes: Record<string, number> = { [`${STOPS[1].id}/plate-s.avif`]: 1200, [`${STOPS[2].id}/plate-s.avif`]: 80, [`${STOPS[2].id}/plate.avif`]: 60 };
+  const { engine, canvas, frame, seen } = each(2, (file) => takes[file] ?? (file.endsWith('-p-s.avif') ? 80 : 10_000), [STOPS[2].id]);
+  await pass(frame, 1000);
+  assert.deepEqual(seen(), [`${STOPS[2].id}/plate.avif`]);
+  Object.assign(canvas, { clientWidth: canvas.clientHeight, clientHeight: canvas.clientWidth });
+  Reflect.get(engine, 'invalidate')();
+  await pass(frame, 1000);
+  assert.deepEqual(seen(), [`${STOPS[2].id}/plate-p-s.avif`]);
+  engine.dispose();
+  await pass(frame, 15_000);
+});
+
 test('a still that could not be had is asked for again after a quarter of a minute, and not before', async () => {
   testPage();
   const at: number[] = [];

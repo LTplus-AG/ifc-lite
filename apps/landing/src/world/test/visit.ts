@@ -116,9 +116,11 @@ export async function visit(seed: number, make: (visit: Visit) => Rules, actions
 
   let online = true;
   const line = one([10, 400, 3000]);
+  /** Not all files are of the same size: some take two or three times as long, always the same ones. */
+  const size = (file: string): number => 1 + ([...file].reduce((sum, letter) => sum + letter.charCodeAt(0), seed) % 3);
   globalThis.fetch = async (asked, init) => {
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, line);
+      const timer = setTimeout(resolve, line * size(String(asked)));
       init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal?.reason); }, { once: true });
     });
     if (!online) throw new TypeError('no network');

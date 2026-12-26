@@ -63,7 +63,7 @@ export class Streamer {
     return Boolean(slot?.ready && !slot.standIn);
   }
 
-  /** True once a level has all its files. What it waits for after that is the graphics card. */
+  /** True once a level has all the files its picture is made of. What it waits for after that is the graphics card. */
   hasFiles(k: number): boolean {
     return Boolean(this.slots.get(wrap(k))?.layer);
   }

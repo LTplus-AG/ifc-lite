@@ -100,9 +100,9 @@ export class Plates {
       });
   }
 
-  /** How many are on their way. */
+  /** How many small ones are on their way. A large one must not take the place of one that is needed now. */
   private get loading(): number {
-    return [...this.stills.values()].filter(({ texture, again }) => !texture && again === null).length;
+    return [...this.stills.values()].filter(({ large, texture, again }) => !large && !texture && again === null).length;
   }
 
   /** The network is back: stills that did not come may be asked for at once. */

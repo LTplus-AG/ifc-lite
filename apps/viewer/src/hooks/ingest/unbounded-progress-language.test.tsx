@@ -260,6 +260,29 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
   }
   assert.equal(state().progress?.phase, grouped.en);
 
+  // Duplicate-record replay pass: translates across all five locales while keeping English `phase`
+  for (const ack of acks) ack();
+  acks.length = 0;
+  send({ kind: 'scanReplay' });
+  await waitFor(() => acks.length > 0, 'replay reset ack queued');
+  acks.shift()?.();
+  await settle();
+  send({ kind: 'scanBatch', batch: { propKeys: Uint32Array.of(9), propVals: Uint32Array.of(10) }, bytesScanned: 10, totalEntities: 1_234_567 });
+  acks.shift()?.();
+  const replaying = {
+    en: 'Rebuilding the IFC index with the final record definitions…',
+    de: 'IFC-Index wird mit den endgültigen Datensatzdefinitionen neu aufgebaut …',
+    fr: 'Reconstruction de l’index IFC avec les définitions finales des enregistrements…',
+    it: 'Ricostruzione dell’indice IFC con le definizioni finali dei record…',
+    ru: 'Перестроение индекса IFC по последним определениям записей…',
+  };
+  for (const [tag, text] of Object.entries(replaying)) {
+    act(() => setLocale(tag));
+    await settle();
+    assert.ok(root.textContent?.includes(text), `replay ${tag}: ${root.textContent}`);
+  }
+  assert.equal(state().progress?.phase, replaying.en);
+
   // Merge OPFS indices phase
   for (const ack of acks) ack();
   send({
@@ -269,6 +292,7 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
       stripeHashes: ['0000000000000000'], knownRepMapIds: empty,
       blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0],
       spatialTree: { nodes: [], truncated: false },
+      shadowedRecords: new File([new Uint8Array(1)], 'shadowed.bin'),
     },
   });
   await scanPromise;

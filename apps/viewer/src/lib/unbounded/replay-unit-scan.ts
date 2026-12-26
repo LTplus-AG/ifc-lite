@@ -2,9 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { DecodedStepRecord } from './step-record-decode.js';
+import { scanStepRecordsBytes, type DecodedStepRecord } from './step-record-decode.js';
 import { skipStepTriviaBytes } from './step-record-lexing.js';
-import { UNIT_RECORD_TYPES } from './step-unit-decode.js';
+import { projectUnitReferences, UNIT_RECORD_TYPES } from './step-unit-decode.js';
 
 const UTF8_DECODER = new TextDecoder('utf-8');
 
@@ -141,4 +141,84 @@ export function decodeReplayUnitSpan(
   if (requireUnitType && !isUnitType) return null;
   // Non-unit records only need their type (never their body), avoiding large allocations on replaced geometry records.
   return { expressId, upperType, body: isUnitType ? UTF8_DECODER.decode(bytes.subarray(p, end - 1)) : '()', localOffset: start };
+}
+
+export interface ScanReplayBlockContext {
+  wantedIds: ReadonlySet<number>;
+  skipCache: boolean;
+  cachedUnits: Map<number, DecodedStepRecord>;
+  maxCachedUnits: number;
+  resolvedByRef: Map<number, DecodedStepRecord>;
+  units: ReadonlyMap<number, DecodedStepRecord>;
+  maxUnitIds: number;
+  presenceBudget: { remainingBytes: number };
+  existingPresence: BlockPresence | undefined;
+  noteProvenMiss: (id: number) => void;
+  recordWantedMisses: boolean;
+  hasMissRoom: () => boolean;
+}
+
+/** Decode wanted IDs, cache unit records, build exact negative evidence, and follow same-block unit references. */
+export function scanReplayUnitBlockBytes(
+  bytes: Uint8Array,
+  ctx: ScanReplayBlockContext,
+): { found: Map<number, DecodedStepRecord>; presence: BlockPresence } {
+  const found = new Map<number, DecodedStepRecord>();
+  const spanIds: number[] = [], spanStarts: number[] = [], spanEnds: number[] = [];
+  const uncachedIds: number[] = [];
+  scanStepRecordsBytes(bytes, {
+    onSpan(idVal, spanStart, spanEnd) {
+      spanIds.push(idVal); spanStarts.push(spanStart); spanEnds.push(spanEnd);
+      const wanted = ctx.wantedIds.has(idVal) && !found.has(idVal);
+      const rec = wanted
+        ? decodeReplayUnitSpan(bytes, idVal, spanStart, spanEnd, false)
+        : (ctx.skipCache ? null : decodeReplayUnitSpan(bytes, idVal, spanStart, spanEnd, true));
+      if (wanted && rec) found.set(idVal, rec);
+      if (!ctx.skipCache) {
+        if (rec && UNIT_RECORD_TYPES.has(rec.upperType) && (ctx.cachedUnits.has(idVal) || ctx.cachedUnits.size < ctx.maxCachedUnits)) {
+          ctx.cachedUnits.set(idVal, rec);
+        } else {
+          uncachedIds.push(idVal);
+        }
+      }
+      return false;
+    },
+  });
+  const presence = ctx.skipCache ? (ctx.existingPresence ?? null) : buildBlockPresence(uncachedIds, ctx.presenceBudget);
+
+  // Transitively follow unit references inside this same block so cache overflow on unrelated IFCSIUNITs
+  // never forces a re-read, and same-block non-unit replacements (e.g. `#21=IFCPERSON`) are captured immediately.
+  if (found.size > 0 && ctx.resolvedByRef.size < ctx.maxUnitIds) {
+    const follow: number[] = [], queued = new Set<number>();
+    const pushRefs = (rec: DecodedStepRecord) => {
+      for (const ref of projectUnitReferences(rec)) {
+        if (queued.has(ref) || ctx.resolvedByRef.has(ref) || ctx.units.has(ref) || queued.size >= ctx.maxUnitIds) continue;
+        queued.add(ref);
+        follow.push(ref);
+      }
+    };
+    for (const rec of found.values()) pushRefs(rec);
+    if (follow.length > 0) {
+      const byId = new Map<number, number>();
+      for (let i = 0; i < spanIds.length; i++) byId.set(spanIds[i]!, i);
+      for (let i = 0; i < follow.length && ctx.resolvedByRef.size < ctx.maxUnitIds; i++) {
+        const refId = follow[i]!, idx = byId.get(refId);
+        if (idx === undefined) {
+          if (presence === null) ctx.noteProvenMiss(refId);
+          continue;
+        }
+        const rec = decodeReplayUnitSpan(bytes, refId, spanStarts[idx]!, spanEnds[idx]!, false);
+        if (!rec) continue;
+        ctx.resolvedByRef.set(refId, rec);
+        pushRefs(rec);
+      }
+    }
+  }
+  if (presence === null && ctx.recordWantedMisses && ctx.hasMissRoom()) {
+    for (const id of ctx.wantedIds) {
+      if (!ctx.hasMissRoom()) break;
+      if (!found.has(id)) ctx.noteProvenMiss(id);
+    }
+  }
+  return { found, presence };
 }

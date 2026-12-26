@@ -5,12 +5,12 @@
 import type { ReadSourceBytes } from './duplicate-records.js';
 import { EntityBlockIndex, type EntityBlock, type SerializedEntityBlocks } from './entity-block-index.js';
 import { scoutUnitScales } from './scout-unit-scales.js';
-import { scanStepRecordsBytes, type DecodedStepRecord } from './step-record-decode.js';
+import type { DecodedStepRecord } from './step-record-decode.js';
 import { MAX_BLOCK_READ_BYTES } from './step-record-fetch.js';
-import { projectUnitReferences, UNIT_RECORD_TYPES } from './step-unit-decode.js';
+import { projectUnitReferences } from './step-unit-decode.js';
 import {
-  blockMayHaveUncachedId, buildBlockPresence, collectIdsCoveredByBlocks, compactSortedIds, createPresenceBudget,
-  decodeReplayUnitSpan, hasAnyLiveIdInRange, lowerBoundU32, type BlockPresence,
+  blockMayHaveUncachedId, collectIdsCoveredByBlocks, compactSortedIds, createPresenceBudget,
+  hasAnyLiveIdInRange, lowerBoundU32, scanReplayUnitBlockBytes, type BlockPresence,
 } from './replay-unit-scan.js';
 
 export const MAX_REPLAY_UNIT_IDS = 4096;
@@ -26,9 +26,17 @@ export class ReplayUnitBudgetError extends RangeError {
   }
 }
 
+export interface ReplayUnitStats {
+  probes: number;
+  blockedRebuilds: number;
+  waveInspections: number;
+}
+
 export interface ReplayUnitOptions {
   /** Called with `byteLength` each time a block is scanned (for tests). */
   onScan?: (bytes: number) => void;
+  /** Called with deterministic work counts on completion (for tests). */
+  onStats?: (stats: ReplayUnitStats) => void;
   /** Maximum single block size in bytes (defaults to `MAX_BLOCK_READ_BYTES`). */
   maxBlockBytes?: number;
   /** Main descending read budget in bytes (defaults to 64 MiB). */
@@ -69,6 +77,7 @@ export async function resolveReplayUnits(
   const blocks = EntityBlockIndex.fromSerialized(serialized);
   const units = new Map<number, DecodedStepRecord>();
   const probes = { remaining: maxUnitIds * 16 };
+  const stats: ReplayUnitStats = { probes: 0, blockedRebuilds: 0, waveInspections: 0 };
   let visits = 0;
   let mainRemaining = maxReadBytes;
   let nearRemaining = nearReadBytes;
@@ -90,15 +99,18 @@ export async function resolveReplayUnits(
     if (!set.has(id)) { set.add(id); provenMissCount++; }
   }
 
-  function blocksForBatch(sortedIds: Uint32Array): EntityBlock[] {
+  function blocksForBatch(sortedIds: Uint32Array, budget = probes, maxStart = Infinity): EntityBlock[] {
     if (sortedIds.length === 0) return [];
+    const before = budget.remaining;
     const found: EntityBlock[] = [];
     try {
-      for (const block of blocks.findBlocksForSortedIds(sortedIds, probes)) found.push(block);
+      for (const block of blocks.findBlocksForSortedIds(sortedIds, budget, maxStart)) found.push(block);
     } catch (error) {
+      stats.probes += before - Math.max(0, budget.remaining);
       if (error instanceof RangeError) throw new ReplayUnitBudgetError(error.message);
       throw error;
     }
+    stats.probes += before - Math.max(0, budget.remaining);
     return found.sort((a, b) => a.start - b.start);
   }
 
@@ -115,64 +127,13 @@ export async function resolveReplayUnits(
     }
     const bytes = await read(start, start + byteLength);
     options.onScan?.(bytes.byteLength);
-    const found = new Map<number, DecodedStepRecord>();
-    const spanIds: number[] = [], spanStarts: number[] = [], spanEnds: number[] = [];
-    const uncachedIds: number[] = [];
-    scanStepRecordsBytes(bytes, {
-      onSpan(idVal, spanStart, spanEnd) {
-        spanIds.push(idVal); spanStarts.push(spanStart); spanEnds.push(spanEnd);
-        const wanted = wantedIds.has(idVal) && !found.has(idVal);
-        const rec = wanted
-          ? decodeReplayUnitSpan(bytes, idVal, spanStart, spanEnd, false)
-          : (skipCache ? null : decodeReplayUnitSpan(bytes, idVal, spanStart, spanEnd, true));
-        if (wanted && rec) found.set(idVal, rec);
-        if (!skipCache) {
-          if (rec && UNIT_RECORD_TYPES.has(rec.upperType) && (cachedUnits.has(idVal) || cachedUnits.size < maxCachedUnits)) {
-            cachedUnits.set(idVal, rec);
-          } else {
-            uncachedIds.push(idVal);
-          }
-        }
-        return false;
-      },
+    const { found, presence } = scanReplayUnitBlockBytes(bytes, {
+      wantedIds, skipCache, cachedUnits, maxCachedUnits, resolvedByRef, units, maxUnitIds,
+      presenceBudget, existingPresence: scannedBlocks.get(start),
+      noteProvenMiss: id => noteProvenMiss(start, id),
+      recordWantedMisses, hasMissRoom: () => provenMissCount < maxUnitIds,
     });
-    const presence = skipCache ? (scannedBlocks.get(start) ?? null) : buildBlockPresence(uncachedIds, presenceBudget);
     if (!skipCache) scannedBlocks.set(start, presence);
-
-    // Transitively follow unit references inside this same block so cache overflow on unrelated IFCSIUNITs
-    // never forces a re-read, and same-block non-unit replacements (e.g. `#21=IFCPERSON`) are captured immediately.
-    if (found.size > 0 && resolvedByRef.size < maxUnitIds) {
-      const follow: number[] = [], queued = new Set<number>();
-      const pushRefs = (rec: DecodedStepRecord) => {
-        for (const ref of projectUnitReferences(rec)) {
-          if (queued.has(ref) || resolvedByRef.has(ref) || units.has(ref) || queued.size >= maxUnitIds) continue;
-          queued.add(ref);
-          follow.push(ref);
-        }
-      };
-      for (const rec of found.values()) pushRefs(rec);
-      if (follow.length > 0) {
-        const byId = new Map<number, number>();
-        for (let i = 0; i < spanIds.length; i++) byId.set(spanIds[i]!, i);
-        for (let i = 0; i < follow.length && resolvedByRef.size < maxUnitIds; i++) {
-          const refId = follow[i]!, idx = byId.get(refId);
-          if (idx === undefined) {
-            if (presence === null) noteProvenMiss(start, refId);
-            continue;
-          }
-          const rec = decodeReplayUnitSpan(bytes, refId, spanStarts[idx]!, spanEnds[idx]!, false);
-          if (!rec) continue;
-          resolvedByRef.set(refId, rec);
-          pushRefs(rec);
-        }
-      }
-    }
-    if (presence === null && recordWantedMisses && provenMissCount < maxUnitIds) {
-      for (const id of wantedIds) {
-        if (provenMissCount >= maxUnitIds) break;
-        if (!found.has(id)) noteProvenMiss(start, id);
-      }
-    }
     return found;
   }
 
@@ -185,8 +146,6 @@ export async function resolveReplayUnits(
     uniqueProjectIds.push(id);
   }
   let liveProjectSorted: Uint32Array = Uint32Array.from(uniqueProjectIds).sort();
-  const orderedProjectBlocks = blocksForBatch(liveProjectSorted);
-
   let project: { id: number; rec: DecodedStepRecord; offset: number } | undefined;
   const unresolvedProjects = new Set<number>(uniqueProjectIds);
   const oversizedProjectBlocks: EntityBlock[] = [];
@@ -200,11 +159,12 @@ export async function resolveReplayUnits(
       blockedBeforeSorted = new Uint32Array(0);
       return;
     }
+    stats.blockedRebuilds++;
     const covered = collectIdsCoveredByBlocks(oversizedProjectBlocks, project.offset, liveProjectSorted, unresolvedProjects);
     blockedBeforeProject = covered.set;
     blockedBeforeSorted = covered.sorted;
   };
-  const applyProjectFound = (start: number, found: ReadonlyMap<number, DecodedStepRecord>) => {
+  const applyProjectFound = (start: number, found: ReadonlyMap<number, DecodedStepRecord>, trackBlocked: boolean) => {
     let projectMoved = false;
     for (const [id, rec] of found) {
       unresolvedProjects.delete(id);
@@ -217,7 +177,7 @@ export async function resolveReplayUnits(
       liveProjectSorted = compactSortedIds(liveProjectSorted, unresolvedProjects);
       if (blockedBeforeSorted.length > 0) blockedBeforeSorted = compactSortedIds(blockedBeforeSorted, blockedBeforeProject);
     }
-    if (projectMoved) refreshBlockedBeforeProject();
+    if (projectMoved && trackBlocked) refreshBlockedBeforeProject();
   };
   const projectWantedSetFor = (block: EntityBlock): ReadonlySet<number> | null => {
     if (project && block.start >= project.offset) {
@@ -229,33 +189,69 @@ export async function resolveReplayUnits(
     return hasAnyLiveIdInRange(liveProjectSorted, block.minId, block.maxId, unresolvedProjects) ? unresolvedProjects : null;
   };
 
-  // Pass 1A: head-first scan within the separate near allowance (at least one readable block when allowance > 0).
-  let usedNearPhase1 = false, phase1ExhaustedAscending = true;
-  for (const block of orderedProjectBlocks) {
-    const wanted = projectWantedSetFor(block);
-    if (!wanted) {
-      if (project && block.start >= project.offset && blockedBeforeProject.size === 0) break;
-      continue;
-    }
-    if (block.byteLength > maxBlockBytes) { phase1Scanned.add(block.start); oversizedProjectBlocks.push(block); continue; }
-    if (nearReadBytes <= 0 || (usedNearPhase1 && block.byteLength > nearRemaining)) { phase1ExhaustedAscending = false; break; }
-    usedNearPhase1 = true;
-    phase1Scanned.add(block.start);
-    applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, wanted, 'near'));
-    if (unresolvedProjects.size === 0) break;
-  }
-
-  // Pass 1B: descending fallback with the full main budget when Pass 1A did not finish.
-  if (!phase1ExhaustedAscending && unresolvedProjects.size > 0) {
-    for (let i = orderedProjectBlocks.length - 1; i >= 0; i--) {
-      const block = orderedProjectBlocks[i]!;
+  let usedNearPhase1 = false;
+  const scanProjectBlocks = async (candidateBlocks: readonly EntityBlock[], stopOnId?: number) => {
+    let exhaustedAscending = true;
+    for (const block of candidateBlocks) {
       if (phase1Scanned.has(block.start)) continue;
       const wanted = projectWantedSetFor(block);
-      if (!wanted) continue;
+      if (!wanted) {
+        if (project && block.start >= project.offset && blockedBeforeProject.size === 0) break;
+        continue;
+      }
       if (block.byteLength > maxBlockBytes) { phase1Scanned.add(block.start); oversizedProjectBlocks.push(block); continue; }
+      if (nearReadBytes <= 0 || (usedNearPhase1 && block.byteLength > nearRemaining)) { exhaustedAscending = false; break; }
+      usedNearPhase1 = true;
       phase1Scanned.add(block.start);
-      applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, wanted, 'main'));
-      if (unresolvedProjects.size === 0) break;
+      applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, wanted, 'near'), true);
+      if (unresolvedProjects.size === 0 || (stopOnId !== undefined && !unresolvedProjects.has(stopOnId))) return;
+    }
+    // Pass 1B: descending fallback with full main budget; skips rebuilding blockedBeforeProject because every later block is earlier.
+    if (!exhaustedAscending && unresolvedProjects.size > 0 && (stopOnId === undefined || unresolvedProjects.has(stopOnId))) {
+      for (let i = candidateBlocks.length - 1; i >= 0; i--) {
+        const block = candidateBlocks[i]!;
+        if (phase1Scanned.has(block.start)) continue;
+        const wanted = projectWantedSetFor(block);
+        if (!wanted) continue;
+        if (block.byteLength > maxBlockBytes) { phase1Scanned.add(block.start); oversizedProjectBlocks.push(block); continue; }
+        phase1Scanned.add(block.start);
+        applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, wanted, 'main'), false);
+        if (unresolvedProjects.size === 0 || (stopOnId !== undefined && !unresolvedProjects.has(stopOnId))) break;
+      }
+    }
+  };
+
+  if (uniqueProjectIds.length === 1) {
+    await scanProjectBlocks(blocksForBatch(liveProjectSorted));
+  } else if (uniqueProjectIds.length > 1) {
+    // Bounded earliest-block fast path: probe up to 8 project IDs within 256 probes before batching all IDs,
+    // so an early surviving project prunes trailing high-ID blocks via `minStarts` without exhausting `probes`.
+    const fastCap = Math.min(probes.remaining, 256);
+    const fastProbes = { remaining: fastCap };
+    let fastTried = 0;
+    for (const id of uniqueProjectIds) {
+      if (!unresolvedProjects.has(id)) continue;
+      if (++fastTried > 8) break;
+      let idBlocks: EntityBlock[];
+      try { idBlocks = blocksForBatch(Uint32Array.of(id), fastProbes); } catch (error) {
+        if (error instanceof ReplayUnitBudgetError) break;
+        throw error;
+      }
+      await scanProjectBlocks(idBlocks, id);
+      if (project) break;
+    }
+    probes.remaining -= fastCap - Math.max(0, fastProbes.remaining);
+    if (probes.remaining < 0) throw new ReplayUnitBudgetError('IFC block lookup budget exceeded');
+    if (unresolvedProjects.size > 0) {
+      if (project) {
+        await scanProjectBlocks(blocksForBatch(liveProjectSorted, probes, project.offset));
+        if (oversizedProjectBlocks.length > 0 && unresolvedProjects.size > 0) {
+          refreshBlockedBeforeProject();
+          if (blockedBeforeProject.size > 0) await scanProjectBlocks(blocksForBatch(blockedBeforeSorted));
+        }
+      } else {
+        await scanProjectBlocks(blocksForBatch(liveProjectSorted));
+      }
     }
   }
 
@@ -327,12 +323,8 @@ export async function resolveReplayUnits(
         return false;
       };
       const applyWaveFound = (found: ReadonlyMap<number, DecodedStepRecord>) => {
-        for (const [id, rec] of found) { waveRemaining.delete(id); waveFound.set(id, rec); }
-        for (const id of [...waveRemaining]) {
-          const rec = resolvedByRef.get(id) ?? cachedUnits.get(id);
-          if (!rec) continue;
-          waveRemaining.delete(id); waveFound.set(id, rec);
-        }
+        if (found.size === 0) return;
+        for (const [id, rec] of found) { stats.waveInspections++; waveRemaining.delete(id); waveFound.set(id, rec); }
         liveWaveSorted = compactSortedIds(liveWaveSorted, waveRemaining);
       };
 
@@ -377,5 +369,6 @@ export async function resolveReplayUnits(
       if (rec) acceptUnit(id, rec);
     }
   }
+  options.onStats?.(stats);
   return scoutUnitScales(units, hasProject);
 }

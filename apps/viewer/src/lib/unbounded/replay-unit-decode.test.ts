@@ -558,11 +558,15 @@ describe('replay unit search (#14979)', () => {
       { minId: 1001, maxId: 5096, byteLength: 256 * 1024, lines: tailLines },
     ];
     const model = buildVirtualBudgetModel(specs);
-    const started = performance.now();
-    const units = await resolveReplayUnits([...maskedIds, liveId], () => yieldIds([]), model.blocks, model.read);
-    const elapsedMs = performance.now() - started;
+    let scanned = 0;
+    let stats: { probes: number; blockedRebuilds: number; waveInspections: number } | undefined;
+    const units = await resolveReplayUnits([...maskedIds, liveId], () => yieldIds([]), model.blocks, model.read, {
+      onScan: b => { scanned += b; },
+      onStats: s => { stats = s; },
+    });
     assert.equal(units.lengthScale, 0.001);
-    assert.ok(elapsedMs < 5_000, `40k overlapping blocks with 4,094 project IDs must finish quickly, took ${elapsedMs.toFixed(0)} ms`);
+    assert.equal(scanned, 40_000 * 128 + 256 * 1024);
+    assert.ok(stats && stats.probes <= 65_536 && stats.blockedRebuilds === 0);
 
     // Exceeding the 65,536 probe budget across actual index visits must refuse cleanly without scanning 2^21 entries.
     const tooMany = buildVirtualBudgetModel([
@@ -592,6 +596,72 @@ describe('replay unit search (#14979)', () => {
       resolveReplayUnits([200], () => yieldIds([]), missHeavy.blocks, missHeavy.read, { maxUnitIds: 100 }),
       ReplayUnitBudgetError,
     );
+  });
+
+  it('resolves early project in block 0 without probing 70,000 trailing high-ID blocks (ASTRA 2 R3 #1)', async () => {
+    const highIds = Array.from({ length: 1024 }, (_, i) => 1001 + i);
+    const model = buildVirtualBudgetModel([
+      {
+        minId: 20, maxId: 22, byteLength: 256,
+        lines: [
+          "#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#21);",
+          '#21=IFCUNITASSIGNMENT((#22));',
+          '#22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+        ],
+      },
+      ...Array.from({ length: 70_000 }, () => ({ minId: 1001, maxId: 2024, byteLength: 64 })),
+    ]);
+    let scanned = 0;
+    let stats: { probes: number; blockedRebuilds: number; waveInspections: number } | undefined;
+    const units = await resolveReplayUnits([20, ...highIds], () => yieldIds([]), model.blocks, model.read, {
+      onScan: b => { scanned += b; },
+      onStats: s => { stats = s; },
+    });
+    assert.equal(units.lengthScale, 0.001);
+    assert.equal(scanned, 256);
+    assert.ok(stats && stats.probes < 100, `expected <100 probes via earliest-block + minStarts pruning, got ${stats?.probes}`);
+  });
+
+  it('skips blockedBeforeProject rebuilds in descending Pass 1B with leading oversized ranges (ASTRA 2 R3 #2)', async () => {
+    const projectIds = Array.from({ length: 400 }, (_, i) => 1001 + i);
+    const model = buildVirtualBudgetModel([
+      ...Array.from({ length: 4_000 }, () => ({ minId: 1, maxId: 10_000, byteLength: 5 * 1024 * 1024 })),
+      ...projectIds.map(id => ({
+        minId: id, maxId: id, byteLength: 256,
+        lines: [`#${id}=IFCPROJECT('000000000000000000${String(id).padStart(4, '0')}',$,'MM',$,$,$,$,$,#9000);`],
+      })),
+      {
+        minId: 9000, maxId: 9001, byteLength: 256,
+        lines: ['#9000=IFCUNITASSIGNMENT((#9001));', '#9001=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);'],
+      },
+    ]);
+    let scanned = 0;
+    let stats: { probes: number; blockedRebuilds: number; waveInspections: number } | undefined;
+    const units = await resolveReplayUnits(projectIds, () => yieldIds([]), model.blocks, model.read, {
+      nearReadBytes: 0,
+      onScan: b => { scanned += b; },
+      onStats: s => { stats = s; },
+    });
+    assert.equal(units.lengthScale, 0.001);
+    assert.equal(scanned, (400 + 1) * 256);
+    assert.equal(stats?.blockedRebuilds, 0);
+  });
+
+  it('consumes only newly found wave records across 40,000 empty scout-seed reads (ASTRA 2 R3 #3)', async () => {
+    const seeds = Array.from({ length: 4094 }, (_, i) => 1001 + i);
+    const model = buildVirtualBudgetModel([
+      ...Array.from({ length: 40_000 }, () => ({ minId: 1, maxId: 1_000_000, byteLength: 128 })),
+      { minId: 5094, maxId: 5094, byteLength: 256, lines: ['#5094=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);'] },
+    ]);
+    let scanned = 0;
+    let stats: { probes: number; blockedRebuilds: number; waveInspections: number } | undefined;
+    const units = await resolveReplayUnits([], () => yieldIds(seeds), model.blocks, model.read, {
+      onScan: b => { scanned += b; },
+      onStats: s => { stats = s; },
+    });
+    assert.equal(units.lengthScale, 0.001);
+    assert.equal(scanned, 40_000 * 128 + 256);
+    assert.equal(stats?.waveInspections, 1);
   });
 
   it('refuses cleanly instead of guessing metres when >64 MiB separates a mid-file project from both ends', async () => {

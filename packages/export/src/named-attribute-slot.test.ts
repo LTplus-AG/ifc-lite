@@ -27,14 +27,6 @@ type Schema = (typeof SCHEMAS)[number];
 
 interface Case { type: string; name: string; index: number; arity: number; value: string; token: string }
 
-function isEntityRefOnlyType(typeName: string, registry: ReturnType<typeof getSchemaRegistryForVersion>, seen = new Set<string>()): boolean {
-  if (registry.entities[typeName]) return true;
-  if (seen.has(typeName)) return false;
-  seen.add(typeName);
-  const members = registry.selects[typeName];
-  return Boolean(members && members.length > 0 && members.every((m) => isEntityRefOnlyType(m, registry, seen)));
-}
-
 /** One edit per attribute of every class of `schema`, with the token its declared type asks for. */
 function casesOf(schema: Schema): Case[] {
   const registry = getSchemaRegistryForVersion(schema);
@@ -42,11 +34,13 @@ function casesOf(schema: Schema): Case[] {
     const attributes = entity.allAttributes ?? entity.attributes;
     return attributes.map((attribute, index) => {
       const base = resolveExpressBase(attribute.type, registry);
-      const isAgg = Boolean(attribute.isList || attribute.isSet || attribute.isArray);
-      const [value, token] = isAgg && isEntityRefOnlyType(attribute.type, registry) ? ['#7', '(#7)']
+      const isAgg = attribute.isList || attribute.isSet || attribute.isArray
+        || /^(LIST|SET|ARRAY)\b/.test(registry.types[attribute.type] ?? '');
+      const refs = registry.entities[attribute.type] || getSelectMembers(attribute.type, registry).some(m => registry.entities[m]);
+      const [value, token] = isAgg ? ['#7', refs ? '(#7)' : '$']
         : registry.enums[attribute.type] ? ['ABC', '.ABC.']
         : base === 'STRING' ? ['#7', "'#7'"]
-        : base === 'INTEGER' && !isAgg ? ['7', '7']
+        : base === 'INTEGER' ? ['7', '7']
         : ['#7', '#7'];
       return { type, name: attribute.name, index, arity: attributes.length, value, token };
     }).filter(({ name, index }) => attributes.findIndex((attribute) => attribute.name === name) === index)

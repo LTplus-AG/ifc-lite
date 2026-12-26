@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { stepString } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
-import { iterateEffectiveEntityIds, MutablePropertyView, restoreOverlay, snapshotOverlay, StoreEditor } from '@ifc-lite/mutations';
+import { iterateEffectiveEntityIds, MutablePropertyView, recordCompoundMutation, restoreOverlay, snapshotOverlay, StoreEditor, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { EntityExtractor } from '@ifc-lite/parser';
 import { appearance, fixture, glassFixture, open } from './material-color.oracle.js';
 import { emitMaterialAppearance } from './material-appearance.js';
@@ -551,13 +551,26 @@ ${secondLayer}`);
     expect(reopened.getEntity(surfaceStyleId)).toBeNull();
   });
 
-  it('#13360 round 2 finding R1 refuses a named Styles list exported as text', async () => {
-    const { editor, store, save } = await fixture('IFC4');
+  it('#13360 R1 / #15337 recolours a named Styles list without losing the curve style', async () => {
+    const { editor, store, view, save } = await fixture('IFC4');
     editor.setAttribute(25, 'Styles', '(#27,#28)');
     const before = save();
-    expect((await open(before)).store.getEntity(25)?.attributes[1]).toBe('(#27,#28)');
-    expect(() => setMaterialColorInStore(editor, store, 20, '#abc')).toThrow(/reference list/);
+    expect((await open(before)).store.getEntity(25)?.attributes[1]).toEqual([27, 28]);
+    recordCompoundMutation(view, draft => setMaterialColorInStore(new StoreEditor(store, draft), store, 20, '#0f0'));
+    const edited = (await open(save())).store;
+    expect(appearance(edited, 20).rgb).toEqual([0, 1, 0]);
+    expect(appearance(edited, 20).styles).toContain(28);
+    expect(appearance(edited, 21).styles).toEqual([27, 28]);
+    undoRecordedMutationOperations(view, 1, () => { throw new Error('Expected one compound recolour'); });
     expect(save()).toEqual(before);
+  });
+
+  it('#15337 refuses malformed named Styles with a warning and retains the source list', async () => {
+    const { editor, store, view } = await fixture('IFC4');
+    editor.setAttribute(25, 'Styles', '(#27,bad)');
+    const { content, stats } = new StepExporter(store, view).export({ schema: 'IFC4' });
+    expect(stats.warnings).toContainEqual(expect.stringMatching(/#25: attribute Styles not written .*reference list/));
+    expect((await open(content)).store.getEntity(25)?.attributes[1]).toEqual([27, 28]);
   });
 
   it('save() stays byte-identical when the clock ticks between exports (b-1045)', async () => {

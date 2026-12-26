@@ -21,20 +21,20 @@ export async function runGlbJob(
   options: { checkpoint?: () => void; onReady?: () => void; createProcessor?: () => GlbProcessor },
 ): Promise<Uint8Array> {
   async function write<P extends GlbProcessor>(gp: P, assemble: (processor: P) => Uint8Array | null) {
-    try {
-      await gp.init();
-      options.checkpoint?.();
-      await gp.ensureExtras?.();
-      options.checkpoint?.();
-      options.onReady?.();
-      const bytes = assemble(gp);
-      if (!bytes) throw new Error(job.type === 'source' ? job.unavailable : 'GLB assembly returned no data');
-      return bytes;
-    } finally {
-      gp.dispose();
-    }
+    await gp.init();
+    options.checkpoint?.();
+    await gp.ensureExtras?.();
+    options.checkpoint?.();
+    options.onReady?.();
+    const bytes = assemble(gp);
+    if (!bytes) throw new Error(job.type === 'source' ? job.unavailable : 'GLB assembly returned no data');
+    return bytes;
   }
-  return job.type === 'source'
-    ? write(new GeometryProcessor(), gp => gp.exportGlb(...job.args))
-    : write(options.createProcessor?.() ?? new GeometryProcessor(), gp => gp.exportGlbFromMeshes(...job.args));
+  if (job.type === 'source') {
+    const gp = new GeometryProcessor();
+    try { return await write(gp, processor => processor.exportGlb(...job.args)); } finally { gp.dispose(); }
+  }
+  const create = options.createProcessor ?? ((): GlbProcessor => new GeometryProcessor());
+  const gp = create();
+  try { return await write(gp, processor => processor.exportGlbFromMeshes(...job.args)); } finally { gp.dispose(); }
 }

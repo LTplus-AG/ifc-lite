@@ -25,11 +25,12 @@ import { resolveStoredRoomMeshes } from '@/lib/rooms/stored-room-meshes.js';
 import { collectSources } from '@/lib/solar-analysis/geometry.js';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing.js';
 import { useViewerStore } from '@/store/index.js';
-import { discardInstancedShards } from '@/store/instancedShardQueue.js';
+import { discardInstancedShards, markInstancedPartMissing } from '@/store/instancedShardQueue.js';
 import { holdReads, modelNamed, rebuildScene, shapes, turnInstancedShapes } from '@/test/reopened-model-control.js';
 import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser } from '@/test/reopened-model-fixture.js';
 import { fixtureModel } from '@/test/store-fixture.js';
-import { keepsFlatMeshesStored } from './stored-flat-meshes.js';
+import { hydrateStoredModelMeshes } from './hydrate-stored-model.js';
+import { keepsFlatMeshesStored, ModelShapesChangedError } from './stored-flat-meshes.js';
 import { StoredModelChangeRefused, storedModelChangesSettled, withStoredModelsInMemory, type CommitGuard } from './stored-model-residency.js';
 
 const state = () => useViewerStore.getState();
@@ -46,6 +47,7 @@ const refusedAs = (reason: StoredModelChangeRefused['reason'], message?: string)
   if (message !== undefined) assert.equal(error.message, message);
   return true;
 };
+const tooLargeText = t('modelLoad.storedTooLarge', { model: 'house' });
 const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 let unsubscribe = () => {};
@@ -154,7 +156,24 @@ it('the Room tool still finds the repeated walls once the ordinary ones are in m
   await asked(() => {});
   const found = resolveStoredRoomMeshes(state(), MODEL);
   assert.equal(found.status, 'ready');
-  assert.deepEqual([...new Set(found.meshes.map(({ expressId }) => expressId))].sort(), [1, 2, 3, 4, 5]);
+  // Wall 5 has both kinds, and each counts: its mesh at 20 m and its occurrence at -0.5 m.
+  const left = (meshes: typeof found.meshes) => meshes.map(({ expressId, positions, origin }) => [expressId, Math.min(...Array.from(positions).filter((_, i) => i % 3 === 0)) + (origin?.[0] ?? 0)])
+    .sort(([a, x], [b, y]) => a - b || x - y);
+  assert.deepEqual(left(found.meshes), [[1, 0], [2, 0.5], [3, 0], [4, 6], [5, -0.5], [5, 20]]);
+
+  // Until the view is drawn again, an element that was just meshed anew still has its old occurrence there. One without a mesh, like wall 3, is not such an element.
+  useViewerStore.setState({ pendingMeshEdits: { ids: new Set([3, 5]), since: 0, tick: 1 } });
+  const edited = resolveStoredRoomMeshes(state(), MODEL);
+  useViewerStore.setState({ pendingMeshEdits: null });
+  assert.equal(edited.status, 'ready');
+  assert.deepEqual(left(edited.meshes), [[1, 0], [2, 0.5], [3, 0], [4, 6], [5, 20]]);
+});
+
+it('the Room tool refuses a model whose repeated walls are lost, also with the ordinary ones in memory', async () => {
+  await asked(() => {});
+  markInstancedPartMissing(MODEL);
+  const found = resolveStoredRoomMeshes(state(), MODEL);
+  assert.equal(found.status, 'unavailable');
 });
 
 it('a reader that is cancelled stops waiting at once, and one of another model does not wait', async () => {
@@ -191,6 +210,55 @@ it('memory that will not do, or runs out, refuses the change and does not cost t
   await assertUntouched();
   await asked();
   assert.deepEqual(await shapes(), turned, 'with memory again, the same copy is read');
+});
+
+it('memory that runs out while the shapes are turned leaves the model in its old place, and it can be turned again', async ({ mock }) => {
+  const clone = globalThis.structuredClone;
+  let failed = 0;
+  const failing = mock.method(globalThis, 'structuredClone', (value: unknown) => {
+    if (!isStored() && heading() !== 0 && !failed) { failed++; throw new RangeError('Array buffer allocation failed'); } // the copy of the unturned shapes
+    return clone(value);
+  });
+  await assert.rejects(asked(), refusedAs('memory', tooLargeText));
+  assert.equal(failed, 1, 'after the shapes and the new place were in the store');
+  assert.deepEqual([heading(), isStored(), disk.deleted], [0, false, []]);
+  assert.deepEqual(await shapes(), plain);
+  assert.equal(change(), undefined);
+  assert.deepEqual(await shapes(), turned);
+  failing.mock.restore();
+});
+
+it('an edit and a turn at the same time read the shapes once, and either can be cancelled alone', async () => {
+  const read = holdReads(MODEL), stop = new AbortController();
+  const edit = hydrateStoredModelMeshes(MODEL);
+  const cancelled = assert.rejects(asked(() => assert.fail('the change was made'), { signal: stop.signal }), { name: 'AbortError' });
+  await pause();
+  assert.equal(read.reads, 1);
+  stop.abort();
+  await cancelled;
+  const made: string[] = [], work = asked(() => made.push('turn'));
+  await pause();
+  assert.equal(read.reads, 1);
+  read.release();
+  assert.equal(await edit, true, 'the edit goes on');
+  await work;
+  assert.deepEqual([made, isStored(), read.reads], [['turn'], false, 1]);
+  assert.deepEqual(await shapes(), plain);
+});
+
+it('a reader that waits for a model does not go on with another one that has its id by then', async () => {
+  const READERS: Record<string, () => Promise<unknown>> = {
+    clash: () => buildClashCatalog(undefined, new Set([MODEL])), solar: () => collectSources([1], new AbortController().signal, [MODEL]),
+    'clash of everything': () => buildClashCatalog(),
+  };
+  for (const [name, start] of Object.entries(READERS)) {
+    const read = holdReads(MODEL), work = assert.rejects(asked(), refusedAs('closed'));
+    const reader = assert.rejects(start(), ModelShapesChangedError, name);
+    await pause();
+    await reopen(); // the same id, another opening
+    read.release();
+    await Promise.all([work, reader]);
+  }
 });
 
 /** The boxes of a file's shapes, in millimetres. */

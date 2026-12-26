@@ -77,7 +77,7 @@ const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard
 );
 
 /** The stand-in disk the reopen's I/O worker reads; `meta.bin` and `source.bin` wait for `metadata`. */
-export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve(), /** The generation of each stored copy a reopen asked to delete. */ deleted: [] as (string | undefined)[], /** Copies a reopen let go of, so that they may be evicted. */ released: 0 };
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve(), /** The generation of each stored copy a reopen asked to delete. */ deleted: [] as (string | undefined)[], /** Memory runs out in the worker on the way to this file. */ tooLarge: '', /** Copies a reopen let go of, so that they may be evicted. */ released: 0 };
 class DiskWorker {
   onmessage?: (event: { data: OpfsWorkerResponse }) => void;
   onerror?: (event: { message: string }) => void;
@@ -87,7 +87,12 @@ class DiskWorker {
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
     if (request.kind === 'deleteEntry') disk.deleted.push(request.expectedDirName);
     if (request.kind === 'reclaimGeneration') disk.released++;
-    if (request.kind === 'readFiles') {
+    if (request.kind === 'readFiles' && request.files.includes(disk.tooLarge)) {
+      queueMicrotask(() => { // the files before it have arrived
+        for (const name of request.files.slice(0, request.files.indexOf(disk.tooLarge))) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
+        send({ kind: 'error', id, ok: false, message: 'Array buffer allocation failed' });
+      });
+    } else if (request.kind === 'readFiles') {
       const serve = (metadata: boolean) => {
         for (const name of request.files) if ((name === 'meta.bin' || name === 'source.bin') === metadata) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
       };

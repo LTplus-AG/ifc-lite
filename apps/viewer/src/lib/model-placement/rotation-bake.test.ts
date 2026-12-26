@@ -65,6 +65,19 @@ describe('ModelRotationBaker', () => {
     }
   });
 
+  it('#14787 turns a model whole after memory ran out with only a part of it turned', () => {
+    const second = () => { const value = geometry(); value.meshes.push(...geometry().meshes); return value; };
+    const baker = new ModelRotationBaker(), value = second(), fresh = second();
+    const { normals } = value.meshes[1];
+    baker.reconcile(targets(value, OTHER));
+    Object.defineProperty(value.meshes[1], 'normals', { configurable: true, get: () => normals, set() { throw new RangeError('Array buffer allocation failed'); } });
+    assert.throws(() => baker.reconcile(targets(value, ROTATION)), RangeError);
+    Object.defineProperty(value.meshes[1], 'normals', { configurable: true, enumerable: true, writable: true, value: normals });
+    new ModelRotationBaker().reconcile(targets(fresh, OTHER));
+    assert.deepEqual(baker.reconcile(targets(value, OTHER)), ['m'], 'the old heading does not count as still there');
+    assert.deepEqual(value.meshes.map((mesh) => [...mesh.positions]), fresh.meshes.map((mesh) => [...mesh.positions]));
+  });
+
   it('restores the pristine geometry when the rotation returns to zero', () => {
     const baker = new ModelRotationBaker(), value = geometry();
     const before = snapshot(value);

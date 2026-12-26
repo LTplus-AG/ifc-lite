@@ -92,6 +92,9 @@ interface Entry {
   applied: ModelRotation;
 }
 
+/** Equal to no heading, not even to itself. */
+const UNFINISHED: ModelRotation = { angle: Number.NaN, pivot: [0, 0, 0] };
+
 export class ModelRotationBaker {
   private entries = new Map<string, Entry>();
 
@@ -139,6 +142,8 @@ export class ModelRotationBaker {
       dropReleasedVertexBaselines(geometry, entry.baseline);
       if (!appended && equalRotation(entry.applied, target.rotation)) continue;
       beforeRebuild?.(modelId);
+      // Until it is done the vertices have no one heading: if memory runs out on the way, the next pass starts from the copy again (#14787).
+      entry.applied = UNFINISHED;
       applyModelRotation(geometry, entry.baseline, target.rotation);
       moved.push(modelId);
       // Back at zero the geometry is the baseline, so holding the copy buys

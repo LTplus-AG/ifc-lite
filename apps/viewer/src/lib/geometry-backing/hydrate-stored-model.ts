@@ -58,8 +58,53 @@ export interface ReadModel {
   readonly clearDirectSnapshotOwner: typeof ClearDirectSnapshotOwner;
 }
 
-/** Read the stored flat meshes of `model`; null when it keeps its meshes in memory. */
-export async function readForHydration(model: FederatedModel, options?: StoredReadOptions): Promise<ReadModel | null> {
+interface SharedStoredRead { readonly controller: AbortController; readonly users: Set<StoredReadOptions>; readonly result: Promise<ReadModel | null>; share: number }
+/** The reads under way: an edit and a turn can want the same shapes at once, and decoded twice they would need the memory twice (#14787). */
+const sharedReads = new Map<IfcDataStore, SharedStoredRead>();
+/** Whether the shapes of this store are being read into memory. */
+export const isReadForHydration = (store: IfcDataStore): boolean => sharedReads.has(store);
+
+/**
+ * Read the stored flat meshes of `model`, together with everyone who does so now; null when it keeps its meshes in
+ * memory. `signal` ends the wait of this caller alone, and the read once nobody waits for it any more.
+ */
+export async function readForHydration(model: FederatedModel, options: StoredReadOptions = {}): Promise<ReadModel | null> {
+  const { signal, onProgress } = options, store = model.ifcDataStore;
+  signal?.throwIfAborted();
+  if (!store) return readNow(model, options);
+  const read = sharedReads.get(store) ?? startRead(model, store);
+  read.users.add(options);
+  if (read.share > 0) onProgress?.(read.share);
+  let withdraw = () => {};
+  try {
+    return await Promise.race([read.result, new Promise<never>((_, reject) => {
+      withdraw = () => reject(signal?.reason);
+      signal?.addEventListener('abort', withdraw, { once: true });
+    })]);
+  } finally {
+    signal?.removeEventListener('abort', withdraw);
+    read.users.delete(options);
+    if (read.users.size === 0 && sharedReads.get(store) === read) {
+      sharedReads.delete(store); // whoever comes from now on starts a read of its own
+      read.controller.abort(new DOMException('Nobody waits for these shapes any more', 'AbortError'));
+    }
+  }
+}
+
+function startRead(model: FederatedModel, store: IfcDataStore): SharedStoredRead {
+  const controller = new AbortController(), users = new Set<StoredReadOptions>();
+  const result = readNow(model, { signal: controller.signal, onProgress: (share) => {
+    read.share = share;
+    for (const user of users) user.onProgress?.(share);
+  } });
+  const read: SharedStoredRead = { controller, users, result, share: 0 };
+  sharedReads.set(store, read);
+  const forget = () => { if (sharedReads.get(store) === read) sharedReads.delete(store); };
+  void result.then(forget, forget);
+  return read;
+}
+
+async function readNow(model: FederatedModel, options: StoredReadOptions): Promise<ReadModel | null> {
   const stored = await readStoredFlatMeshes(model, options);
   // Lazy-imported so remesh-service -> hydrate-stored-model never creates a
   // static ESM cycle with sceneSnapshotOwnership -> @/store (store/index.ts).

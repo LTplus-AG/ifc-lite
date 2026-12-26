@@ -22,8 +22,8 @@ import { resolve as t } from '@/i18n/registry';
 import { sameOpening } from '@/lib/same-opening';
 import { isOutOfMemory } from '@/services/opfs-cache/out-of-memory';
 import type { FederatedModel, ViewerState } from '@/store';
-import { prepareReadModels, readForHydration, type ReadModel } from './hydrate-stored-model';
-import { keepsFlatMeshesStored, ModelShapesUnreadableError } from './stored-flat-meshes';
+import { isReadForHydration, prepareReadModels, readForHydration, type ReadModel } from './hydrate-stored-model';
+import { keepsFlatMeshesStored, ModelShapesChangedError, ModelShapesUnreadableError } from './stored-flat-meshes';
 import { showStoredRead } from './stored-read-notice';
 import { shapesProbablyFit } from './stored-read-memory';
 
@@ -132,15 +132,22 @@ function leave(change: WaitingChange): void {
 /**
  * Settles when no change to one of `modelIds` (all by default) waits for shapes: a reader that starts then sees those
  * models as they will be. Rejects with the reason of `signal` as soon as that aborts; the changes themselves go on.
+ * Rejects with a {@link ModelShapesChangedError} when one of those models was closed or replaced meanwhile: what the
+ * reader was asked for then is not there any more, and another model can have its id.
  * Nothing when none waits now, so a reader of ordinary models starts in the same tick as ever.
  */
 export function storedModelChangesSettled(modelIds?: ReadonlySet<string>, signal?: AbortSignal): Promise<void> | undefined {
   const pending = () => waiting.some((change) => !modelIds || [...change.models.keys()].some((id) => modelIds.has(id)));
   if (!pending()) return undefined;
+  const { api } = waiting[0], asked = [...api.getState().models.values()].filter(({ id }) => !modelIds || modelIds.has(id));
   return new Promise<void>((resolve, reject) => {
     const end = (settle: () => void) => { onRound.delete(look); signal?.removeEventListener('abort', cancel); settle(); };
     const cancel = () => end(() => reject(reasonOf(signal)));
-    const look = () => { if (!pending()) end(resolve); };
+    const look = () => {
+      const { models } = api.getState(), gone = asked.find((model) => !sameOpening(model, models.get(model.id)));
+      if (gone) end(() => reject(new ModelShapesChangedError(gone)));
+      else if (!pending()) end(resolve);
+    };
     if (signal?.aborted) { cancel(); return; }
     signal?.addEventListener('abort', cancel, { once: true });
     onRound.add(look);
@@ -211,7 +218,7 @@ function settle(next: WaitingChange): boolean {
     read = stored.map((model) => model.name).join(', ');
     const missing = stored.filter((model) => model.ifcDataStore && !reads.has(model.ifcDataStore));
     if (missing.length > 0) {
-      const reading = new Set([...stored, ...[...state.models.values()].filter(({ ifcDataStore }) => ifcDataStore && reads.has(ifcDataStore))].map(({ id }) => id));
+      const reading = new Set([...stored, ...[...state.models.values()].filter(({ ifcDataStore }) => ifcDataStore && (reads.has(ifcDataStore) || isReadForHydration(ifcDataStore)))].map(({ id }) => id));
       if (!shapesProbablyFit(state.models.values(), reading)) throw new StoredModelChangeRefused(t('modelLoad.storedTooLarge', { model: read }), 'memory');
     }
     const running = stored.map(readOf);
@@ -225,7 +232,14 @@ function settle(next: WaitingChange): boolean {
       const publish = ready.length > 0 ? prepareReadModels(ready, true) : undefined;
       changed = true;
       publish?.();
-      next.change.commit();
+      const { api, change } = next, before = api.getState();
+      try { change.commit(); } catch (error) {
+        // The commit can run out of memory after it wrote to the store, while the vertices are turned. The shapes stay.
+        const now = api.getState();
+        api.setState({ ...before, geometryUpdateTick: now.geometryUpdateTick + 1, geometryContentVersion: now.geometryContentVersion + 1 });
+        changed = false;
+        throw error;
+      }
     });
     next.resolve();
   } catch (error) {

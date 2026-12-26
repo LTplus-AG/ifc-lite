@@ -334,3 +334,29 @@ it('keeps both attributes when a retype follows edits with an unknown layout (#1
     expect(restored.getAttributeMutationsForEntity(id)[0]?.value).toBe('STANDARD');
   }
 });
+
+it('clears no positional slot on a created entity when no schema source is bound, and clears the schema-exact slot when bound (#15337)', () => {
+  // Without setAttributeSource, schema version is unknown (e.g. IFC2X3 vs IFC4 have different IfcApproval slot orders):
+  // editing Name must not guess IFC4 and drop an unrelated slot.
+  const unbound = new MutablePropertyView(null, 'm');
+  const created = unbound.createEntity('IfcApproval', []).expressId;
+  unbound.setPositionalAttribute(created, 0, 'slot0');
+  unbound.setPositionalAttribute(created, 1, 'slot1');
+  unbound.setPositionalAttribute(created, 5, 'slot5');
+  unbound.setAttribute(created, 'Name', 'Approved');
+  expect(unbound.getPositionalMutationsForEntity(created)?.get(0)).toBe('slot0');
+  expect(unbound.getPositionalMutationsForEntity(created)?.get(1)).toBe('slot1');
+  expect(unbound.getPositionalMutationsForEntity(created)?.get(5)).toBe('slot5');
+
+  // With an IFC2X3 store bound, IfcApproval.Name is slot 5, so slot 5 is cleared while slot 1 stays intact.
+  const ifc2x3 = new MutablePropertyView(null, 'm');
+  new StoreEditor({ schemaVersion: 'IFC2X3', entityIndex: { byId: new Map() } }, ifc2x3);
+  const created2x3 = ifc2x3.createEntity('IfcApproval', []).expressId;
+  ifc2x3.setPositionalAttribute(created2x3, 0, 'slot0');
+  ifc2x3.setPositionalAttribute(created2x3, 1, 'slot1');
+  ifc2x3.setPositionalAttribute(created2x3, 5, 'slot5');
+  ifc2x3.setAttribute(created2x3, 'Name', 'Approved');
+  expect(ifc2x3.getPositionalMutationsForEntity(created2x3)?.get(0)).toBe('slot0');
+  expect(ifc2x3.getPositionalMutationsForEntity(created2x3)?.get(1)).toBe('slot1');
+  expect(ifc2x3.getPositionalMutationsForEntity(created2x3)?.has(5)).toBe(false);
+});

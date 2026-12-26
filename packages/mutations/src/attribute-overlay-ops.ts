@@ -10,10 +10,11 @@ import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import { attributeKey, generateMutationId, type AttributeMutation, type Mutation, type MutationStoreShape } from './types.js';
 
-/** Resolve only a known IFC layout. A name with no corresponding slot stays independent. */
+/** Resolve only a known IFC layout when the model's schema is known. Without a bound store, slots stay independent. */
 export function attributeLayout(store: MutationStoreShape | undefined, id: number, editedType: string | null): readonly string[] | undefined {
-  const type = editedType ?? (store && (sourceEntityRef(store, id)?.type ?? store.entities?.getTypeName?.(id)));
-  const schema = store?.schemaVersion;
+  if (!store) return undefined;
+  const type = editedType ?? (sourceEntityRef(store, id)?.type ?? store.entities?.getTypeName?.(id));
+  const schema = store.schemaVersion;
   return type ? resolveSchemaEntityAttributeNames(type, schema === 'IFC2X3' || schema === 'IFC4' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : undefined) : undefined;
 }
 

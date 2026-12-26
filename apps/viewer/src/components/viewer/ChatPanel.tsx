@@ -96,20 +96,16 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
     resizeInput();
   }, [inputText, resizeInput]);
 
-  const empty = messages.length === 0 && !streamingContent;
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && !userScrolledUp && !empty) el.scrollTop = el.scrollHeight;
-  }, [messages.length, streamingContent, userScrolledUp, empty]);
-
-  // The example questions show from the top, also after a long chat is cleared.
-  useEffect(() => {
-    if (empty && scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [empty]);
+    if (el && !userScrolledUp && (messages.length > 0 || streamingContent)) el.scrollTop = el.scrollHeight;
+  }, [messages.length, streamingContent, userScrolledUp]);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    // The example questions show from the top, also after a long chat is cleared.
+    if (messages.length === 0 && !streamingContent) el.scrollTop = 0;
     const handleScroll = () => {
       const isNearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
       setUserScrolledUp(!isNearBottom);

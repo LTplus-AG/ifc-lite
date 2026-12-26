@@ -4,6 +4,7 @@
 
 /** Params-to-commit core for hosted placement (#6232 D5). Hosts supply their
  * editor and history/remesh policy; the IFC graph and refusal rules live here. */
+import { recordSchemaOf } from '@ifc-lite/data';
 import type { StoreEditor, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toNativeLength, type AuthoringGuidOptions, type HostAnchor, type HostBounds } from './anchor.js';
@@ -127,7 +128,7 @@ export function addHostedElementInStore(
   spec: HostedElementInStoreSpec,
   options: AuthoringGuidOptions = {},
 ): HostedElementInStoreResult {
-  const schema = store.schemaVersion ?? 'IFC4';
+  const schema = recordSchemaOf(store) ?? 'IFC4';
   if (!['IFC2X3', 'IFC4', 'IFC4X3'].includes(schema)) {
     throw new Error(`Hosted placement supports IFC2X3, IFC4 and IFC4X3 only; ${schema} is refused`);
   }

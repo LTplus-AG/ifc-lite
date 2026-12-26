@@ -3,6 +3,7 @@
 "@ifc-lite/data": minor
 "@ifc-lite/create": patch
 "@ifc-lite/rules": patch
+"@ifc-lite/sdk": patch
 ---
 
 Someone who joined a shared room as an editor can now add walls, slabs, columns and other elements with the modelling tools, in the schema and units of the shared file and at the right place on their storey. Until now every tool refused with "no IfcGeometricRepresentationContext found". A room that was shared with an older version has to be shared again for that, and the tool says so. It says the same when a record that the element would refer to is no longer whole in the room.

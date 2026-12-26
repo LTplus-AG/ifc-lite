@@ -19,5 +19,13 @@ export function resolveLiveOwnerHistoryId(
   for (const { expressId } of iterateEffectiveEntityIds(store, view, ['IFCOWNERHISTORY'])) {
     if (editor.hasEntity(expressId)) return expressId;
   }
+  const shared = store.sharedFile?.records;
+  if (shared) {
+    for (const [expressId, record] of shared) {
+      if (view?.isDeleted(expressId)) continue;
+      const effectiveType = (view?.getEntityTypeMutation(expressId)?.newType ?? record.type).toUpperCase();
+      if (effectiveType === 'IFCOWNERHISTORY') return expressId;
+    }
+  }
   return null;
 }

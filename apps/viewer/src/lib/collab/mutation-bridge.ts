@@ -23,7 +23,7 @@ import { propertyValueTypeFor } from './property-type';
 export { propertyValueTypeFor } from './property-type';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType, resolvedTypeName } from '@ifc-lite/data';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { isInstantiable, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
@@ -289,13 +289,16 @@ export function attachRemoteApply(
       if (path.length === 0) {
         const fill: Array<[string, () => void, { modelId: string; store: IfcDataStore }]> = [];
         const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
+        const skipped = new Set<string>();
         for (const [entityPath, change] of ev.changes.keys) {
           const hit = resolve(entityPath);
           if (!hit) continue;
           if (change.action === 'add' && handlers.onEntityCreate) {
             attemptNewElement(handlers, entityPath, () => {
               const definition = remoteEntityDefinition(entities.get(entityPath));
-              const write = definition && handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
+              if (!definition) { skipped.add(entityPath); return; }
+              if (!isInstantiable(definition.ifcClass)) { skipped.add(definition.ifcClass); return; }
+              const write = handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
                 definition.attributes, definition.sourceExpressId);
               if (write) fill.push([entityPath, write, hit]);
             });
@@ -308,7 +311,7 @@ export function attachRemoteApply(
         for (const [entityPath, write, hit] of fill) {
           attemptNewElement(handlers, entityPath, () => { write(); created.push([entityPath, hit]); });
         }
-        applyCreatedEntityData(entities, created, handlers);
+        applyCreatedEntityData(entities, created, handlers, skipped);
         continue;
       }
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;

@@ -33,6 +33,7 @@
 
 import { storeyPlanFrame, fromStoreyLocal, type StoreyPlanFrame } from './storey-plan-frame.js';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { roomFramePlanOffsets, roomFrameToModelWorld } from './room-wall-rects.js';
@@ -63,7 +64,7 @@ export function storeyAuthoringFrame(
   const { cx, cy } = roomFramePlanOffsets(coordinateInfo);
   const { dx, dy } = roomFrameToModelWorld(coordinateInfo);
   const elevation = plan?.elevation !== undefined
-    ? plan.elevation - ((coordinateInfo?.originShift?.y ?? 0) + (coordinateInfo?.wasmRtcOffset?.z ?? 0))
+    ? plan.elevation - totalYupOffset(coordinateInfo).y
     : undefined;
   return {
     plan: plan ?? IDENTITY_PLAN,

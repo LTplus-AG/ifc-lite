@@ -21,6 +21,7 @@
  * whole commit; on its own the action does it, for undo and redo too.
  */
 
+import { recordSchemaOf } from '@ifc-lite/data';
 import { failedEdit, refusalFrom, refused, type FailedEdit, type Refused, refusal, type Refusal } from '@/lib/refusal';
 import {
   editHostedElementInStore,
@@ -53,8 +54,8 @@ const FILL_TYPE: Readonly<Record<'door' | 'window', string>> = { door: 'IFCDOOR'
 export function hostedFillRefusal(state: ViewerState, modelId: string): Refusal | null {
   const dataStore = state.models.get(modelId)?.ifcDataStore;
   if (!dataStore) return modelUnavailable(modelId);
-  const schema = String(dataStore.schemaVersion ?? 'IFC4').toUpperCase();
-  if (schema === 'IFC5' || dataStore.sourceKind === 'tabular' || !dataStore.source || dataStore.source.byteLength === 0) {
+  const schema = String(recordSchemaOf(dataStore) ?? 'IFC4').toUpperCase();
+  if (schema === 'IFC5' || (!dataStore.sharedFile && (dataStore.sourceKind === 'tabular' || !dataStore.source || dataStore.source.byteLength === 0))) {
     return refusal('notices.edit.hostedSchema');
   }
   return null;

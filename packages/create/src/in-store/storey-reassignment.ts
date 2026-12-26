@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { recordSchemaOf } from '@ifc-lite/data';
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -23,7 +24,8 @@ export function reassignElementsToStoreyInStore(
     if (expected && JSON.stringify(plan) !== JSON.stringify(expected)) throw new Error('reassignElementsToStoreyInStore: reviewed source, dependency or destination frame is stale');
     const reader = new AnchorEntityReader(store, view);
     const ownerHistory = reader.firstId('IFCOWNERHISTORY');
-    if (store.schemaVersion === 'IFC2X3' && ownerHistory === null) throw new Error('reassignElementsToStoreyInStore: IFC2X3 requires IfcOwnerHistory');
+    const ifc2x3 = recordSchemaOf(store) === 'IFC2X3';
+    if (ifc2x3 && ownerHistory === null) throw new Error('reassignElementsToStoreyInStore: IFC2X3 requires IfcOwnerHistory');
     const ref = (id: number) => `#${id}`;
     for (const placement of plan.placements) {
       const frame = placement.relative;
@@ -49,7 +51,7 @@ export function reassignElementsToStoreyInStore(
       attributes[0] = generateIfcGuid(options.guidRandom);
       // A parsed reference reads as a bare number, which would export as an INTEGER literal.
       if (typeof attributes[1] === 'number') attributes[1] = ref(attributes[1]);
-      if (store.schemaVersion === 'IFC2X3' && attributes[1] == null) attributes[1] = ref(ownerHistory!);
+      if (ifc2x3 && attributes[1] == null) attributes[1] = ref(ownerHistory!);
       attributes[membership.parentIndex] = ref(destinationStoreyId);
       attributes[membership.listIndex] = membership.children.filter(id => moved.has(id)).map(ref);
       draft.addEntity(membership.type, attributes);

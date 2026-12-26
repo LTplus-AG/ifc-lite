@@ -21,6 +21,7 @@ import { createModelMutationView } from '@/utils/model-mutation-view';
  * room so recipients reconstruct the same IFC relationships.
  */
 
+import { recordSchemaOf } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, iterateEffectiveEntityIds, type IfcAttributeValue } from '@ifc-lite/mutations';
 import { effectiveMetadataRecord, type IfcDataStore } from '@ifc-lite/parser';
 import { liveEntityConforms } from '@ifc-lite/create';
@@ -65,7 +66,7 @@ function resolveTarget(modelId: string): Target | AssociationResult {
     editor = new StoreEditor(store, view);
     state.storeEditors.set(storeModelId, editor);
   }
-  return { storeModelId, store, view, editor, ifc2x3: store.schemaVersion === 'IFC2X3' };
+  return { storeModelId, store, view, editor, ifc2x3: recordSchemaOf(store) === 'IFC2X3' };
 }
 
 function entityNamed(target: Pick<Target, 'store' | 'view'>, type: string, name: string, nameSlot: number): number | null {
@@ -109,7 +110,7 @@ function classificationText(input: ClassificationInput): Required<Classification
 function classificationEntities(target: Pick<Target, 'store' | 'view'>, entityId: number,
   input: Required<ClassificationInput>, add: (type: string, attrs: IfcAttributeValue[]) => number, ownerHistory: string | null): void {
   const { system, identification, name } = input;
-  const ifc2x3 = target.store.schemaVersion === 'IFC2X3';
+  const ifc2x3 = recordSchemaOf(target.store) === 'IFC2X3';
   // IfcClassification.Name is slot 3 in every schema; Source and Edition are mandatory in IFC2X3.
   const attrs: IfcAttributeValue[] = ifc2x3 ? [system, '', null, system] : [null, null, null, system, null, null, null];
   const classification = entityNamed(target, 'IFCCLASSIFICATION', system, 3) ?? add('IfcClassification', attrs);
@@ -125,11 +126,12 @@ export function addClassificationInDraft(store: IfcDataStore, draft: StoreEditor
   const text = classificationText(input);
   if (!text) return { ok: false, reasonKey: 'propertyEditor.association.stepToken' };
   const view = draft.getMutationView();
-  if (!liveEntityConforms(store, entityId, store.schemaVersion === 'IFC2X3' ? 'IfcRoot' : 'IfcDefinitionSelect', view)) {
+  const ifc2x3 = recordSchemaOf(store) === 'IFC2X3';
+  if (!liveEntityConforms(store, entityId, ifc2x3 ? 'IfcRoot' : 'IfcDefinitionSelect', view)) {
     return { ok: false, reasonKey: 'propertyEditor.association.classificationTarget' };
   }
   const ownerHistoryId = resolveLiveOwnerHistoryId(store, draft, view);
-  if (store.schemaVersion === 'IFC2X3' && ownerHistoryId === null) return { ok: false, reasonKey: 'propertyEditor.association.noOwnerHistory' };
+  if (ifc2x3 && ownerHistoryId === null) return { ok: false, reasonKey: 'propertyEditor.association.noOwnerHistory' };
   classificationEntities({ store, view }, entityId, text,
     (type, attrs) => draft.addEntity(type, attrs).expressId, ownerHistoryId === null ? null : `#${ownerHistoryId}`);
   return { ok: true };

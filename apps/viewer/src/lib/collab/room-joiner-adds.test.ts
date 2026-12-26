@@ -16,10 +16,11 @@ import * as collab from '@ifc-lite/collab';
 import { QuantityType } from '@ifc-lite/data';
 import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { evaluateFilterGroupsFederated } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
 import { setWallTop } from '@/components/viewer/model-inspector/WallTopRow.js';
+import { addClassificationAssociation, addMaterialAssociation } from '@/lib/authoring/associations.js';
 import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame.js';
 import { recordWallTop, resolveWallTop } from '@/lib/commands/modeling/wall-top.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
@@ -676,6 +677,7 @@ describe('the records of the file in a room (#14903)', () => {
       onEntityCreate: () => () => {},
     });
     sender.transact(() => {
+      collab.createEntity(sender, '/m0/unknown-class', { ifcClass: 'IfcBogusElement' });
       collab.createEntity(sender, '/m0/created', {
         ifcClass: 'IfcWall',
         psets: {
@@ -697,9 +699,116 @@ describe('the records of the file in a room (#14903)', () => {
     roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(sender));
     detach();
     assert.deepEqual(applied, [['Pset_Test', 'Good', 'valid']], 'only the valid property is written; plain text never becomes empty');
-    assert.equal(refused.length, 1, 'one collected notice for all skipped items in the creating update');
-    for (const token of ['Pset_Test.PlainText', 'Pset_Test.UntypedNum', 'Pset_Test.UntypedBool', 'Pset_Test.UnknownType', 'Pset_Test.ArrayVal', 'Pset_Test.TooLong', 'quantities', 'classifications', 'materials']) {
-      assert.ok(refused[0].includes(token), `notice mentions ${token}: ${refused[0]}`);
+    assert.equal(refused.length, 1, 'one collected notice for unknown class and all skipped items in the creating update');
+    assert.ok(refused[0].includes('IfcBogusElement'), `notice names unknown class: ${refused[0]}`);
+    assert.ok(refused[0].includes('(+5)'), `notice caps long list with (+N): ${refused[0]}`);
+    // Also verify each individual category (quantities, classifications, materials, unknown class) emits a notice on its own.
+    for (const [label, opts] of [
+      ['IfcNotReal', { ifcClass: 'IfcNotReal' }],
+      ['quantities', { ifcClass: 'IfcWall', quantities: { Qto_W: { Length: 5 } } }],
+      ['classifications', { ifcClass: 'IfcWall', classifications: [{ system: 'Uniclass', code: 'Ss_25' }] }],
+      ['materials', { ifcClass: 'IfcWall', materials: [{ materialId: 'mat-concrete' }] }],
+    ] as const) {
+      const d2 = collab.createCollabDoc(), s2 = collab.createCollabDoc(), r2: string[] = [];
+      const fs2 = { doc: d2, transact: (fn: () => void) => d2.transact(fn) } as unknown as collab.CollabSession;
+      const off2 = attachRemoteApply(docApi, fs2, () => ({ modelId: 'm', store }), {
+        isLocallyDeleted: () => false, onRejectedWrite: (reason) => r2.push(reason),
+        onProperty: () => {}, onPropertyDelete: () => {}, onAttribute: () => {}, onEntityCreate: () => () => {},
+      });
+      s2.transact(() => { collab.createEntity(s2, `/m0/one-${label}`, opts as Parameters<typeof collab.createEntity>[2]); });
+      roomYjs.applyUpdate(d2, roomYjs.encodeStateAsUpdate(s2));
+      off2();
+      assert.equal(r2.length, 1, `${label} produces one notice`);
+      assert.ok(r2[0].includes(label), `notice mentions ${label}: ${r2[0]}`);
+    }
+  });
+
+  it('gives every relation a joiner creates in an IFC2X3 room a valid OwnerHistory and valid IFC2X3 mandatory attributes', async () => {
+    const room = await joinRoom(fileOf('IFC2X3'), { schema: 'IFC2X3' });
+    const wallRes = tryAdd(room, WALL, PLACED);
+    assert.ok('expressId' in wallRes, 'error' in wallRes ? wallRes.error : '');
+    const wallId = wallRes.expressId;
+    const spaceRes = tryAdd(room, ELEMENTS.find((e) => e.kind === 'space')!, PLACED);
+    assert.ok('expressId' in spaceRes, 'error' in spaceRes ? spaceRes.error : '');
+
+    // Hosted door (IfcRelVoidsElement + IfcRelFillsElement), type (IfcRelDefinesByType),
+    // material (IfcRelAssociatesMaterial), classification (IfcRelAssociatesClassification),
+    // and property set (IfcRelDefinesByProperties).
+    const script = createStoreAdapter(useViewerStore);
+    script.addHostedDoor(room.modelId, wallId, { Offset: 1.5, Width: 0.9, Height: 2.1, Name: 'D1' });
+    const wallType = script.addElementType(room.modelId, { Type: 'IfcWallType', Name: 'WT-1' });
+    script.assignType(room.modelId, wallType.expressId, [wallId]);
+    const matRes = addMaterialAssociation(room.modelId, wallId, { name: 'Brick', color: '#aa4422' });
+    assert.deepEqual(matRes, { ok: true });
+    const clsRes = addClassificationAssociation(room.modelId, wallId, { system: 'Uniclass', identification: 'EF_25_10', name: 'Walls' });
+    assert.deepEqual(clsRes, { ok: true });
+    recordWallTop(state(), room.modelId, wallId, UNPLACED);
+    await settleRemesh();
+
+    const file = await room.file();
+    const registry = getSchemaRegistryForVersion('IFC2X3');
+    const expectedRels = [
+      'IFCRELCONTAINEDINSPATIALSTRUCTURE',
+      'IFCRELAGGREGATES',
+      'IFCRELVOIDSELEMENT',
+      'IFCRELFILLSELEMENT',
+      'IFCRELASSOCIATESMATERIAL',
+      'IFCRELASSOCIATESCLASSIFICATION',
+      'IFCRELDEFINESBYTYPE',
+      'IFCRELDEFINESBYPROPERTIES',
+    ];
+    for (const relType of expectedRels) {
+      const rels = file.getEntitiesByType(relType);
+      assert.ok(rels.length > 0, `owner IFC2X3 file contains ${relType}`);
+      for (const rel of rels) {
+        assert.equal(typeof rel.attributes[1], 'number', `${relType} #${rel.expressId} has an OwnerHistory reference`);
+        assert.equal(file.getEntity(rel.attributes[1] as number)?.type.toUpperCase(), 'IFCOWNERHISTORY', `${relType} #${rel.expressId} OwnerHistory points to IfcOwnerHistory`);
+      }
+    }
+    // Validate EVERY entity in the exported IFC2X3 file against all non-optional IFC2X3 attributes.
+    const schemaAttrsOf = (typeName: string) => {
+      const canonical = Object.keys(registry.entities).find((k) => k.toUpperCase() === typeName.toUpperCase());
+      const chain: Array<{ name: string; optional: boolean }> = [];
+      const walk = (name: string | undefined) => {
+        if (!name) return;
+        const def = registry.entities[name];
+        if (!def) return;
+        walk(def.parent);
+        for (const attr of def.attributes) chain.push(attr);
+      };
+      walk(canonical);
+      return chain;
+    };
+    assert.equal(schemaAttrsOf('IfcRelAssociatesMaterial')[1]?.optional, false, 'sanity: IFC2X3 OwnerHistory is mandatory');
+    const violations: string[] = [];
+    for (const [id] of file.entityIndex.byId) {
+      const entity = file.getEntity(id);
+      if (!entity) continue;
+      const schemaAttrs = schemaAttrsOf(entity.type);
+      for (let i = 0; i < schemaAttrs.length; i++) {
+        if (!schemaAttrs[i].optional && (entity.attributes[i] === null || entity.attributes[i] === undefined)) {
+          violations.push(`#${id} ${entity.type}.${schemaAttrs[i].name} (slot ${i}) is null/undefined`);
+        }
+      }
+    }
+    assert.deepEqual(violations, [], `IFC2X3 mandatory attribute violations:\n${violations.join('\n')}`);
+  });
+
+  it('converts a non-zero storey elevation with a large RTC + originShift offset identically for owner and joiner', async () => {
+    const elevatedFile = fileOf().replace('#10=IFCCARTESIANPOINT((10.000000,20.000000,0.));', '#10=IFCCARTESIANPOINT((10.000000,20.000000,400.000000));');
+    const largeCoord = {
+      originShift: { x: 10, y: 120, z: -20 },
+      wasmRtcOffset: { x: 500_000, y: 200_000, z: 280 },
+      originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
+      shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
+      hasLargeCoordinates: true,
+    };
+    for (const owner of [true, false]) {
+      leaveRoom();
+      const room = await joinRoom(elevatedFile, { owner });
+      const frame = storeyAuthoringFrame(room.store(), room.id(PLACED), largeCoord, state().mutationViews.get(room.modelId));
+      // World storey placement Z = 400 + 3 = 403 m; render Y = 403 - (originShift.y 120 + wasmRtcOffset.z 280) = 3 m.
+      assert.equal(frame.elevation, 3, `owner=${owner}: elevation uses shared world-frame RTC + originShift conversion`);
     }
   });
 

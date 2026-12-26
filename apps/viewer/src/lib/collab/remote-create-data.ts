@@ -45,12 +45,21 @@ function isScalarOrNull(value: unknown): value is ScalarValue {
   return value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }
 
+const MAX_SKIPPED_LABELS = 5;
+
+function formatSkipped(skipped: ReadonlySet<string>): string {
+  const items = [...skipped];
+  return items.length <= MAX_SKIPPED_LABELS
+    ? items.join(', ')
+    : `${items.slice(0, MAX_SKIPPED_LABELS).join(', ')} (+${items.length - MAX_SKIPPED_LABELS})`;
+}
+
 export function applyCreatedEntityData(
   entities: { get(key: string): unknown },
   created: ReadonlyArray<readonly [string, { modelId: string; store: IfcDataStore }]>,
   handlers: RemoteApplyHandlers,
+  skipped = new Set<string>(),
 ): void {
-  const skipped = new Set<string>();
   for (const [entityPath, hit] of created) {
     attemptNewElement(handlers, entityPath, () => {
       const node = entities.get(entityPath) as MapLike | undefined;
@@ -95,6 +104,6 @@ export function applyCreatedEntityData(
     });
   }
   if (skipped.size > 0) {
-    handlers.onRejectedWrite(collabNotice.newElementDataSkipped([...skipped].join(', ')));
+    handlers.onRejectedWrite(collabNotice.newElementDataSkipped(formatSkipped(skipped)));
   }
 }

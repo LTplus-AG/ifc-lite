@@ -226,20 +226,19 @@ impl UnboundedStreamScannerCore {
         if !geometric && !spatial { return; }
         match parse_opt_ref_at(body, slot::IfcProduct::REPRESENTATION.index()) {
             RefAttr::Valid(rep_id) => {
-                let (place_id, refused) = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
-                    RefAttr::Valid(p) => (p, 0u32),
-                    RefAttr::Absent => (0u32, 0u32),
+                let place_id = match parse_opt_ref_at(body, slot::IfcProduct::OBJECT_PLACEMENT.index()) {
+                    RefAttr::Valid(p) => p,
+                    RefAttr::Absent => 0,
                     RefAttr::Refused => {
                         if !counted { out.truncated_record_count += 1; }
-                        (0u32, 1u32)
+                        0
                     }
                 };
                 let ty = std::mem::replace(&mut self.rec_ifc_type, IfcType::IfcCartesianPoint);
                 let flags = if ty.is_subtype_of(IfcType::IfcStructuralMember) { PRODUCT_MEMBER } else { 0 };
                 self.v_extend(V_PRODUCTS, &[
                     id, default_rgba8_for_type(ty), place_id, rep_id,
-                    self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, refused,
-                    flags,
+                    self.rec_start as u32, (self.rec_start >> 32) as u32, rec_len, flags,
                 ]);
             }
             RefAttr::Refused if !counted => out.truncated_record_count += 1,

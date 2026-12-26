@@ -106,8 +106,12 @@ export function pick(columns: ProductColumns, rows: readonly number[]): ProductC
   };
 }
 
-const waitingRows = ({ prodUnresolvedParent }: ProductColumns): number[] =>
-  Array.from(prodUnresolvedParent.keys()).filter(row => prodUnresolvedParent[row]);
+// The product's own id marks an absent or refused placement. No later record
+// can supply it, so the tile can start discovering its bounds immediately.
+function needsLookup({ prodIds, prodUnresolvedParent }: ProductColumns, row: number): boolean {
+  const parent = prodUnresolvedParent[row]!;
+  return parent !== 0 && parent !== prodIds[row];
+}
 
 /** Have a scanner follow the placements over `records`. Writes what it finds into `columns`. */
 function place(columns: ProductColumns, rows: readonly number[], records: Followed): void {
@@ -190,7 +194,10 @@ export class LatePlacements {
     }
     const open = end - this.closed <= MAX_BLOCK_BYTES ? part.slice(this.closed, end) : undefined;
     this.open = open && new Part(open.slice(), this.closed, this.ascending);
-    const rows = waitingRows(out);
+    const rows: number[] = [];
+    for (let row = 0; row < out.prodIds.length; row++) {
+      if (needsLookup(out, row)) rows.push(row);
+    }
     if (!rows.length) return out;
     // Behind the last closed block a record begins or a comment. Before the first one stands the HEADER.
     const held: Held = { part, behind: () => this.closed ? part.records(this.closed, Math.min(end, this.closed + MAX_BLOCK_BYTES)) : undefined };
@@ -202,7 +209,7 @@ export class LatePlacements {
     if (!left.length || this.waitingCount + left.length > MAX_WAITING) return out;
     this.waiting.push(pick(out, left));
     this.waitingCount += left.length;
-    return pick(out, Array.from(out.prodIds.keys()).filter(row => !out.prodUnresolvedParent[row]));
+    return pick(out, Array.from(out.prodIds.keys()).filter(row => !needsLookup(out, row)));
   }
 
   /** The products that had to wait, once `index` is complete. Those without a position still name the record that is missing. */

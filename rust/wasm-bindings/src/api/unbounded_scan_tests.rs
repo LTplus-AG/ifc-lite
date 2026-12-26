@@ -3721,23 +3721,32 @@ fn absent_placement_is_unresolved_while_origin_placement_resolves() {
     // (#14994) ObjectPlacement = $ has unknown world position (its geometry may be
     // kilometres from the origin) without counting as a record loss, while an explicit
     // placement at (0,0,0) remains resolved at the origin.
-    let src = format!(
-        "DATA;\n\
-         #1=IFCCARTESIANPOINT((0.,0.,0.));\n\
-         #2=IFCAXIS2PLACEMENT3D(#1,$,$);\n\
-         #10=IFCLOCALPLACEMENT($,#2);\n\
-         #20=IFCCARTESIANPOINT((8000.,0.,0.));\n\
-         #21=IFCAXIS2PLACEMENT3D(#20,$,$);\n\
-         #22=IFCDIRECTION((0.,0.,1.));\n\
-         #23=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,1.);\n\
-         #24=IFCEXTRUDEDAREASOLID(#23,#21,#22,3.);\n\
-         #25=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);\n\
-         #26=IFCSHAPEREPRESENTATION(#25,'Body','SweptSolid',(#24));\n\
-         #99=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));\n\
-         #30=IFCWALL('0123456789abcdefghijk1',$,'NoPlacement',$,$,$,#99,$);\n\
-         #31=IFCWALL('0123456789abcdefghijk2',$,'OriginPlacement',$,$,#10,#99,$);\n\
-         ENDSEC;\nEND-ISO-10303-21;\n"
-    );
+    let src = "DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#10=IFCLOCALPLACEMENT($,#2);
+#20=IFCCARTESIANPOINT((8000.,0.,0.));
+#21=IFCAXIS2PLACEMENT3D(#20,$,$);
+#22=IFCDIRECTION((0.,0.,1.));
+#23=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,1.);
+#24=IFCEXTRUDEDAREASOLID(#23,#21,#22,3.);
+#25=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,$);
+#26=IFCSHAPEREPRESENTATION(#25,'Body','SweptSolid',(#24));
+#99=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
+#30=IFCWALL('0123456789abcdefghijk1',$,'NoPlacement',$,$,$,#99,$);
+#31=IFCWALL('0123456789abcdefghijk2',$,'OriginPlacement',$,$,#10,#99,$);
+#32=IFCWALL('0123456789abcdefghijk3',$,'Missing',$,$,#777,#99,$);
+#33=IFCLOCALPLACEMENT(#33,#2);
+#34=IFCWALL('0123456789abcdefghijk4',$,'Broken',$,$,#33,#99,$);
+#40=IFCREPRESENTATIONMAP(#2,#26);
+#41=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,1.,$);
+#42=IFCMAPPEDITEM(#40,#41);
+#43=IFCSHAPEREPRESENTATION(#25,'Body','MappedRepresentation',(#42));
+#44=IFCPRODUCTDEFINITIONSHAPE($,$,(#43));
+#45=IFCWALLTYPE('0123456789abcdefghijk5',$,'Type',$,$,$,(#40),$,$,.STANDARD.);
+#46=IFCWALL('0123456789abcdefghijk6',$,'Typed',$,$,$,#44,$);
+#47=IFCRELDEFINESBYTYPE('0123456789abcdefghijk7',$,$,$,(#46),#45);
+ENDSEC;END-ISO-10303-21;";
     let wall_start = src.find("#30=IFCWALL").unwrap();
     for split in [0, wall_start, wall_start + 4] {
         let mut scanner = UnboundedStreamScanner::new(false);
@@ -3747,10 +3756,13 @@ fn absent_placement_is_unresolved_while_origin_placement_resolves() {
             assert_eq!(first.truncated_record_count, 0);
         }
         let out = scanner.process_chunk_internal(&src.as_bytes()[split..], split as u64, true);
-        assert_eq!(out.col(COL_PROD_IDS), &[30, 31]);
+        assert_eq!(out.col(COL_PROD_IDS), &[30, 31, 32, 34, 46]);
+        assert_eq!(out.col(COL_PROD_REP_MAP_IDS), &[0, 0, 0, 0, 40]);
+        assert_eq!(out.col(COL_TYPE_KEYS), &[46]);
+        assert_eq!(out.col(COL_TYPE_VALS), &[45]);
         assert_eq!(
             out.col(COL_PROD_UNRESOLVED_PARENT),
-            &[30, 0],
+            &[30, 0, 777, 33, 46],
             "placement $ must be marked unknown while real origin placement resolves (split {split})"
         );
         assert_eq!(&out.prod_world_xyz[3..6], &[0.0, 0.0, 0.0]);

@@ -11,7 +11,7 @@ import type { BatchedMesh, PickClipState, Vec3 } from './types.js';
 import {
   cloneBox, deleteGpuBatchSpanMeta, getEntityBoundsForModelInGpuBatches, getGpuBatchSpanMeta, mergeBox,
   registerGpuBatchSpanMeta, sameBox, translateEntityInGpuBatch,
-  translateModelBoxesInGpuBatches, zeroIndexSpan,
+  stageModelBoxesInGpuBatches, zeroIndexSpan,
 } from './scene-gpu-translate.js';
 
 export { getGpuBatchSpanMeta, registerGpuBatchSpanMeta };
@@ -98,10 +98,10 @@ export class SceneGpuBatches {
     return true;
   }
 
-  translateModelBounds(modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): void {
-    if (translateModelBoxesInGpuBatches(this.batches, modelIndex, from, to, this.batchEntityBoxes, this.cachedRaycastLayers)) {
-      this.cachedUnionBounds = null;
-    }
+  /** Prepare a model's move; the returned function makes it, and takes no memory. */
+  stageModelBounds(modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): () => void {
+    const move = stageModelBoxesInGpuBatches(this.batches, modelIndex, from, to, this.batchEntityBoxes, this.cachedRaycastLayers);
+    return () => { if (move()) this.cachedUnionBounds = null; };
   }
 
   /** Translate one entity's GPU-tessellated spans in place (exploded levels, gizmo moves, edit cards). */

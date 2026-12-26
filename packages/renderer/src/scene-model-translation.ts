@@ -4,7 +4,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { BatchedMesh, Mesh } from './types.js';
 import type { InstancedTemplateGPU, TexturedMesh } from './scene.js';
-import type { ModelTranslations, ModelYaw } from './model-translation.js';
+import { takeDrawablePlace, takeMeshPlace, type ModelTranslations, type ModelYaw, type StagedDrawable, type StagedMesh } from './model-translation.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import { foldOccurrenceWorldBox, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import { worldAabbFromPieces } from './scene-geometry.js';
@@ -41,42 +41,74 @@ interface TranslationScene {
   clearUnfolded?: (id: number) => void;
 }
 
-export function translateSceneModel(scene: TranslationScene, modelIndex: number, translation: readonly [number, number, number]): boolean {
-  const unfinished = scene.translations.unfinishedMove(modelIndex), previous = unfinished ?? scene.translations.get(modelIndex);
-  if (!scene.translations.set(modelIndex, translation) && !unfinished) return false;
-  scene.translations.beginMove(modelIndex, previous); // the caller ends it, once its own parts have moved too
+/**
+ * Prepare the move of the parts that have no baseline and are moved by the difference, so must move exactly once.
+ * Whatever takes memory happens here; the returned function only puts the results in place.
+ */
+export type StageMove = (from: readonly [number, number, number], to: readonly [number, number, number]) => () => void;
+
+/** The released boxes of `modelIndex` at the scene's offset, which was `previous`. Changes nothing. */
+function stageReleasedBounds(scene: TranslationScene, modelIndex: number, previous: readonly [number, number, number]): Map<number, BoundingBox | null> {
   const releasedIds = new Set(scene.translations.releasedEntityIds(modelIndex));
   for (const batch of scene.batches) {
     if ((batch.modelIndices?.[0] ?? 0) === modelIndex) for (const id of batchEntities(batch)) releasedIds.add(id);
   }
   for (const mesh of [...scene.textured, ...scene.meshes]) if ((mesh.modelIndex ?? 0) === modelIndex) releasedIds.add(mesh.expressId);
+  const staged = new Map<number, BoundingBox | null>();
   for (const id of releasedIds) {
     if (scene.pieces.has(id)) continue;
     const box = scene.bounds.get(id);
-    const released = scene.translations.releasedEntityBounds(id);
-    if (released) scene.bounds.set(id, released);
-    else if (box) scene.bounds.set(id, scene.translations.placeReleasedBounds(box, previous, modelIndex));
-    scene.evictHighlight(id);
+    staged.set(id, scene.translations.releasedEntityBounds(id) ?? (box ? scene.translations.placeReleasedBounds(box, previous, modelIndex) : null));
   }
-  const seen = new Set<MeshData>();
-  for (const [id, pieces] of scene.pieces) {
-    if (!pieces.some((piece) => (piece.modelIndex ?? 0) === modelIndex)) continue;
-    scene.bounds.delete(id);
+  return staged;
+}
+
+export function translateSceneModel(scene: TranslationScene, modelIndex: number, translation: readonly [number, number, number], stageMove?: StageMove): boolean {
+  const { translations } = scene, previous = translations.get(modelIndex);
+  if (!translations.set(modelIndex, translation) && !translations.isUnfinished(modelIndex)) return false;
+  // Shapes, their batches and what new shapes are routed by must never stand at two offsets: a batch rebuilt in between
+  // would be made of both. So all their places are made first and then taken at once.
+  const shapes: StagedMesh[] = [], drawables: StagedDrawable[] = [], moving: [number, MeshData[]][] = [];
+  let released: Map<number, BoundingBox | null>;
+  try {
+    translations.beginMove(modelIndex);
+    released = stageReleasedBounds(scene, modelIndex, previous);
+    const seen = new Set<MeshData>();
+    for (const entry of scene.pieces) {
+      const [, pieces] = entry;
+      if (!pieces.some((piece) => (piece.modelIndex ?? 0) === modelIndex)) continue;
+      moving.push(entry);
+      for (const piece of pieces) {
+        if (seen.has(piece)) continue;
+        seen.add(piece);
+        shapes.push(translations.stageMesh(piece));
+      }
+    }
+    for (const drawable of [...scene.textured, ...scene.batches]) {
+      const place = translations.stageDrawable(drawable);
+      if (place) drawables.push(place);
+    }
+    stageMove?.(previous, translation)();
+  } catch (error) {
+    translations.set(modelIndex, previous); // nothing has moved
+    throw error;
+  }
+  for (const place of shapes) takeMeshPlace(place);
+  for (const place of drawables) takeDrawablePlace(place);
+  for (const [id, box] of released) if (box) scene.bounds.set(id, box);
+  // From here on each part is placed from its baseline alone, so a move that stops is made again as a whole.
+  for (const id of released.keys()) scene.evictHighlight(id);
+  for (const [id] of moving) scene.bounds.delete(id);
+  for (const [id, pieces] of moving) {
     scene.clearUnfolded?.(id);
     scene.evictHighlight(id);
-    for (const piece of pieces) {
-      if (seen.has(piece)) continue;
-      seen.add(piece);
-      scene.translations.placeMesh(piece);
-    }
     const flat = worldAabbFromPieces(pieces, id);
     if (flat) scene.bounds.set(id, flat);
   }
   for (const mesh of scene.meshes) scene.translations.placeAuthoredMesh(mesh);
-  for (const mesh of scene.textured) scene.translations.moveDrawable(mesh);
-  for (const batch of scene.batches) scene.translations.moveDrawable(batch);
   scene.clearPartial();
   placeSceneInstances(scene, modelIndex);
+  translations.endMove(modelIndex);
   return true;
 }
 

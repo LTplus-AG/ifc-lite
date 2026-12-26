@@ -838,7 +838,9 @@ for (const [what, fail] of [
     Object.assign(renderer, { setModelTranslation: (...args: Parameters<Scene['setModelTranslation']>) => {
       if (full && fail !== 'offset halfway') throw new RangeError('Array buffer allocation failed');
       return move(...args);
-    } });
+    }, setPointCloudTranslation: ({ id }: { id: number }, offset: readonly number[]) => { clouds.set(id, offset); } });
+    const clouds = new Map<number, readonly number[]>();
+    [MODEL, OTHER].forEach((id, i) => useViewerStore.getState().updateModel(id, { pointCloudHandleId: 70 + i })); // each has a scan too
     const placed = (scene as unknown as { modelTranslations: { placeInstances(...args: unknown[]): boolean } }).modelTranslations;
     const place = placed.placeInstances.bind(placed);
     let placings = 0;
@@ -869,6 +871,7 @@ for (const [what, fail] of [
       for (const [i, id] of [MODEL, OTHER].entries()) {
         const { translation, rotation } = placements.get(id)!;
         assert.deepEqual(scene.getModelTranslation(indices[i]).map((v) => v || 0), toRenderTranslation(translation).map((v) => v || 0), `${id} is drawn at its place`);
+        assert.deepEqual(clouds.get(70 + i)?.map((v) => v || 0), toRenderTranslation(translation).map((v) => v || 0), `and so is the scan of ${id}`);
         assert.equal(scene.getModelRotation(indices[i])?.angle, rotation.angle);
       }
       const drawn = await shapes();

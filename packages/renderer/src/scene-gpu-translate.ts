@@ -246,29 +246,36 @@ export function translateEntityInGpuBatch(
   return true;
 }
 
-/** Shift every analytical entity box belonging to `modelIndex` after a model translation update. */
-export function translateModelBoxesInGpuBatches(
+/**
+ * Shift every analytical entity box belonging to `modelIndex` for a model translation update. The boxes are moved by the
+ * difference, so all of them are made first: nothing changes before the returned function is called. It says whether any moved.
+ */
+export function stageModelBoxesInGpuBatches(
   batches: readonly BatchedMesh[],
   modelIndex: number,
   from: readonly [number, number, number],
   to: readonly [number, number, number],
   batchEntityBoxes: Map<BatchedMesh, Map<number, BoundingBox[]>>,
   cachedRaycastLayers: WeakMap<BatchedMesh, Map<number, BoundingBox>[]>,
-): boolean {
+): () => boolean {
   const dx = to[0] - from[0];
   const dy = to[1] - from[1];
   const dz = to[2] - from[2];
-  if (dx === 0 && dy === 0 && dz === 0) return false;
-  let moved = false;
+  if (dx === 0 && dy === 0 && dz === 0) return () => false;
+  const staged: { batch: BatchedMesh; map: Map<number, BoundingBox[]>; boxes: Map<number, BoundingBox[]> }[] = [];
   for (const b of batches) {
     if ((b.modelIndices?.[0] ?? 0) !== modelIndex) continue;
     const map = batchEntityBoxes.get(b);
     if (!map) continue;
-    for (const [id, list] of map) map.set(id, list.map((box) => cloneBox(box, dx, dy, dz)));
-    cachedRaycastLayers.delete(b);
-    moved = true;
+    staged.push({ batch: b, map, boxes: new Map([...map].map(([id, list]) => [id, list.map((box) => cloneBox(box, dx, dy, dz))])) });
   }
-  return moved;
+  return () => {
+    for (const { batch, map, boxes } of staged) {
+      for (const [id, list] of boxes) map.set(id, list);
+      cachedRaycastLayers.delete(batch);
+    }
+    return staged.length > 0;
+  };
 }
 
 /** Merge analytical bounds for `expressId` across batches belonging to `modelIndex`. */

@@ -4,15 +4,17 @@
 
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
+import { materializeCompactMesh } from '@ifc-lite/geometry/compact';
 import type { Renderer } from '@ifc-lite/renderer';
+import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { getViewerStoreApi, settledStoreOf } from '@/store';
 import { moveShapes } from '@/lib/geometry-backing/shape-moves';
-import { bringToLevel, heldLift, noteHeldLift } from '@/lib/held-lift';
+import { bringToLevel, heldLift, missingLift, noteHeldLift } from '@/lib/held-lift';
 import { currentLevelYForModels, sceneLevelY } from '@/lib/level-state';
 import { redrawReleasedShapes, redrawReleasedShapesSoon } from '@/lib/geometry-backing/released-redraw';
 import { sceneGeometryReleased } from '@/lib/geometry-backing/scene-released';
 import { shapesWereReleased } from '@/lib/released-mesh-provenance';
-import { rotateMesh, translateMesh, writeUndrawn, type SceneHolds } from './undrawn-moves.js';
+import { rotateMesh, translateMesh, undrawnShapes, writeUndrawn, type SceneHolds } from './undrawn-moves.js';
 import { runGpuUpload } from './gpu-upload-guard.js';
 
 type Scene = ReturnType<Renderer['getScene']>;
@@ -47,6 +49,24 @@ function sceneWrites(scene: Scene, write: (mesh: MeshData) => void) {
 
 /** Whether the element is the model's, from its file or made in the session. */
 const owns = (modelId: string, id: number) => getViewerStoreApi().getState().resolveGlobalIdInModel(modelId, id) !== null;
+
+/**
+ * Decode the shapes about to be written, and take the copies of them that panels still need, before the first one moves.
+ * A move is added to what stands there: if memory runs out here, nothing has moved, and the queue brings all of it again.
+ */
+function takeMemoryFirst(scene: Scene, ids: Iterable<number>, lifts: boolean, preserve: (mesh: MeshData) => void): void {
+  const state = getViewerStoreApi().getState(), moving = [...ids], { holds, note } = sceneWrites(scene, preserve);
+  scene.compact?.demote({ ids: moving });
+  for (const id of moving) for (const mesh of scene.getMeshDataPieces?.(id) ?? []) if (!hostsOtherEntities(mesh)) note(mesh);
+  const take = (mesh: MeshData) => {
+    materializeCompactMesh(mesh);
+    if (mesh.positions.length > 0) preserve(mesh);
+  };
+  undrawnShapes(state.models, moving, owns, holds).forEach(take);
+  if (!lifts) return;
+  const now = currentLevelYForModels(state.models, state.appliedEntityLevelOffsets);
+  for (const { geometryResult } of state.models.values()) for (const mesh of geometryResult?.meshes ?? []) if (missingLift(mesh, now) !== 0) take(mesh);
+}
 
 /**
  * Move the elements in the scene, then note how much of each move was an Exploded lift; the rest was a move by
@@ -120,9 +140,7 @@ export function usePlacementMutationDrain(params: Params): void {
       if (pending.size > 0) {
         const settled = settledStoreOf(getViewerStoreApi());
         const preserve = (mesh: MeshData) => settled.preserveMeshBuffers(mesh, kind === 'rotations');
-        // Copies the panels still need are taken before the first shape moves: if memory runs out, the queue holds and nothing has moved.
-        for (const id of pending.keys()) scene.getMeshDataPieces?.(id)?.forEach(preserve);
-        for (const { geometryResult } of now.models.values()) for (const mesh of geometryResult?.meshes ?? []) if (pending.has(mesh.expressId)) preserve(mesh);
+        takeMemoryFirst(scene, pending.keys(), kind === 'translations' && now.levelOffsetsBeforePending !== null, preserve);
         const moved = kind === 'translations'
           ? moveShapes(scene, pending, preserve, (write) => translateMeshes(scene, pending, write))
           : moveShapes(scene, null, preserve, (write) => rotateMeshes(scene, pending, write));

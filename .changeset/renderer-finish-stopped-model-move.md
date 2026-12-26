@@ -2,4 +2,4 @@
 "@ifc-lite/renderer": patch
 ---
 
-Moving a whole model is now finished by the next call to `setModelTranslation` if memory ran out during the last one, also when it names the same place. Before, a call with the same offset was skipped, and part of the model stayed at its old place (#14787).
+If memory runs out while a whole model is moved (`setModelTranslation`), its shapes, their batches and their boxes now all stay at the old place or all stand at the new one. Whatever is still missing is finished by the next call, also when it names the same place. Before, such a call was skipped, part of the model stayed at its old place, and shapes that arrived in between could be drawn or picked in the wrong place (#14787).

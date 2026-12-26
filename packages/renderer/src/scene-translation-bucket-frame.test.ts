@@ -2,11 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Scene } from './scene.js';
 import type { RenderPipeline } from './pipeline.js';
+import type { ModelTranslations } from './model-translation.js';
+import type { BoundingBox } from './scene-raycaster.js';
+import type { BatchedMesh } from './types.js';
 import { originPreservesTriangleTopology } from './scene-precision.js';
 
 Object.assign(globalThis, { GPUBufferUsage: { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 } });
@@ -68,29 +71,53 @@ describe('a model placement moves its buckets\' routing frames', () => {
 });
 
 describe('a model placement that memory runs out in', () => {
-  type Inside = { buckets: Map<string, { frameOrigin?: number[] }>; modelTranslations: { placeMesh(mesh: MeshData): MeshData } };
+  type Inside = { buckets: Map<string, { frameOrigin?: number[] }>; modelTranslations: Pick<ModelTranslations, 'stageMesh'>; evictHighlightMeshes(id: number): void;
+    gpuBatches: { batchEntityBoxes: Map<BatchedMesh, Map<number, BoundingBox[]>> } };
   const drawn = (scene: Scene) => ({ frames: [...(scene as unknown as Inside).buckets.values()].map(({ frameOrigin }) => frameOrigin),
     batches: scene.getBatchedMeshes().map(({ origin, bounds }) => ({ origin, bounds })), offset: scene.getModelTranslation(0),
-    boxes: [1, 2, 3].map((id) => scene.getEntityBoundingBox(id)) });
-  for (const [next, offset] of [['the same place', [25, 0, 0]], ['a further one', [40, 5, 0]], ['where it came from', [7, 0, 0]]] as const) {
-    it(`#14787 is finished by the next one, to ${next}`, (t) => {
-      const build = () => {
-        const gpu = fakeGpu(), scene = new Scene();
-        scene.appendToBatches([mesh(1, [0, 0, 0]), mesh(2, [20, 0, 0]), mesh(3, [40, 0, 0])], gpu.device, gpu.pipeline, false);
-        scene.setModelTranslation(0, [7, 0, 0]);
-        return scene;
-      };
-      const expected = build(), scene = build();
-      expected.setModelTranslation(0, offset);
-      const { modelTranslations } = scene as unknown as Inside, place = modelTranslations.placeMesh.bind(modelTranslations);
+    boxes: [1, 2, 3, 4, 5, 8, 9, 10].map((id) => scene.getEntityBoundingBox(id)),
+    tessellated: [...(scene as unknown as Inside).gpuBatches.batchEntityBoxes.values()].map((boxes) => [...boxes]) });
+  /** An element tessellated on the GPU. */
+  const tessellated = (scene: Scene, id: number) => scene.addGpuTessellatedBatch({ expressIds: [id], modelIndices: [0], indexCount: 3, color: GREY,
+    bounds: { min: [id, 0, 0], max: [id + 1, 1, 1] } } as unknown as BatchedMesh);
+  const append = (scene: Scene, meshes: MeshData[]) => { const { device, pipeline } = fakeGpu(); scene.appendToBatches(meshes, device, pipeline, false); };
+  const build = () => {
+    const scene = new Scene();
+    append(scene, [mesh(1, [0, 0, 0]), mesh(2, [20, 0, 0]), mesh(3, [40, 0, 0])]);
+    for (const id of [8, 9]) tessellated(scene, id);
+    scene.setModelTranslation(0, [7, 0, 0]);
+    return scene;
+  };
+  const full = () => { throw new RangeError('Array buffer allocation failed'); };
+  for (const [at, runOut] of [
+    ['between two shapes', ({ modelTranslations }: Inside, t: TestContext) => {
+      const place = modelTranslations.stageMesh.bind(modelTranslations);
       let placed = 0;
-      const full = t.mock.method(modelTranslations, 'placeMesh', (piece: MeshData) => {
-        if (++placed === 2) throw new RangeError('Array buffer allocation failed');
-        return place(piece);
-      });
+      const mocked = t.mock.method(modelTranslations, 'stageMesh', (piece: MeshData) => (++placed === 2 ? full() : place(piece)));
+      return () => mocked.mock.restore();
+    }],
+    ['after the shapes, while the rest follows them,', (scene: Inside, t: TestContext) => {
+      const mocked = t.mock.method(scene, 'evictHighlightMeshes', full);
+      return () => mocked.mock.restore();
+    }],
+    ['between the boxes of two elements tessellated on the GPU', ({ gpuBatches }: Inside) => {
+      const boxes = [...gpuBatches.batchEntityBoxes.values()][1].get(9)! as { map?: unknown };
+      boxes.map = full;
+      return () => { delete boxes.map; };
+    }],
+  ] as const) for (const [next, offset] of [['the same place', [25, 0, 0]], ['a further one', [40, 5, 0]], ['where it came from', [7, 0, 0]], ['a far one', [FAR, 0, 0]]] as const) for (const arrives of [false, true]) {
+    it(`#14787 ${at} is finished by the next one, to ${next}${arrives ? ', also for what arrived in between' : ''}`, (t) => {
+      const expected = build(), scene = build();
+      const freed = runOut(scene as unknown as Inside, t);
       assert.throws(() => scene.setModelTranslation(0, [25, 0, 0]), RangeError);
-      full.mock.restore();
-      assert.equal(scene.setModelTranslation(0, offset), true);
+      freed();
+      if (arrives) for (const each of [scene, expected]) {
+        tessellated(each, 10);
+        append(each, [mesh(4, [60, 0, 0])]); // its batch is built again with the shapes that stand there
+        append(each, [{ ...mesh(5, [0, 0, 0]), color: [1, 0, 0, 1] }]);
+      }
+      expected.setModelTranslation(0, offset);
+      scene.setModelTranslation(0, offset);
       assert.deepEqual(drawn(scene), drawn(expected));
       assert.equal(scene.setModelTranslation(0, offset), false, 'and then nothing is left to do');
     });

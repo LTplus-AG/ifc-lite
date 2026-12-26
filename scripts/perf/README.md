@@ -1068,6 +1068,22 @@ Lesson: streaming removes the retained mesh set, while the data model and the ge
 
 Lesson: Size a gated hold from the real chain, not from stage arithmetic: publishing metadata earlier moved the panel commit in front of the chunk decode, so the hold was ~480 ms instead of the estimated 150-300 ms and the old mark moved later. Input replay during a short hold costs more than it saves: every input path needs its own replay semantics, and three review rounds found 17 bugs before the user chose to ignore held input.
 
+## One store update for an edit of many elements
+
+**Shipped: reviewed changes, IDS corrections, the rename of a selection and semantic projections update the viewer store once, not once per element.**
+
+Each edit ran every store subscriber and copied the undo stack and the active change set, so the cost grew with the square of the number of edits. `editTogether` leaves checks and writes as they are and only holds the history entries until the action ends.
+
+Lessons:
+
+- A first version wrote to the models beside the store actions and committed at the end. An action that threw halfway left edits that no undo knew, and the room code existed twice. Holding one step, the history entry, needed a tenth of the code and none of that.
+- Enter the held edits in `finally`: what is written has to be undoable, also after an error.
+- In a shared room every edit still updates the store by itself, because it is sent as it is made.
+- Holding entries hides them from code that reads history as it goes. Edits grouped by model lost their order in the change set, and a transaction inside a held action did not find its own edits. Letting them nest took two rounds and made new cases each time (a stale review accepted, an undo step that took an outer edit). Nothing nests, so a transaction or a second `editTogether` inside a held action now throws before it writes, and nothing is published before the action ends.
+- After the store updates were gone, a profile of the projections showed what was left: every projection read all elements of the model again, in the preview and once more before applying. Nothing is written while a batch is checked, so it reads them once. That was the larger part of the win.
+
+Open: `commitModelChanges` checks all rows again before it writes. That check is now most of its time.
+
 ## One store notification for a primary load's reset (#10196, closed)
 
 **Rejected before timing: holding store notifications through the synchronous reset at a primary load's pick saves about 5 ms, not the 25-35 ms the profile suggested.**

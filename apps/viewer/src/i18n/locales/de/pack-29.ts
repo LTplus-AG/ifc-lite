@@ -125,7 +125,7 @@ export const pack29De = {
   "modelLoad.storedUnreadable": "„{model}“ bleibt, wo es war, weil einige Formen nicht gelesen werden konnten. Falls eine Darstellungsvorschau offen ist, zuerst anwenden oder abbrechen. Sonst Datei erneut öffnen.",
   "modelLoad.storedTooLarge": "„{model}“ bleibt, wo es war, weil der Arbeitsspeicher für die Formen nicht reicht. Andere Modelle und Tabs schließen und erneut versuchen.",
   "modelLoad.placementChanged": "Es wurde nichts verschoben, weil sich die Position der Modelle inzwischen geändert hat. Bitte erneut versuchen.",
-  "modelLoad.replayedMeanwhile": "Es wurde nichts verschoben, weil Sie inzwischen „Rückgängig“ oder „Wiederholen“ verwendet haben. Bitte erneut versuchen.",
+  "modelLoad.replayedMeanwhile": "Es wurde nichts verschoben, weil inzwischen „Rückgängig“ oder „Wiederholen“ verwendet wurde. Bitte erneut versuchen.",
   "modelLoad.addedModelRemoved": "„{added}“ wurde wieder geschlossen, weil es nicht in eine gemeinsame Position mit den anderen Modellen gebracht werden konnte. {reason}",
   "modelLoad.savedPositionHeldBack": "„{model}“ wurde ohne die gespeicherte Position geöffnet, weil sich der Tab beim letzten Anwenden geschlossen hat. Die Position ist weiterhin gespeichert.",
   "modelLoad.savedPositionApply": "Gespeicherte Position anwenden",

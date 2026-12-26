@@ -2356,4 +2356,76 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       endWithdraw(false);
     }
   });
+
+  it('single-element apportionment after a scene drain does not resurrect stale pre-drain rows for table export', async () => {
+    await firstOpening([]);
+    const baseModelA = useViewerStore.getState().models.get(MODEL)!;
+    const wallA = { ...wall(102, 0.5, [0, 1, 0, 1]), geometryVolume: 1 };
+    const reopenedScene = await reopen();
+    const reopenedModelB = model();
+    const renderer = getGlobalRenderer()!;
+    reopenedScene.queueMeshes([wallA]);
+    reopenedScene.flushPending(renderer.getGPUDevice()!, renderer.getPipeline()!, 10);
+
+    const modelA: FederatedModel = {
+      ...baseModelA,
+      id: 'model-a',
+      name: 'model-a',
+      idOffset: 100,
+      maxExpressId: 7,
+      geometryResult: { ...baseModelA.geometryResult!, meshes: [wallA] },
+    };
+
+    useViewerStore.setState({
+      models: new Map([['model-a', modelA], [MODEL, reopenedModelB]]),
+      ifcDataStore: modelA.ifcDataStore,
+      geometryResult: modelA.geometryResult,
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+
+    // Step 1: whole-set apportionment caches both straddlers (element 2 and element 102).
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+    const beforeDrain = useViewerStore.getState().zoneApportionment.get(ZONE_SET.id);
+    assert.ok(beforeDrain?.byElement.has(2), 'element 2 cached before drain');
+    assert.ok(beforeDrain?.byElement.has(102), 'element 102 cached before drain');
+    const staleRow102 = beforeDrain.byElement.get(102)!;
+
+    // Step 2: simulate an Exploded lift (pendingMeshTranslations queued + drained, changing neither mutationVersion nor geometryContentVersion nor modelPlacement).
+    useViewerStore.getState().setPendingMeshTranslations(new Map([[102, [0, 0.25, 0]]]));
+    useViewerStore.getState().clearPendingMeshTranslations();
+
+    // Step 3: compute a single element (2) ONLY — must NOT merge stale pre-drain row 102 and stamp it fresh.
+    let computeElementFn!: ReturnType<typeof useZoneApportionment>['computeElement'];
+    const Harness = (): null => {
+      computeElementFn = useZoneApportionment().computeElement;
+      return null;
+    };
+    render(<Harness />);
+    try {
+      await act(async () => { await computeElementFn(ZONE_SET, 2); });
+    } finally {
+      cleanup();
+    }
+
+    const afterSingle = useViewerStore.getState().zoneApportionment.get(ZONE_SET.id);
+    assert.ok(afterSingle?.byElement.has(2), 'single-element compute stores fresh element 2');
+    assert.equal(
+      afterSingle?.byElement.has(102),
+      false,
+      'single-element apportionment after a scene drain must not retain and re-stamp pre-drain row 102 as fresh',
+    );
+
+    // Step 4: next table export must recompute element 102 instead of reusing the pre-drain cached row.
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+    const afterExport = useViewerStore.getState().zoneApportionment.get(ZONE_SET.id);
+    assert.ok(afterExport?.byElement.has(102), 'table export recomputes element 102');
+    assert.notEqual(
+      afterExport?.byElement.get(102),
+      staleRow102,
+      'table export must replace pre-drain row 102 with a freshly computed apportionment',
+    );
+  });
 });

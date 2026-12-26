@@ -17,7 +17,7 @@
  * reasons are different modelling problems with different fixes.
  */
 
-import { useRef, useState } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { Scissors } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
@@ -27,6 +27,7 @@ import { useZoneApportionment, straddlerIdsFor } from '@/hooks/useZoneApportionm
 import { coverageOf, validEntry, type ZoneSet } from '@/lib/zones';
 import { isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { zoneResultSource } from '@/lib/zones/result-source';
+import { isApportionmentDrainStale, sceneDrainRevision, subscribeSceneDrain } from '@/lib/zones/scene-drain-state';
 import { ResultCoverage, ResultSource, ResultView } from './result/ResultView';
 import { ResultState } from './result/ResultState';
 
@@ -40,6 +41,8 @@ export function ZoneApportionSummary({ zoneSet }: { zoneSet: ZoneSet }) {
   const geometryContentVersion = useViewerStore((s) => s.geometryContentVersion);
   const models = useViewerStore((s) => s.models);
   const modelPlacement = useViewerStore((s) => s.modelPlacement);
+  const drainRev = useSyncExternalStore(subscribeSceneDrain, sceneDrainRevision);
+  void drainRev;
   const { computeSet } = useZoneApportionment();
   const runningRef = useRef(false);
   const [running, setRunning] = useState(false);
@@ -52,8 +55,11 @@ export function ZoneApportionSummary({ zoneSet }: { zoneSet: ZoneSet }) {
   const unknownRows = rows.filter(([, row]) => !row || !row.legacy && !row.modelName).length;
   const missingIdentity = rows.filter(([, row]) => row && (row.legacy || row.modelName) && !row.GlobalId).length;
   const staleState = { mutationVersion, geometryContentVersion, models, modelPlacement };
-  const stale = Boolean(source && (isAnalysisStale(source.stamp, staleState)
-    || rows.some(([, row]) => row && isAnalysisStale(row.stamp, staleState))));
+  const stale = Boolean(
+    (entry && isApportionmentDrainStale(entry))
+    || (source && (isAnalysisStale(source.stamp, staleState)
+      || rows.some(([, row]) => row && isAnalysisStale(row.stamp, staleState)))),
+  );
   const sourceModels = [...new Map<string, { id: string; name: string }>(rows.flatMap(([, row]) => row?.legacy
     ? [['legacy', { id: 'legacy', name: t('zonesPanel.apportionSummary.singleModel') }] as const]
     : row?.modelId && row.modelName

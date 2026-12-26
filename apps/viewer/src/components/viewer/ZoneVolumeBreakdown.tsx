@@ -18,12 +18,13 @@
  */
 
 import { coverageReason, type QuantityCoverage } from './properties/quantity-coverage';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Scissors, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { useZoneApportionment } from '@/hooks/useZoneApportionment';
+import { isApportionmentDrainStale, sceneDrainRevision, subscribeSceneDrain } from '@/lib/zones/scene-drain-state';
 import {
   allBasisBreakdowns,
   validEntry,
@@ -138,7 +139,10 @@ export function ZoneVolumeBreakdown({ zoneSet, globalId, quantitySets, projectUn
   // A quantity without a unit of its own is in the project's, so nothing is known of it where that cannot be read (#14926).
   const volumeUnitUnknown = Number.isNaN(projectUnitSiScale(projectUnits, 'VOLUMEUNIT'));
 
-  const entry = validEntry(cache, zoneSet);
+  const drainRev = useSyncExternalStore(subscribeSceneDrain, sceneDrainRevision);
+  void drainRev;
+  const rawEntry = validEntry(cache, zoneSet);
+  const entry = rawEntry && !isApportionmentDrainStale(rawEntry) ? rawEntry : null;
   const apportionment = entry?.byElement.get(globalId) ?? null;
   const cachedRefusal = entry?.refused.get(globalId) ?? null;
 

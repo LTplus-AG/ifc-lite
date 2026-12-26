@@ -53,7 +53,7 @@ import {
   waitZoneReads,
   type ZoneStoredPieces,
 } from '@/lib/zones/zone-stored-meshes';
-import { stampApportionmentDrain } from '@/lib/zones/zone-wait-gate';
+import { isApportionmentDrainStale, stampApportionmentDrain } from '@/lib/zones/zone-wait-gate';
 import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync';
 
 /**
@@ -236,9 +236,9 @@ export function computeZoneApportionmentForElement(
 
   const revision = zoneSetRevision(zoneSet);
   const previous = useViewerStore.getState().zoneApportionment.get(zoneSet.id);
-  const fresh = previous && previous.revision === revision;
-  const byElement = new Map(fresh ? previous.byElement : undefined);
-  const refused = new Map(fresh ? previous.refused : undefined);
+  const fresh = Boolean(previous && previous.revision === revision && !isApportionmentDrainStale(previous));
+  const byElement = new Map(fresh ? previous!.byElement : undefined);
+  const refused = new Map(fresh ? previous!.refused : undefined);
   byElement.delete(globalId);
   refused.delete(globalId);
   if (result.apportionment) byElement.set(globalId, result.apportionment);

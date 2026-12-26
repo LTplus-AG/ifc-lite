@@ -30,12 +30,12 @@ const pass = (ms: number): void => { for (let gone = 0; gone < ms; gone += 10) {
 
 /** A visitor at a stop whose level is not there, and what the page shows and says. */
 function page() {
-  const at: Waiting = { stop: 2, t: 0, ready: false, lost: false, mode: 'render', shown: 'render' };
+  const at: Waiting = { stop: 2, t: 0, mode: 'render', coming: true, flying: false };
   const seen: (string | null)[] = [];
   const heard: string[] = [];
   const coming = new Coming((mode) => seen.push(mode), (mode) => heard.push(mode), () => scrolled);
   const picture = (change: Partial<Waiting> = {}): void => coming.frame(Object.assign(at, change));
-  return { seen, heard, coming, picture };
+  return { at, seen, heard, coming, picture };
 }
 
 test('it appears after a second at the stop, though no other picture comes, and goes with the first picture of the level', () => {
@@ -46,7 +46,7 @@ test('it appears after a second at the stop, though no other picture comes, and 
   pass(10);
   assert.deepEqual(seen, ['render']);
   pass(20_000);
-  picture({ ready: true });
+  picture({ coming: false });
   assert.deepEqual(seen, ['render', null], 'it goes in the same picture');
 });
 
@@ -55,7 +55,7 @@ test('a level that comes within the second needs no word, and the time on the wa
   for (let t = -0.5; t < -0.03; t += 0.02) { picture({ t }); pass(300); }
   picture({ t: 0 });
   pass(AFTER - 50);
-  picture({ ready: true });
+  picture({ coming: false });
   pass(5000);
   assert.deepEqual(seen, []);
 });
@@ -106,7 +106,7 @@ test('whatever ends the wait also ends the look at the scroll that follows it', 
   picture();
   held = true;
   pass(AFTER + 50);
-  picture({ ready: true });
+  picture({ coming: false });
   held = false;
   pass(3000);
   assert.deepEqual(seen, []);
@@ -116,13 +116,13 @@ test('once there it stays half a second, unless the visitor goes on to another s
   const { seen, picture } = page();
   picture();
   pass(AFTER + 100);
-  picture({ ready: true });
+  picture({ coming: false });
   assert.deepEqual(seen, ['render']);
   pass(LEAST - 110);
   assert.deepEqual(seen, ['render']);
   pass(10);
   assert.deepEqual(seen, ['render', null], 'it goes by itself, no other picture may come');
-  picture({ stop: 3, ready: false });
+  picture({ stop: 3, coming: true });
   pass(AFTER + 100);
   picture({ stop: 4 });
   assert.deepEqual(seen, ['render', null, 'render', null]);
@@ -132,18 +132,18 @@ test('what is needed again before it has gone does not make it blink', () => {
   const { seen, picture } = page();
   picture();
   pass(AFTER + 100);
-  picture({ ready: true });
+  picture({ coming: false });
   pass(100);
-  picture({ mode: 'mesh' });
+  picture({ mode: 'mesh', coming: true });
   pass(5000);
   assert.deepEqual(seen, ['render', 'mesh']);
 });
 
 test('another way of drawing has a second of its own from the click, and is there once it is shown', () => {
   const { seen, picture } = page();
-  picture({ ready: true });
+  picture({ coming: false });
   pass(5000);
-  picture({ mode: 'mesh' });
+  picture({ mode: 'mesh', coming: true });
   pass(600);
   picture({ mode: 'drawing' });
   pass(AFTER - 10);
@@ -151,16 +151,33 @@ test('another way of drawing has a second of its own from the click, and is ther
   pass(10);
   assert.deepEqual(seen, ['drawing']);
   pass(1000);
-  picture({ shown: 'drawing' });
+  picture({ coming: false });
   assert.deepEqual(seen, ['drawing', null]);
-  // A level that comes but whose lines do not yet: the still stands in for them, and it goes on waiting.
-  picture({ stop: 3, ready: false, mode: 'mesh', shown: 'render' });
-  pass(2000);
-  picture({ ready: true });
-  pass(2000);
-  assert.deepEqual(seen, ['drawing', null, 'mesh']);
-  picture({ shown: 'mesh' });
-  assert.equal(seen.at(-1), null);
+});
+
+test('a flight ends it at once, and whatever was about to be said at the stop it leaves', () => {
+  const { seen, heard, picture } = page();
+  picture();
+  pass(AFTER + 100);
+  picture({ flying: true, t: 0.001 });
+  assert.deepEqual(seen, ['render', null], 'not half a second later');
+  for (let i = 0; i < 20; i += 1) { pass(100); picture({ t: 0.001 }); }
+  assert.deepEqual([seen, heard], [['render', null], ['render']]);
+  picture({ flying: false });
+  pass(AFTER);
+  assert.deepEqual(seen, ['render', null, 'render'], 'a new second begins where it ends');
+});
+
+test('what the world has known since the last picture counts when the second is over', () => {
+  // A flight, another stop, or a level that is there by then: the next picture may still be a long way off.
+  for (const change of [{ flying: true }, { stop: 3 }, { coming: false }, { mode: 'mesh' }] satisfies Partial<Waiting>[]) {
+    const { at, seen, heard, picture } = page();
+    picture();
+    pass(900);
+    Object.assign(at, change);
+    pass(3000);
+    assert.deepEqual([seen, heard], [[], []], JSON.stringify(change));
+  }
 });
 
 test('a click while it is there changes the word at once', () => {
@@ -175,10 +192,10 @@ test('nothing says for ever that something is coming: not for a lost level, unti
   const { seen, picture, coming } = page();
   picture();
   pass(3000);
-  picture({ lost: true });
+  picture({ coming: false });
   pass(30_000);
   assert.deepEqual(seen, ['render', null]);
-  picture({ lost: false });
+  picture({ coming: true });
   pass(AFTER);
   assert.deepEqual(seen, ['render', null, 'render']);
   coming.end();
@@ -194,8 +211,8 @@ test('it is read out once for each stop', () => {
   picture();
   pass(3000);
   picture({ mode: 'mesh' });
-  picture({ lost: true });
-  picture({ lost: false });
+  picture({ coming: false });
+  picture({ coming: true });
   pass(3000);
   picture({ stop: 3, mode: 'render' });
   pass(3000);

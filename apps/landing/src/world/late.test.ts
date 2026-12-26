@@ -123,14 +123,14 @@ test('a stop whose level could not be had says so in the last picture, until the
   const { canvas, renderer, frame } = testPage();
   slow(renderer, (name) => name === id);
   const told: string[] = [];
-  const engine = new Engine(canvas, renderer, { start: 2, quality: 'high', onFrame: ({ ready, lost }) => told.push(`${ready ? 'ready' : 'not ready'}${lost ? ', lost' : ''}`) });
+  const engine = new Engine(canvas, renderer, { start: 2, quality: 'high', onFrame: ({ ready, coming }) => told.push(`${ready ? 'ready' : 'not ready'}${coming ? ', coming' : ''}`) });
   await pass(frame, 5000);
-  assert.equal(told.at(-1), 'not ready');
+  assert.equal(told.at(-1), 'not ready, coming');
   await pass(frame, 75_000);
-  assert.equal(told.at(-1), 'not ready, lost');
+  assert.equal(told.at(-1), 'not ready');
   dispatchEvent(new Event('online'));
   await pass(frame, 5000);
-  assert.equal(told.at(-1), 'not ready');
+  assert.equal(told.at(-1), 'not ready, coming');
   engine.dispose();
   await pass(frame, 500);
 });

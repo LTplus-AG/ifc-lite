@@ -24,8 +24,13 @@ export interface WorldState {
   luminance: number;
   /** False while the nearest stop is still a plate or a stand-in for the live level. */
   ready: boolean;
-  /** The level of the nearest stop could not be had. Its still stays, until the network is back or the visitor comes by again. */
-  lost: boolean;
+  /**
+   * What was chosen is not on screen yet at the nearest stop: the level is missing, or can only be drawn in another way.
+   * It will be, though: false for a level that could not be had, until it is tried again.
+   */
+  coming: boolean;
+  /** On the way to a stop by itself, not by the visitor's hand. */
+  flying: boolean;
   /** Share of the first stop's files that have arrived, 0 to 1. For the opening only. */
   progress: number;
   /** The finished still has replaced the live picture. */
@@ -37,6 +42,8 @@ export interface WorldState {
    * nor where the still of a level stands in: that is a photograph. It stays, as `ink` does, where nothing new is drawn.
    */
   shown: Mode;
+  /** The stop whose level itself, and not a still of it, the last picture shows as the nearest. Null where there is none. */
+  live: number | null;
   quality: Quality;
 }
 

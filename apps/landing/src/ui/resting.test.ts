@@ -16,8 +16,8 @@ test('the first figure at every stop is the one the world shows once it is there
     Object.assign(globalThis, { innerWidth: width, innerHeight: height });
     STOPS.forEach(({ id }, stop) => {
       const live = opening(stop, 'high');
-      tell(live, { layer: () => null, isReal: () => true, isLost: () => false, progress: () => 1 },
-        { p: stop, aspect: width / height, height, laps: 0, mode: 'render', refine: 0, start: stop });
+      tell(live, { isReal: () => true, isLost: () => false, progress: () => 1 },
+        { p: stop, aspect: width / height, height, laps: 0, mode: 'render', flying: false, refine: 0, start: stop });
       const first = resting(stop);
       assert.ok(Math.abs(first.metresPerPixel / live.metresPerPixel - 1) < 1e-9, `${id} at ${width}: ${first.metresPerPixel}, live ${live.metresPerPixel}`);
       assert.ok(Math.abs(first.scaleDenominator / live.scaleDenominator - 1) < 1e-9, `${id} at ${width}`);

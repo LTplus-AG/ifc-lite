@@ -15,9 +15,11 @@ const STEP = 0.02;
 /** The same in screens the page was scrolled. */
 const SCROLL = 0.05;
 
-export type Waiting = Pick<WorldState, 'stop' | 't' | 'ready' | 'lost' | 'mode' | 'shown'>;
+export type Waiting = Pick<WorldState, 'stop' | 't' | 'mode' | 'coming' | 'flying'>;
 
 export class Coming {
+  /** What the world told last. It is the same object every time, so it is also up to date when no picture came with it. */
+  private world: Readonly<Waiting> | null = null;
   private stop = -1;
   /** Where the visitor was when the time began. */
   private from = 0;
@@ -37,11 +39,14 @@ export class Coming {
   constructor(private readonly show: (mode: Mode | null) => void, private readonly say: (mode: Mode) => void, private readonly scrolled: () => number) {}
 
   /** With every picture. None may come for a long time, so whatever has to happen in between has a timer. */
-  frame({ stop, t, ready, lost, mode, shown }: Waiting): void {
-    // It belongs to the sheet it was said of.
-    if (stop !== this.stop) this.end();
+  frame(world: Readonly<Waiting>): void {
+    this.world = world;
+    const { stop, t, mode, coming, flying } = world;
+    // It belongs to the sheet it was said of, and to a visitor who stands still there.
+    if (stop !== this.stop || flying) this.end();
     this.stop = stop;
-    if (lost || (ready && mode === shown)) {
+    if (flying) return;
+    if (!coming) {
       this.over();
       return;
     }
@@ -54,19 +59,19 @@ export class Coming {
       this.stopTimer();
       if (!same) this.show(mode);
     } else if (moves || !same || this.timer === undefined) {
-      this.begin(mode);
+      this.begin();
     }
   }
 
-  private begin(mode: Mode): void {
+  private begin(): void {
     this.stopTimer();
     const from = this.scrolled();
     this.timer = setTimeout(() => {
       // While new shaders hold the page up no picture comes, and the visitor may have scrolled all the time. The browser
       // knows how far with its next frame.
       this.look = requestAnimationFrame(() => {
-        if (Math.abs(this.scrolled() - from) < SCROLL) this.appear(mode);
-        else this.begin(mode);
+        if (Math.abs(this.scrolled() - from) >= SCROLL) this.begin();
+        else this.appear();
       });
     }, AFTER);
   }
@@ -79,13 +84,16 @@ export class Coming {
     this.show(null);
   }
 
-  private appear(mode: Mode): void {
+  private appear(): void {
     this.timer = this.look = undefined;
+    const { world, stop } = this;
+    // Something else may have begun since the last picture. The next one brings news of it.
+    if (!world?.coming || world.flying || world.stop !== stop || world.mode !== this.mode) return;
     this.since = performance.now();
-    this.show(mode);
-    if (this.told.has(this.stop)) return;
-    this.told.add(this.stop);
-    this.say(mode);
+    this.show(world.mode);
+    if (this.told.has(stop)) return;
+    this.told.add(stop);
+    this.say(world.mode);
   }
 
   private over(): void {

@@ -115,7 +115,7 @@ export class Engine implements World {
         this.lost = true;
         // Everything on the GPU is gone already; let go of it while deleting is still a no-op.
         this.parts.dispose();
-        show(this.state, 'render');
+        show(this.state, { shown: 'render', live: null });
         if (this.opened) this.options.onFrame?.(this.state);
       },
       back: () => {
@@ -165,8 +165,7 @@ export class Engine implements World {
     const dt = Math.min(this.gap > 120 ? 0.4 : 0.05, gap / 1000);
     const moved = this.move(now, dt);
     const { streamer, plates } = this.parts;
-    const p = this.position;
-    const goal = this.flight?.goal ?? null;
+    const [p, goal] = [this.position, this.flight?.goal ?? null];
     streamer.update(this.still ? Math.round(p) : p, this.follow.heading, goal);
     plates.aspect = this.size.width / this.size.height;
     plates.plan(p, streamer, this.flight ? 0 : this.still ? 1 : this.settle);
@@ -220,11 +219,10 @@ export class Engine implements World {
 
   /** Moves everything on by one step. Returns whether the picture changes. */
   private move(now: number, dt: number): boolean {
-    const { hand, follow, scroll } = this;
+    const { hand, follow, scroll, flight } = this;
     let busy = false;
     const [before, from] = [this.position, follow.value];
-    if (this.flight) {
-      const flight = this.flight;
+    if (flight) {
       const { p, nudge } = flight.step(dt);
       follow.jump(p);
       this.nudge = nudge;
@@ -249,8 +247,7 @@ export class Engine implements World {
     const { composer } = this.parts;
     const turned = this.modes.step(dt, this.still, (mode) => composer.lacks(this.position, mode) ? null : composer.draws(mode), (mode) => composer.lacks(this.position, mode), (mode) => composer.has(this.position, mode));
     busy ||= swaying || settle !== this.settle || refine !== this.refine || turned;
-    this.settle = settle;
-    this.refine = refine;
+    [this.settle, this.refine] = [settle, refine];
     this.time += this.still ? 0 : dt;
     // Not that of the position: it is drawn to the nearest stop, and falls back from it when the visitor goes on.
     follow.went(follow.value - from);
@@ -266,24 +263,24 @@ export class Engine implements World {
   }
 
   private tell(p: number): void {
-    const { width, height } = this.size;
+    const { size: { width, height }, laps, refine, flight, modes: { chosen: mode } } = this;
     tell(this.state, this.parts.streamer, {
-      p, height, aspect: width / height, laps: this.laps, mode: this.modes.chosen, refine: this.refine, start: this.options.start ?? 0,
+      p, height, aspect: width / height, laps, mode, refine, flying: flight !== null, start: this.options.start ?? 0,
     });
   }
 
   private draw(p: number, dt: number): void {
-    const { parts: { pipeline, composer, streamer }, size: { width, height } } = this;
+    const { parts: { pipeline, composer }, size: { width, height }, refine, time, modes: { from: modeFrom, to: modeTo, wipe } } = this;
+    const picture = pipeline.canDraw ? composer.picture(p, modeTo) : null;
     this.tell(p);
     // With nothing to show, the page keeps its poster at first and the last picture later on. A new size would wipe it.
     Object.assign(pipeline.effects, this.governor.effects);
-    if (!pipeline.canDraw || !composer.hasPicture(p, this.modes.to)) {
+    if (!picture) {
       if (this.opened) this.options.onFrame?.(this.state);
       return;
     }
     const ratio = this.governor.ratio(width, height);
     pipeline.setSize(Math.round(width * ratio), Math.round(height * ratio), ratio);
-    const { refine, time, modes: { from: modeFrom, to: modeTo, wipe } } = this;
     const view: View = {
       p, dt, time, modeFrom, modeTo, refine,
       aspect: width / height,
@@ -294,7 +291,8 @@ export class Engine implements World {
       wipe: ramp(0, 1, wipe),
     };
     pipeline.render(composer.compose(view), this.moment(p));
-    show(this.state, composer.shownAs(p, modeTo), streamer.layer(Math.round(p))?.level.look);
+    show(this.state, picture);
+    this.tell(p);
     this.pictured();
     // Only now is there a picture on the canvas: the page takes its poster away at the first call.
     this.opened = true;
@@ -341,6 +339,7 @@ export class Engine implements World {
       this.flight = new Flight(this.position, goal, resolve, lean, seconds);
       this.settle = 0;
       this.scroll?.hold(true);
+      this.tell(this.position);
       this.wake();
     });
   }

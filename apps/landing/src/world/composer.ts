@@ -13,6 +13,7 @@ import type { Plates } from './plates.js';
 import { across, poseIn, type Pose, restAt, wrap } from './route.js';
 import { aim, LevelScene } from './scene.js';
 import type { PlateView, Shot } from './shot.js';
+import type { Picture } from './state.js';
 import type { Streamer } from './streamer.js';
 
 const FADE_IN: [number, number] = [-0.7, -0.35];
@@ -129,6 +130,11 @@ export class Composer {
     return p - base >= 1 + STILL_IN[1] && plates.get(wrap(base + 1)) !== null;
   }
 
+  /** Whether the level nearest to p is in the picture when it is drawn in this mode. */
+  there(p: number, mode: Mode): boolean {
+    return this.layer(Math.round(p), { modeFrom: mode, modeTo: mode, wipe: 1 }) !== null;
+  }
+
   /**
    * How a picture at p looks when it is drawn in this mode: a photograph where a still that stands in covers more of it
    * than what is drawn below. Only for a place that has a picture.
@@ -155,6 +161,13 @@ export class Composer {
     // cannot: it has soft edges until it arrives, and with nothing under them the picture would go black.
     const next = levels[1];
     return next ? 1 - within(next.level.fade?.veil ? STILL_OUT_LATE : STILL_OUT, f) : 1;
+  }
+
+  /** What a picture at p shows when it is drawn in this mode, or null where there is nothing to show. */
+  picture(p: number, mode: Mode): Picture | null {
+    if (!this.hasPicture(p, mode)) return null;
+    const near = Math.round(p);
+    return { shown: this.shownAs(p, mode), live: this.there(p, mode) ? wrap(near) : null, ink: this.streamer.layer(near)?.level.look.ink };
   }
 
   compose(asked: View): Shot {

@@ -431,6 +431,28 @@ test('CLI --decide reads live PR labels so ci:full applied right after PR open t
       });
       assert.equal(res.code, 0, res.stderr);
       assert.equal(res.outputs.lane, 'full', `expected live ${FULL_LABEL} to force full lane, got ${JSON.stringify(res.outputs)}`);
+      assert.doesNotMatch(res.stdout, /::warning::/);
+      assert.match(res.stdout, /the PR carries `ci:full`/); // @source-text-assertion-ok subject is the CLI's logged decision line, not a source file
+    },
+  );
+});
+
+test('CLI --decide keeps the fast lane when a successful live PR label lookup returns no ci:full', { skip: process.platform === 'win32' }, () => {
+  withFakeGh(
+    'console.log(JSON.stringify({ labels: [] }));',
+    (pathWithGh) => {
+      const res = cli(['--decide'], {
+        PATH: pathWithGh,
+        GITHUB_EVENT_NAME: 'pull_request',
+        CI_PR_LANE: 'fast',
+        PR_LABELS: labels(),
+        GITHUB_REPOSITORY: 'LTplus-AG/ifc-lite',
+        PR_NUMBER: '15362',
+        GH_TOKEN: 'test-token',
+      });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(res.outputs.lane, 'fast', `expected empty live labels to stay on fast lane, got ${JSON.stringify(res.outputs)}`);
+      assert.doesNotMatch(res.stdout, /::warning::/);
     },
   );
 });
@@ -451,6 +473,32 @@ test('CLI --decide FAILS CLOSED to full lanes with a warning when live PR label 
       assert.equal(res.code, 0, res.stderr);
       assert.equal(res.outputs.lane, 'full');
       assert.match(res.stdout, /::warning::could not read live PR labels/); // @source-text-assertion-ok subject is the CLI's emitted annotation, not a source file
+      assert.match(res.stdout, /live PR labels unreadable, full lanes/); // @source-text-assertion-ok subject is the CLI's logged decision reason, not a source file
+    },
+  );
+});
+
+test('CLI --decide bounds a hanging live PR label lookup and falls back to full lanes', { skip: process.platform === 'win32' }, () => {
+  withFakeGh(
+    'setTimeout(() => {}, 10_000);',
+    (pathWithGh) => {
+      const started = Date.now();
+      const res = cli(['--decide'], {
+        PATH: pathWithGh,
+        GITHUB_EVENT_NAME: 'pull_request',
+        CI_PR_LANE: 'fast',
+        PR_LABELS: labels(),
+        GITHUB_REPOSITORY: 'LTplus-AG/ifc-lite',
+        PR_NUMBER: '15362',
+        GH_TOKEN: 'test-token',
+        CI_PR_LANE_LIVE_TIMEOUT_MS: '150',
+      });
+      const elapsedMs = Date.now() - started;
+      assert.ok(elapsedMs < 5_000, `expected bounded lookup timeout, took ${elapsedMs}ms`);
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(res.outputs.lane, 'full');
+      assert.match(res.stdout, /::warning::could not read live PR labels/); // @source-text-assertion-ok subject is the CLI's emitted annotation, not a source file
+      assert.match(res.stdout, /live PR labels unreadable, full lanes/); // @source-text-assertion-ok subject is the CLI's logged decision reason, not a source file
     },
   );
 });

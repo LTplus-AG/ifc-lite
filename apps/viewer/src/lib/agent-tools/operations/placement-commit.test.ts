@@ -90,7 +90,12 @@ for (const [name, { reason, during, left }] of Object.entries(MEANWHILE)) {
     const read = holdReads(MODEL), call = new AbortController();
     let granted = true;
     const turning = turn({ signal: call.signal, canEdit: () => granted });
-    while (read.reads === 0) await pause(1);
+    // Without a read there is nothing to wait for: fail then, rather than wait for ever.
+    let answered = false;
+    const settled = () => { answered = true; }, deadline = Date.now() + 10_000;
+    void turning.then(settled, settled);
+    while (read.reads === 0 && !answered && Date.now() < deadline) await pause(1);
+    assert.ok(read.reads > 0, 'the shapes are read before the call answers');
     during({ cancel: () => call.abort(), revoke: () => { granted = false; } });
     if (reason === 'CANCELLED') assert.ok(await Promise.race([turning, pause(300)]), 'a cancelled call answers without the shapes');
     read.release();

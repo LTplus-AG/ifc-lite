@@ -28,7 +28,7 @@ pub(crate) fn schema_family(content: &[u8]) -> &'static str {
         .as_str()
 }
 
-fn row(upper: &str) -> Option<&'static SlotRow> {
+pub(super) fn row(upper: &str) -> Option<&'static SlotRow> {
     SLOT_ROWS.binary_search_by(|r| r.0.cmp(upper)).ok().map(|i| &SLOT_ROWS[i])
 }
 
@@ -72,13 +72,13 @@ pub(crate) fn schema_names(upper: &str, schema: &str) -> &'static [&'static str]
     }
 }
 
-fn has(mask: u64, index: usize) -> bool {
+pub(super) fn has(mask: u64, index: usize) -> bool {
     index < 64 && mask & (1 << index) != 0
 }
 
 /// The column of `schema` in `SlotMasks`; anything but IFC2X3 and IFC4X3 reads
 /// the IFC4 one, as `getSlotTypes` and `toDataSchemaVersion` do.
-fn mask_column(schema: &str) -> usize {
+pub(super) fn mask_column(schema: &str) -> usize {
     match schema {
         "IFC2X3" => 0,
         "IFC4X3" => 2,
@@ -221,20 +221,11 @@ pub(crate) fn named_attribute(
     reason: &mut Option<String>,
 ) -> Result<Option<String>, super::values::Unwritable> {
     // Aggregate shape takes precedence over scalar and SELECT formatting (#15337).
-    let column = mask_column(to.schema);
-    if let Some((_, _, masks)) = row(upper).filter(|r| has(r.2.aggregates[column], index)) {
-        let points = upper == "IFCOFFSETCURVEBYDISTANCES" && index == 1;
-        if !points && has(masks.ref_lists[column], index) {
-            let written = super::ref_lists::ref_list_slot(value);
-            if written.is_none() { *reason = Some(super::ref_lists::invalid_ref_list(value)); }
-            return Ok(written);
-        }
-        *reason = Some(if (points || has(masks.reals[column], index)) && !super::jsval::js_to_number(&Value::from(value.trim())).is_finite() {
-            not_a_number(value, true)
-        } else {
-            format!("{} is not a STEP list; use a positional array", Value::from(value))
-        });
-        return Ok(None);
+    if let Some(result) = super::ref_lists::named_list(upper, index, to.schema, value) {
+        return match result {
+            Ok(token) => Ok(Some(token)),
+            Err(message) => { *reason = Some(message); Ok(None) }
+        };
     }
     if is_enum_slot(upper, index, to.schema) {
         return Ok(Some(enum_token(value)));

@@ -13,7 +13,7 @@
 import type { NoteWhole } from './rounded-records.js';
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getAggregateSlots, getEnumTypedSlots, getRefListTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
+import { getAggregateSlots, getEnumTypedSlots, getNonemptyListSlots, getOptionalListSlots, getRefListTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
 import { getWholeTypedSlots, isLiteralMarker, isTypedMarker, notANumberReason, typeRegistry } from './attribute-real-slots.js';
 import { serializeNamedSelectSlot, serializeQualifiedSelectSlot } from './select-qualification.js';
 import {
@@ -45,7 +45,6 @@ function normalizeStepRef(token: string): string | null {
 
 function serializeRefListSlot(value: string): string | null {
   const trimmed = value.trim();
-  if (trimmed === '' || trimmed === '$') return '$';
   if (trimmed === '*') return '*';
   const single = normalizeStepRef(trimmed);
   if (single !== null) return `(${single})`;
@@ -104,8 +103,18 @@ export function serializeNamedAttribute(
   // unambiguous spelling here. Other lists need a positional array (#15337).
   if (getAggregateSlots(entityType, schemaVersion).has(index)) {
     const points = entityType.toUpperCase() === 'IFCOFFSETCURVEBYDISTANCES' && index === 1;
+    const trimmed = value.trim();
+    if (trimmed === '' || trimmed === '$') {
+      if (getOptionalListSlots(entityType, schemaVersion).has(index)) return '$';
+      onReason?.(`${JSON.stringify(value)} cannot clear a required list`);
+      return null;
+    }
     if (!points && getRefListTypedSlots(entityType, schemaVersion).has(index)) {
       const token = serializeRefListSlot(value);
+      if (token === '()' && getNonemptyListSlots(entityType, schemaVersion).has(index)) {
+        onReason?.(`${JSON.stringify(value)} is empty and this list requires entries`);
+        return null;
+      }
       if (token === null) onReason?.(invalidRefList(value));
       return token;
     }

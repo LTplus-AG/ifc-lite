@@ -24,6 +24,7 @@ import type { FederatedModel } from '@/store';
 import type { UseTranslationResult } from '@/i18n/useTranslation';
 import { exportableModels } from '@/lib/export/capture-export';
 import { stepSkipReason, type StepSkipReason } from './export-model-selection';
+import { hostedWarnings } from '@/lib/collab/room-hosted';
 import { omittedPlacementsWarning } from '@/lib/collab/placement-into-file';
 import { roomMergeInput } from '@/lib/collab/room-merged-export';
 import type { RoomStepExportSource } from '@/lib/collab/room-step-export';
@@ -98,7 +99,7 @@ export function buildMergeInputs(
       roomView, applyMutations: options.applyMutations, georefMutations: options.georefMutations.get(model.id),
     });
     if (portable) portableByModel.set(model.id, portable);
-    if (options.applyMutations) warnings.push(...omittedPlacementsWarning(portable?.omittedPlacements));
+    if (options.applyMutations) warnings.push(...hostedWarnings(dataStore), ...omittedPlacementsWarning(portable?.omittedPlacements));
     inputs.push(input);
   }
   return { inputs, portableByModel, skipped, warnings };

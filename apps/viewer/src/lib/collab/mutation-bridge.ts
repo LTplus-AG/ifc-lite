@@ -28,6 +28,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
+import { RoomHosts } from './room-hosted';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomSlotValue } from './entity-reference-wire';
@@ -279,16 +280,16 @@ export function attachRemoteApply(
   const entities = session.doc.getMap('entities');
   type DeepObserver = Parameters<typeof entities.observeDeep>[0];
 
+  const hosts = new RoomHosts(entities);
   const observer: DeepObserver = (events, txn) => {
-    if (txn.local) return; // ignore our own writes (seed + outbound mirror)
-    for (const ev of events.length > 1 ? [...events.filter((e) => e.path.length === 0), ...events.filter((e) => e.path.length > 0)] : events) {
-      const path = ev.path;
-      // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
-      if (path.length === 0) {
+    const root = events.find(event => !event.path.length);
+    if (root || events.some(event => event.path[1] === 'attributes' &&
+      ['bsi::ifc::prop::Representation', 'bsi::ifc::prop::ObjectPlacement', 'bsi::ifc::class'].some(key => event.changes.keys.has(key)))) {
+        const changes = hosts.changes(root?.changes.keys ?? new Map(), txn.local, resolve, handlers.onRejectedWrite);
         const fill: Array<[string, () => void, { modelId: string; store: IfcDataStore }]> = [];
         const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
         const skipped = new Set<string>();
-        for (const [entityPath, change] of ev.changes.keys) {
+        for (const [entityPath, change] of changes) {
           const hit = resolve(entityPath);
           if (!hit) continue;
           if (change.action === 'add' && handlers.onEntityCreate) {
@@ -310,8 +311,10 @@ export function attachRemoteApply(
           attemptNewElement(handlers, entityPath, () => { write(); created.push([entityPath, hit]); });
         }
         applyCreatedEntityData(entities, created, handlers, skipped);
-        continue;
-      }
+    }
+    if (txn.local) return;
+    for (const ev of events) {
+      const path = ev.path;
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;
       if (!entityPath) continue;
       const hit = resolve(entityPath);

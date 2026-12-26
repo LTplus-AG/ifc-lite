@@ -311,7 +311,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     return true;
   },
 
-  mirrorEntityCreate: (modelId, entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId) => {
+  mirrorEntityCreate: (modelId, entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId, host) => {
     const session = get().collabSession;
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
@@ -325,7 +325,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     runMirrorEntityCreate({
       session, store, attempt, apis, getRuntime: () => collabSessionRuntime,
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
-      entityId, ifcType, guid, mesh, point: collabSessionRuntime?.placementPoints(get(), modelId)(entityId) ?? null, initialAttributes, sourceExpressId,
+      entityId, ifcType, guid, mesh, point: collabSessionRuntime?.placementPoints(get(), modelId)(entityId) ?? null, initialAttributes, sourceExpressId, host,
     });
     if (pathForEntity(store, entityId)) took(get, modelId, store, entityId, { kind: 'record' });
   },

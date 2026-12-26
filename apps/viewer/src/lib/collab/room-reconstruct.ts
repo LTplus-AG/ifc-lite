@@ -43,6 +43,7 @@ import { droppedEditsNotice } from './dropped-edits-notice';
 import { collabNotice, isRoomNoticeError } from './collab-notices';
 import { createCoalescingRunner } from './coalescing-runner';
 import { createRoomFollower } from './room-follow';
+import { RoomHosts, hostedWarnings } from './room-hosted';
 import { snapshotForRecipient } from './room-property-snapshot';
 /** The slice of the collab runtime the reconstruct needs. */
 export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
@@ -148,9 +149,14 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   /** One slot's snapshot as a model of its own, not yet registered. Null once the room is left. */
   const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<{ payload: ViewerModelPayload; helperClasses: Map<number, string> } | null> => {
     const shown = pathsOf(slot);
-    const { filtered, helpers } = splitSharedHelperNodes(slot, snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify));
+    const hosts = new RoomHosts(session.doc.getMap('entities')), { held } = hosts.refresh();
+    const snapshot = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify);
+    const { filtered, helpers } = splitSharedHelperNodes(slot, held.size
+      ? { ...snapshot, data: snapshot.data.filter(node => !held.has(node.path)) } : snapshot);
     const payload = await deps.parseIfcx(new TextEncoder().encode(JSON.stringify(filtered)).buffer as ArrayBuffer, ids.known);
     if (!live()) return null;
+    hosts.remember(payload.dataStore, path => pathInRoomSlot(slot, path));
+    for (const message of hostedWarnings(payload.dataStore)) deps.notify(message);
     const helperClasses = attachSharedHelperIds(helpers, ids.known, payload.pathToId, payload.idToPath);
     if (slot.stepSourceBlobHash && payload.pathToId) {
       const key = `${slot.slotId}:${slot.stepSourceBlobHash}`;

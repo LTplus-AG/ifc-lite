@@ -265,6 +265,7 @@ export interface CollabSlice {
     ifcType: string,
     guid: string | null,
     mesh: MeshData | null, initialAttributes?: Record<string, unknown>, sourceExpressId?: number,
+    host?: import('@/lib/collab/room-hosted').WallDependency,
   ) => void;
   /**
    * Mirror a geometry change by replacing the entity's room geometry with its

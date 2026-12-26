@@ -83,6 +83,7 @@ export function runMirrorEntityCreate(params: {
   point?: Vec3 | null;
   initialAttributes?: Record<string, unknown>;
   sourceExpressId?: number;
+  host?: import('@/lib/collab/room-hosted').WallDependency;
 }): void {
   const {
     session, store, attempt, apis, getRuntime, setGeometryNotice,
@@ -104,7 +105,7 @@ export function runMirrorEntityCreate(params: {
       ifcClass,
       attributes: { 'bsi::ifc::class': { code: ifcClass }, ...initialAttributes },
       ...(sourceExpressId === undefined
-        ? store.sharedFile ? { meta: { 'ifc-lite::stepRecord': 1 } } : {}
+        ? store.sharedFile ? { meta: { 'ifc-lite::stepRecord': 1, 'ifc-lite::wallHost': params.host } } : {}
         : { meta: { 'ifc-lite::sourceExpressId': sourceExpressId } }),
     }));
   } catch (error) {

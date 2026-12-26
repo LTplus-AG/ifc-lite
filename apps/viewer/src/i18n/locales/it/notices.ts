@@ -91,7 +91,7 @@ export const noticesIt = {
   'notices.edit.planeSection': 'I piani di lavoro su una sezione non sono ancora supportati.',
   'notices.edit.reopenForGeometry': 'Riaprire questo file IFC con la modalità di modifica attiva per caricare una geometria modificabile.',
   'notices.edit.hostedSchema': 'Aperture, porte e finestre sono possibili solo nei modelli IFC2X3, IFC4 e IFC4X3',
-  'notices.edit.hostedJoinedRoom': 'Chi si è unito a una stanza non può ancora inserire aperture, porte o finestre. Può inserirle chi ha condiviso il file.',
+  'notices.edit.hostedMissingWall': '«{name}» è ancora nella stanza, ma la parete è stata modificata o eliminata. L’elemento resta nascosto ed escluso dall’esportazione finché la parete non viene ripristinata.',
   'notices.edit.sharedWithoutRecords': 'A questo modello condiviso mancano i dati del file necessari per aggiungere elementi su questo piano. Chi lo ha condiviso deve condividerlo di nuovo in una nuova stanza prima che sia possibile aggiungere elementi qui.',
   'notices.edit.sharedFileRecordsUnusable': 'Le persone che si sono unite non possono aggiungere elementi su questo piano perché i dati di posizionamento o di contesto del file condiviso non sono leggibili o superano il limite di condivisione. Correggi il file sorgente prima di condividerlo di nuovo.',
   'notices.edit.placementChain': 'Il posizionamento dell’entità non è una semplice catena IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',

@@ -75,7 +75,8 @@ export function readPropertiesForEntity(
     // A deletion by name is one of the ordinary sets: a read-only one stays (#14924, #14963).
     const deleted = ctx.deletedPsets.has(`${entityId}:${pset.name}`);
     if (deleted && !isReadOnly('property', pset)) continue;
-    if (!deleted) seenPsets.add(pset.name);
+    // Only an ordinary set can take the overlay rows of a namesake (#14977).
+    if (!deleted && !pset.predefined) seenPsets.add(pset.name);
 
     const mutatedProperties = mutatedMembersForInstance<PropertySet, Property, PropertyMutation, Property>(
       entityId, pset, pset.properties, claims, ctx.propertyMutations, ctx.propertyKeysByEntity.get(entityId),
@@ -347,7 +348,7 @@ export function createPropertySetOverlay(
 
   const mutation: Mutation = {
     id: generateMutationId(),
-    type: 'CREATE_PROPERTY_SET',
+    type: 'CREATE_PROPERTY_SET', ...(besidePredefined && { besidePredefined: true as const }),
     ...(rename && { propertyRename: true }), ...(!ctx.hasPropertyBase() && !besidePredefined && { blind: true as const }),
     timestamp: Date.now(),
     modelId: ctx.modelId,

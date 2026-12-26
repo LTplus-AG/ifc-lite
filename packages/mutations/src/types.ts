@@ -48,7 +48,7 @@ export interface Mutation {
   /** Property set or quantity set name */
   psetName?: string;
   setGlobalId?: string; // Restricts a set deletion to this source GlobalId (#13829).
-  besidePredefined?: true; // This set deletion keeps a predefined set of the name, also when replayed (#14924).
+  besidePredefined?: true; // This set edit keeps a predefined set of the name, also when replayed (#14924).
   setExpressId?: number; // Native record pinned at detachment.
   /** Property or quantity name */
   propName?: string;

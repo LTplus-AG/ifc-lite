@@ -339,7 +339,7 @@ export function applyMutationsBatch(
           const { entityId, psetName, newValue } = mutation;
           const recorded = target.restoreSetOverlay ? recordedSetOverlay(mutation, 'property') : null;
           replaySetOverlay(target, mutation, recorded,
-            () => target.createPropertySet(entityId, psetName, propertyRows(newValue, psetName), recorded?.after.created === null));
+            () => target.createPropertySet(entityId, psetName, propertyRows(newValue, psetName), mutation.besidePredefined === true || recorded?.after.created === null));
         }
         break;
 

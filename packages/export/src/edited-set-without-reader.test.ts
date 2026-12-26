@@ -691,6 +691,28 @@ describe('an edited property set of a view without a property reader (#14977)', 
     await expect(new ParquetExporter(store, undefined, dupView).exportTable('properties')).rejects.toThrow(/has a set "Pset_Dup"/);
   });
 
+  for (const owner of [TYPE, DOOR]) {
+    it(`keeps both Lining sets on #${owner} after restoring and editing another set before loading (#14977)`, async () => {
+      const store = await parse(owner === TYPE ? SOURCE : SOURCE.replace(
+        '#41=IFCRELDEFINESBYTYPE(',
+        `#42=IFCRELDEFINESBYPROPERTIES('${guid(42)}',$,$,$,(#40),#34);\n#41=IFCRELDEFINESBYTYPE(`,
+      ));
+      const hash = { sourceContentHash: 'a'.repeat(64) };
+      const original = makeView(store, 'reader');
+      original.createPropertySet(owner, 'Lining', [{ name: 'B', value: 'b', type: PropertyValueType.Label }], true);
+      const view = makeView(store, 'none');
+      restoreOverlay(view, snapshotOverlay(original, hash), hash);
+      view.setProperty(owner, 'Other', 'C', 'c');
+      view.setOnDemandExtractor((id, current = view, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
+      const sets = extractPropertiesOnDemand(await parse(step(store, view)), owner);
+      expect(sets).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'Lining', predefined: true, properties: expect.arrayContaining([expect.objectContaining({ name: 'LiningDepth', value: 50 })]) }),
+        expect.objectContaining({ name: 'Lining', properties: [expect.objectContaining({ name: 'B', value: 'b' })] }),
+        expect.objectContaining({ name: 'Other', properties: [expect.objectContaining({ name: 'C', value: 'c' })] }),
+      ]));
+    });
+  }
+
   it('still refuses blind renames and predefined-set edits when a reader is attached later (#14977)', async () => {
     const store = await parse(), hash = { sourceContentHash: 'a'.repeat(64) };
     const attach = (v: MutablePropertyView) => v.setOnDemandExtractor((id, current = v, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
@@ -835,21 +857,7 @@ describe('an edited property set of a view without a property reader (#14977)', 
     attach(partialDupDetach);
     expect(() => step(store, partialDupDetach)).toThrow(/rename of "Pset_Dup\.D2".*type and unit/);
 
-    // 5. Reader-made besidePredefined set restored before attaching the reader is NOT falsely refused.
-    const beside = makeView(store, 'reader');
-    beside.createPropertySet(TYPE, 'Lining', [{ name: 'B', value: 'b', type: PropertyValueType.Label }], true);
-    const besideSnap = snapshotOverlay(beside, hash);
-    const besideRestored = new MutablePropertyView(null, 'm');
-    restoreOverlay(besideRestored, besideSnap, hash);
-    besideRestored.setProperty(TYPE, 'Other', 'C', 'c');
-    attach(besideRestored);
-    expect(() => besideRestored.refuseBlindEdits(
-      TYPE,
-      () => extractPropertiesOnDemand(store, TYPE, besideRestored).map(s => ({ ...s, globalId: s.globalId ?? '' })),
-      () => ['Lining'],
-    )).not.toThrow();
-
-    // 6. Control: blind rename of a purely in-session set (not in file), then reader attached: exports cleanly.
+    // 5. Control: blind rename of a purely in-session set (not in file), then reader attached: exports cleanly.
     const inSession = new MutablePropertyView(null, 'm');
     inSession.setProperty(WALL, 'Pset_OnlyNew', 'C', 'c', PropertyValueType.Label);
     inSession.renameProperty([WALL], { psetName: 'Pset_OnlyNew' }, { psetName: 'Pset_OnlyNew2' });

@@ -378,7 +378,7 @@ describe('Export modified IFC with schedule edits of an IFC5 model (#14804)', ()
     assert.equal(op.isError, false, op.text);
     const { result: payload } = op.structured as { result: { files: Array<{ model_id: string }>; skipped: Array<{ name: string; reason: string }>; schedule_spliced: boolean; schedule_refused: string | null } };
     assert.deepEqual(payload.files.map((file) => file.model_id), ['A']);
-    assert.deepEqual(payload.skipped, [{ name: 'B', reason: SCHEDULE_NOTE }]);
+    assert.deepEqual(payload.skipped, [{ name: 'B.ifc', reason: SCHEDULE_NOTE }]);
     assert.equal(payload.schedule_spliced, false);
     assert.equal(payload.schedule_refused, SCHEDULE_NOTE);
   });
@@ -394,7 +394,7 @@ describe('Export modified IFC with schedule edits of an IFC5 model (#14804)', ()
     await open('IFC5', 'IFC5');
     setSchedule(null);
     assert.doesNotMatch(review(), /\d/, 'no exportable change yet');
-    assert.deepEqual([...document.querySelectorAll('[data-export-dialog-shell] [title]')].map((n) => n.getAttribute('title')), ['A']);
+    assert.deepEqual([...document.querySelectorAll('[data-export-dialog-shell] [title]')].map((n) => n.getAttribute('title')), ['A.ifc']);
     assert.equal(shell().split(SCHEDULE_NOTE).length - 1, 1, 'only the first IFC5 model gets the note');
     assert.equal(confirm().disabled, true);
     const refused = await operation();
@@ -414,7 +414,7 @@ describe('Export modified IFC with schedule edits of an IFC5 model (#14804)', ()
     assert.equal(op.isError, false, op.text);
     const { result: payload } = op.structured as { result: { files: Array<{ model_id: string; changes: number }>; skipped: Array<{ name: string; reason: string }>; schedule_spliced: boolean; schedule_refused: string | null } };
     assert.deepEqual(payload.files.map((file) => [file.model_id, file.changes]), [['B', 1]]);
-    assert.deepEqual(payload.skipped, [{ name: 'A', reason: SCHEDULE_NOTE }]);
+    assert.deepEqual(payload.skipped, [{ name: 'A.ifc', reason: SCHEDULE_NOTE }]);
     assert.equal(payload.schedule_spliced, false);
     assert.equal(payload.schedule_refused, SCHEDULE_NOTE);
   });
@@ -446,7 +446,7 @@ describe('Export modified IFC with schedule edits of an IFC5 model (#14804)', ()
     // 3. Menu command hook enables modified-ifc.
     let menuCommands: ReturnType<typeof useExportCommands> | undefined;
     function MenuHarness() {
-      menuCommands = useExportCommands('file_menu');
+      menuCommands = useExportCommands('ribbon');
       return null;
     }
     render(<MenuHarness />);

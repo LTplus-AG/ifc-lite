@@ -8,7 +8,8 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import type { GeometryResult } from '@ifc-lite/geometry';
-import { IfcParser, type ScheduleExtraction } from '@ifc-lite/parser';
+import { parseIfcx } from '@ifc-lite/ifcx';
+import { buildIfcxDataStore, IfcParser, type IfcDataStore, type ScheduleExtraction } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { exportModelStep } from '@/lib/export/model-step-export';
@@ -37,12 +38,32 @@ const origin = { x: 0, y: 0, z: 0 }, point = { min: origin, max: origin };
 const noMeshes: GeometryResult = { meshes: [], totalTriangles: 0, totalVertices: 0,
   coordinateInfo: { originShift: origin, originalBounds: point, shiftedBounds: point, hasLargeCoordinates: false } };
 
-async function openWith(schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5', scheduleData: ScheduleExtraction | null, onItsOwn = false, initialChangesOnly = false): Promise<void> {
-  const ifcDataStore = { ...await parseFixtureModel(), schemaVersion };
+async function parseIfcxFixtureModel(): Promise<{ ifcDataStore: IfcDataStore; wallId: number }> {
+  const ifcxBuf = new TextEncoder().encode(JSON.stringify({
+    header: { id: 'house', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'test', timestamp: '2026-01-01T00:00:00Z' },
+    imports: [],
+    schemas: {},
+    data: [
+      { path: 'proj-1', children: { Storey: 'storey-1' }, attributes: { 'bsi::ifc::class': { code: 'IfcProject', uri: '' }, 'bsi::ifc::prop::Name': 'House' } },
+      { path: 'storey-1', children: { WallA: 'wall-a' }, attributes: { 'bsi::ifc::class': { code: 'IfcBuildingStorey', uri: '' }, 'bsi::ifc::prop::Name': 'L0' } },
+      { path: 'wall-a', attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: '' }, 'bsi::ifc::prop::Name': 'Wall A' } },
+    ],
+  })).buffer as ArrayBuffer;
+  const ifcDataStore = buildIfcxDataStore(await parseIfcx(ifcxBuf), ifcxBuf);
+  const wallId = (ifcDataStore.entityIndex.byType.get('IFCWALL') ?? [])[0];
+  assert.ok(wallId !== undefined, 'IFCX fixture wall exists');
+  return { ifcDataStore, wallId };
+}
+
+async function openWith(schemaVersion: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5', scheduleData: ScheduleExtraction | null, onItsOwn = false, initialChangesOnly = false): Promise<number> {
+  const { ifcDataStore, wallId } = schemaVersion === 'IFC5'
+    ? await parseIfcxFixtureModel()
+    : { ifcDataStore: { ...await parseFixtureModel(), schemaVersion }, wallId: FIXTURE_WALL_A };
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion, geometryResult: noMeshes }),
     dirtyModels: new Set(), scheduleData, scheduleIsEdited: false, scheduleSourceModelId: scheduleData ? 'house.ifc' : null });
   if (onItsOwn) useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore, geometryResult: noMeshes, scheduleSourceModelId: null });
   openExportDialog(render(<ExportDialog surface="ribbon" initialChangesOnly={initialChangesOnly} />), 'Export IFC');
+  return wallId;
 }
 
 afterEach(() => {
@@ -162,8 +183,8 @@ describe('export dialog with schedule changes that cannot be written', () => {
   });
 
   it('counts only the element edit and warns about schedule changes in changes-only IFCX (#14804)', async () => {
-    await openWith('IFC5', schedule, false, true);
-    act(() => { useViewerStore.getState().setProperty('house.ifc', FIXTURE_WALL_A, 'Pset_Test', 'Code', 'Edited'); });
+    const wallId = await openWith('IFC5', schedule, false, true);
+    act(() => { useViewerStore.getState().setProperty('house.ifc', wallId, 'Pset_Test', 'Code', 'Edited'); });
     await advance(10);
     assert.ok(shellText().includes(resolve('exportDialog.pendingChangesDescription', { count: 1, countDisplay: 1 })), shellText());
     assert.match(shellText(), IFCX_NOTE);
@@ -217,7 +238,7 @@ describe('export dialog with schedule changes that cannot be written', () => {
   });
 
   it('unowned schedule with two IFC5 models names only the first model in ExportDialog (#14804)', async () => {
-    const ifcDataStore = { ...await parseFixtureModel(), schemaVersion: 'IFC5' as const };
+    const { ifcDataStore } = await parseIfcxFixtureModel();
     const twoModels = [
       { ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion: 'IFC5' as const, geometryResult: noMeshes },
       { ...fixtureModel('annex.ifc', { idOffset: 1_000_000 }), ifcDataStore, schemaVersion: 'IFC5' as const, geometryResult: noMeshes },

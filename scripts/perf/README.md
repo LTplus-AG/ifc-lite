@@ -1164,6 +1164,15 @@ Open: `commitModelChanges` checks all rows again before it writes. That check is
 
 Lesson: a profile category matched by stack ("anything with zustand in the stack") counts selector evaluation inside React's render and mount together with notification fan-out. Here the selectors run by the shell's own mount were most of it. Separate the two before sizing a change: count the store writes and their subscriber callbacks (a store-update log), and read the listener loop's self time, not the category total.
 
+## Extension action and audit log at startup (#15259)
+
+**Shipped: `ActionLog.hydrate` and `AuditLog.hydrate` walk back from the newest stored row and stop at the limit.**
+Both used to copy, freeze and measure every stored row and then trim the excess one row at a time from the front of a large array, which is quadratic. Stored rows are only removed by a manual clear, so this grew with the age of the profile. The kept rows, their order, the byte size and the next sequence number are unchanged.
+
+**Tried, not shipped: reading only the newest rows from IndexedDB.** It gained much less than the change above, needed a reader of its own with a fallback for unusual keys, and changed what the pattern miner receives at startup (it gets every stored row, not only the kept ones). A reverse `openCursor` row by row was slower than one `getAll()`.
+
+**Lesson:** look at how a capped log trims itself before looking at how it is read.
+
 ## After-load jobs wait for the load window (#9915, closed)
 
 **Rejected: gating the after-load queue (snapshot write, overlay parse, source compaction, tier-1 search) on #9855's load window does not move a Holter reopen.**

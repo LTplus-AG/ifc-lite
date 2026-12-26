@@ -598,7 +598,7 @@ describe('replay unit search (#14979)', () => {
     );
   });
 
-  it('resolves early project in block 0 without probing 70,000 trailing high-ID blocks (ASTRA 2 R3 #1)', async () => {
+  it('resolves early project in block 0 without materializing 300 [19,23] brackets or 70,000 high-ID tail blocks (ASTRA 2 R3 #1, ASTRA 1 R4 #1)', async () => {
     const highIds = Array.from({ length: 1024 }, (_, i) => 1001 + i);
     const model = buildVirtualBudgetModel([
       {
@@ -609,17 +609,76 @@ describe('replay unit search (#14979)', () => {
           '#22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
         ],
       },
+      ...Array.from({ length: 300 }, () => ({ minId: 19, maxId: 23, byteLength: 64 })),
       ...Array.from({ length: 70_000 }, () => ({ minId: 1001, maxId: 2024, byteLength: 64 })),
     ]);
+    for (const order of [[20, ...highIds], [1001, 20, ...highIds.slice(1)]]) {
+      let scanned = 0;
+      let stats: { probes: number; blockedRebuilds: number; waveInspections: number } | undefined;
+      const units = await resolveReplayUnits(order, () => yieldIds([]), model.blocks, model.read, {
+        onScan: b => { scanned += b; },
+        onStats: s => { stats = s; },
+      });
+      assert.equal(units.lengthScale, 0.001);
+      assert.equal(scanned, 256);
+      assert.ok(stats && stats.probes < 100, `expected <100 probes via best-first start search, got ${stats?.probes}`);
+    }
+  });
+
+  it('decodes all unresolved project replacements in a shared trailing block after multiple oversized masked projects (ASTRA 1 R4 #2, L5)', async () => {
+    const model = buildVirtualBudgetModel([
+      { minId: 10, maxId: 10, byteLength: 5 * 1024 * 1024 },
+      { minId: 20, maxId: 20, byteLength: 5 * 1024 * 1024 },
+      {
+        minId: 9, maxId: 32, byteLength: 256,
+        lines: [
+          '#9=IFCCARTESIANPOINT((0.,0.,0.));',
+          "#30=IFCPROJECT('0000000000000000000030',$,'MM',$,$,$,$,$,#31);",
+          '#31=IFCUNITASSIGNMENT((#32));',
+          '#32=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+        ],
+      },
+      {
+        minId: 10, maxId: 20, byteLength: 256,
+        lines: [
+          "#10=IFCPERSON($,'R10',$,$,$,$,$,$);",
+          "#20=IFCPERSON($,'R20',$,$,$,$,$,$);",
+        ],
+      },
+    ]);
     let scanned = 0;
-    let stats: { probes: number; blockedRebuilds: number; waveInspections: number } | undefined;
-    const units = await resolveReplayUnits([20, ...highIds], () => yieldIds([]), model.blocks, model.read, {
+    const units = await resolveReplayUnits([10, 20, 30], () => yieldIds([]), model.blocks, model.read, {
       onScan: b => { scanned += b; },
-      onStats: s => { stats = s; },
     });
     assert.equal(units.lengthScale, 0.001);
-    assert.equal(scanned, 256);
-    assert.ok(stats && stats.probes < 100, `expected <100 probes via earliest-block + minStarts pruning, got ${stats?.probes}`);
+    assert.equal(scanned, 512);
+  });
+
+  it('does not spend descending budget on an early masked project ID before reading a live second project (L5)', async () => {
+    const model = buildVirtualBudgetModel([
+      { minId: 100, maxId: 100, byteLength: 256 }, // masked old #100=IFCPROJECT
+      {
+        minId: 20, maxId: 22, byteLength: 256,
+        lines: [
+          "#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#21);",
+          '#21=IFCUNITASSIGNMENT((#22));',
+          '#22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+        ],
+      },
+      ...Array.from({ length: 25 }, (_, i) => (
+        i === 2
+          ? { minId: 90, maxId: 110, byteLength: 3 * 1024 * 1024, lines: ["#100=IFCWALL('1',$,'W',$,$,$,$,$,$);"] }
+          : { minId: 90, maxId: 110, byteLength: 3 * 1024 * 1024 }
+      )),
+    ]);
+    for (const order of [[100, 20], [20, 100]] as const) {
+      let scanned = 0;
+      const units = await resolveReplayUnits(order, () => yieldIds([]), model.blocks, model.read, {
+        onScan: b => { scanned += b; },
+      });
+      assert.equal(units.lengthScale, 0.001, `order=${order.join(',')}`);
+      assert.equal(scanned, 512, `order=${order.join(',')} must read only b0+b1 (512 B), scanned=${scanned}`);
+    }
   });
 
   it('skips blockedBeforeProject rebuilds in descending Pass 1B with leading oversized ranges (ASTRA 2 R3 #2)', async () => {

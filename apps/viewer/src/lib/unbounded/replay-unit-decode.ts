@@ -99,18 +99,31 @@ export async function resolveReplayUnits(
     if (!set.has(id)) { set.add(id); provenMissCount++; }
   }
 
-  function blocksForBatch(sortedIds: Uint32Array, budget = probes, maxStart = Infinity): EntityBlock[] {
-    if (sortedIds.length === 0) return [];
-    const before = budget.remaining;
-    const found: EntityBlock[] = [];
+  function* iterBlocksByStart(sortedIds: Uint32Array, dir: 'asc' | 'desc'): Iterable<EntityBlock> {
+    if (sortedIds.length === 0) return;
+    const before = probes.remaining;
     try {
-      for (const block of blocks.findBlocksForSortedIds(sortedIds, budget, maxStart)) found.push(block);
+      for (const block of blocks.findBlocksByStart(sortedIds, dir, probes)) yield block;
     } catch (error) {
-      stats.probes += before - Math.max(0, budget.remaining);
       if (error instanceof RangeError) throw new ReplayUnitBudgetError(error.message);
       throw error;
+    } finally {
+      stats.probes += before - Math.max(0, probes.remaining);
     }
-    stats.probes += before - Math.max(0, budget.remaining);
+  }
+
+  function blocksForBatch(sortedIds: Uint32Array): EntityBlock[] {
+    if (sortedIds.length === 0) return [];
+    const before = probes.remaining;
+    const found: EntityBlock[] = [];
+    try {
+      for (const block of blocks.findBlocksForSortedIds(sortedIds, probes)) found.push(block);
+    } catch (error) {
+      if (error instanceof RangeError) throw new ReplayUnitBudgetError(error.message);
+      throw error;
+    } finally {
+      stats.probes += before - Math.max(0, probes.remaining);
+    }
     return found.sort((a, b) => a.start - b.start);
   }
 
@@ -183,75 +196,48 @@ export async function resolveReplayUnits(
     if (project && block.start >= project.offset) {
       if (blockedBeforeProject.size === 0) return null;
       return hasAnyLiveIdInRange(blockedBeforeSorted, block.minId, block.maxId, blockedBeforeProject)
-        ? blockedBeforeProject
+        ? unresolvedProjects
         : null;
     }
     return hasAnyLiveIdInRange(liveProjectSorted, block.minId, block.maxId, unresolvedProjects) ? unresolvedProjects : null;
   };
 
+  // Pass 1A: lazy ascending best-first scan within the near allowance, never materializing trailing subtrees past a live project.
   let usedNearPhase1 = false;
-  const scanProjectBlocks = async (candidateBlocks: readonly EntityBlock[], stopOnId?: number) => {
-    let exhaustedAscending = true;
-    for (const block of candidateBlocks) {
-      if (phase1Scanned.has(block.start)) continue;
+  let phase1ExhaustedAscending = nearReadBytes > 0;
+  let pass1AReachedProject = false;
+  if (nearReadBytes > 0 && unresolvedProjects.size > 0) {
+    for (const block of iterBlocksByStart(liveProjectSorted, 'asc')) {
       const wanted = projectWantedSetFor(block);
       if (!wanted) {
         if (project && block.start >= project.offset && blockedBeforeProject.size === 0) break;
         continue;
       }
       if (block.byteLength > maxBlockBytes) { phase1Scanned.add(block.start); oversizedProjectBlocks.push(block); continue; }
-      if (nearReadBytes <= 0 || (usedNearPhase1 && block.byteLength > nearRemaining)) { exhaustedAscending = false; break; }
+      if (usedNearPhase1 && block.byteLength > nearRemaining) { phase1ExhaustedAscending = false; break; }
       usedNearPhase1 = true;
       phase1Scanned.add(block.start);
       applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, wanted, 'near'), true);
-      if (unresolvedProjects.size === 0 || (stopOnId !== undefined && !unresolvedProjects.has(stopOnId))) return;
+      if (project) pass1AReachedProject = true;
+      if (unresolvedProjects.size === 0) break;
+      if (project && block.start + block.byteLength > project.offset && blockedBeforeProject.size === 0) break;
     }
-    // Pass 1B: descending fallback with full main budget; skips rebuilding blockedBeforeProject because every later block is earlier.
-    if (!exhaustedAscending && unresolvedProjects.size > 0 && (stopOnId === undefined || unresolvedProjects.has(stopOnId))) {
-      for (let i = candidateBlocks.length - 1; i >= 0; i--) {
-        const block = candidateBlocks[i]!;
-        if (phase1Scanned.has(block.start)) continue;
-        const wanted = projectWantedSetFor(block);
-        if (!wanted) continue;
-        if (block.byteLength > maxBlockBytes) { phase1Scanned.add(block.start); oversizedProjectBlocks.push(block); continue; }
-        phase1Scanned.add(block.start);
-        applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, wanted, 'main'), false);
-        if (unresolvedProjects.size === 0 || (stopOnId !== undefined && !unresolvedProjects.has(stopOnId))) break;
-      }
-    }
-  };
+  }
 
-  if (uniqueProjectIds.length === 1) {
-    await scanProjectBlocks(blocksForBatch(liveProjectSorted));
-  } else if (uniqueProjectIds.length > 1) {
-    // Bounded earliest-block fast path: probe up to 8 project IDs within 256 probes before batching all IDs,
-    // so an early surviving project prunes trailing high-ID blocks via `minStarts` without exhausting `probes`.
-    const fastCap = Math.min(probes.remaining, 256);
-    const fastProbes = { remaining: fastCap };
-    let fastTried = 0;
-    for (const id of uniqueProjectIds) {
-      if (!unresolvedProjects.has(id)) continue;
-      if (++fastTried > 8) break;
-      let idBlocks: EntityBlock[];
-      try { idBlocks = blocksForBatch(Uint32Array.of(id), fastProbes); } catch (error) {
-        if (error instanceof ReplayUnitBudgetError) break;
-        throw error;
-      }
-      await scanProjectBlocks(idBlocks, id);
-      if (project) break;
-    }
-    probes.remaining -= fastCap - Math.max(0, fastProbes.remaining);
-    if (probes.remaining < 0) throw new ReplayUnitBudgetError('IFC block lookup budget exceeded');
-    if (unresolvedProjects.size > 0) {
-      if (project) {
-        await scanProjectBlocks(blocksForBatch(liveProjectSorted, probes, project.offset));
-        if (oversizedProjectBlocks.length > 0 && unresolvedProjects.size > 0) {
-          refreshBlockedBeforeProject();
-          if (blockedBeforeProject.size > 0) await scanProjectBlocks(blocksForBatch(blockedBeforeSorted));
-        }
-      } else {
-        await scanProjectBlocks(blocksForBatch(liveProjectSorted));
-      }
+  // Pass 1B: lazy descending fallback with the full main budget when Pass 1A did not finish.
+  // Skips rebuilding blockedBeforeProject because descending only moves to earlier offsets.
+  if (!phase1ExhaustedAscending && unresolvedProjects.size > 0) {
+    const descIds = pass1AReachedProject ? blockedBeforeSorted : liveProjectSorted;
+    for (const block of iterBlocksByStart(descIds, 'desc')) {
+      if (phase1Scanned.has(block.start)) continue;
+      if (pass1AReachedProject && blockedBeforeProject.size === 0) break;
+      const wanted = projectWantedSetFor(block);
+      if (!wanted) continue;
+      if (block.byteLength > maxBlockBytes) { phase1Scanned.add(block.start); oversizedProjectBlocks.push(block); continue; }
+      phase1Scanned.add(block.start);
+      applyProjectFound(block.start, await scanBlock(block.start, block.byteLength, wanted, 'main'), false);
+      if (unresolvedProjects.size === 0) break;
+      if (pass1AReachedProject && blockedBeforeProject.size === 0) break;
     }
   }
 

@@ -229,18 +229,18 @@ class Line {
     return made;
   }
 
-  /** Waits until these are ready, though not for ever. Returns whether they were new to the card. */
+  /** Open until each of these is ready or given up: the driver is asked till then. Returns whether they were new to the card. */
   private async follow(job: Job, step: Step, programs: readonly object[]): Promise<boolean> {
     const begun = performance.now();
     const waits = programs.map((program) => this.wait(program));
     this.open.set(job.key, (this.open.get(job.key) ?? 0) + 1);
-    const all = Promise.all(waits.map(({ ready }) => ready)).finally(() => {
+    const all = Promise.allSettled(waits.map(({ ready }) => ready)).then((settled) => {
       const left = (this.open.get(job.key) ?? 1) - 1;
       if (left > 0) this.open.set(job.key, left);
       else this.open.delete(job.key);
       this.done += 1;
       if (performance.now() - begun > NEW) this.last = performance.now();
-    }).then(() => {
+      for (const one of settled) if (one.status === 'rejected') throw one.reason;
       if (performance.now() - begun > NEW) this.tell(job, step);
     });
     job.handed.push(all);

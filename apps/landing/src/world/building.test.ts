@@ -334,6 +334,38 @@ test('closing the page begins nothing more, and waits for what the driver has in
   assert.equal(isIdle(renderer), true);
 });
 
+test('closing waits for both shaders of a glass, also when the driver was asked about one of them long before the other', async () => {
+  const renderer = card();
+  const { compile } = renderer;
+  const programs = new Map<number, { isReady(): boolean }>();
+  let questions = 0;
+  // One shader for each side, whatever the thing: two things may share one of the two.
+  Object.assign(renderer, { compile: (object: Mesh<BufferGeometry, Material>) => {
+    const made = compile(object);
+    const { side } = object.material;
+    if (!programs.has(side)) programs.set(side, { isReady: () => { questions += 1; return false; } });
+    renderer.properties.get = () => ({ currentProgram: programs.get(side) });
+    return made;
+  } });
+  const [wall, glass] = [thing('wall'), thing('glass')];
+  Object.assign(wall.material, { side: BackSide });
+  Object.assign(glass.material, { transparent: true, side: DoubleSide });
+  const failed = [build(renderer, wall, eye, renderer.screen).catch(() => undefined)];
+  await pass(LONGEST / 2);
+  failed.push(build(renderer, glass, eye, renderer.screen).catch(() => undefined));
+  await pass(LONGEST / 2 + 1000);
+  assert.equal(isBuilding(renderer, glass), true, 'the glass counts as done while its other side is being built');
+  let over = false;
+  const end = allBuilt(renderer).then(() => { over = true; });
+  await pass(1000);
+  assert.equal(over, false, 'closed, and the driver is still asked');
+  await pass(LONGEST / 2);
+  await Promise.all([...failed, end]);
+  const before = questions;
+  await pass(2000);
+  assert.equal(questions, before);
+});
+
 test('a level that is left while one of its shaders is built stays until that one is done, then it is freed', async () => {
   const renderer = card();
   const level = { index: 4, abort: new AbortController(), scene: thing() };

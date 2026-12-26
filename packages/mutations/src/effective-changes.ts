@@ -25,7 +25,7 @@ import type {
   PropertyMutation,
   QuantityMutation,
 } from './types.js';
-import { propertyKey, quantityKey } from './types.js';
+import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
 
 /** Base-value extractor for an entity attribute — see `MutablePropertyView.setAttributeExtractor`. */
 export type AttributeExtractor = (entityId: number, attrName: string) => string | null;
@@ -209,7 +209,7 @@ function collectPropertyChanges(
       if (pset.predefined) continue;
 
       for (const prop of pset.properties) {
-        const key = propertyKey(entityId, pset.name, prop.name);
+        const key = overlayRowKey(entityId, pset.name, prop.name);
         if (!entityPropKeys.has(key)) continue;
         visited.add(key);
         const mutation = resolveMutation(snapshot.propertyMutations, key);
@@ -232,7 +232,7 @@ function collectPropertyChanges(
         changes.push(change);
       }
 
-      const psetPrefix = `${entityId}:${pset.name}:`;
+      const psetPrefix = overlayRowPrefix(entityId, pset.name);
       for (const key of entityPropKeys) {
         if (visited.has(key) || !key.startsWith(psetPrefix)) continue;
         visited.add(key);
@@ -267,7 +267,7 @@ function collectQuantityChanges(
       if (snapshot.newQsets.get(entityId)?.has(qset.name)) continue;
 
       for (const q of qset.quantities) {
-        const key = quantityKey(entityId, qset.name, q.name);
+        const key = overlayRowKey(entityId, qset.name, q.name);
         if (!entityQtyKeys.has(key)) continue;
         visited.add(key);
         const mutation = resolveMutation(snapshot.quantityMutations, key);
@@ -283,7 +283,7 @@ function collectQuantityChanges(
         });
       }
 
-      const qsetPrefix = `${entityId}:${qset.name}:`;
+      const qsetPrefix = overlayRowPrefix(entityId, qset.name);
       for (const key of entityQtyKeys) {
         if (visited.has(key) || !key.startsWith(qsetPrefix)) continue;
         visited.add(key);

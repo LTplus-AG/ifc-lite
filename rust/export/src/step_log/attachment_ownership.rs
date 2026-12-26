@@ -41,7 +41,8 @@ impl AttachmentOwnership {
 
     pub(crate) fn replace_set(&mut self, properties: Vec<Prop>) {
         self.delete_set();
-        self.enabled = true;
+        // An ordinary replacement still uses the existing source metadata path.
+        self.enabled = false;
         self.replacement = Some(properties);
     }
 

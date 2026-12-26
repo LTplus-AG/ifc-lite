@@ -28,7 +28,8 @@ export class AttachmentOwnership {
   replaceSet(row: Mutation): void {
     if (!Array.isArray(row.newValue)) return;
     this.deleteSet();
-    this.enabled = true;
+    // Without a later explicit attachment, the usual replacement inherits source metadata.
+    this.enabled = false;
     this.replacement = new Map();
     for (const raw of row.newValue as unknown[]) {
       if (typeof raw !== 'object' || raw === null || !('name' in raw) || typeof raw.name !== 'string') continue;

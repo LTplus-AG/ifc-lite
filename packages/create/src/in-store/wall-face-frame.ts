@@ -4,7 +4,7 @@
 
 import { toNativeLength, type HostAnchor } from './anchor.js';
 import { clip, FLUSH, MAX_POINTS, NOISE, profileOf, type PlanRing } from './wall-profile.js';
-import { sliceAt } from './wall-slice.js';
+import { crossesReveal, sliceAt } from './wall-slice.js';
 
 type XY = readonly [number, number];
 type Rings = readonly PlanRing[];
@@ -159,5 +159,6 @@ export function wallFaceFrame(host: HostAnchor, request: FaceRequest, retainedAx
     low = Math.min(low, band[0]);
     high = Math.max(high, band[1]);
   }
+  if (mesh?.meshes.some(shell => crossesReveal(shell, origin, u, half, low, high, sill, sill + height, tiny))) return 'outside';
   return { axis: u, offset, centre: along(origin, across(u), (low + high) / 2), thickness: high - low };
 }

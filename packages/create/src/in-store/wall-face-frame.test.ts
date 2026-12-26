@@ -62,3 +62,28 @@ it('chooses the near return of a U and follows the tangent on a curved mesh (#15
   expect(frame.thickness).toBeGreaterThan(.22);
   expect(frame.thickness).toBeLessThan(.23);
 });
+
+it('a small opening in the mesh between sample heights blocks only its own span (#15254)', async () => {
+  const c = Math.cos(.43), s = Math.sin(.43);
+  const xy = (x: number, y: number): Point => [x * c - y * s, x * s + y * c];
+  const mesh = prismMesh([xy(0, 0), xy(6, 0), xy(6, .2), xy(0, .2)], 0, 3, 'poly');
+  for (const y of [0, .2]) for (const [x, z] of [[2, .35], [3, .35], [3, .7], [2, .7]]) {
+    mesh.coords.push([...xy(x, y), z]);
+  }
+  mesh.voidsByFace = new Map([[2, [[12, 11, 10, 9]]], [4, [[13, 14, 15, 16]]]]);
+  mesh.faces.push([9, 10, 14, 13], [10, 11, 15, 14], [11, 12, 16, 15], [12, 9, 13, 16]);
+  const { store } = await meshWallSession('poly', mesh);
+  const host = resolveHostAnchor(store, 1222);
+  const frame = (x: number, Sill: number) => wallFaceFrame(host, { ...size, Sill, WallFace: { point: xy(x, 0) } });
+  expect(frame(2.5, 0)).toBe('outside');
+  expect(frame(2.5, .8)).toMatchObject({ offset: 2.5 });
+  expect(frame(4, 0)).toMatchObject({ offset: 4 });
+});
+
+it('distinguishes either face of a square mesh at the same corner (#15254)', async () => {
+  const { store } = await meshWallSession('tri', prismMesh([[0, 0], [1, 0], [1, 1], [0, 1]], 0, 3, 'tri'));
+  const host = resolveHostAnchor(store, 1222);
+  const frame = (normal: Point) => wallFaceFrame(host, { ...size, Offset: .5, WallFace: { point: [0, 0], normal } });
+  expect(frame([-1, 0])).toMatchObject({ centre: [.5, .5], thickness: 1 });
+  expect(frame([0, -1])).toBeNull(); // The usual X-aligned builder.
+});

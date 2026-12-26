@@ -85,3 +85,58 @@ export function sliceAt(mesh: WallMesh, z: number, tiny: number): PlanRing[] | n
   cache.set(z, result);
   return result;
 }
+
+const reveals = new WeakMap<WallMesh, { tiny: number; faces: number[][] }>();
+
+function horizontalFaces(mesh: WallMesh, tiny: number): number[][] {
+  const known = reveals.get(mesh);
+  if (known?.tiny === tiny) return known.faces;
+  const faces = mesh.faces.filter(face => {
+    const z = mesh.vertices[face[0]][2];
+    return face.every(id => Math.abs(mesh.vertices[id][2] - z) <= tiny);
+  });
+  reveals.set(mesh, { tiny, faces });
+  return faces;
+}
+
+/** A window already modelled into a wall can lie entirely between the three
+ * sampling planes. Check for a horizontal sill or lintel inside the proposed
+ * cut. Clip edges against the open rectangle so touching a jamb is allowed. */
+export function crossesReveal(mesh: WallMesh, origin: readonly [number, number], axis: readonly [number, number],
+  half: number, low: number, high: number, sill: number, head: number, tiny: number): boolean {
+  const { vertices } = mesh;
+  const inPlan = ([x, y]: Vec3): Point2 => {
+    const dx = x - origin[0], dy = y - origin[1];
+    return [dx * axis[0] + dy * axis[1], dy * axis[0] - dx * axis[1]];
+  };
+  const min = [-half + tiny, low + tiny], max = [half - tiny, high - tiny];
+  const hits = (a: Point2, b: Point2) => {
+    let start = 0, end = 1;
+    for (const i of [0, 1]) {
+      const d = b[i] - a[i];
+      if (d === 0) {
+        if (a[i] < min[i] || a[i] > max[i]) return false;
+        continue;
+      }
+      const near = (min[i] - a[i]) / d, far = (max[i] - a[i]) / d;
+      start = Math.max(start, Math.min(near, far));
+      end = Math.min(end, Math.max(near, far));
+    }
+    return end > start;
+  };
+  for (const face of horizontalFaces(mesh, tiny)) {
+    const z = vertices[face[0]][2];
+    if (z <= sill + tiny || z >= head - tiny) continue;
+    // A reveal may completely cover the rectangle. Count crossings from its centre too.
+    let a = inPlan(vertices[face[face.length - 1]]), inside = false;
+    const mid = (low + high) / 2;
+    for (const id of face) {
+      const b = inPlan(vertices[id]);
+      if (hits(a, b)) return true;
+      if ((a[1] > mid) !== (b[1] > mid) && a[0] + (b[0] - a[0]) * (mid - a[1]) / (b[1] - a[1]) > 0) inside = !inside;
+      a = b;
+    }
+    if (inside) return true;
+  }
+  return false;
+}

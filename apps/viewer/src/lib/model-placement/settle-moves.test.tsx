@@ -14,6 +14,7 @@ import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { reconcileModelRotations } from '@/components/viewer/useModelRotationSync';
 import { getToasts } from '@/components/ui/toast-store';
 import { resolve } from '@/i18n/registry';
+import { forgetNotices } from '@/lib/remesh/remesh-notices';
 import { WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
 import { CHAIR, SHELF, WALL, withHostedElements } from '@/test/hosted-on-wall-fixture';
 import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
@@ -68,7 +69,8 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
   });
   const halfTurn = () => { state().setModelRotation(['ifc'], { angle: Math.PI, pivot: [0, 0, 0] }); reconcileModelRotations(state()); };
 
-  it('warns when draining a wall move leaves a carried colour-merged shelf still (#14992)', async () => {
+  for (const split of [false, true]) it(`warns when draining a wall move leaves a carried colour-merged shelf ${split ? 'partly' : 'entirely'} still (#14992)`, async () => {
+    forgetNotices(WALL_MODEL);
     await seedRectangleWall(WALL_UNITS[0].unit, 1, withHostedElements(1));
     const model = state().models.get(WALL_MODEL)!, geometry = model.geometryResult!;
     const [wall] = geometry.meshes;
@@ -78,12 +80,18 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     scene = new Scene();
     scene.addMeshData(wall);
     scene.addMeshData(shelf);
+    const dedicated = split ? { ...wall, expressId: SHELF, positions: wall.positions.slice() } : null;
+    if (dedicated) {
+      geometry.meshes.push(dedicated);
+      scene.addMeshData(dedicated);
+    }
     const fromWall = wall.positions[0], fromShelf = shelf.positions[0];
     const lastNotice = Math.max(-1, ...getToasts().map(({ seq }) => seq));
     assert.ok(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok);
     render(<Drain pending={state().pendingMeshTranslations!} />);
     assert.equal(wall.positions[0], fromWall + 1);
     assert.equal(shelf.positions[0], fromShelf, 'the shared mesh has vertices belonging to the chair');
+    if (dedicated) assert.equal(dedicated.positions[0], fromWall + 1, 'the separate shelf mesh still moves');
     assert.equal(state().pendingMeshTranslations, null, 'the viewport consumed the queued translation');
     assert.ok(getToasts().some(({ seq, message }) => seq > lastNotice && message === resolve('remesh.refused.colourMerged')), 'the user is told the shelf stayed behind');
   });

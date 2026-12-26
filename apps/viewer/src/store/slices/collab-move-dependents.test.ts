@@ -149,3 +149,20 @@ it('a room keeps the other products still when the portable file cannot move a s
     guest.reconstructor.teardown();
   }
 });
+
+for (const textSlot of ['LongName', 'ObjectPlacement'] as const) {
+  it(`a STEP string in ${textSlot} does not make a wall placement shared (#14992)`, async () => {
+    state().stopCollab();
+    await shareWall((step) => {
+      const authored = withHostedElements(1)(step);
+      return textSlot === 'LongName'
+        ? authored.replace("'P',$,$,$,$,(#20)", "'P',$,$,'#51',$,(#20)")
+        : authored.replace("'Shelf',$,$,#131,", "'Shelf',$,$,'#51',");
+    });
+    otherMoves(WALL, [1, 0, 0]);
+    const pending = state().pendingMeshTranslations;
+    const { models } = state();
+    assert.ok(!state().collabGeometryNotice, 'the owner could write the move into the file');
+    assert.deepEqual(round(pending?.get(toGlobalIdFromModels(models, WALL_MODEL, WINDOW)) ?? []), [1, 0, 0], 'the valid window inherits it');
+  });
+}

@@ -2,30 +2,46 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, getAttributeNamesForSchema, type IfcDataStore } from '@ifc-lite/parser';
 import { asExpressIdRef } from '@/lib/placement-core.js';
 
-const placedAt = new WeakMap<IfcDataStore, Map<number, number>>();
+interface SourcePlacements { counts: Map<number, number>; byProduct: Map<number, number> }
+const placedAt = new WeakMap<IfcDataStore, SourcePlacements>();
+
+function sourcePlacements(store: IfcDataStore): SourcePlacements {
+  const known = placedAt.get(store);
+  if (known) return known;
+  const counts = new Map<number, number>(), byProduct = new Map<number, number>(), slots = new Map<string, number>();
+  const extractor = new EntityExtractor(store.source);
+  // @raw-entity-enumeration-ok count the references in the immutable source file, before room edits.
+  for (const id of store.entities.expressId) {
+    // @raw-entity-enumeration-ok need the lexical kind of the original STEP value.
+    const ref = store.entityIndex.byId.get(id);
+    if (!ref) continue;
+    let slot = slots.get(ref.type);
+    if (slot === undefined) {
+      slot = getAttributeNamesForSchema(ref.type, store.schemaVersion).indexOf('ObjectPlacement');
+      slots.set(ref.type, slot);
+    }
+    if (slot < 0 || !extractor.isReference(ref, slot)) continue;
+    const placement = asExpressIdRef(extractor.extractAttribute(ref, slot));
+    if (placement === null) continue;
+    byProduct.set(id, placement);
+    counts.set(placement, (counts.get(placement) ?? 0) + 1);
+  }
+  const indexed = { counts, byProduct };
+  placedAt.set(store, indexed);
+  return indexed;
+}
 
 /** How many elements of the file use this very placement as their own. */
 export function isSharedSourcePlacement(store: IfcDataStore, placementId: number): boolean {
-  let counts = placedAt.get(store);
-  if (!counts) {
-    counts = new Map();
-    const extractor = new EntityExtractor(store.source);
-    // @raw-entity-enumeration-ok which records the file itself shares; an edit gives an element its own
-    for (const id of store.entities.expressId) {
-      // @raw-entity-enumeration-ok the same count, of the records in the file
-      const ref = store.entityIndex.byId.get(id), at = ref ? asExpressIdRef(extractor.extractEntity(ref)?.attributes?.[5]) : null;
-      if (at !== null) counts.set(at, (counts.get(at) ?? 0) + 1);
-    }
-    placedAt.set(store, counts);
-  }
-  return (counts.get(placementId) ?? 0) > 1;
+  return (sourcePlacements(store).counts.get(placementId) ?? 0) > 1;
 }
 
 /** Match the native room writer's refusal when several source products use one placement. */
 export function sharesSourcePlacement(store: IfcDataStore, entityId: number): boolean {
-  const placement = asExpressIdRef(store.getEntity(entityId)?.attributes[5]);
-  return placement !== null && isSharedSourcePlacement(store, placement);
+  const { byProduct, counts } = sourcePlacements(store);
+  const placement = byProduct.get(entityId);
+  return placement !== undefined && (counts.get(placement) ?? 0) > 1;
 }

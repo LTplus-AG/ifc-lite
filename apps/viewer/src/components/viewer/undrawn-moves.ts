@@ -63,21 +63,26 @@ export function writeUndrawn(
   models: Models, ids: Iterable<number>, owns: (modelId: string, id: number) => boolean, scene: SceneHolds,
   beforeWrite: (mesh: MeshData) => void, write: (mesh: MeshData) => void, warnIfMerged = false,
 ): number {
-  const missed = [...ids].filter((id) => scene.partial || !scene.ids.has(id));
-  if (missed.length === 0) return 0;
+  // A moved product can have both a dedicated shape and vertices in a shared mesh.
+  // Check its shared membership even when the scene already wrote the dedicated arrays.
+  const requested = [...ids].filter((id) => warnIfMerged || scene.partial || !scene.ids.has(id));
+  if (requested.length === 0) return 0;
   // An element no model knows as its own yet can be in any of them.
-  const unowned = new Set(missed.filter((id) => ![...models.keys()].some((modelId) => owns(modelId, id))));
+  const modelIds = [...models.keys()];
+  const unowned = new Set(requested.filter((id) => !modelIds.some((modelId) => owns(modelId, id))));
   const written = new Set(scene.arrays);
   let count = 0;
   for (const [modelId, model] of models) {
     // Otherwise the scene holds all ordinary shapes of a model it shows, so an element it did not write has none.
     const drawnOtherwise = (id: number) => !scene.partial && model.visible !== false
       && (scene.instanced(id) || getGpuParametricEntityIds(modelId)?.has(id) === true);
-    const wanted = new Set(missed.filter((id) => (unowned.has(id) || owns(modelId, id)) && !drawnOtherwise(id)));
+    const wanted = new Set(requested.filter((id) => unowned.has(id) || owns(modelId, id)));
     if (wanted.size === 0) continue;
     const { shapes, merged } = shapesOf(model, wanted, warnIfMerged);
     if (warnIfMerged && merged) notice(modelId, 'remesh.refused.colourMerged');
     for (const mesh of shapes) {
+      const id = mesh.expressId;
+      if ((!scene.partial && scene.ids.has(id)) || drawnOtherwise(id)) continue;
       if (hostsOtherEntities(mesh)) continue;
       materializeCompactMesh(mesh); // its records describe the place before
       if (mesh.positions.length === 0 || written.has(mesh.positions)) continue;

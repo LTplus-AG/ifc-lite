@@ -14,7 +14,7 @@ import { act } from 'react';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { cleanup, click, render, waitFor } from '@/test/render';
 import { model, OTHER, parseStep, seed, viewerHost } from '@/test/agent-tools-fixture';
-import { resolve } from '@/i18n/registry.js';
+import { registerLocale, resolve, resolveEnglish, setLocale } from '@/i18n/registry.js';
 import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
 import { readArtifact } from '@/lib/agent-tools/operations/artifacts';
 import { resetFeaturesForTest } from '@/lib/features';
@@ -345,5 +345,37 @@ describe('schedule and georeferencing edits in exports.modelIfcx (#14804)', () =
     const bFull = await runFor('B', false);
     assert.equal(bFull.isError, false, bFull.text);
     assert.equal(JSON.parse((bFull.structured as { result: { diagnostics_json: string } }).result.diagnostics_json).schedule_refused, null);
+  });
+
+  it('returns English schedule_refused in exports.modelIfcx and exports.changesJson when German locale is active (#14804, #14777)', async () => {
+    registerLocale('de', (await import('@/i18n/locales/de')).default);
+    const ifcxEnglish = resolveEnglish('notices.export.scheduleNotInIfcx');
+    const jsonEnglish = resolveEnglish('notices.export.scheduleNotInChangesJson');
+    try {
+      addScheduleTask();
+      setLocale('de');
+
+      const refused = await runIfcx({ changes_only: true });
+      assert.equal(refused.isError, true, refused.text);
+      assert.ok(refused.text.includes(ifcxEnglish), refused.text);
+      assert.doesNotMatch(refused.text, /Terminplan/);
+
+      const full = await runIfcx({ changes_only: false, apply_mutations: true });
+      assert.equal(full.isError, false, full.text);
+      const fullDiag = JSON.parse((full.structured as { result: { diagnostics_json: string } }).result.diagnostics_json) as { schedule_refused: string | null };
+      assert.equal(fullDiag.schedule_refused, ifcxEnglish);
+
+      seed([model('A', await parseStep(new TextEncoder().encode(SOURCE)), { schemaVersion: 'IFC4' })]);
+      addScheduleTask();
+      const jsonRes = await dispatchMainViewerTool(viewerHost(), 'viewer_operation_execute', {
+        operation_id: 'exports.changesJson',
+        input: { target_model_id: 'A' },
+      }, { canEdit: () => true });
+      assert.equal(jsonRes.isError, false, jsonRes.text);
+      const jsonDiag = JSON.parse((jsonRes.structured as { result: { diagnostics_json: string } }).result.diagnostics_json) as { schedule_refused: string | null };
+      assert.equal(jsonDiag.schedule_refused, jsonEnglish);
+    } finally {
+      setLocale('en');
+    }
   });
 });

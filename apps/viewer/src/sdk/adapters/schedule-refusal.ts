@@ -59,7 +59,13 @@ export function scheduleStopsIfc2x3(source: Pick<IfcDataStore, 'entityIndex'>, v
 
 /** The message for a file that has everything except the changes of the schedule. */
 export function scheduleRefusalNotice(refusal: ScheduleRefusal): string {
-  // The reason for a merged file already says how to keep the changes.
-  if (refusal === 'notices.export.scheduleNotInMerged') return translate(refusal);
+  // Merged files already say how to keep the schedule; IFCX and JSON delta can leave out other edits too.
+  if (
+    refusal === 'notices.export.scheduleNotInMerged'
+    || refusal === 'notices.export.scheduleNotInIfcx'
+    || refusal === 'notices.export.scheduleNotInChangesJson'
+  ) {
+    return translate(refusal);
+  }
   return `${translate(refusal)} ${translate('notices.export.everythingElse')}`;
 }

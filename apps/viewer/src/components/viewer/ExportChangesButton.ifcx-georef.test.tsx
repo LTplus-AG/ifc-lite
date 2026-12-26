@@ -14,7 +14,7 @@ import { act } from 'react';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { cleanup, click, render, waitFor } from '@/test/render';
 import { model, OTHER, parseStep, seed, viewerHost } from '@/test/agent-tools-fixture';
-import { resolve } from '@/i18n/registry.js';
+import { registerLocale, resolve, resolveEnglish, setLocale } from '@/i18n/registry.js';
 import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
 import { unexportedEdits } from '@/lib/export/unexported-edits.js';
 import { resetFeaturesForTest } from '@/lib/features';
@@ -463,5 +463,32 @@ describe('Export modified IFC with schedule edits of an IFC5 model (#14804)', ()
     // Guard: stale __legacy__ schedule owner is ignored while models map is populated.
     setSchedule('__legacy__');
     assert.equal(paletteExportAvailability(paletteCommand).status, 'disabled');
+  });
+
+  it('exports.changedModels keeps IFC5 schedule refusals in English when German locale is active (#14804, #14777)', async () => {
+    registerLocale('de', (await import('@/i18n/locales/de')).default);
+    const englishNote = resolveEnglish('notices.export.scheduleNotInIfcx');
+    try {
+      await open('IFC5');
+      setSchedule('A');
+      setLocale('de');
+
+      const refused = await operation();
+      assert.equal(refused.isError, true, refused.text);
+      assert.ok(refused.text.includes(englishNote), refused.text);
+      assert.doesNotMatch(refused.text, /Terminplan/);
+
+      await open('IFC4', 'IFC5');
+      editWall('A');
+      setSchedule('B');
+      setLocale('de');
+      const partial = await operation();
+      assert.equal(partial.isError, false, partial.text);
+      const { result: payload } = partial.structured as { result: { skipped: Array<{ name: string; reason: string }>; schedule_refused: string | null } };
+      assert.deepEqual(payload.skipped, [{ name: 'B.ifc', reason: englishNote }]);
+      assert.equal(payload.schedule_refused, englishNote);
+    } finally {
+      setLocale('en');
+    }
   });
 });

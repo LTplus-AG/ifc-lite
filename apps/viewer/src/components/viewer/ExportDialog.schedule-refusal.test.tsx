@@ -23,9 +23,7 @@ import { ExportDialog } from './ExportDialog';
 
 const NOTE = /Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file\. Everything else is exported\./;
 const IFCX_REASON = resolve('notices.export.scheduleNotInIfcx');
-const IFCX_NOTE = new RegExp(`${IFCX_REASON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} Everything else is exported\\.`);
 const JSON_REASON = resolve('notices.export.scheduleNotInChangesJson');
-const JSON_NOTE = new RegExp(`${JSON_REASON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} Everything else is exported\\.`);
 
 const schedule: ScheduleExtraction = {
   hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [],
@@ -70,7 +68,7 @@ afterEach(() => {
   cleanup();
   clearDownloads();
   getToasts().forEach((item) => dismiss(item.id));
-  useViewerStore.setState({ scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null, ifcDataStore: null, geometryResult: null, mutationViews: new Map(), undoStacks: new Map(), redoStacks: new Map() });
+  useViewerStore.setState({ scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null, ifcDataStore: null, geometryResult: null, georefMutations: new Map(), mutationViews: new Map(), undoStacks: new Map(), redoStacks: new Map() });
 });
 
 describe('export dialog with schedule changes that cannot be written', () => {
@@ -160,7 +158,8 @@ describe('export dialog with schedule changes that cannot be written', () => {
 
   it('says before and after a full IFCX export that schedule changes are left out, without counting them (#14804)', async () => {
     await openWith('IFC5', schedule);
-    assert.match(shellText(), IFCX_NOTE);
+    assert.ok(shellText().includes(IFCX_REASON), shellText());
+    assert.doesNotMatch(shellText(), /Everything else is exported/);
     assert.doesNotMatch(shellText(), /been modified/);
     click(exportButton());
     await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'the full IFCX export did not finish');
@@ -168,6 +167,62 @@ describe('export dialog with schedule changes that cannot be written', () => {
     assert.equal(shellText().split(IFCX_REASON).length - 1, 2, 'shown before export and in the result warnings');
     assert.equal(getToasts().some((item) => item.type === 'info'), true, 'full IFCX with left-out schedule toasts info, not plain success');
     assert.equal(getToasts().some((item) => item.type === 'success'), false);
+  });
+
+  it('does not claim everything else is exported on full IFCX when georeferencing is also omitted (#14804)', async () => {
+    await openWith('IFC5', schedule);
+    act(() => {
+      useViewerStore.setState({
+        georefMutations: new Map([['house.ifc', { projectedCRS: { name: 'LV95' } }]]),
+        mutationVersion: 1,
+      });
+    });
+    await advance(10);
+    assert.ok(shellText().includes(IFCX_REASON), shellText());
+    assert.ok(shellText().includes(resolve('exportDialog.ifcxGeoref.epsgCode')), shellText());
+    assert.doesNotMatch(shellText(), /Everything else is exported/, 'must not contradict omitted georeferencing');
+  });
+
+  it('keeps the schedule warning visible in the capped warning list when five other IFCX notes are present (#14804)', async () => {
+    const stepText = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,#3);",
+      '#3=IFCUNITASSIGNMENT((#4));',
+      "#4=IFCCONTEXTDEPENDENTUNIT($,.LENGTHUNIT.,'ell');",
+      "#10=IFCOPENINGELEMENT('0GUID00000000000000010',$,'Op',$,$,$,$,$,.OPENING.);",
+      "#11=IFCWALLTYPE('0GUID00000000000000011',$,'WT',$,$,$,$,$,$,.STANDARD.);",
+      "#12=IFCWALL('0GUID00000000000000012',$,'W1',$,$,$,$,$,.STANDARD.);",
+      "#80=IFCQUANTITYLENGTH('Reach',$,$,3.,$);",
+      "#81=IFCELEMENTQUANTITY('0GUID00000000000000081',$,'Qto_Mine',$,$,(#80));",
+      "#82=IFCRELDEFINESBYPROPERTIES('0GUID00000000000000082',$,$,$,(#12),#81);",
+      "#83=IFCPROPERTYSINGLEVALUE('Gap',$,IFCLENGTHMEASURE(3.),$);",
+      "#84=IFCPROPERTYSET('0GUID00000000000000084',$,'Pset_Mine',$,(#83));",
+      "#85=IFCRELDEFINESBYPROPERTIES('0GUID00000000000000085',$,$,$,(#12),#84);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    const stepWithNotes = await new IfcParser().parseColumnar(new TextEncoder().encode(stepText).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const ifcDataStore = { ...stepWithNotes, schemaVersion: 'IFC5' as const };
+    useViewerStore.setState({
+      ...fixtureModels({ ...fixtureModel('house.ifc'), ifcDataStore, schemaVersion: 'IFC5', geometryResult: noMeshes }),
+      dirtyModels: new Set(),
+      scheduleData: schedule,
+      scheduleIsEdited: false,
+      scheduleSourceModelId: 'house.ifc',
+      georefMutations: new Map([['house.ifc', { projectedCRS: { name: 'LV95', mapUnit: 'YARD' } }]]),
+      mutationVersion: 1,
+    });
+    act(() => { useViewerStore.getState().setProperty('house.ifc', 11, 'Pset_X', 'Code', 'Edited'); });
+    openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
+    click(exportButton());
+    await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'the full IFCX export did not finish');
+    const items = [...document.querySelectorAll('[data-export-dialog-shell] details li')].map((li) => li.textContent ?? '');
+    assert.equal(items.length, 5, `expected capped list of 5 visible warnings, got: ${JSON.stringify(items)}`);
+    assert.equal(items[0], IFCX_REASON, `schedule warning must occupy visible slot 0, got: ${JSON.stringify(items)}`);
   });
 
   it('refuses changes-only IFCX with only schedule changes and says why (#14804)', async () => {
@@ -187,7 +242,8 @@ describe('export dialog with schedule changes that cannot be written', () => {
     act(() => { useViewerStore.getState().setProperty('house.ifc', wallId, 'Pset_Test', 'Code', 'Edited'); });
     await advance(10);
     assert.ok(shellText().includes(resolve('exportDialog.pendingChangesDescription', { count: 1, countDisplay: 1 })), shellText());
-    assert.match(shellText(), IFCX_NOTE);
+    assert.ok(shellText().includes(IFCX_REASON), shellText());
+    assert.doesNotMatch(shellText(), /Everything else is exported/);
     click(exportButton());
     await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'the changes-only IFCX export did not finish');
     assert.equal(downloadedNames().length, 1);
@@ -199,7 +255,7 @@ describe('export dialog with schedule changes that cannot be written', () => {
 
   it('says nothing for full IFCX when Apply mutations is turned off (#14804)', async () => {
     await openWith('IFC5', schedule);
-    assert.match(shellText(), IFCX_NOTE);
+    assert.ok(shellText().includes(IFCX_REASON), shellText());
     const label = [...document.querySelectorAll('label')].find((node) => node.textContent?.trim() === resolve('exportDialog.applyMutationsLabel'));
     const toggle = label?.parentElement?.querySelector<HTMLButtonElement>('[role="switch"]');
     assert.ok(toggle, 'Apply mutations switch renders');
@@ -227,7 +283,8 @@ describe('export dialog with schedule changes that cannot be written', () => {
     act(() => { useViewerStore.getState().setProperty('house.ifc', FIXTURE_WALL_A, 'Pset_Test', 'Code', 'Edited'); });
     await advance(10);
     assert.ok(shellText().includes(resolve('exportDialog.pendingChangesDescription', { count: 1, countDisplay: 1 })), shellText());
-    assert.match(shellText(), JSON_NOTE);
+    assert.ok(shellText().includes(JSON_REASON), shellText());
+    assert.doesNotMatch(shellText(), /Everything else is exported/);
     click(exportButton());
     await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'the changes JSON export did not finish');
     assert.equal(downloadedNames().length, 1);
@@ -265,7 +322,8 @@ describe('export dialog with schedule changes that cannot be written', () => {
 
     // First IFC5 model (full): shows note before export and warns after export.
     openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
-    assert.match(shellText(), IFCX_NOTE);
+    assert.ok(shellText().includes(IFCX_REASON), shellText());
+    assert.doesNotMatch(shellText(), /Everything else is exported/);
     click(exportButton());
     await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'full IFCX did not finish on first model');
     assert.equal(shellText().split(IFCX_REASON).length - 1, 2, 'shown before export and in result warnings');

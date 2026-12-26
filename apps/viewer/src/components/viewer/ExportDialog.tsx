@@ -263,7 +263,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       : exportScope === 'merged' ? mergedScheduleRefusal(scheduleSources, schema, scheduleState)
         : pendingScheduleRefusal(selectedModelId, schema, scheduleSources[0]?.dataStore, scheduleState, scheduleSources[0]?.mutationView)
           ?? (isIfc5 && includeScheduleRefusal ? ifcxScheduleRefusalForModel(selectedModelId, useViewerStore.getState()) : null);
-  const scheduleNote = scheduleRefusal ? (changesOnly && modifiedCount === 0 ? t(scheduleRefusal) : scheduleRefusalNotice(scheduleRefusal)) : '';
+  const scheduleNote = scheduleRefusal ? scheduleRefusalNotice(scheduleRefusal) : '';
   const leftOutNote = [mergeSkipNote, scheduleNote].filter(Boolean).join(' ');
   const stepContainer = landXmlSource ? landXmlExportExtension(landXmlSource.document, landXmlSource.imagery)
     : exportScope === 'single' && modelAppearanceAssets.hasResources(selectedModelId) ? '.ifczip' : '.ifc';

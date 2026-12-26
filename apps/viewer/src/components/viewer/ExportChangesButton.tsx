@@ -244,7 +244,7 @@ export function ExportChangesButton({ surface, className, trigger }: ExportChang
       if (files.length === 0) {
         if (skipped.length > 0) {
           flashStatus('error', 3000);
-          toast.error(t('lists.resultsTable.exportFailed', { message: skipReason(skipped) }) + leftOutNote(files, skipped));
+          toast.error(t('lists.resultsTable.exportFailed', { message: skipReason(skipped) }) + leftOutNote(files, skipped, scheduleRefused));
         } else {
           toast.info(t('notices.export.noChanges'));
         }

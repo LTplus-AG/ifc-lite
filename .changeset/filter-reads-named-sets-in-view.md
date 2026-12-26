@@ -1,7 +1,7 @@
 ---
 "@ifc-lite/parser": minor
 "@ifc-lite/mutations": minor
-"@ifc-lite/rules": patch
+"@ifc-lite/rules": minor
 "@ifc-lite/sdk": patch
 ---
 

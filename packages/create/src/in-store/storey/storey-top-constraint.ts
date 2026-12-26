@@ -25,12 +25,12 @@ import { ROOF_ATTACHMENT } from '../edit/wall-base-solid.js';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { placementInAncestor, refId } from '../host-geometry-frame.js';
+import { refId } from '../host-geometry-frame.js';
 import { storeyFloorWorld } from './storey-floor-frame.js';
 import { scaleWallQuantities, snapshotWallQuantities, wallQuantityBaseline, wallGeometry } from './wall-height-quantities.js';
-import { getModelLengthUnitScale } from '../edit/length-unit-scale.js';
 import { AnchorEntityReader } from '../resolve-anchor.js';
 import { effectiveStoreyElevation } from '../room-storey-elevation.js';
+import { resolveStoreyPlacementHeights } from './storey-placement-order.js';
 import { attachedKind, attachedTopWorldOrigin, levelTopFaceAbove, readAttachedTop, writeAttachedTop, MIN_ATTACHED_EXTENT } from './storey-attached.js';
 import { clearTopAttachment, homeStoreyOf, writeTopAttachment, NEXT_STOREY_ABOVE } from './storey-attachment.js';
 import { clearWallRoofClip, clipWallToRoof, roofUndersideWorld } from '../wall-roof-clip.js';
@@ -89,7 +89,7 @@ export function setTopConstraintInStore(store: IfcDataStore, editor: StoreEditor
       const storey = constraint.kind === 'storeyAbove'
         ? storeyNeighbour(inventory, home.expressId, 1)
         : inventory.storeys.find((candidate) => candidate.expressId === constraint.storeyId);
-      if (constraint.kind === 'storey' && (!storey || storey.parentId !== home.parentId || storey.elevation <= home.elevation)) {
+      if (constraint.kind === 'storey' && (!storey || storey.parentId !== home.parentId || storey.placementElevation <= home.placementElevation)) {
         throw new Error(`#${constraint.storeyId} is not a storey above ${home.Name}`);
       }
       if (!storey) {
@@ -152,24 +152,25 @@ function storeyAboveOf(store: IfcDataStore, draft: StoreEditor, storeyId: number
   }
   const parent = parentOf.get(storeyId);
   if (parent === undefined) return null;
-  const own = effectiveStoreyElevation(store, view, storeyId);
-  let best: { id: number; elevation: number } | null = null;
-  for (const id of storeys) {
-    if (id === storeyId || parentOf.get(id) !== parent) continue;
-    const elevation = effectiveStoreyElevation(store, view, id);
-    if (elevation > own && (!best || elevation < best.elevation || (elevation === best.elevation && id < best.id))) best = { id, elevation };
+  const siblingRows = [...storeys]
+    .filter((id) => parentOf.get(id) === parent)
+    .map((id) => ({ expressId: id, elevation: effectiveStoreyElevation(store, view, id), parentId: parent }));
+  const { entries } = resolveStoreyPlacementHeights(store, view, siblingRows);
+  const own = entries.find((entry) => entry.expressId === storeyId);
+  if (!own) return null;
+  let best: (typeof entries)[number] | null = null;
+  for (const entry of entries) {
+    if (entry.expressId === storeyId) continue;
+    if (entry.placementElevation > own.placementElevation
+      && (!best || entry.placementElevation < best.placementElevation
+        || (entry.placementElevation === best.placementElevation && entry.expressId < best.expressId))) {
+      best = entry;
+    }
   }
   if (!best) return null;
-  const guid = reader.entity(best.id)?.attributes[0];
-  const placement = reader.storeyPlacementId(best.id);
-  const frame = placement === null ? null : placementInAncestor(reader, placement, null);
-  return typeof guid === 'string' ? { GlobalId: guid, floor: frame ? frame.o[2] * safeScale(store) : best.elevation } : null;
+  const guid = reader.entity(best.expressId)?.attributes[0];
+  return typeof guid === 'string' ? { GlobalId: guid, floor: best.rawPlacement ?? best.elevation } : null;
 }
-
-const safeScale = (store: IfcDataStore) => {
-  const scale = getModelLengthUnitScale(store);
-  return Number.isFinite(scale) && scale > 0 ? scale : 1;
-};
 
 /**
  * Record the authoring default on an element just drawn on `storeyId`

@@ -26,9 +26,12 @@ export function storeyAttachmentDisplay(s: ViewerState, modelId: string, entityI
   if (raw === NEXT_STOREY_ABOVE || (raw && relative)) {
     const base = effectiveStoreyId(target.dataStore, target.view, entityId);
     const home = inventory.storeys.find(storey => storey.expressId === base);
-    const siblings = !home ? [] : home.parentId === null ? [home] : inventory.storeys.filter(storey => storey.parentId === home.parentId);
-    const index = siblings.findIndex(storey => storey.expressId === base);
-    level = index >= 0 ? siblings[index + 1] : undefined;
+    const siblings = !home ? [] : home.parentId === null
+      ? [home]
+      : inventory.storeys
+          .filter(storey => storey.parentId === home.parentId)
+          .sort((a, b) => a.placementElevation - b.placementElevation || a.expressId - b.expressId);
+    level = home ? siblings.find(storey => storey.placementElevation > home.placementElevation) : undefined;
   }
   const elevation = level ? levels.find(storey => storey.expressId === level.expressId)?.elevation : undefined;
   if (!level || elevation === undefined) {

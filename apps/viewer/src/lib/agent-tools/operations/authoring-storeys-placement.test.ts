@@ -1,0 +1,147 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Red tests for #15348 Part 2 through the real viewer agent tools
+ * (`storeys.read` and `storeys.topConstraint` in `authoring-storeys.ts`).
+ */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { IfcParser } from '@ifc-lite/parser';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { NEXT_STOREY_ABOVE, readStoreyInventory, readTopAttachment } from '@ifc-lite/create';
+import { createBimContext } from '@ifc-lite/sdk';
+import { useViewerStore } from '@/store';
+import { storeyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';
+import { LocalBackend } from '@/sdk/local-backend';
+import { loadStoreyAdapter } from '@/sdk/adapters/store-adapter-storey';
+import { createMainViewerToolHost } from '../main-viewer-host';
+import { dispatchMainViewerTool, type AgentToolResult } from '../main-viewer-dispatch';
+import { viewerOperation } from './registry';
+import { resetFeaturesForTest } from '@/lib/features';
+
+const MODEL_ID = 'storey-order-m1';
+
+const STEP = [
+  'ISO-10303-21;',
+  'HEADER;',
+  "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+  "FILE_NAME('storeys.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+  "FILE_SCHEMA(('IFC4'));",
+  'ENDSEC;',
+  'DATA;',
+  "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#3),#4);",
+  '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+  "#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+  '#4=IFCUNITASSIGNMENT((#2));',
+  '#5=IFCCARTESIANPOINT((0.,0.,0.));',
+  '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
+  '#7=IFCLOCALPLACEMENT($,#6);',
+  "#8=IFCSITE('0000000000000000000002',$,'Site',$,$,#7,$,$,.ELEMENT.,$,$,$,$,$);",
+  '#10=IFCCARTESIANPOINT((0.,0.,400.));',
+  '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
+  '#12=IFCLOCALPLACEMENT(#7,#11);',
+  "#13=IFCBUILDING('0000000000000000000003',$,'Bldg',$,$,#12,$,$,.ELEMENT.,$,$,$);",
+  '#20=IFCCARTESIANPOINT((0.,0.,0.));',
+  '#21=IFCAXIS2PLACEMENT3D(#20,$,$);',
+  '#22=IFCLOCALPLACEMENT(#12,#21);',
+  "#41=IFCBUILDINGSTOREY('0000000000000000000041',$,'Ground',$,$,#22,$,$,.ELEMENT.,10.);",
+  '#30=IFCCARTESIANPOINT((0.,0.,3.5));',
+  '#31=IFCAXIS2PLACEMENT3D(#30,$,$);',
+  '#32=IFCLOCALPLACEMENT(#12,#31);',
+  "#42=IFCBUILDINGSTOREY('0000000000000000000042',$,'Upper',$,$,#32,$,$,.ELEMENT.,2.);",
+  "#14=IFCRELAGGREGATES('0000000000000000000004',$,$,$,#1,(#8));",
+  "#15=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#8,(#13));",
+  "#16=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#13,(#41,#42));",
+  'ENDSEC;',
+  'END-ISO-10303-21;',
+].join('\n');
+
+async function seedHost() {
+  resetFeaturesForTest();
+  await loadStoreyAdapter();
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(STEP).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const coord: CoordinateInfo = {
+    originShift: { x: 0, y: 0, z: 0 },
+    originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } },
+    shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } },
+    hasLargeCoordinates: false,
+  };
+  useViewerStore.setState({
+    models: new Map([[MODEL_ID, {
+      id: MODEL_ID,
+      name: 'storeys.ifc',
+      ifcDataStore: store,
+      geometryResult: { meshes: [], totalTriangles: 0, totalVertices: 0, coordinateInfo: coord },
+      visible: true,
+      collapsed: false,
+      schemaVersion: 'IFC4',
+      loadedAt: 0,
+      fileSize: STEP.length,
+      idOffset: 0,
+      maxExpressId: 1000,
+    }]]),
+    mutationViews: new Map(),
+    storeEditors: new Map(),
+    editEnabled: true,
+  });
+  const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+  const invoke = (id: string, input: unknown = {}, write = true) => dispatchMainViewerTool(
+    host,
+    write ? 'viewer_operation_execute' : 'viewer_operation_inspect',
+    { ...(viewerOperation(id).needs === 'model' ? { model_id: MODEL_ID } : {}), operation_id: id, input },
+    { canEdit: () => true },
+  );
+  return { invoke };
+}
+
+function answer<T>(result: AgentToolResult): T {
+  assert.equal(result.isError, false, result.text);
+  return JSON.parse((result.structured as { result: { native_json: string } }).result.native_json) as T;
+}
+
+describe('agent storey tools placement order (#15348 Part 2 red proofs)', () => {
+  it('storeys.read reports placed order and height (Upper above Ground, 3.5 m)', async () => {
+    const { invoke } = await seedHost();
+    const listed = answer<Array<{ expressId: number; Name: string; height: number | null }>>(
+      await invoke('storeys.read', {}, false),
+    );
+    assert.deepEqual(
+      listed.map((r) => [r.Name, r.height]),
+      [['Upper', null], ['Ground', 3.5]],
+    );
+  });
+
+  it('storeys.topConstraint(storey: Upper) accepts Upper physically above Ground', async () => {
+    const { invoke } = await seedHost();
+    const added = useViewerStore.getState().addWall(MODEL_ID, 41, { Start: [0, 0, 0], End: [4, 0, 0], Thickness: 0.2, Height: 2.5 });
+    assert.ok('expressId' in added, 'error' in added ? added.error : '');
+    const res = await invoke('storeys.topConstraint', {
+      express_id: added.expressId,
+      constraint_json: JSON.stringify({ kind: 'storey', storeyId: 42 }),
+    });
+    assert.equal(res.isError, false, `expected Upper (#42) to be accepted: ${res.text}`);
+  });
+
+  it('storeys.topConstraint(storeyAbove) attaches Ground wall to Upper and resizes it to 3.5 m', async () => {
+    const { invoke } = await seedHost();
+    const added = useViewerStore.getState().addWall(MODEL_ID, 41, { Start: [0, 0, 0], End: [4, 0, 0], Thickness: 0.2, Height: 2.5 });
+    assert.ok('expressId' in added, 'error' in added ? added.error : '');
+    answer(await invoke('storeys.topConstraint', {
+      express_id: added.expressId,
+      constraint_json: JSON.stringify({ kind: 'storeyAbove' }),
+    }));
+    const s = useViewerStore.getState();
+    const inv = readStoreyInventory(s.models.get(MODEL_ID)!.ifcDataStore!, s.mutationViews.get(MODEL_ID)!);
+    assert.equal(readTopAttachment(inv, added.expressId)?.targetStoreyId, 42);
+    assert.ok(Math.abs((s.readWallEndpoints(MODEL_ID, added.expressId)?.height ?? 0) - 3.5) < 1e-6);
+
+    // Inspector display resolves NextStoreyAbove / relative target to Upper while keeping its label Elevation (+2.00 m).
+    const display = storeyAttachmentDisplay(s, MODEL_ID, added.expressId, NEXT_STOREY_ABOVE);
+    assert.equal(display?.from, 'Upper');
+    assert.ok(display?.text.includes('Upper'), `expected Upper in display text: ${display?.text}`);
+  });
+});

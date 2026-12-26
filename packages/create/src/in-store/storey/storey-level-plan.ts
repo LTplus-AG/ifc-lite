@@ -114,9 +114,11 @@ function emptyPlan(edit: StoreyLevelEdit, refusals: StoreyRefusal[]): StoreyLeve
   return { edit, storeys: [], placements: [], moved: [], held: [], spacing: [], walls: [], attached: [], stairs: [], railings: [], movedElementCount: 0, refusals, notices: [], fingerprint: '' };
 }
 
-/** Neighbour checks for one storey landing at `target` metres. */
+/** Neighbour checks for one storey shifted by `delta` metres to `target` Elevation. */
 function neighbourRefusals(storey: StoreyRecord, target: number, below: StoreyRecord | null, above: StoreyRecord | null): StoreyRefusal[] {
   const refusals: StoreyRefusal[] = [];
+  const delta = target - storey.elevation;
+  const placedTarget = storey.placementElevation + delta;
   const check = (neighbour: StoreyRecord | null, gap: number, side: 'below' | 'above') => {
     if (!neighbour || gap >= MIN_STOREY_SPACING) return;
     const crossing = gap <= -MIN_STOREY_SPACING;
@@ -128,8 +130,8 @@ function neighbourRefusals(storey: StoreyRecord, target: number, below: StoreyRe
       params: { storey: storey.Name, neighbour: neighbour.Name, elevation: target, neighbourElevation: neighbour.elevation, side },
     });
   };
-  check(below, below ? target - below.elevation : 0, 'below');
-  check(above, above ? above.elevation - target : 0, 'above');
+  check(below, below ? placedTarget - below.placementElevation : 0, 'below');
+  check(above, above ? above.placementElevation - placedTarget : 0, 'above');
   return refusals;
 }
 
@@ -162,7 +164,7 @@ function storeyDeltas(inventory: StoreyInventory, edit: StoreyLevelEdit): Map<nu
       params: { storey: storey.Name, neighbour: above.Name, height: edit.Height },
     }];
   }
-  const delta = edit.Height - (above.elevation - storey.elevation);
+  const delta = edit.Height - (above.placementElevation - storey.placementElevation);
   // Every storey above in the same building; another building's storeys stay.
   const siblings = siblingStoreys(inventory, storey.expressId);
   return new Map(siblings.slice(siblings.indexOf(storey) + 1).map((moved) => [moved.expressId, delta]));
@@ -328,15 +330,17 @@ function dryRunRefusal(inventory: StoreyInventory, plan: StoreyLevelPlan): Store
 
 function spacingChanges(inventory: StoreyInventory, deltas: ReadonlyMap<number, number>): SpacingChange[] {
   const changes: SpacingChange[] = [];
-  const at = (storey: StoreyRecord) => storey.elevation + (deltas.get(storey.expressId) ?? 0);
+  const at = (storey: StoreyRecord) => storey.placementElevation + (deltas.get(storey.expressId) ?? 0);
   // Only storeys of one building form a sequence; unaggregated ones have no gaps.
   const parents = new Set(inventory.storeys.map((storey) => storey.parentId).filter((id) => id !== null));
   for (const parentId of parents) {
     // Gaps are measured between consecutive storeys of one building.
-    const storeys = inventory.storeys.filter((storey) => storey.parentId === parentId);
+    const storeys = inventory.storeys
+      .filter((storey) => storey.parentId === parentId)
+      .sort((a, b) => a.placementElevation - b.placementElevation || a.expressId - b.expressId);
     for (let i = 0; i + 1 < storeys.length; i++) {
       const lower = storeys[i], upper = storeys[i + 1];
-      const from = upper.elevation - lower.elevation, to = at(upper) - at(lower);
+      const from = upper.placementElevation - lower.placementElevation, to = at(upper) - at(lower);
       if (Math.abs(to - from) > EPS) changes.push({ lowerId: lower.expressId, upperId: upper.expressId, from, to });
     }
   }

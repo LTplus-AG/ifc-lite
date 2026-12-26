@@ -117,7 +117,7 @@ export function planStoreyDependents(inventory: StoreyInventory, deltas: Readonl
   const spacingAboveChanges = (storeyId: number) => {
     const record = inventory.storeys.find((storey) => storey.expressId === storeyId);
     return !!record && inventory.storeys.some((storey) => storey.parentId === record.parentId
-      && storey.elevation > record.elevation && Math.abs(delta(storey.expressId) - delta(storeyId)) > 1e-9);
+      && storey.placementElevation > record.placementElevation && Math.abs(delta(storey.expressId) - delta(storeyId)) > 1e-9);
   };
   // The element readers take an edit target; this one is only read through.
   const target = editTarget(inventory);
@@ -210,10 +210,10 @@ function planStairRefit(
     const above = storeyNeighbour(inventory, storeyId, 1);
     return above && Math.abs(delta(above.expressId) - delta(storeyId)) > 1e-9 ? 'unreadable' : null;
   }
-  const top = storey.elevation + base + rise;
+  const top = storey.placementElevation + base + rise;
   // A flight lands on a storey of its own building.
   const landing = siblingStoreys(inventory, storeyId).find((candidate) => candidate.expressId !== storeyId
-    && Math.abs(candidate.elevation - top) <= LANDING_TOLERANCE);
+    && Math.abs(candidate.placementElevation - top) <= LANDING_TOLERANCE);
   if (!landing) return null;
   const change = delta(landing.expressId) - delta(storeyId);
   if (Math.abs(change) < 1e-9) return null;

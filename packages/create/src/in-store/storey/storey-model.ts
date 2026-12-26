@@ -20,6 +20,7 @@ import { AnchorEntityReader } from '../resolve-anchor.js';
 import { refId } from '../host-geometry-frame.js';
 import { safeLengthUnitScale } from '../length-unit-scale.js';
 import { effectiveStoreyElevation } from '../room-storey-elevation.js';
+import { resolveStoreyPlacementHeights } from './storey-placement-order.js';
 import type { StoreyRefusal } from './storey-validation.js';
 
 /** A mutation plan refuses a storey holding more products than this; read-only listings count past it. */
@@ -39,8 +40,12 @@ export interface StoreyRecord {
   readonly expressId: number;
   readonly GlobalId: string;
   readonly Name: string;
-  /** Live elevation in metres (the renderer frame), as the workspace reads it. */
+  /** Live elevation in metres (`IfcBuildingStorey.Elevation`, for labels and `Elevation` writes). */
   readonly elevation: number;
+  /** Composed placement-chain IFC Z in metres when all siblings carry a usable placement; else `elevation`. */
+  readonly placementElevation: number;
+  /** True when `placementElevation` comes from composed placements rather than an `Elevation` fallback. */
+  readonly usesPlacementElevation: boolean;
   /** `IfcBuildingStorey.Elevation` in file units, or null when the file leaves it unset. */
   readonly elevationAttribute: number | null;
   readonly placementId: number | null;
@@ -200,12 +205,12 @@ export function readStoreyInventory(store: IfcDataStore, view: MutablePropertyVi
     }
     return rels;
   };
-  const storeys: StoreyRecord[] = [];
+  const rawStoreys: Array<Omit<StoreyRecord, 'placementElevation' | 'usesPlacementElevation'>> = [];
   for (const expressId of reader.ids('IFCBUILDINGSTOREY')) {
     const entity = reader.entity(expressId);
     if (!entity) continue;
     const aggregate = (graph ?? aggregates!).incoming.get(expressId)?.find((rel) => rel.type === 'IFCRELAGGREGATES');
-    storeys.push({
+    rawStoreys.push({
       expressId,
       GlobalId: typeof entity.attributes[0] === 'string' ? entity.attributes[0] : '',
       Name: typeof entity.attributes[2] === 'string' && entity.attributes[2] ? entity.attributes[2] : `#${expressId}`,
@@ -216,7 +221,9 @@ export function readStoreyInventory(store: IfcDataStore, view: MutablePropertyVi
       aggregateRelId: aggregate?.id ?? null,
     });
   }
-  storeys.sort((a, b) => a.elevation - b.elevation || a.expressId - b.expressId);
+  const { entries, allModelPlaced } = resolveStoreyPlacementHeights(store, view, rawStoreys);
+  const storeys: StoreyRecord[] = entries.map(({ rawPlacement: _raw, ...record }) => record)
+    .sort((a, b) => (allModelPlaced ? a.placementElevation - b.placementElevation : a.elevation - b.elevation) || a.expressId - b.expressId);
   const inventory: StoreyInventory = {
     store, view, reader, scale, schema: String(store.schemaVersion ?? 'IFC4').toUpperCase(), storeys,
     get relationships() { return full().relationships; },
@@ -244,22 +251,24 @@ export function siblingStoreys(inventory: StoreyInventory, storeyId: number): St
   // A storey no building aggregates belongs to no sequence: two such storeys
   // may stand in different buildings, so neither is the other's neighbour.
   if (record.parentId === null) return [record];
-  return inventory.storeys.filter((storey) => storey.parentId === record.parentId);
+  return inventory.storeys
+    .filter((storey) => storey.parentId === record.parentId)
+    .sort((a, b) => a.placementElevation - b.placementElevation || a.expressId - b.expressId);
 }
 
-/** The storey directly above / below in elevation order within its building, or null. */
+/** The storey directly above / below in vertical order within its building, or null. */
 export function storeyNeighbour(inventory: StoreyInventory, storeyId: number, direction: 1 | -1): StoreyRecord | null {
   const siblings = siblingStoreys(inventory, storeyId);
   const own = siblings.find(storey => storey.expressId === storeyId);
   if (!own) return null;
   return (direction === 1 ? siblings : [...siblings].reverse()).find(storey =>
-    direction === 1 ? storey.elevation > own.elevation : storey.elevation < own.elevation) ?? null;
+    direction === 1 ? storey.placementElevation > own.placementElevation : storey.placementElevation < own.placementElevation) ?? null;
 }
 
 /** Floor-to-floor height in metres to the storey above, or null for the top storey. */
 export function storeySpacingAbove(inventory: StoreyInventory, storeyId: number): number | null {
   const above = storeyNeighbour(inventory, storeyId, 1);
-  return above ? above.elevation - storeyRecord(inventory, storeyId).elevation : null;
+  return above ? above.placementElevation - storeyRecord(inventory, storeyId).placementElevation : null;
 }
 
 /**
@@ -380,7 +389,7 @@ export function summarizeStoreys(inventory: StoreyInventory): StoreySummary[] {
       GlobalId: storey.GlobalId,
       Name: storey.Name,
       elevation: storey.elevation,
-      height: above ? above.elevation - storey.elevation : null,
+      height: above ? above.placementElevation - storey.placementElevation : null,
       elementCount: countedElements(inventory, storeyContents(inventory, storey.expressId, Infinity)),
     };
   }).reverse();

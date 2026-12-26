@@ -18,7 +18,7 @@ function start(at: number) {
   const coming = new Coming((mode) => seen.push({ mode, at: driver.now, flies: Reflect.get(engine, 'flight') !== null }), () => { said += 1; });
   let said = 0;
   const engine = new Engine(canvas, renderer, { start: at, quality: 'high', onFrame: (state) => coming.frame(state) });
-  return { engine, coming, card, frame, seen, said: () => said, close: () => { coming.end(); engine.dispose(); } };
+  return { canvas, engine, coming, card, frame, seen, said: () => said, close: () => { coming.end(); engine.dispose(); } };
 }
 
 test('a level whose lines are not ready is still coming, whether its still is late or cannot be had', async () => {
@@ -93,4 +93,46 @@ test('a flight that begins in the last moment of the second is asked about, thou
   assert.deepEqual([seen, said()], [[], 0]);
   close();
   await pass(frame, 60_000, undefined, 100);
+});
+
+test('a card that is lost and comes back under the index uses up nothing of what is to be said after it', async () => {
+  FILES.set(STOPS[1].id, 30_000);
+  const { canvas, engine, coming, card, frame, seen, said, close } = start(1);
+  for (let i = 0; i < 500 && !Reflect.get(engine, 'opened'); i += 1) await pass(frame, 20);
+  engine.setCovered(true);
+  coming.end();
+  await pass(frame, 300);
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  card.forget();
+  await pass(frame, 1500);
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  await pass(frame, 2000);
+  assert.deepEqual([seen, said()], [[], 0]);
+  coming.end();
+  engine.setCovered(false);
+  await pass(frame, 1500);
+  assert.deepEqual([seen.map(({ mode }) => mode), said()], [['render'], 1]);
+  close();
+  await pass(frame, 5000);
+});
+
+test('the page that comes back from under the index with its card lost is told that the canvas is empty', async () => {
+  const { canvas, renderer, frame } = testPage();
+  const card = slow(renderer);
+  const told: string[] = [];
+  const engine = new Engine(canvas, renderer, { start: 1, quality: 'high', onFrame: ({ shown }) => told.push(shown) });
+  await pass(frame, 2000);
+  engine.setMode('drawing');
+  await pass(frame, 5000);
+  assert.equal(told.at(-1), 'drawing');
+  engine.setCovered(true);
+  told.length = 0;
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  card.forget();
+  await pass(frame, 100);
+  assert.deepEqual(told, []);
+  engine.setCovered(false);
+  assert.deepEqual(told, ['render']);
+  engine.dispose();
+  await pass(frame, 500);
 });

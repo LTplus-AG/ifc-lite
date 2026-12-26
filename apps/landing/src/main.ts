@@ -45,9 +45,9 @@ let patience: Patience | undefined;
 let coming: Coming | undefined;
 
 const index = new IndexSheet((covered) => {
-  world?.setCovered(covered);
   // Nobody sees or hears it there. Its second begins again when the picture is back.
   coming?.end();
+  world?.setCovered(covered);
   patience?.hold('index', covered);
   if (!covered && isWorld()) address?.uncovered();
 });

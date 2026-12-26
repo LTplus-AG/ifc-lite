@@ -116,7 +116,7 @@ export class Engine implements World {
         // Everything on the GPU is gone already; let go of it while deleting is still a no-op.
         this.parts.dispose();
         show(this.state, { shown: 'render', live: null });
-        if (this.opened) this.options.onFrame?.(this.state);
+        this.say();
       },
       back: () => {
         // Start over with what is in the browser cache.
@@ -153,7 +153,7 @@ export class Engine implements World {
 
   private frame(now: number): void {
     this.queued = 0;
-    if (!this.lost && !this.covered && this.faults.during(() => this.step(now))) this.invalidate();
+    if (!this.lost && this.faults.during(() => this.step(now))) this.invalidate();
   }
 
   private step(now: number): void {
@@ -197,7 +197,7 @@ export class Engine implements World {
     this.unread = false;
     this.eyes.measure(this.parts.pipeline, (luminance) => {
       this.state.luminance = luminance;
-      if (!this.covered) this.options.onFrame?.(this.state);
+      this.say();
     });
   }
 
@@ -269,26 +269,23 @@ export class Engine implements World {
     });
   }
 
+  /** Tells the page, unless something covers the picture. */
+  private say(): void {
+    if (this.opened && !this.covered) this.options.onFrame?.(this.state);
+  }
+
   private draw(p: number, dt: number): void {
     const { parts: { pipeline, composer }, size: { width, height }, refine, time, modes: { from: modeFrom, to: modeTo, wipe } } = this;
     const picture = pipeline.canDraw ? composer.picture(p, modeTo) : null;
     this.tell(p);
     // With nothing to show, the page keeps its poster at first and the last picture later on. A new size would wipe it.
     Object.assign(pipeline.effects, this.governor.effects);
-    if (!picture) {
-      if (this.opened) this.options.onFrame?.(this.state);
-      return;
-    }
+    if (!picture) return this.say();
     const ratio = this.governor.ratio(width, height);
     pipeline.setSize(Math.round(width * ratio), Math.round(height * ratio), ratio);
     const view: View = {
-      p, dt, time, modeFrom, modeTo, refine,
-      aspect: width / height,
-      orbit: this.hand.orbit,
-      nudge: this.nudge,
-      pointer: this.hand.pointer,
-      lap: this.state.lap,
-      wipe: ramp(0, 1, wipe),
+      p, dt, time, modeFrom, modeTo, refine, nudge: this.nudge, orbit: this.hand.orbit, pointer: this.hand.pointer,
+      aspect: width / height, lap: this.state.lap, wipe: ramp(0, 1, wipe),
     };
     pipeline.render(composer.compose(view), this.moment(p));
     show(this.state, picture);
@@ -296,7 +293,7 @@ export class Engine implements World {
     this.pictured();
     // Only now is there a picture on the canvas: the page takes its poster away at the first call.
     this.opened = true;
-    this.options.onFrame?.(this.state);
+    this.say();
     this.drawn += 1;
     this.unread = true;
     if (this.drawn % 12 === 1) this.eyes.measure(pipeline, (luminance) => { this.state.luminance = luminance; });
@@ -379,7 +376,9 @@ export class Engine implements World {
 
   setCovered(covered: boolean): void {
     this.covered = covered;
-    if (!covered) this.resume();
+    if (covered) return;
+    if (this.lost) this.say(); // No picture will.
+    this.resume();
   }
 
   dispose(): void {

@@ -55,6 +55,8 @@ export class MutablePropertyView extends MutableOverlayState {
   private onDemandExtractor: PropertyExtractor | null = null; /** The same one, if it reads by name. */ private namedExtractor: NamedPropertyExtractor | null = null;
   private quantityExtractor: QuantityExtractor | null = null;
   private quantityBaseRevisions: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null = null;
+  /** Bind external reader settings to an async export's private copy before its first read. */
+  onExportSnapshot?: (snapshot: MutablePropertyView) => void;
   private attributeExtractor: AttributeExtractor | null = null;
   private predefinedSetNames: PredefinedSetLookup | undefined;
   private readonly detaches = new EffectiveDetaches();
@@ -93,6 +95,7 @@ export class MutablePropertyView extends MutableOverlayState {
     snapshot.onDemandExtractor = this.onDemandExtractor; snapshot.namedExtractor = this.namedExtractor;
     snapshot.quantityExtractor = this.quantityExtractor;
     snapshot.quantityBaseRevisions = this.quantityBaseRevisions;
+    snapshot.onExportSnapshot = this.onExportSnapshot;
     snapshot.attributeExtractor = this.attributeExtractor;
     snapshot.predefinedSetNames = this.predefinedSetNames;
     snapshot.restoreOverlayState(state, this);

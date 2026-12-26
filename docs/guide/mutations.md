@@ -423,6 +423,16 @@ In the IFClite viewer:
 6. **Undo/Redo** — Ctrl+Z / Ctrl+Shift+Z to undo/redo edits
 7. **Export** — Use **Export modified IFC…** or **Changes only (JSON delta)** from Changes. Both open the viewer's existing export flow.
 
+The viewer saves the **Update quantities of edited elements** setting with the
+edits for each asynchronous STEP export. Switching it during a save affects
+the panel and future saves. The file being written keeps the original choice.
+
+Hosts with readers that depend on external settings can use
+`MutablePropertyView.onExportSnapshot`. The asynchronous STEP writer calls
+this hook once with its detached view, before reading the edits. Bind settings
+to that view only. Ordinary inspection copies and atomic drafts do not invoke
+the hook.
+
 ### Reviewed table, bulk and IDS corrections
 
 The Data Connector (CSV import), the Bulk Property Editor and the IDS correction dialog each have **Review as changes** as their primary action. It converts the configured edit into the reviewed change batch described in [Viewer Assistant: reviewed model changes](viewer-assistant.md#reviewed-model-changes): every change names its element by GlobalId, pins its model, and states the value the model holds now (including unsaved edits) as the expected value. Nothing is written until a batch is applied in the review, which happens as one undo step with a receipt. A value edited after the table or selection was read shows as **Value changed** and is never overwritten.

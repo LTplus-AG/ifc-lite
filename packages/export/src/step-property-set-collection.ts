@@ -57,6 +57,7 @@ const exporterQuantityBase = new WeakMap<MutablePropertyView, { store: IfcDataSt
  * binding too, so reusing the live view elsewhere cannot redirect a paused read. */
 export function snapshotStepView(view: MutablePropertyView): MutablePropertyView | undefined {
   const copy = view.snapshotForInspection?.();
+  if (copy) view.onExportSnapshot?.(copy);
   const base = exporterQuantityBase.get(view);
   if (copy && base) exporterQuantityBase.set(copy, { store: base.store });
   return copy;

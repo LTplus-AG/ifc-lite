@@ -1,0 +1,201 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A move by someone else in a shared room takes along what the file places
+ * relative to the moved element, in the picture as in the file (#14992).
+ * The other person is a second copy of the room's document.
+ */
+
+import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, it } from 'node:test';
+import * as collab from '@ifc-lite/collab';
+import { IfcParser } from '@ifc-lite/parser';
+import { pathForEntity } from '@/lib/collab/entity-paths';
+import { CollabAttempt, collabAttemptApis, liveCollabAttempt } from '@/lib/collab/session-attempt';
+import { composeWorldPlacement } from '@/lib/compare/worldPlacement';
+import { exportModelStep } from '@/lib/export/model-step-export';
+import { useViewerStore, type ViewerState } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import { joiner, localIdOf, recipientState, roomYjs, type RoomDoc } from '@/test/collab-room-harness';
+import { WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
+import { CHAIR, NAMES, ON_WALL, SHELF, WALL, WINDOW, HANDLE, withHostedElements } from '@/test/hosted-on-wall-fixture';
+import { reconcilePlacement } from './collabSlice.placement';
+
+type Vec3 = [number, number, number];
+const state = () => useViewerStore.getState();
+const model = () => state().models.get(WALL_MODEL)!;
+const room = () => liveCollabAttempt()!.session!.doc as RoomDoc;
+const pathOf = (id: number) => pathForEntity(model().ifcDataStore!, id)!;
+
+async function shareWall(rewrite = withHostedElements(1)) {
+  await seedRectangleWall(WALL_UNITS[0].unit, 1, rewrite);
+  const { ifcDataStore: store, geometryResult, idOffset } = model();
+  await state().startCollab({ roomId: `dependents-${crypto.randomUUID()}`, role: 'admin', seed: { models: [{
+    modelId: WALL_MODEL, name: 'wall.ifc', store: store!, isIfcx: false, meshes: geometryResult!.meshes, idOffset, schemaVersion: 'IFC4',
+    portableStepSource: store!.source.materialize(), portableStepSourceFormat: 'step',
+  }] } });
+  state().clearPendingMeshTranslations();
+}
+beforeEach(() => shareWall());
+afterEach(() => { state().stopCollab(); state().clearPendingMeshTranslations(); });
+
+/** Someone who joined moves an element in the room, metres along the axes of the model. */
+function otherMoves(id: number, by: Vec3): void {
+  const doc = collab.createCollabDoc();
+  roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(room()));
+  const { location } = collab.getEntityPlacement(doc, pathOf(id)) ?? { location: [0, 0, 0] };
+  collab.setEntityPlacement(doc, pathOf(id), { location: location.map((value, i) => value + by[i]) as Vec3 });
+  roomYjs.applyUpdate(room(), roomYjs.encodeStateAsUpdate(doc));
+}
+
+const round = (values: number[]) => values.map((value) => Math.round(value * 1e6) / 1e6 + 0);
+async function bothShow(moves: ReadonlyMap<number, Vec3>): Promise<void> {
+  const original = model().ifcDataStore!;
+  const { content } = await exportModelStep({ modelId: WALL_MODEL, dataStore: original, mutationView: state().mutationViews.get(WALL_MODEL),
+    options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never, scheduleState: null });
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : new Uint8Array(content);
+  const saved = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  const file: Record<string, number[]> = {}, picture: Record<string, number[]> = {}, expected: Record<string, number[]> = {};
+  for (const [id, name] of NAMES) {
+    const now = composeWorldPlacement(saved, id)!, was = composeWorldPlacement(original, id)!;
+    file[name] = round([3, 7, 11].map((i) => now[i] - was[i]));
+    const [x, y, z] = state().pendingMeshTranslations?.get(model().idOffset + id) ?? [0, 0, 0]; // check-ok: the test's own expectation
+    picture[name] = round([x, -z, y]);
+    expected[name] = moves.get(id) ?? [0, 0, 0];
+  }
+  assert.deepEqual(file, expected, 'the saved file');
+  assert.deepEqual(picture, file, 'the picture against the saved file');
+}
+
+it('a wall moved by someone else takes along what stands on it (#14992)', async () => {
+  otherMoves(WALL, [1, 2, 0]);
+  await bothShow(new Map([WALL, ...ON_WALL].map((id) => [id, [1, 2, 0] as Vec3])));
+});
+
+it('a window that someone else moves after its wall is moved once by each (#14992)', async () => {
+  otherMoves(WALL, [1, 0, 0]);
+  otherMoves(WINDOW, [0, 0, 0.5]);
+  await bothShow(new Map([WALL, ...ON_WALL].map((id) => [id, [1, 0, id === WINDOW || id === HANDLE ? 0.5 : 0] as Vec3])));
+});
+
+it('own moves and moves by others add up for what stands on the wall (#14992)', async () => {
+  assert.ok(state().translateEntity(WALL_MODEL, WALL, [0, 3, 0]).ok);
+  otherMoves(WALL, [1, 0, 0]);
+  await bothShow(new Map([WALL, ...ON_WALL].map((id) => [id, [1, 3, 0] as Vec3])));
+});
+
+it('the room holds the move of the moved element only, so no file counts it twice (#14992)', () => {
+  assert.ok(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok);
+  assert.deepEqual(collab.getEntityPlacement(room(), pathOf(WALL))?.location, [1, 0, 0]);
+  for (const id of ON_WALL) assert.deepEqual(collab.getEntityPlacement(room(), pathOf(id))?.location ?? [0, 0, 0], [0, 0, 0], NAMES.get(id));
+});
+
+it('a recipient carries nested products through join, undo, and redo (#14992)', async () => {
+  assert.ok(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok);
+  const doc = room(), roomId = `dependents-join-${crypto.randomUUID()}`;
+  const recipient = recipientState(roomId), attempt = new CollabAttempt(roomId);
+  attempt.apis = collabAttemptApis(collab);
+  const guest = joiner(doc, await liveCollabAttempt()!.blobStore(), roomId, {
+    store: recipient,
+    applied: () => ({ loc: attempt.placementAppliedLoc, yaw: attempt.placementAppliedYaw }),
+    reconcile: (modelId, store, entityId, placement) =>
+      reconcilePlacement(attempt, () => recipient.get() as unknown as ViewerState, () => undefined, modelId, store, doc, entityId, placement),
+  });
+  try {
+    const shown = (id: number) => {
+      const { models, pendingMeshTranslations } = recipient.get(), joined = [...models.values()][0];
+      return pendingMeshTranslations?.get(toGlobalIdFromModels(models, joined.id, localIdOf(joined, pathOf(id)))) ?? [0, 0, 0];
+    };
+    await guest.reconstructor.reconstruct();
+    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(round(shown(id)), [1, 0, 0], NAMES.get(id));
+    assert.deepEqual(shown(CHAIR), [0, 0, 0]);
+    state().undo(WALL_MODEL);
+    await guest.reconstructor.reconstruct();
+    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(round(shown(id)), [0, 0, 0], NAMES.get(id));
+    state().redo(WALL_MODEL);
+    await guest.reconstructor.reconstruct();
+    for (const id of [WALL, WINDOW, HANDLE]) assert.deepEqual(round(shown(id)), [1, 0, 0], NAMES.get(id));
+  } finally {
+    guest.reconstructor.teardown();
+  }
+});
+
+it('a room keeps the other products still when the portable file cannot move a shared placement (#14992)', async () => {
+  state().stopCollab();
+  await shareWall((step) => withHostedElements(1)(step).replace("'Shelf',$,$,#131,", "'Shelf',$,$,#51,"));
+  const doc = room(), roomId = `shared-placement-${crypto.randomUUID()}`;
+  const recipient = recipientState(roomId), attempt = new CollabAttempt(roomId);
+  attempt.apis = collabAttemptApis(collab);
+  const guest = joiner(doc, await liveCollabAttempt()!.blobStore(), roomId, {
+    store: recipient,
+    applied: () => ({ loc: attempt.placementAppliedLoc, yaw: attempt.placementAppliedYaw }),
+    reconcile: (modelId, store, entityId, placement) =>
+      reconcilePlacement(attempt, () => recipient.get() as unknown as ViewerState, () => undefined, modelId, store, doc, entityId, placement),
+  });
+  try {
+    otherMoves(WALL, [1, 0, 0]);
+    assert.ok(state().collabGeometryNotice, 'the file owner reports the shared placement');
+    await guest.reconstructor.reconstruct();
+    const { models, pendingMeshTranslations } = recipient.get(), joined = [...models.values()][0];
+    const move = (id: number) => pendingMeshTranslations?.get(toGlobalIdFromModels(models, joined.id, localIdOf(joined, pathOf(id))));
+    assert.deepEqual(round(move(WALL) ?? []), [1, 0, 0], 'the edited wall still moves in the picture');
+    assert.equal(move(SHELF), undefined, 'the other product on the same placement stays still');
+    assert.equal(move(WINDOW), undefined, 'the subtree of the refused placement stays still too');
+  } finally {
+    guest.reconstructor.teardown();
+  }
+});
+
+it('refuses local moves and turns on a shared IfcLocalPlacement so owner and guest stay aligned (#14992)', async () => {
+  state().stopCollab();
+  await shareWall((step) => withHostedElements(1)(step).replace("'Shelf',$,$,#131,", "'Shelf',$,$,#51,"));
+  const doc = room(), roomId = `shared-owner-${crypto.randomUUID()}`;
+  const recipient = recipientState(roomId), attempt = new CollabAttempt(roomId);
+  attempt.apis = collabAttemptApis(collab);
+  const guest = joiner(doc, await liveCollabAttempt()!.blobStore(), roomId, {
+    store: recipient,
+    applied: () => ({ loc: attempt.placementAppliedLoc, yaw: attempt.placementAppliedYaw }),
+    reconcile: (modelId, store, entityId, placement) =>
+      reconcilePlacement(attempt, () => recipient.get() as unknown as ViewerState, () => undefined, modelId, store, doc, entityId, placement),
+  });
+  try {
+    const moved = state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]);
+    assert.equal(moved.ok, false, 'translateEntity refuses a shared source IfcLocalPlacement');
+    assert.match(moved.reason, /shares its IfcLocalPlacement/i);
+    const placed = state().setEntityPosition(WALL_MODEL, WALL, [1, 0, 0]);
+    assert.equal(placed.ok, false, 'setEntityPosition refuses a shared source IfcLocalPlacement');
+    const turned = state().rotateEntity(WALL_MODEL, WALL, Math.PI / 2);
+    assert.equal(turned.ok, false, 'rotateEntity refuses a shared source IfcLocalPlacement');
+
+    await bothShow(new Map());
+    await guest.reconstructor.reconstruct();
+    const { models, pendingMeshTranslations } = recipient.get(), joined = [...models.values()][0];
+    const guestMove = (id: number) => pendingMeshTranslations?.get(toGlobalIdFromModels(models, joined.id, localIdOf(joined, pathOf(id)))) ?? [0, 0, 0];
+    for (const id of [WALL, SHELF, WINDOW, HANDLE]) {
+      assert.deepEqual(round(guestMove(id)), [0, 0, 0], `guest keeps ${NAMES.get(id)} at its original position`);
+    }
+  } finally {
+    guest.reconstructor.teardown();
+  }
+});
+
+for (const textSlot of ['LongName', 'ObjectPlacement'] as const) {
+  it(`a STEP string in ${textSlot} does not make a wall placement shared (#14992)`, async () => {
+    state().stopCollab();
+    await shareWall((step) => {
+      const authored = withHostedElements(1)(step);
+      return textSlot === 'LongName'
+        ? authored.replace("'P',$,$,$,$,(#20)", "'P',$,$,'#51',$,(#20)")
+        : authored.replace("'Shelf',$,$,#131,", "'Shelf',$,$,'#51',");
+    });
+    otherMoves(WALL, [1, 0, 0]);
+    const pending = state().pendingMeshTranslations;
+    const { models } = state();
+    assert.ok(!state().collabGeometryNotice, 'the owner could write the move into the file');
+    assert.deepEqual(round(pending?.get(toGlobalIdFromModels(models, WALL_MODEL, WINDOW)) ?? []), [1, 0, 0], 'the valid window inherits it');
+  });
+}

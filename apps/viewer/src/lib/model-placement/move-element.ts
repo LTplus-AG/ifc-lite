@@ -5,6 +5,7 @@
 import type { EntityWorldAabb } from '@ifc-lite/geometry';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import type { ViewerState } from '@/store/index.js';
+import type { FederatedModel } from '@/store/types';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { alignedMove, displayedMove, type Move } from './displayed-move.js';
 import { modelRotationBaker } from './rotation-bake.js';
@@ -86,14 +87,36 @@ export function releaseElementMoves(state: () => MoveState): void {
 
 /** A point of the element before its next move, in the model's own render frame; null where the alignment does not need it. */
 export function standsAt(state: MoveState, modelId: string, globalId: number): Move | null {
-  const model = state.models?.get(modelId), stored = model?.preAlignment;
+  const model = state.models?.get(modelId);
   if (!model?.instanceAlignment) return null;
   const i = model.geometryResult?.meshes.findIndex((mesh) => mesh.expressId === globalId && !hostsOtherEntities(mesh)) ?? -1;
+  return storedOrigin(model, i) ?? instancedOrigin(state, globalId);
+}
+
+function storedOrigin({ preAlignment: stored }: FederatedModel, i: number): Move | null {
   const p = stored?.positions[i], origin = stored?.origins[i] ?? [0, 0, 0];
-  if (p && p.length > 0) return [p[0] + origin[0], p[1] + origin[1], p[2] + origin[2]];
+  return p?.length ? [p[0] + origin[0], p[1] + origin[1], p[2] + origin[2]] : null;
+}
+
+function instancedOrigin(state: MoveState, globalId: number): Move | null {
   const part = getGlobalRenderer()?.getScene().getInstancedEntitySource?.(globalId);
   const waiting = state.pendingElementMoves?.get(globalId)?.inModel ?? [0, 0, 0]; // not in the scene yet
   return part ? [part[0] + waiting[0], part[1] + waiting[1], part[2] + waiting[2]] : null;
+}
+
+function moveOrigins(state: MoveState, model: FederatedModel | undefined, ids: readonly number[]): Map<number, Move | null> {
+  const origins = new Map<number, Move | null>(ids.map((id) => [id, null]));
+  if (!model?.instanceAlignment) return origins;
+  const first = new Set<number>();
+  for (const [i, mesh] of (model.geometryResult?.meshes ?? []).entries()) {
+    const id = mesh.expressId;
+    if (!origins.has(id) || first.has(id) || hostsOtherEntities(mesh)) continue;
+    first.add(id);
+    origins.set(id, storedOrigin(model, i));
+    if (first.size === origins.size) break;
+  }
+  for (const [id, at] of origins) if (!at) origins.set(id, instancedOrigin(state, id));
+  return origins;
 }
 
 /**
@@ -107,16 +130,27 @@ export function standsAt(state: MoveState, modelId: string, globalId: number): M
  * draws it first. While a re-alignment runs, the move waits for its end.
  */
 export function moveElementMesh(state: MoveState, modelId: string, globalId: number, move: Move): void {
-  if (holding) { held.push({ modelId, globalId, move }); return; }
+  moveElementMeshes(state, modelId, [globalId], move);
+}
+
+/** One model-space translation for every product carried by a changed placement. */
+export function moveElementMeshes(state: MoveState, modelId: string, ids: readonly number[], move: Move): void {
+  if (holding) {
+    for (const globalId of ids) held.push({ modelId, globalId, move });
+    return;
+  }
   const model = state.models?.get(modelId), stored = model?.preAlignment;
-  const at = standsAt(state, modelId, globalId), aligned = alignedMove(state, modelId, move, at);
+  const origins = moveOrigins(state, model, ids);
   // Most models have no copies, and a shared session can move thousands of elements at once.
   if (stored || modelRotationBaker.holdsCopies(modelId)) model?.geometryResult?.meshes.forEach((mesh, i) => {
     // The renderer leaves a mesh alone that also holds other elements.
-    if (mesh.expressId !== globalId || hostsOtherEntities(mesh)) return;
+    const at = origins.get(mesh.expressId);
+    if (at === undefined || hostsOtherEntities(mesh)) return;
     if (stored?.positions[i]) stored.geometryAabbs[i] = moveStoredCopy(stored.positions[i], stored.geometryAabbs[i], move);
     const unturned = modelRotationBaker.storedCopy(mesh);
-    if (unturned) unturned.geometryAabb = moveStoredCopy(unturned.positions, unturned.geometryAabb, aligned);
+    if (unturned) unturned.geometryAabb = moveStoredCopy(unturned.positions, unturned.geometryAabb, alignedMove(state, modelId, move, at));
   });
-  state.setPendingMeshTranslations(new Map([[globalId, displayedMove(state, modelId, move, at)]]), { modelId, move });
+  const updates = new Map<number, [number, number, number]>();
+  for (const [id, at] of origins) updates.set(id, displayedMove(state, modelId, move, at));
+  state.setPendingMeshTranslations(updates, { modelId, move });
 }

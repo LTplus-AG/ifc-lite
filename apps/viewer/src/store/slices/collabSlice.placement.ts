@@ -9,11 +9,12 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
+import { roomPlacementCarriers, roomPlacementDependents } from '@/lib/collab/placement-dependents';
 import { placementChange } from '@/lib/collab/placement-sweep';
-import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
+import { roomEntityTargetForPath, roomMeshesFor, roomMutationViewFor } from '@/lib/collab/room-model-target';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
-import { moveElementMesh, standsAt } from '@/lib/model-placement/move-element';
+import { moveElementMeshes, standsAt } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
 import { resolve as translate } from '@/i18n/registry';
 import { getEntityCenter } from '@/utils/viewportUtils';
@@ -72,13 +73,17 @@ export function reconcilePlacement(
     if (at) placementApi.setPlacementPoint(doc, path, [at[0] - shownBefore[0], at[1] - shownBefore[1], at[2] - shownBefore[2]]);
   }
 
-  if (own) reconcileFile(attempt, get, set, modelId, store, entityId, globalId, baseline, placement);
+  const followsFile = !own || reconcileFile(attempt, get, set, modelId, store, entityId, globalId, baseline, placement);
 
   const change = placementChange(baseline, placement, appliedLoc.get(appliedKey), appliedYaw.get(appliedKey));
   if (!change) return;
   const { target, targetYaw, move, yaw } = change;
   if (move.some((value) => value !== 0)) {
-    moveElementMesh(get(), modelId, globalId, move);
+    // If the native write was refused, retain its existing display-only move and notice.
+    const state = get();
+    const carried = followsFile ? roomPlacementDependents(store, roomMutationViewFor(state, modelId) ?? null, entityId) : [];
+    const ids = [globalId, ...Array.from(carried, (id) => toGlobalIdFromModels(state.models, modelId, id))];
+    moveElementMeshes(state, modelId, ids, move);
     appliedLoc.set(appliedKey, target);
   }
   if (yaw !== 0) {
@@ -97,7 +102,21 @@ function turnPoint(
   attempt: CollabAttempt, state: ViewerState, modelId: string, store: IfcDataStore, entityId: number, globalId: number,
   start: Vec3 | null, target: Vec3,
 ): Vec3 | null {
-  if (!hasOwnFile(store)) return start && turnedWithModel(modelId, [start[0] + target[0], start[1] + target[1], start[2] + target[2]]);
+  if (!hasOwnFile(store)) {
+    if (!start) return null;
+    const point: Vec3 = [start[0] + target[0], start[1] + target[1], start[2] + target[2]];
+    // Count carrier moves already reconciled. A later move shifts a queued
+    // pivot with its mesh, including when the join sweep visits the child first.
+    for (const carrier of roomPlacementCarriers(store, roomMutationViewFor(state, modelId) ?? null, entityId)) {
+      const move = attempt.placementAppliedLoc.get(toGlobalIdFromModels(state.models, modelId, carrier));
+      if (move) {
+        point[0] += move[0];
+        point[1] += move[1];
+        point[2] += move[2];
+      }
+    }
+    return turnedWithModel(modelId, point);
+  }
   const at = placementPoints(state, modelId)(entityId), { move } = attempt.placementsFor(store).file.get(entityId) ?? { move: [0, 0, 0] };
   if (!at) return null;
   const [x, y, z] = displayedMove(state, modelId, [target[0] - move[0], target[1] - move[1], target[2] - move[2]], standsAt(state, modelId, globalId)); // not in the file
@@ -108,7 +127,7 @@ function turnPoint(
 function reconcileFile(
   attempt: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
   modelId: string, store: IfcDataStore, entityId: number, globalId: number, baseline: LocalPlacement, placement: LocalPlacement,
-): void {
+): boolean {
   const { file } = attempt.placementsFor(store), { placementLeftOut } = attempt;
   const has = file.get(entityId), change = placementChange(baseline, placement, has?.move, has?.yaw);
   const written = change && placementIntoFile(get, modelId, entityId, change.move, change.yaw);
@@ -124,6 +143,7 @@ function reconcileFile(
     const names = [...placementLeftOut.values()];
     set({ collabGeometryNotice: translate('notices.collab.placementNotInFile', { name: names.slice(-5).join(', ') + (names.length > 5 ? ', …' : '') }) });
   }
+  return !change || Boolean(written);
 }
 
 /** The person who shares follows the room only once it is filled. Take what others moved until then. */

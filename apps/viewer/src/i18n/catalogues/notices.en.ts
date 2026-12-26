@@ -90,6 +90,7 @@ export const noticesEn = {
   'notices.edit.reopenForGeometry': 'Reopen this IFC with Edit mode on to load editable geometry.',
   'notices.edit.hostedSchema': 'Openings, doors and windows are authored in IFC2X3, IFC4 and IFC4X3 models only',
   'notices.edit.placementChain': 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
+  'notices.edit.sharedPlacement': 'Cannot move or rotate this element because it shares its IfcLocalPlacement with another element',
   'notices.edit.rotationChain': 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D chain',
   'notices.edit.rotationVertical': "Cannot rotate about Z: the placement's RefDirection is vertical, so the turn would not change the placement",
   'notices.split.wall': 'Wall split — {shortcut} to undo',

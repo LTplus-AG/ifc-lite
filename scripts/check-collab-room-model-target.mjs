@@ -198,13 +198,17 @@ assertRegion(region(collabPlacement, 'export function reconcilePlacement(', 'col
   // re-derives a placement from the ACTIVE model's store or view is the same
   // wrong-model defect as reading its meshes, and was demonstrably unguarded.
   banned: ['.activeModelId', '.geometryResult', '.ifcDataStore', '.mutationViews'],
-  required: ['toGlobalIdFromModels(get().models, modelId, entityId)', 'roomMeshesFor(get(), modelId)'],
+  required: [
+    'toGlobalIdFromModels(get().models, modelId, entityId)',
+    'roomMeshesFor(get(), modelId)',
+    'roomMutationViewFor(state, modelId)',
+  ],
   consequence: `The mesh this moves is addressed by \`globalId\` = \`idOffset + expressId\` of a
 NAMED model; resolving against the ACTIVE model moves the wrong mesh — or none —
 for a peer edit that was delivered correctly. Address it by the \`modelId\` the
 caller established; pivot from \`roomMeshesFor(get(), modelId)\` (room-model-target.ts).`,
 });
-assertRegion(region(collabPlacement, 'baseline: LocalPlacement, placement: LocalPlacement,\n): void {', 'collab placement into the file'), {
+assertRegion(region(collabPlacement, 'function reconcileFile(', 'collab placement into the file'), {
   banned: ['.activeModelId', '.geometryResult', '.ifcDataStore', '.mutationViews'],
   required: ['placementIntoFile(get, modelId, entityId,'],
   consequence: `This writes a peer's move into the edits of a NAMED model, and so into the file

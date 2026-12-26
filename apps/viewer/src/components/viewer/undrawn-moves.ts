@@ -13,6 +13,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { materializeCompactMesh } from '@ifc-lite/geometry/compact';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
+import { notice } from '@/lib/remesh/remesh-notices';
 import { getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
 import type { FederatedModel } from '@/store/types';
 
@@ -46,6 +47,22 @@ function shapesOf({ geometryResult, idOffset }: FederatedModel, ids: ReadonlySet
   return shapes;
 }
 
+const mergedByMeshList = new WeakMap<readonly MeshData[], { length: number; idOffset: number; ids: ReadonlySet<number> }>();
+
+/** Cache shared membership independently of the current selection and its dedicated arrays. */
+function mergedIds(meshes: readonly MeshData[], idOffset: number): ReadonlySet<number> {
+  const cached = mergedByMeshList.get(meshes);
+  if (cached?.length === meshes.length && cached.idOffset === idOffset) return cached.ids;
+  const ids = new Set<number>();
+  for (const mesh of meshes) {
+    if (!hostsOtherEntities(mesh)) continue;
+    ids.add(mesh.expressId);
+    for (const id of mesh.entityIds ?? []) ids.add(id);
+  }
+  mergedByMeshList.set(meshes, { length: meshes.length, idOffset, ids });
+  return ids;
+}
+
 /**
  * Run `write` once for each vertex array of `ids` in the store that the scene did not write. `owns`: whether a model has
  * an element, made in the session or not. A drag asks this on every step, so the meshes of a model are only walked if it
@@ -53,12 +70,24 @@ function shapesOf({ geometryResult, idOffset }: FederatedModel, ids: ReadonlySet
  */
 export function writeUndrawn(
   models: Models, ids: Iterable<number>, owns: (modelId: string, id: number) => boolean, scene: SceneHolds,
-  beforeWrite: (mesh: MeshData) => void, write: (mesh: MeshData) => void,
+  beforeWrite: (mesh: MeshData) => void, write: (mesh: MeshData) => void, warnIfMerged = false,
 ): number {
-  const missed = [...ids].filter((id) => scene.partial || !scene.ids.has(id));
+  const requested = [...ids], modelIds = [...models.keys()];
+  if (warnIfMerged && requested.length) {
+    for (const [modelId, model] of models) {
+      const list = model.geometryResult?.meshes;
+      if (!list) continue;
+      const merged = mergedIds(list, model.idOffset);
+      if (requested.some((id) => merged.has(id) && (owns(modelId, id) || !modelIds.some((other) => owns(other, id))))) {
+        notice(modelId, 'remesh.refused.colourMerged');
+      }
+    }
+  }
+
+  const missed = requested.filter((id) => scene.partial || !scene.ids.has(id));
   if (missed.length === 0) return 0;
   // An element no model knows as its own yet can be in any of them.
-  const unowned = new Set(missed.filter((id) => ![...models.keys()].some((modelId) => owns(modelId, id))));
+  const unowned = new Set(missed.filter((id) => !modelIds.some((modelId) => owns(modelId, id))));
   const written = new Set(scene.arrays);
   let count = 0;
   for (const [modelId, model] of models) {

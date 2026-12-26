@@ -12,6 +12,11 @@ import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { cleanup, render } from '@/test/render';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { reconcileModelRotations } from '@/components/viewer/useModelRotationSync';
+import { getToasts } from '@/components/ui/toast-store';
+import { resolve } from '@/i18n/registry';
+import { forgetNotices } from '@/lib/remesh/remesh-notices';
+import { WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
+import { CHAIR, SHELF, WALL, withHostedElements } from '@/test/hosted-on-wall-fixture';
 import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
 import { Scene } from '../../../../../packages/renderer/src/scene.js';
 import { modelRotationBaker } from './rotation-bake.js';
@@ -63,6 +68,57 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
     state().clearPendingMeshRotations();
   });
   const halfTurn = () => { state().setModelRotation(['ifc'], { angle: Math.PI, pivot: [0, 0, 0] }); reconcileModelRotations(state()); };
+
+  for (const split of [false, true]) it(`warns when draining a wall move leaves a carried colour-merged shelf ${split ? 'partly' : 'entirely'} still (#14992)`, async () => {
+    forgetNotices(WALL_MODEL);
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, withHostedElements(1));
+    const model = state().models.get(WALL_MODEL)!, geometry = model.geometryResult!;
+    const [wall] = geometry.meshes;
+    const shelf = { ...wall, expressId: CHAIR, positions: wall.positions.slice(),
+      entityIds: Uint32Array.of(SHELF, SHELF, CHAIR, CHAIR) };
+    geometry.meshes.push(shelf);
+    scene = new Scene();
+    scene.addMeshData(wall);
+    scene.addMeshData(shelf);
+    const dedicated = split ? { ...wall, expressId: SHELF, positions: wall.positions.slice() } : null;
+    if (dedicated) {
+      geometry.meshes.push(dedicated);
+      scene.addMeshData(dedicated);
+    }
+    const fromWall = wall.positions[0], fromShelf = shelf.positions[0];
+    const lastNotice = Math.max(-1, ...getToasts().map(({ seq }) => seq));
+    assert.ok(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok);
+    render(<Drain pending={state().pendingMeshTranslations!} />);
+    assert.equal(wall.positions[0], fromWall + 1);
+    assert.equal(shelf.positions[0], fromShelf, 'the shared mesh has vertices belonging to the chair');
+    if (dedicated) assert.equal(dedicated.positions[0], fromWall + 1, 'the separate shelf mesh still moves');
+    assert.equal(state().pendingMeshTranslations, null, 'the viewport consumed the queued translation');
+    assert.ok(getToasts().some(({ seq, message }) => seq > lastNotice && message === resolve('remesh.refused.colourMerged')), 'the user is told the shelf stayed behind');
+  });
+
+  it('detects a merged shape streamed into the existing mesh list between drag steps (#14992)', async () => {
+    await seedRectangleWall(WALL_UNITS[0].unit, 1, withHostedElements(1));
+    const model = state().models.get(WALL_MODEL)!, meshes = model.geometryResult!.meshes;
+    const [wall] = meshes;
+    scene = new Scene();
+    scene.addMeshData(wall);
+    const step = () => {
+      const lastNotice = Math.max(-1, ...getToasts().map(({ seq }) => seq));
+      assert.ok(state().translateEntity(WALL_MODEL, WALL, [1, 0, 0]).ok);
+      render(<Drain pending={state().pendingMeshTranslations!} />);
+      assert.equal(state().pendingMeshTranslations, null);
+      return getToasts().some(({ seq, message }) => seq > lastNotice && message === resolve('remesh.refused.colourMerged'));
+    };
+    forgetNotices(WALL_MODEL);
+    assert.equal(step(), false, 'no shared mesh is present yet');
+    const shared = { ...wall, expressId: CHAIR, positions: wall.positions.slice(),
+      entityIds: Uint32Array.of(SHELF, SHELF, CHAIR, CHAIR) };
+    meshes.push(shared);
+    scene.addMeshData(shared);
+    assert.equal(step(), true, 'appending to the same array invalidates the membership');
+    forgetNotices(WALL_MODEL);
+    assert.equal(step(), true, 'a later step can report the skipped shape using the cached membership');
+  });
 
   it('leaves the scene ready for the recovery of a lost device, which refuses one with work waiting', () => {
     moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);

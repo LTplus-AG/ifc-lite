@@ -9,12 +9,16 @@
  * when the store has no STEP placement chain (a recipient's IFCX store).
  */
 
-import { refused, refusal } from '@/lib/refusal';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { refused, refusal, type Refused } from '@/lib/refusal';
+import { isSharedSourcePlacement } from '@/lib/collab/source-placement-ownership';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { toGlobalIdFromModels } from '../globalId.js';
-import { moveElementMesh } from '@/lib/model-placement/move-element';
+import { moveElementMeshes } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
+import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { presentEntityRotation, rotateImplicitRefEntity } from './mutation-rotate-entity.js';
@@ -57,6 +61,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       }
       return refused(refusal('notices.edit.placementChain'));
     }
+    const shared = sharedSourcePlacementRefusal(dataStore, view, chain.localPlacementId);
+    if (shared) return shared;
     // `delta` is metres; the point holds the file's native unit (#6233).
     const [x, y, z] = chain.coordinates;
     const [nx, ny, nz] = pointToNative(dataStore, delta);
@@ -66,6 +72,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       if (!attached.ok) return attached;
       // Same canonical placement as the plain move below; the remesh publishes the refit geometry.
       publishMove(get(), modelId, attached.mutation, expressId, delta);
+      attached.remesh();
       return { ok: true, newCoordinates: pointToMetres(dataStore, attached.newCoordinates) };
     }
     // Go through the slice's own `setPositionalAttribute` action so
@@ -76,30 +83,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     const moveBatch = updated?.batch ?? batchId;
 
     if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, moveBatch)) {
-
-      // Push the renderer-frame delta so the visible mesh follows
-      // the IFC mutation, which is along the axes of the parent placement.
-      const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
-      const rendererDelta = moveInModelAxes(get(), modelId, expressId, delta);
-      moveElementMesh(get(), modelId, globalId, rendererDelta);
-
-      // Record the mesh translation against the mutation id so undo /
-      // redo can move the rendered mesh back / forward — the mutation
-      // alone only carries the IfcCartesianPoint coordinate change.
-      // When a `batchId` is supplied (gizmo drag), tag the mutation so
-      // all the drag's per-frame translates collapse to one undo step.
-      if (mutation) {
-        const meshTags = new Map(get().mutationMeshTranslations);
-        meshTags.set(mutation.id, { globalId, rendererDelta });
-        if (moveBatch) {
-          const batchTags = new Map(get().mutationBatchTags);
-          batchTags.set(mutation.id, moveBatch);
-          set({ mutationMeshTranslations: meshTags, mutationBatchTags: batchTags });
-        } else {
-          set({ mutationMeshTranslations: meshTags });
-        }
-      }
-
+      presentPlacementMove(get(), set, modelId, expressId, delta, mutation, moveBatch);
     }
     // Mirror the move to peers as the entity's canonical placement
     // (`usd::xformop`). No-op outside a collab session.
@@ -135,6 +119,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       }
       return refused(refusal('notices.edit.placementChain'));
     }
+    const shared = sharedSourcePlacementRefusal(dataStore, view, chain.localPlacementId);
+    if (shared) return shared;
     // Push the IFC → renderer delta for the rendered mesh, converted
     // as in `translateEntity` above. `position` is
     // metres; the point holds the file's native unit (#6233).
@@ -146,6 +132,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     if (attached) {
       if (!attached.ok) return attached;
       if (dx !== 0 || dy !== 0 || dz !== 0) publishMove(get(), modelId, attached.mutation, expressId, [dx, dy, dz]);
+      attached.remesh();
       return { ok: true, newCoordinates: position };
     }
     const updated = moveWithGeneratedRooms(api, modelId, expressId, chain.cartesianPointId, pointToNative(dataStore, position));
@@ -153,16 +140,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       ?? get().setPositionalAttribute(modelId, chain.cartesianPointId, 0, pointToNative(dataStore, position));
     if (dx !== 0 || dy !== 0 || dz !== 0) {
       if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, updated?.batch)) {
-        const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
-        const rendererDelta = moveInModelAxes(get(), modelId, expressId, [dx, dy, dz]);
-        moveElementMesh(get(), modelId, globalId, rendererDelta);
-        // Record so undo / redo can move the rendered mesh — see the
-        // matching note in `translateEntity`.
-        if (mutation) {
-          const tags = new Map(get().mutationMeshTranslations);
-          tags.set(mutation.id, { globalId, rendererDelta });
-          set({ mutationMeshTranslations: tags });
-        }
+        presentPlacementMove(get(), set, modelId, expressId, [dx, dy, dz], mutation, updated?.batch);
       }
       // Mirror the move to peers as the entity's placement (`usd::xformop`).
       publishMove(get(), modelId, mutation, expressId, [dx, dy, dz]);
@@ -173,15 +151,20 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
   rotateEntity: (modelId, expressId, deltaYaw) => {
     const denial = mutationRefusal(get(), modelId) ?? opfsPlacementRefusal(get().models, modelId, expressId);
     if (denial) return refused(denial);
+    const view = writeView(get, modelId);
+    const dataStore = get().models.get(modelId)?.ifcDataStore;
+    const editor = view && dataStore ? getOrCreateStoreEditor(get, set, modelId) : null;
+    const chain = view && dataStore && editor ? resolvePlacementChain(dataStore, view, editor, expressId) : null;
+    if (view && dataStore && chain) {
+      const shared = sharedSourcePlacementRefusal(dataStore, view, chain.localPlacementId);
+      if (shared) return shared;
+    }
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {
       if (updated.result.ok) presentEntityRotation(get, modelId, expressId, deltaYaw, updated.mutation, updated);
       return updated.result;
     }
-    const view = writeView(get, modelId);
-    const dataStore = get().models.get(modelId)?.ifcDataStore;
     if (view && dataStore) {
-      const editor = getOrCreateStoreEditor(get, set, modelId);
       // An implicit RefDirection (`$`) is materialised from the frame the
       // renderer draws, then turned, as one undo step (#8446).
       const state = editor ? resolveRotationState(dataStore, view, editor, expressId) : null;
@@ -259,3 +242,30 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     return get().readCollabPlacement(modelId, expressId)?.location ?? null;
   },
 });
+
+/** Refuse mutating a source IfcLocalPlacement shared by multiple products. */
+function sharedSourcePlacementRefusal(
+  dataStore: IfcDataStore, view: MutablePropertyView, localPlacementId: number,
+): Refused | null {
+  return !view.getNewEntity(localPlacementId) && isSharedSourcePlacement(dataStore, localPlacementId)
+    ? refused(refusal('notices.edit.sharedPlacement'))
+    : null;
+}
+
+/** Save the exact displayed targets for history. Only the root owns an IFC write. */
+function presentPlacementMove(
+  state: ReturnType<MutationGet>, set: MutationSet, modelId: string, expressId: number,
+  delta: readonly [number, number, number], mutation: { id: string } | null | undefined, batch?: string,
+): void {
+  const store = state.models.get(modelId)?.ifcDataStore;
+  if (!mutation || !store) return;
+  const graph = placementGraph(store, state.mutationViews.get(modelId) ?? null);
+  const toGlobal = (id: number) => toGlobalIdFromModels(state.models, modelId, id);
+  const globalId = toGlobal(expressId), carried = [...graph.dependents([expressId])].map(toGlobal);
+  const rendererDelta = moveInModelAxes(state, modelId, expressId, delta);
+  moveElementMeshes(state, modelId, [globalId, ...carried], rendererDelta);
+  set({
+    mutationMeshTranslations: new Map(state.mutationMeshTranslations).set(mutation.id, { globalId, rendererDelta, carried }),
+    ...(batch ? { mutationBatchTags: new Map(state.mutationBatchTags).set(mutation.id, batch) } : {}),
+  });
+}

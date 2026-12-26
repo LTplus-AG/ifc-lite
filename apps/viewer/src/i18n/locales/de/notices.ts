@@ -91,6 +91,7 @@ export const noticesDe = {
   'notices.edit.reopenForGeometry': 'Diese IFC-Datei bei eingeschaltetem Bearbeitungsmodus erneut öffnen, um bearbeitbare Geometrie zu laden.',
   'notices.edit.hostedSchema': 'Öffnungen, Türen und Fenster sind nur in Modellen mit IFC2X3, IFC4 und IFC4X3 möglich',
   'notices.edit.placementChain': 'Die Platzierung der Entität ist keine einfache Kette IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',
+  'notices.edit.sharedPlacement': 'Dieses Bauteil lässt sich nicht verschieben oder drehen, da es sein IfcLocalPlacement mit einem anderen Bauteil teilt',
   'notices.edit.rotationChain': 'Die Platzierung der Entität ist keine einfache Kette IfcLocalPlacement → IfcAxis2Placement3D',
   'notices.edit.rotationVertical': 'Drehung um Z nicht möglich: Die RefDirection der Platzierung ist senkrecht, daher würde die Drehung nichts ändern',
   'notices.split.wall': 'Wand geteilt – {shortcut} macht dies rückgängig',

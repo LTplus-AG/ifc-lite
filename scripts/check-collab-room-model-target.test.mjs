@@ -125,6 +125,18 @@ test('a placement by someone else must reach the named model, in the picture and
   }
 });
 
+test('resolving carried placements through the active model view fails the room-model guard (#14992)', () => {
+  const collabPlacement = replaceOnce(
+    realCollabPlacement,
+    'const c = getEntityCenter(roomMeshesFor(get(), modelId), globalId);',
+    'const c = getEntityCenter(roomMeshesFor(get(), modelId), globalId);\n'
+      + '    get().mutationViews.get(get().activeModelId ?? modelId);',
+  );
+  const { status, out } = runOn({ collabPlacement });
+  assert.equal(status, 1, out);
+  assert.match(out, /collab placement reconciler resolves the room's model as the ACTIVE model/);
+});
+
 test('the re-mesh geometry mirror must target the edited model (#6233, #6232)', () => {
   const remesh = replaceOnce(
     realRemesh,

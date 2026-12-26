@@ -9,7 +9,7 @@ import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records';
 import { prepareWallRoomUpdate } from './mutation-placement-rooms';
 /** `mutation` is the element's placement write (else the batch's last), for the room's record of the move. */
-type Outcome = { ok: true; newCoordinates: [number, number, number]; mutation?: Mutation } | Refused;
+type Outcome = { ok: true; newCoordinates: [number, number, number]; mutation?: Mutation; remesh: () => void } | Refused;
 /** Roof/slab moves and their attached tops are one reversible edit, including gizmo batches. */
 export function moveAttachedTargetIn(store: ModellingStore, modelId: string, id: number, native: [number, number, number], batchId?: string): Outcome | null {
   const target = modelEditTarget(store.getState(), modelId);
@@ -34,7 +34,8 @@ export function moveAttachedTargetIn(store: ModellingStore, modelId: string, id:
     }, batchId);
     const undo = store.getState().undoStacks.get(modelId)?.at(-1);
     const batch = undo ? store.getState().mutationBatchTags.get(undo.id) ?? null : null;
-    remeshAfterCommit(store.getState, modelId, batch, [id, ...(result.remesh ?? []), ...result.rooms], 'shape');
-    return { ok: true, newCoordinates: native, mutation: result.placed ?? undo };
+    const targets = [id, ...(result.remesh ?? []), ...result.rooms];
+    return { ok: true, newCoordinates: native, mutation: result.placed ?? undo,
+      remesh: () => remeshAfterCommit(store.getState, modelId, batch, targets, 'moved', [id]) };
   } catch (error) { return refused(refusalFrom(error)); }
 }

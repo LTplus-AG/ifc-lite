@@ -61,7 +61,7 @@ function translateMeshes(scene: Scene, pending: Map<number, [number, number, num
       const up = y - liftOf(id);
       if (x !== 0 || z !== 0 || Math.abs(up) > 1e-6) byHand.set(id, [x, up, z]);
     }
-    return writeUndrawn(state.models, byHand.keys(), owns, holds, write, (mesh) => translateMesh(mesh, byHand.get(mesh.expressId)!));
+    return writeUndrawn(state.models, byHand.keys(), owns, holds, write, (mesh) => translateMesh(mesh, byHand.get(mesh.expressId)!), true);
   };
   if (state.levelOffsetsBeforePending === null) { // moves by hand alone
     const inScene = scene.translateMeshesForEntities(pending, beforeWrite), undrawn = moveUndrawn(() => 0);

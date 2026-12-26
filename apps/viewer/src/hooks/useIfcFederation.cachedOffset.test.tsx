@@ -10,11 +10,13 @@
  */
 import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
-import { Blob as NativeBlob } from 'node:buffer';
+import { Blob as NativeBlob, File as NativeFile } from 'node:buffer';
 import { after, afterEach, beforeEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { computeSourceFingerprint } from '@ifc-lite/cache';
+import { createViewerOpenModel } from '@/lib/flow/open-model';
 import { IfcCreator } from '@ifc-lite/create';
 import { decodeInstancedShard, encodeInstancedShard, GeometryProcessor, type CoordinateInfo, type StreamingGeometryEvent } from '@ifc-lite/geometry';
 import { ifcToViewerAxes } from '@ifc-lite/geometry/world-frame';
@@ -149,9 +151,10 @@ const giveTime = async () => { for (let turn = 0; turn < 40; turn++) await new P
 
 const openPrimary = () => toolbar.loadFile(ifc('primary'), { kind: 'primary', modelId: PRIMARY });
 
-const priorBlob = globalThis.Blob;
+const priorBlob = globalThis.Blob, priorFile = globalThis.File;
+Reflect.set(globalThis, 'File', NativeFile); // happy-dom substitutes Date.now() for an explicit zero.
 Reflect.set(globalThis, 'Blob', NativeBlob); // fake-indexeddb clones Node's
-after(() => { Reflect.set(globalThis, 'Blob', priorBlob); });
+after(() => { Reflect.set(globalThis, 'Blob', priorBlob); Reflect.set(globalThis, 'File', priorFile); });
 
 /** The smallest file the cache stores: the same model behind a run of spaces. */
 async function cacheable(name: string): Promise<File> {
@@ -202,6 +205,53 @@ async function saved(): Promise<void> {
     await new Promise((done) => setTimeout(done, 10));
     await rewriteEntries((entry) => { landed = !entry.old; });
   }
+}
+
+it('#15259 the same Flow download can reopen as a federated model without meshing again', async () => {
+  scene('primary', SITE, 'flat');
+  const name = `added-${test}`, model = scene(name, NEIGHBOUR, 'flat'), file = await cacheable(name);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const open = createViewerOpenModel(async downloaded => {
+    await store(downloaded);
+    return `alone-${test}`;
+  });
+  await open(bytes, file.name);
+  let storedDate: unknown;
+  await rewriteEntries(entry => { storedDate = entry.lastModified; });
+  assert.equal(storedDate, 0);
+  model.opened = deferred();
+  await act(async () => {
+    await ends(openPrimary());
+    await ends(createViewerOpenModel(add)(bytes, file.name));
+  });
+  assert.equal(state().models.get(ADDED)?.loadPath, 'cache');
+  assert.equal(model.opened.settled(), false);
+  assertPlaced(SITE, NEIGHBOUR);
+});
+
+for (const change of ['sample', 'gap', 'no digest', 'missing stored hash', 'local after download', 'storage denied'] as const) {
+  it(`#15259 a download cannot publish an unverified stored scene (${change})`, async () => {
+    const name = `added-${test}`, model = scene(name, SITE, 'flat'), file = await cacheable(name);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const undated = () => new File([bytes], file.name, { lastModified: 0 });
+    await store(change === 'local after download' ? undated() : file);
+    model.opened = deferred();
+    const before = computeSourceFingerprint(bytes).hex;
+    if (change === 'no digest') mock.method(crypto.subtle, 'digest', async () => { throw new Error('digest unavailable'); });
+    else if (change === 'storage denied') mock.method(IDBDatabase.prototype, 'transaction', () => { throw new DOMException('private mode', 'SecurityError'); });
+    else if (change === 'missing stored hash') await rewriteEntries(entry => { delete entry.fullSourceHash; });
+    else bytes[change === 'sample' ? 4096 : 128 * 1024] = 9; // space to tab, same valid STEP
+    assert.equal(computeSourceFingerprint(bytes).hex === before, change !== 'sample');
+    const fresh = change === 'local after download' ? new File([bytes], file.name, { lastModified: 4321 }) : undated();
+    let served = false;
+    const stop = useViewerStore.subscribe(s => { served ||= s.models.get(PRIMARY)?.loadPath === 'cache'; });
+    try {
+      await act(async () => { await ends(toolbar.loadFile(fresh, { kind: 'primary', modelId: PRIMARY })); });
+      assert.equal(served, false, 'even a transient cache hit would expose the old scene');
+      assert.equal(state().models.get(PRIMARY)?.loadPath, 'wasm');
+      assert.equal(model.opened.settled(), true);
+    } finally { stop(); }
+  });
 }
 
 /** Two sessions: the file is loaded once and stored; then, from the cache, it joins the primary. */

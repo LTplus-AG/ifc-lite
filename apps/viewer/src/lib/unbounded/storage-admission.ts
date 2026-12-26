@@ -52,7 +52,9 @@ export async function admitStorage(
       const warm = await opfs.checkWarm(fingerprint, file.size, file.lastModified);
       signal.throwIfAborted();
       if (warm.inUse) throw alreadyOpen();
-      return warm;
+      // A new download cannot trust this sampled index. Keep the lock check
+      // above and let a replacement worker reopen its own completed scan.
+      return file.lastModified === 0 ? { hit: false } : warm;
     },
   };
 }

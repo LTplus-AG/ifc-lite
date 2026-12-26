@@ -9487,3 +9487,12 @@ The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot
 **Rejected:** actions on a prototype. The gain is the same, but about 18 places in the viewer spread the whole state and some call an action on the copy, which type checks and then fails at run time. A `Proxy` that hides the split makes a write cheaper still, but every read of the state and every spread dearer.
 
 **Open:** with the whole layout mounted, most of what is left of one write is its subscribers' selectors, not the copy.
+
+## Reopening a downloaded model (#15259)
+
+Keep the modification date unknown when a download becomes a File. Using
+the time of the download discarded the stored model on every repeat open.
+Verifying the full source before display still beat parsing and meshing
+again on a cacheable IFC. A matching sample alone can miss a same-length
+edit, and a later load can cancel background correction. The streamed index
+only has samples, so a new undated file needs a fresh scan.

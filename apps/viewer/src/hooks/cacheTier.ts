@@ -14,9 +14,8 @@ import { PLACEMENT_IDENTITY_PREFIX } from '@/lib/model-placement/source-identity
  *     (`?meshCache=0`) is off. Persist tables + geometry + instanced shards;
  *     on re-open the freshly read file buffer hydrates the accessors. The
  *     spread-sampled cache key (see `@ifc-lite/cache`'s `source-fingerprint.ts`) only KEYS the
- *     lookup; the hit is VALIDATED by the mtime guard plus the load's
- *     full-content identity ({@link decideCacheHit}), so repeat opens still
- *     have no main-thread stall.
+ *     lookup. The mtime guard and the load's full-content identity validate
+ *     the hit. A zero date requires confirmation before display ({@link checkCacheSource}).
  *
  * Both caching tiers write the same source-decoupled entry; they differ only in
  * the size band and the kill switch. The `tier` value is kept apart because it
@@ -166,6 +165,22 @@ export function decideCacheHit(opts: {
     ? decideMeshOnlyCacheHit({ storedMtime, freshMtime, hasFullHash: !!fullSourceHash })
     : decideSourceTierCacheHit({ storedMtime, freshMtime });
   return decision === 'serve' ? { serve: true, revalidateAgainst: fullSourceHash } : { serve: false };
+}
+
+/**
+ * A zero date on either side can mean a download. The sampled key cannot see
+ * every same-size edit, and background revalidation can be superseded. Compare
+ * the load's full identity before publishing even the first cached frame.
+ */
+export async function checkCacheSource(
+  opts: Parameters<typeof decideCacheHit>[0],
+  identity: () => Promise<string | undefined>,
+): Promise<{ serve: boolean; revalidateAgainst?: string; confirmedHash?: string }> {
+  const hit = decideCacheHit(opts);
+  if (!hit.serve || (opts.freshMtime !== 0 && opts.storedMtime !== 0)) return hit;
+  const expected = hit.revalidateAgainst;
+  if (!expected || await identity() !== expected) return { serve: false };
+  return { serve: true, confirmedHash: expected };
 }
 
 /**

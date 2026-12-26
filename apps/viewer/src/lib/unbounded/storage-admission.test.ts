@@ -8,7 +8,8 @@ import '../../test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, it, mock } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { MemoryOpfs, MemoryStorageWorker } from '../../test/memory-opfs.js';
+import { File as NativeFile } from 'node:buffer';
+import { indexStreamed, MemoryOpfs, MemoryStorageWorker, STREAMED } from '../../test/memory-opfs.js';
 import { __resetStaleDeploymentForTests } from '../stale-deployment.js';
 import { noteOpenedHere, openHere } from './opfs-folder-owner.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
@@ -37,6 +38,25 @@ const room = (quota: number, usage = 0) => Object.defineProperty(navigator, 'sto
 });
 const admit = (client: OpfsStorageClient, file: File) => admitStorage(client, file, new AbortController().signal);
 const reasonOf = (error: unknown) => (error instanceof UnboundedPreAdmissionError ? error.storage?.reason : String(error));
+
+it('#15259 streamed downloads rescan even if a stored index matches every sample', async t => {
+  room(80 * GIB);
+  const prior = globalThis.File;
+  Reflect.set(globalThis, 'File', NativeFile); // happy-dom substitutes Date.now() for zero
+  t.after(() => { Reflect.set(globalThis, 'File', prior); });
+  const opfs = new MemoryOpfs(), client = open(new MemoryStorageWorker(opfs));
+  const file = new File([new Uint8Array(STREAMED.fileSize)], 'streamed.ifc', { lastModified: 0 });
+  const key = await streamingFileKey(file);
+  await indexStreamed(client, 1, key);
+  await client.close();
+  const manifest = JSON.parse(new TextDecoder().decode(opfs.files.get('manifest.json')));
+  opfs.files.set('manifest.json', new TextEncoder().encode(JSON.stringify({ ...manifest, fingerprint: key, lastModified: 0 })));
+  const reader = open(new MemoryStorageWorker(opfs));
+  assert.equal((await reader.checkWarm(key, file.size, 0)).hit, true, 'the stored index is readable');
+  await reader.close();
+  const admission = await admit(open(new MemoryStorageWorker(opfs)), file);
+  assert.equal((await admission.open()).hit, false);
+});
 
 for (const taken of [false, true]) {
   it(`${taken ? 'refuses a file that another tab took' : 'waits for a file that is not free yet'} just after this tab closed it (#14916)`, async () => {

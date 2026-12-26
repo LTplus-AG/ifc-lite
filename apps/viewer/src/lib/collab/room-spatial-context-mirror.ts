@@ -37,7 +37,8 @@ export function attachRoomSpatialContextMirror(api: StoreApi<ViewerState>, sessi
       ...invalidateHistoryPatch(current.undoStacks, current.redoStacks, current.mutationBatchTags,
         current.mutationMeshTranslations, modelId, isGeorefMutation,
         collabNotice.georefHistoryCleared()),
-      ...dropFromChangeSets(current, (current.undoStacks.get(modelId) ?? []).filter(isGeorefMutation)),
+      // Undone ones too: an imported copy of a set still lists them.
+      ...dropFromChangeSets(current, [current.undoStacks, current.redoStacks].flatMap((stacks) => stacks.get(modelId) ?? []).filter(isGeorefMutation)),
     });
   };
   // Not only at the next rebuild: an edit or an undo before it would write the old facts over what the room has now (#14602).

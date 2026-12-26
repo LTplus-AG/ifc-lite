@@ -258,6 +258,25 @@ for (const [what, change] of [['become damaged', withDamagedFacts], ['go away', 
   });
 }
 
+for (const undone of [false, true]) {
+  it(`a position edit${undone ? ' that was undone' : ''} also leaves an imported copy of its change set when the owner changes the position`, async () => {
+    await asGuest(unchanged, ({ edit, slot, write, state, modelId }) => {
+      const mine = state().createChangeSet('Mine');
+      assert.equal(edit(), null);
+      const imported = state().importChangeSet(state().exportChangeSet(mine)!)!;
+      assert.notEqual(imported, mine, 'a copy, not the set itself');
+      if (undone) state().undo(modelId);
+      assert.equal(state().canRedo(modelId), undone);
+      assert.match(state().exportChangeSet(imported)!, /georef\./, 'the copy lists the edit before');
+      write(movedByTheOwner(slot()));
+      assert.equal(state().canRedo(modelId), false);
+      assert.equal(state().canUndo(modelId), false);
+      assert.doesNotMatch(state().exportChangeSet(imported)!, /georef\./);
+      assert.doesNotMatch(state().exportChangeSet(mine)!, /georef\./);
+    });
+  });
+}
+
 for (const how of ['an edit', 'an undo', 'a redo'] as const) {
   it(`${how} of the owner in the session that shares the file repairs damaged facts, and the guest goes on from the owner's values`, async () => {
     await asGuest(unchanged, async ({ edit, slot, write, rebuild, asOwner, state, modelId }) => {

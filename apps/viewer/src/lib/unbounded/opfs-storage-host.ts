@@ -30,8 +30,6 @@ export const folderOf = (key: string) => `m_${key}`;
 export const UNBOUNDED_MANIFEST_VERSION = 8;
 
 export interface OpfsDirLike {
-  /** The scan worker borrows the active folder while the storage worker holds its lock. */
-  handle?: FileSystemDirectoryHandle;
   openSync(name: string): Promise<SyncAccessHandleLike>;
   readFile?(name: string): Promise<File | null>;
   readSmallFile(name: string): Promise<ArrayBuffer | null>;
@@ -84,6 +82,8 @@ export interface UnboundedManifest {
   oversizedIdCount: number;
   truncatedRecordCount: number;
   shadowedRecordBytes?: number;
+  /** True when repeated IFC record definitions were present but the scanner could not open storage to resolve them. */
+  unresolvedDuplicates?: boolean;
   totalProducts: number;
   boundsMinYup: [number, number, number];
   boundsMaxYup: [number, number, number];
@@ -211,7 +211,6 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife
     }
   };
   return {
-    handle: dir,
     openSync,
     readFile,
     async readSmallFile(name: string): Promise<ArrayBuffer | null> {
@@ -235,6 +234,28 @@ export function wrapBrowserDir(dir: FileSystemDirectoryHandle, alive: SignOfLife
       }
     },
   };
+}
+
+/**
+ * Open an already-held session folder by name without `getKeyDir` or its Web Lock.
+ * The storage worker holds the folder's lock for the lifetime of the cold session;
+ * taking it again in another worker would conflict or pick a spare folder.
+ */
+export async function openHeldFolder(
+  folder: string,
+  alive: SignOfLife = () => {},
+  storage: Pick<StorageManager, 'getDirectory'> | undefined = globalThis.navigator?.storage,
+): Promise<OpfsDirLike> {
+  if (!folder) throw new Error('Missing IFC scan folder');
+  if (!storage || typeof storage.getDirectory !== 'function') {
+    throw new Error('OPFS storage unavailable in IFC scanner worker');
+  }
+  alive();
+  const root = await storage.getDirectory();
+  alive();
+  const base = await root.getDirectoryHandle(UNBOUNDED_OPFS_ROOT_DIR, { create: false });
+  alive();
+  return wrapBrowserDir(await base.getDirectoryHandle(folder, { create: false }), alive);
 }
 
 const PROBE_FILE = /^_ifc_lite_sync_probe\..+\.tmp$/;
@@ -350,6 +371,7 @@ export function isValidUnboundedManifest(
     || !isNonNegSafeInt(cand.tileCount)) return false;
   if (cand.shadowedRecordBytes !== undefined && (!isNonNegSafeInt(cand.shadowedRecordBytes)
     || !cand.shadowedRecordBytes || cand.shadowedRecordBytes % SHADOWED_RECORD_BYTES !== 0)) return false;
+  if (cand.unresolvedDuplicates !== undefined && typeof cand.unresolvedDuplicates !== 'boolean') return false;
   const tf = cand.tableFences;
   if (!tf || !isValidPairFence(tf.props) || !isValidPairFence(tf.types)
     || !isValidPairFence(tf.voids) || !isValidPairFence(tf.styles)

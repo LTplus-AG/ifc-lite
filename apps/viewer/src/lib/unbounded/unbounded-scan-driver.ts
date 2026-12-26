@@ -93,7 +93,7 @@ export function runHeadTailScout(file: File, wasmModule: WebAssembly.Module | nu
   return { worker, promise };
 }
 
-function collectScan(options: ScanOptions, directory?: FileSystemDirectoryHandle): Promise<ScanCompletePayload> {
+function collectScan(options: ScanOptions, folder?: string): Promise<ScanCompletePayload> {
   const { file, scout, worker, signal, opfs, onProgress } = options;
   const { rtcZup, needsShift, lengthScale, lengthUnitRefused } = scout;
   const frame = { rtcZup, needsShift, lengthScale, ...(lengthUnitRefused && { lengthUnitRefused }) };
@@ -109,7 +109,7 @@ function collectScan(options: ScanOptions, directory?: FileSystemDirectoryHandle
     clearTimeout(watchdog);
     watchdog = setTimeout(() => fail(new OpfsSilenceError(limitMs / 1000)), limitMs);
   }
-  return exchange<ScanCompletePayload>(worker, { kind: 'scanFull', file, frame, directory }, signal, (reply, resolve, fail) => {
+  return exchange<ScanCompletePayload>(worker, { kind: 'scanFull', file, frame, folder }, signal, (reply, resolve, fail) => {
     if (complete) throw new Error('Unexpected response after IFC scan completion');
     if (reply.kind === 'scanAlive') {
       armWatchdog(reply.limitMs, fail);
@@ -141,7 +141,8 @@ function collectScan(options: ScanOptions, directory?: FileSystemDirectoryHandle
           (entities > 0 && !result.blocks.count) ||
           !Number.isSafeInteger(result.totalProducts) || result.totalProducts < 0 || result.totalProducts > entities ||
           (result.totalProducts > 0 && !result.tiles.length) ||
-          result.stripeHashes.length !== expectedStripeCount(file.size) || Boolean(result.shadowedRecords) !== replaying) {
+          result.stripeHashes.length !== expectedStripeCount(file.size) || Boolean(result.shadowedRecords) !== replaying ||
+          (Boolean(result.unresolvedDuplicates) && replaying)) {
         throw new Error('Incomplete IFC scan');
       }
       complete = result;
@@ -193,13 +194,14 @@ function coldPayload({ file, fingerprint, scout }: ScanOptions, result: ScanComp
   const { schema, rtcZup, needsShift } = scout;
   const { lengthScale, planeAngleToRadians, unitReports } = result.replayUnits ?? scout;
   const { totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
-    stripeHashes, boundsMinYup, boundsMaxYup, shadowedRecords } = result;
+    stripeHashes, boundsMinYup, boundsMaxYup, shadowedRecords, unresolvedDuplicates } = result;
   return {
     manifestBase: {
       fingerprint, fileName: file.name, fileSize: file.size, lastModified: file.lastModified,
       schema, lengthScale, planeAngleToRadians, unitReports, rtcZup, needsShift, stripeHashes,
       totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts,
       ...(shadowedRecords && { shadowedRecordBytes: shadowedRecords.size }),
+      ...(unresolvedDuplicates && { unresolvedDuplicates: true }),
       boundsMinYup, boundsMaxYup, preambleBase64: preambleBase64(scout.preamble),
       knownRepMapIds: Array.from(result.knownRepMapIds), tileCount: result.tiles.length,
     },
@@ -218,10 +220,10 @@ export async function driveFullBackgroundScan(options: ScanOptions): Promise<Sca
     let result: ScanCompletePayload;
     try {
       signal.throwIfAborted();
-      const { directory } = await opfs.beginCold(fingerprint);
+      const { folder } = await opfs.beginCold(fingerprint);
       opened = true;
       releaseAbort = opfs.deferAbortForRollback(signal);
-      result = await collectScan(options, directory);
+      result = await collectScan(options, folder);
     } finally {
       // Neither finalization nor rollback needs the scanner's WASM memory.
       worker.terminate();

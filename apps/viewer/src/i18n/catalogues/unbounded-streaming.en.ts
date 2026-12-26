@@ -38,6 +38,7 @@ export const unboundedStreamingEn = {
   'unboundedStreaming.frame.failed': 'Could not find where the selection is in the model',
   'unboundedStreaming.warning.notStored': 'Part of this large IFC model could not be stored. Free up disk space, then load the file again.',
   'unboundedStreaming.warning.lookupFailed': 'The parts of the elements you zoomed to could not be looked up. Move the view or try again.',
+  'unboundedStreaming.warning.unresolvedDuplicates': 'This IFC file may define some record numbers more than once, and the browser storage could not be opened to check or resolve them. Earlier definitions may be shown instead of the final ones.',
   'unboundedStreaming.frame.ended': 'This model can no longer be read. Load the file again to zoom to elements',
   'unboundedStreaming.unshown.heading': 'The model may not be shown completely',
   'unboundedStreaming.unshown.uncertain': 'Some objects may be missing because this file refers to data that it does not contain.',

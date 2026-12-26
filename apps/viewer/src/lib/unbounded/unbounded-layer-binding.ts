@@ -22,7 +22,7 @@ import type { UnshownCounts, UnshownObjects } from './unbounded-unshown-objects.
 
 export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
-export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount' | 'unreadStoreys'>;
+export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount' | 'unreadStoreys' | 'unresolvedDuplicates'>;
 
 /** Thrown before `onAdmitted()` when local streaming prerequisites (OPFS/quota/WebGPU) are absent. */
 export class UnboundedPreAdmissionError extends RefusalError {

@@ -347,7 +347,7 @@ export class UnboundedSessionCoordinator {
   ) {
     if (this.signal.aborted || this.dataStore !== store) throw new Error('The streaming session was detached before indexing finished');
     const { tiles, blocks, knownRepMapIds, spatialTree, boundsMinYup, boundsMaxYup, shadowedRecords,
-      totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys } = result;
+      totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates } = result;
     const scanMs = performance.now() - started;
     store.setSpatialHierarchy(buildSpatialHierarchyFacade(spatialTree, frame.lengthScale));
     const meshers = this.meshers = new RecyclingMesherPool({
@@ -367,7 +367,7 @@ export class UnboundedSessionCoordinator {
     } else if (!this.watchRenderer || (this.attachedDevice !== undefined && liveDevice === this.attachedDevice)) {
       throw new Error('The active WebGPU tile layer was detached before indexing finished');
     }
-    cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys,
+    cb.onIndexComplete({ totalEntities, totalProducts, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates,
       boundsMinYup, boundsMaxYup, tileCount: tiles.length, scanMs, projectIds: projectIdsOf(spatialTree), frame });
   }
 

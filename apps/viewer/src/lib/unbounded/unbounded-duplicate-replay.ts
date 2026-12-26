@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { OpfsDirLike } from './opfs-storage-host.js';
-import { writeShadowedRecords } from './duplicate-records.js';
+import { hasUnresolvedDuplicates, writeShadowedRecords } from './duplicate-records.js';
 import { UnusableLengthUnitError } from './length-unit-refusal.js';
 import { ShadowedRecordMask } from './shadowed-record-file.js';
 import { fileReader, replayUnits, scanFile } from './unbounded-file-scan.js';
@@ -20,8 +20,20 @@ export async function scanWithDuplicateReplay(
 ): Promise<ScanCompletePayload> {
   const projectIds = new Set<number>();
   let first: ScanCompletePayload | undefined = await consume(scanFile(file, frame, maxBlocks, undefined, projectIds));
-  const shadowedRecords = first.blocks.disjoint && !first.joinedBlocks
-    ? undefined : await writeShadowedRecords(await openDirectory(), first.blocks, fileReader(file, onDuplicateRead), first.joinedBlocks);
+  let shadowedRecords: File | undefined;
+  if (!first.blocks.disjoint || first.joinedBlocks) {
+    const read = fileReader(file, onDuplicateRead);
+    let dir: OpfsDirLike;
+    try {
+      dir = await openDirectory();
+    } catch (error) {
+      console.warn('[unbounded-scan] could not open OPFS folder for duplicate replay:', error);
+      const unresolved = await hasUnresolvedDuplicates(first.blocks, read, first.joinedBlocks);
+      if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
+      return unresolved ? { ...first, unresolvedDuplicates: true } : first;
+    }
+    shadowedRecords = await writeShadowedRecords(dir, first.blocks, read, first.joinedBlocks);
+  }
   if (!shadowedRecords) {
     if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
     return first;

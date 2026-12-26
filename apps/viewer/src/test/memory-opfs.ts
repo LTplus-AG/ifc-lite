@@ -158,9 +158,7 @@ export class MemoryStorageWorker implements StorageWorker {
       if (!this.terminated && !this.stuck) this.onmessage?.(new MessageEvent('message', { data: { alive: limitMs } }));
     }, () => Date.now());
     this.dispatch = createSerializedOpfsDispatcher(new OpfsStorageController(opfs.host(this, alive)), (reply, transfer) => {
-      // Native directory handles cross workers. Both in-memory hosts use method closures.
-      const message = 'directory' in reply ? { ...reply, directory: undefined } : reply;
-      const data = structuredClone(message, { transfer });
+      const data = structuredClone(reply, { transfer });
       const kind = this.kinds.get(reply.id);
       if (this.terminated || this.stuck || (kind && this.dropReply?.(kind))) return;
       this.onmessage?.(new MessageEvent('message', { data }));

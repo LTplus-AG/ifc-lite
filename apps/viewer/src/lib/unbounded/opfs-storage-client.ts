@@ -112,11 +112,11 @@ export class OpfsStorageClient implements UnboundedOpfsLookup {
       const { id, ok, error, name, folder, ...payload } = data;
       const request = this.pending.get(id);
       if (!request) return;
-      this.pending.delete(id);
-      this.rest();
+      this.pending.delete(id); this.rest();
       const { command } = request;
       if (!ok) return request.reject(new OpfsRequestError(error ?? 'OPFS worker request failed', command.kind, name));
       if (command.kind === 'checkWarm') this.index = { file: { ...command, folder }, complete: payload.hit === true };
+      else if (command.kind === 'beginCold') { if (this.index && folder) this.index.file.folder = folder; return request.resolve({ ...payload, folder }); }
       else if (command.kind === 'finalizeCold' && this.index) this.index.complete = true;
       request.resolve(payload);
     };

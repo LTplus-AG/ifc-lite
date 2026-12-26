@@ -69,6 +69,34 @@ export class SeenRecordIds {
   }
 }
 
+class BitmapSpillRequiredError extends Error {}
+
+const MEMORY_ONLY_SPILL: SyncAccessHandleLike = {
+  getSize: () => 0,
+  read: () => { throw new BitmapSpillRequiredError(); },
+  write: () => { throw new BitmapSpillRequiredError(); },
+  truncate: () => {},
+  flush: () => {},
+  close: () => {},
+};
+
+/** Check without OPFS whether overlapping blocks contain any repeated record ID (or too many to verify in RAM). */
+export async function hasUnresolvedDuplicates(
+  blocks: SerializedEntityBlocks, read: ReadSourceBytes, joinedBlocks = false,
+): Promise<boolean> {
+  if (blocks.disjoint && !joinedBlocks) return false;
+  const seen = new SeenRecordIds(MEMORY_ONLY_SPILL);
+  try {
+    for await (const _ of shadowedRecords(blocks, read, id => seen.add(id), 'last', joinedBlocks)) {
+      return true;
+    }
+    return false;
+  } catch (error) {
+    if (error instanceof BitmapSpillRequiredError || error instanceof RangeError) return true;
+    throw error;
+  }
+}
+
 /** Persist only the byte intervals of replaced definitions, in descending
  * order. A File snapshot lets readers share the table without copying it. */
 export async function writeShadowedRecords(

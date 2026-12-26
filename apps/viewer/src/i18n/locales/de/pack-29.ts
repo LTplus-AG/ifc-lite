@@ -99,6 +99,7 @@ export const pack29De = {
   'unboundedStreaming.frame.failed': 'Die Position der Auswahl im Modell konnte nicht ermittelt werden',
   'unboundedStreaming.warning.notStored': 'Ein Teil dieses großen IFC-Modells konnte nicht gespeichert werden. Speicherplatz freigeben und die Datei erneut laden.',
   'unboundedStreaming.warning.lookupFailed': 'Die Teile der Bauteile, auf die gezoomt wurde, konnten nicht nachgeschlagen werden. Die Ansicht bewegen oder es erneut versuchen.',
+  'unboundedStreaming.warning.unresolvedDuplicates': 'Diese IFC-Datei definiert möglicherweise einige Datensatznummern mehr als einmal, und der Browserspeicher konnte zum Prüfen oder Auflösen nicht geöffnet werden. Möglicherweise werden frühere Definitionen statt der endgültigen angezeigt.',
   'unboundedStreaming.frame.ended': 'Dieses Modell kann nicht mehr gelesen werden. Zum Zoomen auf Bauteile bitte die Datei erneut laden',
   'unboundedStreaming.unshown.heading': 'Das Modell wird möglicherweise nicht vollständig angezeigt',
   'unboundedStreaming.unshown.uncertain': 'Einige Objekte fehlen möglicherweise, weil diese Datei auf Daten verweist, die sie nicht enthält.',

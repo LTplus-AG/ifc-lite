@@ -95,7 +95,7 @@ export function decodeWarmIndex(warm: WarmCheckResult, key: string): WarmIndex |
     schema,
     frame: { preamble, lengthScale, planeAngleToRadians, rtcZup, needsShift, repMapIds: knownRepMapIds },
     result: { totalEntities, oversizedIdCount, truncatedRecordCount, totalProducts, stripeHashes, knownRepMapIds,
-      shadowedRecords: warm.shadowedRecords,
+      shadowedRecords: warm.shadowedRecords, ...(m.unresolvedDuplicates && { unresolvedDuplicates: true as const }),
       blocks, tiles, boundsMinYup, boundsMaxYup, spatialTree },
   };
 }

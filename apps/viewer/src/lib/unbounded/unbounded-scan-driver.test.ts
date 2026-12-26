@@ -7,13 +7,23 @@ import { describe, it } from 'node:test';
 import { MemoryOpfs } from '../../test/memory-opfs.js';
 import { writeShadowedRecords } from './duplicate-records.js';
 import { EntityBlockIndex, deserializeBlocksFromBuffer } from './entity-block-index.js';
-import { SHORT_LIMIT_MS, signsOfLife, wrapBrowserDir, type FinalizeColdPayload } from './opfs-storage-host.js';
+import { OpfsStorageClient } from './opfs-storage-client.js';
+import {
+  createBrowserOpfsHost, SHORT_LIMIT_MS, signsOfLife, UNBOUNDED_OPFS_ROOT_DIR, wrapBrowserDir,
+  type FinalizeColdPayload,
+} from './opfs-storage-host.js';
+import { OpfsStorageController } from './opfs-storage-session.js';
+import { createSerializedOpfsDispatcher, type OpfsWorkerRequest } from './opfs-worker-dispatch.js';
 import { OpfsRequestError, storageFailure } from './opfs-storage-error.js';
-import { DUPLICATE_BITMAP_NAME, SHADOWED_RECORDS_NAME } from './shadowed-record-file.js';
+import { DUPLICATE_BITMAP_NAME, SHADOWED_RECORDS_NAME, ShadowedRecordMask } from './shadowed-record-file.js';
+import { scanStepRecordsBytes } from './step-record-decode.js';
+import { UnboundedDataStore } from './unbounded-data-store.js';
+import { scanWithDuplicateReplay } from './unbounded-duplicate-replay.js';
 import { driveFullBackgroundScan } from './unbounded-scan-driver.js';
 import { SCAN_CREDITS, type ScanCompletePayload, type ScanReply } from './unbounded-scan-protocol.js';
 import { deserializeSpatialTree } from './unbounded-spatial-tree.js';
 import { deserializeTilesMeta } from './tile-codec.js';
+import { decodeWarmIndex } from './unbounded-warm-index.js';
 
 type Options = Parameters<typeof driveFullBackgroundScan>[0];
 
@@ -36,7 +46,7 @@ async function startScan(cleanupError?: Error) {
   };
   const opfs: Options['opfs'] = {
     deferAbortForRollback() { return undefined; },
-    async beginCold(key) { calls.push('begin ' + key); return {}; },
+    async beginCold(key) { calls.push('begin ' + key); return { folder: `m_${key}` }; },
     appendScan(batch, transfer) {
       structuredClone(batch, { transfer });
       return new Promise<void>((ack, reject) => { writes.push({ ack, reject }); });
@@ -285,4 +295,390 @@ describe('cold scan publication (#13165)', () => {
       assert.deepEqual(h.calls, ['begin test', 'scanFull', 'terminate', 'invalidate test']);
     }
   });
+});
+
+/** Simulate Safari (WebKit bug 256712): posting any FileSystemHandle across workers throws DataCloneError. */
+function safariPostClone<T>(value: T, transfer?: Transferable[]): T {
+  const seen = new WeakSet<object>();
+  const inspect = (node: unknown): void => {
+    if (typeof node !== 'object' || node === null || seen.has(node)) return;
+    seen.add(node);
+    const rec = node as Record<string, unknown>;
+    if (typeof rec.getFileHandle === 'function' || typeof rec.getDirectoryHandle === 'function'
+      || typeof rec.createSyncAccessHandle === 'function') {
+      throw new DOMException('FileSystemHandle cannot be cloned across workers', 'DataCloneError');
+    }
+    if (Array.isArray(node)) { for (const item of node) inspect(item); return; }
+    if (ArrayBuffer.isView(node) || node instanceof ArrayBuffer || node instanceof Blob) return;
+    for (const child of Object.values(rec)) inspect(child);
+  };
+  inspect(value);
+  return structuredClone(value, transfer ? { transfer } : undefined);
+}
+
+/** Multi-folder OPFS tree under `ifc-lite-unbounded-v1/<folder>/` with per-folder lock control. */
+function createNestedOpfsEnv(blockedLock?: string) {
+  const folders = new Map<string, MemoryOpfs>();
+  let rootCalls = 0, lockRequests = 0;
+  const openFolder = (name: string, create: boolean, owner: object): FileSystemDirectoryHandle => {
+    let mem = folders.get(name);
+    if (!mem) {
+      if (!create) throw Object.assign(new Error(`Missing folder ${name}`), { name: 'NotFoundError' });
+      mem = new MemoryOpfs();
+      folders.set(name, mem);
+    }
+    return mem.folder(owner);
+  };
+  const makeRoot = (owner: object): FileSystemDirectoryHandle => ({
+    async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+      if (name !== UNBOUNDED_OPFS_ROOT_DIR) throw Object.assign(new Error(`Unexpected root ${name}`), { name: 'NotFoundError' });
+      return {
+        async getDirectoryHandle(folder: string, inner?: { create?: boolean }) {
+          return openFolder(folder, Boolean(inner?.create), owner);
+        },
+      } as unknown as FileSystemDirectoryHandle;
+    },
+  } as unknown as FileSystemDirectoryHandle);
+  const locks = {
+    async request(
+      name: string,
+      optionsOrCb: LockOptions | ((lock: Lock | null) => Promise<unknown>),
+      maybeCb?: (lock: Lock | null) => Promise<unknown>,
+    ) {
+      lockRequests++;
+      const options = typeof optionsOrCb === 'function' ? {} : optionsOrCb;
+      const cb = typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb!;
+      if (options.ifAvailable && name === blockedLock) return cb(null);
+      return cb({ name, mode: options.mode ?? 'exclusive' });
+    },
+    async query() { return { held: [], pending: [] }; },
+  } as unknown as LockManager;
+  const storageFor = (owner: object, onGetDir?: () => void) => ({
+    async getDirectory() {
+      rootCalls++;
+      onGetDir?.();
+      return makeRoot(owner);
+    },
+    async estimate() { return { quota: 1024 ** 3, usage: 0 }; },
+    async persist() { return true; },
+  }) as unknown as StorageManager;
+  return {
+    folders,
+    storageFor,
+    locks,
+    counts: () => ({ rootCalls, lockRequests }),
+    resetCounts: () => { rootCalls = 0; lockRequests = 0; },
+  };
+}
+
+/** Pure-JS STEP pass building real EntityBlockIndex spans (up to `recordsPerBlock` records per block) for WASM-free replay tests. */
+function jsScanFile(file: File, mask?: ShadowedRecordMask, recordsPerBlock = 2): Promise<ScanCompletePayload> {
+  return (async () => {
+    const raw = new Uint8Array(await file.arrayBuffer());
+    const bytes = mask ? await mask.apply(raw.slice(), 0) : raw;
+    const index = new EntityBlockIndex(1);
+    let totalEntities = 0;
+    const spans: Array<{ id: number; start: number; end: number }> = [];
+    scanStepRecordsBytes(bytes, {
+      onSpan(id, start, end) {
+        totalEntities++;
+        spans.push({ id, start, end });
+        return false;
+      },
+    });
+    for (let i = 0; i < spans.length; i += recordsPerBlock) {
+      const group = spans.slice(i, i + recordsPerBlock);
+      const min = Math.min(...group.map(s => s.id)), max = Math.max(...group.map(s => s.id));
+      const start = group[0]!.start, end = group.at(-1)!.end;
+      index.appendBatch(Uint32Array.of(min), Uint32Array.of(max), Uint32Array.of(start >>> 0),
+        Uint32Array.of(Math.floor(start / 2 ** 32)), Uint32Array.of(end - start));
+    }
+    return {
+      totalEntities, oversizedIdCount: 0, truncatedRecordCount: 0, totalProducts: 0,
+      stripeHashes: ['0000000000000000'], knownRepMapIds: new Uint32Array(),
+      blocks: index.finalize(), tiles: [],
+      boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1],
+      spatialTree: { nodes: [], truncated: false },
+    };
+  })();
+}
+
+describe('Safari handle-free duplicate replay (#14979)', () => {
+  const preambleText = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;";
+  const header = `${preambleText}\n`;
+
+  function makeSafariStorageClient(env: ReturnType<typeof createNestedOpfsEnv>) {
+    const owner = {};
+    const host = createBrowserOpfsHost(undefined, { storage: env.storageFor(owner), locks: env.locks });
+    const controller = new OpfsStorageController(host);
+    let workerPort!: NonNullable<ConstructorParameters<typeof OpfsStorageClient>[1]>;
+    const dispatch = createSerializedOpfsDispatcher(controller, (reply, transfer) => {
+      const cloned = safariPostClone(reply, transfer);
+      queueMicrotask(() => workerPort.onmessage?.(new MessageEvent('message', { data: cloned })));
+    });
+    workerPort = {
+      onmessage: null, onerror: null, onmessageerror: null,
+      postMessage(msg: OpfsWorkerRequest, transfer: Transferable[]) {
+        void dispatch(safariPostClone(msg, transfer));
+      },
+      terminate() { controller.close(); },
+    };
+    return { client: new OpfsStorageClient(undefined, workerPort), host };
+  }
+
+  function makeScout(file: File, blocks: ReturnType<EntityBlockIndex['finalize']>) {
+    const empty = new Uint32Array();
+    return {
+      schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0] as [number, number, number], needsShift: false,
+      blocks, preamble: new TextEncoder().encode(preambleText), firstProductIds: empty, repMapIds: empty,
+      voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty, matKeys: empty, matVals: empty,
+      typeKeys: empty, typeVals: empty,
+      window0BoundsMin: [0, 0, 0] as [number, number, number], window0BoundsMax: [1, 1, 1] as [number, number, number],
+    };
+  }
+
+  async function callOpenHeldFolder(folder: string, storage?: Pick<StorageManager, 'getDirectory'>) {
+    const mod = await import('./opfs-storage-host.js') as {
+      openHeldFolder?: (folder: string, alive?: () => void, storage?: Pick<StorageManager, 'getDirectory'>) => Promise<ReturnType<typeof wrapBrowserDir>>;
+    };
+    assert.equal(typeof mod.openHeldFolder, 'function', 'opfs-storage-host must export openHeldFolder');
+    return mod.openHeldFolder!(folder, undefined, storage);
+  }
+
+  async function runDriverWithSafariScanner(
+    file: File,
+    env: ReturnType<typeof createNestedOpfsEnv>,
+    opfs: OpfsStorageClient,
+    key: string,
+    openScannerDir: (folder: string) => Promise<ReturnType<typeof wrapBrowserDir>>,
+  ) {
+    const firstBlocks = (await jsScanFile(file)).blocks;
+    let onReplayReady: (() => void) | undefined;
+    const worker: Options['worker'] = {
+      onmessage: null, onmessageerror: null, onerror: null,
+      postMessage(raw) {
+        const msg = safariPostClone(raw);
+        if (msg.kind === 'replayReady') { onReplayReady?.(); onReplayReady = undefined; return; }
+        if (msg.kind !== 'scanFull') return;
+        const emit = (data: ScanReply) => queueMicrotask(() => worker.onmessage?.(new MessageEvent('message', { data: safariPostClone(data) })));
+        let pass = 0;
+        let heldDir: ReturnType<typeof wrapBrowserDir> | undefined;
+        void scanWithDuplicateReplay(
+          msg.file,
+          msg.frame,
+          async () => {
+            heldDir = await openScannerDir(msg.folder ?? '');
+            return heldDir;
+          },
+          async () => {
+            const maskFile = pass++ > 0 ? await heldDir?.readFile?.(SHADOWED_RECORDS_NAME) : null;
+            const mask = maskFile ? new ShadowedRecordMask(maskFile, msg.file.size) : undefined;
+            const res = await jsScanFile(msg.file, mask);
+            emit({ kind: 'scanBatch', batch: {}, bytesScanned: msg.file.size, totalEntities: res.totalEntities });
+            return res;
+          },
+          async () => {
+            await new Promise<void>(resolve => {
+              onReplayReady = resolve;
+              emit({ kind: 'scanReplay' });
+            });
+          },
+        ).then(
+          result => emit({ kind: 'scanComplete', result }),
+          error => emit({ kind: 'error', error: error instanceof Error ? error.message : String(error) }),
+        );
+      },
+      terminate() {},
+    };
+    return driveFullBackgroundScan({
+      worker, opfs, signal: new AbortController().signal, fingerprint: key, file, scout: makeScout(file, firstBlocks),
+    });
+  }
+
+  it('opens a normal large file when posting a FileSystemDirectoryHandle throws DataCloneError', async t => {
+    const env = createNestedOpfsEnv();
+    const { client } = makeSafariStorageClient(env);
+    t.after(() => client.dispose());
+    const file = new File([header, "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCWALL('1',$,'Wall',$,$,$,$,$,$);\nENDSEC;END-ISO-10303-21;"], 'normal.ifc');
+    let scannerOpened = 0;
+    const result = await runDriverWithSafariScanner(file, env, client, 'normal-key', async folder => {
+      scannerOpened++;
+      return callOpenHeldFolder(folder, env.storageFor({}));
+    });
+    assert.equal(scannerOpened, 0, 'normal disjoint files never open OPFS in the scanner');
+    assert.equal(result.totalEntities, 2);
+    assert.equal(result.shadowedRecords, undefined);
+    assert.equal(result.unresolvedDuplicates, undefined);
+  });
+
+  it('resolves repeated records through the held spare folder without posting handles or calling getKeyDir', async t => {
+    const key = 'a'.repeat(64);
+    const env = createNestedOpfsEnv(`ifc-lite:unbounded:m_${key}`);
+    const { client, host } = makeSafariStorageClient(env);
+    t.after(() => client.dispose());
+    const file = new File([
+      header,
+      "#100=IFCWALL('1',$,'First wall',$,$,$,$,$,$);\n",
+      "#101=IFCCARTESIANPOINT((0.,0.,0.));\n",
+      "#100=IFCWALL('2',$,'Final wall',$,$,$,$,$,$);\n",
+      'ENDSEC;END-ISO-10303-21;',
+    ], 'dup.ifc');
+    let scannerLocks = 0;
+    let openedFolder = '';
+    const result = await runDriverWithSafariScanner(file, env, client, key, async folder => {
+      openedFolder = folder;
+      const before = env.counts().lockRequests;
+      const dir = await callOpenHeldFolder(folder, env.storageFor({}));
+      scannerLocks += env.counts().lockRequests - before;
+      return dir;
+    });
+    assert.match(openedFolder, /^x_[0-9a-f]{64}$/, 'scanner opens the exact spare folder held by storage');
+    assert.equal(openedFolder, host.folderFor(key));
+    assert.equal(scannerLocks, 0, 'scanner must open the held folder without taking Web Locks');
+    assert.ok(result.shadowedRecords, 'repeated records produce a shadowed mask');
+    assert.equal(result.unresolvedDuplicates, undefined);
+    const store = new UnboundedDataStore(file, EntityBlockIndex.fromSerialized(result.blocks), {
+      lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+    }, 'IFC4', 1, result.shadowedRecords);
+    assert.match((await store.fetchStepRecord(100))?.body ?? '', /'Final wall'/);
+  });
+
+  it('still opens files when the scanner cannot open the folder, retries on the next open, and warns only while unresolved', async t => {
+    // 1. Out-of-order file with unique IDs: scanner fails to open folder, but no duplicates exist -> no warning.
+    {
+      const env = createNestedOpfsEnv();
+      const { client } = makeSafariStorageClient(env);
+      t.after(() => client.dispose());
+      const key = 'unopenable-unique';
+      const body = "#10=IFCWALL('1',$,'A',$,$,$,$,$,$);\n#30=IFCWALL('3',$,'C',$,$,$,$,$,$);\n#20=IFCWALL('2',$,'B',$,$,$,$,$,$);\n#40=IFCWALL('4',$,'D',$,$,$,$,$,$);\n";
+      const file = new File([header, body, 'ENDSEC;END-ISO-10303-21;'], 'unique.ifc', { lastModified: 42 });
+      let openAttempts = 0;
+      const failingStorage = {
+        async getDirectory(): Promise<FileSystemDirectoryHandle> {
+          openAttempts++;
+          throw Object.assign(new Error('OPFS unavailable in scanner'), { name: 'SecurityError' });
+        },
+      };
+      const result = await runDriverWithSafariScanner(file, env, client, key, folder => callOpenHeldFolder(folder, failingStorage));
+      assert.equal(openAttempts, 1);
+      assert.equal(result.totalEntities, 4);
+      assert.equal(result.shadowedRecords, undefined);
+      assert.equal(result.unresolvedDuplicates, undefined);
+    }
+
+    // 2. Repeated records: Open 1 fails (warns) -> Open 2a still failing (misses cache, rescans, warns again)
+    //    -> Open 2b storage recovered (misses cache, rescans, resolves last definition, no warning) -> Open 3 warm hit.
+    const env = createNestedOpfsEnv();
+    const key = 'unopenable-repeated';
+    const body = "#100=IFCWALL('1',$,'First wall',$,$,$,$,$,$);\n#101=IFCCARTESIANPOINT((0.,0.,0.));\n#100=IFCWALL('2',$,'Final wall',$,$,$,$,$,$);\n";
+    const file = new File([header, body, 'ENDSEC;END-ISO-10303-21;'], 'repeated.ifc', { lastModified: 42 });
+    const failingStorage = {
+      async getDirectory(): Promise<FileSystemDirectoryHandle> {
+        throw Object.assign(new Error('OPFS unavailable in scanner'), { name: 'SecurityError' });
+      },
+    };
+
+    // First open: scanner cannot open folder -> opens with warning, manifest marks unresolvedDuplicates.
+    const firstTab = makeSafariStorageClient(env);
+    t.after(() => firstTab.client.dispose());
+    assert.equal((await firstTab.client.checkWarm(key, file.size, file.lastModified)).hit, false);
+    const first = await runDriverWithSafariScanner(file, env, firstTab.client, key, folder => callOpenHeldFolder(folder, failingStorage));
+    assert.equal(first.totalEntities, 3);
+    assert.equal(first.shadowedRecords, undefined);
+    assert.equal(first.unresolvedDuplicates, true);
+    firstTab.client.dispose();
+
+    // Second open (still failing): checkWarm MUST miss so the unresolved index is not kept for good; rescans & warns again.
+    const stillFailingTab = makeSafariStorageClient(env);
+    t.after(() => stillFailingTab.client.dispose());
+    assert.equal((await stillFailingTab.client.checkWarm(key, file.size, file.lastModified)).hit, false,
+      'unresolved duplicate index must not be served as a warm hit on a new open');
+    const secondFail = await runDriverWithSafariScanner(file, env, stillFailingTab.client, key, folder => callOpenHeldFolder(folder, failingStorage));
+    assert.equal(secondFail.shadowedRecords, undefined);
+    assert.equal(secondFail.unresolvedDuplicates, true);
+    stillFailingTab.client.dispose();
+
+    // Second open (storage working again): checkWarm misses, rescans, resolves final definition, no warning.
+    const recoveredTab = makeSafariStorageClient(env);
+    t.after(() => recoveredTab.client.dispose());
+    assert.equal((await recoveredTab.client.checkWarm(key, file.size, file.lastModified)).hit, false);
+    const recovered = await runDriverWithSafariScanner(file, env, recoveredTab.client, key, folder => callOpenHeldFolder(folder, env.storageFor({})));
+    assert.ok(recovered.shadowedRecords, 'recovered open writes shadowed.bin and replays');
+    assert.equal(recovered.unresolvedDuplicates, undefined, 'no warning once duplicates are resolved');
+    const store = new UnboundedDataStore(file, EntityBlockIndex.fromSerialized(recovered.blocks), {
+      lookupGuid: async () => [], lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+    }, 'IFC4', 1, recovered.shadowedRecords);
+    assert.match((await store.fetchStepRecord(100))?.body ?? '', /'Final wall'/);
+    recoveredTab.client.dispose();
+
+    // Third open: now a warm hit with shadowedRecords and no warning.
+    const warmTab = makeSafariStorageClient(env);
+    t.after(() => warmTab.client.dispose());
+    const warmReply = await warmTab.client.checkWarm(key, file.size, file.lastModified);
+    assert.equal(warmReply.hit, true);
+    const warm = decodeWarmIndex(warmReply, key);
+    assert.ok(warm?.result.shadowedRecords);
+    assert.equal(warm.result.unresolvedDuplicates, undefined);
+  });
+
+  it('reopens a spare folder in a replacement storage worker even with unresolvedDuplicates (#14979)', async t => {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
+    const key = 'b'.repeat(64);
+    const env = createNestedOpfsEnv(`ifc-lite:unbounded:m_${key}`);
+    const file = new File([
+      header,
+      "#100=IFCWALL('1',$,'First wall',$,$,$,$,$,$);\n",
+      "#101=IFCCARTESIANPOINT((0.,0.,0.));\n",
+      "#100=IFCWALL('2',$,'Final wall',$,$,$,$,$,$);\n",
+      'ENDSEC;END-ISO-10303-21;',
+    ], 'spare.ifc', { lastModified: 7 });
+    const failingStorage = {
+      async getDirectory(): Promise<FileSystemDirectoryHandle> {
+        throw Object.assign(new Error('OPFS unavailable in scanner'), { name: 'SecurityError' });
+      },
+    };
+    const seenFolders: Array<string | undefined> = [];
+    let workerCount = 0;
+    let silenceFirst = false;
+    const spawn = () => {
+      const idx = ++workerCount;
+      const owner = {};
+      const host = createBrowserOpfsHost(undefined, { storage: env.storageFor(owner), locks: env.locks });
+      const controller = new OpfsStorageController(host);
+      let port!: NonNullable<ConstructorParameters<typeof OpfsStorageClient>[1]>;
+      const dispatch = createSerializedOpfsDispatcher(controller, (reply, transfer) => {
+        if (idx === 1 && silenceFirst) return;
+        const cloned = safariPostClone(reply, transfer);
+        queueMicrotask(() => port.onmessage?.(new MessageEvent('message', { data: cloned })));
+      });
+      port = {
+        onmessage: null, onerror: null, onmessageerror: null,
+        postMessage(msg: OpfsWorkerRequest, transfer: Transferable[]) {
+          if (msg.kind === 'checkWarm') seenFolders.push(msg.folder);
+          if (idx === 1 && silenceFirst) return;
+          void dispatch(safariPostClone(msg, transfer));
+        },
+        terminate() { controller.close(); },
+      };
+      return port;
+    };
+    const client = new OpfsStorageClient(undefined, spawn(), spawn);
+    t.after(() => client.dispose());
+    assert.equal((await client.checkWarm(key, file.size, file.lastModified)).hit, false);
+    const scan = await runDriverWithSafariScanner(file, env, client, key, folder => callOpenHeldFolder(folder, failingStorage));
+    assert.equal(scan.unresolvedDuplicates, true);
+    const payload = new Uint8Array([1, 2, 3, 4]).buffer;
+    assert.equal(await client.writeCachedTile(1, payload, true), true);
+
+    // Silence worker 1 for exactly IN_USE_LIMIT_MS (2 x 5 s); setTimeout is real so worker 2 answers.
+    silenceFirst = true;
+    const read = client.readCachedTile(1);
+    t.mock.timers.tick(5_000);
+    t.mock.timers.tick(5_000);
+    const reopenedTile = await read;
+    assert.equal(workerCount, 2, 'replacement worker started');
+    assert.match(seenFolders[1] ?? '', /^x_[0-9a-f]{64}$/, 'replacement worker reopened the spare folder');
+    assert.deepEqual(new Uint8Array(reopenedTile!), new Uint8Array([1, 2, 3, 4]));
+  });
+
 });

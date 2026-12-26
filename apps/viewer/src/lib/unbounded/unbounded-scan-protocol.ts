@@ -54,6 +54,7 @@ export interface ScanCompletePayload {
   /** Set when the heights of storeys are looked up. */
   unreadStoreys?: number;
   shadowedRecords?: File;
+  unresolvedDuplicates?: true;
   joinedBlocks?: boolean;
   replayUnits?: Pick<ScoutResult, 'lengthScale' | 'planeAngleToRadians' | 'unitReports'>;
 }
@@ -68,7 +69,7 @@ export const MAX_TILES = 2 ** 19;
 export const SCAN_CREDITS = 4;
 export type ScanRequest =
   | { kind: 'scout'; file: File; wasmModule: WebAssembly.Module | null }
-  | { kind: 'scanFull'; file: File; frame: ScanFrame; directory?: FileSystemDirectoryHandle }
+  | { kind: 'scanFull'; file: File; frame: ScanFrame; folder?: string }
   | { kind: 'replayReady' }
   | { kind: 'credit' };
 

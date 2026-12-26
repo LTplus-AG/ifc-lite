@@ -4,7 +4,7 @@
 
 import initWasm from '@ifc-lite/wasm';
 import { UnusableLengthUnitError } from './length-unit-refusal.js';
-import { signsOfLife, wrapBrowserDir } from './opfs-storage-host.js';
+import { openHeldFolder, signsOfLife } from './opfs-storage-host.js';
 import { scanWithDuplicateReplay } from './unbounded-duplicate-replay.js';
 import { type scanFile, scoutFile } from './unbounded-file-scan.js';
 import { SCAN_CREDITS, scanTransfers, type ScanReply, type ScanRequest } from './unbounded-scan-protocol.js';
@@ -60,14 +60,10 @@ async function handle(msg: ScanRequest): Promise<void> {
   }
   if (msg.kind !== 'scanFull' || state !== 'ready') throw new Error('Invalid IFC scan request order');
   state = 'scanning';
-  const { file, frame, directory } = msg;
+  const { file, frame, folder } = msg;
   const alive = signsOfLife(limitMs => send({ kind: 'scanAlive', limitMs }));
   const result = await scanWithDuplicateReplay(file, frame,
-    async () => {
-      if (!directory) throw new Error('Missing IFC scan directory');
-      alive();
-      return wrapBrowserDir(directory, alive);
-    }, sendScan, async () => {
+    () => openHeldFolder(folder ?? '', alive), sendScan, async () => {
       await new Promise<void>(resolve => {
         startReplay = resolve;
         send({ kind: 'scanReplay' });

@@ -146,7 +146,7 @@ export class OpfsStorageController {
     let parsed: unknown;
     try { parsed = JSON.parse(new TextDecoder().decode(manifestBuf)); }
     catch { return { hit: false }; /* swallow-ok: corrupt manifest JSON treated as cold miss */ }
-    if (!isValidUnboundedManifest(parsed, msg.fileSize, msg.lastModified)) return { hit: false };
+    if (!isValidUnboundedManifest(parsed, msg.fileSize, msg.lastModified) || (parsed.unresolvedDuplicates && !msg.folder)) return { hit: false };
 
     const [blocksBuf, tilesMetaBuf, hlodBuf, protosBuf, spatialTreeBuf] = await Promise.all([
       dir.readSmallFile('blocks.bin'),
@@ -202,11 +202,11 @@ export class OpfsStorageController {
     };
   }
 
-  async beginCold(msg: { key: string }): Promise<{ directory?: FileSystemDirectoryHandle }> {
+  async beginCold(msg: { key: string }): Promise<{ folder: string }> {
     this.close();
     const dir = await this.host.getKeyDir(msg.key, true);
     this.session = await this.openTables(msg.key, dir, true);
-    return { directory: dir.handle };
+    return { folder: this.host.folderFor(msg.key) };
   }
 
   appendScan(msg: AppendScanPayload): void {

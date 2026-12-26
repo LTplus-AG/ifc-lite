@@ -270,11 +270,64 @@ describe('#15350 PR 2: declared text, reference, and object guards', () => {
     expect(serializeAttributeSlot('IfcCartesianPointList3D', 1, ['IFCPARAMETERVALUE', '1.5'], 'IFC4X3'))
       .toBe("('IFCPARAMETERVALUE','1.5')");
 
-    // Aggregate defined-type SELECT members (IfcComplexNumber, IfcCompoundPlaneAngleMeasure)
+    // Aggregate defined-type SELECT members (IfcComplexNumber, IfcCompoundPlaneAngleMeasure, IfcPropertySetDefinitionSet)
     expect(serializeAttributeSlot('IfcPropertySingleValue', 2, ['IFCCOMPLEXNUMBER', [1.5, 2.5]], 'IFC4'))
       .toBe('IFCCOMPLEXNUMBER((1.5,2.5))');
     expect(serializeAttributeSlot('IfcPropertySingleValue', 2, ['IFCCOMPOUNDPLANEANGLEMEASURE', [10, 20, 30]], 'IFC4'))
       .toBe('IFCCOMPOUNDPLANEANGLEMEASURE((10,20,30))');
+    for (const version of ['IFC4', 'IFC4X3'] as const) {
+      const warns: string[] = [];
+      expect(serializeAttributeSlot('IfcRelDefinesByProperties', 5, ['IFCPROPERTYSETDEFINITIONSET', ['#012', '#22']], version, undefined, undefined, (_n, r) => warns.push(r)))
+        .toBe('IFCPROPERTYSETDEFINITIONSET((#12,#22))');
+      expect(serializePositionalOverride('IfcRelDefinesByProperties', 5, ['IFCPROPERTYSETDEFINITIONSET', ['#12', '#22']], '#10', new Set(), version, undefined, undefined, (_v, r) => warns.push(r ?? '')))
+        .toBe('IFCPROPERTYSETDEFINITIONSET((#12,#22))');
+      expect(warns).toEqual([]);
+    }
+    // Scalar payload for an aggregate SELECT member refuses instead of falling through
+    const rejScalarForAgg: string[] = [];
+    expect(serializeAttributeSlot('IfcPropertySingleValue', 2, ['IFCCOMPLEXNUMBER', 1], 'IFC4', undefined, undefined, (n, r) => rejScalarForAgg.push(`${n}: ${r}`)))
+      .toBe('$');
+    expect(rejScalarForAgg[0]).toContain('NominalValue:');
+    expect(serializePositionalOverride('IfcPropertySingleValue', 2, ['IFCCOMPLEXNUMBER', 1], '$', new Set(), 'IFC4', undefined, undefined, (_v, r) => rejScalarForAgg.push(r ?? '')))
+      .toBeNull();
+    expect(rejScalarForAgg).toHaveLength(2);
+
+    // Exhaustive table covering every declared SELECT defined-type category across IFC2X3/IFC4/IFC4X3
+    const selectTable: Array<{
+      entity: string; slot: number; version: IfcSchemaVersion;
+      valid: IfcAttributeValue; expected: string;
+      invalid: IfcAttributeValue;
+    }> = [
+      // 7 scalar EXPRESS bases
+      { entity: 'IfcPropertySingleValue', slot: 2, version: 'IFC4', valid: ['IFCLENGTHMEASURE', 3], expected: 'IFCLENGTHMEASURE(3.)', invalid: ['IFCLENGTHMEASURE', [3]] },
+      { entity: 'IfcPropertySingleValue', slot: 2, version: 'IFC4', valid: ['IFCLABEL', 'Wall'], expected: "IFCLABEL('Wall')", invalid: ['IFCLABEL', ['Wall']] },
+      { entity: 'IfcPropertySingleValue', slot: 2, version: 'IFC4', valid: ['IFCINTEGER', 7], expected: 'IFCINTEGER(7)', invalid: ['IFCINTEGER', [7]] },
+      { entity: 'IfcPropertySingleValue', slot: 2, version: 'IFC4', valid: ['IFCCOUNTMEASURE', 4], expected: 'IFCCOUNTMEASURE(4.)', invalid: ['IFCCOUNTMEASURE', [4]] },
+      { entity: 'IfcPropertySingleValue', slot: 2, version: 'IFC4', valid: ['IFCBOOLEAN', true], expected: 'IFCBOOLEAN(.T.)', invalid: ['IFCBOOLEAN', [true]] },
+      { entity: 'IfcPropertySingleValue', slot: 2, version: 'IFC4', valid: ['IFCLOGICAL', '.U.'], expected: 'IFCLOGICAL(.U.)', invalid: ['IFCLOGICAL', ['.U.']] },
+      { entity: 'IfcPropertySingleValue', slot: 2, version: 'IFC4', valid: ['IFCBINARY', '0'], expected: "IFCBINARY('0')", invalid: ['IFCBINARY', ['0']] },
+      // 5 aggregate defined types
+      { entity: 'IfcPropertySingleValue', slot: 2, version: 'IFC4', valid: ['IFCCOMPLEXNUMBER', [1.5, 2.5]], expected: 'IFCCOMPLEXNUMBER((1.5,2.5))', invalid: ['IFCCOMPLEXNUMBER', [1.5]] },
+      { entity: 'IfcPropertySingleValue', slot: 2, version: 'IFC4', valid: ['IFCCOMPOUNDPLANEANGLEMEASURE', [10, 20, 30]], expected: 'IFCCOMPOUNDPLANEANGLEMEASURE((10,20,30))', invalid: ['IFCCOMPOUNDPLANEANGLEMEASURE', [10, 20]] },
+      { entity: 'IfcIndexedPolyCurve', slot: 1, version: 'IFC4', valid: [['IFCLINEINDEX', [1, 2]]], expected: '(IFCLINEINDEX((1,2)))', invalid: [['IFCLINEINDEX', [1]]] },
+      { entity: 'IfcIndexedPolyCurve', slot: 1, version: 'IFC4', valid: [['IFCARCINDEX', [1, 2, 3]]], expected: '(IFCARCINDEX((1,2,3)))', invalid: [['IFCARCINDEX', [1, 2]]] },
+      { entity: 'IfcRelDefinesByProperties', slot: 5, version: 'IFC4', valid: ['IFCPROPERTYSETDEFINITIONSET', ['#012', '#22']], expected: 'IFCPROPERTYSETDEFINITIONSET((#12,#22))', invalid: ['IFCPROPERTYSETDEFINITIONSET', ['bad']] },
+      // 1 enum defined type in SELECT (IFC2X3/IFC4 IfcPresentationStyleSelect)
+      { entity: 'IfcPresentationStyleAssignment', slot: 0, version: 'IFC4', valid: [['IFCNULLSTYLE', '.NULL.']], expected: '(IFCNULLSTYLE(.NULL.))', invalid: [['IFCNULLSTYLE', 'bad']] },
+    ];
+    for (const row of selectTable) {
+      const okWarns: string[] = [];
+      expect(serializeAttributeSlot(row.entity, row.slot, row.valid, row.version, undefined, undefined, (_n, r) => okWarns.push(r))).toBe(row.expected);
+      expect(serializePositionalOverride(row.entity, row.slot, row.valid, '$', new Set(), row.version, undefined, undefined, (_v, r) => okWarns.push(r ?? ''))).toBe(row.expected);
+      expect(okWarns).toEqual([]);
+
+      const badCreate: string[] = [];
+      expect(serializeAttributeSlot(row.entity, row.slot, row.invalid, row.version, undefined, undefined, (_n, r) => badCreate.push(r))).toBe('$');
+      expect(badCreate).toHaveLength(1);
+      const badEdit: string[] = [];
+      expect(serializePositionalOverride(row.entity, row.slot, row.invalid, '$', new Set(), row.version, undefined, undefined, (_v, r) => badEdit.push(r ?? ''))).toBeNull();
+      expect(badEdit).toHaveLength(1);
+    }
     // Unsupported or non-member SELECT tuples refuse the whole slot with warning (no fallthrough or throw)
     const rejNonMember: string[] = [];
     expect(serializeAttributeSlot('IfcTrimmedCurve', 1, [['IFCPARAMETERVALUE', 1], ['IFCLABEL', 'x']], 'IFC4', undefined, undefined, (n, r) => rejNonMember.push(`${n}: ${r}`)))

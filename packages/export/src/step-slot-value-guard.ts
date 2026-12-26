@@ -89,10 +89,11 @@ export function serializeShapedSlotValue(
 
 /**
  * Serialize a parser/room 2-tuple `['IFCTYPE', value]` (e.g. `['IFCPARAMETERVALUE', 1.5]`,
- * `['IFCMONETARYMEASURE', 5]`, `['IFCLINEINDEX', [1, 2]]`, `['IFCCOMPLEXNUMBER', [1.5, 2.5]]`)
- * when `type` names a declared defined-type member of `selectName` (#15350).
- * Refuses non-member tuples or invalid aggregate payloads via `form.reject` rather than
- * falling through to a bare nested list or throwing.
+ * `['IFCMONETARYMEASURE', 5]`, `['IFCLINEINDEX', [1, 2]]`, `['IFCCOMPLEXNUMBER', [1.5, 2.5]]`,
+ * `['IFCPROPERTYSETDEFINITIONSET', ['#12', '#22']]`) when `type` names a declared defined-type
+ * member of `selectName` (#15350). Refuses invalid tuple shape, non-member types, invalid
+ * aggregate payloads, or unsupported objects via `form.reject`; well-formed scalar typed
+ * payloads keep `serializeTypedMarker`'s existing scalar serialization and error rules.
  */
 export function serializeSelectTuple(
   selectName: string,
@@ -115,38 +116,53 @@ export function serializeSelectTuple(
   );
   if (!member) return refuse(invalidReason);
   const payload = value[1];
-  if (Array.isArray(payload)) {
-    const token = member.toUpperCase();
-    const underlying = registry.types[member] ?? '';
-    const agg = /^(?:LIST|ARRAY|SET|BAG)\s*\[(\d+):(\d+|\?)\]\s*OF\s+(?:UNIQUE\s+)?(\w+)/i.exec(underlying);
-    if (agg && token !== 'IFCLINEINDEX' && token !== 'IFCARCINDEX') {
-      const isFixedArray = /^ARRAY\b/i.test(underlying);
-      const min = isFixedArray ? Number(agg[2]) - Number(agg[1]) + 1 : Number(agg[1]);
-      const max = isFixedArray ? min : (agg[2] === '?' ? Infinity : Number(agg[2]));
-      const elemBase = resolveExpressBase(agg[3], registry) ?? agg[3].toUpperCase();
-      if (payload.length >= min && payload.length <= max && (elemBase === 'REAL' || elemBase === 'INTEGER')) {
-        const badObj = payload.find((item) => typeof item === 'object' && item !== null);
-        if (badObj !== undefined) return serializeTypedMarker(member, [badObj as number], form);
-        const ok = elemBase === 'REAL'
-          ? payload.every((n) => typeof n === 'number' && Number.isFinite(n))
-          : payload.every((n) => typeof n === 'number' && Number.isSafeInteger(n));
-        if (ok) {
-          const items = serializeSlotValue(payload, { real: elemBase === 'REAL', whole: elemBase === 'INTEGER', note: form?.note });
-          return `${token}(${items})`;
-        }
-      }
-      return refuse(invalidReason);
-    }
-    if (token === 'IFCLINEINDEX' || token === 'IFCARCINDEX') {
-      const badObj = payload.find((item) => typeof item === 'object' && item !== null);
-      if (badObj !== undefined) return serializeTypedMarker(member, [badObj as number], form);
+  const token = member.toUpperCase();
+  const underlying = registry.types[member] ?? '';
+  if (/^ENUMERATION\b/i.test(underlying)) {
+    if (typeof payload !== 'string') return refuse(invalidReason);
+    const trimmed = payload.trim();
+    if (!/^\.[A-Z][A-Z0-9_]*\.$/i.test(trimmed)) return refuse(invalidReason);
+    return `${token}(${trimmed.toUpperCase()})`;
+  }
+  const agg = /^(?:LIST|ARRAY|SET|BAG)\s*\[(\d+):(\d+|\?)\]\s*OF\s+(?:UNIQUE\s+)?(\w+)/i.exec(underlying);
+  const isSegmentIndex = token === 'IFCLINEINDEX' || token === 'IFCARCINDEX';
+  if (agg || isSegmentIndex) {
+    if (!Array.isArray(payload)) return refuse(invalidReason);
+    const badObj = payload.find((item) => typeof item === 'object' && item !== null);
+    if (badObj !== undefined) return serializeTypedMarker(member, [badObj as number], form);
+    if (isSegmentIndex) {
       const validLen = token === 'IFCLINEINDEX' ? payload.length >= 2 : payload.length === 3;
       if (!validLen || !payload.every((n) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0)) {
         return refuse(invalidReason);
       }
       return serializeTypedMarker(member, payload as number[], form);
     }
+    const isFixedArray = /^ARRAY\b/i.test(underlying);
+    const min = isFixedArray ? Number(agg![2]) - Number(agg![1]) + 1 : Number(agg![1]);
+    const max = isFixedArray ? min : (agg![2] === '?' ? Infinity : Number(agg![2]));
+    if (payload.length < min || payload.length > max) return refuse(invalidReason);
+    if (Object.prototype.hasOwnProperty.call(registry.entities, agg![3])) {
+      const refs: string[] = [];
+      for (const item of payload) {
+        if (typeof item !== 'string') return refuse(invalidReason);
+        const trimmed = item.trim();
+        if (!/^#\d+$/.test(trimmed)) return refuse(invalidReason);
+        refs.push(trimmed.replace(/^#0+(?=\d)/, '#'));
+      }
+      return `${token}((${refs.join(',')}))`;
+    }
+    const elemBase = resolveExpressBase(agg![3], registry) ?? agg![3].toUpperCase();
+    if (elemBase === 'REAL' || elemBase === 'INTEGER') {
+      const ok = elemBase === 'REAL'
+        ? payload.every((n) => typeof n === 'number' && Number.isFinite(n))
+        : payload.every((n) => typeof n === 'number' && Number.isSafeInteger(n));
+      if (ok) {
+        const items = serializeSlotValue(payload, { real: elemBase === 'REAL', whole: elemBase === 'INTEGER', note: form?.note });
+        return `${token}(${items})`;
+      }
+    }
     return refuse(invalidReason);
   }
+  if (Array.isArray(payload)) return refuse(invalidReason);
   return serializeTypedMarker(member, payload as string | number | boolean, form);
 }

@@ -16,7 +16,6 @@ import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import { fakeSession, joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
-import { decodeRoomSlotValue } from './entity-reference-wire.js';
 import { entityForPath, registerEntityMaps, registerStoreSlot } from './entity-paths.js';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes.js';
 import { roomSlotRef } from './model-slot-ref.js';
@@ -193,13 +192,13 @@ it('#15350 refuses unknown structured attributes without breaking reference arra
     assert.match(applyRemoteAttribute(view, source, 41, 'RelatedElements', damage) ?? '', /expected IFC references/);
   }
   assert.deepEqual(view.getPositionalMutationsForEntity(41)?.get(4), ['#50'], 'refusal preserves the previous reference list');
-  for (const kind of ['IfcRelAggregates', 'IfcRelNests']) {
-    assert.deepEqual(decodeRoomSlotValue(source, kind, 5, []), { ok: true, value: [] },
-      `${kind} unlink also reaches a peer holding the source STEP model`);
+  const nested = await parse(STEP.replace('IFCRELAGGREGATES(', 'IFCRELNESTS('));
+  const nestedView = new MutablePropertyView(nested.properties, 'nested-peer');
+  for (const [nativeStore, nativeView] of [[source, view], [nested, nestedView]] as const) {
+    assert.equal(applyRemoteAttribute(nativeView, nativeStore, 40, 'RelatedObjects', ['#30']), null);
+    assert.equal(applyRemoteAttribute(nativeView, nativeStore, 40, 'RelatedObjects', []), null);
+    assert.deepEqual(nativeView.getPositionalMutationsForEntity(40)?.get(5), [], 'the native peer also drops the last member');
   }
-  assert.equal(applyRemoteAttribute(view, source, 40, 'RelatedObjects', ['#30']), null);
-  assert.equal(applyRemoteAttribute(view, source, 40, 'RelatedObjects', []), null);
-  assert.deepEqual(view.getPositionalMutationsForEntity(40)?.get(5), [], 'the native peer also drops the last member');
   assert.match(applyRemoteAttribute(view, source, 22, 'RelativePlacement', { literal: '[object Object]' }) ?? '', /expected IFC references/);
   assert.match(applyRemoteAttribute(view, source, 70, 'Name', { literal: 'wrong', typed: { type: 'IfcLabel', value: 'value' } })
     ?? '', /no IFC slot for structured attribute/);

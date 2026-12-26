@@ -26,6 +26,7 @@ export { attachRoomSpatialContextMirror } from './room-spatial-context-mirror';
 export {
   attachRemoteApply,
   applyRemoteAttribute,
+  isUnchangedRemoteClassAttribute,
   mirrorAttribute,
   mirrorEntityDelete,
   mirrorPlacement,

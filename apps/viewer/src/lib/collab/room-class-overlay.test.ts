@@ -45,6 +45,7 @@ afterEach(leaveRoom);
 
 async function stepOwnerPeer() {
   const author = await joinRoom(STEP, { owner: true });
+  useViewerStore.getState().consumeCollabGeometryNotice();
   const peerDoc = collab.createCollabDoc();
   roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(author.doc));
 
@@ -184,8 +185,11 @@ describe('bsi::ifc::class handling on IFCX overlays and branch merges (#15374 fo
       assert.equal(warnings.length, 1);
       assert.match(useViewerStore.getState().consumeCollabGeometryNotice() ?? '', /no IFC slot for structured attribute bsi::ifc::class/);
 
-      // Malformed bsi::ifc::class shapes must all be refused without writing a fake attribute.
-      for (const bad of [{}, { code: '' }, { code: 42 }, { code: 'IfcWall', uri: 123 }, { code: 'IfcWall', extra: true }, ['IfcWall'], 'IfcWall', null]) {
+      // Malformed and non-ASCII bsi::ifc::class shapes must all be refused without writing a fake attribute.
+      for (const bad of [
+        {}, { code: '' }, { code: 42 }, { code: '\u0131fcWall', uri: '' }, { code: 'Ifc\u017flab', uri: '' },
+        { code: 'IfcWall', uri: 123 }, { code: 'IfcWall', extra: true }, ['IfcWall'], 'IfcWall', null,
+      ]) {
         assert.equal(
           applyRemoteAttribute(ownerView, ownerStore, 50, 'bsi::ifc::class', bad),
           'no IFC slot for structured attribute bsi::ifc::class',
@@ -193,6 +197,78 @@ describe('bsi::ifc::class handling on IFCX overlays and branch merges (#15374 fo
         );
       }
       assert.equal(ownerView.getAttributeMutationsForEntity(50).some((m) => m.name === 'bsi::ifc::class'), false);
+
+      // Non-ASCII dotless-i class code ('ıfcWall') delivered via a real overlay must also be reported.
+      rejected.length = 0;
+      warnings.length = 0;
+      const nonAsciiLayer = collab.snapshotToIfcx(peerDoc);
+      const nonAsciiWall = nonAsciiLayer.data.find((entry) => entry.path === wallPath);
+      const nonAsciiStd = nonAsciiLayer.data.find((entry) => entry.path === stdPath);
+      assert.ok(nonAsciiWall?.attributes && nonAsciiStd?.attributes);
+      nonAsciiWall.attributes['bsi::ifc::class'] = { code: '\u0131fcWall', uri: '' };
+      nonAsciiStd.attributes['bsi::ifc::class'] = { code: 'IfcWallStandardCase', uri: '' };
+      collab.applyIfcxOverlay(peerDoc, nonAsciiLayer);
+      syncFromPeer();
+
+      assert.deepEqual(rejected, ['no IFC slot for structured attribute bsi::ifc::class']);
+      assert.equal(warnings.length, 1);
+      assert.match(useViewerStore.getState().consumeCollabGeometryNotice() ?? '', /no IFC slot for structured attribute bsi::ifc::class/);
+    } finally {
+      teardown();
+    }
+  });
+
+  it('preserves live owner undo, redo, change sets, and mutationVersion across an unchanged class-only overlay', async () => {
+    const { author, peerDoc, ownerStore, rejected, warnings, syncFromPeer, teardown } = await stepOwnerPeer();
+    try {
+      const state = () => useViewerStore.getState();
+      const modelId = author.modelId;
+      const wallPath = pathForEntity(ownerStore, 50);
+      const stdPath = pathForEntity(ownerStore, 51);
+      assert.ok(wallPath && stdPath);
+
+      const csId = state().createChangeSet('Local edits');
+      state().setProperty(modelId, 50, 'Pset_WallCommon', 'Reference', 'Edit-1');
+      state().setProperty(modelId, 50, 'Pset_WallCommon', 'Reference', 'Edit-2');
+      state().undo(modelId);
+
+      assert.equal(state().canUndo(modelId), true);
+      assert.equal(state().canRedo(modelId), true);
+      const versionBefore = state().mutationVersion;
+      const changeSetCountBefore = state().changeSets.get(csId)?.mutations.length ?? 0;
+      assert.ok(changeSetCountBefore > 0);
+
+      // Sync a peer layer that rewrites only the unchanged bsi::ifc::class of both walls.
+      collab.applyIfcxOverlay(peerDoc, {
+        header: { id: 'class-only', ifcxVersion: 'ifcx_alpha', author: 'peer', timestamp: '2026-12-26T00:00:00Z' },
+        imports: [],
+        schemas: {},
+        data: [
+          { path: wallPath, attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: '' } } },
+          { path: stdPath, attributes: { 'bsi::ifc::class': { code: 'IfcWallStandardCase', uri: '' } } },
+        ],
+      });
+      syncFromPeer();
+
+      assert.deepEqual(rejected, []);
+      assert.deepEqual(warnings, []);
+      assert.equal(state().collabGeometryNotice, null);
+      assert.equal(state().mutationVersion, versionBefore);
+      assert.equal(state().canUndo(modelId), true);
+      assert.equal(state().canRedo(modelId), true);
+      assert.equal(state().changeSets.get(csId)?.mutations.length, changeSetCountBefore);
+
+      // Both redo and undo still execute cleanly on the live owner view.
+      const liveView = state().getMutationView(modelId);
+      assert.ok(liveView);
+      const currentRef = () => liveView.getForEntity(50).find((s) => s.name === 'Pset_WallCommon')?.properties.find((p) => p.name === 'Reference')?.value;
+      assert.equal(currentRef(), 'Edit-1');
+      state().redo(modelId);
+      assert.equal(currentRef(), 'Edit-2');
+      state().undo(modelId);
+      assert.equal(currentRef(), 'Edit-1');
+      state().undo(modelId);
+      assert.equal(currentRef(), undefined);
     } finally {
       teardown();
     }

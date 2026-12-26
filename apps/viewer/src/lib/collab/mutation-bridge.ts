@@ -170,13 +170,18 @@ export function mirrorEntityDelete(
 
 export type ScalarValue = string | number | boolean | null;
 
+const ASCII_IFC_CLASS = /^[A-Za-z][A-Za-z0-9_]*$/;
+
 function isSameIfcClassAttribute(value: unknown, entityType: string): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  if (Object.keys(record).some((key) => key !== 'code' && key !== 'uri')) return false;
-  if (typeof record.code !== 'string' || record.code.length === 0) return false;
-  if (record.uri !== undefined && typeof record.uri !== 'string') return false;
-  return entityType !== 'Unknown' && record.code.toUpperCase() === entityType.toUpperCase();
+  if (!value || typeof value !== 'object' || Array.isArray(value) || entityType === 'Unknown') return false;
+  const { code, uri, ...extra } = value as Record<string, unknown>;
+  return Object.keys(extra).length === 0 && typeof code === 'string' && ASCII_IFC_CLASS.test(code)
+    && (uri === undefined || typeof uri === 'string') && code.toUpperCase() === entityType.toUpperCase();
+}
+
+/** True when an inbound `bsi::ifc::class` matches the entity's current ASCII class name. */
+export function isUnchangedRemoteClassAttribute(view: MutablePropertyView, store: IfcDataStore, entityId: number, attrName: string, value: unknown): boolean {
+  return attrName === 'bsi::ifc::class' && isSameIfcClassAttribute(value, roomAttributeEntityType(store, view, entityId));
 }
 
 /** Apply a room edit by IFC slot where possible. A received null clears the
@@ -209,9 +214,7 @@ export function applyRemoteAttribute(
     view.setPositionalAttribute(entityId, index, decoded.value);
     return null;
   }
-  if (attrName === 'bsi::ifc::class') {
-    return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;
-  }
+  if (attrName === 'bsi::ifc::class') return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
     return `no IFC slot for structured attribute ${plainName}`;

@@ -81,6 +81,7 @@ function rules(visit: Visit): Rules {
       const files = large().map(fileOf);
       if (files.length > 1) complain(`${files.join()} are left after a long rest`);
       if (Math.abs(value - Math.round(value)) > 0.05 || mode !== 'render' || !ready) return;
+      if (quality === 'low' && !resting) complain(`${STOPS[stop].id} does not come to rest on its still, which is a small one here`);
       const wanted = !visit.saving && quality !== 'low';
       if (wanted && !(files[0]?.includes(`/${STOPS[stop].id}/`) && resting)) complain(`the large still of ${STOPS[stop].id} is not there after a long rest, but ${files.join() || 'none'}`);
     },

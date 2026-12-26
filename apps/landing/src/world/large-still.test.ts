@@ -203,6 +203,19 @@ test('nine flights in a row, none of which lets the picture come to rest, leave 
   assert.equal(held.size, 0, 'some are never freed');
 });
 
+test('on a slow machine it comes at rest also where data is saved and the level was there before any still', async () => {
+  save(true);
+  start(1).engine.dispose();
+  const plates = new Plates('low', () => undefined);
+  const streamer = { isReal: () => true, isLost: () => false, layer: () => ({ level: {} }), hasFiles: () => true } as unknown as Streamer;
+  for (const aspect of [1.6, 0.5]) {
+    plates.aspect = aspect;
+    await pass(() => plates.plan(1, streamer, 1), 200);
+    assert.equal(plates.hasFull(1), true, `${aspect} wide`);
+  }
+  plates.dispose();
+});
+
 test('a still that could not be had is asked for again after a quarter of a minute, and not before', async () => {
   testPage();
   const at: number[] = [];

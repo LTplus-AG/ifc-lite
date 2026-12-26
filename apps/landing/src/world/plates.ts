@@ -84,8 +84,9 @@ export class Plates {
     const url = this.url(index, size);
     const known = this.stills.get(url);
     const missing = known?.again ?? Infinity;
-    if ((known && performance.now() < missing) || !hasAsset(path) || !this.fits(index, path) || (size === 'small' ? this.loading > 1 : savesData())) return;
-    const still: Still = { index, large: url !== this.url(index, 'small'), abort: new AbortController(), texture: null, again: null };
+    const large = url !== this.url(index, 'small');
+    if ((known && performance.now() < missing) || !hasAsset(path) || !this.fits(index, path) || (size === 'small' ? this.loading > 1 : large && savesData())) return;
+    const still: Still = { index, large, abort: new AbortController(), texture: null, again: null };
     this.stills.set(url, still);
     this.load(url, still.abort.signal)
       .then((texture) => {

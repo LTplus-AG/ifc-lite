@@ -41,11 +41,13 @@ function resolveResourceBytes(
   ) {
     throw new UsdzExportError('UNSAFE_TEXTURE_PATH', `Refusing unsafe IFC texture URLReference: "${url}"`);
   }
-  const direct = resources.get(trimmed);
-  if (direct) return direct;
-  const normalized = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
+  const normalized = trimmed.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
   const byNorm = resources.get(normalized);
   if (byNorm) return byNorm;
+  if (trimmed !== normalized) {
+    const direct = resources.get(trimmed);
+    if (direct) return direct;
+  }
   const rawBase = normalized.split('/').pop();
   if (rawBase) {
     const byRawBase = resources.get(rawBase);

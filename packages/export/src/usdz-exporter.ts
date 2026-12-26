@@ -48,25 +48,29 @@ export interface UsdzArchiveResourceSource {
  *     entries with the same relative path regardless of ZIP entry order).
  *  3. Lowercase basename aliases as non-overwriting fallbacks.
  */
+function cleanArchivePath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+}
+
 export function normalizeUsdzArchiveResources(
   source: UsdzArchiveResourceSource,
 ): Map<string, Uint8Array> {
   const out = new Map<string, Uint8Array>();
   const modelDir = source.modelPath
-    ? source.modelPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/[^/]*$/, '')
+    ? cleanArchivePath(source.modelPath).replace(/[^/]*$/, '')
     : '';
   const orig = source.originalResources;
   if (orig && orig.size > 0) {
-    // Pass 1: raw and cleaned original archive paths.
+    // Pass 1: normalized archive paths (stripping leading `./` and normalizing `\` so
+    // equivalent spellings cannot shadow Pass 2's model-relative precedence).
     for (const [rawPath, bytes] of orig) {
-      out.set(rawPath, bytes);
-      const clean = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
-      if (clean !== rawPath) out.set(clean, bytes);
+      const clean = cleanArchivePath(rawPath);
+      if (clean) out.set(clean, bytes);
     }
     // Pass 2: model-relative paths override root-level paths on collision.
     if (modelDir) {
       for (const [rawPath, bytes] of orig) {
-        const clean = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+        const clean = cleanArchivePath(rawPath);
         if (clean.startsWith(modelDir) && clean.length > modelDir.length) {
           out.set(clean.slice(modelDir.length), bytes);
         }
@@ -74,7 +78,7 @@ export function normalizeUsdzArchiveResources(
     }
     // Pass 3a: lowercase basename aliases from originalResources as non-overwriting fallback.
     for (const [rawPath, bytes] of orig) {
-      const clean = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+      const clean = cleanArchivePath(rawPath);
       const base = clean.split('/').pop()?.toLowerCase();
       if (base && !out.has(base)) out.set(base, bytes);
     }

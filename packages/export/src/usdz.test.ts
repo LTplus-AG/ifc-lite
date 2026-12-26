@@ -1009,6 +1009,7 @@ END-ISO-10303-21;
     const orders: ReadonlyArray<Record<string, Uint8Array>> = [
       { 'Textures/Wood.PNG': rootPng, 'nested/m.ifc': ifcBytes, 'nested/Textures/Wood.PNG': nestedPng },
       { 'nested/Textures/Wood.PNG': nestedPng, 'nested/m.ifc': ifcBytes, 'Textures/Wood.PNG': rootPng },
+      { './Textures/Wood.PNG': rootPng, 'nested/m.ifc': ifcBytes, 'nested/Textures/Wood.PNG': nestedPng },
     ];
     for (const entries of orders) {
       const zip = zipSync(entries, { level: 0 });
@@ -1018,5 +1019,15 @@ END-ISO-10303-21;
       expect(pngEntry).toBeDefined();
       expect(Array.from(pngEntry!.data)).toEqual(Array.from(nestedPng));
     }
+    // Equivalent `./Textures/Wood.PNG` reference inside the IFC must also resolve to nestedPng (r5057838626).
+    const dotSlashIfc = new TextEncoder().encode(ifcText.replace("'Textures/Wood.PNG'", "'./Textures/Wood.PNG'"));
+    const dotSlashZip = zipSync(
+      { './Textures/Wood.PNG': rootPng, 'nested/m.ifc': dotSlashIfc, 'nested/Textures/Wood.PNG': nestedPng },
+      { level: 0 },
+    );
+    const dotSlashRes = await exportUsdzFromIfc(dotSlashZip);
+    const dotSlashPng = readUsdzArchive(dotSlashRes.bytes).entries.find((e) => e.name.endsWith('.png'));
+    expect(dotSlashPng).toBeDefined();
+    expect(Array.from(dotSlashPng!.data)).toEqual(Array.from(nestedPng));
   });
 });

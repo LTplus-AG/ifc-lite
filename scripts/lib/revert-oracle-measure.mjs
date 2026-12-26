@@ -96,15 +96,43 @@ export function measure({ plans, root, revert, restore, assertClean, timeoutMs, 
   log('\n[1/3] baseline: running the branch\'s own tests, unmodified');
   if (cheap.length === 0) log('  (no node/cargo/pytest/typecheck plan; only the browser observer below can witness)');
   const rawCheapBaseline = cheap.map((plan) => runPlan(plan, root, 'baseline', log, timeoutMs));
+  const allBaselinesPassed = rawCheapBaseline.length > 0 && rawCheapBaseline.every(
+    (run) => run?.kind === 'pass' && run.attributed === true
+      && run.rawExitCode === 0 && run.signal === null
+      && Number.isInteger(run.total) && run.total > 0,
+  );
   const baselineByPlan = new Map(cheap.map((plan, i) => [plan, rawCheapBaseline[i]]));
   const preSnapshot = revertedPaths.length > 0 ? snapshotWorkspaceGraph(root) : null;
   log('\n[2/3] reverting the production change');
   revert();
   const distSync = syncRevertedWorkspaceDist({ root, plans, revertedPaths, preSnapshot, baselineByPlan, timeoutMs, onRestore, log });
   log('\n[3/3] re-running the same tests with production reverted');
-  const rawCheapReverted = cheap.map((plan) => runPlan(plan, root, 'reverted', log, timeoutMs));
+  const ranCheap = [];
+  const ranCheapBaseline = [];
+  const rawCheapReverted = [];
+  let skippedCheap = [];
+  for (let i = 0; i < cheap.length; i += 1) {
+    const plan = cheap[i];
+    const baseline = rawCheapBaseline[i];
+    const reverted = runPlan(plan, root, 'reverted', log, timeoutMs);
+    ranCheap.push(plan);
+    ranCheapBaseline.push(baseline);
+    rawCheapReverted.push(reverted);
+    if (!verifyRestored && allBaselinesPassed && i + 1 < cheap.length) {
+      const candidate = applyStaleDistResults([plan], [baseline], [reverted], distSync, []);
+      if (candidate.plans.length > 0 && ledgerVerdict(buildExecutionLedger({
+        plans: candidate.plans,
+        baselineResults: candidate.baselineResults,
+        revertedResults: candidate.revertedResults,
+      })).verdict === OBSERVED) {
+        skippedCheap = cheap.slice(i + 1);
+        log(`\n[3/3] short-circuit: ${plan.file} already observed the revert; skipping ${skippedCheap.length} remaining reverted plan(s) to bound CI time`);
+        break;
+      }
+    }
+  }
   const extraGaps = [];
-  const filteredCheap = applyStaleDistResults(cheap, rawCheapBaseline, rawCheapReverted, distSync, extraGaps);
+  const filteredCheap = applyStaleDistResults(ranCheap, ranCheapBaseline, rawCheapReverted, distSync, extraGaps);
 
   function finishRestored(results) {
     restore();
@@ -128,7 +156,7 @@ export function measure({ plans, root, revert, restore, assertClean, timeoutMs, 
   if (browser.length === 0 || witnessed) {
     if (verifyRestored || rawCheapReverted.some((run) => run.kind === 'timeout')) finishRestored(rawCheapReverted);
     if (browser.length) log(`\n[browser] not run: a changed non-browser test already observed the revert; ${browser.length} Playwright spec(s) skipped to bound CI time`);
-    return { ...filteredCheap, deferred: browser, extraGaps };
+    return { ...filteredCheap, deferred: [...skippedCheap, ...browser], extraGaps };
   }
 
   log('\n[browser 1/2] reverted: building the viewer and running the changed Playwright spec(s) with production still reverted');

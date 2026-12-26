@@ -3,9 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { PropertyValueType, type Property } from '@ifc-lite/data';
-import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
+import type { AttachmentOwnership, MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import { extractPsetMemberRows, type ComplexPropertyBudget } from '@ifc-lite/parser';
-import type { AttachmentOwnership } from './step-attachment-ownership.js';
 import { asMetadataReadView } from './step-overlay-property-base.js';
 import { editedSourceEnumerations } from './step-property-set-enumerations.js';
 import type { PropertySetContext } from './step-property-set-readers.js';
@@ -41,7 +40,7 @@ export function collectChronologicalPropertySets(
     for (const [setId, attachment] of [...scope.attached].sort(([a], [b]) => a - b)) {
       if (!scopedSetIds.has(setId) || !attachment.edits.size) continue;
       const direct = attachment.relationships.has(undefined);
-      const { live, unwritable } = liveSetMembers(ctx, view, owner, [[name, setId]], undefined, budget);
+      const { live, unwritable } = liveSetMembers(ctx, view, owner, [[name, setId]], undefined, budget, false, true);
       const members = live.get(name) ?? [];
       const extractor = ctx.entityExtractor;
       const props = extractor

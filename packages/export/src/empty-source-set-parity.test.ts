@@ -36,7 +36,9 @@ describe('empty source set ownership (#15105)', () => {
     name: 'editing then deleting a set before reattaching it survives reopening',
     edits: [{ type: 'CREATE_PROPERTY' as const, entityId: 10, psetName: 'P', propName: 'Reference', newValue: 'B', valueType: 0 }, ...reattachment.edits],
   };
-  for (const test of [...fixture.cases, editedThenReattached]) {
+  const quantitySwap = fixture.cases.find(test => test.expectedTypeQuantities)!;
+  const relatedOnly = { ...quantitySwap, name: 'type list removal with a relationship-only extractor (#15365)' };
+  for (const test of [...fixture.cases, editedThenReattached, relatedOnly]) {
     it(test.name, async () => {
       const input = [...fixture.header, ...fixture.sources[test.source], ...fixture.footer].join('\n');
       const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
@@ -48,7 +50,7 @@ describe('empty source set ownership (#15105)', () => {
             (test.sdkMemberDelete || test.checkLiveSession) && test.expectedSession?.ownerKind === 'type'
               ? extractTypeEntityOwnProperties(store, id, current) : extractPropertiesOnDemand(store, id, current, owner));
         }
-        view.setQuantityExtractor((id, current) => test.expectedTypeQuantities
+        view.setQuantityExtractor((id, current) => test !== relatedOnly && test.expectedTypeQuantities
           ? extractTypeEntityOwnQuantities(store, id, current) : extractQuantitiesOnDemand(store, id));
         return view;
       }
@@ -87,7 +89,7 @@ describe('empty source set ownership (#15105)', () => {
         // The current view can otherwise discard a delete of a member hidden by its name mask.
         view.getMutations = (since = 0) => mutations.slice(since) as Mutation[];
       }
-      if (test.expectedTypeQuantities) {
+      if (test.expectedTypeQuantities && test !== relatedOnly) {
         expect.soft(view.getQuantitiesForEntity(50).map(set => set.name), 'live type quantities').toEqual(test.expectedTypeQuantities);
       }
       const text = exportStep(view);

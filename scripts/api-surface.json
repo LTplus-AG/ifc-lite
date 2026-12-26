@@ -8827,6 +8827,8 @@
     "snapshotOf: function"
   ],
   "@ifc-lite/mutations": [
+    "AttachmentEdge: type",
+    "AttachmentOwnership: class",
     "AttributeExtractor: type",
     "AttributeMutation: interface",
     "BULK_WRITABLE_ATTRIBUTES: const",
@@ -8916,10 +8918,12 @@
     "prepareMutationViewMerge: function",
     "propertyKey: function",
     "quantityKey: function",
+    "quantityRecordDeletion: function",
     "recordCompoundMutation: function",
     "recordSessionMutation: function",
     "recordsInEffect: function",
     "removedMemberIds: function",
+    "removedTypeQuantities: function",
     "renameHiddenIds: function",
     "replayPropertyMutation: function",
     "replayQuantityMutation: function",

@@ -304,6 +304,21 @@ impl Overlay {
         if let Some(scope) = self.attachment_ownership.get_mut(&e).and_then(|sets| sets.get_mut(set)) {
             scope.replace_set(properties.clone());
         }
+        // Match dropReplacedProperties: an implicit set's previous rows
+        // must not bleed into a new replacement or a later attachment.
+        if self.new_pset(e, set).is_some() && !self.base_has_set(base, e, set) {
+            let previous = self.new_pset(e, set).expect("present").properties.clone();
+            let file = base.psets(self, e);
+            for member in previous {
+                if file.iter().any(|s| s.name == set && s.properties.iter().any(|p| p.name == member.name)) {
+                    self.set_prop(e, set, &member.name, PropMut {
+                        op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None,
+                    });
+                } else {
+                    self.drop_prop(e, set, &member.name);
+                }
+            }
+        }
         self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: properties.clone() });
         for p in properties {
             self.set_prop(e, set, &p.name, PropMut { op: Op::Set, value: p.value, value_type: Some(p.ty), unit: p.unit, data_type: p.data_type });

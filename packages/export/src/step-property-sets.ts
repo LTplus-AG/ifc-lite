@@ -108,7 +108,9 @@ export function generatePropertyAndQuantitySetEntities(
   // An element this session created, such as a copied wall, is a new object: its sets get new GlobalIds (#9296).
   const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
     options.freshEditedSetGlobalIds || pass.isOverlayCreated(host) ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
-  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText, chronological } of pass.newPropertySets) {
+  // Rust emits ordinary sets first. Use the same stable partition before allocating ids.
+  const ordered = [...pass.newPropertySets].sort((a, b) => Number(!!a.chronological) - Number(!!b.chronological));
+  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, replaces, sourceText, chronological } of ordered) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;

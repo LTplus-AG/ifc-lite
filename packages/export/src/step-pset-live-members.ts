@@ -209,6 +209,7 @@ export function liveSetMembers(
   sourceBase: PropertySet[] | undefined,
   complexBudget?: ComplexPropertyBudget,
   renamed = false,
+  exactRecord = false,
 ): { base: PropertySet[] | undefined; live: LiveMembers; unwritable: ReadonlyMap<string, readonly UnwritableMember[]>; conflictLive: LiveMembers } {
   const live = new Map<string, LiveMember[]>();
   const conflictLive = new Map<string, LiveMember[]>();
@@ -301,7 +302,7 @@ export function liveSetMembers(
         members[i] = { ...member, removed: true };
       }
     }
-    if (touched) {
+    if (touched && !exactRecord) {
       const current = base ?? sourceBase ?? readBase();
       // Without base rows a touched set cannot be rebuilt or withheld safely (renames and entity deletions hide
       // members the caller would re-add), so refuse rather than rewrite members lossily.
@@ -381,8 +382,8 @@ export function liveSetMembers(
         });
       }
     }
-    // The Rust writer offers only source sets, so a created set keeps row-aligned positions while marking its created members non-reusable.
-    live.set(setName, view.getNewEntity?.(setId)
+    // Exact record ownership retains authored atoms too, just like the Rust writer.
+    live.set(setName, !exactRecord && view.getNewEntity?.(setId)
       ? members.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
       : members);
   }

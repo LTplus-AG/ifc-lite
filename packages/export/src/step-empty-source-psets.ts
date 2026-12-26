@@ -2,9 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { recordsInEffect, type Mutation } from '@ifc-lite/mutations';
+import { AttachmentOwnership, recordsInEffect, type AttachmentEdge, type Mutation } from '@ifc-lite/mutations';
 import { decodeIfcString } from '@ifc-lite/encoding';
-import { AttachmentOwnership, type AttachmentEdge } from './step-attachment-ownership.js';
 import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { readRelation } from './step-property-set-index.js';
@@ -146,8 +145,10 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     for (const [owner, names] of result.ownership) {
       const from = names.get(before);
       let to = names.get(after);
-      // A record rename alone must not take over a replacement or an SDK rename.
-      if (!from?.enabled && !to?.enabled) continue;
+      // A deleted record stays hidden when renamed, even before the first
+      // reattachment. A different record may move into the deleted name.
+      // Leave a replacement alone until an explicit attachment takes it over.
+      if (!from && (!to || (!to.enabled && to.replacement))) continue;
       const edges = currentAttachments(owner);
       const moved = edges.filter(([id]) => id === setId);
       if (!moved.length && !from?.attached.has(setId)) continue;

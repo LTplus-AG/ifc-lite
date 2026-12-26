@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { quantityRecordDeletion } from '@ifc-lite/mutations';
 import type { QuantitySet } from '@ifc-lite/data';
 import { readLeadingGuid } from './merged-guid.js';
 import { currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
@@ -111,7 +112,11 @@ export function quantitySetDeleted(
   const deleted = (setName: string) => ctx.mutationView?.isQuantitySetDeleted?.(entityId, setName) === true;
   const line = entityLineText(ctx, setId);
   const before = setNameOfLine(line, 'IFCELEMENTQUANTITY');
-  if (line === null || !before || before === name) return deleted(name);
+  if (line === null || !before) return deleted(name);
+  const journal = ctx.mutationView?.getMutations?.() ?? [];
+  const masked = quantityRecordDeletion(journal, entityId, setId, before);
+  if (masked !== undefined && (before !== name || masked)) return masked;
+  if (before === name) return deleted(name);
   const globalId = readLeadingGuid(line);
   const given = sets.some(set => globalId === null ? set.name === name : set.globalId === globalId);
   if (deleted(name) && !given) return true;

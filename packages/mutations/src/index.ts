@@ -26,6 +26,8 @@ export { ChangeSetManager } from './change-set.js';
 export { recordCompoundMutation, undoRecordedMutationOperations } from './compound-recording.js';
 export { replayPropertyMutation } from './property-replay.js';
 export { replayQuantityMutation } from './quantity-replay.js';
+export { AttachmentOwnership, type AttachmentEdge } from './attachment-ownership.js';
+export { quantityRecordDeletion, removedTypeQuantities } from './quantity-ownership.js';
 export { recordsInEffect } from './settled-journal.js';
 export { recordSessionMutation } from './session-history.js';
 export type { DraftPurpose, ExpressIdLimit } from './express-id-watermark.js';

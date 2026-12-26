@@ -5,6 +5,7 @@
 /** Property-set reads and writes for MutablePropertyView. */
 import { attached, isReadOnly, type DetachedSets } from './detached-sets.js';
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
+import { appendRestoredSets, projectedMembers, type RestoredSets } from './restored-property-sets.js';
 import { editableMember } from './base-property-sets.js';
 import { deletedPropertyBefore, propertyHistoryBefore, rowsOfEdit, unitKept, withFileUnit } from './property-history-before.js';
 import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
@@ -24,7 +25,7 @@ export interface PropertyOverlayContext {
   propertyTargets: Map<string, readonly [string, string]>;
   propertyKeysByEntity: Map<number, Set<string>>;
   deletedPsets: Set<string>;
-  restoredSets?(id: number, base: readonly PropertySet[]): ReadonlySet<PropertySet>;
+  restoredSets?(id: number, base: readonly PropertySet[]): RestoredSets | undefined;
   newPsets: Map<number, Map<string, OverlayPropertySet>>;
   resolveBaseEntityId: (entityId: number) => number;
   getBasePropertiesForEntity: (entityId: number) => PropertySet[];
@@ -72,12 +73,7 @@ export function readPropertiesForEntity(
   const restored = ctx.restoredSets?.(entityId, basePsets);
   const masked = (set: PropertySet) => ctx.deletedPsets.has(`${entityId}:${set.name}`) && !restored?.has(set);
   const keys = ctx.propertyKeysByEntity.get(entityId);
-  const restoredNames = restored?.size ? new Set([...restored].map(set => set.name)) : undefined;
-  const rows = restoredNames ? new Map([...keys ?? []].flatMap(key => {
-    const row = ctx.propertyMutations.get(key);
-    const target = ctx.propertyTargets.get(key);
-    return row && !(fromSetDeletion(row) && target && restoredNames.has(target[0])) ? [[key, row] as const] : [];
-  })) : ctx.propertyMutations;
+  const rows = ctx.propertyMutations;
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
   const hiddenForSet = (name: string) => hiddenBySet.has(name) ? hiddenBySet.get(name)
     : hiddenBySet.set(name, setHiddenIds(ctx, entityId, name)).get(name);
@@ -86,7 +82,11 @@ export function readPropertiesForEntity(
     (pset, prop) => memberHiddenByRemoval(readPropertyMutation(rows, entityId, pset.name, prop.name), memberId(prop), pset.name, hiddenForSet(pset.name)));
 
   for (const pset of basePsets) {
-    // A deletion by name is one of the ordinary sets: a read-only one stays (#14924, #14963).
+    if (!pset.predefined && restored?.active.has(pset.name)) {
+      const projected = projectedMembers(pset, restored);
+      if (projected && (includeEmpty || projected.properties.length)) result.push(projected);
+      continue;
+    }
     const deleted = masked(pset);
     if (deleted && !isReadOnly('property', pset)) continue;
     if (!deleted) seenPsets.add(pset.name);
@@ -107,6 +107,7 @@ export function readPropertiesForEntity(
     }
   }
 
+  appendRestoredSets(restored, seenPsets, result);
   const newPsetsForEntity = ctx.newPsets.get(entityId);
   if (newPsetsForEntity) {
     for (const [psetName, pset] of newPsetsForEntity) {
@@ -133,6 +134,9 @@ export function readPropertyValue(
   propName: string,
   ignoreClaimProp?: string,
 ): PropertyValue | undefined {
+  if (ctx.deletedPsets.size && ctx.restoredSets?.(entityId, ctx.getBasePropertiesForEntity(entityId))?.active.has(psetName)) {
+    return editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName)?.value;
+  }
   const mutation = readPropertyMutation(ctx.propertyMutations, entityId, psetName, propName);
   const row = mutation?.operation === 'SET' ? mutation : unwrittenMember(ctx, entityId, psetName, propName, mutation, ignoreClaimProp);
   return row ? (row.value ?? null) : undefined;

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { PropertyValueType, type Property } from '@ifc-lite/data';
-import type { Mutation } from '@ifc-lite/mutations';
+import type { Mutation } from './types.js';
 
 export type AttachmentEdge = readonly [setId: number, relId: number | undefined];
 
@@ -13,6 +13,8 @@ interface AttachedSet {
   readonly edits: Map<string, Mutation>;
 }
 
+/** Per-owner replay of a deleted name. Both the view and STEP collection resolve
+ * each edit against the ordered attachments at that journal position. */
 export class AttachmentOwnership {
   readonly attached = new Map<number, AttachedSet>();
   readonly pending = new Map<string, Mutation>();

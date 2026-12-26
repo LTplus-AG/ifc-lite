@@ -3,9 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { editedQuantityUnit, editsInSets, extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, quantitySetsUnchanged, type IfcEntity, type QuantityUnitEdit } from '@ifc-lite/parser';
+import { quantityRecordDeletion, removedTypeQuantities } from '@ifc-lite/mutations';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { ExportPass } from './step-export-types.js';
-import { getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
+import { entityLineText, getTypeOwnedHasPropertySetIds, type PropertySetContext } from './step-property-set-readers.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
@@ -14,7 +15,7 @@ import { changedCount, quantityValueToken } from './quantity-count-value.js';
 import type { ChangedValue } from './changed-integer-values.js';
 import { generateQuantityAtom, quantityUnitReference } from './step-property-set-generators.js';
 import { copySetIdentity } from './step-overlay-property-base.js';
-import { nativeSetLine, decodeNativeSetLine } from './step-native-set-record.js';
+import { nativeSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
 import { warnAboutRecords } from './record-warnings.js';
 
 /** Native atoms are retained independently of the lossy numeric quantity projection. */
@@ -94,7 +95,8 @@ export function projectTypeQuantityEdits(
     }
   }
   const relatedGuids = new Set(relatedBase.map(set => set.globalId));
-  return { qsets: projected.filter(set => !relatedGuids.has(set.globalId)) };
+  const removed = removedTypeQuantities(mutationView.getMutations?.() ?? [], entityId, sourceBase, ownBase);
+  return { qsets: projected.filter(set => !relatedGuids.has(set.globalId) && !removed.has(set.name)) };
 }
 
 /** Associate regenerated instances with their canonical source identity, not merely their name. */
@@ -111,7 +113,11 @@ export function collectTypeQuantitySources(
     const line = typeSetLine(pass, ctx, entityId, id);
     const entity = decodeNativeSetLine(line, id);
     const name = entity.attributes[2];
-    if (typeof name !== 'string' || !affectedNames.has(name)) continue;
+    if (typeof name !== 'string') continue;
+    const before = setNameOfLine(entityLineText(ctx, id), 'IFCELEMENTQUANTITY') ?? name;
+    const deleted = quantityRecordDeletion(ctx.mutationView?.getMutations?.() ?? [], entityId, id, before)
+      ?? ctx.mutationView?.isQuantitySetDeleted?.(entityId, name);
+    if (!affectedNames.has(name) && !deleted) continue;
     const members = entity.attributes[5];
     if (!Array.isArray(members) || members.some(ref => typeof ref !== 'number')) {
       throw new Error(`Type quantity set #${id} has unreadable native members`);
@@ -119,7 +125,7 @@ export function collectTypeQuantitySources(
     const sources = raw.get(name) ?? [];
     sources.push({ setId: id, line, entity, members: members as number[] });
     raw.set(name, sources);
-    if (ctx.mutationView?.isQuantitySetDeleted?.(entityId, name)) {
+    if (deleted) {
       replacements.set(id, null);
       detachments.withholdTypeOwned(id, entityId);
     }

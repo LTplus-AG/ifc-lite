@@ -6,6 +6,8 @@
  * Quantity-set read, write, and undo-removal overlay operations for `MutablePropertyView`.
  */
 
+import { historyForEntity } from './indexed-mutation-history.js';
+import { quantityMasks } from './quantity-ownership.js';
 import type { ShapelessEdit } from './overlay-revisions.js';
 import { attached, type DetachedSets } from './detached-sets.js';
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
@@ -25,6 +27,7 @@ import {
 } from './types.js';
 
 export interface QuantityOverlayContext {
+  quantityHistory?: Mutation[];
   detachedSets: DetachedSets;
   originalQuantitySets(id: number): QuantitySet[];
   modelId: string;
@@ -59,7 +62,13 @@ export function readQuantitiesForEntity(
     ? attached(ctx.detachedSets, entityId, 'quantity', baseProvider(ctx.resolveBaseEntityId(entityId)),
       () => ctx.originalQuantitySets(entityId))
     : ctx.getBaseQuantitiesForEntity(entityId);
-  const claims = computeSetClaims(baseQsets, qset => qset.quantities);
+  const journal = ctx.quantityHistory;
+  const masks = journal && historyForEntity(journal, entityId).some(row => !row.undone &&
+    (row.type === 'DELETE_QUANTITY_SET' || row.attributeName === 'HasPropertySets' || row.attributeName === '@5'))
+    ? quantityMasks(journal, entityId, ctx.originalQuantitySets(entityId), baseQsets) : undefined;
+  const hidden = (set: QuantitySet) => masks?.hidden.has(set) ||
+    (ctx.deletedQsets.has(`${entityId}:${set.name}`) && !masks?.restored.has(set));
+  const claims = computeSetClaims(baseQsets.filter(set => !hidden(set)), qset => qset.quantities);
 
   const checkPending = baseProvider !== undefined || ctx.hasQuantityBase();
   const resolvePendingRow = (qsetName: string, quantName: string, qType: QuantityType, mutation: QuantityMutation, own: Quantity | undefined): QuantityMutation => {
@@ -69,7 +78,23 @@ export function readQuantitiesForEntity(
   };
 
   for (const qset of baseQsets) {
-    if (ctx.deletedQsets.has(`${entityId}:${qset.name}`)) continue;
+    if (hidden(qset)) continue;
+    // A whole-set removal left DELETE rows for the old record. They cannot
+    // delete members of a survivor which only later acquired the same name.
+    let rows = ctx.quantityMutations;
+    if (masks?.restored.has(qset) && ctx.deletedQsets.has(`${entityId}:${qset.name}`)) {
+      rows = new Map(ctx.quantityMutations);
+      const explicit = new Set<string>();
+      for (const row of journal ?? []) {
+        if (row.undone || row.entityId !== entityId || row.psetName !== qset.name) continue;
+        if (row.type === 'DELETE_QUANTITY_SET') explicit.clear();
+        if (row.type === 'DELETE_QUANTITY' && row.propName) explicit.add(row.propName);
+      }
+      for (const q of qset.quantities) {
+        const key = overlayRowKey(entityId, qset.name, q.name);
+        if (!explicit.has(q.name) && rows.get(key)?.operation === 'DELETE') rows.delete(key);
+      }
+    }
     seenQsets.add(qset.name);
 
     const mutatedQuantities = mutatedMembersForInstance<QuantitySet, Quantity, QuantityMutation, Quantity>(
@@ -77,7 +102,7 @@ export function readQuantitiesForEntity(
       qset,
       qset.quantities,
       claims,
-      ctx.quantityMutations,
+      rows,
       ctx.quantityKeysByEntity.get(entityId),
       (q, mutation) => {
         const effective = resolvePendingRow(qset.name, q.name, (mutation.quantityType ?? q.type) as QuantityType, mutation, q);
@@ -109,7 +134,7 @@ export function readQuantitiesForEntity(
   const newQsetsForEntity = ctx.newQsets.get(entityId);
   if (newQsetsForEntity) {
     for (const [qsetName, qset] of newQsetsForEntity) {
-      if (seenQsets.has(qsetName)) continue;
+      if (seenQsets.has(qsetName) || masks?.removed.has(qsetName)) continue;
       if (checkPending) {
         for (const q of qset.quantities) {
           const row = ctx.quantityMutations.get(overlayRowKey(entityId, qsetName, q.name));
@@ -124,8 +149,8 @@ export function readQuantitiesForEntity(
 
   if (baseQsets.length && ctx.quantityKeysByEntity.has(entityId)) {
     // A deleted member can still regain its file unit. A deleted set cannot.
-    rememberQuantitySource(result, ctx.deletedQsets.size
-      ? baseQsets.filter(set => !ctx.deletedQsets.has(`${entityId}:${set.name}`))
+    rememberQuantitySource(result, ctx.deletedQsets.size || masks
+      ? baseQsets.filter(set => !hidden(set))
       : baseQsets);
   }
   return result;
@@ -135,7 +160,11 @@ export function readQuantitiesForEntity(
 export function readQuantity(ctx: QuantityOverlayContext, entityId: number, qsetName: string, name: string): Quantity | undefined {
   const key = overlayRowKey(entityId, qsetName, name);
   const sets = ctx.getBaseQuantitiesForEntity(entityId).filter(set => set.name === qsetName)
-    .map(set => ({ ...set, quantities: set.quantities.filter(quantity => quantity.name === name) }));
+    .map(set => {
+      const selected = { ...set, quantities: set.quantities.filter(quantity => quantity.name === name) };
+      if ('expressId' in set) Object.defineProperty(selected, 'expressId', { value: set.expressId });
+      return selected;
+    });
   const only = {
     ...ctx, getBaseQuantitiesForEntity: () => sets,
     quantityKeysByEntity: new Map(ctx.quantityMutations.has(key) ? [[entityId, new Set([key])]] : []),

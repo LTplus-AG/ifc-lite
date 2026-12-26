@@ -2,12 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isEntityRef, safeUtf8Decode, type PropertySet } from '@ifc-lite/data';
-import { splitStepTopLevel } from '@ifc-lite/encoding';
+import { PropertyValueType, isEntityRef, safeUtf8Decode, type Property, type PropertySet } from '@ifc-lite/data';
+import { AttachmentOwnership, type AttachmentEdge } from './attachment-ownership.js';
+import { decodeIfcString, splitStepTopLevel } from '@ifc-lite/encoding';
+import { historyForEntity } from './indexed-mutation-history.js';
 import type { Mutation, MutationStoreShape, NewEntity } from './types.js';
 
 const RELATION = 'IFCRELDEFINESBYPROPERTIES';
-const NO_SETS: ReadonlySet<PropertySet> = new Set();
 
 function ref(value: unknown): number | undefined {
   if (isEntityRef(value)) return value.ref;
@@ -34,78 +35,169 @@ function sourceAttributes(store: MutationStoreShape | undefined, id: number): un
   return start >= 0 && end > start ? splitStepTopLevel(text.slice(start + 1, end)) : [];
 }
 
-/** Find ordinary sets whose attachment was explicitly written after the owner deleted their name. */
+export function setRecord(set: object): number | undefined {
+  return 'expressId' in set && typeof set.expressId === 'number' ? set.expressId : undefined;
+}
+
+export function recordNameEdit(row: Mutation): string | undefined {
+  if (!(row.type === 'UPDATE_ATTRIBUTE' && row.attributeName === 'Name') &&
+      !(row.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && row.attributeName === '@2')) return undefined;
+  const value = row.newValue;
+  return typeof value === 'string' ? value
+    : value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : undefined;
+}
+
+function rawName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  return text.startsWith("'") ? decodeIfcString(text.slice(1, -1).replaceAll("''", "'")) : text;
+}
+
+/** Apply each edit to the record that owns it at that point in the journal.
+ * Read only records named by this owner's sets or by a changed relationship.
+ * In particular the final order of sets cannot move an earlier edit. */
 export function restoredPropertySets(
-  owner: number, base: readonly PropertySet[], deleted: ReadonlySet<string>,
-  history: readonly Mutation[], store: MutationStoreShape | undefined, created: (id: number) => NewEntity | null,
-): ReadonlySet<PropertySet> {
-  if (!deleted.size) return NO_SETS;
-  const candidates = new Map<number, PropertySet>();
-  for (const set of base) {
-    if (!set.predefined && deleted.has(`${owner}:${set.name}`) && 'expressId' in set && typeof set.expressId === 'number') {
-      candidates.set(set.expressId, set);
-    }
+  owner: number, base: readonly PropertySet[], original: () => readonly PropertySet[],
+  history: Mutation[], store: MutationStoreShape | undefined, created: (id: number) => NewEntity | null,
+) {
+  if (!historyForEntity(history, owner).some(row => !row.undone && row.type === 'DELETE_PROPERTY_SET' &&
+      row.setGlobalId === undefined && !row.propertyRename)) return undefined;
+  const scopes = new Map<string, AttachmentOwnership>();
+  const names = new Map<number, string>();
+  const members = new Map<number, Set<string>>();
+  const initial: number[] = [];
+  const originals = original();
+  for (const set of [...originals, ...base]) {
+    const id = setRecord(set);
+    if (id === undefined || set.predefined) continue;
+    if (!names.has(id)) names.set(id, rawName(sourceAttributes(store, id)[2]) ?? rawName(created(id)?.attributes[2]) ?? set.name);
+    members.set(id, new Set(set.properties.map(p => p.name)));
   }
-  if (!candidates.size) return NO_SETS;
-  const restored = new Map<number, Set<number | undefined>>();
-  const latestDelete = new Map<string, number>();
-  history.forEach((row, index) => {
-    if (!row.undone && row.entityId === owner && row.psetName && row.setGlobalId === undefined &&
-        (row.type === 'DELETE_PROPERTY_SET' || row.type === 'CREATE_PROPERTY_SET')) latestDelete.set(row.psetName, index);
-  });
-  if (!latestDelete.size) return NO_SETS;
-  const restore = (id: number, relationship: number | undefined, position: number) => {
-    const set = candidates.get(id);
-    const cutoff = set && latestDelete.get(set.name);
-    if (cutoff === undefined || position <= cutoff) return;
-    let edges = restored.get(id);
-    if (!edges) restored.set(id, edges = new Set());
-    edges.add(relationship);
+  for (const set of originals) {
+    const id = setRecord(set);
+    if (id !== undefined && !set.predefined) initial.push(id);
+  }
+
+  let direct = initial;
+  const related = new Map<number, { owners: number[]; sets: number[] }>();
+  const edges = (): AttachmentEdge[] => {
+    const list: AttachmentEdge[] = direct.map(id => [id, undefined]);
+    for (const [rel, relation] of related) {
+      if (relation.owners.includes(owner)) for (const id of relation.sets) list.push([id, rel]);
+    }
+    return list;
   };
-  const relations = new Map<number, { owners: number[]; sets: number[] }>();
-  let direct: number[] = [];
-  history.forEach((row, index) => {
-    if (row.undone) return;
+  const attach = (id: number, rel?: number) => {
+    if (!names.has(id)) {
+      const attrs = created(id)?.attributes ?? sourceAttributes(store, id);
+      const name = rawName(attrs[2]);
+      if (name === undefined) return;
+      names.set(id, name);
+      members.set(id, new Set(refs(attrs[4]).flatMap(member =>
+        rawName((created(member)?.attributes ?? sourceAttributes(store, member))[0]) ?? [])));
+    }
+    const scope = scopes.get(names.get(id)!);
+    if (scope) scope.attach([id, rel], members.get(id) ?? new Set());
+  };
+  const settle = () => {
+    const list = edges();
+    for (const scope of scopes.values()) scope.applyPending(scope.reconcile(list));
+  };
+  for (const row of history) {
+    if (row.undone) continue;
     const id = row.entityId, slot = row.attributeName;
+    if (id === owner && row.psetName !== undefined && row.setGlobalId === undefined && !row.propertyRename) {
+      const scope = scopes.get(row.psetName);
+      if (row.type === 'DELETE_PROPERTY_SET') {
+        const next = scope ?? new AttachmentOwnership();
+        next.deleteSet();
+        scopes.set(row.psetName, next);
+      } else if (row.type === 'CREATE_PROPERTY_SET') scope?.replaceSet(row);
+      else if (scope && ['UPDATE_PROPERTY', 'CREATE_PROPERTY', 'DELETE_PROPERTY'].includes(row.type)) {
+        scope.edit(row, scope.reconcile(edges()));
+      }
+      continue;
+    }
+    const rename = recordNameEdit(row);
+    if (rename !== undefined && names.has(id)) {
+      const before = names.get(id)!;
+      if (before === rename) continue;
+      names.set(id, rename);
+      const from = scopes.get(before), to = scopes.get(rename);
+      if (!from && (!to || (!to.enabled && to.replacement))) continue;
+      const current = edges();
+      if (!from?.attached.has(id) && !current.some(([set]) => set === id)) continue;
+      const destination = to ?? new AttachmentOwnership();
+      destination.enabled = true;
+      scopes.set(rename, destination);
+      if (from) from.moveSet(id, destination);
+      for (const [set, rel] of current) {
+        if ((set === id && !from) || (!to && set !== id && names.get(set) === rename)) attach(set, rel);
+      }
+      settle();
+      continue;
+    }
     const positional = row.type === 'UPDATE_POSITIONAL_ATTRIBUTE';
     const named = row.type === 'UPDATE_ATTRIBUTE';
     if (id === owner && ((named && slot === 'HasPropertySets') || (positional && slot === '@5'))) {
       direct = refs(row.newValue);
-      for (const set of direct) restore(set, undefined, index);
+      for (const set of direct) attach(set);
+      settle();
+      continue;
     }
-    const related = positional && slot === '@4';
+    const owners = (positional && slot === '@4') || (named && slot === 'RelatedObjects');
     const definition = (named && slot === 'RelatingPropertyDefinition') || (positional && slot === '@5');
-    if (!related && !definition && row.type !== 'CREATE_ENTITY') return;
+    if (!owners && !definition && row.type !== 'CREATE_ENTITY' && row.type !== 'DELETE_ENTITY') continue;
     const entity = created(id);
-    // @raw-entity-enumeration-ok a journal row specifies the relation being written.
-    const kind = entity?.type ?? store?.entityIndex.byId.get(id)?.type;
-    if (kind?.toUpperCase() !== RELATION) return;
-    let relation = relations.get(id);
-    if (!relation) {
-      const attrs = entity?.attributes ?? sourceAttributes(store, id);
-      const set = ref(attrs[5]);
-      relation = { owners: refs(attrs[4]), sets: set === undefined ? refs(attrs[5]) : [set] };
-      relations.set(id, relation);
-    }
-    if (related) relation.owners = refs(row.newValue);
-    if (definition) {
-      const set = ref(row.newValue);
-      relation.sets = set === undefined ? [] : [set];
-    }
-    if (relation.owners.includes(owner)) {
-      for (const set of relation.sets) restore(set, id, index);
-    }
-  });
-  const result = new Set<PropertySet>();
-  for (const [id, edges] of restored) {
-    for (const edge of edges) {
-      const relation = edge === undefined ? undefined : relations.get(edge);
-      const linked = edge === undefined ? direct.includes(id) : relation?.owners.includes(owner) && relation.sets.includes(id);
-      if (linked) {
-        result.add(candidates.get(id)!);
-        break;
-      }
-    }
+    // @raw-entity-enumeration-ok journal identifies the relationship to read.
+    const source = store?.entityIndex.byId.get(id);
+    if ((entity?.type ?? source?.type ?? row.attributeName)?.toUpperCase() !== RELATION) continue;
+    const attrs = entity?.attributes ?? sourceAttributes(store, id);
+    const relation = related.get(id) ?? { owners: refs(attrs[4]), sets: refs([attrs[5]]).concat(refs(attrs[5])) };
+    direct = direct.filter(set => !relation.sets.includes(set));
+    if (owners) relation.owners = refs(row.newValue);
+    if (definition) relation.sets = refs([row.newValue]);
+    if (row.type === 'DELETE_ENTITY') relation.owners = [];
+    related.set(id, relation);
+    if (relation.owners.includes(owner)) for (const set of relation.sets) attach(set, id);
+    settle();
   }
-  return result;
+  const active = new Map([...scopes].filter(([, scope]) => scope.enabled));
+  if (!active.size) return undefined;
+  const visible = (set: PropertySet) => {
+    const id = setRecord(set);
+    return id === undefined ? undefined : active.get(set.name)?.attached.get(id);
+  };
+  return { active, visible, has: (set: PropertySet) => Boolean(visible(set)?.relationships.size) };
+}
+
+export type RestoredSets = NonNullable<ReturnType<typeof restoredPropertySets>>;
+
+export function projectedMembers(set: PropertySet, ownership: RestoredSets): PropertySet | undefined {
+  const attachment = ownership.visible(set);
+  if (!attachment?.relationships.size) return undefined;
+  const edits = new Map(attachment.edits);
+  const properties = set.properties.flatMap<Property>(property => {
+    const row = edits.get(property.name);
+    if (!row) return [property];
+    edits.delete(property.name);
+    if (row.type === 'DELETE_PROPERTY') return [];
+    return [{ ...property, value: row.newValue ?? null, type: row.valueType ?? property.type,
+      dataType: row.dataType ?? property.dataType, unit: row.unit === null ? undefined : row.unit ?? property.unit }];
+  });
+  for (const [name, row] of edits) {
+    if (row.type !== 'DELETE_PROPERTY') properties.push({
+      name, type: row.valueType ?? PropertyValueType.String, value: row.newValue ?? null, dataType: row.dataType, unit: row.unit ?? undefined,
+    });
+  }
+  return { ...set, properties };
+}
+
+export function appendRestoredSets(restored: RestoredSets | undefined, seenPsets: Set<string>, result: PropertySet[]): void {
+  for (const [name, scope] of restored?.active ?? []) {
+    seenPsets.add(name);
+    const properties = scope.replacement ? [...scope.replacement.values()] : [...scope.pending].map(([key, row]) =>
+      ({ name: key, type: row.valueType ?? PropertyValueType.String, value: row.newValue ?? null, unit: row.unit ?? undefined, dataType: row.dataType }));
+    if (properties.length) result.push({ name, globalId: '', properties });
+  }
 }

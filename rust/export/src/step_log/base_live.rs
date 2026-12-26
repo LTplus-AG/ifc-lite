@@ -238,7 +238,9 @@ impl BaseSets<'_, '_> {
             let scopes = &o.attachment_ownership[&owner];
             let from = scopes.get(before);
             let to = scopes.get(&after);
-            if !from.is_some_and(|scope| scope.enabled) && !to.is_some_and(|scope| scope.enabled) {
+            // A delete binds the record even before any reattachment. Leave
+            // ordinary replacements on the metadata-preserving path.
+            if from.is_none() && !to.is_some_and(|scope| scope.enabled || scope.replacement.is_none()) {
                 continue;
             }
             let seed = to.is_none();

@@ -29,6 +29,11 @@ import { UsdzExportError, type UsdzArchiveEntry } from './usdz-types.js';
 
 const GUIDE_TYPES = new Set(['IFCOPENINGELEMENT', 'IFCVOIDINGFEATURE', 'IFCSPACE']);
 
+/** Normalize backslashes and strip leading `./` segments for consistent archive-path lookups. */
+export function cleanArchivePath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+}
+
 function resolveResourceBytes(
   url: string,
   resources?: ReadonlyMap<string, Uint8Array>,
@@ -41,7 +46,7 @@ function resolveResourceBytes(
   ) {
     throw new UsdzExportError('UNSAFE_TEXTURE_PATH', `Refusing unsafe IFC texture URLReference: "${url}"`);
   }
-  const normalized = trimmed.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+  const normalized = cleanArchivePath(trimmed);
   const byNorm = resources.get(normalized);
   if (byNorm) return byNorm;
   if (trimmed !== normalized) {

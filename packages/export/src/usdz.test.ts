@@ -1029,5 +1029,21 @@ END-ISO-10303-21;
     const dotSlashPng = readUsdzArchive(dotSlashRes.bytes).entries.find((e) => e.name.endsWith('.png'));
     expect(dotSlashPng).toBeDefined();
     expect(Array.from(dotSlashPng!.data)).toEqual(Array.from(nestedPng));
+
+    // Caller-supplied overrides with `./` or `\` path spellings must beat archive entries.
+    const callerPng = encodeRgbaToPng(new Uint8Array([0, 0, 255, 255, 255, 255, 0, 255, 255, 0, 255, 255]), 3, 1);
+    for (const key of ['Textures/Wood.PNG', './Textures/Wood.PNG', 'Textures\\Wood.PNG']) {
+      const overrideIfc = new TextEncoder().encode(ifcText.replace("'Textures/Wood.PNG'", `'${key}'`));
+      const overrideZip = zipSync(
+        { 'Textures/Wood.PNG': rootPng, 'm.ifc': overrideIfc },
+        { level: 0 },
+      );
+      const overrideRes = await exportUsdzFromIfc(overrideZip, {
+        resources: new Map([[key, callerPng]]),
+      });
+      const overridePng = readUsdzArchive(overrideRes.bytes).entries.find((e) => e.name.endsWith('.png'));
+      expect(overridePng).toBeDefined();
+      expect(Array.from(overridePng!.data)).toEqual(Array.from(callerPng));
+    }
   });
 });

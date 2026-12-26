@@ -20,7 +20,7 @@ import { GeometryProcessor, isNoRenderGeometryError, type MeshData } from '@ifc-
 import type { RenderFrameInfo } from '@ifc-lite/geometry/world-frame';
 import { parseModel, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import { writeUsdzArchive } from './usdz-archive.js';
-import { buildTexturedUsdaFromMeshes } from './usdz-mesh-stage.js';
+import { buildTexturedUsdaFromMeshes, cleanArchivePath } from './usdz-mesh-stage.js';
 import { adaptUsdaForUsdz, resolveUsdzOptions } from './usdz-stage.js';
 import {
   UsdzExportError,
@@ -43,15 +43,11 @@ export interface UsdzArchiveResourceSource {
 /**
  * Normalize extracted `.ifcZIP` sibling images into a lookup map with
  * deterministic precedence:
- *  1. Original raw and normalized archive paths.
+ *  1. Normalized archive paths (stripping leading `./` and converting `\`).
  *  2. Paths relative to the model entry's directory (always overriding root
  *     entries with the same relative path regardless of ZIP entry order).
  *  3. Lowercase basename aliases as non-overwriting fallbacks.
  */
-function cleanArchivePath(path: string): string {
-  return path.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
-}
-
 export function normalizeUsdzArchiveResources(
   source: UsdzArchiveResourceSource,
 ): Map<string, Uint8Array> {
@@ -99,7 +95,8 @@ function mergeResourceMaps(
   const merged = new Map<string, Uint8Array>(archiveResources);
   if (explicitResources) {
     for (const [key, val] of explicitResources) {
-      merged.set(key, val);
+      const clean = cleanArchivePath(key.trim());
+      if (clean) merged.set(clean, val);
     }
   }
   return merged;

@@ -12,6 +12,7 @@ import { createRoomSpatialContext, decodeRoomSpatialContext, forgetRoomSpatialFa
 import { applyRoomModelData } from './room-model-apply';
 import { invalidateHistoryPatch } from '@/store/slices/mutation-redo-remote-guard';
 import { isGeorefMutation } from '@/store/slices/mutation-history-prune';
+import { dropFromChangeSets } from '@/store/slices/mutation-history-record';
 import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal';
 import { resolve } from '@/i18n/registry';
 import { collabNotice, isRoomNoticeError } from './collab-notices';
@@ -32,9 +33,12 @@ export function attachRoomSpatialContextMirror(api: StoreApi<ViewerState>, sessi
   };
   const clearHistory = (modelId: string) => {
     const current = api.getState();
-    api.setState(invalidateHistoryPatch(current.undoStacks, current.redoStacks, current.mutationBatchTags,
-      current.mutationMeshTranslations, modelId, isGeorefMutation,
-      collabNotice.georefHistoryCleared()));
+    api.setState({
+      ...invalidateHistoryPatch(current.undoStacks, current.redoStacks, current.mutationBatchTags,
+        current.mutationMeshTranslations, modelId, isGeorefMutation,
+        collabNotice.georefHistoryCleared()),
+      ...dropFromChangeSets(current, (current.undoStacks.get(modelId) ?? []).filter(isGeorefMutation)),
+    });
   };
   // Not only at the next rebuild: an edit or an undo before it would write the old facts over what the room has now (#14602).
   const forget = (modelId: string) => {

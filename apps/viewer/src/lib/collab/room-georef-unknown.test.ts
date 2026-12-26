@@ -11,6 +11,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import * as collab from '@ifc-lite/collab';
+import type { Mutation } from '@ifc-lite/mutations';
 import { extractGeoreferencingOnDemand, IfcParser } from '@ifc-lite/parser';
 import { buildGeometryResultFromMeshes } from './geometry-sync.js';
 import { roomSlotRef } from './model-slot-ref.js';
@@ -24,6 +25,7 @@ import { useViewerStore, type ViewerState } from '@/store/index.js';
 import { createCollabSlice } from '@/store/slices/collabSlice.js';
 import { createDataSlice } from '@/store/slices/dataSlice.js';
 import { createModelSlice } from '@/store/slices/modelSlice.js';
+import { recordHistory } from '@/store/slices/mutation-history-record.js';
 import { createMutationSlice } from '@/store/slices/mutationSlice.js';
 import type { FederatedModel } from '@/store/types.js';
 
@@ -63,6 +65,8 @@ async function asGuest(
     write: (slot: SlotRecord) => void;
     rebuild: () => Promise<unknown>;
     state: () => ViewerState;
+    /** Another edit of the guest, as the store records one. */
+    record: (mutation: Mutation) => void;
     modelId: string;
     facts: SlotRecord;
     notices: string[];
@@ -104,6 +108,7 @@ async function asGuest(
       // As the owner's client writes it: not through this guest's own session.
       write: (slot) => doc.transact(() => slots.set('m0', slot), 'owner'),
       rebuild: () => reconstructor.reconstruct(),
+      record: (mutation) => api.setState(recordHistory(api.getState(), modelId, [mutation])),
       state: api.getState, modelId, notices,
       facts: createRoomSpatialContext(ifcDataStore),
       // The session that shared the file: its model is the file itself, not one rebuilt from the room.
@@ -228,6 +233,29 @@ for (const rebuilt of [false, true]) {
       });
     }
   }
+}
+
+const movedByTheOwner = (slot: SlotRecord): SlotRecord => {
+  const next = structuredClone(slot);
+  (next.spatialContext as { georeferencing: { mapConversion: { northings: number } } }).georeferencing.mapConversion.northings = 1200500;
+  return next;
+};
+
+for (const [what, change] of [['become damaged', withDamagedFacts], ['go away', withoutFacts], ['are changed by the owner', movedByTheOwner]] as const) {
+  it(`when the facts ${what}, the guest's position edit leaves its change set too, and other edits stay in it`, async () => {
+    await asGuest(unchanged, ({ edit, slot, write, record, state, modelId }) => {
+      const mine = state().createChangeSet('Mine');
+      assert.equal(edit(), null);
+      record({ id: 'other-edit', type: 'UPDATE_ATTRIBUTE', timestamp: 0, modelId, entityId: 30, attributeName: 'Name', oldValue: 'B', newValue: 'C' });
+      const listed = () => state().changeSets.get(mine)!.mutations.map((mutation) => mutation.id);
+      assert.equal(listed().length, 2, 'both edits are listed before');
+      assert.match(state().exportChangeSet(mine)!, /georef\./, 'and exported');
+      write(change(slot()));
+      assert.deepEqual(listed(), ['other-edit']);
+      assert.doesNotMatch(state().exportChangeSet(mine)!, /georef\./);
+      assert.deepEqual((state().undoStacks.get(modelId) ?? []).map((mutation) => mutation.id), ['other-edit']);
+    });
+  });
 }
 
 for (const how of ['an edit', 'an undo', 'a redo'] as const) {

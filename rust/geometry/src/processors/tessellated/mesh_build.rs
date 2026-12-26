@@ -164,6 +164,7 @@ impl PolygonalFaceSetProcessor {
             rtc_applied: false,
             welded_in_object_frame: false,
             plane_tags: None,
+            restored_needles: Vec::new(),
             origin: [0.0; 3],        instance_meta: None, local_bounds: None, local_to_world: None }
     }
 
@@ -248,6 +249,7 @@ impl PolygonalFaceSetProcessor {
                 rtc_applied: false,
                 welded_in_object_frame: false,
                 plane_tags: None,
+                restored_needles: Vec::new(),
                 origin: [0.0; 3],            instance_meta: None, local_bounds: None, local_to_world: None },
             uvs,
         )

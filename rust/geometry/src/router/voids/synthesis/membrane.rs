@@ -193,8 +193,10 @@ impl GeometryRouter {
             return opening_mesh.clone();
         }
         let pad = 1.0e-4;
+        let restored_set = opening_mesh.restored_index_set();
         let mut out = opening_mesh.clone();
         out.indices.clear();
+        out.restored_needles.clear();
         for t in 0..tri_count {
             let (bk, lu, lv) = cap_tris[t];
             if let Some(r) = membrane_region.get(&bk) {
@@ -203,10 +205,49 @@ impl GeometryRouter {
                     continue; // inside the overlapping membrane footprint
                 }
             }
+            if let Some(ref set) = restored_set {
+                if set.contains(&(t as u32)) {
+                    out.restored_needles.push((out.indices.len() / 3) as u32);
+                }
+            }
             out.indices.push(opening_mesh.indices[t * 3]);
             out.indices.push(opening_mesh.indices[t * 3 + 1]);
             out.indices.push(opening_mesh.indices[t * 3 + 2]);
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod restored_marker_tests {
+    use super::*;
+    use nalgebra::Point3;
+
+    #[test]
+    fn remove_internal_membrane_remaps_restored_needles() {
+        let mut m = Mesh::new();
+        let mut add_quad = |z: f64, flip: bool| {
+            let base = m.vertex_count() as u32;
+            for [x, y] in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+                m.add_vertex(Point3::new(x, y, z), Vector3::z());
+            }
+            if flip {
+                m.add_triangle(base, base + 2, base + 1);
+                m.add_triangle(base, base + 3, base + 2);
+            } else {
+                m.add_triangle(base, base + 1, base + 2);
+                m.add_triangle(base, base + 2, base + 3);
+            }
+        };
+        // Two interior touching caps at z=1.0 (tris 0..4), plus outer caps at z=0.0 and z=2.0 (tris 4..8).
+        add_quad(1.0, false);
+        add_quad(1.0, true);
+        add_quad(0.0, true);
+        add_quad(2.0, false);
+        m.restored_needles = vec![0, 6]; // tri 0 is interior membrane (dropped), tri 6 is outer cap (kept)
+
+        let out = GeometryRouter::remove_internal_membrane(&m, Vector3::z());
+        assert_eq!(out.triangle_count(), 4, "4 interior membrane triangles removed");
+        assert_eq!(out.restored_needles, vec![2], "dropped marker 0 removed; surviving marker 6 remapped to 2");
     }
 }

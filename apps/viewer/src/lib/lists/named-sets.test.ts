@@ -662,6 +662,19 @@ test('#15259 a live Lens alias uses the current base set map on each read', asyn
   assert.deepEqual(values, ['First', 'Second']);
 });
 
+test('#15259 source reads of a set name starting with a slash stay named', async (t) => {
+  const decoded = decodedEntityIds(t);
+  const rows = withoutComplex.map(row => row.replaceAll("'Pset_Wanted'", "'/Pset_Wanted'"));
+  for (const kind of ['lens', 'chart'] as const) {
+    const store = await parse(rows);
+    decoded.length = 0;
+    const value = kind === 'lens' ? lens(store).getPropertyValue(wall, '/Pset_Wanted', 'Value')
+      : chartValue(store, property('/Pset_Wanted')).value;
+    assert.equal(value, 'First', kind);
+    assert.equal(decoded.includes(25), false, `${kind} decoded the unrelated property`);
+  }
+});
+
 test('#15259 a live property read warns about deep STEP attributes in the set it reads', async (t) => {
   const nested = '('.repeat(103) + "IFCLABEL('deep')" + ')'.repeat(103);
   const store = await parse([

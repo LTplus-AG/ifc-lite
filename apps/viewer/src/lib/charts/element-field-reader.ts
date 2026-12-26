@@ -91,7 +91,7 @@ export function createElementFieldReader(
     if (field.kind === 'quantity') quantityNames.add(field.qsetName);
   }
   const readProperties = named && limitNamedReads(
-    (id, name) => name.startsWith('/') ? undefined : named.propertySets?.(id, name),
+    (id, name) => mutationView && name.startsWith('/') ? undefined : named.propertySets?.(id, name),
     propertyNames,
   );
   const quantityQueries = new Map<string, string | ((setName: string) => boolean)>();

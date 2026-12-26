@@ -187,7 +187,7 @@ export function createLensDataProvider(
       // Mutation-aware (#5207) via filter-evaluate-mutations.ts's
       // ownPropertySetsFor, which handles both extraction modes internally.
       if (mutationView || (store.onDemandPropertyMap && store.source?.length > 0)) {
-        const named = propertySetName.startsWith('/') ? undefined : namedSetsOf(resolved.entry, id);
+        const named = mutationView && propertySetName.startsWith('/') ? undefined : namedSetsOf(resolved.entry, id);
         const own = findValue(named?.propertySets?.(id, propertySetName)
           ?? ownPropertySetsFor(store, id, mutationView));
         if (own !== undefined) return own;

@@ -215,8 +215,8 @@ export class Ifc5Exporter {
       const ifcxNode = rootAttributes.ifcxNode(expressId);
       const root = rootAttributes.effective(expressId, row.type);
       const editedName = effectiveIfc5Name(row.name, expressId, row.type, options.applyMutations !== false ? this.mutationView : null, ifcxNode, this.dataStore.schemaVersion);
-      const flatName = ifcxNode?.attributes.get('bsi::ifc::prop::Name');
-      const sourceStatesEmptyName = flatName === '' || (flatName === undefined && ifcxNode?.attributes.get('bsi::ifc::name') === '');
+      const legacyName = ifcxNode?.attributes.get('bsi::ifc::name');
+      const sourceStatesEmptyName = typeof legacyName === 'string' ? legacyName === '' : ifcxNode?.attributes.get('bsi::ifc::prop::Name') === '';
       const nameCleared = (options.applyMutations !== false && Boolean(this.mutationView) && Boolean(this.dataStore.entities.getName(expressId)) && !editedName) || (sourceStatesEmptyName && !editedName);
       const name = editedName || (nameCleared ? '' : maps.spatialNodeNames.get(expressId));
       if (name || nameCleared) {

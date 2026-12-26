@@ -1605,6 +1605,38 @@ END-ISO-10303-21;`;
     expect(nodeByPath(again, guid(20))?.attributes?.['bsi::ifc::prop::Name']).toBe('');
   });
 
+  it('IFCX: an empty legacy name stays empty on re-export beside a flat Name', async () => {
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const doc = JSON.parse(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content) as IfcxFile;
+    const storey = doc.data.find((node) => node.path === guid(10))!;
+    storey.attributes = { ...storey.attributes, 'bsi::ifc::name': '', 'bsi::ifc::prop::Name': 'Level 1', 'bsi::ifc::prop::LongName': 'Ground Floor' };
+    const opened = await readIfcx(JSON.stringify(doc));
+    const storeyId = Array.from(opened.entities.expressId).find((id) => opened.entities.getGlobalId(id) === guid(10));
+    if (storeyId === undefined) throw new Error('storey missing');
+    expect(opened.entities.getName(storeyId)).toBe('');
+    const again = new Ifc5Exporter(opened).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const reopened = await readIfcx(again);
+    const reopenedId = Array.from(reopened.entities.expressId).find((id) => reopened.entities.getGlobalId(id) === guid(10));
+    if (reopenedId === undefined) throw new Error('storey missing after re-export');
+    expect(reopened.entities.getName(reopenedId)).toBe('');
+  });
+
+  it('IFCX: an empty legacy name stays empty on re-export beside a non-text flat Name', async () => {
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const doc = JSON.parse(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content) as IfcxFile;
+    const wall = doc.data.find((node) => node.path === guid(20))!;
+    wall.attributes = { ...wall.attributes, 'bsi::ifc::name': '', 'bsi::ifc::prop::Name': true };
+    const opened = await readIfcx(JSON.stringify(doc));
+    const wallId = Array.from(opened.entities.expressId).find((id) => opened.entities.getGlobalId(id) === guid(20));
+    if (wallId === undefined) throw new Error('wall missing');
+    expect(opened.entities.getName(wallId)).toBe('');
+    const again = new Ifc5Exporter(opened).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const reopened = await readIfcx(again);
+    const reopenedId = Array.from(reopened.entities.expressId).find((id) => reopened.entities.getGlobalId(id) === guid(20));
+    if (reopenedId === undefined) throw new Error('wall missing after re-export');
+    expect(reopened.entities.getName(reopenedId)).toBe('');
+  });
+
   it('IFCX: an untouched empty Description, ObjectType, or Tag stays written', async () => {
     const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
     const doc = JSON.parse(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content) as IfcxFile;

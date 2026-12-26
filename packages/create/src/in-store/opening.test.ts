@@ -114,6 +114,16 @@ describe('addOpeningToStore', () => {
       .toThrow(/is a wall/);
   });
 
+  it('takes a CutDepth that is a slab but for rounding, and cuts all of the slab', async () => {
+    const { store, view, editor } = await session();
+    const slab = addSlabToStore(editor, resolveSpatialAnchor(store, STOREY, view), { Position: [0, 0, 3], Width: 6, Depth: 4, Thickness: 0.25 });
+    const host = resolveHostAnchor(store, slab.slabId, view);
+    const cut = (CutDepth: number) => addOpeningToStore(editor, host, { Position: [2, 1], Width: 0.8, Depth: 0.6, CutDepth }).cutDepth;
+    expect(cut(0.25 - 5e-7)).toBe(host.hostBounds!.max[2] - host.hostBounds!.min[2]);
+    expect(cut(0.3)).toBe(0.3);
+    expect(() => cut(0.25 - 2e-6)).toThrow(/shallower/);
+  });
+
   it('cuts a slab authored earlier in the same session along +Z around its body', async () => {
     const { store, view, editor } = await session();
     const slab = addSlabToStore(editor, resolveSpatialAnchor(store, STOREY, view), {

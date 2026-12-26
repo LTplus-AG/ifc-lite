@@ -29,6 +29,7 @@ const STEP: P[] = [[0, 0], [10, 0], [10, 0.4], [6, 0.4], [6, 0.2], [0, 0.2]];
 const MITRED: P[] = [[0, 0], [10, 0], [9.8, 0.2], [0.2, 0.2]];
 const CURVED: P[] = [...arc(0), ...arc(0.2).reverse()];
 const ACUTE: P[] = [[0, 0], [1.5, 0], [0.8, 0.2], [0.7, 0.2]];
+const DEEP_LAYERS = [box(0, 0, 10, 0.115), box(0.115, 0.115, 10, 0.275), box(0.275, 0.275, 10, 0.475)];
 /** 0.1 m apart at one end and 0.9 m at the other, on average as far as layers may be. */
 const APART: P[][] = [box(0, 0, 10, 0.1), [[0, 0.2], [10, 1], [10, 1.1], [0, 0.3]]];
 /** One solid of 0.4 m with a slit in it from the right, 1.9 mm wide at the end and on average less than a step. */
@@ -102,6 +103,8 @@ describe('wallSectionAcross (#15251)', () => {
     ['three layers, an opening before the second', [box(0, 0, 10, 0.1), box(0.3, 0.1, 10, 0.2), box(0.45, 0.2, 10, 0.3)], 0.02, 0.28, [0, 0.3]],
     ['a pillar on a thickening near the end, an opening before both', [box(0, 0, 10, 0.2), box(0.4, 0.2, 0.7, 0.4), box(0.45, 0.4, 0.7, 2)], 0.05, 0.25, [0, 0.2]],
     ['a long mitre into a thinner wall, an opening within the mitre', [[[0, 0], [10, 0], [10, 0.17], [1.33, 0.17], [1.32, 0.44], [1.27, 0.44]]], 0.3, 0.9, [0, 0.311811]],
+    ['later layers that add more than 0.3 m, across where they begin', DEEP_LAYERS, 0.2, 1.2, 'uneven'],
+    ['later layers that add more than 0.3 m, clear of where they begin', DEEP_LAYERS, 0.28, 1.2, [0, 0.475]],
     ['a wall that is a wedge from end to end', [[[0, 0], [10, 0], [10, 0.4]]], 2, 3, [0, 0.12]],
     // Two parts that move apart: together where they are close, two walls where they are not.
     ['parts that move apart, where they are far apart', APART, 9, 9.9, 'split'],

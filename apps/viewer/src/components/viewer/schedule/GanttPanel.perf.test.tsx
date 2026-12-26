@@ -17,9 +17,11 @@ import { GANTT_ROW_HEIGHT } from './GanttTaskTree.js';
 
 const originalState = useViewerStore.getState();
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   useViewerStore.setState(originalState, true);
+  // React lets go of an unmounted page in its next task. Without a turn in between, the pages of all tests add up.
+  await new Promise((resolve) => { setTimeout(resolve); });
 });
 
 const HOUR = 3_600_000;

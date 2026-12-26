@@ -179,15 +179,22 @@ class History {
     if (all.length > 1) this.ordered.set(id, rows); // Most entities have a single row (#8452).
     return rows;
   }
-  /** The rows of one member and of its whole set, in journal order, without visiting those of other members. */
-  rowsOfMember(id: number, psetName: string, propName: string): string[] {
+  /** The sorted id lists of one member and of its whole set, building the member index once per entity. */
+  memberBuckets(id: number, psetName: string, propName: string): { own: string[]; whole: string[] } {
     const rows: EntityRows = this.rowsOf(id);
     if (!rows.members) {
       rows.members = new Map();
       for (const key of rows.all) this.addMember(rows.members, this.peek(key));
     }
-    const own = rows.members.get(memberKey({ psetName, propName })) ?? [], whole = rows.members.get(JSON.stringify([psetName]));
-    return whole ? [...own, ...whole].sort((a, b) => this.positionOf(a) - this.positionOf(b)) : own;
+    return {
+      own: rows.members.get(memberKey({ psetName, propName })) ?? [],
+      whole: rows.members.get(JSON.stringify([psetName])) ?? [],
+    };
+  }
+  /** The rows of one member and of its whole set, in journal order, without visiting those of other members. */
+  rowsOfMember(id: number, psetName: string, propName: string): string[] {
+    const { own, whole } = this.memberBuckets(id, psetName, propName);
+    return whole.length ? [...own, ...whole].sort((a, b) => this.positionOf(a) - this.positionOf(b)) : own;
   }
   private entityIds(id: number): string[] {
     const ids = new Set(this.base?.rowsOf(id).all);
@@ -287,6 +294,20 @@ function storeOf(rows: Mutation[]): History {
 export function historyForMember(rows: Mutation[], entityId: number, psetName: string, propName: string): Mutation[] {
   const store = storeOf(rows);
   return store.rowsOfMember(entityId, psetName, propName).map(id => store.get(id));
+}
+/** Lazy newest-first walk of one member and its whole set before `before` (or all), O(log N) per stop without visiting other members. */
+export function* historyForMemberBefore(rows: Mutation[], entityId: number, psetName: string, propName: string, before?: Mutation): IterableIterator<Mutation> {
+  const store = storeOf(rows);
+  const { own, whole } = store.memberBuckets(entityId, psetName, propName);
+  const limit = before && store.has(before.id) ? store.positionOf(before.id) : Infinity;
+  let i = (limit < Infinity ? store.placeOf(own, before!.id) : own.length) - 1;
+  let j = (limit < Infinity ? store.placeOf(whole, before!.id) : whole.length) - 1;
+  while (i >= 0 && store.positionOf(own[i]!) >= limit) i--;
+  while (j >= 0 && store.positionOf(whole[j]!) >= limit) j--;
+  while (i >= 0 || j >= 0) {
+    const pickOwn = j < 0 || (i >= 0 && store.positionOf(own[i]!) > store.positionOf(whole[j]!));
+    yield store.get(pickOwn ? own[i--]! : whole[j--]!);
+  }
 }
 /** The journal's own row of that number, if it still has one. */
 export function historyRow(rows: Mutation[], id: string): Mutation | undefined {

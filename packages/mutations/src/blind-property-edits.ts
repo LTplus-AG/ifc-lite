@@ -10,11 +10,12 @@
  */
 
 import type { PropertySet } from '@ifc-lite/data';
-import { historyBefore, historyForEntity, historyRow } from './indexed-mutation-history.js';
+import { historyForMemberBefore } from './indexed-mutation-history.js';
 import { readPropertyMutation, type PropertyOverlayContext } from './property-overlay-ops.js';
 import { removedMemberIds } from './rename-member-visibility.js';
 import { setPropertyMutations } from './same-name-set-claims.js';
 import { overlayRowKey } from './overlay-row-key.js';
+import { ownRows } from './stored-set-rows.js';
 import type { Mutation } from './types.js';
 
 type Overlay = PropertyOverlayContext & { mutationHistory: Mutation[] };
@@ -33,9 +34,13 @@ export function markDeleted(ctx: PropertyOverlayContext, { entityId, psetName, p
 export function keepDeletion(history: Mutation[], context: () => Overlay, member: Member, undone?: Mutation): void {
   const { entityId, psetName, propName } = member;
   if (psetName === undefined || propName === undefined) return;
-  const newestFirst = undone && historyRow(history, undone.id) ? historyBefore(history, undone) : historyForEntity(history, entityId).reverse();
-  for (const row of newestFirst) {
-    if (row.undone || row.psetName !== psetName || (row.propName !== propName && row.setOverlay?.after.kind !== 'property')) continue;
+  for (const row of historyForMemberBefore(history, entityId, psetName, propName, undone)) {
+    if (row.undone) continue;
+    if (row.setOverlay?.after.kind === 'property') {
+      if (ownRows(row.setOverlay.after).some(([name, entry]) => name === propName && entry.operation === 'DELETE')) markDeleted(context(), member);
+      return;
+    }
+    if ((row.type !== 'CREATE_PROPERTY' && row.type !== 'UPDATE_PROPERTY' && row.type !== 'DELETE_PROPERTY') || row.propName !== propName) continue;
     if (row.type === 'DELETE_PROPERTY') markDeleted(context(), member);
     return;
   }

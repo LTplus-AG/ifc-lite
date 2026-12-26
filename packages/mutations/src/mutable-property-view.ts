@@ -196,7 +196,11 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory: boolean = false): Mutation | null {
     const deletion = this.write(skipHistory, entityId, ['property', psetName, propName], () => recordIfRenamed(this, entityId, psetName, propName, skipHistory,
-      view => removePropertyOverlay(view.overlayContext(), entityId, psetName, propName, skipHistory))); if (skipHistory && this.replaying.id === null && !this.hasPropertyBase()) keepDeletion(this.mutationHistory, () => this.overlayContext(), { entityId, psetName, propName }); return deletion;
+      view => removePropertyOverlay(view.overlayContext(), entityId, psetName, propName, skipHistory)));
+    const redo = this.replaying.redoDelete;
+    if (redo && redo.entityId === entityId && redo.psetName === psetName && redo.propName === propName) markDeleted(this.overlayContext(), redo);
+    if (skipHistory && this.replaying.id === null && !this.hasPropertyBase()) keepDeletion(this.mutationHistory, () => this.overlayContext(), { entityId, psetName, propName });
+    return deletion;
   }
   /** Drop the edit or deletion of a property, not recorded, so that the file's own shows again (#14668). */
   removePropertyMutation(entityId: number, psetName: string, propName: string): void { if (this.getPropertyMutation(entityId, psetName, propName)) this.write(true, entityId, ['property', psetName, propName], () => this.deletePropertyMutation(entityId, overlayRowKey(entityId, psetName, propName))); }

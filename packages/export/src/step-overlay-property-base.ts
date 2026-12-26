@@ -59,7 +59,7 @@ export function refuseBlindSetEdits(store: IfcDataStore, view: MutablePropertyVi
   if (typeof view.refuseBlindEdits !== 'function') return;
   const current = asMetadataReadView(view);
   // Also names the predefined sets whose values the parser cannot read.
-  view.refuseBlindEdits(entityId, base, current && extractPredefinedPropertySetNames(store, view.resolveBaseEntityId(entityId), current, entityId));
+  view.refuseBlindEdits(entityId, base, current && store.source?.length ? extractPredefinedPropertySetNames(store, view.resolveBaseEntityId(entityId), current, entityId) : undefined);
 }
 
 /** A new occurrence's saved definitions are reached through its new

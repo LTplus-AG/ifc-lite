@@ -88,4 +88,68 @@ describe('a view without a property base', () => {
     expect(() => view.refuseBlindEdits(1, [{ name: 'Pset', globalId: 'g1', predefined: true, properties: [{ name: 'X:A', type: PropertyValueType.String, value: 'plain' }] }])).not.toThrow();
     expect(() => view.refuseBlindEdits(1, [{ name: 'Pset:X', globalId: 'g2', predefined: true, properties: [{ name: 'A', type: PropertyValueType.String, value: 'colon' }] }])).toThrow(/predefined property set/);
   });
+
+  it('keeps a prior member deletion retained by createPropertySet when undoing a later write (#14977)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setProperty(1, 'Pset_X', 'B', 'new');
+    view.deleteProperty(1, 'Pset_X', 'B');
+    view.createPropertySet(1, 'Pset_X', [{ name: 'C', value: 'c' }]);
+    const again = view.setProperty(1, 'Pset_X', 'B', 'again');
+    expect(names(view)).toEqual(['A=a', 'B=again', 'C=c']);
+    replayPropertyMutation(view, again, 'undo', true);
+    expect(names(view)).toEqual(['A=a', 'C=c']);
+    replayPropertyMutation(view, again, 'redo', true);
+    expect(names(view)).toEqual(['A=a', 'B=again', 'C=c']);
+    replayPropertyMutation(view, again, 'undo', true);
+    expect(names(view)).toEqual(['A=a', 'C=c']);
+    const imported = new MutablePropertyView(null, 'm');
+    imported.importMutations(view.exportMutations());
+    expect(names(imported)).toEqual(['A=a', 'C=c']);
+
+    // A namesake quantity edit does not hide the property's prior deletion.
+    view.setQuantity(1, 'Pset_X', 'B', 5);
+    const propAgain = view.setProperty(1, 'Pset_X', 'B', 'again2');
+    replayPropertyMutation(view, propAgain, 'undo', true);
+    expect(names(view)).toEqual(['A=a', 'C=c']);
+  });
+
+  it('does not leave a member DELETE row when the whole set is already masked (properties and quantities, #14977)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.deletePropertySet(1, 'Pset_X');
+    view.setProperty(1, 'Pset_X', 'Tmp', 'v');
+    view.deleteProperty(1, 'Pset_X', 'Tmp');
+    expect(view.getPropertyMutation(1, 'Pset_X', 'Tmp')).toBeUndefined();
+
+    const reader = new MutablePropertyView(null, 'm');
+    reader.setQuantityExtractor(() => [{ name: 'Qto_X', quantities: [{ name: 'A', type: 0, value: 1 }] }]);
+    reader.deleteQuantitySet(1, 'Qto_X');
+    const blindQ = new MutablePropertyView(null, 'm');
+    blindQ.importMutations(reader.exportMutations());
+    blindQ.setQuantity(1, 'Qto_X', 'Tmp', 1);
+    blindQ.deleteQuantity(1, 'Qto_X', 'Tmp');
+    expect(blindQ.getQuantityMutation(1, 'Qto_X', 'Tmp')).toBeUndefined();
+  });
+
+  it('does not delete on redo when the record is unknown or the callback is a no-op (#14977)', () => {
+    const withReader = new MutablePropertyView(null, 'm');
+    withReader.setOnDemandExtractor(FILE_SETS);
+    const foreign = withReader.deleteProperty(1, 'Pset_X', 'B')!;
+    const fresh = new MutablePropertyView(null, 'm');
+    fresh.replayRecord(foreign, 'redo', () => {});
+    expect(names(fresh)).toEqual(['A=a', 'B=b']);
+    expect(fresh.getEffectiveChanges(1)).toEqual([]);
+
+    const blind = new MutablePropertyView(null, 'm');
+    blind.setProperty(1, 'Pset_X', 'B', 'new');
+    const del = blind.deleteProperty(1, 'Pset_X', 'B')!;
+    replayPropertyMutation(blind, del, 'undo', true);
+    const rev = blind.getMutationRevision();
+    blind.replayRecord(del, 'redo', () => {});
+    expect(names(blind)).toEqual(['A=a', 'B=new']);
+    expect(blind.getMutationRevision()).toBe(rev);
+    expect(blind.getMutations().at(-1)?.undone).toBe(true);
+    replayPropertyMutation(blind, del, 'redo', true);
+    expect(names(blind)).toEqual(['A=a']);
+    expect(blind.getMutations().at(-1)?.undone).toBeUndefined();
+  });
 });

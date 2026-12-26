@@ -229,7 +229,8 @@ export function removePropertyOverlay(
   if (oldValue === undefined) return null;
   const key = overlayRowKey(entityId, psetName, propName);
   const prior = readPropertyMutation(ctx.propertyMutations, entityId, psetName, propName);
-  const baseSets = ctx.deletedPsets.has(`${entityId}:${psetName}`)
+  const masked = ctx.deletedPsets.has(`${entityId}:${psetName}`);
+  const baseSets = masked
     ? []
     : ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
   const hidden = setHiddenIds(ctx, entityId, psetName, ignoreClaimProp);
@@ -238,8 +239,8 @@ export function removePropertyOverlay(
     : (prior?.operation === 'SET' ? undefined : survivingBaseMember(baseSets, propName, prior, hidden))
       ?? editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
   const removal = renameRemoval && { renameRemoval };
-  const next = resolveDeleteMutation(baseSets, psetName, propName, prior, hidden, claimedElsewhere, renameRemoval) // Without a reader the file may hold it too. An undo leaves no mark.
-    ?? (skipHistory || ctx.hasPropertyBase() ? undefined : { operation: 'DELETE' as const, ...removal });
+  const next = resolveDeleteMutation(baseSets, psetName, propName, prior, hidden, claimedElsewhere, renameRemoval) // Without a reader the file may hold it too, unless the whole set is already masked. An undo leaves no mark.
+    ?? (skipHistory || ctx.hasPropertyBase() || masked ? undefined : { operation: 'DELETE' as const, ...removal });
   if (next) ctx.setPropertyMutation(entityId, key, next, [psetName, propName]);
   else ctx.deletePropertyMutation(entityId, key);
 

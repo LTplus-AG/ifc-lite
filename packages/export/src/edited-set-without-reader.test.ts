@@ -10,9 +10,9 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { PropertyValueType } from '@ifc-lite/data';
-import { IfcParser, extractPredefinedPropertySetNames, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
-import { MutablePropertyView, StoreEditor, replayPropertyMutation, restoreOverlay, snapshotOverlay, type Mutation } from '@ifc-lite/mutations';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { IfcParser, extractPredefinedPropertySetNames, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView, StoreEditor, replayPropertyMutation, replayQuantityMutation, restoreOverlay, snapshotOverlay, type Mutation } from '@ifc-lite/mutations';
 import { ATTR, type IfcxFile } from '@ifc-lite/ifcx';
 import { Ifc5Exporter, exportIfcxToStep } from './ifc5-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
@@ -249,6 +249,7 @@ describe('an edited property set of a view without a property reader (#14977)', 
     const sequences: Record<string, Edit[]> = {
       'edit, delete': [editB, view => { view.deleteProperty(WALL, 'Pset_X', 'B'); }],
       'edit, delete, edit again': [editB, view => { view.deleteProperty(WALL, 'Pset_X', 'B'); }, view => { view.setProperty(WALL, 'Pset_X', 'B', 'again'); }],
+      'edit, delete, create set, edit again': [editB, view => { view.deleteProperty(WALL, 'Pset_X', 'B'); }, view => { view.createPropertySet(WALL, 'Pset_X', [{ name: 'C', value: 'c' }]); }, view => { view.setProperty(WALL, 'Pset_X', 'B', 'again'); }],
       'edit, edit again, delete': [editB, view => { view.setProperty(WALL, 'Pset_X', 'B', 'again'); }, view => { view.deleteProperty(WALL, 'Pset_X', 'B'); }],
       'edit, delete the set, add a property': [editB, view => { view.deletePropertySet(WALL, 'Pset_X'); }, view => { view.setProperty(WALL, 'Pset_X', 'C', 'c'); }],
     };
@@ -435,6 +436,100 @@ describe('an edited property set of a view without a property reader (#14977)', 
         await expect(exportWith('none', edit)).rejects.toThrow('Cannot export the edit of "Lining" on #30');
         await expect(exportWith('none', edit, true)).rejects.toThrow('Cannot export the edit of "Lining" on #30');
       }
+    });
+
+    it('refuses a blind edit to an empty predefined set across STEP and Parquet (and IFCX on an occurrence)', async () => {
+      const emptyLining = SOURCE.replace(`IFCDOORLININGPROPERTIES('${guid(34)}',$,'Lining',$,50.,`, `IFCDOORLININGPROPERTIES('${guid(34)}',$,'Lining',$,$,`);
+      expect(emptyLining).not.toBe(SOURCE);
+      const store = await parse(emptyLining);
+      const view = makeView(store, 'none');
+      expect(extractPropertiesOnDemand(store, TYPE, view).map(s => s.name)).toEqual(['Pset_T']);
+      expect(extractPredefinedPropertySetNames(store, TYPE, view)).toContain('Lining');
+      setDepth(view, store);
+      for (const write of [writers.STEP, writers.Parquet]) {
+        await expect((async () => write(store, view))()).rejects.toThrow('Cannot export the edit of "Lining" on #30');
+      }
+      // Occurrence-attached empty predefined set is emitted by IFCX too, so STEP, IFCX, and Parquet all refuse it.
+      const onOccurrence = emptyLining.replace(
+        "#41=IFCRELDEFINESBYTYPE(",
+        `#42=IFCRELDEFINESBYPROPERTIES('${guid(42)}',$,$,$,(#40),#34);\n#41=IFCRELDEFINESBYTYPE(`,
+      );
+      const occStore = await parse(onOccurrence);
+      const occView = makeView(occStore, 'none');
+      occView.setProperty(DOOR, 'Lining', 'LiningDepth', 60, PropertyValueType.Real);
+      for (const write of [writers.STEP, writers.IFCX, writers.Parquet]) {
+        await expect((async () => write(occStore, occView))()).rejects.toThrow('Cannot export the edit of "Lining" on #40');
+      }
+    });
+
+    it('keeps a prior member deletion retained by createPropertySet across STEP, full IFCX, and merged STEP after undo', async () => {
+      const store = await parse();
+      const view = makeView(store, 'none');
+      editB(view);
+      view.deleteProperty(WALL, 'Pset_X', 'B');
+      view.createPropertySet(WALL, 'Pset_X', [{ name: 'C', value: 'c' }]);
+      const again = view.setProperty(WALL, 'Pset_X', 'B', 'again');
+      replay(view, again, 'undo');
+      const stepProps = await readBack(step(store, view), WALL);
+      expect(stepProps).toMatchObject({ 'Pset_X.A': ['a', 'IFCLABEL', undefined], 'Pset_X.C': ['c', 'IFCLABEL', undefined] });
+      expect(stepProps).not.toHaveProperty(['Pset_X.B']);
+      const merged = decode((await new MergedExporter([{ id: 'a', name: 'A', dataStore: store, mutationView: view }]).exportAsync({ schema: 'IFC4' })).content);
+      const mergedProps = await readBack(merged, WALL);
+      expect(mergedProps).toMatchObject({ 'Pset_X.A': ['a', 'IFCLABEL', undefined], 'Pset_X.C': ['c', 'IFCLABEL', undefined] });
+      expect(mergedProps).not.toHaveProperty(['Pset_X.B']);
+      const ifcx = JSON.parse(new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false }).content) as IfcxFile;
+      const wallAttrs = ifcx.data.find(node => node.path === guid(8))?.attributes ?? {};
+      expect(wallAttrs).toHaveProperty('bsi::ifc::v5a::Pset_X::A');
+      expect(wallAttrs).toHaveProperty('bsi::ifc::v5a::Pset_X::C');
+      expect(wallAttrs).not.toHaveProperty('bsi::ifc::v5a::Pset_X::B');
+    });
+
+    it('keeps a prior quantity deletion retained by createQuantitySet across STEP, full IFCX, and merged STEP after undo', async () => {
+      const withQto = SOURCE.replace(
+        '#24=IFCRELDEFINESBYPROPERTIES(',
+        `#50=IFCQUANTITYLENGTH('QA',$,$,1.,$);\n#51=IFCQUANTITYLENGTH('QB',$,$,2.,$);\n#52=IFCELEMENTQUANTITY('${guid(52)}',$,'Qto_X',$,$,(#50,#51));\n#53=IFCRELDEFINESBYPROPERTIES('${guid(53)}',$,$,$,(#8),#52);\n#24=IFCRELDEFINESBYPROPERTIES(`,
+      );
+      const readQ = async (text: string) => Object.fromEntries(
+        extractQuantitiesOnDemand(await parse(text), WALL).flatMap(s => s.quantities.map(q => [`${s.name}.${q.name}`, q.value])),
+      );
+      for (const mode of ['blind', 'reader', 'imported into blind view'] as const) {
+        const store = await parse(withQto);
+        const origin = new MutablePropertyView(null, 'm');
+        if (mode !== 'blind') origin.setQuantityExtractor((id, current = origin) => extractQuantitiesOnDemand(store, id, current));
+        origin.setQuantity(WALL, 'Qto_X', 'QB', 9, QuantityType.Length);
+        origin.deleteQuantity(WALL, 'Qto_X', 'QB');
+        let view = origin;
+        if (mode === 'imported into blind view') {
+          view = new MutablePropertyView(null, 'm');
+          view.importMutations(origin.exportMutations());
+        }
+        view.createQuantitySet(WALL, 'Qto_X', [{ name: 'QC', value: 3, quantityType: QuantityType.Length }]);
+        const again = view.setQuantity(WALL, 'Qto_X', 'QB', 11, QuantityType.Length);
+        replayQuantityMutation(view, again, 'undo', true);
+
+        const stepQ = await readQ(step(store, view));
+        expect(stepQ).toEqual({ 'Qto_X.QA': 1, 'Qto_X.QC': 3 });
+        const merged = decode((await new MergedExporter([{ id: 'a', name: 'A', dataStore: store, mutationView: view }]).exportAsync({ schema: 'IFC4' })).content);
+        expect(await readQ(merged)).toEqual({ 'Qto_X.QA': 1, 'Qto_X.QC': 3 });
+        const ifcx = JSON.parse(new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false }).content) as IfcxFile;
+        const wallAttrs = ifcx.data.find(node => node.path === guid(8))?.attributes ?? {};
+        expect(wallAttrs).toHaveProperty('bsi::ifc::v5a::Qto_X::QA');
+        expect(wallAttrs).toHaveProperty('bsi::ifc::v5a::Qto_X::QC');
+        expect(wallAttrs).not.toHaveProperty('bsi::ifc::v5a::Qto_X::QB');
+      }
+
+      // Deleting a session-only quantity (a member the file never had) on a blind view leaves a DELETE row
+      // that STEP export ignores cleanly without miscounting or altering the file's own quantities.
+      const store = await parse(withQto);
+      const baseline = new StepExporter(store).export({ schema: 'IFC4', applyMutations: true });
+      const ghostView = new MutablePropertyView(null, 'm');
+      ghostView.setQuantity(WALL, 'Qto_X', 'Ghost', 42, QuantityType.Length);
+      ghostView.deleteQuantity(WALL, 'Qto_X', 'Ghost');
+      const exported = new StepExporter(store, ghostView).export({ schema: 'IFC4', applyMutations: true });
+      const text = decode(exported.content);
+      expect(await readQ(text)).toEqual({ 'Qto_X.QA': 1, 'Qto_X.QB': 2 });
+      expect(text).not.toContain("'Ghost'");
+      expect(exported.stats.entityCount).toBe(baseline.stats.entityCount);
     });
 
     it('writes the file unchanged when the edits of a predefined set are undone', async () => {

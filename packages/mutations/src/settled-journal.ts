@@ -16,7 +16,7 @@
  */
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
-import { keepDeletion, markDeleted } from './blind-property-edits.js';
+import { keepDeletion } from './blind-property-edits.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { historyBefore, historyForEntity, historyForMember, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
 import { readQuantitiesForEntity } from './quantity-overlay-ops.js';
@@ -97,7 +97,7 @@ function markShownAgain(
 }
 
 /** The record whose undo or redo is being written: its writes are not compared with the journal. */
-export interface Replaying { id: string | null; readonly revision: () => number; readonly hasPropertyBase: () => boolean }
+export interface Replaying { id: string | null; redoDelete?: Mutation | null; readonly revision: () => number; readonly hasPropertyBase: () => boolean }
 
 /** Run the writes that undo or redo `record`, and mark it if they wrote anything. In the order of an undo stack the
  * journal then replays to the state of the session. Known limit: when a single value is undone or redone out of
@@ -107,13 +107,7 @@ export interface Replaying { id: string | null; readonly revision: () => number;
 export function replayRecorded<T>(
   journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T, replaying: Replaying,
 ): T {
-  // A deletion that a view without a property reader redoes leaves its mark again, which the write alone cannot know (#14977).
-  const marked = direction === 'redo' && record.type === 'DELETE_PROPERTY' && !record.rows;
-  const result = settleReplay(journal, context, record, direction, !marked ? write : known => {
-    const written = write(known);
-    markDeleted(context(), record);
-    return written;
-  }, replaying);
+  const result = settleReplay(journal, context, record, direction, write, replaying);
   if (direction === 'undo' && replaying.id === null && !replaying.hasPropertyBase() && scopeOf(record)?.[0] === 'property') keepDeletion(journal(), context, record, record);
   return result;
 }
@@ -135,7 +129,9 @@ function settleReplay<T>(
   const revision = replaying.revision();
   let result: T;
   replaying.id = record.id;
-  try { result = write(true); } finally { replaying.id = null; }
+  // A known deletion that a view without a property reader redoes leaves its mark again only when the write calls deleteProperty (#14977).
+  if (!undo && record.type === 'DELETE_PROPERTY' && !record.rows && !replaying.hasPropertyBase()) replaying.redoDelete = record;
+  try { result = write(true); } finally { replaying.id = null; replaying.redoDelete = null; }
   if (replaying.revision() === revision) return result; // refused, or nothing to do
   const history = journal(), row = known(before);
   if (!row) return result;

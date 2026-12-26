@@ -25,7 +25,7 @@ import { HideContextBuilding } from './site-context/ContextBuildingVisibility';
 import { AssemblyBadge } from './properties/AssemblyBadge';
 import { isFeatureEnabled } from '@/lib/features';
 import { TriangleCountRow } from './properties/TriangleCountRow';
-import { EntityHeader } from './properties/EntityHeader';
+import { EntityHeader, EntityHeaderDetails } from './properties/EntityHeader';
 import { EntityPositionSection } from './properties/EntityPositionSection';
 import { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { groupMembersForRef } from './properties/merge-relationship-data';
@@ -38,6 +38,7 @@ import { useEntitySpatialAndCoords } from './properties/useEntitySpatialAndCoord
 import { PropertiesEmptyOrModelView, PropertiesOverviewSections } from './properties/PropertiesOverviewSections';
 import { useSelectedEntityData } from './properties/useSelectedEntityData';
 import { filterPostalAddress, isAddressReference } from './properties/postalAddress';
+import { PropertiesScrollLayout } from './properties/PropertiesScrollLayout';
 import { PropertiesTabsContent } from './properties/PropertiesTabsContent';
 
 export function PropertiesPanel() {
@@ -309,14 +310,14 @@ export function PropertiesPanel() {
   const unboundedPredefinedOmitted = hasUnboundedOmittedPredefinedSets(activeDataStore, selectedEntity?.expressId);
 
   return (
-    <div className="h-full flex flex-col bg-background">
+    <PropertiesScrollLayout header={
       <EntityHeader
         name={entityName}
         entityType={entityType}
         typeLine={!renderedIsTypeEntity && renderedTypeProperties ? `${activeDataStore?.entities.getTypeName(renderedTypeProperties.typeId) || t('properties.panel.associatedTypeFallback')}: ${renderedTypeProperties.typeName}` : null}
         layersMerged={mergeLayersActive && entityType?.toLowerCase().startsWith('ifcwall')}
-        globalId={entityGlobalId}
-      >
+      />}>
+      <EntityHeaderDetails globalId={entityGlobalId}>
         <SpatialLocationBadge spatialInfo={renderedSpatialInfo} />
         {selectedEntityId !== null && <TriangleCountRow modelId={model?.id ?? selectedEntity?.modelId ?? 'legacy'} globalId={selectedEntityId} />}
         {selectedEntity && <PresentationLayersSection entityRef={selectedEntity} />}
@@ -346,7 +347,7 @@ export function PropertiesPanel() {
             <ModelBadge modelId={model.id} className="gap-2 text-2xs max-w-full" />
           </div>
         )}
-      </EntityHeader>
+      </EntityHeaderDetails>
 
       <PropertyFindBox value={find} onChange={setFind} hasMatches={hasPropertyHits || foundQuantities.length + foundInheritedQuantities.length > 0} />
 
@@ -395,6 +396,6 @@ export function PropertiesPanel() {
         visibleDocumentCount={visibleDocumentCount} onSelectRelatedEntity={handleSelectRelatedEntity}
         onIsolateGroupMembers={handleIsolateGroupMembers}
       />
-    </div>
+    </PropertiesScrollLayout>
   );
 }

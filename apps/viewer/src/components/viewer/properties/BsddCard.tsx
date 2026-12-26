@@ -344,9 +344,8 @@ export function BsddCard({
 
       {/* "Go edit" bar — the deliberate jump to the Properties tab. Appears
           once anything has been added this session so the user can keep adding
-          here, then cross over to set values when ready (issue #1107). Kept out
-          of the scroll body's sticky region (Radix ScrollArea breaks sticky)
-          and pinned at the top where attention returns after an add. */}
+          here, then cross over to set values when ready (issue #1107). Kept
+          at the top of the tab, where attention returns after an add. */}
       {editableAddedCount > 0 && (
         <Button
           type="button"

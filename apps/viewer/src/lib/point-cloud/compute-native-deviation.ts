@@ -64,7 +64,10 @@ export class NativeDeviationReadError extends Error {
 }
 
 function awaitDispatchOrExit(dispatch: Promise<void>): Promise<boolean> {
-  const shouldExit = (s: ViewerState) => !s.pointCloudDeviationComputed || deviationOwners(s).length === 0;
+  // Exit early only when no geometry owners remain (model closed). A temporary
+  // dip in `pointCloudDeviationComputed` (e.g. cancelled reposition preview
+  // drag while Recompute runs) must keep waiting so pending tiles still refresh.
+  const shouldExit = (s: ViewerState) => deviationOwners(s).length === 0;
   if (shouldExit(useViewerStore.getState())) return Promise.resolve(true);
   return new Promise<boolean>((resolve) => {
     let settled = false;
@@ -180,6 +183,7 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
     || !activeBvhMatchesState(renderer, previousActive, initialState);
   const t0 = performance.now();
   const invalidateStalePrevious = (s: ViewerState): void => {
+    if (activeDeviationDispatch(renderer)) return;
     if (previousActive && !activeBvhMatchesState(renderer, previousActive, s)) {
       invalidateOwnedRun(renderer, previousActive.revision, s);
     }

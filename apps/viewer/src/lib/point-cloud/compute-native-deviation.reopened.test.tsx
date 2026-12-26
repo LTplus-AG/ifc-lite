@@ -36,6 +36,8 @@ import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geome
 import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
+import { createPreviewAnalysis } from '@/lib/model-placement/preview-analysis';
+import { placementMoved } from '@/lib/model-placement/spatial-invalidation';
 import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { useViewerStore } from '@/store';
@@ -1473,6 +1475,55 @@ it('#14770 COPC tiles appended or removed during a deviation Recompute stay in d
   assert.equal(state().pointCloudColorMode, 'deviation');
   assert.equal(state().pointCloudDeviationRevision, out3.revision + 1, 'post-removal refresh bumped revision');
   assert.deepEqual(coveredPerCompute.at(-1), ['base', 'tile-2a', 'tile-2b'], 'removed tile-1 is excluded from post-Recompute refresh');
+
+  // 4. Cancelled reposition preview drag during Recompute (temporarily clears computed, then restores it):
+  //    waiting COPC tile refresh must NOT exit early and must still colour the new tile when Recompute finishes.
+  const previewAnalysis = createPreviewAnalysis();
+  const unsubPreview = useViewerStore.subscribe((next, prev) => {
+    if (next.modelPlacement === prev.modelPlacement) return;
+    const restored = previewAnalysis(next, prev, renderer);
+    if (!placementMoved(next, prev)) return;
+    if (restored) { useViewerStore.setState(restored); return; }
+    next.setPointCloudDeviationComputed(false);
+    if (next.pointCloudColorMode === 'deviation') next.setPointCloudColorMode('rgb');
+  });
+  try {
+    holdGpu = true;
+    gpuEntered = false;
+    const recompute4 = computeNativeDeviation(renderer, 1.0);
+    for (let i = 0; i < 50 && !gpuEntered; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(gpuEntered, 'recompute 4 entered GPU');
+
+    sink.append(nodeOf('tile-preview'), chunk);
+    sink.passSettled();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    // Drag in reposition preview (clears computed) and cancel before Recompute finishes (restores computed).
+    state().openReposition([MODEL]);
+    state().previewModelTranslation([5, 0, 0]);
+    assert.equal(state().pointCloudDeviationComputed, false, 'preview drag temporarily clears computed');
+    state().closeReposition();
+    assert.equal(state().pointCloudDeviationComputed, true, 'closing cancelled preview restores computed');
+
+    holdGpu = false;
+    releaseGpu();
+    const out4 = await recompute4;
+    for (let i = 0; i < 40 && state().pointCloudDeviationRevision === out4.revision; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(
+      state().pointCloudDeviationRevision,
+      out4.revision + 1,
+      'tile settling during Recompute must still refresh after cancelled reposition preview drag',
+    );
+    assert.deepEqual(
+      coveredPerCompute.at(-1),
+      ['base', 'tile-2a', 'tile-2b', 'tile-preview'],
+      'tile-preview is coloured after Recompute settles despite cancelled preview drag',
+    );
+  } finally {
+    unsubPreview();
+  }
 });
 
 it('#14770 stalled Recompute does not block a newer Recompute from unblocking COPC LOD refresh, and late settle preserves newer colours', async () => {
@@ -1614,4 +1665,131 @@ it('#14770 model close or GPU device loss during a stalled Recompute ends the CO
   assert.equal(state().pointCloudDeviationComputed, false, 'device loss invalidates previous deviation run');
   assert.equal(state().pointCloudColorMode, 'rgb', 'device loss reverts colour mode to rgb');
   assert.equal(harness3.computeCalls, callsAfterInit3 + 1, 'no stale LOD refresh runs after GPU device loss');
+});
+
+it('#14770 pre-dispatch abort of run C does not invalidate live GPU run B or drop its waiting COPC tile refresh', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  let holdGpu = false;
+  let gpuEntered = false;
+  let releaseGpu = () => {};
+  const tiles = new Set<string>(['base']);
+  const covered: Array<string[]> = [];
+  const baseHarness = installDeviationRenderer(scene, {
+    onBeforeCompute: () => { covered.push([...tiles].sort()); },
+    delayCompute: () => {
+      if (!holdGpu) return Promise.resolve();
+      gpuEntered = true;
+      return new Promise<void>((resolve) => { releaseGpu = resolve; });
+    },
+  });
+  const renderer = {
+    ...baseHarness.renderer,
+    appendPointCloudChunk(_h: unknown, _c: unknown, key?: string) { if (key) tiles.add(key); },
+    removePointCloudChunk(_h: unknown, key?: string) { if (key) tiles.delete(key); return 1; },
+  } as unknown as Renderer;
+  const sink = createCopcLodSink({ renderer, handle: { id: 1 } });
+  const nodeOf = (id: string) => ({ id, entry: { key: { d: 3, x: 0, y: 0, z: 0 } } }) as unknown as CopcLodNode;
+  const chunk = { positions: new Float32Array(3), normalState: 'absent' as const, pointCount: 1, bbox: { min: [0, 0, 0] as [number, number, number], max: [0, 0, 0] as [number, number, number] } };
+
+  // Compute A on reopened OPFS.
+  await computeNativeDeviation(renderer, 1.0);
+  assert.equal(state().pointCloudDeviationComputed, true);
+
+  // Hold Recompute B after GPU submission.
+  holdGpu = true;
+  const runB = computeNativeDeviation(renderer, 1.0);
+  for (let i = 0; i < 50 && !gpuEntered; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(gpuEntered, 'recompute B is live on GPU');
+
+  // Append a COPC tile and call passSettled while B is on GPU.
+  sink.append(nodeOf('tile-during-c-abort'), chunk);
+  sink.passSettled();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  // Start C and abort its OPFS read before GPU dispatch.
+  let releaseQueue = () => {};
+  const blocker = withReleasedExportGeometry(() => new Promise<void>((resolve) => { releaseQueue = resolve; }), []);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const abortC = new AbortController();
+  const runC = computeNativeDeviation(renderer, 1.0, undefined, { signal: abortC.signal });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  abortC.abort(new Error('cancelled C before dispatch'));
+  await assert.rejects(runC, /cancelled C before dispatch/);
+  releaseQueue();
+  await blocker;
+
+  // C never owned the GPU, so it must NOT flip computed to false or colour mode to rgb while B is running.
+  assert.equal(state().pointCloudDeviationComputed, true, 'pre-dispatch abort of C must not invalidate live GPU run B');
+  assert.equal(state().pointCloudColorMode, 'deviation', 'pre-dispatch abort of C must not flip colours to rgb');
+
+  // Let B finish cleanly: waiting tile refresh must follow and colour tile-during-c-abort.
+  holdGpu = false;
+  releaseGpu();
+  const outB = await runB;
+  for (let i = 0; i < 40 && state().pointCloudDeviationRevision === outB.revision; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(
+    state().pointCloudDeviationRevision,
+    outB.revision + 1,
+    'waiting tile refresh must still run after B finishes despite C aborting pre-dispatch',
+  );
+  assert.deepEqual(covered.at(-1), ['base', 'tile-during-c-abort']);
+});
+
+it('#14770 COPC tile settling during a retry after a failed GPU run is coloured once the retry publishes', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  let callIndex = 0;
+  let retryEntered = false;
+  let releaseRetry = () => {};
+  const tiles = new Set<string>(['base']);
+  const covered: Array<string[]> = [];
+  const baseHarness = installDeviationRenderer(scene, {
+    onBeforeCompute: () => { covered.push([...tiles].sort()); },
+    delayCompute: () => {
+      callIndex += 1;
+      if (callIndex === 2) return Promise.reject(new Error('transient GPU failure'));
+      if (callIndex === 3) {
+        retryEntered = true;
+        return new Promise<void>((resolve) => { releaseRetry = resolve; });
+      }
+      return Promise.resolve();
+    },
+  });
+  const renderer = {
+    ...baseHarness.renderer,
+    appendPointCloudChunk(_h: unknown, _c: unknown, key?: string) { if (key) tiles.add(key); },
+    removePointCloudChunk(_h: unknown, key?: string) { if (key) tiles.delete(key); return 1; },
+  } as unknown as Renderer;
+  const sink = createCopcLodSink({ renderer, handle: { id: 1 } });
+  const nodeOf = (id: string) => ({ id, entry: { key: { d: 3, x: 0, y: 0, z: 0 } } }) as unknown as CopcLodNode;
+  const chunk = { positions: new Float32Array(3), normalState: 'absent' as const, pointCount: 1, bbox: { min: [0, 0, 0] as [number, number, number], max: [0, 0, 0] as [number, number, number] } };
+
+  // 1. Initial run succeeds; second run fails on GPU -> computed becomes false.
+  await computeNativeDeviation(renderer, 1.0);
+  await assert.rejects(computeNativeDeviation(renderer, 1.0), /transient GPU failure/);
+  assert.equal(state().pointCloudDeviationComputed, false);
+  assert.equal(state().pointCloudColorMode, 'rgb');
+
+  // 2. Start retry (call 3) while computed is false; tile settles mid-GPU -> must be coloured once retry publishes.
+  const retryRun = computeNativeDeviation(renderer, 1.0);
+  for (let i = 0; i < 50 && !retryEntered; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(retryEntered, 'retry entered GPU');
+
+  sink.append(nodeOf('tile-during-retry'), chunk);
+  sink.passSettled();
+
+  releaseRetry();
+  const retryOut = await retryRun;
+  for (let i = 0; i < 40 && state().pointCloudDeviationRevision === retryOut.revision; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(
+    state().pointCloudDeviationRevision,
+    retryOut.revision + 1,
+    'tile settling during retry after GPU failure must refresh once retry publishes',
+  );
+  assert.deepEqual(covered.at(-1), ['base', 'tile-during-retry'], 'tile-during-retry is coloured after retry settles');
 });

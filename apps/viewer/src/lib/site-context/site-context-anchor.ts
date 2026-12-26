@@ -11,15 +11,12 @@
  */
 
 import { localViewerToProjected, type ModelSpatialReference } from '@ifc-lite/geometry';
-import proj4 from 'proj4';
-import { planSwissContextAtSite, SiteContextCoverageError } from '@ifc-lite/site-context';
 import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import type { ModelRotation } from '@/lib/model-placement/rotation';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import type { Translation } from '@/lib/model-placement/translation';
-import { resolveProjectionId } from '@/lib/geo/reproject';
 import { mapUnitAssumedMetres } from '@/lib/geo/ifc-spatial-reference';
 import { extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
@@ -82,6 +79,17 @@ type Lv95ProjectionResult =
 
 async function projectToLv95(crs: string, e: number, n: number): Promise<Lv95ProjectionResult> {
   if (crs === 'EPSG:2056') return { kind: 'lv95', point: { x: e, y: n } };
+  let proj4: typeof import('proj4');
+  let resolveProjectionId: typeof import('@/lib/geo/reproject').resolveProjectionId;
+  try {
+    [{ default: proj4 }, { resolveProjectionId }] = await Promise.all([
+      import('proj4'),
+      import('@/lib/geo/reproject'),
+    ]);
+  } catch (error) {
+    console.warn(`[site-context] projection runtime unavailable for ${crs}:`, error);
+    return { kind: 'position-unknown' };
+  }
   const [from, to] = await Promise.all([resolveProjectionId(crs), resolveProjectionId('EPSG:2056')]);
   if (!from || !to) return { kind: 'position-unknown' };
   try {
@@ -247,6 +255,15 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
   // The CRS is named, but its definition or datum grid could not be had, or the coordinates do not fit it.
   if (lv95.kind === 'position-unknown') return { ok: false, reason: 'position-unknown', detail: crs };
   const centre = lv95.point;
+  let planSwissContextAtSite: typeof import('@ifc-lite/site-context').planSwissContextAtSite;
+  let SiteContextCoverageError: typeof import('@ifc-lite/site-context').SiteContextCoverageError;
+  try {
+    ({ planSwissContextAtSite, SiteContextCoverageError } = await import('@ifc-lite/site-context'));
+  } catch (error) {
+    console.warn('[site-context] coverage planner unavailable:', error);
+    if (!siteContextAnchorInputsCurrent(inputs)) return { ok: false, reason: 'stale' };
+    return { ok: false, reason: 'position-unknown', detail: crs };
+  }
   let plan;
   try { plan = await planSwissContextAtSite(centre, 1, ['terrain']); }
   catch (error) {

@@ -13,7 +13,6 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
 import { modelDataWriters } from './ingest/modelDataWriters.js';
-import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { instancedShardSupplyToken } from '@/store/instancedShardQueue';
 import { gpuParametricGeneration, gpuParametricModelGeneration } from '@/store/gpuParametricQueue';
 import { createModelLoadActivity, installModelLoadCanceller, settleOwnedLoadUi } from './modelLoadCanceller.js';
@@ -58,9 +57,6 @@ import { localStreamingMode } from './ingest/unboundedEligibility.js';
 import { resolve as translate } from '@/i18n/registry';
 import { hasUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '../store/unboundedStreaming.js';
 
-function hydrateMutations(): void {
-  void ensureMutationAuthoringRuntime().catch((error: unknown) => console.warn('[useIfcLoader] mutation runtime:', error));
-}
 // Fast mode can skip small boolean cuts and lower tessellation (#1286).
 // Measurements and exports use that mesh too. Reload in exact mode for
 // full fidelity. Both flags belong in the cache key.
@@ -377,11 +373,10 @@ export function useIfcLoader() {
     }
   }, [setLoading, setGeometryStreamingActive, setGeometryProgress, setMetadataProgress, setBoundedGeometryMode, registerModelOffset, upsertModel, updateModel, loadFederatedFromCache, setError, setProgress, appendGeometryBatch, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);
 
-  const loadFile = useCallback((file: File, target?: LoadTarget, options?: ModelLoadOptions) => { hydrateMutations(); return loadModel({ file }, target, options); }, [loadModel]);
-  const loadProcessedModel = useCallback(({ name, ...processedModel }: FiledProcessedModelRequest, target?: LoadTarget, options?: ModelLoadOptions) => {
-    hydrateMutations();
-    return loadModel({ name, processedModel }, target, options);
-  }, [loadModel]);
+  const loadFile = useCallback((file: File, target?: LoadTarget, options?: ModelLoadOptions) => loadModel({ file }, target, options), [loadModel]);
+  const loadProcessedModel = useCallback(({ name, ...processedModel }: FiledProcessedModelRequest, target?: LoadTarget, options?: ModelLoadOptions) => (
+    loadModel({ name, processedModel }, target, options)
+  ), [loadModel]);
 
   useEffect(() => { loadFileRef.current = loadFile; }, [loadFile]);
   return { loadFile, loadProcessedModel };

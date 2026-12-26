@@ -14,14 +14,13 @@ import { readStoredSortMode, persistSortMode } from './hierarchy-sort-storage';
 import { useEffectiveMaterialStores } from '@/hooks/useEffectiveMaterialStores';
 import { usePresentationLayerBuilder } from './usePresentationLayerBuilder';
 import { presentationMetadataReady } from './presentationMetadataReady';
-import {
-  buildUnifiedStoreys,
-  getUnifiedStoreyElements as getUnifiedStoreyElementsFn,
-  filterNodes,
-  splitNodes,
-  type GroupSubFilter,
-} from './treeDataBuilder';
-import { buildTreeForGrouping, useRevealGlobalId } from './revealGlobalId';
+import { buildTreeData } from './spatialTreeBuilder';
+import { buildUnifiedStoreys, getUnifiedStoreyElements as getUnifiedStoreyElementsFn } from './unifiedStoreys';
+import { filterNodes, splitNodes } from './treeProjection';
+import type { GroupSubFilter } from './groupEntityTypes';
+import { useRevealGlobalId } from './useRevealGlobalId';
+// Only this exact specifier is aliased to the lazy module in browser builds (`vite-aliases.ts`).
+import { useNonSpatialTreeBuilders } from '@/components/viewer/hierarchy/nonSpatialTreeBuilders.entry';
 import {
   buildGeometricIdSet,
   collectAnnotationEntityIds,
@@ -168,7 +167,9 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
   );
   const loading = useViewerStore((state) => state.loading);
   const presentationLayers = usePresentationLayerBuilder(groupingMode === 'presentation-layers');
-  const builderReady = (groupingMode !== 'material' || materialReady) && presentationLayers.ready;
+  const needsNonSpatial = groupingMode !== 'spatial' && groupingMode !== 'presentation-layers';
+  const nonSpatial = useNonSpatialTreeBuilders(needsNonSpatial);
+  const builderReady = (groupingMode !== 'material' || materialReady) && presentationLayers.ready && nonSpatial.ready;
   const groupingReady = builderReady && (groupingMode !== 'presentation-layers'
     || presentationMetadataReady(models, ifcDataStore, loading));
   const authoredProducts = useMemo(
@@ -182,20 +183,38 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
   const noCode = useCallback((source: string) =>
     t('hierarchy.layerGrouping.noCode', { source: source || t('hierarchy.layerGrouping.classification') }), [t]);
   const buildFor = useCallback(
-    (expansion: ExpansionLookup): TreeNode[] => !builderReady ? [] : buildTreeForGrouping(
-      groupingMode, models, ifcDataStore, expansion, isMultiModel, unifiedStoreys, sortMode,
-      geometricIds, classTreeIds, authoredProducts, groupFilter, geometryReadyModelIds,
-      georefMutations, mutationViews, materialSourceStores, presentationLayers.builder, layerGrouping, t('hierarchy.layerGrouping.unclassified'), t('hierarchy.layerGrouping.unavailable'), noCode,
-      {
+    (expansion: ExpansionLookup): TreeNode[] => {
+      if (!builderReady) return [];
+      const treeOverlay = (modelId: string) => mutationViews.get(modelId);
+      if (groupingMode === 'spatial') {
+        return buildTreeData(models, ifcDataStore, expansion, isMultiModel, unifiedStoreys, sortMode, geometricIds, geometryReadyModelIds, georefMutations, treeOverlay);
+      }
+      if (groupingMode === 'presentation-layers') {
+        return presentationLayers.builder?.(models, ifcDataStore, expansion, classTreeIds, geometryReadyModelIds, treeOverlay, layerGrouping, t('hierarchy.layerGrouping.unclassified'), t('hierarchy.layerGrouping.unavailable'), noCode) ?? [];
+      }
+      const b = nonSpatial.builders;
+      if (!b) return [];
+      if (groupingMode === 'type') {
+        return b.buildTypeTree(models, ifcDataStore, expansion, isMultiModel, classTreeIds, authoredProducts, geometryReadyModelIds, treeOverlay);
+      }
+      if (groupingMode === 'ifc-type') {
+        return b.buildIfcTypeTree(models, ifcDataStore, expansion, isMultiModel, geometricIds, geometryReadyModelIds, treeOverlay);
+      }
+      if (groupingMode === 'material') {
+        return b.buildMaterialTree(models, ifcDataStore, expansion, isMultiModel, geometricIds, geometryReadyModelIds, materialSourceStores, treeOverlay);
+      }
+      const groups = b.buildGroupTree(models, ifcDataStore, expansion, isMultiModel, geometricIds, groupFilter, treeOverlay);
+      if (groupFilter !== 'all' && groupFilter !== 'classifications') return groups;
+      return groups.concat(b.buildClassificationTree(models, ifcDataStore, expansion, geometricIds, geometryReadyModelIds, {
         noSystem: t('hierarchy.classification.noSystem'), unavailable: t('hierarchy.layerGrouping.unavailable'), noCode,
         editions: (name, count) => t('hierarchy.classification.editions', { name, count }),
         editionNotSpecified: t('hierarchy.classification.editionNotSpecified'),
-      },
-    ),
+      }, treeOverlay));
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the views are edited in place and `t` keeps its identity, so mutationVersion and localeRevision mark new content
     [groupingMode, models, ifcDataStore, isMultiModel, unifiedStoreys, sortMode,
       geometricIds, classTreeIds, authoredProducts, groupFilter, geometryReadyModelIds,
-      georefMutations, mutationViews, mutationVersion, materialSourceStores, builderReady, presentationLayers.builder, layerGrouping, localeRevision, noCode, t],
+      georefMutations, mutationViews, mutationVersion, materialSourceStores, builderReady, presentationLayers.builder, nonSpatial.builders, layerGrouping, localeRevision, noCode, t],
   );
   // The complete structure (every branch expanded) is what search and reveal
   // walk and what expansion projects (#5886). It is built lazily: the first
@@ -275,8 +294,8 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
     setGroupFilter,
     unifiedStoreys,
     groupingReady,
-    presentationLayerError: presentationLayers.error,
-    retryPresentationLayers: presentationLayers.retry,
+    groupingError: presentationLayers.error ?? nonSpatial.error,
+    retryGrouping: presentationLayers.error ? presentationLayers.retry : nonSpatial.retry,
     treeData,
     filteredNodes,
     storeysNodes,

@@ -140,6 +140,7 @@ export const georeferencingIt = {
   "properties.georef.site.heading": "Posizione del sito (IfcSite)",
   "properties.georef.site.needsBoth": "Valore annotato: inserisci RefLatitude e RefLongitude e verranno scritte insieme.",
   "properties.georef.site.writeRefused": "La posizione del sito non è stata scritta: {message}",
+  "properties.georef.changeNotSaved": "Non è stato possibile modificare la georeferenziazione: la modifica non è stata salvata. Riprova.",
   "properties.georef.check.shownInPanelDouble": "Spiegato nella nota sulla doppia georeferenziazione di questo pannello: il visualizzatore posiziona già correttamente il modello.",
   "properties.georef.check.shownInPanelScale": "Spiegato nella nota sulla scala in Operazione di coordinate.",
   "properties.georef.check.severity.error": "Errore",

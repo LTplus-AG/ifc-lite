@@ -22,10 +22,11 @@
  *   `mutationVersion`, immediately recomputing every reactive selector/memo.
  */
 
-import type { EffectiveRelationshipOverlay, IfcDataStore } from '@ifc-lite/parser';
+import type { ClassificationSystemNames, EffectiveRelationshipOverlay, IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 import type { Move } from '@/lib/model-placement/displayed-move';
+import type { resolve } from '@/i18n/registry';
 import type { ViewerState } from '@/store';
 
 type ImplMod = typeof import('./mutationRuntimeBridge.impl.js');
@@ -137,4 +138,35 @@ export function resolveMoveInModelAxes(
   if (bridge) return bridge.moveInModelAxes(state, modelId, expressId, move);
   if (state.mutationViews?.get(modelId)) kickOffHydration('resolveMoveInModelAxes');
   return [move[0], move[2], -move[1]];
+}
+
+export function readEffectiveStoreyInventory(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+): ReturnType<ImplMod['readStoreyInventory']> | null {
+  if (bridge) return bridge.readStoreyInventory(store, view);
+  kickOffHydration('readEffectiveStoreyInventory');
+  return null;
+}
+
+export function readStoreyAttachmentDisplay(
+  s: ViewerState,
+  modelId: string,
+  entityId: number,
+  value: unknown,
+  t?: typeof resolve,
+  propertyName?: string,
+): ReturnType<ImplMod['storeyAttachmentDisplay']> {
+  if (bridge) return bridge.storeyAttachmentDisplay(s, modelId, entityId, value, t, propertyName);
+  kickOffHydration('readStoreyAttachmentDisplay');
+  return null;
+}
+
+export function readEffectiveClassificationSystems(
+  store: IfcDataStore,
+  view?: MutablePropertyView | null,
+): ClassificationSystemNames {
+  if (bridge) return bridge.extractClassificationSystemsOnDemand(store, view ?? undefined);
+  kickOffHydration('readEffectiveClassificationSystems');
+  return { names: [], unresolved: false };
 }

@@ -14,6 +14,8 @@ export const viewerAliases = {
       '@/lib/validation/definition-library.entry': path.resolve(__dirname, './src/lib/validation/definition-library.lazy.ts'),
       '@/lib/commands/modeling/transaction-runner.entry': path.resolve(__dirname, './src/lib/commands/modeling/transaction-runner.lazy.ts'),
       '@/lib/commands/modeling/copy-clipboard-runner.entry': path.resolve(__dirname, './src/lib/commands/modeling/copy-clipboard-runner.lazy.ts'),
+      '@/lib/commands/modeling/snap-solve.entry': path.resolve(__dirname, './src/lib/commands/modeling/snap-solve.lazy.ts'),
+      '@/components/viewer/hierarchy/nonSpatialTreeBuilders.entry': path.resolve(__dirname, './src/components/viewer/hierarchy/nonSpatialTreeBuilders.lazy.ts'),
       '@': path.resolve(__dirname, './src'),
       '@ifc-lite/parser/browser': path.resolve(__dirname, '../../packages/parser/src/browser.ts'),
       '@ifc-lite/parser/structural-glyphs': path.resolve(__dirname, '../../packages/parser/src/structural-glyphs.ts'),

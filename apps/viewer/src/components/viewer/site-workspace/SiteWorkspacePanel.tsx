@@ -100,8 +100,8 @@ export function SiteWorkspacePanel({ onClose }: { onClose: () => void }) {
     && isVerticalDatumTarget(hostModelId, siteContextModels);
   const handleConfirmVerticalDatum = useCallback((verticalCrs: string) => {
     if (!hostModelId || !georefEditable || !mergedCRS) return;
-    declareVerticalDatum(hostModelId, t, verticalCrs, mergedCRS.verticalDatum);
-  }, [georefEditable, hostModelId, mergedCRS, t]);
+    declareVerticalDatum(hostModelId, t, verticalCrs, hostGeoref?.projectedCRS?.verticalDatum);
+  }, [georefEditable, hostGeoref?.projectedCRS?.verticalDatum, hostModelId, mergedCRS, t]);
 
   const selectHost = (modelId: string) => {
     const state = useViewerStore.getState();

@@ -21,14 +21,23 @@ import { entityOwnership, ownedAggregationRelationships } from '@/utils/entity-o
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
 import { IfcTypeEnum, IfcTypeEnumFromString, RelationshipType, isSpaceLikeSpatialType, isSpaceLikeSpatialTypeName, isSpatialStructureTypeName, isStoreyLikeSpatialTypeName, type SpatialHierarchy, type SpatialNode } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
-import { effectiveStoreyElevation, readStoreyInventory } from '@ifc-lite/create';
-import { effectiveTreeEntityName } from './effectiveTypeEntities.js';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import { effectiveStoreyElevation } from '@ifc-lite/create';
+import { canonicalEntityType } from '@/lib/canonical-entity-type';
+import { isMutationRuntimeBridgeLoaded, readEffectiveStoreyInventory } from '@/store/slices/mutationRuntimeBridge.entry';
+import { effectiveTreeEntityName } from './effectiveTreeEntityName.js';
 import { indexSpatialNodes } from './spatialElements.js';
 
 export function effectiveSpatialProject(store: IfcDataStore, view: MutablePropertyView | null | undefined): SpatialNode | undefined {
   const project = store.spatialHierarchy?.project;
   if (!project || !view?.hasPendingChanges()) return project;
+  // Do not enter `derivedState` before the mutation bridge is hydrated:
+  // reading unhydrated storey inventory / overlay relationships would drop
+  // storeys and cache a stale tree for the unchanged mutation revision.
+  if (!isMutationRuntimeBridgeLoaded()) {
+    readEffectiveStoreyInventory(store, view);
+    return project;
+  }
   const nodes = parsedSpatialNodes(project, view);
   return derivedState(store, view, project,
     (tracked, { structure, members }) => rebuildSpatialProject(store, tracked, project, nodes, structure, members),
@@ -75,7 +84,8 @@ function rebuildSpatialProject(
   parsedNodes: ReadonlyMap<number, SpatialNode>, structure: ReadonlyMap<number, readonly number[]>,
   members: ReadonlyMap<number, readonly number[]>,
 ): SpatialNode {
-  const inventory = readStoreyInventory(store, view);
+  const inventory = readEffectiveStoreyInventory(store, view);
+  if (!inventory) return project;
   const live = new Map(inventory.storeys.map((storey) => [storey.expressId, storey]));
 
   /** A container created this session, which the parsed tree cannot hold. */
@@ -90,7 +100,7 @@ function rebuildSpatialProject(
   // row stands for a level: a room, or a container of more than rooms, that is
   // retyped to a storey keeps its row too, else what it holds has none when
   // several models are open.
-  const retyped = new Map([...view.getTypeMutations()].map(([id, { newType }]) => [id, normalizeIfcTypeName(newType)]));
+  const retyped = new Map([...view.getTypeMutations()].map(([id, { newType }]) => [id, canonicalEntityType(newType)]));
   const typeOf = ({ expressId, type }: SpatialNode, holdsContainers: boolean): IfcTypeEnum => {
     const now = expressId === project.expressId ? undefined : retyped.get(expressId);
     if (now === 'IfcBuildingStorey' && (holdsContainers || isSpaceLikeSpatialType(type))) return type;
@@ -159,7 +169,8 @@ export function addedStoreyRows(
   store: IfcDataStore, view: MutablePropertyView | null | undefined, hierarchy: SpatialHierarchy,
 ): Array<[number, readonly number[], undefined]> {
   if (!view || !view.getNewEntities().some((entity) => entity.type.toUpperCase() === 'IFCBUILDINGSTOREY')) return [];
-  const inventory = readStoreyInventory(store, view);
+  const inventory = readEffectiveStoreyInventory(store, view);
+  if (!inventory) return [];
   return inventory.storeys
     .filter((storey) => view.getNewEntity(storey.expressId) && !hierarchy.byStorey.has(storey.expressId))
     .map((storey) => [storey.expressId, effectiveSpatialMembers(store, view, storey.expressId), undefined]);

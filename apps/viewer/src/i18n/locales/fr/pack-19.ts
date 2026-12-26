@@ -143,6 +143,7 @@ export const pack19Fr = {
   "hierarchy.panel.grouping.presentationLayersTooltip": "Calques de présentation",
   "hierarchy.panel.loadingPresentationLayers": "Chargement des calques de présentation…",
   "hierarchy.panel.presentationLayersError": "Impossible de charger les calques de présentation",
+  "hierarchy.panel.groupingError": "Impossible de charger ce regroupement",
   "hierarchy.panel.noPresentationLayersTitle": "Aucun calque de présentation",
   "hierarchy.panel.noPresentationLayersHint": "Ce modèle n’a aucune affectation de calque de présentation contenant des éléments.",
   "hierarchy.panel.groupFilter.systems": "Systèmes",

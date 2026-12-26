@@ -33,7 +33,7 @@ import { UnshownObjectsNotice } from './UnshownObjectsNotice';
 import { TerrainImageryCard } from './TerrainImageryCard';
 import { SiteContextCard } from './SiteContextCard';
 import { effectiveClassificationSystems } from './effective-classification-systems';
-import { normalizeMutationModelId } from '@/sdk/adapters/mutation-view';
+import { normalizeMutationModelId } from '@/sdk/adapters/model-compat';
 import { useStreamingThrottled } from '@/hooks/useStreamingThrottled';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
 import { isModelStreaming } from '@/lib/streaming-refresh';

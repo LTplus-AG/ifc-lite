@@ -40,7 +40,7 @@ import type { ModelingCommand, Vec3, Workplane } from '@/lib/commands/modeling/t
 import { commandGhostId } from '@/lib/commands/modeling/ghost';
 import {
   NO_MODIFIERS, modelSnapSources, pointerAim, solveCommandSnap, type PointerModifiers,
-} from '@/lib/commands/modeling/snap-solve';
+} from '@/lib/commands/modeling/snap-solve.entry';
 import { rememberCommandPointer } from '@/lib/commands/modeling/pointer-replay';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';

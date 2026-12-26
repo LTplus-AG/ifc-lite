@@ -3,10 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { CollabSession } from '@ifc-lite/collab';
+import type { Mutation } from '@ifc-lite/mutations';
+import { deletedRoomEntity } from './deleted-room-entities';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { resolve as translate } from '@/i18n/registry';
 import type { RoomEntityResolver } from './mutation-bridge';
-import { entityForPath } from './entity-paths';
+import { entityForPath, pathForEntity, registerEntityPath } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 
 const PROP = 'bsi::ifc::prop::';
@@ -173,4 +175,32 @@ export class RoomHosts {
     productsByWall.set(store, products);
     missingByStore.set(store, names);
   }
+}
+
+// After a rebuild, these creations are ordinary rows of the snapshot. Only
+// the author has their creation steps. Never infer authorship from the room.
+const historyPaths = new WeakMap<Mutation, string>();
+
+export function hostedHistory(
+  store: IfcDataStore, session: CollabSession, stack: readonly Mutation[], undone: boolean,
+): Mutation[] {
+  const entities = session.doc.getMap('entities');
+  return stack.filter(step => {
+    if (step.type !== 'CREATE_ENTITY') return false;
+    const path = pathForEntity(store, step.entityId) ?? historyPaths.get(step);
+    if (!path) return false;
+    if (undone ? !deletedRoomEntity(session.doc, path)?.meta?.[HOST] : !dependency(entities.get(path))) return false;
+    historyPaths.set(step, path);
+    return true;
+  });
+}
+
+/** Restore a deleted snapshot record under its exact path. Rebuilds reserve
+ * even the ids of deleted records, so a later creation cannot take one. */
+export function restoreHostedPath(store: IfcDataStore, step: Mutation): boolean {
+  const path = historyPaths.get(step);
+  if (!path) return false;
+  const current = entityForPath(store, path);
+  if (current === null) registerEntityPath(store, step.entityId, path);
+  return current === null || current === step.entityId;
 }

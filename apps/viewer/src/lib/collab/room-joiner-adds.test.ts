@@ -912,6 +912,34 @@ describe('the records of the file in a room (#14903)', () => {
     return parseStep(typeof result.content === 'string' ? result.content : new TextDecoder().decode(result.content));
   }
 
+  it('keeps a hosted creation as one Undo and Redo, including after the room refreshes (#14903)', async () => {
+    const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
+    const paths = () => [...room.doc.getMap('entities').keys()].sort();
+    const before = paths();
+    const result = state().addHostedFill(room.modelId, room.id(existing), specs[0]);
+    assert.ok('expressId' in result, JSON.stringify(result));
+    const placed = paths();
+    assert.ok(placed.length > before.length);
+    await settleRemesh();
+    const owner = await room.file();
+    for (const rebuild of [false, true]) {
+      if (rebuild) await room.rebuilt();
+      state().undo(room.modelId);
+      assert.deepEqual(paths(), before);
+      assert.equal((await room.file()).getEntitiesByType('IFCRELVOIDSELEMENT').length, 0);
+      if (rebuild) await room.rebuilt();
+      state().redo(room.modelId);
+      assert.deepEqual(paths(), placed);
+      const saved = await room.file();
+      assert.deepEqual(written(saved, saved.getEntitiesByType('IFCDOOR')[0].expressId),
+        written(owner, owner.getEntitiesByType('IFCDOOR')[0].expressId));
+    }
+    await room.rebuilt();
+    const guest = await guestFile(room, room.store());
+    assert.equal(guest.getEntitiesByType('IFCDOOR').length, 1);
+    assert.equal(guest.getEntitiesByType('IFCRELVOIDSELEMENT').length, 1);
+  });
+
   for (const order of ['move first', 'place first', 'delete concurrently'] as const) {
     it('keeps the same hosted paths through movement, deletion, rejoin and Undo: ' + order + ' (#14903)', async () => {
       const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });

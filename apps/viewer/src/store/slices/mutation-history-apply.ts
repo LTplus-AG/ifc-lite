@@ -23,6 +23,7 @@ import { readEffectiveEntity } from '@/lib/effective-entity';
 import { isTargetTombstoned } from './mutation-redo-remote-guard.js';
 import { moveElementMesh } from '@/lib/model-placement/move-element';
 import { forgetReverted } from './mutation-inverse-registry.js';
+import { restoreHostedPath } from '@/lib/collab/room-hosted';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { toast } from '@/components/ui/toast';
 import { mirrorHistoryStep } from './mutation-room-history.js';
@@ -248,15 +249,17 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     if (view.hasNewEntity(mutation.entityId)) return;
     if (stashed) view.restoreNewEntity(stashed);
     try {
-      if (stashed && sharesReplay(get(), modelId)) mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
+      if (sharesReplay(get(), modelId)) {
+        const store = get().models.get(modelId)?.ifcDataStore;
+        const meshes = get().removedMeshes.get(stashKey)?.meshes;
+        if (stashed) mirrorCreateEntityRedo(get(), modelId, stashed, meshes);
+        else if (store?.sharedFile && restoreHostedPath(store, mutation)) {
+          view.restoreFromTombstone(mutation.entityId);
+          mirrorSourceEntityRestore(get(), modelId, mutation.entityId, meshes ?? []);
+        }
+      }
     } finally {
       if (stashed) syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
-      // Source-buffer entities have no stash; the editor's deleteEntity
-      // call simply re-tombstoned them — which is exactly what we want
-      // here? No — for CREATE_ENTITY redo we want the entity to come back.
-      // Source-entity creates are not a real path; CREATE_ENTITY in this
-      // codebase only ever fires for overlay-added entities. Nothing to
-      // do if the stash is empty (means the redo is unreachable).
       // Bring the mesh back too, inverse of the undo handler's stash (#4925).
       restoreStashedEntityMesh(get, set, modelId, mutation.entityId);
     }

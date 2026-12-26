@@ -205,11 +205,12 @@ test('#15259 named values skip unrelated records in worker stores', async (t) =>
   assert.deepEqual(decoded.filter(id => id === 25 || id === 52), []);
   assert.ok(decoded.includes(20) && decoded.includes(50));
 
-  // The same provider can run again. Its cache belongs to each individual run.
+  // Both rows share these sets. Within a row, two columns of the same set
+  // decode it once. The reader releases that set before the next row.
   decoded.length = 0;
   await run(columns);
-  assert.equal(decoded.filter(id => id === 20).length, 1);
-  assert.equal(decoded.filter(id => id === 50).length, 1);
+  assert.equal(decoded.filter(id => id === 20).length, 2);
+  assert.equal(decoded.filter(id => id === 50).length, 2);
 
   // A mix of a plain name and a pattern still uses the full column path.
   decoded.length = 0;

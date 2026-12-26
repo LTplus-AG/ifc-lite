@@ -1868,8 +1868,8 @@ also avoid exposing mutable rows to the next atomic transaction's guard.
 
 ## Named set reads in lenses, lists and charts (#15259)
 
-Exact-name reads skip unrelated STEP properties and quantities and share decoded
-sets within an evaluation. Worker and cache stores use the same source maps.
+Exact-name reads skip unrelated STEP properties and quantities and release decoded
+sets after each element. Worker and cache stores use the same source maps.
 Wide lists and charts can spend more checking each set against many names, so
 they read each entity's sets in one pass. Selecting an element in the Properties
 panel can create a live view, whose reads keep their existing limits. Models with

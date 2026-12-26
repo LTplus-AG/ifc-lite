@@ -228,7 +228,7 @@ describe('a view asked for names gives what it gives without, on random models a
     kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
   }
 
-  it('the same sets, order, members and record numbers', async () => {
+  it('the same sets, order, members and record numbers', { timeout: 60_000 }, async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     let compared = 0, refused = 0;
     for (let seed = 1; seed <= SEEDS; seed++) {

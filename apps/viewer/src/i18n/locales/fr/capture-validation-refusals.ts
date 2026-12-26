@@ -20,7 +20,7 @@ export const captureValidationRefusalsFr: Catalogue = {
   'captureValidationRefusal.gaussian.inconsistentLayout': 'Disposition PLY gaussienne incohérente.',
   'captureValidationRefusal.gaussian.missingPositionChannel': 'Canal de position gaussien manquant.',
   'captureValidationRefusal.gaussian.missingPositionRecords': 'Enregistrements de position gaussiens manquants.',
-  'captureValidationRefusal.gaussian.rendererReinitialised': 'Le moteur de rendu du viewer a été réinitialisé pendant le décodage de la capture.',
+  'captureValidationRefusal.gaussian.rendererReinitialised': 'Le moteur de rendu de la visionneuse a été réinitialisé pendant le décodage de la capture.',
   'captureValidationRefusal.gaussian.invalidPlacement': 'Le placement d’une capture nécessite 16 valeurs matricielles finies.',
   'captureValidationRefusal.gaussian.workerProtocol': 'Le décodeur gaussien a répondu dans un ordre inattendu.',
   'captureValidationRefusal.gaussian.sessionBusy': 'Une session de décodage gaussien n’ouvre qu’une capture à la fois.',
@@ -118,8 +118,8 @@ export const captureValidationRefusalsFr: Catalogue = {
   'captureValidationRefusal.gltf.transformScaleRange': 'Splats gaussiens glTF : l’échelle {scale} de la transformation du nœud dépasse la plage float32 du moteur de rendu.',
 
   // IDS BCF viewpoints and edited-model information check errors
-  'captureValidationRefusal.idsBcf.snapshotsNoRenderer': 'Impossible de capturer les aperçus BCF IDS : ouvrez le modèle dans le viewer 3D et réessayez.',
-  'captureValidationRefusal.idsBcf.camerasNoRenderer': 'Impossible d’exporter les caméras BCF IDS : ouvrez le modèle dans le viewer 3D et réessayez. Les limites complètes des entités et un moteur de rendu actif sont indisponibles.',
-  'captureValidationRefusal.idsBcf.snapshotFailed': 'Impossible de capturer l’aperçu BCF IDS pour « {title} ». Laissez le modèle ouvert dans le viewer 3D et réessayez.',
+  'captureValidationRefusal.idsBcf.snapshotsNoRenderer': 'Impossible de capturer les aperçus BCF IDS : ouvrez le modèle dans la visionneuse 3D et réessayez.',
+  'captureValidationRefusal.idsBcf.camerasNoRenderer': 'Impossible d’exporter les caméras BCF IDS : ouvrez le modèle dans la visionneuse 3D et réessayez. Les limites complètes des entités et un moteur de rendu actif sont indisponibles.',
+  'captureValidationRefusal.idsBcf.snapshotFailed': 'Impossible de capturer l’aperçu BCF IDS pour « {title} ». Laissez le modèle ouvert dans la visionneuse 3D et réessayez.',
   'captureValidationRefusal.validation.editedModelExportUnavailable': 'Impossible de valider le modèle modifié {modelId} : l’export STEP canonique des modifications est indisponible.',
 };

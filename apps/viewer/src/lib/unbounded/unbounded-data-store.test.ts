@@ -675,7 +675,10 @@ describe('streamed last-definition replay (#14979)', {
     });
   }
 
-  for (const caseName of ['early duplicate', 'late duplicate', 'mid-file project replacement']) {
+  for (const caseName of [
+    'early duplicate', 'late duplicate', 'mid-file project replacement',
+    'replaced earlier project', 'replaced earlier person',
+  ]) {
     it(`reopens with the final placement, shape, material, GUID and properties (${caseName})`, async () => {
       const wasm = await import('@ifc-lite/wasm');
       wasm.initSync({ module: readFileSync(replayWasm) });
@@ -689,13 +692,22 @@ describe('streamed last-definition replay (#14979)', {
 
       const afterScout = caseName !== 'early duplicate';
       const middleProject = caseName === 'mid-file project replacement';
+      const projectOrderPair = caseName === 'replaced earlier project' || caseName === 'replaced earlier person';
       const pointId = middleProject ? 10 : 1;
-      const lengthScale = middleProject ? 0.001 : afterScout ? 10 : 1;
-      const project = (id: number) => `#${id}=IFCPROJECT('7123456789abcdefghijkl',$,'Project',$,$,$,$,$,#90);\n#90=IFCUNITASSIGNMENT((#91));`;
-      const oldUnits = middleProject ? "#1=IFCPERSON($,'Person',$,$,$,$,$,$);" : `${project(89)}\n#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`;
+      const lengthScale = middleProject || projectOrderPair ? 0.001 : afterScout ? 10 : 1;
+      const project = (id: number, assignment = 90) => `#${id}=IFCPROJECT('7123456789abcdefghijkl',$,'Project',$,$,$,$,$,#${assignment});\n#${assignment}=IFCUNITASSIGNMENT((#${assignment + 1}));`;
+      const oldUnits = middleProject
+        ? "#1=IFCPERSON($,'Person',$,$,$,$,$,$);"
+        : caseName === 'replaced earlier project'
+          ? `${project(88, 86)}\n#87=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.);`
+          : caseName === 'replaced earlier person'
+            ? "#88=IFCPERSON($,'Person',$,$,$,$,$,$);"
+            : `${project(89)}\n#91=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`;
       const lateUnits = middleProject
         ? `${project(1)}\n#91=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);`
-        : '#91=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.);';
+        : projectOrderPair
+          ? `${project(89, 90)}\n#91=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n${project(88, 92)}\n#93=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`
+          : '#91=IFCSIUNIT(*,.LENGTHUNIT.,.DECA.,.METRE.);';
       const oldGuid = '1123456789abcdefghijkl';
       const newGuid = '2123456789abcdefghijkl';
       const file = new File([`ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
@@ -704,7 +716,7 @@ describe('streamed last-definition replay (#14979)', {
 #3=IFCDIRECTION((1.,0.,0.));
 #4=IFCAXIS2PLACEMENT3D(#${pointId},#2,#3);
 #5=IFCLOCALPLACEMENT($,#4);
-#6=IFCCARTESIANPOINT((${middleProject ? '-900.' : '900.'},0.,0.));
+#6=IFCCARTESIANPOINT((${middleProject || projectOrderPair ? '-900.' : '900.'},0.,0.));
 #7=IFCAXIS2PLACEMENT3D(#6,#2,#3);
 #8=IFCLOCALPLACEMENT($,#7);
 #20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,0.1);

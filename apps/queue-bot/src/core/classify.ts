@@ -27,6 +27,8 @@ import type { JobState } from './world.js';
 export const AGGREGATE_STEPS: readonly string[] = ['Gate on dependencies'];
 
 export function isAggregate(job: JobState): boolean {
+  // A gate that itself timed out is a real failure, even alongside other jobs.
+  if (job.conclusion === 'timed_out') return false;
   const step = (job.failedStep ?? '').toLowerCase();
   return AGGREGATE_STEPS.some((s) => s.toLowerCase() === step);
 }
@@ -47,6 +49,26 @@ function firstMatch(signatures: readonly string[], haystacks: readonly string[])
   return null;
 }
 
+/** Only the required gate's own attempt can explain its dependency failure. */
+function gateBlockers(job: JobState, policy: QueuePolicy, siblings: readonly JobState[]): JobState[] {
+  if (job.conclusion !== 'failure' || job.name !== 'Build + WASM + Rust + Node' || !isAggregate(job)) return [];
+  // The gate can also reject a missing native-adapter reuse verdict.
+  const reuseRejected = /^\s*(?:##\[error\]|::error[^\n]*::).*the native adapter was skipped/im;
+  if (reuseRejected.test(job.logMarker ?? '') || reuseRejected.test(job.logExcerpt ?? '')) return [];
+  return siblings.filter((sibling) =>
+    jobNameMatches(sibling.name, policy.queueRef.failFastJobs) &&
+    sibling.conclusion !== 'success' && sibling.conclusion !== 'skipped',
+  );
+}
+
+/** Include timed-out dependencies in both classification and eject/split evidence.
+ * A separate failing dependency still needs its own judgement. */
+export function gatedTimeouts(job: JobState, policy: QueuePolicy, siblings: readonly JobState[]): JobState[] {
+  const blockers = gateBlockers(job, policy, siblings);
+  if (blockers.some((b) => b.conclusion !== 'timed_out' && b.conclusion !== 'cancelled')) return [];
+  return blockers.filter((b) => b.conclusion === 'timed_out' && !policy.queueRef.requiredChecks.includes(b.name));
+}
+
 /** Classifies one failed job. A job that did not fail is a caller error. */
 export function classifyJob(job: JobState, policy: QueuePolicy, siblings: readonly JobState[] = []): Classification {
   if (job.status !== 'completed' || !(job.conclusion === 'failure' || job.conclusion === 'timed_out' || job.conclusion === 'cancelled' || job.conclusion === 'skipped')) {
@@ -55,19 +77,14 @@ export function classifyJob(job: JobState, policy: QueuePolicy, siblings: readon
   // A required job that was skipped never ran: no step, no log, nothing to
   // blame on the PR or the runner by signature. Someone has to look.
   if (job.conclusion === 'skipped') return { class: 'unknown', rule: 'required job skipped: its lane did not run' };
+  // #15101: the explicit conclusion outranks setup/log heuristics (including
+  // exit 137) and needs no excerpt. Use the existing once-per-run retry.
+  if (job.conclusion === 'timed_out') return { class: 'flake-suspect', rule: 'job timed out' };
   const step = job.failedStep ?? '';
   if (isAggregate(job)) {
-    if (job.conclusion === 'failure' && job.name === 'Build + WASM + Rust + Node' && job.logExcerpt) {
-      const blockers = siblings.filter((sibling) =>
-        jobNameMatches(sibling.name, policy.queueRef.failFastJobs) &&
-        sibling.conclusion !== 'success' && sibling.conclusion !== 'skipped',
-      );
-      // The gate can also reject a missing native-adapter reuse verdict.
-      const reuseRejected = /^\s*(?:##\[error\]|::error[^\n]*::).*the native adapter was skipped/im;
-      if (blockers.length > 0 && blockers.every((sibling) => sibling.conclusion === 'cancelled') &&
-          !reuseRejected.test(job.logMarker ?? '') && !reuseRejected.test(job.logExcerpt)) {
-        return { class: 'infra', rule: 'dependency gate failed only on cancelled jobs' };
-      }
+    const blockers = gateBlockers(job, policy, siblings);
+    if (job.logExcerpt && blockers.length > 0 && blockers.every((b) => b.conclusion === 'cancelled')) {
+      return { class: 'infra', rule: 'dependency gate failed only on cancelled jobs' };
     }
     return { class: 'unknown', rule: `aggregate step "${step}": the cause is in a dependency job` };
   }

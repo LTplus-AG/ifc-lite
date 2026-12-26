@@ -40,7 +40,7 @@
  */
 
 import { bisectGroups } from './batching.js';
-import { classifyBatch, isAggregate, type Classification, type FailureClass } from './classify.js';
+import { classifyBatch, gatedTimeouts, isAggregate, type Classification, type FailureClass } from './classify.js';
 import { jobNameMatches } from './glob.js';
 import { evaluateRuns, isPassing, latestJobs, settledJob, type BatchResult } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
@@ -80,29 +80,23 @@ export function handleFailure(ctx: PlanContext, b: BatchMemory, failed: FailedRe
   // Already acted on and the batch dropped; never act twice on one result.
   if (prior && prior.action !== 'decide') return 'discard';
 
-  let cls: Classification;
+  const jobs = latestJobs(b.refSha ?? '', ctx.world.runs);
+  const siblingsFor = (job: JobState) => {
+    const run = jobs.get(job.name)?.run;
+    return run?.jobs.map((sibling) => settledJob(sibling, run) ?? sibling) ?? [];
+  };
+  const timeouts = result.failed.filter(isAggregate).flatMap((gate) => gatedTimeouts(gate, ctx.policy, siblingsFor(gate)));
+  const judged = timeouts.length ? { ...result, failed: [...result.failed, ...timeouts] } : result;
   if (prior?.action === 'decide') {
     const early = b.failures[EARLY_KEY_PREFIX + key];
     const reusedEarly = early?.action === 'decide' && early.decisionId === prior.decisionId;
-    if (!reusedEarly || canReuseEarly(ctx, b, result, early)) {
+    if (!reusedEarly || canReuseEarly(ctx, b, judged, early)) {
       const verdict = decisionVerdict(ctx, prior.decisionId ?? '');
       if (verdict === null) return 'keep';
-      cls = { class: verdictClass(verdict), rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` };
-    } else {
-      cls = classifyRequiredFailures(ctx, b, result);
+      return act(ctx, b, judged, key, { class: verdictClass(verdict), rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` });
     }
-  } else {
-    cls = classifyRequiredFailures(ctx, b, result);
   }
-  return act(ctx, b, result, key, cls);
-}
-
-function classifyRequiredFailures(ctx: PlanContext, b: BatchMemory, result: FailedResult): Classification {
-  const jobs = latestJobs(b.refSha ?? '', ctx.world.runs);
-  return classifyBatch(result.failed, ctx.policy, (job) => {
-    const run = jobs.get(job.name)?.run;
-    return run?.jobs.map((sibling) => settledJob(sibling, run) ?? sibling) ?? [];
-  });
+  return act(ctx, b, judged, key, classifyBatch(judged.failed, ctx.policy, siblingsFor));
 }
 
 /**

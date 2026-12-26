@@ -47,7 +47,8 @@ it('#15101: Node tests hitting the time limit twice ejects the PR without pausin
 
 // JobState has no cancellation actor. Until a newer result supersedes it, a
 // cancellation with no failed step looks identical in both cases.
-const outcomes = [
+type Outcome = 'merge' | 'reject' | 'retry' | 'infra' | 'pause' | 'ask';
+const outcomes: [string, JobState, Outcome, Outcome, boolean?][] = [
   ['success', job(node, 'success'), 'merge', 'merge'],
   ['neutral', job(node, 'neutral'), 'merge', 'merge'],
   ['failure', job(node, 'failure', { failedStep: 'Tests', logExcerpt: 'AssertionError' }), 'reject', 'reject'],
@@ -58,7 +59,7 @@ const outcomes = [
   ['lost runner', job(node, 'failure', { logExcerpt: 'The runner has received a shutdown signal' }), 'infra', 'pause'],
   ['never started', job(node, null, { status: 'queued' }), 'infra', 'pause'],
   ['skipped', job(node, 'skipped'), 'ask', 'ask'],
-] as const;
+];
 
 describe.each([[1], [1, 2]].map((numbers) => ({ numbers })))('#15101: PRs $numbers', ({ numbers }) => {
   it.each(outcomes)('%s on the first attempt and after a retry', (_, result, first, second, superseded = false) => {
@@ -81,6 +82,11 @@ describe.each([[1], [1, 2]].map((numbers) => ({ numbers })))('#15101: PRs $numbe
       expect(numbers.map((n) => m.entries[String(n)].group)).toEqual(
         split ? ['b-0001/0', 'b-0001/1'] : numbers.map(() => undefined),
       );
+      if (split && result.conclusion === 'timed_out') {
+        expect(actions).toContainEqual(expect.objectContaining({
+          kind: 'alert', text: expect.stringMatching(/Node tests.*timed out.*retesting #1, then #2/),
+        }));
+      }
       expect(actions.some((a) => a.kind === 'requestDecision')).toBe(outcome === 'ask');
       expect(actions.some((a) => a.kind === 'pause')).toBe(outcome === 'pause');
       expect(m.pause.safety?.cause).toBe(outcome === 'pause' ? 'breaker' : undefined);

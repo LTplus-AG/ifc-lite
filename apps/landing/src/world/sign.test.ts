@@ -8,12 +8,13 @@ import { test } from 'node:test';
 import { Coming } from '../ui/coming.js';
 import { STOPS } from './journey.js';
 import { testPage } from './test-page.js';
-import { driver, Engine, FILES, GONE, pass, slow } from './test/slow.js';
+import { drew, driver, Engine, FILES, GONE, pass, slow } from './test/slow.js';
 
 /** A page whose lines are never ready for a level of another shape: stop 2 is one, the others are not. */
-function start(at: number) {
+const never = (name: string, attributes: readonly string[]): boolean => name === 'MeshBasicMaterial' && !attributes.includes('uv');
+function start(at: number, fails = never) {
   const { canvas, renderer, frame } = testPage();
-  const card = slow(renderer, (name, attributes) => name === 'MeshBasicMaterial' && !attributes.includes('uv'));
+  const card = slow(renderer, fails);
   const seen: { mode: string | null; at: number; flies: boolean }[] = [];
   const coming = new Coming((mode) => seen.push({ mode, at: driver.now, flies: Reflect.get(engine, 'flight') !== null }), () => { said += 1; });
   let said = 0;
@@ -133,6 +134,7 @@ test('the page that comes back from under the index with its card lost is told t
   assert.deepEqual(told, []);
   engine.setCovered(false);
   assert.deepEqual(told, ['render']);
+  assert.equal(engine.state.last, null, 'what was drawn before it was lost');
   engine.dispose();
   await pass(frame, 500);
 });
@@ -167,4 +169,41 @@ test('of a level whose files are lost together with the card nothing is said whi
   assert.deepEqual([seen, said()], [[], 0]);
   close();
   await pass(frame, 5000);
+});
+
+test('a photograph of the stop before that covers the level is waited for too, but not when it is all there will ever be', async () => {
+  const { id } = STOPS[1];
+  for (const lost of [false, true]) {
+    driver.fades = true;
+    const { engine, frame, seen, close } = start(3, () => false);
+    await pass(frame, 5000);
+    engine.setMode('mesh');
+    await pass(frame, 5000);
+    // The building stands there as meshes, and around it still lies the photograph of the city.
+    if (lost) GONE.add(id);
+    FILES.set(id, 8000);
+    engine.setPosition(1.6);
+    await pass(frame, 6000);
+    seen.length = 0;
+    assert.deepEqual([engine.state.ready, engine.state.mode, engine.state.shown, engine.state.coming], [true, 'mesh', 'render', true]);
+    await pass(frame, 15_000);
+    assert.deepEqual([engine.state.shown, engine.state.coming, seen.map(({ mode }) => mode)], [lost ? 'render' : 'mesh', false, [null]], lost ? 'lost' : 'late');
+    close();
+    await pass(frame, 60_000, undefined, 100);
+    GONE.clear();
+  }
+});
+
+test('two levels that can never be shown in one picture are not said to be loading', async () => {
+  driver.fades = true;
+  const { engine, card, frame, close } = start(3, (name) => name.includes('parentDepth'));
+  await pass(frame, 5000);
+  engine.setMode('mesh');
+  await pass(frame, 5000);
+  engine.setPosition(1.6);
+  await pass(frame, 90_000, undefined, 50);
+  assert.ok(!drew(card.drawn, 'parentDepth'));
+  assert.deepEqual([engine.state.mode, engine.state.shown, engine.state.coming], ['mesh', 'render', false]);
+  close();
+  await pass(frame, 60_000, undefined, 100);
 });

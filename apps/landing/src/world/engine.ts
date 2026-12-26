@@ -115,7 +115,7 @@ export class Engine implements World {
         this.lost = true;
         // Everything on the GPU is gone already; let go of it while deleting is still a no-op.
         this.parts.dispose();
-        show(this.state, { shown: 'render', live: null });
+        show(this.state, { shown: 'render', last: null });
         this.say();
       },
       back: () => {

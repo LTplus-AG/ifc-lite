@@ -130,11 +130,6 @@ export class Composer {
     return p - base >= 1 + STILL_IN[1] && plates.get(wrap(base + 1)) !== null;
   }
 
-  /** Whether the level nearest to p is in the picture when it is drawn in this mode. */
-  there(p: number, mode: Mode): boolean {
-    return this.layer(Math.round(p), { modeFrom: mode, modeTo: mode, wipe: 1 }) !== null;
-  }
-
   /**
    * How a picture at p looks when it is drawn in this mode: a photograph where a still that stands in covers more of it
    * than what is drawn below. Only for a place that has a picture.
@@ -167,7 +162,12 @@ export class Composer {
   picture(p: number, mode: Mode): Picture | null {
     if (!this.hasPicture(p, mode)) return null;
     const near = Math.round(p);
-    return { shown: this.shownAs(p, mode), live: this.there(p, mode) ? wrap(near) : null, ink: this.streamer.layer(near)?.level.look.ink };
+    const shown = this.shownAs(p, mode);
+    const missing = (k: number): boolean => !this.layer(k, { modeFrom: mode, modeTo: mode, wipe: 1 });
+    // Where the nearest level is there and the picture is a photograph all the same, that is the one of its neighbour.
+    const other = near + (near > p ? -1 : 1);
+    const lacks = missing(near) ? wrap(near) : shown !== mode && missing(other) ? wrap(other) : null;
+    return { shown, last: { stop: wrap(near), mode, lacks }, ink: this.streamer.layer(near)?.level.look.ink };
   }
 
   compose(asked: View): Shot {

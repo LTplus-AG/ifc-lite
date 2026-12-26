@@ -25,8 +25,9 @@ export interface WorldState {
   /** False while the nearest stop is still a plate or a stand-in for the live level. */
   ready: boolean;
   /**
-   * What was chosen is not on screen yet at the nearest stop: the level is missing, or can only be drawn in another way.
-   * It will be, though: false for a level that could not be had, until it is tried again.
+   * What was chosen is not on screen yet at the nearest stop: its level is missing, or can only be drawn in another way,
+   * or the photograph of its neighbour still covers the drawing. It will be, though: false for a level that could not be
+   * had, until it is tried again.
    */
   coming: boolean;
   /**
@@ -47,8 +48,11 @@ export interface WorldState {
    * nor where the still of a level stands in: that is a photograph. It stays, as `ink` does, where nothing new is drawn.
    */
   shown: Mode;
-  /** The stop whose level itself, and not a still of it, the last picture shows as the nearest. Null where there is none. */
-  live: number | null;
+  /**
+   * What the last picture was drawn of: the nearest stop, the way of drawing, and the stop whose level it had to do
+   * without, if any. Null for an empty canvas.
+   */
+  last: { stop: number; mode: Mode; lacks: number | null } | null;
   quality: Quality;
 }
 

@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { IFC_ENTITY_NAMES, PropertyTableBuilder, PropertyValueType, StringTable } from '@ifc-lite/data';
+import { replayPropertyMutation } from '@ifc-lite/mutations';
 import { measureUnit } from '@ifc-lite/parser';
 import { MM, SET, exported, model, readIfcx, reread, single, viewOf } from './__fixtures__/ifcx-property-model.js';
 
@@ -165,5 +166,119 @@ describe('units of properties in an IFCX file (#14990)', () => {
     const wrong = measures.flatMap(([type, own]) => symbols.filter((symbol) => (sizeOf(symbol, type) === 1) !== (symbol === own)).map((symbol) => `${type} in ${symbol}`));
     expect(wrong).toEqual([]);
     expect([sizeOf('m'), sizeOf('m', 'IFCREAL'), sizeOf('s', 'IFCLENGTHMEASURE')]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('a replayed renamed property keeps its source scale and project unit in IFCX after out-of-order redos (#14989)', async () => {
+    // Point 1: Gap with own unit mm (unitSiScale 0.001) in a metre project, renamed to official name Width.
+    const ownStore = await model(
+      [['Gap', single('IFCLENGTHMEASURE(20.)', '#6')]],
+      '#90=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    );
+    const ownView = viewOf(ownStore);
+    ownView.renameProperty([20], { psetName: SET, propName: 'Gap' }, { psetName: SET, propName: 'Width' });
+    const deletion = ownView.deleteProperty(20, SET, 'Width')!;
+    replayPropertyMutation(ownView, deletion, 'undo', true);
+    const edit = ownView.setProperty(20, SET, 'Width', 5, PropertyValueType.Real);
+    replayPropertyMutation(ownView, deletion, 'redo', true);
+    replayPropertyMutation(ownView, edit, 'redo', true);
+
+    const ownReplayed = viewOf(ownStore);
+    ownReplayed.importMutations(ownView.exportMutations());
+    for (const view of [ownView, ownReplayed]) {
+      const out = exported(ownStore, {}, view);
+      expect(out.flat('Width')).toBe(0.005);
+      expect(out.typed('Width')).toEqual({ type: 'IfcLengthMeasure', value: 0.005, unit: 'm' });
+      expect(out.leftOut).toEqual([]);
+    }
+    ownReplayed.setProperty(20, SET, 'Width', 6, PropertyValueType.Real);
+    const afterSix = exported(ownStore, {}, ownReplayed);
+    expect(afterSix.flat('Width')).toBe(0.006);
+    expect(afterSix.typed('Width')).toEqual({ type: 'IfcLengthMeasure', value: 0.006, unit: 'm' });
+    expect(afterSix.leftOut).toEqual([]);
+
+    // Point 2: Gap in project millimetres (no unit of its own) renamed to Width, edited to METRE, undone, edited to 5, redone in order.
+    const projStore = await model([['Gap', single('IFCLENGTHMEASURE(20.)')]], MM);
+    const projView = viewOf(projStore);
+    projView.renameProperty([20], { psetName: SET, propName: 'Gap' }, { psetName: SET, propName: 'Width' });
+    const metre = projView.setProperty(20, SET, 'Width', 1, PropertyValueType.Real, 'METRE');
+    replayPropertyMutation(projView, metre, 'undo', true);
+    const fileEdit = projView.setProperty(20, SET, 'Width', 5, PropertyValueType.Real);
+    replayPropertyMutation(projView, metre, 'redo', true);
+    replayPropertyMutation(projView, fileEdit, 'redo', true);
+
+    const projReplayed = viewOf(projStore);
+    projReplayed.importMutations(projView.exportMutations());
+    for (const view of [projView, projReplayed]) {
+      const out = exported(projStore, {}, view);
+      expect(out.flat('Width')).toBe(0.005);
+      expect(out.typed('Width')).toEqual({ type: 'IfcLengthMeasure', value: 0.005, unit: 'm' });
+      expect(out.leftOut).toEqual([]);
+    }
+
+    // Intervening named-unit edit between deletion and file-unit edit ([rename, D, M, F]): IFCX still writes 0.005 m then 0.006 m.
+    const dmfView = viewOf(ownStore);
+    dmfView.renameProperty([20], { psetName: SET, propName: 'Gap' }, { psetName: SET, propName: 'Width' });
+    const dmfDel = dmfView.deleteProperty(20, SET, 'Width')!;
+    replayPropertyMutation(dmfView, dmfDel, 'undo', true);
+    const dmfMetre = dmfView.setProperty(20, SET, 'Width', 1, PropertyValueType.Real, 'METRE');
+    replayPropertyMutation(dmfView, dmfMetre, 'undo', true);
+    const dmfFile = dmfView.setProperty(20, SET, 'Width', 5, PropertyValueType.Real);
+    replayPropertyMutation(dmfView, dmfDel, 'redo', true);
+    replayPropertyMutation(dmfView, dmfMetre, 'redo', true);
+    replayPropertyMutation(dmfView, dmfFile, 'redo', true);
+
+    const dmfReplayed = viewOf(ownStore);
+    dmfReplayed.importMutations(dmfView.exportMutations());
+    for (const view of [dmfView, dmfReplayed]) {
+      const out = exported(ownStore, {}, view);
+      expect(out.flat('Width')).toBe(0.005);
+      expect(out.typed('Width')).toEqual({ type: 'IfcLengthMeasure', value: 0.005, unit: 'm' });
+      expect(out.leftOut).toEqual([]);
+    }
+    dmfReplayed.setProperty(20, SET, 'Width', 6, PropertyValueType.Real);
+    const dmfSix = exported(ownStore, {}, dmfReplayed);
+    expect(dmfSix.flat('Width')).toBe(0.006);
+    expect(dmfSix.typed('Width')).toEqual({ type: 'IfcLengthMeasure', value: 0.006, unit: 'm' });
+    expect(dmfSix.leftOut).toEqual([]);
+
+    // Case (a): explicit 'mm' authored after undoing METRE keeps scale 0.001 on replay after METRE -> IFCX writes 0.005 m then 0.006 m.
+    const explicitMmView = viewOf(ownStore);
+    explicitMmView.renameProperty([20], { psetName: SET, propName: 'Gap' }, { psetName: SET, propName: 'Width' });
+    const emDel = explicitMmView.deleteProperty(20, SET, 'Width')!;
+    replayPropertyMutation(explicitMmView, emDel, 'undo', true);
+    const emMetre = explicitMmView.setProperty(20, SET, 'Width', 1, PropertyValueType.Real, 'METRE');
+    replayPropertyMutation(explicitMmView, emMetre, 'undo', true);
+    const emFile = explicitMmView.setProperty(20, SET, 'Width', 5, PropertyValueType.Real, 'mm');
+    replayPropertyMutation(explicitMmView, emDel, 'redo', true);
+    replayPropertyMutation(explicitMmView, emMetre, 'redo', true);
+    replayPropertyMutation(explicitMmView, emFile, 'redo', true);
+
+    const emReplayed = viewOf(ownStore);
+    emReplayed.importMutations(explicitMmView.exportMutations());
+    for (const view of [explicitMmView, emReplayed]) {
+      const out = exported(ownStore, {}, view);
+      expect(out.flat('Width')).toBe(0.005);
+      expect(out.typed('Width')).toEqual({ type: 'IfcLengthMeasure', value: 0.005, unit: 'm' });
+      expect(out.leftOut).toEqual([]);
+    }
+    emReplayed.setProperty(20, SET, 'Width', 6, PropertyValueType.Real);
+    const emSix = exported(ownStore, {}, emReplayed);
+    expect(emSix.flat('Width')).toBe(0.006);
+    expect(emSix.typed('Width')).toEqual({ type: 'IfcLengthMeasure', value: 0.006, unit: 'm' });
+    expect(emSix.leftOut).toEqual([]);
+
+    // Must-fix 1: renaming a file table property and editing it to a scalar with explicit 'mm' does not revive structure:'table' on import.
+    const tableStore = await model([['Gap', 'IFCPROPERTYTABLEVALUE((IFCLENGTHMEASURE(1000.)),(IFCLENGTHMEASURE(2000.)),$,$,$,$)']], MM);
+    const tableView = viewOf(tableStore);
+    tableView.renameProperty([20], { psetName: SET, propName: 'Gap' }, { psetName: SET, propName: 'Width' });
+    tableView.setProperty(20, SET, 'Width', 5, PropertyValueType.Real, 'mm', false, 'IFCLENGTHMEASURE');
+    const tableReplayed = viewOf(tableStore);
+    tableReplayed.importMutations(tableView.exportMutations());
+    for (const view of [tableView, tableReplayed]) {
+      const out = exported(tableStore, {}, view);
+      expect(out.typed('Width')).toEqual({ type: 'IfcLengthMeasure', value: 5, unit: 'mm' });
+      expect(out.leftOut).toEqual([]);
+    }
   });
 });

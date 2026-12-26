@@ -4,6 +4,7 @@
 import type { Mutation } from './types.js';
 import type { OverlaySnapshotHistory, OverlaySnapshotV1 } from './overlay-snapshot-types.js';
 import { checkDetachedFields } from './detached-sets.js';
+import { validatePropertySiUnits, validatePropertyUnitMarks } from './property-replay.js';
 
 export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Expected an overlay snapshot record.');
@@ -57,6 +58,10 @@ function historyRow(value: unknown): void {
   text(origin.psetName); optionalFlag(origin.edited); optionalFlag(origin.unitChanged);
   if (origin.sourceId !== undefined) id(origin.sourceId);
   text(property.name); optionalEnum(property.type); optionalText(property.unit); optionalText(property.dataType); propertyValue(property.value);
+  validatePropertySiUnits(property);
+  if (row.operation === 'SET' && row.unit !== undefined && row.unit !== property.unit) {
+    throw new TypeError('Renamed property overlay row unit conflicts with its origin.');
+  }
 }
 export function validateAttributeValue(value: unknown): void {
   const pending = [value];
@@ -78,6 +83,7 @@ function sets(value: unknown, kind: 'property' | 'quantity'): void {
   const row = record(value); text(row.name); optionalText(row.globalId);
   for (const item of list(row[kind === 'property' ? 'properties' : 'quantities'])) {
     const member = record(item); text(member.name); optionalEnum(member.type); optionalText(member.unit);
+    if (kind === 'property') validatePropertySiUnits(member);
     if (kind === 'quantity' && typeof member.value !== 'number') throw new TypeError('Invalid snapshot quantity member.');
     propertyValue(member.value);
   }
@@ -91,7 +97,8 @@ function attributes(value: unknown, entityId?: number): void {
 }
 function members(value: unknown, entityId?: number, quantity = false): void {
   for (const item of list(value)) {
-    const row = tuple(item, 4); id(row[0]); text(row[1]); text(row[2]); edit(row[3]);
+    const row = tuple(item, 4); id(row[0]); text(row[1]); text(row[2]);
+    if (quantity) edit(row[3]); else historyRow(row[3]);
     const mutation = record(row[3]);
     if (mutation.operation === 'SET') {
       if (quantity && typeof mutation.value !== 'number') throw new TypeError('Invalid snapshot quantity.');
@@ -99,6 +106,21 @@ function members(value: unknown, entityId?: number, quantity = false): void {
     }
     if (entityId !== undefined && row[0] !== entityId) throw new TypeError('Mismatched forgotten row target.');
   }
+}
+function setOverlaySide(side: unknown): void {
+  const sideRecord = record(side);
+  const { otherSets, ownRows } = sideRecord;
+  if (ownRows !== undefined && ownRows !== true) throw new TypeError('Invalid snapshot journal row mark.');
+  checkDetachedFields(sideRecord);
+  if (sideRecord.kind === 'property') {
+    if (sideRecord.entries !== undefined) {
+      for (const item of list(sideRecord.entries)) { const entry = tuple(item, 2); text(entry[0]); historyRow(entry[1]); }
+    }
+    if (sideRecord.created !== null && sideRecord.created !== undefined) sets(sideRecord.created, 'property');
+  } else if (sideRecord.kind === 'quantity' && sideRecord.created !== null && sideRecord.created !== undefined) {
+    sets(sideRecord.created, 'quantity');
+  }
+  for (const item of otherSets === undefined ? [] : list(otherSets)) { const row = tuple(item, 2); text(row[0]); edit(row[1]); }
 }
 function journal(value: unknown): void {
   const ids = new Set<string>();
@@ -110,19 +132,19 @@ function journal(value: unknown): void {
     if (row.oldFromFile !== undefined && row.oldFromFile !== true) throw new TypeError('Invalid snapshot journal file mark.');
     if (row.oldDeleted !== undefined && row.oldDeleted !== true) throw new TypeError('Invalid snapshot journal deletion mark.');
     for (const mark of [row.oldUnitFromFile, row.unitFromFile]) if (mark !== undefined && mark !== true && mark !== 'unused') throw new TypeError('Invalid snapshot journal unit mark.');
-    for (const size of [row.oldUnitSiScale, row.unitSiScale]) if (size !== undefined && !(typeof size === 'number' && Number.isFinite(size))) throw new TypeError('Invalid snapshot journal unit size.');
+    for (const size of [row.oldUnitSiScale, row.unitSiScale, row.unitSiOffset]) if (size !== undefined && !(typeof size === 'number' && Number.isFinite(size))) throw new TypeError('Invalid snapshot journal unit size.');
     if (row.oldUnitRemoved !== undefined && row.oldUnitRemoved !== true) throw new TypeError('Invalid snapshot journal unit removal.');
+    validatePropertyUnitMarks(row);
     optionalFlag(row.unitRemoved); optionalEnum(row.oldValueType); optionalEnum(row.oldQuantityType); optionalText(row.oldDataType);
     if (row.oldUnit !== null) optionalText(row.oldUnit);
     if (row.rows !== undefined) for (const side of [record(row.rows).before, record(row.rows).after]) if (side !== null) historyRow(side);
     // Undo and redo restore these sides (#13912).
     if (row.setOverlay !== undefined) {
       const overlay = record(row.setOverlay);
-      for (const side of [overlay.before, overlay.after]) if (side !== undefined) {
-        const { otherSets, ownRows } = record(side);
-        if (ownRows !== undefined && ownRows !== true) throw new TypeError('Invalid snapshot journal row mark.');
-        checkDetachedFields(record(side));
-        for (const item of otherSets === undefined ? [] : list(otherSets)) { const row = tuple(item, 2); text(row[0]); edit(row[1]); }
+      for (const side of [overlay.before, overlay.after]) if (side !== undefined) setOverlaySide(side);
+      if (overlay.recorded !== undefined) {
+        const recorded = record(overlay.recorded);
+        for (const side of [recorded.before, recorded.after]) if (side !== undefined) setOverlaySide(side);
       }
     }
     if (!row.id || ids.has(row.id) || typeof row.timestamp !== 'number' || !Number.isFinite(row.timestamp)) throw new TypeError('Invalid snapshot journal identity or timestamp.');

@@ -18,6 +18,7 @@
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { historyBefore, historyForEntity, historyForMember, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
+import { effectiveNamedScale, validatePropertyUnitMarks } from './property-replay.js';
 import { readQuantitiesForEntity } from './quantity-overlay-ops.js';
 import { holds, knowsDetail, precedes, sameState, writesOf, type Overlay, type State, type Write } from './settled-journal-slots.js';
 import type { Mutation, SetOverlaySnapshot } from './types.js';
@@ -255,8 +256,10 @@ export function recordsInEffect(rows: Mutation[]): Mutation[] {
   live.delete(undefined);
   return rows.filter(row => !row.undone || live.has(pairOf(row))).map(row => {
     if (!row.undone && !row.rows) return row;
+    validatePropertyUnitMarks(row);
+    const scale = effectiveNamedScale(row);
     const { undone: _, rows: _rows, ...edit } = row; // A replay writes its own rows.
-    return edit;
+    return scale ? { ...edit, ...scale } : edit;
   });
 }
 

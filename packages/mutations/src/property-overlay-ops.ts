@@ -191,6 +191,16 @@ export function writePropertyOverlay(
     dataType,
   }, [psetName, propName]);
 
+  // A renamed property edit without a named unit inherits the file's unit (or its absence, e.g. project unit)
+  // from `renamedFrom`; a named-unit edit records its kept SI scale/offset or `unitUnscaled` so replay never guesses (#14989).
+  const inheritedFileUnit = unit === undefined && renamedFrom !== undefined && !renamedFrom.unitChanged;
+  const fileUnit = inheritedFileUnit ? renamedFrom?.property.unit : undefined;
+  const namedScale = unit !== undefined && !renameDestination && renamedFrom !== undefined
+    ? (renamedFrom.property.unitSiScale !== undefined
+      ? { unitSiScale: renamedFrom.property.unitSiScale, ...(renamedFrom.property.unitSiOffset !== undefined && { unitSiOffset: renamedFrom.property.unitSiOffset }) }
+      : { unitUnscaled: true as const })
+    : {};
+
   const mutation: Mutation = {
     id: generateMutationId(),
     type: old ? 'UPDATE_PROPERTY' : 'CREATE_PROPERTY',
@@ -203,7 +213,7 @@ export function writePropertyOverlay(
     oldValue: old?.value ?? null,
     newValue: value,
     valueType,
-    ...(unit !== undefined && { unit }), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
+    ...(unit !== undefined ? { unit, ...namedScale } : inheritedFileUnit ? { ...(fileUnit !== undefined && { unit: fileUnit }), unitFromFile: true as const } : {}), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
     ...(dataType !== undefined ? { dataType } : {}),
     ...(old && propertyHistoryBefore(old, !prior && !psetExistsInNew)),
   };

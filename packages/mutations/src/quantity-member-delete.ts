@@ -96,6 +96,8 @@ export function deleteQuantityOverlay(
 ): Mutation | null {
   ctx.refuseParameterValues(entityId, qsetName, 'delete from');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
+  // Without a reader the file may hold this quantity too, unless the whole set is already masked (#14977).
+  const mark = markDeleted || (!skipHistory && !ctx.hasQuantityBase() && !ctx.deletedQsets.has(`${entityId}:${qsetName}`));
   const deleted = deleteQuantityMember({
     modelId: ctx.modelId,
     entityId,
@@ -105,7 +107,7 @@ export function deleteQuantityOverlay(
     entityQsets: ctx.newQsets.get(entityId),
     setMutation: (key, mutation) => ctx.setQuantityMutation(entityId, key, mutation, [qsetName, quantName]),
     deleteMutation: key => {
-      if (markDeleted) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, quantName]);
+      if (mark) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, quantName]);
       else ctx.deleteQuantityMutation(entityId, key);
     },
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },

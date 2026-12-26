@@ -26,7 +26,9 @@ function edit(value: unknown): void {
   const row = record(value);
   if (row.operation !== 'SET' && row.operation !== 'DELETE') throw new TypeError('Invalid snapshot mutation operation.');
   optionalText(row.unit); optionalText(row.dataType); optionalEnum(row.valueType); optionalEnum(row.quantityType);
-  optionalFlag(row.unitRemoved);
+  optionalFlag(row.unitRemoved); optionalFlag(row.blindRename);
+  if (row.blindFrom !== undefined) { const pair = tuple(row.blindFrom, 2); text(pair[0]); text(pair[1]); }
+  if (row.blindDetached !== undefined) for (const item of list(row.blindDetached)) text(item);
   if (row.unitSiScale !== undefined && !(typeof row.unitSiScale === 'number' && Number.isFinite(row.unitSiScale))) {
     throw new TypeError('Invalid snapshot mutation unit size.');
   }
@@ -75,7 +77,8 @@ function attributeValue(value: unknown): void {
 }
 function entity(value: unknown): void { const row = record(value); id(row.expressId); text(row.type); for (const item of list(row.attributes)) attributeValue(item); }
 function sets(value: unknown, kind: 'property' | 'quantity'): void {
-  const row = record(value); text(row.name); optionalText(row.globalId);
+  const row = record(value); text(row.name); optionalText(row.globalId); optionalFlag(row.blindRename); optionalFlag(row.blindCreated);
+  if (row.blindDetached !== undefined) for (const item of list(row.blindDetached)) text(item);
   for (const item of list(row[kind === 'property' ? 'properties' : 'quantities'])) {
     const member = record(item); text(member.name); optionalEnum(member.type); optionalText(member.unit);
     if (kind === 'quantity' && typeof member.value !== 'number') throw new TypeError('Invalid snapshot quantity member.');
@@ -107,6 +110,7 @@ function journal(value: unknown): void {
     optionalText(row.psetName); optionalText(row.propName);
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
+    if (row.blind !== undefined && row.blind !== true) throw new TypeError('Invalid snapshot journal blind mark.');
     if (row.oldFromFile !== undefined && row.oldFromFile !== true) throw new TypeError('Invalid snapshot journal file mark.');
     if (row.oldDeleted !== undefined && row.oldDeleted !== true) throw new TypeError('Invalid snapshot journal deletion mark.');
     for (const mark of [row.oldUnitFromFile, row.unitFromFile]) if (mark !== undefined && mark !== true && mark !== 'unused') throw new TypeError('Invalid snapshot journal unit mark.');
@@ -193,6 +197,7 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
   for (const item of list(state.detachedSets ?? [])) { const row = tuple(item, 2); id(row[0]); detached(row[1]); }
   for (const item of list(state.createdEntities)) entity(item);
   for (const item of list(state.tombstones)) id(item);
+  for (const item of list(state.blindPropertyEntities ?? [])) id(item);
   for (const item of list(state.aliases)) { const row = tuple(item, 2); id(row[0]); id(row[1]); }
   for (const item of list(state.forgotten)) {
     const forgotten = record(item); id(forgotten.expressId);

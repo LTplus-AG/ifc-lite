@@ -31,7 +31,7 @@ const isLabel = (entityId: number, attribute: string | number, hasGlobalId: (id:
 /** Where an overlay keeps its shapeless edits, and what does not say anything on its own: indexes of rows that are
  * looked at themselves, the journal and the next free id. A collection that is not named here counts. */
 const SHAPELESS_ROWS: ReadonlySet<string> = new Set<keyof OverlaySnapshot>([
-  'propertyTargets', 'propertyMutations', 'propertyKeysByEntity', 'newPsets', 'deletedPsets',
+  'propertyTargets', 'propertyMutations', 'propertyKeysByEntity', 'newPsets', 'deletedPsets', 'blindPropertyEntities',
   'quantityTargets', 'quantityMutations', 'quantityKeysByEntity', 'newQsets', 'deletedQsets', 'detachedSets',
   'attributeKeysByEntity', 'overriddenEntities', 'overriddenSourceIds', 'mutationHistory', 'nextAllocatedId',
 ]);

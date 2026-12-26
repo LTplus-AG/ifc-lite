@@ -52,6 +52,7 @@ export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state']
     },
     createdEntities: [...state.newEntities.values()],
     ...(state.creationPositions.size && { creationPositions: [...state.creationPositions] }),
+    ...(state.blindPropertyEntities.size && { blindPropertyEntities: [...state.blindPropertyEntities] }),
     tombstones: [...state.tombstones], aliases: [...state.entityAliases],
     forgotten: [...state.forgottenCreatedEntities].map(id => ({ expressId: id, rows: state.forgottenEntityOverlay.has(id) ? forgottenRows(id, state.forgottenEntityOverlay.get(id)!, state) : null })),
   };
@@ -100,6 +101,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
     state.nextAllocatedId = Math.max(state.nextAllocatedId, row.expressId);
   }
   for (const id of dto.state.tombstones) { if (state.tombstones.has(id) || state.newEntities.has(id)) throw new Error('Conflicting entity tombstone.'); state.tombstones.add(id); }
+  for (const id of dto.state.blindPropertyEntities ?? []) state.blindPropertyEntities.add(id);
   for (const [id, source] of dto.state.aliases) unique(state.entityAliases, id, source);
   for (const { expressId: id, rows } of dto.state.forgotten) {
     if (state.newEntities.has(id) || state.forgottenCreatedEntities.has(id)) throw new Error('Conflicting forgotten entity.');

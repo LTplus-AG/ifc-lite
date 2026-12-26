@@ -176,12 +176,13 @@ describe('a changes-only file over its source has what a full export has (#15040
     const { store, text } = await SOURCES[from as keyof typeof SOURCES]();
     const view = viewOf(store, false);
     view.setAttribute(wallOf(store), 'Description', '');
-    const over = await laidOver(text, changesOf(store, view).content);
+    const changes = changesOf(store, view).content;
+    const over = await laidOver(text, changes);
     const source = walls(await readIfcx(text));
     const wall = source[guid(20)] as { values: string[] };
-    // The reader of a file with short keys lists the description among the properties too.
-    const values = wall.values.filter((value) => value !== 'IFC Properties.Description = a wall');
-    expect(over).toEqual({ ...source, [guid(20)]: { ...wall, description: '', values } });
+    // With #14977 the exporter reads the store's properties for a blind view too, matching a configured view (`full`).
+    if (from !== 'STEP') expect(attributesOf(changes)['bsi::ifc::prop::Description']).toBeNull();
+    expect(over).toEqual({ ...source, [guid(20)]: { ...wall, description: '' } });
   });
 
   it('removes a value under each key the source can have for it', async () => {

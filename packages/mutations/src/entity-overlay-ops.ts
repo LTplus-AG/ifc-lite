@@ -32,6 +32,7 @@ export interface EntityOverlayStateRefs {
   attributeKeysByEntity: Map<number, Set<string>>;
   detachedSets: DetachedSets;
   deletedPsets: Set<string>;
+  blindPropertyEntities: Set<number>;
   deletedQsets: Set<string>;
   newPsets: Map<number, Map<string, PropertySet>>;
   newQsets: Map<number, Map<string, QuantitySet>>;
@@ -305,6 +306,7 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
   ctx.attributeKeysByEntity.clear();
   ctx.detachedSets.clear();
   ctx.deletedPsets.clear();
+  ctx.blindPropertyEntities.clear();
   ctx.deletedQsets.clear();
   ctx.newPsets.clear();
   ctx.newQsets.clear();

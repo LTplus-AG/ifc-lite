@@ -16,7 +16,7 @@ type PositionField = 'newEntities' | 'overriddenEntities';
 
 /** Rows that follow from the edits. Both views can have them for the same element. */
 const DERIVED: ReadonlySet<keyof OverlaySnapshot> = new Set<keyof OverlaySnapshot>(['propertyTargets', 'quantityTargets', 'propertyKeysByEntity',
-  'quantityKeysByEntity', 'attributeKeysByEntity', 'overriddenEntities', 'overriddenSourceIds']);
+  'quantityKeysByEntity', 'attributeKeysByEntity', 'overriddenEntities', 'overriddenSourceIds', 'blindPropertyEntities']);
 
 /** Every position that the records can put a record of `field` back to. */
 export function recordedPositions(records: readonly CompoundRecord[], field: PositionField): number[] {
@@ -94,8 +94,11 @@ function rebased(record: CompoundRecord, other: OverlaySnapshot, scales?: Readon
     }
     return map;
   });
-  const sets = inverse.sets.map(set => set.field !== 'overriddenSourceIds' ? set
-    : { ...set, entries: set.entries.filter(({ key }) => { if (shared(key)) reindex.add(key as number); return !shared(key); }) });
+  const sets = inverse.sets.map(set => set.field === 'overriddenSourceIds'
+    ? { ...set, entries: set.entries.filter(({ key }) => { if (shared(key)) reindex.add(key as number); return !shared(key); }) }
+    : set.field === 'blindPropertyEntities'
+      ? { ...set, entries: set.entries.filter(({ key }) => !other.blindPropertyEntities.has(key as number)) }
+      : set);
   const places = inverse.places?.map(({ field, positions }) => ({ field, positions: positions
     .filter(([id]) => !scales || field !== 'overriddenEntities' || !shared(id))
     .map(([id, position]): [number, number] => [id, at(field as PositionField, position)]) }));

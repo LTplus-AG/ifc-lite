@@ -37,7 +37,7 @@ export interface Mutation {
 
   // Property/Quantity specific fields
   /** Hint for exporters to consult the live overlay for renamed sets and members. */
-  propertyRename?: boolean;
+  propertyRename?: boolean; blind?: true;
   /** Retain the source set's visibility when replaying a standalone removal. */
   renameRemoval?: PropertyMutation['renameRemoval'];
   /** On both records of a rename, the source removal and the destination
@@ -159,7 +159,7 @@ export interface PropertyMutation {
   /** Plain delete at a key, carried onto subsequent SET rows (including a move into a plainly deleted slot): hides every base member at the key; any removed ids are preserved. */
   deleteAll?: true;
   /** Marks a rename/move destination independently of native provenance, protecting its key from colon collisions. */
-  renameDestination?: true;
+  renameDestination?: true; blindRename?: true; blindFrom?: readonly [string, string]; blindDetached?: readonly string[];
   /** Original path and effective row. Edited values reuse source metadata, never the old value. */
   renamedFrom?: { psetName: string; sourceId?: number; property: Property; edited?: boolean; unitChanged?: boolean };
   /** Operation type */

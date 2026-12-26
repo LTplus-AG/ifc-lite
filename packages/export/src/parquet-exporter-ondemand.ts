@@ -33,6 +33,7 @@ import type { EffectiveEntityIndex } from './effective-index.js';
 import { columnsToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
+import { refuseBlindSetEdits } from './step-overlay-property-base.js';
 
 function effectiveOwnerIds(sourceIds: Iterable<number>, view: MutablePropertyView): Set<number> {
     const ids = new Set(sourceIds);
@@ -64,7 +65,9 @@ export async function writePropertiesOnDemand(
 
     for (const id of view ? effectiveOwnerIds(sourceIds, view) : sourceIds) {
         if (effective?.isDeleted(id)) continue;
-        const psets = view ? view.getForEntity(id, getBase) : getBase(id);
+        const base = view?.hasPropertyBase?.() === false ? getBase(view.resolveBaseEntityId(id)) : undefined;
+        if (view) refuseBlindSetEdits(store, view, id, base);
+        const psets = view ? view.getForEntity(id, base ? () => base : getBase) : getBase(id);
         for (const pset of psets) {
             for (const prop of pset.properties) {
                 entityIdCol.push(id);

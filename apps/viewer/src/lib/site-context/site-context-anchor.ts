@@ -68,6 +68,13 @@ function projectedCentre(model: FederatedModel, frame: ModelSpatialPlacement): r
   return localViewerToProjected(frame.spatialReference, point, totalYupOffset(frame.coordinateInfo));
 }
 
+/** Where the model stands now, in its frame's projected CRS, or null without a placement. */
+export function modelProjectedCentre(modelId: string): readonly [number, number, number] | null {
+  const model = useViewerStore.getState().models.get(modelId);
+  const frame = model && modelPlacement(model).frame;
+  return frame ? projectedCentre(model, canonicalRendererPlacement(frame)) : null;
+}
+
 type Lv95ProjectionResult =
   | { kind: 'lv95'; point: { x: number; y: number } }
   | { kind: 'outside' }

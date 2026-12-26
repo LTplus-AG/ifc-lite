@@ -20,10 +20,10 @@ import { isMainEntry } from '../../../scripts/lib/is-main-entry.mjs';
 import { checkLazyOnly } from './startup-chunks.mjs';
 
 const VIEWER = join(dirname(fileURLToPath(import.meta.url)), '..');
-const CATALOGUES = ['edit-refusals', 'feature-refusals', 'storage-refusals', 'workflow-refusals', 'reading-refusals', 'panel-hints', 'terrain-refusals'];
+const CATALOGUES = ['edit-refusals', 'feature-refusals', 'storage-refusals', 'workflow-refusals', 'reading-refusals', 'panel-hints', 'terrain-refusals', 'capture-validation-refusals'];
 
 /** Startup modules that raise a few of these refusals themselves, in the same English: finding it there says nothing about the catalogue. */
-const SHARED_ENGLISH = ['src/hooks/ingest/gaussianFailure.ts', 'src/lib/flow/run-session.ts', 'src/lib/flow/storage-problems.ts',
+const SHARED_ENGLISH = ['src/hooks/ingest/gaussianFailure.ts', 'src/hooks/ingest/gaussianGltfFailure.ts', 'src/lib/flow/run-session.ts', 'src/lib/flow/storage-problems.ts',
   '../../packages/create/src/in-store/element-trim-extend.ts'];
 
 const REMEDY = 'Code of the first load takes its refusals from src/lib/startup-refusals.ts: '

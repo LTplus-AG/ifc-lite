@@ -27,7 +27,7 @@ import { attributeKey, generateMutationId, type IfcAttributeValue, type Property
 import { EffectiveDetaches, predefinedNames, withPredefined, type ListedSets, type PredefinedSetLookup } from './effective-detaches.js';
 import { changesForEntity, editedIds, writeGroupsWithoutDetaches } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
-import { applyMutationsBatch } from './apply-mutations.js';
+import { applyMutationsBatch, recordRestoredCreation } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, pruneNewPsetMember, readPropertiesForEntity,
@@ -344,6 +344,7 @@ export class MutablePropertyView extends MutableOverlayState {
         (mutation, qsetName, quantName, retainHistory) => draft.replayQuantityDeletion(mutation, qsetName, quantName, retainHistory),
         // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
         (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
+        mutation => recordRestoredCreation(draft.mutationHistory, mutation, draft.newEntities.peek(mutation.entityId), draft.modelId),
         mutation => { if (markDeleted(draft.overlayContext(), mutation)) draft.mutationHistory.push({ ...mutation }); },
       );
     });
@@ -368,7 +369,6 @@ export class MutablePropertyView extends MutableOverlayState {
     );
     if (refusal) throw new Error(refusal);
   }
-
   private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & PropertyOverlayContext & QuantityOverlayContext & EntityOverlayStateRefs {
     return {
       ...this.overlayState(),

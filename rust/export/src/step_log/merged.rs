@@ -40,7 +40,7 @@ pub fn export_merged_models_with_logs(
     let requests_georef = |l: &MutationLog| l.georef_mutations.as_ref().is_some_and(super::georef::requests_anything);
     for (i, model) in models.iter().enumerate() {
         let log = logs.get(i).copied().flatten();
-        let Some(log) = log.filter(|l| !l.mutations.is_empty() || !l.new_entities.is_empty()) else {
+        let Some(log) = log.filter(|l| l.active_mutations().next().is_some() || !l.new_entities.is_empty()) else {
             georef_dropped += usize::from(log.is_some_and(requests_georef));
             baked.push(None);
             continue;

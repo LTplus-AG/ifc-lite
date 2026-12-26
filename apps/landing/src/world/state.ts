@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** What the page is told with every picture. */
-import type { WorldState } from './api.js';
+import type { WorldOptions, WorldState } from './api.js';
 import type { Level, Mode, Quality } from './contract.js';
 import { STOPS } from './journey.js';
 import { COUNT, poseIn, wrap } from './route.js';
@@ -11,7 +11,7 @@ import { halfHeight } from './scene.js';
 
 export const opening = (start: number, quality: Quality): WorldState => ({
   p: wrap(start), stop: wrap(Math.round(start)), t: 0, lap: 0, metresPerPixel: 1, scaleDenominator: 1, ink: 'light',
-  luminance: 0, ready: false, progress: 0, resting: false, mode: 'render', quality,
+  luminance: 0, ready: false, progress: 0, resting: false, mode: 'render', shown: 'render', quality,
 });
 
 export interface Moment {
@@ -33,7 +33,7 @@ export interface Loaded {
   progress(start: number): number;
 }
 
-/** Brings the state up to date in place. Luminance and quality have their own sources. */
+/** Brings the state up to date in place. Luminance and quality have their own sources, and so has what is on the canvas. */
 export function tell(state: WorldState, streamer: Loaded, { p, aspect, height, laps, mode, refine, start }: Moment): void {
   const near = Math.round(p);
   const pose = poseIn(near, p, aspect);
@@ -43,9 +43,29 @@ export function tell(state: WorldState, streamer: Loaded, { p, aspect, height, l
   state.lap = laps + Math.floor(near / COUNT);
   state.metresPerPixel = (pose.distance * STOPS[state.stop].unit * 2 * halfHeight(pose.fov, aspect)) / height;
   state.scaleDenominator = (state.metresPerPixel * 96) / 0.0254;
-  state.ink = mode === 'drawing' ? 'dark' : mode === 'mesh' ? 'light' : streamer.layer(near)?.level.look.ink ?? state.ink;
   state.ready = streamer.isReal(near);
   state.progress = Math.max(state.progress, streamer.progress(start));
   state.resting = refine === 1;
   state.mode = mode;
+}
+
+/**
+ * What is on the canvas, told apart from the place: only with a picture. Where none is drawn the last one stays, and with
+ * it what was said of it. Also for an empty canvas, where the page puts its own still: a photograph.
+ */
+export function show(state: WorldState, shown: Mode, look?: Pick<Level['look'], 'ink'>): void {
+  state.shown = shown;
+  state.ink = shown === 'drawing' ? 'dark' : shown === 'mesh' ? 'light' : look?.ink ?? 'light';
+}
+
+/** The page's own callbacks, as long as it is open: whatever still comes in after that, nobody hears of it. */
+export function whileOpen(closed: AbortSignal, options: WorldOptions): WorldOptions {
+  const { onFrame, onHover, onLost, onFail } = options;
+  return {
+    ...options,
+    onFrame: onFrame && ((state) => { if (!closed.aborted) onFrame(state); }),
+    onHover: onHover && ((fact, at) => { if (!closed.aborted) onHover(fact, at); }),
+    onLost: onLost && ((stop) => { if (!closed.aborted) onLost(stop); }),
+    onFail: onFail && ((reason) => { if (!closed.aborted) onFail(reason); }),
+  };
 }

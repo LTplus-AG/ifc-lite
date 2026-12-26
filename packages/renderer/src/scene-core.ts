@@ -134,6 +134,8 @@ export abstract class SceneCore {
       get instancedTemplates() { return owner.instancedTemplates; },
       get instancedTemplateCpu() { return owner.instancedTemplateCpu; },
       get instancedEntityMap() { return owner.instancedEntityMap; },
+      get instancedEntityRevision() { return owner.instancedEntityRevision; },
+      uniformGhost: null,
       get instancedDevice() { return owner.instancedDevice; },
       get instancePool() { return owner.instancePool; },
       get instanceSuppression() { return owner.instanceSuppression; },

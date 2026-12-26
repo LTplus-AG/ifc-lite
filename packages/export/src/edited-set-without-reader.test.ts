@@ -320,6 +320,25 @@ describe('an edited property set of a view without a property reader (#14977)', 
       expect(await written([editB, again, drop, view => { view.setProperty(WALL, 'Pset_X', 'B', 'again', undefined, undefined, true); }, unnamed])).toBeUndefined();
     });
 
+    it('keeps a deleted member and the order of a restored creation in the same journal (#14977, #15105)', async () => {
+      const store = await parse();
+      const source = makeView(store, 'reader'), view = makeView(store, 'none');
+      source.setExpressIdWatermark(Math.max(...store.entityIndex.byId.keys()));
+      source.deleteProperty(WALL, 'Pset_X', 'A');
+      const wall = source.createEntity('IfcWall', [guid(90), null, 'New', null, null, null, null, null, null]);
+      editB(source);
+      view.restoreNewEntity(wall);
+      view.importMutations(source.exportMutations());
+      expect(view.getMutations()).toMatchObject([
+        { type: 'DELETE_PROPERTY', entityId: WALL, propName: 'A' },
+        { type: 'CREATE_ENTITY', entityId: wall.expressId, id: wall.creationId },
+        { entityId: WALL, propName: 'B', newValue: 'new' },
+      ]);
+      const written = await readBack(step(store, view), WALL);
+      expect(written).not.toHaveProperty(['Pset_X.A']);
+      expect(written['Pset_X.B']).toEqual(['new', 'IFCIDENTIFIER', undefined]);
+    });
+
     it('applies a deletion from the journal of a session with a reader', async () => {
       const store = await parse();
       const other = makeView(store, 'reader'), view = makeView(store, 'none');

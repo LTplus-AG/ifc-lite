@@ -11,10 +11,10 @@ import {
   GitCompare,
   ArrowUpDown,
   Layers,
-  FolderPlus,
   Rows3,
 } from 'lucide-react';
 import { tourAnchor, TOUR_ANCHORS } from '@/lib/tours/anchors';
+import { cn } from '@/lib/utils';
 import { useClash } from '@/hooks/useClash';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { rerunTooltip } from '@/lib/clash/run-request';
@@ -39,12 +39,11 @@ import {
   clashRowEstimateSize,
   clashRowKey,
 } from '@/components/viewer/clash/ClashResultRows';
+import { ClashSelectionBar } from '@/components/viewer/clash/ClashSelectionBar';
 import { useClashPanelDerived } from '@/components/viewer/clash/useClashPanelDerived';
 import { useClashPanelActions } from '@/components/viewer/clash/useClashPanelActions';
 import { ClashResultSummary } from '@/components/viewer/ClashResultSummary';
 import { ClashResultState } from '@/components/viewer/clash/ClashResultState';
-import { ResultAction, SelectionSummary } from '@/components/viewer/result/ResultAction';
-import { SelectAllControl } from '@/components/viewer/result/SelectAllControl';
 import type { ClashSortBy } from '@ifc-lite/clash';
 import { ClashModelTagNotice } from './ClashModelTagNotice';
 import { ClashHelp } from './ClashHelp';
@@ -266,125 +265,119 @@ export function ClashPanel({ onClose }: ClashPanelProps) {
       progress={progressState}
       staleFor={rawResult}
     >
-      {showHelp && <ClashHelp />}
+      {/* One scroller for everything below the header: in a low window or a split sidebar the
+          setup and an open section are taller than the panel (#14517). */}
+      <div data-clash-body className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {showHelp && <ClashHelp />}
 
-      {result == null && (
-        <>
-          <div className="p-3 space-y-3 border-b border-border">{detectionControls}</div>
-          <ClashQualityGates />
-          {exclusions.length > 0 && exclusionsList}
-        </>
-      )}
+        {result == null && (
+          <>
+            <div className="p-3 space-y-3 border-b border-border">{detectionControls}</div>
+            <ClashQualityGates />
+            {exclusions.length > 0 && exclusionsList}
+          </>
+        )}
 
-      <ClashModelTagNotice />
+        <ClashModelTagNotice />
 
-      {result && !listOnly && <ClashSectionStrip sections={stripSections} openId={openSection} onOpenChange={setOpenSection} />}
+        {result && !listOnly && <ClashSectionStrip sections={stripSections} openId={openSection} onOpenChange={setOpenSection} />}
 
-      {result && listOnly && (
-        <ClashListOnlyBar
-          counts={listOnlyCounts}
-          view={t(`clashGroups.view.${effectiveResultView}`)}
-          filters={listOnlyFilters}
-          excluded={listOnlyExcluded}
-          onExpand={() => setListOnly(false)}
-        />
-      )}
-
-      {result && !listOnly && (
-        <AnalysisStaleRegion className="px-3 py-1.5 border-b border-border" {...tourAnchor(TOUR_ANCHORS.clashSummary)}>
-          <ClashResultSummary
-            total={total} shown={shown} issueCount={issueCount} manualGroupCount={manualGroupCount}
-            resultView={resultView} effectiveView={effectiveResultView} setResultView={setResultView}
-            clusterEpsilon={clusterEpsilon} groupsAvailable={groups != null} duplicateSetView={isDuplicateSetView}
-            bySeverity={bySeverity}
+        {result && listOnly && (
+          <ClashListOnlyBar
+            counts={listOnlyCounts}
+            view={t(`clashGroups.view.${effectiveResultView}`)}
+            filters={listOnlyFilters}
+            excluded={listOnlyExcluded}
+            onExpand={() => setListOnly(false)}
           />
+        )}
+
+        {result && !listOnly && (
+          <AnalysisStaleRegion className="px-3 py-1.5 border-b border-border" {...tourAnchor(TOUR_ANCHORS.clashSummary)}>
+            <ClashResultSummary
+              total={total} shown={shown} issueCount={issueCount} manualGroupCount={manualGroupCount}
+              resultView={resultView} effectiveView={effectiveResultView} setResultView={setResultView}
+              clusterEpsilon={clusterEpsilon} groupsAvailable={groups != null} duplicateSetView={isDuplicateSetView}
+              bySeverity={bySeverity}
+            />
+          </AnalysisStaleRegion>
+        )}
+
+        {result && !listOnly && total > 0 && (
+          <ClashSelectionBar
+            selection={clashSelection} visibleIds={visibleClashIds} highlighted={selectedId !== null}
+            checkedCount={checkedClashIds.size} groupableCount={selectedClashes.length} onGroupSelected={openCreateGroupDialog}
+          />
+        )}
+
+        {/* With results the list scrolls on its own and keeps room for a few rows. */}
+        <AnalysisStaleRegion className={cn('flex flex-1 flex-col', result ? 'min-h-32' : 'shrink-0')}>
+          <AnalysisResultList
+            className={result ? 'min-h-0 flex-1' : 'overflow-visible'}
+            {...tourAnchor(TOUR_ANCHORS.clashResults)}
+            items={displayRows}
+            getKey={clashRowKey}
+            estimateSize={clashRowEstimateSize}
+            overscan={16}
+            renderRow={(row) => (
+              row.kind === 'group' ? (
+                <ClashGroupHeaderWithActions
+                  section={row} collapsed={collapsed.has(row.key)} creatingTopic={creatingTopic}
+                  focusMode={focusMode} membersById={manualMembersById}
+                  onToggle={toggleSection} onFocus={focusClashes} onAddToGroup={openAddToGroup}
+                  onCreateBcf={(groupId) => { void createBcfTopicForGroup(groupId); }}
+                  onRename={(groupId, label) => setGroupDialog({ mode: 'rename', groupId, initialName: label })}
+                  onRemove={removeManualGroup} showGroups={showManualGroups}
+                />
+              ) : row.kind === 'detail' ? (
+                <ClashDetailRow
+                  clash={row.clash} modelCount={modelCount} focusMode={focusMode}
+                  typeAnyCountOf={(tag) => typeAnyCounts.get(tag) ?? 0} typePairCount={typePairCount(row.clash)}
+                  status={displayReviewOf(row.clash)} comment={reviewCommentOf(row.clash)}
+                  onSelectElement={selectElement}
+                  onExcludeTypeAny={(tag) => applyExclusion(() => excludeTypeAny(tag))}
+                  onExcludeTypePair={() => applyExclusion(() => excludeTypePair(row.clash))}
+                  onExcludeElementPair={() => applyExclusion(() => excludeElementPair(row.clash))}
+                  onStatus={(s) => applyReview(row.clash, reviewOfChoice(s))}
+                  onComment={(text) => applyReview(row.clash, { comment: text })}
+                />
+              ) : (
+                <ClashPairRow
+                  clash={row.clash} manualGroupId={row.manualGroupId} selected={selectedId === row.clash.id}
+                  checked={checkedClashIds.has(row.clash.id)} expanded={expanded.has(row.clash.id)}
+                  focusMode={focusMode} reviewStatus={displayReviewOf(row.clash)}
+                  hasComment={reviewCommentOf(row.clash).length > 0}
+                  onToggleChecked={(checked) => {
+                    if (checked !== checkedClashIds.has(row.clash.id)) clashSelection.dispatch({ type: 'toggle', key: row.clash.id });
+                  }}
+                  onToggleExpand={() => toggleExpand(row.clash.id)}
+                  onFocus={(m) => focusClash(row.clash, m)}
+                  onRemoveFromGroup={(groupId) => removeManualGroupMember(groupId, row.clash)}
+                />
+              )
+            )}
+          >
+            {!result && !running && (
+              <AnalysisEmptyState
+                align="start"
+                icon={<Crosshair />}
+                title={t('clashPanel.empty.title')}
+                description={modelCount <= 1 ? t('clashPanel.empty.singleModelHint') : t('clashPanel.empty.multiModelHint')}
+                loadDemo={loadDemoClashModel}
+              />
+            )}
+
+            {result && (
+              <ClashResultState
+                total={total} shown={shown} coverage={coverageOutcome} multiRule={isMultiRuleRun}
+                ruleCount={result.rulesRun.length} emptyRuleNames={emptyRuleNames}
+                emptySelectorDescriptions={emptySelectorDescriptions}
+                touchingHidden={hideTouching && touchingCount > 0}
+              />
+            )}
+          </AnalysisResultList>
         </AnalysisStaleRegion>
-      )}
-
-      {result && !listOnly && total > 0 && (
-        <div className="px-3 py-1.5 border-b border-border text-xs space-y-1">
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-            <SelectAllControl selection={clashSelection} pageKeys={visibleClashIds} populationTotal={visibleClashIds.length} />
-            <SelectionSummary highlighted={selectedId !== null} selected={clashSelection.state.selectAll ? 0 : checkedClashIds.size} />
-            <ResultAction
-              acts="selected"
-              selection={clashSelection.state}
-              disabled={selectedClashes.length < 2}
-              title={t('clashPanel.groupSelectedTooltip')}
-              icon={<FolderPlus className="h-3.5 w-3.5" />}
-              label={`${t('clashPanel.groupSelectedButton')}${selectedClashes.length > 0 ? ` (${selectedClashes.length})` : ''}`}
-              onRun={openCreateGroupDialog}
-            />
-          </div>
-        </div>
-      )}
-
-      <AnalysisStaleRegion className="flex-1 min-h-0 flex flex-col">
-        <AnalysisResultList
-          className="flex-1 min-h-0"
-          {...tourAnchor(TOUR_ANCHORS.clashResults)}
-          items={displayRows}
-          getKey={clashRowKey}
-          estimateSize={clashRowEstimateSize}
-          overscan={16}
-          renderRow={(row) => (
-            row.kind === 'group' ? (
-              <ClashGroupHeaderWithActions
-                section={row} collapsed={collapsed.has(row.key)} creatingTopic={creatingTopic}
-                focusMode={focusMode} membersById={manualMembersById}
-                onToggle={toggleSection} onFocus={focusClashes} onAddToGroup={openAddToGroup}
-                onCreateBcf={(groupId) => { void createBcfTopicForGroup(groupId); }}
-                onRename={(groupId, label) => setGroupDialog({ mode: 'rename', groupId, initialName: label })}
-                onRemove={removeManualGroup} showGroups={showManualGroups}
-              />
-            ) : row.kind === 'detail' ? (
-              <ClashDetailRow
-                clash={row.clash} modelCount={modelCount} focusMode={focusMode}
-                typeAnyCountOf={(tag) => typeAnyCounts.get(tag) ?? 0} typePairCount={typePairCount(row.clash)}
-                status={displayReviewOf(row.clash)} comment={reviewCommentOf(row.clash)}
-                onSelectElement={selectElement}
-                onExcludeTypeAny={(tag) => applyExclusion(() => excludeTypeAny(tag))}
-                onExcludeTypePair={() => applyExclusion(() => excludeTypePair(row.clash))}
-                onExcludeElementPair={() => applyExclusion(() => excludeElementPair(row.clash))}
-                onStatus={(s) => applyReview(row.clash, reviewOfChoice(s))}
-                onComment={(text) => applyReview(row.clash, { comment: text })}
-              />
-            ) : (
-              <ClashPairRow
-                clash={row.clash} manualGroupId={row.manualGroupId} selected={selectedId === row.clash.id}
-                checked={checkedClashIds.has(row.clash.id)} expanded={expanded.has(row.clash.id)}
-                focusMode={focusMode} reviewStatus={displayReviewOf(row.clash)}
-                hasComment={reviewCommentOf(row.clash).length > 0}
-                onToggleChecked={(checked) => {
-                  if (checked !== checkedClashIds.has(row.clash.id)) clashSelection.dispatch({ type: 'toggle', key: row.clash.id });
-                }}
-                onToggleExpand={() => toggleExpand(row.clash.id)}
-                onFocus={(m) => focusClash(row.clash, m)}
-                onRemoveFromGroup={(groupId) => removeManualGroupMember(groupId, row.clash)}
-              />
-            )
-          )}
-        >
-          {!result && !running && (
-            <AnalysisEmptyState
-              align="start"
-              icon={<Crosshair />}
-              title={t('clashPanel.empty.title')}
-              description={modelCount <= 1 ? t('clashPanel.empty.singleModelHint') : t('clashPanel.empty.multiModelHint')}
-              loadDemo={loadDemoClashModel}
-            />
-          )}
-
-          {result && (
-            <ClashResultState
-              total={total} shown={shown} coverage={coverageOutcome} multiRule={isMultiRuleRun}
-              ruleCount={result.rulesRun.length} emptyRuleNames={emptyRuleNames}
-              emptySelectorDescriptions={emptySelectorDescriptions}
-              touchingHidden={hideTouching && touchingCount > 0}
-            />
-          )}
-        </AnalysisResultList>
-      </AnalysisStaleRegion>
+      </div>
       <ClashManualGroupDialog
         open={groupDialog !== null}
         initialName={dialogProps.initialName}

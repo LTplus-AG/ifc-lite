@@ -30,7 +30,7 @@ export async function exportModelStep(input: {
   options: StepExportOptions;
   scheduleState: ExportScheduleState | null;
 }) {
-  const { StepExporter } = await import('@/lib/export/step-export-runtime');
+  const { StepExporter, exportRefusalError, exportWarnings } = await import('@/lib/export/step-export-runtime');
   const { modelId, options } = input;
   const schedule = options.applyMutations === false ? null : input.scheduleState;
   const portable = stepExportSource(input.dataStore, input.mutationView, modelId);
@@ -48,7 +48,7 @@ export async function exportModelStep(input: {
     preserveSource,
     hiddenEntityIds: portable ? portable.toSourceIds(options.hiddenEntityIds) ?? undefined : options.hiddenEntityIds,
     isolatedEntityIds: portable ? portable.toSourceIds(options.isolatedEntityIds) : options.isolatedEntityIds,
-  });
+  }).catch((error: unknown) => { throw exportRefusalError(error); });
   // Crop first: its visible-only closure keeps only what products and relationships
   // reference, so a schedule spliced earlier would lose its unattached tasks.
   let exported: ExportResultLike = { content: result.content };
@@ -70,6 +70,8 @@ export async function exportModelStep(input: {
     content: spliced.content,
     scheduleRefused: spliced.scheduleRefused,
     stats: input.section ? { ...stats, entityCount: countStepEntities(typeof spliced.content === 'string' ? new TextEncoder().encode(spliced.content) : spliced.content) } : stats,
+    /** `stats.warnings` for the user, in the viewer's language where it has a text (#14777). */
+    shownWarnings: exportWarnings(stats),
     resources: serialized.resources,
   };
 }

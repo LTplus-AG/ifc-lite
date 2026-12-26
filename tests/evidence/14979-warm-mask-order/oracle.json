@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "#14979: A same-size damaged mask must miss the warm cache. Keep the mask reader present so the worker can reopen the saved index.",
+  "key": "apps/viewer/src/lib/unbounded/shadowed-record-file.ts",
+  "mutation": "tests/evidence/14979-warm-mask-order/regression.oracle.patch",
+  "test": "apps/viewer/src/lib/unbounded/opfs-storage-worker.test.ts"
+}

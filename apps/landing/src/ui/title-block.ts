@@ -8,6 +8,7 @@ import { STOPS } from '../world/journey.js';
 import { get, make } from './dom.js';
 import { scale } from './length.js';
 import type { Reading } from './margin.js';
+import { tick } from './tick.js';
 
 const MODES: readonly Mode[] = ['render', 'drawing', 'mesh'];
 
@@ -44,6 +45,7 @@ export class TitleBlock {
   private readonly entity = get('#entity');
   private readonly sheet = get('#sheet-no');
   private readonly where = get('#where');
+  private readonly modes = document.querySelectorAll<HTMLInputElement>('.modes input');
   private stop = -1;
   private told = -1;
 
@@ -64,13 +66,18 @@ export class TitleBlock {
   }
 
   connect(world: World): void {
-    for (const input of document.querySelectorAll<HTMLInputElement>('.modes input')) {
+    for (const input of this.modes) {
       const mode = MODES.find((name) => name === input.value);
       if (!mode) throw new Error(`Unknown drawing mode ${input.value}`);
       // A reload keeps the ticked box in some browsers.
       if (input.checked) world.setMode(mode);
       input.addEventListener('change', () => world.setMode(mode));
     }
+  }
+
+  /** The button follows what the world says: a mode that cannot be had is taken back. */
+  drawnAs(mode: Mode): void {
+    tick(this.modes, mode);
   }
 
   frame(state: Reading): void {

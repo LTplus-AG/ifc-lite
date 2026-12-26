@@ -4,6 +4,7 @@
 
 /** A level in its own scene, seen by the shared camera moved into that level's units. */
 import { Fog, Matrix4, PerspectiveCamera, Scene, Vector3 } from 'three';
+import type { Turn } from './building.js';
 import type { Level, LevelFrame, LevelLook, Mode } from './contract.js';
 import { direction, type Pose } from './route.js';
 
@@ -42,7 +43,8 @@ export class LevelScene {
   readonly camera = new PerspectiveCamera();
   distance = 1;
 
-  constructor(readonly level: Level) {
+  /** `turn`: when the shaders of this level are built. */
+  constructor(readonly level: Level, readonly turn?: Turn) {
     this.scene.add(level.root);
     this.applyLook(level.look);
   }

@@ -108,7 +108,14 @@ function section(rings: Rings, origin: XY, u: XY, half: number, metre: number): 
  * 'outside' means the chosen face stops inside the proposed cut. */
 export function wallFaceFrame(host: HostAnchor, request: FaceRequest, retainedAxis?: XY): WallFrame | 'outside' | null {
   const mesh = host.wallMesh;
-  if (!mesh && (!host.hostOutlines || host.hostOutlines.length > 2 || host.hostOutlines.some(r => r.length !== 4))) return null;
+  // IfcIndexedPolyCurve can close the outline by repeating its first point.
+  // Do not count that point as another corner or use its zero-length edge.
+  if (!mesh && (!host.hostOutlines || host.hostOutlines.length > 2)) return null;
+  const base = mesh?.rings ?? (host.hostOutlines ?? []).map(ring => {
+    const last = ring.at(-1);
+    return last && last[0] === ring[0][0] && last[1] === ring[0][1] ? ring.slice(0, -1) : ring;
+  });
+  if (!mesh && base.some(ring => ring.length !== 4)) return null;
   const native = (v: number) => toNativeLength(host, v);
   const metre = native(1), tiny = NOISE * metre;
   const sill = native(request.Sill ?? 0), height = native(request.Height), half = native(request.Width) / 2;
@@ -117,7 +124,6 @@ export function wallFaceFrame(host: HostAnchor, request: FaceRequest, retainedAx
     throw new Error('Wall face point and normal must be finite');
   }
   const point: XY | undefined = pick && [native(pick.point[0]), native(pick.point[1])];
-  const base = mesh?.rings ?? host.hostOutlines ?? [];
   const levels: Rings[] = [];
   if (mesh?.meshes.length) {
     const inset = Math.min(tiny / 100, height / 4);
@@ -147,7 +153,7 @@ export function wallFaceFrame(host: HostAnchor, request: FaceRequest, retainedAx
   if (!mesh?.meshes.length && Math.abs(u[1]) < 1e-12) {
     if (!point || !mesh || base.every(r => r.length === 4)) return null;
     // Keep the existing section and its diagnostics where host X is unambiguous.
-    if (profileOf(base, metre)?.stretches.every(s => s.parts.length === 1)) return null;
+    if (!pick?.normal && profileOf(base, metre)?.stretches.every(s => s.parts.length === 1)) return null;
   }
   if (!point && request.Offset === undefined) return null;
   const offset = request.Offset === undefined ? dot(point!, u) : native(request.Offset);

@@ -13,7 +13,7 @@ use std::collections::HashSet;
 
 use super::base::{BaseSets, QSet, Quantity};
 use super::collect::is_type_class;
-use super::cow::SharedSetDetachments;
+use super::cow::{attribute_edit, SharedSetDetachments};
 use super::effective::qsets_for;
 use super::extract::{extract_entity, is_unrepresentable_numeric};
 use super::generate::quantity_entity;
@@ -23,7 +23,7 @@ use super::lines::read_slots;
 use super::live_members::{current_line, current_name, set_member_ids};
 use super::overlay::{Op, QuantMut};
 use super::pass::Pass;
-use super::readers::{element_quantity_name, property_ids_in_set};
+use super::readers::{element_quantity_name, has_empty_source_members, property_ids_in_set};
 use super::values::Unwritable;
 
 /// `IfcPhysicalQuantity.Name`, `IfcPhysicalSimpleQuantity.Unit`, and the value of every simple quantity.
@@ -60,6 +60,7 @@ struct SourceSet {
     /// The base gives it, under another name than it has now.
     renamed: bool,
     deleted: bool,
+    empty: bool,
 }
 
 /// `sourceSetsOf`: the quantity sets of the file the element reaches, one entry per record.
@@ -70,13 +71,16 @@ fn source_sets(pass: &Pass<'_, '_>, rels: &[(u32, u32)], sets: &[QSet]) -> Vec<S
             known.rels.push(rel);
             continue;
         }
-        let Some(file_name) = pass.src.line(id).map(|l| element_quantity_name(&l).unwrap_or_default()) else { continue };
+        let Some(line) = pass.src.line(id) else { continue };
+        let file_name = element_quantity_name(&line).unwrap_or_default();
         let Some(name) = current_name(pass, id, element_quantity_name).filter(|n| !n.is_empty()) else { continue };
         let renamed = name != file_name && sets.iter().any(|s| s.source == Some(id));
         // An edit that cannot be written is refused where it is written.
         let ids = if renamed { set_member_ids(pass, id).unwrap_or_default() } else { Vec::new() };
         let members = ids.iter().map(|&m| name_of(current_record(pass, m).as_ref()).to_string()).collect();
-        found.push(SourceSet { id, rels: vec![rel], file_name, name, members, renamed, deleted: false });
+        let slot = ifc_lite_core::slot::IfcElementQuantity::QUANTITIES.index();
+        let empty = has_empty_source_members(&line, "IFCELEMENTQUANTITY", slot) && attribute_edit(pass, id, slot, "Quantities").is_none();
+        found.push(SourceSet { id, rels: vec![rel], file_name, name, members, renamed, deleted: false, empty });
     }
     found
 }
@@ -325,6 +329,9 @@ pub(crate) fn collect_quantity_sets(
             // Nothing says which source this one replaces, so they all go.
             // Only a text they share stays.
             let unpaired: Vec<usize> = same_name.filter(|s| !pairs.contains(&Some(*s))).collect();
+            if set.quantities.is_empty() && unpaired.iter().all(|&s| sources[s].empty) { continue; }
+            let populated = sources.iter().any(|source| source.name == set.name && !source.empty);
+            let unpaired: Vec<_> = unpaired.into_iter().filter(|&s| !populated || !sources[s].empty).collect();
             let mut texts = unpaired.iter().filter(|_| !typed).map(|&s| text_of(sources[s].id)).collect::<Result<Vec<_>, _>>()?;
             texts.dedup();
             let text = if texts.len() == 1 { texts.remove(0) } else { None };
@@ -334,6 +341,7 @@ pub(crate) fn collect_quantity_sets(
             continue;
         };
         let source = &sources[at];
+        if source.empty && !source.deleted && set.quantities.is_empty() { continue; }
         // A set created anew under the name of a deleted one owes the old one no member.
         let plan = if source.deleted {
             None

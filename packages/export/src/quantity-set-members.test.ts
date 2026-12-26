@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { readStepSlots } from './step-argument-parser.js';
 import { StepExporter } from './step-exporter.js';
 import { placeAnchoredQuantityRelations } from './step-quantity-set-sources.js';
 
@@ -330,6 +331,33 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15056 an edited quantity 
         if (walls.includes('#2')) {
           const w2 = reopened.view.getQuantitiesForEntity(2).filter(set => set.name === 'Q');
           expect(w2.map(set => set.quantities.find(q => q.name === 'L')?.value)).toEqual([5, 1]);
+        }
+      });
+
+      it.each([['one wall', '#1'], ['two walls', '#1,#2']] as const)('keeps an empty trailing quantity set after a middle edit (%s)', async (_label, walls) => {
+        const input = model(schema, { walls })
+          .replace(`#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,$,$,(${walls}),#15);`,
+            `#16=IFCQUANTITYLENGTH('Mid','mid l',$,1.,'x');
+#17=IFCELEMENTQUANTITY('${guid(17)}',$,'Q','middle','mid',(#16));
+#26=IFCELEMENTQUANTITY('${guid(26)}',$,'Q','third','tail',());
+#20=IFCRELDEFINESBYPROPERTIES('${guid(20)}',$,$,$,(${walls}),${wrap('#15,#17,#26')});`);
+        const s = await open(input);
+        s.view.setQuantity(1, 'Q', 'Mid', 7, QuantityType.Length);
+        const text = save(s, schema);
+        const records = new Map(text.split('\n').flatMap(line => {
+          const id = /^#\d+(?==)/.exec(line)?.[0];
+          const record = id && readStepSlots(line);
+          return id && record ? [[id, record] as const] : [];
+        }));
+        const refs = (slot: string): readonly string[] => slot.match(/#\d+/g) ?? [];
+        const setsFor = (host: string) => [...records.values()].flatMap(({ type, slots }) =>
+          type === 'IFCRELDEFINESBYPROPERTIES' && refs(slots[4]).includes(host)
+            ? refs(slots[5]).map(id => records.get(id)?.slots) : []);
+        const edited = setsFor('#1');
+        expect(edited.map(slots => slots?.[3])).toEqual(["'first'", "'middle'", "'third'"]);
+        expect(edited[2]?.[5]).toBe('()');
+        if (walls.includes('#2')) {
+          expect(setsFor('#2').map(slots => slots?.[3])).toEqual(["'first'", "'middle'", "'third'"]);
         }
       });
 

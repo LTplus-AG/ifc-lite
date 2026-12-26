@@ -343,15 +343,15 @@ export interface ExportPass {
   // ---- visible-only closure results (assigned after construction) ----
   allowedEntityIds: Set<number> | null;
   hiddenProductIds: ReadonlySet<number> | null;
-
   // ---- the collection passes' output ----
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
   readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; replaces: SourceSetIds; sourceMembers?: SourceMembers; sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its enumeration; set → edited property → each occurrence's source Unit; set → the source set it replaces (#12616)
-  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText>; members?: readonly QuantitySetMember[]; editOf?: QuantityEdits; anchorRelId?: number; anchorBefore?: boolean }>; // set → the source set it replaces (#12656); its members in order, source records among them (#15056)
+  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText>; members?: readonly QuantitySetMember[]; editOf?: QuantityEdits; anchorRelId?: number; anchorBefore?: boolean; preserveEmptySource?: boolean }>; // set → the source set it replaces (#12656); its members in order, source records among them (#15056)
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;
   readonly typeOwnedPsetNamesByEntity: Map<number, Set<string>>;
+  readonly retainedEmptyTypePsets: Map<number, Set<number>>;
   readonly typeOwnedPsetIdsByEntity: Map<number, number[]>;
   readonly rewrittenEntityIds: Set<number>;
   readonly rewrittenEntityLines: Map<number, string>;

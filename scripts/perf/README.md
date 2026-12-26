@@ -9495,6 +9495,12 @@ The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot
 
 **Open:** with the whole layout mounted, most of what is left of one write is its subscribers' selectors, not the copy.
 
+## Model inspector updates during multi-selection (#15259)
+
+The Model inspector subscribed to the entire viewer store. Moving the pointer or setting an absolute camera rotation made it resolve every selected element and render the list again. Subscribing to selection, models, mutation views and their revision removed that work in the mounted panel. Live orbit already uses callbacks outside the store. A click that replaces the selection still has to render the new inspector.
+
+Keep the permission check live. A readable, editable selection belongs to a single model, so the selector can check that model once on each notification. A role or write lock can change without replacing the model or selected IDs. Measure notifications separately from commits to distinguish those checks from rebuilding the list.
+
 ## Let the page respond while writing edited STEP files
 
 After a rename the full writer still visits the source, resolves IFC2X3

@@ -5,7 +5,7 @@ import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { PropertyValueType, QuantityType, yieldToTask } from '@ifc-lite/data';
 import { StepExporter, type StepExportOptions } from './step-exporter.js';
 
-async function model() {
+async function model(extra: string[] = []) {
   const points = Array.from({ length: 8192 }, (_, i) => '#' + (100 + i) + '=IFCCARTESIANPOINT((0.,0.,0.));');
   const text = [
     'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('Test'),'2;1');",
@@ -13,7 +13,7 @@ async function model() {
     "#1=IFCPROJECT('1FNFy8AJeHwwz7wDZHIYIu',$,'Project',$,$,$,$,$,$);",
     "#2=IFCWALL('1FNFy8AJeHwwz7wDZHIYIv',$,'Before',$,$,#4,$,$);",
     '#4=IFCLOCALPLACEMENT($,#5);', '#5=IFCAXIS2PLACEMENT3D(#100,$,$);',
-    ...points, "#9000=IFCWALL('1FNFy8AJeHwwz7wDZHIYIw',$,'Last',$,$,#4,$,$);", 'ENDSEC;', 'END-ISO-10303-21;',
+    ...extra, ...points, "#9000=IFCWALL('1FNFy8AJeHwwz7wDZHIYIw',$,'Last',$,$,#4,$,$);", 'ENDSEC;', 'END-ISO-10303-21;',
   ].join('\n');
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'test');
@@ -89,5 +89,38 @@ it('includes edits up to the entities progress turn and keeps concurrent exports
   for (const saved of pair) {
     expect(saved.stats).toEqual(expected.stats);
     expect(Buffer.compare(saved.content, expected.content)).toBe(0);
+  }
+});
+
+it('runs tasks while a set deletion walks the property relations', async () => {
+  const relations = Array.from({ length: 1024 }, (_, i) =>
+    '#' + (20000 + i) + "=IFCRELDEFINESBYPROPERTIES('1FNFy8AJeHwwz7wD" + String(i).padStart(6, '0') + "',$,$,$,(#2),#10);");
+  const { store, view } = await model(["#10=IFCPROPERTYSET('1FNFy8AJeHwwz7wDZHIYIx',$,'Pset_Empty',$,());", ...relations]);
+  view.deletePropertySet(2, 'Pset_Empty');
+  const exporter = new StepExporter(store, view);
+  const expected = exporter.export(options());
+  const source = store.source;
+  const decode = source.decodeUtf8.bind(source);
+  let task: Promise<void> | undefined;
+  let done = false, readBefore = 0, clock = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock += 20);
+  const read = vi.spyOn(source, 'decodeUtf8').mockImplementation((start, end) => {
+    const text = decode(start, end);
+    if (text.includes('IFCRELDEFINESBYPROPERTIES') && !done) {
+      readBefore++;
+      task ??= yieldToTask().then(() => { done = true; });
+    }
+    return text;
+  });
+  try {
+    const result = await exporter.exportAsync(options());
+    await task;
+    expect(readBefore).toBeGreaterThan(0);
+    expect(readBefore, 'another task ran before all relations were read').toBeLessThan(relations.length / 2);
+    expect(result.stats).toEqual(expected.stats);
+    expect(Buffer.compare(result.content, expected.content)).toBe(0);
+  } finally {
+    read.mockRestore();
+    now.mockRestore();
   }
 });

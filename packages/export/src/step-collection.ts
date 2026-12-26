@@ -36,6 +36,7 @@ import { collectGeoreferencingEntities } from './georef-closure.js';
 import { getSubsetEntityIds } from './subset-roots.js';
 import { buildRelDefinesByPropertiesIndex } from './step-property-set-index.js';
 import { collectPropertyAndQuantitySetMutations } from './step-property-set-collection.js';
+import { emptyPropertySetDeletions } from './step-empty-source-psets.js';
 import { nominateViewBaseQuantitySets } from './step-derived-quantities.js';
 import { type PropertySetContext } from './step-property-set-readers.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
@@ -168,6 +169,12 @@ export function* collectModifications(
       }
       targetMap.get(mutation.entityId)!.add(mutation.psetName);
     }
+    const emptyDeletions = yield* emptyPropertySetDeletions(ctx.propertySetContext(), mutations);
+    for (const [id, names] of emptyDeletions.emptyOnly) {
+      for (const name of names) {
+        if (!changedSets.has(setKey(false, id, name)) && !isLiveSet(false, id, name)) entityPropMutations.get(id)?.delete(name);
+      }
+    }
     const detachedSets: EffectiveChange[] = [];
     collectEffectiveSetChanges(mutationView, effectiveChanges, entityPropMutations, renamedOwners, detachedSets);
     if (options.includeQuantities !== false) nominateViewBaseQuantitySets(mutationView, entityQuantMutations);
@@ -195,7 +202,7 @@ export function* collectModifications(
     yield* collectPropertyAndQuantitySetMutations(
       pass,
       options,
-      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets },
+      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets, emptyDeletions },
       ctx.propertySetContext(),
     );
 

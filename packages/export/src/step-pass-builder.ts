@@ -321,6 +321,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     typeOwnedQuantityIdsByEntity: new Map(),
     addedTypeOwnedQuantityIds: new Map(),
     typeOwnedPsetNamesByEntity: new Map<number, Set<string>>(),
+    retainedEmptyTypePsets: new Map<number, Set<number>>(),
     typeOwnedPsetIdsByEntity: new Map<number, number[]>(),
     rewrittenEntityIds: new Set<number>(),
     rewrittenEntityLines: new Map<number, string>(),

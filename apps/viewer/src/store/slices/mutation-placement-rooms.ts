@@ -80,7 +80,7 @@ export function rotateWithGeneratedRooms(store: ModellingStore, modelId: string,
   const hungBefore = resolveHungDisplayFrame(target.dataStore, target.view, target.editor, expressId);
   const planned = hungBefore ? planHungRotation(target.dataStore, target.view, target.editor, hungBefore, angle) : null;
   if (planned && !planned.ok) {
-    const result: RotateResult = planned;
+    const result: RotateResult & { message?: typeof planned.message } = planned;
     return { result, mutation: null, mutationIds: [] as readonly string[], batch: '', rooms: [] as number[] };
   }
   return withGeneratedRooms(store, modelId, expressId,

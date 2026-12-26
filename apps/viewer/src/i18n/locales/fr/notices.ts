@@ -93,6 +93,7 @@ export const noticesFr = {
   'notices.edit.placementChain': 'Le placement de l’entité n’est pas une simple chaîne IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',
   'notices.edit.rotationChain': 'Le placement de l’entité n’est pas une simple chaîne IfcLocalPlacement → IfcAxis2Placement3D',
   'notices.edit.rotationVertical': 'Rotation autour de Z impossible : la RefDirection du placement est verticale, la rotation ne changerait donc rien',
+  'notices.edit.rotationOverflow': 'Dépassement lors de la rotation du placement : la direction dérivée doit être finie',
   'notices.edit.sharedPlacementMove': 'Cet élément ne peut pas être déplacé seul, car son placement est partagé avec d’autres éléments d’une manière qui ne peut pas être séparée. Rien n’a été modifié.',
   'notices.edit.sharedPlacementRotate': 'Cet élément ne peut pas être pivoté seul, car son placement est partagé avec d’autres éléments d’une manière qui ne peut pas être séparée. Rien n’a été modifié.',
   'notices.edit.sharedPlacementFollowersStayed': { one: '{count} élément placé par rapport à ce placement partagé est resté en place, car il n’appartient pas à cet élément.', many: '{count} éléments placés par rapport à ce placement partagé sont restés en place, car ils n’appartiennent pas à cet élément.', other: '{count} éléments placés par rapport à ce placement partagé sont restés en place, car ils n’appartiennent pas à cet élément.' },

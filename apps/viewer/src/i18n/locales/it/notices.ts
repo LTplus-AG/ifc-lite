@@ -93,6 +93,7 @@ export const noticesIt = {
   'notices.edit.placementChain': 'Il posizionamento dell’entità non è una semplice catena IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',
   'notices.edit.rotationChain': 'Il posizionamento dell’entità non è una semplice catena IfcLocalPlacement → IfcAxis2Placement3D',
   'notices.edit.rotationVertical': 'Impossibile ruotare attorno a Z: la RefDirection del posizionamento è verticale, quindi la rotazione non cambierebbe nulla',
+  'notices.edit.rotationOverflow': 'Overflow nella rotazione del posizionamento: la direzione derivata deve essere finita',
   'notices.edit.sharedPlacementMove': 'Questo elemento non può essere spostato da solo perché il suo posizionamento è condiviso con altri elementi in modo non separabile. Non è stato modificato nulla.',
   'notices.edit.sharedPlacementRotate': 'Questo elemento non può essere ruotato da solo perché il suo posizionamento è condiviso con altri elementi in modo non separabile. Non è stato modificato nulla.',
   'notices.edit.sharedPlacementFollowersStayed': { one: '{count} elemento posizionato rispetto a questo posizionamento condiviso è rimasto fermo perché non appartiene a questo elemento.', many: '{count} elementi posizionati rispetto a questo posizionamento condiviso sono rimasti fermi perché non appartengono a questo elemento.', other: '{count} elementi posizionati rispetto a questo posizionamento condiviso sono rimasti fermi perché non appartengono a questo elemento.' },

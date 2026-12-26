@@ -92,6 +92,7 @@ export const noticesEn = {
   'notices.edit.placementChain': 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint chain',
   'notices.edit.rotationChain': 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D chain',
   'notices.edit.rotationVertical': "Cannot rotate about Z: the placement's RefDirection is vertical, so the turn would not change the placement",
+  'notices.edit.rotationOverflow': 'Placement rotation overflow: derived direction must be finite',
   'notices.edit.sharedPlacementMove': 'This element cannot be moved on its own because its placement is shared with other elements in a way that cannot be separated. Nothing was changed.',
   'notices.edit.sharedPlacementRotate': 'This element cannot be rotated on its own because its placement is shared with other elements in a way that cannot be separated. Nothing was changed.',
   'notices.edit.sharedPlacementFollowersStayed': { one: '{count} element placed relative to this shared placement stayed in place because it does not belong to this element.', other: '{count} elements placed relative to this shared placement stayed in place because they do not belong to this element.' },

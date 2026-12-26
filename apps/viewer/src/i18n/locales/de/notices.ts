@@ -93,6 +93,7 @@ export const noticesDe = {
   'notices.edit.placementChain': 'Die Platzierung der Entität ist keine einfache Kette IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',
   'notices.edit.rotationChain': 'Die Platzierung der Entität ist keine einfache Kette IfcLocalPlacement → IfcAxis2Placement3D',
   'notices.edit.rotationVertical': 'Drehung um Z nicht möglich: Die RefDirection der Platzierung ist senkrecht, daher würde die Drehung nichts ändern',
+  'notices.edit.rotationOverflow': 'Überlauf bei der Platzierungsdrehung: Die abgeleitete Richtung muss endlich sein',
   'notices.edit.sharedPlacementMove': 'Dieses Bauteil kann nicht allein verschoben werden, da seine Platzierung mit anderen Bauteilen geteilt wird und nicht getrennt werden kann. Es wurde nichts geändert.',
   'notices.edit.sharedPlacementRotate': 'Dieses Bauteil kann nicht allein gedreht werden, da seine Platzierung mit anderen Bauteilen geteilt wird und nicht getrennt werden kann. Es wurde nichts geändert.',
   'notices.edit.sharedPlacementFollowersStayed': { one: '{count} Bauteil mit relativer Platzierung an dieser geteilten Platzierung blieb an seinem Platz, da es nicht zu diesem Bauteil gehört.', other: '{count} Bauteile mit relativer Platzierung an dieser geteilten Platzierung blieben an ihrem Platz, da sie nicht zu diesem Bauteil gehören.' },

@@ -63,7 +63,8 @@ export function notifyLeftBehindFollowers(leftBehind: readonly number[] | undefi
 }
 
 /** Turn internal shared-placement and 2D-placement refusals into localized user notices, keeping record ids in the console. */
-export function formatPlacementRefusal(kind: 'move' | 'rotate', raw: { reason: string }): Refused {
+export function formatPlacementRefusal(kind: 'move' | 'rotate', raw: { reason: string; message?: Refused['message'] }): Refused {
+  if (raw.message) return refused(raw);
   if (raw.reason.startsWith(SHARED_LP_PREFIX)) {
     console.warn(`[placement] ${raw.reason}`);
     return refused({
@@ -160,12 +161,7 @@ export function rotateStepEntity(
     if (deltaYaw === 0) return { ok: true, newYawZ: state.yawZ };
   }
   const planned = hungBefore ? planHungRotation(target.dataStore, target.view, target.editor, hungBefore, deltaYaw) : null;
-  if (planned && !planned.ok) {
-    if (planned.reason.startsWith('Cannot rotate about Z:')) {
-      return refused({ reason: planned.reason, message: { labelKey: 'notices.edit.rotationVertical' } });
-    }
-    return formatPlacementRefusal('rotate', planned);
-  }
+  if (planned && !planned.ok) return refused(planned);
   const origUp = moveInModelAxes(get(), modelId, expressId, [0, 0, 1], true)[1];
   const batch = newMutationBatchId();
   const committed = recordResolvedModellingCommit(store, target, (editor, dataStore) =>

@@ -16,6 +16,7 @@
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import { firstProjAxis } from '@ifc-lite/data';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { refusal, type Refusal } from '@/lib/refusal';
 // Keep imports narrow so parent-axes stays off the heavy placement-edit bundle.
 import { readPlacementAttributes } from '../../../../../packages/create/src/in-store/edit/placement-read.js';
 import { asExpressIdRef } from '../../../../../packages/create/src/in-store/edit/placement-reference.js';
@@ -93,9 +94,11 @@ function composeFrames(parent: LocalFrame3, child: LocalFrame3): LocalFrame3 | n
 }
 
 function readSourceAttributes(dataStore: IfcDataStore, expressId: number): unknown[] | null {
-  if (!dataStore.source || !dataStore.entityIndex?.byId) return null;
+  if (!dataStore.source) return null;
   // @raw-entity-enumeration-ok point lookup of entity's original pre-split placement in the immutable source file
-  const ref = dataStore.entityIndex.byId.get(expressId) ?? dataStore.deferredEntityIndex?.get(expressId);
+  const byId = dataStore.entityIndex?.byId;
+  if (!byId) return null;
+  const ref = byId.get(expressId) ?? dataStore.deferredEntityIndex?.get(expressId);
   if (!ref) return null;
   return new EntityExtractor(dataStore.source).extractEntity(ref)?.attributes ?? null;
 }
@@ -283,7 +286,7 @@ export function resolveHungRotationRef(
 
 export type HungRotationPlan =
   | { readonly ok: true; readonly localRef: [number, number, number]; readonly newDisplayYaw: number }
-  | { readonly ok: false; readonly reason: string };
+  | ({ readonly ok: false } & Refusal);
 
 /**
  * Plan a rotation by `deltaYaw` about `hung.origParentLp`'s Z axis and convert
@@ -302,10 +305,7 @@ export function planHungRotation(
   const origInPlane = Math.hypot(origRef[0], origRef[1]);
   const origNorm = Math.hypot(origRef[0], origRef[1], origRef[2]);
   if (origInPlane <= 1e-9 * origNorm) {
-    return {
-      ok: false,
-      reason: 'Cannot rotate about Z: the placement\'s RefDirection is vertical, so the turn would not change the placement',
-    };
+    return { ok: false, ...refusal('notices.edit.rotationVertical') };
   }
   const newDisplayYaw = Math.atan2(origRef[1], origRef[0]) + deltaYaw;
   const newOrigRef: [number, number, number] = [
@@ -314,18 +314,16 @@ export function planHungRotation(
     origRef[2],
   ];
   if (!Number.isFinite(newDisplayYaw) || !newOrigRef.every(Number.isFinite)) {
-    return { ok: false, reason: 'Placement rotation overflow: derived direction must be finite' };
+    return { ok: false, ...refusal('notices.edit.rotationOverflow') };
   }
   const localRef = directionInLocalFrame(hung.parentFrame, newOrigRef);
   if (!localRef.every(Number.isFinite)) {
-    return { ok: false, reason: 'Placement rotation overflow: derived direction must be finite' };
+    return { ok: false, ...refusal('notices.edit.rotationOverflow') };
   }
   const localNorm = Math.hypot(localRef[0], localRef[1], localRef[2]);
   if (Math.hypot(localRef[0], localRef[1]) <= 1e-9 * localNorm) {
-    return {
-      ok: false,
-      reason: `Cannot split shared IfcLocalPlacement #${hung.curParent}: rotated direction is parallel to the owner's tilted axis`,
-    };
+    console.warn(`[placement] Cannot split shared IfcLocalPlacement #${hung.curParent}: rotated direction is parallel to the owner's tilted axis`);
+    return { ok: false, ...refusal('notices.edit.sharedPlacementRotate') };
   }
   return { ok: true, localRef, newDisplayYaw };
 }

@@ -15,9 +15,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { stepString, type IfcAttributeValue } from '@ifc-lite/data';
+import { PropertyValueType, stepString, type IfcAttributeValue } from '@ifc-lite/data';
 import { decodeIfcString } from '@ifc-lite/encoding';
-import { getSchemaRegistryForVersion, StepTokenizer } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { getSchemaRegistryForVersion, IfcParser, StepTokenizer } from '@ifc-lite/parser';
+import { StepExporter } from './step-exporter.js';
 import { getRealTypedSlots, serializeAttributeSlot } from './attribute-real-slots.js';
 import { getStringTypedSlots } from './attribute-slot-types.js';
 import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
@@ -281,6 +283,10 @@ describe('#15350 PR 2: declared text, reference, and object guards', () => {
         .toBe('IFCPROPERTYSETDEFINITIONSET((#12,#22))');
       expect(serializePositionalOverride('IfcRelDefinesByProperties', 5, ['IFCPROPERTYSETDEFINITIONSET', ['#12', '#22']], '#10', new Set(), version, undefined, undefined, (_v, r) => warns.push(r ?? '')))
         .toBe('IFCPROPERTYSETDEFINITIONSET((#12,#22))');
+      expect(serializeAttributeSlot('IfcRelDefinesByProperties', 5, ['#012', '#22'], version, undefined, undefined, (_n, r) => warns.push(r)))
+        .toBe('(#12,#22)');
+      expect(serializePositionalOverride('IfcRelDefinesByProperties', 5, ['#12', '#22'], '#10', new Set(), version, undefined, undefined, (_v, r) => warns.push(r ?? '')))
+        .toBe('(#12,#22)');
       expect(warns).toEqual([]);
     }
     // Scalar payload for an aggregate SELECT member refuses instead of falling through
@@ -494,4 +500,59 @@ describe('#15350 PR 2: declared text, reference, and object guards', () => {
     expect(totalAttrs).toBeGreaterThan(95_000);
     expect(refusals).toEqual([]);
   }, 30_000);
+
+  it('reports refused HasProperties on consumed regenerated sets once, ordered before source warnings, and stays quiet on deletion-only (#15350)', async () => {
+    const src = [
+      'ISO-10303-21;',
+      'HEADER;',
+      "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+      "FILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+      "FILE_SCHEMA(('IFC4'));",
+      'ENDSEC;',
+      'DATA;',
+      "#1=IFCPROJECT('0aaaaaaaaaaaaaaaaaaaaa',$,'P',$,$,$,$,$,$);",
+      "#10=IFCWALL('0bbbbbbbbbbbbbbbbbbbbb',$,'W1',$,$,$,$,$,.NOTDEFINED.);",
+      "#11=IFCWALL('0ccccccccccccccccccccc',$,'W2',$,$,$,$,$,.NOTDEFINED.);",
+      "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('ok'),$);",
+      "#30=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('old'),$);",
+      "#34=IFCPROPERTYSET('0ddddddddddddddddddddd',$,'Pset_Shared',$,(#30));",
+      "#35=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#10,#11),#34);",
+      'ENDSEC;',
+      'END-ISO-10303-21;',
+    ].join('\n');
+    const parse = async () => new IfcParser().parseColumnar(new TextEncoder().encode(src).buffer, { disableWorkerScan: true });
+
+    // 1. Both owners regenerate #34 (consumed/withheld) while normal source #21 also has a refused edit:
+    //    #34 warns ONCE (deduplicated across owners) and appears BEFORE #21's source warning.
+    const both = await parse();
+    const bothView = new MutablePropertyView(null, 'm');
+    bothView.setPositionalAttribute(34, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+    bothView.setPositionalAttribute(21, 0, { typed: { type: 'IFC;BAD', value: 1 } });
+    bothView.setProperty(10, 'Pset_Shared', 'Note', 'w1', PropertyValueType.String);
+    bothView.setProperty(11, 'Pset_Shared', 'Note', 'w2', PropertyValueType.String);
+    const bothRes = new StepExporter(both, bothView).export({ schema: 'IFC4', applyMutations: true });
+    expect(bothRes.stats.warnings).toEqual([
+      'entity #34: attribute HasProperties not written - expected a STEP reference list',
+      'entity #21: attribute Name not written - expected a STEP text value',
+    ]);
+
+    // 2. Split shared set (only #10 edits; #11 keeps original #34): #34 survives in source pass, no duplicate warning.
+    const split = await parse();
+    const splitView = new MutablePropertyView(null, 'm');
+    splitView.setPositionalAttribute(34, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+    splitView.setProperty(10, 'Pset_Shared', 'Note', 'w1', PropertyValueType.String);
+    const splitRes = new StepExporter(split, splitView).export({ schema: 'IFC4', applyMutations: true });
+    expect(splitRes.stats.warnings).toEqual([
+      'entity #34: attribute HasProperties not written - expected a STEP reference list',
+    ]);
+
+    // 3. Deletion-only stays quiet.
+    const del = await parse();
+    const delView = new MutablePropertyView(null, 'm');
+    delView.setPositionalAttribute(34, 4, { typed: { type: 'IFC;BAD', value: 1 } });
+    delView.deletePropertySet(10, 'Pset_Shared');
+    delView.deletePropertySet(11, 'Pset_Shared');
+    const delRes = new StepExporter(del, delView).export({ schema: 'IFC4', applyMutations: true });
+    expect(delRes.stats.warnings).toEqual([]);
+  });
 });

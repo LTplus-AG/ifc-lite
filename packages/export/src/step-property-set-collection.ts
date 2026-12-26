@@ -22,6 +22,7 @@ import { overlayPropertyBase } from './step-overlay-property-base.js'; import { 
 import { collectRenameSources, memberReuseDestination } from './step-renamed-members.js';
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
+import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
 export interface PropertyMutationGroups {
@@ -73,6 +74,7 @@ export function collectPropertyAndQuantitySetMutations(
   // left on it; see `step-pset-copy-on-write.ts` (#5794).
   const detachments = new SharedSetDetachments();
   const relDefinesByEntity = collectDetachedSets(pass, ctx, options, groups, detachments);
+  const regeneratedSourceSetIds = new Set<number>();
   const complexBudget = ComplexPropertyBudget.forInput(ctx.dataStore.source?.length ?? 0);
   // Collect modified property sets and find original psets to skip
   for (const [entityId, psetNames] of entityPropMutations) {
@@ -194,6 +196,7 @@ export function collectPropertyAndQuantitySetMutations(
     for (const [sourceName, psetId, relId] of sourceSetOffers) {
       const psetName = destination(sourceName);
       if (!psetName || !regeneratedPsetNames.has(psetName)) continue;
+      if (pass.willBeEmitted(entityId)) regeneratedSourceSetIds.add(psetId);
       const noted = noteSourceSet(replaces, psetName, psetId, relId);
       if (noted === 'first') {
         if (!renames?.renamedDestinations.has(psetName) && memberDestination(sourceName) === psetName) {
@@ -324,6 +327,63 @@ export function collectPropertyAndQuantitySetMutations(
   for (const { sourceSets } of pass.newQuantitySets) {
     for (const source of sourceSets ?? []) {
       for (const id of source?.members ?? []) pass.skipPropertySetIds.delete(id);
+    }
+  }
+  warnRefusedRegeneratedHasProperties(pass, options, ctx, mutationView, regeneratedSourceSetIds);
+}
+
+const HAS_PROPERTIES_SLOT = 4;
+
+/** Report a refused `HasProperties` edit on a source set consumed by regeneration (#15350). */
+function warnRefusedRegeneratedHasProperties(
+  pass: ExportPass,
+  options: StepExportOptions,
+  ctx: PropertySetContext,
+  mutationView: MutablePropertyView,
+  candidates: ReadonlySet<number>,
+): void {
+  if (candidates.size === 0) return;
+  const byId = ctx.dataStore.entityIndex.byId;
+  const ordered = [...candidates]
+    .filter((setId) => (pass.isOverlayCreated(setId)
+      ? pass.skipPropertySetIds.has(setId)
+      : (options.deltaOnly === true || pass.skipPropertySetIds.has(setId))))
+    .sort((a, b) => {
+      const refA = byId.get(a);
+      const refB = byId.get(b);
+      if (refA && refB) return refA.byteOffset - refB.byteOffset || a - b;
+      if (refA) return -1;
+      if (refB) return 1;
+      return a - b;
+    });
+  if (ordered.length === 0) return;
+  const emptyReal = new Set<number>();
+  for (const setId of ordered) {
+    const namedHasProps = typeof mutationView.getAttributeMutationsForEntity === 'function'
+      ? mutationView.getAttributeMutationsForEntity(setId).find(({ name }) => name === 'HasProperties')
+      : undefined;
+    if (namedHasProps !== undefined) {
+      let reason: string | undefined;
+      const serialized = serializeNamedAttribute(
+        'IfcPropertySet', HAS_PROPERTIES_SLOT, namedHasProps.value, '()', emptyReal,
+        pass.sourceSchema, undefined, pass.countSchema, (r) => { reason = r; },
+      );
+      if (serialized === null && reason) {
+        pass.warnings.push(`entity #${setId}: attribute HasProperties not written - ${reason}`);
+      }
+    }
+    const pos = typeof mutationView.getPositionalMutationsForEntity === 'function'
+      ? mutationView.getPositionalMutationsForEntity(setId)
+      : null;
+    if (pos?.has(HAS_PROPERTIES_SLOT)) {
+      let rejected: { value: unknown; reason?: string } | undefined;
+      const serialized = serializePositionalOverride(
+        'IfcPropertySet', HAS_PROPERTIES_SLOT, pos.get(HAS_PROPERTIES_SLOT)!, '()', emptyReal,
+        pass.sourceSchema, undefined, pass.countSchema, (bad, reason) => { rejected = { value: bad, reason }; },
+      );
+      if (serialized === null && rejected?.reason) {
+        pass.warnings.push(`entity #${setId}: attribute HasProperties not written - ${rejected.reason}`);
+      }
     }
   }
 }

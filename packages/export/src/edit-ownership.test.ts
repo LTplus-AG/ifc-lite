@@ -192,7 +192,7 @@ it('#13360 review round 4 finding 3 aligns effectiveCreatedRecord with StepExpor
   expect(effectiveReferencers(store, view)(colour)).toContain(shading);
 
   const other = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
-  const broken = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  const broken = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], 'x', { real: Number.NaN }]).expressId;
   editor.setPositionalAttribute(broken, 2, 'kept');
   editor.setAttribute(broken, 'Name', `#${other}`);
   expect(() => effectiveCreatedRecord(view, broken, store.schemaVersion)).toThrow();
@@ -214,14 +214,14 @@ it('#13360 code review round 6 finding 1 scans positional and named overrides on
   const labelTarget = editor.addEntity('IfcColourRgb', [null, 0, 0, 1]).expressId;
   const unrelated = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
 
-  const brokenPos = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  const brokenPos = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], 'x', { real: Number.NaN }]).expressId;
   editor.setPositionalAttribute(brokenPos, 1, [`#${posTarget}`]);
   expect(() => effectiveCreatedRecord(view, brokenPos, store.schemaVersion)).toThrow();
   expect(view.getAttributeOverrideReferenceCandidates(posTarget)).toContain(brokenPos);
   expect(effectiveReferencers(store, view)(posTarget)).toContain(brokenPos);
   expect(effectiveReferencers(store, view)(unrelated)).not.toContain(brokenPos);
 
-  const brokenNamed = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  const brokenNamed = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], 'x', { real: Number.NaN }]).expressId;
   editor.setAttribute(brokenNamed, 'Item', `#${namedTarget}`);
   editor.setAttribute(brokenNamed, 'Name', `#${labelTarget}`);
   expect(() => effectiveCreatedRecord(view, brokenNamed, store.schemaVersion)).toThrow();
@@ -229,14 +229,14 @@ it('#13360 code review round 6 finding 1 scans positional and named overrides on
   expect(effectiveReferencers(store, view)(namedTarget)).toContain(brokenNamed);
   expect(effectiveReferencers(store, view)(labelTarget)).not.toContain(brokenNamed);
 
-  const brokenUndecided = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  const brokenUndecided = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], 'x', { real: Number.NaN }]).expressId;
   editor.setPositionalAttribute(brokenUndecided, 0, [Number.NaN]);
   editor.setAttribute(brokenUndecided, 'Name', `#${unrelated}`);
   expect(() => effectiveCreatedRecord(view, brokenUndecided, store.schemaVersion)).toThrow();
   expect(view.getAttributeOverrideReferenceCandidates(unrelated)).toContain(brokenUndecided);
   expect(effectiveReferencers(store, view)(unrelated)).not.toContain(brokenUndecided);
 
-  const brokenPartial = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  const brokenPartial = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], 'x', { real: Number.NaN }]).expressId;
   editor.setPositionalAttribute(brokenPartial, 1, [`#${posTarget}`]);
   editor.setAttribute(brokenPartial, 'Name', 'kept');
   const partialView = Object.assign(Object.create(Object.getPrototypeOf(view)), view, {
@@ -255,19 +255,19 @@ it('#13360 code review round 7 finding 4 scopes undecided fallback to failing ov
   const posTarget = editor.addEntity('IfcSurfaceStyle', ['Pos', '.BOTH.', [`#${colour}`]]).expressId;
   const unrelated = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
 
-  const e1 = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
-  editor.setPositionalAttribute(e1, 0, [Number.NaN]);
+  const e1 = editor.addEntity('IfcWall', ['g1', null, null, null, null, null, null, null, { real: Number.NaN }]).expressId;
+  editor.setPositionalAttribute(e1, 8, [Number.NaN]);
   editor.setAttribute(e1, 'Name', `#${unrelated}`);
   expect(effectiveReferencers(store, view)(unrelated)).not.toContain(e1);
 
-  const e2 = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
-  editor.setPositionalAttribute(e2, 0, [`#${posTarget}`, Number.NaN]);
+  const e2 = editor.addEntity('IfcWall', ['g2', null, null, null, null, null, null, null, { real: Number.NaN }]).expressId;
+  editor.setPositionalAttribute(e2, 8, [`#${posTarget}`, Number.NaN]);
   editor.setAttribute(e2, 'Name', `#${unrelated}`);
   expect(effectiveReferencers(store, view)(posTarget)).toContain(e2);
   expect(effectiveReferencers(store, view)(unrelated)).not.toContain(e2);
 
-  const e3 = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
-  editor.setPositionalAttribute(e3, 0, [`#0${posTarget}`, Number.NaN]);
+  const e3 = editor.addEntity('IfcWall', ['g3', null, null, null, null, null, null, null, { real: Number.NaN }]).expressId;
+  editor.setPositionalAttribute(e3, 8, [`#0${posTarget}`, Number.NaN]);
   editor.setAttribute(e3, 'Name', `#${unrelated}`);
   expect(effectiveReferencers(store, view)(posTarget)).toContain(e3);
   expect(effectiveReferencers(store, view)(unrelated)).not.toContain(e3);
@@ -283,18 +283,18 @@ it('#13360 code review round 7 finding 5 skips overridden authored slots in fall
   const namedTarget = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
   const unrelated = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
 
-  const posReplaced = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  const posReplaced = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], 'x', { real: Number.NaN }]).expressId;
   editor.setPositionalAttribute(posReplaced, 1, [`#${posTarget}`]);
   expect(() => effectiveCreatedRecord(view, posReplaced, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(colour)).not.toContain(posReplaced);
   expect(effectiveReferencers(store, view)(posTarget)).toContain(posReplaced);
 
-  const posCleared = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
+  const posCleared = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], 'x', { real: Number.NaN }]).expressId;
   editor.setPositionalAttribute(posCleared, 1, null);
   expect(() => effectiveCreatedRecord(view, posCleared, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(colour)).not.toContain(posCleared);
 
-  const namedCleared = editor.addEntity('IfcStyledItem', [`#${namedTarget}`, [`#${colour}`], '.0.']).expressId;
+  const namedCleared = editor.addEntity('IfcStyledItem', [`#${namedTarget}`, [`#${colour}`], 'x', { real: Number.NaN }]).expressId;
   editor.setAttribute(namedCleared, 'Item', '$');
   expect(() => effectiveCreatedRecord(view, namedCleared, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(namedTarget)).not.toContain(namedCleared);
@@ -312,9 +312,8 @@ it('#13360 code review round 8 finding 1 keeps authored refs when a positional o
   const view = new MutablePropertyView(null, 'm');
   const editor = new StoreEditor(store, view);
   const rep = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
-  const style = editor.addEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
-  const item = editor.addEntity('IfcStyledItem', [`#${rep}`, [`#${style}`], null]).expressId;
-  editor.setPositionalAttribute(item, 0, [Number.NaN]);
+  const item = editor.addEntity('IfcSurfaceStyleShading', [`#${rep}`, 0.5]).expressId;
+  editor.setPositionalAttribute(item, 1, [Number.NaN]);
   expect(() => effectiveCreatedRecord(view, item, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(rep)).toContain(item);
 });
@@ -327,22 +326,24 @@ it('#13360 code review round 8 finding 3 serializes fallback overrides against t
   const target = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
   const style = editor.addEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
 
+  // Scalar reference slots (Item, SurfaceColour) normalize `#target` as a reference rather than
+  // quoting it from a stale non-reference authored token (#15350).
   const clean = editor.addEntity('IfcStyledItem', ['abc', [`#${style}`], null]).expressId;
   editor.setAttribute(clean, 'Item', `#${target}`);
-  expect(effectiveCreatedRecord(view, clean, store.schemaVersion)?.text).toContain(`'#${target}'`);
-  expect(effectiveReferencers(store, view)(target)).not.toContain(clean);
+  expect(effectiveCreatedRecord(view, clean, store.schemaVersion)?.text).toContain(`#${target},(#${style})`);
+  expect(effectiveReferencers(store, view)(target)).toContain(clean);
 
-  const broken = editor.addEntity('IfcStyledItem', ['abc', [`#${style}`], '.0.']).expressId;
+  const broken = editor.addEntity('IfcStyledItem', ['abc', [`#${style}`], 'x', { real: Number.NaN }]).expressId;
   editor.setAttribute(broken, 'Item', `#${target}`);
   expect(() => effectiveCreatedRecord(view, broken, store.schemaVersion)).toThrow();
   expect(view.getAttributeOverrideReferenceCandidates(target)).toContain(broken);
-  expect(effectiveReferencers(store, view)(target)).not.toContain(broken);
+  expect(effectiveReferencers(store, view)(target)).toContain(broken);
 
   const retyped = editor.addEntity('IfcSurfaceStyleShading', ['abc', [Number.NaN]]).expressId;
   editor.setEntityType(retyped, 'IfcSurfaceStyleRendering');
   editor.setAttribute(retyped, 'SurfaceColour', `#${target}`);
   expect(() => effectiveCreatedRecord(view, retyped, store.schemaVersion)).toThrow();
-  expect(effectiveReferencers(store, view)(target)).not.toContain(retyped);
+  expect(effectiveReferencers(store, view)(target)).toContain(retyped);
 });
 
 it('#13360 code review round 8 finding 5 scans object-valued failing overrides for target ids', async () => {
@@ -354,21 +355,21 @@ it('#13360 code review round 8 finding 5 scans object-valued failing overrides f
   const target = editor.addEntity('IfcSurfaceStyle', ['Pos', '.BOTH.', [`#${colour}`]]).expressId;
   const unrelated = editor.addEntity('IfcColourRgb', [null, 0, 1, 0]).expressId;
 
-  const viaOverride = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
-  editor.setPositionalAttribute(viaOverride, 0, { typed: { type: 'IfcLengthMeasure', value: `#${target}` } });
+  const viaOverride = editor.addEntity('IfcPropertySingleValue', ['P', null, null, null, { real: Number.NaN }]).expressId;
+  editor.setPositionalAttribute(viaOverride, 2, { typed: { type: 'IfcLengthMeasure', value: `#${target}` } });
   editor.setAttribute(viaOverride, 'Name', `#${target}`);
   expect(() => effectiveCreatedRecord(view, viaOverride, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(target)).toContain(viaOverride);
   expect(effectiveReferencers(store, view)(unrelated)).not.toContain(viaOverride);
 
-  const viaAuthored = editor.addEntity('IfcStyledItem', [null, [`#${target}`], '.0.']).expressId;
-  editor.setPositionalAttribute(viaAuthored, 1, null);
-  editor.setPositionalAttribute(viaAuthored, 0, { typed: { type: 'IfcLengthMeasure', value: `#${target}` } });
+  const viaAuthored = editor.addEntity('IfcPropertySingleValue', ['P', null, null, `#${target}`, { real: Number.NaN }]).expressId;
+  editor.setPositionalAttribute(viaAuthored, 3, null);
+  editor.setPositionalAttribute(viaAuthored, 2, { typed: { type: 'IfcLengthMeasure', value: `#${target}` } });
   expect(() => effectiveCreatedRecord(view, viaAuthored, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(target)).toContain(viaAuthored);
 
-  const noRefObject = editor.addEntity('IfcStyledItem', [null, [`#${colour}`], '.0.']).expressId;
-  editor.setPositionalAttribute(noRefObject, 0, { real: Number.NaN });
+  const noRefObject = editor.addEntity('IfcPropertySingleValue', ['P', null, null, null, { real: Number.NaN }]).expressId;
+  editor.setPositionalAttribute(noRefObject, 2, { real: Number.NaN });
   editor.setAttribute(noRefObject, 'Name', `#${unrelated}`);
   expect(() => effectiveCreatedRecord(view, noRefObject, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(unrelated)).not.toContain(noRefObject);
@@ -389,18 +390,18 @@ it('#13360 code review round 9 finding 1 derives fallback retyped tokens via ret
   const clean = editor.addEntity('IfcPropertySingleValue', ['P', null, null, 'abc']).expressId;
   editor.setEntityType(clean, 'IfcQuantityNumber');
   editor.setAttribute(clean, 'Unit', `#${target}`);
-  expect(effectiveCreatedRecord(view, clean, store.schemaVersion)?.text).toContain(`,$,#${target},'abc'`);
+  expect(effectiveCreatedRecord(view, clean, store.schemaVersion)?.text).toContain(`,$,#${target},$`);
   expect(effectiveReferencers(store, view)(target)).toContain(clean);
 
-  // Unscannable twin: positional slot 2 is '$', while by-name Unit (source slot 3) is quoted 'abc'.
-  const broken = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', null, 'abc']).expressId;
+  // Unscannable twin: positional slot 2 is '$', while by-name Unit (source slot 3) is refused to '$'.
+  const broken = editor.addEntity('IfcPropertySingleValue', ['P', null, null, 'abc', { real: Number.NaN }]).expressId;
   editor.setEntityType(broken, 'IfcQuantityNumber');
   editor.setAttribute(broken, 'Unit', `#${target}`);
   expect(() => effectiveCreatedRecord(view, broken, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(target)).toContain(broken);
 
   // Authored-slot scan must also follow exporter positional tokens when target class is unknown in schema.
-  const authoredPos = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', `#${posRef}`, `#${byNameRef}`]).expressId;
+  const authoredPos = editor.addEntity('IfcPropertySingleValue', ['P', null, `#${posRef}`, `#${byNameRef}`, { real: Number.NaN }]).expressId;
   editor.setEntityType(authoredPos, 'IfcQuantityNumber');
   editor.setAttribute(authoredPos, 'Unit', '$');
   expect(() => effectiveCreatedRecord(view, authoredPos, store.schemaVersion)).toThrow();
@@ -416,14 +417,14 @@ it('#13360 code review round 9 finding 2 checks named override when same-slot po
   const target = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
   const style = editor.addEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
 
-  const item = editor.addEntity('IfcStyledItem', [null, [`#${style}`], '.0.']).expressId;
+  const item = editor.addEntity('IfcStyledItem', [null, [`#${style}`], 'x', { real: Number.NaN }]).expressId;
   editor.setAttribute(item, 'Item', `#${target}`);
   editor.setPositionalAttribute(item, 0, { real: Number.NaN });
   expect(() => effectiveCreatedRecord(view, item, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(target)).toContain(item);
 
   // When the positional override serializes cleanly, it still shadows the named override on the same slot.
-  const cleared = editor.addEntity('IfcStyledItem', [null, [`#${style}`], '.0.']).expressId;
+  const cleared = editor.addEntity('IfcStyledItem', [null, [`#${style}`], 'x', { real: Number.NaN }]).expressId;
   editor.setAttribute(cleared, 'Item', `#${target}`);
   editor.setPositionalAttribute(cleared, 0, null);
   expect(() => effectiveCreatedRecord(view, cleared, store.schemaVersion)).toThrow();
@@ -437,19 +438,19 @@ it('#13360 review 4906227011 ignores out-of-range positional overrides in fallba
   const editor = new StoreEditor(store, view);
   const style = editor.addEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
 
-  const item = editor.addEntity('IfcStyledItem', [null, [`#${style}`], '.0.']).expressId;
+  const item = editor.addEntity('IfcStyledItem', [null, [`#${style}`], 'x', { real: Number.NaN }]).expressId;
   editor.setPositionalAttribute(item, 99, ['#42']);
   expect(() => effectiveCreatedRecord(view, item, store.schemaVersion)).toThrow();
   expect(view.getAttributeOverrideReferenceCandidates(42)).toContain(item);
   expect(effectiveReferencers(store, view)(42)).not.toContain(item);
 
-  const wall1 = editor.addEntity('IfcWall', ['guid1', null, '.0.']).expressId;
+  const wall1 = editor.addEntity('IfcWall', ['guid1', null, null, null, null, null, null, null, { real: Number.NaN }]).expressId;
   editor.setPositionalAttribute(wall1, 99, ['#42']);
   expect(() => effectiveCreatedRecord(view, wall1, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(42)).not.toContain(wall1);
 
   // IfcWall has declared arity 9: slot 6 pads and counts, while slot 9 stays out of range.
-  const wall2 = editor.addEntity('IfcWall', ['guid2', null, '.0.']).expressId;
+  const wall2 = editor.addEntity('IfcWall', ['guid2', null, null, null, null, null, null, null, { real: Number.NaN }]).expressId;
   editor.setPositionalAttribute(wall2, 6, '#42');
   editor.setPositionalAttribute(wall2, 9, ['#43']);
   expect(() => effectiveCreatedRecord(view, wall2, store.schemaVersion)).toThrow();
@@ -470,25 +471,28 @@ it('#13360 mutant M11 re-lays out schema-resolved retyped tokens via retypeArgTo
   // In IFC4, IfcPropertySingleValue [Name, Description, NominalValue, Unit] retyped to
   // IfcQuantityLength [Name, Description, Unit, LengthValue, Formula] drops NominalValue
   // (slot 2) and moves Unit (slot 3 -> slot 2).
-  const droppedAndMoved = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', `#${droppedRef}`, `#${unitRef}`]).expressId;
+  const droppedAndMoved = editor.addEntity('IfcPropertySingleValue', ['P', null, `#${droppedRef}`, `#${unitRef}`]).expressId;
   editor.setEntityType(droppedAndMoved, 'IfcQuantityLength');
+  editor.setPositionalAttribute(droppedAndMoved, 3, { real: Number.NaN });
   editor.setAttribute(droppedAndMoved, 'Formula', 'x');
   expect(() => effectiveCreatedRecord(view, droppedAndMoved, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(droppedRef)).not.toContain(droppedAndMoved);
   expect(effectiveReferencers(store, view)(unitRef)).toContain(droppedAndMoved);
 
-  const clearedMoved = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', `#${droppedRef}`, `#${unitRef}`]).expressId;
+  const clearedMoved = editor.addEntity('IfcPropertySingleValue', ['P', null, `#${droppedRef}`, `#${unitRef}`]).expressId;
   editor.setEntityType(clearedMoved, 'IfcQuantityLength');
+  editor.setPositionalAttribute(clearedMoved, 3, { real: Number.NaN });
   editor.setAttribute(clearedMoved, 'Unit', '$');
   expect(() => effectiveCreatedRecord(view, clearedMoved, store.schemaVersion)).toThrow();
   expect(effectiveReferencers(store, view)(droppedRef)).not.toContain(clearedMoved);
   expect(effectiveReferencers(store, view)(unitRef)).not.toContain(clearedMoved);
 
-  const quotedMoved = editor.addEntity('IfcPropertySingleValue', ['P', '.0.', null, 'abc']).expressId;
+  const quotedMoved = editor.addEntity('IfcPropertySingleValue', ['P', null, null, 'abc']).expressId;
   editor.setEntityType(quotedMoved, 'IfcQuantityLength');
+  editor.setPositionalAttribute(quotedMoved, 3, { real: Number.NaN });
   editor.setAttribute(quotedMoved, 'Unit', `#${target}`);
   expect(() => effectiveCreatedRecord(view, quotedMoved, store.schemaVersion)).toThrow();
-  expect(effectiveReferencers(store, view)(target)).not.toContain(quotedMoved);
+  expect(effectiveReferencers(store, view)(target)).toContain(quotedMoved);
 });
 
 it('#13362 sourceReferencers matches an empty overlay and returns copies of the cached inverse', async () => {

@@ -108,6 +108,19 @@ export function serializeSelectTuple(
     form.reject(value, reason);
     return '$';
   };
+  // Bare ref list for a scalar SELECT whose defined aggregate member is an entity set
+  // (e.g. IfcRelDefinesByProperties.RelatingPropertyDefinition = ['#20', '#21'], #14583/#14588).
+  if (
+    value.length > 0
+    && value.every((item) => typeof item === 'string' && /^#\d+$/.test(item.trim()))
+    && members.some((m) => {
+      const def = registry.types[m] ?? '';
+      const a = /^(?:LIST|ARRAY|SET|BAG)\s*\[[^\]]*\]\s*OF\s+(?:UNIQUE\s+)?(\w+)/i.exec(def);
+      return a !== null && Object.prototype.hasOwnProperty.call(registry.entities, a[1]);
+    })
+  ) {
+    return `(${value.map((item) => (item as string).trim().replace(/^#0+(?=\d)/, '#')).join(',')})`;
+  }
   if (value.length !== 2 || typeof value[0] !== 'string') return refuse(invalidReason);
   let upper = value[0].trim().toUpperCase();
   if (!upper.startsWith('IFC')) upper = `IFC${upper}`;

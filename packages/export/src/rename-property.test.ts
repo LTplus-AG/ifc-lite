@@ -1571,17 +1571,21 @@ it('whole-set rename P -> R keeps unit-carrying member and refuses unwritable na
     "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
   ].join('\n');
 
-  // 1a. Unwritable HasProperties edit on renamed set P (#10) must refuse export even though P is in deletedPsets.
+  // 1a. Refused HasProperties edit on renamed set P (#10) preserves regenerated R and warns (#15350).
   const unwritableSet = await setup(singleValueSet);
   unwritableSet.view.setPositionalAttribute(10, 4, { typed: { type: 'IFC;BAD', value: 1 } });
   unwritableSet.view.renameProperty([1], path('P'), path('R'));
-  expect.soft(unwritableSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  const unwritableSetRes = new StepExporter(unwritableSet.store, unwritableSet.view).export({ schema: 'IFC4', applyMutations: true });
+  expect.soft(new TextDecoder().decode(unwritableSetRes.content)).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R','Set P',(#9));");
+  expect.soft(unwritableSetRes.stats.warnings).toContain('entity #10: attribute HasProperties not written - expected a STEP reference list');
 
-  // 1b. Unwritable member Name edit on #9 in renamed set P (moved is empty) must refuse export.
+  // 1b. Refused member Name edit on #9 in renamed set P preserves #9 and warns (#15350).
   const unwritableMember = await setup(singleValueSet);
   unwritableMember.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   unwritableMember.view.renameProperty([1], path('P'), path('R'));
-  expect.soft(unwritableMember.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  const unwritableMemberRes = new StepExporter(unwritableMember.store, unwritableMember.view).export({ schema: 'IFC4', applyMutations: true });
+  expect.soft(new TextDecoder().decode(unwritableMemberRes.content)).toContain("#9=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(35.),#3);");
+  expect.soft(unwritableMemberRes.stats.warnings).toContain('entity #9: attribute Name not written - expected a STEP text value');
 
   // 2. Unit-carrying member on P -> R hitting metadata fallback (delete + recreate R.Width loses renamedFrom) keeps source unit #3 and untouched #6.
   const unitPreserved = await setup();
@@ -1601,12 +1605,16 @@ it('refuses set-level unwritable edit on deleted native set when recreated or re
     "#22=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#20);",
   ].join('\n');
 
-  // 1. Delete + recreate with set-level unwritable edit (@4) refuses export.
+  // 1. Delete + recreate with refused set-level HasProperties edit (@4) preserves recreated set and warns (#15350).
   const recreatedSetBad = await setup(extra);
   recreatedSetBad.view.setPositionalAttribute(20, 4, { typed: { type: 'IFC;BAD', value: 1 } });
   recreatedSetBad.view.deletePropertySet(1, 'B');
   recreatedSetBad.view.createPropertySet(1, 'B', [{ name: 'Size', value: 42, type: PropertyValueType.Real }]);
-  expect(recreatedSetBad.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  const recreatedSetRes = new StepExporter(recreatedSetBad.store, recreatedSetBad.view).export({ schema: 'IFC4', applyMutations: true });
+  const recreatedSetOut = new TextDecoder().decode(recreatedSetRes.content);
+  expect(recreatedSetOut).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(42\.?0*\),\$\)/);
+  expect(recreatedSetOut).not.toContain('#2)');
+  expect(recreatedSetRes.stats.warnings).toContain('entity #20: attribute HasProperties not written - expected a STEP reference list');
 
   // 2. Control: delete + recreate with member @0 Name unwritable edit succeeds without reusing deleted unit #2.
   const recreatedMemberBad = await setup(extra);
@@ -1617,12 +1625,14 @@ it('refuses set-level unwritable edit on deleted native set when recreated or re
   expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(42\.?0*\),\$\)/);
   expect(out).not.toContain('#2)');
 
-  // 3. Finding 1 pin: deleted set with set-level unwritable edit (@4) refuses when receiving a moved member.
+  // 3. Deleted set with refused set-level HasProperties edit (@4) preserves moved member and warns (#15350).
   const movedIntoBadSet = await setup(extra);
   movedIntoBadSet.view.setPositionalAttribute(20, 4, { typed: { type: 'IFC;BAD', value: 1 } });
   movedIntoBadSet.view.deletePropertySet(1, 'B');
   movedIntoBadSet.view.renameProperty([1], path('A', 'Width'), path('B', 'Size'));
-  expect(movedIntoBadSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  const movedIntoRes = new StepExporter(movedIntoBadSet.store, movedIntoBadSet.view).export({ schema: 'IFC4', applyMutations: true });
+  expect(new TextDecoder().decode(movedIntoRes.content)).toContain("IFCPROPERTYSINGLEVALUE('Size','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(movedIntoRes.stats.warnings).toContain('entity #20: attribute HasProperties not written - expected a STEP reference list');
 });
 
 it('keeps native members, units, metadata base, and unwritable checks after whole-set rename round trip P -> R -> P (#13362 code review round 22 finding 5)', async () => {
@@ -1680,21 +1690,25 @@ it('keeps native members, units, metadata base, and unwritable checks after whol
   expect(fallbackOut).toContain("#13=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5);");
   expect(fallbackOut).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',");
 
-  // 4a. Unwritable set-level HasProperties edit on P refuses export after P -> R -> P.
+  // 4a. Refused set-level HasProperties edit on P preserves regenerated P and warns after P -> R -> P (#15350).
   const unwritableSet = await setup(extra);
   unwritableSet.view.setPositionalAttribute(10, 4, { typed: { type: 'IFC;BAD', value: 1 } });
   unwritableSet.view.deleteProperty(1, 'P', 'Status');
   unwritableSet.view.renameProperty([1], path('P'), path('R'));
   unwritableSet.view.renameProperty([1], path('R'), path('P'));
-  expect(unwritableSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  const unwritableSetRes = new StepExporter(unwritableSet.store, unwritableSet.view).export({ schema: 'IFC4', applyMutations: true });
+  expect(new TextDecoder().decode(unwritableSetRes.content)).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9,#12));");
+  expect(unwritableSetRes.stats.warnings).toContain('entity #10: attribute HasProperties not written - expected a STEP reference list');
 
-  // 4b. Empty-name member #9 (slot-0 BAD edit) backing renamed Width on P refuses export after P -> R -> P.
+  // 4b. Refused slot-0 Name edit on #9 keeps 'Width' after P -> R -> P and warns in full export (#15350).
   const unwritableMember = await setup(extra);
   unwritableMember.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   unwritableMember.view.renameProperty([1], path('P'), path('R'));
   unwritableMember.view.renameProperty([1], path('R'), path('P'));
-  expect(unwritableMember.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(unwritableMember.store, unwritableMember.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  const unwritableMemberRes = new StepExporter(unwritableMember.store, unwritableMember.view).export({ schema: 'IFC4', applyMutations: true });
+  expect(new TextDecoder().decode(unwritableMemberRes.content)).toContain("#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);");
+  expect(unwritableMemberRes.stats.warnings).toContain('entity #9: attribute Name not written - expected a STEP text value');
+  expect(writeDelta(unwritableMember.store, unwritableMember.view)).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9,#12,#13));");
 
   // 5. Control: genuine deletePropertySet + createPropertySet followed by P -> R -> P still blocks deleted unit #3.
   const recreated = await setup(extra);
@@ -1723,7 +1737,10 @@ it('refuses set-level unwritable edit on conflicting same-named native sets when
     recreated.view.setPositionalAttribute(badSetId, 4, { typed: { type: 'IFC;BAD', value: 1 } });
     recreated.view.deletePropertySet(1, 'Pset_Own');
     recreated.view.createPropertySet(1, 'Pset_Own', [{ name: 'A', value: 42, type: PropertyValueType.Real }]);
-    expect(recreated.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    const recreatedRes = new StepExporter(recreated.store, recreated.view).export({ schema: 'IFC4', applyMutations: true });
+    const recreatedOut = new TextDecoder().decode(recreatedRes.content);
+    expect(recreatedOut).toMatch(/IFCPROPERTYSINGLEVALUE\('A',\$,IFCREAL\(42\.?0*\),\$\)/);
+    expect(recreatedRes.stats.warnings).toContain(`entity #${badSetId}: attribute HasProperties not written - expected a STEP reference list`);
   }
 });
 
@@ -1879,13 +1896,17 @@ it('agrees between full and deltaOnly export for deleted vs live/set-level unwri
     expect(delta, `${label} (delta)`).toContain(`IFCPROPERTYSET('0ddddddddddddddddddddd',$,'${dest}','Set P',(#12));`);
   }
 
-  // Control 1: set-level unwritable edit (name === '') still refuses in both full and deltaOnly.
+  // Control 1: refused set-level HasProperties edit preserves regenerated R and warns in both full and deltaOnly (#15350).
   const badSet = await setup(pSetExtra);
   badSet.view.setPositionalAttribute(10, 4, { typed: { type: 'IFC;BAD', value: 1 } });
   badSet.view.renameProperty([1], path('P'), path('R'));
   badSet.view.deleteProperty(1, 'R', 'Width');
-  expect(badSet.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(badSet.store, badSet.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  const badSetFull = new StepExporter(badSet.store, badSet.view).export({ schema: 'IFC4', applyMutations: true });
+  const badSetDelta = new StepExporter(badSet.store, badSet.view).export({ schema: 'IFC4', applyMutations: true, deltaOnly: true });
+  expect(new TextDecoder().decode(badSetFull.content)).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R','Set P',(#12));");
+  expect(new TextDecoder().decode(badSetDelta.content)).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R','Set P',(#12));");
+  expect(badSetFull.stats.warnings).toContain('entity #10: attribute HasProperties not written - expected a STEP reference list');
+  expect(badSetDelta.stats.warnings).toContain('entity #10: attribute HasProperties not written - expected a STEP reference list');
 
   // Control 2: live edited member (no delete) still refuses in both full and deltaOnly.
   const liveEdited = await setup(pSetExtra);
@@ -2107,8 +2128,13 @@ it('refuses slot-3 unwritable Unit and EnumerationReference on whole-set rename 
   ]) {
     const { store, view, write } = await setup(extra);
     act(view);
-    expect(write, `${label} (full)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-    expect(() => writeDelta(store, view), `${label} (delta)`).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    // Slot 3 (Unit / EnumerationReference) is a declared reference slot: typed-object edits are refused
+    // and the original reference (#3 / #5) is preserved for metadata donation (#15350).
+    const expected = label.startsWith('#9')
+      ? /IFCPROPERTYSINGLEVALUE\('Width',\$,IFC(?:REAL|LENGTHMEASURE)\(40\.?0*\),#3\)/
+      : /IFCPROPERTY(?:ENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#5\)|SINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\))/;
+    expect(write(), `${label} (full)`).toMatch(expected);
+    expect(writeDelta(store, view), `${label} (delta)`).toMatch(expected);
   }
 
   // Writable metadata donation controls stay coherent: without the BAD edit, #3 and #5 are still donated.
@@ -2283,15 +2309,15 @@ it('refuses unwritable members on whole-set rename destinations when liveSetMemb
   idlessEmptySlot0.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   idlessEmptySlot0.view.renameProperty([1], path('P', 'Width'), path('Q', 'Depth'));
   expect(idlessEmptySlot0.view.getPropertyMutation(1, 'Q', 'Depth')?.renamedFrom?.sourceId).toBeUndefined();
-  expect(idlessEmptySlot0.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(idlessEmptySlot0.store, idlessEmptySlot0.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(idlessEmptySlot0.write()).toContain("IFCPROPERTYSINGLEVALUE('Depth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(writeDelta(idlessEmptySlot0.store, idlessEmptySlot0.view)).toContain("IFCPROPERTYSINGLEVALUE('Depth','Nominal',IFCLENGTHMEASURE(35.),#3)");
 
-  // 2. Empty-name member (#9 with slot-0 BAD edit) backing P.Width -> P.Depth must refuse export.
+  // 2. Refused slot-0 Name edit on #9 keeps 'Width' and renames cleanly to P.Depth (#15350).
   const hiddenEmptyName = await setup(pSetExtra);
   hiddenEmptyName.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   hiddenEmptyName.view.renameProperty([1], path('P', 'Width'), path('P', 'Depth'));
-  expect(hiddenEmptyName.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(hiddenEmptyName.store, hiddenEmptyName.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(hiddenEmptyName.write()).toContain("IFCPROPERTYSINGLEVALUE('Depth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(writeDelta(hiddenEmptyName.store, hiddenEmptyName.view)).toContain("IFCPROPERTYSINGLEVALUE('Depth','Nominal',IFCLENGTHMEASURE(35.),#3)");
 });
 
 it('refuses unwritable dropped/empty-name renamed members across cross-set moves, enums, conflicting sets, and created members (#13362 Neon r11 R11-1)', async () => {
@@ -2301,21 +2327,21 @@ it('refuses unwritable dropped/empty-name renamed members across cross-set moves
     "#11=IFCRELDEFINESBYPROPERTIES('0eeeeeeeeeeeeeeeeeeeee',$,$,$,(#1),#10);",
   ].join('\n');
 
-  // 1a. Cross-set P.Width -> Q.Depth with #9 slot-0 BAD, without surviving sibling in P (vacating P).
+  // 1a. Cross-set P.Width -> Q.Depth with refused #9 slot-0 Name edit preserves renamed Depth (#15350).
   const crossVacated = await setup(singleMemberP);
   crossVacated.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   crossVacated.view.renameProperty([1], path('P', 'Width'), path('Q', 'Depth'));
-  expect(crossVacated.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(crossVacated.store, crossVacated.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(crossVacated.write()).toContain("IFCPROPERTYSINGLEVALUE('Depth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(writeDelta(crossVacated.store, crossVacated.view)).toContain("IFCPROPERTYSINGLEVALUE('Depth','Nominal',IFCLENGTHMEASURE(35.),#3)");
 
-  // 1b. Cross-set P.Width -> Q.Depth with #9 slot-0 BAD, with surviving sibling #12 in P.
+  // 1b. Cross-set P.Width -> Q.Depth with refused #9 slot-0 Name edit and surviving sibling #12 (#15350).
   const crossSibling = await setup(pSetExtra);
   crossSibling.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   crossSibling.view.renameProperty([1], path('P', 'Width'), path('Q', 'Depth'));
-  expect(crossSibling.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(crossSibling.store, crossSibling.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(crossSibling.write()).toContain("IFCPROPERTYSINGLEVALUE('Depth','Nominal',IFCLENGTHMEASURE(35.),#3)");
+  expect(writeDelta(crossSibling.store, crossSibling.view)).toContain("IFCPROPERTYSINGLEVALUE('Depth','Nominal',IFCLENGTHMEASURE(35.),#3)");
 
-  // 2. Enum #13 slot-0 BAD + rename (same-set and cross-set, untouched and value-edited) and P -> R -> P.
+  // 2. Enum #13 slot-0 Name refused + rename (same-set and cross-set, untouched and value-edited) and P -> R -> P (#15350).
   const enumExtra = [
     "#9=IFCPROPERTYSINGLEVALUE('Width','Nominal',IFCLENGTHMEASURE(35.),#3);",
     "#12=IFCPROPERTYSINGLEVALUE('Height','Nominal',IFCLENGTHMEASURE(100.),#3);",
@@ -2330,8 +2356,11 @@ it('refuses unwritable dropped/empty-name renamed members across cross-set moves
       enumCase.view.setPositionalAttribute(13, 0, { typed: { type: 'IFC;BAD', value: 1 } });
       enumCase.view.renameProperty([1], path('P', 'Status'), target);
       if (editValue) enumCase.view.setProperty(1, target.psetName, target.propName!, 'EXISTING');
-      expect(enumCase.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-      expect(() => writeDelta(enumCase.store, enumCase.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+      const expectedEnum = editValue
+        ? "IFCPROPERTYENUMERATEDVALUE('State',$,(IFCLABEL('EXISTING')),#5)"
+        : "IFCPROPERTYENUMERATEDVALUE('State',$,(IFCLABEL('NEW')),#5)";
+      expect(enumCase.write()).toContain(expectedEnum);
+      expect(writeDelta(enumCase.store, enumCase.view)).toContain(expectedEnum);
     }
   }
 
@@ -2341,8 +2370,13 @@ it('refuses unwritable dropped/empty-name renamed members across cross-set moves
     enumRoundTrip.view.renameProperty([1], path('P'), path('R'));
     enumRoundTrip.view.renameProperty([1], path('R'), path('P'));
     if (editValue) enumRoundTrip.view.setProperty(1, 'P', 'Status', 'EXISTING');
-    expect(enumRoundTrip.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-    expect(() => writeDelta(enumRoundTrip.store, enumRoundTrip.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    const expectedEnum = editValue
+      ? "IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#5)"
+      : "IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#5)";
+    expect(enumRoundTrip.write()).toContain(expectedEnum);
+    expect(writeDelta(enumRoundTrip.store, enumRoundTrip.view)).toContain(
+      editValue ? expectedEnum : "IFCPROPERTYSET('0ddddddddddddddddddddd',$,'P','Set P',(#9,#12,#13));",
+    );
   }
 
   // 3. conflictingOwn #20 slot-2 value BAD + property rename (same-set and cross-set, with and without #23).
@@ -2558,13 +2592,17 @@ it('refuses set-level unwritable entries on deleted-then-recreated sets independ
     )).not.toThrow();
   }
 
-  // 2. End-to-end StepExporter checks in both full and deltaOnly modes.
+  // 2. End-to-end StepExporter checks in both full and deltaOnly modes (#15350: refused HasProperties preserves set + warns).
   const singleSetBad = await setup(extra);
   singleSetBad.view.setPositionalAttribute(20, 4, { typed: { type: 'IFC;BAD', value: 1 } });
   singleSetBad.view.deletePropertySet(1, 'B');
   singleSetBad.view.createPropertySet(1, 'B', [{ name: 'Size', value: 42, type: PropertyValueType.Real }]);
-  expect(singleSetBad.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(singleSetBad.store, singleSetBad.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  const singleFull = new StepExporter(singleSetBad.store, singleSetBad.view).export({ schema: 'IFC4', applyMutations: true });
+  const singleDelta = new StepExporter(singleSetBad.store, singleSetBad.view).export({ schema: 'IFC4', applyMutations: true, deltaOnly: true });
+  expect(new TextDecoder().decode(singleFull.content)).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(42\.?0*\),\$\)/);
+  expect(new TextDecoder().decode(singleDelta.content)).toMatch(/IFCPROPERTYSINGLEVALUE\('Size',\$,IFCREAL\(42\.?0*\),\$\)/);
+  expect(singleFull.stats.warnings).toContain('entity #20: attribute HasProperties not written - expected a STEP reference list');
+  expect(singleDelta.stats.warnings).toContain('entity #20: attribute HasProperties not written - expected a STEP reference list');
 
   const conflictingOwn = [
     "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(10.),#2);",
@@ -2579,8 +2617,12 @@ it('refuses set-level unwritable entries on deleted-then-recreated sets independ
     conflictBad.view.setPositionalAttribute(badSetId, 4, { typed: { type: 'IFC;BAD', value: 1 } });
     conflictBad.view.deletePropertySet(1, 'Pset_Own');
     conflictBad.view.createPropertySet(1, 'Pset_Own', [{ name: 'A', value: 42, type: PropertyValueType.Real }]);
-    expect(conflictBad.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-    expect(() => writeDelta(conflictBad.store, conflictBad.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+    const conflictFull = new StepExporter(conflictBad.store, conflictBad.view).export({ schema: 'IFC4', applyMutations: true });
+    const conflictDelta = new StepExporter(conflictBad.store, conflictBad.view).export({ schema: 'IFC4', applyMutations: true, deltaOnly: true });
+    expect(new TextDecoder().decode(conflictFull.content)).toMatch(/IFCPROPERTYSINGLEVALUE\('A',\$,IFCREAL\(42\.?0*\),\$\)/);
+    expect(new TextDecoder().decode(conflictDelta.content)).toMatch(/IFCPROPERTYSINGLEVALUE\('A',\$,IFCREAL\(42\.?0*\),\$\)/);
+    expect(conflictFull.stats.warnings).toContain(`entity #${badSetId}: attribute HasProperties not written - expected a STEP reference list`);
+    expect(conflictDelta.stats.warnings).toContain(`entity #${badSetId}: attribute HasProperties not written - expected a STEP reference list`);
   }
 
   // Member-level BAD (@2 or @0) on deleted-then-recreated set B succeeds in both full and deltaOnly without #2.
@@ -2935,22 +2977,22 @@ it('ADV-2b-enum: keeps slot-3 and slot-2 BAD dead #13 skipped coherently with do
   }
 });
 
-it('refuses unmoved empty-name unwritable member on a renamed set (#13362 Neon r12 N2)', async () => {
-  // 1. #9 slot-0 BAD + deleteProperty(P.Width) + P -> R (file-only extractor).
+it('preserves member on refused slot-0 Name edit during set rename (#13362 Neon r12 N2, #15350)', async () => {
+  // 1. #9 slot-0 Name refused + deleteProperty(P.Width) + P -> R (file-only extractor).
   const deletedFirst = await setup(pSetExtra);
   deletedFirst.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   deletedFirst.view.deleteProperty(1, 'P', 'Width');
   deletedFirst.view.renameProperty([1], path('P'), path('R'));
-  expect(deletedFirst.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(deletedFirst.store, deletedFirst.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(deletedFirst.write()).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R','Set P',(#12));");
+  expect(writeDelta(deletedFirst.store, deletedFirst.view)).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R','Set P',(#12));");
 
-  // 2. #9 slot-0 BAD + P -> R under live extractor (where #9 is omitted from extracted properties before rename).
+  // 2. #9 slot-0 Name refused + P -> R under live extractor (where #9 is omitted from extracted properties before rename).
   const liveRenamed = await setup(pSetExtra);
   liveRenamed.view.setOnDemandExtractor((id, v) => extractPropertiesOnDemand(liveRenamed.store, id, v));
   liveRenamed.view.setPositionalAttribute(9, 0, { typed: { type: 'IFC;BAD', value: 1 } });
   liveRenamed.view.renameProperty([1], path('P'), path('R'));
-  expect(liveRenamed.write).toThrow('Cannot write "IFC;BAD" as a STEP type name');
-  expect(() => writeDelta(liveRenamed.store, liveRenamed.view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
+  expect(liveRenamed.write()).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R','Set P',(#12));");
+  expect(writeDelta(liveRenamed.store, liveRenamed.view)).toContain("IFCPROPERTYSET('0ddddddddddddddddddddd',$,'R','Set P',(#12));");
 });
 
 it('exports effective property and set renames when a restored overlay has an empty journal (#13362 CodeRabbit PRRT_kwDOQ3UF-87DpItV)', async () => {

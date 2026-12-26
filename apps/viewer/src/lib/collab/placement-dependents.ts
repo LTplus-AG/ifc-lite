@@ -9,10 +9,15 @@ import { roomSymbolicSource } from './room-symbolic-source';
 
 const sourceIds = new WeakMap<ReadonlyMap<number, number>, ReadonlyMap<number, number>>();
 
-/** A recipient's IFCX rows have no STEP placement chain. Use the room's portable IFC and map back to live ids. */
-export function roomPlacementDependents(store: IfcDataStore, view: MutablePropertyView | null, id: number): Iterable<number> {
+/** Use the room's portable placement chain and map its products back to live ids. */
+function roomPlacementProducts(
+  store: IfcDataStore,
+  view: MutablePropertyView | null,
+  id: number,
+  walk: (graph: ReturnType<typeof placementGraph>, id: number) => Iterable<number>,
+): Iterable<number> {
   const source = roomSymbolicSource(store);
-  if (!source) return placementGraph(store, view).dependents([id]);
+  if (!source) return walk(placementGraph(store, view), id);
   let toSource = sourceIds.get(source.ownerIds);
   if (!toSource) {
     toSource = new Map([...source.ownerIds].map(([sourceId, roomId]) => [roomId, sourceId]));
@@ -21,9 +26,17 @@ export function roomPlacementDependents(store: IfcDataStore, view: MutableProper
   const sourceId = toSource.get(id);
   if (sourceId === undefined) return [];
   const found: number[] = [];
-  for (const child of placementGraph(source.dataStore, null).dependents([sourceId])) {
-    const roomId = source.ownerIds.get(child);
+  for (const product of walk(placementGraph(source.dataStore, null), sourceId)) {
+    const roomId = source.ownerIds.get(product);
     if (roomId !== undefined && !view?.isDeleted(roomId)) found.push(roomId);
   }
   return found;
+}
+
+export function roomPlacementDependents(store: IfcDataStore, view: MutablePropertyView | null, id: number): Iterable<number> {
+  return roomPlacementProducts(store, view, id, (graph, root) => graph.dependents([root]));
+}
+
+export function roomPlacementCarriers(store: IfcDataStore, view: MutablePropertyView | null, id: number): Iterable<number> {
+  return roomPlacementProducts(store, view, id, (graph, child) => graph.carriers(child));
 }

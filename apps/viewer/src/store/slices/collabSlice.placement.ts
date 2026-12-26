@@ -9,7 +9,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
-import { roomPlacementDependents } from '@/lib/collab/placement-dependents';
+import { roomPlacementCarriers, roomPlacementDependents } from '@/lib/collab/placement-dependents';
 import { placementChange } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor, roomMutationViewFor } from '@/lib/collab/room-model-target';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
@@ -102,7 +102,21 @@ function turnPoint(
   attempt: CollabAttempt, state: ViewerState, modelId: string, store: IfcDataStore, entityId: number, globalId: number,
   start: Vec3 | null, target: Vec3,
 ): Vec3 | null {
-  if (!hasOwnFile(store)) return start && turnedWithModel(modelId, [start[0] + target[0], start[1] + target[1], start[2] + target[2]]);
+  if (!hasOwnFile(store)) {
+    if (!start) return null;
+    const point: Vec3 = [start[0] + target[0], start[1] + target[1], start[2] + target[2]];
+    // Count carrier moves already reconciled. A later move shifts a queued
+    // pivot with its mesh, including when the join sweep visits the child first.
+    for (const carrier of roomPlacementCarriers(store, roomMutationViewFor(state, modelId) ?? null, entityId)) {
+      const move = attempt.placementAppliedLoc.get(toGlobalIdFromModels(state.models, modelId, carrier));
+      if (move) {
+        point[0] += move[0];
+        point[1] += move[1];
+        point[2] += move[2];
+      }
+    }
+    return turnedWithModel(modelId, point);
+  }
   const at = placementPoints(state, modelId)(entityId), { move } = attempt.placementsFor(store).file.get(entityId) ?? { move: [0, 0, 0] };
   if (!at) return null;
   const [x, y, z] = displayedMove(state, modelId, [target[0] - move[0], target[1] - move[1], target[2] - move[2]], standsAt(state, modelId, globalId)); // not in the file

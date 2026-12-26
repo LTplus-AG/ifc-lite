@@ -80,7 +80,7 @@ test('after the card was away the still of the page stands in until there is a p
 
 test('levels go from the card before the targets they were built for', () => {
   const { renderer } = testPage();
-  const parts = new Parts(renderer, { quality: 'high', files: 'high', calm: true, invalidate: () => undefined, onLost: () => undefined });
+  const parts = new Parts(renderer, { quality: 'high', files: 'high', calm: true, invalidate: () => undefined, onLost: () => undefined, onStuck: () => undefined });
   const gone: string[] = [];
   for (const part of ['pipeline', 'plates', 'streamer'] as const) mock.method(parts[part], 'dispose', () => gone.push(part));
   parts.dispose();

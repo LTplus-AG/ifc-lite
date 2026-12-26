@@ -47,7 +47,7 @@ export async function exportChangedModelToStep(
   view: MutablePropertyView | undefined,
   invocation: StepExportInvocation,
 ): Promise<ChangesExportArtifact> {
-  const { StepExporter } = await import('@/lib/export/step-export-runtime');
+  const { StepExporter, exportRefusalError, exportWarnings } = await import('@/lib/export/step-export-runtime');
   const serialized = prepareAppearanceSerialization(modelId, dataStore, view);
   const exporter = new StepExporter(dataStore, viewerDrawingAnnotations(modelId, dataStore, serialized.view));
   const preserveSource = invocation.schema === dataStore.schemaVersion
@@ -62,14 +62,14 @@ export async function exportChangedModelToStep(
     preserveSource,
     description: invocation.description,
     application: 'ifc-lite',
-  });
+  }).catch((error: unknown) => { throw exportRefusalError(error); });
 
   let exported: ExportResultLike = { content: result.content };
   if (invocation.scheduleState) {
     exported = spliceScheduleIntoExport(exported, modelId, dataStore, invocation.scheduleState, invocation.schema, view);
   }
 
-  return { ...await packagePortableIfcAsync(modelId, exported.content, serialized.resources), scheduleWritten: exported.scheduleWritten, warnings: result.stats.warnings };
+  return { ...await packagePortableIfcAsync(modelId, exported.content, serialized.resources), scheduleWritten: exported.scheduleWritten, warnings: exportWarnings(result.stats) };
 }
 
 /**

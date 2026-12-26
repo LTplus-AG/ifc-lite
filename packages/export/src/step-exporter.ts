@@ -10,7 +10,7 @@
  */
 
 import { finishStepConversion } from './schema-converter-step-finish.js';
-import { hasGeorefEdits, IFC2X3_GEOREF_REFUSAL } from './step-coordinate-options.js';
+import { hasGeorefEdits } from './step-coordinate-options.js'; import { georefRefusal } from './export-warning-details.js';
 import type { IfcDataStore, IfcSourceHeader } from '@ifc-lite/parser';
 import { EntityExtractor, parseSourceHeader } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -148,7 +148,7 @@ export class StepExporter {
     const excludeGeometry = options.includeGeometry === false;
 
     if (schema === 'IFC2X3' && applyMutations && hasGeorefEdits(options.georefMutations)) {
-      throw new Error(IFC2X3_GEOREF_REFUSAL);
+      throw georefRefusal('georefIfc2x3');
     }
 
     // Round-trip header fidelity: prefer the verbatim source HEADER fields so

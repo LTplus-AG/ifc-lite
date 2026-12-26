@@ -77,6 +77,8 @@ export function buildHelp(version: string): string {
               [--lineage-out F] [--lineage-in F] [--accept F] [--key-from Tag|Pset.Prop]  Lineage for rekeying external data; authored key
     git-diff  <old.ifc> <new.ifc> [--json]        Git external diff driver (element-level IFC semantic diff; also accepts Git's 1/7/9-arg forms)
               [--no-geometry] [--color|--no-color] [--max-bytes N] [--max-entities N]
+    git-merge <base> <ours> <theirs> [%L] [%P]    Git three-way merge driver for .ifc by GlobalId and content, with sequential ID renumbering
+              [--out F] [--resolve ours|theirs] [--json] [--max-bytes N] [--max-entities N]
     git-setup [--write] [--force] [--local|--global]  Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files
               [--repo DIR] [--command CMD] [--attributes F] [--json]
     rekey     <table.csv|json> --lineage F --out F  Carry a table keyed on old element keys across a revision

@@ -10,13 +10,22 @@ import { readStepSlots } from './step-argument-parser.js';
 import { StepExporter } from './step-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
 
-const fixture: {
+const original: {
   header: string[];
   footer: string[];
   sources: Record<string, string[]>;
   cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; ownerTypeSlot?: string; keepGuids: string[]; keepRecords?: string[];
-    noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; replaySavedPayload?: boolean; visibilityRoots?: number[]; newEntities?: NewEntity[] }[];
+    noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; replaySavedPayload?: boolean; visibilityRoots?: number[]; newEntities?: NewEntity[];
+    expectedPeer?: string[]; ownedSourceAtoms?: string[]; expectedSession?: { owner: number; sets: Record<string, string>[] } }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
+
+const chronological: Pick<typeof original, 'sources' | 'cases'> =
+  JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/attachment_ownership_sequences.json', import.meta.url), 'utf8'));
+const fixture = {
+  ...original,
+  sources: { ...original.sources, ...chronological.sources },
+  cases: [...original.cases, ...chronological.cases],
+};
 
 const refs = (slot: string) => Array.from(slot.matchAll(/#\d+/g), match => match[0]);
 
@@ -62,6 +71,18 @@ describe('empty source set ownership (#15105)', () => {
       const exportStep = (edited: MutablePropertyView) => new TextDecoder().decode(new StepExporter(store, edited)
         .export({ schema: 'IFC4', timeStamp: '2020-01-01T00:00:00', ...visibility }).content);
       const text = exportStep(view);
+      if (test.expectedSession) {
+        const { owner, sets } = test.expectedSession;
+        const expected = sets.map(members => JSON.stringify(Object.entries(members)
+          .sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, value, null]))).sort();
+        const signature = (properties: ReadonlyArray<{ name: string; properties: ReadonlyArray<{ name: string; value: unknown; unit?: string }> }>) => properties
+          .filter(set => set.name === 'P')
+          .map(set => JSON.stringify([...set.properties].sort((a, b) => a.name.localeCompare(b.name))
+            .map(property => [property.name, property.value, property.unit ?? null]))).sort();
+        expect.soft(signature(view.getForEntity(owner)), 'session property sets').toEqual(expected);
+        const reopened = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer, { disableWorkerScan: true });
+        expect.soft(signature(extractPropertiesOnDemand(reopened, owner)), 'property sets read from STEP').toEqual(expected);
+      }
 
       const rowsById = new Map(text.split('\n').flatMap(line => {
         const id = /^#\d+/.exec(line)?.[0];
@@ -86,14 +107,26 @@ describe('empty source set ownership (#15105)', () => {
             expect(member).toBeDefined();
             return member!;
           });
-          const value = ({ type, slots }: typeof rows[number]) => type === 'IFCPROPERTYSINGLEVALUE'
-            ? slots[2] : ',' + Number(slots[3]);
-          if (rows.length === 1) return value(rows[0]);
+          const value = ({ type, slots }: typeof rows[number]) => {
+            if (type === 'IFCPROPERTYSINGLEVALUE') {
+              if (rows.length > 1 && slots[3]?.startsWith('#')) return `${slots[2]}@${slots[3]}`;
+              return slots[2];
+            }
+            if (type === 'IFCQUANTITYLENGTH') return ',' + Number(slots[3]);
+            return `${type}(${slots[2]})`;
+          };
+          if (rows.length === 1 && test.expectedSession === undefined) return value(rows[0]);
           return rows.map(member => `${member.slots[0]}=${value(member)}`).sort().join(', ');
         }).sort()).toEqual([...expected].sort());
       };
       membersOf(occurrenceSets, test.occurrence);
       membersOf(ownSets, test.ownerType);
+      if (test.expectedPeer) membersOf(setsOf('#11'), test.expectedPeer);
+      for (const atom of test.ownedSourceAtoms ?? []) {
+        const attachedIds = [...occurrenceSets, ...ownSets];
+        expect(attachedIds).toHaveLength(1);
+        expect(refs(rowsById.get(attachedIds[0])?.slots[4] ?? '')).toContain(atom);
+      }
       if (test.isolatedOccurrence) {
         const peerSets = setsOf('#11');
         membersOf(peerSets, test.occurrence);

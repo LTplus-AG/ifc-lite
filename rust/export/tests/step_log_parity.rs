@@ -637,6 +637,10 @@ fn empty_source_set_ownership_15105() {
         owner_type: Vec<String>,
         owner_type_slot: Option<String>,
         visibility_roots: Option<Vec<u32>>,
+        expected_peer: Option<Vec<String>>,
+        expected_session: Option<serde_json::Value>,
+        #[serde(default)]
+        owned_source_atoms: Vec<String>,
         keep_guids: Vec<String>,
         #[serde(default)]
         keep_records: Vec<String>,
@@ -656,8 +660,17 @@ fn empty_source_set_ownership_15105() {
         let slot = slot.strip_prefix("IFCPROPERTYSETDEFINITIONSET").unwrap_or(slot);
         slot.trim_matches(['(', ')']).split(',').map(str::trim).filter(|part| part.starts_with('#'))
     }
-    let fixture: EmptySetFixture =
+    #[derive(Deserialize)]
+    struct ChronologicalCases {
+        sources: BTreeMap<String, Vec<String>>,
+        cases: Vec<EmptySetCase>,
+    }
+    let mut fixture: EmptySetFixture =
         serde_json::from_str(include_str!("fixtures/empty_source_set_ownership.json")).expect("fixture parses");
+    let chronological: ChronologicalCases =
+        serde_json::from_str(include_str!("fixtures/attachment_ownership_sequences.json")).expect("chronological cases parse");
+    fixture.sources.extend(chronological.sources);
+    fixture.cases.extend(chronological.cases);
     let mut failures = Vec::new();
     for case in &fixture.cases {
         let source = [fixture.header.as_slice(), &fixture.sources[&case.source], fixture.footer.as_slice()].concat().join("\n");
@@ -710,16 +723,20 @@ fn empty_source_set_ownership_15105() {
                 let members: Vec<_> = references(slots[if *kind == "IFCPROPERTYSET" { 4 } else { 5 }]).collect();
                 match members.as_slice() {
                     [] => result.push("empty".to_string()),
-                    [member] => match rows.get(member) {
+                    [member] if case.expected_session.is_none() => match rows.get(member) {
                         Some(("IFCPROPERTYSINGLEVALUE", slots)) => result.push(slots[2].to_string()),
                         Some(("IFCQUANTITYLENGTH", slots)) => result.push(format!(",{}", slots[3].trim().parse::<f64>().expect("quantity value"))),
                         _ => result.push(format!("missing member {member}")),
                     },
                     _ => {
                         let mut entries: Vec<_> = members.iter().map(|member| match rows.get(member) {
+                            Some(("IFCPROPERTYSINGLEVALUE", slots)) if slots[3].starts_with('#') => {
+                                format!("{}={}@{}", slots[0], slots[2], slots[3])
+                            }
                             Some(("IFCPROPERTYSINGLEVALUE", slots)) => format!("{}={}", slots[0], slots[2]),
                             Some(("IFCQUANTITYLENGTH", slots)) => format!("{}=,{}", slots[0], slots[3].trim().parse::<f64>().expect("quantity value")),
-                            _ => format!("missing member {member}"),
+                            Some((kind, slots)) => format!("{}={kind}({})", slots[0], slots[2]),
+                            None => format!("missing member {member}"),
                         }).collect();
                         entries.sort();
                         result.push(entries.join(", "));
@@ -737,7 +754,14 @@ fn empty_source_set_ownership_15105() {
             let peer = sets_of("#11");
             members_of(&peer) == want.0 && peer.iter().all(|id| !occurrence.contains(id))
         };
-        if got != want || !unique(&occurrence) || !unique(&owner_type) || !separated
+        let kept_atoms = case.owned_source_atoms.is_empty() || {
+            let ids: Vec<_> = occurrence.iter().chain(&owner_type).copied().collect();
+            matches!(ids.as_slice(), [id] if rows.get(id).is_some_and(|(_, slots)| {
+                case.owned_source_atoms.iter().all(|atom| references(slots[4]).any(|member| member == atom))
+            }))
+        };
+        if got != want || !unique(&occurrence) || !unique(&owner_type) || !separated || !kept_atoms
+            || case.expected_peer.as_ref().is_some_and(|peer| members_of(&sets_of("#11")) != sorted(peer))
             || case.owner_type_slot.as_deref().is_some_and(|slot| Some(slot) != owner_type_slot)
             || case.keep_records.iter().any(|row| !text.lines().any(|line| line.starts_with(row)))
             || case.keep_guids.iter().any(|guid| text.matches(format!("'{guid}'").as_str()).count() != 1)

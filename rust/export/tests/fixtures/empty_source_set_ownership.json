@@ -2220,6 +2220,9 @@
    "keepGuids": [],
    "keepRecords": [
     "#45="
+   ],
+   "ownedSourceAtoms": [
+    "#45"
    ]
   },
   {
@@ -2253,6 +2256,9 @@
    "keepGuids": [],
    "keepRecords": [
     "#45="
+   ],
+   "ownedSourceAtoms": [
+    "#45"
    ]
   }
  ]

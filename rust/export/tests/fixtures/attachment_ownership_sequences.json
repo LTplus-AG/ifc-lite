@@ -1,0 +1,844 @@
+{
+ "sources": {
+  "chronology type 0 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,$,$,$,$,.STANDARD.);"],
+  "chronology type 1 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#41),$,$,$,.STANDARD.);"],
+  "chronology type 2 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#41,#44),$,$,$,.STANDARD.);"],
+  "chronology type 3 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#41,#44,#46),$,$,$,.STANDARD.);"],
+  "chronology occurrence 0 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);"],
+  "chronology occurrence 1 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);"],
+  "chronology occurrence 2 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#10,#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);"],
+  "chronology occurrence 3 initial sets": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#10,#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#10,#11),#46);"],
+  "chronology type with native members": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#53,#54,#55));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#41),$,$,$,.STANDARD.);", "#53=IFCPROPERTYENUMERATEDVALUE('Choice',$,(IFCLABEL('E1')),#56);", "#54=IFCCOMPLEXPROPERTY('Nested',$,'Usage',(#57));", "#55=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(2.),#60);", "#56=IFCPROPERTYENUMERATION('Choices',(IFCLABEL('E1'),IFCLABEL('E2')),$);", "#57=IFCPROPERTYSINGLEVALUE('Sub',$,IFCLABEL('S'),$);", "#60=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);"],
+  "chronology occurrence with native members": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#53,#54,#55));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);", "#53=IFCPROPERTYENUMERATEDVALUE('Choice',$,(IFCLABEL('E1')),#56);", "#54=IFCCOMPLEXPROPERTY('Nested',$,'Usage',(#57));", "#55=IFCPROPERTYSINGLEVALUE('Length',$,IFCLENGTHMEASURE(2.),#60);", "#56=IFCPROPERTYENUMERATION('Choices',(IFCLABEL('E1'),IFCLABEL('E2')),$);", "#57=IFCPROPERTYSINGLEVALUE('Sub',$,IFCLABEL('S'),$);", "#60=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);"]
+ },
+ "cases": [
+  {
+   "name": "chronology type 0 initial sets, sequence 1 (#15365)",
+   "source": "chronology type 0 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('Edited')"],
+   "expectedSession": {"owner": 50, "sets": [{"Added": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "undone": true},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 0 initial sets, sequence 2 (#15365)",
+   "source": "chronology type 0 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('Edited'), 'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A", "Added": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 0 initial sets, sequence 3 (#15365)",
+   "source": "chronology type 0 initial sets",
+   "occurrence": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Edited'), 'ThirdOnly'=IFCLABEL('C')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"Reference": "Edited", "ThirdOnly": "C"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)", "undone": true},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)"}
+   ]
+  },
+  {
+   "name": "chronology type 0 initial sets, sequence 4 (#15365)",
+   "source": "chronology type 0 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Reference'=IFCLABEL('Edited')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41,#44)", "undone": true},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)", "undone": true},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 0 initial sets, sequence 5 (#15365)",
+   "source": "chronology type 0 initial sets",
+   "occurrence": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B')"],
+   "expectedSession": {"owner": 50, "sets": [{"AlternateOnly": "B"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "undone": true},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 1 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('New'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Temporary", "valueType": 0},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "New", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 2 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B')"],
+   "expectedSession": {"owner": 50, "sets": [{"AlternateOnly": "B"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference"}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 3 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('New'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "New", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 4 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('Changed'), 'Reference'=IFCLABEL('Alternate')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "Changed"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41,#44)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "AlternateOnly", "newValue": "Changed", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 5 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Changed')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Changed", "OriginalOnly": "A"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P", "undone": true}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 6 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Changed')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Changed", "AlternateOnly": "B"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)", "undone": true},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 7 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference"},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P", "undone": true},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 8 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('Edited')"],
+   "expectedSession": {"owner": 50, "sets": [{"Added": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 9 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('Edited'), 'OriginalOnly'=IFCLABEL('A')"],
+   "expectedSession": {"owner": 50, "sets": [{"OriginalOnly": "A", "Added": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference"}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 10 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "B"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41,#44)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41,#44)"}
+   ]
+  },
+  {
+   "name": "chronology type 1 initial sets, sequence 11 (#15365)",
+   "source": "chronology type 1 initial sets",
+   "occurrence": [],
+   "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#46)"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41,#46)"}
+   ]
+  },
+  {
+   "name": "chronology type 2 initial sets, sequence 1 (#15365)",
+   "source": "chronology type 2 initial sets",
+   "occurrence": [],
+   "ownerType": [],
+   "expectedSession": {"owner": 50, "sets": []},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46)"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"}
+   ]
+  },
+  {
+   "name": "chronology type 2 initial sets, sequence 2 (#15365)",
+   "source": "chronology type 2 initial sets",
+   "occurrence": [],
+   "ownerType": [],
+   "expectedSession": {"owner": 50, "sets": []},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()", "undone": true},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)", "undone": true},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true}
+   ]
+  },
+  {
+   "name": "chronology type 2 initial sets, sequence 3 (#15365)",
+   "source": "chronology type 2 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('Edited'), 'Reference'=IFCLABEL('Edited')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Edited", "Added": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)", "undone": true},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 2 initial sets, sequence 4 (#15365)",
+   "source": "chronology type 2 initial sets",
+   "occurrence": [],
+   "ownerType": [],
+   "expectedSession": {"owner": 50, "sets": []},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()", "undone": true},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true}
+   ]
+  },
+  {
+   "name": "chronology type 2 initial sets, sequence 5 (#15365)",
+   "source": "chronology type 2 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('Edited'), 'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A", "Added": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)"},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)"}
+   ]
+  },
+  {
+   "name": "chronology type 3 initial sets, sequence 1 (#15365)",
+   "source": "chronology type 3 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('Edited'), 'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Edited')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Edited", "OriginalOnly": "A", "Added": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 3 initial sets, sequence 2 (#15365)",
+   "source": "chronology type 3 initial sets",
+   "occurrence": [],
+   "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Original", "OriginalOnly": "A"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41,#46)"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)"}
+   ]
+  },
+  {
+   "name": "chronology type 3 initial sets, sequence 3 (#15365)",
+   "source": "chronology type 3 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('Edited')"],
+   "expectedSession": {"owner": 50, "sets": [{"Added": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P", "undone": true},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference"}
+   ]
+  },
+  {
+   "name": "chronology type 3 initial sets, sequence 4 (#15365)",
+   "source": "chronology type 3 initial sets",
+   "occurrence": [],
+   "ownerType": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Edited')"],
+   "expectedSession": {"owner": 50, "sets": [{"Reference": "Edited", "OriginalOnly": "A"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "()"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)", "undone": true},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#41)"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type 3 initial sets, sequence 5 (#15365)",
+   "source": "chronology type 3 initial sets",
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('Edited')"],
+   "expectedSession": {"owner": 50, "sets": [{"Added": "Edited"}]},
+   "expectedPeer": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference"},
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence 0 initial sets, sequence 1 (#15365)",
+   "source": "chronology occurrence 0 initial sets",
+   "occurrence": [],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": []},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence 0 initial sets, sequence 2 (#15365)",
+   "source": "chronology occurrence 0 initial sets",
+   "occurrence": [],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": []},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P", "undone": true},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#11"], "undone": true},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"}
+   ]
+  },
+  {
+   "name": "chronology occurrence 0 initial sets, sequence 3 (#15365)",
+   "source": "chronology occurrence 0 initial sets",
+   "occurrence": [],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": []},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#11"], "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#11"], "undone": true},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P", "undone": true}
+   ]
+  },
+  {
+   "name": "chronology occurrence 0 initial sets, sequence 4 (#15365)",
+   "source": "chronology occurrence 0 initial sets",
+   "occurrence": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'ThirdOnly'=IFCLABEL('C')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Alternate", "AlternateOnly": "B"}, {"ThirdOnly": "C"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"], "undone": true},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence 0 initial sets, sequence 5 (#15365)",
+   "source": "chronology occurrence 0 initial sets",
+   "occurrence": ["'Added'=IFCLABEL('Edited'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Edited')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "AlternateOnly": "B", "Added": "Edited"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 1 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'Added'=IFCLABEL('New'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Temporary", "valueType": 0},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "New", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 2 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'AlternateOnly'=IFCLABEL('B')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"AlternateOnly": "B"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 3 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'Added'=IFCLABEL('New'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "New"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "New", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 4 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('Changed'), 'Reference'=IFCLABEL('Alternate')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "Changed"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "AlternateOnly", "newValue": "Changed", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 5 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Changed')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Changed", "OriginalOnly": "A"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P", "undone": true}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 6 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Changed')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Changed", "AlternateOnly": "B"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"], "undone": true},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Changed", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 7 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Edited')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "OriginalOnly": "A"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added"}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 8 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'Added'=IFCLABEL('Edited'), 'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Alternate", "AlternateOnly": "B", "Added": "Edited"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#11"], "undone": true},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 9 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'Reference'=IFCLABEL('Edited'), 'ThirdOnly'=IFCLABEL('C')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "ThirdOnly": "C"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"], "undone": true}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 10 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": [],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": []},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"], "undone": true},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "undone": true}
+   ]
+  },
+  {
+   "name": "chronology occurrence 1 initial sets, sequence 11 (#15365)",
+   "source": "chronology occurrence 1 initial sets",
+   "occurrence": ["'Reference'=IFCLABEL('Edited'), 'ThirdOnly'=IFCLABEL('C')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "ThirdOnly": "C"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added"}
+   ]
+  },
+  {
+   "name": "chronology occurrence 2 initial sets, sequence 1 (#15365)",
+   "source": "chronology occurrence 2 initial sets",
+   "occurrence": ["'Added'=IFCLABEL('Edited')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Added": "Edited"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#11"]},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"}
+   ]
+  },
+  {
+   "name": "chronology occurrence 2 initial sets, sequence 2 (#15365)",
+   "source": "chronology occurrence 2 initial sets",
+   "occurrence": ["'Reference'=IFCLABEL('Edited'), 'ThirdOnly'=IFCLABEL('C')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "ThirdOnly": "C"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"], "undone": true},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence 2 initial sets, sequence 3 (#15365)",
+   "source": "chronology occurrence 2 initial sets",
+   "occurrence": [],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": []},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P", "undone": true},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0, "undone": true},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"}
+   ]
+  },
+  {
+   "name": "chronology occurrence 2 initial sets, sequence 4 (#15365)",
+   "source": "chronology occurrence 2 initial sets",
+   "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Edited')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited", "OriginalOnly": "A"}, {"Reference": "Alternate", "AlternateOnly": "B"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P", "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#11"], "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence 2 initial sets, sequence 5 (#15365)",
+   "source": "chronology occurrence 2 initial sets",
+   "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Original", "OriginalOnly": "A"}, {"Reference": "Third", "ThirdOnly": "C"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#11"], "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence 3 initial sets, sequence 1 (#15365)",
+   "source": "chronology occurrence 3 initial sets",
+   "occurrence": ["'Added'=IFCLABEL('Edited'), 'Reference'=IFCLABEL('Edited')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Added": "Edited", "Reference": "Edited"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added"},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0, "undone": true}
+   ]
+  },
+  {
+   "name": "chronology occurrence 3 initial sets, sequence 2 (#15365)",
+   "source": "chronology occurrence 3 initial sets",
+   "occurrence": ["'AlternateOnly'=IFCLABEL('B')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"AlternateOnly": "B"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#11"]}
+   ]
+  },
+  {
+   "name": "chronology occurrence 3 initial sets, sequence 3 (#15365)",
+   "source": "chronology occurrence 3 initial sets",
+   "occurrence": ["'Reference'=IFCLABEL('Edited')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Reference": "Edited"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference"},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Reference", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence 3 initial sets, sequence 4 (#15365)",
+   "source": "chronology occurrence 3 initial sets",
+   "occurrence": [],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": []},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#11"]},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "undone": true},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#11"], "undone": true}
+   ]
+  },
+  {
+   "name": "chronology occurrence 3 initial sets, sequence 5 (#15365)",
+   "source": "chronology occurrence 3 initial sets",
+   "occurrence": ["'Added'=IFCLABEL('Edited')"],
+   "ownerType": [],
+   "expectedSession": {"owner": 10, "sets": [{"Added": "Edited"}]},
+   "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "undone": true},
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 34, "attributeName": "@4", "newValue": ["#10", "#11"], "undone": true},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "Edited", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology type with native members retains native member atoms (#15365)",
+   "source": "chronology type with native members",
+   "ownedSourceAtoms": ["#45", "#53", "#54", "#55"],
+   "occurrence": [],
+   "ownerType": ["'Added'=IFCLABEL('New'), 'Choice'=IFCPROPERTYENUMERATEDVALUE((IFCLABEL('E1'))), 'Length'=IFCLENGTHMEASURE(2.)@#60, 'Nested'=IFCCOMPLEXPROPERTY('Usage'), 'Reference'=IFCLABEL('Alternate')"],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44)"},
+    {"type": "CREATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Added", "newValue": "New", "valueType": 0}
+   ]
+  },
+  {
+   "name": "chronology occurrence with native members retains native member atoms (#15365)",
+   "source": "chronology occurrence with native members",
+   "ownedSourceAtoms": ["#45", "#53", "#54", "#55"],
+   "occurrence": ["'Added'=IFCLABEL('New'), 'Choice'=IFCPROPERTYENUMERATEDVALUE((IFCLABEL('E1'))), 'Length'=IFCLENGTHMEASURE(2.)@#60, 'Nested'=IFCCOMPLEXPROPERTY('Usage'), 'Reference'=IFCLABEL('Alternate')"],
+   "ownerType": [],
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
+    {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "CREATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Added", "newValue": "New", "valueType": 0}
+   ]
+  }
+ ]
+}

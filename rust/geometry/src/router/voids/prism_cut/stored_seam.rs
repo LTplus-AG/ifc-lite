@@ -42,9 +42,14 @@ pub(super) fn finish(mut repaired: Mesh, host: &Mesh) -> Option<Mesh> {
 /// ends, which keeps it closed (#14552).
 pub(super) fn collapse_short_edge(mut mesh: Mesh, host: &Mesh) -> Option<Mesh> {
     let edge = short_edge(&mesh)?;
-    mesh.indices = mesh.indices.chunks_exact(3)
-        .filter(|t| !edge.iter().all(|end| t.iter().any(|&i| point(&mesh, i) == *end)))
-        .flatten().copied().collect();
+    let marked = mesh.restored_index_set().unwrap_or_default();
+    let (mut kept, mut restored) = (Vec::with_capacity(mesh.indices.len()), Vec::new());
+    for (n, t) in mesh.indices.chunks_exact(3).enumerate() {
+        if edge.iter().all(|end| t.iter().any(|&i| point(&mesh, i) == *end)) { continue; }
+        if marked.contains(&(n as u32)) { restored.push((kept.len() / 3) as u32); }
+        kept.extend_from_slice(t);
+    }
+    (mesh.indices, mesh.restored_needles, mesh.plane_tags) = (kept, restored, None);
     merge_ends(mesh, edge, host)
 }
 

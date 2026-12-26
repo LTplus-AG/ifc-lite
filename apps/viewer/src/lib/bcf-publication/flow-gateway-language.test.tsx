@@ -268,7 +268,9 @@ test('receipt-id and receipt-credential failures never nest English inside trans
   // Both receipt reasons must say their specific reason (not identical generic "refused")
   for (const locale of ['en', ...NON_ENGLISH] as const) {
     assert.notEqual(credTexts[locale], idTexts[locale], `${locale} must distinguish credential-in-receipt from missing-receipt-id`);
-    assert.ok(idTexts[locale].includes(idOutboxTexts[locale]), `${locale} outer outcome-unknown must include translated receipt-id detail`);
+    assert.ok(idTexts[locale].includes(`(${idOutboxTexts[locale].replace(/\.$/, '')})`),
+      `${locale} outer outcome-unknown must include translated receipt-id detail without inner period`);
+    assert.equal(idTexts[locale].includes('.).'), false, `${locale} must not keep an inner full stop before ")."`);
   }
 });
 
@@ -1007,7 +1009,16 @@ test('bearer colliding with "no-response" settles to neutral code and reports un
   assertAllLocalesTranslated(receiptLocalized, 'bearer no-response blank receipt');
 });
 
-test('offline TypeError with bearer "server-unreachable" or "server" stays no-reply and localized in live refusal and decoded outbox across all five languages', async () => {
+function persistedStringValues(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) { for (const item of value) persistedStringValues(item, out); }
+  else if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) persistedStringValues(item, out);
+  }
+  return out;
+}
+
+test('offline TypeError and HTTP 503 with bearer "server-unreachable" or "server" stay localized in live refusal and decoded outbox across all five languages', async () => {
   for (const [idx, token] of (['server-unreachable', 'server'] as const).entries()) {
     const hostname = `bcf-offline-neutral-${idx}.example.test`;
     const baseUrl = `https://${hostname}/bcf`;
@@ -1031,8 +1042,8 @@ test('offline TypeError with bearer "server-unreachable" or "server" stays no-re
     const detailParam = refused.message?.params?.detail;
     assert.ok(detailParam && typeof detailParam === 'object' && detailParam.message,
       `bearer "${token}" must carry a localized detail refusal, never scrubbed English`);
-    assert.equal(inspect(detailParam, { depth: null }).includes(token), false,
-      `bearer "${token}" must not appear in detail refusal`);
+    assert.equal(persistedStringValues(detailParam).some(v => v.toLowerCase().includes(token)), false,
+      `bearer "${token}" must not appear in detail refusal values`);
     const liveTexts = assertAllLocalesTranslated(refused, `offline bearer "${token}" live`);
     for (const locale of ['en', ...NON_ENGLISH] as const) {
       assert.equal(liveTexts[locale].includes('.).'), false, `${locale} must not keep inner full stop before ")."`);
@@ -1044,7 +1055,8 @@ test('offline TypeError with bearer "server-unreachable" or "server" stays no-re
     const entry = stored.entries[0];
     assert.equal(entry.state, 'uncertain');
     assert.equal(entry.failure?.cause, 'no-reply', `bearer "${token}" offline failure must store neutral no-reply cause, not server-error`);
-    assert.equal(inspect(stored, { depth: null }).includes(token), false, `stored record must not contain bearer "${token}"`);
+    assert.equal(persistedStringValues(stored).some(v => v.toLowerCase().includes(token)), false,
+      `stored record values must not contain bearer "${token}" (checked independently of schema keys)`);
 
     const decodedLocalized = failureRefusal(entry.failure!);
     assert.equal(decodedLocalized.message?.labelKey, 'featureRefusal.bcf.noReplyHost');
@@ -1054,6 +1066,58 @@ test('offline TypeError with bearer "server-unreachable" or "server" stays no-re
     const container = render(<BCFOutboxEntry record={stored} entry={entry} label={`Offline neutral ${idx}`} connection={null} />);
     assert.ok(container.textContent?.includes(outboxTexts.de), `German outbox entry must show localized no-reply text: ${container.textContent}`);
     assert.equal(container.textContent?.includes(serverErrDe), false, 'German outbox entry must not falsely report a server error');
+    cleanup();
+    setLocale('en');
+  }
+
+  // HTTP 503 with bearer "server" must fall back to word-independent remote-failure in both live refusal and decoded outbox.
+  {
+    const token = 'server';
+    const hostname = 'bcf-http503-neutral.example.test';
+    const baseUrl = `https://${hostname}/bcf`;
+    let sendCalls = 0;
+    let caught: unknown;
+    try {
+      await createViewerBcfWriteGateway(() => new Date('2026-12-26T00:00:00.000Z')).write(
+        {
+          nodeType: 'bcf.createTopic', operation: 'createTopic', baseUrl,
+          version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'HTTP 503 neutral' },
+        },
+        async () => { sendCalls += 1; throw new BcfApiError('Service Unavailable', { status: 503, url: baseUrl }); },
+        [token],
+      );
+    } catch (error) {
+      caught = error;
+    }
+    assert.equal(sendCalls, 1, 'HTTP 503 bearer "server" must pass admission and reach send');
+    const refused = flowRefusalFrom(caught);
+    assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
+    const detailParam = refused.message?.params?.detail;
+    assert.ok(detailParam && typeof detailParam === 'object' && detailParam.message,
+      'HTTP 503 bearer "server" must carry a localized remote-failure detail refusal');
+    assert.equal(detailParam.message.labelKey, 'featureRefusal.bcf.remoteFailure');
+    assert.equal(persistedStringValues(detailParam).some(v => v.toLowerCase().includes(token)), false,
+      'HTTP 503 bearer "server" must not appear in detail refusal values');
+    const liveTexts = assertAllLocalesTranslated(refused, 'HTTP 503 bearer "server" live');
+    for (const locale of ['en', ...NON_ENGLISH] as const) {
+      assert.equal(liveTexts[locale].includes('.).'), false, `${locale} HTTP 503 must not keep inner full stop before ")."`);
+      assert.equal(liveTexts[locale].includes('[redacted]'), false, `${locale} HTTP 503 must not fall back to scrubbed [redacted] English`);
+    }
+
+    const stored = (await readPublication(flowPublicationId({ serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT })))?.record;
+    assert.ok(stored);
+    const entry = stored.entries[0];
+    assert.equal(entry.state, 'uncertain');
+    assert.equal(entry.failure?.cause, 'remote-failure', 'HTTP 503 bearer "server" must store remote-failure cause');
+    assert.equal(persistedStringValues(stored).some(v => v.toLowerCase().includes(token)), false,
+      'HTTP 503 stored record values must not contain bearer "server"');
+
+    const decodedLocalized = failureRefusal(entry.failure!);
+    assert.equal(decodedLocalized.message?.labelKey, 'featureRefusal.bcf.remoteFailure');
+    const outboxTexts = assertAllLocalesTranslated(decodedLocalized, 'HTTP 503 bearer "server" decoded outbox');
+    setLocale('de');
+    const container = render(<BCFOutboxEntry record={stored} entry={entry} label="HTTP 503 neutral" connection={null} />);
+    assert.ok(container.textContent?.includes(outboxTexts.de), `German outbox entry must show localized remote-failure text: ${container.textContent}`);
     cleanup();
     setLocale('en');
   }

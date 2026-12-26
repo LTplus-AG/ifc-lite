@@ -118,11 +118,12 @@ export function BCFDraftsDialog({ open, onOpenChange }: { open: boolean; onOpenC
     return create ? t(`bcfDrafts.topic.publication.${create.state}`, { guid: create.receipt?.remoteGuid ?? '' }) : undefined;
   };
 
-  const libraryProblem = library.status.phase === 'unavailable'
-    || Object.values(library.status.items).some(s => s === 'quota' || s === 'unavailable' || s === 'conflict' || s === 'invalid');
-  const storageStatus = outboxStatus.phase === 'unavailable' && !libraryProblem ? outboxStatus : library.status;
+  const hasStorageProblem = (status: typeof library.status) => status.phase === 'unavailable'
+    || Object.values(status.items).some(s => s === 'quota' || s === 'unavailable' || s === 'conflict' || s === 'invalid');
+  const showOutboxNotice = hasStorageProblem(outboxStatus) && !hasStorageProblem(library.status);
+  const displayedLibrary = showOutboxNotice ? bcfOutboxLibrary : bcfDraftLibrary;
+  const storageStatus = showOutboxNotice ? outboxStatus : library.status;
   const retryStorage = async () => (await Promise.all([bcfDraftLibrary.retry(), bcfOutboxLibrary.retry()])).every(Boolean);
-  const restoreStorage = async () => (await Promise.all([bcfDraftLibrary.restore(), bcfOutboxLibrary.restore()])).every(Boolean);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -147,7 +148,7 @@ export function BCFDraftsDialog({ open, onOpenChange }: { open: boolean; onOpenC
             <HiddenFileInput ref={fileInput} accept=".bcf,.bcfzip" aria-label={t('bcfDrafts.archive.import')}
               onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void importArchive(file); }} />
           </div>
-          <ContentStorageNotice status={storageStatus} retry={retryStorage} restore={restoreStorage} />
+          <ContentStorageNotice status={storageStatus} retry={retryStorage} restore={displayedLibrary.restore} />
           {!batch && <p className="text-xs text-muted-foreground">{t('bcfDrafts.dialog.empty')}</p>}
           {batch && batch.source.kind === 'clash' && <BCFDraftReconcile key={batch.id} batch={batch} onChange={save} />}
           {/* A disabled fieldset disables every control in every editor while an edit lands. */}

@@ -17,6 +17,7 @@ import { bcfDraftLibrary, saveDraftBatch, useBcfDraftLibrary } from '@/lib/bcf-d
 import { bcfOutboxLibrary, initializeBcfOutbox, useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { writeContent } from '@/lib/storage/content-database';
 import { refuseContentWrites } from '@/test/content-fixture';
+import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { BCFDraftsDialog } from './BCFDraftsDialog';
 
 afterEach(cleanup);
@@ -137,6 +138,63 @@ test('unreadable outbox storage shows an alert in BCFDraftsDialog', async () => 
   assert.ok(alerts.length >= 1, 'dialog must show the outbox storage unavailability alert');
   const disclosures = [...document.body.querySelectorAll('[data-content-storage] summary')];
   assert.equal(disclosures.length, 1, 'dialog must render only one Storage and backup disclosure');
+});
+
+test('restoring drafts from the single storage notice leaves staged outbox records intact', async t => {
+  const stagedBatch = { ...(await reviewedBatch()), id: 'staged-draft-restored' };
+  t.after(async () => {
+    await bcfDraftLibrary.restore();
+    await bcfOutboxLibrary.restore();
+  });
+  await act(async () => {
+    await bcfDraftLibrary.initialize();
+    await initializeBcfOutbox();
+    bcfDraftLibrary.stage(stagedBatch.id, stagedBatch);
+    bcfOutboxLibrary.stage('staged-outbox-survives', {
+      version: 1,
+      id: 'staged-outbox-survives',
+      origin: 'flow',
+      target: { serverUrl: 'https://bcf.example.test/bcf', projectId: 'p1', userId: '' },
+      createdAt: '2026-12-26T00:00:00.000Z',
+      updatedAt: '2026-12-26T00:00:00.000Z',
+      entries: [{
+        id: 'e-staged-survives',
+        operation: 'createTopic',
+        topicGuid: '',
+        payload: { title: 'Staged outbox entry' },
+        digest: 'deadbeef',
+        state: 'uncertain',
+        attempts: 1,
+        queuedAt: '2026-12-26T00:00:00.000Z',
+      }],
+    });
+  });
+  assert.equal(useBcfDraftLibrary.getState().status.items[stagedBatch.id], 'unavailable');
+  assert.equal(useBcfOutbox.getState().status.items['staged-outbox-survives'], 'unavailable');
+
+  render(<><ConfirmDialogHost /><BCFDraftsDialog open onOpenChange={() => undefined} /></>);
+  assert.equal(document.body.querySelectorAll('[data-content-storage] summary').length, 1,
+    'dialog must render only one Storage and backup disclosure');
+
+  click(button(/^Reload saved versions$/));
+  await waitFor(
+    () => [...document.body.querySelectorAll('button')].some(node => /^Confirm$/.test(node.textContent ?? '')),
+    'restore confirmation dialog shown',
+  );
+  click(button(/^Confirm$/));
+  await waitFor(
+    () => useBcfDraftLibrary.getState().status.items[stagedBatch.id] === undefined,
+    'draft library restored from saved storage',
+  );
+
+  assert.equal(useBcfDraftLibrary.getState().entries.some(entry => entry.id === stagedBatch.id), false,
+    'unsaved staged draft batch must be discarded by confirming draft restore');
+  assert.equal(useBcfOutbox.getState().entries.some(entry => entry.id === 'staged-outbox-survives'), true,
+    'staged outbox record must survive restoring the displayed draft library');
+  assert.equal(useBcfOutbox.getState().status.items['staged-outbox-survives'], 'unavailable',
+    'staged outbox record must remain pending until explicitly handled');
+  assert.equal(document.body.querySelectorAll('[data-content-storage] summary').length, 1,
+    'dialog must still render only one Storage and backup disclosure after draft restore');
 });
 
 test('Check server shows an alert when storing the check result is refused', async t => {

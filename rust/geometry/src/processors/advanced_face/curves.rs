@@ -13,6 +13,10 @@ use super::bspline::evaluate_bspline_curve;
 use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::bspline_parse::expand_knots;
 
+pub(super) fn finite_point(p: &Point3<f64>) -> bool {
+    p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
+}
+
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
 pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
     let point_attr = vertex.get(slot::IfcVertexPoint::VERTEX_GEOMETRY.index())?;
@@ -306,12 +310,13 @@ fn sample_between(
     };
 
     let samples = chord_samples(parsed, t_lo, t_hi, quality, tolerance);
-    // Interior samples in curve order, skipping one too close to the
-    // previous kept sample; the clamp keeps the evaluator off the closing knot.
+    // Trimmed samples already exclude the end. An absolute margin can erase
+    // the whole trim (#14574). Keep the historical clamp for untrimmed edges.
+    let limit = if trim_range.is_some() { t_hi } else { t_hi - tol::PARAM_END_MARGIN };
     let mut interior: Vec<Point3<f64>> = Vec::with_capacity(samples.len());
     let mut prev = samples[0].1;
     for &(t, p) in &samples[1..samples.len() - 1] {
-        let clamped = t.min(t_hi - tol::PARAM_END_MARGIN).max(t_lo);
+        let clamped = t.min(limit).max(t_lo);
         let pt = if clamped == t { p } else { parsed.at(clamped) };
         if (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
             interior.push(pt);
@@ -385,6 +390,9 @@ fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
     let s = if len_sq > 0.0 { ((p - a).dot(&ab) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
     (p - (a + ab * s)).norm()
 }
+
+mod trimmed;
+pub(super) use trimmed::sample_bspline_trimmed;
 
 #[cfg(test)]
 #[path = "curves_tests.rs"]

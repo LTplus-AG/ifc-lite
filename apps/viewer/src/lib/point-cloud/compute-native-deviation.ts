@@ -4,6 +4,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer/core';
 import { resolve } from '@/i18n/registry';
+import { wasHydratedFromStored } from '@/lib/geometry-backing/hydrate-stored-model';
 import {
   keepsFlatMeshesStored,
   ModelShapesChangedError,
@@ -173,8 +174,10 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   const pendingBeforeToken = identityToken(initialState.pendingMeshTranslations);
   const contentBefore = initialState.geometryContentVersion;
   const hasStoredModels = owners.some(keepsFlatMeshesStored);
-  // After a wait the scene draws the shapes that came in only with its next frame, so they are taken from the store.
-  const needsReadback = hasStoredModels || turning !== undefined || geometryReleased();
+  // Shapes that came in from a stored copy, or were turned in this wait, reach the scene only with its next frame. Nothing
+  // tells when that has happened, so they are always taken from the store (#14787).
+  const sceneMayLag = turning !== undefined || owners.some(({ ifcDataStore }) => wasHydratedFromStored(ifcDataStore));
+  const needsReadback = hasStoredModels || sceneMayLag || geometryReleased();
   const hasDeletedEntities = owners.some(
     (owner) => (initialState.getMutationView(owner.id)?.getTombstones().size ?? 0) > 0,
   );

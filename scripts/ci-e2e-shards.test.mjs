@@ -291,3 +291,90 @@ test('#12921: the name check leaves any testMatch shape but plain names alone, a
     });
   }
 });
+
+function runCheckListFixture(specNames, timingsObj) {
+  const root = mkdtempSync(join(tmpdir(), 'ci-e2e-guard-'));
+  try {
+    mkdirSync(join(root, 'tests/e2e'), { recursive: true });
+    for (const name of specNames) writeFileSync(join(root, `tests/e2e/${name}.e2e.spec.ts`), '');
+    writeFileSync(
+      join(root, 'playwright.config.ts'),
+      `testDir: './tests',\nprojects: [{\n  name: 'viewer-e2e-ci',\n  testMatch: /(${specNames.join('|')})\\.e2e\\.spec\\.ts/,\n}]\n`,
+    );
+    const listFile = join(root, 'list.txt');
+    writeFileSync(
+      listFile,
+      specNames.map((name) => `  [viewer-e2e-ci] › e2e/${name}.e2e.spec.ts:1:1 › smoke`).join('\n') + '\n',
+    );
+    const timingsFile = join(root, 'timings.json');
+    writeFileSync(timingsFile, JSON.stringify(timingsObj));
+    const res = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/ci-e2e-shards.mjs'), '--check-list', listFile, '--root', root, '--timings', timingsFile],
+      { encoding: 'utf8' },
+    );
+    return { status: res.status, output: `${res.stdout}${res.stderr}` };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('guard: real repo stays within unmeasured E2E spec limit and passes --check-list without warnings', () => {
+  const files = selectedFiles(REPO_ROOT);
+  const unmeasured = files.filter((f) => !(f in TIMINGS_S));
+  assert.ok(
+    unmeasured.length <= 3,
+    `${unmeasured.length} unmeasured E2E spec(s) missing from scripts/lib/ci-e2e-timings.mjs (max 3): ${unmeasured.join(', ')}`,
+  );
+  const listDir = mkdtempSync(join(tmpdir(), 'ci-e2e-real-list-'));
+  try {
+    const listFile = join(listDir, 'list.txt');
+    writeFileSync(
+      listFile,
+      files.map((f) => `  [viewer-e2e-ci] › ${f.replace(/^tests\//, '')}:1:1 › smoke`).join('\n') + '\n',
+    );
+    const res = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/ci-e2e-shards.mjs'), '--check-list', listFile],
+      { encoding: 'utf8' },
+    );
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+  } finally {
+    rmSync(listDir, { recursive: true, force: true });
+  }
+});
+
+test('guard: --check-list warns on 1-3 unmeasured specs and refuses 4+ unmeasured specs', () => {
+  const names = ['s1', 's2', 's3', 's4', 's5'];
+  const twoMissing = runCheckListFixture(names, {
+    'tests/e2e/s1.e2e.spec.ts': 50,
+    'tests/e2e/s2.e2e.spec.ts': 50,
+    'tests/e2e/s3.e2e.spec.ts': 50,
+  });
+  assert.equal(twoMissing.status, 0, twoMissing.output);
+  assert.match(twoMissing.output, /::warning::ci-e2e-shards: 2 selected E2E spec\(s\) have no measured timing/);
+  assert.match(twoMissing.output, /tests\/e2e\/s4\.e2e\.spec\.ts/);
+  assert.match(twoMissing.output, /tests\/e2e\/s5\.e2e\.spec\.ts/);
+
+  const fourMissing = runCheckListFixture(names, {
+    'tests/e2e/s1.e2e.spec.ts': 50,
+  });
+  assert.equal(fourMissing.status, 1, fourMissing.output);
+  assert.match(fourMissing.output, /::error::ci-e2e-shards: 4 selected E2E spec\(s\) have no entry in TIMINGS_S/);
+});
+
+test('guard: --check-list warns when a shard nears the 13m cap and refuses when it exceeds the safe ceiling', () => {
+  const near = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 510,
+    'tests/e2e/light.e2e.spec.ts': 20,
+  });
+  assert.equal(near.status, 0, near.output);
+  assert.match(near.output, /::warning::ci-e2e-shards: shard 1\/12 \(510s\) approach the 553s planned ceiling/);
+
+  const over = runCheckListFixture(['heavy', 'light'], {
+    'tests/e2e/heavy.e2e.spec.ts': 560,
+    'tests/e2e/light.e2e.spec.ts': 20,
+  });
+  assert.equal(over.status, 1, over.output);
+  assert.match(over.output, /::error::ci-e2e-shards: shard 1\/12 \(560s\) exceed\(s\) the safe planned ceiling of 553s/);
+});

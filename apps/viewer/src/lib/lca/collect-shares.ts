@@ -68,6 +68,14 @@ const fileShares = new WeakMap<IfcDataStore, {
   read: ReadElementVolumes; offset: number; typeRevision: number | undefined; shares: readonly MaterialQuantity[];
 }>();
 
+/**
+ * Whether checking and reading the edited elements costs less than reading them all.
+ * After a bulk edit it does not, least of all when the file has to be read as well.
+ */
+function fewEdited(edited: number, all: number, fileKept: boolean): boolean {
+  return edited <= Math.max(10, all / (fileKept ? 4 : 20));
+}
+
 export function collectShares(
   models: readonly LcaModelInput[],
   mutationVersion: number,
@@ -86,14 +94,17 @@ export function collectShares(
       const volumes = Array.from(ids, (id) => read(store, id, readView));
       return sharesFromVolumes(volumes, (id) => effectiveListTypeName(store, from ?? undefined, id) || undefined, (id) => toGlobalIdFromModels(forward, modelId, id));
     };
-    if (!settled || (view && editsCanReachMaterials(store, view))) {
-      for (const share of sharesOf(sharedEffectivePhysicalEntityIds(store, view, mutationVersion), view)) out.push(share);
-      continue;
-    }
     const offset = toGlobalIdFromModels(forward, modelId, 0);
     const { typeRevision } = store.entities;
     let file = fileShares.get(store);
-    if (file?.read !== read || file.offset !== offset || file.typeRevision !== typeRevision) {
+    if (file?.read !== read || file.offset !== offset || file.typeRevision !== typeRevision) file = undefined;
+    const ids = sharedEffectivePhysicalEntityIds(store, view, mutationVersion);
+    const editedIds = view?.getEditedEntityIds() ?? new Set<number>();
+    if (!settled || (view && (!fewEdited(editedIds.size, ids.size, Boolean(file)) || editsCanReachMaterials(store, view)))) {
+      for (const share of sharesOf(ids, view)) out.push(share);
+      continue;
+    }
+    if (!file) {
       file = { read, offset, typeRevision, shares: sharesOf(sharedEffectivePhysicalEntityIds(store, null, mutationVersion), null) };
       fileShares.set(store, file);
     }
@@ -101,7 +112,7 @@ export function collectShares(
     // check compares quantities as shown, where a missing volume and one set to
     // zero look the same.
     const edited = new Map<number, MaterialQuantity[]>();
-    for (const share of view ? sharesOf(view.getEditedEntityIds(), view) : []) {
+    for (const share of sharesOf(editedIds, view)) {
       const own = edited.get(share.elementId);
       if (own) own.push(share);
       else edited.set(share.elementId, [share]);

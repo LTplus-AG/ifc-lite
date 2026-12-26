@@ -195,3 +195,22 @@ async function sharedModel(extra = '') {
   const unedited = (s: IfcDataStore = store, read?: ReadElementVolumes) => collectShares([{ modelId: 'a', store: s, idOffset: 0, view: null }], 0, read);
   return { store, decodes, unedited };
 }
+
+it('reads each element once after a bulk edit, not the file and the edited ones as well (#15259)', async () => {
+  const { store } = await sharedModel();
+  const view = new MutablePropertyView(store.properties ?? null, 'a');
+  configureMutationView(view, store);
+  let version = 0, count = 0;
+  const read: ReadElementVolumes = (s, id, v) => { count++; return readElementVolumes(s, id, v); };
+  const reads = () => { count = 0; collectShares([{ modelId: 'a', store, idOffset: 0, view }], version++, read); return count; };
+  const edit = (walls: number) => { for (let i = 0; i < walls; i++) view.setProperty(100 + i, 'Pset_New', 'P', 'x', PropertyValueType.String); };
+  edit(11);
+  assert.deepEqual([reads(), reads()], [WALLS, WALLS]);
+  // With the file's shares kept, a quarter of the elements is still read on its own.
+  view.clear();
+  assert.deepEqual([reads(), reads()], [WALLS, 0]);
+  edit(10);
+  assert.equal(reads(), 10);
+  edit(11);
+  assert.equal(reads(), WALLS);
+});

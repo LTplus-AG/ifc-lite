@@ -18,9 +18,11 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { encodeSceneSnapshot, federationRegistry, type RenderPipeline, type Renderer, type SceneSnapshot } from '@ifc-lite/renderer';
 import { Scene } from '../../../../packages/renderer/src/scene.js';
+import { getGlobalRenderer } from '../lib/renderer-ref.js';
 import { sceneSnapshotKey } from '../components/viewer/sceneSnapshotOwnership.js';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
+import { syncModelPlacements } from '../components/viewer/useModelPlacementSync.js';
 import { subscribeModelRotationSync, withModelRotationsUnbaked } from '../components/viewer/useModelRotationSync.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { tryOpfsFastReopen } from './opfsReopen.js';
@@ -29,8 +31,9 @@ import { buildStoreyWorkplane } from '../lib/commands/modeling/workplane.js';
 import { assertBoundInPlace, bindStoredModels, ModelShapesChangedError } from '../lib/geometry-backing/stored-flat-meshes.js';
 import { storedSceneDrawn } from '../lib/geometry-backing/stored-scene-read.js';
 import { endGeometryRestore } from '../lib/geometry-restore-gate.js';
+import { modelIndices } from '../lib/model-placement/model-indices.js';
 import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
-import { emptyPlacementState, importPlacements } from '../lib/model-placement/state.js';
+import { emptyPlacementState, importPlacements, placementFor } from '../lib/model-placement/state.js';
 import { toRenderTranslation } from '../lib/model-placement/translation.js';
 import { setRemeshClientFactory } from '../lib/remesh/remesh-service.js';
 import { clearModelLayouts } from '../lib/rooms/room-layout.js';
@@ -45,7 +48,7 @@ import type { OpfsWorkerRequest, OpfsWorkerResponse } from '../services/opfs-cac
 import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
-import { useViewerStore } from '../store/index.js';
+import { useViewerStore, type FederatedModel } from '../store/index.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { BOX, corners, ensureRoomWasm, wallMesh } from '../test/room-walls-fixture.js';
 import { shapes, turnModel } from '../test/reopened-model-control.js';
@@ -56,6 +59,7 @@ Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_SRC: 4, COPY_DST
 
 const MODEL = 'rooms-reopen';
 const OTHER = 'rooms-other';
+type InstanceAlignment = NonNullable<FederatedModel['instanceAlignment']>;
 const STOREY = 10;
 const BOUNDS = { min: { x: -1, y: 0, z: -6 }, max: { x: 9, y: 3, z: 1 } };
 const frame = { x: 0, y: 0, z: 0, needsShift: false };
@@ -749,6 +753,65 @@ it('#14787 a turn that is taken back only in part when memory runs out is taken 
     for (const fresh of [false, true]) assert.deepEqual(room(OTHER, fresh), before);
   } finally { t.mock.restoreAll(); stop(); }
 });
+
+const moved: InstanceAlignment = { frame: { map: (x, y, z) => [x + 100, y, z] }, oversized: new Set() };
+const aligned = (instanceAlignment: InstanceAlignment | undefined) => () => useViewerStore.getState().updateModel(MODEL, { instanceAlignment });
+for (const [what, before, change] of [
+  ['the frame of another reference model', () => {}, aligned(moved)],
+  ['its own frame again', aligned(moved), aligned(undefined)],
+  ['another place', () => {}, () => useViewerStore.setState(({ modelPlacement }) => ({ modelPlacement: { ...modelPlacement, revision: modelPlacement.revision + 1,
+    placements: new Map([[MODEL, { ...placementFor(modelPlacement, MODEL), translation: [30, 0, 0] as [number, number, number] }]]) } }))],
+] as const) {
+  it(`#14787 an unturned model whose repeated walls got only in part to ${what} has no rooms until the next change completes it`, async (t) => {
+    if (!ensureRoomWasm(t)) return;
+    await ensureSpaceWasm();
+    /** The walls and the drawn shapes at the end; with `full`, memory runs out at the third wall of the change. */
+    const run = async (full: boolean) => {
+      await openFirstTime({ flatCount: 0 });
+      const scene = await reopenFromOpfs(), renderer = getGlobalRenderer();
+      assert.ok(renderer);
+      Object.assign(renderer, { setModelTranslation: scene.setModelTranslation.bind(scene) });
+      const stopTurns = subscribeModelRotationSync();
+      const stopMoves = useViewerStore.subscribe((state, previous) => { syncModelPlacements(renderer, state, modelIndices(state.models), previous); });
+      try {
+        before();
+        const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL, STOREY, 0);
+        assert.ok(!('refused' in plane));
+        const walls = () => storeyWalls(useViewerStore.getState(), MODEL, STOREY, plane).map((wall) => wall.corners);
+        const status = () => storeyRooms(useViewerStore.getState(), MODEL, STOREY, plane).status;
+        const read = async () => { // the stored copy is read first
+          for (let i = 0; i < 100 && status() === 'loading'; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+          return walls();
+        };
+        assert.deepEqual([(await read()).length, status()], [4, 'ready']);
+        if (full) {
+          const placed = (scene as unknown as { modelTranslations: { placeInstances(...args: unknown[]): boolean } }).modelTranslations;
+          const place = placed.placeInstances.bind(placed);
+          let placings = 0;
+          t.mock.method(placed, 'placeInstances', (...args: unknown[]) => {
+            if (++placings === 3) throw new RangeError('Array buffer allocation failed');
+            return place(...args);
+          });
+          assert.throws(change, RangeError);
+          for (let i = 0; i < 2; i++) { // what the tool kept, and a tool opened now
+            assert.deepEqual([await read(), status()], [[], 'unavailable']);
+            clearStoreyRoomsCache();
+          }
+          await read();
+          t.mock.restoreAll();
+        } else change();
+        useViewerStore.getState().updateModel(MODEL, {});
+        const kept = walls();
+        clearStoreyRoomsCache();
+        assert.deepEqual(await read(), kept);
+        return { kept, drawn: await shapes() };
+      } finally { t.mock.restoreAll(); stopMoves(); stopTurns(); }
+    };
+    const expected = await run(false);
+    assert.equal(expected.kept.length, 4);
+    assert.deepEqual(await run(true), expected);
+  });
+}
 
 it('#14787 a Room tool that is open while the reference model changes does not keep repeated walls at their old place', async (t) => {
   if (!ensureRoomWasm(t)) return;

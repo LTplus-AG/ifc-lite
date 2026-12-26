@@ -9,6 +9,7 @@ import { displayedTranslation } from '@/lib/model-placement/state';
 import { createPlacementIndexSync } from '@/lib/model-placement/spatial-index';
 import { subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { subscribeGpuParametricBlobs } from '@/store/gpuParametricQueue';
+import { placeInstances } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { placementMoved, staleMeasurementIds } from '@/lib/model-placement/spatial-invalidation';
 import { equalTranslation, toRenderTranslation } from '@/lib/model-placement/translation';
@@ -22,7 +23,8 @@ export function syncModelPlacements(renderer: Renderer, state: ViewerState, indi
     const displayed = displayedTranslation(state.modelPlacement, id);
     if (previous && equalTranslation(displayed, displayedTranslation(previous.modelPlacement, id))) continue;
     const translation = toRenderTranslation(displayed);
-    renderer.setModelTranslation(indices?.get(id) ?? 0, translation);
+    const index = indices?.get(id) ?? 0;
+    placeInstances(index, () => renderer.getScene?.()?.getModelTranslation?.(index).join(), () => renderer.setModelTranslation(index, translation));
     if (model.pointCloudHandleId !== undefined) {
       renderer.setPointCloudTranslation({ id: model.pointCloudHandleId }, translation);
     }

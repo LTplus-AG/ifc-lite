@@ -319,4 +319,21 @@ describe('a record of an earlier version', () => {
     restoreOverlay(kept, JSON.stringify(withUndone), options);
     expect(listed(kept, kind)).toEqual({ Q: { 'X:A': 9 }, 'Q:X': { A: 2 } });
   });
+
+  it.each([
+    ['quantity', '5.4.0'],
+    ['property', '4.2.3'],
+  ] as const)('does not fall back to an active %s writer with incompatible unit/type after the matching writer was undone', (kind, ver) => {
+    const both = { Q: { 'X:A': 1 }, 'Q:X': { A: 2 } };
+    const dto = structuredClone(saved[ver]['the same value in both, then a creation of Q undone'][kind]) as { journal: Mutation[] };
+    // Make journal[0] an active Q:X write with the same number (9) but a different unit (cm vs mm) or valueType (Real vs Integer),
+    // and mark journal[1] (the matching 9 mm / 9 Integer write on Q:X) undone.
+    dto.journal[0]!.psetName = 'Q:X';
+    dto.journal[0]!.propName = 'A';
+    dto.journal[0]!.oldValue = 2;
+    dto.journal[1]!.undone = true;
+    const reopened = open(both);
+    restoreOverlay(reopened, JSON.stringify(dto), options);
+    expect(listed(reopened, kind)).toEqual({ Q: { 'X:A': 9 }, 'Q:X': { A: 2 } });
+  });
 });

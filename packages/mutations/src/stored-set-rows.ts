@@ -80,7 +80,10 @@ class RowOwners {
     if (!writers?.length) return undefined;
     const details = rowDetails(row), same = writers.filter(writer => alike(details, writer.details));
     const exact = same.filter(writer => alike(details, writer.details, true));
-    const found = [exact, same, writers].find(({ length }) => length > 0) ?? [], wrote = found.filter(({ old }) => !old);
+    // Live reassignment requires compatible unit/type details; historical setOverlay resolution keeps the value-only fallback.
+    const found = (liveOnly ? [exact, same] : [exact, same, writers]).find(({ length }) => length > 0);
+    if (!found) return undefined;
+    const wrote = found.filter(({ old }) => !old);
     const sets = new Set<string>();
     for (const { set } of wrote.length ? wrote : found) { sets.delete(set); sets.add(set); }
     return sets;

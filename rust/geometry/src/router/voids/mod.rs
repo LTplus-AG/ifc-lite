@@ -162,6 +162,14 @@ impl GeometryRouter {
     }
 }
 
+/// The merged cutters before translation, in the same order as the local
+/// context. Each mesh was rounded relative to its own origin (#14697).
+#[derive(Clone, Copy)]
+struct CutterStorage<'a> {
+    originals: &'a [CutterKind],
+    host_origin: [f64; 3],
+}
+
 impl Execution {
     /// Run the frame-local stages after the whole-host stages have declined.
     ///
@@ -188,10 +196,10 @@ impl Execution {
         let host_world_bounds = world_host_bounds(&mesh);
 
         let origin = mesh.origin;
-        let world_framed = ctx.all_cutters_world_framed();
-        if origin == [0.0, 0.0, 0.0] && world_framed {
+        let storage = CutterStorage { originals: &ctx.merged_openings, host_origin: origin };
+        if origin == [0.0; 3] && ctx.all_cutters_world_framed() {
             // Legacy/world frame on host AND cutters: no relativization needed.
-            return self.cut_in_frame(mesh, ctx, element_id, host_world_bounds, Some([0.0; 3]));
+            return self.cut_in_frame(mesh, ctx, element_id, host_world_bounds, Some(storage));
         }
         // Work entirely in the host's local frame (origin 0 on every operand).
         // `relativized_by` folds each cutter's OWN origin and subtracts the host
@@ -200,12 +208,8 @@ impl Execution {
         // openings did not (origin == 0 but cutters are local-framed).
         mesh.origin = [0.0, 0.0, 0.0];
         let local_ctx = ctx.relativized_by(origin);
-        // Openings within 1 km are stored in the world frame, also where the host
-        // is not (`place_probe_parts`): that is where f32 rounded them. Those
-        // further out were rounded near an origin of their own.
-        let openings_from = if world_framed { origin } else { [0.0; 3] };
         let mut result =
-            self.cut_in_frame(mesh, &local_ctx, element_id, host_world_bounds, Some(openings_from));
+            self.cut_in_frame(mesh, &local_ctx, element_id, host_world_bounds, Some(storage));
         // Keep an inner local-frame cut's translation when restoring this frame.
         result.origin = std::array::from_fn(|i| result.origin[i] + origin[i]);
         result

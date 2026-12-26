@@ -4,7 +4,7 @@
 
 //! The frame-local void-cut chain every host reaches after stage A.
 
-use super::super::{post, CutterKind, VoidContext};
+use super::super::{post, CutterKind, CutterStorage, VoidContext};
 use super::exact::{self, CutContext, ExactTail};
 use super::rect_fast;
 use crate::csg::ClippingProcessor;
@@ -22,7 +22,7 @@ impl Execution {
         ctx: &VoidContext,
         element_id: u32,
         host_bounds_capture: ((f32, f32, f32), (f32, f32, f32)),
-        openings_from: Option<[f64; 3]>,
+        openings_from: Option<CutterStorage<'_>>,
     ) -> Mesh {
         // Capture the input triangle count so the per-host diagnostic can flag
         // the "cuts attempted but produced no change" case — the silent-no-op

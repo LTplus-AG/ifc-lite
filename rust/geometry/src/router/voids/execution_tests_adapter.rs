@@ -38,7 +38,8 @@ impl GeometryRouter {
         allow_local_frame: bool,
     ) -> Mesh {
         self.test_execution(|e| {
-            e.cut_in_frame(mesh, ctx, id, bounds, allow_local_frame.then_some([0.0; 3]))
+            let storage = CutterStorage { originals: &ctx.merged_openings, host_origin: [0.0; 3] };
+            e.cut_in_frame(mesh, ctx, id, bounds, allow_local_frame.then_some(storage))
         })
     }
 

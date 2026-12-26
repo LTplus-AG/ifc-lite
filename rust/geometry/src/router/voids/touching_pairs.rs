@@ -31,28 +31,44 @@ const MAX_COMPARISONS: usize = 1 << 18;
 /// The lower and the upper corner.
 type Box3 = [[f64; 3]; 2];
 
-/// Put the faces that touching pairs of boxes share onto one plane. The boxes
-/// are in the frame `axes` around `centre`, in the coordinates they were stored in.
-pub(super) fn align(openings: &mut [CutterKind], axes: &[Vector3<f64>; 3], centre: Vector3<f64>) {
+/// A box in the wall frame, with the wall centre expressed in the coordinates
+/// in which this particular cutter's vertices were rounded.
+#[derive(Clone, Copy)]
+pub(super) struct StoredBox {
+    pub(super) bounds: Box3,
+    pub(super) centre: Vector3<f64>,
+}
+
+impl StoredBox {
+    fn key(&self, i: usize) -> f64 {
+        if i < 6 { self.bounds.as_flattened()[i] } else { self.centre[i - 6] }
+    }
+}
+
+/// Put the faces that touching pairs of boxes share onto one plane.
+pub(super) fn align(openings: &mut [CutterKind], axes: &[Vector3<f64>; 3], stored: &[StoredBox]) {
     if openings.len() < 2 {
         return;
     }
-    let (mut boxes, slots) = sweep_order(openings);
+    let (mut boxes, slots) = sweep_order(openings, stored);
     if boxes.len() < 2 {
         return;
     }
-    let mut all = boxes[0];
+    // The broad phase may use the coarsest frame. Only the two boxes at
+    // a contact can determine whether that contact is within rounding.
+    let mut reach = [0.0_f64; 3];
     for b in &boxes {
+        let limit = allowance(axes, b.centre, &b.bounds);
         for k in 0..3 {
-            all[0][k] = all[0][k].min(b[0][k]);
-            all[1][k] = all[1][k].max(b[1][k]);
+            reach[k] = reach[k].max(2.0 * limit[k]);
         }
     }
-    let reach = explained(axes, centre, &all);
     let mut planes = Planes::new(&boxes);
     let mut comparisons = 0;
-    for (a, one) in boxes.iter().enumerate() {
-        for (b, other) in boxes.iter().enumerate().skip(a + 1) {
+    for (a, first) in boxes.iter().enumerate() {
+        let one = &first.bounds;
+        for (b, second) in boxes.iter().enumerate().skip(a + 1) {
+            let other = &second.bounds;
             if other[0][0] > one[1][0] + reach[0] {
                 break;
             }
@@ -68,7 +84,10 @@ pub(super) fn align(openings: &mut [CutterKind], axes: &[Vector3<f64>; 3], centr
             if (0..3).any(|k| shared[0][k] - shared[1][k] > reach[k]) {
                 continue;
             }
-            let near = explained(axes, centre, &shared);
+            // Each face contributes half an f32 step in its own storage frame.
+            let left = allowance(axes, first.centre, &shared);
+            let right = allowance(axes, second.centre, &shared);
+            let near = std::array::from_fn(|k| left[k] + right[k]);
             if let Some(meeting) = meeting_axis([one, other], &shared, near) {
                 for face in 0..6 {
                     let (side, k) = (face / 3, face % 3);
@@ -87,38 +106,31 @@ pub(super) fn align(openings: &mut [CutterKind], axes: &[Vector3<f64>; 3], centr
         }
     }
     planes.keep_boxes_open();
-    for (face, at) in boxes.as_flattened_mut().as_flattened_mut().iter_mut().enumerate() {
+    for (face, at) in boxes.iter_mut().flat_map(|b| b.bounds.as_flattened_mut()).enumerate() {
         *at = planes.plane(face).unwrap_or(*at);
     }
     for (opening, slot) in openings.iter_mut().zip(slots) {
         if let CutterKind::Rectangular(lo, hi, _) = opening {
-            [*lo, *hi] = boxes[slot].map(Point3::from);
+            [*lo, *hi] = boxes[slot].bounds.map(Point3::from);
         }
     }
 }
 
-/// The boxes among the openings by their lower corner along the run, and for each
-/// opening the slot of its box. Ties are broken on all remaining coordinates, so
-/// duplicate boxes occupy one slot in the comparison budget.
-fn sweep_order(openings: &[CutterKind]) -> (Vec<Box3>, Vec<usize>) {
+/// Sweep along the wall. Break ties on the remaining coordinates and
+/// storage frame so duplicates count once regardless of their file order.
+fn sweep_order(openings: &[CutterKind], stored: &[StoredBox]) -> (Vec<StoredBox>, Vec<usize>) {
     let mut order = Vec::new();
-    let mut stored = vec![[[0.0; 3]; 2]; openings.len()];
     for (i, opening) in openings.iter().enumerate() {
-        if let CutterKind::Rectangular(lo, hi, _) = opening {
-            stored[i] = [(*lo).into(), (*hi).into()];
+        if matches!(opening, CutterKind::Rectangular(..)) {
             order.push((0.0, i));
         }
     }
-    // Stable passes from the least significant coordinate to the first give
-    // lexicographic order without a separate sort specialized for whole boxes.
-    for face in (0..6).rev() {
-        sort_by_face(&mut order, &stored, face);
+    for key in (0..9).rev() {
+        sort_by_key(&mut order, stored, key);
     }
     // Like total_cmp, tell the signed zeros apart.
-    let differ = |a: &Box3, b: &Box3| {
-        a.as_flattened().iter().zip(b.as_flattened()).any(|(a, b)| a.to_bits() != b.to_bits())
-    };
-    let mut boxes = Vec::<Box3>::new();
+    let differ = |a: &StoredBox, b: &StoredBox| (0..9).any(|i| a.key(i).to_bits() != b.key(i).to_bits());
+    let mut boxes = Vec::new();
     let mut slots = vec![0; openings.len()];
     for (_, i) in order {
         if boxes.last().is_none_or(|last| differ(last, &stored[i])) {
@@ -129,19 +141,19 @@ fn sweep_order(openings: &[CutterKind]) -> (Vec<Box3>, Vec<usize>) {
     (boxes, slots)
 }
 
-/// One stable pass of [`sweep_order`]. Out of line, or it is compiled six times.
+/// One stable pass of [`sweep_order`]. Out of line, or it is compiled once per key.
 #[inline(never)]
-fn sort_by_face(order: &mut [(f64, usize)], stored: &[Box3], face: usize) {
+fn sort_by_key(order: &mut [(f64, usize)], stored: &[StoredBox], index: usize) {
     for (key, i) in order.iter_mut() {
-        *key = stored[*i].as_flattened()[face];
+        *key = stored[*i].key(index);
     }
     super::geom::sort_by_value(order);
 }
 
-/// Per frame axis, the largest distance rounding explains between two faces that
-/// meet in the box `at`: each stored coordinate was rounded to f32 on both, and
-/// the host may have been put on the kernel grid.
-fn explained(axes: &[Vector3<f64>; 3], centre: Vector3<f64>, at: &Box3) -> [f64; 3] {
+/// One cutter's contribution to the distance two faces may move apart at
+/// their contact. Charge half a step of f32 in this cutter's coordinates,
+/// splitting the grid and file tolerances equally between the two cutters.
+fn allowance(axes: &[Vector3<f64>; 3], centre: Vector3<f64>, at: &Box3) -> [f64; 3] {
     let mut near = [0.0; 3];
     for c in 0..3 {
         let (mut min, mut max) = (centre[c], centre[c]);
@@ -151,13 +163,12 @@ fn explained(axes: &[Vector3<f64>; 3], centre: Vector3<f64>, at: &Box3) -> [f64;
             max += a.max(b);
         }
         let far = min.abs().max(max.abs()) as f32;
-        // Half a step of f32 for each of the two faces.
         let moved = 0.5 * SNAP_GRID + f64::from(far - far.next_down());
         for k in 0..3 {
             near[k] += axes[k][c].abs() * moved;
         }
     }
-    near.map(|distance| distance + AUTHORED)
+    near.map(|distance| 0.5 * (distance + AUTHORED))
 }
 
 /// The axis on which two boxes touch: the end of one is the start of the other
@@ -190,8 +201,8 @@ struct Plane {
 struct Planes(Vec<Plane>);
 
 impl Planes {
-    fn new(boxes: &[Box3]) -> Self {
-        let faces = boxes.as_flattened().as_flattened().iter().enumerate();
+    fn new(boxes: &[StoredBox]) -> Self {
+        let faces = boxes.iter().flat_map(|b| b.bounds.as_flattened()).enumerate();
         Self(faces.map(|(parent, &at)| Plane { parent, lo: at, hi: at, explained: f64::INFINITY }).collect())
     }
 

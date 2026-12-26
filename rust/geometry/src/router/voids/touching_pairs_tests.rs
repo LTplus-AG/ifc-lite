@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::{align, MAX_COMPARISONS};
+use super::{align, StoredBox, MAX_COMPARISONS};
 use crate::router::voids::CutterKind;
 use crate::{Point3, Vector3};
 
@@ -11,13 +11,22 @@ type Box3 = [[f64; 3]; 2];
 /// `boxes` aligned in the frame `[run, height, normal]` of a wall turned 20
 /// degrees in plan and stored `away` metres out along x and y.
 fn aligned(away: f64, boxes: &[Box3]) -> Vec<Box3> {
+    aligned_in(&vec![away; boxes.len()], boxes)
+}
+
+fn aligned_in(origins: &[f64], boxes: &[Box3]) -> Vec<Box3> {
     let (sin, cos) = 20.0_f64.to_radians().sin_cos();
     let axes = [Vector3::new(cos, sin, 0.0), Vector3::new(0.0, 0.0, 1.0), Vector3::new(sin, -cos, 0.0)];
     let mut openings: Vec<_> = boxes
         .iter()
         .map(|&[lo, hi]| CutterKind::Rectangular(Point3::from(lo), Point3::from(hi), Some(axes[1])))
         .collect();
-    align(&mut openings, &axes, Vector3::new(away, away, 1.5));
+    let stored: Vec<_> = boxes
+        .iter()
+        .zip(origins)
+        .map(|(&bounds, &away)| StoredBox { bounds, centre: Vector3::new(away, away, 1.5) })
+        .collect();
+    align(&mut openings, &axes, &stored);
     openings
         .iter()
         .map(|opening| match opening {
@@ -154,9 +163,28 @@ fn a_world_stored_box_keeps_its_classification_in_the_host_frame() {
             p[1] = (origin.y + s * x + c * y) as f32;
         }
         let local = translate_cutter_mesh(&cutter, origin.into());
-        let world_box = box_in_frame(&cutter, &axes, origin, Vector3::zeros()).unwrap();
-        let local_box = box_in_frame(&local, &axes, Vector3::zeros(), origin).unwrap();
+        let world_box = box_in_frame(&cutter, &axes, origin, &cutter).unwrap();
+        let local_box = box_in_frame(&local, &axes, Vector3::zeros(), &cutter).unwrap();
         assert_eq!(world_box.2, aligned, "turn {turn} degrees");
         assert_eq!(local_box, world_box, "turn {turn} degrees");
     }
+}
+
+/// At 20 degrees, one world-stored half 999 m out and one locally stored
+/// half explain about 50 um together. Two world halves explain about 89 um.
+#[test]
+fn a_mixed_pair_uses_only_its_own_two_rounding_errors() {
+    let mut back = BACK;
+    back[0][2] = 39.0e-6;
+    let pair = aligned_in(&[999.0, 0.0], &[FRONT, back]);
+    assert_eq!(pair[0][1][2], pair[1][0][2]);
+    assert_eq!(aligned_in(&[0.0, 999.0], &[back, FRONT]), [pair[1], pair[0]]);
+
+    // A real gap between these two must survive even with a third coarse box.
+    back[0][2] = 70.0e-6;
+    let third = [[1.0, -1.5, -0.45], [2.0, 0.8, 0.3]];
+    let boxes = [FRONT, back, third];
+    assert_eq!(aligned_in(&[999.0, 0.0, 999.0], &boxes), boxes);
+    let both_world = aligned_in(&[999.0, 999.0, 0.0], &boxes);
+    assert_eq!(both_world[0][1][2], both_world[1][0][2]);
 }

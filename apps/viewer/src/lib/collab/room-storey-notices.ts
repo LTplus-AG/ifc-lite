@@ -88,16 +88,19 @@ export function watchRoomStoreyNotices(doc: Doc, {
   notes.observe(onNotes);
 
   const service = {
-    record(moves: readonly StoreyMove[], undoing: boolean): () => void {
+    isStorey,
+    record(moves: readonly StoreyMove[], undoing: boolean, sourceStoreys?: ReadonlySet<string>): () => void {
       const author = String(doc.clientID);
       const previous: Array<{ key: string; child: string; raw: unknown; move: Note | undefined }> = [];
       for (const { child, from, to } of moves) {
-        if ((from === null && to === null) || (from !== null && !isStorey(from)) || (to !== null && !isStorey(to))) continue;
+        if ((from === null && to === null) || (from !== null && !sourceStoreys?.has(from) && !isStorey(from))
+          || (to !== null && !isStorey(to))) continue;
         const key = keyFor(child, author);
         const raw = notes.get(key);
         const mine = readNote(key, raw);
         const group = [...byChild.get(child)?.values() ?? []];
-        const remaining = mine && mine.to === from && group.every(note => note.author === author || saw(mine, note))
+        // A peer arriving at the same parent has not replaced our local move history.
+        const remaining = mine && mine.to === from && group.every(note => note.author === author || note.to === from || saw(mine, note))
           ? mine.remaining : 0;
         const revision = (mine?.revision ?? 0) + 1;
         if (!validRevision(revision)) continue;

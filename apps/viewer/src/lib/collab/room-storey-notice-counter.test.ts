@@ -95,6 +95,26 @@ test('#14789 partial Undo, full Undo, Redo and a deliberate return count the act
   }
 });
 
+test('#14789 a concurrent move to the same storey does not erase earlier local moves on Undo', () => {
+  const a = editor(), b = editor();
+  try {
+    a.move(LOWER, UPPER);
+    a.move(UPPER, TOP);
+    b.move(LOWER, TOP);
+    a.receive(b);
+    assert.deepEqual(a.notices, [], 'the peers reached the same storey');
+    a.move(TOP, UPPER, true);
+    b.move(TOP, FOURTH);
+    a.receive(b);
+    b.receive(a);
+    assert.deepEqual(a.notices, [[WALL]]);
+    assert.deepEqual(b.notices, [[WALL]]);
+  } finally {
+    a.dispose();
+    b.dispose();
+  }
+});
+
 test('#14789 an Undo of a move made before sharing introduces no outstanding move', () => {
   const a = editor(), b = editor();
   try {

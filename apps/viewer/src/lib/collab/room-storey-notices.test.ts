@@ -11,10 +11,11 @@ import { IfcTypeEnum } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import { roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
-import { dismiss, getToasts } from '@/components/ui/toast-store';
+import { dismiss, getToasts, toast } from '@/components/ui/toast-store';
 
 const LOWER = 30, UPPER = 31, TOP = 32, FOURTH = 33;
 const STOREYS: Record<string, string> = {
@@ -129,6 +130,30 @@ it('#14789 independently moving the same wall reports a single notice', async ()
     ['You and a collaborator changed the storey of “A” at the same time. Check its placement.', 1],
   ]);
   assert.deepEqual(roomLocations(second.doc, 'A'), { held: ['Level 1', 'Level 2'], records: ['Level 1', 'Level 2'] });
+  toast.info('Unrelated notice');
+  leaveRoom();
+  assert.ok(getToasts().some(({ message }) => message === 'Unrelated notice'));
+  assert.ok(getToasts().every(({ message }) => !message.startsWith('You and a collaborator')));
+});
+
+it('#14789 redoing a storey deletion still reports a concurrent move out of that storey', async () => {
+  const first = await joinRoom(STEP, { owner: true });
+  const seededRoom = { update: roomYjs.encodeStateAsUpdate(first.doc), blobs: first.blobs };
+  const outcome = commitStoreyOp(useViewerStore, first.modelId, {
+    kind: 'delete', storeyId: LOWER, mode: { kind: 'move', targetStoreyId: UPPER },
+  });
+  assert.ok(outcome.ok, outcome.ok ? '' : outcome.reason);
+  state().undo(first.modelId);
+  state().redo(first.modelId);
+  assert.deepEqual(roomLocations(first.doc, 'A'), { held: ['Level 1'], records: ['Level 1'] });
+  const redone = roomYjs.encodeStateAsUpdate(first.doc);
+  leaveRoom();
+
+  const second = await joinRoom(STEP, { owner: true, seededRoom });
+  moveWall(second.modelId, TOP);
+  roomYjs.applyUpdate(second.doc, redone);
+  assert.ok(getToasts().some(({ message }) => message.startsWith('You and a collaborator')
+    && message.includes('“A”')));
 });
 
 it('#14789 the notice leaves room and STEP containment of reused relationship #41 alone', async () => {

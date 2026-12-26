@@ -28,7 +28,7 @@ import type { SentPart } from '@/lib/collab/sent-edits';
 import { roomSlotRef } from '@/lib/collab/model-slot-ref';
 import { beginCollabAttempt, liveCollabAttempt } from '@/lib/collab/session-attempt';
 import { resolve as translate } from '@/i18n/registry';
-import { toast } from '@/components/ui/toast';
+import { dismiss, getToasts, toast } from '@/components/ui/toast-store';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { CollabRole, CollabSessionRuntime, CollabSlice } from './collabSlice.types.js';
 import { readRoomEntityPlacement, reportUnpublishedRoomEdit, runMirrorEntityCreate } from './collabSlice.createMirror.js';
@@ -187,6 +187,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       return typeof attrs === 'object' && attrs !== null && 'get' in attrs && typeof attrs.get === 'function'
         ? attrs.get(name) : undefined;
     };
+    const storeyNoticePrefix = `storey-move:${JSON.stringify(roomId)}:`;
     const storeyNotices = rt.watchRoomStoreyNotices(session.doc, {
       isStorey: (path) => {
         const kind = roomAttribute(path, 'bsi::ifc::class');
@@ -194,16 +195,18 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       },
       notify: (children) => {
         if (!current() || get().collabSession !== session) return;
-        if (children.length === 1) {
-          const name = roomAttribute(children[0], 'bsi::ifc::prop::Name');
-          const element = typeof name === 'string' && name.trim() ? name : translate('notices.edit.unnamedEntity');
-          toast.info(translate('notices.collab.concurrentStoreyMove', { element }), undefined, 6000);
-          return;
-        }
-        toast.info(translate('notices.collab.concurrentStoreyMoves', { count: children.length }), undefined, 6000);
+        const name = children.length === 1 ? roomAttribute(children[0], 'bsi::ifc::prop::Name') : undefined;
+        const element = typeof name === 'string' && name.trim() ? name : translate('notices.edit.unnamedEntity');
+        const message = children.length === 1
+          ? translate('notices.collab.concurrentStoreyMove', { element })
+          : translate('notices.collab.concurrentStoreyMoves', { count: children.length });
+        toast.info(message, undefined, 6000, storeyNoticePrefix + message);
       },
     });
-    attempt.onRetire(storeyNotices.detach);
+    attempt.onRetire(() => {
+      storeyNotices.detach();
+      for (const { id, key } of getToasts()) if (key?.startsWith(storeyNoticePrefix)) dismiss(id);
+    });
     const stopWatch = watchUnsentEdits(api, () => toast.info(translate('notices.collab.editsNotShared')));
     attempt.onRetire(() => { detachRemoteApply(); detachSpatial(); stopWatch(); });
     rt.attachCollabAnnotations(attempt, session, apis, rt, get);

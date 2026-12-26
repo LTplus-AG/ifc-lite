@@ -32,7 +32,7 @@ import { transientMutationDenialReason } from '../mutation-permission.js';
 import { toast } from '@/components/ui/toast';
 import { resolve } from '@/i18n/registry';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
-import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { mirrorTreeMoves, storeySourcesBeforeReplay } from '@/lib/collab/room-tree-moves.js';
 import { treeBefore } from '@/lib/collab/tree-relations.js';
 import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
 import { mirrorSlotStep } from './mutation-room-slots.js';
@@ -109,8 +109,9 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
     const store = session && getModelForRef(state, modelId)?.ifcDataStore, view = session && state.getMutationView(modelId);
     const stack = state[stackKeys(direction).source].get(modelId) ?? [];
     const before = store && view ? treeBefore(store, view, recordsOfTop(api, stack, state.mutationBatchTags)) : null;
+    const sourceStoreys = session && store && before ? storeySourcesBeforeReplay(session.doc, store, before) : undefined;
     const mirrorMoves = store && view && before
-      ? () => { mirrorTreeMoves(get(), modelId, store, view, before, { replay: direction }); }
+      ? () => { mirrorTreeMoves(get(), modelId, store, view, before, { replay: direction, sourceStoreys }); }
       : undefined;
     replayHistoryBatch(get, set, api, modelId, direction, false, mirrorMoves);
   };

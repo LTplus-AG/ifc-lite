@@ -10,7 +10,7 @@ import { entityLineText, hasEmptySourceMembers, type PropertySetContext } from '
 import { withoutComments } from './step-comment-skip.js';
 import { slotReferences, unwrapReferenceListSlot } from './step-reference-list-slot.js';
 import { serializeStepValue } from './step-serialization.js';
-import { isTypeClass } from './type-owned-psets.js';
+import { hasPropertySetsToken, isTypeClass, namedTypeOwnedPsetIds } from './type-owned-psets.js';
 
 const RELATION = 'IFCRELDEFINESBYPROPERTIES';
 const PROPERTY_SET = 'IFCPROPERTYSET';
@@ -168,14 +168,18 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       const value = row.newValue ?? null;
       // Named reference edits carry the STEP token. Positional edits carry its native value.
       try {
-        record.slots[slot] = row.type === 'UPDATE_ATTRIBUTE' && slot !== NAME && typeof value === 'string'
-          ? value : serializeStepValue(value);
         if (slot === DEFINITIONS && isTypeClass(record.type)) {
-          // An explicit HasPropertySets list restores its exact direct links.
+          const ids = namedTypeOwnedPsetIds(row.type === 'UPDATE_ATTRIBUTE' && typeof value === 'string'
+            ? value : serializeStepValue(value));
+          record.slots[slot] = ids === null ? serializeStepValue(value) : hasPropertySetsToken(ids);
+          // Only an explicit list supplied by this write restores direct links.
           const removed = result.attachments.get(id)?.get(undefined);
-          if (removed?.size) {
-            for (const setId of slotReferences(record.slots[slot])) removed.delete(setId);
+          if (removed?.size && ids !== null) {
+            for (const setId of ids) removed.delete(setId);
           }
+        } else {
+          record.slots[slot] = row.type === 'UPDATE_ATTRIBUTE' && slot !== NAME && typeof value === 'string'
+            ? value : serializeStepValue(value);
         }
       } catch {
         // swallow-ok: the normal mutation writer reports unreadable values at emission.

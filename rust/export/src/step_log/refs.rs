@@ -2,6 +2,7 @@
 //! `authoredEntityRefs` and `recordRefs`: the entity references an authored
 //! (JSON) value names, and those of an extracted-or-authored slot.
 
+use ifc_lite_core::parser::parse_ref;
 use serde_json::Value;
 
 use super::jsval::JsVal;
@@ -14,6 +15,31 @@ pub(crate) fn authored_refs(value: &Value) -> Vec<u32> {
         Value::String(s) => authored_entity_refs(s),
         _ => Vec::new(),
     }
+}
+
+/// A named HasPropertySets edit may carry a bare STEP list of references.
+pub(crate) fn named_type_pset_ids(value: &str) -> Option<Vec<u32>> {
+    let body = value.trim().strip_prefix('(')?.strip_suffix(')')?.trim();
+    if body.is_empty() {
+        return Some(Vec::new());
+    }
+    body.split(',').map(type_pset_id).collect()
+}
+
+pub(crate) fn positional_type_pset_ids(value: &Value) -> Option<Vec<u32>> {
+    value.as_array()?.iter().map(|item| type_pset_id(item.as_str()?)).collect()
+}
+
+fn type_pset_id(item: &str) -> Option<u32> {
+    parse_ref(item.trim().as_bytes()).filter(|&id| id != 0)
+}
+
+pub(crate) fn type_pset_list_token(ids: &[u32]) -> String {
+    if ids.is_empty() {
+        return "$".to_string();
+    }
+    let members: Vec<_> = ids.iter().map(|id| format!("#{id}")).collect();
+    format!("({})", members.join(","))
 }
 
 /// A slot of an effective record: the extractor's value, or an authored one.

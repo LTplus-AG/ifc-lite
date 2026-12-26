@@ -118,14 +118,13 @@ impl BaseSets<'_, '_> {
     }
 
     /// An explicit HasPropertySets write restores every direct link it names.
-    pub(crate) fn restore_explicit_type_attachments(&self, o: &mut Overlay, owner: u32) {
-        if !o.deleted_empty_pset_attachments.contains_key(&owner) {
+    pub(crate) fn restore_explicit_type_attachments(&self, o: &mut Overlay, owner: u32, ids: Vec<u32>) {
+        if ids.is_empty() || !o.deleted_empty_pset_attachments.contains_key(&owner) {
             return;
         }
-        let Some((ty, attrs)) = self.live(o, owner) else { return };
+        let Some((ty, _)) = self.live(o, owner) else { return };
         if is_type_class(&ty) {
-            let slot = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
-            let set_ids: HashSet<_> = refs(attrs.get(slot)).into_iter().collect();
+            let set_ids: HashSet<_> = ids.into_iter().collect();
             if let Some(removed) = o.deleted_empty_pset_attachments.get_mut(&owner) {
                 removed.retain(|(set, rel)| rel.is_some() || !set_ids.contains(set));
             }

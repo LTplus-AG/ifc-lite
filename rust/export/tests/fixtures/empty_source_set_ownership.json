@@ -1220,12 +1220,231 @@
    "ownerType": [
     "empty"
    ],
+   "ownerTypeSlot": "(#31)",
    "keepGuids": [
     "1A00000000000000000031"
    ],
    "keepRecords": [
     "#31="
    ]
+  },
+  {
+   "name": "a wrong creation token leaves the relationship visible at deletion (#15365)",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "id": "row-a",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#42="
+   ],
+   "replaySavedPayload": true,
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ],
+     "creationId": "other-token"
+    }
+   ]
+  },
+  {
+   "name": "two tokenless creation rows leave the relationship visible at deletion (#15365)",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "id": "row-a",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "id": "row-b",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#42="
+   ],
+   "replaySavedPayload": true,
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a tokenless row for another class leaves the relationship visible at deletion (#15365)",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "id": "row-a",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByType"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#42="
+   ],
+   "replaySavedPayload": true,
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "only the row with the matching token starts the relationship (#15365)",
+   "source": "property occurrence with another owner",
+   "edits": [
+    {
+     "type": "CREATE_ENTITY",
+     "id": "other-token",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 10,
+     "psetName": "P"
+    },
+    {
+     "type": "CREATE_ENTITY",
+     "id": "row-b",
+     "entityId": 61,
+     "attributeName": "IfcRelDefinesByProperties"
+    }
+   ],
+   "occurrence": [
+    "empty"
+   ],
+   "ownerType": [],
+   "keepGuids": [
+    "1A00000000000000000041"
+   ],
+   "keepRecords": [
+    "#41=",
+    "#42=",
+    "#61="
+   ],
+   "replaySavedPayload": true,
+   "newEntities": [
+    {
+     "expressId": 61,
+     "type": "IfcRelDefinesByProperties",
+     "attributes": [
+      "1A00000000000000000061",
+      null,
+      null,
+      null,
+      [
+       "#10"
+      ],
+      "#41"
+     ],
+     "creationId": "row-b"
+    }
+   ]
+  },
+  {
+   "name": "a named clear cannot restore an earlier positional reference (#15365)",
+   "source": "property two empty type",
+   "edits": [
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "$"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "ownerTypeSlot": "$",
+   "keepGuids": []
   }
  ]
 }

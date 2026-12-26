@@ -14,8 +14,8 @@ const fixture: {
   header: string[];
   footer: string[];
   sources: Record<string, string[]>;
-  cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; keepGuids: string[]; keepRecords?: string[];
-    noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; newEntities?: NewEntity[] }[];
+  cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; ownerTypeSlot?: string; keepGuids: string[]; keepRecords?: string[];
+    noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; replaySavedPayload?: boolean; newEntities?: NewEntity[] }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
 
 const refs = (slot: string) => Array.from(slot.matchAll(/#\d+/g), match => match[0]);
@@ -41,16 +41,21 @@ describe('empty source set ownership (#15105)', () => {
       const mutations = test.edits.map((edit, timestamp) => ({ id: String(timestamp), timestamp, modelId: 'model', ...edit }));
       const sourceMax = Math.max(...store.entityIndex.byId.keys());
       if (test.newEntities) view.setExpressIdWatermark(sourceMax);
-      let from = 0;
-      for (const [index, row] of mutations.entries()) {
-        if (row.type !== 'CREATE_ENTITY') continue;
-        const entity = test.newEntities?.find(body => body.expressId === row.entityId);
-        if (!entity) throw new Error(`No fixture payload for entity #${row.entityId}`);
-        view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from, index) }));
-        expect(view.createEntity(entity.type, entity.attributes).expressId).toBe(entity.expressId);
-        from = index + 1;
+      if (test.replaySavedPayload) {
+        for (const entity of test.newEntities ?? []) view.restoreNewEntity(entity);
+        view.importMutations(JSON.stringify({ modelId: 'model', mutations }));
+      } else {
+        let from = 0;
+        for (const [index, row] of mutations.entries()) {
+          if (row.type !== 'CREATE_ENTITY') continue;
+          const entity = test.newEntities?.find(body => body.expressId === row.entityId);
+          if (!entity) throw new Error(`No fixture payload for entity #${row.entityId}`);
+          view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from, index) }));
+          expect(view.createEntity(entity.type, entity.attributes).expressId).toBe(entity.expressId);
+          from = index + 1;
+        }
+        view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from) }));
       }
-      view.importMutations(JSON.stringify({ modelId: 'model', mutations: mutations.slice(from) }));
       const exportStep = (edited: MutablePropertyView) => new TextDecoder().decode(new StepExporter(store, edited)
         .export({ schema: 'IFC4', timeStamp: '2020-01-01T00:00:00' }).content);
       const text = exportStep(view);
@@ -63,7 +68,9 @@ describe('empty source set ownership (#15105)', () => {
       const setsOf = (owner: string) => [...rows.values()].flatMap(({ type, slots }) =>
         type === 'IFCRELDEFINESBYPROPERTIES' && refs(slots[4]).includes(owner) ? refs(slots[5]) : []);
       const occurrenceSets = setsOf('#10');
-      const ownSets = refs(rows.get('#50')?.slots[5] ?? '$');
+      const ownSlot = rows.get('#50')?.slots[5]?.trim();
+      const ownSets = refs(ownSlot ?? '$');
+      if (test.ownerTypeSlot !== undefined) expect(ownSlot).toBe(test.ownerTypeSlot);
       const membersOf = (sets: string[], expected: string[]) => {
         expect(new Set(sets).size).toBe(sets.length);
         expect(sets.map(id => {

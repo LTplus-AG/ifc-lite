@@ -635,6 +635,7 @@ fn empty_source_set_ownership_15105() {
         edits: Vec<serde_json::Value>,
         occurrence: Vec<String>,
         owner_type: Vec<String>,
+        owner_type_slot: Option<String>,
         keep_guids: Vec<String>,
         #[serde(default)]
         keep_records: Vec<String>,
@@ -661,14 +662,22 @@ fn empty_source_set_ownership_15105() {
         let source = [fixture.header.as_slice(), &fixture.sources[&case.source], fixture.footer.as_slice()].concat().join("\n");
         let edits: Vec<_> = case.edits.iter().enumerate().map(|(timestamp, edit)| {
             let mut edit = edit.clone();
-            edit["id"] = timestamp.to_string().into();
+            if edit.get("id").is_none() {
+                edit["id"] = timestamp.to_string().into();
+            }
             edit["timestamp"] = timestamp.into();
             edit["modelId"] = "model".into();
             edit
         }).collect();
         let log = MutationLog::from_json(&serde_json::json!({"modelId":"model","mutations":edits,"newEntities":case.new_entities}).to_string())
             .expect("set edit log parses");
-        let (text, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export succeeds");
+        let (text, _) = match export_step_with_log(source.as_bytes(), &StepOptions::default(), &log) {
+            Ok(result) => result,
+            Err(error) => {
+                failures.push(format!("{}: export failed: {error:?}", case.name));
+                continue;
+            }
+        };
         let rows: BTreeMap<_, _> = text.lines().filter_map(|line| {
             let (id, text) = line.split_once('=')?;
             if !id.starts_with('#') {
@@ -682,7 +691,8 @@ fn empty_source_set_ownership_15105() {
             *kind == "IFCRELDEFINESBYPROPERTIES" && references(slots[4]).any(|id| id == owner)
         }).flat_map(|(_, slots)| references(slots[5])).collect::<Vec<_>>();
         let occurrence = sets_of("#10");
-        let owner_type: Vec<_> = rows.get("#50").map(|(_, slots)| references(slots[5]).collect()).unwrap_or_default();
+        let owner_type_slot = rows.get("#50").and_then(|(_, slots)| slots.get(5)).map(|slot| slot.trim());
+        let owner_type: Vec<_> = owner_type_slot.map(|slot| references(slot).collect()).unwrap_or_default();
         let members_of = |sets: &[&str]| {
             let mut result = Vec::new();
             for id in sets {
@@ -713,10 +723,14 @@ fn empty_source_set_ownership_15105() {
             members_of(&peer) == want.0 && peer.iter().all(|id| !occurrence.contains(id))
         };
         if got != want || !unique(&occurrence) || !unique(&owner_type) || !separated
+            || case.owner_type_slot.as_deref().is_some_and(|slot| Some(slot) != owner_type_slot)
             || case.keep_records.iter().any(|row| !text.lines().any(|line| line.starts_with(row)))
             || case.keep_guids.iter().any(|guid| text.matches(format!("'{guid}'").as_str()).count() != 1)
         {
-            failures.push(format!("{}: expected {want:?}, got {got:?}\n{text}", case.name));
+            failures.push(format!(
+                "{}: expected {want:?} and slot {:?}, got {got:?} and slot {owner_type_slot:?}\n{text}",
+                case.name, case.owner_type_slot
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

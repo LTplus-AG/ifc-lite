@@ -206,11 +206,14 @@ pub struct LogNewEntity {
     pub entity_type: String,
     #[serde(default)]
     pub attributes: Vec<Value>,
+    /// The original relationship creation row, when the source journal kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) creation_id: Option<String>,
 }
 
 impl LogNewEntity {
     pub fn new(express_id: u32, entity_type: impl Into<String>, attributes: Vec<Value>) -> Self {
-        LogNewEntity { express_id, entity_type: entity_type.into(), attributes }
+        LogNewEntity { express_id, entity_type: entity_type.into(), attributes, creation_id: None }
     }
 }
 

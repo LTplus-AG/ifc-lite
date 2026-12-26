@@ -208,6 +208,23 @@ export function resolveTypeOwnedPsetIds(
   return resolved;
 }
 
+/** A named HasPropertySets edit can supply an explicit list of references. */
+export function namedTypeOwnedPsetIds(value: string): number[] | null {
+  const token = value.trim();
+  if (!token.startsWith('(') || !token.endsWith(')')) return null;
+  const body = token.slice(1, -1).trim();
+  if (body === '') return [];
+  const ids: number[] = [];
+  for (const item of body.split(',')) {
+    const reference = item.trim();
+    if (!/^#\d+$/.test(reference)) return null;
+    const id = Number(reference.slice(1));
+    if (id <= 0 || id > 0xffff_ffff) return null;
+    ids.push(id);
+  }
+  return ids;
+}
+
 /** The STEP token for a resolved `HasPropertySets` list (`$` when empty). */
 export function hasPropertySetsToken(ids: readonly number[]): string {
   return ids.length > 0 ? `(${ids.map((id) => `#${id}`).join(',')})` : '$';

@@ -24,6 +24,7 @@ import {
   tokenIsRealLiteral,
 } from './step-serialization.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import { HAS_PROPERTY_SETS_SLOT, hasPropertySetsToken, isTypeClass, namedTypeOwnedPsetIds } from './type-owned-psets.js';
 
 /** Told of an attribute edit that was not written, and why. The reason starts with the value. */
 export type OnRejected = (attrName: string, reason: string) => void;
@@ -72,6 +73,10 @@ export function serializeNamedAttribute(
 ): string | null {
   if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);
   if (getStringTypedSlots(entityType, schemaVersion).has(index)) return serializeStringSlot(value);
+  if (index === HAS_PROPERTY_SETS_SLOT && isTypeClass(entityType.toUpperCase())) {
+    const ids = namedTypeOwnedPsetIds(value);
+    if (ids !== null) return hasPropertySetsToken(ids);
+  }
   const selectResult = serializeNamedSelectSlot(entityType, index, value, {
     note,
     registry: typeRegistry(schemaVersion, countSchema),

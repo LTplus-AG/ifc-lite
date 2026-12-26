@@ -226,6 +226,11 @@ pub(crate) fn named_attribute(
     if is_string_slot(upper, index, to.schema) {
         return Ok(Some(string_slot(value)));
     }
+    if name == "HasPropertySets" && super::collect::is_type_class(upper) {
+        if let Some(ids) = super::refs::named_type_pset_ids(value) {
+            return Ok(Some(super::refs::type_pset_list_token(&ids)));
+        }
+    }
     match super::select_named::named_select(upper, index, value, to, notes)? {
         super::select_named::NamedSelect::Written(tok) => return Ok(Some(tok)),
         super::select_named::NamedSelect::Rejected(msg) => {

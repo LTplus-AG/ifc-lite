@@ -2,7 +2,7 @@
 //! The quantity setters of the replay, and `applyMutationsBatch` itself; the
 //! property setters and the overlay state are in [`super::overlay`].
 
-use std::collections::HashSet;
+use std::collections::{hash_map::Entry, HashMap};
 
 use ifc_lite_core::slot;
 use serde_json::Value;
@@ -11,6 +11,7 @@ use super::attrs::attr_index;
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
+use super::refs::{named_type_pset_ids, positional_type_pset_ids};
 use super::base::{pvt, Prop};
 use super::entities::is_entity_name;
 use super::wire::{MutationKind, MutationLog};
@@ -111,6 +112,39 @@ impl Overlay {
     }
 }
 
+/// A relationship with ambiguous provenance already exists when replay starts.
+/// Other entity classes still become visible at their first creation row.
+fn creation_order(log: &MutationLog, overlay: &Overlay) -> HashMap<u32, Option<usize>> {
+    const RELATION: &str = "IFCRELDEFINESBYPROPERTIES";
+    let relationships: HashMap<_, _> = overlay.new_entities.iter()
+        .filter(|body| body.entity_type.eq_ignore_ascii_case(RELATION))
+        .map(|body| (body.express_id, body)).collect();
+    let mut order = HashMap::new();
+    for (at, row) in log.active_mutations().enumerate().filter(|(_, row)| row.kind == MutationKind::CreateEntity) {
+        let entry = order.entry(row.entity_id);
+        let Some(body) = relationships.get(&row.entity_id) else {
+            entry.or_insert(Some(at));
+            continue;
+        };
+        if let Some(token) = &body.creation_id {
+            let position = entry.or_insert(None);
+            if position.is_none() && !row.id.is_empty() && *token == row.id {
+                *position = Some(at);
+            }
+        } else {
+            match entry {
+                Entry::Vacant(entry) => {
+                    let matches = !row.id.is_empty() && row.attribute_name.as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(RELATION));
+                    entry.insert(matches.then_some(at));
+                }
+                Entry::Occupied(mut entry) => { entry.insert(None); }
+            }
+        }
+    }
+    order
+}
+
 /// Why a log cannot be applied by this writer.
 #[derive(Debug)]
 pub(crate) struct Unsupported(pub(crate) String);
@@ -171,12 +205,11 @@ pub(crate) fn replay(
             m.entity_id
         )));
     }
-    let creation_ids: HashSet<u32> =
-        log.active_mutations().filter(|m| m.kind == MutationKind::CreateEntity).map(|m| m.entity_id).collect();
-    o.pending_creates.clone_from(&creation_ids);
-    for m in log.active_mutations() {
+    let creation_rows = creation_order(log, &o);
+    o.pending_creates.extend(creation_rows.iter().filter_map(|(&id, at)| at.map(|_| id)));
+    for (at, m) in log.active_mutations().enumerate() {
         let e = m.entity_id;
-        if m.kind != MutationKind::CreateEntity && creation_ids.contains(&e) && !o.is_created(e) {
+        if m.kind != MutationKind::CreateEntity && creation_rows.contains_key(&e) && !o.is_created(e) {
             continue;
         }
         let set = m.pset_name.as_deref().filter(|s| !s.is_empty());
@@ -233,10 +266,13 @@ pub(crate) fn replay(
                             o.positional.remove(&e);
                         }
                     }
-                    o.set_attribute(e, attr, json_to_js_string(value));
+                    let value = json_to_js_string(value);
                     if attr == "HasPropertySets" {
-                        base.restore_explicit_type_attachments(&mut o, e);
+                        if let Some(ids) = named_type_pset_ids(&value) {
+                            base.restore_explicit_type_attachments(&mut o, e, ids);
+                        }
                     }
+                    o.set_attribute(e, attr, value);
                 }
             }
             MutationKind::CreatePropertySet => {
@@ -261,10 +297,12 @@ pub(crate) fn replay(
                             o.attributes.remove(&e);
                         }
                     }
-                    o.set_positional(e, index, value.clone());
                     if index == slot::IfcTypeObject::HAS_PROPERTY_SETS.index() {
-                        base.restore_explicit_type_attachments(&mut o, e);
+                        if let Some(ids) = positional_type_pset_ids(value) {
+                            base.restore_explicit_type_attachments(&mut o, e, ids);
+                        }
                     }
+                    o.set_positional(e, index, value.clone());
                 }
             }
             MutationKind::UpdateEntityType => {
@@ -283,7 +321,9 @@ pub(crate) fn replay(
                 // relationships start affecting set ownership at this row.
                 // The property cache follows that visibility independently of
                 // the index of edited relationships, whose records are unchanged.
-                o.pending_creates.remove(&e);
+                if creation_rows.get(&e) == Some(&Some(at)) {
+                    o.pending_creates.remove(&e);
+                }
             }
             MutationKind::DeleteEntity => o.delete_entity(e),
             // Refused before the loop.

@@ -109,9 +109,22 @@ test('the still that takes the place of the photograph at rest covers no drawing
   assert.deepEqual(over(5, [5], { refine: 0.7 }), [{ alpha: 0.7, instead: 0, feather: 0.2 }]);
 });
 
-test('a picture counts as a photograph where a still stands in for the nearest stop, or for the other one if that has nothing', () => {
+test('a picture counts as a photograph where a still stands in and there is nothing else, or where it covers most of it', () => {
   const as = (p: number, levels: number[], stills: number[], mode: View['modeTo']): string => new Composer(
     { layer: (k: number) => (levels.includes(k) ? layerWith({}) : null) }, { get: (k: number) => (stills.includes(k) ? still : null), view: () => null }).shownAs(p, mode);
   assert.deepEqual([as(5.4, [5], [5], 'mesh'), as(5.4, [6], [5], 'mesh'), as(5.6, [5], [6], 'drawing'), as(5.4, [], [5], 'render')], ['mesh', 'render', 'render', 'render']);
   assert.deepEqual([as(5.6, [], [5], 'drawing'), as(5.6, [5], [], 'drawing'), as(5.4, [6], [], 'drawing'), as(9.8, [], [9], 'mesh')], ['render', 'drawing', 'drawing', 'render']);
+});
+
+test('the letters are for what covers more of the picture, the still or what is drawn, all the way between two stops', () => {
+  // The second one spreads over the first by itself: the still of the first stays for longer, also past the middle.
+  const layers: Record<number, LevelScene> = { 1: layerWith({}), 2: layerWith({ veil: true }), 3: layerWith({}) };
+  for (const canJoin of [true, false]) for (const there of [[1], [2], [3], [1, 2], [2, 3], []]) for (const mode of ['drawing', 'mesh'] as const) {
+    const plates = { get: () => still, view: (_k: number, _pose: unknown, _aspect: number, alpha: number) => ({ texture: still, alpha, frame: [1, 1, 0, 0] as [number, number, number, number], feather: 0.2 }) };
+    const composer = new Composer({ layer: (k: number) => (there.includes(k) ? layers[k] : null) }, plates, { shows: () => true, fails: () => false, canJoin });
+    for (const base of [1, 2]) for (let f = 0; f < 1; f += 0.02) {
+      const covered = Math.max(0, ...composer.compose({ ...viewAt(base + f), modeFrom: mode, modeTo: mode }).plates.map(({ instead }) => instead));
+      assert.equal(composer.shownAs(base + f, mode), covered >= 0.5 ? 'render' : mode, `p = ${base + f}, ${mode}, levels ${there}, ${covered} covered`);
+    }
+  }
 });

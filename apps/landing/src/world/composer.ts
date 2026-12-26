@@ -129,16 +129,31 @@ export class Composer {
   }
 
   /**
-   * How a picture at p looks when it is drawn in this mode: a photograph where the still of the nearest stop stands in,
-   * or that of the other stop where the nearest has nothing at all. Only for a place that has a picture.
+   * How a picture at p looks when it is drawn in this mode: a photograph where a still that stands in covers more of it
+   * than what is drawn below. Only for a place that has a picture.
    */
   shownAs(p: number, mode: Mode): Mode {
-    const [near, base] = [Math.round(p), Math.floor(p)];
-    for (const k of [near, near === base ? base + 1 : base]) {
-      if (this.layer(k, { modeFrom: mode, modeTo: mode, wipe: 1 })) return mode;
-      if (this.plates.get(wrap(k))) return 'render';
-    }
-    return mode;
+    const base = Math.floor(p);
+    const levels = this.levels(base, p - base, { modeFrom: mode, modeTo: mode, wipe: 1 });
+    return [0, 1].some((at) => this.instead(at, p - base, levels) >= 0.5 && this.plates.get(wrap(base + at))) ? 'render' : mode;
+  }
+
+  /** The two levels a picture between their stops is made of, each only if it can be drawn. */
+  private levels(base: number, f: number, view: Pick<View, 'modeFrom' | 'modeTo' | 'wipe'>): readonly [LevelScene | null, LevelScene | null] {
+    const [outer, inner] = [this.layer(base, view), this.layer(base + 1, view)];
+    // Until the pass that joins two levels is ready, the nearer one is there alone, and the other one's still if need be.
+    if (!this.pair(outer, inner, wrap(base + 1) === 0, f).both || this.can.canJoin) return [outer, inner];
+    return f < 0.5 ? [outer, null] : [null, inner];
+  }
+
+  /** How far the still of the first or the second of these stops covers for its level, which is not here yet. */
+  private instead(at: number, f: number, levels: readonly [LevelScene | null, LevelScene | null]): number {
+    if (levels[at]) return 0;
+    if (at === 1) return within(STILL_IN, f - 1);
+    // Enlarged it soon turns to blur, so it leaves as early as the next level can fill the picture. The next still
+    // cannot: it has soft edges until it arrives, and with nothing under them the picture would go black.
+    const next = levels[1];
+    return next ? 1 - within(next.level.fade?.veil ? STILL_OUT_LATE : STILL_OUT, f) : 1;
   }
 
   compose(asked: View): Shot {
@@ -146,10 +161,8 @@ export class Composer {
     const base = Math.floor(view.p);
     const f = view.p - base;
     const loop = wrap(base + 1) === 0;
-    let pair = this.pair(this.layer(base, view), this.layer(base + 1, view), loop, f);
-    // Until the pass that joins two levels is ready, the nearer one is there alone, and the other one's still if need be.
-    if (pair.both && !this.can.canJoin) pair = f < 0.5 ? this.pair(pair.outer, null, loop, f) : this.pair(null, pair.inner, loop, f);
-    const { outer, inner, both, parentWeight, childWeight, flood } = pair;
+    const levels = this.levels(base, f, view);
+    const { outer, inner, both, parentWeight, childWeight, flood } = this.pair(...levels, loop, f);
     const single = childWeight > 0 && inner && (!outer || parentWeight <= 0) ? inner : outer ?? this.blank;
     const parent = both && outer ? outer : single;
     const child = both ? inner : null;
@@ -176,7 +189,7 @@ export class Composer {
       modeFrom: view.modeFrom,
       modeTo: view.modeTo,
       wipe: view.wipe,
-      plates: this.stills(view, base, f, [outer, inner]),
+      plates: this.stills(view, base, f, levels),
     };
   }
 
@@ -211,22 +224,15 @@ export class Composer {
   }
 
   /** Stills cover for levels that are not here yet, and take over from the live picture at rest. */
-  private stills(view: View, base: number, f: number, [outer, inner]: readonly [LevelScene | null, LevelScene | null]): PlateView[] {
+  private stills(view: View, base: number, f: number, levels: readonly [LevelScene | null, LevelScene | null]): PlateView[] {
     const near = Math.round(view.p);
     const views: PlateView[] = [];
     for (const k of [base, base + 1]) {
-      const t = k === base ? f : f - 1;
-      let instead = 0;
-      if (!(k === base ? outer : inner)) {
-        // Enlarged it soon turns to blur, so it leaves as early as the next level can fill the picture. The next still
-        // cannot: it has soft edges until it arrives, and with nothing under them the picture would go black.
-        const next = k === base ? inner : null;
-        instead = t < 0 ? within(STILL_IN, t) : next ? 1 - within(next.level.fade?.veil ? STILL_OUT_LATE : STILL_OUT, t) : 1;
-      }
+      const instead = this.instead(k - base, f, levels);
       const alpha = Math.max(instead, k === near ? view.refine : 0);
       const still = alpha > 0 ? this.plates.view(wrap(k), this.pose(k, view), view.aspect, alpha, aim) : null;
       // The lowest one has to fill the screen where neither level is there: see `alone` in shaders/finish.ts.
-      const alone = views.length === 0 && !outer && !inner;
+      const alone = views.length === 0 && !levels[0] && !levels[1];
       if (still) views.push({ ...still, instead, feather: alone ? -1 : still.feather });
     }
     return views;

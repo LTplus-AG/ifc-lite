@@ -27,6 +27,7 @@
  * (`@ifc-lite/parser` / `@ifc-lite/data` resolve to their `dist/`).
  */
 
+import { aggregateVectors } from './lib/step-log-aggregate-vectors.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -377,20 +378,20 @@ ${leaves.join('\n')}
 ${dimensionalSection}
 `;
 
-const outPath = join(ROOT, OUT_REL);
-if (process.argv.includes('--check')) {
-  let current = '';
-  try {
-    current = readFileSync(outPath, 'utf8');
-  } catch {
-    current = '';
+const files = [
+  [OUT_REL, text],
+  ['rust/export/tests/fixtures/step_log_aggregates.json', aggregateVectors(registries, resolveExpressBase)],
+];
+for (const [path, contents] of files) {
+  const outPath = join(ROOT, path);
+  if (process.argv.includes('--check')) {
+    if (readFileSync(outPath, 'utf8') !== contents) {
+      console.error(`${path} is stale; run: node scripts/generate-step-log-tables.mjs`);
+      process.exit(1);
+    }
+    console.log(`${path} is up to date.`);
+  } else {
+    writeFileSync(outPath, contents);
+    console.log(`wrote ${path}`);
   }
-  if (current !== text) {
-    console.error(`${OUT_REL} is stale; run: node scripts/generate-step-log-tables.mjs`);
-    process.exit(1);
-  }
-  console.log(`${OUT_REL} is up to date (${rows.length} types, ${lists.size} name lists, ${leaves.length} IfcValue members).`);
-} else {
-  writeFileSync(outPath, text);
-  console.log(`wrote ${OUT_REL} (${rows.length} types, ${lists.size} name lists, ${leaves.length} IfcValue members)`);
 }

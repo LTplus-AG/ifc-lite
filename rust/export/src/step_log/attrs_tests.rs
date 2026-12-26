@@ -76,3 +76,67 @@ fn a_count_no_double_holds_is_refused_in_an_older_file_15053() {
     assert!(matches!(set("1e400"), Ok(None)));
     assert!(matches!(set("1e21"), Ok(Some(_))));
 }
+
+/// Same generated rows and edit orders as aggregate-attribute-order.test.ts.
+/// Replay the wire edits before applying them to the source record: directly
+/// calling the serializer would miss a stale positional override winning.
+#[test]
+fn issue_15337_every_aggregate_in_each_edit_order() {
+    use crate::step_log::{
+        base::BaseSets, pass::{apply_record_edits, RecordEdits}, replay::replay, source::Source, MutationLog,
+    };
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    type Example = (String, Value, String, String, Option<String>);
+    #[derive(serde::Deserialize)]
+    struct Vectors {
+        examples: HashMap<String, Example>,
+        slots: Vec<(String, String, String, usize, usize, String)>,
+    }
+    let cases: Vectors = serde_json::from_str(include_str!("../../tests/fixtures/step_log_aggregates.json")).unwrap();
+    assert!(cases.slots.len() > 1400);
+    for (version, class, name, index, arity, kind) in cases.slots {
+        let schema = match version.as_str() {
+            "IFC2X3" => "IFC2X3",
+            "IFC4" => "IFC4",
+            "IFC4X3" => "IFC4X3",
+            _ => panic!("unknown schema {version}"),
+        };
+        let upper = class.to_uppercase();
+        let line = |token: &str| {
+            let mut args = vec!["$"; arity];
+            args[index] = token;
+            format!("#50={upper}({});", args.join(","))
+        };
+        let (original, values, positional, input, named) = &cases.examples[&kind];
+        let record = line(original);
+        let content = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n{record}\nENDSEC;\nEND-ISO-10303-21;\n");
+        let source = Source::index(content.as_bytes());
+        let n = json!({"type":"UPDATE_ATTRIBUTE","entityId":50,"attributeName":name,"newValue":input});
+        let p = json!({"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":50,"attributeName":format!("@{index}"),"newValue":values});
+        for (order, mutations, expected) in [
+            ("N", json!([n]), named.as_deref()),
+            ("PN", json!([p,n]), named.as_deref()),
+            ("NP", json!([n,p]), Some(positional.as_str())),
+        ] {
+            let log = MutationLog::from_json(&json!({"mutations":mutations}).to_string()).unwrap();
+            let mut base = BaseSets::new(&source, schema, &[50].into());
+            let overlay = replay(&log, &mut base).unwrap();
+            let edits = RecordEdits {
+                retype: None,
+                named: overlay.attributes.get(&50).map_or(&[], Vec::as_slice),
+                positionals: overlay.positionals(50),
+                authored: Default::default(),
+            };
+            let mut warnings = Vec::new();
+            let (out, _) = apply_record_edits(50, &record, &upper, edits, WriteAs::own(schema), &|_| false, &mut warnings).unwrap();
+            let context = format!("{schema} {class}.{name} {order}");
+            assert_eq!(out, line(expected.unwrap_or(original)), "{context}");
+            assert_eq!(warnings.len(), usize::from(expected.is_none()), "{context}: {warnings:?}");
+            if let Some(reason) = warnings.first() {
+                assert!(reason.contains(&format!("attribute {name} not written")), "{context}: {reason}");
+            }
+        }
+    }
+}

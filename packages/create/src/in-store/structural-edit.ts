@@ -62,8 +62,8 @@ export function editStructuralEntityInStore(store: IfcDataStore, editor: StoreEd
       }
       encoded = [...value];
     } else {
-      const underlying = expressPrimitive(graph.registry, attr.type);
-      if (/^(REAL|NUMBER|INTEGER)/.test(underlying) || attr.type.endsWith('Measure')) {
+      const underlying = graph.registry.types[attr.type] ?? attr.type;
+      if (/^(REAL|NUMBER|INTEGER)|Measure$/.test(underlying) || attr.type.endsWith('Measure')) {
         if (typeof value !== 'number' || !Number.isFinite(value) || (name === 'Thickness' && value <= 0)) {
           throw new Error(`editStructuralEntity: ${name} requires a finite${name === 'Thickness' ? ' positive' : ''} number`);
         }
@@ -71,9 +71,15 @@ export function editStructuralEntityInStore(store: IfcDataStore, editor: StoreEd
       } else if (attr.type === 'IfcBoolean' || underlying === 'BOOLEAN') {
         if (typeof value !== 'boolean') throw new Error(`editStructuralEntity: ${name} requires a boolean`);
         encoded = value;
-      } else {
-        if (!/^STRING\b/.test(underlying) || typeof value !== 'string') throw new Error(`editStructuralEntity: ${name} requires a string`);
+      } else if (/^STRING\b/.test(expressPrimitive(graph.registry, attr.type))) {
+        if (typeof value !== 'string') throw new Error(`editStructuralEntity: ${name} requires a string`);
         encoded = stepText(value);
+      } else {
+        if (typeof value !== 'string') throw new Error(`editStructuralEntity: ${name} requires a string`);
+        if (/^#\d+$|^\.[A-Za-z_]+\.$|^'.*'$/s.test(value)) {
+          throw new Error(`editStructuralEntity: ${name} must be plain text, not a STEP token`);
+        }
+        encoded = value;
       }
     }
     effective[index] = encoded;

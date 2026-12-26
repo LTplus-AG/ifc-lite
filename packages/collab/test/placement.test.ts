@@ -260,6 +260,7 @@ describe('placement on the Y.Doc', () => {
     // Old viewer adds +0.5 X without touching meta.placementMoveFrame
     setEntityPlacement(docDiv, '/win-div', { location: [2.5, 0, 0] });
     expect(getPlacementMoveFrame(docDiv, '/win-div')).toBeNull();
+    expect(getPlacementMoveFrame(docDiv, '/win-div', { includeInvalid: true })?.framedMove).toEqual([1, -1, 0]);
     expect(placementMoveFrameInvalid(docDiv, '/win-div')).toBe('turned');
 
     // L3 Point A: 200 small moves (0.1..0.7 m) at map coordinates (2,600,000 / 1,200,000), no turn,

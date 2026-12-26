@@ -1157,6 +1157,68 @@ END-ISO-10303-21;`;
     assert.equal(cJoined.omittedWarnings.length, 1, 'unframed move under cancelled +90°/-90° ancestor turns must still warn in joiner STEP');
   });
 
+  it('L3-R7-1: offline reconnect over invalidated turned note (wall turned back or carrierYaw=0 diverged) refuses & warns, while live one-by-one stays exact', async () => {
+    const s = () => useViewerStore.getState();
+
+    // Part A (L3 Row 1): owner offline while wall +90°, peer Win1 +1 X, old viewer sets [1.5, 0, 0] ('turned'),
+    // wall -90° back to 0°; owner gets all of it in ONE sync -> MUST refuse + warn (NOT silently write (6.5, 3)!).
+    const off1 = await startOwnerRoom();
+    const p1 = collab.createCollabDoc();
+    roomYjs.applyUpdate(p1, roomYjs.encodeStateAsUpdate(off1.doc));
+    peerRotate(p1, off1.store, WALL, Math.PI / 2);
+    peerTranslate(p1, off1.store, WINDOW, [1, 0, 0]);
+    collab.setEntityPlacement(p1, off1.pathOf(WINDOW), { location: [1.5, 0, 0] });
+    peerRotate(p1, off1.store, WALL, -Math.PI / 2);
+    assert.equal(collab.placementMoveFrameInvalid(p1, off1.pathOf(WINDOW)), 'turned');
+    roomYjs.applyUpdate(off1.doc, roomYjs.encodeStateAsUpdate(p1));
+    assert.ok(off1.attempt.placementLeftOut.has(WINDOW), 'offline reconnect over unseen turned note must enter placementLeftOut');
+    assert.ok(s().collabGeometryNotice?.includes('Win1'), `owner must be warned for Win1, got: ${s().collabGeometryNotice}`);
+    const off1Pose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([off1Pose.origin[0], off1Pose.origin[1]], [5, 3], 'owner STEP must stay at (5, 3), NOT drift to (6.5, 3)');
+    const off1Joined = await inspectJoiner(off1.doc, off1.blobs, WINDOW);
+    assert.equal(off1Joined.omittedWarnings.length, 1, 'joiner STEP warns');
+    s().stopCollab();
+
+    // Part B (L3 Row 2): same steps delivered LIVE one by one -> owner already has the noted move in file,
+    // so live old-viewer edit stays exact at (5, 1.5) with no owner notice, while joiner warns.
+    const live = await startOwnerRoom();
+    const lp = collab.createCollabDoc();
+    roomYjs.applyUpdate(lp, roomYjs.encodeStateAsUpdate(live.doc));
+    peerRotate(lp, live.store, WALL, Math.PI / 2);
+    roomYjs.applyUpdate(live.doc, roomYjs.encodeStateAsUpdate(lp));
+    peerTranslate(lp, live.store, WINDOW, [1, 0, 0]);
+    roomYjs.applyUpdate(live.doc, roomYjs.encodeStateAsUpdate(lp));
+    collab.setEntityPlacement(lp, live.pathOf(WINDOW), { location: [1.5, 0, 0] });
+    roomYjs.applyUpdate(live.doc, roomYjs.encodeStateAsUpdate(lp));
+    peerRotate(lp, live.store, WALL, -Math.PI / 2);
+    roomYjs.applyUpdate(live.doc, roomYjs.encodeStateAsUpdate(lp));
+    assert.equal(live.attempt.placementLeftOut.size, 0, 'live one-by-one leaves nothing out');
+    assert.equal(s().collabGeometryNotice, null, 'live one-by-one shows no owner notice');
+    const livePose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([livePose.origin[0], livePose.origin[1]], [5, 1.5], 'live owner STEP is exact at (5, 1.5)');
+    const liveJoined = await inspectJoiner(live.doc, live.blobs, WINDOW);
+    assert.equal(liveJoined.omittedWarnings.length, 1, 'joiner STEP still warns');
+    s().stopCollab();
+
+    // Part C (carrierYaw === 0 diverged note, offline reconnect): wall +90°, Win1 +1 X, wall -90°, Win1 +1 X
+    // (carrierYaw=0, framed=(1,-1), plain=(2,0)), then old viewer sets [2.5, 0, 0]; owner gets all in ONE sync
+    // -> MUST refuse + warn (proves check does not rely on carrierYaw alone).
+    const off2 = await startOwnerRoom();
+    const p2 = collab.createCollabDoc();
+    roomYjs.applyUpdate(p2, roomYjs.encodeStateAsUpdate(off2.doc));
+    peerRotate(p2, off2.store, WALL, Math.PI / 2);
+    peerTranslate(p2, off2.store, WINDOW, [1, 0, 0]);
+    peerRotate(p2, off2.store, WALL, -Math.PI / 2);
+    peerTranslate(p2, off2.store, WINDOW, [1, 0, 0]);
+    collab.setEntityPlacement(p2, off2.pathOf(WINDOW), { location: [2.5, 0, 0] });
+    assert.equal(collab.placementMoveFrameInvalid(p2, off2.pathOf(WINDOW)), 'turned');
+    roomYjs.applyUpdate(off2.doc, roomYjs.encodeStateAsUpdate(p2));
+    assert.ok(off2.attempt.placementLeftOut.has(WINDOW), 'offline reconnect over unseen carrierYaw=0 diverged note must enter placementLeftOut');
+    assert.ok(s().collabGeometryNotice?.includes('Win1'), `owner must be warned for Win1 on carrierYaw=0 diverged note, got: ${s().collabGeometryNotice}`);
+    const off2Pose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([off2Pose.origin[0], off2Pose.origin[1]], [5, 3], 'owner STEP stays at (5, 3)');
+  });
+
   it('reference-oracle random test (ARMY LEAD): 2-3 editors, nested storey/wall/window, tiny moves/turns, single & batched undo, return to 0°, old client, save/reopen', async () => {
     let seed = Number(process.env.IFC_MOVE_ORDER_SEED ?? 0x14913b);
     const rand = () => {

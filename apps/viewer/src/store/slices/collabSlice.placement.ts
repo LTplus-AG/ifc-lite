@@ -4,7 +4,7 @@
 
 /** Placements of a shared room, taken into the picture and into the edits of the model it was shared from. */
 
-import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
+import type { CollabSession, LocalPlacement, PlacementMoveFrame } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
@@ -12,7 +12,7 @@ import { ancestorCarrierYawInFile, convertMoveFrameYup, FRAME_YAW_EPS, topologic
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
 import { PLACEMENT_EPS, placementChange, rendererDeltaForPlacement, YAW_EPS, yawOf } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
-import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import type { CollabAttempt, CollabAttemptApis, FilePlacement } from '@/lib/collab/session-attempt';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { moveElementMesh, standsAt } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
@@ -134,6 +134,38 @@ export function invalidateHistoryPreservingLeftOutNotice(
   }
 }
 
+/**
+ * True only when the owner's `file` already holds the exact state recorded by
+ * an invalidated `'turned'` note (`plainMove` matches `note.location - baseline`
+ * and `move` at `note.carrierYaw` matches `note.framedMove`). When false (e.g.
+ * owner reconnected after missing the noted move), applying a plain delta over
+ * the invalidated note would silently drift the file (#14913).
+ */
+function ownerHasNoteState(
+  has: FilePlacement | undefined,
+  baseline: LocalPlacement,
+  note: PlacementMoveFrame | null,
+): boolean {
+  if (!has || !note || note.framedMove === null) return false;
+  const notePlainYup = rendererDeltaForPlacement(baseline, { location: [note.location[0], note.location[1], note.location[2]] });
+  const prevPlain = has.plainMove ?? has.move;
+  const tol = Math.max(PLACEMENT_EPS, 1e-11 * Math.max(
+    Math.abs(note.location[0]), Math.abs(note.location[1]), Math.abs(note.location[2]), 1,
+  ));
+  if (
+    Math.abs(prevPlain[0] - notePlainYup[0]) > tol
+    || Math.abs(prevPlain[1] - notePlainYup[1]) > tol
+    || Math.abs(prevPlain[2] - notePlainYup[2]) > tol
+  ) return false;
+  const noteFramedYup: Vec3 = [note.framedMove[0], note.framedMove[2], -note.framedMove[1]];
+  const hasAtNoteYaw = convertMoveFrameYup(has.move, has.carrierYaw ?? 0, note.carrierYaw);
+  return (
+    Math.abs(hasAtNoteYaw[0] - noteFramedYup[0]) <= tol
+    && Math.abs(hasAtNoteYaw[1] - noteFramedYup[1]) <= tol
+    && Math.abs(hasAtNoteYaw[2] - noteFramedYup[2]) <= tol
+  );
+}
+
 /** The file's half of `reconcilePlacement`: all that is missing in it, or nothing and a message. */
 function reconcileFile(
   attempt: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
@@ -172,8 +204,11 @@ function reconcileFile(
   const moved = move.some((value) => Math.abs(value) >= PLACEMENT_EPS), turned = Math.abs(yaw) >= YAW_EPS;
   const change = moved || turned ? { target, targetYaw, move: moved ? move : ([0, 0, 0] as Vec3), yaw: turned ? yaw : 0 } : null;
   const invalidFrame = !useFrame ? (placementApi.placementMoveFrameInvalid?.(doc, path) ?? false) : false;
+  const unseenTurnedNote = invalidFrame === 'turned'
+    && !ownerHasNoteState(has, baseline, placementApi.getPlacementMoveFrame?.(doc, path, { includeInvalid: true }) ?? null);
   const frameUnknown = moveFrame?.framedMove === null
     || invalidFrame === 'unknown'
+    || unseenTurnedNote
     || (placementLeftOut.has(globalId) && invalidFrame === 'turned');
   const ancestorTurnCountNow = fileCarrier?.ancestorTurnCount ?? (has?.ancestorTurnCount ?? 0);
   // Also refuses a never-synced element (`has === undefined`, count 0) receiving an unframed move after an
@@ -246,7 +281,7 @@ export function takeEarlierPlacements(
     const start = apis.placement.getPlacementBaseline(doc, path);
     const own = hasOwnFile(target.store);
     const hasFileMove = Boolean(own && attempt?.placementsFor(target.store).file.has(entityId));
-    const hasMoveFrame = Boolean(apis.placement.getPlacementMoveFrame?.(doc, path));
+    const hasMoveFrame = Boolean(apis.placement.getPlacementMoveFrame?.(doc, path, { includeInvalid: true }));
     // An IFCX file gives every element a placement. Also take elements whose plain sum returned to start when the file or moveFrame still holds a move.
     if (start ? (Boolean(placementChange(start, placement)) || hasFileMove || hasMoveFrame) : own) {
       let entry = byModel.get(target.modelId);

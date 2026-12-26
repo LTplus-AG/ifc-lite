@@ -14,7 +14,7 @@ import { act } from 'react';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { cleanup, click, render, waitFor } from '@/test/render';
 import { model, OTHER, parseStep, seed, viewerHost } from '@/test/agent-tools-fixture';
-import { resolve } from '@/i18n/registry.js';
+import { registerLocale, resolve, resolveEnglish, setLocale } from '@/i18n/registry.js';
 import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
 import { unexportedEdits } from '@/lib/export/unexported-edits.js';
 import { resetFeaturesForTest } from '@/lib/features';
@@ -23,7 +23,13 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { StepExporter } from '@/lib/export/step-export-runtime';
 import { parseIfcx } from '@ifc-lite/ifcx';
 import { useViewerStore } from '@/store';
+import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes.js';
+import { ChangesPanel } from './ChangesPanel.js';
 import { ExportChangesButton } from './ExportChangesButton.js';
+import { ExportChangesButtonHost } from './ExportChangesButtonHost.js';
+import { paletteExportAvailability } from './palette-export-availability.js';
+import { EXPORT_COMMANDS } from './toolbar/export-commands.js';
+import { useExportCommands } from './toolbar/useExportCommands.js';
 
 const NOTE = 'The IFCX file gets no georeferencing: the name of the coordinate reference system must contain one EPSG code.';
 const NOT_WRITTEN = 'Not all georeferencing edits can be written to the file.';
@@ -304,5 +310,185 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     assert.match(review(), /1$/);
     await run();
     assert.match(await written[0].text(), /#36=IFCMAPCONVERSION\(#20,#35,2600000\.,0\.,/);
+  });
+});
+
+describe('Export modified IFC with schedule edits of an IFC5 model (#14804)', () => {
+  const SCHEDULE_NOTE = resolve('notices.export.scheduleNotInIfcx');
+  const setSchedule = (sourceModelId: string | null, tasks = [{ expressId: 0, globalId: 'gen-task-1', name: 'Pour slab', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] }], edited = true): void => {
+    act(() => {
+      useViewerStore.setState({
+        scheduleIsEdited: edited,
+        scheduleSourceModelId: sourceModelId,
+        scheduleData: { hasSchedule: tasks.length > 0, workCalendars: [], workSchedules: [], sequences: [], tasks },
+      });
+    });
+  };
+
+  it('only schedule edits: review and tooltip say why there is nothing to export, and edits still count to lose', async () => {
+    await open('IFC5');
+    setSchedule('A');
+    assert.doesNotMatch(review(), /\d/, 'the button announces no number of changes');
+    assert.ok(shell().includes(resolve('exportChangesReviewDialog.noPendingChanges')));
+    assert.ok(shell().includes(SCHEDULE_NOTE), shell());
+    assert.equal(shell().includes(resolve('exportChangesReviewDialog.emptyStateMessage')), false);
+    assert.equal(confirm().disabled, true);
+    assert.equal(unexportedEdits().count, 1);
+
+    cleanup();
+    render(<TooltipProvider delayDuration={0}><ExportChangesButton surface="ribbon" /></TooltipProvider>);
+    act(() => { button(resolve('exportChangesButton.buttonLabel')).focus(); });
+    assert.equal(document.querySelector('[role="tooltip"]')?.textContent, SCHEDULE_NOTE);
+
+    const result = await operation();
+    assert.equal(result.isError, true, result.text);
+    assert.ok(result.text.includes(SCHEDULE_NOTE), result.text);
+  });
+
+  it('schedule edit beside a wall edit on an IFC5 model: only the wall counts and the result names the left-out schedule', async () => {
+    await open('IFC5');
+    setSchedule('A');
+    editWall('A');
+    assert.match(review(), /1$/);
+    assert.ok(shell().includes(SCHEDULE_NOTE), shell());
+    const result = await run();
+    assert.match(result, /^info: Exported A\.ifcx \(1 change\)/);
+    assert.equal(result.split(SCHEDULE_NOTE).length - 1, 1, result);
+
+    const op = await operation();
+    assert.equal(op.isError, false, op.text);
+    const { result: payload } = op.structured as { result: { files: object[]; schedule_spliced: boolean; schedule_refused: string | null } };
+    assert.partialDeepStrictEqual(payload.files, [{ changes: 1 }]);
+    assert.equal(payload.schedule_spliced, false);
+    assert.equal(payload.schedule_refused, SCHEDULE_NOTE);
+  });
+
+  it('schedule edit on an IFC5 model beside a changed IFC4 model: exports the IFC4 model and names the skipped IFC5 schedule', async () => {
+    await open('IFC4', 'IFC5');
+    editWall('A');
+    setSchedule('B');
+    assert.match(review(), /1$/);
+    assert.ok(shell().includes(SCHEDULE_NOTE), shell());
+    const result = await run();
+    assert.match(result, /^error: Exported 1 of 2 models/);
+    assert.ok(result.includes(SCHEDULE_NOTE), result);
+    assert.match(downloadedNames()[0], /^A_.*\.ifc$/);
+
+    const op = await operation();
+    assert.equal(op.isError, false, op.text);
+    const { result: payload } = op.structured as { result: { files: Array<{ model_id: string }>; skipped: Array<{ name: string; reason: string }>; schedule_spliced: boolean; schedule_refused: string | null } };
+    assert.deepEqual(payload.files.map((file) => file.model_id), ['A']);
+    assert.deepEqual(payload.skipped, [{ name: 'B.ifc', reason: SCHEDULE_NOTE }]);
+    assert.equal(payload.schedule_spliced, false);
+    assert.equal(payload.schedule_refused, SCHEDULE_NOTE);
+  });
+
+  it('an emptied schedule on an IFC5 model with no tasks in the file shows no button or note', async () => {
+    await open('IFC5');
+    setSchedule('A', [], true);
+    render(<TooltipProvider><ExportChangesButton surface="ribbon" /></TooltipProvider>);
+    assert.equal(document.querySelector('button'), null);
+  });
+
+  it('unattributed schedule with two IFC5 models puts the note on the first model and keeps the second exportable', async () => {
+    await open('IFC5', 'IFC5');
+    setSchedule(null);
+    assert.doesNotMatch(review(), /\d/, 'no exportable change yet');
+    assert.deepEqual([...document.querySelectorAll('[data-export-dialog-shell] [title]')].map((n) => n.getAttribute('title')), ['A.ifc']);
+    assert.equal(shell().split(SCHEDULE_NOTE).length - 1, 1, 'only the first IFC5 model gets the note');
+    assert.equal(confirm().disabled, true);
+    const refused = await operation();
+    assert.equal(refused.isError, true, refused.text);
+    assert.ok(refused.text.includes(SCHEDULE_NOTE), refused.text);
+
+    cleanup();
+    editWall('B');
+    assert.match(review(), /1$/);
+    assert.equal(shell().split(SCHEDULE_NOTE).length - 1, 1, 'still only the first IFC5 model carries the note');
+    const result = await run();
+    assert.match(result, /^error: Exported 1 of 2 models/);
+    assert.ok(result.includes(SCHEDULE_NOTE), result);
+    assert.match(downloadedNames()[0], /^B_.*\.ifcx$/);
+
+    const op = await operation();
+    assert.equal(op.isError, false, op.text);
+    const { result: payload } = op.structured as { result: { files: Array<{ model_id: string; changes: number }>; skipped: Array<{ name: string; reason: string }>; schedule_spliced: boolean; schedule_refused: string | null } };
+    assert.deepEqual(payload.files.map((file) => [file.model_id, file.changes]), [['B', 1]]);
+    assert.deepEqual(payload.skipped, [{ name: 'A.ifc', reason: SCHEDULE_NOTE }]);
+    assert.equal(payload.schedule_spliced, false);
+    assert.equal(payload.schedule_refused, SCHEDULE_NOTE);
+  });
+
+  it('reaches Export modified IFC from ribbon host, Changes panel, menu hook and command palette on a fresh session with only an IFC5 schedule edit (#14804)', async () => {
+    await open('IFC5');
+    setSchedule('A');
+    assert.equal(totalChangeCount(collectChangedModels(store())), 0, 'numeric count stays 0');
+
+    // 1. Ribbon lazy host activates and opens the review with the schedule note.
+    render(<TooltipProvider><ExportChangesButtonHost surface="ribbon" /></TooltipProvider>);
+    const label = resolve('exportChangesButton.buttonLabel');
+    await waitFor(() => [...document.querySelectorAll('button')].some((node) => node.textContent?.trim().startsWith(label)), 'ribbon host did not mount ExportChangesButton');
+    const ribbonButton = button(label);
+    assert.doesNotMatch(ribbonButton.textContent ?? '', /\d/, 'no numeric badge on ribbon button');
+    click(ribbonButton);
+    assert.ok(shell().includes(SCHEDULE_NOTE), shell());
+    assert.equal(confirm().disabled, true);
+    cleanup();
+
+    // 2. Changes panel enables the Export modified IFC trigger and opens the review with the note.
+    render(<TooltipProvider><ChangesPanel /></TooltipProvider>);
+    const panelButton = button(label);
+    assert.equal(panelButton.disabled, false, 'Changes panel trigger is enabled');
+    click(panelButton);
+    assert.ok(shell().includes(SCHEDULE_NOTE), shell());
+    cleanup();
+
+    // 3. Menu command hook enables modified-ifc.
+    let menuCommands: ReturnType<typeof useExportCommands> | undefined;
+    function MenuHarness() {
+      menuCommands = useExportCommands('ribbon');
+      return null;
+    }
+    render(<MenuHarness />);
+    const modifiedIfc = menuCommands?.commands.find(({ command }) => command.id === 'modified-ifc');
+    assert.ok(modifiedIfc, 'modified-ifc command is registered');
+    assert.equal(modifiedIfc.disabled, false, 'menu entry is enabled');
+    cleanup();
+
+    // 4. Command palette availability reports available.
+    const paletteCommand = EXPORT_COMMANDS.find((command) => command.id === 'modified-ifc');
+    assert.ok(paletteCommand, 'palette command exists');
+    assert.deepEqual(paletteExportAvailability(paletteCommand), { status: 'available' });
+
+    // Guard: stale __legacy__ schedule owner is ignored while models map is populated.
+    setSchedule('__legacy__');
+    assert.equal(paletteExportAvailability(paletteCommand).status, 'disabled');
+  });
+
+  it('exports.changedModels keeps IFC5 schedule refusals in English when German locale is active (#14804, #14777)', async () => {
+    registerLocale('de', (await import('@/i18n/locales/de')).default);
+    const englishNote = resolveEnglish('notices.export.scheduleNotInIfcx');
+    try {
+      await open('IFC5');
+      setSchedule('A');
+      setLocale('de');
+
+      const refused = await operation();
+      assert.equal(refused.isError, true, refused.text);
+      assert.ok(refused.text.includes(englishNote), refused.text);
+      assert.doesNotMatch(refused.text, /Terminplan/);
+
+      await open('IFC4', 'IFC5');
+      editWall('A');
+      setSchedule('B');
+      setLocale('de');
+      const partial = await operation();
+      assert.equal(partial.isError, false, partial.text);
+      const { result: payload } = partial.structured as { result: { skipped: Array<{ name: string; reason: string }>; schedule_refused: string | null } };
+      assert.deepEqual(payload.skipped, [{ name: 'B.ifc', reason: englishNote }]);
+      assert.equal(payload.schedule_refused, englishNote);
+    } finally {
+      setLocale('en');
+    }
   });
 });

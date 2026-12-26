@@ -26,6 +26,7 @@
 
 import { deletePassesThroughMember, removedMemberIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
+import { retainReusedMember } from './step-shared-atom-retention.js';
 import type { ExportPass } from './step-export-types.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { splitRelation, splitRelationIds, type DefinedRelation } from './step-relation-splits.js';
@@ -153,6 +154,10 @@ export class SharedSetDetachments {
         memberIds = getSourcePropertyIdsInSet(ctx, setId);
       }
       for (const memberId of memberIds) pass.skipPropertySetIds.add(memberId);
+      if (pass.allowedEntityIds !== null) {
+        const original = pass.effective.hasSourceMutation?.(setId) ? getSourcePropertyIdsInSet(ctx, setId) : memberIds;
+        for (const memberId of original) pass.sourceMembersOfWithheldSets.add(memberId);
+      }
     };
     const candidates = new Set(this.typeOwned.keys());
     const mint = splitRelationIds(pass, ctx);
@@ -368,7 +373,7 @@ export function editedSourceMemberUnits(
  * edit, and the copy would then name a line nobody wrote.
  */
 export function retainReusedSourceMembers(pass: ExportPass): void {
-  for (const { psets, sourceMembers } of pass.newPropertySets) {
+  for (const { entityId, psets, sourceMembers } of pass.newPropertySets) {
     if (!sourceMembers) continue;
     for (const pset of psets) {
       const members = sourceMembers.get(pset.name);
@@ -381,7 +386,7 @@ export function retainReusedSourceMembers(pass: ExportPass): void {
         occurrences.set(prop.name, index + 1);
         // A renamed copy references its own new id; retainSharedAtoms protects surviving shared sets.
         const row = rows[index];
-        if (row?.name === prop.name && !row.losesUnit) pass.skipPropertySetIds.delete(row.id);
+        if (row?.name === prop.name && !row.losesUnit) retainReusedMember(pass, entityId, row.id);
       }
     }
   }

@@ -25,7 +25,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { RelationshipType, exactTypeName } from '@ifc-lite/data';
 import type { ListDataProvider, ListClassificationRef, DiscoveredColumns } from '@ifc-lite/lists';
 import { discoverListColumns } from './adapter-columns.js';
-import { resolveEntityPredefinedType, typePropertySetsFor } from '@ifc-lite/rules';
+import { isTypeObjectClass, ownTypeObjectPropertySetsFor, ownTypeObjectQuantitySetsFor, resolveEntityPredefinedType, typePropertySetsFor } from '@ifc-lite/rules';
 import { buildSpatialAncestryIndex, type SpatialAncestryIndex } from '../../utils/spatialHierarchy.js';
 import { validEntry } from '../zones/index.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -136,13 +136,22 @@ export function createListDataProvider(
     return ids;
   }
 
+  const entityTypeNameFor = (id: number): string =>
+    view ? effectiveListTypeName(store, view, id) : exactTypeName(store.entities, id);
+
   function getPropertySetsFor(entityId: number): PropertySet[] {
+    if (isTypeObjectClass(entityTypeNameFor(entityId))) {
+      return ownTypeObjectPropertySetsFor(store, entityId, view) as PropertySet[];
+    }
     if (view) return view.isDeleted(entityId) ? [] : view.getForEntity(entityId);
     if (usesOnDemandProps) return extractPropertiesOnDemand(store, entityId) as PropertySet[];
     return store.properties?.getForEntity(entityId) ?? [];
   }
 
   function getQuantitySetsFor(entityId: number): QuantitySet[] {
+    if (isTypeObjectClass(entityTypeNameFor(entityId))) {
+      return ownTypeObjectQuantitySetsFor(store, entityId, view) as QuantitySet[];
+    }
     if (view) return effectiveOccurrenceQuantitySets(store, entityId, view);
     if (usesOnDemandQtos) return extractQuantitiesOnDemand(store, entityId) as QuantitySet[];
     return store.quantities?.getForEntity(entityId) ?? [];
@@ -223,7 +232,7 @@ export function createListDataProvider(
     getEntityLongName: (id) => stringAttr(id, 'LongName', () => getOnDemandAttrs(id).longName),
     getEntityNumericAttribute: (id, name) => effectiveListNumberAttribute(store, view, id, name),
     getEntityTag: (id) => stringAttr(id, 'Tag', () => store.entities.getTag?.(id) || getOnDemandAttrs(id).tag),
-    getEntityTypeName: (id) => view ? effectiveListTypeName(store, view, id) : exactTypeName(store.entities, id), // declared class, not coalesced (#3325)
+    getEntityTypeName: entityTypeNameFor, // declared class, not coalesced (#3325)
 
     getPropertySets: getPropertySetsFor,
     getQuantitySets: getQuantitySetsFor,

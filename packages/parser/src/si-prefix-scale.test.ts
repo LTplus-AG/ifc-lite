@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect } from 'vitest';
-import { extractProjectUnits } from './project-units.js';
+import { EntityExtractor } from './entity-extractor.js';
+import { extractProjectUnits, resolveUnitByRef } from './project-units.js';
 import { CONVERSION_BASED_UNIT_FACTORS, extractLengthUnitScale } from './unit-extractor.js';
 import type { EntityIndex, EntityRef } from './types.js';
 
@@ -157,14 +158,28 @@ describe('SI prefix scales resolve to their BIPM values', () => {
     expect(new Set(SI_PREFIX_CASES.map((c) => c.symbol)).size).toBe(16);
   });
 
-  it('an unknown prefix falls back to unscaled metres, not to a wrong scale', () => {
-    // The lookup ends in `?? 1.0`. That fallback is correct -- an unreadable
-    // prefix must not silently scale -- but nothing exercised it, so a typo'd
-    // table key would land here and look like plain metres.
+  it('an unknown prefix is a declared unit nobody can read, not plain metres', () => {
+    // Read as metres, 2700 of it would pass for 2700 m without a word. A typo'd
+    // table key lands here too.
     const { source, entityIndex } = indexIfc(projectWithLengthPrefix('.NOTAPREFIX.'));
-    const unit = extractProjectUnits(source, entityIndex).unitForMeasure('IfcLengthMeasure');
-    expect(unit).not.toBeNull();
-    expect(unit!.siScale).toBe(1.0);
+    const units = extractProjectUnits(source, entityIndex);
+    expect(units.unitForMeasure('IfcLengthMeasure')).toBeNull();
+    expect(units.isUnreadable('LENGTHUNIT')).toBe(true);
+    // Not declared at all is something else: the SI default holds.
+    expect(units.isUnreadable('AREAUNIT')).toBe(false);
+    expect(units.unitForMeasure('IfcAreaMeasure')?.symbol).toBe('m²');
+  });
+
+  it('no prefix is the base unit', () => {
+    for (const none of ['$', '*']) {
+      const { source, entityIndex } = indexIfc(projectWithLengthPrefix(none));
+      expect(extractProjectUnits(source, entityIndex).unitForMeasure('IfcLengthMeasure')).toEqual({ symbol: 'm', siScale: 1 });
+    }
+  });
+
+  it('a unit of its own with an unknown prefix does not resolve', () => {
+    const { source, entityIndex } = indexIfc(projectWithLengthPrefix('.NOTAPREFIX.'));
+    expect(resolveUnitByRef(new EntityExtractor(source), entityIndex, 3)).toBeNull();
   });
 });
 

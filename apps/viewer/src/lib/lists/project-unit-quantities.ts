@@ -24,6 +24,8 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import type { ListDataProvider } from '@ifc-lite/lists';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { isTypeObjectClass } from '@ifc-lite/rules';
+import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { createListDataProvider, type ZoneListContext } from './adapter.js';
 
 const unitsByStore = new WeakMap<IfcDataStore, ProjectUnits>();
@@ -79,5 +81,25 @@ export function createProjectUnitListDataProvider(
     ...provider,
     getQuantitySets: (id) => quantitySetsInProjectUnits(store, provider.getQuantitySets(id)),
     getTypeQuantitySets: provider.getTypeQuantitySets && ((id) => quantitySetsInProjectUnits(store, provider.getTypeQuantitySets!(id))),
+  };
+}
+
+/** Attach a source-only reader for one list run. The provider can outlive it. */
+export function withNamedListSetReads(provider: ListDataProvider, store: IfcDataStore): ListDataProvider {
+  const named = createNamedSourceSetReader(store);
+  if (!named) return provider;
+  return {
+    ...provider,
+    getPropertySetsByName: (id, name) => {
+      if (isTypeObjectClass(store.entities.getTypeName(id))) return undefined;
+      named.forElement(id);
+      return named.propertySets?.(id, name);
+    },
+    getQuantitySetsByName: (id, name) => {
+      if (isTypeObjectClass(store.entities.getTypeName(id))) return undefined;
+      named.forElement(id);
+      const sets = named.quantitySets?.(id, name);
+      return sets && quantitySetsInProjectUnits(store, sets);
+    },
   };
 }

@@ -4,6 +4,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { cgroupWorkerLimit } from '../../scripts/lib/vitest-workers.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/');
 const BUILT_SIBLING = new RegExp(
@@ -28,6 +29,7 @@ const BUILT_SIBLING = new RegExp(
  */
 export default defineConfig({
   test: {
+    ...cgroupWorkerLimit(),
     reporters: [
       'default',
       ...(process.env.GITHUB_ACTIONS === 'true' ? ['github-actions'] : []),

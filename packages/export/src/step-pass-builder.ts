@@ -330,6 +330,8 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
 
     // Track property set IDs and relationship IDs to skip
     skipPropertySetIds: new Set<number>(),
+    sourceMembersOfWithheldSets: new Set<number>(),
+    membersRetainedForOmittedOwners: new Set<number>(),
     skipRelationshipIds: new Set<number>(),
     relationSplits: new Map(),
     anchoredQuantityRels: { positions: new Map(), pending: [] },
@@ -338,6 +340,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     // assembly, which is why they are pass state and not phase locals.
     newGeorefLines: [],
     warnings: [],
+    warningDetails: [],
     georeferencingWarnings: [],
     changedValues: [],
     recordWarnings: [],

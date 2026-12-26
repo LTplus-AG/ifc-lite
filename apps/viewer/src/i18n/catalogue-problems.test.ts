@@ -275,3 +275,22 @@ it('startup metadata matches every lazy terrain, zone, compare and BCF refusal a
   }
   assert.equal(lazyMessageParameters('terrainRefusal.unknown'), null);
 });
+
+it('startup metadata matches every lazy export warning and its placeholders (#14777)', async () => {
+  const { exportWarningsEn } = await requiredModule(() => import('./catalogues/export-warnings.en'), 'the export warnings have a catalogue');
+  for (const [key, value] of Object.entries(exportWarningsEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('exportWarning.unknown'), null);
+});
+
+it('startup metadata matches every lazy capture and validation refusal and its placeholders (#14777)', async () => {
+  const { captureValidationRefusalsEn } = await requiredModule(
+    () => import('./catalogues/capture-validation-refusals.en'),
+    'the capture and validation refusals have a catalogue',
+  );
+  for (const [key, value] of Object.entries(captureValidationRefusalsEn)) {
+    assert.deepEqual(lazyMessageParameters(key), messageParameters(value), key);
+  }
+  assert.equal(lazyMessageParameters('captureValidationRefusal.unknown'), null);
+});

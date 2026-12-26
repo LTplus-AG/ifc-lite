@@ -9,6 +9,7 @@
 export * from './types.js';
 export {
   MutablePropertyView,
+  type NamedPropertyExtractor,
   type PropertyExtractor,
   type QuantityExtractor,
   type QuantityBaseRevision,

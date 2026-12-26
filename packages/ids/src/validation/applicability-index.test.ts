@@ -1021,22 +1021,23 @@ describe('IDS applicability broadphase — differential parity & order preservat
   });
 
   it.each([
-    ['a relationship that lists its definitions', "#35=IFCRELDEFINESBYPROPERTIES('0000000000000000000035',$,'R',$,(#10),(#31));"],
-    ['a relationship of another kind', "#35=IFCRELCOVERSBLDGELEMENTS('0000000000000000000035',$,'R',$,#10,(#31));"],
-    ['an element with a list where its placement belongs', "#35=IFCWALL('0000000000000000000035',$,'W',$,$,(#31),$,$,$);"],
-    ['a typed number that names the set', "#35=IFCWALL('0000000000000000000035',$,'W',$,$,IFCINTEGER(31),$,$,$);"],
-    ['commas, quotes and brackets in strings', "#35=IFCWALL('0000000000000000000035',$,'a,(''b,',$,'),',(#31),$,$,$);"],
-    ['an escaped quote', "#35=IFCWALL('0000000000000000000035',$,'a\\S\\',$,$'')',$,$,(#31),$,$,$);"],
-    ['a comment between the attributes', "#35=IFCWALL('0000000000000000000035',$,'W',/* , */$,$,\n (#31),$,$,$);"],
-    ['a comment before the attributes', "#35=IFCWALL/* ( , , , , , $ */('0000000000000000000035',$,'W',$,$,(#31),$,$,$);"],
-  ])('selects the same entities as the full scan: %s', async (_what, record) => {
+    ['a relationship that lists its definitions', "#35=IFCRELDEFINESBYPROPERTIES('0000000000000000000035',$,'R',$,(#10),(#31));", true],
+    ['a relationship of another kind', "#35=IFCRELCOVERSBLDGELEMENTS('0000000000000000000035',$,'R',$,#10,(#31));", true],
+    ['an element with a list where its placement belongs', "#35=IFCWALL('0000000000000000000035',$,'W',$,$,(#31),$,$,$);", true],
+    ['a typed number that names the set', "#35=IFCWALL('0000000000000000000035',$,'W',$,$,IFCINTEGER(31),$,$,$);", false],
+    ['commas, quotes and brackets in strings', "#35=IFCWALL('0000000000000000000035',$,'a,(''b,',$,'),',(#31),$,$,$);", true],
+    ['an escaped quote', "#35=IFCWALL('0000000000000000000035',$,'a\\S\\',$,$'')',$,$,(#31),$,$,$);", true],
+    ['a comment between the attributes', "#35=IFCWALL('0000000000000000000035',$,'W',/* , */$,$,\n (#31),$,$,$);", true],
+    ['a comment before the attributes', "#35=IFCWALL/* ( , , , , , $ */('0000000000000000000035',$,'W',$,$,(#31),$,$,$);", true],
+  ])('selects the same entities as the full scan: %s', async (_what, record, expects35) => {
     const step = buildWorkCountModel(5).replace('#40=IFCCLASS', () => `${record}\n#40=IFCCLASS`);
     const bytes = new TextEncoder().encode(step);
     const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
     const accessor = createDataAccessor(store);
     const candidates = accessor.getEntitiesWithProperties?.();
     const withSets = accessor.getAllEntityIds().filter((id) => accessor.getPropertySets(id).length > 0);
-    expect(withSets).toEqual(expect.arrayContaining([10, 35]));
+    if (expects35) expect(withSets).toEqual(expect.arrayContaining([10, 35]));
+    else expect(withSets).not.toContain(35);
     expect(candidates).toEqual(accessor.getAllEntityIds().filter((id) => candidates?.includes(id)));
     expect(candidates).toEqual(expect.arrayContaining(withSets));
   });

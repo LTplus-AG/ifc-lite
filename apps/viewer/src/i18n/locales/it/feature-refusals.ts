@@ -133,6 +133,7 @@ export const featureRefusalsIt = {
   // Site context and maps
   'featureRefusal.site.radiusCut': 'Il contesto termina a 180° di longitudine, 84° nord o 80° sud. Una parte del raggio scelto può quindi mancare.',
   'featureRefusal.site.detailedKept': 'La fonte dettagliata non è disponibile. Il livello dettagliato già caricato viene mantenuto.',
+  'featureRefusal.site.completeKept': 'I nuovi dati sono incompleti. Il livello dettagliato completo già caricato viene mantenuto.',
   'featureRefusal.site.sourceFailed': 'Non è stato possibile caricare la fonte in questa posizione.',
   'featureRefusal.site.subjectAmbiguous': 'Più edifici vicini si sovrappongono all’impronta del progetto. Verificarne la visibilità prima di usare la scena per le ombre.',
   'featureRefusal.site.unplaced': { one: 'A {count} impronta mancava una quota del terreno o un’altezza utilizzabile; è stata esclusa dall’anteprima 3D.', many: 'A {count} impronte mancava una quota del terreno o un’altezza utilizzabile; sono state escluse dall’anteprima 3D.', other: 'A {count} impronte mancava una quota del terreno o un’altezza utilizzabile; sono state escluse dall’anteprima 3D.' },

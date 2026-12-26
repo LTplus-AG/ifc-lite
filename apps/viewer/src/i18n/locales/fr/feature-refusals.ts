@@ -133,6 +133,7 @@ export const featureRefusalsFr = {
   // Site context and maps
   'featureRefusal.site.radiusCut': 'L’environnement s’arrête à 180° de longitude, 84° nord ou 80° sud. Une partie du rayon choisi peut donc manquer.',
   'featureRefusal.site.detailedKept': 'La source détaillée est indisponible. La couche détaillée déjà chargée est conservée.',
+  'featureRefusal.site.completeKept': 'Les nouvelles données sont incomplètes. La couche détaillée complète déjà chargée est conservée.',
   'featureRefusal.site.sourceFailed': 'La source n’a pas pu être chargée à cet endroit.',
   'featureRefusal.site.subjectAmbiguous': 'Plusieurs bâtiments voisins chevauchent l’emprise du projet. Vérifiez leur visibilité avant d’utiliser la scène pour les ombres.',
   'featureRefusal.site.unplaced': { one: 'Il manquait à {count} emprise une altitude de sol ou une hauteur exploitable ; elle est absente de l’aperçu 3D.', other: 'Il manquait à {count} emprises une altitude de sol ou une hauteur exploitable ; elles sont absentes de l’aperçu 3D.' },

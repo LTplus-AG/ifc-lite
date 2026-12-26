@@ -4,6 +4,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { cgroupWorkerLimit } from '../../scripts/lib/vitest-workers.mjs';
 
 // Workspace siblings are consumed from their built `dist/`; keep vite from
 // re-transforming them (same convention as `packages/ids`).
@@ -14,6 +15,7 @@ const BUILT_SIBLING = new RegExp(
 
 export default defineConfig({
   test: {
+    ...cgroupWorkerLimit(),
     reporters: [
       'default',
       ...(process.env.GITHUB_ACTIONS === 'true' ? ['github-actions'] : []),

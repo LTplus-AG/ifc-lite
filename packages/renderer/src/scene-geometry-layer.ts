@@ -45,8 +45,8 @@ export abstract class SceneGeometryLayer extends SceneInstanceLayer {
     return this.meshes;
   }
 
-  /** Draw every compact mesh from buckets again (scene-compact.ts). Returns whether any moved. */
-  demoteCompact(): boolean { return this.compact?.demote() ?? false; }
+  /** Draw compact meshes from buckets again (scene-compact.ts): those `selection` names, or every one. Returns whether any moved. */
+  demoteCompact(selection?: { ids: Iterable<number> }): boolean { return this.compact?.demote(selection) ?? false; }
   /** Compact meshes drawn from pages, those a load decoded to buckets by reason, and the pages' counters (scene-compact.ts); null before the page code loaded. */
   getCompactStats(): CompactSceneStats | null {
     return this.snapshots.mergeCompactStats(this.compact && { paged: this.compact.meshCount, decodes: { ...this.compact.decodes }, pages: { ...this.compact.stats } });

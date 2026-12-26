@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import random
 
+from ownership_regressions import append_examples
+
 
 MEMBERS = {
     41: {43: ('Reference', 'Original'), 49: ('OriginalOnly', 'A')},
@@ -367,6 +369,8 @@ for kind in ('type', 'occurrence'):
     ]
     cases.append(dict(name=f'{source} retains native member atoms (#15365)', source=source,
                       ownedSourceAtoms=['#45', '#53', '#54', '#55'], **case))
+
+append_examples(sources, additional_cases, make_source, member_tokens, guid)
 
 path = Path(__file__).with_name('attachment_ownership_sequences.json')
 with path.open('w') as fixture:

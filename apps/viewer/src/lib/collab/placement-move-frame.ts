@@ -67,13 +67,13 @@ function placementOwnersOf(store: IfcDataStore): Map<number, number[]> {
   return index;
 }
 
-interface ViewPlacementIndex { readonly count: number; readonly added: Map<number, number[]>; readonly relinked: Map<number, number | undefined> }
+interface ViewPlacementIndex { readonly revision: number; readonly added: Map<number, number[]>; readonly relinked: Map<number, number | undefined> }
 const viewPlacementCache = new WeakMap<MutablePropertyView, ViewPlacementIndex>();
 
-/** O(1) cached index of live `@5` relinks and newly created entities per mutation count. */
+/** O(1) cached index of live `@5` relinks and newly created entities per mutation revision (invalidated by undo/redo). */
 function overlayPlacementIndex(view: MutablePropertyView): ViewPlacementIndex {
-  const count = view.getMutationCount(), cached = viewPlacementCache.get(view);
-  if (cached && cached.count === count) return cached;
+  const revision = view.getMutationRevision(), cached = viewPlacementCache.get(view);
+  if (cached && cached.revision === revision) return cached;
   const added = new Map<number, number[]>(), relinked = new Map<number, number | undefined>();
   const push = (pid: number, owner: number) => {
     const list = added.get(pid);
@@ -94,7 +94,7 @@ function overlayPlacementIndex(view: MutablePropertyView): ViewPlacementIndex {
     const pid = asRef(created.attributes[5]);
     if (pid !== undefined) push(pid, created.expressId);
   }
-  const built: ViewPlacementIndex = { count, added, relinked };
+  const built: ViewPlacementIndex = { revision, added, relinked };
   viewPlacementCache.set(view, built);
   return built;
 }
@@ -124,10 +124,13 @@ export function isPlacementAxisTilted(store: IfcDataStore, placementId: number, 
   return Array.isArray(ratios) && ratios.length >= 2 && Math.hypot(Number(ratios[0]) || 0, Number(ratios[1]) || 0) > EPS;
 }
 
+export type CarrierYawResult = number | 'unavailable' | 'ambiguous';
+
 /**
  * Total ancestor carrier yaw delta (radians, model `+Z` CCW) currently in the
- * room document for `entityId` (in `store`'s id space), or `null` when the
- * placement chain is unavailable or a turned ancestor is tilted/cyclic.
+ * room document for `entityId` (in `store`'s id space), `'unavailable'` when
+ * the placement chain cannot be read (e.g. sourceless guest), or `'ambiguous'`
+ * when a turned ancestor is tilted or the chain is cyclic.
  */
 export function ancestorCarrierYawInDoc(
   store: IfcDataStore,
@@ -135,12 +138,12 @@ export function ancestorCarrierYawInDoc(
   doc: CollabSession['doc'],
   placementApi: Pick<PlacementApi, 'getEntityPlacement' | 'getPlacementBaseline'>,
   entityId: number,
-): number | null {
+): CarrierYawResult {
   const own = hasOwnStepFile(store);
   const roomSource = own ? undefined : roomSymbolicSource(store);
   const stepStore = own ? store : roomSource?.dataStore;
   const activeView = own ? view : null;
-  if (!stepStore || !stepStore.entityIndex?.byId) return null;
+  if (!stepStore || !stepStore.entityIndex?.byId) return 'unavailable';
 
   let sourceId = entityId;
   if (roomSource) {
@@ -148,7 +151,7 @@ export function ancestorCarrierYawInDoc(
     for (const [src, room] of roomSource.ownerIds) {
       if (room === entityId) { found = src; break; }
     }
-    if (found === undefined) return null;
+    if (found === undefined) return 'unavailable';
     sourceId = found;
   }
 
@@ -159,7 +162,7 @@ export function ancestorCarrierYawInDoc(
     const entity = entityOf(stepStore, id, activeView);
     return entity && entity.type.toUpperCase() === 'IFCLOCALPLACEMENT' ? asRef(entity.attributes[0]) : undefined;
   });
-  if (walked.end === 'cycle') return null;
+  if (walked.end === 'cycle') return 'ambiguous';
   if (walked.ids.length <= 1) return 0;
 
   let totalYaw = 0;
@@ -176,7 +179,7 @@ export function ancestorCarrierYawInDoc(
       const base = placementApi.getPlacementBaseline(doc, path);
       const dyaw = yawOf(curr) - yawOf(base);
       if (Math.abs(dyaw) > EPS) {
-        if (isPlacementAxisTilted(stepStore, pid, activeView)) return null;
+        if (isPlacementAxisTilted(stepStore, pid, activeView)) return 'ambiguous';
         totalYaw += dyaw;
         break;
       }
@@ -276,7 +279,7 @@ export function ancestorCarrierYawInSource(
 export interface ComposedMovePlan {
   /** Always the plain unrotated sum `prev.location + deltaIfc` (for 3D, `setEntityPosition`, and old viewers). */
   readonly nextLocation: Vec3;
-  readonly frameAction: 'set' | 'clear';
+  readonly frameAction: 'set' | 'clear' | 'leave';
   readonly carrierYaw?: number;
   /** Framed net move relative to baseline in `carrierYaw` frame, or `null` for sticky unknown sentinel. */
   readonly framedMove?: Vec3 | null;
@@ -285,15 +288,16 @@ export interface ComposedMovePlan {
 /**
  * Plan a model-axis move `deltaIfc` onto `prev` (relative to `baseline`) under
  * `currentCarrierYaw`. Keeps `nextLocation` as the plain sum and records the
- * framed net move (or sticky `null` when prior frame is unknown) in
- * `meta.placementMoveFrame`. Clears the note only when both plain and framed
- * totals are zero.
+ * framed net move (or sticky `null` when prior frame is ambiguous) in
+ * `meta.placementMoveFrame`. Leaves `meta.placementMoveFrame` untouched when
+ * the chain is unavailable (sourceless guest), and clears it only when both
+ * plain and framed totals are zero.
  */
 export function composeMoveAtCarrierYaw(
   prev: LocalPlacement,
   baseline: LocalPlacement | null,
   prevFrame: PlacementMoveFrame | null,
-  currentCarrierYaw: number | null,
+  currentCarrierYaw: CarrierYawResult,
   deltaIfc: readonly [number, number, number],
   invalidFrame: 'turned' | 'plain' | false = false,
 ): ComposedMovePlan {
@@ -304,15 +308,17 @@ export function composeMoveAtCarrierYaw(
   const plainZero = nextPlainNet.every((v) => Math.abs(v) <= EPS);
   const nextLocation: Vec3 = plainZero ? [bx, by, bz] : [bx + nextPlainNet[0], by + nextPlainNet[1], bz + nextPlainNet[2]];
 
+  if (currentCarrierYaw === 'unavailable') return { nextLocation, frameAction: 'leave' };
+
   // Sticky unknown sentinel: once an unframed foreign edit happens under a turned parent (or invalidated a turned note),
   // keep `framedMove: null` across subsequent moves (even back to plain zero) so STEP warns instead of guessing.
   if (
     prevFrame?.framedMove === null
     || invalidFrame === 'turned'
-    || currentCarrierYaw === null
+    || currentCarrierYaw === 'ambiguous'
     || (!prevFrame && (hasPlainNet || invalidFrame === 'plain') && Math.abs(currentCarrierYaw) > EPS)
   ) {
-    return { nextLocation, frameAction: 'set', carrierYaw: currentCarrierYaw ?? 0, framedMove: null };
+    return { nextLocation, frameAction: 'set', carrierYaw: currentCarrierYaw === 'ambiguous' ? 0 : currentCarrierYaw, framedMove: null };
   }
 
   const prevFramed: Vec3 = prevFrame

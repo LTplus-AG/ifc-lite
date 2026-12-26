@@ -89,7 +89,7 @@ export function applyMirroredPlacementEdit(params: {
   const invalidFrame = placementApi.placementMoveFrameInvalid?.(session.doc, path) ?? false;
   const currentCarrierYaw = hasMove
     ? ancestorCarrierYawInDoc(store, mutationView, session.doc, placementApi, entityId)
-    : null;
+    : 'unavailable';
   const movePlan = hasMove
     ? composeMoveAtCarrierYaw(prev, baseline, prevFrame, currentCarrierYaw, deltaIfc, invalidFrame)
     : null;
@@ -116,7 +116,7 @@ export function applyMirroredPlacementEdit(params: {
     if (movePlan) {
       if (movePlan.frameAction === 'set' && movePlan.carrierYaw !== undefined) {
         placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw, movePlan.framedMove);
-      } else {
+      } else if (movePlan.frameAction === 'clear') {
         placementApi.clearPlacementMoveFrame?.(session.doc, path);
       }
     } else if (prevFrame) {
@@ -206,7 +206,7 @@ export function applyCollabTranslateEntity(params: {
     if (!rt.mirrorPlacement(docApi, session, store, entityId, next)) return;
     if (movePlan.frameAction === 'set' && movePlan.carrierYaw !== undefined) {
       placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw, movePlan.framedMove);
-    } else {
+    } else if (movePlan.frameAction === 'clear') {
       placementApi.clearPlacementMoveFrame?.(session.doc, path);
     }
   });

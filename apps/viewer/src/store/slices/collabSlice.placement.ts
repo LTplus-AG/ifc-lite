@@ -130,7 +130,7 @@ function reconcileFile(
       ? rotateYupXZ(has.move, fileYawNow - (has.carrierYaw ?? 0))
       : has.move)
     : [0, 0, 0];
-  const useFrame = moveFrame !== null && moveFrame.framedMove !== null && fileCarrier !== null && !fileCarrier.omittedAncestor;
+  const useFrame = moveFrame !== null && moveFrame.framedMove !== null && fileCarrier !== null;
   let target: Vec3, move: Vec3;
   if (useFrame) {
     const framedYup: Vec3 = [moveFrame.framedMove![0], moveFrame.framedMove![2], -moveFrame.framedMove![1]];
@@ -154,7 +154,11 @@ function reconcileFile(
     // Undoing an older edit of these records would take this move out of the file, or move only the picture.
     for (const id of written) get().invalidateHistoryForEntity(modelId, id);
     file.set(entityId, { move: change.target, plainMove: rawTarget, yaw: change.targetYaw, carrierYaw: fileYawNow });
-  } else if (change && !placementLeftOut.has(globalId)) {
+  } else if (!change) {
+    if (has || rawTarget.some((v) => Math.abs(v) >= PLACEMENT_EPS) || target.some((v) => Math.abs(v) >= PLACEMENT_EPS) || Math.abs(targetYaw) >= YAW_EPS) {
+      file.set(entityId, { move: target, plainMove: rawTarget, yaw: targetYaw, carrierYaw: fileYawNow });
+    }
+  } else if (!placementLeftOut.has(globalId)) {
     const name = get().getMutationView(modelId)?.getAttributeMutationsForEntity(entityId).find((edit) => edit.name === 'Name')?.value || store.entities.getName(entityId);
     placementLeftOut.set(globalId, name || `${store.entities.getTypeName(entityId)} #${entityId}`);
     // One message can replace another before it is read, so each names them all.

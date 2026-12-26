@@ -19,11 +19,11 @@ import * as collab from '@ifc-lite/collab';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
-import { applyCollabRotateEntity, applyCollabTranslateEntity } from '@/store/slices/collabSlice.mirrors';
+import { applyCollabRotateEntity, applyCollabTranslateEntity, applyMirroredPlacementEdit } from '@/store/slices/collabSlice.mirrors';
 import { reconcilePlacement, takeEarlierPlacements } from '@/store/slices/collabSlice.placement';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { decodeMesh } from '@/lib/collab/mesh-codec';
-import { pathForEntity } from '@/lib/collab/entity-paths';
+import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { placementPoints } from '@/lib/collab/placement-point';
 import { prepareShareSeed } from '@/lib/collab/share-scope';
 import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic.js';
@@ -615,6 +615,190 @@ describe('shared-room move/turn edge cases, 3D remesh, sticky unknown, live orde
     const joined = await inspectJoiner(doc, blobs, WINDOW);
     assert.equal(joined.omittedWarnings.length, 1, 'joiner STEP must still warn while sticky unknown sentinel is present');
     assert.match(joined.omittedWarnings[0]!, /Win1 \(#70\)/);
+    // Guest 2D plan under sticky unknown shows plain position (wall back at 0°, plain sum back at 0 -> (5, 3)) with no error.
+    nearVec(joined.planStart, [5, 3], 'guest 2D shows plain position under sticky unknown sentinel');
+  });
+
+  it('L3-R2-1: sourceless guest move under unturned parent writes no unknown mark; real guest store with roomSymbolicSource tracks carrier yaw', async () => {
+    const { doc, blobs, store, pathOf } = await startOwnerRoom();
+
+    // Part A: Guest whose carried source failed to load (no roomSymbolicSource registered).
+    // Nothing in the room is turned. Guest moves WALL by (1, 0, 0).
+    const sourcelessDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(sourcelessDoc, roomYjs.encodeStateAsUpdate(doc));
+    const slotMap = sourcelessDoc.getMap('models');
+    const curSlot = slotMap.get('m0') as Record<string, unknown>;
+    slotMap.set('m0', { ...curSlot, stepSourceBlobHash: undefined, stepSourceFormat: undefined });
+    const sourcelessGuest = joiner(sourcelessDoc, blobs as unknown as collab.MemoryBlobStore, `sourceless-${crypto.randomUUID()}`);
+    try {
+      await sourcelessGuest.reconstructor.reconstruct();
+      const gStore = sourcelessGuest.store.state().models.values().next().value!.ifcDataStore!;
+      assert.equal(roomSymbolicSource(gStore), undefined, 'sourceless guest must have no registered roomSymbolicSource');
+      const wallRoomId = entityForPath(gStore, pathOf(WALL));
+      assert.ok(wallRoomId !== null, 'WALL found in reconstructed sourceless guest store');
+      peerTranslate(sourcelessDoc, gStore, wallRoomId, [1, 0, 0]);
+      // Confirm sourceless guest wrote NO sticky unknown mark
+      const rawAfterSourceless = rawMoveFrame(sourcelessDoc, pathOf(WALL));
+      assert.notEqual(rawAfterSourceless?.framedMove, null, 'sourceless guest must NOT stamp sticky framedMove: null');
+      // Sync the sourceless guest's move (and any moveFrame it wrote) into the live room doc
+      const movedWall = collab.getEntityPlacement(sourcelessDoc, pathOf(WALL))!;
+      doc.transact(() => {
+        collab.setEntityPlacement(doc, pathOf(WALL), movedWall);
+        if (rawAfterSourceless) {
+          collab.setPlacementMoveFrame(doc, pathOf(WALL), rawAfterSourceless.carrierYaw ?? 0, rawAfterSourceless.framedMove);
+        }
+      });
+
+      // Later joiner STEP gets the wall move (3+1, 3) = (4, 3) with ZERO warnings!
+      const joined1 = await inspectJoiner(doc, blobs, WALL);
+      assert.deepEqual(joined1.omittedWarnings, [], 'joiner STEP must not warn after sourceless guest move on unturned wall');
+      nearVec((await stepWorldPose(joined1.stepText, WALL_GUID)).origin, [4, 3, 0], 'joiner STEP includes sourceless guest wall move');
+
+      // Further move by another peer continues cleanly with zero warnings
+      const peerDoc = collab.createCollabDoc();
+      roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+      peerTranslate(peerDoc, store, WALL, [0.5, 0, 0]);
+      roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+      const joined2 = await inspectJoiner(doc, blobs, WALL);
+      assert.deepEqual(joined2.omittedWarnings, [], 'follow-up move after sourceless guest still has zero warnings');
+      nearVec((await stepWorldPose(joined2.stepText, WALL_GUID)).origin, [4.5, 3, 0], 'joiner STEP includes follow-up move');
+    } finally {
+      sourcelessGuest.reconstructor.teardown();
+    }
+
+    // Part B: Real guest store WITH registered roomSymbolicSource moves WINDOW, then wall turns +90°.
+    useViewerStore.getState().stopCollab();
+    const fresh = await startOwnerRoom();
+    const fullGuestDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(fullGuestDoc, roomYjs.encodeStateAsUpdate(fresh.doc));
+    const fullGuest = joiner(fullGuestDoc, fresh.blobs as unknown as collab.MemoryBlobStore, `full-guest-${crypto.randomUUID()}`);
+    try {
+      await fullGuest.reconstructor.reconstruct();
+      const gStore = fullGuest.store.state().models.values().next().value!.ifcDataStore!;
+      const src = roomSymbolicSource(gStore);
+      assert.ok(src, 'full guest must have registered roomSymbolicSource');
+      const winRoomId = src.ownerIds.get(WINDOW)!;
+      assert.ok(typeof winRoomId === 'number', 'WINDOW mapped in guest roomSymbolicSource');
+      peerTranslate(fullGuestDoc, gStore, winRoomId, [1, 0, 0]);
+      roomYjs.applyUpdate(fresh.doc, roomYjs.encodeStateAsUpdate(fullGuestDoc));
+      assert.ok(useViewerStore.getState().rotateEntity(MODEL_ID, WALL, Math.PI / 2).ok);
+
+      const ownerPose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+      nearVec([ownerPose.origin[0], ownerPose.origin[1]], [3, 6], 'owner STEP after real guest move + wall turn');
+      const joined = await inspectJoiner(fresh.doc, fresh.blobs, WINDOW);
+      assert.deepEqual(joined.omittedWarnings, []);
+      nearVec(joined.planStart, [3, 6], 'guest 2D after real guest move + wall turn');
+      nearVec((await stepWorldPose(joined.stepText, WINDOW_GUID)).origin, ownerPose.origin, 'joiner STEP after real guest move + wall turn');
+    } finally {
+      fullGuest.reconstructor.teardown();
+    }
+  });
+
+  it('L3-R2-2a: owner reconcileFile records plainMove even when framed diff is zero (remesh + follow-up old-viewer move stay exact)', async () => {
+    const { doc, blobs, store, pathOf } = await startOwnerRoom();
+
+    // In ONE batched update (guest reconnect / owner returns): window +(1,0), wall +90°, window +(0,-1).
+    // Framed net move is (0,0) at +90°, while plain sum is (1, -1).
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+    peerTranslate(peerDoc, store, WINDOW, [1, 0, 0]);
+    peerRotate(peerDoc, store, WALL, Math.PI / 2);
+    peerTranslate(peerDoc, store, WINDOW, [0, -1, 0]);
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+
+    // Owner STEP is at (3, 5). Now owner remeshes WINDOW and uploads blob via real mirrorEntityGeometry:
+    // must strip plainMove (1, -1), NOT 0, so peer 3D is at (3, 5), NOT (4, 4)!
+    const pose0 = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([pose0.origin[0], pose0.origin[1]], [3, 5], 'owner STEP after zero-framed batch');
+    const blob = await uploadOwnerRemesh(doc, blobs, pathOf(WINDOW), pose0.origin[0], pose0.origin[1]);
+    const loc = collab.getEntityPlacement(doc, pathOf(WINDOW))!.location;
+    nearVec([blob.baseX + loc[0], -(blob.baseZ - loc[1])], [3, 5], 'peer 3D after remesh strips plainMove (1, -1)');
+
+    // Follow-up move by an old viewer of +(0.5, 0, 0) must write +(0.5, 0) -> (3.5, 5), NOT +(1.5, -1) -> (4.5, 4)!
+    const oldDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(oldDoc, roomYjs.encodeStateAsUpdate(doc));
+    const cur = collab.getEntityPlacement(oldDoc, pathOf(WINDOW))!;
+    collab.setEntityPlacement(oldDoc, pathOf(WINDOW), {
+      location: [cur.location[0] + 0.5, cur.location[1], cur.location[2]],
+      axis: cur.axis,
+      refDirection: cur.refDirection,
+    });
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(oldDoc));
+    const afterOld = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([afterOld.origin[0], afterOld.origin[1]], [3.5, 5], 'owner STEP after follow-up old-viewer move');
+  });
+
+  it('L3-R2-2b: omitted parent + plain-zero / framed-nonzero child batch puts child in placementLeftOut and retries on parent undo', async () => {
+    const shared = await startOwnerRoom({ sharedWallPlacement: true });
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(shared.doc));
+
+    // In ONE update: window +(1,0), wall +90°, window +(-1,0).
+    // Plain sum is (0, 0), but framed move is (-1, 1) at +90° (which is (1, 1) at 0°!).
+    peerTranslate(peerDoc, shared.store, WINDOW, [1, 0, 0]);
+    peerRotate(peerDoc, shared.store, WALL, Math.PI / 2);
+    peerTranslate(peerDoc, shared.store, WINDOW, [-1, 0, 0]);
+    roomYjs.applyUpdate(shared.doc, roomYjs.encodeStateAsUpdate(peerDoc));
+
+    assert.ok(shared.attempt.placementLeftOut.has(WALL), 'shared wall enters placementLeftOut');
+    assert.ok(shared.attempt.placementLeftOut.has(WINDOW), 'plain-zero / framed-nonzero window must enter placementLeftOut');
+
+    // Undo wall turn -> wall leaves placementLeftOut -> window is automatically retried and lands at (6, 4)!
+    peerRotate(peerDoc, shared.store, WALL, -Math.PI / 2);
+    roomYjs.applyUpdate(shared.doc, roomYjs.encodeStateAsUpdate(peerDoc));
+    assert.equal(shared.attempt.placementLeftOut.has(WALL), false, 'wall leaves placementLeftOut after undo');
+    assert.equal(shared.attempt.placementLeftOut.has(WINDOW), false, 'window retried and leaves placementLeftOut');
+    const recoveredPose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([recoveredPose.origin[0], recoveredPose.origin[1]], [6, 4], 'window written at (6, 4) after parent leaves placementLeftOut');
+  });
+
+  it('L3-R2-small: overlayPlacementIndex invalidates cached @5 relink when undone', async () => {
+    const { doc, store, attempt, pathOf } = await startOwnerRoom();
+    const s = () => useViewerStore.getState();
+    const view = s().mutationViews.get(MODEL_ID)!;
+
+    // Turn WALL (+90°). Relink WALL (#50) onto STOREY's placement #41 via @5 so COLUMN (#80, under #41)
+    // sees turned WALL via overlayPlacementIndex(view).
+    assert.ok(s().rotateEntity(MODEL_ID, WALL, Math.PI / 2).ok);
+    const relinkMut = view.setPositionalAttribute(WALL, 5, '#41');
+    const countBefore = view.getMutationCount();
+    const apis = attempt.apis!;
+    const mirrorCol = (dx: number) => applyMirroredPlacementEdit({
+      session: attempt.session!,
+      store,
+      attempt,
+      apis,
+      rt: {
+        mirrorPlacement: (docApi: typeof apis.doc, _s: unknown, st: IfcDataStore, id: number, next: collab.LocalPlacement) => {
+          const p = pathForEntity(st, id);
+          if (!p || !docApi.hasEntity(doc, p)) return false;
+          apis.placement.setEntityPlacement(doc, p, next);
+          return true;
+        },
+        rendererDeltaForPlacement: (b: collab.LocalPlacement | null, p: collab.LocalPlacement): Vec3 => {
+          const bl = b?.location ?? [0, 0, 0];
+          return [p.location[0] - bl[0], p.location[2] - bl[2], -(p.location[1] - bl[1])];
+        },
+        yawOf: () => 0,
+      } as never,
+      models: s().models,
+      modelPlacement: s().modelPlacement,
+      modelId: MODEL_ID,
+      entityId: COLUMN,
+      deltaIfc: [dx, 0, 0],
+      deltaYaw: 0,
+      mutationView: view,
+    });
+    assert.equal(mirrorCol(1), true);
+    const frameWhileRelinked = rawMoveFrame(doc, pathOf(COLUMN));
+    assert.ok(Math.abs((frameWhileRelinked?.carrierYaw ?? 0) - Math.PI / 2) < 1e-6, 'carrierYaw sees +90° while ancestor @5 relink is active');
+
+    // Undo the @5 relink: getMutationCount stays constant, getMutationRevision increments!
+    view.replayRecord(relinkMut, 'undo', () => { view.setPositionalAttribute(WALL, 5, '#51', true); });
+    assert.equal(view.getMutationCount(), countBefore, 'undo keeps getMutationCount unchanged');
+    assert.equal(mirrorCol(0.5), true);
+    const frameAfterUndo = rawMoveFrame(doc, pathOf(COLUMN));
+    assert.ok(Math.abs(frameAfterUndo?.carrierYaw ?? 999) < 1e-6, `carrierYaw after undoing ancestor @5 relink must be 0, got ${frameAfterUndo?.carrierYaw}`);
   });
 
   it('design #5: takeEarlierPlacements reconciles an element moved back to start while owner was away', async () => {

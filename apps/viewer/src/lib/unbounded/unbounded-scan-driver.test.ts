@@ -125,13 +125,19 @@ describe('cold scan publication (#13165)', () => {
         .catch(error => { if (!stuck) throw error; });
       assert.equal(stuck, true);
       assert.equal(lastLimit, SHORT_LIMIT_MS);
+      let settled = false;
       const rejected = assert.rejects(h.promise, (error: unknown) => {
+        settled = true;
         assert.deepEqual(storageFailure(error), {
           key: 'unboundedStreaming.error.storageLost', code: 'unbounded_storage_lost',
         });
         return true;
       });
-      for (let elapsed = 0; elapsed < SHORT_LIMIT_MS; elapsed += 5_000) t.mock.timers.tick(5_000);
+      for (let tick = 1; tick < SHORT_LIMIT_MS / 5_000; tick++) t.mock.timers.tick(5_000);
+      await Promise.resolve();
+      assert.equal(settled, false, 'still alive after 5 ticks (25 s < 30 s)');
+      assert.ok(!h.calls.includes('terminate'), 'not terminated before the 6th tick');
+      t.mock.timers.tick(5_000);
       await rejected;
       assert.equal(h.commits.length, 0);
       assert.deepEqual(h.calls.slice(-2), ['terminate', 'invalidate test']);
@@ -789,25 +795,38 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
     assert.equal(recovered.unresolvedDuplicates, undefined);
     assert.ok(recovered.shadowedRecords, 'recovered open writes shadowed.bin and replays');
 
-    // A source-file read error during writeShadowedRecords is never swallowed as a storage fallback.
+    // A transient source-file read error during writeShadowedRecords (even when bitmap cleanup also throws in finally)
+    // must rethrow the original source read error without falling back to a reread in keepInitialScan.
     const badFile = new File([await file.arrayBuffer()], 'vanished.ifc');
     const origSlice = badFile.slice.bind(badFile);
-    t.mock.method(badFile, 'slice', () => {
-      const failed = origSlice(0, 0);
-      t.mock.method(failed, 'arrayBuffer', () => Promise.reject(new DOMException('File vanished', 'NotReadableError')));
-      return failed;
+    let readAttempts = 0;
+    t.mock.method(badFile, 'slice', (...args: Parameters<File['slice']>) => {
+      if (++readAttempts === 1) {
+        const failed = origSlice(0, 0);
+        t.mock.method(failed, 'arrayBuffer', () => Promise.reject(new DOMException('File vanished', 'NotReadableError')));
+        return failed;
+      }
+      return origSlice(...args);
     });
-    const readErrDir = await callOpenHeldFolder(`m_${key}`, env.storageFor({}));
+    const baseReadErrDir = await callOpenHeldFolder(`m_${key}`, env.storageFor({}));
+    const failingCleanupDir = {
+      ...baseReadErrDir,
+      async removeEntry(name: string) {
+        if (name === DUPLICATE_BITMAP_NAME) throw new DOMException('Bitmap cleanup failed', 'NotReadableError');
+        return baseReadErrDir.removeEntry(name);
+      },
+    };
     await assert.rejects(
       scanWithDuplicateReplay(
         badFile,
         { rtcZup: [0, 0, 0], needsShift: false, lengthScale: 0.001 },
-        async () => readErrDir,
+        async () => failingCleanupDir,
         async () => jsScanFile(file),
         async () => {},
       ),
       /File vanished/,
     );
+    assert.equal(readAttempts, 1, 'original read error rethrown with no fallback reread');
   });
 
   it('survives a single overdue >600 s page stall when a heartbeat follows, and still fails on sustained silence (#14979)', async t => {
@@ -823,16 +842,22 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
     const res = await h.promise;
     assert.equal(res.totalEntities, 7);
 
-    // Sustained silence across real ticks still fails at STEP_LIMIT_MS.
+    // Sustained silence across real ticks stays alive after 119 ticks (595 s) and fails on tick 120 (600 s).
     const stalled = await startScan();
     stalled.send({ kind: 'scanAlive', limitMs: STEP_LIMIT_MS });
+    let stalledSettled = false;
     const rejected = assert.rejects(stalled.promise, (error: unknown) => {
+      stalledSettled = true;
       assert.deepEqual(storageFailure(error), {
         key: 'unboundedStreaming.error.storageLost', code: 'unbounded_storage_lost',
       });
       return true;
     });
-    for (let elapsed = 0; elapsed < STEP_LIMIT_MS; elapsed += 5_000) t.mock.timers.tick(5_000);
+    for (let tick = 1; tick < STEP_LIMIT_MS / 5_000; tick++) t.mock.timers.tick(5_000);
+    await Promise.resolve();
+    assert.equal(stalledSettled, false, 'still alive after 119 ticks (595 s < 600 s)');
+    assert.ok(!stalled.calls.includes('terminate'), 'not terminated before tick 120');
+    t.mock.timers.tick(5_000);
     await rejected;
   });
 

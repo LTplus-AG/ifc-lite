@@ -32,19 +32,19 @@ export async function scanWithDuplicateReplay(
       return keepInitialScan(first, frame, undefined, read, '[unbounded-scan] could not open OPFS folder for duplicate replay:', error);
     }
     openedDir = dir;
-    let sourceReadError: unknown;
+    let sourceReadFailure: { error: unknown } | undefined;
     const checkedRead: typeof read = async (start, end) => {
       try {
         return await read(start, end);
       } catch (error) {
-        sourceReadError = error;
+        sourceReadFailure ??= { error };
         throw error;
       }
     };
     try {
       shadowedRecords = await writeShadowedRecords(dir, first.blocks, checkedRead, first.joinedBlocks);
     } catch (error) {
-      if (sourceReadError !== undefined && error === sourceReadError) throw error;
+      if (sourceReadFailure) throw sourceReadFailure.error;
       return keepInitialScan(first, frame, openedDir, read, '[unbounded-scan] failed to write duplicate mask; keeping initial scan:', error);
     }
   }

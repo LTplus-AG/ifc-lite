@@ -152,6 +152,14 @@ export class ModelRotationBaker {
   /** Whether copies of the unturned meshes of this model are held. */
   holdsCopies(modelId: string): boolean { return this.entries.has(modelId); }
 
+  /** The heading currently baked into `geometry` (or one `mesh` of it), or ZERO_ROTATION when unturned/unreconciled. */
+  appliedRotation(modelId: string, geometry?: Geometry | null, mesh?: MeshData): ModelRotation {
+    const entry = this.entries.get(modelId);
+    if (!entry || (geometry && baselineIsForeign(geometry, entry.baseline))) return ZERO_ROTATION;
+    if (mesh && !entry.baseline.meshes.has(mesh)) return ZERO_ROTATION;
+    return entry.applied;
+  }
+
   /** Where `mesh` stands now. */
   placeOf(modelId: string, mesh: MeshData): MeshPlace {
     const entry = this.entries.get(modelId);

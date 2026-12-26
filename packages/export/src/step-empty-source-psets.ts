@@ -21,7 +21,6 @@ const DEFINITIONS = 5;
 interface RecordSlots {
   type: string;
   slots: string[];
-  typeSetPositional?: string;
 }
 export interface EmptyPropertySetDeletions {
   attachments: Map<number, Map<number | undefined, Set<number>>>;
@@ -175,10 +174,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
         if (slot === DEFINITIONS && isTypeClass(record.type)) {
           const ids = namedTypeOwnedPsetIds(row.type === 'UPDATE_ATTRIBUTE' && typeof value === 'string'
             ? value : serializeStepValue(value));
-          const written = ids === null ? serializeStepValue(value) : hasPropertySetsToken(ids);
-          // The STEP writer applies the last positional edit after any named edit.
-          if (row.type === 'UPDATE_POSITIONAL_ATTRIBUTE') record.typeSetPositional = written;
-          record.slots[slot] = record.typeSetPositional ?? written;
+          record.slots[slot] = ids === null ? serializeStepValue(value) : hasPropertySetsToken(ids);
           // Only an explicit list supplied by this write restores direct links.
           const removed = result.attachments.get(id)?.get(undefined);
           if (removed?.size && ids !== null) {

@@ -1447,7 +1447,7 @@
    "keepGuids": []
   },
   {
-   "name": "deletion uses the earlier positional HasPropertySets over a later named list (#15365)",
+   "name": "deletion uses the latest named HasPropertySets over an earlier positional list (#15365)",
    "source": "property two empty type",
    "edits": [
     {

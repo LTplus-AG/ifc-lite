@@ -33,6 +33,7 @@ describe('empty source set ownership (#15105)', () => {
       const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
       function makeView(): MutablePropertyView {
         const view = new MutablePropertyView(null, 'model');
+        view.setAttributeSource(store);
         if (!test.noPropertyBase) view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
         view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
         return view;

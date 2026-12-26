@@ -272,6 +272,7 @@ export async function resolveReplayUnits(
   };
 
   let usedNearPhase2 = false;
+  nearRemaining = nearReadBytes;
   for (;;) {
     const waveOrder: number[] = [];
     const waveFound = new Map<number, DecodedStepRecord>();

@@ -887,13 +887,19 @@ describe('replay unit search (#14979)', () => {
       let oldErr: unknown;
       try {
         oldRes = await resolveOldReference(model.projectIds, () => yieldIds(model.scoutSeeds), model.blocks, model.read, limits);
-      } catch (e) { oldErr = e; }
+      } catch (e) {
+        if (!(e instanceof RangeError)) throw e;
+        oldErr = e;
+      }
 
       let newRes: Awaited<ReturnType<typeof resolveReplayUnits>> | undefined;
       let newErr: unknown;
       try {
         newRes = await resolveReplayUnits(model.projectIds, () => yieldIds(model.scoutSeeds), model.blocks, model.read, limits);
-      } catch (e) { newErr = e; }
+      } catch (e) {
+        if (!(e instanceof ReplayUnitBudgetError)) throw e;
+        newErr = e;
+      }
 
       if (newRes) {
         assert.equal(newRes.lengthScale, truth.lengthScale, `trial ${trial}: new returned wrong scale`);
@@ -922,5 +928,29 @@ describe('replay unit search (#14979)', () => {
     assert.ok(oldWrongNewRight > 5, `expected >5 cases where old was wrong and new was right, got ${oldWrongNewRight}`);
     assert.ok(bothRefused > 5, `expected >5 genuinely over-budget/oversized cases, got ${bothRefused}`);
     assert.ok(cacheOverflows > 50, `expected >50 cache overflow trials, got ${cacheOverflows}`);
+  });
+
+  it('gives Phase 2 a fresh near allowance across waves after Phase 1 exhausts its own', async () => {
+    const mib = 1024 * 1024;
+    const model = buildVirtualBudgetModel([
+      // Phase 1 spends its entire 8 MiB near allowance reading two 3 MiB fillers + 2 MiB project block.
+      { minId: 10, maxId: 20, byteLength: 3 * mib },
+      { minId: 10, maxId: 20, byteLength: 3 * mib },
+      {
+        minId: 20, maxId: 20, byteLength: 2 * mib,
+        lines: ["#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#100);"],
+      },
+      // Phase 2 needs two waves (assignment #100 in 2 MiB block, then unit #200 in 2 MiB block = 4 MiB <= 8 MiB).
+      { minId: 100, maxId: 100, byteLength: 2 * mib, lines: ['#100=IFCUNITASSIGNMENT((#200));'] },
+      { minId: 200, maxId: 200, byteLength: 2 * mib, lines: ['#200=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);'] },
+      // Trailing blocks exceed main budget (64 MiB), so Pass 2B fallback would throw if Phase 2 lost its near allowance.
+      ...Array.from({ length: 22 }, () => ({ minId: 100, maxId: 200, byteLength: 3 * mib })),
+    ]);
+    let scanned = 0;
+    const units = await resolveReplayUnits([20], () => yieldIds([]), model.blocks, model.read, {
+      onScan: b => { scanned += b; },
+    });
+    assert.equal(units.lengthScale, 0.001);
+    assert.equal(scanned, 12 * mib);
   });
 });

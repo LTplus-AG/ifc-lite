@@ -40,6 +40,31 @@ def append_examples(sources, cases, make_source, member_tokens, guid):
                               expectedSession=dict(owner=owner, ownerKind=kind, sets=[v for _, v in expected],
                                                    setNames=[n for n, _ in expected])))
 
+        if direct:
+            example('member after deleting the relisted record', [41],
+                    [delete, attach(41), dict(type='DELETE_ENTITY', entityId=41), edit('Reference', 'Fresh')],
+                    [('P', dict(Reference='Fresh'))])
+        else:
+            def relink(rel):
+                return dict(type='UPDATE_POSITIONAL_ATTRIBUTE', entityId=rel, attributeName='@4', newValue=['#10'])
+
+            example('keeps the surviving link after deleting the first', [41],
+                    [delete, relink(32), relink(60), edit('Reference', 'Kept'), dict(type='DELETE_ENTITY', entityId=32)],
+                    [('P', dict(original, Reference='Kept'))])
+            key = 'occurrence with two links to one set'
+            sources[key] = [line.replace('(#10,#11)', '(#10)') for line in make_source(kind, [41])] + [
+                f"#60=IFCRELDEFINESBYPROPERTIES('{guid(60)}',$,$,$,(#10),#41);"]
+            cases[-1].update(source=key, keepGuids=[guid(60)], omitRecords=['#32'])
+            example('placement after restoring and renaming a sibling', [41, 46],
+                    [delete, attach(46), rename(41, 'P'),
+                     dict(type='UPDATE_POSITIONAL_ATTRIBUTE', entityId=10, attributeName='@5', newValue='#61')],
+                    [('P', original), ('P', third)], q=True)
+            key = 'occurrence with placement'
+            sources[key] = sources[cases[-1]['source']] + [
+                '#59=IFCCARTESIANPOINT((0.,0.,0.));', '#60=IFCAXIS2PLACEMENT3D(#59,$,$);',
+                '#61=IFCLOCALPLACEMENT($,#60);']
+            cases[-1]['source'] = key
+
         example('rename into deleted name', [46], [delete, attach(41), rename(41, 'P')], [('P', original)], q=True)
         example('rename sibling after restoring a set', [41, 46],
                 [delete, attach(44, 46), rename(46, 'Z')],

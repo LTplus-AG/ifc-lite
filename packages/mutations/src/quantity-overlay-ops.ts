@@ -6,7 +6,7 @@
  * Quantity-set read, write, and undo-removal overlay operations for `MutablePropertyView`.
  */
 
-import { historyForEntity } from './indexed-mutation-history.js';
+import { hasTypeSetSlot, ownershipRows, typeSetList } from './ownership-history.js';
 import { quantityMasks } from './quantity-ownership.js';
 import type { ShapelessEdit } from './overlay-revisions.js';
 import { attached, type DetachedSets } from './detached-sets.js';
@@ -28,6 +28,7 @@ import {
 
 export interface QuantityOverlayContext {
   quantityHistory?: Mutation[];
+  attributeLayout?(id: number): readonly string[] | undefined;
   detachedSets: DetachedSets;
   originalQuantitySets(id: number): QuantitySet[];
   modelId: string;
@@ -63,9 +64,11 @@ export function readQuantitiesForEntity(
       () => ctx.originalQuantitySets(entityId))
     : ctx.getBaseQuantitiesForEntity(entityId);
   const journal = ctx.quantityHistory;
-  const masks = journal && historyForEntity(journal, entityId).some(row => !row.undone &&
-    (row.type === 'DELETE_QUANTITY_SET' || row.attributeName === 'HasPropertySets' || row.attributeName === '@5'))
-    ? quantityMasks(journal, entityId, ctx.originalQuantitySets(entityId), baseQsets) : undefined;
+  const ownRows = journal ? ownershipRows(journal, entityId) : [];
+  const typeOwner = ownRows.length > 0 && hasTypeSetSlot(ctx.attributeLayout?.(entityId));
+  const masks = journal && ownRows.some(row => !row.undone &&
+    (row.type === 'DELETE_QUANTITY_SET' || (typeOwner && typeSetList(row))))
+    ? quantityMasks(journal, entityId, ctx.originalQuantitySets(entityId), baseQsets, typeOwner) : undefined;
   const hidden = (set: QuantitySet) => masks?.hidden.has(set) ||
     (ctx.deletedQsets.has(`${entityId}:${set.name}`) && !masks?.restored.has(set));
   const claims = computeSetClaims(baseQsets.filter(set => !hidden(set)), qset => qset.quantities);
@@ -83,9 +86,13 @@ export function readQuantitiesForEntity(
     // delete members of a survivor which only later acquired the same name.
     let rows = ctx.quantityMutations;
     if (masks?.restored.has(qset) && ctx.deletedQsets.has(`${entityId}:${qset.name}`)) {
-      rows = new Map(ctx.quantityMutations);
+      rows = new Map();
+      for (const key of ctx.quantityKeysByEntity.get(entityId) ?? []) {
+        const row = ctx.quantityMutations.get(key);
+        if (row) rows.set(key, row);
+      }
       const explicit = new Set<string>();
-      for (const row of journal ?? []) {
+      for (const row of ownRows) {
         if (row.undone || row.entityId !== entityId || row.psetName !== qset.name) continue;
         if (row.type === 'DELETE_QUANTITY_SET') explicit.clear();
         if (row.type === 'DELETE_QUANTITY' && row.propName) explicit.add(row.propName);

@@ -205,7 +205,7 @@ export function collectModifications(
       pass,
       options,
       { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets, emptyDeletions },
-      ctx.propertySetContext(),
+      { ...ctx.propertySetContext(), ownershipJournal: Object.freeze(mutations.slice()) },
     );
 
     for (const [entityId] of pass.modifiedAttributes) {

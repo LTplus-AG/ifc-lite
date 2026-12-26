@@ -18,7 +18,7 @@
  */
 
 import type { IfcDataStore, IfcAttributeValue, EntityExtractor } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { createSourceRefReader, decodeRange } from './source-ref-bounds.js';
 import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index.js';
@@ -55,6 +55,8 @@ export interface PropertySetContext {
   readonly dataStore: IfcDataStore;
   readonly entityExtractor: EntityExtractor | null;
   readonly mutationView: MutablePropertyView | null;
+  /** One immutable snapshot for all owner and set lookups in this collection pass. */
+  readonly ownershipJournal?: readonly Mutation[];
   readonly isReadableSourceRef: ReturnType<typeof createSourceRefReader>;
   /** `() => this.nextExpressId++` on the exporter. */
   readonly allocateExpressId: () => number;

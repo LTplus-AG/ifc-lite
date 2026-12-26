@@ -62,7 +62,7 @@ export function projectTypeQuantityEdits(
     if (typeof name !== 'string' || !qsetNames.has(name)) continue;
     const activeEdit = mutationView.getQuantityMutation === undefined
       || mutationView.isQuantitySetDeleted?.(entityId, name)
-      || mutationView.getMutations().some(row => row.entityId === entityId && row.psetName === name
+      || mutationView.getMutationsForEntity(entityId).some(row => row.psetName === name
         && typeof row.propName === 'string' && mutationView.getQuantityMutation(entityId, name, row.propName));
     if (!activeEdit) continue;
     const source = typeof native.attributes[0] === 'string'
@@ -95,7 +95,7 @@ export function projectTypeQuantityEdits(
     }
   }
   const relatedGuids = new Set(relatedBase.map(set => set.globalId));
-  const removed = removedTypeQuantities(mutationView.getMutations?.() ?? [], entityId, sourceBase, ownBase);
+  const removed = removedTypeQuantities(ctx.ownershipJournal ?? [], entityId, sourceBase, ownBase);
   return { qsets: projected.filter(set => !relatedGuids.has(set.globalId) && !removed.has(set.name)) };
 }
 
@@ -115,7 +115,7 @@ export function collectTypeQuantitySources(
     const name = entity.attributes[2];
     if (typeof name !== 'string') continue;
     const before = setNameOfLine(entityLineText(ctx, id), 'IFCELEMENTQUANTITY') ?? name;
-    const deleted = quantityRecordDeletion(ctx.mutationView?.getMutations?.() ?? [], entityId, id, before)
+    const deleted = quantityRecordDeletion(ctx.ownershipJournal ?? [], entityId, id, before)
       ?? ctx.mutationView?.isQuantitySetDeleted?.(entityId, name);
     if (!affectedNames.has(name) && !deleted) continue;
     const members = entity.attributes[5];

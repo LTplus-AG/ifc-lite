@@ -117,7 +117,9 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     for (const rel of relations) {
       for (const set of slotReferences(read(rel)?.slots[DEFINITIONS])) edges.push([set, rel]);
     }
-    return edges;
+    // A type list can still reference a record deleted later in the log.
+    // It must not claim the next member edit.
+    return edges.filter(([set]) => changed.get(set)?.type !== '');
   }
 
   const affected = new Set<number>();

@@ -381,7 +381,13 @@ pub(crate) fn replay(
                     );
                 }
             }
-            MutationKind::DeleteEntity => o.delete_entity(e),
+            MutationKind::DeleteEntity => {
+                let owners = base.edited_relation_owners(&o, e);
+                o.delete_entity(e);
+                for owner in owners {
+                    base.reconcile_attachments(&mut o, owner);
+                }
+            }
             // Refused before the loop.
             MutationKind::Unknown => {}
         }

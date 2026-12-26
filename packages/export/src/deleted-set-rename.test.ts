@@ -239,3 +239,58 @@ describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('#15076 a deleted set and a
   });
 
 });
+
+describe('ownership after a later slot or member edit (#15365)', () => {
+  async function session(source: string) {
+    const s = await open(source);
+    s.view.setAttributeSource(s.store);
+    return s;
+  }
+  const placed = model('IFC4').replace('ENDSEC;\nEND-', [
+    '#70=IFCCARTESIANPOINT((0.,0.,0.));', '#71=IFCAXIS2PLACEMENT3D(#70,$,$);',
+    '#72=IFCLOCALPLACEMENT($,#71);', 'ENDSEC;', 'END-',
+  ].join('\n'));
+  it.each(['IFCWALL', 'IFCBUILDINGSTOREY'])('placement of %s preserves the renamed and newly authored sets', async type => {
+    const s = await session(placed.replace('#1=IFCWALL(', '#1=' + type + '('));
+    s.view.deletePropertySet(1, 'P');
+    s.view.setAttribute(31, 'Name', 'P');
+    s.view.setAttribute(15, 'Name', 'R');
+    s.view.setQuantity(1, 'Q', 'L', 1, QuantityType.Length);
+    s.view.setPositionalAttribute(1, 5, '#72');
+    for (const state of [s, await session(save(s, 'IFC4'))]) {
+      expect(kinds.property.read(state)).toEqual(['P{M=m,N=b}']);
+      expect(kinds.quantity.read(state)).toContain('Q{L=1}');
+    }
+  });
+
+  it.each([false, true])('renames a member of a relisted wall type set (edit first %s)', async edited => {
+    const s = await session(placed);
+    s.view.deletePropertySet(50, 'P');
+    s.view.setPositionalAttribute(50, 5, ['#51', '#52', '#53', '#54']);
+    if (edited) s.view.setProperty(50, 'P', 'N', 'e', PropertyValueType.String);
+    s.view.renameProperty([50], { psetName: 'P', propName: 'N' }, { psetName: 'P', propName: 'Z' });
+    for (const state of [s, await session(save(s, 'IFC4'))]) {
+      const set = state.view.getForEntity(50).find(p => p.name === 'P');
+      expect(set?.properties.map(p => [p.name, p.value])).toEqual([['Z', edited ? 'e' : 'a']]);
+    }
+  });
+
+  it('a repeated type list does not detach a newly authored namesake', async () => {
+    const s = await session(placed);
+    s.view.setAttribute(53, 'Name', 'R');
+    s.view.setQuantity(50, 'Q', 'L', 1, QuantityType.Length);
+    s.view.setPositionalAttribute(50, 5, ['#51', '#52', '#53', '#54']);
+    for (const state of [s, await session(save(s, 'IFC4'))]) {
+      expect(state.view.getQuantitiesForEntity(50).find(set => set.name === 'Q')?.quantities[0]?.value).toBe(1);
+    }
+  });
+
+  it('a typed property definition list is restored through its relationship', async () => {
+    const s = await session(placed.replace('(#1),#11);', '(#1),IFCPROPERTYSETDEFINITIONSET((#11)));'));
+    s.view.deletePropertySet(1, 'P');
+    s.view.setPositionalAttribute(12, 4, ['#1']);
+    for (const state of [s, await session(save(s, 'IFC4'))]) {
+      expect(kinds.property.read(state)).toContain(kinds.property.first);
+    }
+  });
+});

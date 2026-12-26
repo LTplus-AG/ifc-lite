@@ -123,7 +123,10 @@ impl BaseSets<'_, '_> {
     fn current_attachments(&mut self, o: &Overlay, owner: u32) -> Vec<PsetAttachment> {
         let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
         let (own, related) = self.property_set_attachments(o, owner, &ty, &attrs);
-        own.into_iter().map(|set| (set, None)).chain(related.into_iter().map(|(set, rel)| (set, Some(rel)))).collect()
+        own.into_iter().map(|set| (set, None))
+            .chain(related.into_iter().map(|(set, rel)| (set, Some(rel))))
+            .filter(|(set, _)| !o.tombstones.contains(set))
+            .collect()
     }
 
     pub(crate) fn reconcile_attachments(&mut self, o: &mut Overlay, owner: u32) {

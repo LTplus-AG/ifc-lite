@@ -370,7 +370,7 @@ export class MutablePropertyView extends MutableOverlayState {
 
   private overlayContext(): Pick<DetachContext, 'sourcePropertySets' | 'sourceQuantitySets'> & Overlay {
     return {
-      ...this.overlayState(), quantityHistory: this.mutationHistory, restoredSets: (id, sets) => restoredPropertySets(id, sets, () => this.sourcePropertySets(id, new MutablePropertyView(this.baseTable, this.modelId)), this.mutationHistory, this.attributeSource, key => this.getNewEntity(key)),
+      ...this.overlayState(), quantityHistory: this.mutationHistory, restoredSets: (id, sets) => restoredPropertySets(id, sets, () => this.sourcePropertySets(id, new MutablePropertyView(this.baseTable, this.modelId)), this.mutationHistory, this.attributeSource, key => this.getNewEntity(key), this.getMutationRevision(), () => this.getAttributeSlotNames(id)),
       modelId: this.modelId, attributeLayout: id => this.getAttributeSlotNames(id),
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),

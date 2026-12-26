@@ -10,7 +10,7 @@ type Node = { row: Mutation; previous: string | null; next: string | null; posit
  * and member they name, once one is asked for; the edits of a whole set stand under the set alone. */
 type EntityRows = { all: string[]; live: string[]; members?: Map<string, string[]> };
 const memberKey = ({ psetName, propName, setOverlay }: Pick<Mutation, 'psetName' | 'propName' | 'setOverlay'>): string => JSON.stringify(setOverlay ? [psetName] : [psetName, propName ?? null]);
-const stores = new WeakMap<Mutation[], History>();
+const stores = new WeakMap<readonly Mutation[], History>();
 class History {
   readonly nodes = new Map<string, Node>();
   // Creation usually contributes one journal row per entity. Keep that ID
@@ -363,4 +363,19 @@ export function restoreEntityHistory(rows: Mutation[], entityId: number, entries
   const store = storeOf(rows);
   purgeEntityHistory(rows, entityId, 'DELETE_ENTITY');
   for (const row of entries) if (!store.reinstate(row)) store.append(row);
+}
+
+/** Read without materialising a draft's copy of every inherited mutation. */
+export function* inspectHistory(rows: readonly Mutation[]): IterableIterator<Mutation> {
+  const store = stores.get(rows);
+  if (!store) { yield* rows; return; }
+  for (let id = store.first(); id !== null; id = store.next(id)) yield store.peek(id);
+}
+
+/** Select records in journal order, using the same positions as Undo. */
+export function inspectRecords(rows: readonly Mutation[], records: ReadonlySet<number>): Mutation[] {
+  const store = stores.get(rows);
+  if (!store) return rows.filter(row => records.has(row.entityId));
+  const ids = [...records].flatMap(id => store.rowsOf(id).all);
+  return ids.sort((a, b) => store.positionOf(a) - store.positionOf(b)).map(id => store.peek(id));
 }

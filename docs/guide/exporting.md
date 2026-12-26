@@ -1854,7 +1854,7 @@ for (const warning of saved?.warnings ?? []) console.warn(warning);
 
 The session and STEP exporter use `AttachmentOwnership` from `@ifc-lite/mutations` to replay property-set edits after deletion. An `AttachmentEdge` pairs a set record with its relationship, or with `undefined` for direct type ownership. Renaming a deleted record leaves it deleted. Listing that record again restores it. Member edits stay on the record that owned the member when the edit was made.
 
-For quantities, `quantityRecordDeletion` checks the name at the time of deletion. `removedTypeQuantities` identifies quantity sets removed by a later `HasPropertySets` list. Editing a quantity after its set leaves that list can create a new set.
+For quantities, `quantityRecordDeletion` checks the name at the time of deletion. `removedTypeQuantities` identifies quantity sets removed by a later `HasPropertySets` list. Editing a quantity after its set leaves that list can create a new set. A deleted quantity set stays hidden even if the type lists it again. Restoring a deleted quantity set this way is tracked in [#15104](https://github.com/LTplus-AG/ifc-lite/issues/15104).
 
 The output is byte-identical to `new StepExporter(store, view).export(...)`
 for the same edits, except the GlobalIds of the records the export generates

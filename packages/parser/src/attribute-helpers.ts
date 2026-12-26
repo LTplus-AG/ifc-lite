@@ -185,7 +185,7 @@ export function getReferences(value: unknown): number[] | undefined {
 }
 
 /** Attributes shown elsewhere in the inspector (header / raw STEP / relations) rather than the Attributes list. */
-export const SKIP_DISPLAY_ATTRS = new Set(['GlobalId', 'OwnerHistory', 'ObjectPlacement', 'Representation', 'HasPropertySets', 'RepresentationMaps']);
+export const SKIP_DISPLAY_ATTRS: ReadonlySet<string> = new Set(['GlobalId', 'OwnerHistory', 'ObjectPlacement', 'Representation', 'HasPropertySets', 'RepresentationMaps']);
 
 export function getStringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;

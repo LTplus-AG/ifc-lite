@@ -113,21 +113,12 @@ export function quantitySetDeleted(
   const line = entityLineText(ctx, setId);
   const before = setNameOfLine(line, 'IFCELEMENTQUANTITY');
   if (line === null || !before) return deleted(name);
-  const journal = ctx.mutationView?.getMutations?.() ?? [];
+  const journal = ctx.ownershipJournal ?? [];
   const masked = quantityRecordDeletion(journal, entityId, setId, before);
   if (masked !== undefined && (before !== name || masked)) return masked;
   if (before === name) return deleted(name);
   const globalId = readLeadingGuid(line);
   const given = sets.some(set => globalId === null ? set.name === name : set.globalId === globalId);
   if (deleted(name) && !given) return true;
-  return deleted(before) && (deletedBeforeRename(ctx, entityId, setId, before) || (!given && !names.has(before)));
-}
-
-/** Whether the journal has the deletion of `name` ahead of the first new name for the set `setId`. */
-function deletedBeforeRename(ctx: PropertySetContext, entityId: number, setId: number, name: string): boolean {
-  for (const row of ctx.mutationView?.getMutations?.() ?? []) {
-    if (row.entityId === entityId && row.type === 'DELETE_QUANTITY_SET' && row.psetName === name) return true;
-    if (row.entityId === setId && (row.attributeName === 'Name' || row.attributeName === '@2')) return false;
-  }
-  return false;
+  return deleted(before) && !given && !names.has(before);
 }

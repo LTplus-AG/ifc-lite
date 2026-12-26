@@ -27,6 +27,7 @@ import { createdFilterRecord } from './effective-filter-fields.js';
 
 type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
 
+const MAX_TYPE_OBJECT_CLASS_CACHE = 2_048;
 const typeObjectClassCache = new Map<string, boolean>();
 
 /** True when `ifcType` inherits from `IfcTypeObject` (e.g. `IfcWallType`, `IfcDoorStyle`). */
@@ -35,7 +36,7 @@ export function isTypeObjectClass(ifcType: string): boolean {
   let cached = typeObjectClassCache.get(ifcType);
   if (cached === undefined) {
     cached = getInheritanceChainAcrossSchemas(normalizeIfcTypeName(ifcType)).includes('IfcTypeObject');
-    typeObjectClassCache.set(ifcType, cached);
+    if (typeObjectClassCache.size < MAX_TYPE_OBJECT_CLASS_CACHE) typeObjectClassCache.set(ifcType, cached);
   }
   return cached;
 }

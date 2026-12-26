@@ -22,9 +22,10 @@
  * in-session edits on top of the file for an element, or type object, that
  * has edits, through the same overlay plain property rules read
  * (`filter-evaluate-mutations.ts`); an edited value keeps its unit and so its
- * SI factor. A complex property's `memberPath` reads the file as loaded: the
- * overlay does not carry complex members. Type quantity sets and validation
- * (which passes no view) read the file as loaded.
+ * SI factor. A complex property's `memberPath` reads the file as loaded because
+ * the overlay does not carry complex members — so in-session edits or deletions
+ * of a property set do not hide its complex members on `memberPath` reads. Type
+ * quantity sets and validation (which passes no view) read the file as loaded.
  */
 
 import {
@@ -95,13 +96,29 @@ function complexMembers(property: ExtractedProperty, memberPath: readonly string
   return level;
 }
 
-function readProperty(subject: Extract<MeasureSubject, { kind: 'property' }>, store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): MeasureValue {
-  // The overlay drops complex members, so a member read stays on the file.
-  const view = subject.memberPath ? undefined : mutationView;
-  const own = isTypeObjectClass(effectiveFilterFields(store, view, expressId).ifcType)
-    ? ownTypeObjectPropertySetsFor(store, expressId, view)
-    : ownPropertySetsFor(store, expressId, editsOf(view, expressId));
-  const merged = mergeInheritedPropertySets(own, inheritedTypePsets(store, expressId, view));
+type MergedPropertySets = ReturnType<typeof extractPropertiesOnDemand>;
+
+function readProperty(
+  subject: Extract<MeasureSubject, { kind: 'property' }>,
+  store: IfcDataStore,
+  expressId: number,
+  mutationView: MutablePropertyView | undefined,
+  propertySetCache?: Map<string, MergedPropertySets>,
+): MeasureValue {
+  // The overlay drops complex members, so a memberPath read stays file-only
+  // (including across in-session deletions of the containing set).
+  const fileOnly = Boolean(subject.memberPath);
+  const view = fileOnly ? undefined : mutationView;
+  const cacheKey = `${expressId}:${fileOnly ? 1 : 0}`;
+  let merged = propertySetCache?.get(cacheKey);
+  if (!merged) {
+    const isType = isTypeObjectClass(effectiveFilterFields(store, view, expressId).ifcType);
+    const own = isType
+      ? ownTypeObjectPropertySetsFor(store, expressId, view)
+      : ownPropertySetsFor(store, expressId, editsOf(view, expressId));
+    merged = isType ? own : mergeInheritedPropertySets(own, inheritedTypePsets(store, expressId, view));
+    propertySetCache?.set(cacheKey, merged);
+  }
   const values: string[] = [];
   const valueUnits: Array<string | undefined> = [];
   const valueSiScales: Array<number | undefined> = [];
@@ -162,12 +179,24 @@ function readQuantity(subject: Extract<MeasureSubject, { kind: 'quantity' }>, st
   return { present: values.length > 0, values, unit: valueUnits.find((u) => u !== undefined), valueUnits, valueSiScales };
 }
 
-function readOwn(subject: MeasureSubject, store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): MeasureValue {
-  return subject.kind === 'property' ? readProperty(subject, store, expressId, mutationView) : readQuantity(subject, store, expressId, mutationView);
+function readOwn(
+  subject: MeasureSubject,
+  store: IfcDataStore,
+  expressId: number,
+  mutationView: MutablePropertyView | undefined,
+  propertySetCache?: Map<string, MergedPropertySets>,
+): MeasureValue {
+  return subject.kind === 'property' ? readProperty(subject, store, expressId, mutationView, propertySetCache) : readQuantity(subject, store, expressId, mutationView);
 }
 
-export function readMeasureSubject(subject: MeasureSubject, store: IfcDataStore, expressId: number, mutationView?: MutablePropertyView): MeasureValue {
-  const own = readOwn(subject, store, expressId, mutationView);
+export function readMeasureSubject(
+  subject: MeasureSubject,
+  store: IfcDataStore,
+  expressId: number,
+  mutationView?: MutablePropertyView,
+  propertySetCache?: Map<string, MergedPropertySets>,
+): MeasureValue {
+  const own = readOwn(subject, store, expressId, mutationView, propertySetCache);
   if (own.present || subject.inherit !== 'aggregation' || !store.relationships) return own;
   const visited = new Set<number>([expressId]);
   let frontier = store.relationships.getRelated(expressId, RelationshipType.Aggregates, 'inverse');
@@ -176,7 +205,7 @@ export function readMeasureSubject(subject: MeasureSubject, store: IfcDataStore,
     for (const parent of frontier) {
       if (visited.has(parent)) continue;
       visited.add(parent);
-      const value = readOwn(subject, store, parent, mutationView);
+      const value = readOwn(subject, store, parent, mutationView, propertySetCache);
       if (value.present) return value;
       next.push(...store.relationships.getRelated(parent, RelationshipType.Aggregates, 'inverse'));
     }

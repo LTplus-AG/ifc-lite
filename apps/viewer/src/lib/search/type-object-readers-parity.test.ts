@@ -273,6 +273,46 @@ describe('viewer reader type-object parity across no view / untouched view / unr
       )).rows.map((row) => row.entityId).sort((a, b) => a - b);
       assert.deepEqual(classlessIds, [100, 110], `${label}: class-less list excludes types`);
     }
+
+    // Single-pass check: 3 OR property misses on IfcWallType list does the same #210 lookups as 1 miss (not 3x).
+    const origGet = store.entityIndex.byId.get.bind(store.entityIndex.byId);
+    let pset210Lookups = 0;
+    store.entityIndex.byId.get = (id: number) => {
+      if (id === 210) pset210Lookups++;
+      return origGet(id);
+    };
+    try {
+      const provider = createListDataProvider(store, 'm1');
+      const oneMissList: ListDefinition = {
+        ...wallTypeList,
+        id: 'wt-one-miss',
+        groups: [{
+          combinator: 'OR',
+          rules: [Rule.property('Pset_WallCommon', 'Reference', 'eq', 'NOPE-1')],
+        }],
+      };
+      const threeMissList: ListDefinition = {
+        ...wallTypeList,
+        id: 'wt-or-miss',
+        groups: [{
+          combinator: 'OR',
+          rules: [
+            Rule.property('Pset_WallCommon', 'Reference', 'eq', 'NOPE-1'),
+            Rule.property('Pset_WallCommon', 'Reference', 'eq', 'NOPE-2'),
+            Rule.property('Pset_WallCommon', 'Reference', 'eq', 'NOPE-3'),
+          ],
+        }],
+      };
+      pset210Lookups = 0;
+      assert.deepEqual((await runListFederated(oneMissList, [{ modelId: 'm1', provider, store }], emptyTagState)).rows, []);
+      const baselineLookups = pset210Lookups;
+      pset210Lookups = 0;
+      assert.deepEqual((await runListFederated(threeMissList, [{ modelId: 'm1', provider, store }], emptyTagState)).rows, []);
+      assert.ok(baselineLookups > 0, 'baseline miss must actually extract #210');
+      assert.equal(pset210Lookups, baselineLookups, '3 OR property misses must scan once per type, not 3x');
+    } finally {
+      store.entityIndex.byId.get = origGet;
+    }
   });
 
   it('Search schema discovery includes type-object properties only when a type class is named (#8)', async () => {

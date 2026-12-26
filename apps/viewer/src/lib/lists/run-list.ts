@@ -21,7 +21,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ListDataProvider, ListDefinition, ListResult } from '@ifc-lite/lists';
 import { executeList, listConditionMatcher, summariseListRows } from '@ifc-lite/lists';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { customGroupOfElement, evaluateFilterGroupsFederated, isTypeObjectClass, resolveCapturedEntityScope, Rule, type EvaluatorModel } from '@ifc-lite/rules';
+import { customGroupOfElement, evaluateFilterGroupsFederated, isTypeObjectClass, resolveCapturedEntityScope, type EvaluatorModel } from '@ifc-lite/rules';
 import { mergeResultColumns } from './merge-result-columns.js';
 import { scopeModelPairs, type ListModelTagState } from './model-tag-scope.js';
 
@@ -79,22 +79,13 @@ export async function runListFederated(
     const definedModelTagIds = new Set(state.modelTags.keys());
     if (hasRules) {
       // A list whose own `entityTypes` names a type class (e.g. IfcWallType)
-      // scopes its rule groups to those types without dropping occurrences when
-      // a list mixes occurrence and type classes (#15341).
+      // passes those classes once as `scopedTypeClasses` so OR groups evaluate
+      // in a single pass with shared per-entity caches (#15341).
       const selectedTypeClasses = definition.entityTypes.map(IfcTypeEnumToString).filter(isTypeObjectClass);
-      const groups = selectedTypeClasses.length === 0
-        ? definition.groups
-        : definition.groups.flatMap((group) => {
-            if (group.rules.length === 0) return [group];
-            const typeRule = Rule.ifcType(selectedTypeClasses);
-            const forTypes = group.combinator === 'AND'
-              ? [{ ...group, rules: [...group.rules, typeRule] }]
-              : group.rules.map((rule) => ({ combinator: 'AND' as const, rules: [rule, typeRule] }));
-            return [group, ...forTypes];
-          });
-      const matched = await evaluateFilterGroupsFederated(models, groups, {
+      const matched = await evaluateFilterGroupsFederated(models, definition.groups, {
         candidateExpressIdsByModel: candidates,
         definedModelTagIds,
+        ...(selectedTypeClasses.length > 0 ? { scopedTypeClasses: selectedTypeClasses } : {}),
         limit: [...candidates.values()].reduce((count, ids) => count + ids.length, 0),
         signal: options.signal,
       });

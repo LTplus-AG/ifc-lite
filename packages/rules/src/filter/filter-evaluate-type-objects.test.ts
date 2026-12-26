@@ -27,6 +27,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { evaluateFilterRules, evaluateFilterRulesFederated } from './filter-evaluate.js';
 import { evaluateFilterGroups } from './filter-evaluate-groups.js';
 import { Rule, type Combinator, type FilterRule } from './filter-rules.js';
+import type { FilterGroup } from './filter-groups.js';
 import type { CustomGroupingDefinition } from './filter-custom-grouping.js';
 
 const FIXTURE = `ISO-10303-21;
@@ -292,5 +293,106 @@ describe('evaluateFilterRules — type object parity with and without mutation v
       Rule.ifcType(['IfcWallType', 'IfcDoorType']),
       Rule.customGrouping({ id: 'types', name: 'Types' }, 'notIn', ['ExternalWallTypes']),
     ], 'AND', [205], groupings);
+  });
+
+  it('shared rules array across AND and OR nested groups never leaks type-object permission in either order (#15341)', async () => {
+    const store = await buildStore();
+    const shared: FilterRule[] = [
+      Rule.ifcType(['IfcWallType']),
+      Rule.property('Pset_WallCommon', 'IsExternal', 'isNotSet', ''),
+    ];
+    const cases: Array<[string, FilterGroup[]]> = [
+      ['AND then OR (shared)', [{ combinator: 'AND', rules: shared }, { combinator: 'OR', rules: shared }]],
+      ['OR then AND (shared)', [{ combinator: 'OR', rules: shared }, { combinator: 'AND', rules: shared }]],
+      ['AND then OR (copied)', [{ combinator: 'AND', rules: [...shared] }, { combinator: 'OR', rules: [...shared] }]],
+      ['OR then AND (copied)', [{ combinator: 'OR', rules: [...shared] }, { combinator: 'AND', rules: [...shared] }]],
+    ];
+    for (const [label, filter] of cases) {
+      const groupings: CustomGroupingDefinition[] = [{
+        id: 'shared-arr',
+        name: 'SharedArr',
+        members: [{ name: 'M', enabled: true, filter }],
+      }];
+      const rule = Rule.customGrouping({ id: 'shared-arr', name: 'SharedArr' }, 'in', ['M']);
+      for (const view of [undefined, untouchedViewerView(store), viewAfterUnrelatedEdit(store)]) {
+        const matched = idsFor(store, [rule], 'AND', view, groupings);
+        assert.ok(!matched.includes(205), `${label}: DoorType #205 must not match OR branch via cached AND permission`);
+        assert.ok(matched.includes(200) && matched.includes(208), `${label}: WallTypes still match via IfcWallType in OR branch`);
+        assert.ok(matched.includes(120), `${label}: Door-C still matches isNotSet in OR branch`);
+      }
+    }
+  });
+
+  it('malformed HasPropertySets typed payloads like IFCINTEGER(210) are rejected identically across all three states (#15341)', async () => {
+    const malformed = FIXTURE
+      .replace('#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210),$,$,$,.STANDARD.);',
+        '#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,IFCINTEGER(210),$,$,$,.STANDARD.);')
+      .replace('#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(#210),$,$,$,.STANDARD.);',
+        '#208=IFCWALLTYPE(\'0WType000000000000002A\',$,\'WT-Unused\',$,$,(IFCINTEGER(210)),$,$,$,.STANDARD.);');
+    const bytes = new TextEncoder().encode(malformed);
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+
+    assertAllThreeStates(store, [
+      Rule.ifcType(['IfcWallType']),
+      Rule.property('Pset_WallCommon', 'IsExternal', 'isSet', ''),
+    ], 'AND', []);
+  });
+
+  it('scopedTypeClasses and repeated subject rules parse each type object pset once per entity (#15341)', async () => {
+    const store = await buildStore();
+    const origGet = store.entityIndex.byId.get.bind(store.entityIndex.byId);
+    let pset210Lookups = 0;
+    store.entityIndex.byId.get = (id: number) => {
+      if (id === 210) pset210Lookups++;
+      return origGet(id);
+    };
+
+    const countFor = (fn: () => void): number => {
+      pset210Lookups = 0;
+      fn();
+      return pset210Lookups;
+    };
+
+    try {
+      // 4 OR misses on one type object with scopedTypeClasses -> same lookup count as 1 rule (not 4x).
+      const oneOrLookup = countFor(() => {
+        const res = evaluateFilterRules('m1', store, [
+          Rule.property('Pset_WallCommon', 'Reference', 'eq', 'NOPE-1'),
+        ], 'OR', { candidateExpressIds: [200], scopedTypeClasses: ['IfcWallType'] });
+        assert.deepStrictEqual(res, []);
+      });
+      const fourOrLookups = countFor(() => {
+        const res = evaluateFilterRules('m1', store, [
+          Rule.property('Pset_WallCommon', 'Reference', 'eq', 'NOPE-1'),
+          Rule.property('Pset_WallCommon', 'Reference', 'eq', 'NOPE-2'),
+          Rule.property('Pset_WallCommon', 'Reference', 'eq', 'NOPE-3'),
+          Rule.property('Pset_WallCommon', 'Reference', 'eq', 'NOPE-4'),
+        ], 'OR', { candidateExpressIds: [200], scopedTypeClasses: ['IfcWallType'] });
+        assert.deepStrictEqual(res, []);
+      });
+      assert.ok(oneOrLookup > 0, 'baseline lookup must actually extract #210');
+      assert.equal(fourOrLookups, oneOrLookup, '4 OR property misses must reuse per-entity pset cache');
+
+      // 3 repeated SI subject rules on #200 -> same lookup count as 1 SI rule (not 3x).
+      const oneSiLookup = countFor(() => {
+        const res = evaluateFilterRules('m1', store, [
+          Rule.ifcType(['IfcWallType']),
+          { ...Rule.property('Pset_WallCommon', 'NominalHeight', 'gt', '1'), valueUnit: 'si' as const },
+        ], 'AND', { candidateExpressIds: [200] });
+        assert.deepStrictEqual(res.map((r) => r.expressId), [200]);
+      });
+      const threeSiLookups = countFor(() => {
+        const res = evaluateFilterRules('m1', store, [
+          Rule.ifcType(['IfcWallType']),
+          { ...Rule.property('Pset_WallCommon', 'NominalHeight', 'gt', '1'), valueUnit: 'si' as const },
+          { ...Rule.property('Pset_WallCommon', 'NominalHeight', 'gt', '2'), valueUnit: 'si' as const },
+          { ...Rule.property('Pset_WallCommon', 'NominalHeight', 'lt', '3'), valueUnit: 'si' as const },
+        ], 'AND', { candidateExpressIds: [200] });
+        assert.deepStrictEqual(res.map((r) => r.expressId), [200]);
+      });
+      assert.equal(threeSiLookups, oneSiLookup, '3 repeated subject rules must reuse per-entity pset cache');
+    } finally {
+      store.entityIndex.byId.get = origGet;
+    }
   });
 });

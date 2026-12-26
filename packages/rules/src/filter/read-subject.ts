@@ -60,6 +60,9 @@ export interface ReadSubjectContext {
   store: IfcDataStore;
   expressId: number;
   mutationView?: MutablePropertyView;
+  /** Optional per-entity merged property-set cache shared across repeated
+   *  subject rules on the same entity inside one filter evaluation (#15341). */
+  propertySetCache?: Map<string, ReturnType<typeof import('@ifc-lite/parser').extractPropertiesOnDemand>>;
 }
 
 /** The result `readSubject` returns for every `Subject` kind. */
@@ -135,7 +138,7 @@ export function readSubject(subject: Subject, ctx: ReadSubjectContext): SubjectV
     }
     case 'property':
     case 'quantity':
-      return readMeasureSubject(subject, store, expressId, ctx.mutationView);
+      return readMeasureSubject(subject, store, expressId, ctx.mutationView, ctx.propertySetCache);
     case 'classification': {
       const sys = subject.system?.trim().toLowerCase();
       const refs = extractClassificationsOnDemand(store, expressId, ctx.mutationView).filter(

@@ -11,7 +11,7 @@
 
 import {
   extractPropertiesOnDemand, extractTypePropertiesOnDemand, extractAllMaterialsOnDemand, extractClassificationsOnDemand,
-  mergeInheritedPropertySets, type IfcDataStore, type ClassificationInfo,
+  mergeInheritedPropertySets, normalizeIfcTypeName, type IfcDataStore, type ClassificationInfo,
 } from '@ifc-lite/parser';
 import { askedSetReads, type AskedSetReads } from './asked-set-reads.js';
 import {
@@ -82,6 +82,10 @@ interface EvalContext {
    *  (`IfcTypeObject` subtype). Otherwise a `property` rule excludes type
    *  objects so results match before and after a mutation view exists (#15341). */
   allowTypeProperty: boolean;
+  /** Canonical type-object classes explicitly named by the caller's outer class
+   *  scope (e.g. a List's `entityTypes`). Never inherited by nested
+   *  `customGrouping` members so groupings still agree with lens legends. */
+  scopedTypeClasses: ReadonlySet<string> | null;
   hasQuantityRule: boolean;
   hasMaterialRule: boolean;
   hasClassificationRule: boolean;
@@ -97,19 +101,24 @@ interface EvalContext {
   asked: AskedSetReads;
   host: HostReaders;
   /** `customGrouping` (#8425): groupings being evaluated for the current element, and per-member contexts. */
-  activeGroupings: Set<string>; nested: WeakMap<readonly FilterRule[], [FilterRule[], EvalContext]>;
+  activeGroupings: Set<string>; nested: WeakMap<FilterGroup, [FilterRule[], EvalContext, Combinator]>;
 }
 
 export function evalContext(
   store: IfcDataStore, modelId: string, scope: ModelScope, options: EntityEvalOptions,
-  rules: readonly FilterRule[], combinator: Combinator, mutationView?: MutablePropertyView, host: HostReaders = {}, parent?: EvalContext,
+  rules: readonly FilterRule[], combinator: Combinator, mutationView?: MutablePropertyView, host: HostReaders = {},
+  parent?: EvalContext, scopedTypeClasses?: readonly string[],
 ): EvalContext {
   const has = (kind: FilterRule['kind']) => rules.some((r) => r.kind === kind);
   const allowTypeProperty = combinator === 'AND'
     && rules.some((r) => r.kind === 'ifcType' && r.op === 'in' && r.values.some(isTypeObjectClass));
+  const scoped = scopedTypeClasses?.length
+    ? new Set(scopedTypeClasses.filter(isTypeObjectClass).map(normalizeIfcTypeName))
+    : null;
   return {
     store, modelId, scope, mutationView, table: store.entities, options, host,
-    hasPropertyRule: has('property'), allowTypeProperty, hasQuantityRule: has('quantity'), hasMaterialRule: has('material'),
+    hasPropertyRule: has('property'), allowTypeProperty, scopedTypeClasses: scoped && scoped.size > 0 ? scoped : null,
+    hasQuantityRule: has('quantity'), hasMaterialRule: has('material'),
     hasClassificationRule: has('classification'), hasAttributeRule: has('attribute'),
     asked: askedSetReads(store, rules, mutationView),
     typePsetCache: parent?.typePsetCache ?? new Map(),
@@ -120,10 +129,10 @@ export function evalContext(
 /** One `customGrouping` member group against this element, sharing `ctx`'s model, overlay and caches. */
 function nestedGroupMatches(ctx: EvalContext, expressId: number, group: FilterGroup): boolean {
   if (group.rules.length === 0) return false;
-  let sub = ctx.nested.get(group.rules);
-  if (!sub) {
-    sub = [orderRulesByCost(group.rules), evalContext(ctx.store, ctx.modelId, ctx.scope, ctx.options, group.rules, group.combinator, ctx.mutationView, ctx.host, ctx)];
-    ctx.nested.set(group.rules, sub);
+  let sub = ctx.nested.get(group);
+  if (!sub || sub[2] !== group.combinator) {
+    sub = [orderRulesByCost(group.rules), evalContext(ctx.store, ctx.modelId, ctx.scope, ctx.options, group.rules, group.combinator, ctx.mutationView, ctx.host, ctx), group.combinator];
+    ctx.nested.set(group, sub);
   }
   return evaluateOneEntity(sub[1], expressId, sub[0], group.combinator) !== null;
 }
@@ -143,11 +152,13 @@ export function evaluateOneEntity(
   let psetCache: PsetRows | null = null;
   let legacyPsetCache: PsetRows | null = null;
   let sourcePsets: [TypePsetList, TypePsetList] | null = null;
+  let subjectPsetCache: Map<string, TypePsetList> | null = null;
   let qtyCache: QtyRows | null = null;
   let matCache: string[] | null = null;
   let classCache: readonly ClassificationInfo[] | null = null;
   let attrCache: AttrRows | null = null;
   const isTypeObject = isTypeObjectClass(fields.ifcType);
+  const subjectPsetsFor = (): Map<string, TypePsetList> => (subjectPsetCache ??= new Map());
   const psetsFor = (legacyListFirst = false): PsetRows => {
     if (!sourcePsets) {
       if (isTypeObject) {
@@ -206,6 +217,8 @@ export function evaluateOneEntity(
       ctx.hasClassificationRule ? classFor : null,
       ctx.hasAttributeRule ? attrsFor : null,
       fields,
+      isTypeObject,
+      subjectPsetsFor,
     );
     ruleResults.push(result);
     if (combinator === 'AND' && !result) return null;
@@ -260,6 +273,8 @@ function evaluateRule(
   classFor: (() => readonly ClassificationInfo[]) | null,
   attrsFor: (() => AttrRows) | null,
   fields: EffectiveFilterFields,
+  isTypeObject: boolean,
+  subjectPsetsFor: () => Map<string, TypePsetList>,
 ): boolean {
   if (isModelScopedRule(rule)) return modelScopedRuleMatches(rule, ctx.scope);
   switch (rule.kind) {
@@ -294,8 +309,8 @@ function evaluateRule(
       return matchAttributeRule(rule, attrsFor());
     }
     case 'property':
-      if (isTypeObjectClass(fields.ifcType) && !ctx.allowTypeProperty) return false;
-      if (readsThroughSubject(rule)) return matchRuleThroughSubject(rule, ctx.store, expressId, ctx.mutationView);
+      if (isTypeObject && !ctx.allowTypeProperty && !ctx.scopedTypeClasses?.has(normalizeIfcTypeName(fields.ifcType))) return false;
+      if (readsThroughSubject(rule)) return matchRuleThroughSubject(rule, ctx.store, expressId, ctx.mutationView, subjectPsetsFor());
       return psetsFor ? matchPropertyRule(rule, psetsFor(rule.legacyListFirst)) : false;
     case 'quantity':
       if (readsThroughSubject(rule)) return matchRuleThroughSubject(rule, ctx.store, expressId, ctx.mutationView);

@@ -29,3 +29,10 @@ export function hasAllFederatedLayersDisabled(store: Pick<IfcDataStore, 'schemaV
   const layers = Reflect.get(store, '_federatedBuffers');
   return Array.isArray(layers) && layers.length === 0;
 }
+
+/** Refusal raised by viewer exports when all federated IFCX layers are off and nothing was created. */
+export function createAllLayersDisabledError(): Error {
+  const error = new Error('All layers are switched off. Switch on at least one layer to export.');
+  error.name = 'AllLayersDisabledError';
+  return error;
+}

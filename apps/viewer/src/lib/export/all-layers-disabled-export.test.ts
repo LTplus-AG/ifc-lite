@@ -4,6 +4,10 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { EntityTableBuilder, PropertyTableBuilder, QuantityTableBuilder, RelationshipGraphBuilder, StringTable } from '@ifc-lite/data';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { buildIfcxDataStore, type IfcDataStore } from '@ifc-lite/parser';
+import { exportModelIfcx } from './model-ifcx-export.js';
 import { exportFailureMessage } from './step-records.js';
 import * as stepRecordsReason from './step-records-reason.js';
 import { noticesEn } from '@/i18n/catalogues/notices.en.js';
@@ -11,6 +15,28 @@ import { noticesDe } from '@/i18n/locales/de/notices.js';
 import { noticesFr } from '@/i18n/locales/fr/notices.js';
 import { noticesIt } from '@/i18n/locales/it/notices.js';
 import { noticesRu } from '@/i18n/locales/ru/notices.js';
+
+const emptyIfcxBytes = (): ArrayBuffer => new TextEncoder().encode(JSON.stringify({
+  header: { id: '', ifcxVersion: 'ifcx_alpha', dataVersion: '', author: '', timestamp: '' },
+  imports: [],
+  schemas: {},
+  data: [],
+})).buffer as ArrayBuffer;
+
+function makeStore(enabledLayers?: Array<{ buffer: ArrayBuffer; name: string }>): IfcDataStore {
+  const strings = new StringTable();
+  const buf = emptyIfcxBytes();
+  return buildIfcxDataStore({
+    fileSize: buf.byteLength,
+    parseTime: 0,
+    strings,
+    entities: new EntityTableBuilder(0, strings).build(),
+    properties: new PropertyTableBuilder(strings).build(),
+    quantities: new QuantityTableBuilder(strings).build(),
+    relationships: new RelationshipGraphBuilder().build(),
+    ...(enabledLayers ? { layerStack: { getEnabledLayers: () => enabledLayers } } : {}),
+  }, buf);
+}
 
 describe('viewer all-layers-disabled export refusal (#15115)', () => {
   it('detects only federated IFC5 stores with zero enabled layers', () => {
@@ -24,6 +50,97 @@ describe('viewer all-layers-disabled export refusal (#15115)', () => {
       false,
     );
     assert.equal(check!(Object.assign({ schemaVersion: 'IFC4' as const }, { _federatedBuffers: [] })), false);
+  });
+
+  it('refuses viewer exportModelIfcx when all layers are off and nothing was created, but allows created entities and genuinely empty files', async () => {
+    const allOff = makeStore([]);
+    let caught: unknown;
+    try {
+      await exportModelIfcx({
+        modelId: 'm1',
+        dataStore: allOff,
+        geometryResult: null,
+        idOffset: 0,
+        models: new Map(),
+        options: { includeGeometry: false },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught instanceof Error, 'viewer exportModelIfcx must refuse when all federated layers are off');
+    assert.equal(caught.name, 'AllLayersDisabledError');
+
+    let caughtChangesOnly: unknown;
+    try {
+      await exportModelIfcx({
+        modelId: 'm1',
+        dataStore: allOff,
+        geometryResult: null,
+        idOffset: 0,
+        models: new Map(),
+        options: { includeGeometry: false, changesOnly: true },
+      });
+    } catch (error) {
+      caughtChangesOnly = error;
+    }
+    assert.ok(caughtChangesOnly instanceof Error, 'viewer exportModelIfcx(changesOnly) must refuse when all federated layers are off');
+    assert.equal(caughtChangesOnly.name, 'AllLayersDisabledError');
+
+    // Creating one entity in the session allows export even with all source layers off.
+    const view = new MutablePropertyView(allOff.properties ?? null, 'm1');
+    const createdId = new StoreEditor(allOff, view).addEntity('IfcWall', ['0000000000000000000020', null, 'Wall 1', null, null, null, null, 'W-1']).expressId;
+    const withCreated = await exportModelIfcx({
+      modelId: 'm1',
+      dataStore: allOff,
+      geometryResult: null,
+      mutationView: view,
+      idOffset: 0,
+      models: new Map(),
+      options: { includeGeometry: false },
+    });
+    assert.ok(withCreated.stats.nodeCount > 0, 'session with created entity must export');
+
+    // Deleting that created entity leaves nothing to write, so refusal returns.
+    view.deleteEntity(createdId);
+    let caughtAfterDelete: unknown;
+    try {
+      await exportModelIfcx({
+        modelId: 'm1',
+        dataStore: allOff,
+        geometryResult: null,
+        mutationView: view,
+        idOffset: 0,
+        models: new Map(),
+        options: { includeGeometry: false },
+      });
+    } catch (error) {
+      caughtAfterDelete = error;
+    }
+    assert.ok(caughtAfterDelete instanceof Error, 'viewer exportModelIfcx must refuse again after the created entity is deleted');
+    assert.equal(caughtAfterDelete.name, 'AllLayersDisabledError');
+
+    // Switching on an empty layer or opening a genuinely empty single-file IFCX still exports cleanly.
+    const enabledEmpty = makeStore([{ buffer: emptyIfcxBytes(), name: 'empty.ifcx' }]);
+    const fromEnabled = await exportModelIfcx({
+      modelId: 'm1',
+      dataStore: enabledEmpty,
+      geometryResult: null,
+      idOffset: 0,
+      models: new Map(),
+      options: { includeGeometry: false },
+    });
+    assert.equal(fromEnabled.stats.nodeCount, 0);
+
+    const singleEmpty = makeStore();
+    const fromSingle = await exportModelIfcx({
+      modelId: 'm1',
+      dataStore: singleEmpty,
+      geometryResult: null,
+      idOffset: 0,
+      models: new Map(),
+      options: { includeGeometry: false },
+    });
+    assert.equal(fromSingle.stats.nodeCount, 0);
   });
 
   it('translates AllLayersDisabledError in every viewer language', () => {

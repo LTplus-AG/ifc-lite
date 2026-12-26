@@ -297,17 +297,17 @@ describe('IFCX export with disabled federated layers (#15115)', () => {
       guid(20),
     )?.attributes?.['bsi::ifc::prop::Tag']).toBe('W-SINGLE');
 
-    // Disabled (all layers off in a 1-layer stack): refuses empty export for full and changes-only
+    // Disabled (all layers off in a 1-layer stack): package exporter keeps returning empty data without leaking the disabled layer
     parsed.layerStack.setLayerEnabled(onlyLayer.id, false);
     const offStore = recomposeToStore(parsed.layerStack, singleBuf);
-    expect(() =>
-      new Ifc5Exporter(offStore).export({ includeGeometry: false, onlyKnownProperties: false }),
-    ).toThrow(/All layers are switched off/i);
-    expect(() =>
+    expect(parsedNodes(
+      new Ifc5Exporter(offStore).export({ includeGeometry: false, onlyKnownProperties: false }).content,
+    )).toEqual([]);
+    expect(parsedNodes(
       new Ifc5Exporter(offStore, null, new MutablePropertyView(offStore.properties ?? null, 'm')).export({
         includeGeometry: false, onlyKnownProperties: false, changesOnly: true,
-      }),
-    ).toThrow(/All layers are switched off/i);
+      }).content,
+    )).toEqual([]);
 
     // Creating an entity on top of the all-off stack succeeds (full and changes-only) and does not collide with disabled layer paths.
     const view = new MutablePropertyView(offStore.properties ?? null, 'm');
@@ -343,7 +343,7 @@ describe('IFCX export with disabled federated layers (#15115)', () => {
     expect(nodeByPath(backDelta, guid(20))?.attributes?.['bsi::ifc::prop::Tag']).toBeNull();
   });
 
-  it('refuses export when all layers of a multi-layer stack are switched off, allows a created entity, and recovers when one layer is switched on', async () => {
+  it('exports nothing from disabled layers when all layers of a multi-layer stack are switched off, allows a created entity, and recovers when one layer is switched on', async () => {
     const baseText = fullModelLayer({ 'bsi::ifc::prop::Tag': 'W-BASE' });
     const overText = overlayLayer(guid(20), { 'bsi::ifc::prop::Tag': 'W-OVER' });
     const baseBuf = bytesOf(baseText);
@@ -357,22 +357,17 @@ describe('IFCX export with disabled federated layers (#15115)', () => {
     }
 
     const store = recomposeToStore(parsed.layerStack, baseBuf);
-    try {
-      new Ifc5Exporter(store).export({ includeGeometry: false, onlyKnownProperties: false });
-      expect.unreachable('expected AllLayersDisabledError');
-    } catch (error) {
-      expect(error).toBeInstanceOf(Error);
-      expect((error as Error).name).toBe('AllLayersDisabledError');
-      expect((error as Error).message).toBe('All layers are switched off. Switch on at least one layer to export.');
-    }
+    expect(parsedNodes(
+      new Ifc5Exporter(store).export({ includeGeometry: false, onlyKnownProperties: false }).content,
+    )).toEqual([]);
 
     const emptyView = new MutablePropertyView(store.properties ?? null, 'm');
-    expect(() =>
+    expect(parsedNodes(
       new Ifc5Exporter(store, null, emptyView).export({
         includeGeometry: false, onlyKnownProperties: false, changesOnly: true,
-      }),
-    ).toThrow(/All layers are switched off/i);
-    await expect(new ParquetExporter(store).exportTable('entities')).rejects.toThrow(/All layers are switched off/i);
+      }).content,
+    )).toEqual([]);
+    expect((await new ParquetExporter(store).exportTable('entities')).byteLength).toBeGreaterThan(0);
 
     // Creating an entity with the same path as the disabled base wall succeeds and does NOT treat it as already in source.
     const createView = new MutablePropertyView(store.properties ?? null, 'm');

@@ -13,6 +13,7 @@ import { rotateMesh, translateMesh } from '@/components/viewer/undrawn-moves';
 import { askedModel } from '@/lib/geometry-backing/asked-model';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { withInstancedMeshes, withReleasedExportGeometry } from '@/utils/instancedExport'; // not awaited: the model is bound when the export is asked for
+import { createAllLayersDisabledError, hasAllFederatedLayersDisabled } from './step-records-reason.js';
 type IfcxModelInput = {
   modelId: string; geometryResult: GeometryResult | null | undefined; idOffset: number; maxExpressId?: number;
   models: ReadonlyMap<string, FederatedModel>;
@@ -85,8 +86,13 @@ export async function exportModelIfcx(input: IfcxModelInput & {
   /** Loaded models, to resolve this model's renderer index: it separates a collab-joined model from one with an overlapping id range. */
   options: Ifc5ExportOptions;
 }) {
-  const write = (geometry: GeometryResult | null | undefined) =>
-    new Ifc5Exporter(input.dataStore, geometry, input.mutationView, input.idOffset).export(input.options);
+  const write = (geometry: GeometryResult | null | undefined) => {
+    const result = new Ifc5Exporter(input.dataStore, geometry, input.mutationView, input.idOffset).export(input.options);
+    if (result.stats.nodeCount === 0 && hasAllFederatedLayersDisabled(input.dataStore)) {
+      throw createAllLayersDisabledError();
+    }
+    return result;
+  };
   // A file without geometry needs no shape, so none is read, and one that cannot be read is no reason to refuse it (#14770).
   if (input.options.includeGeometry === false) return write(null);
   // Released CPU geometry (#10264) is read back first; resident geometry exports as before.

@@ -39,7 +39,6 @@ import { changedPlaces, globalIdsLeftOut, ifcxSourceTree, rowsOfSource, sourcePa
 import { writeSpaceBoundaries } from './ifc5-space-boundaries.js';
 import { writeIfc5Georeference } from './ifc5-georeference-nodes.js';
 import { writeSystemMembers } from './ifc5-systems.js';
-import { allFederatedLayersDisabled, createAllLayersDisabledError } from './ifc5-ifcx-compose.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 import type {
@@ -308,9 +307,10 @@ export class Ifc5Exporter {
     }
     nodes.push(...appearance.images);
     const georeference = writeIfc5Georeference(this.dataStore, this.mutationView, options, rows, maps, nodes);
-    if (nodes.length === 0 && allFederatedLayersDisabled(this.dataStore)) throw createAllLayersDisabledError();
     const stepSchemas = options.preserveStep
       ? attachStepRoundtrip(this.dataStore, this.mutationView, sourceSchema, options.applyMutations !== false, options.visibleOnly, nodes, emittedNodes, options.georefMutations) : {};
+
+    // Determine required imports by scanning which attribute namespaces are used
     const imports = collectRequiredImports(nodes);
 
     // Assemble IFCX file

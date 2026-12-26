@@ -57,24 +57,6 @@ export function ifcxSourceData(store: IfcDataStore): IfcxNodeJson[] | null {
   return parsedIfcxStack(store)?.data ?? null;
 }
 
-export const ALL_LAYERS_DISABLED_ERROR_NAME = 'AllLayersDisabledError';
-export const ALL_LAYERS_DISABLED_MESSAGE =
-  'All layers are switched off. Switch on at least one layer to export.';
-
-/** True only when `store` comes from a federated IFCX stack whose layers are all switched off. */
-export function allFederatedLayersDisabled(store: IfcDataStore): boolean {
-  if (store.schemaVersion !== 'IFC5') return false;
-  const layers = Reflect.get(store, '_federatedBuffers');
-  return Array.isArray(layers) && layers.length === 0;
-}
-
-/** Refusal raised when exporting a federated IFCX model with all layers off and nothing created. */
-export function createAllLayersDisabledError(): Error {
-  const error = new Error(ALL_LAYERS_DISABLED_MESSAGE);
-  error.name = ALL_LAYERS_DISABLED_ERROR_NAME;
-  return error;
-}
-
 /** Compose the IFCX stack the store was opened from. */
 export function composeIfcxStore(store: IfcDataStore): Map<string, ComposedNode> | null {
   const parsed = parsedIfcxStack(store);

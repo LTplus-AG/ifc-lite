@@ -624,3 +624,87 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     assert!(out_spaced.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(11.),#3);"), "{out_spaced}");
     assert!(out_spaced.contains("IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(12.),$);"), "{out_spaced}");
 }
+
+#[test]
+fn empty_source_set_ownership_15105() {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct EmptySetCase {
+        name: String,
+        source: String,
+        edits: Vec<serde_json::Value>,
+        occurrence: Vec<String>,
+        owner_type: Vec<String>,
+        keep_guids: Vec<String>,
+    }
+    #[derive(Deserialize)]
+    struct EmptySetFixture {
+        header: Vec<String>,
+        footer: Vec<String>,
+        sources: BTreeMap<String, Vec<String>>,
+        cases: Vec<EmptySetCase>,
+    }
+    fn references(slot: &str) -> impl Iterator<Item = &str> {
+        slot.trim_matches(['(', ')']).split(',').map(str::trim).filter(|part| part.starts_with('#'))
+    }
+    let fixture: EmptySetFixture =
+        serde_json::from_str(include_str!("fixtures/empty_source_set_ownership.json")).expect("fixture parses");
+    let mut failures = Vec::new();
+    for case in &fixture.cases {
+        let source = [fixture.header.as_slice(), &fixture.sources[&case.source], fixture.footer.as_slice()].concat().join("\n");
+        let edits: Vec<_> = case.edits.iter().enumerate().map(|(timestamp, edit)| {
+            let mut edit = edit.clone();
+            edit["id"] = timestamp.to_string().into();
+            edit["timestamp"] = timestamp.into();
+            edit["modelId"] = "model".into();
+            edit
+        }).collect();
+        let log = MutationLog::from_json(&serde_json::json!({"modelId":"model","mutations": edits}).to_string())
+            .expect("set edit log parses");
+        let (text, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export succeeds");
+        let rows: BTreeMap<_, _> = text.lines().filter_map(|line| {
+            let (id, text) = line.split_once('=')?;
+            if !id.starts_with('#') {
+                return None;
+            }
+            let (kind, slots) = text.strip_suffix(");")?.split_once('(')?;
+            let args = ifc_lite_core::parser::split_top_level_args_str(slots);
+            Some((id, (kind, args)))
+        }).collect();
+        let occurrence: Vec<_> = rows.values().filter(|(kind, slots)| {
+            *kind == "IFCRELDEFINESBYPROPERTIES" && references(slots[4]).any(|id| id == "#10")
+        }).flat_map(|(_, slots)| references(slots[5])).collect();
+        let owner_type: Vec<_> = rows.get("#50").map(|(_, slots)| references(slots[5]).collect()).unwrap_or_default();
+        let members_of = |sets: &[&str]| {
+            let mut result = Vec::new();
+            for id in sets {
+                let Some((kind, slots)) = rows.get(id) else {
+                    result.push(format!("missing set {id}"));
+                    continue;
+                };
+                let members: Vec<_> = references(slots[if *kind == "IFCPROPERTYSET" { 4 } else { 5 }]).collect();
+                match members.as_slice() {
+                    [] => result.push("empty".to_string()),
+                    [member] => match rows.get(member) {
+                        Some(("IFCPROPERTYSINGLEVALUE", slots)) => result.push(slots[2].to_string()),
+                        Some(("IFCQUANTITYLENGTH", slots)) => result.push(format!(",{}", slots[3].trim().parse::<f64>().expect("quantity value"))),
+                        _ => result.push(format!("missing member {member}")),
+                    },
+                    _ => result.push(format!("unexpected members {members:?}")),
+                }
+            }
+            result.sort();
+            result
+        };
+        let sorted = |values: &[String]| { let mut copy = values.to_vec(); copy.sort(); copy };
+        let got = (members_of(&occurrence), members_of(&owner_type));
+        let want = (sorted(&case.occurrence), sorted(&case.owner_type));
+        let unique = |sets: &[&str]| sets.iter().collect::<std::collections::HashSet<_>>().len() == sets.len();
+        if got != want || !unique(&occurrence) || !unique(&owner_type)
+            || case.keep_guids.iter().any(|guid| text.matches(format!("'{guid}'").as_str()).count() != 1)
+        {
+            failures.push(format!("{}: expected {want:?}, got {got:?}\n{text}", case.name));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

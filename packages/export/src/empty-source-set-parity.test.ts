@@ -1,0 +1,59 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
+import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
+import { readStepSlots } from './step-argument-parser.js';
+import { StepExporter } from './step-exporter.js';
+
+const fixture: {
+  header: string[];
+  footer: string[];
+  sources: Record<string, string[]>;
+  cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; keepGuids: string[] }[];
+} = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
+
+const refs = (slot: string) => Array.from(slot.matchAll(/#\d+/g), match => match[0]);
+
+describe('empty source set ownership (#15105)', () => {
+  for (const test of fixture.cases) {
+    it(test.name, async () => {
+      const input = [...fixture.header, ...fixture.sources[test.source], ...fixture.footer].join('\n');
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
+      const view = new MutablePropertyView(null, 'model');
+      view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
+      view.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+      const mutations = test.edits.map((edit, timestamp) => ({ id: String(timestamp), timestamp, modelId: 'model', ...edit }));
+      view.importMutations(JSON.stringify({ modelId: 'model', mutations }));
+      const text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4' }).content);
+
+      const rows = new Map(text.split('\n').flatMap(line => {
+        const id = /^#\d+/.exec(line)?.[0];
+        const record = id && readStepSlots(line);
+        return id && record ? [[id, record] as const] : [];
+      }));
+      const occurrenceSets = [...rows.values()].flatMap(({ type, slots }) =>
+        type === 'IFCRELDEFINESBYPROPERTIES' && refs(slots[4]).includes('#10') ? refs(slots[5]) : []);
+      const ownSets = refs(rows.get('#50')?.slots[5] ?? '$');
+      const membersOf = (sets: string[], expected: string[]) => {
+        expect(new Set(sets).size).toBe(sets.length);
+        expect(sets.map(id => {
+          const set = rows.get(id);
+          expect(set).toBeDefined();
+          const members = refs(set!.slots[set!.type === 'IFCPROPERTYSET' ? 4 : 5]);
+          if (members.length === 0) return 'empty';
+          expect(members).toHaveLength(1);
+          const member = rows.get(members[0]);
+          expect(member).toBeDefined();
+          return member!.type === 'IFCPROPERTYSINGLEVALUE' ? member!.slots[2] : ',' + Number(member!.slots[3]);
+        }).sort()).toEqual([...expected].sort());
+      };
+      membersOf(occurrenceSets, test.occurrence);
+      membersOf(ownSets, test.ownerType);
+      for (const guid of test.keepGuids) expect(text.split("'" + guid + "'")).toHaveLength(2);
+    });
+  }
+});

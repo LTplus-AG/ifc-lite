@@ -3163,7 +3163,7 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
       geometryResult: { ...baseModelA.geometryResult!, meshes: [wallA] },
     };
     useViewerStore.setState({
-      models: new Map([
+      models: new Map<string, FederatedModel>([
         ['model-a', { ...modelA1, ifcDataStore: null, geometryResult: null }],
         [MODEL, reopenedModelB],
       ]),

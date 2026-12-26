@@ -26,6 +26,7 @@ import { buildScheduleDataset, SCHEDULE_COLUMNS } from './schedule.js';
 import { buildIdsDataset, IDS_COLUMNS } from './ids.js';
 import { buildCompareDataset, COMPARE_COLUMNS } from './compare.js';
 import { buildElementsDataset } from './elements.js';
+import { effectiveChartEntities } from './effective-elements.js';
 import { DASHBOARD_PRESETS } from '../presets.js';
 import { createElementFieldReader } from '../element-field-reader.js';
 import { applyChartFilter, chartElementFilterKey, resolveChartFilter } from '../source-filter.js';
@@ -128,6 +129,48 @@ describe('chart source adapters over real producers (#3944)', () => {
     ]);
     const source = buildElementsDataset({ kind: 'all' }, { ...state, mutationViews: new Map(), mutationVersion: 0 });
     assert.deepEqual(source.rows.map((row) => row.values[storeyColumn]), ['Level 1', 'Level 1', 'Level 1']);
+  });
+
+  it('elements: reads source attribute names once per effective class after an edit (#15259)', () => {
+    const view = new MutablePropertyView(null, 'm1');
+    view.setEntityType(42, 'IfcWall', undefined, 'IfcBeam');
+    view.setAttribute(42, 'Name', 'Retyped beam');
+    view.setPositionalAttribute(41, 2, 'Positional wall name');
+    const schemaVersion = store.schemaVersion;
+    let schemaReads = 0;
+    const measuredStore: IfcDataStore = {
+      ...store,
+      get schemaVersion() {
+        schemaReads++;
+        return schemaVersion;
+      },
+    };
+    const table = effectiveChartEntities(measuredStore, view);
+    assert.equal(table.getTypeName(42), 'IfcWall');
+    assert.equal(table.getName(42), 'Retyped beam');
+    assert.equal(table.getName(41), 'Positional wall name');
+    const types = new Set(Array.from(table.expressId, (id) => table.getTypeName(id)));
+    assert.equal(schemaReads, types.size);
+  });
+
+  it('elements: resolves edited containment once per model and reads new edits on the next scan (#15259)', (t) => {
+    const model = [...useViewerStore.getState().models.values()][0];
+    const view = new MutablePropertyView(null, model.id);
+    view.setAttribute(90, 'RelatingStructure', '#6');
+    const reads = t.mock.method(view, 'getEffectiveChanges');
+    const state = { ...useViewerStore.getState(), mutationViews: new Map([[model.id, view]]), mutationVersion: 1 };
+    assert.equal(buildElementsDataset({ kind: 'basket' }, { ...state, pinboardEntities: new Set() }).rows.length, 0);
+    assert.equal(reads.mock.callCount(), 0);
+
+    const dataset = buildElementsDataset({ kind: 'all' }, state);
+    assert.deepEqual(dataset.rows.map((row) => row.values[1]), ['Level 2', 'Level 2', 'Level 2']);
+    assert.equal(reads.mock.callCount(), 1);
+
+    view.setAttribute(90, 'RelatingStructure', '#5');
+    view.setAttribute(5, 'Name', 'Renamed level');
+    const revised = buildElementsDataset({ kind: 'all' }, { ...state, mutationVersion: 2 });
+    assert.deepEqual(revised.rows.map((row) => row.values[1]), ['Renamed level', 'Renamed level', 'Renamed level']);
+    assert.equal(reads.mock.callCount(), 2);
   });
 
   it('clash: one row per engine clash with both renderer ids, type pair, review and the storey resolved through the federation', async () => {

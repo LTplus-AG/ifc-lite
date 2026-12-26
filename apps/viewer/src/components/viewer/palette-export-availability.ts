@@ -4,7 +4,7 @@
 
 import { useViewerStore, type ViewerState } from '@/store';
 import { selectHasModel } from '@/hooks/model-presence';
-import { collectChangedModels, totalChangeCount } from '@/lib/export/model-changes';
+import { collectChangedModels, hasChangesToReview } from '@/lib/export/model-changes';
 import { hasRetainedGeometryModel, hasRetainedShapeOnlyModel,
   RETAINED_EXACT_ONLY_REASON, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/unboundedStreaming';
@@ -52,7 +52,7 @@ export function paletteExportAvailability(command: RegisteredExportCommand,
   if (command.id === 'csv' && !(s.ifcDataStore && s.ifcDataStore.source.byteLength > 0)) {
     return disabled('commandPalette.availability.ifc');
   }
-  if (command.requires === 'changes' && totalChangeCount(collectChangedModels(s)) === 0) {
+  if (command.requires === 'changes' && !hasChangesToReview(collectChangedModels(s), s)) {
     return disabled('commandPalette.export.unavailable');
   }
   if (command.requires === 'model' && !selectHasModel(s)) {

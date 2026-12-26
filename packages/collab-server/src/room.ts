@@ -19,6 +19,7 @@ import type { Principal } from './auth.js';
 import { closeExpiredConnections } from './principal-expiry.js';
 import { writeFrameRejection } from './write-frame-gate.js';
 import { RoomWriter } from './room-writer.js';
+import { releaseRoomPersistence } from './s3-snap-meta.js';
 import type { VerifyMessageFn, RoomOptions, PeerConnection } from './room-types.js';
 import {
   noopAuditSink,
@@ -370,6 +371,7 @@ export class Room {
    */
   async disposeUnloaded(): Promise<void> {
     this.closeConnsAndListeners();
+    releaseRoomPersistence(this.persistence, this.id);
     this.awareness.destroy();
     this.doc.destroy();
   }
@@ -378,7 +380,11 @@ export class Room {
     this.closeConnsAndListeners();
     // Final compaction so the next load picks up the freshest state, after
     // the write in flight (an older compaction landing last would roll back).
-    await this.writer.closeAndCompact();
+    try {
+      await this.writer.closeAndCompact();
+    } finally {
+      releaseRoomPersistence(this.persistence, this.id);
+    }
     this.awareness.destroy();
     this.doc.destroy();
   }

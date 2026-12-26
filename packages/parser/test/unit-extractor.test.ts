@@ -283,6 +283,22 @@ describe('resolveEntityLengthUnitScale', () => {
     expect(300 * scale).toBeCloseTo(0.3, 10);
   });
 
+  it('does not take the first project unit for an owning project whose unit has an unknown prefix', () => {
+    const { source, entityIndex } = harness([
+      PROJECT_1,
+      ...PROJECT_1_MM_UNITS,
+      "#11=IFCPROJECT('proj-x',$,'Secondary-x',$,$,$,$,$,#12);",
+      '#12=IFCUNITASSIGNMENT((#13));',
+      '#13=IFCSIUNIT(*,.LENGTHUNIT.,.BANANA.,.METRE.);',
+      ...CONTAINMENT,
+    ]);
+    const relationships = relationshipsFor({
+      [`19:${RelationshipType.ContainsElements}:inverse`]: [17],
+      [`17:${RelationshipType.Aggregates}:inverse`]: [11],
+    });
+    expect(resolveEntityLengthUnitScale(source, entityIndex, relationships, 19)).toBe(1.0);
+  });
+
   it('still uses the OWNING project scale when that project does declare a length unit', () => {
     const { source, entityIndex } = harness([
       PROJECT_1,

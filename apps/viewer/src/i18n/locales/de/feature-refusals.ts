@@ -133,6 +133,7 @@ export const featureRefusalsDe = {
   // Site context and maps
   'featureRefusal.site.radiusCut': 'Die Umgebung endet bei 180° Länge, 84° Nord oder 80° Süd. Ein Teil des gewählten Radius kann deshalb fehlen.',
   'featureRefusal.site.detailedKept': 'Die detaillierte Quelle ist nicht erreichbar. Die bereits geladene detaillierte Ebene bleibt erhalten.',
+  'featureRefusal.site.completeKept': 'Die neuen Daten sind unvollständig. Die bereits geladene vollständige detaillierte Ebene bleibt erhalten.',
   'featureRefusal.site.sourceFailed': 'Die Quelle konnte für diesen Ort nicht geladen werden.',
   'featureRefusal.site.subjectAmbiguous': 'Mehrere Nachbargebäude überschneiden den Grundriss des Projekts. Vor einer Schattenbetrachtung ist ihre Sichtbarkeit zu prüfen.',
   'featureRefusal.site.unplaced': { one: '{count} Gebäudeumriss fehlt in der 3D-Vorschau, weil eine brauchbare Boden- oder Gebäudehöhe fehlte.', other: '{count} Gebäudeumrisse fehlen in der 3D-Vorschau, weil eine brauchbare Boden- oder Gebäudehöhe fehlte.' },

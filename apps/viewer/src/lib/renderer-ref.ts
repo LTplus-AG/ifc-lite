@@ -64,13 +64,6 @@ export function getGlobalRenderer(): Renderer | null {
   return globalRendererRef?.current ?? null;
 }
 
-/** Cached IFC loads restore the instance buffers directly into the scene. */
-export function readInstancedSceneRevision(): string {
-  const renderer = getGlobalRenderer();
-  const count = renderer?.getScene?.()?.getInstancedEntityCount?.() ?? 0;
-  return count ? `${objectIdentity(renderer)}:${renderer?.getPickGeometryRevision?.() ?? count}` : '';
-}
-
 /** Track resident instance membership without invalidating on placement edits. */
 export function readInstancedMembershipRevision(): string {
   const renderer = getGlobalRenderer();

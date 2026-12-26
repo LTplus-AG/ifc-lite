@@ -32,7 +32,7 @@ export const load: LoadLevel = async (context) => {
   ]);
   // What follows goes onto the graphics card, and a visitor who has left by now gets none of it.
   const life = await siteLife(context, maps);
-  const heights = await drawHeights(context.renderer, country.root, country.land, 24, context.quality === 'low' ? 512 : 1024, context.signal)
+  const heights = await drawHeights(context.renderer, country.root, country.land, 24, context.quality === 'low' ? 512 : 1024, context.signal, context.turn)
     .catch((error: unknown) => {
       // The land drawn so far is on the graphics card by now.
       country.dispose();

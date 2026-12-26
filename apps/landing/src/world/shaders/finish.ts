@@ -20,7 +20,8 @@ uniform int modeFrom, modeTo;
 uniform float wipe;          // 0..1, how much of modeTo is on screen
 uniform sampler2D plateA, plateB;
 uniform vec4 frameA, frameB; // plate uv = 0.5 + (ndc * xy + zw) * 0.5
-uniform vec2 plateAlpha;
+uniform vec2 plateAlpha;     // over the photograph
+uniform vec2 plateInstead;   // over the other modes: what stands in for a level that is not there
 uniform vec2 plateFeather;   // width of the soft border while a plate stands in at another scale; below 0 it lies on nothing
 in vec2 vUv;
 out vec4 color;
@@ -61,11 +62,10 @@ void main() {
   float front = wipe * 1.0;
   int mode = vUv.x < front ? modeTo : modeFrom;
   vec3 c = pictureIn(mode);
-  if (mode == 0) {
-    c = plateOver(c, plateA, frameA, plateAlpha.x, plateFeather.x);
-    c = plateOver(c, plateB, frameB, plateAlpha.y, plateFeather.y);
-    c = alive(c);
-  }
+  vec2 share = mode == 0 ? plateAlpha : plateInstead;
+  c = plateOver(c, plateA, frameA, share.x, plateFeather.x);
+  c = plateOver(c, plateB, frameB, share.y, plateFeather.y);
+  if (mode == 0) c = alive(c);
   if (wipe > 0.0 && wipe < 1.0) {
     float rule = 1.0 - smoothstep(stroke * 0.75, stroke * 0.75 + 1.0, abs(vUv.x - front) / texel.x);
     c = mix(c, vec3(0.890, 0.024, 0.075), rule);

@@ -16,6 +16,7 @@
 
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import { isUnrepresentableNumericValue, type IfcEntity } from '@ifc-lite/parser';
+import { retainReusedMember } from './step-shared-atom-retention.js';
 import type { ExportPass } from './step-export-types.js';
 import { readLeadingGuid } from './merged-guid.js';
 import { currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
@@ -245,8 +246,8 @@ export function collectElementQuantitySets(
 
 /** Keeps the source members that regenerated sets name: `settle` withholds a replaced set with all of its members. */
 export function retainQuantityMembers(pass: ExportPass): void {
-  for (const { members } of pass.newQuantitySets) {
-    for (const { id } of members ?? []) if (id !== undefined) pass.skipPropertySetIds.delete(id);
+  for (const { entityId, members } of pass.newQuantitySets) {
+    for (const { id } of members ?? []) if (id !== undefined) retainReusedMember(pass, entityId, id);
   }
 }
 

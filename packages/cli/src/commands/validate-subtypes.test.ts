@@ -26,7 +26,7 @@ import {
   QUANTIFIABLE_BASE_TYPES,
   namedElementTypes,
   quantifiableTypes,
-} from './validate.js';
+} from '@ifc-lite/sdk/headless/delivery';
 
 function buildIfc(dataLines: string[]): string {
   return [

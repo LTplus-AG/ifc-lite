@@ -17,7 +17,8 @@ import type {
   ValidatorOptions,
   ValidationProgress,
 } from '../types.js';
-import { facetPasses, filterByFacet } from '../facets/index.js';
+import { facetPasses } from '../facets/index.js';
+import { selectBroadphaseCandidates } from './applicability-broadphase.js';
 import { ApplicabilityPropertyIndex } from './property-index.js';
 import { guardHostProgress, isAbortError, unevaluableSpecificationResult } from './unevaluable-specification.js';
 import { boundedPassRate } from './pass-rate.js';
@@ -298,20 +299,8 @@ async function findApplicableEntities(
     return accessor.getAllEntityIds();
   }
 
-  // Use first entity facet for broadphase filtering
-  let candidateIds: number[] | undefined;
-  for (const facet of applicabilityFacets) {
-    const filtered = filterByFacet(facet, accessor);
-    if (filtered !== undefined) {
-      candidateIds = filtered;
-      break;
-    }
-  }
-
-  // If no broadphase filter, check all entities
-  if (candidateIds === undefined) {
-    candidateIds = accessor.getAllEntityIds();
-  }
+  let candidateIds = selectBroadphaseCandidates(applicabilityFacets, accessor);
+  if (candidateIds.length === 0) return [];
 
   // Index-assisted narrowing: property facets with literal pset/name
   // collapse to inverted-index lookups (built once per run). The result

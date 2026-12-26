@@ -9,6 +9,7 @@
  */
 
 import type { IfcSourceBytes } from '@ifc-lite/parser';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { finishMergedConversion } from './merged-header.js';
@@ -159,19 +160,19 @@ export function collectNormalizeCaveats(
   model: MergeModelInput,
   allModels: MergeModelInput[],
   warnings: Set<string>,
+  warningDetails: ExportWarningDetail[],
   georef: GeorefNormalizePlan | undefined,
 ): void {
   const schema = (model.dataStore.schemaVersion ?? '').toUpperCase();
   const label = mergeWarningLabel(model, allModels);
-  if (NORMALIZE_UNCOVERED_SCHEMAS.has(schema)) {
-    warnings.add(
-      `Model "${label}" (${schema}) was normalized using the IFC4 length-attribute schema; ` +
-      `length values on ${schema}-specific entities (e.g. alignment / linear-referencing segment ` +
-      `lengths and radii) may not have been rescaled. Verify infrastructure geometry.`,
-    );
-  }
   const georefCaveat = georefNormalizeCaveat(label, model.dataStore, georef);
-  if (georefCaveat) warnings.add(georefCaveat);
+  for (const detail of [
+    ...(NORMALIZE_UNCOVERED_SCHEMAS.has(schema) ? [warningDetail('mergeUncoveredSchema', { model: label, schema })] : []),
+    ...(georefCaveat ? [georefCaveat] : []),
+  ]) {
+    warnings.add(detail.message);
+    warningDetails.push(detail);
+  }
 }
 
 /** Shared post-loop finalization for both sync `export()` and async `collectMergedDocument()`. */
@@ -220,10 +221,11 @@ export function buildMergeStats(
   droppedContainerCount: number,
   /** One line per changed value: two equal ones are two values (#14819). */
   changedValueWarnings: readonly string[] = [],
+  warningDetails: ExportWarningDetail[] = [],
 ): MergeExportResult['stats'] {
   const warnings = [...unitWarnings.warnings(), ...normalizeWarnings, ...changedValueWarnings];
   return {
     modelCount, totalEntityCount, fileSize,
-    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings,
+    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings, warningDetails,
   };
 }

@@ -26,6 +26,8 @@ export { attachRoomSpatialContextMirror } from './room-spatial-context-mirror';
 export {
   attachRemoteApply,
   applyRemoteAttribute,
+  isUnchangedRemoteAttribute,
+  isUnchangedRemoteClassAttribute,
   mirrorAttribute,
   mirrorEntityDelete,
   mirrorPlacement,
@@ -54,6 +56,7 @@ export { bindRoomPropertyApi } from './room-property-api';
 export { watchUnsentEdits } from '@/store/slices/unsent-edit-watch';
 export { hasOwnFile } from './placement-into-file';
 export { placementPoints } from './placement-point';
+export { movesInFile } from '@/lib/model-placement/move-element';
 export {
   applyCollabRotateEntity,
   applyCollabTranslateEntity,

@@ -11,7 +11,7 @@ import { Ifc5Exporter, type Ifc5LeftOutQuantity } from '@ifc-lite/export';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { buildIfcxDataStore, parseIfcx } from '@ifc-lite/parser';
 import { registerLocale, setLocale, type Catalogue } from '@/i18n';
-import { ifcxElementNotes, quantityNotes } from './changed-model-export.js';
+import { ifcxElementNotes, propertyNotes, quantityNotes } from './changed-model-export.js';
 
 const left = (quantityName: string, reason: Ifc5LeftOutQuantity['reason']): Ifc5LeftOutQuantity => ({ entityId: 1, setName: 'Qto', quantityName, reason });
 
@@ -34,6 +34,9 @@ describe('quantities an IFCX file lacks (#14955)', () => {
       const note = quantityNotes(rows).join(' ');
       assert.match(note, /2 .*GrossVolume.*1.*Length/, locale);
       assert.doesNotMatch(note, /[{}]|quantities/, locale);
+      const gap = { entityId: 1, setName: 'Pset', propertyName: 'Gap', reason: 'unknown-unit' } as const;
+      assert.match(propertyNotes([gap, gap]).join(' '), /2 .*\(Gap\)/, locale);
+      assert.doesNotMatch(propertyNotes([gap, gap]).join(' '), /[{}]|properties/, locale);
     }
   });
 

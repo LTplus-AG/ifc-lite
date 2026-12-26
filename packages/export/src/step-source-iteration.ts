@@ -159,6 +159,9 @@ export function writeSourceEntityLines(
     // index: the overlay-created-entities block back in `export()` emits them.
     const records = writtenSourceRecords(getCompleteEntityIndex(ctx.dataStore), (id) => pass.effective.isDeleted(id), pass);
     for (const [expressId, entityRef] of records) {
+      const anchor = pass.anchoredQuantityRels.positions.get(expressId);
+      if (anchor) anchor.before = pass.entities.length;
+      try {
       // A ref this source cannot address is skipped by the same test rather
       // than decoded: `decodeUtf8` clamps such a range and the empty string
       // it returns used to be pushed into the file as a blank line, leaving
@@ -362,6 +365,9 @@ export function writeSourceEntityLines(
       // Its elements that left only some of its sets, right beside it (#14583).
       if (pass.relationSplits.has(expressId)) {
         splitRelationLines(pass, expressId, mutated.text, ctx.propertySetContext().allocateExpressId, isOmittedFromOutput).forEach(write);
+      }
+      } finally {
+        if (anchor) anchor.after = pass.entities.length;
       }
     }
     for (const added of pass.enums.tessellation.added()) pass.entities.push(added); // one at a time: a spread of a large model's records passes more arguments than the engine takes

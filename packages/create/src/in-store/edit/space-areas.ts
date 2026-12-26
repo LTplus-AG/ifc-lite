@@ -21,10 +21,9 @@ const namesOwnUnit = (quantity: Quantity | undefined) => quantity?.explicitUnitS
  * edit, whose planned areas nobody can have entered.
  *
  * A planned area with a unit of its own is written in that unit, and stays when
- * the unit cannot be read. Where the project's own unit cannot be read, a room
- * keeps its values: a number in another unit would be worse than an old one. A
- * `created` room has no old ones and gets none: the SI values the room builder
- * wrote for it would be read in the unit the file names.
+ * the unit cannot be read. Where the project's own unit cannot be read, nothing
+ * is written: a number in another unit would be wrong. A room then keeps its old
+ * values, and a `created` one goes without, as the room builder leaves it (#14947).
  */
 export function setSpaceAreasInStore(store: IfcDataStore, editor: StoreEditor, id: number, areas: SpaceAreas, height: number, created = false): void {
   const view = editor.getMutationView(), qto = 'Qto_SpaceBaseQuantities', common = 'Pset_SpaceCommon';

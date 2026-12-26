@@ -21,6 +21,7 @@
 import type { MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
+import { viaSurfaceHoverReadback } from './measureReadback.js';
 
 export interface SectionPickHoverDeps {
   renderer: Renderer;
@@ -43,8 +44,11 @@ export function createSectionPickHoverController(deps: SectionPickHoverDeps): Se
   let lastFaceKey: string | null = null;
   let lastCastPos: { x: number; y: number } | null = null;
   let lastCastTs = 0;
+  let hoverEpoch = 0;
+  let disposed = false;
 
   const cancel = (clearPreview = false): void => {
+    hoverEpoch++;
     if (dwellTimer) {
       clearTimeout(dwellTimer);
       dwellTimer = null;
@@ -75,58 +79,78 @@ export function createSectionPickHoverController(deps: SectionPickHoverDeps): Se
     }
     lastCastPos = { x: e.clientX, y: e.clientY };
     lastCastTs = now;
+    const epoch = hoverEpoch;
 
-    const hit = renderer.raycastScene(x, y, {
-      hiddenIds: hiddenEntitiesRef.current,
-      isolatedIds: isolatedEntitiesRef.current,
-    });
+    const castAt = (): void => {
+      const hit = renderer.raycastScene(x, y, {
+        hiddenIds: hiddenEntitiesRef.current,
+        isolatedIds: isolatedEntitiesRef.current,
+      });
 
-    // Reject misses and degenerate / non-finite normals (#2495).
-    const nLen = hit ? Math.hypot(hit.intersection.normal.x, hit.intersection.normal.y, hit.intersection.normal.z) : 0;
-    if (!hit || !Number.isFinite(nLen) || nLen < 1e-6) {
+      // Reject misses and degenerate / non-finite normals (#2495).
+      const nLen = hit ? Math.hypot(hit.intersection.normal.x, hit.intersection.normal.y, hit.intersection.normal.z) : 0;
+      if (!hit || !Number.isFinite(nLen) || nLen < 1e-6) {
+        if (dwellTimer) {
+          clearTimeout(dwellTimer);
+          dwellTimer = null;
+        }
+        lastFaceKey = null;
+        setSectionPickPreview(null);
+        return;
+      }
+
+      const ix = hit.intersection;
+      // Triangle-stable face key suppresses in-triangle wobble that drove jitter.
+      const faceKey = `${ix.expressId}:${ix.meshIndex}:${ix.triangleIndex}`;
+      if (faceKey === lastFaceKey) {
+        return;
+      }
+      lastFaceKey = faceKey;
+
+      if (dwellTimer) clearTimeout(dwellTimer);
+      setSectionPickPreview(null);
+
+      // Snapshot what we need so the timer closure doesn't capture a hit object
+      // that the raycaster will mutate on the next cast.
+      const px = ix.point.x, py = ix.point.y, pz = ix.point.z;
+      const nx = ix.normal.x / nLen, ny = ix.normal.y / nLen, nz = ix.normal.z / nLen;
+
+      dwellTimer = setTimeout(() => {
+        dwellTimer = null;
+        // Camera-aware normal flip — mirrors the commit logic in `selectionHandlers.ts`.
+        const cam = renderer.getCamera().getPosition();
+        const vx = cam.x - px, vy = cam.y - py, vz = cam.z - pz;
+        const sign = (vx * nx + vy * ny + vz * nz) < 0 ? -1 : 1;
+        setSectionPickPreview({
+          normal: [sign * nx, sign * ny, sign * nz],
+          point: [px, py, pz],
+          faceKey,
+        });
+      }, 200);
+    };
+
+    if (viaSurfaceHoverReadback(
+      { renderer, visibility: () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }) },
+      x, y,
+      () => !disposed && epoch === hoverEpoch && useViewerStore.getState().sectionPickMode && useViewerStore.getState().activeTool === 'section',
+      castAt,
+      () => cancel(true),
+    )) {
       if (dwellTimer) {
         clearTimeout(dwellTimer);
         dwellTimer = null;
+        lastFaceKey = null;
       }
-      lastFaceKey = null;
-      setSectionPickPreview(null);
       return;
     }
-
-    const ix = hit.intersection;
-    // Triangle-stable face key suppresses in-triangle wobble that drove jitter.
-    const faceKey = `${ix.expressId}:${ix.meshIndex}:${ix.triangleIndex}`;
-    if (faceKey === lastFaceKey) {
-      return;
-    }
-    lastFaceKey = faceKey;
-
-    if (dwellTimer) clearTimeout(dwellTimer);
-    setSectionPickPreview(null);
-
-    // Snapshot what we need so the timer closure doesn't capture a hit object
-    // that the raycaster will mutate on the next cast.
-    const px = ix.point.x, py = ix.point.y, pz = ix.point.z;
-    const nx = ix.normal.x / nLen, ny = ix.normal.y / nLen, nz = ix.normal.z / nLen;
-
-    dwellTimer = setTimeout(() => {
-      dwellTimer = null;
-      // Camera-aware normal flip — mirrors the commit logic in `selectionHandlers.ts`.
-      const cam = renderer.getCamera().getPosition();
-      const vx = cam.x - px, vy = cam.y - py, vz = cam.z - pz;
-      const sign = (vx * nx + vy * ny + vz * nz) < 0 ? -1 : 1;
-      setSectionPickPreview({
-        normal: [sign * nx, sign * ny, sign * nz],
-        point: [px, py, pz],
-        faceKey,
-      });
-    }, 200);
+    castAt();
   };
 
   return {
     handleHover,
     cancel,
     dispose: () => {
+      disposed = true;
       unsub();
       cancel(false);
     },

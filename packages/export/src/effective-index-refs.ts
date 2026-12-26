@@ -6,9 +6,18 @@
  * Authored and source-backed reference resolution helpers for {@link EffectiveEntityIndex}.
  */
 
+import { schemaFromIdentifier } from '@ifc-lite/parser';
 import { schemaAttributeNames } from './schema-attribute-names.js';
+import { lookupEntityInfo } from './retype.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex } from './entity-iteration.js';
+
+export function writerRetypeSchema(schema: string | undefined): IfcSchemaVersion {
+  if (schema === undefined) return 'IFC4';
+  if (schema === 'IFC5') return 'IFC5';
+  return schemaFromIdentifier(schema) ?? 'IFC4';
+}
 
 /** Shared by `sourceOnly` and `OverlayIndex.hasSourceMutation` —
  *  see `EffectiveEntityIndex.hasSourceMutation` for why this needs to stay
@@ -33,10 +42,19 @@ export function hasQueuedSourceMutation(view: MutablePropertyView, id: number): 
  * source records, and the reason this cannot be shared with the source path:
  * there a reference IS a number, because the parser already resolved it.
  */
-export function authoredEntityRefs(value: IfcAttributeValue | string | undefined): number[] {
-  if (Array.isArray(value)) return value.flatMap((item) => authoredEntityRefs(item));
+export function appendAuthoredEntityRefs(value: IfcAttributeValue | string | undefined, out: number[]): void {
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) appendAuthoredEntityRefs(value[i], out);
+    return;
+  }
   const id = authoredSingleRef(value);
-  return id === undefined ? [] : [id];
+  if (id !== undefined) out.push(id);
+}
+
+export function authoredEntityRefs(value: IfcAttributeValue | string | undefined): number[] {
+  const out: number[] = [];
+  appendAuthoredEntityRefs(value, out);
+  return out;
 }
 
 // An aggregate is never a scalar reference, even when it has just one member.
@@ -72,17 +90,41 @@ export function groupsFromAttributeValues(
 }
 
 /**
+ * Re-lay-out a slot-indexed list across a retype by attribute name, using the
+ * writer's own schema lookup (`lookupEntityInfo` / `retypeArgTokens`): known
+ * zero-attribute classes like `IfcVertex` resolve to `[]` (dropping old
+ * attributes), while unknown classes keep the original slot order verbatim.
+ */
+export function retypeSlots<T>(
+  values: ReadonlyArray<T>,
+  sourceType: string,
+  newType: string,
+  schema: string | undefined,
+): Array<T | undefined> {
+  if (sourceType.toUpperCase() === newType.toUpperCase()) return values.slice();
+  const s = writerRetypeSchema(schema);
+  const sourceInfo = lookupEntityInfo(s, sourceType);
+  const targetInfo = lookupEntityInfo(s, newType);
+  if (!sourceInfo || !targetInfo) return values.slice();
+  const byName = new Map<string, T>();
+  const span = Math.min(sourceInfo.attributes.length, values.length);
+  for (let i = 0; i < span; i++) byName.set(sourceInfo.attributes[i], values[i]);
+  return targetInfo.attributes.map((name) => byName.get(name));
+}
+
+/**
  * `refGroupsOf` for a SOURCE-backed id (one with no `NewEntity` creation
  * payload) — shared by `OverlayIndex.refGroupsOf`'s source-backed branch and
  * `sourceOnly`'s wiring, since neither has a parsed attribute list of its
  * own to start from: `sourceGroups`, already parsed from the raw STEP line
  * by the caller (`reference-collector.ts`), is the only starting point
- * either has. Splices in a queued positional or named-attribute mutation at
- * the position it names. Both STEP writers apply positional edits last.
+ * either has. Re-lays out slots across a retype by attribute name, then
+ * splices in a queued positional or named-attribute mutation at the position
+ * it names. Both STEP writers apply positional edits last.
  *
  * Returns undefined — not `sourceGroups` verbatim — when `id` has no
- * mutation at all (the overwhelmingly common case for an `IFCREL*` entity),
- * so a caller with no override to apply keeps using its own
+ * mutation or retype at all (the overwhelmingly common case for an `IFCREL*`
+ * entity), so a caller with no override to apply keeps using its own
  * already-computed answer instead of paying for a copy that changes nothing.
  */
 export function sourceBackedRefGroups(
@@ -100,12 +142,15 @@ export function sourceBackedRefGroups(
   const attributeMutations = typeof view.getAttributeMutationsForEntity === 'function'
     ? view.getAttributeMutationsForEntity(id)
     : [];
-  if ((!positional || positional.size === 0) && attributeMutations.length === 0) return undefined;
+  const retype = retypes.get(id);
+  if ((!positional || positional.size === 0) && attributeMutations.length === 0 && !retype) return undefined;
 
   const record = base.get(id);
-  const effective: Array<number | readonly number[] | undefined> = sourceGroups.slice();
+  const effective: Array<number | readonly number[] | undefined> = retype && record
+    ? retypeSlots(sourceGroups, record.type, retype.newType, schema)
+    : sourceGroups.slice();
   if (attributeMutations.length > 0 && record) {
-    const effectiveType = retypes.get(id)?.newType ?? record.type;
+    const effectiveType = retype?.newType ?? record.type;
     const names = schemaAttributeNames(effectiveType, schema);
     for (const { name, value } of attributeMutations) {
       const index = names.indexOf(name);
@@ -121,7 +166,15 @@ export function sourceBackedRefGroups(
 }
 
 /** The value an edit or the creation payload gives one attribute, with the STEP
- * writer's precedence, or undefined when the source row still decides. */
+ * writer's precedence, or undefined when the source row still decides.
+ *
+ * When `matchWriterRetype` is true, a retype between two known schema classes
+ * carries over only attributes with the same name (matching `retypeArgTokens`
+ * writing `$` for unmapped attributes, including zero-attribute classes like
+ * `IfcVertex`); unknown layouts preserve positional values. Left off by default
+ * for `host-feature-visibility.ts`, whose tests (`overlay-effective-model.test.ts`
+ * and `visible-only-dangling-refs.test.ts`) pin positional fallback on
+ * `IfcRelAggregates` retyped to `IfcRelVoidsElement`. */
 function authoredAttribute(
   view: MutablePropertyView,
   id: number,
@@ -129,6 +182,8 @@ function authoredAttribute(
   attrName: string,
   created: readonly IfcAttributeValue[] | undefined,
   schema: string | undefined,
+  createdType?: string,
+  matchWriterRetype?: boolean,
 ): { value: IfcAttributeValue | string | undefined } | undefined {
   const slot = schemaAttributeNames(type, schema).indexOf(attrName);
   if (slot < 0) return { value: undefined };
@@ -136,7 +191,18 @@ function authoredAttribute(
   if (positional?.has(slot)) return { value: positional.get(slot) };
   const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
   if (named) return { value: named.value };
-  return created ? { value: created[slot] } : undefined;
+  if (!created) return undefined;
+  if (createdType && createdType.toUpperCase() !== type.toUpperCase()) {
+    const s = writerRetypeSchema(schema);
+    const sourceInfo = lookupEntityInfo(s, createdType);
+    const targetInfo = lookupEntityInfo(s, type);
+    if (sourceInfo && targetInfo) {
+      const sourceSlot = sourceInfo.attributes.indexOf(attrName);
+      if (sourceSlot >= 0) return { value: created[sourceSlot] };
+      if (matchWriterRetype) return { value: undefined };
+    }
+  }
+  return { value: created[slot] };
 }
 
 /** A single reference on either a created row or a source row. A cleared
@@ -146,12 +212,14 @@ export function effectiveSingleRef(
   id: number,
   type: string | undefined,
   attrName: string,
-  sourceRef?: number,
-  created?: readonly IfcAttributeValue[],
-  schema?: string,
+  sourceRef: number | undefined,
+  created: readonly IfcAttributeValue[] | undefined,
+  schema: string | undefined,
+  createdType?: string,
+  matchWriterRetype?: boolean,
 ): number | undefined {
   if (!type) return undefined;
-  const authored = authoredAttribute(view, id, type, attrName, created, schema);
+  const authored = authoredAttribute(view, id, type, attrName, created, schema, createdType, matchWriterRetype);
   return authored ? authoredSingleRef(authored.value) : sourceRef;
 }
 
@@ -162,12 +230,14 @@ export function effectiveListRefs(
   id: number,
   type: string | undefined,
   attrName: string,
-  sourceRefs: readonly number[] = [],
-  created?: readonly IfcAttributeValue[],
-  schema?: string,
+  sourceRefs: readonly number[] | undefined,
+  created: readonly IfcAttributeValue[] | undefined,
+  schema: string | undefined,
+  createdType?: string,
+  matchWriterRetype?: boolean,
 ): readonly number[] {
   if (!type) return [];
-  const authored = authoredAttribute(view, id, type, attrName, created, schema);
-  if (!authored) return sourceRefs;
+  const authored = authoredAttribute(view, id, type, attrName, created, schema, createdType, matchWriterRetype);
+  if (!authored) return sourceRefs ?? [];
   return Array.isArray(authored.value) ? authoredEntityRefs(authored.value) : [];
 }

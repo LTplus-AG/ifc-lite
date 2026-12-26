@@ -13,7 +13,7 @@
  * `applyFederationOffsetToMesh` exactly as the loader does for an added file.
  * Dependency-injected so it can run against a real document without a socket.
  */
-import type { BlobStore, CollabSession, LocalPlacement, ModelSlot, ModelSlotRef } from '@ifc-lite/collab';
+import type { BlobStore, CollabSession, DeclaredQuantity, LocalPlacement, ModelSlot, ModelSlotRef } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store';
@@ -34,6 +34,7 @@ import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry }
 import type { ParsedRoomStepSource } from './room-step-source';
 import { applyRoomSpatialContext } from './room-spatial-context';
 import { applyRoomUnits } from './room-units';
+import { applyRoomQuantityTypes } from './room-quantity-types';
 import { attachRoomStepSource } from './room-step-attach';
 import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
@@ -44,7 +45,7 @@ import { createRoomFollower } from './room-follow';
 import { snapshotForRecipient } from './room-property-snapshot';
 /** The slice of the collab runtime the reconstruct needs. */
 export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
-  'snapshotToIfcx' | 'readableSnapshot' | 'withOlderAttributeEdits' | 'listModelSlots' | 'getEntity' | 'entityToJSON'>;
+  'snapshotToIfcx' | 'readableSnapshot' | 'withOlderAttributeEdits' | 'listModelSlots' | 'listDeclaredQuantities' | 'getEntity' | 'entityToJSON'>;
 /** The store actions and reads the reconstruct goes through (a narrow view of `ViewerState`). */
 export type RoomReconstructState = Pick<
   ViewerState,
@@ -165,6 +166,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
             baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
             pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
             structuredForPath,
+            declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
             sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
           },
           live,
@@ -183,7 +185,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   };
 
   /** One slot: snapshot → parse → register/refresh the model, then geometry and placements. False once the room is left. */
-  const reconstructSlot = async (slot: ModelSlot, name: string, count: string): Promise<boolean> => {
+  const reconstructSlot = async (slot: ModelSlot, name: string, count: string, declared: readonly DeclaredQuantity[]): Promise<boolean> => {
     const modelId = roomModelIdFor(roomId, slot.slotId);
     let state = slots.get(modelId);
     if (!state) slots.set(modelId, state = { modelId, created: false, ids: new RoomEntityIds(), meshCount: 0 });
@@ -216,6 +218,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     }
     applyRoomSpatialContext(payload, slot, deps.notify);
     applyRoomUnits(payload.dataStore, slot);
+    applyRoomQuantityTypes(payload.dataStore, payload.pathToId, declared);
     registerStoreSlot(payload.dataStore, slot);
 
     const firstBuild = !state.created;
@@ -342,8 +345,10 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     const listed = collab.listModelSlots(session.doc);
     publishRoomModels(listed);
     const geomCount = session.doc.getMap('geometry').size, count = geometryCount(geomApi, session.doc);
+    // Read once for all models. A quantity that changes from here on makes the room build again.
+    const declared = collab.listDeclaredQuantities(session.doc);
     for (const slot of listed) {
-      if (!await reconstructSlot(slot, roomModelNameFor(listed, slot.slotId), count)) return;
+      if (!await reconstructSlot(slot, roomModelNameFor(listed, slot.slotId), count, declared)) return;
     }
     if (!live()) return;
     dropReplacedMeshes(geomCache, [...slots.values()].flatMap((state) => state.drawn ?? []));

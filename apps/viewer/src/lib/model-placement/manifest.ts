@@ -1,7 +1,9 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { finiteTranslation, assertRenderableTranslation, type Translation } from './translation.js';
+import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { renderFrameWorldOffset } from '@ifc-lite/geometry/world-frame';
+import { addTranslation, equalTranslation, finiteTranslation, assertRenderableTranslation, subtractTranslation, type Translation } from './translation.js';
 import { finiteRotation, normalizeAngle, ZERO_ROTATION, type ModelRotation } from './rotation.js';
 import type { ModelPlacement } from './state.js';
 
@@ -13,7 +15,19 @@ export interface PlacementManifestEntry {
    * record for an unrotated model. Absent reads as "no rotation" — such a
    * record must load, not be rejected and not be discarded. */
   rotation?: ModelRotation;
+  /**
+   * Where the pivot is measured from: the offset of the render frame the model stood in ({@link pivotFrameOffset}).
+   * The same source can stand in another frame the next time it is opened, by the order of opening and by what it holds
+   * (#14889). Written with a rotation only, and not when it is not known (`ModelPlacement.frameUnknown`). Absent in every
+   * record of an earlier viewer, and such a viewer ignores it.
+   */
+  pivotOffset?: Translation;
   locked: boolean;
+}
+/** What is read of a loaded model to save its placement or to find it again. */
+export interface PlacementSource {
+  sourceContentHash?: string;
+  geometryResult?: { coordinateInfo?: CoordinateInfo } | null;
 }
 export interface PlacementManifest {
   version: 1;
@@ -30,8 +44,19 @@ function shortString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 4096;
 }
 
-/** Validate the entire document before applying any member of an imported group. */
-export function parsePlacementManifest(text: string): PlacementManifest {
+/** The offset of the render frame `model` stands in, in workspace axes and metres; `undefined` while it has no geometry. */
+export function pivotFrameOffset(model: PlacementSource | undefined): Translation | undefined {
+  if (!model?.geometryResult) return undefined;
+  const { x, y, z } = renderFrameWorldOffset(model.geometryResult.coordinateInfo);
+  return [x, y, z];
+}
+
+/**
+ * Validate the entire document before applying any member of an imported group. `stored` reads what a viewer saved for
+ * itself: two entries may have the same id there, when a model was refreshed from a changed file (#14889). They are told
+ * apart by their contents. In a file the id says which model is meant.
+ */
+export function parsePlacementManifest(text: string, stored = false): PlacementManifest {
   if (text.length > 2_000_000) throw new Error('Placement manifest exceeds 2 MB.');
   const value: unknown = JSON.parse(text);
   if (!record(value) || value.version !== 1 || value.units !== 'm' || value.axes !== 'engineering-z-up' ||
@@ -42,7 +67,7 @@ export function parsePlacementManifest(text: string): PlacementManifest {
   const models: PlacementManifestEntry[] = value.models.map((entry: unknown) => {
     if (!record(entry) || !shortString(entry.instanceId) ||
       !(entry.sourceContentHash === null || shortString(entry.sourceContentHash)) ||
-      !finiteTranslation(entry.translation) || typeof entry.locked !== 'boolean' || seen.has(entry.instanceId)) {
+      !finiteTranslation(entry.translation) || typeof entry.locked !== 'boolean' || (!stored && seen.has(entry.instanceId))) {
       throw new Error('Invalid or duplicate model placement entry.');
     }
     // Absent is the pre-rotation shape and reads as no rotation. PRESENT and
@@ -51,19 +76,23 @@ export function parsePlacementManifest(text: string): PlacementManifest {
     if (entry.rotation !== undefined && !finiteRotation(entry.rotation)) {
       throw new Error('Invalid model rotation entry.');
     }
+    if (entry.pivotOffset !== undefined && !finiteTranslation(entry.pivotOffset)) {
+      throw new Error('Invalid model rotation pivot offset.');
+    }
     assertRenderableTranslation(entry.translation);
     const rotation: ModelRotation = entry.rotation
       ? { angle: normalizeAngle(entry.rotation.angle), pivot: [...entry.rotation.pivot] } : ZERO_ROTATION;
     assertRenderableTranslation(rotation.pivot);
     seen.add(entry.instanceId);
     return { instanceId: entry.instanceId, sourceContentHash: entry.sourceContentHash,
-      translation: [...entry.translation], rotation, locked: entry.locked };
+      translation: [...entry.translation], rotation, locked: entry.locked,
+      ...(entry.pivotOffset ? { pivotOffset: [...entry.pivotOffset] as const } : {}) };
   });
   return { version: 1, units: 'm', axes: 'engineering-z-up', frameKey: value.frameKey, models };
 }
 
 export function makePlacementManifest(
-  models: ReadonlyMap<string, { sourceContentHash?: string }>, placements: ReadonlyMap<string, ModelPlacement>, frameKey: string,
+  models: ReadonlyMap<string, PlacementSource>, placements: ReadonlyMap<string, ModelPlacement>, frameKey: string,
 ): PlacementManifest {
   return { version: 1, units: 'm', axes: 'engineering-z-up', frameKey,
     models: [...models].map(([instanceId, model]) => ({ instanceId, sourceContentHash: model.sourceContentHash ?? null,
@@ -71,7 +100,17 @@ export function makePlacementManifest(
       // Written only when there is a heading to write, so an unrotated
       // workspace produces byte-identical manifests to before this existed.
       rotation: placements.get(instanceId)?.rotation?.angle ? placements.get(instanceId)?.rotation : undefined,
+      pivotOffset: placements.get(instanceId)?.rotation?.angle && !placements.get(instanceId)?.frameUnknown ? pivotFrameOffset(model) : undefined,
       locked: placements.get(instanceId)?.locked ?? false })) };
+}
+
+/** The point `entry` turns about, measured from where `model` stands now. Throws when it could not be drawn. */
+export function pivotFrom(entry: PlacementManifestEntry, model: PlacementSource | undefined): Translation {
+  const { angle, pivot } = entry.rotation ?? ZERO_ROTATION, now = pivotFrameOffset(model), saved = entry.pivotOffset;
+  if (angle === 0 || !now || !saved || equalTranslation(saved, now)) return pivot;
+  const moved = addTranslation(pivot, subtractTranslation(saved, now));
+  assertRenderableTranslation(moved);
+  return moved;
 }
 
 /** Unambiguous fingerprint matching only. Duplicate sources need explicit instance
@@ -80,7 +119,7 @@ export class PlacementManifestTargetError extends Error {
   constructor(readonly reason: 'unknown-target' | 'wrong-target' | 'conflict' | 'rotation', message: string) { super(message); }
 }
 export function resolvePlacementManifest(
-  manifest: PlacementManifest, loaded: ReadonlyMap<string, { sourceContentHash?: string }>, frameKey: string,
+  manifest: PlacementManifest, loaded: ReadonlyMap<string, PlacementSource>, frameKey: string,
   bindings: ReadonlyMap<string, string> = new Map(),
 ): Map<string, ModelPlacement> {
   if (manifest.frameKey !== frameKey) throw new PlacementManifestTargetError('wrong-target', 'The placement coordinate frame differs from this workspace.');
@@ -100,8 +139,9 @@ export function resolvePlacementManifest(
     }
     if (result.has(id)) throw new PlacementManifestTargetError('conflict', 'Two saved placements cannot target the same model instance.');
     const rotation = entry.rotation ?? ZERO_ROTATION;
+    const pivot = pivotFrom(entry, model);
     result.set(id, { translation: [...entry.translation],
-      rotation: { angle: rotation.angle, pivot: [...rotation.pivot] }, locked: entry.locked });
+      rotation: { angle: rotation.angle, pivot: [...pivot] }, locked: entry.locked });
   }
   return result;
 }

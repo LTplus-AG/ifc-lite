@@ -28,3 +28,6 @@
  * a real Rust-produced file.
  */
 export const IFCX_VERSION = 'ifcx_alpha';
+
+/** The property set that shows the stored input values of a parametric IFCX object (ifcx-param IFC export mapping). */
+export const PARAMETER_VALUES_SET = 'IfcxParam_Values';

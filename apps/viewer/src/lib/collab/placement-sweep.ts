@@ -173,21 +173,14 @@ export function collectPlacementDrift(
 export function clearPendingPlacementQueues(
   state: Partial<{
     dropPendingElementMoves: (ids: Iterable<number>) => void;
-    pendingMeshRotations: Map<number, { angle: number; pivot: [number, number, number] }> | null;
-    clearPendingMeshRotations: () => void;
-    setPendingMeshRotations: (updates: Map<number, { angle: number; pivot: [number, number, number] }>) => void;
+    dropPendingMeshRotations: (ids: Iterable<number>) => void;
   }>,
   entityIds: Iterable<number>,
 ): void {
   const ids = [...entityIds];
   if (ids.length === 0) return;
   state.dropPendingElementMoves?.(ids);
-  if (!state.pendingMeshRotations?.size) return;
-  const drop = new Set(ids);
-  if (![...state.pendingMeshRotations.keys()].some((id) => drop.has(id))) return;
-  const rest = new Map([...state.pendingMeshRotations].filter(([id]) => !drop.has(id)));
-  state.clearPendingMeshRotations?.();
-  if (rest.size > 0) state.setPendingMeshRotations?.(rest);
+  state.dropPendingMeshRotations?.(ids);
 }
 
 /**

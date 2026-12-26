@@ -45,7 +45,8 @@ export function planCutLinework(polygons: readonly PlanCutPolygon[], lines: read
     segments.push([line.a, line.b]);
     segmentEntities.push(state.resolveGlobalIdFromModels(line.entityId) ?? undefined);
   }
-  return { segments, segmentEntities, midpoints: true };
+  // A redrawn plan supplies fresh coordinates and a fresh segment array.
+  return { segments, segmentEntities, midpoints: true, stableSegments: true };
 }
 
 export function createPlanCutSource(linework: () => Linework): SnapSource {

@@ -12,6 +12,8 @@ import { journalToExport, markRestored, replayRecorded, type Replaying, restoreS
 import { renamePropertyOnOwners } from './rename-owners.js';
 import { resolvePropertyPath } from './rename-property.js';
 import { restorePropertyRow } from './property-replay.js';
+import { countOverlayRestores, overlayRestoreCount, returnToOverlayRestoreCount } from './overlay-restores.js';
+import { assertSynchronousEdit } from './synchronous-edit.js';
 import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
@@ -19,8 +21,8 @@ import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, 
 import { normalizeExtractedSets, predefinedSetRefusal, type PropertyExtractor, type QuantityExtractor, type QuantityBaseRevision } from './base-property-sets.js';
 import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-values-set.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
-import type { IfcAttributeValue, PropertyValue, PropertyMutation, PropertyPath, EntityTypeMutation, Mutation, NewEntity, EffectiveChange, SetOverlaySnapshot } from './types.js';
-import { propertyKey, quantityKey, attributeKey, generateMutationId } from './types.js';
+import { overlayRowKey } from './overlay-row-key.js';
+import { attributeKey, generateMutationId, type IfcAttributeValue, type PropertyValue, type PropertyMutation, type PropertyPath, type EntityTypeMutation, type Mutation, type NewEntity, type EffectiveChange, type SetOverlaySnapshot } from './types.js';
 import { EffectiveDetaches, predefinedNames, withPredefined, type ListedSets, type PredefinedSetLookup } from './effective-detaches.js';
 import { changesForEntity, editedIds, writeGroupsWithoutDetaches } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
@@ -104,22 +106,17 @@ export class MutablePropertyView extends MutableOverlayState {
 
   /** Prepare an overlay publication without changing live IFC state (#4243). For most callers it is a `trial`. */
   prepareAtomic<T>(edit: (draft: MutablePropertyView) => T, purpose: DraftPurpose = 'trial'): { result: T; validate(): void; commit(): void; rollback(): void } {
-    const original = this.copyOverlayState();
+    const original = this.copyOverlayState(), restoresBefore = overlayRestoreCount(this);
     const draft = this.snapshotForInspection();
     draft.configureExpressIdAllocator(() => this.expressIdFloor(), undefined, draftExpressIdLimit(this.expressIdLimit, purpose));
     const result = edit(draft);
-    if (result !== null && (typeof result === 'object' || typeof result === 'function')
-      && 'then' in result && typeof result.then === 'function') {
-      void Promise.resolve(result).catch(error => console.error('Discarded asynchronous overlay transaction failed', error));
-      throw new TypeError('Overlay transactions must be synchronous; prepare asynchronous work before editing');
-    }
-    const prepared = draft.copyOverlayState();
-    const publication = draft.copyOverlayState();
-    let committed = false;
-    let rolledBack = false;
+    assertSynchronousEdit(result);
+    const restored = overlayRestoreCount(draft);
+    const prepared = draft.copyOverlayState(), publication = draft.copyOverlayState();
+    let committed = false, rolledBack = false, restoresAfter = restoresBefore;
     const validate = () => {
       if (rolledBack) throw new Error('The prepared IFC transaction was rolled back.');
-      if (!committed && !this.matchesOverlayState(original)) throw new Error('The IFC overlay changed during a prepared transaction.');
+      if (!committed && (!this.matchesOverlayState(original) || overlayRestoreCount(this) !== restoresBefore)) throw new Error('The IFC overlay changed during a prepared transaction.');
     };
     validate();
     return {
@@ -129,12 +126,15 @@ export class MutablePropertyView extends MutableOverlayState {
         if (rolledBack) throw new Error('The prepared IFC transaction was rolled back.');
         if (committed) return;
         validate();
+        countOverlayRestores(this, restored);
+        restoresAfter = overlayRestoreCount(this);
         this.restoreOverlayState(publication);
         committed = true;
       },
       rollback: () => {
         if (!committed || rolledBack) return;
-        if (!this.matchesOverlayState(prepared)) throw new Error('The IFC overlay changed after the prepared transaction committed.');
+        if (!this.matchesOverlayState(prepared) || overlayRestoreCount(this) !== restoresAfter) throw new Error('The IFC overlay changed after the prepared transaction committed.');
+        returnToOverlayRestoreCount(this, restoresBefore);
         this.restoreOverlayState(original);
         rolledBack = true;
       },
@@ -178,7 +178,7 @@ export class MutablePropertyView extends MutableOverlayState {
   /** Undo or redo one record with the unrecorded writes of `write`: this record is marked, without comparing values (#14640).
    * Naming another record inside `write` throws. When `write` writes nothing or throws, nothing is marked; what it
    * wrote before it threw stays, so a host that can fail halfway runs this inside `runAtomic`. */
-  replayRecord<T>(record: Mutation, direction: 'undo' | 'redo', write: () => T): T { return replayRecorded(() => this.mutationHistory, () => this.overlayContext(), record, direction, write, this.replaying); }
+  replayRecord<T>(record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T): T { return replayRecorded(() => this.mutationHistory, () => this.overlayContext(), record, direction, write, this.replaying); }
   /** Every edit passes here: one that is not recorded may undo or redo a recorded one (#14640). */
   private write<T>(unrecorded: boolean, entityId: number, scope: JournalScope, edit: () => T, special?: 'forgets'): T {
     return unrecorded && this.replaying.id === null ? writeUnrecorded(() => this.overlayContext(), entityId, scope, edit, special) : edit();
@@ -198,7 +198,7 @@ export class MutablePropertyView extends MutableOverlayState {
       view => removePropertyOverlay(view.overlayContext(), entityId, psetName, propName, skipHistory)));
   }
   /** Drop the edit or deletion of a property, not recorded, so that the file's own shows again (#14668). */
-  removePropertyMutation(entityId: number, psetName: string, propName: string): void { if (this.getPropertyMutation(entityId, psetName, propName)) this.write(true, entityId, ['property', psetName, propName], () => this.deletePropertyMutation(entityId, propertyKey(entityId, psetName, propName))); }
+  removePropertyMutation(entityId: number, psetName: string, propName: string): void { if (this.getPropertyMutation(entityId, psetName, propName)) this.write(true, entityId, ['property', psetName, propName], () => this.deletePropertyMutation(entityId, overlayRowKey(entityId, psetName, propName))); }
   /** Undo or redo one record that keeps its rows, not recorded (#14640). */
   restoreRenamedRow(mutation: Mutation, side: 'before' | 'after'): void { this.write(true, mutation.entityId, ['property', mutation.psetName ?? '', mutation.propName], () => restorePropertyRow(this.overlayContext(), mutation, side)); }
   createPropertySet(
@@ -212,7 +212,7 @@ export class MutablePropertyView extends MutableOverlayState {
   private getBaseQuantitiesForEntity(entityId: number, extractor = this.quantityExtractor): QuantitySet[] {
     return attached(this.detachedSets, entityId, 'quantity', this.sourceQuantitySets(entityId, this, extractor), () => this.sourceQuantitySets(entityId, new MutablePropertyView(this.baseTable, this.modelId), extractor));
   }
-  protected override sourceQuantitySets(id: number, view: MutablePropertyView = this, extractor = this.quantityExtractor): QuantitySet[] { return extractor?.(this.resolveBaseEntityId(id), view, id) ?? []; }
+  private sourceQuantitySets(id: number, view: MutablePropertyView = this, extractor = this.quantityExtractor): QuantitySet[] { return extractor?.(this.resolveBaseEntityId(id), view, id) ?? []; }
   getQuantitiesForEntity(entityId: number, baseProvider?: (baseId: number) => QuantitySet[], includeEmptyInstances = false): QuantitySet[] {
     return readQuantitiesForEntity(this.overlayContext(), entityId, baseProvider, includeEmptyInstances);
   }
@@ -224,7 +224,7 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   /** Set a value in the unit the file states, whatever an edit named or removed. `unit.symbol` is that unit's: `null` if it cannot be read, `undefined` if this kind does not use it. In a file with another unit there, the symbol is written; `null`, or a symbol that would not have the size `unit.siScale`, throws (#14755). */
   setQuantityInFileUnit(entityId: number, qsetName: string, quantName: string, value: number, qType: QuantityType, unit: RecordedUnit, skipHistory: boolean = false): Mutation { return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => writeQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, value, qType, unit, skipHistory)); }
-  deleteQuantity(entityId: number, qsetName: string, quantName: string, skipHistory: boolean = false): Mutation | null { return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => deleteQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, skipHistory)); }
+  deleteQuantity(entityId: number, qsetName: string, quantName: string, skipHistory: boolean = false, markDeleted = false): Mutation | null { return this.write(skipHistory, entityId, ['quantity', qsetName, quantName], () => deleteQuantityOverlay(this.overlayContext(), entityId, qsetName, quantName, skipHistory, markDeleted)); }
   deleteQuantitySet(entityId: number, qsetName: string, options?: { globalId?: string }): Mutation {
     return options === undefined ? deleteQuantitySetOverlayOp(this.overlayContext(), entityId, qsetName)
       : detachSet(this.overlayContext(), entityId, 'quantity', qsetName, options.globalId);
@@ -311,7 +311,7 @@ export class MutablePropertyView extends MutableOverlayState {
   getMutationCount(): number { return this.mutationHistory.length; }
   getMutationsForEntity(entityId: number): Mutation[] { return liveJournal(historyForEntity(this.mutationHistory, entityId), this.detachedSets); }
   getPropertyMutation(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined {
-    return readPropertyMutation(this.propertyMutations, this.propertyTargets, entityId, psetName, propName);
+    return readPropertyMutation(this.propertyMutations, entityId, psetName, propName);
   }
   hasChanges(entityId?: number): boolean {
     return entityId === undefined ? this.hasPendingChanges() : hasEntityOverlayChanges({ ...this.overlayContext(), detachedSets: this.effectiveDetaches(entityId) }, entityId);
@@ -337,11 +337,7 @@ export class MutablePropertyView extends MutableOverlayState {
       applyMutationsBatch(draft, mutations,
         entityId => draft.newEntities.has(entityId),
         (entityId, qsetName) => draft.deletedQsets.add(`${entityId}:${qsetName}`),
-        (mutation, qsetName, quantName, retainHistory) => {
-          const record: Mutation = { ...mutation }, before = draft.captureSetOverlay('quantity', mutation.entityId, qsetName);
-          draft.setQuantityMutation(mutation.entityId, quantityKey(mutation.entityId, qsetName, quantName), { operation: 'DELETE' }, [qsetName, quantName]);
-          if (retainHistory) { draft.stampSetOverlay(record, before); draft.mutationHistory.push(record); } // undo needs this view's set, not the sender's
-        },
+        (mutation, qsetName, quantName, retainHistory) => draft.replayQuantityDeletion(mutation, qsetName, quantName, retainHistory),
         // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
         (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
       );
@@ -375,7 +371,7 @@ export class MutablePropertyView extends MutableOverlayState {
       resolveBaseEntityId: id => this.resolveBaseEntityId(id),
       getBasePropertiesForEntity: id => this.getBasePropertiesForEntity(id),
       getBaseQuantitiesForEntity: id => this.getBaseQuantitiesForEntity(id),
-      sourceQuantitySets: id => this.sourceQuantitySets(id), hasQuantityBase: () => this.quantityExtractor !== null,
+      sourceQuantitySets: id => this.sourceQuantitySets(id), hasPropertyBase: () => this.hasPropertyBase(), hasQuantityBase: () => this.quantityExtractor !== null,
       refuseParameterValues: (id, name, action) => refuseDerivedParameterValues(name, action,
         name === PARAMETER_VALUES_SET ? this.getBasePropertiesForEntity(id) : []),
       sourcePropertySets: id => this.sourcePropertySets(id), listedInFile: id => this.listedSets(id, true),

@@ -9,6 +9,7 @@
 import { schemaFromIdentifier } from '@ifc-lite/parser';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import { lookupEntityInfo } from './retype.js';
+import { isTypeClass, namedTypeOwnedPsetIds } from './type-owned-psets.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex } from './entity-iteration.js';
@@ -63,6 +64,16 @@ function authoredSingleRef(value: IfcAttributeValue | string | undefined): numbe
   // Every spelling the writer takes for a reference: `#0007` is record 7 (#14967).
   const id = Number(/^#(\d+)$/.exec(value.trim())?.[1]);
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+/**
+ * Match the writer's named HasPropertySets list without interpreting
+ * list-looking text in other attributes as entity references.
+ */
+export function namedAttributeReferenceValue(type: string, name: string, value: string): IfcAttributeValue {
+  if (name !== 'HasPropertySets' || !isTypeClass(type.toUpperCase())) return value;
+  const ids = namedTypeOwnedPsetIds(value);
+  return ids === null ? value : ids.map(id => `#${id}`);
 }
 
 /** One authored attribute's contribution to `refGroupsOf`'s grouped shape: a
@@ -154,7 +165,7 @@ export function sourceBackedRefGroups(
     const names = schemaAttributeNames(effectiveType, schema);
     for (const { name, value } of attributeMutations) {
       const index = names.indexOf(name);
-      if (index >= 0) effective[index] = groupFromAttributeValue(value);
+      if (index >= 0) effective[index] = groupFromAttributeValue(namedAttributeReferenceValue(effectiveType, name, value));
     }
   }
   if (positional) {
@@ -190,7 +201,7 @@ function authoredAttribute(
   const positional = view.getPositionalMutationsForEntity?.(id);
   if (positional?.has(slot)) return { value: positional.get(slot) };
   const named = view.getAttributeMutationsForEntity?.(id)?.find(edit => edit.name === attrName);
-  if (named) return { value: named.value };
+  if (named) return { value: namedAttributeReferenceValue(type, named.name, named.value) };
   if (!created) return undefined;
   if (createdType && createdType.toUpperCase() !== type.toUpperCase()) {
     const s = writerRetypeSchema(schema);

@@ -22,6 +22,7 @@ import {
   hasQueuedSourceMutation,
   effectiveListRefs,
   effectiveSingleRef,
+  namedAttributeReferenceValue,
   retypeSlots,
   sourceBackedRefGroups,
 } from './effective-index-refs.js';
@@ -127,8 +128,9 @@ export class OverlayIndex implements EffectiveEntityIndex {
       if (positional) for (const value of positional.values()) appendAuthoredEntityRefs(value, out);
     }
     if (typeof this.view.getAttributeMutationsForEntity === 'function') {
-      for (const { value } of this.view.getAttributeMutationsForEntity(id)) {
-        appendAuthoredEntityRefs(value, out);
+      const type = this.retypes.get(id)?.newType ?? entity.type;
+      for (const { name, value } of this.view.getAttributeMutationsForEntity(id)) {
+        appendAuthoredEntityRefs(namedAttributeReferenceValue(type, name, value), out);
       }
     }
     this.cachedRefs.set(id, out);
@@ -174,7 +176,7 @@ export class OverlayIndex implements EffectiveEntityIndex {
         const names = schemaAttributeNames(effectiveType, this.schema);
         for (const { name, value } of named) {
           const index = names.indexOf(name);
-          if (index >= 0) effective[index] = value;
+          if (index >= 0) effective[index] = namedAttributeReferenceValue(effectiveType, name, value);
         }
       }
 

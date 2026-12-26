@@ -72,6 +72,7 @@ pub(crate) struct Overlay {
     pub(crate) new_psets: HashMap<u32, Vec<PSet>>,
     pub(crate) deleted_psets: HashSet<(u32, String)>,
     pub(crate) deleted_empty_psets: HashMap<u32, HashSet<u32>>,
+    pub(crate) empty_only_pset_deletions: HashSet<(u32, String)>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
     pub(crate) new_qsets: HashMap<u32, Vec<QSet>>,
@@ -322,11 +323,20 @@ impl Overlay {
             }
         }
         let empty_sets = base.empty_source_psets(self, e, set);
+        let base_sets: Vec<_> = base.psets(self, e).into_iter().filter(|pset| pset.name == set).collect();
+        let name_key = (e, set.to_string());
+        if !empty_sets.is_empty() && base_sets.is_empty() {
+            self.empty_only_pset_deletions.insert(name_key.clone());
+        } else {
+            self.empty_only_pset_deletions.remove(&name_key);
+        }
         if !empty_sets.is_empty() {
             self.deleted_empty_psets.entry(e).or_default().extend(empty_sets);
         }
-        for pset in base.psets(self, e).into_iter().filter(|pset| pset.name == set) {
-            self.deleted_psets.insert((e, set.to_string()));
+        if !base_sets.is_empty() {
+            self.deleted_psets.insert(name_key);
+        }
+        for pset in base_sets {
             for p in pset.properties {
                 self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
             }

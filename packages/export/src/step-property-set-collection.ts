@@ -23,14 +23,14 @@ import { collectRenameSources, memberReuseDestination } from './step-renamed-mem
 import { liveSetMembers, refuseUnwritableMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
 import { attributeEdit } from './step-native-set-record.js';
-import { emptyPropertySetDeleted } from './step-empty-source-psets.js';
+import type { EmptyPropertySetDeletions } from './step-empty-source-psets.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
 export interface PropertyMutationGroups {
   readonly detachedSets: readonly EffectiveChange[];
   readonly renamedOwners: ReadonlySet<number>;
   readonly entityPropMutations: Map<number, Set<string>>;
-  readonly deletedPropertySets: ReadonlyMap<number, ReadonlySet<string>>;
+  readonly emptyDeletions: EmptyPropertySetDeletions;
   readonly entityQuantMutations: Map<number, Set<string>>;
   readonly relDefinesByEntity: Map<number, Array<{ relId: number; psetId: number }>>;
   /** Every effective IfcRelDefinesByProperties → its related objects and sets. */
@@ -77,7 +77,6 @@ export function collectPropertyAndQuantitySetMutations(
   const detachments = new SharedSetDetachments();
   const relDefinesByEntity = collectDetachedSets(pass, ctx, options, groups, detachments);
   const complexBudget = ComplexPropertyBudget.forInput(ctx.dataStore.source?.length ?? 0);
-  const isEmptyDeleted = groups.deletedPropertySets.size ? emptyPropertySetDeleted(ctx, mutationView.getMutations()) : undefined;
   // Collect modified property sets and find original psets to skip
   for (const [entityId, psetNames] of entityPropMutations) {
     // A deleted entity must not cause the exporter to REMOVE anything.
@@ -133,23 +132,24 @@ export function collectPropertyAndQuantitySetMutations(
         pass.modifications.recordWithheld(entityId, 'property-set');
       }
     };
+    const deletedEmptyIds = groups.emptyDeletions.ids.get(entityId);
     const collect = (setId: number, relId?: number) => {
+      if (deletedEmptyIds?.has(setId)) {
+        detach(setId, relId);
+        if (relId === undefined) removedEmptyTypeIds.add(setId);
+        return;
+      }
       const name = getPropertySetName(ctx, setId);
       if (!name) return;
       if (relId !== undefined) relDefinedPsetNames.add(name);
-      if (!psetNames.has(name) && !groups.deletedPropertySets.has(entityId)) return;
+      if (!psetNames.has(name)) return;
       const empty = attributeEdit(mutationView, setId, 4, 'HasProperties') === undefined && hasEmptySourceMembers(ctx, setId, 'IFCPROPERTYSET');
-      if (empty && isEmptyDeleted?.(entityId, setId)) {
+      if (empty) {
+        emptyOffers.push([name, setId, relId]);
+      } else {
+        sourceSetOffers.push([name, setId, relId]);
         detach(setId, relId);
-        if (relId === undefined) removedEmptyTypeIds.add(setId);
-      } else if (psetNames.has(name)) {
-        if (empty) {
-          emptyOffers.push([name, setId, relId]);
-        } else {
-          sourceSetOffers.push([name, setId, relId]);
-          detach(setId, relId);
-          if (relId === undefined) typeOwnedAffected.add(name);
-        }
+        if (relId === undefined) typeOwnedAffected.add(name);
       }
     };
     for (const { relId, psetId } of relDefinesByEntity.get(entityId) ?? []) collect(psetId, relId);

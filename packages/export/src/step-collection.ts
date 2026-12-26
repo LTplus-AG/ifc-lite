@@ -36,6 +36,7 @@ import { collectGeoreferencingEntities } from './georef-closure.js';
 import { getSubsetEntityIds } from './subset-roots.js';
 import { buildRelDefinesByPropertiesIndex } from './step-property-set-index.js';
 import { collectPropertyAndQuantitySetMutations } from './step-property-set-collection.js';
+import { emptyPropertySetDeletions } from './step-empty-source-psets.js';
 import { nominateViewBaseQuantitySets } from './step-derived-quantities.js';
 import { type PropertySetContext } from './step-property-set-readers.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
@@ -138,7 +139,6 @@ export function collectModifications(
     const renamedOwners = new Set<number>();
     const entityPropMutations = new Map<number, Set<string>>();
     const entityQuantMutations = new Map<number, Set<string>>();
-    const deletedPropertySets = new Map<number, Set<string>>();
     const effectiveChanges = mutationView.getEffectiveChanges?.() ?? [];
     const changedSets = new Set(effectiveChanges.filter(change => change.setName !== undefined && change.setGlobalId === undefined)
       .map(change => setKey(change.kind === 'quantity' || change.kind.startsWith('qset-'), change.entityId, change.setName!)));
@@ -157,14 +157,6 @@ export function collectModifications(
       // The journal keeps an undone edit. Its set stays as the file has it, unless the overlay still changes it (#15105).
       if (mutation.undone && !changedSets.has(setKey(isQuantity, mutation.entityId, mutation.psetName))
         && !isLiveSet(isQuantity, mutation.entityId, mutation.psetName)) continue;
-      if (!mutation.undone && mutation.type === 'DELETE_PROPERTY_SET') {
-        addSetTarget(deletedPropertySets, mutation.entityId, mutation.psetName);
-        if (mutation.setOverlay?.after.masked === false
-          && !mutationView.isPropertySetDeleted?.(mutation.entityId, mutation.psetName)) {
-          if (!entityPropMutations.has(mutation.entityId)) entityPropMutations.set(mutation.entityId, new Set());
-          continue;
-        }
-      }
       if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
 
       const targetMap = isQuantity ? entityQuantMutations : entityPropMutations;
@@ -173,6 +165,12 @@ export function collectModifications(
         targetMap.set(mutation.entityId, new Set());
       }
       targetMap.get(mutation.entityId)!.add(mutation.psetName);
+    }
+    const emptyDeletions = emptyPropertySetDeletions(ctx.propertySetContext(), mutations);
+    for (const [id, names] of emptyDeletions.emptyOnly) {
+      for (const name of names) {
+        if (!changedSets.has(setKey(false, id, name)) && !isLiveSet(false, id, name)) entityPropMutations.get(id)?.delete(name);
+      }
     }
     const detachedSets: EffectiveChange[] = [];
     collectEffectiveSetChanges(mutationView, effectiveChanges, entityPropMutations, renamedOwners, detachedSets);
@@ -200,7 +198,7 @@ export function collectModifications(
     collectPropertyAndQuantitySetMutations(
       pass,
       options,
-      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets, deletedPropertySets },
+      { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets, emptyDeletions },
       ctx.propertySetContext(),
     );
 

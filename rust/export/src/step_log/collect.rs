@@ -116,7 +116,8 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             pass.ledger.nominate(entity, Kind::PropertySet);
         }
         names.retain(|name| {
-            pass.overlay.deleted_psets.contains(&(entity, name.clone()))
+            !pass.overlay.empty_only_pset_deletions.contains(&(entity, name.clone()))
+                || pass.overlay.deleted_psets.contains(&(entity, name.clone()))
                 || pass.overlay.prop_keys.get(&entity).is_some_and(|keys| keys.iter().any(|(set, _)| set == name))
                 || pass.overlay.new_psets.get(&entity).is_some_and(|sets| sets.iter().any(|set| &set.name == name))
         });

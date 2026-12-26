@@ -50,9 +50,15 @@ pub(super) fn resolve_quantity_unit(
     if let Some((measure, unit_type)) = quantity_measure(kind) {
         return match project_units.unit_for_measure(measure) {
             Some(resolved) => {
-                let source = if project_units.resolved_for_unit_type(unit_type).is_some() {
+                let derived_from_length = matches!(unit_type, "AREAUNIT" | "VOLUMEUNIT")
+                    && project_units.resolved_for_unit_type("LENGTHUNIT").is_some();
+                let source = if project_units.resolved_for_unit_type(unit_type).is_some()
+                    || derived_from_length
+                {
                     "project"
-                } else { "si_default" };
+                } else {
+                    "si_default"
+                };
                 (Some(display_unit(resolved, source, None, Some(unit_type.into()))), None)
             }
             None => (None, Some(format!("unresolved project unit for {kind}"))),
@@ -80,4 +86,52 @@ pub(super) fn same_physical_value(a: &AuthoredQuantity, b: &AuthoredQuantity) ->
     let b_si = b.value * b_unit.si_scale;
     a_si.is_finite() && b_si.is_finite() &&
         (a_si - b_si).abs() <= 1e-12 + 1e-9 * a_si.abs().max(b_si.abs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MM_ONLY: &str = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0Proj00000000000000001',$,$,$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3));\n#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\nENDSEC;\nEND-ISO-10303-21;\n";
+    const NO_UNITS: &str = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0Proj00000000000000001',$,$,$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n";
+
+    #[test]
+    fn omitted_area_and_volume_following_length_report_project_source() {
+        let mut decoder = EntityDecoder::new(MM_ONLY.as_bytes());
+        let units = ProjectUnits::resolve_file(&mut decoder);
+
+        let (area, area_err) = resolve_quantity_unit(&mut decoder, &units, "IfcQuantityArea", None, false);
+        assert_eq!(area_err, None);
+        let area = area.expect("mm-only area unit resolves");
+        assert_eq!(area.symbol, "mm²");
+        assert!((area.si_scale - 1e-6).abs() < 1e-18);
+        assert_eq!(area.source, "project");
+
+        let (vol, vol_err) = resolve_quantity_unit(&mut decoder, &units, "IfcQuantityVolume", None, false);
+        assert_eq!(vol_err, None);
+        let vol = vol.expect("mm-only volume unit resolves");
+        assert_eq!(vol.symbol, "mm³");
+        assert!((vol.si_scale - 1e-9).abs() < 1e-21);
+        assert_eq!(vol.source, "project");
+    }
+
+    #[test]
+    fn omitted_area_and_volume_without_any_units_stay_si_default() {
+        let mut decoder = EntityDecoder::new(NO_UNITS.as_bytes());
+        let units = ProjectUnits::resolve_file(&mut decoder);
+
+        let (area, area_err) = resolve_quantity_unit(&mut decoder, &units, "IfcQuantityArea", None, false);
+        assert_eq!(area_err, None);
+        let area = area.expect("unitless area unit resolves");
+        assert_eq!(area.symbol, "m²");
+        assert!((area.si_scale - 1.0).abs() < 1e-12);
+        assert_eq!(area.source, "si_default");
+
+        let (vol, vol_err) = resolve_quantity_unit(&mut decoder, &units, "IfcQuantityVolume", None, false);
+        assert_eq!(vol_err, None);
+        let vol = vol.expect("unitless volume unit resolves");
+        assert_eq!(vol.symbol, "m³");
+        assert!((vol.si_scale - 1.0).abs() < 1e-12);
+        assert_eq!(vol.source, "si_default");
+    }
 }

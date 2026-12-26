@@ -104,9 +104,9 @@ export class Ifc5QuantityUnits {
 
   /** Whether an edit changed a unit the session measures with, or left it open. */
   private isChanged(si: SiUnit): boolean {
-    if (!this.isTouched(si)) return false;
+    if (!this.canDiffer(si)) return false;
     const before = this.units.unitOfProject(this.measuredIn, si.unitType, true), after = this.units.unitOfProject(this.measuredIn, si.unitType);
-    return after === null || before === null || ownScale(before) !== ownScale(after);
+    return after === null || before === null || before.siScale !== after.siScale;
   }
 
   /**
@@ -126,15 +126,12 @@ export class Ifc5QuantityUnits {
     // What no edit touched is as in the file, which reads some units that an edited assignment refuses.
     if (origin === 'file') return this.units.unitOf(entityId, si.unitType, scaleOfUnit, !this.canDiffer(si))?.siScale ?? null;
     if (si === LENGTH || si.lengthPower === undefined) return this.units.unitOfProject(this.measuredIn, si.unitType, !this.isTouched(si))?.siScale ?? null;
-    // A session gives an area or a volume it measured in the unit the file declares for it, else in m² or m³: never in
-    // powers of the length unit. It measures with the units of the file, so an edit of one of the two leaves the size open.
+    // A session measures areas and volumes in the first project's unit, deriving omitted ones from its length unit (#14995).
+    // An edit of either unit leaves a measured value's size open.
     if (origin === 'derived' && (this.isChanged(si) || this.isChanged(LENGTH))) return null;
-    const unit = this.units.unitOfProject(this.measuredIn, si.unitType, !this.isTouched(si));
-    return unit && (ownScale(unit) ?? 1);
+    return this.units.unitOfProject(this.measuredIn, si.unitType, !this.canDiffer(si))?.siScale ?? null;
   }
 }
 
 /** What a unit does to a number, for elements that belong to none of several projects. */
 const scaleOfUnit = ({ siScale }: ProjectUnit): number => siScale;
-/** The size of a unit the project names itself; `undefined` for one that only follows from its length unit. */
-const ownScale = ({ symbol, siScale }: ProjectUnit): number | undefined => (symbol === undefined ? undefined : siScale);

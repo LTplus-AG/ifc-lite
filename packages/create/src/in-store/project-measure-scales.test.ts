@@ -6,7 +6,9 @@ import { expect, it } from 'vitest';
 import { IfcParser, declareProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { addClassificationInStore } from './classification.js';
-import { projectMeasureScales } from './project-measure-scales.js';
+import { copyBatchInStore, copySourcesInStore } from './copy-batch.js';
+import { copyRefusal, createCopyContext, productStoreyOrigin } from './copy-product.js';
+import { projectMeasureScales, readableMeasureScale } from './project-measure-scales.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { resolveAuthoringAnchor } from './resolve-relations.js';
 import { resolveDuplicateSource } from './resolve-source.js';
@@ -37,9 +39,9 @@ function rebuilt(source: Uint8Array, known: Parameters<typeof declareProjectUnit
   return store;
 }
 
-it("writes to a shared model in its file's units, and in SI where the file declares none, as its owner does (#14923)", async () => {
+it("writes to a shared model in its file's units, derives omitted volume from length, and uses SI for omitted angles, as its owner does (#14923, #14995)", async () => {
   const owner = await new IfcParser().parseColumnar(new TextEncoder().encode(FEET).buffer as ArrayBuffer);
-  const expected = { areaUnitScale: 0.09290304, volumeUnitScale: 1, planeAngleUnitScale: 1 };
+  const expected = { areaUnitScale: 0.09290304, volumeUnitScale: 0.3048 ** 3, planeAngleUnitScale: 1 };
   expect(projectMeasureScales(owner)).toEqual(expected);
   // With and without a source of its own.
   for (const source of [new Uint8Array(1), new Uint8Array(0)]) {
@@ -106,9 +108,11 @@ it('writes no length to a shared model whose length unit is not known, and says 
   ];
   const readable = await shared(new Map([['LENGTHUNIT', foot], ['AREAUNIT', null]]));
   for (const write of writers) expect(write(readable)).toBe(0.3048);
-  // The area unit is known, which is enough for `projectMeasureScales`.
+  // The area unit is known, while an omitted volume unit cannot be derived from an unreadable length unit (#14995).
   const unreadable = await shared(new Map([['LENGTHUNIT', null], ['AREAUNIT', squareFoot]])), none = await shared(new Map());
-  expect(projectMeasureScales(unreadable).areaUnitScale).toBe(0.09290304);
+  expect(readableMeasureScale(unreadable, 'IfcAreaMeasure')).toBe(0.09290304);
+  expect(readableMeasureScale(unreadable, 'IfcVolumeMeasure')).toBeNull();
+  expect(() => projectMeasureScales(unreadable)).toThrow(/IfcVolumeMeasure/);
   for (const write of writers) {
     expect(() => write(unreadable)).toThrow(/length unit cannot be read/);
     expect(() => write(none)).toThrow(/units are not known/);
@@ -131,4 +135,45 @@ it('writes no length to any file whose length unit is declared but cannot be rea
   const foot = await open(STOREY.replace(unit, "#3=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'FOOT',$);"));
   const none = await open(STOREY.replace('((#3,#7))', '((#7))'));
   expect([foot, none].map((store) => resolveSpatialAnchor(store, 24).lengthUnitScale)).toEqual([0.3048, 1]);
+});
+
+it('copying in a file with an unreadable length unit names the length unit, while an unplaced element keeps the placement refusal (#14995)', async () => {
+  const open = (text: string) => new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
+  const unit = "#3=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'FOOT',#6);";
+  const ell = await open(STOREY.replace(unit, "#3=IFCCONTEXTDEPENDENTUNIT(#5,.LENGTHUNIT.,'ELL');"));
+  const ellEditor = new StoreEditor(ell, new MutablePropertyView(ell.properties, 'ell'));
+  const ellCtx = createCopyContext(ell, ellEditor);
+  expect(() => productStoreyOrigin(ellCtx, 25)).toThrow(/length unit cannot be read/);
+  expect(copySourcesInStore(ellCtx, [25])).toEqual({ refusal: expect.stringMatching(/length unit cannot be read/) });
+  expect(() => copyBatchInStore(ell, ellEditor, [25], [{ offset: [1, 0, 0] }])).toThrow(/length unit cannot be read/);
+
+  // Shared model whose units are unknown altogether also surfaces its unit refusal.
+  const unknownShared = await open(STOREY);
+  declareProjectUnits(unknownShared.entityIndex, new Map());
+  const sharedCtx = createCopyContext(unknownShared, new StoreEditor(unknownShared, new MutablePropertyView(unknownShared.properties, 'shared')));
+  expect(copySourcesInStore(sharedCtx, [25])).toEqual({ refusal: expect.stringMatching(/units are not known/) });
+
+  // A column on a grid crossing in an unreadable-length-unit file also reports the unit refusal, not an unreadable grid crossing.
+  const ellGrid = await open(STOREY
+    .replace(unit, "#3=IFCCONTEXTDEPENDENTUNIT(#5,.LENGTHUNIT.,'ELL');")
+    .replace('ENDSEC;\nEND-ISO', [
+      "#31=IFCGRIDAXIS('A',$,.T.);",
+      "#32=IFCGRIDAXIS('1',$,.T.);",
+      '#30=IFCVIRTUALGRIDINTERSECTION((#31,#32),(0.,0.,0.));',
+      '#33=IFCGRIDPLACEMENT(#30,$);',
+      "#34=IFCCOLUMN('0000000000000000000034',$,'GridCol',$,$,#33,$,$,$);",
+      'ENDSEC;\nEND-ISO',
+    ].join('\n')));
+  const ellGridCtx = createCopyContext(ellGrid, new StoreEditor(ellGrid, new MutablePropertyView(ellGrid.properties, 'ell-grid')));
+  expect(() => copyRefusal(ellGridCtx, 34)).toThrow(/length unit cannot be read/);
+  expect(copySourcesInStore(ellGridCtx, [34])).toEqual({ refusal: expect.stringMatching(/length unit cannot be read/) });
+
+  // An element that truly lacks a readable placement keeps today's placement refusal.
+  const unplaced = await open(STOREY.replace(
+    "#25=IFCWALL('0000000000000000000025',$,'Wall',$,$,#23,$,$,$);",
+    "#25=IFCWALL('0000000000000000000025',$,'Wall',$,$,$,$,$,$);",
+  ));
+  const unplacedCtx = createCopyContext(unplaced, new StoreEditor(unplaced, new MutablePropertyView(unplaced.properties, 'unplaced')));
+  expect(productStoreyOrigin(unplacedCtx, 25)).toBeNull();
+  expect(copySourcesInStore(unplacedCtx, [25])).toEqual({ refusal: 'The selected element has no placement to copy from' });
 });

@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { declaredProjectUnits, extractProjectUnits, measureUnitTypes, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
+import { declaredProjectUnits, extractProjectUnits, measureUnitTypes, projectUnitSiScale, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
 import { safeLengthUnitScale } from './length-unit-scale.js';
 
 export interface ProjectMeasureScales {
@@ -13,6 +13,14 @@ const UNIT_TYPE = { IfcAreaMeasure: 'AREAUNIT', IfcVolumeMeasure: 'VOLUMEUNIT', 
 type Measure = keyof typeof UNIT_TYPE;
 const unitsInFile = new WeakMap<IfcDataStore, ProjectUnits | 'none'>();
 
+/** Thrown when a model's declared units are unreadable or unknown, so copy callers preserve the unit refusal instead of blaming placement. */
+export class ProjectUnitRefusalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProjectUnitRefusalError';
+  }
+}
+
 /**
  * The units a shared model was given, `undefined` for a model that reads them from its own records.
  * One that names some units left the others out because its file does not declare them: SI, as in the file.
@@ -21,7 +29,7 @@ const unitsInFile = new WeakMap<IfcDataStore, ProjectUnits | 'none'>();
 export function knownDeclaredUnits(store: IfcDataStore): ProjectUnits | undefined {
   const stated = declaredProjectUnits(store.entityIndex);
   if (stated && !measureUnitTypes().some((type) => stated.resolvedForUnitType(type))) {
-    throw new Error("This shared model's units are not known, so nothing that needs them can be written to it.");
+    throw new ProjectUnitRefusalError("This shared model's units are not known, so nothing that needs them can be written to it.");
   }
   return stated;
 }
@@ -36,7 +44,7 @@ export function writableLengthUnitScale(store: IfcDataStore, context: string): n
   // The length reader also knows some units by their name alone, such as a foot without a factor.
   const units = stated ?? (store.lengthUnitSource === 'declared' ? null : extractProjectUnits(store.source, store.entityIndex));
   if (units?.isUnreadable('LENGTHUNIT')) {
-    throw new Error("This file's length unit cannot be read, so nothing that needs it can be written to it.");
+    throw new ProjectUnitRefusalError("This file's length unit cannot be read, so nothing that needs it can be written to it.");
   }
   return safeLengthUnitScale(store.source, store.entityIndex, context) ?? 1;
 }
@@ -49,8 +57,8 @@ export function readableMeasureScale(store: IfcDataStore, type: Measure): number
   const stated = store.entityIndex && knownDeclaredUnits(store);
   let scale: number | undefined;
   if (stated) {
-    // `unitForMeasure` answers null both for a kind the file does not declare, which is SI, and for one it cannot read.
-    scale = stated.isUnreadable(UNIT_TYPE[type]) ? undefined : stated.unitForMeasure(type)?.siScale ?? 1;
+    // Omitted area/volume units follow the length unit (#14995); an unreadable length or target unit yields NaN -> null.
+    scale = projectUnitSiScale(stated, UNIT_TYPE[type]);
   } else {
     let units = unitsInFile.get(store);
     if (!units) unitsInFile.set(store, units = store.source?.length && store.entityIndex ? extractProjectUnits(store.source, store.entityIndex) : 'none');

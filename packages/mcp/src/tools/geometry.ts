@@ -13,8 +13,9 @@
  * the MCP container we wire geometry_get/raycast in here too.
  */
 
+import { QuantityType } from '@ifc-lite/data';
 import { EntityNode } from '@ifc-lite/query';
-import { extractProjectUnits, projectUnitSiScale, type IfcDataStore } from '@ifc-lite/parser';
+import { extractProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
 import type { Tool } from './types.js';
 import { okResult, resolveModel, resolveGlobalIds } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
@@ -29,16 +30,56 @@ import { READ_ONLY } from './annotations.js';
  * (mirror of rust/core/src/project_units), issue #1573.
  */
 const projectUnitsCache = new WeakMap<object, ReturnType<typeof extractProjectUnits>>();
-function unitSymbol(store: IfcDataStore, unitType: string, fallback: string): string | null {
-  if (!store.source?.length || !store.entityIndex) return fallback;
+interface ResolvedProjectUnit {
+  symbol: string;
+  siScale: number;
+}
+function projectUnit(store: IfcDataStore, unitType: string, fallback: string): ResolvedProjectUnit | null {
+  if (!store.source?.length || !store.entityIndex) return { symbol: fallback, siScale: 1 };
   let units = projectUnitsCache.get(store);
   if (!units) {
     units = extractProjectUnits(store.source, store.entityIndex);
     projectUnitsCache.set(store, units);
   }
-  // An omitted area or volume inherits the length scale, which may be unreadable (#15057).
-  if (Number.isNaN(projectUnitSiScale(units, unitType))) return null;
-  return units.resolvedForUnitType(unitType)?.symbol ?? fallback;
+  const resolved = units.unitForType(unitType, fallback);
+  return resolved ? { symbol: resolved.symbol, siScale: resolved.siScale } : null;
+}
+
+type QuantityConversion = { kind: 'ok'; value: number } | { kind: 'unconvertible' };
+
+function quantityInTargetUnit(
+  q: { value: number; explicitUnitSiScale?: number; explicitUnitUnresolved?: boolean },
+  target: ResolvedProjectUnit | null,
+): QuantityConversion {
+  if (q.explicitUnitUnresolved || !Number.isFinite(q.value)) return { kind: 'unconvertible' };
+  if (q.explicitUnitSiScale !== undefined) {
+    if (
+      !target || !(target.siScale > 0) || !Number.isFinite(target.siScale)
+      || !(q.explicitUnitSiScale > 0) || !Number.isFinite(q.explicitUnitSiScale)
+    ) {
+      return { kind: 'unconvertible' };
+    }
+    const converted = q.value * (q.explicitUnitSiScale / target.siScale);
+    if (!Number.isFinite(converted)) return { kind: 'unconvertible' };
+    return { kind: 'ok', value: converted };
+  }
+  return { kind: 'ok', value: q.value };
+}
+
+function addFiniteTotal(total: number | null, value: number): number | null {
+  if (total === null) return null;
+  const next = total + value;
+  return Number.isFinite(next) ? next : null;
+}
+
+function formatTotal(total: number | null, unit: string | null): string {
+  if (total === null) return `overflow (${unit ?? UNIT_NOT_KNOWN})`;
+  return `${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}`;
+}
+
+function unconvertibleNote(count: number, noun: string): string {
+  if (count <= 0) return '';
+  return ` (${count} more ${count === 1 ? 'has' : 'have'} ${noun} in a unit that cannot be converted)`;
 }
 
 const UNIT_NOT_KNOWN = '(in a unit that the file declares but that cannot be read)';
@@ -162,25 +203,42 @@ const geometryVolume: Tool = {
   handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const ids = resolveExpressIds(m, input);
-    const results: Array<{ expressId: number; volume: number | null }> = [];
-    let total = 0;
+    const target = projectUnit(m.store, 'VOLUMEUNIT', 'm³');
+    const unit = target?.symbol ?? null;
+    const results: Array<{ expressId: number; volume: number | null; unconvertible?: true }> = [];
+    let total: number | null = 0;
     let counted = 0;
+    const unconvertibleExpressIds: number[] = [];
     for (const id of ids) {
       const node = new EntityNode(m.store, id);
       const qsets = node.quantities();
       let volume: number | null = null;
+      let rowUnconvertible = false;
       outer: for (const qset of qsets) {
         for (const q of qset.quantities) {
-          if (/Volume$/i.test(q.name)) { volume = q.value; break outer; }
+          if (q.type === QuantityType.Volume && /Volume$/i.test(q.name)) {
+            const converted = quantityInTargetUnit(q, target);
+            if (converted.kind === 'ok') volume = converted.value;
+            else {
+              rowUnconvertible = true;
+              unconvertibleExpressIds.push(id);
+            }
+            break outer;
+          }
         }
       }
-      if (volume != null) { total += volume; counted++; }
-      results.push({ expressId: id, volume });
+      if (volume != null) { total = addFiniteTotal(total, volume); counted++; }
+      results.push(rowUnconvertible ? { expressId: id, volume: null, unconvertible: true } : { expressId: id, volume });
     }
-    const unit = unitSymbol(m.store, 'VOLUMEUNIT', 'm³');
     return okResult(
-      `${counted}/${results.length} entities reported a volume; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}.`,
-      { total, counted, results, unit },
+      `${counted}/${results.length} entities reported a volume; total = ${formatTotal(total, unit)}${unconvertibleNote(unconvertibleExpressIds.length, 'a volume')}.`,
+      {
+        total,
+        counted,
+        ...(unconvertibleExpressIds.length > 0 ? { unconvertible: unconvertibleExpressIds.length, unconvertibleExpressIds } : {}),
+        results,
+        unit,
+      },
     );
   },
 };
@@ -203,25 +261,42 @@ const geometryArea: Tool = {
   handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const ids = resolveExpressIds(m, input);
-    const results: Array<{ expressId: number; area: number | null }> = [];
-    let total = 0;
+    const target = projectUnit(m.store, 'AREAUNIT', 'm²');
+    const unit = target?.symbol ?? null;
+    const results: Array<{ expressId: number; area: number | null; unconvertible?: true }> = [];
+    let total: number | null = 0;
     let counted = 0;
+    const unconvertibleExpressIds: number[] = [];
     for (const id of ids) {
       const node = new EntityNode(m.store, id);
       const qsets = node.quantities();
       let area: number | null = null;
+      let rowUnconvertible = false;
       outer: for (const qset of qsets) {
         for (const q of qset.quantities) {
-          if (/(GrossSideArea|GrossArea|NetArea|Area)$/i.test(q.name)) { area = q.value; break outer; }
+          if (q.type === QuantityType.Area && /(GrossSideArea|GrossArea|NetArea|Area)$/i.test(q.name)) {
+            const converted = quantityInTargetUnit(q, target);
+            if (converted.kind === 'ok') area = converted.value;
+            else {
+              rowUnconvertible = true;
+              unconvertibleExpressIds.push(id);
+            }
+            break outer;
+          }
         }
       }
-      if (area != null) { total += area; counted++; }
-      results.push({ expressId: id, area });
+      if (area != null) { total = addFiniteTotal(total, area); counted++; }
+      results.push(rowUnconvertible ? { expressId: id, area: null, unconvertible: true } : { expressId: id, area });
     }
-    const unit = unitSymbol(m.store, 'AREAUNIT', 'm²');
     return okResult(
-      `${counted}/${results.length} entities reported an area; total = ${total.toFixed(3)} ${unit ?? UNIT_NOT_KNOWN}.`,
-      { total, counted, results, unit },
+      `${counted}/${results.length} entities reported an area; total = ${formatTotal(total, unit)}${unconvertibleNote(unconvertibleExpressIds.length, 'an area')}.`,
+      {
+        total,
+        counted,
+        ...(unconvertibleExpressIds.length > 0 ? { unconvertible: unconvertibleExpressIds.length, unconvertibleExpressIds } : {}),
+        results,
+        unit,
+      },
     );
   },
 };

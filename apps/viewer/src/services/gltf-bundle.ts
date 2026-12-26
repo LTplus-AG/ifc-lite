@@ -2,6 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { fileOpeningRefusal } from '@/lib/file-opening-text';
+import { RefusalError } from '@/lib/refusal';
+
+const refuse = (...why: Parameters<typeof fileOpeningRefusal>): RefusalError => new RefusalError(fileOpeningRefusal(...why));
+
 /** 12-byte GLB header plus the JSON and BIN chunk headers. */
 const GLB_FRAME_BYTES = 28;
 
@@ -27,15 +32,14 @@ interface GltfDocument {
 
 function pad4(value: number): number { return (value + 3) & ~3; }
 
-function formatLimit(bytes: number): string {
-  return bytes % (1024 * 1024) === 0 ? `${bytes / (1024 * 1024)} MiB` : `${bytes} bytes`;
-}
+/** A limit as a number of MiB. */
+const inMiB = (bytes: number): number => Number((bytes / (1024 * 1024)).toFixed(1));
 
 function safeUriPath(uri: string): string {
   let decoded: string;
-  try { decoded = decodeURIComponent(uri); } catch { throw new Error(`glTF resource has invalid escaping: ${uri}`); }
+  try { decoded = decodeURIComponent(uri); } catch { throw refuse('gltf.escaping', { uri }); }
   if (!decoded || decoded.includes('\\') || decoded.startsWith('/') || decoded.split('/').includes('..') || /^[a-z][a-z0-9+.-]*:/i.test(decoded)) {
-    throw new Error(`glTF resource must be a local relative file: ${uri}`);
+    throw refuse('gltf.notLocal', { uri });
   }
   return decoded.replace(/^\.\//, '');
 }
@@ -43,13 +47,13 @@ function safeUriPath(uri: string): string {
 function decodeDataUri(uri: string): { bytes: Uint8Array; mimeType?: string } | null {
   if (!uri.startsWith('data:')) return null;
   const comma = uri.indexOf(',');
-  if (comma < 5) throw new Error('glTF data URI is malformed');
+  if (comma < 5) throw refuse('gltf.dataMalformed');
   const header = uri.slice(5, comma), payload = uri.slice(comma + 1);
   const parts = header.split(';'), mimeType = parts[0] || undefined;
   let bytes: Uint8Array;
   if (parts.includes('base64')) {
     let binary: string;
-    try { binary = atob(payload); } catch { throw new Error('glTF data URI contains invalid base64'); }
+    try { binary = atob(payload); } catch { throw refuse('gltf.dataBase64'); }
     bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
   } else {
     bytes = percentDecodedBytes(payload);
@@ -63,7 +67,7 @@ function percentDecodedBytes(payload: string): Uint8Array {
   for (let index = 0; index < characters.length; index++) {
     if (characters[index] !== '%') { bytes.push(...encoder.encode(characters[index])); continue; }
     const octet = `${characters[index + 1] ?? ''}${characters[index + 2] ?? ''}`;
-    if (!/^[0-9a-f]{2}$/i.test(octet)) throw new Error('glTF data URI contains invalid escaping');
+    if (!/^[0-9a-f]{2}$/i.test(octet)) throw refuse('gltf.dataEscaping');
     bytes.push(parseInt(octet, 16)); index += 2;
   }
   return Uint8Array.from(bytes);
@@ -92,7 +96,7 @@ class BundleBudget {
   constructor(private readonly limit: number, private readonly documentBytes: number) {}
   reserve(bytes: number, what: string): void {
     if (GLB_FRAME_BYTES + pad4(this.documentBytes) + this.packed + pad4(bytes) > this.limit) {
-      throw new Error(`glTF bundle exceeds the ${formatLimit(this.limit)} limit at “${what}”.`);
+      throw refuse('gltf.tooLarge', { limit: inMiB(this.limit), name: what });
     }
   }
   /** Record appended BIN bytes and return their padded offset. */
@@ -111,8 +115,8 @@ async function externalBytes(uri: string, files: Map<string, File[]>, budget: Bu
   if (embedded) { budget.reserve(embedded.bytes.byteLength, uri.slice(0, 32)); return embedded; }
   const path = safeUriPath(uri), exact = files.get(path);
   const matches = exact?.length ? exact : files.get(path.split('/').pop() ?? '');
-  if (!matches?.length) throw new Error(`glTF bundle is missing “${path}”. Select the .gltf, .bin and texture files together.`);
-  if (matches.length !== 1) throw new Error(`glTF bundle contains more than one possible “${path}” resource.`);
+  if (!matches?.length) throw refuse('gltf.missing', { name: path });
+  if (matches.length !== 1) throw refuse('gltf.ambiguous', { name: path });
   const [match] = matches;
   budget.reserve(match.size, path);
   return { bytes: new Uint8Array(await match.arrayBuffer()), mimeType: match.type || undefined };
@@ -120,7 +124,7 @@ async function externalBytes(uri: string, files: Map<string, File[]>, budget: Bu
 
 function imageMime(image: GltfImage, uri: string, supplied?: string): string {
   const mime = image.mimeType || supplied || (/\.png(?:$|[?#])/i.test(uri) ? 'image/png' : /\.jpe?g(?:$|[?#])/i.test(uri) ? 'image/jpeg' : '');
-  if (mime !== 'image/png' && mime !== 'image/jpeg') throw new Error(`glTF texture “${uri}” must be PNG or JPEG.`);
+  if (mime !== 'image/png' && mime !== 'image/jpeg') throw refuse('gltf.texture', { uri });
   return mime;
 }
 
@@ -129,29 +133,29 @@ export async function packGltfBundle(documentFile: File, selectedFiles: readonly
   const budget = new BundleBudget(limits.maxBundleBytes, documentFile.size);
   budget.reserve(0, documentFile.name);
   let document: GltfDocument;
-  try { document = JSON.parse(await documentFile.text()) as GltfDocument; } catch { throw new Error(`${documentFile.name}: invalid glTF JSON.`); }
-  if (document.asset?.version !== '2.0') throw new Error(`${documentFile.name}: only glTF 2.0 is supported.`);
+  try { document = JSON.parse(await documentFile.text()) as GltfDocument; } catch { throw refuse('gltf.json', { name: documentFile.name }); }
+  if (document.asset?.version !== '2.0') throw refuse('gltf.version', { name: documentFile.name });
   const buffers = document.buffers ?? [];
   const images = document.images ?? [];
-  if (buffers.length + images.filter(image => image.uri).length > limits.maxResourceCount) throw new Error(`glTF bundle exceeds the ${limits.maxResourceCount}-resource limit.`);
+  if (buffers.length + images.filter(image => image.uri).length > limits.maxResourceCount) throw refuse('gltf.tooMany', { limit: limits.maxResourceCount });
   const files = resourceIndex(selectedFiles.filter(file => file !== documentFile));
   const chunks: Uint8Array[] = [];
   const append = (bytes: Uint8Array): number => { chunks.push(bytes); return budget.commit(bytes.byteLength); };
   const bufferOffsets: number[] = [];
   for (let index = 0; index < buffers.length; index++) {
     const buffer = buffers[index];
-    if (!Number.isSafeInteger(buffer.byteLength) || buffer.byteLength < 0 || !buffer.uri) throw new Error(`glTF buffer ${index} must name a bounded local or data URI resource.`);
+    if (!Number.isSafeInteger(buffer.byteLength) || buffer.byteLength < 0 || !buffer.uri) throw refuse('gltf.bufferUnnamed', { index });
     const { bytes } = await externalBytes(buffer.uri, files, budget);
-    if (bytes.byteLength < buffer.byteLength) throw new Error(`glTF buffer “${buffer.uri}” is shorter than its declared byteLength.`);
+    if (bytes.byteLength < buffer.byteLength) throw refuse('gltf.bufferShort', { uri: buffer.uri });
     bufferOffsets[index] = append(bytes.subarray(0, buffer.byteLength));
   }
   const bufferViews = document.bufferViews ?? [];
   bufferViews.forEach((view, index) => {
-    if (!Number.isSafeInteger(view.buffer) || bufferOffsets[view.buffer] === undefined) throw new Error(`glTF buffer view ${index} references a missing buffer.`);
+    if (!Number.isSafeInteger(view.buffer) || bufferOffsets[view.buffer] === undefined) throw refuse('gltf.viewBuffer', { index });
     // Rebasing moves every view into one BIN chunk, so a view that overran its own buffer would land in the next resource's bytes.
     const offset = view.byteOffset ?? 0;
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(view.byteLength) || view.byteLength < 0 || offset + view.byteLength > buffers[view.buffer].byteLength) {
-      throw new Error(`glTF buffer view ${index} lies outside buffer ${view.buffer}.`);
+      throw refuse('gltf.viewOutside', { index, buffer: view.buffer });
     }
     view.byteOffset = bufferOffsets[view.buffer] + offset; view.buffer = 0;
   });
@@ -168,7 +172,7 @@ export async function packGltfBundle(documentFile: File, selectedFiles: readonly
   const json = new TextEncoder().encode(JSON.stringify(document)), jsonLength = pad4(json.byteLength);
   const glbLength = GLB_FRAME_BYTES + jsonLength + binLength;
   // The rewritten JSON can outgrow the document it was estimated from; settle the exact size before allocating.
-  if (!budget.fitsExactly(glbLength)) throw new Error(`glTF bundle exceeds the ${formatLimit(limits.maxBundleBytes)} limit at “${documentFile.name}”.`);
+  if (!budget.fitsExactly(glbLength)) throw refuse('gltf.tooLarge', { limit: inMiB(limits.maxBundleBytes), name: documentFile.name });
   const output = new Uint8Array(glbLength), view = new DataView(output.buffer);
   view.setUint32(0, 0x46546c67, true); view.setUint32(4, 2, true); view.setUint32(8, glbLength, true);
   view.setUint32(12, jsonLength, true); view.setUint32(16, 0x4e4f534a, true); output.fill(0x20, 20, 20 + jsonLength); output.set(json, 20);

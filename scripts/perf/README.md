@@ -681,6 +681,13 @@ pipe workload. It matches the reported map and occurrence counts with an
 assumed mix of common fittings and unique runs. The original model was
 unavailable, so these results cannot predict its load time.
 
+## Section cap fill triangulation (`perf/section-cap-fill`)
+
+**Shipped: exact-order linked-list ear clipping with blocker waitlists, bounded reflex grid, and AABB-culled hole bridging and ring nesting.**
+`earClip` (`packages/renderer/src/fill-ear-clip.ts`, `fill-triangulate.ts`) previously restarted from index 0 after every ear, re-evaluated every vertex's orientation on every candidate check, and `splice`d the index array, growing cubically on curved cut rings. Keeping the ring in a doubly-linked list indexed by initial rank, picking the lowest-rank candidate from a two-level bitset, parking each blocked vertex on its blocking reflex vertex's waitlist until that blocker leaves the reflex set or a neighbour is clipped, and indexing reflex vertices in a direct-addressed bounded 2D grid preserves byte-for-byte identical triangle output and order while eliminating the cubic rescans. `chooseBridgeAnchor` (`fill-bridge-anchor.ts`) now tests the nearest right-side candidate before allocating and sorting all candidates and prunes distant edges with padded segment AABBs; `groupRingsByNesting` skips disjoint pairs by AABB. Rings below twelve vertices stay on the allocation-free loop so four-corner quads do not regress.
+
+Lesson: exact output parity does not require giving up asymptotic speed — remembering which reflex vertex blocked a corner lets a linked-list clipper reproduce the exact first-in-ring-order triangulation, and bounding AABB/grid pruning to finite non-overflow/non-underflow coordinates keeps NaN, huge, and subnormal inputs bit-exact without a persistent cache.
+
 ## Swept-disk miter joints
 
 | Change | Models | Measured | Result |

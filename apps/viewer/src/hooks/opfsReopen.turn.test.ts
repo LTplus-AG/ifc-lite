@@ -395,3 +395,21 @@ it('#14787 cancelling the real read stops it and leaves the stored copy on disk'
   await assert.rejects(Promise.resolve(turn(QUARTER)), refusedAs('unreadable', /“house”/));
   assert.equal(disk.deleted.length, 1, 'a broken copy does go');
 });
+
+it('#14787 Undo and Redo of a turn leave the model as it is when memory runs out on the way', async ({ mock }) => {
+  await firstOpening();
+  turnInstancedShapes();
+  await state().setModelRotation([MODEL], { angle: 1, pivot: [0, 0, 0] });
+  for (const replay of [state().undoModelTranslation, state().redoModelTranslation]) {
+    const { modelPlacement } = state(), before = await shapes(), clone = globalThis.structuredClone;
+    const failing = mock.method(globalThis, 'structuredClone', (value: unknown) => {
+      if (state().modelPlacement !== modelPlacement) throw new RangeError('Array buffer allocation failed');
+      return clone(value);
+    });
+    try { assert.throws(replay, RangeError); } finally { failing.mock.restore(); }
+    assert.equal(state().modelPlacement, modelPlacement);
+    assert.deepEqual(await shapes(), before);
+    replay();
+    assert.notDeepEqual(await shapes(), before);
+  }
+});

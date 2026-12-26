@@ -159,7 +159,8 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
   const state = get();
   if (replayed(state, direction).modelPlacement === state.modelPlacement) return;
   overtake(waiting, () => true);
-  set((now) => replayed(now, direction));
+  // As a change that waits for nothing: if the vertices cannot be turned, the heading stays too.
+  void withStoredModelsInMemory(api, { modelIds: [], rewrites: [], commit: () => { set((now) => replayed(now, direction)); } });
  };
  return {
   modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, placementStaleMeasurements: new Set<string>(),

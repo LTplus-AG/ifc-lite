@@ -1,0 +1,13 @@
+[
+  {"schemas":["IFC4X1","IFC4X2"], "record":"IFCOFFSETCURVEBYDISTANCES(#2,@,$)", "name":"OffsetValues", "before":"(#14)", "inputs":["#18","(#14,#18)"], "after":null},
+  {"schemas":["IFC4X1","IFC4X2"], "record":"IFCSECTIONEDSOLIDHORIZONTAL(#2,(#3,#4),@)", "name":"CrossSectionPositions", "before":"(#14,#15)", "inputs":["(#18,#19)"], "after":"(#18,#19)"},
+  {"schemas":["IFC4X1","IFC4X2"], "record":"IFCRELPOSITIONS('id',$,$,$,#2,@)", "name":"RelatedProducts", "before":"(#14)", "inputs":["#18","(#18)"], "after":"(#18)"},
+  {"schemas":["IFC4","IFC4X3"], "record":"IFCAPPLIEDVALUERELATIONSHIP(#2,@,.ADD.,$,$)", "name":"Components", "before":"(#14)", "inputs":["#18"], "after":"(#18)"},
+  {"schemas":["IFC2X3","IFC4","IFC4X1","IFC4X2","IFC4X3"], "record":"IFCPERSON('p','F','G',@,$,$,$,$)", "name":"MiddleNames", "before":"('A','B')", "inputs":["$",""], "after":"$"},
+  {"schemas":["IFC2X3","IFC4","IFC4X1","IFC4X2","IFC4X3"], "record":"IFCSITE('id',$,$,$,$,$,$,$,$,@,$,$,$,$)", "name":"RefLatitude", "before":"(1,2,3)", "inputs":["$",""], "after":"$"},
+  {"schemas":["IFC4","IFC4X1","IFC4X2","IFC4X3"], "record":"IFCPROPERTYENUMERATEDVALUE('P',$,@,$)", "name":"EnumerationValues", "before":"(IFCLABEL('A'))", "inputs":["$",""], "after":"$"},
+  {"schemas":["IFC2X3"], "record":"IFCPROPERTYENUMERATEDVALUE('P',$,@,$)", "name":"EnumerationValues", "before":"(IFCLABEL('A'))", "inputs":["$",""], "after":null},
+  {"schemas":["IFC2X3","IFC4","IFC4X1","IFC4X2","IFC4X3"], "record":"IFCSTYLEDITEM(#2,@,$)", "name":"Styles", "before":"(#14)", "inputs":["$","","()","( )"], "after":null},
+  {"schemas":["IFC2X3","IFC4","IFC4X1","IFC4X2","IFC4X3"], "record":"IFCPERSON('p','F','G',$,$,$,@,$)", "name":"Roles", "before":"(#14)", "inputs":["()"], "after":null},
+  {"schemas":["IFC2X3","IFC4","IFC4X1","IFC4X2","IFC4X3"], "record":"IFCPERSON('p','F','G',$,$,$,@,$)", "name":"Roles", "before":"(#14)", "inputs":["$",""], "after":"$"}
+]

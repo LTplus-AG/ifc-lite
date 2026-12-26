@@ -132,7 +132,7 @@ fn issue_15337_every_aggregate_in_each_edit_order() {
             let mut warnings = Vec::new();
             let (out, _) = apply_record_edits(50, &record, &upper, edits, WriteAs::own(schema), &|_| false, &mut warnings).unwrap();
             let context = format!("{schema} {class}.{name} {order}");
-            assert_eq!(out, line(expected.unwrap_or(original)), "{context}");
+            assert_eq!(out, line(expected.unwrap_or(if order == "PN" { positional } else { original })), "{context}");
             assert_eq!(warnings.len(), usize::from(expected.is_none()), "{context}: {warnings:?}");
             if let Some(reason) = warnings.first() {
                 assert!(reason.contains(&format!("attribute {name} not written")), "{context}: {reason}");

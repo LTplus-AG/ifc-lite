@@ -104,3 +104,33 @@ ENDSEC;\nEND-ISO-10303-21;\n");
         }
     }
 }
+
+#[test]
+fn issue_15337_schema_fallback_and_list_clears() {
+    #[derive(Deserialize)]
+    struct Edit {
+        schemas: Vec<String>,
+        record: String,
+        name: String,
+        before: String,
+        inputs: Vec<String>,
+        after: Option<String>,
+    }
+    let cases: Vec<Edit> = serde_json::from_str(include_str!("fixtures/aggregate_edit_cases.json")).unwrap();
+    for edit in cases {
+        let line = |token: &str| format!("#50={};", edit.record.replace('@', token));
+        for schema in edit.schemas {
+            let source = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n", line(&edit.before));
+            for input in &edit.inputs {
+                let log = MutationLog::from_json(&serde_json::json!({"mutations":[
+                    {"type":"UPDATE_ATTRIBUTE","entityId":50,"attributeName":edit.name,"newValue":input}
+                ]}).to_string()).unwrap();
+                let (out, stats) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).unwrap();
+                let expected = line(edit.after.as_deref().unwrap_or(&edit.before));
+                assert!(out.lines().any(|row| row == expected), "{schema} {input}: {out}");
+                let refusal = format!("#50: attribute {} not written", edit.name);
+                assert_eq!(stats.warnings.iter().filter(|w| w.contains(&refusal)).count(), usize::from(edit.after.is_none()), "{schema} {input}: {:?}", stats.warnings);
+            }
+        }
+    }
+}

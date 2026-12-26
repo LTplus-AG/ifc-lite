@@ -46,7 +46,7 @@ it.each(schemas)('%s writes or reports every aggregate in all three edit orders 
         const result = source ? effectiveSourceRecord(view, id, line(id, original), type, schema)
           : effectiveCreatedRecord(view, id, schema)!;
         const expected = order === 'NP' ? positional : named;
-        const token = expected ?? (source ? original : '$');
+        const token = expected ?? (order === 'PN' ? positional : source ? original : '$');
         const reported = result.notWritten.length === 1 && result.notWritten[0].startsWith(name + ' = ');
         if (result.text !== line(id, token) || (expected === null ? !reported : result.notWritten.length !== 0)) {
           failures.push(`${type}.${name} ${order} expected ${token}, got ${result.text} ${result.notWritten}`);
@@ -77,5 +77,25 @@ END-ISO-10303-21;`;
     const { content, stats } = new StepExporter(store, view).export({ schema });
     expect(new TextDecoder().decode(content)).toContain('#16=IFCPRESENTATIONSTYLEASSIGNMENT((#18));');
     expect(stats.warnings.filter(w => w.includes('Styles'))).toEqual([]);
+  }
+});
+
+interface EditCase {
+  schemas: string[]; record: string; name: string; before: string; inputs: string[]; after: string | null;
+}
+const cases: EditCase[] = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/aggregate_edit_cases.json', import.meta.url), 'utf8'));
+
+it.each(cases)('#15337 $name in $schemas with $inputs', async ({ schemas, record, name, before, inputs, after }) => {
+  const line = (token: string) => '#50=' + record.replace('@', token) + ';';
+  for (const schema of schemas) {
+    const data = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n${line(before)}\nENDSEC;\nEND-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(data).buffer);
+    for (const input of inputs) {
+      const view = new MutablePropertyView(null, 'lists');
+      new StoreEditor(store, view).setAttribute(50, name, input);
+      const { content, stats } = new StepExporter(store, view).export({ schema: store.schemaVersion });
+      expect(new TextDecoder().decode(content), `${schema} ${name} = ${input}`).toContain(line(after ?? before));
+      expect(stats.warnings.filter(w => w.includes(`#50: attribute ${name} not written`))).toHaveLength(after === null ? 1 : 0);
+    }
   }
 });

@@ -76,6 +76,8 @@ const ENGLISH_LEAKS = [
   'returned an unusable answer',
   'did not answer',
   'returned HTTP',
+  'No reply arrived',
+  'remote host rejected',
 ];
 
 const initialState = useViewerStore.getState();
@@ -581,6 +583,7 @@ test('non-JSON HTTP 503 with full request URL and header text renders only safe 
   for (const locale of ['en', ...NON_ENGLISH] as const) {
     assert.ok(texts[locale].includes('503'), `${locale} must include HTTP status`);
     assert.ok(texts[locale].includes(hostname), `${locale} must include server host`);
+    assert.equal(texts[locale].includes('.).'), false, `${locale} must not keep an inner full stop before ")."`);
     assert.equal(texts[locale].includes('/2.1/projects/'), false, `${locale} must not leak full request URL path`);
     assert.equal(texts[locale].includes(leakedBody), false, `${locale} must not leak server body/header text`);
   }
@@ -1002,4 +1005,90 @@ test('bearer colliding with "no-response" settles to neutral code and reports un
   const receiptLocalized = failureRefusal(receiptEntry.failure!);
   assert.equal(receiptLocalized.message?.labelKey, 'featureRefusal.bcf.receiptId');
   assertAllLocalesTranslated(receiptLocalized, 'bearer no-response blank receipt');
+});
+
+test('offline TypeError with bearer "server-unreachable" or "server" stays no-reply and localized in live refusal and decoded outbox across all five languages', async () => {
+  for (const [idx, token] of (['server-unreachable', 'server'] as const).entries()) {
+    const hostname = `bcf-offline-neutral-${idx}.example.test`;
+    const baseUrl = `https://${hostname}/bcf`;
+    let sendCalls = 0;
+    let caught: unknown;
+    try {
+      await createViewerBcfWriteGateway(() => new Date('2026-12-26T00:00:00.000Z')).write(
+        {
+          nodeType: 'bcf.createTopic', operation: 'createTopic', baseUrl,
+          version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: `Offline neutral ${idx}` },
+        },
+        async () => { sendCalls += 1; throw new TypeError('Failed to fetch'); },
+        [token],
+      );
+    } catch (error) {
+      caught = error;
+    }
+    assert.equal(sendCalls, 1, `bearer "${token}" must pass admission and reach send`);
+    const refused = flowRefusalFrom(caught);
+    assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
+    const detailParam = refused.message?.params?.detail;
+    assert.ok(detailParam && typeof detailParam === 'object' && detailParam.message,
+      `bearer "${token}" must carry a localized detail refusal, never scrubbed English`);
+    assert.equal(inspect(detailParam, { depth: null }).includes(token), false,
+      `bearer "${token}" must not appear in detail refusal`);
+    const liveTexts = assertAllLocalesTranslated(refused, `offline bearer "${token}" live`);
+    for (const locale of ['en', ...NON_ENGLISH] as const) {
+      assert.equal(liveTexts[locale].includes('.).'), false, `${locale} must not keep inner full stop before ")."`);
+      assert.equal(liveTexts[locale].includes('[redacted]'), false, `${locale} must not fall back to scrubbed [redacted] English`);
+    }
+
+    const stored = (await readPublication(flowPublicationId({ serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT })))?.record;
+    assert.ok(stored);
+    const entry = stored.entries[0];
+    assert.equal(entry.state, 'uncertain');
+    assert.equal(entry.failure?.cause, 'no-reply', `bearer "${token}" offline failure must store neutral no-reply cause, not server-error`);
+    assert.equal(inspect(stored, { depth: null }).includes(token), false, `stored record must not contain bearer "${token}"`);
+
+    const decodedLocalized = failureRefusal(entry.failure!);
+    assert.equal(decodedLocalized.message?.labelKey, 'featureRefusal.bcf.noReplyHost');
+    const outboxTexts = assertAllLocalesTranslated(decodedLocalized, `offline bearer "${token}" decoded outbox`);
+    setLocale('de');
+    const serverErrDe = shownRefusal(failureRefusal({ code: 'server-error', cause: 'server-error', subject: hostname, message: '' }));
+    const container = render(<BCFOutboxEntry record={stored} entry={entry} label={`Offline neutral ${idx}`} connection={null} />);
+    assert.ok(container.textContent?.includes(outboxTexts.de), `German outbox entry must show localized no-reply text: ${container.textContent}`);
+    assert.equal(container.textContent?.includes(serverErrDe), false, 'German outbox entry must not falsely report a server error');
+    cleanup();
+    setLocale('en');
+  }
+
+  // Stored legacy done entry with blank receipt GUID decodes to cause 'receipt-id' and renders in German without English fallback.
+  const legacyBadReceipt = decodePublication({
+    version: 1,
+    id: 'flow-legacy-bad-receipt-de',
+    origin: 'flow',
+    target: { serverUrl: 'https://bcf.example.test/bcf', projectId: LOCAL_BCF_PROJECT, userId: '' },
+    createdAt: '2026-12-20T00:00:00.000Z',
+    updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [{
+      id: 'e-legacy-bad-receipt',
+      operation: 'createTopic',
+      topicGuid: '',
+      payload: { title: 'Fire damper missing in Zone A' },
+      digest: 'deadbeef',
+      state: 'done',
+      attempts: 1,
+      queuedAt: '2026-12-20T00:00:00.000Z',
+      sentAt: '2026-12-20T00:00:00.000Z',
+      receipt: { remoteGuid: '   ', at: '2026-12-20T00:00:01.000Z', evidence: 'response' },
+    }],
+  });
+  assert.ok(legacyBadReceipt);
+  const recovered = legacyBadReceipt.entries[0];
+  assert.equal(recovered.state, 'uncertain');
+  assert.equal(recovered.failure?.cause, 'receipt-id');
+  setLocale('de');
+  const recoveredContainer = render(<BCFOutboxEntry record={legacyBadReceipt} entry={recovered} label="Fire damper missing in Zone A" connection={null} />);
+  assert.ok(recoveredContainer.textContent?.includes('Die Antwort des BCF-Servers enthält keine gültige Kennung.'),
+    `German legacy bad-receipt entry must translate: ${recoveredContainer.textContent}`);
+  assert.equal(recoveredContainer.textContent?.includes('BCF server receipt'), false,
+    'German legacy bad-receipt entry must not show English receipt message');
+  cleanup();
+  setLocale('en');
 });

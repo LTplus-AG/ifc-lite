@@ -37,6 +37,10 @@ export function failureRefusal({ code, cause, subject = '', status, message }: P
   if (cause === 'server-unreachable') {
     return subject ? startupRefusal('bcf.serverUnreachable', { host: subject }) : startupRefusal('bcf.serverUnreachableNoHost');
   }
+  if (cause === 'no-reply') {
+    return subject ? startupRefusal('bcf.noReplyHost', { host: subject }) : startupRefusal('bcf.noReply');
+  }
+  if (cause === 'remote-failure') return startupRefusal('bcf.remoteFailure');
   if (cause === 'server-denied') {
     return subject ? startupRefusal('bcf.serverDenied', { host: subject }) : startupRefusal('bcf.serverErrorNoHost');
   }

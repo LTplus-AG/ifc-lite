@@ -135,6 +135,8 @@ test('unreadable outbox storage shows an alert in BCFDraftsDialog', async () => 
   render(<BCFDraftsDialog open onOpenChange={() => undefined} />);
   const alerts = [...document.body.querySelectorAll('[data-content-storage] [role="alert"]')];
   assert.ok(alerts.length >= 1, 'dialog must show the outbox storage unavailability alert');
+  const disclosures = [...document.body.querySelectorAll('[data-content-storage] summary')];
+  assert.equal(disclosures.length, 1, 'dialog must render only one Storage and backup disclosure');
 });
 
 test('Check server shows an alert when storing the check result is refused', async t => {

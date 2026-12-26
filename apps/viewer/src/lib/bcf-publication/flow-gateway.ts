@@ -304,43 +304,41 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
         const { redacted } = scrubText(classified.failure.message, representations);
         const scrubbedHost = scrubText(host(intent.baseUrl), representations);
         const safeHost = scrubbedHost.redacted ? '' : scrubbedHost.text.slice(0, MAX_OUTBOX_GUID);
+        const remoteFailure = startupRefusal('bcf.remoteFailure');
         let detailCandidates: Refusal[];
         let causeCandidates: NonNullable<OutboxFailure['cause']>[];
         let storedSubject: string | undefined;
         if (receiptProblem) {
           detailCandidates = [
             startupRefusal(receiptProblem === 'receipt-id' ? 'bcf.receiptId' : 'bcf.receiptCredential'),
-            startupRefusal('bcf.serverAnswer'),
-            startupRefusal('bcf.serverErrorNoHost'),
+            startupRefusal('bcf.serverAnswer'), startupRefusal('bcf.serverErrorNoHost'), remoteFailure,
           ];
-          causeCandidates = [receiptProblem, 'server-answer', 'server-error'];
+          causeCandidates = [receiptProblem, 'server-answer', 'server-error', 'remote-failure'];
         } else if (classified.failure.status !== undefined) {
           const status = classified.failure.status;
           detailCandidates = [
             ...(safeHost ? [startupRefusal(redacted ? 'bcf.serverStatusRedacted' : 'bcf.serverStatus', { host: safeHost, status })] : []),
             startupRefusal('bcf.serverStatusNoHost', { status }),
             ...(safeHost ? [startupRefusal('bcf.serverError', { host: safeHost })] : []),
-            startupRefusal('bcf.serverErrorNoHost'),
-            startupRefusal('bcf.serverAnswer'),
+            startupRefusal('bcf.serverErrorNoHost'), remoteFailure,
           ];
-          causeCandidates = ['server-status', 'server-error', 'server-answer'];
+          causeCandidates = ['server-status', 'server-error', 'remote-failure'];
           storedSubject = safeHost || undefined;
         } else if (classified.state === 'failed' && classified.failure.code === 'permission') {
           detailCandidates = [
             ...(safeHost ? [startupRefusal('bcf.serverDenied', { host: safeHost })] : []),
-            startupRefusal('bcf.serverErrorNoHost'),
-            startupRefusal('bcf.serverAnswer'),
+            startupRefusal('bcf.serverErrorNoHost'), remoteFailure,
           ];
-          causeCandidates = ['server-denied', 'server-error', 'server-answer'];
+          causeCandidates = ['server-denied', 'server-error', 'remote-failure'];
           storedSubject = safeHost || undefined;
         } else {
           detailCandidates = [
             ...(safeHost ? [startupRefusal('bcf.serverUnreachable', { host: safeHost })] : []),
             startupRefusal('bcf.serverUnreachableNoHost'),
-            startupRefusal('bcf.serverErrorNoHost'),
-            startupRefusal('bcf.serverAnswer'),
+            ...(safeHost ? [startupRefusal('bcf.noReplyHost', { host: safeHost })] : []),
+            startupRefusal('bcf.noReply'), remoteFailure,
           ];
-          causeCandidates = ['server-unreachable', 'server-error', 'server-answer'];
+          causeCandidates = ['server-unreachable', 'no-reply', 'remote-failure'];
           storedSubject = safeHost || undefined;
         }
         const safeLocalizedDetail = pickSafeRefusal(detailCandidates, representations);

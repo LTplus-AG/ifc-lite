@@ -559,6 +559,8 @@ To use `effectiveSourceRecord`, `effectiveCreatedRecord`, `effectiveReferencers`
 
 With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `const referencing = sourceReferencers(store)` once, then `referencing(id)` for each entity. Each call returns a fresh array of IDs that reference the entity in the original STEP file. Use `effectiveReferencers(store, view)` to include pending edits, creations and deletions.
 
+If you know which class can hold the reference, pass its exact name, for example `sourceReferencers(store, 'IfcRelFillsElement')` or `effectiveReferencers(store, view, 'IfcRelFillsElement')`. The class comparison ignores case and excludes subclasses. It restricts the source scan to IDs with a record of that class. For duplicate IDs all records of the ID still contribute in scan order. The effective reader also checks created and overridden candidates, so check the live class of each result. Omit the class for ownership checks and when a retype could bring a source record into the class.
+
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 
 ### Reserving express IDs

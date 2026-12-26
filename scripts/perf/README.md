@@ -9468,3 +9468,15 @@ The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot
 **Rejected:** actions on a prototype. The gain is the same, but about 18 places in the viewer spread the whole state and some call an action on the copy, which type checks and then fails at run time. A `Proxy` that hides the split makes a write cheaper still, but every read of the state and every spread dearer.
 
 **Open:** with the whole layout mounted, most of what is left of one write is its subscribers' selectors, not the copy.
+
+## Plan handles on a selected element (#15259)
+
+**Measured win on first entry to edit mode.** Checking whether the selection
+fills an opening built the entire source inverse, including geometry and
+properties. Scan only the requested relationship class for fills, voids and
+wall joins. The compact index can skip unrelated source bytes directly from
+its type column. Keep every record of a matching ID in scan order because
+point lookups lose earlier duplicates. Reuse the existing live override and
+creation checks, and keep the complete scan when retypes can bring other
+classes into the result. Ownership checks still need the full inverse. Measure
+with a fresh store and a selection because reopening hides this cost.

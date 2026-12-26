@@ -69,8 +69,13 @@ test('a mesh tells the shared programs what it is', async () => {
   }
   assert.ok(next.every(({ material }) => material.uniforms.spread.value === EVERYWHERE && material.uniforms.stands.value === 0), 'the garden of the storey comes in');
   // The garden of the building comes in from the house outwards; its ground fades, and what stands on it waits for its turn.
-  const coming = here.filter(({ material }) => material.uniforms.spread.value !== EVERYWHERE);
-  assert.deepEqual(new Set(coming.filter(({ material }) => !material.uniforms.stands.value).map(({ name }) => name)), new Set(['ground', 'far-land']));
+  const [house, soil] = [['panes', 'shell', 'trim'], ['ground', 'far-land']];
+  const named = here.filter(({ name }) => name);
+  assert.ok([...house, ...soil].every((one) => named.some(({ name }) => name === one)) && named.length > 10, 'the files have other names now');
+  for (const { name, material: { uniforms } } of named) {
+    assert.equal(uniforms.spread.value !== EVERYWHERE, !house.includes(name), `${name}: comes in`);
+    assert.equal(uniforms.stands.value, Number(![...house, ...soil].includes(name)), `${name}: waits`);
+  }
 });
 
 test('without options a mesh is one whole that stands everywhere', () => {

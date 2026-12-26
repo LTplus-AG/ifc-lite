@@ -167,8 +167,7 @@ fn issue_15311_coderabbit_declares_and_voids_preserve_project_ownership() {
         MIXED_UNITS_IFC,
         "#90=IFCPROPERTYSINGLEVALUE('DeclaredTypeWidth',$,IFCLENGTHMEASURE(200.),$);\n\
          #91=IFCPROPERTYSET('PsetType0000000000001',$,'Pset_TypeOnly',$,(#90));\n\
-         #92=IFCWALLTYPE('TypeOnly0000000000001',$,'UnusedWallType',$,$,$,$,$,$,.STANDARD.);\n\
-         #99=IFCRELDEFINESBYPROPERTIES('RelType00000000000001',$,$,$,(#92),#91);\n\
+         #92=IFCWALLTYPE('TypeOnly0000000000001',$,'UnusedWallType',$,$,(#91),$,$,$,.STANDARD.);\n\
          #93=IFCRELDECLARES('Decl00000000000000001',$,$,$,#1,(#92));\n\
          #94=IFCQUANTITYLENGTH('OpeningWidth',$,$,900.);\n\
          #95=IFCELEMENTQUANTITY('QsetOpen0000000000001',$,'Qto_Opening',$,$,(#94));\n\
@@ -186,4 +185,107 @@ fn issue_15311_coderabbit_declares_and_voids_preserve_project_ownership() {
     assert_eq!(status_at(&quantities, opening_row), "declared");
     assert_eq!(scale_at(&quantities, opening_row), Some(0.001));
     assert_eq!(symbol_at(&quantities, opening_row).as_deref(), Some("mm"));
+}
+
+#[test]
+fn issue_15311_review_project_library_units_override_or_inherit_parent_context() {
+    // Project #50 is in metres (#51); library #216 declares millimetres (#2);
+    // library #217 declares no units ($) and inherits #50 (metres);
+    // nested library #218 ($) inside #216 (mm) inherits #216 (mm);
+    // nested library #219 (mm) inside #217 ($) overrides with mm;
+    // library #220 has a dangling UnitsInContext (#99999) and must stay unreadable.
+    let ifc = append_records(
+        MIXED_UNITS_IFC,
+        "#216=IFCPROJECTLIBRARY('LibMm0000000000000001',$,'LibMm',$,$,$,$,$,#2);\n\
+         #217=IFCPROJECTLIBRARY('LibNo0000000000000001',$,'LibNoUnits',$,$,$,$,$,$);\n\
+         #218=IFCPROJECTLIBRARY('LibIn0000000000000001',$,'LibNestedNoUnits',$,$,$,$,$,$);\n\
+         #219=IFCPROJECTLIBRARY('LibOv0000000000000001',$,'LibNestedMm',$,$,$,$,$,#2);\n\
+         #220=IFCPROJECTLIBRARY('LibBd0000000000000001',$,'LibBadUnits',$,$,$,$,$,#99999);\n\
+         #230=IFCRELDECLARES('DeclLib00000000000001',$,$,$,#50,(#216,#217,#220));\n\
+         #231=IFCRELDECLARES('DeclLib00000000000002',$,$,$,#216,(#218));\n\
+         #232=IFCRELDECLARES('DeclLib00000000000003',$,$,$,#217,(#219));\n\
+         #240=IFCWALLTYPE('TypeLibMm000000000001',$,'TMm',$,$,$,$,$,$,.STANDARD.);\n\
+         #241=IFCWALLTYPE('TypeLibNo000000000001',$,'TNo',$,$,$,$,$,$,.STANDARD.);\n\
+         #242=IFCWALLTYPE('TypeLibIn000000000001',$,'TIn',$,$,$,$,$,$,.STANDARD.);\n\
+         #243=IFCWALLTYPE('TypeLibOv000000000001',$,'TOv',$,$,$,$,$,$,.STANDARD.);\n\
+         #244=IFCWALLTYPE('TypeLibBd000000000001',$,'TBd',$,$,$,$,$,$,.STANDARD.);\n\
+         #233=IFCRELDECLARES('DeclTyp00000000000001',$,$,$,#216,(#240));\n\
+         #234=IFCRELDECLARES('DeclTyp00000000000002',$,$,$,#217,(#241));\n\
+         #235=IFCRELDECLARES('DeclTyp00000000000003',$,$,$,#218,(#242));\n\
+         #236=IFCRELDECLARES('DeclTyp00000000000004',$,$,$,#219,(#243));\n\
+         #237=IFCRELDECLARES('DeclTyp00000000000005',$,$,$,#220,(#244));\n\
+         #250=IFCPROPERTYSINGLEVALUE('LibOwnUnitsWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #251=IFCPROPERTYSINGLEVALUE('LibNoUnitsWidth',$,IFCLENGTHMEASURE(2.),$);\n\
+         #252=IFCPROPERTYSINGLEVALUE('NestedInheritLibWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #253=IFCPROPERTYSINGLEVALUE('NestedOverrideLibWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #254=IFCPROPERTYSINGLEVALUE('LibBadUnitsWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #260=IFCPROPERTYSET('PsLib0000000000000001',$,'Pset_Lib1',$,(#250));\n\
+         #261=IFCPROPERTYSET('PsLib0000000000000002',$,'Pset_Lib2',$,(#251));\n\
+         #262=IFCPROPERTYSET('PsLib0000000000000003',$,'Pset_Lib3',$,(#252));\n\
+         #263=IFCPROPERTYSET('PsLib0000000000000004',$,'Pset_Lib4',$,(#253));\n\
+         #264=IFCPROPERTYSET('PsLib0000000000000005',$,'Pset_Lib5',$,(#254));\n\
+         #270=IFCRELDEFINESBYPROPERTIES('RlLib0000000000000001',$,$,$,(#240),#260);\n\
+         #271=IFCRELDEFINESBYPROPERTIES('RlLib0000000000000002',$,$,$,(#241),#261);\n\
+         #272=IFCRELDEFINESBYPROPERTIES('RlLib0000000000000003',$,$,$,(#242),#262);\n\
+         #273=IFCRELDEFINESBYPROPERTIES('RlLib0000000000000004',$,$,$,(#243),#263);\n\
+         #274=IFCRELDEFINESBYPROPERTIES('RlLib0000000000000005',$,$,$,(#244),#264);",
+    );
+    let (properties, _, _) = payload_tables(&ifc);
+
+    for (name, expected_status, expected_scale, expected_symbol) in [
+        ("LibOwnUnitsWidth", "declared", Some(0.001), Some("mm")),
+        ("LibNoUnitsWidth", "declared", Some(1.0), Some("m")),
+        ("NestedInheritLibWidth", "declared", Some(0.001), Some("mm")),
+        ("NestedOverrideLibWidth", "declared", Some(0.001), Some("mm")),
+        ("LibBadUnitsWidth", "unreadable", None, None),
+    ] {
+        let row = row_named(&properties, "property_name", name);
+        assert_eq!(status_at(&properties, row), expected_status, "{name}");
+        assert_eq!(scale_at(&properties, row), expected_scale, "{name}");
+        assert_eq!(symbol_at(&properties, row).as_deref(), expected_symbol, "{name}");
+    }
+}
+
+#[test]
+fn issue_15311_review_conflicting_type_declaration_and_occurrence_is_unknown() {
+    let ifc = append_records(
+        MIXED_UNITS_IFC,
+        "#90=IFCPROPERTYSINGLEVALUE('ConflictTypeWidth',$,IFCLENGTHMEASURE(200.),$);\n\
+         #91=IFCPROPERTYSET('PsetConf0000000000001',$,'Pset_ConflictType',$,(#90));\n\
+         #92=IFCWALLTYPE('TypeConf0000000000001',$,'ConflictingWallType',$,$,(#91),$,$,$,.STANDARD.);\n\
+         #93=IFCRELDECLARES('DeclConf0000000000001',$,$,$,#1,(#92));\n\
+         #94=IFCRELDEFINESBYTYPE('RdbtConf0000000000001',$,$,$,(#60),#92);",
+    );
+    let (properties, _, _) = payload_tables(&ifc);
+    let row = row_named(&properties, "property_name", "ConflictTypeWidth");
+    assert_eq!(status_at(&properties, row), "unknown");
+    assert_eq!(scale_at(&properties, row), None);
+    assert_eq!(symbol_at(&properties, row), None);
+}
+
+#[test]
+fn issue_15311_review_offset_unit_with_wrong_dimensions_is_unreadable() {
+    let base = MIXED_UNITS_IFC.replace(
+        "IFCLENGTHMEASURE(5.),#6",
+        "IFCTHERMODYNAMICTEMPERATUREMEASURE(68.),#92",
+    );
+    for unit_decl in [
+        "#92=IFCCONVERSIONBASEDUNIT(#89,.THERMODYNAMICTEMPERATUREUNIT.,'DEGREE FAHRENHEIT',#91);",
+        "#92=IFCCONVERSIONBASEDUNITWITHOFFSET(#89,.THERMODYNAMICTEMPERATUREUNIT.,'DEGREE FAHRENHEIT',#91,255.372222222222);",
+    ] {
+        let ifc = append_records(
+            &base,
+            &format!(
+                "#89=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+                 #90=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);\n\
+                 #91=IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE(0.555555555555556),#90);\n\
+                 {unit_decl}"
+            ),
+        );
+        let (properties, _, _) = payload_tables(&ifc);
+        let row = row_named(&properties, "property_name", "OwnMetreHeight");
+        assert_eq!(status_at(&properties, row), "unreadable");
+        assert_eq!(scale_at(&properties, row), None);
+        assert_eq!(symbol_at(&properties, row), None);
+    }
 }

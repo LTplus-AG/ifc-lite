@@ -7,8 +7,8 @@
 
 use super::types::{PropertySet, QuantitySet, Relationship};
 use ifc_lite_core::{
-    measure_unit, project_unit_declaration, resolve_unit_wire, EntityDecoder,
-    EntityIndex, MeasureUnit, UnitWire,
+    measure_unit, project_unit_declaration, resolve_unit_wire, slot, AttributeValue, EntityDecoder,
+    EntityIndex, IfcType, MeasureUnit, UnitWire,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -21,7 +21,7 @@ pub(super) fn fill_units(
     quantity_sets: &mut [QuantitySet],
 ) {
     let mut decoder = EntityDecoder::with_arc_index(content, entity_index.clone());
-    let owners = OwnerIndex::new(decoder.project_ids(), relationships);
+    let owners = OwnerIndex::new(&mut decoder, relationships);
     let mut ctx = FillCtx {
         decoder,
         owners,
@@ -160,10 +160,10 @@ struct OwnerIndex {
 }
 
 impl OwnerIndex {
-    fn new(project_ids: Vec<u32>, relationships: &[Relationship]) -> Self {
+    fn new(decoder: &mut EntityDecoder<'_>, relationships: &[Relationship]) -> Self {
         let mut index = Self {
             projects: ProjectParents {
-                roots: project_ids.into_iter().collect(),
+                roots: decoder.project_ids().into_iter().collect(),
                 parents: HashMap::new(),
                 resolved: HashMap::new(),
             },
@@ -171,6 +171,7 @@ impl OwnerIndex {
             type_occurrences: HashMap::new(),
             type_projects: HashMap::new(),
         };
+        let mut checked_declaring_contexts = HashMap::<u32, bool>::new();
         for rel in relationships {
             let kind = rel.rel_type.as_str();
             if kind.eq_ignore_ascii_case("IFCRELDEFINESBYPROPERTIES")
@@ -179,10 +180,55 @@ impl OwnerIndex {
                 index.set_elements.entry(rel.relating_id).or_default().push(rel.related_id);
             } else if kind.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
                 index.type_occurrences.entry(rel.relating_id).or_default().push(rel.related_id);
+            } else if kind.eq_ignore_ascii_case("IFCRELDECLARES") {
+                let valid_context = *checked_declaring_contexts
+                    .entry(rel.relating_id)
+                    .or_insert_with(|| {
+                        if index.projects.roots.contains(&rel.relating_id) {
+                            return true;
+                        }
+                        let Ok(context) = decoder.decode_by_id(rel.relating_id) else {
+                            return false;
+                        };
+                        match context.ifc_type {
+                            IfcType::IfcProject => {
+                                index.projects.roots.insert(rel.relating_id);
+                                true
+                            }
+                            IfcType::IfcProjectLibrary => {
+                                // A library with its own UnitsInContext (or an unreadable slot)
+                                // owns its declared definitions; only null ($) inherits its parent.
+                                if !matches!(
+                                    context.attr(slot::IfcProjectLibrary::UNITS_IN_CONTEXT),
+                                    Some(AttributeValue::Null)
+                                ) {
+                                    index.projects.roots.insert(rel.relating_id);
+                                }
+                                true
+                            }
+                            _ => false,
+                        }
+                    });
+                if valid_context {
+                    if !index.projects.roots.contains(&rel.related_id)
+                        && !checked_declaring_contexts.contains_key(&rel.related_id)
+                    {
+                        if let Ok(entity) = decoder.decode_by_id(rel.related_id) {
+                            if entity.ifc_type == IfcType::IfcProjectLibrary
+                                && !matches!(
+                                    entity.attr(slot::IfcProjectLibrary::UNITS_IN_CONTEXT),
+                                    Some(AttributeValue::Null)
+                                )
+                            {
+                                index.projects.roots.insert(rel.related_id);
+                            }
+                        }
+                    }
+                    index.projects.parents.entry(rel.related_id).or_default().push(rel.relating_id);
+                }
             } else if kind.eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE")
                 || kind.eq_ignore_ascii_case("IFCRELAGGREGATES")
                 || kind.eq_ignore_ascii_case("IFCRELNESTS")
-                || kind.eq_ignore_ascii_case("IFCRELDECLARES")
                 || kind.eq_ignore_ascii_case("IFCRELVOIDSELEMENT")
             {
                 index.projects.parents.entry(rel.related_id).or_default().push(rel.relating_id);
@@ -198,7 +244,12 @@ impl OwnerIndex {
         let candidates = self.set_elements.get(&set_id).into_iter().flatten().map(|&id| {
             let Some(occurrences) = type_occurrences.get(&id) else { return projects.project_of(id) };
             *type_projects.entry(id).or_insert_with(|| {
-                same_project(occurrences.iter().map(|&occurrence| projects.project_of(occurrence)))
+                let declared = projects.has_direct_owner(id).then(|| projects.project_of(id));
+                same_project(
+                    declared
+                        .into_iter()
+                        .chain(occurrences.iter().map(|&occurrence| projects.project_of(occurrence))),
+                )
             })
         });
         same_project(candidates).map_or(OwnerProject::Unknown, OwnerProject::Project)
@@ -212,6 +263,10 @@ struct ProjectParents {
 }
 
 impl ProjectParents {
+    fn has_direct_owner(&self, entity_id: u32) -> bool {
+        self.roots.contains(&entity_id) || self.parents.contains_key(&entity_id)
+    }
+
     /// Resolve parent branches in post-order. Shared paths are memoized across
     /// sets, and a cycle or an unresolved branch makes the owner unknown.
     fn project_of(&mut self, entity_id: u32) -> Option<u32> {

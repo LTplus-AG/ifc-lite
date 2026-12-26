@@ -58,6 +58,9 @@ fn resolve_decoded_unit_wire(
             if entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).is_some_and(|kind| {
                 temperature_needs_offset(kind, name)
             }) {
+                if !conversion_dimensions_valid(decoder, entity) {
+                    return UNREADABLE;
+                }
                 let symbol = conversion_unit_symbol(name);
                 return if symbol.is_empty() {
                     UNREADABLE
@@ -67,6 +70,9 @@ fn resolve_decoded_unit_wire(
             }
         }
         IfcType::IfcConversionBasedUnitWithOffset => {
+            if !conversion_dimensions_valid(decoder, entity) {
+                return UNREADABLE;
+            }
             let name = entity.string_at(slot::IfcConversionBasedUnitWithOffset::NAME).unwrap_or("");
             let symbol = conversion_unit_symbol(name);
             return if symbol.is_empty() {
@@ -88,6 +94,16 @@ fn resolve_decoded_unit_wire(
         }
         _ => UNREADABLE,
     }
+}
+
+fn conversion_dimensions_valid(decoder: &mut EntityDecoder, entity: &DecodedEntity) -> bool {
+    let Some(kind) = entity.enum_at(slot::IfcNamedUnit::UNIT_TYPE).map(str_token) else {
+        return false;
+    };
+    let Some(dims) = super::dimensions::read_dimensional_exponents(decoder, entity) else {
+        return false;
+    };
+    super::dimensions::dimensions_match_kind(&kind, dims)
 }
 
 pub(super) fn is_celsius(name: &str) -> bool {
@@ -157,10 +173,10 @@ pub fn project_unit_declaration(
     unit_type: &str,
 ) -> Option<UnitWire> {
     let Ok(project) = decoder.decode_by_id(project_id) else { return Some(UNREADABLE) };
-    if project.ifc_type != IfcType::IfcProject {
+    if project.ifc_type != IfcType::IfcProject && project.ifc_type != IfcType::IfcProjectLibrary {
         return Some(UNREADABLE);
     }
-    let Some(attribute) = project.attr(slot::IfcProject::UNITS_IN_CONTEXT) else { return Some(UNREADABLE) };
+    let Some(attribute) = project.attr(slot::IfcContext::UNITS_IN_CONTEXT) else { return Some(UNREADABLE) };
     if matches!(attribute, AttributeValue::Null) {
         return None;
     }

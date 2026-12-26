@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType, type PropertySet } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
+import type { OverlaySnapshotV1 } from './overlay-snapshot-types.js';
 
 const hash = { sourceContentHash: 'a'.repeat(64) };
 function reopen(view: MutablePropertyView) {
@@ -17,6 +18,15 @@ function reopen(view: MutablePropertyView) {
 // Enumerate the cross product so every collision occurs with and without a reader,
 // including when the only way to find the predefined set is the name lookup.
 describe('mixed edits before properties and quantities load (#14977)', () => {
+  it('rejects a besidePredefined mark on a member edit during restore', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.setProperty(30, 'Lining', 'LiningDepth', 60);
+    const snapshot = JSON.parse(snapshotOverlay(view, hash)) as OverlaySnapshotV1;
+    snapshot.journal[0]!.besidePredefined = true;
+    expect(() => restoreOverlay(new MutablePropertyView(null, 'm'), JSON.stringify(snapshot), hash))
+      .toThrow(/Invalid snapshot predefined set mark/);
+  });
+
   for (const id of [30, 40]) {
     for (const setName of ['Q', 'Q:Other', 'Lining']) {
       for (const restore of [false, true]) {
@@ -49,6 +59,30 @@ describe('mixed edits before properties and quantities load (#14977)', () => {
         v.setOnDemandExtractor(base);
         v.setPredefinedSetNames(() => ['Lining']);
       };
+      for (const change of ['keep', 'delete set', 'replace set', 'delete member'] as const) {
+        for (const late of [false, true]) {
+          it(`#${id} visible=${visible} ${change} before an unrecorded LiningDepth write (late=${late})`, () => {
+            const original = new MutablePropertyView(null, 'm');
+            attach(original);
+            original.createPropertySet(id, 'Lining', [{ name: 'LiningDepth', value: 20 }], true);
+            if (change === 'delete set') original.deletePropertySet(id, 'Lining', { besidePredefined: true });
+            if (change === 'replace set') original.createPropertySet(id, 'Lining', [{ name: 'B', value: 'b' }], true);
+            if (change === 'delete member') original.deleteProperty(id, 'Lining', 'LiningDepth');
+            const view = reopen(original);
+            view.setProperty(id, 'Lining', 'LiningDepth', 60, PropertyValueType.Real, undefined, true);
+            if (late) attach(view);
+            const check = () => view.refuseBlindEdits(id, late ? base : base(), ['Lining']);
+            if (change !== 'keep') {
+              expect(check).toThrow(/predefined property set/);
+              return;
+            }
+            expect(check).not.toThrow();
+            const sets = view.getForEntity(id, base);
+            expect(sets.filter(s => s.predefined)).toEqual(base());
+            expect(sets.find(s => !s.predefined)?.properties).toMatchObject([{ name: 'LiningDepth', value: 60 }]);
+          });
+        }
+      }
       for (const when of ['before restore', 'after restore', 'before attach'] as const) {
         for (const edit of ['update', 'delete', 'move', 'rename set'] as const) {
           it(`#${id} visible=${visible} ${edit} ordinary Lining.B ${when}`, () => {

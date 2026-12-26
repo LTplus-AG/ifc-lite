@@ -1,0 +1,84 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, expect, it } from 'vitest';
+import { PropertyValueType, QuantityType, type PropertySet } from '@ifc-lite/data';
+import { MutablePropertyView } from './mutable-property-view.js';
+import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
+
+const hash = { sourceContentHash: 'a'.repeat(64) };
+function reopen(view: MutablePropertyView) {
+  const restored = new MutablePropertyView(null, 'm');
+  restoreOverlay(restored, snapshotOverlay(view, hash), hash);
+  return restored;
+}
+
+// Enumerate the cross product so every collision occurs with and without a reader,
+// including when the only way to find the predefined set is the name lookup.
+describe('mixed edits before properties and quantities load (#14977)', () => {
+  for (const id of [30, 40]) {
+    for (const setName of ['Q', 'Q:Other', 'Lining']) {
+      for (const restore of [false, true]) {
+        it(`reports a retained deletion of #${id} ${setName}.Width (restore=${restore})`, () => {
+          let view = new MutablePropertyView(null, 'm');
+          view.setOnDemandExtractor(() => []);
+          view.setQuantity(id, setName, 'Width', 9);
+          if (restore) view = reopen(view);
+          view.deleteQuantity(id, setName, 'Width');
+          const deletion = [{ entityId: id, kind: 'quantity', setName, name: 'Width', deleted: true }];
+          expect(view.getEffectiveChanges()).toEqual(deletion);
+          expect(view.getEffectiveChanges(id)).toEqual(deletion);
+          expect(view.getModifiedEntityCount()).toBe(1);
+          view.setQuantityExtractor(() => [{ name: setName, quantities: [
+            { name: 'Width', value: 3, type: QuantityType.Count },
+            { name: 'Height', value: 5, type: QuantityType.Count },
+          ] }]);
+          expect(view.getEffectiveChanges(id)).toEqual([{ ...deletion[0], previousValue: '3', newValue: undefined }]);
+          expect(view.getQuantitiesForEntity(id)[0].quantities.map(q => q.name)).toEqual(['Height']);
+        });
+      }
+    }
+
+    for (const visible of [false, true]) {
+      const base = (): PropertySet[] => visible ? [{
+        name: 'Lining', globalId: 'g', predefined: true,
+        properties: [{ name: 'LiningDepth', value: 50, type: PropertyValueType.Real }],
+      }] : [];
+      const attach = (v: MutablePropertyView) => {
+        v.setOnDemandExtractor(base);
+        v.setPredefinedSetNames(() => ['Lining']);
+      };
+      for (const beside of ['none', 'create', 'delete'] as const) {
+        for (const late of [false, true]) {
+          for (const edit of ['quantity', 'delete quantity', 'other property', 'both', 'predefined'] as const) {
+            it(`#${id} visible=${visible} beside=${beside} late=${late} edit=${edit}`, () => {
+              const original = new MutablePropertyView(null, 'm');
+              attach(original);
+              if (beside !== 'none') original.createPropertySet(id, 'Lining', [{ name: 'B', value: 'b' }], true);
+              if (beside === 'delete') original.deletePropertySet(id, 'Lining', { besidePredefined: true });
+              const view = reopen(original);
+              if (edit === 'quantity' || edit === 'delete quantity' || edit === 'both') {
+                view.setQuantity(id, 'Lining', 'Width', 1);
+                if (edit === 'delete quantity') view.deleteQuantity(id, 'Lining', 'Width');
+              }
+              if (edit === 'other property' || edit === 'both') view.setProperty(id, 'Other', 'C', 'c');
+              if (edit === 'predefined') view.setProperty(id, 'Lining', 'LiningDepth', 60);
+              if (late) attach(view);
+              const check = () => view.refuseBlindEdits(id, late ? base : base(), ['Lining']);
+              if (edit === 'predefined') {
+                expect(check).toThrow(/predefined property set/);
+              } else {
+                expect(check).not.toThrow();
+                const sets = view.getForEntity(id, base);
+                expect(sets.filter(s => s.predefined)).toEqual(base());
+                expect(sets.filter(s => !s.predefined && s.name === 'Lining').map(s => s.properties[0].value))
+                  .toEqual(beside === 'create' ? ['b'] : []);
+              }
+            });
+          }
+        }
+      }
+    }
+  }
+});

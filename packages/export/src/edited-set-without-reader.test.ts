@@ -841,6 +841,7 @@ describe('an edited property set of a view without a property reader (#14977)', 
     const besideSnap = snapshotOverlay(beside, hash);
     const besideRestored = new MutablePropertyView(null, 'm');
     restoreOverlay(besideRestored, besideSnap, hash);
+    besideRestored.setProperty(TYPE, 'Other', 'C', 'c');
     attach(besideRestored);
     expect(() => besideRestored.refuseBlindEdits(
       TYPE,

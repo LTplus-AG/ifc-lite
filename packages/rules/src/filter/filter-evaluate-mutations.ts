@@ -25,10 +25,14 @@ type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
 
 /** The occurrence's own property sets, WITH mutations applied when a
  *  `mutationView` is present — the same call `element-field-reader.ts`'s
- *  `setsFor` makes for the Elements chart's own field column. With `asked`,
- *  the view leaves out the sets whose name it refuses. */
-export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined, asked?: (setName: string) => boolean): PsetSets {
-  return mutationView ? mutationView.getForEntity(expressId, undefined, { asked }) : extractPropertiesOnDemand(store, expressId);
+ *  `setsFor` makes for the Elements chart's own field column. With
+ *  `options.asked`, the view leaves out the sets whose name it refuses. */
+export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined, options: { asked?: (setName: string) => boolean } | undefined): PsetSets;
+/** All sets. Stays the last form, as in `extractPropertiesOnDemand`. */
+export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): PsetSets;
+export function ownPropertySetsFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined, options?: { asked?: (setName: string) => boolean }): PsetSets {
+  if (!mutationView) return extractPropertiesOnDemand(store, expressId);
+  return options ? mutationView.getForEntity(expressId, undefined, options) : mutationView.getForEntity(expressId);
 }
 
 /** `typeBasePsets` (the defining TYPE object's own property sets, as

@@ -16,7 +16,7 @@ export async function parse(records: readonly string[]): Promise<IfcDataStore> {
 
 export function viewOf(store: IfcDataStore): MutablePropertyView {
   const view = new MutablePropertyView(store.properties ?? null, 'm');
-  view.setOnDemandExtractor((id, current = view, occurrence = id, asked) => extractPropertiesOnDemand(store, id, current, occurrence, asked) as ReturnType<MutablePropertyView['getForEntity']>);
+  view.setOnDemandExtractor((id, current = view, occurrence = id, options) => extractPropertiesOnDemand(store, id, current, occurrence, options) as ReturnType<MutablePropertyView['getForEntity']>);
   view.setQuantityExtractor((id, current = view) => extractQuantitiesOnDemand(store, id, current) as ReturnType<MutablePropertyView['getQuantitiesForEntity']>);
   return view;
 }

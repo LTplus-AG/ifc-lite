@@ -53,7 +53,7 @@ export function configureSourceMutationView(store: IfcDataStore, view: MutablePr
     }
     return result;
   };
-  view.setOnDemandExtractor((id, current = view, occurrenceId = id, asked) => extractPropertiesOnDemand(store, id, current, occurrenceId, asked));
+  view.setOnDemandExtractor((id, current = view, occurrenceId = id, options) => extractPropertiesOnDemand(store, id, current, occurrenceId, options));
   view.setPredefinedSetNames((id, occurrenceId, current = view) => extractPredefinedPropertySetRefs(store, id, current, occurrenceId));
   // With the view: a script can edit the record of a quantity itself (#15039).
   configureAuthoredQuantityReader(store, view, (id, current) => isTypeObject(id)

@@ -31,8 +31,8 @@ export interface AskedSetReads {
   ownPropertySets(expressId: number): PsetSets | undefined;
   /** The element's own quantity sets that a rule can match, or `undefined` where all of them have to be read. */
   ownQuantitySets(expressId: number): QtySets | undefined;
-  /** With a mutation view: whether a rule can match a property set of that name. The view reads the sets, with its edits. */
-  inView?: NameTest;
+  /** With a mutation view: `asked` tells whether a rule can match a property set of that name. The view reads the sets, with its edits. */
+  inView?: { asked: NameTest };
   /** Those of a type's property sets that a rule can match. */
   namedOf(typeSets: PsetSets): PsetSets;
 }
@@ -110,7 +110,7 @@ export function askedSetReads(store: IfcDataStore, rules: readonly FilterRule[],
   const asking = rules.flatMap((rule): SetRule[] => (rule.kind === 'property' || rule.kind === 'quantity') && !readsThroughSubject(rule) ? [rule] : []);
   if (asking.some((rule) => mayNotCompile(rule.setName, rule.setNameKind))) return ALL_SETS;
   const askedProperty = askedNames(asking.filter((rule) => rule.kind === 'property'));
-  if (view) return { ...ALL_SETS, inView: askedProperty };
+  if (view) return { ...ALL_SETS, inView: { asked: askedProperty } };
   const askedQuantity = askedNames(asking.filter((rule) => rule.kind === 'quantity'));
   const properties = namedReads(store, 'propertySets', () => store.onDemandPropertyMap);
   const quantities = namedReads(store, 'quantitySets', () => store.onDemandQuantityMap);

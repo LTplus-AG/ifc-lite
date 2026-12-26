@@ -277,8 +277,8 @@ type CheckItem = ElementRule | BetweenPair;
 
 function subjectKey(rule: FilterRule): string | null {
   switch (rule.kind) {
-    case 'quantity': return `quantity:${rule.setName}:${rule.quantityName}`;
-    case 'property': return `property:${rule.setName}:${rule.propertyName}:${JSON.stringify(rule.memberPath ?? [])}`;
+    case 'quantity': return JSON.stringify(['quantity', rule.setName, rule.quantityName]);
+    case 'property': return JSON.stringify(['property', rule.setName, rule.propertyName, ...(rule.memberPath ?? [])]);
     case 'attribute': return `attribute:${rule.name}`;
     default: return null;
   }

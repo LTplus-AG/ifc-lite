@@ -9,6 +9,8 @@
  * missing stores that 0 itself, where the user sees it, can undo it and collaborators receive it like any other field.
  */
 import { extractGeoreferencingOnDemand, type IfcDataStore, type MapConversion } from '@ifc-lite/parser';
+import { getModelForRef } from '@/sdk/adapters/model-compat';
+import type { ViewerState } from '@/store';
 
 export type PositionField = 'eastings' | 'northings' | 'orthogonalHeight';
 const POSITION: readonly PositionField[] = ['eastings', 'northings', 'orthogonalHeight'];
@@ -50,8 +52,8 @@ export function positionCompletion(
 
 /** Whether this model's pending edit has no complete position (what taking one change back out of order can leave). */
 export function leavesPartialPosition(
-  state: { georefMutations: ReadonlyMap<string, PendingGeoref>; models: ReadonlyMap<string, { ifcDataStore?: IfcDataStore | null }>; mutationViews?: ReadonlyMap<string, { isDeleted(id: number): boolean }> },
+  state: Pick<ViewerState, 'models' | 'ifcDataStore' | 'getMutationView'> & { georefMutations: ReadonlyMap<string, PendingGeoref> },
   modelId: string,
 ): boolean {
-  return positionCompletion(state.models.get(modelId)?.ifcDataStore, state.georefMutations.get(modelId), state.mutationViews?.get(modelId)).length > 0;
+  return positionCompletion(getModelForRef(state, modelId)?.ifcDataStore, state.georefMutations.get(modelId), state.getMutationView(modelId) ?? undefined).length > 0;
 }

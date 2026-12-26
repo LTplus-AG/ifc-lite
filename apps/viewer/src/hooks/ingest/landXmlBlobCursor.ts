@@ -40,7 +40,10 @@ async function processStreamingEvents(
   for (const event of value) {
     if (typeof event !== 'object' || event === null) throw new Error('LandXML cursor emitted an invalid stream event');
     const kind = (event as { kind?: unknown }).kind;
-    if (kind === 'header') await onHeader?.(event);
+    if (kind === 'header' && onHeader !== undefined) {
+      const result = onHeader(event);
+      if (result !== undefined) await result;
+    }
     if (kind === 'surface') {
       const source = event as Record<string, unknown>;
       const complete = surface.push({
@@ -48,9 +51,15 @@ async function processStreamingEvents(
         sequence: typeof source.sequence === 'number' ? source.sequence : Number.NaN,
         continued: source.continued === true, payload_utf8: source.payload_utf8,
       });
-      if (complete !== null) await onSurface?.(complete);
+      if (complete !== null && onSurface !== undefined) {
+        const result = onSurface(complete);
+        if (result !== undefined) await result;
+      }
     }
-    await onEvent?.(event);
+    if (onEvent !== undefined) {
+      const result = onEvent(event);
+      if (result !== undefined) await result;
+    }
   }
 }
 

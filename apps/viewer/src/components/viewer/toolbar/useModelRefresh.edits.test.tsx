@@ -354,7 +354,7 @@ describe('Refresh in a shared room (#14860)', () => {
     for (const slot of ['m0', 'm1']) doc.getMap('models').set(slot, { slotId: slot });
     const detach = attachRoomSpatialContextMirror(useViewerStore, session);
     try {
-      act(() => state().setGeorefField('a.ifcx', 'mapConversion', 'eastings', 5));
+      act(() => { state().setGeorefField('a.ifcx', 'mapConversion', 'eastings', 5); });
       const shared = () => JSON.stringify(doc.getMap('models').toJSON());
       assert.match(shared(), /"eastings":5/, 'the others see the edit');
       editProperty('a.ifcx');
@@ -369,7 +369,7 @@ describe('Refresh in a shared room (#14860)', () => {
       assert.equal(shared(), before);
       assert.equal(sent, 0, 'nothing was sent');
 
-      act(() => state().setGeorefField('b.ifcx', 'mapConversion', 'eastings', 7));
+      act(() => { state().setGeorefField('b.ifcx', 'mapConversion', 'eastings', 7); });
       const file = disk.get('b.ifcx')!;
       const stop = useViewerStore.subscribe(({ models }) => { if (models.size === 0) { stop(); reads(file, null); } });
       await refresh();

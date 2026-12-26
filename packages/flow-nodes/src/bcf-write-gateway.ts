@@ -22,6 +22,7 @@ import type { Ctx } from './host.js';
 import { redactDeep, redactText } from './secrets.js';
 
 const RECEIPT_IDS = ['guid', 'topic_guid', 'viewpoint_guid', 'reply_to_comment_guid'] as const;
+const MAX_RECEIPT_ID_LENGTH = 200;
 
 /** What a node is about to write, without the bearer token. */
 export interface BcfWriteIntent {
@@ -64,7 +65,7 @@ export async function sendBcfWrite<T extends { guid: string }>(
     for (const field of RECEIPT_IDS) {
       const value: unknown = Reflect.get(result, field);
       if (field !== 'guid' && (value === undefined || value === null)) continue;
-      if (typeof value !== 'string' || value.length === 0) {
+      if (typeof value !== 'string' || value.trim().length === 0 || value.length > MAX_RECEIPT_ID_LENGTH) {
         throw new Error('BCF server receipt has no valid identifier; the server outcome is unknown.');
       }
       if ([...redaction.keys()].some(secret => value.includes(secret))) {

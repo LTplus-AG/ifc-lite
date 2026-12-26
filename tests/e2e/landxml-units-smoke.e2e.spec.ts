@@ -90,7 +90,7 @@ test.describe('LandXML units contract (#5175)', () => {
     // Pin the origin to the project's baseURL: the page object otherwise
     // defaults to a port another checkout may be serving (#5175).
     const viewer = new ViewerBenchmarkPage(page, baseURL);
-    await viewer.setup();
+    await viewer.setup({ until: 'file-input' });
     await viewer.loadFile(join(process.cwd(), QUALIFIED));
 
     const doc = await waitForState<any>(page, LANDXML_DOC, 60000, 'the LandXML document');
@@ -167,7 +167,7 @@ test.describe('LandXML units contract (#5175)', () => {
     // Pin the origin to the project's baseURL: the page object otherwise
     // defaults to a port another checkout may be serving (#5175).
     const viewer = new ViewerBenchmarkPage(page, baseURL);
-    await viewer.setup();
+    await viewer.setup({ until: 'file-input' });
     await viewer.loadFile(unitlessPath);
 
     // The refusal must surface, and no terrain may be published from it.

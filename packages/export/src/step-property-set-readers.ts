@@ -170,11 +170,11 @@ export const getPropertySetName = (ctx: PropertySetContext, psetId: number): str
   currentSetName(ctx, psetId, 'IFCPROPERTYSET');
 
 /** An empty source aggregate is distinct from an unreadable record or absent slot. */
-export function hasEmptySourceProperties(ctx: PropertySetContext, id: number): boolean {
+export function hasEmptySourceMembers(ctx: PropertySetContext, id: number, type: 'IFCPROPERTYSET' | 'IFCELEMENTQUANTITY'): boolean {
   const line = entityLineText(ctx, id);
   const record = line === null ? null : readStepSlots(line);
-  const members = record?.slots[4];
-  return record?.type === 'IFCPROPERTYSET' && members !== undefined && /^\(\s*\)$/.test(withoutComments(members).trim());
+  const members = record?.slots[type === 'IFCPROPERTYSET' ? 4 : 5];
+  return record?.type === type && members !== undefined && /^\(\s*\)$/.test(withoutComments(members).trim());
 }
 
 /** The same for a quantity set: the name the session gives it, which an edit of its quantities goes by (#14842). */

@@ -3,4 +3,4 @@
 "@ifc-lite/wasm": patch
 ---
 
-STEP export preserves an empty source property set and its relation when editing a populated set of the same name on the same element (#15105). Deleting the set by name still removes both. The Rust STEP writer also skips journal rows marked undone.
+STEP export keeps an empty source property or occurrence quantity set when editing a populated namesake. Filling the only source set reuses its identity when ownership permits. A name-wide property-set deletion removes the empty definitions that owner named when the edit was made. The Rust writer also skips undone journal rows. Editing quantities directly owned by a type through Rust is tracked separately in #15104.

@@ -353,7 +353,6 @@ export interface ExportPass {
   // ---- visible-only closure results (assigned after construction) ----
   allowedEntityIds: Set<number> | null;
   hiddenProductIds: ReadonlySet<number> | null;
-
   // ---- the collection passes' output ----
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
@@ -362,6 +361,7 @@ export interface ExportPass {
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;
   readonly typeOwnedPsetNamesByEntity: Map<number, Set<string>>;
+  readonly retainedEmptyTypePsets: Map<number, Set<number>>;
   readonly typeOwnedPsetIdsByEntity: Map<number, number[]>;
   readonly rewrittenEntityIds: Set<number>;
   readonly rewrittenEntityLines: Map<number, string>;

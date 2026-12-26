@@ -18,8 +18,8 @@ import type { Quantity, QuantitySet } from '@ifc-lite/data';
 import { isUnrepresentableNumericValue, type IfcEntity } from '@ifc-lite/parser';
 import type { ExportPass } from './step-export-types.js';
 import { readLeadingGuid } from './merged-guid.js';
-import { currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
-import { entityLineText, getElementQuantityName, getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
+import { attributeEdit, currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
+import { entityLineText, getElementQuantityName, getPropertyIdsInSet, hasEmptySourceMembers, type PropertySetContext } from './step-property-set-readers.js';
 import { sameSourceText, sourceSetText, type SourceSetText } from './step-property-set-source-text.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { quantitySetDeleted } from './step-renamed-quantity-sets.js';
@@ -34,7 +34,7 @@ export type QuantityEdits = (name: string) => ReturnType<ReturnType<typeof edits
 
 type NewQuantitySet = ExportPass['newQuantitySets'][number];
 
-interface SourceSet { readonly setId: number; readonly relIds: number[]; readonly name: string; readonly globalIds: ReadonlySet<string>; readonly deleted: boolean }
+interface SourceSet { readonly setId: number; readonly relIds: number[]; readonly name: string; readonly globalIds: ReadonlySet<string>; readonly deleted: boolean; readonly empty: boolean }
 
 /** The quantity sets the element reaches, one entry per record. */
 function sourceSetsOf(ctx: PropertySetContext, entityId: number, rels: readonly { relId: number; psetId: number }[], sets: readonly QuantitySet[]): SourceSet[] {
@@ -48,7 +48,9 @@ function sourceSetsOf(ctx: PropertySetContext, entityId: number, rels: readonly 
     // A view of the file alone still gives a GlobalId the session has changed.
     const globalIds = new Set([entityLineText(ctx, psetId), readable(() => currentSetLine(ctx, psetId))]
       .map(line => line === null ? null : readLeadingGuid(line)).filter((guid): guid is string => guid !== null));
-    found.set(psetId, { setId: psetId, relIds: [relId], name, globalIds, deleted: quantitySetDeleted(ctx, entityId, psetId, name, sets, names) });
+    const empty = hasEmptySourceMembers(ctx, psetId, 'IFCELEMENTQUANTITY')
+      && (!ctx.mutationView || attributeEdit(ctx.mutationView, psetId, 5, 'Quantities') === undefined);
+    found.set(psetId, { setId: psetId, relIds: [relId], name, globalIds, empty, deleted: quantitySetDeleted(ctx, entityId, psetId, name, sets, names) });
   }
   return [...found.values()];
 }
@@ -194,6 +196,7 @@ export function collectElementQuantitySets(
     const sourceText = new Map<string, SourceSetText>();
     const entry: NewQuantitySet = { entityId, qsets: [qset], replaces: new Map(source ? [[qset.name, source]] : []), sourceText };
     if (source) {
+      if (source.empty && !source.deleted && qset.quantities.length === 0) continue;
       // A view of the file alone records an edit under the set's old name (#14842).
       const oldName = setNameOfLine(entityLineText(ctx, source.setId), 'IFCELEMENTQUANTITY') ?? qset.name;
       const editOf: QuantityEdits = name => editIn(qset, name)
@@ -220,9 +223,11 @@ export function collectElementQuantitySets(
     }
     // Nothing says which source this one replaces. They all go, and only a text they share stays.
     const unpaired = sameName.filter(candidate => ![...pairs.values()].includes(candidate));
-    const [first, ...others] = unpaired.map(textOf);
+    if (qset.quantities.length === 0 && unpaired.every(candidate => candidate.empty)) continue;
+    const replaces = unpaired.filter(candidate => !candidate.empty || !sameName.some(peer => !peer.empty));
+    const [first, ...others] = replaces.map(textOf);
     if (first && others.every(text => sameSourceText(first, text))) sourceText.set(qset.name, first);
-    for (const candidate of unpaired) replaced.add(candidate);
+    for (const candidate of replaces) replaced.add(candidate);
     pass.newQuantitySets.push(entry);
   }
   // Preserve relationship order when an untouched same-name sibling stays later in the file (#15056).

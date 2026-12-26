@@ -67,8 +67,18 @@ impl BaseSets<'_, '_> {
     /// `readPropertySets(store, id, view)` and the predefined sets beside them.
     pub(super) fn read_live(&mut self, o: &Overlay, id: u32) -> Live {
         let Some((ty, attrs)) = self.live(o, id) else { return Live::default() };
+        let (own, related) = self.property_sets_of(o, id, &ty, &attrs);
+        let psets = if is_type_class(&ty) { self.type_sets(o, &own, &related) } else { self.psets_from_ids(o, &related) };
+        let mut predefined = Vec::new();
+        for pid in own.iter().chain(related.iter().filter(|p| !own.contains(p))) {
+            predefined.extend(self.predefined_set(o, *pid));
+        }
+        Live { revision: o.entity_revision, psets, predefined }
+    }
+
+    fn property_sets_of(&mut self, o: &Overlay, id: u32, ty: &str, attrs: &[JsVal]) -> (Vec<u32>, Vec<u32>) {
         let mut own: Vec<u32> = Vec::new();
-        if is_type_class(&ty) {
+        if is_type_class(ty) {
             for pid in refs(attrs.get(slot::IfcTypeObject::HAS_PROPERTY_SETS.index())) {
                 if !own.contains(&pid) {
                     own.push(pid);
@@ -84,12 +94,20 @@ impl BaseSets<'_, '_> {
                 }
             }
         }
-        let psets = if is_type_class(&ty) { self.type_sets(o, &own, &related) } else { self.psets_from_ids(o, &related) };
-        let mut predefined = Vec::new();
-        for pid in own.iter().chain(related.iter().filter(|p| !own.contains(p))) {
-            predefined.extend(self.predefined_set(o, *pid));
-        }
-        Live { revision: o.entity_revision, psets, predefined }
+        (own, related)
+    }
+
+    /// Explicit empty file sets this owner names at the moment a journal row deletes them.
+    pub(crate) fn empty_source_psets(&mut self, o: &Overlay, owner: u32, name: &str) -> Vec<u32> {
+        let Some((ty, attrs)) = self.live(o, owner) else { return Vec::new() };
+        let (own, related) = self.property_sets_of(o, owner, &ty, &attrs);
+        own.into_iter().chain(related).filter(|&set| {
+            self.src.line(set).is_some_and(|line| super::super::readers::has_empty_source_members(&line, "IFCPROPERTYSET", HAS_PROPERTIES_SLOT))
+                && self.live(o, set).is_some_and(|(ty, attrs)| {
+                    ty == "IFCPROPERTYSET" && attrs.get(slot::IfcPropertySet::NAME.index()).and_then(JsVal::as_str) == Some(name)
+                        && matches!(attrs.get(HAS_PROPERTIES_SLOT), Some(JsVal::Arr(items)) if items.is_empty())
+                })
+        }).collect()
     }
 
     /// `relations(…, 'IFCRELDEFINESBYPROPERTIES')`: the source relationships

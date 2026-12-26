@@ -190,7 +190,7 @@ export function resolveTypeOwnedPsetIds(
     const psetName = nameOf(psetId);
     if (psetName && affectedPsetNames.has(psetName)) {
       const replacementId = replacementPsetIds.get(psetName);
-      if (replacementId !== undefined) {
+      if (replacementId !== undefined && !usedReplacementNames.has(psetName)) {
         resolved.push(replacementId);
         usedReplacementNames.add(psetName);
       }

@@ -71,6 +71,7 @@ pub(crate) struct Overlay {
     pub(crate) props: HashMap<(u32, String, String), PropMut>,
     pub(crate) new_psets: HashMap<u32, Vec<PSet>>,
     pub(crate) deleted_psets: HashSet<(u32, String)>,
+    pub(crate) deleted_empty_psets: HashMap<u32, HashSet<u32>>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
     pub(crate) new_qsets: HashMap<u32, Vec<QSet>>,
@@ -320,12 +321,12 @@ impl Overlay {
                 self.prop_keys.remove(&e);
             }
         }
-        // The parsed base omits source sets with no members. A name-wide delete still reaches them.
-        self.deleted_psets.insert((e, set.to_string()));
-        for pset in base.psets(self, e) {
-            if pset.name != set {
-                continue;
-            }
+        let empty_sets = base.empty_source_psets(self, e, set);
+        if !empty_sets.is_empty() {
+            self.deleted_empty_psets.entry(e).or_default().extend(empty_sets);
+        }
+        for pset in base.psets(self, e).into_iter().filter(|pset| pset.name == set) {
+            self.deleted_psets.insert((e, set.to_string()));
             for p in pset.properties {
                 self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
             }

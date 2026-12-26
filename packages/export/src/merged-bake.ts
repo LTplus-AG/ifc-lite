@@ -22,7 +22,12 @@ import { StepExporter } from './step-exporter.js';
  */
 function viewHasMutations(view: MutablePropertyView | undefined): boolean {
   if (!view) return false;
-  if (typeof view.hasPendingChanges === 'function') return view.hasPendingChanges();
+  if (typeof view.hasPendingChanges === 'function') {
+    // An active name-wide delete can reach an empty file set absent from the property view.
+    return view.hasPendingChanges() || view.getMutations?.().some(
+      row => !row.undone && row.type === 'DELETE_PROPERTY_SET' && row.setGlobalId === undefined,
+    ) === true;
+  }
   // Legacy fallback (older MutablePropertyView without hasPendingChanges).
   const muts = typeof view.getMutations === 'function' ? view.getMutations() : [];
   if (muts.length > 0) return true;

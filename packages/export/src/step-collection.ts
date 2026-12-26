@@ -159,6 +159,11 @@ export function collectModifications(
         && !isLiveSet(isQuantity, mutation.entityId, mutation.psetName)) continue;
       if (!mutation.undone && mutation.type === 'DELETE_PROPERTY_SET') {
         addSetTarget(deletedPropertySets, mutation.entityId, mutation.psetName);
+        if (mutation.setOverlay?.after.masked === false
+          && !mutationView.isPropertySetDeleted?.(mutation.entityId, mutation.psetName)) {
+          if (!entityPropMutations.has(mutation.entityId)) entityPropMutations.set(mutation.entityId, new Set());
+          continue;
+        }
       }
       if (mutation.propertyRename || mutation.renameRemoval) renamedOwners.add(mutation.entityId);
 

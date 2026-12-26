@@ -113,13 +113,13 @@ pub(crate) fn element_quantity_name(line: &str) -> Option<String> {
 }
 
 /// An explicit empty source aggregate, never a missing or unreadable slot.
-pub(crate) fn has_empty_source_properties(line: &str) -> bool {
+pub(crate) fn has_empty_source_members(line: &str, class: &str, slot: usize) -> bool {
     let Some(frame) = record_frame(line) else { return false };
-    if !frame.head.type_name(line).eq_ignore_ascii_case("IFCPROPERTYSET") {
+    if !frame.head.type_name(line).eq_ignore_ascii_case(class) {
         return false;
     }
     let Some(slots) = crate::step_slot::slots_of(frame.args(line)) else { return false };
-    slots.get(ifc_lite_core::slot::IfcPropertySet::HAS_PROPERTIES.index()).is_some_and(|slot| {
+    slots.get(slot).is_some_and(|slot| {
         let slot = uncommented(slot);
         slot.trim().strip_prefix('(').and_then(|s| s.strip_suffix(')')).is_some_and(|s| s.trim().is_empty())
     })

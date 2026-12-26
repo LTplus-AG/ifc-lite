@@ -2,35 +2,38 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** House, garden and land are drawn at two stops. Each program for them costs the visitor a wait, so all of it shares six. */
+/** Each program costs the visitor a wait. So what looks alike shares one, also across two stops, and here they are counted. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DoubleSide, Mesh, NormalBlending, type Object3D, ShaderMaterial } from 'three';
-import type { LevelContext, LoadLevel } from '../../contract.js';
-import { testCard } from '../../test-card.js';
-import { contextFor } from '../../test/from-disk.js';
-import { load as storey } from '../storey/index.js';
-import { load as building } from './index.js';
-import { EVERYWHERE, makeMotion, vertexMaterial } from './materials.js';
+import type { LevelContext, LoadLevel } from '../contract.js';
+import { testCard } from '../test-card.js';
+import { contextFor } from '../test/from-disk.js';
+import { load as building } from './building/index.js';
+import { EVERYWHERE, makeMotion, vertexMaterial } from './building/materials.js';
+import { load as city } from './city/index.js';
+import { load as site } from './site/index.js';
+import { load as storey } from './storey/index.js';
 
 const BAKED = ['baked atlas', 'baked vertices', 'baked land', 'leaves', 'glass'];
 type Dressed = Mesh<Mesh['geometry'], ShaderMaterial>;
-const isBaked = (object: Object3D): object is Dressed =>
-  object instanceof Mesh && object.material instanceof ShaderMaterial && BAKED.includes(object.material.name);
+const isDressed = (object: Object3D): object is Dressed => object instanceof Mesh && object.material instanceof ShaderMaterial;
 
-/** Every baked mesh of a level, also those that are not shown yet. */
-async function baked(load: LoadLevel, quality: LevelContext['quality'], t = 0): Promise<Dressed[]> {
-  const { root, update } = await load(contextFor(testCard().renderer, new AbortController().signal, undefined, quality));
+/** Every mesh of a level whose material `wanted` asks for by its name, also those that are not shown yet, and those the level paints with for itself. */
+async function meshesOf(load: LoadLevel, wanted: (material: string) => boolean, quality: LevelContext['quality'], t = 0): Promise<Dressed[]> {
+  const { renderer, done } = testCard();
+  const { root, update } = await load(contextFor(renderer, new AbortController().signal, undefined, quality));
   update({ t, time: 0, dt: 0, pointer: { x: 0, y: 0 }, mode: 'render', lap: 0 });
-  const meshes: Dressed[] = [];
-  root.traverse((object) => { if (isBaked(object)) meshes.push(object); });
-  return meshes;
+  const meshes: Object3D[] = done.flatMap((work) => work.meshes);
+  root.traverse((object) => { meshes.push(object); });
+  return meshes.filter(isDressed).filter(({ material }) => wanted(material.name));
 }
+const baked = (load: LoadLevel, quality: LevelContext['quality'], t?: number): Promise<Dressed[]> => meshesOf(load, (name) => BAKED.includes(name), quality, t);
 
 /** What three compares before it builds a program, as far as these materials and shapes can differ in it. */
 const program = ({ geometry, material }: Dressed): string => JSON.stringify([
   material.vertexShader, material.fragmentShader, material.defines, material.side, material.alphaToCoverage, material.premultipliedAlpha, material.alphaTest, material.vertexColors,
-  !material.transparent && material.blending === NormalBlending, Object.keys(geometry.attributes).filter((name) => /^(normal|color|uv[123])$/.test(name)).sort(),
+  !material.transparent && material.blending === NormalBlending, geometry.hasAttribute('normal'), material.vertexColors && geometry.hasAttribute('color') && geometry.getAttribute('color').itemSize === 4,
 ]);
 
 for (const quality of ['high', 'low'] as const) {
@@ -42,6 +45,20 @@ for (const quality of ['high', 'low'] as const) {
     assert.deepEqual(next.filter((mesh) => !known.has(program(mesh))).map(({ name }) => name), [], 'the storey needs a program that the building has not built');
   });
 }
+
+test('the land of all rings is drawn with one program, at the site and in the city', async () => {
+  const isLand = (name: string): boolean => name.startsWith('land ');
+  const land = [...await meshesOf(site, isLand, 'high'), ...await meshesOf(city, isLand, 'high')];
+  assert.equal(new Set(land.map(program)).size, 1);
+  // The peaks have a picture of their own spread.
+  assert.deepEqual(land.map(({ material }) => [material.name, material.uniforms.focused.value]).filter(([, focused]) => focused), [['land alps', 1], ['land alps', 1]]);
+});
+
+test('all that stands in the city throws its shadow with one program, and the trees with a second', async () => {
+  const casters = await meshesOf(city, (name) => name === 'sun caster', 'high');
+  assert.ok(casters.length > 5);
+  assert.equal(new Set(casters.map(program)).size, 2);
+});
 
 test('a mesh tells the shared programs what it is', async () => {
   // On the way to the building, while its surroundings come in.

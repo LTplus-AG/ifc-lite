@@ -6,8 +6,8 @@
  * Shaders for surfaces whose finished light is baked: they look it up and add what depends on the eye (reflections
  * in glass, haze). Everything that leaves the ground when the storeys part shares one displacement, `raise()`.
  *
- * What tells one mesh from the next is a value here, never a define: each define makes a program of its own, and building
- * one can hold the page up for a second. The levels `building` and `storey` share six; programs.test.ts counts them.
+ * What tells one mesh from the next is a value here, never a define: each define makes a program of its own, and the more
+ * of them there are to build, the later the next level comes. `building` and `storey` share six; ../programs.test.ts counts them.
  */
 import anchors from '../../../../world/anchors.json';
 import { DIRECTIONS } from '../../shaders/common.js';

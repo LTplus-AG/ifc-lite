@@ -71,22 +71,28 @@ export function triple(v: readonly number[]): string {
 }
 
 export class Records {
-  readonly list: (Rec | null)[];
+  readonly list: (Rec | null)[] = [];
   private readonly byId = new Map<number, Rec>();
   private readonly split = new Map<number, string[] | null>();
   private owners: Map<number, number | null> | null = null;
   maxId = 0;
 
-  constructor(lines: readonly string[]) {
-    this.list = lines.map((text) => {
+  static *read(lines: readonly string[]): Generator<void, Records> {
+    const records = new Records();
+    for (const text of lines) {
+      if ((records.list.length & 1023) === 0) yield;
       const head = stepRecordHead(text);
-      if (!head) return null;
+      if (!head) {
+        records.list.push(null);
+        continue;
+      }
       const id = Number(/#\s*(\d+)/.exec(text)![1]);
       const rec = { id, type: text.slice(head.typeStart, head.typeEnd).toUpperCase(), text, open: head.open };
-      this.byId.set(id, rec);
-      if (id > this.maxId) this.maxId = id;
-      return rec;
-    });
+      records.byId.set(id, rec);
+      if (id > records.maxId) records.maxId = id;
+      records.list.push(rec);
+    }
+    return records;
   }
 
   get(id: number | null, type?: string): Rec | undefined {

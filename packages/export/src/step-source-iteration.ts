@@ -53,7 +53,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { getCompleteEntityIndex, writtenSourceRecords } from './entity-iteration.js';
+import { getCompleteEntityIndex, prepareSourceRecords } from './entity-iteration.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
@@ -123,20 +123,21 @@ export interface SourceIterationContext {
  * is passed alongside it for the same reason — it closes over `pass` but is
  * built once by the caller (`step-exporter.ts`), not re-derived here.
  */
-export function writeSourceEntityLines(
+export function* writeSourceEntityLines(
   pass: ExportPass,
   options: StepExportOptions,
   mayNameOmittedRefs: boolean,
   isOmittedFromOutput: (id: number) => boolean,
   ctx: SourceIterationContext,
-): void {
+): Generator<void, void> {
+  let processed = 0;
   // A modified pset is replaced wholesale, which skips ALL of its member atoms.
   // But IFC exporters deduplicate identical Pset_*Common atoms (e.g. one
   // IsExternal IfcPropertySingleValue shared by dozens of psets), so skipping a
   // shared atom would orphan every OTHER pset that still references it, leaving
   // dangling refs and an invalid file. Keep any atom a surviving container needs.
   if (pass.skipPropertySetIds.size > 0) {
-    retainSharedAtoms(pass.skipPropertySetIds, pass.allowedEntityIds, pass.effective, ctx.propertySetContext());
+    yield* retainSharedAtoms(pass.skipPropertySetIds, pass.allowedEntityIds, pass.effective, ctx.propertySetContext());
   }
 
   // Export original entities from source buffer, SKIPPING modified property sets
@@ -157,8 +158,9 @@ export function writeSourceEntityLines(
     // Extract existing entities from source, in the order of the file (#14624),
     // less those the overlay tombstoned. Overlay-created entities are not in this
     // index: the overlay-created-entities block back in `export()` emits them.
-    const records = writtenSourceRecords(getCompleteEntityIndex(ctx.dataStore), (id) => pass.effective.isDeleted(id), pass);
+    const records = yield* prepareSourceRecords(getCompleteEntityIndex(ctx.dataStore), (id) => pass.effective.isDeleted(id), pass);
     for (const [expressId, entityRef] of records) {
+      if ((++processed & 511) === 0) yield;
       const anchor = pass.anchoredQuantityRels.positions.get(expressId);
       if (anchor) anchor.before = pass.entities.length;
       try {

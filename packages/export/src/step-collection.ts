@@ -68,12 +68,13 @@ export interface CollectionContext {
  * read would be a bug, not a style choice), `options.visibleOnly`, and
  * `options.georefMutations`.
  */
-export function collectModifications(
+export function* collectModifications(
   pass: ExportPass,
   options: StepExportOptions,
   applyMutations: boolean,
   ctx: CollectionContext,
-): void {
+): Generator<void, void> {
+  let processed = 0;
   if (options.subsetEntityIds && options.visibleOnly) {
     throw new Error(
       'StepExportOptions.subsetEntityIds and visibleOnly are mutually exclusive: '
@@ -125,6 +126,7 @@ export function collectModifications(
     // the source for psets, quantities, positional attributes and retypes
     // below, so attributes were the sole outlier.
     for (const [entityId, attrs] of mutationView.getAttributeMutationsByEntity()) {
+      if ((++processed & 255) === 0) yield;
       pass.modifiedEntities.add(entityId);
       let target = pass.modifiedAttributes.get(entityId);
       if (!target) {
@@ -143,6 +145,7 @@ export function collectModifications(
       .map(change => setKey(change.kind === 'quantity' || change.kind.startsWith('qset-'), change.entityId, change.setName!)));
     const isLiveSet = liveSetReader(ctx.dataStore, mutationView, mutations);
     for (const mutation of mutations) {
+      if ((++processed & 255) === 0) yield;
       // Handled above, off the overlay. Skipped explicitly because an
       // UPDATE_ATTRIBUTE record can also carry a `psetName` (georef fields
       // encode their target entity there) and must not be mistaken for a
@@ -174,7 +177,7 @@ export function collectModifications(
     // below previously walked every entity in `entityIndex.byId` per
     // modified entity (O(E·N)); the index keeps the per-entity step
     // O(K) where K is the number of rels referencing that entity.
-    const { byEntity: relDefinesByEntity, relations } = buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
+    const { byEntity: relDefinesByEntity, relations } = yield* buildRelDefinesByPropertiesIndex(ctx.propertySetContext(), pass.effective);
     definedRelations = relations;
 
     // A source IfcRelDefinesByProperties whose EVERY related object the
@@ -183,12 +186,13 @@ export function collectModifications(
     // them are gone: a rel that still names a live entity is that entity's
     // only link to its psets, and nothing here rewrites a RelatedObjects list.
     for (const [relId, { related }] of relations) {
+      if ((++processed & 255) === 0) yield;
       if (related.length > 0 && related.every((id) => pass.effective.isDeleted(id))) {
         pass.skipRelationshipIds.add(relId);
       }
     }
 
-    collectPropertyAndQuantitySetMutations(
+    yield* collectPropertyAndQuantitySetMutations(
       pass,
       options,
       { entityPropMutations, entityQuantMutations, relDefinesByEntity, relations, renamedOwners, detachedSets },
@@ -196,6 +200,7 @@ export function collectModifications(
     );
 
     for (const [entityId] of pass.modifiedAttributes) {
+      if ((++processed & 255) === 0) yield;
       // An overlay-CREATED entity carrying attribute edits is emitted once,
       // by the new-entities pass, and already counted in `newEntityCount`.
       // Counting it here too made the header claim two affected entities for
@@ -234,7 +239,7 @@ export function collectModifications(
     // Without `applyMutations` the file is written as opened, so the session's edits must not be read here.
     const setContext = pass.overlayActive ? ctx.propertySetContext() : { ...ctx.propertySetContext(), mutationView: null };
     splitRelationsForIfc2x3(pass, options, setContext,
-      definedRelations ?? buildRelDefinesByPropertiesIndex(setContext, pass.effective).relations,
+      definedRelations ?? (yield* buildRelDefinesByPropertiesIndex(setContext, pass.effective)).relations,
       id => !isOmittedFromPassOutput(pass, id));
   }
 

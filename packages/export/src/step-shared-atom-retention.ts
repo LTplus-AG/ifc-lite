@@ -53,15 +53,17 @@ function memberIds(
 }
 
 /** Undo atom skips only for containers that will actually be emitted. */
-export function retainSharedAtoms(
+export function* retainSharedAtoms(
   skipIds: Set<number>,
   allowedEntityIds: Set<number> | null,
   effective: EffectiveEntityIndex,
   ctx: PropertySetContext,
-): void {
+): Generator<void, void> {
+  let processed = 0;
   if (skipIds.size === 0) return;
   for (const type of MEMBER_ATTRIBUTE.keys()) {
     for (const containerId of effective.byType.get(type) ?? []) {
+      if ((++processed & 127) === 0) yield;
       if (skipIds.has(containerId)) continue;
       if (allowedEntityIds !== null && !allowedEntityIds.has(containerId)) continue;
       for (const atomId of memberIds(ctx, effective, containerId, type)) skipIds.delete(atomId);

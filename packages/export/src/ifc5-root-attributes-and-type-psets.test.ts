@@ -1097,6 +1097,36 @@ END-ISO-10303-21;`;
       ?.attributes?.['bsi::ifc::prop::Tag']).toBe('first');
   });
 
+  it('IFCX: undoing a later Tag attribute edit restores the earlier projected IFC Properties Tag', async () => {
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const store = await readIfcx(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content);
+    const wallId = Array.from(store.entities.expressId).find((id) => store.entities.getGlobalId(id) === guid(20))!;
+    const view = makeView(store, '3arg');
+    view.setProperty(wallId, 'IFC Properties', 'Tag', 'A', PropertyValueType.Label);
+    view.setAttribute(wallId, 'Tag', 'B');
+    const attributeEdit = view.getMutationsForEntity(wallId).find((row) => row.type === 'UPDATE_ATTRIBUTE' && row.attributeName === 'Tag' && !row.undone)!;
+    view.replayRecord(attributeEdit, 'undo', () => {
+      if (attributeEdit.oldValue == null) view.removeAttributeMutation(wallId, 'Tag');
+      else view.setAttribute(wallId, 'Tag', String(attributeEdit.oldValue), undefined, true);
+    });
+    expect(view.getMutationsForEntity(wallId).some((row) => row.id === attributeEdit.id && row.undone)).toBe(true);
+    expect(nodeByPath(new Ifc5Exporter(store, null, view).export({ includeGeometry: false }).content, guid(20))
+      ?.attributes?.['bsi::ifc::prop::Tag']).toBe('A');
+  });
+
+  it('IFCX: undoing a projected IFC Properties set deletion still lets a later Name deletion clear the root Name', async () => {
+    const stepStore = await new IfcParser().parseColumnar(bytesOf(ROOT_ATTRS_STEP), { disableWorkerScan: true });
+    const store = await readIfcx(new Ifc5Exporter(stepStore).export({ includeGeometry: false, onlyKnownProperties: false }).content);
+    const wallId = Array.from(store.entities.expressId).find((id) => store.entities.getGlobalId(id) === guid(20))!;
+    const view = makeView(store, '3arg');
+    const deletion = view.deletePropertySet(wallId, 'IFC Properties');
+    view.replayRecord(deletion, 'undo', () => view.restoreSetOverlay(deletion.setOverlay!.before));
+    expect(view.getMutationsForEntity(wallId).some((row) => row.id === deletion.id && row.undone)).toBe(true);
+    expect(view.deleteProperty(wallId, 'IFC Properties', 'Name')).not.toBeNull();
+    expect(nodeByPath(new Ifc5Exporter(store, null, view).export({ includeGeometry: false }).content, guid(20))
+      ?.attributes?.['bsi::ifc::prop::Name']).toBeUndefined();
+  });
+
   it('IFCX: a changes-only move of a layer-1 wall nulls the old parent child entry', async () => {
     const twoStoreys = ROOT_ATTRS_STEP
       .replace("#10=IFCBUILDINGSTOREY('" + guid(10) + "',$,'Level 1','First floor','Storey type',$,$,'Ground Floor',.ELEMENT.,0.);",

@@ -27,20 +27,27 @@ function parseLayer(buffer: ArrayBuffer | Uint8Array): IfcxFile {
   return parseIfcxJson(text) as IfcxFile;
 }
 
-/** Every IFCX node record of the opened stack, weakest layer first. */
-export function ifcxSourceData(store: IfcDataStore): IfcxNodeJson[] | null {
+/** Parse each opened IFCX layer once: header from layer 0, data weakest first. */
+function parsedIfcxStack(store: IfcDataStore): { first: IfcxFile; data: IfcxNodeJson[] } | null {
   if (store.schemaVersion !== 'IFC5') return null;
   const layers = federatedIfcxLayers(store);
-  if (layers) return layers.flatMap((layer) => parseLayer(layer.buffer).data);
+  if (layers) {
+    const files = layers.map((layer) => parseLayer(layer.buffer));
+    return { first: files[0], data: files.flatMap((file) => file.data) };
+  }
   if (!store.source?.byteLength) return null;
-  return parseIfcxJson(store.source.decodeUtf8(0, store.source.byteLength)).data as IfcxNodeJson[];
+  const first = parseIfcxJson(store.source.decodeUtf8(0, store.source.byteLength)) as IfcxFile;
+  return { first, data: first.data as IfcxNodeJson[] };
+}
+
+/** Every IFCX node record of the opened stack, weakest layer first. */
+export function ifcxSourceData(store: IfcDataStore): IfcxNodeJson[] | null {
+  return parsedIfcxStack(store)?.data ?? null;
 }
 
 /** Compose the IFCX stack the store was opened from. */
 export function composeIfcxStore(store: IfcDataStore): Map<string, ComposedNode> | null {
-  const data = ifcxSourceData(store);
-  if (!data) return null;
-  const layers = federatedIfcxLayers(store);
-  const header = layers ? parseLayer(layers[0].buffer) : parseIfcxJson(store.source!.decodeUtf8(0, store.source!.byteLength)) as IfcxFile;
-  return composeIfcx({ ...header, data });
+  const parsed = parsedIfcxStack(store);
+  if (!parsed) return null;
+  return composeIfcx({ ...parsed.first, data: parsed.data });
 }

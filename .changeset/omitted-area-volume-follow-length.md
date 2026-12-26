@@ -5,6 +5,7 @@
 "@ifc-lite/mcp": patch
 "@ifc-lite/sdk": patch
 "@ifc-lite/viewer": patch
+"@ifc-lite/wasm": patch
 ---
 
 When an IFC file declares a length unit without declaring an area or volume unit, omitted area and volume units now follow the square and cube of the length unit everywhere (properties panel, room tags, zone volumes and write-back, drawn walls/slabs/beams/roofs, MCP, SDK, and merged-export unit checks, in both TypeScript and Rust), matching lists, `stats`, IDS, rules, and compare (#14995).

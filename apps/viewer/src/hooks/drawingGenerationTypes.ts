@@ -198,7 +198,15 @@ export async function resolveCachedProfiles(params: {
     if (!isRegenerate) setDrawingProgress(10, 'Extracting profiles...');
     try {
       const flat = await parseProfilesFlat(getWholeSourceForWorker(ifcDataStore));
-      // Profiles arrive in unshifted WebGL world space; subtract the render-frame shift (#945).
+      // Profiles come back in UNSHIFTED WebGL world space, but the meshes
+      // and the section position live in the render frame (issue #945 RTC /
+      // large-coordinate shift). Subtract the same shift so projection lines
+      // land on the cut geometry for georeferenced models — a no-op for
+      // small-coordinate models (AC20). The WASM mesh path subtracts the RTC
+      // offset in IFC Z-up then converts to Y-up via (x,y,z)→(x,z,−y), so
+      // the Y-up shift is (rtc.x, rtc.z, −rtc.y); the TS path instead
+      // subtracts `originShift`, already in Y-up. It stays main-side because
+      // `coordinateInfo` is main-thread state the worker cannot see.
       const profiles = buildProfileEntries(flat, drawingRenderShift(coordinateInfo), 0);
       profileCacheRef.current = { profiles, sourceId: modelCacheKey };
       warnAboutSkippedProfiles(flat); // #3691-class silent-drop signal, one layer over

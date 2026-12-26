@@ -2,6 +2,8 @@
 //! `authoredEntityRefs` and `recordRefs`: the entity references an authored
 //! (JSON) value names, and those of an extracted-or-authored slot.
 
+use std::collections::HashSet;
+
 use ifc_lite_core::parser::parse_ref;
 use serde_json::Value;
 
@@ -23,7 +25,10 @@ pub(crate) fn named_type_pset_ids(value: &str) -> Option<Vec<u32>> {
     if body.is_empty() {
         return Some(Vec::new());
     }
-    body.split(',').map(type_pset_id).collect()
+    let mut ids: Vec<_> = body.split(',').map(type_pset_id).collect::<Option<_>>()?;
+    let mut seen = HashSet::new();
+    ids.retain(|&id| seen.insert(id));
+    Some(ids)
 }
 
 pub(crate) fn positional_type_pset_ids(value: &Value) -> Option<Vec<u32>> {

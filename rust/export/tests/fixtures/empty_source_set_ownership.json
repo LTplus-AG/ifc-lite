@@ -1445,6 +1445,63 @@
    "ownerType": [],
    "ownerTypeSlot": "$",
    "keepGuids": []
+  },
+  {
+   "name": "deletion uses the earlier positional HasPropertySets over a later named list (#15365)",
+   "source": "property two empty type",
+   "edits": [
+    {
+     "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "@5",
+     "newValue": [
+      "#31"
+     ]
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#41)"
+    },
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [],
+   "ownerTypeSlot": "$",
+   "keepGuids": []
+  },
+  {
+   "name": "a named HasPropertySets list writes each canonical ID once (#15365)",
+   "source": "property single type",
+   "edits": [
+    {
+     "type": "DELETE_PROPERTY_SET",
+     "entityId": 50,
+     "psetName": "P"
+    },
+    {
+     "type": "UPDATE_ATTRIBUTE",
+     "entityId": 50,
+     "attributeName": "HasPropertySets",
+     "newValue": "(#31,#031)"
+    }
+   ],
+   "occurrence": [],
+   "ownerType": [
+    "empty"
+   ],
+   "ownerTypeSlot": "(#31)",
+   "keepGuids": [
+    "1A00000000000000000031"
+   ],
+   "keepRecords": [
+    "#31="
+   ]
   }
  ]
 }

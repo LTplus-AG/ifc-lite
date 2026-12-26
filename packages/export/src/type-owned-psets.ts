@@ -214,15 +214,15 @@ export function namedTypeOwnedPsetIds(value: string): number[] | null {
   if (!token.startsWith('(') || !token.endsWith(')')) return null;
   const body = token.slice(1, -1).trim();
   if (body === '') return [];
-  const ids: number[] = [];
+  const ids = new Set<number>();
   for (const item of body.split(',')) {
     const reference = item.trim();
     if (!/^#\d+$/.test(reference)) return null;
     const id = Number(reference.slice(1));
     if (id <= 0 || id > 0xffff_ffff) return null;
-    ids.push(id);
+    ids.add(id);
   }
-  return ids;
+  return [...ids];
 }
 
 /** The STEP token for a resolved `HasPropertySets` list (`$` when empty). */

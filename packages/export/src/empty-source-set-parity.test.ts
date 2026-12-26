@@ -108,7 +108,6 @@ describe('empty source set deletion uses the written Name (#15105)', () => {
     const input = [...fixture.header, ...fixture.sources['property single occurrence'], ...fixture.footer].join('\n');
     const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
     const view = new MutablePropertyView(null, 'model');
-    view.setAttributeSource(store);
     view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
     edit(view);
     return new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4' }).content);

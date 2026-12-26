@@ -240,7 +240,7 @@ describe('bsi::ifc::class handling on IFCX overlays and branch merges (#15374 fo
 
       // Sync a peer layer that rewrites only the unchanged bsi::ifc::class of both walls.
       collab.applyIfcxOverlay(peerDoc, {
-        header: { id: 'class-only', ifcxVersion: 'ifcx_alpha', author: 'peer', timestamp: '2026-12-26T00:00:00Z' },
+        header: { id: 'class-only', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'peer', timestamp: '2026-12-26T00:00:00Z' },
         imports: [],
         schemas: {},
         data: [

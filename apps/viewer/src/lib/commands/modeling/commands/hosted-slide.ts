@@ -25,10 +25,12 @@ import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
 import type { Vec2 } from '@/lib/snap/types';
 import { commandGhostId } from '../ghost.js';
 import { prismGhostMesh } from '../ghost-shapes.js';
-import { commitCommand, getCommandRuntime } from '../runtime.js';
+import { getCommandRuntime, releaseCommandDrag } from '../runtime.js';
 import type { CommandContext, ModelingCommand } from '../types.js';
+import { cutRefusal, type SectionRefusal } from '../../../../../../../packages/create/src/in-store/wall-section.js';
+import { SECTION_REASON } from '@/lib/wall-section-refusal';
 import { planeZ } from './placement-shared.js';
-import { fromHostLocal, readHost, toHostLocal, type HostHit } from './hosted-host.js';
+import { fromHostLocal, readHost, sectionOf, toHostLocal, type HostHit } from './hosted-host.js';
 
 /** Where a hosted element sits in its host and how far it may slide; metres, the host's frame. */
 export interface HostedSlideTarget {
@@ -41,6 +43,8 @@ export interface HostedSlideTarget {
   /** The cut's extent along the host and up it, relative to `offset` along. */
   readonly along: readonly [number, number];
   readonly up: readonly [number, number];
+  /** The cut's extent across the host. A slide does not change it. */
+  readonly across: readonly [number, number];
   /** The Offsets that keep the cut inside the host (`moveHostedFillIn`'s fit rule). */
   readonly range: readonly [number, number];
 }
@@ -67,10 +71,11 @@ export function readHostedSlide(s: ViewerState, modelId: string, expressId: numb
   const k = getModelLengthUnitScale(dataStore);
   const along = [cut.min[0] * k - fill.offset, cut.max[0] * k - fill.offset] as const;
   const up = [cut.min[2] * k, cut.max[2] * k] as const;
+  const across = [cut.min[1] * k, cut.max[1] * k] as const;
   const lo = host.x[0] - along[0], hi = host.x[1] - along[1];
   // A cut wider than its wall has nowhere to go: it stays where it is.
   const range = lo <= hi ? [lo, hi] as const : [fill.offset, fill.offset] as const;
-  return { modelId, expressId, host, offset: fill.offset, along, up, range };
+  return { modelId, expressId, host, offset: fill.offset, along, up, across, range };
 }
 
 /** The Offset that puts the cut's centre at `cursor` (storey-local), clamped into the host. */
@@ -82,8 +87,14 @@ export function slideOffset(target: HostedSlideTarget, cursor: Vec2): number {
 
 /** The cut's centre on the wall's axis line, storey-local: where the plan draws the slide handle. */
 export function slideHandlePoint(target: HostedSlideTarget, offset = target.offset): Vec2 {
-  const { host, along } = target;
-  return fromHostLocal(host, [offset + (along[0] + along[1]) / 2, (host.y[0] + host.y[1]) / 2]);
+  const { host, along, across } = target;
+  return fromHostLocal(host, [offset + (along[0] + along[1]) / 2, (across[0] + across[1]) / 2]);
+}
+
+/** Why the opening cannot go to `offset`; the rule `editHostedElementInStore` applies on commit. */
+function slideRefusal({ host, along, across, offset: start }: HostedSlideTarget, offset: number): SectionRefusal | null {
+  const at = (o: number) => cutRefusal(sectionOf(host, o + along[0], o + along[1]), across, 1);
+  return at(start) === null ? at(offset) : null;
 }
 
 /** Below this a slide is no slide (metres). */
@@ -106,7 +117,11 @@ export const HOSTED_SLIDE: ModelingCommand<HostedSlideGesture> = {
   snapQuery: () => ({ anchor: null, chain: [], locks: {} }),
   pointerMove: (g, s) => (g.target ? { ...g, offset: slideOffset(g.target, s.local) } : g),
   pointerDown: (g) => g,
-  validate: (g) => (g.target && g.offset !== null ? { ok: true } : { ok: false, reasonKey: 'planHandles.slide.notHosted' }),
+  validate(g) {
+    if (!g.target || g.offset === null) return { ok: false, reasonKey: 'planHandles.slide.notHosted' };
+    const refusal = slideRefusal(g.target, g.offset);
+    return refusal ? { ok: false, reasonKey: SECTION_REASON[refusal] } : { ok: true };
+  },
   commit(g) {
     if (!g.target || g.offset === null) throw new Error('Nothing to slide');
     const { modelId, expressId } = g.target;
@@ -119,10 +134,10 @@ export const HOSTED_SLIDE: ModelingCommand<HostedSlideGesture> = {
   ghost(g, ctx) {
     const { target, offset } = g;
     if (!target || offset === null || !ctx.workplane) return [];
-    const { host, along, up } = target;
-    // Through the wall's body and a hair beyond, as the placing commands draw it.
-    const y0 = host.y[0] - 0.01, y1 = host.y[1] + 0.01;
+    if (slideRefusal(target, offset)) return []; // refused there, so there is nothing to show
+    const { host, along, up, across } = target;
     const a = offset + along[0], b = offset + along[1];
+    const [y0, y1] = across; // the cut as it is, since the slide keeps its depth
     const outline = ([[a, y0], [b, y0], [b, y1], [a, y1]] as Vec2[]).map((p) => fromHostLocal(host, p));
     const base = host.origin[2] - planeZ(ctx.workplane);
     const mesh = prismGhostMesh(ctx.workplane, outline, base + up[0], base + up[1], commandGhostId(ctx.get()));
@@ -139,7 +154,6 @@ export function beginHostedSlide(): void {
     if (runtime.command?.id !== HOSTED_SLIDE.id) return; // cancelled with Escape
     const g = runtime.gesture as HostedSlideGesture;
     // A press without a drag, or a drag back to where it was, writes nothing.
-    if (g.target && g.offset !== null && Math.abs(g.offset - g.target.offset) > MIN_SLIDE) commitCommand();
-    if (getCommandRuntime().command?.id === HOSTED_SLIDE.id) useViewerStore.getState().endCommand('cancel');
+    releaseCommandDrag(!!g.target && g.offset !== null && Math.abs(g.offset - g.target.offset) > MIN_SLIDE);
   }, { once: true });
 }

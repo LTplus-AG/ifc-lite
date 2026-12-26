@@ -18,7 +18,7 @@ import type { ViewerState } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { commitElementTransform } from '@/lib/element-transform/commit';
 import type { Vec2 } from '@/lib/snap/types';
-import { commitCommand, getCommandRuntime, updateCommandGesture } from '../runtime.js';
+import { getCommandRuntime, releaseCommandDrag, updateCommandGesture } from '../runtime.js';
 import { elementStoreyId } from '../workplane.js';
 import type { CommandContext, ModelingCommand } from '../types.js';
 
@@ -93,7 +93,6 @@ export function beginPlanMove(base: Vec2): void {
   window.addEventListener('pointerup', () => {
     const runtime = getCommandRuntime();
     if (runtime.command?.id !== PLAN_MOVE.id) return; // cancelled with Escape
-    if (moved(runtime.gesture as PlanMoveGesture)) commitCommand();
-    if (getCommandRuntime().command?.id === PLAN_MOVE.id) useViewerStore.getState().endCommand('cancel');
+    releaseCommandDrag(moved(runtime.gesture as PlanMoveGesture));
   }, { once: true });
 }

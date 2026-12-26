@@ -8,6 +8,7 @@ import type { StoreEditor, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { toNativeLength, type AuthoringGuidOptions, type HostAnchor, type HostBounds } from './anchor.js';
 import { assertPositiveFinite } from './_emit-helpers.js';
+import { hostSection } from './wall-section.js';
 import { addOpeningToStore, type OpeningInStoreParams } from './opening.js';
 import {
   addHostedDoorToStore, addHostedWindowToStore,
@@ -80,9 +81,10 @@ function validateWallCut(store: IfcDataStore, view: MutablePropertyView, host: H
   if (!bounds) throw new Error(`The body of host #${host.hostId} cannot be read, so hosted placement is refused`);
   const x = toNativeLength(host, params.Offset), w = toNativeLength(host, params.Width);
   const z = toNativeLength(host, sill), h = toNativeLength(host, params.Height);
-  validateWallOpeningBounds(store, view, host, {
-    min: [x - w / 2, bounds.min[1], z], max: [x + w / 2, bounds.max[1], z + h],
-  });
+  // An uneven stretch is refused by the opening builder, after a better reason such as a bad size or place.
+  const section = hostSection(host, x - w / 2, x + w / 2);
+  const [y0, y1] = Array.isArray(section) ? section : [bounds.min[1], bounds.max[1]];
+  validateWallOpeningBounds(store, view, host, { min: [x - w / 2, y0, z], max: [x + w / 2, y1, z + h] });
 }
 
 /** Package-private fit/overlap decision shared by placement and edits. The

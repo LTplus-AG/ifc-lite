@@ -18,7 +18,7 @@ import { runSparseAtomic } from './sparse-atomic.js';
 import { readEntitySnapshot } from './entity-read-barrier.js';
 import { registerCooperativeOverlay } from './cooperative-overlay-access.js';
 import { PropertyValueType, QuantityType, type PropertyTable, type PropertySet, type QuantitySet } from '@ifc-lite/data';
-import { normalizeExtractedSets, predefinedSetRefusal, type PropertyExtractor, type QuantityExtractor, type QuantityBaseRevision } from './base-property-sets.js';
+import { normalizeExtractedSets, predefinedSetRefusal, type NamedPropertyExtractor, type PropertyExtractor, type QuantityExtractor, type QuantityBaseRevision } from './base-property-sets.js';
 import { PARAMETER_VALUES_SET, refuseDerivedParameterValues } from './parameter-values-set.js';
 import { encodeNonFiniteNumbers, decodeNonFiniteNumbers } from './nonfinite-json.js';
 import type { IfcAttributeValue, PropertyValue, PropertyMutation, PropertyPath, EntityTypeMutation, Mutation, NewEntity, EffectiveChange, SetOverlaySnapshot } from './types.js';
@@ -48,11 +48,11 @@ import { draftExpressIdLimit, giveExpressId, type DraftPurpose } from './express
 import type { RecordedUnit } from './quantity-unit-size.js';
 
 export type { AttributeExtractor } from './effective-changes.js';
-export type { PropertyExtractor, QuantityExtractor, QuantityBaseRevision } from './base-property-sets.js';
+export type { NamedPropertyExtractor, PropertyExtractor, QuantityExtractor, QuantityBaseRevision } from './base-property-sets.js';
 
 export class MutablePropertyView extends MutableOverlayState {
   trackEntityChanges(): EntityChangeTracker { return trackEntityChanges(this); }
-  private onDemandExtractor: PropertyExtractor | null = null;
+  private onDemandExtractor: PropertyExtractor | null = null; /** The same one, if it reads by name. */ private namedExtractor: NamedPropertyExtractor | null = null;
   private quantityExtractor: QuantityExtractor | null = null;
   private quantityBaseRevisions: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null = null;
   private attributeExtractor: AttributeExtractor | null = null;
@@ -90,7 +90,7 @@ export class MutablePropertyView extends MutableOverlayState {
 
   private detachedReadView(state: ReturnType<MutableOverlayState['copyOverlayState']>): MutablePropertyView {
     const snapshot = new MutablePropertyView(this.baseTable, this.modelId);
-    snapshot.onDemandExtractor = this.onDemandExtractor;
+    snapshot.onDemandExtractor = this.onDemandExtractor; snapshot.namedExtractor = this.namedExtractor;
     snapshot.quantityExtractor = this.quantityExtractor;
     snapshot.quantityBaseRevisions = this.quantityBaseRevisions;
     snapshot.attributeExtractor = this.attributeExtractor;
@@ -142,7 +142,8 @@ export class MutablePropertyView extends MutableOverlayState {
   }
   peekNextExpressId(): number { return this.nextAllocatedId + 1; }
   setPredefinedSetNames(lookup: PredefinedSetLookup | null): void { this.predefinedSetNames = lookup ?? undefined; }
-  setOnDemandExtractor(extractor: PropertyExtractor): void { this.onDemandExtractor = extractor; }
+  /** With `readsByName`, the extractor also gets the test that `getForEntity` was called with. */ setOnDemandExtractor(extractor: NamedPropertyExtractor, options: { readsByName: true }): void; setOnDemandExtractor(extractor: PropertyExtractor): void;
+  setOnDemandExtractor(extractor: NamedPropertyExtractor, options?: { readsByName: true }): void { this.onDemandExtractor = extractor; this.namedExtractor = options?.readsByName ? extractor : null; }
   setQuantityExtractor(extractor: QuantityExtractor): void { settlePendingQuantityUnits(this.overlayContext(), this.mutationHistory, id => this.getBaseQuantitiesForEntity(id, extractor)); this.quantityExtractor = extractor; }
   setQuantityBaseRevisions(provider: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null): void { this.quantityBaseRevisions = provider; }
   getQuantityBaseRevisions(): Iterable<QuantityBaseRevision> { return this.quantityBaseRevisions?.(this) ?? []; }
@@ -153,8 +154,7 @@ export class MutablePropertyView extends MutableOverlayState {
   /** Telling a detached set from the others takes all of them. */ private baseSets(entityId: number, asked?: (setName: string) => boolean): PropertySet[] { return attached(this.detachedSets, entityId, 'property', this.sourcePropertySets(entityId, this, this.detachedSets.has(entityId) ? undefined : asked), () => this.listedSets(entityId, true)); }
   private sourcePropertySets(entityId: number, view: MutablePropertyView = this, asked?: (setName: string) => boolean): PropertySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
-    return this.onDemandExtractor ? normalizeExtractedSets(asked ? this.onDemandExtractor(baseId, view, entityId, { asked }) : this.onDemandExtractor(baseId, view, entityId))
-      : this.baseTable?.getForEntity(baseId) ?? [];
+    return this.onDemandExtractor ? normalizeExtractedSets(asked && this.namedExtractor ? this.namedExtractor(baseId, view, entityId, { asked }) : this.onDemandExtractor(baseId, view, entityId)) : this.baseTable?.getForEntity(baseId) ?? [];
   }
   /** The detached sets without those that a selector names but cannot hide (#14736). */
   private effectiveDetaches(only?: number): DetachedSets {

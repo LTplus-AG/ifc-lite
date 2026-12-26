@@ -83,7 +83,7 @@ describe('a view reads the property sets a rule names (#15259)', () => {
     const store = await walls();
     const view = viewOf(store);
     const asked: string[] = [];
-    view.setOnDemandExtractor((id, _view, _occurrence, options) => { asked.push(`${id} ${options?.asked ? 'by name' : 'all'}`); return []; });
+    view.setOnDemandExtractor((id, _view, _occurrence, options) => { asked.push(`${id} ${options?.asked ? 'by name' : 'all'}`); return []; }, { readsByName: true });
     view.deletePropertySet(10, 'S', { globalId: guid(21) });
     asked.length = 0;
     for (const id of [10, 11]) view.getForEntity(id, undefined, { asked: named('Other') });
@@ -125,7 +125,7 @@ describe('a view reads the property sets a rule names (#15259)', () => {
     const store = await walls();
     const host = { name: 'Host', globalId: guid(500), properties: [{ name: 'A', type: PropertyValueType.String, value: 'yes' }] };
     const view = make(store, (id, before) => id === 11 ? [...before(), host] : before());
-    view.setOnDemandExtractor((id, current = view, occurrence = id, options) => extractPropertiesOnDemand(store, id, current, occurrence, options) as Sets);
+    view.setOnDemandExtractor((id, current = view, occurrence = id, options) => extractPropertiesOnDemand(store, id, current, occurrence, options) as Sets, { readsByName: true });
     const names = (id: number, ...asked: string[]) => view.getForEntity(id, undefined, asked.length ? { asked: named(...asked) } : undefined).map((set) => set.name);
     expect([names(10), names(11)]).toEqual([['S', 'Other', 'S'], ['S', 'Other', 'Host']]);
     expect([names(10, 'Host', 'Other'), names(11, 'Host', 'Other')]).toEqual([['Other'], ['Other', 'Host']]);
@@ -133,6 +133,33 @@ describe('a view reads the property sets a rule names (#15259)', () => {
     expect(found(store, view, rule('Host', { op: 'eq', value: 'yes' }))).toEqual([11]);
     view.setProperty(11, 'Host', 'A', 'no', PropertyValueType.String);
     expect(found(store, view, rule('Host', { op: 'eq', value: 'no' }))).toEqual([11]);
+  });
+
+  /** What a host may have written before: an extractor with a fourth parameter of its own, which the view never fills. */
+  it.each<[string, (view: MutablePropertyView, read: (id: number) => Sets) => void]>([
+    ['a flag', (view, read) => view.setOnDemandExtractor((id, _view, _occurrence, metadataOnly = false) => metadataOnly ? [] : read(id))],
+    ['a set of names', (view, read) => view.setOnDemandExtractor((id: number, _view?: MutablePropertyView, _occurrence?: number, names?: ReadonlySet<string>) => read(id).filter((set) => !names || names.has(set.name)))],
+    ['a test of names', (view, read) => view.setOnDemandExtractor((id: number, _view?: MutablePropertyView, _occurrence?: number, allows: Test = () => true) => read(id).filter((set) => allows(set.name)))],
+    ['options', (view, read) => view.setOnDemandExtractor((id: number, _view?: MutablePropertyView, _occurrence?: number, { none = false }: { none?: boolean } = {}) => none ? [] : read(id))],
+    ['a cache', (view, read) => view.setOnDemandExtractor((id: number, _view?: MutablePropertyView, _occurrence?: number, cache = new Map<number, Sets>()) => cache.get(id) ?? cache.set(id, read(id)).get(id)!)],
+  ])('calls an extractor whose fourth parameter is %s with three arguments', async (_label, register) => {
+    const store = await walls(), view = viewOf(store);
+    register(view, (id) => extractPropertiesOnDemand(store, id, view) as Sets);
+    expect(view.getForEntity(10, undefined, { asked: named('Other') }).map((set) => set.name)).toEqual(['Other']);
+    expect([found(store, view, rule('Other')), found(store, view, rule('S'))]).toEqual([[10, 11], [10, 11]]);
+  });
+
+  it('reads by name only while the extractor registered for it is in place, in copies of the view as well', async () => {
+    const view = viewOf(await walls()), received: string[] = [];
+    const extractor = (label: string) => (...args: unknown[]) => { received.push(`${label} ${args.length}`); return []; };
+    const read = (of: MutablePropertyView) => { received.length = 0; of.getForEntity(10, undefined, { asked: named('Other') }); return received.join(); };
+    const everywhere = () => [read(view), read(view.snapshotForInspection()), view.runAtomic(read), view.prepareAtomic(read).result];
+    view.setOnDemandExtractor(extractor('named'), { readsByName: true });
+    const before = view.snapshotForInspection();
+    expect(everywhere()).toEqual(Array(4).fill('named 4'));
+    view.setOnDemandExtractor(extractor('plain'));
+    expect(everywhere()).toEqual(Array(4).fill('plain 3'));
+    expect(read(before)).toBe('named 4');
   });
 
   it('takes all sets from a reader that does not know the name test, and leaves out the others', async () => {

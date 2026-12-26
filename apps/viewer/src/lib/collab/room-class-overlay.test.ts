@@ -9,6 +9,7 @@ import * as collab from '@ifc-lite/collab';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { exportModelStep } from '@/lib/export/model-step-export.js';
+import { useViewerStore } from '@/store';
 import { fakeSession, roomYjs } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, stepFile } from '@/test/room-viewer-harness.js';
 import { pathForEntity, registerStoreSlot } from './entity-paths.js';
@@ -66,10 +67,7 @@ async function stepOwnerPeer() {
       onPropertyDelete: () => {},
       onAttribute: (_model, id, name, value) => {
         const reason = applyRemoteAttribute(ownerView, ownerStore, id, name, value);
-        if (reason) {
-          console.warn('[collab] rejected remote write:', reason);
-          rejected.push(reason);
-        }
+        if (reason) rejected.push(reason);
       },
     },
   );
@@ -104,6 +102,7 @@ describe('bsi::ifc::class handling on IFCX overlays and branch merges (#15374 fo
 
       assert.deepEqual(rejected, []);
       assert.deepEqual(warnings, []);
+      assert.equal(useViewerStore.getState().collabGeometryNotice, null);
       assert.equal(ownerView.getPositionalMutationsForEntity(50)?.get(2), 'Overlay Wall A');
       assert.equal(ownerView.getPositionalMutationsForEntity(51)?.get(2), 'Overlay Std Wall');
       assert.equal(ownerView.getAttributeMutationsForEntity(50).some((m) => m.name === 'bsi::ifc::class'), false);
@@ -123,6 +122,7 @@ describe('bsi::ifc::class handling on IFCX overlays and branch merges (#15374 fo
 
       assert.deepEqual(rejected, []);
       assert.deepEqual(warnings, []);
+      assert.equal(useViewerStore.getState().collabGeometryNotice, null);
       assert.equal(ownerView.getPositionalMutationsForEntity(50)?.get(2), 'Merged Wall A');
 
       const exportedBytes = (await exportModelStep({
@@ -166,6 +166,7 @@ describe('bsi::ifc::class handling on IFCX overlays and branch merges (#15374 fo
 
       assert.deepEqual(rejected, ['no IFC slot for structured attribute bsi::ifc::class']);
       assert.equal(warnings.length, 1);
+      assert.match(useViewerStore.getState().consumeCollabGeometryNotice() ?? '', /no IFC slot for structured attribute bsi::ifc::class/);
 
       // Subtype mismatch: local IfcWallStandardCase receives layer code IfcWall -> reported as a class change.
       rejected.length = 0;
@@ -181,6 +182,7 @@ describe('bsi::ifc::class handling on IFCX overlays and branch merges (#15374 fo
 
       assert.deepEqual(rejected, ['no IFC slot for structured attribute bsi::ifc::class']);
       assert.equal(warnings.length, 1);
+      assert.match(useViewerStore.getState().consumeCollabGeometryNotice() ?? '', /no IFC slot for structured attribute bsi::ifc::class/);
 
       // Malformed bsi::ifc::class shapes must all be refused without writing a fake attribute.
       for (const bad of [{}, { code: '' }, { code: 42 }, { code: 'IfcWall', uri: 123 }, { code: 'IfcWall', extra: true }, ['IfcWall'], 'IfcWall', null]) {

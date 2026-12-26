@@ -724,8 +724,8 @@ describe('shared-room move/turn edit order (#14913 Part a)', () => {
     assert.equal(resSplit.omittedWarnings.length, 1, 'split LWW write must warn instead of applying foreign moveFrame');
   });
 
-  it('never writes placementMoveFrame into IFCX, clears it cleanly on zero net move, omits child when turned parent is omitted, and orders owner reconnect parents-first', async () => {
-    const { doc, pathOf } = await startOwnerRoom();
+  it('never writes placementMoveFrame into IFCX, refreshes authoritative zero frame cleanly with no-op rejoin, omits child when turned parent is omitted, and orders owner reconnect parents-first', async () => {
+    const { doc, store, pathOf } = await startOwnerRoom();
     const s = () => useViewerStore.getState();
     const winPath = pathOf(WINDOW);
 
@@ -735,9 +735,24 @@ describe('shared-room move/turn edit order (#14913 Part a)', () => {
     assert.equal(ifcxJson.includes('placementMoveFrame'), false, 'placementMoveFrame must never enter IFCX');
     assert.equal(ifcxJson.includes('xformClock'), false, 'xformClock must never enter IFCX');
 
-    // Moving back to net zero clears the note cleanly
+    // Moving back to net zero refreshes an authoritative [0,0,0] frame cleanly (Astra #1) and rejoin is a no-op (L3-C)
     assert.ok(s().translateEntity(MODEL_ID, WINDOW, [-1, 0, 0]).ok);
-    assert.equal(rawMoveFrame(doc, winPath), undefined, 'net-zero move clears moveFrame');
+    const zeroFrame = collab.getPlacementMoveFrame(doc, winPath);
+    assert.ok(zeroFrame !== null, 'net-zero move refreshes authoritative zero moveFrame');
+    assert.deepEqual(zeroFrame.framedMove, [0, 0, 0]);
+    assert.equal(zeroFrame.carrierYaw, 0);
+    const view = s().mutationViews.get(MODEL_ID)!;
+    const countBeforeRejoin = view.getMutationCount();
+    const attempt0 = liveCollabAttempt()!;
+    takeEarlierPlacements(
+      () => useViewerStore.getState(),
+      attempt0.apis!,
+      doc,
+      (mid, eid, p) => reconcilePlacement(attempt0, () => useViewerStore.getState(), useViewerStore.setState, mid, store, doc, eid, p),
+      attempt0,
+    );
+    assert.equal(view.getMutationCount(), countBeforeRejoin, 'rejoin with zero moveFrame writes no file edits');
+    assert.equal(s().collabGeometryNotice, null, 'rejoin with zero moveFrame shows no notice');
     s().stopCollab();
 
     // Turned parent whose own turn is omitted (shared placement) must also omit child move instead of writing wrong rotation

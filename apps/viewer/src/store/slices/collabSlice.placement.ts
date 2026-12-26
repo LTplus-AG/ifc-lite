@@ -8,7 +8,7 @@ import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
-import { ancestorCarrierYawInFile, rotateYupXZ, topologicalPlacementOrder } from '@/lib/collab/placement-move-frame';
+import { ancestorCarrierYawInFile, convertMoveFrameYup, topologicalPlacementOrder } from '@/lib/collab/placement-move-frame';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
 import { PLACEMENT_EPS, placementChange, rendererDeltaForPlacement, YAW_EPS, yawOf } from '@/lib/collab/placement-sweep';
 import { roomEntityTargetForPath, roomMeshesFor } from '@/lib/collab/room-model-target';
@@ -126,20 +126,19 @@ function reconcileFile(
   const rawTarget = rendererDeltaForPlacement(baseline, placement);
   const fileYawNow = fileCarrier?.yaw ?? (has?.carrierYaw ?? 0);
   const hasMoveAtNow: Vec3 = has
-    ? (Math.abs(fileYawNow - (has.carrierYaw ?? 0)) > YAW_EPS
-      ? rotateYupXZ(has.move, fileYawNow - (has.carrierYaw ?? 0))
-      : has.move)
+    ? convertMoveFrameYup(has.move, has.carrierYaw ?? 0, fileYawNow)
     : [0, 0, 0];
+  const prevPlain = has?.plainMove ?? has?.move ?? ([0, 0, 0] as Vec3);
   const useFrame = moveFrame !== null && moveFrame.framedMove !== null && fileCarrier !== null;
   let target: Vec3, move: Vec3;
   if (useFrame) {
     const framedYup: Vec3 = [moveFrame.framedMove![0], moveFrame.framedMove![2], -moveFrame.framedMove![1]];
-    target = Math.abs(fileYawNow - moveFrame.carrierYaw) > YAW_EPS
-      ? rotateYupXZ(framedYup, fileYawNow - moveFrame.carrierYaw)
-      : framedYup;
+    target = convertMoveFrameYup(framedYup, moveFrame.carrierYaw, fileYawNow);
     move = [target[0] - hasMoveAtNow[0], target[1] - hasMoveAtNow[1], target[2] - hasMoveAtNow[2]];
   } else {
-    const prevPlain = has?.plainMove ?? has?.move ?? ([0, 0, 0] as Vec3);
+    // Unframed/invalid/unknown fallback: intentional live-owner difference from STEP export.
+    // The live owner already holds the pre-edit state in `file`, so incremental `rawTarget - prevPlain`
+    // keeps single live edits by old/sourceless clients exact; STEP export lacks arrival order and warns.
     move = [rawTarget[0] - prevPlain[0], rawTarget[1] - prevPlain[1], rawTarget[2] - prevPlain[2]];
     target = [hasMoveAtNow[0] + move[0], hasMoveAtNow[1] + move[1], hasMoveAtNow[2] + move[2]];
   }
@@ -153,10 +152,20 @@ function reconcileFile(
   if (written && change) {
     // Undoing an older edit of these records would take this move out of the file, or move only the picture.
     for (const id of written) get().invalidateHistoryForEntity(modelId, id);
-    file.set(entityId, { move: change.target, plainMove: rawTarget, yaw: change.targetYaw, carrierYaw: fileYawNow });
+    file.set(entityId, {
+      move: moved ? change.target : hasMoveAtNow,
+      plainMove: (moved || useFrame) ? rawTarget : prevPlain,
+      yaw: turned ? change.targetYaw : (has?.yaw ?? 0),
+      carrierYaw: fileYawNow,
+    });
   } else if (!change) {
     if (has || rawTarget.some((v) => Math.abs(v) >= PLACEMENT_EPS) || target.some((v) => Math.abs(v) >= PLACEMENT_EPS) || Math.abs(targetYaw) >= YAW_EPS) {
-      file.set(entityId, { move: hasMoveAtNow, plainMove: rawTarget, yaw: has?.yaw ?? 0, carrierYaw: fileYawNow });
+      file.set(entityId, {
+        move: hasMoveAtNow,
+        plainMove: useFrame ? rawTarget : prevPlain,
+        yaw: has?.yaw ?? 0,
+        carrierYaw: fileYawNow,
+      });
     }
   } else if (!placementLeftOut.has(globalId)) {
     const name = get().getMutationView(modelId)?.getAttributeMutationsForEntity(entityId).find((edit) => edit.name === 'Name')?.value || store.entities.getName(entityId);

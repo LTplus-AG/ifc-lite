@@ -12,7 +12,7 @@ import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { asExpressIdRef, readPlacementAttributes } from '@/lib/placement-core';
-import { ancestorCarrierYawInSource, topologicalPlacementOrder } from './placement-move-frame';
+import { ancestorCarrierYawInSource, createSourceAncestorYawMemo, topologicalPlacementOrder } from './placement-move-frame';
 import { placementIntoSource, turnedAncestorYaws } from './placement-into-file';
 
 export interface RoomStepExportSource {
@@ -108,14 +108,16 @@ function snapshotView(
 
     quantities.takeRoom(sourceId, roomId, portable.structuredQuantities.get(sourceId) ?? {}, portable.quantityNotes);
   }
-  // Replay placements strictly parents-before-children so writePlacement projects child moves onto turned parent axes (#14913).
+  // Replay only moved/turned elements, strictly parents-before-children with a shared memo (#14913).
+  const movedIds: number[] = [];
+  for (const sourceId of portable.ownerIds.keys()) if (portable.placements.has(sourceId)) movedIds.push(sourceId);
   const omittedTurned = new Set<number>();
-  for (const sourceId of topologicalPlacementOrder(portable.dataStore, view, portable.ownerIds.keys())) {
-    const placement = portable.placements.get(sourceId);
-    if (!placement) continue;
+  const ancestorMemo = createSourceAncestorYawMemo();
+  for (const sourceId of topologicalPlacementOrder(portable.dataStore, view, movedIds)) {
+    const placement = portable.placements.get(sourceId)!;
     const moveFrame = portable.moveFrames?.get(sourceId) ?? null;
     const invalidMoveFrame = portable.invalidMoveFrames?.get(sourceId) ?? false;
-    const ancestorYaw = ancestorCarrierYawInSource(portable.dataStore, sourceId, turnedYaws, omittedTurned);
+    const ancestorYaw = ancestorCarrierYawInSource(portable.dataStore, sourceId, turnedYaws, omittedTurned, ancestorMemo);
     if (!placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors, moveFrame, ancestorYaw, invalidMoveFrame)) {
       const ownPid = asExpressIdRef(readPlacementAttributes(portable.dataStore, view, editor, sourceId)?.[5]);
       if (ownPid !== null && turnedYaws.has(ownPid)) omittedTurned.add(ownPid);

@@ -18,6 +18,7 @@ import {
   placementMoveFrameInvalid,
   placementToMatrix,
   setEntityPlacement,
+  setPlacementBaseline,
   setPlacementMoveFrame,
   setPlacementPoint,
   type LocalPlacement,
@@ -244,5 +245,44 @@ describe('placement on the Y.Doc', () => {
         }
       }
     }
+  });
+
+  it('classifies invalidated zero-yaw notes with framed/plain divergence as turned, and stays plain after 200 moves at 2.6e6 m baseline (Astra #2 & L3-A)', () => {
+    // Astra #2: carrierYaw=0 but framed=(1,-1,0) diverges from plain=(2,0,0) -> old overwrite must classify as 'turned'.
+    const docDiv = createCollabDoc();
+    createEntity(docDiv, '/win-div', { ifcClass: 'IfcWindow' });
+    setPlacementBaseline(docDiv, '/win-div', { location: [0, 0, 0] });
+    docDiv.transact(() => {
+      setEntityPlacement(docDiv, '/win-div', { location: [2, 0, 0] });
+      setPlacementMoveFrame(docDiv, '/win-div', 0, [1, -1, 0]);
+    });
+    expect(placementMoveFrameInvalid(docDiv, '/win-div')).toBe(false);
+    // Old viewer adds +0.5 X without touching meta.placementMoveFrame
+    setEntityPlacement(docDiv, '/win-div', { location: [2.5, 0, 0] });
+    expect(getPlacementMoveFrame(docDiv, '/win-div')).toBeNull();
+    expect(placementMoveFrameInvalid(docDiv, '/win-div')).toBe('turned');
+
+    // L3 Point A: 200 small moves (0.1..0.7 m) at map coordinates (2,600,000 / 1,200,000), no turn,
+    // summing location and framedMove separately, then one foreign overwrite without a note -> MUST be 'plain'.
+    const docFar = createCollabDoc();
+    createEntity(docFar, '/wall-far', { ifcClass: 'IfcWall' });
+    const bx = 2_600_000, by = 1_200_000;
+    setPlacementBaseline(docFar, '/wall-far', { location: [bx, by, 0] });
+    let lx = bx, ly = by, fx = 0, fy = 0;
+    for (let i = 0; i < 200; i++) {
+      const dx = 0.1 + ((i * 7) % 7) * 0.1;
+      const dy = 0.1 + ((i * 5) % 6) * 0.1;
+      lx += dx; ly += dy;
+      fx += dx; fy += dy;
+      docFar.transact(() => {
+        setEntityPlacement(docFar, '/wall-far', { location: [lx, ly, 0] });
+        setPlacementMoveFrame(docFar, '/wall-far', 0, [fx, fy, 0]);
+      });
+    }
+    expect(getPlacementMoveFrame(docFar, '/wall-far')).not.toBeNull();
+    // Foreign overwrite without a note at map coordinates
+    setEntityPlacement(docFar, '/wall-far', { location: [lx + 0.5, ly, 0] });
+    expect(getPlacementMoveFrame(docFar, '/wall-far')).toBeNull();
+    expect(placementMoveFrameInvalid(docFar, '/wall-far')).toBe('plain');
   });
 });

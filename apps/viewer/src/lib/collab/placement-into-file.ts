@@ -22,7 +22,7 @@ import { pointToNative } from '@/lib/length-unit-scale.js';
 import { asDirectionRatios, asExpressIdRef, readPlacementAttributes, resolvePlacementChain } from '@/lib/placement-core.js';
 import { resolveRotationState, rotateProductYaw } from '@/lib/placement-rotate.js';
 import '@/lib/placement-edit.boot';
-import { rotateYupXZ } from './placement-move-frame.js';
+import { convertMoveFrameYup } from './placement-move-frame.js';
 import { placementChange, yawOf } from './placement-sweep.js';
 import type { RoomSymbolicSource } from './room-symbolic-source.js';
 import { noteOrigin } from './sent-edits.js';
@@ -194,11 +194,11 @@ export function placementIntoSource(
     if (ancestorYaw === null) return false;
     if (hasMove) {
       if (!moveFrame || !moveFrame.framedMove || ancestorYaw === undefined) return false;
-      move = rotateYupXZ(move, ancestorYaw - moveFrame.carrierYaw);
+      move = convertMoveFrameYup(move, moveFrame.carrierYaw, ancestorYaw);
     }
-  } else if (hasMove && moveFrame?.framedMove && ancestorYaw !== null && ancestorYaw !== undefined && Math.abs(ancestorYaw - moveFrame.carrierYaw) > 1e-9) {
-    // Ancestor was turned when the move was recorded and later turned back (e.g. undo): rotate into current ancestor yaw.
-    move = rotateYupXZ(move, ancestorYaw - moveFrame.carrierYaw);
+  } else if (hasMove && moveFrame?.framedMove && ancestorYaw !== null && ancestorYaw !== undefined) {
+    // Ancestor was turned when the move was recorded and later turned back (e.g. undo): convert into current ancestor yaw.
+    move = convertMoveFrameYup(move, moveFrame.carrierYaw, ancestorYaw);
   }
   // Shown turned about its middle then, by everyone. Without a shape in the room nothing is shown.
   if (yaw !== 0 && start && !hasPoint) return false;

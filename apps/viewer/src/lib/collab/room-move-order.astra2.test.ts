@@ -1,0 +1,995 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Failing-first regression suite for Astra 2 findings #1–#5 plus an exact
+ * threshold-free reference-oracle randomized test (ARMY LEAD, #14913 Part a).
+ */
+
+import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
+import '@/lib/placement-edit.boot';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { after, afterEach, describe, it } from 'node:test';
+import * as collab from '@ifc-lite/collab';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { IfcParser, EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
+import { useViewerStore } from '@/store';
+import { applyCollabRotateEntity, applyCollabTranslateEntity } from '@/store/slices/collabSlice.mirrors';
+import { reconcilePlacement, takeEarlierPlacements } from '@/store/slices/collabSlice.placement';
+import { exportModelStep } from '@/lib/export/model-step-export';
+import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
+import { placementPoints } from '@/lib/collab/placement-point';
+import { prepareShareSeed } from '@/lib/collab/share-scope';
+import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic.js';
+import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
+import { collabAttemptApis, liveCollabAttempt } from '@/lib/collab/session-attempt';
+import { emptyPlacementState } from '@/lib/model-placement/state';
+import { installInProcessOverlayWorker } from '@/test/overlay-worker-shim.js';
+import { joiner, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { sourceWatermark } from '@/utils/source-watermark';
+import type { FederatedModel } from '@/store/types';
+
+type Vec3 = [number, number, number];
+
+const MODEL_ID = 'move-order-astra2';
+const STOREY = 40;
+const WALL = 50;
+const WINDOW = 70;
+const STOREY_GUID = '0000000000000000000040';
+const WALL_GUID = '0000000000000000000050';
+const WINDOW_GUID = '0000000000000000000070';
+
+const upstreamFetch = globalThis.fetch;
+const upstreamInstantiateStreaming = WebAssembly.instantiateStreaming;
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const href = input instanceof URL ? input.href : typeof input === 'string' ? input : input.url;
+  if (href.startsWith('file:')) {
+    const bytes = await readFile(fileURLToPath(href));
+    return new Response(bytes, { headers: { 'content-type': 'application/wasm' } });
+  }
+  return upstreamFetch(input, init);
+}) as typeof globalThis.fetch;
+Reflect.deleteProperty(WebAssembly, 'instantiateStreaming');
+
+const overlayShim = installInProcessOverlayWorker();
+after(() => {
+  overlayShim.restore();
+  globalThis.fetch = upstreamFetch;
+  WebAssembly.instantiateStreaming = upstreamInstantiateStreaming;
+});
+afterEach(() => {
+  const s = useViewerStore.getState();
+  s.stopCollab();
+  s.clearPendingMeshTranslations();
+  s.clearPendingMeshRotations();
+});
+
+function makeFixture(): string {
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('move-order-astra2.ifc','2026-12-26T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#10,#15),#20);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);
+#11=IFCAXIS2PLACEMENT3D(#12,$,$);
+#12=IFCCARTESIANPOINT((0.,0.,0.));
+#15=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Plan',2,1.E-5,#16,$);
+#16=IFCAXIS2PLACEMENT2D(#17,$);
+#17=IFCCARTESIANPOINT((0.,0.));
+#18=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Plan','Plan',*,*,*,*,#15,$,.PLAN_VIEW.,$);
+#20=IFCUNITASSIGNMENT((#21));
+#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#30=IFCSITE('0000000000000000000030',$,'Site',$,$,#31,$,$,.ELEMENT.,$,$,$,$,$);
+#31=IFCLOCALPLACEMENT($,#32);
+#32=IFCAXIS2PLACEMENT3D(#33,$,$);
+#33=IFCCARTESIANPOINT((0.,0.,0.));
+#35=IFCBUILDING('0000000000000000000035',$,'B',$,$,#36,$,$,.ELEMENT.,$,$,$);
+#36=IFCLOCALPLACEMENT(#31,#37);
+#37=IFCAXIS2PLACEMENT3D(#38,$,$);
+#38=IFCCARTESIANPOINT((0.,0.,0.));
+#40=IFCBUILDINGSTOREY('${STOREY_GUID}',$,'GF',$,$,#41,$,$,.ELEMENT.,0.);
+#41=IFCLOCALPLACEMENT(#36,#42);
+#42=IFCAXIS2PLACEMENT3D(#43,#44,#45);
+#43=IFCCARTESIANPOINT((1.,2.,0.));
+#44=IFCDIRECTION((0.,0.,1.));
+#45=IFCDIRECTION((1.,0.,0.));
+#46=IFCRELAGGREGATES('0000000000000000000046',$,$,$,#1,(#30));
+#47=IFCRELAGGREGATES('0000000000000000000047',$,$,$,#30,(#35));
+#48=IFCRELAGGREGATES('0000000000000000000048',$,$,$,#35,(#40));
+
+#50=IFCWALL('${WALL_GUID}',$,'Wall1',$,$,#51,#55,$);
+#51=IFCLOCALPLACEMENT(#41,#52);
+#52=IFCAXIS2PLACEMENT3D(#53,#54,#58);
+#53=IFCCARTESIANPOINT((2.,1.,0.));
+#54=IFCDIRECTION((0.,0.,1.));
+#58=IFCDIRECTION((1.,0.,0.));
+#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#56,#580));
+#56=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#57));
+#57=IFCEXTRUDEDAREASOLID(#571,#11,#54,3.);
+#571=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,4.,0.2);
+#580=IFCSHAPEREPRESENTATION(#18,'Plan','Curve2D',(#581));
+#581=IFCPOLYLINE((#582,#583));
+#582=IFCCARTESIANPOINT((0.,0.));
+#583=IFCCARTESIANPOINT((4.,0.));
+
+#60=IFCOPENINGELEMENT('0000000000000000000060',$,'Open1',$,$,#61,$,$);
+#61=IFCLOCALPLACEMENT(#51,#62);
+#62=IFCAXIS2PLACEMENT3D(#63,#64,#65);
+#63=IFCCARTESIANPOINT((2.,0.,0.9));
+#64=IFCDIRECTION((0.,0.,1.));
+#65=IFCDIRECTION((1.,0.,0.));
+#66=IFCRELVOIDSELEMENT('0000000000000000000066',$,$,$,#50,#60);
+
+#70=IFCWINDOW('${WINDOW_GUID}',$,'Win1',$,$,#71,#75,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$);
+#71=IFCLOCALPLACEMENT(#61,#72);
+#72=IFCAXIS2PLACEMENT3D(#73,#74,#79);
+#73=IFCCARTESIANPOINT((0.,0.,0.));
+#74=IFCDIRECTION((0.,0.,1.));
+#79=IFCDIRECTION((1.,0.,0.));
+#75=IFCPRODUCTDEFINITIONSHAPE($,$,(#76,#78));
+#76=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#77));
+#77=IFCEXTRUDEDAREASOLID(#771,#11,#74,1.2);
+#771=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,0.1);
+#78=IFCSHAPEREPRESENTATION(#18,'Plan','Curve2D',(#781));
+#781=IFCPOLYLINE((#782,#783));
+#782=IFCCARTESIANPOINT((0.,0.));
+#783=IFCCARTESIANPOINT((1.,0.));
+#700=IFCRELFILLSELEMENT('0000000000000000000700',$,$,$,#60,#70);
+#90=IFCANNOTATION('0000000000000000000090',$,'Note',$,$,#91,$);
+#91=IFCLOCALPLACEMENT(#41,#11);
+#99=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000099',$,$,$,(#50,#70,#90),#40);
+ENDSEC;
+END-ISO-10303-21;
+`;
+}
+
+/** Build an IFC4 fixture with `count` walls in either a deep parent chain or wide flat storey. */
+function makeChainFixture(count: number, deep: boolean): { text: string; ids: number[]; pids: number[] } {
+  const lines: string[] = [
+    'ISO-10303-21;',
+    'HEADER;',
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+    "FILE_NAME('chain.ifc','2026-12-26T00:00:00',(''),(''),'','','');",
+    "FILE_SCHEMA(('IFC4'));",
+    'ENDSEC;',
+    'DATA;',
+    "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#10),#20);",
+    "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);",
+    '#11=IFCAXIS2PLACEMENT3D(#12,$,$);',
+    '#12=IFCCARTESIANPOINT((0.,0.,0.));',
+    '#20=IFCUNITASSIGNMENT((#21));',
+    '#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+    "#30=IFCSITE('0000000000000000000030',$,'Site',$,$,#31,$,$,.ELEMENT.,$,$,$,$,$);",
+    '#31=IFCLOCALPLACEMENT($,#11);',
+    "#35=IFCBUILDING('0000000000000000000035',$,'B',$,$,#36,$,$,.ELEMENT.,$,$,$);",
+    '#36=IFCLOCALPLACEMENT(#31,#11);',
+    "#40=IFCBUILDINGSTOREY('0000000000000000000040',$,'GF',$,$,#41,$,$,.ELEMENT.,0.);",
+    '#41=IFCLOCALPLACEMENT(#36,#11);',
+    "#46=IFCRELAGGREGATES('0000000000000000000046',$,$,$,#1,(#30));",
+    "#47=IFCRELAGGREGATES('0000000000000000000047',$,$,$,#30,(#35));",
+    "#48=IFCRELAGGREGATES('0000000000000000000048',$,$,$,#35,(#40));",
+  ];
+  const ids: number[] = [];
+  const pids: number[] = [];
+  let parentPid = 41;
+  for (let i = 0; i < count; i++) {
+    const pid = 1000 + i * 2;
+    const wid = 1001 + i * 2;
+    const guid = `CH${String(i).padStart(20, '0')}`;
+    lines.push(`#${pid}=IFCLOCALPLACEMENT(#${deep ? parentPid : 41},#11);`);
+    lines.push(`#${wid}=IFCWALL('${guid}',$,'W${i}',$,$,#${pid},$,$);`);
+    ids.push(wid);
+    pids.push(pid);
+    parentPid = pid;
+  }
+  lines.push(`#99=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000099',$,$,$,(${ids.map((id) => `#${id}`).join(',')}),#40);`);
+  lines.push('ENDSEC;', 'END-ISO-10303-21;');
+  return { text: lines.join('\n'), ids, pids };
+}
+
+function fakeMesh(expressId: number, x: number, y: number, z: number) {
+  return {
+    expressId,
+    ifcType: expressId === WALL ? 'IfcWall' : 'IfcWindow',
+    positions: new Float32Array([x, y, z, x + 0.5, y, z, x, y + 0.5, z]),
+    normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2]),
+    color: [0.8, 0.8, 0.8, 1] as [number, number, number, number],
+  };
+}
+
+async function stepWorldPose(stepText: string, guid: string): Promise<{ origin: Vec3; heading: number }> {
+  const bytes = new TextEncoder().encode(stepText);
+  const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+  const extractor = new EntityExtractor(store.source);
+  const read = (id: number) => {
+    const ref = store.entityIndex.byId.get(id);
+    return ref ? extractor.extractEntity(ref) : null;
+  };
+  const asId = (v: unknown): number | null => (typeof v === 'number' ? v : null);
+  const asVec = (id: number | null, fallback: Vec3): Vec3 => {
+    if (id === null) return fallback;
+    const nums = read(id)?.attributes?.[0];
+    if (!Array.isArray(nums) || nums.length < 2) return fallback;
+    return [Number(nums[0]) || 0, Number(nums[1]) || 0, Number(nums[2]) || 0];
+  };
+  let targetId: number | null = null;
+  for (let i = 0; i < store.entities.count; i++) {
+    const id = store.entities.expressId[i]!;
+    if (store.entities.getGlobalId(id) === guid) { targetId = id; break; }
+  }
+  assert.ok(targetId !== null, `Entity ${guid} not found`);
+  const chain: number[] = [];
+  let pid = asId(read(targetId)?.attributes?.[5]);
+  while (pid !== null && chain.length < 64) {
+    chain.push(pid);
+    pid = asId(read(pid)?.attributes?.[0]);
+  }
+  const cross = (a: Vec3, b: Vec3): Vec3 => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  const norm = (v: Vec3): Vec3 => {
+    const l = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / l, v[1] / l, v[2] / l];
+  };
+  let curO: Vec3 = [0, 0, 0], curX: Vec3 = [1, 0, 0], curY: Vec3 = [0, 1, 0], curZ: Vec3 = [0, 0, 1];
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const rel = read(chain[i]!);
+    const axis3 = read(asId(rel?.attributes?.[1])!);
+    const loc = asVec(asId(axis3?.attributes?.[0]), [0, 0, 0]);
+    const z = norm(asVec(asId(axis3?.attributes?.[1]), [0, 0, 1]));
+    const refX = asVec(asId(axis3?.attributes?.[2]), [1, 0, 0]);
+    const dot = refX[0] * z[0] + refX[1] * z[1] + refX[2] * z[2];
+    const x = norm([refX[0] - dot * z[0], refX[1] - dot * z[1], refX[2] - dot * z[2]]);
+    const y = cross(z, x);
+    const xfPt = (p: Vec3): Vec3 => [
+      curO[0] + curX[0] * p[0] + curY[0] * p[1] + curZ[0] * p[2],
+      curO[1] + curX[1] * p[0] + curY[1] * p[1] + curZ[1] * p[2],
+      curO[2] + curX[2] * p[0] + curY[2] * p[1] + curZ[2] * p[2],
+    ];
+    const xfDir = (d: Vec3): Vec3 => [
+      curX[0] * d[0] + curY[0] * d[1] + curZ[0] * d[2],
+      curX[1] * d[0] + curY[1] * d[1] + curZ[1] * d[2],
+      curX[2] * d[0] + curY[2] * d[1] + curZ[2] * d[2],
+    ];
+    const nextO = xfPt(loc), nextX = xfDir(x), nextY = xfDir(y), nextZ = xfDir(z);
+    curO = nextO; curX = nextX; curY = nextY; curZ = nextZ;
+  }
+  return { origin: curO, heading: Math.atan2(curX[1], curX[0]) };
+}
+
+function wrapAngle(a: number): number {
+  return a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+}
+
+function nearVec(actual: readonly number[], expected: readonly number[], label: string, tol = 1e-4): void {
+  for (let i = 0; i < expected.length; i++) {
+    assert.ok(
+      Math.abs(actual[i]! - expected[i]!) <= tol,
+      `${label}[${i}]: got ${actual[i]}, expected ${expected[i]} (actual=${JSON.stringify(actual)}, expected=${JSON.stringify(expected)})`,
+    );
+  }
+}
+
+async function ownerStepText(): Promise<string> {
+  const s = useViewerStore.getState();
+  const m = s.models.get(MODEL_ID)!;
+  const { content } = await exportModelStep({
+    modelId: MODEL_ID,
+    dataStore: m.ifcDataStore!,
+    mutationView: s.mutationViews.get(MODEL_ID),
+    options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never,
+    scheduleState: null,
+  });
+  return typeof content === 'string' ? content : new TextDecoder().decode(content);
+}
+
+async function inspectJoiner(doc: RoomDoc, blobs: collab.BlobStore, sourceId = WINDOW) {
+  const guest = joiner(doc, blobs as unknown as collab.MemoryBlobStore, `astra2-joiner-${crypto.randomUUID()}`);
+  try {
+    await guest.reconstructor.reconstruct();
+    const gModel = guest.store.state().models.values().next().value!;
+    const source = roomSymbolicSource(gModel.ifcDataStore!)!;
+    const live = source.current ? source.current() : source;
+    const sym = await roomDrawingSymbolic(gModel.ifcDataStore!, { mode: 'explicit', key: '0,0,0', frame: { x: 0, y: 0, z: 0, needsShift: false } });
+    const roomId = live!.ownerIds.get(sourceId)!;
+    const owned = sym.lines.filter((l) => l.entityId === roomId);
+    const first = owned[0]?.line;
+    const planStart: [number, number] | null = first ? [first.start.x, -first.start.y] : null;
+    const planHeading: number | null = first ? Math.atan2(-(first.end.y - first.start.y), first.end.x - first.start.x) : null;
+    const { content, stats } = await exportModelStep({
+      modelId: gModel.id,
+      dataStore: gModel.ifcDataStore!,
+      scheduleState: null,
+      options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never,
+    });
+    const stepText = typeof content === 'string' ? content : new TextDecoder().decode(content);
+    const omittedWarnings = stats.warnings.filter((line) => line.includes('old place'));
+    return { planStart, planHeading, stepText, omittedWarnings, gModel };
+  } finally {
+    guest.reconstructor.teardown();
+  }
+}
+
+async function startOwnerRoom(stepText = makeFixture(), extraMeshes?: ReturnType<typeof fakeMesh>[]) {
+  const bytes = new TextEncoder().encode(stepText);
+  const store: IfcDataStore = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+  const meshes = extraMeshes ?? [fakeMesh(WALL, 3, 0, -3), fakeMesh(WINDOW, 5, 0.9, -3)];
+  const geometry = {
+    meshes,
+    totalTriangles: meshes.length,
+    totalVertices: meshes.length * 3,
+    coordinateInfo: {
+      originShift: { x: 0, y: 0, z: 0 },
+      originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } },
+      shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } },
+      hasLargeCoordinates: false,
+      wasmRtcFrame: { x: 0, y: 0, z: 0, needsShift: false },
+    },
+  };
+  const fed = {
+    ...fixtureModel(MODEL_ID),
+    name: 'move-order-astra2.ifc',
+    ifcDataStore: store,
+    geometryResult: geometry,
+    maxExpressId: sourceWatermark(store),
+    fileSize: bytes.byteLength,
+  } as unknown as FederatedModel;
+  useViewerStore.setState({
+    ...fixtureModels(fed),
+    editEnabled: true,
+    geometryResult: geometry as never,
+    modelPlacement: emptyPlacementState(),
+    mutationViews: new Map([[MODEL_ID, new MutablePropertyView(store.properties || null, MODEL_ID)]]),
+    storeEditors: new Map(),
+    undoStacks: new Map(),
+    redoStacks: new Map(),
+    mutationBatchTags: new Map(),
+    pendingMeshRemovals: null,
+    pendingMeshEdits: null,
+  });
+  await useViewerStore.getState().startCollab({
+    roomId: `astra2-${crypto.randomUUID()}`,
+    role: 'admin',
+    seed: { models: [{ modelId: MODEL_ID, name: 'move-order-astra2.ifc', store, isIfcx: false, meshes, idOffset: 0, schemaVersion: 'IFC4' }] },
+  });
+  const attempt = liveCollabAttempt()!;
+  const doc = attempt.session!.doc as RoomDoc;
+  const blobs = await attempt.blobStore();
+  const seed = await prepareShareSeed(useViewerStore.getState().models, useViewerStore.getState().mutationViews, MODEL_ID, 'all');
+  const slot = collab.modelSlotRef('m0');
+  const shadowDoc = collab.createCollabDoc();
+  await ownerShare(shadowDoc, blobs as unknown as collab.MemoryBlobStore, seed.models, new Map([[MODEL_ID, slot]]), (id) => placementPoints(useViewerStore.getState(), id));
+  const shadowSlot = shadowDoc.getMap('models').get('m0') as Record<string, unknown> | undefined;
+  const slots = doc.getMap('models');
+  const cur = slots.get('m0') as Record<string, unknown>;
+  if (shadowSlot?.stepSourceBlobHash) {
+    slots.set('m0', { ...cur, stepSourceBlobHash: shadowSlot.stepSourceBlobHash, stepSourceFormat: shadowSlot.stepSourceFormat });
+  } else {
+    const put = await blobs.put(bytes);
+    const hash = typeof put === 'string' ? put : put.hash;
+    slots.set('m0', { ...cur, stepSourceBlobHash: hash, stepSourceFormat: 'ifc' });
+  }
+  return { doc, blobs, store, attempt, pathOf: (id: number) => pathForEntity(store, id)! };
+}
+
+function peerTranslate(peerDoc: RoomDoc, peerStore: IfcDataStore, entityId: number, deltaIfc: Vec3): void {
+  const apis = collabAttemptApis(collab);
+  assert.equal(
+    applyCollabTranslateEntity({
+      session: { doc: peerDoc, transact: (fn: () => void) => peerDoc.transact(fn) } as never,
+      store: peerStore,
+      apis,
+      rt: {
+        mirrorPlacement: (docApi: typeof apis.doc, _s: unknown, st: IfcDataStore, id: number, next: collab.LocalPlacement) => {
+          const path = pathForEntity(st, id);
+          if (!path || !docApi.hasEntity(peerDoc, path)) return false;
+          apis.placement.setEntityPlacement(peerDoc, path, next);
+          return true;
+        },
+      } as never,
+      entityId,
+      deltaIfc,
+      reconcile: () => {},
+    }),
+    true,
+  );
+}
+
+function peerRotate(peerDoc: RoomDoc, peerStore: IfcDataStore, entityId: number, deltaYaw: number): void {
+  const apis = collabAttemptApis(collab);
+  assert.equal(
+    applyCollabRotateEntity({
+      session: { doc: peerDoc, transact: (fn: () => void) => peerDoc.transact(fn) } as never,
+      store: peerStore,
+      apis,
+      rt: {
+        mirrorPlacement: (docApi: typeof apis.doc, _s: unknown, st: IfcDataStore, id: number, next: collab.LocalPlacement) => {
+          const path = pathForEntity(st, id);
+          if (!path || !docApi.hasEntity(peerDoc, path)) return false;
+          apis.placement.setEntityPlacement(peerDoc, path, next);
+          return true;
+        },
+      } as never,
+      entityId,
+      deltaYaw,
+      reconcile: () => {},
+    }),
+    true,
+  );
+}
+
+/** Threshold-free exact plain-number reference for nested storey -> wall -> window poses. */
+class ExactPlacementReference {
+  storeyO: [number, number] = [1, 2];
+  storeyYaw = 0;
+  wallLocal: [number, number] = [2, 1];
+  wallYaw = 0;
+  winLocal: [number, number] = [2, 0];
+  winYaw = 0;
+
+  private rot(v: readonly [number, number], a: number): [number, number] {
+    const c = Math.cos(a), s = Math.sin(a);
+    return [v[0] * c - v[1] * s, v[0] * s + v[1] * c];
+  }
+
+  toLocal(id: number, dx: number, dy: number): [number, number] {
+    if (id === STOREY) return [dx, dy];
+    if (id === WALL) return this.rot([dx, dy], -this.storeyYaw);
+    return this.rot([dx, dy], -(this.storeyYaw + this.wallYaw));
+  }
+
+  move(id: number, dx: number, dy: number): void {
+    const d = this.toLocal(id, dx, dy);
+    if (id === STOREY) this.storeyO = [this.storeyO[0] + d[0], this.storeyO[1] + d[1]];
+    else if (id === WALL) this.wallLocal = [this.wallLocal[0] + d[0], this.wallLocal[1] + d[1]];
+    else if (id === WINDOW) this.winLocal = [this.winLocal[0] + d[0], this.winLocal[1] + d[1]];
+  }
+
+  turn(id: number, dyaw: number): void {
+    if (id === STOREY) this.storeyYaw += dyaw;
+    else if (id === WALL) this.wallYaw += dyaw;
+    else if (id === WINDOW) this.winYaw += dyaw;
+  }
+
+  windowWorld(): { origin: [number, number]; heading: number } {
+    const wInS = this.rot(this.wallLocal, this.storeyYaw);
+    const wallWorld: [number, number] = [this.storeyO[0] + wInS[0], this.storeyO[1] + wInS[1]];
+    const winInW = this.rot(this.winLocal, this.storeyYaw + this.wallYaw);
+    return {
+      origin: [wallWorld[0] + winInW[0], wallWorld[1] + winInW[1]],
+      heading: wrapAngle(this.storeyYaw + this.wallYaw + this.winYaw),
+    };
+  }
+}
+
+describe('Astra 2 regressions + exact-reference random test (#14913 Part a)', () => {
+  it('Astra-1: batched inverse undo returning plain & framed totals to zero resets owner STEP to (5, 3)', async () => {
+    const { doc, blobs, store } = await startOwnerRoom();
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+
+    // Sync window +X, wall +90°, window -X (plain 0, framed (-1, +1))
+    peerTranslate(peerDoc, store, WINDOW, [1, 0, 0]);
+    peerRotate(peerDoc, store, WALL, Math.PI / 2);
+    peerTranslate(peerDoc, store, WINDOW, [-1, 0, 0]);
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+    const midOwner = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([midOwner.origin[0], midOwner.origin[1]], [2, 6], 'owner STEP after first 3-edit batch');
+
+    // Deliver the inverse three edits together (+X, -90°, -X)
+    peerTranslate(peerDoc, store, WINDOW, [1, 0, 0]);
+    peerRotate(peerDoc, store, WALL, -Math.PI / 2);
+    peerTranslate(peerDoc, store, WINDOW, [-1, 0, 0]);
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+
+    const ownerPose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    const joined = await inspectJoiner(doc, blobs, WINDOW);
+    assert.deepEqual(joined.omittedWarnings, []);
+    const joinerPose = await stepWorldPose(joined.stepText, WINDOW_GUID);
+    nearVec([joinerPose.origin[0], joinerPose.origin[1]], [5, 3], 'fresh joiner STEP at (5, 3)');
+    nearVec([ownerPose.origin[0], ownerPose.origin[1]], [5, 3], 'owner STEP must return to (5, 3), not stay drifted at (6, 4)');
+  });
+
+  it('Astra-2: old-client move at yaw=0 over a framed/plain-diverged note warns in joiner STEP instead of silent mismatch', async () => {
+    const { doc, blobs, store, pathOf } = await startOwnerRoom();
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+
+    // Wall +90°, child +X, wall -90°, child +X -> carrierYaw=0, framed=(1,-1), plain=(2,0)
+    peerRotate(peerDoc, store, WALL, Math.PI / 2);
+    peerTranslate(peerDoc, store, WINDOW, [1, 0, 0]);
+    peerRotate(peerDoc, store, WALL, -Math.PI / 2);
+    peerTranslate(peerDoc, store, WINDOW, [1, 0, 0]);
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+
+    // Old client now adds +0.5 X while unturned
+    const oldDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(oldDoc, roomYjs.encodeStateAsUpdate(doc));
+    const cur = collab.getEntityPlacement(oldDoc, pathOf(WINDOW))!;
+    collab.setEntityPlacement(oldDoc, pathOf(WINDOW), {
+      location: [cur.location[0] + 0.5, cur.location[1], cur.location[2]],
+      axis: cur.axis,
+      refDirection: cur.refDirection,
+    });
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(oldDoc));
+
+    const ownerPose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    nearVec([ownerPose.origin[0], ownerPose.origin[1]], [6.5, 2], 'owner STEP has (5+1.5, 3-1) = (6.5, 2)');
+    const joined = await inspectJoiner(doc, blobs, WINDOW);
+    assert.equal(joined.omittedWarnings.length, 1, 'joiner STEP must warn when old client overwrites framed/plain-diverged note at yaw=0');
+  });
+
+  it('Astra-3: owner tracks applied move and applied yaw separately (mixed +1m/+0.00006 rad and unframed 0.6 um nudges)', async () => {
+    // Part A: 20 updates each combining +1 m X and +0.00006 rad on WALL
+    const { doc, blobs, store, pathOf } = await startOwnerRoom();
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+
+    for (let i = 0; i < 20; i++) {
+      peerTranslate(peerDoc, store, WALL, [1, 0, 0]);
+      peerRotate(peerDoc, store, WALL, 0.00006);
+      roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+    }
+    const ownerPose = await stepWorldPose(await ownerStepText(), WALL_GUID);
+    const joined = await inspectJoiner(doc, blobs, WALL);
+    const joinerPose = await stepWorldPose(joined.stepText, WALL_GUID);
+    assert.ok(Math.abs(joinerPose.heading - 0.0012) < 1.5e-4, `joiner heading ~0.0012, got ${joinerPose.heading}`);
+    assert.ok(Math.abs(ownerPose.heading - 0.0012) < 1.5e-4, `owner heading must accumulate to ~0.0012, got ${ownerPose.heading}`);
+
+    // Part B: 1 m unframed seed followed by 20 unframed 0.6 um steps on WALL
+    useViewerStore.getState().stopCollab();
+    const unframed = await startOwnerRoom();
+    const oldDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(oldDoc, roomYjs.encodeStateAsUpdate(unframed.doc));
+    const setRawX = (x: number) => {
+      const cur = collab.getEntityPlacement(oldDoc, unframed.pathOf(WALL)) ?? { location: [0, 0, 0] };
+      collab.setEntityPlacement(oldDoc, unframed.pathOf(WALL), { location: [x, cur.location[1], cur.location[2]], axis: cur.axis, refDirection: cur.refDirection });
+      roomYjs.applyUpdate(unframed.doc, roomYjs.encodeStateAsUpdate(oldDoc));
+    };
+    setRawX(1);
+    for (let i = 1; i <= 20; i++) setRawX(1 + i * 6e-7);
+    const afterNudges = await stepWorldPose(await ownerStepText(), WALL_GUID);
+    // Wall started at X=3; 1 + 20*6e-7 = 1.000012 -> expected X = 4.000012 (not 4.000000)
+    assert.ok(
+      Math.abs(afterNudges.origin[0] - 4.000012) < 2e-6,
+      `unframed 0.6 um steps must accumulate to 4.000012, got ${afterNudges.origin[0]}`,
+    );
+    void pathOf;
+  });
+
+  it('Astra-4: wall yaw 0.00006 rad then child +100 m X agrees between owner STEP and joiner STEP (no 6 mm split)', async () => {
+    const { doc, blobs, store } = await startOwnerRoom();
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+
+    peerRotate(peerDoc, store, WALL, 0.00006);
+    peerTranslate(peerDoc, store, WINDOW, [100, 0, 0]);
+    roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+
+    const ownerPose = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+    const joined = await inspectJoiner(doc, blobs, WINDOW);
+    assert.deepEqual(joined.omittedWarnings, []);
+    const joinerPose = await stepWorldPose(joined.stepText, WINDOW_GUID);
+    nearVec(ownerPose.origin, joinerPose.origin, 'owner STEP vs joiner STEP under 0.00006 rad parent turn', 1e-4);
+  });
+
+  it('Astra-5: iterative memoized parent ordering visits linearly (zero visits when 0 moved; no stack overflow on deep chain)', async () => {
+    // Part A: 500 flat walls, 0 moved -> joiner STEP export must NOT read all 500 walls' placements in topologicalPlacementOrder
+    const flat = makeChainFixture(500, false);
+    const flatRoom = await startOwnerRoom(flat.text, [fakeMesh(flat.ids[0]!, 0, 0, 0)]);
+    const flatGuest = joiner(flatRoom.doc, flatRoom.blobs as unknown as collab.MemoryBlobStore, `flat-guest-${crypto.randomUUID()}`);
+    try {
+      await flatGuest.reconstructor.reconstruct();
+      const gModel = flatGuest.store.state().models.values().next().value!;
+      const src = roomSymbolicSource(gModel.ifcDataStore!)!;
+      const origGet = src.dataStore.entityIndex.byId.get.bind(src.dataStore.entityIndex.byId);
+      const pidSet = new Set(flat.pids);
+      let placementLookups = 0;
+      src.dataStore.entityIndex.byId.get = ((id: number) => {
+        if (pidSet.has(id)) placementLookups++;
+        return origGet(id);
+      }) as typeof origGet;
+      await exportModelStep({
+        modelId: gModel.id,
+        dataStore: gModel.ifcDataStore!,
+        scheduleState: null,
+        options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never,
+      });
+      assert.equal(placementLookups, 0, `0 moved products must do 0 placement chain lookups in STEP export, got ${placementLookups}`);
+    } finally {
+      flatGuest.reconstructor.teardown();
+      useViewerStore.getState().stopCollab();
+    }
+
+    // Part B: 600-deep leaf-first chain in STEP export where all 600 walls are in `placements` (at baseline so writePlacement is skipped).
+    // Counts placement lookups in `topologicalPlacementOrder` + `ancestorCarrierYawInSource`: linear O(N), NOT quadratic O(N^2) = 180,000+!
+    const deep = makeChainFixture(600, true);
+    const deepRoom = await startOwnerRoom(deep.text, [fakeMesh(deep.ids[0]!, 0, 0, 0)]);
+    // Seed all 600 walls in leaf-first order at baseline [0,0,0] so room-step-export orders & resolves all 600 chains
+    deepRoom.doc.transact(() => {
+      for (let i = deep.ids.length - 1; i >= 0; i--) {
+        const p = deepRoom.pathOf(deep.ids[i]!);
+        if (collab.hasEntity(deepRoom.doc, p)) {
+          collab.setPlacementBaseline(deepRoom.doc, p, { location: [0, 0, 0] });
+          collab.setEntityPlacement(deepRoom.doc, p, { location: [0, 0, 0] });
+        }
+      }
+    });
+    const deepGuest = joiner(deepRoom.doc, deepRoom.blobs as unknown as collab.MemoryBlobStore, `deep-guest-${crypto.randomUUID()}`);
+    try {
+      await deepGuest.reconstructor.reconstruct();
+      const gModel = deepGuest.store.state().models.values().next().value!;
+      const src = roomSymbolicSource(gModel.ifcDataStore!)!;
+      const origGet = src.dataStore.entityIndex.byId.get.bind(src.dataStore.entityIndex.byId);
+      const pidSet = new Set(deep.pids);
+      let pidVisits = 0;
+      src.dataStore.entityIndex.byId.get = ((id: number) => {
+        if (pidSet.has(id)) pidVisits++;
+        return origGet(id);
+      }) as typeof origGet;
+      await exportModelStep({
+        modelId: gModel.id,
+        dataStore: gModel.ifcDataStore!,
+        scheduleState: null,
+        options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never,
+      });
+      // Linear O(N): each placement read a small constant number of times (<< N^2/2 = 180,000)
+      assert.ok(pidVisits > 0 && pidVisits < deep.ids.length * 10, `expected linear placement visits (< ${deep.ids.length * 10}), got ${pidVisits}`);
+    } finally {
+      deepGuest.reconstructor.teardown();
+      useViewerStore.getState().stopCollab();
+    }
+
+    // Part C (L3-B): refused turned parent with moved child AND moved grandchild -> both omitted with warning;
+    // also cyclic placements (#200 <-> #201, child #202 -> #200) -> all three refused in any order.
+    const nestedRefused = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('nested-refused.ifc','2026-12-26T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#10),#20);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);
+#11=IFCAXIS2PLACEMENT3D(#12,$,$);
+#12=IFCCARTESIANPOINT((0.,0.,0.));
+#20=IFCUNITASSIGNMENT((#21));
+#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#30=IFCSITE('0000000000000000000030',$,'Site',$,$,#31,$,$,.ELEMENT.,$,$,$,$,$);
+#31=IFCLOCALPLACEMENT($,#11);
+#35=IFCBUILDING('0000000000000000000035',$,'B',$,$,#36,$,$,.ELEMENT.,$,$,$);
+#36=IFCLOCALPLACEMENT(#31,#11);
+#40=IFCBUILDINGSTOREY('${STOREY_GUID}',$,'GF',$,$,#41,$,$,.ELEMENT.,0.);
+#41=IFCLOCALPLACEMENT(#36,#11);
+#46=IFCRELAGGREGATES('0000000000000000000046',$,$,$,#1,(#30));
+#47=IFCRELAGGREGATES('0000000000000000000047',$,$,$,#30,(#35));
+#48=IFCRELAGGREGATES('0000000000000000000048',$,$,$,#35,(#40));
+#51=IFCLOCALPLACEMENT(#41,#11);
+#50=IFCWALL('${WALL_GUID}',$,'SharedParentA',$,$,#51,$,$);
+#59=IFCWALL('0000000000000000000059',$,'SharedParentB',$,$,#51,$,$);
+#61=IFCLOCALPLACEMENT(#51,#11);
+#60=IFCWALL('0000000000000000000060',$,'ChildWall',$,$,#61,$,$);
+#71=IFCLOCALPLACEMENT(#61,#11);
+#70=IFCWINDOW('${WINDOW_GUID}',$,'GrandchildWin',$,$,#71,$,$,1.2,1.,.WINDOW.,.SINGLE_PANEL.,$);
+#200=IFCLOCALPLACEMENT(#201,#11);
+#201=IFCLOCALPLACEMENT(#200,#11);
+#202=IFCLOCALPLACEMENT(#200,#11);
+#210=IFCWALL('0000000000000000000210',$,'CycA',$,$,#200,$,$);
+#211=IFCWALL('0000000000000000000211',$,'CycB',$,$,#201,$,$);
+#212=IFCWALL('0000000000000000000212',$,'CycChild',$,$,#202,$,$);
+#99=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000099',$,$,$,(#50,#59,#60,#70,#210,#211,#212),#40);
+ENDSEC;
+END-ISO-10303-21;`;
+    const refRoom = await startOwnerRoom(nestedRefused, [fakeMesh(50, 0, 0, 0), fakeMesh(60, 1, 0, 0), fakeMesh(70, 2, 0, 0)]);
+    const refPeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(refPeer, roomYjs.encodeStateAsUpdate(refRoom.doc));
+    // Turn SharedParentA (#50, shares #51 with #59 -> refused), move ChildWall (#60) and GrandchildWin (#70)
+    peerRotate(refPeer, refRoom.store, 50, Math.PI / 2);
+    peerTranslate(refPeer, refRoom.store, 60, [1, 0, 0]);
+    peerTranslate(refPeer, refRoom.store, 70, [1, 0, 0]);
+    // Also turn CycA (#210) and move CycB (#211) & CycChild (#212)
+    peerRotate(refPeer, refRoom.store, 210, Math.PI / 2);
+    peerTranslate(refPeer, refRoom.store, 211, [1, 0, 0]);
+    peerTranslate(refPeer, refRoom.store, 212, [1, 0, 0]);
+    roomYjs.applyUpdate(refRoom.doc, roomYjs.encodeStateAsUpdate(refPeer));
+    const joinedRef = await inspectJoiner(refRoom.doc, refRoom.blobs, 70);
+    const warnText = joinedRef.omittedWarnings.join('\n');
+    assert.ok(joinedRef.omittedWarnings.length >= 1, 'refused parent/child/grandchild + cyclic nodes must warn');
+    // Neither ChildWall nor GrandchildWin nor CycB/CycChild may be written to the moved coordinate (1,0,0)
+    nearVec((await stepWorldPose(joinedRef.stepText, '0000000000000000000060')).origin, [0, 0, 0], 'ChildWall stays at origin when shared turned parent refused');
+    nearVec((await stepWorldPose(joinedRef.stepText, WINDOW_GUID)).origin, [0, 0, 0], 'GrandchildWin stays at origin when shared turned grandparent refused');
+    nearVec((await stepWorldPose(joinedRef.stepText, '0000000000000000000211')).origin, [0, 0, 0], 'CycB stays at origin on cyclic chain');
+    nearVec((await stepWorldPose(joinedRef.stepText, '0000000000000000000212')).origin, [0, 0, 0], 'CycChild stays at origin below cyclic chain');
+    assert.match(warnText, /SharedParentA/);
+    useViewerStore.getState().stopCollab();
+
+    // Part D (stack safety): 12,000-deep leaf-first placement chain in STEP export does not overflow the JS call stack
+    const huge = makeChainFixture(12000, true);
+    const hugeRoom = await startOwnerRoom(huge.text, [fakeMesh(huge.ids[0]!, 0, 0, 0)]);
+    hugeRoom.doc.transact(() => {
+      for (let i = huge.ids.length - 1; i >= 0; i--) {
+        const p = hugeRoom.pathOf(huge.ids[i]!);
+        if (collab.hasEntity(hugeRoom.doc, p)) {
+          collab.setPlacementBaseline(hugeRoom.doc, p, { location: [0, 0, 0] });
+          collab.setEntityPlacement(hugeRoom.doc, p, { location: [0, 0, 0] });
+        }
+      }
+    });
+    const hugeGuest = joiner(hugeRoom.doc, hugeRoom.blobs as unknown as collab.MemoryBlobStore, `huge-guest-${crypto.randomUUID()}`);
+    try {
+      await hugeGuest.reconstructor.reconstruct();
+      const gModel = hugeGuest.store.state().models.values().next().value!;
+      await assert.doesNotReject(() => exportModelStep({
+        modelId: gModel.id,
+        dataStore: gModel.ifcDataStore!,
+        scheduleState: null,
+        options: { schema: 'IFC4', applyMutations: true, includeGeometry: true } as never,
+      }));
+    } finally {
+      hugeGuest.reconstructor.teardown();
+    }
+  });
+
+  it('L3-A/C/extended: large baseline, sourceless guest, refused parent, old viewer, and late-joining owner all converge or warn', async () => {
+    // 1. Large baseline (2,600,000 m) with 50 plain moves + old-viewer move -> 0 warnings, exact STEP
+    const { doc, blobs, store, pathOf } = await startOwnerRoom();
+    const winPath = pathOf(WINDOW);
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+    // Give WINDOW a large baseline [2600000, 1200000, 0] (meshless/IFCX style)
+    collab.setPlacementBaseline(peerDoc, winPath, { location: [2_600_000, 1_200_000, 0] });
+    collab.setEntityPlacement(peerDoc, winPath, { location: [2_600_000, 1_200_000, 0] });
+    let sumX = 0;
+    for (let i = 0; i < 50; i++) {
+      const dx = 0.1 + (i % 5) * 0.1;
+      peerTranslate(peerDoc, store, WINDOW, [dx, 0, 0]);
+      sumX += dx;
+    }
+    const curFar = collab.getEntityPlacement(peerDoc, winPath)!;
+    collab.setEntityPlacement(peerDoc, winPath, { location: [curFar.location[0] + 0.5, curFar.location[1], 0] });
+    assert.equal(collab.placementMoveFrameInvalid(peerDoc, winPath), 'plain', '50 plain moves at 2.6e6 m + old viewer stays plain');
+    assert.ok(Math.abs((collab.getEntityPlacement(peerDoc, winPath)!.location[0] - 2_600_000) - (sumX + 0.5)) < 1e-4);
+
+    // 2. Zero note under nonzero carrierYaw overwritten by old viewer -> warns ('turned')
+    useViewerStore.getState().stopCollab();
+    const zRoom = await startOwnerRoom();
+    const zPeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(zPeer, roomYjs.encodeStateAsUpdate(zRoom.doc));
+    peerRotate(zPeer, zRoom.store, WALL, Math.PI / 2);
+    peerTranslate(zPeer, zRoom.store, WINDOW, [1, 0, 0]);
+    peerTranslate(zPeer, zRoom.store, WINDOW, [-1, 0, 0]); // authoritative zero note at carrierYaw=+90°
+    roomYjs.applyUpdate(zRoom.doc, roomYjs.encodeStateAsUpdate(zPeer));
+    const zOld = collab.createCollabDoc();
+    roomYjs.applyUpdate(zOld, roomYjs.encodeStateAsUpdate(zRoom.doc));
+    const zCur = collab.getEntityPlacement(zOld, zRoom.pathOf(WINDOW))!;
+    collab.setEntityPlacement(zOld, zRoom.pathOf(WINDOW), { location: [zCur.location[0] + 0.5, zCur.location[1], zCur.location[2]] });
+    roomYjs.applyUpdate(zRoom.doc, roomYjs.encodeStateAsUpdate(zOld));
+    const zJoined = await inspectJoiner(zRoom.doc, zRoom.blobs, WINDOW);
+    assert.equal(zJoined.omittedWarnings.length, 1, 'old-viewer edit over zero note at carrierYaw!=0 warns');
+
+    // 3. Late-joining owner (takeEarlierPlacements) + sourceless guest unturned move -> live file, joiner STEP, and exact reference all match
+    useViewerStore.getState().stopCollab();
+    const lateRoom = await startOwnerRoom();
+    const latePeer = collab.createCollabDoc();
+    roomYjs.applyUpdate(latePeer, roomYjs.encodeStateAsUpdate(lateRoom.doc));
+    // Sourceless guest moves WALL +1 X (no turns)
+    const noSrcDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(noSrcDoc, roomYjs.encodeStateAsUpdate(lateRoom.doc));
+    const mSlot = noSrcDoc.getMap('models');
+    mSlot.set('m0', { ...(mSlot.get('m0') as Record<string, unknown>), stepSourceBlobHash: undefined, stepSourceFormat: undefined });
+    const noSrcGuest = joiner(noSrcDoc, lateRoom.blobs as unknown as collab.MemoryBlobStore, `nosrc-${crypto.randomUUID()}`);
+    try {
+      await noSrcGuest.reconstructor.reconstruct();
+      const gStore = noSrcGuest.store.state().models.values().next().value!.ifcDataStore!;
+      const wallId = entityForPath(gStore, lateRoom.pathOf(WALL))!;
+      peerTranslate(noSrcDoc, gStore, wallId, [1, 0, 0]);
+      // Copy move into latePeer (owner is offline!)
+      collab.setEntityPlacement(latePeer, lateRoom.pathOf(WALL), collab.getEntityPlacement(noSrcDoc, lateRoom.pathOf(WALL))!);
+      // Normal guest moves WINDOW +1 X, turns WALL +90°, then undoes both in latePeer
+      peerTranslate(latePeer, lateRoom.store, WINDOW, [1, 0, 0]);
+      peerRotate(latePeer, lateRoom.store, WALL, Math.PI / 2);
+      // Owner joins late via takeEarlierPlacements!
+      takeEarlierPlacements(
+        () => useViewerStore.getState(),
+        lateRoom.attempt.apis!,
+        latePeer,
+        (mid, eid, p) => reconcilePlacement(lateRoom.attempt, () => useViewerStore.getState(), useViewerStore.setState, mid, lateRoom.store, latePeer, eid, p),
+        lateRoom.attempt,
+      );
+      const lateOwner = await stepWorldPose(await ownerStepText(), WINDOW_GUID);
+      const lateJoined = await inspectJoiner(latePeer, lateRoom.blobs, WINDOW);
+      assert.deepEqual(lateJoined.omittedWarnings, []);
+      const lateJoinerPose = await stepWorldPose(lateJoined.stepText, WINDOW_GUID);
+      // Wall moved +1 X -> (4, 3); window moved +1 X -> local (3, 0); wall turned +90° -> world (4, 6)
+      nearVec([lateOwner.origin[0], lateOwner.origin[1]], [4, 6], 'late-joining owner STEP');
+      nearVec([lateJoinerPose.origin[0], lateJoinerPose.origin[1]], [4, 6], 'joiner STEP after sourceless + normal edits');
+    } finally {
+      noSrcGuest.reconstructor.teardown();
+    }
+    void doc; void blobs;
+  });
+
+  it('reference-oracle random test (ARMY LEAD): 2-3 editors, nested storey/wall/window, tiny moves/turns, single & batched undo, return to 0°, old client, save/reopen', async () => {
+    let seed = 0x14913b;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length)]!;
+
+    for (let trial = 0; trial < 12; trial++) {
+      const { doc, blobs, store, pathOf } = await startOwnerRoom();
+      const s = () => useViewerStore.getState();
+      const ref = new ExactPlacementReference();
+      const history: Array<Array<{ kind: 'move'; id: number; dx: number; dy: number } | { kind: 'turn'; id: number; dyaw: number }>> = [];
+      let usedOldClient = false;
+
+      for (let step = 0; step < 10; step++) {
+        const mode = Math.floor(rand() * 7);
+        const target = pick([STOREY, WALL, WINDOW]);
+        const dx = pick([-1, 0.5, 1, 50, 6e-7]);
+        const dy = pick([-0.5, 0, 1]);
+        const dyaw = pick([-Math.PI / 2, Math.PI / 2, Math.PI / 4, 0.00006]);
+
+        if (mode === 0) {
+          // Owner edit (single move or turn >= write threshold on storey/wall/window)
+          if (rand() < 0.5 && (dx !== 0 || dy !== 0)) {
+            const [lx, ly] = ref.toLocal(target, dx, dy);
+            assert.ok(s().translateEntity(MODEL_ID, target, [lx, ly, 0]).ok);
+            ref.move(target, dx, dy);
+            history.push([{ kind: 'move', id: target, dx, dy }]);
+          } else {
+            const ownerYaw = pick([-Math.PI / 2, Math.PI / 2, Math.PI / 4]);
+            assert.ok(s().rotateEntity(MODEL_ID, target, ownerYaw).ok);
+            ref.turn(target, ownerYaw);
+            history.push([{ kind: 'turn', id: target, dyaw: ownerYaw }]);
+          }
+        } else if (mode === 1) {
+          // Guest A single move or turn (including tiny 0.00006 rad and 6e-7 m)
+          const peerDoc = collab.createCollabDoc();
+          roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+          if (rand() < 0.5) {
+            peerTranslate(peerDoc, store, target, [dx, dy, 0]);
+            ref.move(target, dx, dy);
+            history.push([{ kind: 'move', id: target, dx, dy }]);
+          } else {
+            peerRotate(peerDoc, store, target, dyaw);
+            ref.turn(target, dyaw);
+            history.push([{ kind: 'turn', id: target, dyaw }]);
+          }
+          roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+        } else if (mode === 2) {
+          // Guest B batched multi-edit (nested parent turn + child move -> plain 0, framed non-zero)
+          const peerDoc = collab.createCollabDoc();
+          roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+          const batch: typeof history[number] = [];
+          const parent = pick([STOREY, WALL]);
+          const turnAngle = pick([Math.PI / 2, -Math.PI / 2]);
+          peerTranslate(peerDoc, store, WINDOW, [1, 0, 0]);
+          ref.move(WINDOW, 1, 0); batch.push({ kind: 'move', id: WINDOW, dx: 1, dy: 0 });
+          peerRotate(peerDoc, store, parent, turnAngle);
+          ref.turn(parent, turnAngle); batch.push({ kind: 'turn', id: parent, dyaw: turnAngle });
+          peerTranslate(peerDoc, store, WINDOW, [-1, 0, 0]);
+          ref.move(WINDOW, -1, 0); batch.push({ kind: 'move', id: WINDOW, dx: -1, dy: 0 });
+          roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+          history.push(batch);
+        } else if (mode === 3 && history.length > 0) {
+          // Grouped/batched undo of last batch (or ALL batches back to start!) delivered in one sync
+          const toUndo = rand() < 0.5 ? [history.pop()!] : history.splice(0).reverse();
+          const peerDoc = collab.createCollabDoc();
+          roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+          for (const batch of toUndo) {
+            for (let i = batch.length - 1; i >= 0; i--) {
+              const op = batch[i]!;
+              if (op.kind === 'move') {
+                peerTranslate(peerDoc, store, op.id, [-op.dx, -op.dy, 0]);
+                ref.move(op.id, -op.dx, -op.dy);
+              } else {
+                peerRotate(peerDoc, store, op.id, -op.dyaw);
+                ref.turn(op.id, -op.dyaw);
+              }
+            }
+          }
+          roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+        } else if (mode === 4) {
+          // Return parent(s) back to 0°
+          const peerDoc = collab.createCollabDoc();
+          roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+          const batch: typeof history[number] = [];
+          if (Math.abs(ref.wallYaw) > 1e-9) {
+            const back = -ref.wallYaw;
+            peerRotate(peerDoc, store, WALL, back);
+            ref.turn(WALL, back);
+            batch.push({ kind: 'turn', id: WALL, dyaw: back });
+          }
+          if (Math.abs(ref.storeyYaw) > 1e-9) {
+            const back = -ref.storeyYaw;
+            peerRotate(peerDoc, store, STOREY, back);
+            ref.turn(STOREY, back);
+            batch.push({ kind: 'turn', id: STOREY, dyaw: back });
+          }
+          if (batch.length > 0) history.push(batch);
+          roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+        } else if (mode === 5) {
+          // Combined move + tiny turn on WALL in one sync (repeatedly accumulates past YAW_EPS)
+          const peerDoc = collab.createCollabDoc();
+          roomYjs.applyUpdate(peerDoc, roomYjs.encodeStateAsUpdate(doc));
+          for (let k = 0; k < 3; k++) {
+            peerTranslate(peerDoc, store, WALL, [0.5, 0, 0]);
+            peerRotate(peerDoc, store, WALL, 0.00006);
+            ref.move(WALL, 0.5, 0);
+            ref.turn(WALL, 0.00006);
+            history.push([{ kind: 'move', id: WALL, dx: 0.5, dy: 0 }, { kind: 'turn', id: WALL, dyaw: 0.00006 }]);
+            roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peerDoc));
+          }
+        } else if (mode === 6 && !usedOldClient && trial % 3 === 0) {
+          // Older client adds +0.5 X to WINDOW (including when parents are back at 0°!)
+          const oldDoc = collab.createCollabDoc();
+          roomYjs.applyUpdate(oldDoc, roomYjs.encodeStateAsUpdate(doc));
+          const cur = collab.getEntityPlacement(oldDoc, pathOf(WINDOW)) ?? { location: [0, 0, 0] };
+          collab.setEntityPlacement(oldDoc, pathOf(WINDOW), {
+            location: [cur.location[0] + 0.5, cur.location[1], cur.location[2]],
+            axis: cur.axis,
+            refDirection: cur.refDirection,
+          });
+          roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(oldDoc));
+          usedOldClient = true;
+        }
+
+        // Check after EVERY sync (every 2 steps + final step to keep runtime fast)
+        if (step % 2 === 1 || step === 9) {
+          const ownerStep = await ownerStepText();
+          const ownerPose = await stepWorldPose(ownerStep, WINDOW_GUID);
+          const ownerWall = await stepWorldPose(ownerStep, WALL_GUID);
+          const joined = await inspectJoiner(doc, blobs, WINDOW);
+          const joinerPose = await stepWorldPose(joined.stepText, WINDOW_GUID);
+          const joinerWall = await stepWorldPose(joined.stepText, WALL_GUID);
+          if (usedOldClient) {
+            const posOk = Math.hypot(joinerPose.origin[0] - ownerPose.origin[0], joinerPose.origin[1] - ownerPose.origin[1]) <= 1e-4;
+            const headOk = Math.abs(wrapAngle(joinerPose.heading - ownerPose.heading)) <= 1.5e-4;
+            assert.ok(
+              joined.omittedWarnings.length > 0 || (posOk && headOk),
+              `trial ${trial} step ${step}: silent mismatch after old client (owner=${JSON.stringify(ownerPose)}, joiner=${JSON.stringify(joinerPose)})`,
+            );
+          } else {
+            assert.deepEqual(joined.omittedWarnings, [], `trial ${trial} step ${step}: unexpected warning`);
+            // Heading difference between incremental owner and fresh joiner is strictly bounded by YAW_EPS (1e-4 rad)
+            const wallYawDiff = Math.abs(wrapAngle(ownerWall.heading - joinerWall.heading));
+            const winYawDiff = Math.abs(wrapAngle(ownerPose.heading - joinerPose.heading));
+            assert.ok(wallYawDiff <= 1.05e-4, `trial ${trial} step ${step} WALL heading mismatch: owner=${ownerWall.heading}, joiner=${joinerWall.heading}`);
+            assert.ok(winYawDiff <= 1.05e-4, `trial ${trial} step ${step} WINDOW heading mismatch: owner=${ownerPose.heading}, joiner=${joinerPose.heading}`);
+            // Exact geometric position bound: 1e-4 m + leverArm * sub-YAW_EPS residual
+            const leverWall = Math.hypot(ownerPose.origin[0] - ownerWall.origin[0], ownerPose.origin[1] - ownerWall.origin[1]);
+            const leverStorey = Math.hypot(ownerWall.origin[0], ownerWall.origin[1]);
+            const winPosTol = 1e-4 + leverWall * wallYawDiff + leverStorey * 1.05e-4;
+            const wallPosTol = 1e-4 + leverStorey * 1.05e-4;
+            nearVec([ownerPose.origin[0], ownerPose.origin[1]], [joinerPose.origin[0], joinerPose.origin[1]], `trial ${trial} step ${step} owner vs joiner WINDOW pos`, winPosTol);
+            nearVec([ownerWall.origin[0], ownerWall.origin[1]], [joinerWall.origin[0], joinerWall.origin[1]], `trial ${trial} step ${step} owner vs joiner WALL pos`, wallPosTol);
+            const expected = ref.windowWorld();
+            assert.ok(
+              Math.abs(wrapAngle(ownerPose.heading - expected.heading)) <= 2.5e-4,
+              `trial ${trial} step ${step} owner heading vs exact reference: owner=${ownerPose.heading}, ref=${expected.heading}`,
+            );
+            if (joined.planStart) {
+              nearVec(joined.planStart, expected.origin, `trial ${trial} step ${step} guest 2D vs exact reference`, 1e-4);
+            }
+          }
+        }
+      }
+      s().stopCollab();
+    }
+  });
+});

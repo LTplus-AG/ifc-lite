@@ -17,7 +17,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
 import { collabNotice } from '@/lib/collab/collab-notices';
 import { pathForEntity } from '@/lib/collab/entity-paths';
-import { ancestorCarrierYawInDoc, ancestorCarrierYawInFile, composeMoveAtCarrierYaw, rotateYupXZ } from '@/lib/collab/placement-move-frame';
+import { ancestorCarrierYawInDoc, ancestorCarrierYawInFile, composeMoveAtCarrierYaw, convertMoveFrameYup } from '@/lib/collab/placement-move-frame';
 import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, type Vec3 } from '@/lib/collab/placement-point';
@@ -116,8 +116,6 @@ export function applyMirroredPlacementEdit(params: {
     if (movePlan) {
       if (movePlan.frameAction === 'set' && movePlan.carrierYaw !== undefined) {
         placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw, movePlan.framedMove);
-      } else if (movePlan.frameAction === 'clear') {
-        placementApi.clearPlacementMoveFrame?.(session.doc, path);
       }
     } else if (prevFrame) {
       placementApi.setPlacementMoveFrame?.(session.doc, path, prevFrame.carrierYaw, prevFrame.framedMove);
@@ -142,7 +140,7 @@ export function applyMirroredPlacementEdit(params: {
       (localId) => toGlobalIdFromModels(models, modelId, localId), session.doc, placementApi, entityId,
     );
     const carrierYawNow = fileCarrier?.yaw ?? (prevFile.carrierYaw ?? 0);
-    const rotatedPrev = rotateYupXZ(prevFile.move, carrierYawNow - (prevFile.carrierYaw ?? 0));
+    const rotatedPrev = convertMoveFrameYup(prevFile.move, prevFile.carrierYaw ?? 0, carrierYawNow);
     const by: Vec3 = [deltaIfc[0], deltaIfc[2], -deltaIfc[1]];
     file.set(entityId, {
       move: [rotatedPrev[0] + by[0], rotatedPrev[1] + by[1], rotatedPrev[2] + by[2]],
@@ -206,8 +204,6 @@ export function applyCollabTranslateEntity(params: {
     if (!rt.mirrorPlacement(docApi, session, store, entityId, next)) return;
     if (movePlan.frameAction === 'set' && movePlan.carrierYaw !== undefined) {
       placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw, movePlan.framedMove);
-    } else if (movePlan.frameAction === 'clear') {
-      placementApi.clearPlacementMoveFrame?.(session.doc, path);
     }
   });
   reconcile(next);
@@ -297,7 +293,7 @@ export function runMirrorEntityGeometry(params: {
     const shown = displayedMove(state, modelId, bakedPlain, from);
     // Drift is the real file distance written while the remesh ran (framed in the same file yaw).
     const liveYaw = live.carrierYaw ?? 0;
-    const bakedAtLive = rotateYupXZ(baked.move, liveYaw - (baked.carrierYaw ?? 0));
+    const bakedAtLive = convertMoveFrameYup(baked.move, baked.carrierYaw ?? 0, liveYaw);
     const driftInModel: Vec3 = [live.move[0] - bakedAtLive[0], live.move[1] - bakedAtLive[1], live.move[2] - bakedAtLive[2]];
     const drift = driftInModel.some((v) => v !== 0) ? displayedMove(state, modelId, driftInModel, at) : [0, 0, 0] as const;
     const meshPoint: Vec3 | null = point && [point[0] - drift[0], point[1] - drift[1], point[2] - drift[2]];

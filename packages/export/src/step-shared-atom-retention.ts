@@ -84,22 +84,41 @@ export function retainReusedMember(pass: ExportPass, entityId: number, memberId:
   }
 }
 
-/** An omitted set cannot keep its source members alive. Every emitted record can. */
+/** Keep candidate members reachable from a record the export will write. */
 export function pruneUnusedMembersForOmittedOwners(pass: ExportPass): void {
   const candidates = pass.membersRetainedForOmittedOwners;
   if (candidates.size === 0) return;
   const { entities } = pass;
-  for (const line of entities) {
+  const candidateLines = new Map<number, string>();
+  const pending: number[] = [];
+  const reachable = new Set<number>();
+  const keepReferences = (line: string) => {
     const head = stepRecordHead(line);
-    // Scan past the declaration. For an unreadable head, preserve references
-    // conservatively, including the declaration if the scan encounters it.
+    // Scan past the declaration when it can be read. Otherwise preserve
+    // references conservatively.
     forEachExpressRef(head ? line.slice(head.open + 1) : line, id => {
-      candidates.delete(id);
-      return candidates.size === 0;
+      if (candidates.has(id) && !reachable.has(id)) {
+        reachable.add(id);
+        pending.push(id);
+      }
+      return reachable.size === candidates.size;
     });
-    if (candidates.size === 0) return;
+  };
+  for (const line of entities) {
+    const id = outputRecordId(line);
+    if (candidates.has(id)) candidateLines.set(id, line);
+    else keepReferences(line);
+    if (reachable.size === candidates.size) return;
+  }
+  for (let read = 0; read < pending.length; read++) {
+    const line = candidateLines.get(pending[read]);
+    if (line !== undefined) keepReferences(line);
+    if (reachable.size === candidates.size) return;
   }
   let write = 0;
-  for (const line of entities) if (!candidates.has(outputRecordId(line))) entities[write++] = line;
+  for (const line of entities) {
+    const id = outputRecordId(line);
+    if (!candidates.has(id) || reachable.has(id)) entities[write++] = line;
+  }
   entities.length = write;
 }

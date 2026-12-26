@@ -107,6 +107,7 @@ export const TIMINGS_S = Object.freeze(Object.fromEntries([
   ["tests/e2e/ribbon-labels.e2e.spec.ts", 6],
   ["tests/e2e/mobile-panels.e2e.spec.ts", 5],
   ["tests/e2e/sticky-overrides.e2e.spec.ts", 5],
+  ["tests/e2e/fieldset-width.e2e.spec.ts", 5],
   ["tests/e2e/command-palette-entry.e2e.spec.ts", 4],
   ["tests/e2e/copc-lod.e2e.spec.ts", 4],
   ["tests/e2e/gpu-revolved-equivalence.e2e.spec.ts", 2],

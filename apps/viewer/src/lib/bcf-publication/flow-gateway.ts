@@ -27,10 +27,10 @@ import type { BcfPublication, OutboxEntry, OutboxFailure, PublicationTarget } fr
 const UNRESOLVED = new Set<OutboxEntry['state']>(['queued', 'sending', 'uncertain', 'blocked']);
 const SETTLEMENT_ENUMS = ['done', 'failed', 'uncertain', 'response'] as const;
 const FALLBACK_UNCERTAIN_CODES: readonly OutboxFailure['code'][] = [
-  'no-response', 'interrupted', 'rejected', 'auth', 'permission', 'vocabulary', 'discarded', 'server-error',
+  'no-response', 'server-error', 'rejected', 'auth', 'permission', 'vocabulary',
 ];
 const FALLBACK_FAILED_CODES: readonly OutboxFailure['code'][] = [
-  'rejected', 'auth', 'permission', 'vocabulary', 'no-response', 'server-error', 'discarded', 'interrupted',
+  'rejected', 'auth', 'permission', 'vocabulary', 'no-response', 'server-error',
 ];
 const INTENT_KEYS = ['nodeType', 'operation', 'baseUrl', 'version', 'projectId', 'topicGuid', 'payload'];
 const TOPIC_KEYS = ['title', 'topic_type', 'topic_status', 'priority', 'labels', 'assigned_to', 'stage', 'description', 'due_date'];
@@ -153,6 +153,17 @@ function refusalHasSecret(refused: Refusal, representations: readonly string[]):
     }
   }
   return false;
+}
+
+function pickSafeRefusal(candidates: readonly Refusal[], representations: readonly string[]): Refusal | undefined {
+  return candidates.find(candidate => !refusalHasSecret(candidate, representations));
+}
+
+function pickSafeCause(
+  candidates: readonly NonNullable<OutboxFailure['cause']>[],
+  representations: readonly string[],
+): OutboxFailure['cause'] {
+  return candidates.find(candidate => !representations.some(secret => candidate.includes(secret)));
 }
 
 /** Build a codec-safe, credential-free OutboxFailure; substitute/drop colliding metadata rather than failing settlement. */
@@ -291,26 +302,49 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
         const receiptProblem = readReceiptProblem(error);
         const classified = classifyWriteError(error, settledAt);
         const { redacted } = scrubText(classified.failure.message, representations);
-        const safeHost = scrubText(host(intent.baseUrl), representations).text.slice(0, MAX_OUTBOX_GUID);
-        let detailRefusal: Refusal;
-        let storedCause: OutboxFailure['cause'];
+        const scrubbedHost = scrubText(host(intent.baseUrl), representations);
+        const safeHost = scrubbedHost.redacted ? '' : scrubbedHost.text.slice(0, MAX_OUTBOX_GUID);
+        let detailCandidates: Refusal[];
+        let causeCandidates: NonNullable<OutboxFailure['cause']>[];
         let storedSubject: string | undefined;
         if (receiptProblem) {
-          detailRefusal = startupRefusal(receiptProblem === 'receipt-id' ? 'bcf.receiptId' : 'bcf.receiptCredential');
-          storedCause = receiptProblem;
+          detailCandidates = [
+            startupRefusal(receiptProblem === 'receipt-id' ? 'bcf.receiptId' : 'bcf.receiptCredential'),
+            startupRefusal('bcf.serverAnswer'),
+            startupRefusal('bcf.serverErrorNoHost'),
+          ];
+          causeCandidates = [receiptProblem, 'server-answer', 'server-error'];
         } else if (classified.failure.status !== undefined) {
-          detailRefusal = startupRefusal(redacted ? 'bcf.serverStatusRedacted' : 'bcf.serverStatus', { host: safeHost, status: classified.failure.status });
-          storedCause = 'server-status';
-          storedSubject = safeHost;
+          const status = classified.failure.status;
+          detailCandidates = [
+            ...(safeHost ? [startupRefusal(redacted ? 'bcf.serverStatusRedacted' : 'bcf.serverStatus', { host: safeHost, status })] : []),
+            startupRefusal('bcf.serverStatusNoHost', { status }),
+            ...(safeHost ? [startupRefusal('bcf.serverError', { host: safeHost })] : []),
+            startupRefusal('bcf.serverErrorNoHost'),
+            startupRefusal('bcf.serverAnswer'),
+          ];
+          causeCandidates = ['server-status', 'server-error', 'server-answer'];
+          storedSubject = safeHost || undefined;
         } else if (classified.state === 'failed' && classified.failure.code === 'permission') {
-          detailRefusal = startupRefusal('bcf.serverDenied', { host: safeHost });
-          storedCause = 'server-denied';
-          storedSubject = safeHost;
+          detailCandidates = [
+            ...(safeHost ? [startupRefusal('bcf.serverDenied', { host: safeHost })] : []),
+            startupRefusal('bcf.serverErrorNoHost'),
+            startupRefusal('bcf.serverAnswer'),
+          ];
+          causeCandidates = ['server-denied', 'server-error', 'server-answer'];
+          storedSubject = safeHost || undefined;
         } else {
-          detailRefusal = startupRefusal('bcf.serverUnreachable', { host: safeHost });
-          storedCause = 'server-unreachable';
-          storedSubject = safeHost;
+          detailCandidates = [
+            ...(safeHost ? [startupRefusal('bcf.serverUnreachable', { host: safeHost })] : []),
+            startupRefusal('bcf.serverUnreachableNoHost'),
+            startupRefusal('bcf.serverErrorNoHost'),
+            startupRefusal('bcf.serverAnswer'),
+          ];
+          causeCandidates = ['server-unreachable', 'server-error', 'server-answer'];
+          storedSubject = safeHost || undefined;
         }
+        const safeLocalizedDetail = pickSafeRefusal(detailCandidates, representations);
+        const storedCause = pickSafeCause(causeCandidates, representations);
         const failure = safeOutboxFailure(
           settledAt,
           classified.state,
@@ -318,15 +352,14 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
           receiptProblem ? undefined : classified.failure.status,
           storedCause,
           storedSubject,
-          detailRefusal.reason,
+          safeLocalizedDetail?.reason ?? detailCandidates[0].reason,
           representations,
         );
-        const detailCollides = refusalHasSecret(detailRefusal, representations);
-        const safeDetailRefusal: Refusal = detailCollides ? { reason: failure.message } : detailRefusal;
+        const safeDetailRefusal: Refusal = safeLocalizedDetail ?? { reason: failure.message };
         await settle(id, entryId, settledAt, entry => classified.state === 'failed' ? markFailed(entry, failure) : markUncertain(entry, failure), sensitive);
         if (classified.state === 'failed') {
-          if (classified.failure.status !== undefined) {
-            const apiError = new BcfApiError(failure.message, { status: classified.failure.status, url: safeOrigin(target.serverUrl) });
+          if (failure.status !== undefined) {
+            const apiError = new BcfApiError(failure.message, { status: failure.status, url: safeOrigin(target.serverUrl) });
             Object.assign(apiError, { refusal: safeDetailRefusal });
             throw apiError;
           }
@@ -335,7 +368,7 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
         const key = intent.operation === 'createComment' ? 'bcf.outcomeUnknown.createComment' : 'bcf.outcomeUnknown.createTopic';
         throw new RefusalError(flowRefusal(key, {
           node: intent.nodeType,
-          detail: detailCollides ? failure.message : detailRefusal,
+          detail: safeLocalizedDetail ?? failure.message,
           dialog: bcfDraftsDialogRefusal(),
         }));
       } finally {

@@ -38,6 +38,7 @@ import { refusal, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal
 import { writeContent } from '@/lib/storage/content-database';
 import { createViewerBcfWriteGateway, flowPublicationId } from './flow-gateway';
 import { decodePublication } from './outbox-codec';
+import { dispatchPublication } from './outbox-dispatch';
 import { readPublication } from './outbox-store';
 import { failureRefusal } from './outbox-text';
 import type { BcfPublication, OutboxEntry } from './outbox-types';
@@ -71,6 +72,10 @@ const ENGLISH_LEAKS = [
   'could not be recorded in browser storage',
   'failed after creating',
   'check the server',
+  'returned an error',
+  'returned an unusable answer',
+  'did not answer',
+  'returned HTTP',
 ];
 
 const initialState = useViewerStore.getState();
@@ -517,11 +522,22 @@ test('bearer "receipt" with a missing GUID still settles the entry to uncertain 
   assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic',
     'colliding bearer must not replace the receipt refusal with JournalUnrecordedError');
   assert.equal(inspect(caught, { depth: null }).includes(token), false, 'error must not echo the colliding bearer');
+  const refusedTexts = assertAllLocalesTranslated(refused, 'bearer "receipt" outcome unknown');
+  for (const locale of ['en', ...NON_ENGLISH] as const) {
+    assert.equal(refusedTexts[locale].toLowerCase().includes(token), false, `${locale} rendered detail must not echo colliding bearer`);
+  }
   const id = flowPublicationId({ serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT });
   const record = (await readPublication(id))?.record;
   assert.ok(record);
   assert.equal(record.entries[0].state, 'uncertain', 'entry must settle to uncertain rather than staying stuck at sending');
+  assert.equal(record.entries[0].failure?.cause, 'server-answer', 'colliding receipt-id cause must fall back to localized server-answer');
   assert.equal(inspect(record, { depth: null }).includes(token), false, 'stored record must not contain the bearer');
+  const storedLocalized = failureRefusal(record.entries[0].failure!);
+  assert.equal(storedLocalized.message?.labelKey, 'featureRefusal.bcf.serverAnswer');
+  const storedTexts = assertAllLocalesTranslated(storedLocalized, 'bearer "receipt" stored failure');
+  for (const locale of ['en', ...NON_ENGLISH] as const) {
+    assert.equal(storedTexts[locale].toLowerCase().includes(token), false, `${locale} stored failure must not echo colliding bearer`);
+  }
 });
 
 test('non-JSON HTTP 503 with full request URL and header text renders only safe status and host in Flow and BCFOutboxEntry, and never logs the raw cause', async t => {
@@ -702,11 +718,24 @@ test('bearer colliding with HTTP status ("503") omits status in storage and sett
   const refused = flowRefusalFrom(caught);
   assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
   assert.equal(inspect(caught, { depth: null }).includes(token), false, 'error must not echo colliding status bearer');
+  const refusedTexts = assertAllLocalesTranslated(refused, 'bearer "503" outcome unknown');
+  for (const locale of ['en', ...NON_ENGLISH] as const) {
+    assert.ok(refusedTexts[locale].includes('bcf-status-collision.example.test'), `${locale} must keep safe server host`);
+    assert.equal(refusedTexts[locale].includes(token), false, `${locale} must not echo colliding HTTP status bearer`);
+  }
   const record = (await readPublication(flowPublicationId({ serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT })))?.record;
   assert.ok(record);
   assert.equal(record.entries[0].state, 'uncertain', 'entry must settle to uncertain rather than staying stuck at sending');
+  assert.equal(record.entries[0].failure?.cause, 'server-status');
   assert.equal(record.entries[0].failure?.status, undefined, 'colliding numeric status must be omitted from stored failure');
   assert.equal(inspect(record, { depth: null }).includes(token), false, 'stored record must not contain the colliding status bearer');
+  const storedLocalized = failureRefusal(record.entries[0].failure!);
+  assert.equal(storedLocalized.message?.labelKey, 'featureRefusal.bcf.serverError');
+  const storedTexts = assertAllLocalesTranslated(storedLocalized, 'bearer "503" stored failure');
+  for (const locale of ['en', ...NON_ENGLISH] as const) {
+    assert.ok(storedTexts[locale].includes('bcf-status-collision.example.test'), `${locale} stored failure must keep safe server host`);
+    assert.equal(storedTexts[locale].includes(token), false, `${locale} stored failure must not echo colliding HTTP status bearer`);
+  }
 });
 
 for (const [idx, token] of (['uncertain', 'failed', 'done', 'response'] as const).entries()) {
@@ -820,4 +849,147 @@ test('BCFOutboxEntry uses neutral localized fallback when stored serverUrl is re
   );
   assert.equal((container2.querySelector('[role="alert"]')?.textContent ?? '').includes(relativeUrl), false);
   assert.equal(inspect(warnCalls, { depth: null }).includes(relativeUrl), false);
+});
+
+test('dispatchPublication preserves receipt-id cause for blank and oversized receipt GUIDs so outbox errors translate in all languages', async t => {
+  const peer = await connectPeer(t);
+  let call = 0;
+  t.mock.method(peer.connection.client, 'createTopic', async () => {
+    call += 1;
+    return { guid: call === 1 ? '   ' : 'x'.repeat(201), title: `Bad receipt ${call}` };
+  });
+  const record: BcfPublication = {
+    version: 1,
+    id: 'pub-bad-receipt-id',
+    origin: 'draft',
+    target: { serverUrl: peer.connection.serverUrl, projectId: LOCAL_BCF_PROJECT, userId: peer.connection.userId },
+    createdAt: '2026-12-20T00:00:00.000Z',
+    updatedAt: '2026-12-20T00:00:00.000Z',
+    entries: [
+      {
+        id: 'e-blank-guid',
+        operation: 'createTopic',
+        topicGuid: 'draft-1',
+        payload: { title: 'Blank receipt topic' },
+        digest: 'digest-blank-guid',
+        state: 'queued',
+        attempts: 0,
+        queuedAt: '2026-12-20T00:00:00.000Z',
+      },
+      {
+        id: 'e-long-guid',
+        operation: 'createTopic',
+        topicGuid: 'draft-2',
+        payload: { title: 'Oversized receipt topic' },
+        digest: 'digest-long-guid',
+        state: 'queued',
+        attempts: 0,
+        queuedAt: '2026-12-20T00:00:00.000Z',
+      },
+    ],
+  };
+  await writeContent('bcfOutbox', record.id, record, 0);
+
+  const report = await dispatchPublication(record.id, peer.connection, { now: () => new Date('2026-12-26T00:00:00.000Z') });
+  assert.deepEqual(report.uncertain, ['e-blank-guid', 'e-long-guid']);
+  const stored = (await readPublication(record.id))?.record;
+  assert.ok(stored);
+  for (const entry of stored.entries) {
+    assert.equal(entry.state, 'uncertain');
+    assert.equal(entry.failure?.code, 'no-response');
+    assert.equal(entry.failure?.cause, 'receipt-id');
+    const localized = failureRefusal(entry.failure!);
+    assert.equal(localized.message?.labelKey, 'featureRefusal.bcf.receiptId');
+    const texts = assertAllLocalesTranslated(localized, `dispatchPublication ${entry.id}`);
+    setLocale('de');
+    const container = render(<BCFOutboxEntry record={stored} entry={entry} label={String(entry.payload.title)} connection={null} />);
+    assert.ok(container.textContent?.includes(texts.de), `German BCFOutboxEntry must render translated receiptId text: ${container.textContent}`);
+    assert.equal(container.textContent?.includes(texts.en), false, 'German BCFOutboxEntry must not render English receiptId text');
+    cleanup();
+    setLocale('en');
+  }
+});
+
+test('bearer colliding with "no-response" settles to neutral code and reports unreachable server rather than page close', async () => {
+  const token = 'no-response';
+  const hostname = 'bcf-no-response-bearer.example.test';
+  const baseUrl = `https://${hostname}/bcf`;
+  const write: BcfWriteIntent = {
+    nodeType: 'bcf.createTopic', operation: 'createTopic', baseUrl,
+    version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'No-response collision topic' },
+  };
+  let caught: unknown;
+  try {
+    await createViewerBcfWriteGateway(() => new Date('2026-12-26T00:00:00.000Z')).write(
+      write,
+      async () => { throw new TypeError('Failed to fetch'); },
+      [token],
+    );
+  } catch (error) {
+    caught = error;
+  }
+  const refused = flowRefusalFrom(caught);
+  assert.equal(refused.message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
+  assert.equal(inspect(caught, { depth: null }).includes(token), false, 'error must not echo colliding no-response bearer');
+  const stored = (await readPublication(flowPublicationId({ serverUrl: baseUrl, projectId: LOCAL_BCF_PROJECT })))?.record;
+  assert.ok(stored);
+  const entry = stored.entries[0];
+  assert.equal(entry.state, 'uncertain');
+  assert.notEqual(entry.failure?.code, 'no-response');
+  assert.notEqual(entry.failure?.code, 'interrupted');
+  assert.notEqual(entry.failure?.code, 'discarded');
+  assert.equal(entry.failure?.cause, 'server-unreachable');
+  assert.equal(inspect(stored, { depth: null }).includes(token), false, 'stored record must not contain colliding no-response bearer');
+
+  const localized = failureRefusal(entry.failure!);
+  assert.equal(localized.message?.labelKey, 'featureRefusal.bcf.serverUnreachable');
+  const texts = assertAllLocalesTranslated(localized, 'bearer no-response unreachable');
+  setLocale('de');
+  const interruptedDe = shownRefusal(failureRefusal({ code: 'interrupted', message: '' }));
+  const container = render(<BCFOutboxEntry record={stored} entry={entry} label="No-response collision topic" connection={null} />);
+  assert.ok(container.textContent?.includes(texts.de), `German outbox entry must show unreachable server: ${container.textContent}`);
+  assert.equal(container.textContent?.includes(interruptedDe), false, 'German outbox entry must not report a page close');
+  cleanup();
+  setLocale('en');
+
+  // Even when a stored failure carries code: 'interrupted' alongside a specific cause, the cause takes precedence;
+  // genuine reload-recovery entries without a cause still render bcf.interrupted.
+  assert.equal(
+    failureRefusal({ code: 'interrupted', cause: 'server-unreachable', subject: hostname, message: '' }).message?.labelKey,
+    'featureRefusal.bcf.serverUnreachable',
+  );
+  assert.equal(
+    failureRefusal({ code: 'interrupted', message: '' }).message?.labelKey,
+    'featureRefusal.bcf.interrupted',
+  );
+
+  // Bearer "no-response" with a blank receipt GUID must also keep receipt-id cause rather than falling back to interrupted.
+  const receiptBaseUrl = 'https://bcf-no-response-receipt.example.test/bcf';
+  let receiptCaught: unknown;
+  try {
+    await createViewerBcfWriteGateway(() => new Date('2026-12-26T00:00:00.000Z')).write(
+      {
+        nodeType: 'bcf.createTopic', operation: 'createTopic', baseUrl: receiptBaseUrl,
+        version: '2.1', projectId: LOCAL_BCF_PROJECT, payload: { title: 'No-response blank receipt' },
+      },
+      async () => ({ guid: '' }),
+      [token],
+    );
+  } catch (error) {
+    receiptCaught = error;
+  }
+  assert.equal(flowRefusalFrom(receiptCaught).message?.labelKey, 'workflowRefusal.bcf.outcomeUnknown.createTopic');
+  assert.equal(inspect(receiptCaught, { depth: null }).includes(token), false);
+  const receiptStored = (await readPublication(flowPublicationId({ serverUrl: receiptBaseUrl, projectId: LOCAL_BCF_PROJECT })))?.record;
+  assert.ok(receiptStored);
+  const receiptEntry = receiptStored.entries[0];
+  assert.equal(receiptEntry.state, 'uncertain');
+  assert.notEqual(receiptEntry.failure?.code, 'no-response');
+  assert.notEqual(receiptEntry.failure?.code, 'interrupted');
+  assert.notEqual(receiptEntry.failure?.code, 'discarded');
+  assert.equal(receiptEntry.failure?.cause, 'receipt-id');
+  assert.equal(inspect(receiptStored, { depth: null }).includes(token), false);
+  const receiptLocalized = failureRefusal(receiptEntry.failure!);
+  assert.equal(receiptLocalized.message?.labelKey, 'featureRefusal.bcf.receiptId');
+  assertAllLocalesTranslated(receiptLocalized, 'bearer no-response blank receipt');
 });

@@ -73,13 +73,20 @@ function remoteTopic(record: BcfPublication, entry: OutboxEntry): { guid?: strin
 
 type Prepared = { send: (request: BcfRequestOptions) => Promise<OutboxReceipt> } | { refuse: OutboxFailure } | { block: 'remote-conflict' };
 
+class InvalidReceiptIdError extends RefusalError {
+  constructor() {
+    super(startupRefusal('bcf.receiptId'));
+    this.name = 'InvalidReceiptIdError';
+  }
+}
+
 /** Per-entry checks that need the server topic: its advertised actions and, for updates, unchanged owned fields. */
 async function prepare(connection: PublicationConnection, record: BcfPublication, entry: OutboxEntry, request: BcfRequestOptions,
   at: string): Promise<Prepared> {
   const { client } = connection;
   const projectId = record.target.projectId;
   const receipt = (remoteGuid: string, topicActions?: string[] | null): OutboxReceipt => {
-    if (!isValidOutboxGuid(remoteGuid)) throw new RefusalError(startupRefusal('bcf.receiptId'));
+    if (!isValidOutboxGuid(remoteGuid)) throw new InvalidReceiptIdError();
     return { remoteGuid, at, evidence: 'response', ...(Array.isArray(topicActions) ? { topicActions: [...topicActions] } : {}) };
   };
   const { payload } = entry;
@@ -178,7 +185,9 @@ export async function dispatchPublication(id: string, connection: PublicationCon
       outcome = { apply: latest => markDone(latest, receipt), receipt };
     } catch (error) {
       report.sent += 1;
-      const classified = classifyWriteError(error, now());
+      const classified = error instanceof InvalidReceiptIdError
+        ? { state: 'uncertain' as const, failure: ownFailure(now(), { code: 'no-response', cause: 'receipt-id' }) }
+        : classifyWriteError(error, now());
       classified.failure.message = boundOutboxMessage(classified.failure.message);
       (classified.state === 'failed' ? report.failed : report.uncertain).push(entryId);
       outcome = { apply: latest => classified.state === 'failed' ? markFailed(latest, classified.failure) : markUncertain(latest, classified.failure) };

@@ -28,7 +28,7 @@ export function boundOutboxMessage(message: string): string {
 const FAILURES: ReadonlyArray<OutboxFailure['code']> = ['auth', 'permission', 'vocabulary', 'rejected', 'no-response', 'server-error',
   'conflict-exists', 'interrupted', 'confirmed-absent', 'discarded'];
 const CAUSES: ReadonlyArray<NonNullable<OutboxFailure['cause']>> = ['payload-field', 'topic-unknown', 'action-denied',
-  'receipt-id', 'receipt-credential', 'journal-unrecorded', 'server-status', 'server-unreachable', 'server-denied'];
+  'receipt-id', 'receipt-credential', 'journal-unrecorded', 'server-status', 'server-error', 'server-answer', 'server-unreachable', 'server-denied'];
 const NOTE_CODES: ReadonlyArray<NonNullable<OutboxCheck['noteCode']>> = ['list-incomplete', 'other-author', 'flow-title', 'flow-comment',
   'topic-unknown', 'topic-differs'];
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');

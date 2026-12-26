@@ -18,18 +18,31 @@ const NOTE_KEYS = {
 } as const;
 
 export function failureRefusal({ code, cause, subject = '', status, message }: Pick<OutboxFailure, 'code' | 'cause' | 'subject' | 'status' | 'message'>): Refusal {
-  if (code === 'interrupted') return startupRefusal('bcf.interrupted');
-  if (code === 'confirmed-absent') return startupRefusal('bcf.confirmedAbsent');
-  if (code === 'discarded') return startupRefusal('bcf.discarded');
   if (cause === 'payload-field') return startupRefusal('bcf.payloadField', { field: subject });
   if (cause === 'topic-unknown') return startupRefusal('bcf.topicUnknown');
   if (cause === 'action-denied') return startupRefusal('bcf.actionDenied', { action: subject });
   if (cause === 'receipt-id') return startupRefusal('bcf.receiptId');
   if (cause === 'receipt-credential') return startupRefusal('bcf.receiptCredential');
   if (cause === 'journal-unrecorded') return startupRefusal('bcf.journalUnrecorded');
-  if (cause === 'server-status' && status !== undefined) return startupRefusal('bcf.serverStatus', { host: subject, status });
-  if (cause === 'server-unreachable') return startupRefusal('bcf.serverUnreachable', { host: subject });
-  if (cause === 'server-denied') return startupRefusal('bcf.serverDenied', { host: subject });
+  if (cause === 'server-answer') return startupRefusal('bcf.serverAnswer');
+  if (cause === 'server-status') {
+    if (status !== undefined) {
+      return subject ? startupRefusal('bcf.serverStatus', { host: subject, status }) : startupRefusal('bcf.serverStatusNoHost', { status });
+    }
+    return subject ? startupRefusal('bcf.serverError', { host: subject }) : startupRefusal('bcf.serverErrorNoHost');
+  }
+  if (cause === 'server-error') {
+    return subject ? startupRefusal('bcf.serverError', { host: subject }) : startupRefusal('bcf.serverErrorNoHost');
+  }
+  if (cause === 'server-unreachable') {
+    return subject ? startupRefusal('bcf.serverUnreachable', { host: subject }) : startupRefusal('bcf.serverUnreachableNoHost');
+  }
+  if (cause === 'server-denied') {
+    return subject ? startupRefusal('bcf.serverDenied', { host: subject }) : startupRefusal('bcf.serverErrorNoHost');
+  }
+  if (code === 'interrupted') return startupRefusal('bcf.interrupted');
+  if (code === 'confirmed-absent') return startupRefusal('bcf.confirmedAbsent');
+  if (code === 'discarded') return startupRefusal('bcf.discarded');
   return { reason: message };
 }
 

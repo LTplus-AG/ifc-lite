@@ -4,13 +4,12 @@
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore, type ViewerState, type FederatedModel } from '@/store';
 import { placementFor } from '@/lib/model-placement/state';
-import { equalRotation } from '@/lib/model-placement/rotation';
+import { equalRotation, ZERO_ROTATION } from '@/lib/model-placement/rotation';
 import { modelRotationBaker, type RotationTarget } from '@/lib/model-placement/rotation-bake';
 import { dropMovesOfClosedModels, holdElementMoves, releaseElementMoves } from '@/lib/model-placement/move-element';
 import { settleQueuedMoves, turnQueuedMoves } from '@/lib/model-placement/settle-moves';
-import { instanceTurnsTakenOut, setInstanceTurnsTakenOut } from '@/lib/model-placement/instance-turns';
+import { instanceTurnsOwed, oweInstanceTurns, payInstanceTurns, turnInstances } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
-import { toRenderTranslation } from '@/lib/model-placement/translation';
 import { invalidateSpatialIndex } from '@/utils/loadingUtils';
 import { sceneLevelY } from '@/lib/level-state';
 import { liftArrivals } from './lift-arrivals';
@@ -58,20 +57,20 @@ let suspended = 0;
 export function syncModelRotationsToRenderer(
   renderer: Renderer, state: ViewerState, indices: ReadonlyMap<string, number>, previous?: ViewerState,
 ): void {
-  if (instanceTurnsTakenOut()) previous = undefined; // no heading is applied, whether it changed or not (#14787)
-  // The frame comes first: a heading turns the model where the alignment put it (#14862).
-  if (state.models !== previous?.models) syncInstanceFrames(renderer, state.models, indices);
-  for (const modelId of state.models.keys()) {
-    const index = indices.get(modelId);
-    if (index === undefined) continue;
-    const rotation = placementFor(state.modelPlacement, modelId).rotation;
-    if (previous && equalRotation(rotation, placementFor(previous.modelPlacement, modelId).rotation)) continue;
-    settleQueuedMoves(modelId); // a model of repeated parts only has no vertices to rebuild, so the bake skipped it
-    const pivot = toRenderTranslation(rotation.pivot);
-    renderer.setModelRotation(index, rotation.angle, pivot);
-    turnQueuedMoves(modelId);
-  }
-  setInstanceTurnsTakenOut(false);
+  if (instanceTurnsOwed()) previous = undefined; // a heading may be missing, whether it changed or not (#14787)
+  payInstanceTurns(() => {
+    // The frame comes first: a heading turns the model where the alignment put it (#14862).
+    if (state.models !== previous?.models) syncInstanceFrames(renderer, state.models, indices);
+    for (const modelId of state.models.keys()) {
+      const index = indices.get(modelId);
+      if (index === undefined) continue;
+      const rotation = placementFor(state.modelPlacement, modelId).rotation;
+      if (previous && equalRotation(rotation, placementFor(previous.modelPlacement, modelId).rotation)) continue;
+      settleQueuedMoves(modelId); // a model of repeated parts only has no vertices to rebuild, so the bake skipped it
+      turnInstances(renderer, modelId, index, rotation);
+      turnQueuedMoves(modelId);
+    }
+  });
 }
 
 /** Push angle 0 (no pivot) to every known model index, clearing the renderer's
@@ -82,8 +81,8 @@ export function syncModelRotationsToRenderer(
  * unrotated underneath them — a visible split, and a pick landing on
  * whichever half answers first disagreeing with the other. */
 function clearRendererRotations(renderer: Renderer, indices: ReadonlyMap<string, number>): void {
-  setInstanceTurnsTakenOut(true);
-  for (const index of indices.values()) renderer.setModelRotation(index, 0, [0, 0, 0]);
+  oweInstanceTurns();
+  for (const [modelId, index] of indices) turnInstances(renderer, modelId, index, ZERO_ROTATION);
 }
 
 export function reconcileModelRotations(state: ViewerState, previous?: ViewerState): string[] {

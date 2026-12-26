@@ -89,8 +89,9 @@ async function* scoutUnitSeeds(file: FileSource): AsyncGenerator<number> {
 
 export async function replayUnits(
   file: FileSource, mask: ShadowedRecordMask, blocks: SerializedEntityBlocks, projectIds: ReadonlySet<number>,
+  onRead?: () => void,
 ) {
-  const read = fileReader(file);
+  const read = fileReader(file, onRead);
   return resolveReplayUnits(projectIds, () => scoutUnitSeeds(file), blocks,
     async (start, end) => mask.apply(await read(start, end), start));
 }

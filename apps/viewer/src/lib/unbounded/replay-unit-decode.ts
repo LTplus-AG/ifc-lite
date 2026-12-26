@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ReadSourceBytes } from './duplicate-records.js';
-import { EntityBlockIndex, type SerializedEntityBlocks } from './entity-block-index.js';
+import { EntityBlockIndex, type EntityBlockSpan, type SerializedEntityBlocks } from './entity-block-index.js';
 import { scoutUnitScales } from './scout-unit-scales.js';
 import { findStepRecordInBlock, type DecodedStepRecord } from './step-record-decode.js';
 import { MAX_BLOCK_READ_BYTES } from './step-record-fetch.js';
@@ -11,6 +11,14 @@ import { projectUnitReferences } from './step-unit-decode.js';
 
 export const MAX_REPLAY_UNIT_IDS = 4096;
 const MAX_UNIT_READ_BYTES = 64 * 1024 * 1024;
+
+/** Thrown when replay unit lookup exceeds its block, byte, reference, or probe budget. */
+export class ReplayUnitBudgetError extends RangeError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ReplayUnitBudgetError';
+  }
+}
 
 /** Resolve the final project's units through the same reader as the scout.
  * Scout units are a fallback for files without a project. */
@@ -25,13 +33,19 @@ export async function resolveReplayUnits(
   let remaining = MAX_UNIT_READ_BYTES;
   let cached: { start: number; bytes: Uint8Array } | undefined;
   async function lookup(id: number): Promise<DecodedStepRecord | null> {
-    if (++visits > MAX_REPLAY_UNIT_IDS) throw new RangeError('IFC replay unit reference budget exceeded');
-    const spans = blocks.findSpansForId(id, probes).sort((a, b) => b.start - a.start);
+    if (++visits > MAX_REPLAY_UNIT_IDS) throw new ReplayUnitBudgetError('IFC replay unit reference budget exceeded');
+    let spans: EntityBlockSpan[];
+    try {
+      spans = blocks.findSpansForId(id, probes).sort((a, b) => b.start - a.start);
+    } catch (error) {
+      if (error instanceof RangeError) throw new ReplayUnitBudgetError(error.message);
+      throw error;
+    }
     for (const { start, byteLength } of spans) {
-      if (byteLength > MAX_BLOCK_READ_BYTES) throw new RangeError('IFC replay unit block exceeds read budget');
+      if (byteLength > MAX_BLOCK_READ_BYTES) throw new ReplayUnitBudgetError('IFC replay unit block exceeds read budget');
       if (cached?.start !== start) {
         remaining -= byteLength;
-        if (remaining < 0) throw new RangeError('IFC replay unit read budget exceeded');
+        if (remaining < 0) throw new ReplayUnitBudgetError('IFC replay unit read budget exceeded');
         cached = { start, bytes: await read(start, start + byteLength) };
       }
       const rec = findStepRecordInBlock(cached.bytes, id);
@@ -54,7 +68,7 @@ export async function resolveReplayUnits(
   const pending = new Set<number>();
   function enqueue(id: number): void {
     pending.add(id);
-    if (pending.size > MAX_REPLAY_UNIT_IDS) throw new RangeError('IFC replay unit reference budget exceeded');
+    if (pending.size > MAX_REPLAY_UNIT_IDS) throw new ReplayUnitBudgetError('IFC replay unit reference budget exceeded');
   }
   if (projectAssignment !== undefined) {
     enqueue(projectAssignment);

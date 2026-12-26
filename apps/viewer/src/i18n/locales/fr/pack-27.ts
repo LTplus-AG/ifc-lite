@@ -99,7 +99,7 @@ export const pack27Fr = {
   "unboundedStreaming.frame.failed": "Impossible de déterminer la position de la sélection dans le modèle",
   "unboundedStreaming.warning.notStored": "Une partie de ce grand modèle IFC n’a pas pu être enregistrée. Libérez de l’espace disque, puis chargez à nouveau le fichier.",
   "unboundedStreaming.warning.lookupFailed": "Les parties des éléments vers lesquels vous avez zoomé n’ont pas pu être retrouvées. Déplacez la vue ou réessayez.",
-  "unboundedStreaming.warning.unresolvedDuplicates": "Ce fichier IFC définit peut-être certains numéros d’enregistrement plusieurs fois, et le stockage du navigateur n’a pas pu être ouvert pour les vérifier ou les résoudre. D’anciennes définitions peuvent s’afficher à la place des définitions finales.",
+  "unboundedStreaming.warning.unresolvedDuplicates": "Ce fichier IFC définit peut-être certains numéros d’enregistrement plusieurs fois, et ses définitions ou unités finales n’ont pas pu être résolues. D’anciennes définitions ou unités peuvent s’afficher à la place des définitions finales.",
   "unboundedStreaming.frame.ended": "Ce modèle ne peut plus être lu. Chargez à nouveau le fichier pour zoomer sur des éléments",
   "unboundedStreaming.unshown.heading": "Le modèle n’est peut-être pas affiché en entier",
   "unboundedStreaming.unshown.uncertain": "Il manque peut-être des objets, car ce fichier renvoie à des données qu’il ne contient pas.",

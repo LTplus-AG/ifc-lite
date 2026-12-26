@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import { MemoryOpfs } from '../../test/memory-opfs.js';
 import { writeShadowedRecords } from './duplicate-records.js';
 import { EntityBlockIndex, deserializeBlocksFromBuffer } from './entity-block-index.js';
+import { UnusableLengthUnitError } from './length-unit-refusal.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import {
   createBrowserOpfsHost, SHORT_LIMIT_MS, signsOfLife, UNBOUNDED_OPFS_ROOT_DIR, wrapBrowserDir,
@@ -336,6 +337,9 @@ function createNestedOpfsEnv(blockedLock?: string) {
         async getDirectoryHandle(folder: string, inner?: { create?: boolean }) {
           return openFolder(folder, Boolean(inner?.create), owner);
         },
+        async *values() {
+          for (const folder of folders.keys()) yield { kind: 'directory', name: folder };
+        },
       } as unknown as FileSystemDirectoryHandle;
     },
   } as unknown as FileSystemDirectoryHandle);
@@ -348,7 +352,10 @@ function createNestedOpfsEnv(blockedLock?: string) {
       lockRequests++;
       const options = typeof optionsOrCb === 'function' ? {} : optionsOrCb;
       const cb = typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb!;
-      if (options.ifAvailable && name === blockedLock) return cb(null);
+      if (name === blockedLock) {
+        if (options.ifAvailable) return cb(null);
+        throw new DOMException('Lock request aborted', 'AbortError');
+      }
       return cb({ name, mode: options.mode ?? 'exclusive' });
     },
     async query() { return { held: [], pending: [] }; },
@@ -451,6 +458,7 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
     opfs: OpfsStorageClient,
     key: string,
     openScannerDir: (folder: string) => Promise<ReturnType<typeof wrapBrowserDir>>,
+    scoutOverrides?: Partial<ReturnType<typeof makeScout>>,
   ) {
     const firstBlocks = (await jsScanFile(file)).blocks;
     let onReplayReady: (() => void) | undefined;
@@ -485,13 +493,18 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
           },
         ).then(
           result => emit({ kind: 'scanComplete', result }),
-          error => emit({ kind: 'error', error: error instanceof Error ? error.message : String(error) }),
+          error => emit({
+            kind: 'error',
+            error: error instanceof Error ? error.message : String(error),
+            ...(error instanceof UnusableLengthUnitError ? { lengthUnitRefused: true } : {}),
+          }),
         );
       },
       terminate() {},
     };
     return driveFullBackgroundScan({
-      worker, opfs, signal: new AbortController().signal, fingerprint: key, file, scout: makeScout(file, firstBlocks),
+      worker, opfs, signal: new AbortController().signal, fingerprint: key, file,
+      scout: { ...makeScout(file, firstBlocks), ...scoutOverrides },
     });
   }
 
@@ -679,6 +692,54 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
     assert.equal(workerCount, 2, 'replacement worker started');
     assert.match(seenFolders[1] ?? '', /^x_[0-9a-f]{64}$/, 'replacement worker reopened the spare folder');
     assert.deepEqual(new Uint8Array(reopenedTile!), new Uint8Array([1, 2, 3, 4]));
+  });
+
+  it('opens with scout units and unresolvedDuplicates warning when replay unit lookup hits read budget (#14979)', async t => {
+    const key = 'c'.repeat(64);
+    const bigLiteral = 'A'.repeat(4 * 1024 * 1024 + 1024);
+    const file = new File([
+      header,
+      "#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#21);\n",
+      '#21=IFCUNITASSIGNMENT((#22));\n',
+      '#22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n',
+      '#30=IFCCARTESIANPOINT((0.,0.,0.));\n',
+      `#10=IFCTEXTLITERAL('${bigLiteral}',$,$);\n`,
+      '#30=IFCCARTESIANPOINT((1.,1.,1.));\n',
+      'ENDSEC;END-ISO-10303-21;',
+    ], 'budget-fallback.ifc', { lastModified: 11 });
+
+    const env = createNestedOpfsEnv();
+    const open = makeSafariStorageClient(env);
+    t.after(() => open.client.dispose());
+    const result = await runDriverWithSafariScanner(
+      file, env, open.client, key,
+      folder => callOpenHeldFolder(folder, env.storageFor({})),
+      { lengthScale: 0.001 },
+    );
+    assert.equal(result.unresolvedDuplicates, true);
+    assert.equal(result.shadowedRecords, undefined);
+    assert.equal(result.replayUnits, undefined);
+    const heldDir = await callOpenHeldFolder(`m_${key}`, env.storageFor({}));
+    assert.equal(await heldDir.readFile?.(SHADOWED_RECORDS_NAME), null, 'unused shadowed.bin is cleaned up');
+    open.client.dispose();
+
+    // Fresh open misses so a later version with the improved search rescans cleanly.
+    const nextOpen = makeSafariStorageClient(env);
+    t.after(() => nextOpen.client.dispose());
+    assert.equal((await nextOpen.client.checkWarm(key, file.size, file.lastModified)).hit, false);
+
+    // An unusable length unit from the scout is still refused even when replay unit lookup hits budget.
+    const refusedEnv = createNestedOpfsEnv();
+    const refused = makeSafariStorageClient(refusedEnv);
+    t.after(() => refused.client.dispose());
+    await assert.rejects(
+      runDriverWithSafariScanner(
+        file, refusedEnv, refused.client, 'd'.repeat(64),
+        folder => callOpenHeldFolder(folder, refusedEnv.storageFor({})),
+        { lengthScale: 1, lengthUnitRefused: true },
+      ),
+      { name: 'UnusableLengthUnitError' },
+    );
   });
 
 });

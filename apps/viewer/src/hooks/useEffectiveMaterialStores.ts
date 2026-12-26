@@ -11,6 +11,7 @@ import { posthog } from '@/lib/analytics';
 import { useViewerStore, type FederatedModel } from '@/store';
 import type { SchemaVersion } from '@/store/types';
 import { materializeEffectiveIfcStore } from '@/lib/effective-ifc-store';
+import { editsCanReachMaterials } from '@/lib/material-edits';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 
 export interface MaterialStoreSource {
@@ -45,7 +46,7 @@ export async function loadEffectiveMaterialStores(
   const resolved = await Promise.all(sources.map(async (source) => {
     const { modelId, store, schemaVersion } = source;
     const view = viewForSource(source, views);
-    if (!view?.hasPendingChanges()) return [modelId, store] as const;
+    if (!view?.hasPendingChanges() || !editsCanReachMaterials(store, view)) return [modelId, store] as const;
     let byView = snapshots.get(store);
     if (!byView) {
       byView = new WeakMap();
@@ -82,7 +83,12 @@ export function useEffectiveMaterialStores(
       : [];
   }, [models, legacyStore]);
   const sourceStores = useMemo(() => new Map(sources.map(({ modelId, store }) => [modelId, store])), [sources]);
-  const hasPending = enabled && sources.some((source) => viewForSource(source, views)?.hasPendingChanges());
+  // Edits that no material reader can see leave the file's own stores in place, without a moment of an empty tree.
+  const hasPending = useMemo(() => enabled && sources.some((source) => {
+    const view = viewForSource(source, views);
+    return Boolean(view?.hasPendingChanges() && editsCanReachMaterials(source.store, view));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the views are edited in place, so `revision` marks new content
+  }), [enabled, sources, views, revision]);
   const token = useMemo(() => ({ sources, views, revision }), [sources, views, revision]);
   const [resolved, setResolved] = useState<{
     token: typeof token;

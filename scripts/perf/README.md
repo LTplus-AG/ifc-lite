@@ -7680,6 +7680,14 @@ approximations and refused fallback geometry, and charge failed frames to the
 model sampling budget. Per-axis output limits alone do not bound model-wide
 sampling work or diagnostic output.
 
+## Material views after an edit (#15259)
+
+The material tree and the material totals read a copy of the model with the pending edits written in: a STEP export plus a parse on the main thread, again after every edit. Most edits are properties, which neither view reads. `editsCanReachMaterials` lets those keep the store of the file; quantities, classes, types, relationships, materials, added and deleted elements still take the copy.
+
+Quantities are compared as read, not through `getEffectiveChanges()`, which leaves out an edit that keeps the number and changes the kind or unit.
+
+**Lesson:** ask what a derived copy is read for before making it cheaper to build. The other callers of `materializeEffectiveIfcStore` (compare, checks) do read properties and keep it.
+
 ## Opt-in alignment section worker (#6603)
 
 The retained WASM axis handle and dedicated evaluator worker are opened only by

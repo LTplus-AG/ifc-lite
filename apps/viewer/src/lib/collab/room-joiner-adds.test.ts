@@ -912,6 +912,29 @@ describe('the records of the file in a room (#14903)', () => {
     return parseStep(typeof result.content === 'string' ? result.content : new TextDecoder().decode(result.content));
   }
 
+  it('a new editor can place a door on a colleague’s room wall after rejoining (#14903)', async () => {
+    const file = fileOf('IFC2X3');
+    const author = await joinRoom(file, { schema: 'IFC2X3' });
+    const wall = await add(author, WALL);
+    const initialDoc = roomYjs.encodeStateAsUpdate(author.doc);
+    leaveRoom();
+    const room = await joinRoom(file, { schema: 'IFC2X3', initialDoc });
+    const host = room.id(wall);
+    assert.ok(host && room.id(PLACED));
+    assert.equal(room.store().spatialHierarchy?.elementToStorey.get(host), room.id(PLACED));
+    const placed = state().addHostedFill(room.modelId, host, specs[0]);
+    assert.ok('expressId' in placed, JSON.stringify(placed));
+    const path = pathForEntity(room.store(), placed.expressId)!;
+    await room.rebuilt();
+    for (const model of [room.store(), await room.late()]) {
+      assert.ok(entityForPath(model, path));
+      const saved = await guestFile(room, model);
+      const [rel] = saved.getEntitiesByType('IFCRELVOIDSELEMENT');
+      assert.equal(rel.attributes[4], byGuid(saved, wall));
+      assert.ok(byGuid(saved, path.split('/').pop()!));
+    }
+  });
+
   it('keeps a hosted creation as one Undo and Redo, including after the room refreshes (#14903)', async () => {
     const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
     const paths = () => [...room.doc.getMap('entities').keys()].sort();
@@ -961,7 +984,9 @@ describe('the records of the file in a room (#14903)', () => {
     assert.equal(entityForPath(room.store(), path), null);
     await assert.rejects(guestFile(room, room.store()), (error: unknown) =>
       /East window/.test(exportFailureMessage(error, key => key)));
+    assert.doesNotMatch(state().collabGeometryNotice ?? '', /not shared could not be kept/);
     replace(previous);
+    assert.doesNotMatch(state().collabGeometryNotice ?? '', /East window/);
     await room.rebuilt();
     assert.ok(entityForPath(room.store(), path));
     assert.equal((await room.file()).getEntitiesByType('IFCWINDOW').length, 1);

@@ -215,6 +215,7 @@ export function applyRemoteAttribute(
  * `entityId` is an expressId in that model's id space.
  */
 export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
+  onHostedWarnings?(previous: string[], warnings: string[]): void;
   /** Apply a remote property write to the local view (no undo tracking). */
   onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string): void;
   /** Apply a remote property deletion. */
@@ -285,7 +286,7 @@ export function attachRemoteApply(
     const root = events.find(event => !event.path.length);
     if (root || events.some(event => event.path[1] === 'attributes' &&
       ['bsi::ifc::prop::Representation', 'bsi::ifc::prop::ObjectPlacement', 'bsi::ifc::class'].some(key => event.changes.keys.has(key)))) {
-      const { changes, warnings } = hosts.changes(root?.changes.keys ?? new Map(), txn.local, resolve);
+      const { changes, previous, warnings } = hosts.changes(root?.changes.keys ?? new Map(), txn.local, resolve);
       const fill: Array<[string, () => void, { modelId: string; store: IfcDataStore }]> = [];
       const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
       const skipped = new Set<string>();
@@ -314,7 +315,8 @@ export function attachRemoteApply(
       }
       applyCreatedEntityData(entities, created, handlers, skipped);
       // A delete can itself notify about Undo history. Keep the omitted products visible.
-      if (warnings.length) handlers.onRejectedWrite(warnings.join('\n'));
+      if (unguardedHandlers.onHostedWarnings) unguardedHandlers.onHostedWarnings(previous, warnings);
+      else if (warnings.length) handlers.onRejectedWrite(warnings.join('\n'));
     }
     if (txn.local) return;
     for (const ev of events) {

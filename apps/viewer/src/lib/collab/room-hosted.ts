@@ -153,11 +153,12 @@ export class RoomHosts {
       stores.add(hit.store);
       result.set(path, { action: 'add' });
     }
+    const previous = [...stores].flatMap(hostedWarnings);
     for (const store of stores) {
       this.remember(store, path => resolve(path)?.store === store);
       warnings.push(...hostedWarnings(store));
     }
-    return { changes: result, warnings };
+    return { changes: result, previous, warnings };
   }
 
   remember(store: IfcDataStore, matches: (path: string) => boolean) {

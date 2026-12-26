@@ -137,6 +137,11 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), noteTheirs((modelId) => roomMutationViewFor(get(), modelId) ?? null, {
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
       onRejectedWrite: rejectRemoteWrite,
+      onHostedWarnings: (previous, warnings) => {
+        const shown = get().collabGeometryNotice;
+        if (warnings.length) set({ collabGeometryNotice: warnings.join('\n') });
+        else if (shown && (previous.includes(shown) || shown === previous.join('\n'))) set({ collabGeometryNotice: null });
+      },
       onEntityCreate: ({ modelId, store }, entityPath, ifcClass, attributes, sourceExpressId) => {
         const view = roomMutationViewFor(get(), modelId);
         const write = view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes, rejectRemoteWrite, sourceExpressId);

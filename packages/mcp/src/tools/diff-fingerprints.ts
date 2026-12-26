@@ -250,7 +250,7 @@ function createdFingerprint(
     tag: type.typeObject ? override(edited.get('Tag'), tagIndex < 0 ? undefined : stepText(entity.attributes[tagIndex])) : undefined,
     propertySets: overlay.propertySets(entity.expressId).map((set) => ({
       name: set.name,
-      properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units) })),
+      properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units, property) })),
     })),
     quantitySets: overlay.quantitySets(entity.expressId).map((set) => ({
       name: set.name,
@@ -332,7 +332,7 @@ function buildDataInput(
     : extractPropertiesOnDemand(store, expressId)
   ).map((set) => ({
     name: set.name,
-    properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units) })),
+    properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units, property, overlay ? undefined : store) })),
   }));
 
   const quantitySets = (overlay

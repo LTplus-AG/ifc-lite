@@ -146,7 +146,8 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     for (const [owner, names] of result.ownership) {
       const from = names.get(before);
       let to = names.get(after);
-      if (!from && !to) continue;
+      // A record rename alone must not take over a replacement or an SDK rename.
+      if (!from?.enabled && !to?.enabled) continue;
       const edges = currentAttachments(owner);
       const moved = edges.filter(([id]) => id === setId);
       if (!moved.length && !from?.attached.has(setId)) continue;

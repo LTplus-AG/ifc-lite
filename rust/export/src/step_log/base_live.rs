@@ -237,10 +237,11 @@ impl BaseSets<'_, '_> {
         for owner in owners {
             let scopes = &o.attachment_ownership[&owner];
             let from = scopes.get(before);
-            let seed = !scopes.contains_key(&after);
-            if from.is_none() && seed {
+            let to = scopes.get(&after);
+            if !from.is_some_and(|scope| scope.enabled) && !to.is_some_and(|scope| scope.enabled) {
                 continue;
             }
+            let seed = to.is_none();
             let edges = self.current_attachments(o, owner);
             if !edges.iter().any(|edge| edge.0 == set) && !from.is_some_and(|scope| scope.attached.contains_key(&set)) {
                 continue;

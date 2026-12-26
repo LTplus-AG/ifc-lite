@@ -14,6 +14,7 @@ import { afterEach, it } from 'node:test';
 import type { RemeshRequest, RemeshResult } from '@ifc-lite/geometry/remesh';
 import { addSlabToStore, setTopConstraintInStore } from '@ifc-lite/create';
 import { StoreEditor } from '@ifc-lite/mutations';
+import { setWallOffset } from '@/components/viewer/model-inspector/wall-constraint-edits';
 import { getToasts } from '@/components/ui/toast-store';
 import { resolve } from '@/i18n/registry';
 import { planElementTransform } from '@/lib/element-transform/plan';
@@ -27,6 +28,7 @@ import { CHAIR, DOOR, HANDLE, NAMES, ON_WALL, OPENING, SHELF, WALL, WINDOW, with
 import { resolveSpatialAnchor } from '../../../../../packages/create/src/in-store/resolve-anchor';
 import { expandAffectedSet } from './affected-set';
 import { requestRemesh, setRemeshClientFactory } from './remesh-service';
+import { remeshAfterCommit } from './remesh-registry';
 
 const state = () => useViewerStore.getState();
 const seed = (rewrite: (step: string) => string = (step) => step) =>
@@ -63,7 +65,7 @@ it('what stands on a moved slab is meshed again with it (#14992)', async () => {
   assert.deepEqual(missing([...asked, ...moved], [WALL, ...ON_WALL]), []);
 });
 
-async function seedSlabs() {
+async function seedSlabs(shelfOnWall = false) {
   await seed((step) => {
     const independentBody = [...step.matchAll(/^#8[0-8]=.+$/gm)].map(([line]) => line.replace(/#(8[0-8])\b/g, '#8$1')).join('\n');
     return step.replace(/^(#50=.+),#80,/m, '$1,#880,').replace('ENDSEC;\nEND-ISO', `${independentBody}\nENDSEC;\nEND-ISO`)
@@ -76,7 +78,7 @@ async function seedSlabs() {
     Position: [0, 0, z], Width: 10, Depth: 8, Thickness: 0.3, ExtrudedDirection: [0, 0, -1],
   });
   const lower = slab(4), upper = slab(8);
-  editor.setPositionalAttribute(131, 0, `#${lower.placementId}`); // Shelf
+  if (!shelfOnWall) editor.setPositionalAttribute(131, 0, `#${lower.placementId}`); // Shelf
   editor.setPositionalAttribute(141, 0, `#${upper.placementId}`); // Chair
   setTopConstraintInStore(dataStore, editor, WALL, { kind: 'slab', slabId: lower.slabId });
   useViewerStore.setState({ storeEditors: new Map([[WALL_MODEL, editor]]) });
@@ -108,6 +110,27 @@ it('undo and redo of two slab moves remesh the dependents of both slabs (#14992)
     assert.ok(ids.includes(SHELF) && ids.includes(CHAIR), `${action} carries the shelf and chair on both slabs`);
   }
 });
+
+for (const shapeFirst of [false, true]) {
+  it(`undo and redo carry the shelf on a slab-bound wall when ${shapeFirst ? 'shape' : 'move'} is recorded first (#14992)`, async () => {
+    const { requests } = await seedSlabs(true);
+    if (shapeFirst) {
+      const batch = newMutationBatchId();
+      remeshAfterCommit(state, WALL_MODEL, batch, [WALL], 'shape');
+      assert.ok(state().translateEntity(WALL_MODEL, WALL, [0, 0, 0.5], batch).ok);
+    } else {
+      assert.ok(setWallOffset(WALL_MODEL, WALL, 'base', 0.5), 'the inspector accepts the base offset');
+    }
+    assert.ok(await whenSceneSettled(() => true, 1_000));
+    for (const action of ['undo', 'redo'] as const) {
+      requests.length = 0;
+      state()[action](WALL_MODEL);
+      assert.ok(await whenSceneSettled(() => true, 1_000));
+      const ids = requests.flatMap(({ targets }) => [...targets]);
+      assert.ok(ids.includes(SHELF), `${action} carries the shelf even when a shape edit shares the batch`);
+    }
+  });
+}
 
 function usePartialGeometry() {
   const { models } = state(), model = models.get(WALL_MODEL)!, geometry = model.geometryResult!;
@@ -148,6 +171,17 @@ it('a colour-merged dependent does not block a moved slab or its readable depend
   assert.ok(targets.includes(WALL) && targets.includes(WINDOW) && !targets.includes(SHELF));
   const meshes = state().models.get(WALL_MODEL)!.geometryResult!.meshes;
   assert.equal(meshes.find((mesh) => mesh.expressId === WALL)?.positions[0], initialX + 1);
+});
+
+it('a merged shelf leaves the slab-bound wall and its readable dependent in the undo remesh (#14992)', async () => {
+  await seedSlabs(true);
+  const { targets } = usePartialGeometry();
+  assert.ok(setWallOffset(WALL_MODEL, WALL, 'base', 0.5));
+  assert.ok(await whenSceneSettled(() => true, 1_000));
+  targets.length = 0;
+  state().undo(WALL_MODEL);
+  assert.ok(await whenSceneSettled(() => true, 1_000));
+  assert.ok(targets.includes(WALL) && targets.includes(HANDLE) && !targets.includes(SHELF));
 });
 
 it('cyclic and broken placement links terminate without carrying unrelated products (#14992)', async () => {

@@ -15,7 +15,7 @@ export type EditCause = RemeshCause | 'turned' | 'moved';
 export type MeshRequestCause = EditCause | 'gpu-fallback';
 export interface PlacementTargets {
   turnedId?: number;
-  movedIds?: readonly number[];
+  movedIds: readonly number[];
 }
 
 /** An attached move rebuilds the edited body and its refits together. Products carried only by its placement can be rebuilt independently. */
@@ -31,9 +31,11 @@ export function prepareRemeshTargets(
     const fallback = new Set(requested);
     for (const id of targets) if (!fallback.has(id)) targets.delete(id);
   }
-  const required = cause === 'moved' ? new Set(targets) : undefined;
-  if (cause === 'moved' && !exact) {
-    const roots = placement.movedIds?.filter((id) => targets.has(id)) ?? [];
+  // History can request a shape rebuild for the same batch that moved a product.
+  // Its carried meshes are still independent of the bodies the edit reshaped.
+  const required = placement.movedIds.length ? new Set(targets) : undefined;
+  if (required && !exact) {
+    const roots = placement.movedIds.filter((id) => targets.has(id));
     for (const id of placementGraph(store, view).dependents(roots)) targets.add(id);
   }
   const toGlobal = (id: number) => toGlobalIdFromModels(models, model.id, id);
@@ -42,7 +44,7 @@ export function prepareRemeshTargets(
   const allMerged = merged.size > 0 && merged.size === targets.size;
   const primaryMerged = cause === 'turned' ? placement.turnedId !== undefined && merged.has(placement.turnedId)
     : required ? [...required].some((id) => merged.has(id)) : requested.every((id) => merged.has(id));
-  const refused = merged.size > 0 && (allMerged || primaryMerged || cause === 'shape' || cause === 'gpu-fallback');
+  const refused = merged.size > 0 && (allMerged || primaryMerged || (cause === 'shape' && !required) || cause === 'gpu-fallback');
   for (const id of merged) targets.delete(id);
   return { targets, globalIds: new Set([...targets].map(toGlobal)), partial: merged.size > 0, refused };
 }

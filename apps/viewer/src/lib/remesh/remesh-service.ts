@@ -226,15 +226,18 @@ export function requestRemesh(
   get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, movedIds?: readonly number[],
 ): Promise<RemeshOutcome> {
   const raw = [...expressIds];
-  const placement: PlacementTargets = cause === 'turned' ? { turnedId: raw[0] }
-    : cause === 'moved' ? { movedIds: [...new Set(movedIds ?? raw)].sort((a, b) => a - b) } : {};
+  const moved = movedIds ?? (cause === 'moved' ? raw : []);
+  const placement: PlacementTargets = {
+    turnedId: cause === 'turned' ? raw[0] : undefined,
+    movedIds: [...new Set(moved)].sort((a, b) => a - b),
+  };
   const ids = raw.sort((a, b) => a - b);
   if (cause !== 'gpu-fallback') noteEditWhileLoading(get(), modelId, ids);
   const store = get().models.get(modelId)?.ifcDataStore;
   if (!store) return remesh(get, modelId, ids, cause, false, placement);
   let pending = inFlight.get(store);
   if (!pending) inFlight.set(store, pending = new Map());
-  const key = `${cause}|${get().mutationVersion}|${ids.join(',')}|${placement.turnedId ?? placement.movedIds?.join(',') ?? ''}`;
+  const key = `${cause}|${get().mutationVersion}|${ids.join(',')}|${placement.turnedId ?? ''}|${placement.movedIds.join(',')}`;
   const shared = pending.get(key);
   if (shared) return shared;
   const request = remesh(get, modelId, ids, cause, false, placement);
@@ -246,7 +249,7 @@ export function requestRemesh(
 
 /** Panels wait for the edit's geometry, up to the settle cap (#10535). */
 async function remesh(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false, placement: PlacementTargets = {},
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact: boolean, placement: PlacementTargets,
 ): Promise<RemeshOutcome> {
   const release = holdSettledState();
   try {
@@ -257,9 +260,10 @@ async function remesh(
 }
 
 async function remeshHeld(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact = false, placement: PlacementTargets = {},
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, exact: boolean, placement: PlacementTargets,
 ): Promise<RemeshOutcome> {
-  const start = performance.now(), turned = cause === 'turned', placementEdit = turned || cause === 'moved';
+  const start = performance.now(), turned = cause === 'turned';
+  const placementEdit = turned || placement.movedIds.length > 0;
   const waitScene = awaitStoredSceneForRemesh(modelId);
   if (waitScene && await waitScene === 'stale') return { status: 'stale' };
   const state = get(), model = state.models.get(modelId), store = model?.ifcDataStore;

@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType, RelationshipGraphBuilder, RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractMaterialVolumes, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { configureMutationView } from '@/utils/configureMutationView';
@@ -174,6 +174,32 @@ describe('collectShares after an edit (#15259)', () => {
     const { store, model, collect } = await edited();
     const pending = model({ store: { ...store, relationshipsPending: true }, view: null });
     assert.deepEqual([collect(pending).read, collect(pending).read], [[10, 13], [10, 13]]);
+  });
+
+  it('reads the file again when the store gets another graph, index or quantity map in place', async () => {
+    const { store, model, collect } = await edited();
+    const { shares } = collect(model({ view: null }));
+    const full = store.relationships;
+    const partial = new RelationshipGraphBuilder();
+    partial.addEdge(21, 10, RelationshipType.DefinesByProperties, 22);
+    store.relationships = partial.build();
+    assert.deepEqual(collect(model({ view: null })).shares.map((s) => s.materialName).includes('Beton'), false);
+    store.relationships = full;
+    assert.deepEqual(collect(model({ view: null })).shares, shares);
+    for (const part of ['selectionRelationshipIndex', 'onDemandQuantityMap', 'entityIndex'] as const) {
+      const before = store[part];
+      Object.assign(store, { [part]: before instanceof Map ? new Map(before) : { ...before } });
+      assert.deepEqual([collect().read, collect().read], [[10, 13], []], part);
+    }
+  });
+
+  it('drops what it kept when the relationships of the same store are loading again', async () => {
+    const { store, collect } = await edited();
+    collect();
+    store.relationshipsPending = true;
+    assert.deepEqual(collect().read, [10, 13]);
+    store.relationshipsPending = false;
+    assert.deepEqual([collect().read, collect().read], [[10, 13], []]);
   });
 });
 

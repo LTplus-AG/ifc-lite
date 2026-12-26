@@ -60,13 +60,19 @@ function cachesRelationships(store: IfcDataStore): boolean {
 }
 
 /**
- * The shares of each model as its file has them, without edits (#15259). Weakly
- * keyed, so they go with the store. The rest is what they say besides the file: the
- * reader, the federated offset, and the classes a retype writes over the store's own.
+ * Whatever the shares of a model come from besides its edits: the reader, the federated
+ * offset, the classes a retype writes over the store's own, and the parts of the store that
+ * can be replaced in place (the parser keys its own relationship cache on the same ones).
  */
-const fileShares = new WeakMap<IfcDataStore, {
-  read: ReadElementVolumes; offset: number; typeRevision: number | undefined; shares: readonly MaterialQuantity[];
-}>();
+function shareInputs(store: IfcDataStore, read: ReadElementVolumes, offset: number): readonly unknown[] {
+  return [
+    read, offset, store.entities, store.entities.typeRevision, store.source, store.entityIndex, store.deferredEntityIndex,
+    store.relationships, store.selectionRelationshipIndex, store.onDemandQuantityMap, store.onDemandMaterialMap,
+  ];
+}
+
+/** The shares of each model as its file has them, without edits (#15259). Weakly keyed, so they go with the store. */
+const fileShares = new WeakMap<IfcDataStore, { inputs: readonly unknown[]; shares: readonly MaterialQuantity[] }>();
 
 /**
  * Whether checking and reading the edited elements costs less than reading them all.
@@ -94,10 +100,12 @@ export function collectShares(
       const volumes = Array.from(ids, (id) => read(store, id, readView));
       return sharesFromVolumes(volumes, (id) => effectiveListTypeName(store, from ?? undefined, id) || undefined, (id) => toGlobalIdFromModels(forward, modelId, id));
     };
-    const offset = toGlobalIdFromModels(forward, modelId, 0);
-    const { typeRevision } = store.entities;
+    const inputs = shareInputs(store, read, toGlobalIdFromModels(forward, modelId, 0));
     let file = fileShares.get(store);
-    if (file?.read !== read || file.offset !== offset || file.typeRevision !== typeRevision) file = undefined;
+    if (file && !(settled && file.inputs.every((input, i) => input === inputs[i]))) {
+      fileShares.delete(store);
+      file = undefined;
+    }
     const ids = sharedEffectivePhysicalEntityIds(store, view, mutationVersion);
     const editedIds = view?.getEditedEntityIds() ?? new Set<number>();
     if (!settled || (view && (!fewEdited(editedIds.size, ids.size, Boolean(file)) || editsCanReachMaterials(store, view)))) {
@@ -105,7 +113,7 @@ export function collectShares(
       continue;
     }
     if (!file) {
-      file = { read, offset, typeRevision, shares: sharesOf(sharedEffectivePhysicalEntityIds(store, null, mutationVersion), null) };
+      file = { inputs, shares: sharesOf(sharedEffectivePhysicalEntityIds(store, null, mutationVersion), null) };
       fileShares.set(store, file);
     }
     // The edits left reach no other element, but an edited one is read again: the

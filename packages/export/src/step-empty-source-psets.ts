@@ -72,6 +72,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     return record ? { type: record.type, slots: [...record.slots] } : undefined;
   }
 
+  // @raw-entity-enumeration-ok seed pre-edit relationships from the source; journal rows replay authored links, edits, and deletions in order.
   for (const id of ctx.dataStore.entityIndex.byType.get(RELATION) ?? []) {
     const relation = readRelation(entityLineText(ctx, id));
     for (const owner of relation?.related ?? []) related.get(owner)?.add(id);

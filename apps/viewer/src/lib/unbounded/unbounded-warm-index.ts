@@ -16,7 +16,7 @@ import { expectedStripeCount, STRIPE_SAMPLE_BYTES, verifyFileStripeHashes } from
 // Keep the same folder when this immutable File is admitted again.
 const undatedFiles = new WeakMap<File, string>();
 function fileRevision(file: File): number | string {
-  if (file.lastModified !== 0) return file.lastModified;
+  if (file.lastModified) return file.lastModified; // zero or absent: unknown
   let id = undatedFiles.get(file);
   if (!id) {
     id = crypto.randomUUID();

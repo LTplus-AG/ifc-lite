@@ -15,7 +15,7 @@ import { PLACEMENT_IDENTITY_PREFIX } from '@/lib/model-placement/source-identity
  *     on re-open the freshly read file buffer hydrates the accessors. The
  *     spread-sampled cache key (see `@ifc-lite/cache`'s `source-fingerprint.ts`) only KEYS the
  *     lookup. The mtime guard and the load's full-content identity validate
- *     the hit. A zero date requires confirmation before display ({@link checkCacheSource}).
+ *     the hit. An unknown date requires confirmation before display ({@link checkCacheSource}).
  *
  * Both caching tiers write the same source-decoupled entry; they differ only in
  * the size band and the kill switch. The `tier` value is kept apart because it
@@ -168,18 +168,22 @@ export function decideCacheHit(opts: {
 }
 
 /**
- * A zero date on either side can mean a download. The sampled key cannot see
- * every same-size edit, and background revalidation can be superseded. Compare
- * the load's full identity before publishing even the first cached frame.
+ * An unknown date on either side is zero (a download) or absent (an older
+ * entry). The sampled key cannot see every same-size edit, and background
+ * revalidation can be superseded. Compare the load's full identity before
+ * publishing even the first cached frame. Without a hash there is nothing to
+ * compare: parse again, except for a dated file whose entry predates dates and
+ * holds its own source. That one is still shown as unconfirmed (#14860).
  */
 export async function checkCacheSource(
   opts: Parameters<typeof decideCacheHit>[0],
   identity: () => Promise<string | undefined>,
 ): Promise<{ serve: boolean; revalidateAgainst?: string; confirmedHash?: string }> {
   const hit = decideCacheHit(opts);
-  if (!hit.serve || (opts.freshMtime !== 0 && opts.storedMtime !== 0)) return hit;
+  if (!hit.serve || (opts.freshMtime && opts.storedMtime)) return hit;
   const expected = hit.revalidateAgainst;
-  if (!expected || await identity() !== expected) return { serve: false };
+  if (!expected) return opts.freshMtime && opts.storedMtime === undefined ? hit : { serve: false };
+  if (await identity() !== expected) return { serve: false };
   return { serve: true, confirmedHash: expected };
 }
 

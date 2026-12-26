@@ -11,7 +11,7 @@ use crate::Point3;
 /// Evaluate every basis function `N_{i,degree}(u)` for `i` in `0..count` in
 /// one bottom-up (memoized) pass — see `bspline_budget.rs` for why the old
 /// naive-recursive form was exponential in `degree`. Bit-identical to calling
-/// it once per `i` (same recurrence, same epsilon guard), just computing each
+/// it once per `i` (same recurrence, same 0/0 rule), just computing each
 /// `(level, index)` cell once. Local support bounds the table to level-0
 /// width `count + degree` regardless of `knots.len()`. `degree` is clamped to
 /// [`MAX_BSPLINE_DEGREE`] here, not just at call sites, so every caller is
@@ -29,6 +29,20 @@ fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Ve
         .map(|i| if knots[i] <= u && u < knots[i + 1] { 1.0 } else { 0.0 })
         .collect();
     close_end_span(&mut cur, degree, u, knots);
+    // Over sorted knots a cell is non-zero only above a non-zero level-0 span,
+    // so level `k` needs `first - k ..= last` alone: at most `degree + 1` cells
+    // of a curve with any number of control points. Unsorted knots, and one NaN
+    // or infinitely far from `u`, take the whole table: there a skipped cell
+    // could be NaN or a negative zero.
+    let (mut first, mut last) = (0, width - 1);
+    let used = &knots[..=width];
+    if used.is_sorted() && used.iter().all(|&knot| (knot - u).is_finite()) {
+        let Some(low) = cur.iter().position(|&span| span != 0.0) else {
+            return vec![0.0; count];
+        };
+        first = low;
+        last = cur.iter().rposition(|&span| span != 0.0).unwrap_or(last);
+    }
 
     for k in 1..=degree {
         if cur.len() <= 1 {
@@ -38,20 +52,14 @@ fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Ve
         let next_len = cur.len() - 1;
         // Each cell reads only i and i + 1 from the previous level.
         // Walking left to right leaves both untouched until their last use.
-        for i in 0..next_len {
+        for i in first.saturating_sub(k)..next_len.min(last + 1) {
             let left = if i + k < knots.len() {
-                let denom = knots[i + k] - knots[i];
-                if denom.abs() < tol::BASIS_EPS { 0.0 } else { (u - knots[i]) / denom * cur[i] }
+                basis_term(u - knots[i], knots[i + k] - knots[i], cur[i])
             } else {
                 0.0
             };
             let right = if i + k + 1 < knots.len() && i + 1 < cur.len() {
-                let denom = knots[i + k + 1] - knots[i + 1];
-                if denom.abs() < tol::BASIS_EPS {
-                    0.0
-                } else {
-                    (knots[i + k + 1] - u) / denom * cur[i + 1]
-                }
+                basis_term(knots[i + k + 1] - u, knots[i + k + 1] - knots[i + 1], cur[i + 1])
             } else {
                 0.0
             };
@@ -61,6 +69,16 @@ fn bspline_basis_table(degree: usize, u: f64, knots: &[f64], count: usize) -> Ve
     }
     cur.resize(count, 0.0);
     cur
+}
+
+/// One Cox-de Boor term, `numerator / denominator * lower`, where 0/0 is 0
+/// (Piegl & Tiller eq. 2.5). Only an exact 0 is a repeated knot: a floor on
+/// the denominator gave every basis inside a shorter knot span 0 (#14262).
+/// Inside the support the ratio is at most 1, so one that overflows belongs
+/// to a parameter outside it, whose `lower` is 0.
+fn basis_term(numerator: f64, denominator: f64, lower: f64) -> f64 {
+    let ratio = numerator / denominator;
+    if denominator == 0.0 || ratio.is_infinite() { 0.0 } else { ratio * lower }
 }
 
 /// Close the last non-empty level-0 span at the domain end `t_max =
@@ -186,6 +204,11 @@ pub(super) fn tessellate_bspline_surface(
     let v_min = v_knots[v_degree];
     let v_max = v_knots[v_knots.len() - v_degree - 1];
 
+    // The margin scales down with a domain shorter than one unit: a fixed one
+    // moved every sample of a tiny domain onto its start (#14262).
+    let end = |min: f64, max: f64| max - tol::PARAM_END_MARGIN * (max - min).min(1.0);
+    let (u_end, v_end) = (end(u_min, u_max), end(v_min, v_max));
+
     // U is reused across a row; V is reused across all rows. Store only the
     // nonzero entries of each V sample, retaining the original summation order.
     // Use the longest row just as the dense evaluator did for ragged grids.
@@ -198,7 +221,7 @@ pub(super) fn tessellate_bspline_surface(
     let v_bases: Vec<_> = (0..=v_segments)
         .map(|j| {
             let v = v_min + (v_max - v_min) * (j as f64 / v_segments as f64);
-            let v = v.min(v_max - tol::PARAM_END_MARGIN).max(v_min);
+            let v = v.min(v_end).max(v_min);
             let basis = surface_basis(v_degree, v, v_knots, n_v_max);
             let cached = if basis.len() <= remaining {
                 remaining -= basis.len();
@@ -211,7 +234,7 @@ pub(super) fn tessellate_bspline_surface(
         .collect();
     for i in 0..=u_segments {
         let u = u_min + (u_max - u_min) * (i as f64 / u_segments as f64);
-        let u = u.min(u_max - tol::PARAM_END_MARGIN).max(u_min);
+        let u = u.min(u_end).max(u_min);
         let u_basis = surface_basis(u_degree, u, u_knots, n_u);
         for (j, (v, cached)) in v_bases.iter().enumerate() {
             let scratch;

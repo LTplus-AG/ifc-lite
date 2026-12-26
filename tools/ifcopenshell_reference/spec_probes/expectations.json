@@ -21,6 +21,29 @@
       }
     }
   },
+  "bspline_profile_csg.ifc": {
+    "elements": {
+      "1ZXhfZhIv1XeXj2buFab12": {
+        "name": "Box minus a rational B-spline arc notch",
+        "class": "B-spline profile segment",
+        "why": "IfcCsgSolid DIFFERENCE of a 4 m × 4 m × 1 m box and an extrusion whose IfcCompositeCurve joins IfcIndexedPolyCurve segments with an IfcRationalBSplineCurveWithKnots: degree 2, weights (1, cos 45°, 1), the exact quarter circle of radius 1 about the box corner (2, 2). It removes a quarter disc: the top and bottom lose π/4 m² each, the side faces 2 m², and the cut adds a quarter cylinder of π/2 m², leaving 48 − 2 = 46 m². Reading the arc as its chord gives 46.41 m², and dropping the cutter 48 m².",
+        "checks": {
+          "present": {"value": true},
+          "bbox": {"value": {"min": [-2, -2, 0], "max": [2, 2, 1]}, "abs_tol": 0.001},
+          "area": {"value": 46, "abs_tol": 0.02}
+        }
+      },
+      "0cpQ$iIOH2GOU3ppMaq4dV": {
+        "name": "Polynomial B-spline profile segment",
+        "class": "B-spline profile segment",
+        "why": "The same composite curve with a non-rational IfcBSplineCurveWithKnots over the control polygon (1,2), (1,1), (2,1): a parabola. The chorded 2 m square has area 3.5 m², and the parabolic segment adds 2/3 of its 0.5 m² control triangle. The unit-depth extrusion volume is 3.5 + 1/3 m³.",
+        "checks": {
+          "volume": {"value": 3.8333333333333335, "abs_tol": 0.01},
+          "bbox": {"value": {"min": [11, 1, 0], "max": [13, 3, 1]}, "abs_tol": 0.001}
+        }
+      }
+    }
+  },
   "curved_bspline_trim.ifc": {
     "elements": {
       "3ht0vfqzqrWBzjiGUohqNu": {

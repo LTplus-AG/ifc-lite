@@ -32,7 +32,7 @@ impl BooleanMachine {
             // Bottom of the spine: the base solid.
             let entity = walk.current.clone();
             let depth = walk.depth;
-            self.frames.push(Frame::AfterBase(walk));
+            self.frames.push(Frame::AfterBase { walk, mark: recorder.failure_mark() });
             self.frames.push(Frame::Operand { entity, operator: BoolOp::Unknown, depth });
             return Ok(());
         }

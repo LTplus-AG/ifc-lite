@@ -30,7 +30,7 @@ import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { attributeNamesForStore, referenceOnlyAttributeSlotsForStore, roomAttributeEntityType } from './schema-attribute-names';
-import { decodeRoomSlotValue } from './entity-reference-wire';
+import { decodeRoomSlotValue, placementVectorAttribute } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 
@@ -188,13 +188,8 @@ export function applyRemoteAttribute(
   const index = attributeNamesForStore(store, entityType).indexOf(plainName);
   // A newly resolved STEP helper needs positional writes for placement data.
   // Other attributes keep the viewer's existing named path and its text quoting.
-  const placementVector = (entityType.toUpperCase() === 'IFCCARTESIANPOINT' && plainName === 'Coordinates')
-    || (entityType.toUpperCase() === 'IFCDIRECTION' && plainName === 'DirectionRatios');
+  const placementVector = plainName === placementVectorAttribute(entityType);
   if (index >= 0 && (existingSlot >= 0 || referenceOnlyAttributeSlotsForStore(store, entityType)[index] || placementVector)) {
-    if (placementVector && !(Array.isArray(value) && value.length > (plainName === 'DirectionRatios' ? 1 : 0) && value.length <= 3
-      && value.every(component => typeof component === 'number' && Number.isFinite(component)))) {
-      return 'the placement needs numeric coordinates';
-    }
     const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null);
     if (!decoded.ok) return decoded.reason;
     view.setPositionalAttribute(entityId, index, decoded.value);

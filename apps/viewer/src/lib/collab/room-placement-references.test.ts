@@ -11,11 +11,13 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { exportModelStep } from '@/lib/export/model-step-export.js';
 import { useViewerStore } from '@/store';
+import { rebuildKeepingEdits } from '@/store/slices/mutation-room-rebuild.js';
 import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import { fakeSession, joiner, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
-import { entityForPath, registerStoreSlot } from './entity-paths.js';
+import { entityForPath, registerEntityMaps, registerStoreSlot } from './entity-paths.js';
+import { hydrateStructuredEntityAttributes } from './room-structured-attributes.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply } from './mutation-bridge.js';
 import { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create.js';
@@ -37,6 +39,7 @@ const STEP = stepFile([
   '#60=IFCLOCALPLACEMENT(#20,#6);', '#61=IFCLOCALPLACEMENT(#20,#6);',
   "#70=IFCPRODUCTDEFINITIONSHAPE('Shape',$,(#71));",
   "#71=IFCSHAPEREPRESENTATION(#7,'Body','Point',(#5));",
+  '#72=IFCDIRECTION((1.,0.,0.));',
 ]);
 const parse = (text: string | Uint8Array) => new IfcParser().parseColumnar(
   (typeof text === 'string' ? new TextEncoder().encode(text) : Uint8Array.from(text)).buffer,
@@ -185,7 +188,7 @@ it('#15350 refuses unknown structured attributes without breaking reference arra
   const refs = [{ 'ifc-lite::entityPath': roomPath('0wall00000000000000000') }];
   assert.equal(applyRemoteAttribute(view, source, 41, 'RelatedElements', refs), null);
   assert.deepEqual(view.getPositionalMutationsForEntity(41)?.get(4), ['#50']);
-  for (const damage of ['[object Object],[object Object]', { literal: '[object Object]' }, ['#50', null], [['#50']]]) {
+  for (const damage of ['[object Object],[object Object]', { literal: '[object Object]' }, ['#50', null], [['#50']], []]) {
     assert.match(applyRemoteAttribute(view, source, 41, 'RelatedElements', damage) ?? '', /expected IFC references/);
   }
   assert.deepEqual(view.getPositionalMutationsForEntity(41)?.get(4), ['#50'], 'refusal preserves the previous reference list');
@@ -195,6 +198,79 @@ it('#15350 refuses unknown structured attributes without breaking reference arra
   assert.equal(applyRemoteAttribute(view, source, 22, 'PlacementRelTo', null), null);
   assert.equal(view.getPositionalMutationsForEntity(22)?.get(0), null);
   assert.equal(view.getAttributeMutationsForEntity(50).length, 0);
+});
+
+it('#15350 received REALs in placement vectors survive STEP export for file and created records', async () => {
+  const source = await parse(STEP);
+  registerStoreSlot(source, roomSlotRef(0));
+  const view = new MutablePropertyView(source.properties, 'peer');
+  const pointPath = roomPath('new-point');
+  const directionPath = roomPath('new-direction');
+  const rejected: string[] = [];
+  const point = createRemoteOverlayEntity(source, view, pointPath, 'IfcCartesianPoint', {
+    Coordinates: [{ real: 1 }, 2, { real: 3 }],
+  }, reason => rejected.push(reason));
+  const direction = createRemoteOverlayEntity(source, view, directionPath, 'IfcDirection', {
+    DirectionRatios: [0, { real: 1 }, 0],
+  }, reason => rejected.push(reason));
+  assert.ok(point && direction);
+  point();
+  direction();
+  assert.deepEqual(rejected, []);
+  assert.equal(applyRemoteAttribute(view, source, 12, 'Coordinates', [0, { real: 2 }, 7]), null);
+  assert.match(applyRemoteAttribute(view, source, 12, 'Coordinates', [0, 'bad', 7]) ?? '', /valid numeric placement vector/);
+  assert.match(applyRemoteAttribute(view, source, 72, 'DirectionRatios', [0, { real: 0 }, 0]) ?? '', /valid numeric placement vector/);
+
+  const saved = await parse((await exportModelStep({
+    dataStore: source, modelId: 'peer', mutationView: view, options: { schema: 'IFC4', applyMutations: true }, scheduleState: null,
+  })).content);
+  const pointId = entityForPath(source, pointPath);
+  const directionId = entityForPath(source, directionPath);
+  assert.ok(pointId && directionId);
+  assert.deepEqual(saved.getEntity(pointId)?.attributes[0], [1, 2, 3]);
+  assert.deepEqual(saved.getEntity(directionId)?.attributes[0], [0, 1, 0]);
+  assert.deepEqual(saved.getEntity(12)?.attributes[0], [0, 2, 7]);
+  assert.deepEqual(saved.getEntity(72)?.attributes[0], [1, 0, 0]);
+});
+
+it('#15350 reopening rejects invalid vectors and retains the original IFC values', async () => {
+  const source = await parse(STEP);
+  const attrs = new Map<number, Record<string, unknown>>([
+    [12, { 'bsi::ifc::prop::Coordinates': [0, 'bad', 7] }],
+    [72, { 'bsi::ifc::prop::DirectionRatios': [0, { real: 0 }, 0] }],
+    [41, { 'bsi::ifc::prop::RelatedElements': [] }],
+  ]);
+  const paths = new Map([...attrs.keys()].map(id => [roomPath(String(id)), id]));
+  const diagnostics = hydrateStructuredEntityAttributes(source, paths, path => ({
+    attributes: attrs.get(paths.get(path)!),
+  }));
+  assert.equal(diagnostics.length, 3);
+  assert.ok(diagnostics.some(message => message.includes('Coordinates: expected a valid numeric placement vector')));
+  assert.ok(diagnostics.some(message => message.includes('DirectionRatios: expected a valid numeric placement vector')));
+  assert.ok(diagnostics.some(message => message.includes('RelatedElements: expected IFC references')));
+  assert.deepEqual(source.getEntity(12)?.attributes[0], [0, 0, 3]);
+  assert.deepEqual(source.getEntity(72)?.attributes[0], [1, 0, 0]);
+  assert.deepEqual(source.getEntity(41)?.attributes[4], [50, 51]);
+});
+
+it('#15350 a room rebuild carries an unsent placement helper reference to the new IFC IDs', async () => {
+  const { modelId } = await joinRoom(STEP, { owner: true });
+  const state = useViewerStore.getState();
+  const model = state.models.get(modelId);
+  const source = model?.ifcDataStore;
+  const old = state.getMutationView(modelId);
+  assert.ok(model && source && old);
+  const placementPath = roomPath('local-placement'), axisPath = roomPath('axis-placement');
+  registerEntityMaps(source, new Map([[22, placementPath], [6, axisPath]]), new Map([[placementPath, 22], [axisPath, 6]]));
+  old.setPositionalAttribute(22, 1, '#6');
+  const rebuilt = await parse(STEP.replace(/#(6|22)\b/g, (_, id: string) => `#${Number(id) + 100}`));
+  registerEntityMaps(rebuilt, new Map([[122, placementPath], [106, axisPath]]), new Map([[placementPath, 122], [axisPath, 106]]));
+
+  const dropped = rebuildKeepingEdits(useViewerStore, modelId, () => {
+    useViewerStore.setState({ models: new Map(state.models).set(modelId, { ...model, ifcDataStore: rebuilt }) });
+  });
+  assert.deepEqual(dropped, []);
+  assert.equal(useViewerStore.getState().getMutationView(modelId)?.getPositionalMutationsForEntity(122)?.get(1), '#106');
 });
 
 it('#15350 Download IFC quotes token-looking text in a STEP helper Name slot', async () => {

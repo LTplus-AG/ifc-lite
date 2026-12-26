@@ -54,7 +54,7 @@ function referenceType(registry: SchemaRegistry, type: string, only: boolean, se
   return only ? members.every(isReference) : members.some(isReference);
 }
 
-type ReferenceSlot = 'one' | 'list' | false;
+type ReferenceSlot = 'one' | 'list' | 'nonempty-list' | false;
 
 function referenceSlots(registry: SchemaRegistry, type: string, names: readonly string[], only: boolean): ReferenceSlot[] | null {
   // Same alias resolution as `getAttributeNamesAcrossSchemas`, so a folded
@@ -66,7 +66,9 @@ function referenceSlots(registry: SchemaRegistry, type: string, names: readonly 
   return names.map(name => {
     const attribute = byName.get(name);
     if (!attribute || !referenceType(registry, attribute.type, only)) return false;
-    return attribute.isArray || attribute.isList || attribute.isSet ? 'list' : 'one';
+    if (attribute.isArray) return 'nonempty-list';
+    if (!attribute.isList && !attribute.isSet) return 'one';
+    return (attribute.arrayBounds?.[0] ?? 0) > 0 ? 'nonempty-list' : 'list';
   });
 }
 

@@ -280,6 +280,21 @@ function isIfcSlotValue(value: unknown): value is IfcAttributeValue {
 const isReferenceToken = (value: unknown): boolean =>
   typeof value === 'string' && /^#0*[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value.slice(1)));
 
+/** Placement vectors may also need positional writes on unpacked source records. */
+export function placementVectorAttribute(type: string): string | undefined {
+  const upper = type.toUpperCase();
+  if (upper === 'IFCCARTESIANPOINT') return 'Coordinates';
+  if (upper === 'IFCDIRECTION') return 'DirectionRatios';
+}
+
+function validPlacementVector(value: IfcAttributeValue, direction: boolean): boolean {
+  if (!Array.isArray(value) || value.length < (direction ? 2 : 1) || value.length > 3) return false;
+  const numbers = value.map(component => component && typeof component === 'object' && 'real' in component
+    ? component.real
+    : component);
+  return numbers.every(Number.isFinite) && (!direction || numbers.some(number => number !== 0));
+}
+
 /** Refuse damaged or ill-shaped references before they replace valid IFC data. */
 export function decodeRoomSlotValue(store: IfcDataStore, type: string, index: number, value: unknown):
   { ok: true; value: IfcAttributeValue } | { ok: false; reason: string } {
@@ -288,8 +303,14 @@ export function decodeRoomSlotValue(store: IfcDataStore, type: string, index: nu
   const slot = referenceOnlyAttributeSlotsForStore(store, type)[index];
   const candidate = decoded.value;
   if (!isIfcSlotValue(candidate)) return { ok: false, reason: 'unsupported IFC attribute value' };
+  const vector = placementVectorAttribute(type);
+  if (vector && attributeNamesForStore(store, type)[index] === vector && !validPlacementVector(candidate, vector === 'DirectionRatios')) {
+    return { ok: false, reason: 'expected a valid numeric placement vector' };
+  }
   const omitted = candidate === null || candidate === '$' || candidate === '*';
-  if (slot && !omitted && !(slot === 'list' ? Array.isArray(candidate) && candidate.every(isReferenceToken) : isReferenceToken(candidate))) {
+  const matchesSlot = slot === 'one' ? isReferenceToken(candidate)
+    : Array.isArray(candidate) && (slot !== 'nonempty-list' || candidate.length > 0) && candidate.every(isReferenceToken);
+  if (slot && !omitted && !matchesSlot) {
     return { ok: false, reason: 'expected IFC references in this room attribute' };
   }
   return { ok: true, value: candidate };

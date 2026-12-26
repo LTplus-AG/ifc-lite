@@ -198,7 +198,9 @@ export function emitRelContainedInSpatialStructure(
  */
 export function stepText(value: unknown): IfcAttributeValue {
   if (typeof value !== 'string') return null;
-  return serializeStepValue(value).startsWith("'") ? value : stepString(value);
+  const trimmed = value.trim();
+  const quoted = trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'");
+  return !quoted && serializeStepValue(value).startsWith("'") ? value : stepString(value);
 }
 
 /**

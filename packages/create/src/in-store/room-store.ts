@@ -15,7 +15,7 @@ import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { writableLengthUnitScale } from './project-measure-scales.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
-import { readSplitSource } from './split-identity.js';
+import { readSplitSource, withSplitClearedName } from './split-identity.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { setSpaceAreasInStore, type SpaceAreas } from './edit/space-areas.js';
 import { rehomeSpaceContents } from './edit/space-contents.js';
@@ -197,14 +197,13 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
   if (classification == null && !registry.entities.IfcSpace.allAttributes![9].optional) throw new Error('Room layout requires source classification');
   const anchor = { ...resolveSpatialAnchor(store, plan.storeyId, view), guidRandom: options.guidRandom };
   const added = cut.map(face => {
-    const id = addSpaceToStore(draft, anchor, {
+    const id = withSplitClearedName(draft, source, roomEditor => addSpaceToStore(roomEditor, anchor, {
       Profile: 'polygon', Position: [0, 0, chain.baseElevation], OuterCurve: outlineOf(face, link), Height: chain.thickness,
       ...source.identity,
       ...(typeof classification === 'string' ? { PredefinedType: classification.replace(/^\.|\.$/g, '') } : {}),
       // Read the ids in use again for each piece: they include the piece before it.
       GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
-    }).spaceId;
-    if (source.identity.Name === undefined) draft.setPositionalAttribute(id, 2, null);
+    })).spaceId;
     if (classification == null) draft.setPositionalAttribute(id, 9, null);
     return id;
   });

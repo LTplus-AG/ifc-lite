@@ -14,11 +14,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from 'zustand/vanilla';
+import * as arrow from 'apache-arrow';
+import { readParquet } from 'parquet-wasm';
 import * as collab from '@ifc-lite/collab';
-import { Ifc5Exporter } from '@ifc-lite/export';
+import { addWallToStore, resolveSpatialAnchor } from '@ifc-lite/create';
+import { Ifc5Exporter, ParquetExporter, StepExporter } from '@ifc-lite/export';
+import { IfcxWriter, type IfcxFile } from '@ifc-lite/ifcx';
 import type { ModelSlotRef } from '@ifc-lite/collab';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { splitElementInStore } from '../../../../../packages/create/src/in-store/element-split.js';
 import type { FederatedModel, ViewerState } from '@/store';
 import { collectAuthoredProducts } from '@/components/viewer/hierarchy/authoredProducts.js';
 import { effectiveTreeEntityName } from '@/components/viewer/hierarchy/effectiveTypeEntities.js';
@@ -354,5 +359,90 @@ describe('flattened IFCX overlay plain token-like text applied to a STEP room ow
     const afterWall = await exportStep('peer-model', peerStore, peer.view);
     const wallLine = afterWall.split('\n').find((line) => line.startsWith(`#${peerWallId}=IFCWALL(`));
     assert.match(wallLine ?? '', /^#\d+=IFCWALL\('0filedollarwall0000001',\$,'\$',/);
+  });
+
+  it('exports portable room STEP with { literal } and flattened "$" matching live owners, while older clears stay unset', async () => {
+    const storeyPath = `/m0/${STOREY_GUID}`;
+
+    // 1. Editing storey #30 to { literal: '#12' } under bsi::ifc::prop::Name exports '#12' for a fresh joiner.
+    {
+      const { blobs, ownerDoc } = await sharedRoom();
+      collab.setAttribute(ownerDoc, storeyPath, 'bsi::ifc::prop::Name', { literal: '#12' });
+      const late = joiner(copyOf(ownerDoc), blobs, ROOM);
+      await late.reconstructor.reconstruct();
+      const lateModel = roomModel(late);
+      const exported = await exportStep(lateModel.id, lateModel.ifcDataStore!);
+      const storeyLine = exported.split('\n').find((line) => line.startsWith('#30=IFCBUILDINGSTOREY('));
+      assert.match(storeyLine ?? '', /^#30=IFCBUILDINGSTOREY\('0storey0000000000000000',[^,]*,'#12',/);
+    }
+
+    // 2. Applying a flattened IFCX layer with bsi::ifc::prop::Name = '$' quotes '$' for a fresh joiner (matching live owner).
+    {
+      const { blobs, ownerDoc } = await sharedRoom();
+      const layer = collab.snapshotToIfcx(ownerDoc);
+      const node = layer.data.find((entry) => entry.path === storeyPath);
+      assert.ok(node?.attributes);
+      node.attributes['bsi::ifc::prop::Name'] = '$';
+      collab.applyIfcxOverlay(ownerDoc, layer);
+      const late = joiner(copyOf(ownerDoc), blobs, ROOM);
+      await late.reconstructor.reconstruct();
+      const lateModel = roomModel(late);
+      const exported = await exportStep(lateModel.id, lateModel.ifcDataStore!);
+      const storeyLine = exported.split('\n').find((line) => line.startsWith('#30=IFCBUILDINGSTOREY('));
+      assert.match(storeyLine ?? '', /^#30=IFCBUILDINGSTOREY\('0storey0000000000000000',[^,]*,'\$',/);
+    }
+
+    // 3. Older viewer clearing unprefixed 'Name' = '$' still exports unset $ for a fresh joiner.
+    {
+      const { blobs, ownerDoc } = await sharedRoom();
+      collab.setAttribute(ownerDoc, storeyPath, 'Name', '$');
+      const late = joiner(copyOf(ownerDoc), blobs, ROOM);
+      await late.reconstructor.reconstruct();
+      const lateModel = roomModel(late);
+      const exported = await exportStep(lateModel.id, lateModel.ifcDataStore!);
+      const storeyLine = exported.split('\n').find((line) => line.startsWith('#30=IFCBUILDINGSTOREY('));
+      assert.match(storeyLine ?? '', /^#30=IFCBUILDINGSTOREY\('0storey0000000000000000',[^,]*,\$,/);
+    }
+  });
+
+  it('keeps both apostrophes in a split wall Description "\'#12\'" across STEP, IFCX, IFC5, and Parquet (#14568)', async () => {
+    const baseStore = await parseStep(STEP);
+    const baseView = new MutablePropertyView(null, 'm');
+    const baseEditor = new StoreEditor(baseStore, baseView);
+    const { wallId } = addWallToStore(baseEditor, resolveSpatialAnchor(baseStore, 30, baseView), {
+      Start: [0, 0, 0], End: [6, 0, 0], Thickness: 0.2, Height: 3, Name: 'Quoted', Description: "'#12'",
+    });
+    const saved = new StepExporter(baseStore, baseView).export({ schema: 'IFC4', applyMutations: true }).content;
+    const store = await parseStep(saved);
+    const view = new MutablePropertyView(null, 'm');
+    const editor = new StoreEditor(store, view);
+    const { addedId } = splitElementInStore(store, editor, wallId, { kind: 'wall', distance: 2 });
+
+    // 1. STEP
+    const stepBytes = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content;
+    const stepStore = await parseStep(stepBytes);
+    const addedGuid = stepStore.entities.getGlobalId(addedId);
+    assert.equal(stepStore.getEntity(addedId)?.attributes[3], "'#12'");
+    const stepWallLine = new TextDecoder().decode(stepBytes).split('\n').find((line) => line.startsWith(`#${addedId}=IFCWALL(`));
+    assert.match(stepWallLine ?? '', /,'Quoted','''#12''',/);
+
+    // 2. IFCX
+    const ifcx = JSON.parse(
+      new IfcxWriter({ ...store, mutationView: view, effectiveSpatialEdges: [] }).export({ includeProperties: false }).content,
+    ) as IfcxFile;
+    assert.equal(ifcx.data.find((node) => node.path === addedGuid)?.attributes?.['bsi::ifc::prop::Description'], "'#12'");
+
+    // 3. IFC5
+    const ifc5 = JSON.parse(
+      new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false }).content,
+    ) as { data: { path: string; attributes?: Record<string, unknown> }[] };
+    assert.equal(ifc5.data.find((node) => node.path === addedGuid)?.attributes?.['bsi::ifc::prop::Description'], "'#12'");
+
+    // 4. Parquet
+    const parquetBytes = await new ParquetExporter(store, undefined, view).exportTable('entities');
+    const parquetTable = arrow.tableFromIPC(readParquet(parquetBytes).intoIPCStream());
+    const rows = (parquetTable.toArray() as { toJSON(): Record<string, unknown> }[]).map((row) => row.toJSON());
+    const addedRow = rows.find((row) => row.ExpressId === addedId);
+    assert.equal(addedRow?.Description, "'#12'");
   });
 });

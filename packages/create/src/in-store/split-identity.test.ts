@@ -8,10 +8,13 @@ import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
-import { StepExporter } from '@ifc-lite/export';
+import { Ifc5Exporter, StepExporter } from '@ifc-lite/export';
+import { IfcxWriter, type IfcxFile } from '@ifc-lite/ifcx';
 import { splitElementInStore, type ElementSplitCut } from './element-split.js';
 import { addOrdinaryElementInStore, type OrdinaryInStoreElement } from './ordinary-element.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
+import { createRoomsInStore, syncRoomLayoutInStore } from './room-store.js';
+import { candidate, face, open as openRoom, STOREY } from './__test__/room-relations.oracle.js';
 
 async function open(bytes: Uint8Array) {
   const store = await new IfcParser().parseColumnar(new Uint8Array(bytes).buffer, { disableWorkerScan: true });
@@ -116,8 +119,59 @@ it.each(labelled)('a split $element.kind leaves a cleared Name empty on the new 
   editor.setPositionalAttribute(id, 4, '$');
   const { addedId } = splitElementInStore(store, editor, id, cut);
   const file = save();
+  const savedStore = (await open(file)).store;
   for (const piece of [id, addedId]) {
     expect(await described(file, piece)).toEqual({});
     expect(recordText(file, piece)).toContain(',$,$,$,#');
   }
+  const ifcx = JSON.parse(
+    new IfcxWriter({ ...store, mutationView: view, effectiveSpatialEdges: [] }).export({ includeProperties: false }).content,
+  ) as IfcxFile;
+  const addedGuid = savedStore.entities.getGlobalId(addedId);
+  const addedNode = ifcx.data.find(node => node.path === addedGuid);
+  expect(addedNode?.attributes?.['bsi::ifc::prop::Name']).toBeUndefined();
+});
+
+it('syncRoomLayoutInStore leaves a cleared room Name empty in both STEP and IfcxWriter (#14568)', async () => {
+  const base = await openRoom();
+  const [room] = createRoomsInStore(base.store, base.editor, STOREY, [{
+    outline: face(1, 0, 4).inner, height: 3, z: 0, Name: 'Original Room', grossArea: 12, netArea: 12, derived: false,
+  }]);
+  const session = await openRoom(base.save());
+  session.view.setAttribute(room, 'Name', '$');
+  const before = [candidate(1, 0, 4, room)];
+  const after = [face(2, 0, 2.5), face(3, 2.5, 4)];
+  const { created: [addedId] } = syncRoomLayoutInStore(session.store, session.editor, before, after, [], STOREY);
+  const file = new StepExporter(session.store, session.view).export({ schema: 'IFC4', applyMutations: true }).content;
+  const savedStore = (await open(file)).store;
+  expect(recordText(file, addedId)).toContain(',$,');
+  expect(savedStore.entities.getName(addedId)).toBe('');
+  const ifcx = JSON.parse(
+    new IfcxWriter({ ...session.store, mutationView: session.view, effectiveSpatialEdges: [] }).export({ includeProperties: false }).content,
+  ) as IfcxFile;
+  const addedGuid = savedStore.entities.getGlobalId(addedId);
+  const addedNode = ifcx.data.find(node => node.path === addedGuid);
+  expect(addedNode?.attributes?.['bsi::ifc::prop::Name']).toBeUndefined();
+});
+
+it('a split wall with Description "\'#12\'" keeps both apostrophes in STEP, IfcxWriter, and Ifc5Exporter (#14568)', async () => {
+  const wall = elements.find(({ element }) => element.kind === 'wall')!;
+  const { store, view, editor, id, save } = await savedElement({
+    ...wall.element,
+    params: { ...wall.element.params, Description: "'#12'" },
+  } as OrdinaryInStoreElement);
+  const { addedId } = splitElementInStore(store, editor, id, wall.cut);
+  const file = save();
+  const savedStore = (await open(file)).store;
+  const addedGuid = savedStore.entities.getGlobalId(addedId);
+  expect(savedStore.getEntity(addedId)?.attributes[3]).toBe("'#12'");
+  expect(recordText(file, addedId)).toContain(",'''#12''',");
+  const ifcx = JSON.parse(
+    new IfcxWriter({ ...store, mutationView: view, effectiveSpatialEdges: [] }).export({ includeProperties: false }).content,
+  ) as IfcxFile;
+  expect(ifcx.data.find(node => node.path === addedGuid)?.attributes?.['bsi::ifc::prop::Description']).toBe("'#12'");
+  const ifc5 = JSON.parse(
+    new Ifc5Exporter(store, null, view).export({ onlyTreeEntities: false }).content,
+  ) as { data: { path: string; attributes?: Record<string, unknown> }[] };
+  expect(ifc5.data.find(node => node.path === addedGuid)?.attributes?.['bsi::ifc::prop::Description']).toBe("'#12'");
 });

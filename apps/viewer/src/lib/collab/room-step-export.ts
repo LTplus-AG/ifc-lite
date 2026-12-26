@@ -2,16 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { authoredText } from '@/utils/authoredText';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
-import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { placementIntoSource, turnedAncestorPlacements } from './placement-into-file';
+import { attributeNamesForStore, roomSlotAttributeValue } from './schema-attribute-names';
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
@@ -54,17 +56,28 @@ function snapshotView(
   ] as const;
   for (const [sourceId, roomId] of portable.ownerIds) {
     const roomAttributes = portable.structuredAttributes.get(sourceId) ?? {};
+    const type = portable.dataStore.entities.getTypeName(sourceId);
+    const slotNames = attributeNamesForStore(portable.dataStore, type);
     for (const [name, original] of attrs) {
       const value = roomAttributes[`bsi::ifc::prop::${name}`];
       const originalValue = original(sourceId);
+      const index = slotNames.indexOf(name);
       if (value === undefined || value === null) {
         // `null` was cleared in the room. The table does not have every Description and ObjectType of the file.
         if (value === undefined && !originalValue) continue;
-        const type = portable.dataStore.entities.getTypeName(sourceId);
-        const index = getAttributeNamesAcrossSchemas(type).indexOf(name);
         if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
-      } else if (typeof value === 'string' && value !== originalValue) {
-        view.setAttribute(sourceId, name, value);
+      } else {
+        const text = authoredText(value);
+        if (typeof text !== 'string' || text === originalValue) continue;
+        if (index >= 0) {
+          editor.setPositionalAttribute(
+            sourceId,
+            index,
+            roomSlotAttributeValue(portable.dataStore, type, index, text, true) as Parameters<StoreEditor['setPositionalAttribute']>[2],
+          );
+        } else {
+          view.setAttribute(sourceId, name, text);
+        }
       }
     }
 

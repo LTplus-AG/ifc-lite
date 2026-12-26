@@ -9,7 +9,7 @@ import { resolveSplitTarget, type SplitTarget } from './edit/split-target.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
 import { joinSplitMemberships } from './edit/split-memberships.js';
-import { readSplitSource, type SplitIdentity } from './split-identity.js';
+import { readSplitSource, withSplitClearedName, type SplitIdentity } from './split-identity.js';
 import { deriveSplitGlobalId, globalIdTakenIn, type GlobalIdScope } from './edit/split-guid.js';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { AuthoringGuidOptions } from './anchor.js';
@@ -78,8 +78,7 @@ export function splitElementsInStore(
       identity: source?.identity ?? {},
       guidRandom: options.guidRandom,
     };
-    const result = splitDraft(env, expressId, target, cut);
-    if (source && source.identity.Name === undefined) draft.setPositionalAttribute(result.addedId, 2, null);
+    const result = withSplitClearedName(draft, source, splitEditor => splitDraft({ ...env, editor: splitEditor }, expressId, target, cut));
     joinSplitMemberships(store, draft, expressId, [result.addedId], { acrossAxis: cut.kind === 'linear', guidRandom: options.guidRandom });
     return result;
   }));

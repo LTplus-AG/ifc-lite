@@ -18,7 +18,7 @@
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { fromCompoundPlaneAngle, toCompoundPlaneAngle } from './site-angle.js';
-import { rejectUnknownKeys, requireNumber } from './validate.js';
+import { rejectUnknownKeys, requireNumber } from './validate-primitives.js';
 import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeoreferencingState } from './types.js';
 
 /** Zero-based IfcSite attribute positions (IFC2X3, IFC4, IFC4X3). */

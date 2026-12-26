@@ -4,7 +4,7 @@
 
 /**
  * Shared limits, named errors, and bounded STEP input loading for the
- * `ifc-lite git-diff` and `git-setup` commands.
+ * `ifc-lite git-diff`, `git-merge`, and `git-setup` commands.
  */
 
 import { readFile, stat } from 'node:fs/promises';
@@ -26,6 +26,9 @@ export type GitIfcErrorCode =
   | 'usage'
   | 'unreadable'
   | 'invalid-step'
+  | 'encoding-mismatch'
+  | 'schema-mismatch'
+  | 'unit-mismatch'
   | 'size-limit'
   | 'entity-limit'
   | 'graph-budget';
@@ -42,10 +45,10 @@ export class GitIfcError extends Error {
   }
 }
 
-/** Input, format, or usage refusal. Never silent loss. */
+/** Input, format, schema, unit, or usage refusal. Never silent loss. */
 export class GitIfcInputError extends GitIfcError {
   constructor(
-    code: Extract<GitIfcErrorCode, 'usage' | 'unreadable' | 'invalid-step'>,
+    code: Extract<GitIfcErrorCode, 'usage' | 'unreadable' | 'invalid-step' | 'encoding-mismatch' | 'schema-mismatch' | 'unit-mismatch'>,
     message: string,
     exitCode = 2,
   ) {

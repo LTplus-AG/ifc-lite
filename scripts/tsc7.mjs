@@ -28,8 +28,14 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+export const TS7_CHECKER_ARGS = ['--checkers', '2'];
+
+export function ts7Env(env = process.env) {
+  return { ...env, GOMEMLIMIT: env.GOMEMLIMIT || '6GiB' };
+}
+
 /** TS7's native `tsc`, from its per-platform optional dependency. Throws if absent. */
-function ts7Executable() {
+export function ts7Executable() {
   const name = `@typescript/typescript-${process.platform}-${process.arch}`;
   let platformPackage;
   try {
@@ -43,9 +49,9 @@ function ts7Executable() {
 
 if (isMainEntry(import.meta.url)) {
   try {
-    const result = spawnSync(ts7Executable(), ['--checkers', '2', ...process.argv.slice(2)], {
+    const result = spawnSync(ts7Executable(), [...TS7_CHECKER_ARGS, ...process.argv.slice(2)], {
       stdio: 'inherit',
-      env: { ...process.env, GOMEMLIMIT: process.env.GOMEMLIMIT || '6GiB' },
+      env: ts7Env(process.env),
     });
     if (result.error) throw result.error;
     if (result.signal) console.error(`tsc7: TypeScript 7 was killed by ${result.signal}`);

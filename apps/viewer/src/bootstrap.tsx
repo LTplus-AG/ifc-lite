@@ -70,6 +70,7 @@ import { applyView, captureView, onViewSaved, type HostViewApplyReport, type Hos
 import type { HostSavedView } from './lib/host-view/host-view';
 import { onClashDecision, type ClashDecisionInput, type ClashDecisionListener } from './lib/clash/host-decisions';
 import { applyClashDecisions } from './lib/clash/host-decisions-apply';
+import { afterSceneSettled, isSceneSettled } from './lib/scene-settled';
 
 export type { FileSourceProviderFactory } from './services/sources/source-host';
 export type { ViewerRuntimeConfig } from './lib/features/runtime-config';
@@ -223,12 +224,32 @@ export function mountViewer(container: HTMLElement, options: ViewerBootstrapOpti
     import('./lib/a2ui/demo').then((m) => m.armA2uiDemo(useViewerStore), (error: unknown) => console.warn('[a2ui] demo unavailable', error));
   }
 
-  // Wait for a model before downloading the idle schema warmer and its tables.
-  const startSchemaWarm = ({ loading, geometryStreamingActive, models, ifcDataStore }: ReturnType<typeof useViewerStore.getState>) => {
-    if (loading || geometryStreamingActive || (models.size === 0 && !ifcDataStore)) return;
+  // Wait for the first model to settle, draw, and go idle before downloading the schema warmer and its tables.
+  let schemaWarmScheduled = false;
+  let cancelSchemaWarm: (() => void) | null = null;
+  const runSchemaWarm = () => {
+    const state = useViewerStore.getState();
+    if (!isSceneSettled(state) || (state.models.size === 0 && !state.ifcDataStore)) {
+      schemaWarmScheduled = false;
+      return;
+    }
     unsubscribeSchemaWarm();
     void import('./lib/schema-tables/warm-schema-tables').then(({ startSchemaTableWarm }) => { startSchemaTableWarm(); })
       .catch((err: unknown) => { console.warn('[schema-table warm] not started:', err); });
+  };
+  const startSchemaWarm = (state: ReturnType<typeof useViewerStore.getState>) => {
+    if (schemaWarmScheduled || !isSceneSettled(state) || (state.models.size === 0 && !state.ifcDataStore)) return;
+    schemaWarmScheduled = true;
+    cancelSchemaWarm?.();
+    cancelSchemaWarm = afterSceneSettled((settled) => {
+      cancelSchemaWarm = null;
+      if (!settled) { schemaWarmScheduled = false; return; }
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(runSchemaWarm, { timeout: 2000 });
+      else setTimeout(runSchemaWarm, 1500);
+    }, () => {
+      const current = useViewerStore.getState();
+      return current.models.size > 0 || current.ifcDataStore !== null;
+    });
   };
   const unsubscribeSchemaWarm = useViewerStore.subscribe(startSchemaWarm);
   startSchemaWarm(useViewerStore.getState());

@@ -14,12 +14,14 @@
  * (see `read-subject.ts`).
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import type { extractPropertiesOnDemand, IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { numericOpMatches, valueOpMatches } from './filter-ops.js';
 import { readSubject, type SubjectValue } from './read-subject.js';
 import { NEGATED_VALUE_OP } from './filter-match.js';
+
+type PropertySetCache = Map<string, ReturnType<typeof extractPropertiesOnDemand>>;
 
 /**
  * `rule`'s subject with every value that has a unit converted to SI base units.
@@ -59,8 +61,9 @@ function readRuleSubject(
   store: IfcDataStore,
   expressId: number,
   mutationView?: MutablePropertyView,
+  propertySetCache?: PropertySetCache,
 ): SubjectValue {
-  const subject = readSubject(rule, { store, expressId, mutationView });
+  const subject = readSubject(rule, { store, expressId, mutationView, propertySetCache });
   return rule.valueUnit === 'si' ? toSiValues(subject, rule) : subject;
 }
 
@@ -74,8 +77,9 @@ export function matchRuleThroughSubject(
   store: IfcDataStore,
   expressId: number,
   mutationView?: MutablePropertyView,
+  propertySetCache?: PropertySetCache,
 ): boolean {
-  const subject = readRuleSubject(rule, store, expressId, mutationView);
+  const subject = readRuleSubject(rule, store, expressId, mutationView, propertySetCache);
   if (rule.kind === 'quantity') {
     return subject.values.some((v) => numericOpMatches(rule.op, Number(v), rule.value));
   }

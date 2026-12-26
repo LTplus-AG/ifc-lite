@@ -226,7 +226,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
 
       const prepared = await sectionMergeInputs(mergeInputs, visibility, schema, sectionOptions);
       // Loaded on use: the merged export is its own lazy chunk, off the startup bundle.
-      const { MergedExporter } = await import('@ifc-lite/export/merged-exporter');
+      const [{ MergedExporter }, { exportWarnings }] = await Promise.all([import('@ifc-lite/export/merged-exporter'), import('@/lib/export/export-warnings')]);
       const mergedExporter = new MergedExporter(prepared.inputs);
       // Assemble the merged download off-heap so it does not materialise as
       // one contiguous Uint8Array on the JS heap.
@@ -251,7 +251,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       if (applyMutations) reportMergedScheduleRefusal(mergeInputs, schema, { ...useViewerStore.getState(), loadedModelCount: models.size });
       const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
-      return stepExportResult(msg, [...prepared.warnings, ...result.stats.warnings, ...warnings, ...mergedOmissions(portableByModel)], t);
+      return stepExportResult(msg, [...prepared.shownWarnings, ...exportWarnings(result.stats), ...warnings, ...mergedOmissions(portableByModel)], t);
     }
 
     if (!selectedModel) {
@@ -377,7 +377,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
 
       const stepMsg = stepExportSummary({ entityCount: result.stats.entityCount, pendingChanges: modifiedCount, applyMutations, visibleOnly });
       exportedFormat = artifact.ext;
-      return stepExportResult(stepMsg, result.stats.warnings, t);
+      return stepExportResult(stepMsg, result.shownWarnings, t);
     }
   } catch (error) {
     console.error('Export failed:', error);

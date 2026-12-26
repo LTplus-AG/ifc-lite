@@ -5,7 +5,7 @@
 import { detachedIds, restoreDetached, type DetachedSets, type DetachedSet } from './detached-sets.js';
 import { overlayChanged } from './overlay-change-tracker.js';
 import { isIfcRootType, OverlayRevisions, type ShapelessEdit } from './overlay-revisions.js';
-import { indexedHistory } from './indexed-mutation-history.js';
+import { bumpHistoryRewrites, historyRewriteCount, indexedHistory } from './indexed-mutation-history.js';
 import { cloneMaterializedOverlay } from './sparse-overlay.js';
 import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
@@ -18,7 +18,7 @@ import { setPropertyMutations } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
-  EntityTypeMutation, Mutation, SetOverlaySnapshot } from './types.js';
+  EntityTypeMutation, Mutation, NewEntity, SetOverlaySnapshot } from './types.js';
 import { propertyKey } from './types.js';
 /** Overlay rows removed by deleteEntity and restored by restoreNewEntity for a forgotten creation. */
 export interface ForgottenEntityOverlay {
@@ -32,6 +32,7 @@ export interface ForgottenEntityOverlay {
   detachedSets?: Map<string, DetachedSet>;
   deletedPsetKeys: string[];
   deletedQsetKeys: string[];
+  createdEntity?: NewEntity;
   /** This entity's own records, removed from the append-only `mutationHistory`. */
   historyEntries: Mutation[];
   /** The surviving row each of them stood before, null at the end; not in saved snapshots. */
@@ -155,7 +156,7 @@ export class MutableOverlayState extends OverlayRevisions {
   }
   private journal: Mutation[] = indexedHistory([]);
   protected get mutationHistory(): Mutation[] { return this.journal; }
-  protected set mutationHistory(rows: Mutation[]) { this.journal = indexedHistory(rows); }
+  protected set mutationHistory(rows: Mutation[]) { this.journal = indexedHistory(rows, historyRewriteCount(this.journal) + 1); }
 
   /** Current quantity override, including skipHistory and Undo. */
   getQuantityMutation(entityId: number, qsetName: string, quantityName: string): Readonly<QuantityMutation> | undefined {
@@ -368,9 +369,10 @@ export class MutableOverlayState extends OverlayRevisions {
   protected restoreOverlayState(state: ReturnType<MutableOverlayState['copyOverlayState']>, detachedFrom?: OverlayRevisions,
     changedIds?: ReadonlySet<number> | null, shapeless?: ShapelessEdit): void {
     this.withDeferredAllocatorNotification(() => {
+      const prevJournal = this.journal, prevRewrites = historyRewriteCount(prevJournal);
       Object.assign(this, state);
-      // Detached initialization preserves read fingerprints; live restoration advances revision.
-      if (detachedFrom) this.adoptRevisions(detachedFrom); else this.countEdit(shapeless);
+      if (detachedFrom) this.adoptRevisions(detachedFrom);
+      else { this.countEdit(shapeless); if (this.journal !== prevJournal) bumpHistoryRewrites(this.journal, prevRewrites + 1); }
       // Cloned snapshots carry plain Maps: restore indexes before notifying readers (#10139).
       this.propertyMutations = OrderedOverlayMap.from(this.propertyMutations);
       this.propertyKeysByEntity = OrderedOverlayMap.from(this.propertyKeysByEntity);

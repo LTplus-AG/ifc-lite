@@ -27,7 +27,8 @@ export function boundOutboxMessage(message: string): string {
 
 const FAILURES: ReadonlyArray<OutboxFailure['code']> = ['auth', 'permission', 'vocabulary', 'rejected', 'no-response', 'server-error',
   'conflict-exists', 'interrupted', 'confirmed-absent', 'discarded'];
-const CAUSES: ReadonlyArray<NonNullable<OutboxFailure['cause']>> = ['payload-field', 'topic-unknown', 'action-denied'];
+const CAUSES: ReadonlyArray<NonNullable<OutboxFailure['cause']>> = ['payload-field', 'topic-unknown', 'action-denied',
+  'receipt-id', 'receipt-credential', 'journal-unrecorded', 'server-status', 'server-error', 'server-answer', 'server-unreachable', 'no-reply', 'remote-failure', 'server-denied'];
 const NOTE_CODES: ReadonlyArray<NonNullable<OutboxCheck['noteCode']>> = ['list-incomplete', 'other-author', 'flow-title', 'flow-comment',
   'topic-unknown', 'topic-differs'];
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -102,7 +103,7 @@ export function decodeEntry(value: unknown): OutboxEntry | null {
     && !isValidOutboxGuid(value.receipt.remoteGuid) && isText(value.receipt.at, 40);
   const decodedReceipt = legacyBadReceipt || value.receipt === undefined ? undefined : receipt(value.receipt);
   const decodedFailure: OutboxFailure | null | undefined = legacyBadReceipt
-    ? { code: 'no-response', message: 'BCF server receipt has no valid identifier.', at: (value.receipt as { at: string }).at }
+    ? { code: 'no-response', cause: 'receipt-id', message: 'BCF server receipt has no valid identifier.', at: (value.receipt as { at: string }).at }
     : value.failure === undefined ? undefined : failure(value.failure);
   // A bad legacy check snapshot (e.g. a server candidate with a >200-char GUID saved by an earlier
   // build) must never drop the entry or lock the project: discard the stale check and keep the entry.

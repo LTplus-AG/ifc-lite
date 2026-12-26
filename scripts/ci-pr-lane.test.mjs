@@ -366,11 +366,12 @@ test('Mergify cannot merge a batch unless full-lane jobs succeeded, and is label
   }
   assert.ok(rule.queue_conditions.includes('label=mergify-trial')); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   const names = Object.values(parse(readFileSync(join(REPO_ROOT, '.github/workflows/test.yml'), 'utf8')).jobs).map((j) => j.name);
-  // rust-full is a one-leg matrix so a skipped run publishes the template, not the
-  // name Mergify requires; its one rendered leg must still be exactly that name.
+  // rust-full is a two-leg matrix so a skipped run publishes the template, not
+  // the name Mergify requires; its first rendered leg keeps the exact required
+  // name while the geometry/processing feature builds run in parallel.
   const rustFull = parse(readFileSync(join(REPO_ROOT, '.github/workflows/test.yml'), 'utf8')).jobs['rust-full'];
   const rendered = rustFull.strategy.matrix.lane.map((lane) => rustFull.name.replace(/\$\{\{ matrix\.lane \}\}/, lane));
-  assert.deepEqual(rendered, ['Rust tests (feature builds)'], 'the required job name exists');
+  assert.deepEqual(rendered, ['Rust tests (feature builds)', 'Rust tests (feature builds (geometry))'], 'both feature-build legs exist and the required job name is preserved');
   assert.notEqual(rustFull.name, 'Rust tests (feature builds)', 'a skipped run must not publish the required name');
   assert.ok(names.includes('Build + WASM + Rust + Node'), 'the required job name exists'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   assert.ok(names.some((n) => String(n).startsWith('Viewer tests (shard')), 'the required job name exists'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text

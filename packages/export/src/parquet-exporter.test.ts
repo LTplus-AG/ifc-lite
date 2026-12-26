@@ -940,7 +940,7 @@ describe('ParquetExporter records the frame its vertices are in (#7734)', () => 
   });
 });
 
-async function numericPropertyExporter(second: string) {
+async function numericPropertyStore(second: string) {
   const ifc = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -956,8 +956,11 @@ DATA;
 #23=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000023',$,$,$,(#10),#22);
 ENDSEC;
 END-ISO-10303-21;`;
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(ifc).buffer, { disableWorkerScan: true });
-  return new ParquetExporter(store);
+  return new IfcParser().parseColumnar(new TextEncoder().encode(ifc).buffer, { disableWorkerScan: true });
+}
+
+async function numericPropertyExporter(second: string) {
+  return new ParquetExporter(await numericPropertyStore(second));
 }
 
 async function propertyTables(exporter: ParquetExporter) {
@@ -979,7 +982,9 @@ it('preserves signed IfcInteger values beyond Int32 in Properties.parquet and BO
 // #14585 stores wider integers in valueReal or as exact digits in valueString.
 // Check both the bulk path and the effective properties after one value changes.
 it.each([false, true])('reads populated integer columns in Parquet and BOS (edited=%s)', async edited => {
-  const store = buildDataStoreWithById();
+  // Edited BOS exports also read quantities. Use the parsed wall and its real accessors.
+  const store = edited ? await numericPropertyStore('IFCINTEGER(-3000000000)') : buildDataStoreWithById();
+  const entityId = edited ? 10 : 1;
   const builder = new PropertyTableBuilder(store.strings);
   const values = {
     Positive: 4_294_967_297, Negative: -4_294_967_297, Small: -1, Zero: 0,
@@ -987,11 +992,11 @@ it.each([false, true])('reads populated integer columns in Parquet and BOS (edit
     Overflow: '9223372036854775808',
   };
   for (const [propName, value] of Object.entries(values)) {
-    builder.add({ entityId: 1, psetName: 'Counts', psetGlobalId: '', propName, value, propType: PropertyValueType.Integer });
+    builder.add({ entityId, psetName: 'Counts', psetGlobalId: '', propName, value, propType: PropertyValueType.Integer });
   }
   store.properties = builder.build();
   const view = edited ? new LiveMutablePropertyView(store.properties, 'm1') : undefined;
-  view?.setProperty(1, 'Counts', 'Positive', 7_777_777_777, PropertyValueType.Integer);
+  view?.setProperty(entityId, 'Counts', 'Positive', 7_777_777_777, PropertyValueType.Integer);
   const exporter = new ParquetExporter(store, undefined, view);
   for (const rows of await propertyTables(exporter)) {
     expect(Object.fromEntries(rows.map(row => [row.PropName, row.ValueInt]))).toEqual({

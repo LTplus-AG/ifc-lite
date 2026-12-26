@@ -118,7 +118,13 @@ export abstract class SceneBatchLayer extends SceneAppearanceLayer {
       // Past the fragment budget a retained mesh only joins its bucket and is
       // first drawn by finalize; ephemeral mode keeps no bucket, so it always draws.
       if (!retainStreamingGeometry || this.streamingFragmentIndexBudget > 0) {
-        this.createStreamingFragments(renderable, device, pipeline);
+        try {
+          this.createStreamingFragments(renderable, device, pipeline);
+        } finally {
+          if (!retainStreamingGeometry) {
+            for (const meshData of renderable) this.meshDataBucket.delete(meshData);
+          }
+        }
         for (const mesh of renderable) this.streamingFragmentIndexBudget -= mesh.indices.length;
       }
       if (!retainStreamingGeometry) { unionEntityWorldBounds(this.boundingBoxes, meshDataArray); this.modelTranslations.unionReleasedEntityBounds(meshDataArray); } // after its fragments: a throw leaves no bounds

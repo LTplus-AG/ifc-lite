@@ -170,7 +170,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
         unsubscribe = useViewerStore.subscribe(() => { if (!owns()) dispose(); });
       },
       onProgress(phase, percent) {
-        if (!published && isCurrent()) useViewerStore.getState().setProgress({ phase, percent });
+        if (!published && isCurrent()) useViewerStore.getState().setProgress({ ...phase, percent });
       },
       onUnshown(streamingUnshown) {
         if (owns()) useViewerStore.getState().updateModel(modelId, { streamingUnshown });

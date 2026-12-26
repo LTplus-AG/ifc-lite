@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isKeywordLeadByte, isSpaceByte, opensLiteralOrComment, skipTrivia } from './step-lexing.js';
+import { isKeywordLeadByte, isSpaceByte, skipComment, skipStringLiteral, skipTrivia } from './step-lexing.js';
 import { headerScan, skipOutsideRecord } from './step-header-quotes.js';
 
 /**
@@ -26,20 +26,71 @@ export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer:
     return !after.stop && bytes[after.next] === 59 ? after.next + 1 : -1;
   };
   for (let i = 0; i < len;) {
-    if (opensLiteralOrComment(bytes, i, len)) {
-      if (data) strings.over = true;
+    const byte = bytes[i];
+    if (byte === 39 || (byte === 47 && i + 1 < len && bytes[i + 1] === 42)) {
+      if (data) {
+        // Past DATA;, header-quote recovery is over (`strings.over = true`) and
+        // `inspectStepEnvelope` does not use line counts, so skip directly.
+        if (byte === 39) {
+          if (inData) dataContent = true;
+          const next = skipStringLiteral(bytes, i, len);
+          if (next < 0) return { data, footer: false, dataContent };
+          lastSyntax = 39;
+          i = next;
+        } else {
+          const next = skipComment(bytes, i, len);
+          if (next < 0) return { data, footer: false, dataContent };
+          i = next;
+        }
+        continue;
+      }
       const skip = skipOutsideRecord(bytes, i, len, strings);
-      if (bytes[i] === 39 && inData) dataContent = true; // a quote is content, even one left unterminated
+      if (byte === 39 && inData) dataContent = true; // a quote is content, even one left unterminated
       if (skip.stop) return { data, footer: false, dataContent };
       if (skip.unclosed) { depth = 0; lastSyntax = 59; } // at a line break or a `;`
-      else if (bytes[i] === 39) lastSyntax = 39;
+      else if (byte === 39) lastSyntax = 39;
       i = skip.next;
       continue;
     }
-    const byte = bytes[i];
-    if (byte === 40) depth++;
-    else if (byte === 41) depth--;
-    else if (byte === 59 && !data) depth = 0; // a header statement with a parenthesis missing
+    if (byte === 40) {
+      depth++;
+      lastSyntax = 40;
+      if (inData) dataContent = true;
+      i++;
+      // Inside balanced parentheses after DATA already has non-trivia content,
+      // only `(`, `)`, `'`, or `/*` can affect depth or lexical termination.
+      if (data && dataContent && depth > 0) {
+        while (i < len && depth > 0) {
+          const b = bytes[i];
+          if (b > 47 || b < 39) { i++; continue; }
+          if (b === 40) { depth++; i++; continue; }
+          if (b === 41) { depth--; i++; continue; }
+          if (b === 39) {
+            const next = skipStringLiteral(bytes, i, len);
+            if (next < 0) return { data, footer: false, dataContent };
+            i = next;
+            continue;
+          }
+          if (b === 47 && i + 1 < len && bytes[i + 1] === 42) {
+            const next = skipComment(bytes, i, len);
+            if (next < 0) return { data, footer: false, dataContent };
+            i = next;
+            continue;
+          }
+          i++;
+        }
+        if (depth === 0) lastSyntax = 41;
+      }
+      continue;
+    }
+    if (byte === 41) {
+      depth--;
+      lastSyntax = 41;
+      if (inData) dataContent = true;
+      i++;
+      continue;
+    }
+    if (byte === 59 && !data) depth = 0; // a header statement with a parenthesis missing
     if (depth === 0 && lastSyntax === 59) {
       let end: number;
       if (byte === 72 && (end = keyword(i, 'HEADER')) >= 0) { if (inData) dataContent = true; header = true; lastSyntax = 59; i = end; continue; }
@@ -58,7 +109,21 @@ export function inspectStepEnvelope(bytes: Uint8Array): { data: boolean; footer:
         return { data, footer: !tail.stop && tail.next === len, dataContent };
       }
     }
-    if (!isSpaceByte(byte)) { lastSyntax = byte; if (inData) dataContent = true; }
+    if (!isSpaceByte(byte)) {
+      lastSyntax = byte;
+      if (inData) dataContent = true;
+      i++;
+      // Between `#id=TYPE` and `(` (or `;`) after DATA has content, keywords
+      // cannot fire while `lastSyntax !== 59`, so skip ordinary bytes tightly.
+      if (data && dataContent && depth === 0 && lastSyntax !== 59) {
+        while (i < len) {
+          const b = bytes[i];
+          if (b === 40 || b === 59 || b === 39 || b === 41 || b === 47) break;
+          i++;
+        }
+      }
+      continue;
+    }
     i++;
   }
   return { data, footer: false, dataContent };

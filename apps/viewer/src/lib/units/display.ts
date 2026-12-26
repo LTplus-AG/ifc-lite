@@ -33,7 +33,9 @@ import { convertValue, resolveFromUnit } from './convert.js';
  * ratios, counts, ...).
  */
 export function formatMeasureUnit(dataType: string | undefined, projectUnits: ProjectUnits): string | null {
-  return dataType ? (projectUnits.unitForMeasure(dataType)?.symbol ?? null) : null;
+  const m = dataType ? measureUnit(dataType) : undefined;
+  if (!m || m.kind === 'dimensionless') return null;
+  return (m.kind === 'typed' ? knownProjectUnit(projectUnits, m) : projectUnits.monetary())?.symbol ?? null;
 }
 
 /** Maps a `QuantityType` (from `@ifc-lite/data`) to the unit-type token used
@@ -114,9 +116,10 @@ export function resolveMeasureDisplay(
     const option = optionId ? alternativesForUnitType(m.unitType).find((o) => o.id === optionId) : undefined;
     if (option) {
       // A typed measure resolves to the SI default when the file declares nothing,
-      // so null here is a declared unit with an unreadable scale (#4690): leave the
-      // value unconverted and unlabelled rather than treat it as SI (#9958).
-      const fileUnit = projectUnits.unitForMeasure(dataType!);
+      // so null here is a declared unit with an unreadable scale (#4690) or an
+      // omitted area/volume inheriting an unreadable length unit (#15057): leave
+      // the value unconverted and unlabelled rather than treat it as SI (#9958).
+      const fileUnit = knownProjectUnit(projectUnits, m);
       if (!fileUnit) return { unit: null, converted: null };
       const from = resolveFromUnit(m.unitType, fileUnit);
       return { unit: option.symbol, converted: convertValue(value, from, option) };

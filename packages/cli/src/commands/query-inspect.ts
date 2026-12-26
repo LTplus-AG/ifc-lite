@@ -7,13 +7,13 @@
  * (`--quantity-names`, `--property-names`, `--unique`, `--spatial`).
  */
 
-import type { createReadContext } from '../type-inherited-values.js';
+import type { createReadOnlyInheritedContext } from '../type-inherited-values.js';
 import { printJson, fatal } from '../output.js';
 import { STANDARD_QTO_MAP } from './query-aggregation.js';
 import { resolveStoreys, storeyTreeKeys } from './query-storey.js';
 import { computeUniqueValues } from './query-output.js';
 
-type QueryReadBim = Awaited<ReturnType<typeof createReadContext>>['bim'];
+type QueryReadBim = Awaited<ReturnType<typeof createReadOnlyInheritedContext>>['bim'];
 
 /** List available quantity sets and quantity names sampled for the requested IFC type(s). */
 export function outputQuantityNames(bim: QueryReadBim, targetType: string | undefined, jsonOutput: boolean): void {

@@ -36,6 +36,7 @@ import { IndexedCurveConversion } from './schema-converter-indexed-curves.js';
 import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
 import { breaksUserDefinedRule, userDefinedRule } from './schema-converter-userdefined.js';
 import { isUnset } from './schema-converter-userdefined-label.js';
+import { LegacyScheduleLosses } from './schema-converter-legacy-losses.js';
 import { resolveMissingEnumMember, type EnumPolicyAttribute } from './schema-enum-policy.js';
 
 interface TargetEntity {
@@ -96,6 +97,9 @@ export class EnumReconciliation {
   readonly boundaries = new SpaceBoundaryElements();
   /** Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565). */
   readonly tessellation = new TessellationConversion();
+
+  /** Upgraded IFC2X3 records of the types in `LEGACY_LOSSES`, by type. */
+  private readonly legacyLosses = new LegacyScheduleLosses();
 
   constructor(deferConversions = false, structural = new StructuralDiagnostics()) {
     this.structural = structural;
@@ -180,6 +184,16 @@ export class EnumReconciliation {
       out.push(`${total} record(s) say .USERDEFINED. without the label their rule needs; none is invented: ${[...this.unlabelled.keys()].join(', ')} (#10780).`);
     }
     return [...out, ...this.documents.warnings(), ...this.georef.warnings(), ...this.forms.warnings(), ...this.materials.warnings(), ...this.boundaries.warnings(), ...this.structural.warnings(), ...this.curves.warnings(), ...this.typedProperties.warnings()]; // curves where the Rust twin puts them
+  }
+
+  /** Count an upgraded IFC2X3 record if any of its target-less own slots holds a value. */
+  countLegacyLoss(type: string, args: readonly string[]): void {
+    this.legacyLosses.record(type, args);
+  }
+
+  /** One line for each of these types. Apart from `warnings`, so that it can stand before messages about single records. */
+  legacyLossWarnings(): string[] {
+    return this.legacyLosses.warnings();
   }
 
   private record(loss: Loss, where: string): void {

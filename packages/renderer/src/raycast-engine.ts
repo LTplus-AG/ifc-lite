@@ -26,7 +26,7 @@ import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
 import type { PointCloudRayProvider } from './raycast-point-cloud-query.js';
 import { releasedEdgeLock } from './snap-magnetic.js';
 import { withPointCloudSnap } from './raycast-point-cloud-snap.js';
-import { pushInstancedPiecesOnRay } from './raycast-instanced-pieces.js';
+import { RaycastInstancedIndex } from './raycast-instanced-pieces.js';
 export type { PointCloudRayProvider } from './raycast-point-cloud-query.js';
 /** Below this many flat pieces a BVH costs more than testing them all. */
 const BVH_THRESHOLD = 100;
@@ -38,6 +38,7 @@ export class RaycastEngine {
     private raycaster: Raycaster;
     private snapDetector: SnapDetector;
     private flatIndex: RaycastFlatIndex;
+    private instancedIndex: RaycastInstancedIndex;
     readonly cornerMarkers = new CornerMarkerChannel();
     private readonly unsubscribeEviction: (() => void) | void;
     private screenCorners = new ScreenCornerIndex();
@@ -60,6 +61,7 @@ export class RaycastEngine {
         this.raycaster = new Raycaster();
         this.snapDetector = new SnapDetector();
         this.flatIndex = new RaycastFlatIndex(scene, BVH_THRESHOLD);
+        this.instancedIndex = new RaycastInstancedIndex(scene, BVH_THRESHOLD);
         this.unsubscribeEviction = scene.onHostEviction?.(() => this.clearCaches());
     }
 
@@ -136,7 +138,7 @@ export class RaycastEngine {
                 if (isEntityVisible(piece.expressId, options?.hiddenIds, options?.isolatedIds)) allMeshData.push(piece);
             }
         }
-        pushInstancedPiecesOnRay(this.scene, ray, options, allMeshData);
+        this.instancedIndex.pushOnRay(ray, options, allMeshData);
         return allMeshData;
     }
 
@@ -323,11 +325,15 @@ export class RaycastEngine {
         if (this.screenCorners.modelMoved(modelIndex)) this.cornerMarkers.set(null);
     }
 
-    private invalidateRayIndex(): void { this.cornerInventory = null; this.readbackBvh.clear(); this.readbackBvhPieces = null; this.flatIndex.invalidate(); }
+    private invalidateRayIndex(): void {
+        this.cornerInventory = null; this.readbackBvh.clear(); this.readbackBvhPieces = null;
+        this.flatIndex.invalidate(); this.instancedIndex.invalidate();
+    }
 
     /** Diagnostic (#10264): CPU geometry the raycast index and its BVH still reference. */
     visitCpuGeometry(visit: CpuGeometryVisitor): void {
         this.flatIndex.visitCpuGeometry(visit);
+        this.instancedIndex.visitCpuGeometry(visit);
     }
 
     /** True when the flat index is warm; instances can still materialize per ray. */

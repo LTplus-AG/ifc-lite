@@ -13,6 +13,7 @@ import {
   extractPropertiesOnDemand, extractTypePropertiesOnDemand, extractAllMaterialsOnDemand, extractClassificationsOnDemand,
   mergeInheritedPropertySets, type IfcDataStore, type ClassificationInfo,
 } from '@ifc-lite/parser';
+import { askedSetReads, type AskedSetReads } from './asked-set-reads.js';
 import { ownPropertySetsFor, typePropertySetsFor, quantitySetsFor, attributesFor, mutatedAttributeValue } from './filter-evaluate-mutations.js';
 
 import { RelationshipType } from '@ifc-lite/data';
@@ -85,6 +86,8 @@ interface EvalContext {
    *  one parse per distinct type — see the AGENTS.md §2 large-loop
    *  warning this module already guards against for instance psets. */
   typePsetCache: Map<number, TypePsetList>;
+  /** The property and quantity sets the rules name, without decoding the others (#15259). */
+  asked: AskedSetReads;
   host: HostReaders;
   /** `customGrouping` (#8425): groupings being evaluated for the current element, and per-member contexts. */
   activeGroupings: Set<string>; nested: WeakMap<readonly FilterRule[], [FilterRule[], EvalContext]>;
@@ -99,6 +102,7 @@ export function evalContext(
     store, modelId, scope, mutationView, table: store.entities, options, host,
     hasPropertyRule: has('property'), hasQuantityRule: has('quantity'), hasMaterialRule: has('material'),
     hasClassificationRule: has('classification'), hasAttributeRule: has('attribute'),
+    asked: askedSetReads(store, rules, mutationView),
     typePsetCache: parent?.typePsetCache ?? new Map(),
     activeGroupings: parent?.activeGroupings ?? new Set(), nested: parent?.nested ?? new WeakMap(),
   };
@@ -135,8 +139,12 @@ export function evaluateOneEntity(
   let classCache: readonly ClassificationInfo[] | null = null;
   let attrCache: AttrRows | null = null;
   const psetsFor = (legacyListFirst = false): PsetRows => {
-    sourcePsets ??= [ownPropertySetsFor(ctx.store, expressId, ctx.mutationView),
-      getInheritedTypePsets(ctx, expressId)]; // #4946, mutation-aware
+    if (!sourcePsets) {
+      const asked = ctx.asked.ownPropertySets(expressId);
+      const inherited = getInheritedTypePsets(ctx, expressId); // #4946, mutation-aware
+      sourcePsets = asked ? [asked, ctx.asked.namedOf(inherited)]
+        : [ownPropertySetsFor(ctx.store, expressId, ctx.mutationView, ctx.asked.inView), inherited];
+    }
     if (legacyListFirst) {
       // V1 Lists search ALL occurrence sets before the TYPE fallback. A
       // per-property merge could insert a type value into the first own set
@@ -148,7 +156,7 @@ export function evaluateOneEntity(
     return psetCache ??= flattenPsets(mergeInheritedPropertySets(sourcePsets[0], sourcePsets[1]));
   };
   const qtysFor = (): QtyRows => {
-    if (!qtyCache) qtyCache = flattenQtys(quantitySetsFor(ctx.store, expressId, ctx.mutationView));
+    if (!qtyCache) qtyCache = flattenQtys(ctx.asked.ownQuantitySets(expressId) ?? quantitySetsFor(ctx.store, expressId, ctx.mutationView));
     return qtyCache;
   };
   const matNamesFor = (): string[] => {

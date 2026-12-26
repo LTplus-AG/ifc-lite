@@ -12,7 +12,7 @@ import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.j
 import { isQuantityProperty, quantityTypeOf } from './quantity-records.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
-import { PARAMETER_VALUES_SET } from '@ifc-lite/mutations';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/data';
 import { EXPORTED_VALUES_PREFIX, PARAM_PREFIX, parameterValueReader, withoutStatedValues } from './param/parameter-values.js';
 
 export { isQuantityProperty, mirroredFlatPropertyKeys };

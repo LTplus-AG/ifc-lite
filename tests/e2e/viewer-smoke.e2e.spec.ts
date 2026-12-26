@@ -352,11 +352,9 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
   test('axe finds no accessibility violations beyond the committed baseline', async ({ page }) => {
     const viewer = new ViewerBenchmarkPage(page);
     await viewer.setup({ until: 'file-input' });
-    // The first-visit privacy notice comes a few seconds after the start and is part of the empty
-    // screen. Scan once it has faded in: half-faded text has too little contrast.
-    const notice = page.locator('[data-toast-seq]').first();
-    await expect(notice).toBeVisible({ timeout: 60_000 });
-    await expect.poll(() => notice.evaluate((toast) => toast.getAnimations().length)).toBe(0);
+    // The first-visit privacy notice comes a few seconds after the start and is part of the empty screen.
+    await expect(page.locator('[data-toast-seq]').filter({ has: page.getByRole('button', { name: 'Privacy settings', exact: true }) }))
+      .toBeVisible({ timeout: 60_000 });
     const empty = await checkAxeBaseline(page, 'empty');
 
     await viewer.loadFile(join(process.cwd(), FIXTURE));

@@ -74,7 +74,8 @@ test('assistant artifact proposals are reviewed by the native engines and saved 
     await route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n` });
   });
   // The first-visit privacy notice would cover the screenshots.
-  await page.getByRole('button', { name: 'Dismiss notification', exact: true }).first().click();
+  await page.locator('[data-toast-seq]').filter({ has: page.getByRole('button', { name: 'Privacy settings', exact: true }) })
+    .getByRole('button', { name: 'Dismiss notification', exact: true }).click();
   await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().openPanelInHome('loadReport'));
   await page.getByRole('region', { name: 'Load report', exact: true }).getByRole('button', { name: 'Discuss with AI', exact: true }).click();
   const assistant = page.getByRole('region', { name: 'Assistant', exact: true });

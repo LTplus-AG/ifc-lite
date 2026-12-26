@@ -12,7 +12,7 @@
 //!
 //! The sink is process-wide, so this file is one test in its own binary.
 
-use ifc_lite_core::{EntityDecoder, UnitScales};
+use ifc_lite_core::{hold_reports, scan_report_events, EntityDecoder, UnitScales};
 
 #[path = "support/report_sink.rs"]
 mod report_sink;
@@ -74,4 +74,15 @@ fn an_unknown_si_prefix_is_reported_once_per_resolution() {
         .filter(|case| check(case, &source.replace("{units}", &text(&case["units"]))))
         .count();
     assert_eq!(reported, 3, "angle cases with an unknown prefix");
+
+    // A reader that may repeat the read gets the reports to emit itself.
+    let file = source.replace("{units}", "#3=IFCSIUNIT(*,.LENGTHUNIT.,.BANANA.,.METRE.);");
+    let read = || UnitScales::resolve(file.as_bytes(), None, &mut EntityDecoder::new(&file));
+    let before = scan_report_events();
+    let (_, held) = hold_reports(read);
+    assert!(held.len() == 1 && held[0].contains("\"BANANA\""), "{held:?}");
+    assert_eq!(scan_report_events(), before, "a held report is not emitted");
+    expect_none("held");
+    read();
+    expect_one("BANANA", "after a held read");
 }

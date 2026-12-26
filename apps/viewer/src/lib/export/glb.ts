@@ -64,14 +64,6 @@ function inputSize(job: GlbJob): number {
   return bytes;
 }
 
-/**
- * The writer's own inputs. Freeing the CPU geometry of a loaded model swaps the arrays of its
- * meshes for empty ones, and it may do so while an export waits for its worker or its engine:
- * assembling what is left then writes a file with elements missing.
- */
-const writerInput = ({ expressId, positions, normals, indices, color, origin, material }: MeshData): MeshData =>
-  ({ expressId, positions, normals, indices, color, origin, material });
-
 function postCopy(worker: Worker, job: GlbJob, size: number) {
   if (job.type === 'source') {
     const [source, ...options] = job.args;
@@ -110,8 +102,11 @@ export async function exportGlb(
   const check = () => { signal?.throwIfAborted(); checkpoint?.(); };
   check();
   if (job.type === 'meshes') {
+    // Hold the arrays themselves. Freeing the CPU geometry of a loaded model swaps those of its
+    // meshes for empty ones, and it may do so while an export waits for its worker or engine:
+    // assembling what is left would write a file with elements missing.
     const [meshes, ...rest] = job.args;
-    job = { ...job, args: [meshes.map(writerInput), ...rest] };
+    job = { ...job, args: [meshes.map(mesh => ({ ...mesh })), ...rest] };
   }
   // Source exports re-mesh even a compact STEP file. Assembling resident
   // meshes is much cheaper per input byte.

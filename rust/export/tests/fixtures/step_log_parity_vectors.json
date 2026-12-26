@@ -1504,6 +1504,150 @@
    "#4=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,('u'),'a.png');",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "type-qto-one": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+   "FILE_NAME('repro.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCUNITASSIGNMENT((#2,#3));",
+   "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#20),$,$,$,.STANDARD.);",
+   "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+   "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+   "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "type-qto-two": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+   "FILE_NAME('repro.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCUNITASSIGNMENT((#2,#3));",
+   "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#20,#30),$,$,$,.STANDARD.);",
+   "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+   "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+   "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+   "#30=IFCELEMENTQUANTITY('0QsetGlobalId000000030',$,'Qto_Other',$,$,(#31));",
+   "#31=IFCQUANTITYLENGTH('Width',$,$,0.25,$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "type-qto-shared": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+   "FILE_NAME('repro.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCUNITASSIGNMENT((#2,#3));",
+   "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#20),$,$,$,.STANDARD.);",
+   "#11=IFCWALLTYPE('0WallTypeGlobalId00011',$,'WallTypeB',$,$,(#20),$,$,$,.STANDARD.);",
+   "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+   "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+   "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "type-qto-rel-same": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+   "FILE_NAME('repro.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCUNITASSIGNMENT((#2,#3));",
+   "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#20),$,$,$,.STANDARD.);",
+   "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+   "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+   "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+   "#40=IFCRELDEFINESBYPROPERTIES('0RelDefGlobalId0000040',$,$,$,(#10),#20);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "type-qto-rel-separate": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+   "FILE_NAME('repro.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCUNITASSIGNMENT((#2,#3));",
+   "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#20),$,$,$,.STANDARD.);",
+   "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+   "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+   "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+   "#30=IFCELEMENTQUANTITY('0QsetGlobalId000000030',$,'Qto_RelOnly',$,$,(#31));",
+   "#31=IFCQUANTITYLENGTH('Width',$,$,0.25,$);",
+   "#40=IFCRELDEFINESBYPROPERTIES('0RelDefGlobalId0000040',$,$,$,(#10),#30);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "type-qto-rel-wall": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+   "FILE_NAME('repro.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCUNITASSIGNMENT((#2,#3));",
+   "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#20),$,$,$,.STANDARD.);",
+   "#15=IFCWALL('0WallGlobalId000000015',$,'Wall1',$,$,$,$,$,$);",
+   "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+   "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+   "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+   "#40=IFCRELDEFINESBYPROPERTIES('0RelDefGlobalId0000040',$,$,$,(#15),#20);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "type-qto-pset-and-qset": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+   "FILE_NAME('repro.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCUNITASSIGNMENT((#2,#3));",
+   "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#20,#30),$,$,$,.STANDARD.);",
+   "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+   "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+   "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+   "#30=IFCPROPERTYSET('0PsetGlobalId000000030',$,'Pset_WallTypeCommon',$,(#31));",
+   "#31=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('F60'),$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -3100,7 +3244,7 @@
       "psetName": "Pset_WallCommon",
       "propName": "FireRating",
       "oldValue": "2HR",
-      "newValue": 1e-07,
+      "newValue": 1e-7,
       "valueType": 1
      },
      {
@@ -6278,7 +6422,7 @@
        null,
        "Detail",
        3,
-       1e-05,
+       0.00001,
        "#11",
        null
       ]
@@ -6490,7 +6634,7 @@
        null,
        "Plan",
        3,
-       1e-05,
+       0.00001,
        "#11",
        null
       ]
@@ -17665,6 +17809,553 @@
    "warnings": [
     "entity #5: attribute OffsetValues not written - \"#7\" is not a number and the slot is REAL-typed"
    ]
+  },
+  {
+   "name": "type-owned-quantity-update-one-set",
+   "why": "#15104: UPDATE_QUANTITY on a type-owned quantity set copies the set with untouched siblings and repoints HasPropertySets without creating a relationship.",
+   "source": "type-qto-one",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 3,
+      "newValue": 5,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#23=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+    "#24=IFCELEMENTQUANTITY('<GUID>',$,'Qto_WallType',$,$,(#23,#22));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#24),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-update-two-sets",
+   "why": "#15104: UPDATE_QUANTITY on one of two quantity sets owned by a type replaces only the edited set in HasPropertySets and keeps the second set untouched.",
+   "source": "type-qto-two",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 3,
+      "newValue": 5,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#30=IFCELEMENTQUANTITY('0QsetGlobalId000000030',$,'Qto_Other',$,$,(#31));",
+    "#31=IFCQUANTITYLENGTH('Width',$,$,0.25,$);",
+    "#32=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+    "#33=IFCELEMENTQUANTITY('<GUID>',$,'Qto_WallType',$,$,(#32,#22));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#33,#30),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-update-shared-by-two-types",
+   "why": "#15104: copy-on-write on a quantity set shared in HasPropertySets by two types keeps the original set for the unedited type and points the edited type at its copy.",
+   "source": "type-qto-shared",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 3,
+      "newValue": 5,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#11=IFCWALLTYPE('0WallTypeGlobalId00011',$,'WallTypeB',$,$,(#20),$,$,$,.STANDARD.);",
+    "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#23=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+    "#24=IFCELEMENTQUANTITY('<GUID>',$,'Qto_WallType',$,$,(#23,#22));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#24),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-update-also-linked-by-rel-same-type",
+   "why": "#15104: when the same quantity set is in HasPropertySets and also linked to the type by IfcRelDefinesByProperties, the original set and relation stay intact while HasPropertySets points at the copy.",
+   "source": "type-qto-rel-same",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 3,
+      "newValue": 5,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#40=IFCRELDEFINESBYPROPERTIES('0RelDefGlobalId0000040',$,$,$,(#10),#20);",
+    "#41=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+    "#42=IFCELEMENTQUANTITY('<GUID>',$,'Qto_WallType',$,$,(#41,#22));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#42),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-update-owned-with-separate-rel-set",
+   "why": "#15104: editing a type-owned quantity set while the type also carries a separate relationship-attached quantity set updates HasPropertySets and leaves the unrelated relation intact.",
+   "source": "type-qto-rel-separate",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 3,
+      "newValue": 5,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#30=IFCELEMENTQUANTITY('0QsetGlobalId000000030',$,'Qto_RelOnly',$,$,(#31));",
+    "#31=IFCQUANTITYLENGTH('Width',$,$,0.25,$);",
+    "#40=IFCRELDEFINESBYPROPERTIES('0RelDefGlobalId0000040',$,$,$,(#10),#30);",
+    "#41=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+    "#42=IFCELEMENTQUANTITY('<GUID>',$,'Qto_WallType',$,$,(#41,#22));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#42),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-update-also-linked-to-wall-by-rel",
+   "why": "#15104: when a type-owned quantity set is also linked to an occurrence wall by IfcRelDefinesByProperties, the wall keeps the original set while the type points at its copy.",
+   "source": "type-qto-rel-wall",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 3,
+      "newValue": 5,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#15=IFCWALL('0WallGlobalId000000015',$,'Wall1',$,$,$,$,$,$);",
+    "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#40=IFCRELDEFINESBYPROPERTIES('0RelDefGlobalId0000040',$,$,$,(#15),#20);",
+    "#41=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+    "#42=IFCELEMENTQUANTITY('<GUID>',$,'Qto_WallType',$,$,(#41,#22));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#42),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-undo-recorded-in-log",
+   "why": "#15104: a recorded undo (edit then revert to original value) on a type-owned quantity set writes no copy and no relationship, leaving HasPropertySets on the original set.",
+   "source": "type-qto-one",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 3,
+      "newValue": 5,
+      "quantityType": 0
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 5,
+      "newValue": 3,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#20),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-create-new-quantity-in-set",
+   "why": "#15104: CREATE_QUANTITY for a new quantity inside an existing type-owned set copies the set with all untouched siblings plus the new member and repoints HasPropertySets.",
+   "source": "type-qto-one",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Height",
+      "oldValue": null,
+      "newValue": 2.8,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#23=IFCQUANTITYLENGTH('Height',$,$,2.8,$);",
+    "#24=IFCELEMENTQUANTITY('<GUID>',$,'Qto_WallType',$,$,(#21,#22,#23));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#24),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-create-new-set-on-type",
+   "why": "#15104: CREATE_QUANTITY for a brand-new quantity set on a type appends the new IfcElementQuantity to HasPropertySets without emitting IfcRelDefinesByProperties.",
+   "source": "type-qto-one",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "CREATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_NewType",
+      "propName": "Depth",
+      "oldValue": null,
+      "newValue": 0.4,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 3 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Qto_WallType',$,$,(#21,#22));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#23=IFCQUANTITYLENGTH('Depth',$,$,0.4,$);",
+    "#24=IFCELEMENTQUANTITY('<GUID>',$,'Qto_NewType',$,$,(#23));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#20,#24),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-delete-quantity-from-set",
+   "why": "#15104: DELETE_QUANTITY on a type-owned quantity set writes a copy without the deleted member and repoints HasPropertySets.",
+   "source": "type-qto-one",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "DELETE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 3,
+      "newValue": null,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 2 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#23=IFCELEMENTQUANTITY('<GUID>',$,'Qto_WallType',$,$,(#22));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#23),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-delete-whole-set",
+   "why": "#15104: DELETE_QUANTITY_SET on a type-owned quantity set withholds the set and removes it from HasPropertySets.",
+   "source": "type-qto-one",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "DELETE_QUANTITY_SET",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "oldValue": null,
+      "newValue": null
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 1 modification'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,$,$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "type-owned-quantity-and-pset-edited-together",
+   "why": "#15104 / #7355: editing both a property set and a quantity set owned by the same type repoints both entries in HasPropertySets.",
+   "source": "type-qto-pset-and-qset",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_PROPERTY",
+      "entityId": 10,
+      "psetName": "Pset_WallTypeCommon",
+      "propName": "FireRating",
+      "oldValue": "F60",
+      "newValue": "F90",
+      "valueType": 5
+     },
+     {
+      "id": "m2",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_WallType",
+      "propName": "Length",
+      "oldValue": 3,
+      "newValue": 5,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',(''),(''),'ifc-lite','ifc-lite','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPROJECT('0ProjectGlobalId000001',$,'Project',$,$,$,$,$,#8);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCUNITASSIGNMENT((#2,#3));",
+    "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);",
+    "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);",
+    "#32=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('F90'),$);",
+    "#33=IFCPROPERTYSET('0PsetGlobalId000000030',$,'Pset_WallTypeCommon',$,(#32));",
+    "#34=IFCQUANTITYLENGTH('Length',$,$,5.,$);",
+    "#35=IFCELEMENTQUANTITY('<GUID>',$,'Qto_WallType',$,$,(#34,#22));",
+    "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'WallTypeA',$,$,(#35,#33),$,$,$,.STANDARD.);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
   }
  ],
  "mergedCases": [
@@ -20157,6 +20848,30 @@
     "exportedAt": 0
    },
    "error": "Cannot edit \"Pset_DoorCommon\": it is a predefined property set"
+  },
+  {
+   "name": "type-owned-quantity-rel-only-refused",
+   "why": "#15104: editing a quantity set attached to a type only by IfcRelDefinesByProperties (not in HasPropertySets) is refused by both writers.",
+   "source": "type-qto-rel-separate",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "timestamp": 0,
+      "modelId": "model",
+      "type": "UPDATE_QUANTITY",
+      "entityId": 10,
+      "psetName": "Qto_RelOnly",
+      "propName": "Width",
+      "oldValue": 0.25,
+      "newValue": 0.5,
+      "quantityType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "error": "Relationship-attached Type quantity edits are unsupported"
   }
  ]
 }

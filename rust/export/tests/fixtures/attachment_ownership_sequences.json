@@ -961,6 +961,7 @@
    "occurrence": [],
    "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('First')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
    "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Reference": "First", "AlternateOnly": "B"}, {"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Original", "OriginalOnly": "A"}], "setNames": ["P", "Q", "P"]},
+   "checkLiveSession": true,
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 50, "psetName": "P"},
     {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#46,#41)"},
@@ -1163,6 +1164,7 @@
    "ownerType": [],
    "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Reference": "First", "AlternateOnly": "B"}, {"Reference": "Third", "ThirdOnly": "C"}, {"Reference": "Original", "OriginalOnly": "A"}], "setNames": ["P", "Q", "P"]},
    "expectedPeer": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')", "'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')"],
+   "checkLiveSession": true,
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
     {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 32, "attributeName": "@4", "newValue": ["#10", "#11"]},

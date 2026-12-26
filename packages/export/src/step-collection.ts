@@ -154,6 +154,12 @@ export function collectModifications(
         || mutation.type === 'DETACH_PROPERTY_SET' || mutation.type === 'DETACH_QUANTITY_SET') continue;
       const isQuantity = mutation.type === 'CREATE_QUANTITY' || mutation.type === 'UPDATE_QUANTITY'
         || mutation.type === 'DELETE_QUANTITY' || mutation.type === 'DELETE_QUANTITY_SET';
+      // Deleting an absent member leaves no overlay row. Rebuilding the
+      // namesake set for that no-op would change its identity (#15365).
+      if (mutation.type === 'DELETE_PROPERTY' && mutation.propName && !mutation.renameRemoval
+        && typeof mutationView.getPropertyMutation === 'function'
+        && !mutationView.getPropertyMutation(mutation.entityId, mutation.psetName, mutation.propName)
+        && !changedSets.has(setKey(false, mutation.entityId, mutation.psetName))) continue;
       // The journal keeps an undone edit. Its set stays as the file has it, unless the overlay still changes it (#15105).
       if (mutation.undone && !changedSets.has(setKey(isQuantity, mutation.entityId, mutation.psetName))
         && !isLiveSet(isQuantity, mutation.entityId, mutation.psetName)) continue;

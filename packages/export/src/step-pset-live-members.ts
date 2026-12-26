@@ -382,8 +382,9 @@ export function liveSetMembers(
         });
       }
     }
-    // Exact record ownership retains authored atoms too, just like the Rust writer.
-    live.set(setName, !exactRecord && view.getNewEntity?.(setId)
+    // A rename can move members between records, so it still needs row-aligned
+    // positions. Otherwise reuse authored atoms with their exact typed values.
+    live.set(setName, renamed && view.getNewEntity?.(setId)
       ? members.map((m) => (view.getNewEntity?.(m.id) ? { ...m, reusable: false } : m))
       : members);
   }

@@ -7,7 +7,7 @@ import type { Mutation } from './types.js';
 
 export type AttachmentEdge = readonly [setId: number, relId: number | undefined];
 
-interface AttachedSet {
+export interface AttachedSet {
   readonly relationships: Set<number | undefined>;
   readonly members: ReadonlySet<string>;
   readonly edits: Map<string, Mutation>;

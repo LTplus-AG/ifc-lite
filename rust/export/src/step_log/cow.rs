@@ -15,12 +15,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::step_text::quoted;
 
-use super::collect::is_type_class;
+use super::collect::{is_type_class, withhold};
 use super::enumerated::AMBIGUOUS_ENUM_MEMBER;
 use super::jsval::JsVal;
 use super::live_members::LiveMember;
 use super::pass::Pass;
-use super::readers;
 use super::refilter::detach_related_objects;
 
 /// `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot
@@ -209,14 +208,6 @@ impl SharedSetDetachments {
             }
         }
         Ok(())
-    }
-}
-
-/// Withhold a source set and its member atoms.
-fn withhold(pass: &mut Pass<'_, '_>, set: u32) {
-    pass.skip.insert(set);
-    if let Some(line) = pass.src.line(set) {
-        pass.skip.extend(readers::property_ids_in_set(&line));
     }
 }
 

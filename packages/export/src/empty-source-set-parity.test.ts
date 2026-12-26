@@ -117,6 +117,7 @@ describe('empty source set ownership (#15105)', () => {
       const setsOf = (owner: string) => [...rowsById.values()].flatMap(({ type, slots }) =>
         type === 'IFCRELDEFINESBYPROPERTIES' && refs(slots[4]).includes(owner) ? refs(slots[5]) : []);
       const occurrenceSets = setsOf('#10');
+      if (test.expectedTypeQuantities) expect(setsOf('#50'), 'type has no occurrence relationships').toEqual([]);
       const ownSlot = rowsById.get('#50')?.slots[5]?.trim();
       const ownSets = refs(ownSlot ?? '$');
       if (test.ownerTypeSlot !== undefined) expect(ownSlot).toBe(test.ownerTypeSlot);

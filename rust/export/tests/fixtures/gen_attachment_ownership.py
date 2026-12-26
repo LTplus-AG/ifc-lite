@@ -293,7 +293,8 @@ for kind in ('type', 'occurrence'):
         case = run_extended_case(kind, sequence)
         if name == 'writes edited sets of different names in stable order':
             case['repeatExport'] = True
-        if name == 'restores ownership after a relationship is retyped back':
+        if name in ('restores ownership after a relationship is retyped back',
+                    'keeps source order when a later relationship edit adds a member'):
             case['checkLiveSession'] = True
         cases.append(dict(name=f'{source} {name} (#15365)', source=source, **case))
     case = run_extended_case(kind, [('delete', 'P'), ('attach', 41), ('remove', ('P', 'Reference', None))])

@@ -321,6 +321,20 @@ fn member_ids(pass: &Pass<'_, '_>, container: u32, ty: &str) -> Vec<u32> {
     pass.src.line(container).map(|l| readers::property_ids_in_set(&l)).unwrap_or_default()
 }
 
+/// Withhold a set and its member atoms.
+pub(super) fn withhold(pass: &mut Pass<'_, '_>, set: u32) {
+    pass.skip.insert(set);
+    if pass.is_overlay_created(set) && pass.type_of(set).as_deref() == Some("IFCPROPERTYSET") {
+        // This set has no source line. Withhold its authored members too,
+        // then retain_shared_atoms and retain_reused_source_members rescue
+        // any that another definition or replacement still uses.
+        let members = member_ids(pass, set, "IFCPROPERTYSET");
+        pass.skip.extend(members);
+    } else if let Some(line) = pass.src.line(set) {
+        pass.skip.extend(readers::property_ids_in_set(&line));
+    }
+}
+
 /// `retainSharedAtoms`: a withheld member that a KEPT property set or
 /// quantity set still names is written after all.
 pub(crate) fn retain_shared_atoms(pass: &mut Pass<'_, '_>) {

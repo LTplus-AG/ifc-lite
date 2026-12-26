@@ -12,7 +12,8 @@ const RELATION = 'IFCRELDEFINESBYPROPERTIES';
 
 function ref(value: unknown): number | undefined {
   if (isEntityRef(value)) return value.ref;
-  return typeof value === 'string' && /^#\d+$/.test(value) ? Number(value.slice(1)) : undefined;
+  const token = typeof value === 'string' ? value.trim() : '';
+  return /^#\d+$/.test(token) ? Number(token.slice(1)) : undefined;
 }
 
 function refs(value: unknown): number[] {
@@ -79,10 +80,13 @@ export function restoredPropertySets(
   }
 
   let direct = initial;
-  const related = new Map<number, { owners: number[]; sets: number[] }>();
+  const related = new Map<number, { owners: number[]; sets: number[]; offset: number }>();
   const edges = (): AttachmentEdge[] => {
     const list: AttachmentEdge[] = direct.map(id => [id, undefined]);
-    for (const [rel, relation] of related) {
+    // Claims follow source order, including when later edits touched an
+    // earlier relationship. Authored relationships follow source records.
+    const ordered = [...related].sort(([a, first], [b, second]) => first.offset - second.offset || a - b);
+    for (const [rel, relation] of ordered) {
       if (relation.owners.includes(owner)) for (const id of relation.sets) list.push([id, rel]);
     }
     return list;
@@ -152,12 +156,22 @@ export function restoredPropertySets(
     // @raw-entity-enumeration-ok journal identifies the relationship to read.
     const source = store?.entityIndex.byId.get(id);
     if ((entity?.type ?? source?.type ?? row.attributeName)?.toUpperCase() !== RELATION) continue;
-    const attrs = entity?.attributes ?? sourceAttributes(store, id);
-    const relation = related.get(id) ?? { owners: refs(attrs[4]), sets: refs([attrs[5]]).concat(refs(attrs[5])) };
-    direct = direct.filter(set => !relation.sets.includes(set));
+    let relation = related.get(id);
+    if (!relation) {
+      const attrs = entity?.attributes ?? sourceAttributes(store, id);
+      const set = ref(attrs[5]);
+      relation = { owners: refs(attrs[4]), sets: set === undefined ? refs(attrs[5]) : [set], offset: source?.byteOffset ?? Infinity };
+    }
+    const wasAttached = relation.owners.includes(owner);
+    if (wasAttached) direct = direct.filter(set => !relation.sets.includes(set));
     if (owners) relation.owners = refs(row.newValue);
     if (definition) relation.sets = refs([row.newValue]);
     if (row.type === 'DELETE_ENTITY') relation.owners = [];
+    if (!wasAttached && !relation.owners.includes(owner) && !related.has(id)) {
+      // Remember retargets of a relation before it gains this owner.
+      if (definition) related.set(id, relation);
+      continue;
+    }
     related.set(id, relation);
     if (relation.owners.includes(owner)) for (const set of relation.sets) attach(set, id);
     settle();

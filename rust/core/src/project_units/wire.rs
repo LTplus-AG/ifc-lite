@@ -116,18 +116,18 @@ pub(super) fn temperature_needs_offset(kind: &str, name: &str) -> bool {
 }
 
 pub(super) fn kinds_conflict(actual: &str, expected: &str) -> bool {
-    if actual == "MONETARYUNIT" || expected == "MONETARYUNIT" {
-        return actual != expected;
-    }
-    actual != "USERDEFINED" && expected != "USERDEFINED"
-        && compatible_kind(actual) != compatible_kind(expected)
+    compatible_kind(actual) != compatible_kind(expected)
 }
 
 fn compatible_kind(kind: &str) -> &str {
     // These measures can use the corresponding named SI unit with the same dimension.
     match kind {
-        "MODULUSOFELASTICITYUNIT" | "SOUNDPRESSUREUNIT" => "PRESSUREUNIT",
+        "MODULUSOFELASTICITYUNIT" | "SHEARMODULUSUNIT" | "SOUNDPRESSUREUNIT"
+        | "PLANARFORCEUNIT" | "MODULUSOFLINEARSUBGRADEREACTIONUNIT" => "PRESSUREUNIT",
         "TORQUEUNIT" => "ENERGYUNIT",
+        "SOUNDPOWERUNIT" => "POWERUNIT",
+        "ROTATIONALFREQUENCYUNIT" => "FREQUENCYUNIT",
+        "SECTIONMODULUSUNIT" => "VOLUMEUNIT",
         _ => kind,
     }
 }

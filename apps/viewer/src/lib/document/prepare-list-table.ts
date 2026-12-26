@@ -5,6 +5,8 @@ import type { ListDefinition } from '@ifc-lite/lists';
 import type { ProjectUnits } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';
 import { runListFederated, type ModelProviderPair } from '../lists/run-list';
+import { listReadsZoneVolumes } from '../lists/list-condition-fields';
+import { apportionmentDrainStateKey } from '@/lib/zones/scene-drain-state';
 import { evaluatorModelsFromState } from '../model-tags/evaluator-models';
 import { buildExportModel } from '../lists/export/model';
 import { detectNumericColumns } from '@/components/viewer/lists/list-table-utils';
@@ -16,10 +18,15 @@ export async function prepareListTable(list: ListDefinition, pairs: readonly Mod
   options: { signal?: AbortSignal; today?: Date } = {},
 ): Promise<TableState> {
   options.signal?.throwIfAborted();
+  const tracksZoneVolumes = listReadsZoneVolumes(list);
+  const drainKeyBefore = tracksZoneVolumes ? apportionmentDrainStateKey() : null;
   const result = await runListFederated(list, pairs, state, {
     evaluatorModels: evaluatorModelsFromState(state), signal: options.signal,
   });
   options.signal?.throwIfAborted();
+  if (tracksZoneVolumes && apportionmentDrainStateKey() !== drainKeyBefore) {
+    throw new Error('Zone geometry changed during the list run. Discarded result.');
+  }
   return { status: 'ok', model: buildExportModel({
     incompleteMaterials: result.incompleteMaterials,
     title: list.name, columns: result.columns, rows: result.rows, grouping: list.grouping,

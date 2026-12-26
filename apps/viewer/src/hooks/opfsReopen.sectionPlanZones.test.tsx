@@ -19,6 +19,8 @@ import { GEOM_CLASS_INSTANCED_TYPE } from '@ifc-lite/geometry/geometry-class';
 import type { ListDefinition } from '@ifc-lite/lists';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { ProjectUnits } from '@ifc-lite/parser';
+import { Rule } from '@ifc-lite/rules';
 import { rotatePlacements, placementFor } from '@/lib/model-placement/state';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import type { Workplane } from '@/lib/commands/modeling/types';
@@ -38,7 +40,9 @@ import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { zoneOperations } from '@/lib/agent-tools/operations/authoring-zones';
 import { zoneWriteOperations } from '@/lib/agent-tools/operations/authoring-zone-writes';
 import { createListDataProvider } from '@/lib/lists/adapter';
+import { executeNativeList } from '@/lib/lists/execute-native-list';
 import { ZONE_MODE_VOLUME_LABEL } from '@/lib/lists/list-condition-fields';
+import { prepareListTable } from '@/lib/document/prepare-list-table';
 import { useListProviders } from '@/components/viewer/lists/useListProviders';
 import { useDocumentTables } from '@/components/viewer/document/useDocumentTables';
 import { DOCUMENT_VERSION, type DocumentSpec } from '@/lib/document/types';
@@ -2749,5 +2753,130 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
     } finally {
       cleanup();
     }
+  });
+
+  it('executeNativeList and prepareListTable refuse mid-run scene moves on >20,000-row zone-volume filtered lists without interrupting plain lists', async () => {
+    await firstOpening([]);
+    const current = model();
+    useViewerStore.setState({
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+
+    const ROW_COUNT = 25_000;
+    const ids = Array.from({ length: ROW_COUNT }, (_, i) => i + 1);
+    const makeBigPairs = (triggerAtCall: number) => {
+      const s = useViewerStore.getState();
+      const base = createListDataProvider(current.ifcDataStore, current.name, {
+        zoneSets: s.zoneSets,
+        zoneAssignments: s.zoneAssignments,
+        apportionment: s.zoneApportionment,
+        toGlobalId: (id) => id,
+      });
+      let calls = 0;
+      const wrapped = {
+        ...base,
+        getEntitiesByType: () => ids,
+        getEntityName: () => 'Wall 2',
+        getZoneVolumeShares: (_id: number, setId: string) => {
+          calls += 1;
+          if (calls === triggerAtCall) {
+            queueMicrotask(() => {
+              useViewerStore.getState().setPendingMeshTranslations(new Map([[2, [0, 0.5, 0]]]));
+            });
+          }
+          return base.getZoneVolumeShares?.(2, setId) ?? null;
+        },
+      };
+      return [{ modelId: MODEL, store: current.ifcDataStore, provider: wrapped }];
+    };
+
+    const zoneFilteredList: ListDefinition = {
+      id: 'list-zone-filter-25k',
+      name: 'Large Zone Filtered',
+      createdAt: 0,
+      updatedAt: 0,
+      entityTypes: [IfcTypeEnum.IfcWall],
+      groups: [{
+        combinator: 'AND',
+        rules: [Rule.listCondition({
+          source: 'zone',
+          psetName: ZONE_SET.id,
+          propertyName: ZONE_MODE_VOLUME_LABEL,
+          operator: 'gt',
+          value: '0.1',
+        })],
+      }],
+      columns: [{ id: 'col-name', source: 'attribute', propertyName: 'Name', label: 'Name' }],
+    };
+
+    // Control: without a mid-run move, all 25,000 rows match.
+    const full = await executeNativeList(zoneFilteredList, { pairs: makeBigPairs(-1) });
+    assert.equal(full.rows.length, ROW_COUNT, 'all 25,000 rows match when no move occurs during run');
+
+    // Move queued in the pause after the 20,000-element chunk: must refuse visibly instead of returning 20,000 rows silently.
+    await assert.rejects(
+      () => executeNativeList(zoneFilteredList, { pairs: makeBigPairs(20_000) }),
+      /Zone geometry changed during the list run/,
+      'executeNativeList must refuse a zone-volume list when a scene move is queued between 20,000-row chunks',
+    );
+
+    // Same protection for document table / PDF preparation (`prepareListTable`).
+    useViewerStore.getState().clearPendingMeshTranslations();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+    await assert.rejects(
+      () => prepareListTable(
+        zoneFilteredList,
+        makeBigPairs(20_000),
+        new Map([[MODEL, ProjectUnits.empty()]]),
+        useViewerStore.getState(),
+      ),
+      /Zone geometry changed during the list run/,
+      'prepareListTable must refuse a zone-volume table when a scene move is queued between 20,000-row chunks',
+    );
+
+    // A plain 25,000-row list without zone-volume columns or filters is NOT interrupted by a mid-run move.
+    useViewerStore.getState().clearPendingMeshTranslations();
+    let plainCalls = 0;
+    const basePlain = createListDataProvider(current.ifcDataStore, current.name);
+    const plainPairs = [{
+      modelId: MODEL,
+      store: current.ifcDataStore,
+      provider: {
+        ...basePlain,
+        getEntitiesByType: () => ids,
+        getEntityName: () => {
+          plainCalls += 1;
+          if (plainCalls === 20_000) {
+            queueMicrotask(() => {
+              useViewerStore.getState().setPendingMeshTranslations(new Map([[2, [0, 0.5, 0]]]));
+            });
+          }
+          return 'Wall 2';
+        },
+      },
+    }];
+    const plainFilteredList: ListDefinition = {
+      id: 'list-plain-filter-25k',
+      name: 'Large Plain Filtered',
+      createdAt: 0,
+      updatedAt: 0,
+      entityTypes: [IfcTypeEnum.IfcWall],
+      groups: [{
+        combinator: 'AND',
+        rules: [Rule.listCondition({
+          source: 'attribute',
+          propertyName: 'Name',
+          operator: 'equals',
+          value: 'Wall 2',
+        })],
+      }],
+      columns: [{ id: 'col-name', source: 'attribute', propertyName: 'Name', label: 'Name' }],
+    };
+    const plainResult = await executeNativeList(plainFilteredList, { pairs: plainPairs });
+    assert.equal(plainResult.rows.length, ROW_COUNT, 'plain >20,000-row list completes with all 25,000 rows even if a move occurs mid-run');
   });
 });

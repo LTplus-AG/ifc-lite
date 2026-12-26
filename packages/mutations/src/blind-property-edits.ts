@@ -99,21 +99,34 @@ export function refuseBlindEdits(
     ? liveJournal(historyForEntity(ctx.mutationHistory, entityId), ctx.detachedSets)
       .filter(row => !row.undone && propertyOperations.has(row.type))
     : [];
-  // Check rows written with skipHistory too. A recorded set creation only
-  // accounts for its own members, never a subsequent unrecorded write.
+  // A skipHistory write must match a live member, not a key from a
+  // deleted or replaced set. A DELETE never authorizes a later SET.
   if (predefinedSet.size) {
-    const recorded = new Set<string>();
+    const recorded = new Map<string, Map<string, 'SET' | 'DELETE'>>();
     for (const row of live) {
       const name = row.psetName;
       if (name === undefined || !predefinedSet.has(name)) continue;
-      if (row.propName !== undefined) recorded.add(overlayRowKey(entityId, name, row.propName));
-      if (row.setOverlay?.after.kind === 'property') {
-        for (const [member] of ownRows(row.setOverlay.after)) recorded.add(overlayRowKey(entityId, name, member));
+      if (row.type === 'CREATE_PROPERTY_SET' || row.type === 'DELETE_PROPERTY_SET') {
+        const members = new Map<string, 'SET' | 'DELETE'>();
+        recorded.set(name, members);
+        const after = row.setOverlay?.after;
+        if (after?.kind !== 'property') continue;
+        // A replacement can retain older overlay rows until a reader connects.
+        // Only its own properties belong to the new ordinary set.
+        if (after.created) for (const property of after.created.properties) members.set(property.name, 'SET');
+        for (const [member, edit] of ownRows(after)) {
+          if (!after.created || edit.operation === 'DELETE') members.set(member, edit.operation);
+        }
+      } else if (row.propName !== undefined) {
+        const members = recorded.get(name) ?? new Map<string, 'SET' | 'DELETE'>();
+        members.set(row.propName, row.type === 'DELETE_PROPERTY' ? 'DELETE' : 'SET');
+        recorded.set(name, members);
       }
     }
     for (const key of ctx.propertyKeysByEntity.get(entityId) ?? []) {
-      const name = ctx.propertyTargets.get(key)?.[0];
-      if (name !== undefined && predefinedSet.has(name) && !ordinaryNames.has(name) && !recorded.has(key)) refusePredefined(entityId, name);
+      const target = ctx.propertyTargets.get(key);
+      if (!target || !predefinedSet.has(target[0]) || ordinaryNames.has(target[0])) continue;
+      if (recorded.get(target[0])?.get(target[1]) !== ctx.propertyMutations.get(key)?.operation) refusePredefined(entityId, target[0]);
     }
   }
 
@@ -249,9 +262,12 @@ function refuseBlindJournalConflicts(
     if (name === undefined) continue;
     if (predefinedSet.has(name)) {
       const members = beside.get(name);
+      const explicit = row.besidePredefined && (row.type === 'CREATE_PROPERTY_SET' || row.type === 'DELETE_PROPERTY_SET');
+      // A connected reader already checked a new member against the predefined record.
+      if (members && !row.blind && row.type === 'CREATE_PROPERTY' && row.propName !== undefined) members.add(row.propName);
       const owned = row.propName !== undefined && members?.has(row.propName);
-      if (isBlind && !row.besidePredefined && !owned && !attachedBase(name).length) refusePredefined(entityId, name);
-      if (row.type === 'CREATE_PROPERTY_SET' && row.besidePredefined && row.setOverlay?.after.kind === 'property') {
+      if (isBlind && !explicit && !owned && !attachedBase(name).length) refusePredefined(entityId, name);
+      if (row.type === 'CREATE_PROPERTY_SET' && explicit && row.setOverlay?.after.kind === 'property') {
         beside.set(name, new Set(row.setOverlay.after.created?.properties.map(property => property.name)));
       } else if (row.type === 'DELETE_PROPERTY_SET') beside.delete(name);
       else if (row.type === 'DELETE_PROPERTY' && row.propName !== undefined) members?.delete(row.propName);

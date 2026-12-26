@@ -59,6 +59,22 @@ describe('mixed edits before properties and quantities load (#14977)', () => {
         v.setOnDemandExtractor(base);
         v.setPredefinedSetNames(() => ['Lining']);
       };
+      it.each(['add', 're-add', 'empty'] as const)(`#${id} visible=${visible} reader allowed %s before restore`, action => {
+        const original = new MutablePropertyView(null, 'm');
+        attach(original);
+        const initial = action === 'empty' ? [] : [{ name: 'B', value: 'b' }];
+        original.createPropertySet(id, 'Lining', initial, true);
+        original.setProperty(id, 'Lining', 'C', 'c');
+        if (action === 're-add') {
+          original.deleteProperty(id, 'Lining', 'C');
+          original.setProperty(id, 'Lining', 'C', 'new');
+        }
+        const view = reopen(original);
+        expect(() => view.refuseBlindEdits(id, base(), ['Lining'])).not.toThrow();
+        const sets = view.getForEntity(id, base);
+        expect(sets.filter(s => s.predefined)).toEqual(base());
+        expect(sets.find(s => !s.predefined)?.properties).toMatchObject([...initial, { name: 'C', value: action === 're-add' ? 'new' : 'c' }]);
+      });
       for (const change of ['keep', 'delete set', 'replace set', 'delete member'] as const) {
         for (const late of [false, true]) {
           it(`#${id} visible=${visible} ${change} before an unrecorded LiningDepth write (late=${late})`, () => {

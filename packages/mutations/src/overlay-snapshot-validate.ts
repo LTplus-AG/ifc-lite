@@ -110,7 +110,10 @@ function journal(value: unknown): void {
     optionalText(row.psetName); optionalText(row.propName);
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
-    if (row.besidePredefined !== undefined && row.besidePredefined !== true) throw new TypeError('Invalid snapshot predefined set mark.');
+    if (row.besidePredefined !== undefined && (row.besidePredefined !== true
+      || (row.type !== 'CREATE_PROPERTY_SET' && row.type !== 'DELETE_PROPERTY_SET'))) {
+      throw new TypeError('Invalid snapshot predefined set mark.');
+    }
     if (row.blind !== undefined && row.blind !== true) throw new TypeError('Invalid snapshot journal blind mark.');
     if (row.oldFromFile !== undefined && row.oldFromFile !== true) throw new TypeError('Invalid snapshot journal file mark.');
     if (row.oldDeleted !== undefined && row.oldDeleted !== true) throw new TypeError('Invalid snapshot journal deletion mark.');

@@ -50,12 +50,13 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   }
   // A readerless view sees only its own writes. Project them over the saved
   // members before deciding that a deletion emptied the entire set (#14977).
-  const sourceProperties = view.getForEntity(source, view.hasPropertyBase?.() === false
-    ? () => savedProperties.map(set => ({
+  const propertiesOf = (id: number) => view.getForEntity(id, view.hasPropertyBase?.() === false
+    ? base => (id === source ? savedProperties : extractPropertiesOnDemand(store, base, view, id)).map(set => ({
       ...set, globalId: set.globalId ?? '',
       // A detach follows the native record even when its GlobalId changes.
       ...('expressId' in set && { expressId: set.expressId }),
     })) : undefined);
+  const sourceProperties = propertiesOf(source);
   const sourceQuantities = view.getQuantitiesForEntity(source, view.hasQuantityBase?.() === false ? () => savedQuantities : undefined);
   const properties = namedMembers(sourceProperties.filter(set => !set.predefined && propertyNames.has(set.name)), set => set.properties)
     .map(set => ({ ...set, members: set.members.map(property => ({ ...property, value: unroundedPropertyValue(store, view, source, set.name, property) })) }));
@@ -70,14 +71,14 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   writesByEditor.set(editor, total);
   const units = copiedUnits(store, view, source);
   for (const target of targets) {
-    const targetSets = view.getForEntity(target), existingProperties = new Set(targetSets.map(set => set.name));
+    const targetSets = propertiesOf(target), existingProperties = new Set(targetSets.map(set => set.name));
     // The inputs of a parametric object are read-only: such a target keeps its own, whatever the source changed in a set of that name.
     const inputs = targetSets.some(set => set.globalId === PARAMETER_VALUES_SET) ? PARAMETER_VALUES_SET : undefined;
     const existingQuantities = new Set(view.getQuantitiesForEntity(target).map(set => set.name));
     for (const set of properties) {
       if (set.name === inputs) continue;
       if (existingProperties.has(set.name)) {
-        carrySharedPropertyEdits(view, source, target, set);
+        if (readsSameSet(set.name, sourceProperties, targetSets)) carrySharedPropertyEdits(view, source, target, set);
         continue;
       }
       const propertyUnits = new Map(set.members.map(property => [property, units.property(property)] as const));
@@ -147,14 +148,17 @@ function readsSameSet(name: string, source: readonly { name: string; globalId?: 
  * export writes the target its own set, with every unedited member as saved. */
 function carrySharedPropertyEdits(view: MutablePropertyView, source: number, target: number, set: { name: string; members: Parameters<MutablePropertyView['createPropertySet']>[2] }): void {
   const edits = view.getPropertyMutationsForSet(source, set.name);
-  if (!edits.length || view.getPropertyMutationsForSet(target, set.name).length > 0
-    || !readsSameSet(set.name, view.getForEntity(source), view.getForEntity(target))) return;
-  // The target may also share a predefined set of this name. The edits only touch
-  // the ordinary one, so the set is not refused as a whole.
-  const mutation = view.createPropertySet(target, set.name, set.members, true);
+  if (!edits.length || view.getPropertyMutationsForSet(target, set.name).length > 0) return;
+  // With no reader a later copy discovers SETs through the session's created
+  // set. Keep only those members there. The rest retain their IFC records.
+  const written = view.hasPropertyBase?.() === false
+    ? new Set(edits.filter(([, edit]) => edit.operation === 'SET').map(([name]) => name)) : undefined;
+  const members = written ? set.members.filter(member => written.has(member.name)) : set.members;
+  // Only the ordinary set is edited if a predefined one shares its name.
+  const mutation = view.createPropertySet(target, set.name, members, true);
   const after = mutation.setOverlay?.after;
   if (after?.kind !== 'property') throw new Error('Property set creation must journal its set overlay');
-  after.created = null;
+  if (!written || !members.length) after.created = null;
   after.entries = edits.map(([name, edit]) => [propertyKey(target, set.name, name), { ...edit }]);
   view.restoreSetOverlay(after);
 }

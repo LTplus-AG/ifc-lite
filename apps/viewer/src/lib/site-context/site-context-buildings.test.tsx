@@ -157,7 +157,7 @@ test('worldwide context can hide a duplicate building without restoring other hi
   useViewerStore.setState(fixtureModels(anchor, buildings));
   state.registerSiteContextModel(buildings.id, {
     kind: 'buildings', attribution: layer.attribution, issues: layer.issues, complete: true, origin: DOC.origin,
-    worldwideAnchor: { modelId: anchor.id, declaration: 'placement', radius: 100, approximate: true },
+    worldwideAnchor: { modelId: anchor.id, declaration: 'placement', radius: 100, bounds: [2.36, 48.85, 2.37, 48.86], approximate: true },
   });
   const current = useViewerStore.getState();
   assert.equal(readPushPullTarget(current, buildings.id, 1), null);
@@ -233,7 +233,7 @@ test('worldwide context building hide/restore also supports IfcBuildingElementPr
   useViewerStore.setState(fixtureModels(anchor, buildings));
   state.registerSiteContextModel(buildings.id, {
     kind: 'buildings', attribution: layer.attribution, issues: layer.issues, complete: true, origin: DOC.origin,
-    worldwideAnchor: { modelId: anchor.id, declaration: 'placement', radius: 100, approximate: true },
+    worldwideAnchor: { modelId: anchor.id, declaration: 'placement', radius: 100, bounds: [2.36, 48.85, 2.37, 48.86], approximate: true },
   });
   const targetGlobal = state.toGlobalId(buildings.id, 1);
   for (const mesh of geometryResult.meshes) mesh.expressId = state.toGlobalId(buildings.id, mesh.expressId);
@@ -295,7 +295,7 @@ test('hiding one part of a split context building hides the whole building and c
   const state = useViewerStore.getState();
   state.registerSiteContextModel(buildings.id, {
     kind: 'buildings', attribution: layer.attribution, issues: layer.issues, complete: true, origin: DOC.origin,
-    worldwideAnchor: { modelId: 'project', declaration: 'placement', radius: 100, approximate: true },
+    worldwideAnchor: { modelId: 'project', declaration: 'placement', radius: 100, bounds: [2.36, 48.85, 2.37, 48.86], approximate: true },
   });
   const ids = (...local: number[]) => new Set(local.map(id => state.toGlobalId(buildings.id, id)));
   applyInitialHiddenState(buildings.id, [3]);

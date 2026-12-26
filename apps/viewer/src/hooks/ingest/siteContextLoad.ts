@@ -341,6 +341,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       ...(heightAssumed ? { heightAssumed } : {}),
       ...(subject ? { hiddenSubject: subject } : {}),
       ...(options.arrival?.worldwideAnchor ? { worldwideAnchor: options.arrival.worldwideAnchor } : {}),
+      ...(options.arrival?.fetchedArea ? { fetchedArea: options.arrival.fetchedArea } : {}),
     });
     // The model's own building, as swissBUILDINGS3D has it, would stand where
     // the model stands: it starts hidden through the ordinary per-entity hide

@@ -101,6 +101,8 @@ export interface WorldwideAnchor {
   modelId: string;
   declaration: string;
   radius: SiteContextRadius;
+  /** The WGS84 box the layer was asked for: [west, south, east, north]. It moves with the model, also where the georeference stays. */
+  bounds: readonly [number, number, number, number];
   /** The approximate worldwide source, rather than a measured one. */
   approximate: boolean;
   /** Set when the planned source failed and this one was loaded instead. */
@@ -138,6 +140,8 @@ export interface SiteContextModelInfo {
   legacySwiss?: boolean;
   /** Retire a live-derived layer when its project's declared location changes. */
   worldwideAnchor?: WorldwideAnchor;
+  /** Panel-loaded Swiss layers: the position and area they were fetched for (see site-context-fetch.ts). */
+  fetchedArea?: string;
 }
 
 /** What the Swiss section offers to load, kept here for the same reason as `WorldwideContextChoice`. */

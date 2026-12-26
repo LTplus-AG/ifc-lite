@@ -17,6 +17,8 @@ import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { encodeContextSnapshotGlb, encodeSiteContextGlb, type ContextSnapshot, type SiteContextDocument } from '@ifc-lite/site-context';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel } from '@/test/store-fixture';
+import { resolve } from '@/i18n/registry';
+import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { __setSiteContextWorkerFactoryForTest, type SiteContextWorkerLike } from '@/lib/site-context/site-context-client';
 import type { SiteContextWorkerRequest, SiteContextWorkerResponse } from '@/lib/site-context/site-context-job';
 import { loadSiteContext } from '@/lib/site-context/site-context-fetch';
@@ -29,7 +31,7 @@ import { clearSceneSupersedingReplays } from '@/components/viewer/geometry-rebui
 
 const initial = useViewerStore.getState();
 
-function terrainGlb(kind: 'terrain' | 'parcel' = 'terrain'): Uint8Array {
+function terrainGlb(kind: 'terrain' | 'parcel' = 'terrain', complete = true): Uint8Array {
   const doc: SiteContextDocument = {
     crs: 'EPSG:2056', verticalCrs: 'EPSG:5728', origin: [2_600_000, 1_200_000, 500],
     layers: [{
@@ -39,7 +41,7 @@ function terrainGlb(kind: 'terrain' | 'parcel' = 'terrain'): Uint8Array {
         mesh: { positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]) },
         attributes: { PredefinedType: 'TERRAIN' }, provenance: {},
       }],
-      attribution: [], issues: [], complete: true,
+      attribution: [], issues: [], complete,
     }],
   };
   return encodeSiteContextGlb(doc);
@@ -93,14 +95,14 @@ afterEach(() => {
 
 let next = 0;
 /** The panel: the real fetch orchestrator, its addModel the real shared loader. */
-async function loadFromPanel(kind: 'terrain' | 'parcel' = 'terrain', anchorModelId = 'anchor'): Promise<string> {
+async function loadFromPanel(kind: 'terrain' | 'parcel' = 'terrain', anchorModelId = 'anchor', { gap = '', east = 2_600_000 } = {}): Promise<string> {
   const run = loadSiteContext({
-    anchorModelId, centre: { x: 2_600_000, y: 1_200_000 }, radius: 100, categories: [kind], imagery: false,
-    addModel: (_file, { name, siteContextArrival }) => load(`panel-${++next}`, terrainGlb(kind), { siteContextArrival }).then((id) => { if (id) useViewerStore.getState().updateModel(id, { name }); return id; }),
+    anchorModelId, centre: { x: east, y: 1_200_000 }, radius: 100, categories: [kind], imagery: false,
+    addModel: (_file, { name, siteContextArrival }) => load(`panel-${++next}`, terrainGlb(kind, !gap), { siteContextArrival }).then((id) => { if (id) useViewerStore.getState().updateModel(id, { name }); return id; }),
     removeModel: (id) => useViewerStore.getState().removeModel(id),
   });
   expectSceneMatchesCategories();
-  worker.send({ type: 'category', kind, bytes: terrainGlb(kind), hasGeometry: true, complete: true, attribution: [], issues: [] } as Omit<SiteContextWorkerResponse, 'id'>);
+  worker.send({ type: 'category', kind, bytes: terrainGlb(kind), hasGeometry: true, complete: !gap, attribution: [], issues: gap ? [{ code: 'gap', severity: 'warning', message: gap }] : [] } as Omit<SiteContextWorkerResponse, 'id'>);
   worker.send({ type: 'complete', stats: { requests: 1, bytes: 1, cacheHits: 0 } } as Omit<SiteContextWorkerResponse, 'id'>);
   await run;
   expectSceneMatchesCategories();
@@ -155,6 +157,30 @@ test('panel terrain loaded twice: the second replaces the first, new one in befo
   assert.deepEqual(terrains(), [second]);
   assert.equal(secondWasIn, true);
   assert.equal(category()?.modelId, second);
+});
+
+test('complete Swiss terrain stays when a reload of the same area comes back incomplete (#15385)', async () => {
+  const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 12, z: 20 } };
+  const coordinateInfo = { shiftedBounds: box, originalBounds: box, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false };
+  const anchor: FederatedModel = {
+    ...fixtureModel('anchor'), geometryResult: { meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo },
+    spatialReference: spatialReferenceFromIfc({
+      coordinateInfo, lengthUnitScale: 1, projectedCRS: { id: 3, name: 'EPSG:2056', mapUnitScale: 1 },
+      mapConversion: { id: 1, sourceCRS: 2, targetCRS: 3, eastings: 2_600_000, northings: 1_200_000, orthogonalHeight: 500, xAxisAbscissa: 1, xAxisOrdinate: 0, scale: 1 },
+    }),
+  };
+  useViewerStore.setState({ models: new Map([['anchor', anchor]]) });
+  const whole = await loadFromPanel();
+  assert.equal(await loadFromPanel('terrain', 'anchor', { gap: 'tile 3 answered 503' }), whole);
+  assert.deepEqual(inScene(), ['anchor', whole]);
+  assert.deepEqual([category()?.status, category()?.modelId], ['error', whole]);
+  assert.deepEqual(category()?.issues.map(issue => issue.message), [resolve('featureRefusal.site.completeKept'), 'tile 3 answered 503']);
+
+  // Another place is another area: there, part of the terrain is better than the old one.
+  const elsewhere = await loadFromPanel('terrain', 'anchor', { gap: 'tile 3 answered 503', east: 2_600_050 });
+  assert.notEqual(elsewhere, whole);
+  assert.deepEqual(terrains(), [elsewhere]);
+  assert.equal(category()?.status, 'partial');
 });
 
 test('only the arriving kind is replaced: a loaded parcel stays when terrain arrives', async () => {

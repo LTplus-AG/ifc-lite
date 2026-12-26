@@ -18,8 +18,9 @@ export function worldwideAnchorDeclaration(modelId: string): string | null {
 }
 
 /** Whether a loaded layer is a detailed one that covers this area. It then stays while its source cannot be reached. */
-export function isKeptLayer(layer: WorldwideAnchor | undefined, modelId: string, declaration: string | null, radius: number): boolean {
-  return layer !== undefined && !layer.approximate && layer.modelId === modelId && layer.declaration === declaration && layer.radius >= radius;
+export function isKeptLayer(layer: WorldwideAnchor | undefined, modelId: string, declaration: string | null, area: WorldwideAnchor['bounds']): boolean {
+  return layer !== undefined && !layer.approximate && layer.modelId === modelId && layer.declaration === declaration
+    && layer.bounds[0] <= area[0] && layer.bounds[1] <= area[1] && layer.bounds[2] >= area[2] && layer.bounds[3] >= area[3];
 }
 
 let watching = false;

@@ -24,6 +24,7 @@ import { resolve } from '@/i18n/registry';
 import { installWasmVersionSkewRecovery } from '@/lib/wasm-version-skew';
 import { installChunkVersionSkewRecovery } from '@/lib/chunk-version-skew';
 import { loadWorldwideContext } from '@/lib/site-context/worldwide-context-load';
+import { worldwideAnchorDeclaration } from '@/lib/site-context/worldwide-context-lifetime';
 import { clearWorldwideContextPlanCache, getWorldwideContextPlanSnapshot } from '@/lib/site-context/worldwide-context-plan';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.lazy';
@@ -108,7 +109,7 @@ class Loader {
   /** What every source remarks about its own data. */
   issues: SiteContextIssue[] = [];
   /** What the next buildings lack: they arrive incomplete. */
-  gap: string | null = null;
+  gaps: string[] = [];
   /** The credit of every loaded layer, in place of a made-up one. */
   credit: { datasetId: string; text: string } | null = null;
   private readonly downloads = new Map<Kind, Deferred<void>>();
@@ -135,12 +136,11 @@ class Loader {
         options.onError?.(failure.message);
         return null;
       }
-      const gap = kind === 'buildings' ? this.gap : null;
-      if (gap) this.gap = null;
-      const issues: SiteContextIssue[] = gap ? [{ code: 'gap', severity: 'warning', message: gap }, ...this.issues] : this.issues;
-      if (gap && options.siteContextArrival?.onIncompleteLayer?.(issues)) return null;
+      const gaps = kind === 'buildings' ? this.gaps.splice(0) : [];
+      const issues: SiteContextIssue[] = [...gaps.map(message => ({ code: 'gap', severity: 'warning' as const, message })), ...this.issues];
+      if (gaps.length && options.siteContextArrival?.onIncompleteLayer?.(issues)) return null;
       arriveInScene(id, kind, options.siteContextArrival, issues,
-        [{ ...this.credit ?? { datasetId: source.provider, text: `Loaded from ${source.provider}` }, licence: 'Test', termsUrl: 'https://example.com/', restrictions: [], termsVerifiedOn: null }], !gap);
+        [{ ...this.credit ?? { datasetId: source.provider, text: `Loaded from ${source.provider}` }, licence: 'Test', termsUrl: 'https://example.com/', restrictions: [], termsVerifiedOn: null }], !gaps.length);
       this.arrived.push(id);
       await this.next(this.arrivals, kind)?.promise;
       return id;
@@ -448,22 +448,41 @@ test('a complete measured layer is not replaced by an incomplete load of the sam
   const { root, loader } = await openReady(await projectAt(PARIS));
   await choose(root, 200);
   await loadAll(root);
-  loader.gap = 'HTTP 503 on page 3';
+  loader.gaps = ['HTTP 503 on page 3', '4 buildings have no detailed geometry'];
   await loadAll(root);
   assert.deepEqual(loader.calls.map(call => call.provider), Array(4).fill('ign-france'), 'the approximate source is not asked');
   assert.deepEqual(scene().sort(), ['buildings-2', 'project', 'terrain-3']);
-  assert.match(issuesListed(root).at(-1)?.join(' ') ?? '', /complete detailed layer already loaded stays.*HTTP 503 on page 3|HTTP 503 on page 3.*complete detailed layer already loaded stays/);
+  assert.deepEqual(issuesListed(root).at(-1), [resolve('featureRefusal.site.completeKept'), 'HTTP 503 on page 3', '4 buildings have no detailed geometry']);
   expectSceneMatchesCategories();
 
   // A wider area is not covered by the layer in the scene: part of it is better than nothing.
   await choose(root, 300);
-  loader.gap = 'HTTP 503 on page 4';
+  loader.gaps = ['HTTP 503 on page 4'];
   await loadAll(root);
   assert.deepEqual(scene().sort(), ['buildings-6', 'project', 'terrain-5']);
   // An incomplete layer has nothing to protect: the next load replaces it, complete or not.
-  loader.gap = 'HTTP 503 on page 5';
+  loader.gaps = ['HTTP 503 on page 5'];
   await loadAll(root);
   assert.deepEqual(scene().sort(), ['buildings-8', 'project', 'terrain-7']);
+  expectSceneMatchesCategories();
+});
+
+test('a layer is not kept for a model that moved to another place under the same georeference (#15385)', async () => {
+  const project = await projectAt(PARIS);
+  const { root, loader } = await openReady(project);
+  await loadAll(root);
+  const declared = worldwideAnchorDeclaration('project');
+  // As after turning the model around a far pivot: only its geometry is somewhere else.
+  const box = { min: { x: 800, y: 0, z: 0 }, max: { x: 820, y: 12, z: 20 } };
+  await act(() => state().updateModel('project', {
+    geometryResult: { ...project.geometryResult!, coordinateInfo: { ...COORDINATES, shiftedBounds: box, originalBounds: box } },
+  }));
+  await waitFor(() => canLoad(root), 'the new place is planned');
+  assert.equal(worldwideAnchorDeclaration('project'), declared);
+  assert.ok(root.textContent?.includes(next('siteContext.source.buildingsMeasured')), 'the panel offers the source for the new place');
+  loader.gaps = ['HTTP 503 on page 3'];
+  await loadAll(root);
+  assert.deepEqual(scene().sort(), ['buildings-4', 'project', 'terrain-3']);
   expectSceneMatchesCategories();
 });
 

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { FOOTPRINT_PREVIEW_ADAPTER_ID } from '@ifc-lite/site-context';
+import { FOOTPRINT_PREVIEW_ADAPTER_ID, type SiteContextIssue } from '@ifc-lite/site-context';
 import { resolve as translate } from '@/i18n/registry';
 import { readStreetscapePlan } from '@/hooks/ingest/streetscapeContextClient';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
@@ -76,9 +76,11 @@ export async function loadWorldwideContext(
         message: layer.kind === 'terrain' ? 'Loading terrain…' : 'Loading buildings…',
       });
       const failures: Refusal[] = [];
+      /** What an incomplete layer lacked that was left out for the loaded one. */
+      let declinedGaps: readonly SiteContextIssue[] = [];
       // A measured layer that covers this area stays: a source that is down now is no reason to draw it less exactly.
       const loadedLayer = () => store().siteContextModels.get(store().siteContextCategories[layer.kind]?.modelId ?? '');
-      const keepsLayer = () => isKeptLayer(loadedLayer()?.worldwideAnchor, modelId, declaration, radius);
+      const keepsLayer = () => isKeptLayer(loadedLayer()?.worldwideAnchor, modelId, declaration, plan.bounds);
       if (layer.approximatePreview && keepsLayer()) failures.push(featureRefusal('site.detailedKept'));
       else for (const choice of layer.fallback ? [layer, layer.fallback] : [layer]) {
         let failure: Refusal | null = null;
@@ -91,11 +93,11 @@ export async function loadWorldwideContext(
           const added = await addModel(file, {
             siteContextArrival: {
               run, anchorModelId: modelId, isCurrent, wholeCategory: true,
-              worldwideAnchor: { modelId, declaration, radius, approximate: choice.approximatePreview === true, ...(failures.length ? { standsIn: true } : {}) },
+              worldwideAnchor: { modelId, declaration, radius, bounds: plan.bounds, approximate: choice.approximatePreview === true, ...(failures.length ? { standsIn: true } : {}) },
               // A source that stops partway is no reason to replace a complete layer by a part of it.
               onIncompleteLayer: gaps => {
                 if (!isCurrent() || !loadedLayer()?.complete || !keepsLayer()) return false;
-                if (gaps[0]) failures.push({ reason: gaps[0].message });
+                declinedGaps = gaps;
                 failure = featureRefusal('site.completeKept');
                 return true;
               },
@@ -194,7 +196,7 @@ export async function loadWorldwideContext(
         if (keepsLayer()) break;
       }
       if (isCurrent()) store().setSiteContextCategory(run, layer.kind, {
-        status: 'error', issues: [viewerIssue('site-context-load-failed', 'error', ...failures),
+        status: 'error', issues: [viewerIssue('site-context-load-failed', 'error', ...failures), ...declinedGaps,
           // The layer that stays in the scene keeps its known gaps.
           ...loadedLayer()?.issues ?? []],
       });

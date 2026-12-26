@@ -529,7 +529,7 @@ test('real IFC with no vertical datum offers approximate visual-only preview fir
       issues: [{ code: 'context-heights-approximate', severity: 'warning', message: 'Approximate terrain' }],
       complete: true,
       origin: [653_210, 6_862_010, 35],
-      worldwideAnchor: { modelId: parisNoDatum.id, declaration: oldDeclaration, radius: 100, approximate: true },
+      worldwideAnchor: { modelId: parisNoDatum.id, declaration: oldDeclaration, radius: 100, bounds: [2.36, 48.85, 2.37, 48.86], approximate: true },
     }]]),
   });
   watchWorldwideContextPlacement();

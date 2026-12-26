@@ -33,6 +33,7 @@ export function arriveInScene(modelId: string, kind: SiteContextLayerKind, arriv
   useViewerStore.getState().registerSiteContextModel(modelId, {
     kind, attribution, issues, complete, origin: [0, 0, 0],
     ...(arrival?.worldwideAnchor ? { worldwideAnchor: arrival.worldwideAnchor } : {}),
+    ...(arrival?.fetchedArea ? { fetchedArea: arrival.fetchedArea } : {}),
   });
   adoptSiteContextModel(modelId, { kind, complete, issues, attribution }, arrival);
 }

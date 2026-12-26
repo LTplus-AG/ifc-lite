@@ -39,6 +39,10 @@ import type { StepCoordinateNormalizationOptions, StepGeoreferencingOptions } fr
 import type { TypeQuantitySource } from './step-type-owned-quantities.js'; import type { KeptSetGlobalIdOptions, SourceMembers, SourceSetIds } from './step-pset-copy-on-write.js';
 import type { SourceSetText } from './step-property-set-source-text.js'; import type { QuantityEdits, QuantitySetMember } from './step-quantity-set-sources.js';
 
+import type { StepExportProgress } from './step-export-progress.js';
+
+export type { StepExportProgress } from './step-export-progress.js';
+
 export interface StepExportOptions extends StepCoordinateNormalizationOptions, StepGeoreferencingOptions, KeptSetGlobalIdOptions {
   /** IFC schema version for the output file (any version, will convert if needed) */
   schema: StepTargetIdentifier;
@@ -134,20 +138,6 @@ export interface StepExportOptions extends StepCoordinateNormalizationOptions, S
 
   /** Progress callback for async export */
   onProgress?: (progress: StepExportProgress) => void;
-}
-
-/**
- * Progress information during STEP export
- */
-export interface StepExportProgress {
-  /** Current phase of export */
-  phase: 'preparing' | 'entities' | 'assembling';
-  /** Progress 0-1 */
-  percent: number;
-  /** Number of entities processed so far */
-  entitiesProcessed: number;
-  /** Total entities to process */
-  entitiesTotal: number;
 }
 
 /**
@@ -367,6 +357,8 @@ export interface ExportPass {
   readonly rewrittenEntityLines: Map<number, string>;
   readonly overlayTypeOwnedPsets: Map<number, IfcAttributeValue>;
   readonly skipPropertySetIds: Set<number>;
+  readonly sourceMembersOfWithheldSets: Set<number>;
+  readonly membersRetainedForOmittedOwners: Set<number>;
   readonly skipRelationshipIds: Set<number>;
   readonly relationSplits: Map<number, RelationSplit>; readonly anchoredQuantityRels: { readonly positions: Map<number, { before: number; after: number }>; readonly pending: Array<{ anchorRelId: number; index: number; before: boolean }> }; // shared rel splits (#5794, #14583) and same-name quantity rel order (#15056)
   readonly newGeorefLines: string[];

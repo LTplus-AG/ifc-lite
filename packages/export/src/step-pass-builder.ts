@@ -330,6 +330,8 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
 
     // Track property set IDs and relationship IDs to skip
     skipPropertySetIds: new Set<number>(),
+    sourceMembersOfWithheldSets: new Set<number>(),
+    membersRetainedForOmittedOwners: new Set<number>(),
     skipRelationshipIds: new Set<number>(),
     relationSplits: new Map(),
     anchoredQuantityRels: { positions: new Map(), pending: [] },

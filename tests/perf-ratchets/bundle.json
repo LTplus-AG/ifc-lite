@@ -7,15 +7,15 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of packages/wasm/pkg/ifc-lite_bg.wasm, the single-thread engine bundle; its brotli size is reported, not gated",
-      "ceiling": 5354646,
+      "ceiling": 5059962,
       "headroom": 0.01,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:30:34.323Z"
+        "commit": "438fefbe73ab9063d466ec246ee4bb42ee371cbb",
+        "measuredAt": "2026-12-26T09:24:55.820Z"
       }
     },
     {
@@ -38,14 +38,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "summed raw size of every JS file dist/index.html loads eagerly: the module <script src> plus <link rel=modulepreload>",
-      "ceiling": 5370812,
+      "ceiling": 3782028,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:30:34.323Z"
+        "commit": "438fefbe73ab9063d466ec246ee4bb42ee371cbb",
+        "measuredAt": "2026-12-26T09:24:55.820Z"
       }
     },
     {
@@ -53,14 +53,14 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "raw size of apps/viewer/dist/assets/parser.worker-*.js, the parser worker's own chunk (chunks it imports on demand are not counted)",
-      "ceiling": 1357807,
+      "ceiling": 1350865,
       "tolerance": {
         "kind": "relative",
         "value": 0.001
       },
       "provenance": {
-        "commit": "cbfe45be89e98e43999725e90d5267a32cb94abd",
-        "measuredAt": "2026-12-15T22:30:34.323Z"
+        "commit": "438fefbe73ab9063d466ec246ee4bb42ee371cbb",
+        "measuredAt": "2026-12-26T09:24:55.820Z"
       }
     }
   ]

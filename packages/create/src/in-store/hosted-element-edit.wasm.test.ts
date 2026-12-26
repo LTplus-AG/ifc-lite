@@ -196,3 +196,19 @@ describe('hosted occurrence real WASM oracle (#6232)', () => {
     }
   });
 });
+
+it.skipIf(!existsSync(WASM) || !existsSync(WASM_JS))('cuts the exported mesh by the opening width even just off axis (#15254)', async () => {
+  const { meshWallSession, prismMesh } = await import('./mesh-wall-fixture.oracle.js');
+  const { addHostedElementInStore } = await import('./hosted-element.js');
+  const { StepExporter } = await import('@ifc-lite/export');
+  for (const degrees of [0, .3, 44.99, 45, 89.97, 90, 179.6, 271, 359]) {
+    const a = degrees * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const xy = (x: number, y: number): [number, number] => [x * c - y * s, x * s + y * c];
+    const ring = [xy(0, 0), xy(6, 0), xy(6, .2), xy(0, .2)];
+    const { store, editor, view } = await meshWallSession('tri', prismMesh(ring, 0, 3, 'tri'));
+    addHostedElementInStore(store, editor, 1222, { kind: 'door', params: { Offset: 3, Width: .9, Height: 2 } });
+    const step = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const { volumes } = await meshes(new TextDecoder().decode(step.content));
+    expect(volumes.get(1222), String(degrees)).toBeCloseTo((6 * 3 - .9 * 2) * .2, 4);
+  }
+});

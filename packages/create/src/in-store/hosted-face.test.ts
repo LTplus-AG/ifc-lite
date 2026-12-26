@@ -76,3 +76,28 @@ it('keeps adjacent diagonal cuts separate and resizes in the opening frame (#152
   expect(bounds.max[1] - bounds.min[1]).toBeCloseTo(2.1, 7);
   expect(bounds.max[2] - bounds.min[2]).toBeCloseTo(.4, 7);
 });
+
+it('a window slides around a curve and keeps its new tangent under a rotated copy (#15254)', async () => {
+  const { copyBatchInStore } = await import('./copy-batch.js');
+  const arc = (r: number) => Array.from({ length: 61 }, (_, i): Point => {
+    const a = i * Math.PI / 90;
+    return [r * Math.cos(a), r * Math.sin(a)];
+  });
+  const ring = [...arc(5), ...arc(4.8).reverse()];
+  const { store, editor, view } = await meshWallSession('poly', prismMesh(ring, 0, 3, 'poly'));
+  const placed = addHostedElementInStore(store, editor, WALL, { kind: 'window', params: {
+    Width: .9, Height: 1.2, Sill: .9, Offset: 0, WallFace: { point: arc(5)[15] },
+  } });
+  const moved = editHostedElementInStore(store, editor, placed.expressId, { WallFace: { point: arc(5)[30] } });
+  const [copy] = copyBatchInStore(store, editor, [WALL], [{ turn: .37, offset: [10, 0, 0] }]);
+  const reader = new AnchorEntityReader(store, view);
+  const placement = (id: number) => refId(reader.entity(id)!.attributes[5])!;
+  for (const [host, id] of [[WALL, moved.openingId], [copy.copyId, copy.openingIds[0]]]) {
+    expect(readHostedFill(store, id, view)?.hostId).toBe(host);
+    const frame = placementInAncestor(reader, placement(id), placement(host))!;
+    expect(frame.x[0]).toBeCloseTo(Math.sqrt(3) / 2, 7);
+    expect(frame.x[1]).toBeCloseTo(-.5, 7);
+    expect(frame.o[2]).toBeCloseTo(.9, 7);
+    expect(Math.hypot(frame.o[0], frame.o[1])).toBeCloseTo(5.05, 6);
+  }
+});

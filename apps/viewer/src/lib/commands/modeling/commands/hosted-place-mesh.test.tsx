@@ -340,6 +340,14 @@ describe('mesh wall host selection and door placement (#15254)', () => {
     const handle = slideHandlePoint(readHostedSlide(s(), MODEL_ID, doors()[0].expressId)!);
     near(handle[0], 3.1 - .12 * Math.SQRT1_2, 'door centred on the diagonal wall');
     near(handle[1], WALL_Y + 3.1 + .12 * Math.SQRT1_2, 'door centred on the diagonal wall');
+    const id = doors()[0].expressId;
+    act(() => { s().undo(MODEL_ID); });
+    assert.equal(doors().length, 0);
+    act(() => { s().redo(MODEL_ID); });
+    assert.equal(doors()[0].expressId, id);
+    const restored = readHostedSlide(s(), MODEL_ID, id)!;
+    assert.equal(restored.host.expressId, WALL);
+    assert.deepEqual(slideHandlePoint(restored), handle);
     s().exitModelWorkspace();
 
     const { step: step30 } = replaceWallBodyWithMesh(FZK, 18676, 'tri', prismSpec(rotate(plain, 30), 2.5, 'tri'));

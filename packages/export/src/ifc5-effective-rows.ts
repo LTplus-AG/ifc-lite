@@ -10,7 +10,7 @@ import {
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { asMetadataReadView } from './step-overlay-property-base.js';
-import { composeIfcxStore } from './ifc5-ifcx-compose.js';
+import { composeIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
 import {
   createdRawRecord, createdText, ifc5EntityRows, namedEditString, positionalEditString, schemaSlots,
 } from './ifc5-entity-rows.js';
@@ -201,7 +201,7 @@ export function createIfc5RootAttributeReader(
 ): Ifc5RootAttributeReader {
   const activeView = applyMutations ? mutationView : null;
   const metadataView = asMetadataReadView(activeView);
-  const isStepSource = store.schemaVersion !== 'IFC5' && Boolean(store.source?.length) && typeof store.getEntity === 'function';
+  const isStepSource = isStepBackedStore(store) && typeof store.getEntity === 'function';
   let ifcxNodes: Map<string, ComposedNode> | null | undefined;
   const ifcxNodeOf = (id: number): ComposedNode | undefined => {
     if (ifcxNodes === undefined) {

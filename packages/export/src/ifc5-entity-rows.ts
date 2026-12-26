@@ -43,8 +43,8 @@ export function positionalEditString(value: unknown): string {
 }
 
 export function schemaSlots(type: string, schemaVersion: string | undefined): readonly string[] {
-  const names = schemaVersion && schemaVersion !== 'IFC5'
-    ? getAttributeNamesForSchema(type, schemaVersion) : [];
+  const names = schemaVersion
+    ? getAttributeNamesForSchema(type, schemaVersion === 'IFC5' ? 'IFC4X3' : schemaVersion) : [];
   return names.length > 0 ? names : getAttributeNamesAcrossSchemas(type);
 }
 

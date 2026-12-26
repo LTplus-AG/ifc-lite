@@ -24,8 +24,8 @@ export function stepRecordsUnavailableReason(store: IfcDataStore): 'noRecords' |
 }
 
 /** True only when `store` comes from a federated IFCX stack whose layers are all switched off. */
-export function hasAllFederatedLayersDisabled(store: Pick<IfcDataStore, 'schemaVersion'>): boolean {
-  if (store.schemaVersion !== 'IFC5') return false;
+export function hasAllFederatedLayersDisabled(store: Pick<IfcDataStore, 'schemaVersion' | 'sourceKind'>): boolean {
+  if (store.sourceKind === 'step' || store.schemaVersion !== 'IFC5') return false;
   const layers = Reflect.get(store, '_federatedBuffers');
   return Array.isArray(layers) && layers.length === 0;
 }

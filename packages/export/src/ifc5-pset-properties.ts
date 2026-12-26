@@ -45,6 +45,7 @@ import {
 } from '@ifc-lite/ifcx';
 import type { Ifc5LeftOutProperty, Ifc5PropertyUnits, UnitProperty } from './ifc5-property-units.js';
 import { IFC5_KNOWN_PROP_NAMES, recordIfEmptyPset, type UnrepresentedPropertySet } from './ifc5-export-helpers.js';
+import { isIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
 import { ifcxOwnsRootProperty, isIfcxRootText } from './ifc5-effective-rows.js';
 import { asMetadataReadView, copySetIdentity } from './step-overlay-property-base.js';
 import { unroundedPropertyValue } from './unrounded-property-value.js';
@@ -178,7 +179,7 @@ export function filterProjectedIfcxRootPsets(
   psets: readonly PsetLike[],
   ifcxNodeOf?: (id: number) => ComposedNode | undefined,
 ): PsetLike[] {
-  if (dataStore.schemaVersion !== 'IFC5') return [...psets];
+  if (!isIfcxStore(dataStore)) return [...psets];
   const ifcxNode = ifcxNodeOf?.(entityId);
   const authoredSet = view && typeof view.getForEntity === 'function'
     ? view.getForEntity(entityId, () => []).find((set) => set.name === IFCX_PROJECTED_SET)
@@ -261,7 +262,7 @@ const typeClassCache = new Map<string, boolean>();
 
 /** True when `entityId` is a STEP-backed `IfcTypeObject` subtype that may own sets via `HasPropertySets` (#15115). */
 export function isStepTypeObject(dataStore: IfcDataStore, view: MutablePropertyView | null, entityId: number): boolean {
-  if (dataStore.schemaVersion === 'IFC5' || !dataStore.source?.length) return false;
+  if (!isStepBackedStore(dataStore)) return false;
   const type = (view?.getEntityTypeMutation?.(entityId)?.newType
     ?? view?.readNewEntity?.(entityId)?.type
     ?? view?.getNewEntity?.(entityId)?.type

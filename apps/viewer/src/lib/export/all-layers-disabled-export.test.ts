@@ -43,10 +43,11 @@ function makeStore(enabledLayers?: Array<{ buffer: ArrayBuffer; name: string }>)
 
 describe('viewer all-layers-disabled export refusal (#15115)', () => {
   it('detects only federated IFC5 stores with zero enabled layers', () => {
-    const check = (stepRecordsReason as { hasAllFederatedLayersDisabled?: (store: { schemaVersion: 'IFC4' | 'IFC5' }) => boolean })
+    const check = (stepRecordsReason as { hasAllFederatedLayersDisabled?: (store: { schemaVersion: 'IFC4' | 'IFC5'; sourceKind?: 'step' | 'tabular' }) => boolean })
       .hasAllFederatedLayersDisabled;
     assert.equal(typeof check, 'function', 'hasAllFederatedLayersDisabled must be exported');
     assert.equal(check!(Object.assign({ schemaVersion: 'IFC5' as const }, { _federatedBuffers: [] })), true);
+    assert.equal(check!(Object.assign({ schemaVersion: 'IFC5' as const, sourceKind: 'step' as const }, { _federatedBuffers: [] })), false);
     assert.equal(check!({ schemaVersion: 'IFC5' as const }), false);
     assert.equal(
       check!(Object.assign({ schemaVersion: 'IFC5' as const }, { _federatedBuffers: [{ buffer: new ArrayBuffer(0), name: 'empty.ifcx' }] })),

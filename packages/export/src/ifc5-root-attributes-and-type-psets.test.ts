@@ -1822,6 +1822,47 @@ END-ISO-10303-21;`;
     expect(composed.get(guid(20))?.attributes.get('bsi::ifc::prop::Tag')).toBe('');
   });
 
+  it.each(['IFC5', 'IFC5_DEV'] as const)(
+    'STEP with FILE_SCHEMA((%s)) exports Description, ObjectType, Tag, LongName, and HasPropertySets in full and changes-only export',
+    async (schemaToken) => {
+      const rootStep = ROOT_ATTRS_STEP.replace("FILE_SCHEMA(('IFC4'));", `FILE_SCHEMA(('${schemaToken}'));`);
+      const store = await new IfcParser().parseColumnar(bytesOf(rootStep), { disableWorkerScan: true });
+      expect(store.schemaVersion).toBe('IFC5');
+      expect(store.sourceKind).toBe('step');
+
+      const full = new Ifc5Exporter(store).export({ includeGeometry: false, onlyKnownProperties: false });
+      const wall = nodeByPath(full.content, guid(20))?.attributes;
+      expect(wall?.['bsi::ifc::prop::Description']).toBe('An external wall');
+      expect(wall?.['bsi::ifc::prop::ObjectType']).toBe('WallTypeA');
+      expect(wall?.['bsi::ifc::prop::Tag']).toBe('W-01');
+      expect(nodeByPath(full.content, guid(10))?.attributes?.['bsi::ifc::prop::LongName']).toBe('Ground Floor');
+
+      const view = makeView(store, '3arg');
+      view.setAttribute(20, 'Description', 'Updated exterior wall');
+      view.setAttribute(20, 'Tag', 'W-99');
+      const delta = new Ifc5Exporter(store, null, view).export({
+        includeGeometry: false, onlyKnownProperties: false, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([20]),
+      });
+      const editedWall = nodeByPath(delta.content, guid(20))?.attributes;
+      expect(editedWall?.['bsi::ifc::prop::Description']).toBe('Updated exterior wall');
+      expect(editedWall?.['bsi::ifc::prop::Tag']).toBe('W-99');
+
+      view.setAttribute(20, 'Tag', '');
+      const cleared = new Ifc5Exporter(store, null, view).export({
+        includeGeometry: false, onlyKnownProperties: false, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([20]),
+      });
+      expect(nodeByPath(cleared.content, guid(20))?.attributes?.['bsi::ifc::prop::Tag']).toBeNull();
+
+      const typeStep = TYPE_PSETS_STEP.replace("FILE_SCHEMA(('IFC4'));", `FILE_SCHEMA(('${schemaToken}'));`);
+      const typeStore = await new IfcParser().parseColumnar(bytesOf(typeStep), { disableWorkerScan: true });
+      expect(typeStore.schemaVersion).toBe('IFC5');
+      expect(typeStore.sourceKind).toBe('step');
+      const typeFull = new Ifc5Exporter(typeStore).export({ includeGeometry: false, onlyKnownProperties: false, onlyTreeEntities: false });
+      const wallTypeAttrs = nodeByPath(typeFull.content, guid(50))?.attributes;
+      expect(wallTypeAttrs?.['bsi::ifc::v5a::Pset_WallCommon::FireRating']).toEqual({ type: 'IfcText', value: 'EI60' });
+    },
+  );
+
   it('default onlyTreeEntities: true omits type objects and reports edited/isolated types in leftOutElements', async () => {
     const store = await new IfcParser().parseColumnar(bytesOf(TYPE_PSETS_STEP), { disableWorkerScan: true });
     const view = makeView(store, '3arg');

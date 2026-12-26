@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { createStore } from 'zustand/vanilla';
 import { EntityFlags, IfcTypeEnum, PropertyValueType, QuantityType } from '@ifc-lite/data';
-import type { ColumnDefinition, ListDefinition } from '@ifc-lite/lists';
+import type { ColumnDefinition, ListDataProvider, ListDefinition } from '@ifc-lite/lists';
 import {
   attachDataStoreAccessors, EntityExtractor, extractPropertiesOnDemand, extractQuantitiesOnDemand,
   extractTypePropertiesOnDemand, extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore,
@@ -547,32 +547,46 @@ test('#15259 live named readers distinguish the same express id in two models', 
   assert.deepEqual(result.rows.map(row => row.values[0]), ['west', 'east']);
 });
 
-test('#15259 a chunked list sees a live property added during its yield', { timeout: 30_000 }, async (t) => {
+test('#15259 a chunked list sees an edit or a replaced set method during its yield', { timeout: 30_000 }, async (t) => {
   const first = 1_000;
   const last = 21_000;
   const store = await parse(Array.from({ length: last - first + 1 }, (_, i) => {
     const id = first + i;
     return `#${id}=IFCWALL('${String(id).padStart(22, '0')}',$,'Wall',$,$,$,$,$,.NOTDEFINED.);`;
   }));
-  const view = createModelMutationView(store, 'm');
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'scheduler');
-  let yields = 0;
-  Object.defineProperty(globalThis, 'scheduler', {
-    configurable: true,
-    value: { yield: async () => {
-      if (++yields === 1) view.setProperty(last, propertySet, 'Value', 'Added after the first chunk');
-    } },
-  });
   t.after(() => {
     if (previous) Object.defineProperty(globalThis, 'scheduler', previous);
     else Reflect.deleteProperty(globalThis, 'scheduler');
   });
-  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
-    source: 'property', psetName: propertySet, propertyName: 'Value', operator: 'exists', value: '',
-  })] }];
-  const result = await lists(store, view)([property()], groups);
-  assert.ok(yields > 0);
-  assert.deepEqual(result.rows.map(row => [row.entityId, ...row.values]), [[last, 'Added after the first chunk']]);
+  const text = 'Added after the first chunk';
+  const added = { name: propertySet, globalId: 'added', properties: [{ name: 'Value', type: PropertyValueType.String, value: text }] };
+  for (const change of ['edit', 'method'] as const) {
+    const view = createModelMutationView(store, 'm');
+    const state = {
+      ...useViewerStore.getState(),
+      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+      mutationViews: new Map([['m', view]]),
+    };
+    const { pairs } = prepareListProviders(state, {});
+    let yields = 0;
+    Object.defineProperty(globalThis, 'scheduler', {
+      configurable: true,
+      value: { yield: async () => {
+        if (++yields !== 1) return;
+        if (change === 'edit') view.setProperty(last, propertySet, 'Value', text);
+        else pairs[0].provider.getPropertySets = id => id === last ? [added] : [];
+      } },
+    });
+    const result = await runListFederated({
+      id: 'x', name: 'Chunked list', createdAt: 0, updatedAt: 0, entityTypes: [IfcTypeEnum.IfcWall], columns: [property()],
+      groups: [{ combinator: 'AND', rules: [Rule.listCondition({
+        source: 'property', psetName: propertySet, propertyName: 'Value', operator: 'exists', value: '',
+      })] }],
+    }, pairs, state);
+    assert.ok(yields > 0);
+    assert.deepEqual(result.rows.map(row => [row.entityId, ...row.values]), [[last, text]], change);
+  }
 });
 
 test('#15259 Lists honor replacement provider methods in filters and columns', async () => {
@@ -601,6 +615,36 @@ test('#15259 Lists honor replacement provider methods in filters and columns', a
     columns: [{ id: 'name', source: 'attribute', propertyName: 'Name' }, property(propertySet, 'First'), quantity(quantitySet, 'First')],
   }, [{ ...pair, provider }], state);
   assert.deepEqual(result.rows.map(row => row.values), [['Wrapped wall', 'updated', 99]]);
+});
+
+test('#15259 Lists use provider methods replaced after the run started', async () => {
+  const wrapped = { name: propertySet, globalId: 'wrapped', properties: [{ name: 'Second', type: PropertyValueType.String, value: 'updated' }] };
+  const lengths = { name: quantitySet, quantities: [{ name: 'First', type: QuantityType.Length, value: 99 }] };
+  for (const live of [true, false]) {
+    const store = await repeatedFieldsStore();
+    const state = {
+      ...useViewerStore.getState(),
+      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+      mutationViews: new Map(live ? [['m', createModelMutationView(store, 'm')]] : []),
+    };
+    const run = (replace: (provider: ListDataProvider) => void) => {
+      const { pairs } = prepareListProviders(state, {});
+      const result = runListFederated({
+        id: 'x', name: 'Wrapped list', createdAt: 0, updatedAt: 0, entityTypes: [IfcTypeEnum.IfcWall], expressIdsByModel: { m: [wall] },
+        groups: [{ combinator: 'AND', rules: [Rule.listCondition({
+          source: 'property', psetName: propertySet, propertyName: 'First', operator: 'equals', value: 'A',
+        })] }],
+        columns: [{ id: 'name', source: 'attribute', propertyName: 'Name' }, property(propertySet, 'Second'), quantity(quantitySet, 'First')],
+      }, pairs, state);
+      replace(pairs[0].provider);
+      return result.then(({ rows }) => rows[0].values);
+    };
+    const [name, second, length] = await run(() => {});
+    assert.deepEqual(await run(provider => { provider.getPropertySets = () => [wrapped]; }), [name, 'updated', length]);
+    assert.deepEqual(await run(provider => { provider.getPropertySetsByName = () => [wrapped]; }), [name, 'updated', length]);
+    assert.deepEqual(await run(provider => { provider.getQuantitySets = () => [lengths]; }), [name, second, 99]);
+    assert.deepEqual(await run(provider => { provider.getEntityName = () => 'Wrapped wall'; }), ['Wrapped wall', second, length]);
+  }
 });
 
 test('#15259 a reused Lens provider reads replacement property and quantity maps', async () => {

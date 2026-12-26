@@ -83,20 +83,34 @@ export function createProjectUnitListDataProvider(
   };
 }
 
-/** Attach a reader for one list run. The provider can outlive it. */
-export function withNamedListSetReads(provider: ListDataProvider, store: IfcDataStore, view?: MutablePropertyView): ListDataProvider {
-  const named = createNamedSourceSetReader(store, view);
-  if (!named) return provider;
-  return {
-    ...provider,
+export type NamedListSetReads = Pick<ListDataProvider, 'getPropertySetsByName' | 'getQuantitySetsByName'>;
+
+/**
+ * Named reads for one list run, or undefined when the provider's own set
+ * methods do not read this store. A host can replace those methods while the
+ * run waits, so every read asks `isNative` and otherwise leaves the answer to
+ * the provider.
+ */
+export function namedListSetReads(
+  provider: ListDataProvider,
+  isNative: () => boolean,
+  store: IfcDataStore,
+  view?: MutablePropertyView,
+): NamedListSetReads | undefined {
+  const named = isNative() ? createNamedSourceSetReader(store, view) : undefined;
+  if (!named) return undefined;
+  const reads: NamedListSetReads = {
     getPropertySetsByName: (id, name) => {
+      if (!isNative()) return provider.getPropertySetsByName?.(id, name);
       named.forElement(id);
       return named.propertySets?.(id, name);
     },
-    getQuantitySetsByName: view ? undefined : (id, name) => {
-      named.forElement(id);
-      const sets = named.quantitySets?.(id, name);
-      return sets && quantitySetsInProjectUnits(store, sets);
-    },
   };
+  if (!view) reads.getQuantitySetsByName = (id, name) => {
+    if (!isNative()) return provider.getQuantitySetsByName?.(id, name);
+    named.forElement(id);
+    const sets = named.quantitySets?.(id, name);
+    return sets && quantitySetsInProjectUnits(store, sets);
+  };
+  return reads;
 }

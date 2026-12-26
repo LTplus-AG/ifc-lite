@@ -5,8 +5,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveSpatialMemberIds } from '@ifc-lite/parser';
+import { effectiveSpatialMemberIds, IfcParser } from '@ifc-lite/parser';
 import {
+  FIXTURE_MODEL,
+  FIXTURE_REL_CONNECTS_B_C,
+  FIXTURE_REL_CONTAINED_1,
   FIXTURE_REL_CONTAINED_2,
   FIXTURE_SITE,
   FIXTURE_STOREY_1,
@@ -19,8 +22,73 @@ import {
 } from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
 import { effectiveSpatialMembers } from './effective-spatial-members.js';
 import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
+import { buildTreeForGrouping } from '@/components/viewer/hierarchy/revealGlobalId';
+import { configureMutationView } from '@/utils/configureMutationView';
 
 describe('effective spatial members (#5249)', () => {
+  it('builds the tree without reading the base properties of unrelated edits (#15259)', async (t) => {
+    const wallIds = Array.from({ length: 40 }, (_, index) => 100 + index);
+    const walls = wallIds.map(id => `#${id}=IFCWALL('${guid(id)}',$,'Wall ${id}',$,$,$,$,$,$);`);
+    const step = FIXTURE_MODEL.replace(
+      'ENDSEC;\nEND-ISO-10303-21;',
+      `${walls.join('\n')}\nENDSEC;\nEND-ISO-10303-21;`,
+    );
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(store.properties, 'legacy');
+    configureMutationView(view, store);
+    for (const id of wallIds) view.setProperty(id, 'Pset_WallCommon', 'ReviewStatus', 'Pending');
+    assert.equal(view.getEditedEntityIds().size, wallIds.length);
+    const baseReads = t.mock.method(view, 'getBasePropertiesForEntity');
+    const sourceReads = t.mock.method(store, 'getEntity');
+
+    const nodes = buildTreeForGrouping('spatial', new Map(), store, { has: () => true }, false, [],
+      'elevation-desc', new Set(), new Set(), [], 'all', new Set(), new Map(), new Map([['legacy', view]]));
+
+    assert.equal(nodes.filter(node => node.type === 'IfcBuildingStorey').length, 2);
+    assert.ok(nodes.some(node => node.expressIds.includes(FIXTURE_WALL_A)));
+    assert.equal(baseReads.mock.callCount(), 0);
+    const editedWalls = new Set(wallIds);
+    assert.ok(sourceReads.mock.calls.every(({ arguments: [id] }) => !editedWalls.has(id)));
+  });
+
+  it('keeps relationship order and excludes undone, aliased, and forgotten edits (#15259)', async () => {
+    const store = await parseFixtureModel();
+    const view = new MutablePropertyView(null, 'edited');
+    view.setExpressIdWatermark(100);
+    view.setPositionalAttribute(FIXTURE_REL_CONTAINED_2, 5, `#${FIXTURE_STOREY_1}`);
+    view.setPositionalAttribute(FIXTURE_REL_CONTAINED_1, 5, `#${FIXTURE_STOREY_1}`);
+    view.setAttribute(FIXTURE_REL_CONNECTS_B_C, 'Name', 'Pending', '');
+    view.setAttribute(FIXTURE_REL_CONNECTS_B_C, 'Name', '', '', true);
+    view.setEntityAlias(100, FIXTURE_REL_CONNECTS_B_C);
+    const forgotten = view.createEntity('IfcRelAggregates', [guid(101), null, null, null, FIXTURE_SITE, [FIXTURE_WALL_A]]);
+    view.deleteEntity(forgotten.expressId);
+
+    const orderedIds = [FIXTURE_REL_CONTAINED_1, FIXTURE_REL_CONTAINED_2];
+    const readable = effectiveMutationRelationships(store, view);
+    assert.deepEqual(readable.relationships.map(rel => rel.relationshipId), orderedIds);
+    assert.deepEqual([...readable.supersededSourceIds], orderedIds);
+    assert.deepEqual(effectiveSpatialMembers(store, view, FIXTURE_STOREY_1), [FIXTURE_WALL_A, FIXTURE_WALL_B, FIXTURE_WALL_C]);
+
+    const opaque = effectiveMutationRelationships({ ...store, source: new Uint8Array() }, view);
+    assert.deepEqual(opaque.relationships, []);
+    assert.deepEqual([...opaque.supersededSourceIds], orderedIds);
+
+    const relationRef = store.entityIndex.byId.get(FIXTURE_REL_CONTAINED_2);
+    assert.ok(relationRef);
+    const byId = new Map(store.entityIndex.byId);
+    byId.delete(FIXTURE_REL_CONTAINED_2);
+    const deferred = {
+      ...store,
+      entityIndex: { ...store.entityIndex, byId },
+      deferredEntityIndex: new Map([[FIXTURE_REL_CONTAINED_2, relationRef]]),
+    };
+    assert.deepEqual(effectiveMutationRelationships(deferred, view), readable);
+
+    const legacy = view.snapshotForInspection();
+    Object.defineProperty(legacy, 'getEditedEntityIds', { value: undefined });
+    assert.deepEqual(effectiveMutationRelationships(store, legacy), readable);
+  });
+
   it('folds deleted, created, and retargeted containment for one model only', async () => {
     const store = await parseFixtureModel();
     const view = new MutablePropertyView(null, 'edited');

@@ -57,10 +57,11 @@ export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'curren
 
 type RoomNow = Pick<
   RoomSymbolicSource,
-  'placements' | 'baselines' | 'points' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes' | 'sharedRecords' | 'changedSharedRecords' | 'otherPlacements'
+  'placements' | 'baselines' | 'points' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes' | 'sharedRecords' | 'changedSharedRecords' | 'otherPlacements' | 'additions'
 >;
 
 interface StructuredEntityState {
+  meta?: Record<string, unknown>;
   attributes: Record<string, unknown>;
   psets: Record<string, Record<string, CollabPropertyValue>>;
   quantities: Record<string, Record<string, number>>;
@@ -163,7 +164,21 @@ export function bindRoomStepSource(
         changedSharedRecords.add(expressId);
       }
     }
-    return { placements, baselines, points, structuredPsets, structuredQuantities, structuredAttributes, sharedRecords, changedSharedRecords, otherPlacements };
+    const additions = new Map<number, { path: string; ifcClass: string; attributes: Record<string, unknown> }>();
+    const covered = new Set([...ownerIds.values(), ...sharedRecords.values()]);
+    for (const [path, id] of roomPathToId) {
+      if (covered.has(id)) continue;
+      const row = structuredForPath?.(path);
+      if (!row || Object.keys(row.psets).length || Object.keys(row.quantities).length) continue;
+      const code = (row.attributes['bsi::ifc::class'] as { code?: unknown } | undefined)?.code;
+      if (typeof code !== 'string') continue;
+      const attributes = Object.fromEntries(Object.entries(row.attributes).filter(([key]) => key.startsWith('bsi::ifc::prop::')));
+      // A snapshot-only object has no portable STEP row. Never invent one.
+      if (row.meta?.['ifc-lite::stepRecord'] === 1 && Object.keys(attributes).length > 0) {
+        additions.set(id, { path, ifcClass: code, attributes });
+      }
+    }
+    return { placements, baselines, points, structuredPsets, structuredQuantities, structuredAttributes, sharedRecords, changedSharedRecords, otherPlacements, additions };
   };
   const source: RoomSymbolicSource = { ...parsed, ownerIds, movesAlongModel: slot.movesAlong === 'model', ...readRoom() };
   source.current = () => sameEntities?.() === false ? null

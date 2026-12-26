@@ -16,6 +16,8 @@ export interface RoomSymbolicSource {
   ownerIds: ReadonlyMap<number, number>;
   /** The same for records without a GlobalId that the room holds as the file does (#14903). */
   sharedRecords?: ReadonlyMap<number, number>;
+  /** Complete STEP rows authored in the room. References still use room paths. */
+  additions?: ReadonlyMap<number, { path: string; ifcClass: string; attributes: Record<string, unknown> }>;
   /** Shared file records in the room that no longer match the source file, by their id in the file (#14903). */
   changedSharedRecords?: ReadonlySet<number>;
   /** The elements that refer to another placement record in the room than in the file, by their id in the file (#14903). */

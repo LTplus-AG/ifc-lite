@@ -9,6 +9,8 @@ import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
+import { registerEntityMaps, registeredPaths, entityForPath } from './entity-paths';
+import { createRemoteOverlayEntity } from './remote-entity-create';
 import { referencedExpressIds } from './entity-reference-wire';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities } from './room-export-quantities';
@@ -153,7 +155,7 @@ export function canExportRoomAsStep(
   if (portable.changedSharedRecords?.size) return false;
   const portableRoomIds = new Set(portable.ownerIds.values());
   const sharedRoomIds = new Set(portable.sharedRecords?.values());
-  if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId) || sharedRoomIds.has(roomId))) return false;
+  if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId) || sharedRoomIds.has(roomId) || portable.additions?.has(roomId))) return false;
   if (!roomView) return true;
   return editsInEffect(roomView).every(mutation => portableRoomIds.has(mutation.entityId) && !refersToRoomRecord(roomStore, mutation));
 }
@@ -202,6 +204,28 @@ export function roomStepExportSource(
     }
   }
   const { view, quantities } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits);
+  if (portable.additions?.size) {
+    // Allocate every shell first, as on the owner. Keep the path bindings
+    // private to this export: the immutable source is cached across rebuilds.
+    const source = { ...portable.dataStore };
+    const ids = new Map<string, number>(), paths = new Map<number, string>();
+    for (const [roomId, path] of registeredPaths(roomStore)) {
+      const sourceId = sourceIdByRoomId.get(roomId);
+      if (sourceId !== undefined) { ids.set(path, sourceId); paths.set(sourceId, path); }
+    }
+    registerEntityMaps(source, paths, ids);
+    const writes: Array<() => void> = [];
+    const rejected: string[] = [];
+    for (const [roomId, { path, ifcClass, attributes }] of portable.additions) {
+      const write = createRemoteOverlayEntity(source, view, path, ifcClass, attributes, reason => rejected.push(reason));
+      const sourceId = entityForPath(source, path);
+      if (!write || sourceId === null) return null;
+      sourceIdByRoomId.set(roomId, sourceId);
+      writes.push(write);
+    }
+    for (const write of writes) write();
+    if (rejected.length) return null;
+  }
   const mutations: Mutation[] = quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).

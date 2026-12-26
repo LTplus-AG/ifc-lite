@@ -103,7 +103,9 @@ export function runMirrorEntityCreate(params: {
     session.transact(() => api.createEntity(session.doc, path, {
       ifcClass,
       attributes: { 'bsi::ifc::class': { code: ifcClass }, ...initialAttributes },
-      ...(sourceExpressId === undefined ? {} : { meta: { 'ifc-lite::sourceExpressId': sourceExpressId } }),
+      ...(sourceExpressId === undefined
+        ? store.sharedFile ? { meta: { 'ifc-lite::stepRecord': 1 } } : {}
+        : { meta: { 'ifc-lite::sourceExpressId': sourceExpressId } }),
     }));
   } catch (error) {
     if (generatedPath) unregisterEntityPath(store, entityId);

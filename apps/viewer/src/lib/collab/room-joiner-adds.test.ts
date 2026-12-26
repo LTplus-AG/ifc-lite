@@ -36,7 +36,8 @@ import { entityForPath, pathForEntity, registerEntityPath } from './entity-paths
 import { attachRemoteApply, type CollabDocApi } from './mutation-bridge.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
-import { canExportRoomAsStep } from './room-step-export.js';
+import { StepExporter } from '@ifc-lite/export';
+import { canExportRoomAsStep, roomStepExportSource } from './room-step-export.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from './schema-attribute-names.js';
 
 type Schema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
@@ -887,6 +888,12 @@ describe('the records of the file in a room (#14903)', () => {
         const id = entityForPath(store, path);
         assert.ok(id);
         assert.equal(store.entities.getName(id), spec.params.Name);
+        const source = roomStepExportSource(store, undefined, room.modelId);
+        assert.ok(source, 'the guest can export the complete room');
+        const bytes = new StepExporter(source.dataStore, source.mutationView).export({ schema: 'IFC2X3', applyMutations: true }).content;
+        const guest = await parseStep(typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes));
+        assert.deepEqual(written(guest, byGuid(guest, guid)), written(owner, byGuid(owner, guid)));
+        assert.deepEqual(written(guest, guest.getEntitiesByType('IFCRELVOIDSELEMENT')[0].expressId), written(owner, rel.expressId));
         const duplicate = state().addHostedFill(room.modelId, host, spec);
         assert.ok('error' in duplicate && /overlap/i.test(duplicate.error), JSON.stringify(duplicate));
       }

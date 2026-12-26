@@ -9455,6 +9455,12 @@ remain release gates; native decode timing is not a substitute.
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
 
+## LCA shares after an edit (#15259)
+
+**Measured win on loaded models, CPU time of `collectShares`, no browser run.** The LCA panel read the materials and quantities of every element again when it was opened and after every edit. The shares of the file are now kept per model, weakly. While `editsCanReachMaterials` is false, only the edited elements are read again; any other edit reads its own model in full, and the other models of a federation keep theirs. An edit that can reach materials, and the first opening, cost what they did.
+
+**Lesson:** a check that was proven for one reader does not hold for the next. This check compares quantities as shown, where a missing volume and a volume set to zero look the same; `extractMaterialVolumes` tells them apart. Reading the edited elements again closes that gap for any reader, without a longer list of conditions. What is kept is read without edits, or a pending one would outlive its undo.
+
 ## Elements chart of an edited model (#15259)
 
 **Measured win on loaded models, CPU time of the dataset, no browser run.** With one pending edit, the Elements dataset asked for the attribute names of a class once per element and built the containment maps of the whole change list once per element. Both answers are the same for every row of one synchronous scan, so the scan now keeps the names per class and makes one storey resolver per model.

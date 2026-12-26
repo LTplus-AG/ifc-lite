@@ -4,12 +4,12 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { QuantityType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractMaterialVolumes, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { configureMutationView } from '@/utils/configureMutationView';
-import { collectShares } from './collect-shares';
-import type { ReadElementVolumes } from './volumes-reader';
+import { collectShares, type LcaModelInput } from './collect-shares';
+import { readElementVolumes, type ReadElementVolumes } from './volumes-reader';
 
 const IFC = `ISO-10303-21;
 HEADER;
@@ -66,6 +66,114 @@ describe('readElementVolumes (#13356)', () => {
     const { store, unedited } = await sharedModel("#5=IFCPROJECT('p2',$,'Second',$,$,$,$,$,#2);");
     const graphless: IfcDataStore = { ...store, relationships: undefined as unknown as IfcDataStore['relationships'] };
     assert.deepEqual(unedited(graphless), unedited(graphless, nullView));
+  });
+});
+
+/** Two walls: #10 of one material, #13 of two, split by the widths in its quantities; its net volume has no value. */
+const EDITED = IFC.replace('#11=', `#13=IFCWALL('w2',$,'Second',$,$,$,$,$,$);
+#14=IFCMATERIAL('Glas',$,$);
+#15=IFCMATERIALCONSTITUENT('A',$,#11,$,$);
+#16=IFCMATERIALCONSTITUENT('B',$,#14,$,$);
+#17=IFCMATERIALCONSTITUENTSET('S',$,(#15,#16));
+#18=IFCRELASSOCIATESMATERIAL('b',$,$,$,(#13),#17);
+#30=IFCQUANTITYVOLUME('NetVolume',$,$,$,$);
+#31=IFCQUANTITYVOLUME('GrossVolume',$,$,6.,$);
+#32=IFCELEMENTQUANTITY('q2',$,'Qto_WallBaseQuantities',$,$,(#30,#31));
+#33=IFCRELDEFINESBYPROPERTIES('r2',$,$,$,(#13),#32);
+#34=IFCQUANTITYLENGTH('Width',$,$,0.1,$);
+#35=IFCQUANTITYLENGTH('Width',$,$,0.2,$);
+#36=IFCPHYSICALCOMPLEXQUANTITY('A',$,(#34),'layer',$,$);
+#37=IFCPHYSICALCOMPLEXQUANTITY('B',$,(#35),'layer',$,$);
+#38=IFCELEMENTQUANTITY('q3',$,'Widths',$,$,(#36,#37));
+#39=IFCRELDEFINESBYPROPERTIES('r3',$,$,$,(#13),#38);
+#11=`);
+
+describe('collectShares after an edit (#15259)', () => {
+  /** A model with a live view and the ids the panel's reader was asked for. */
+  async function edited() {
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(EDITED).buffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(store.properties ?? null, 'a');
+    configureMutationView(view, store);
+    const asked: number[] = [];
+    const read: ReadElementVolumes = (s, id, v) => { asked.push(id); return readElementVolumes(s, id, v); };
+    let version = 0;
+    const model = (over: Partial<LcaModelInput> = {}): LcaModelInput => ({ modelId: 'a', store, idOffset: 0, view, ...over });
+    /** The shares and the elements read for them. */
+    const collect = (...models: LcaModelInput[]) => {
+      asked.length = 0;
+      const shares = collectShares(models.length ? models : [model()], version++, read);
+      return { shares, read: [...asked] };
+    };
+    // A reader of its own has nothing kept, so it reads every element with the edits, as before.
+    const inFull = (over: Partial<LcaModelInput> = {}) => collectShares([model({ ...over, store: { ...store } })], version, (_s, id, v) => readElementVolumes(store, id, v));
+    return { store, view, model, collect, inFull };
+  }
+  const volumeOf = (shares: ReturnType<typeof collectShares>, id: number) => shares.filter((s) => s.elementId === id).map((s) => s.quantities.m3 ?? null);
+
+  it('reads only the edited element after an edit that cannot reach materials, and none when nothing changed', async () => {
+    const { view, collect, inFull } = await edited();
+    const first = collect();
+    assert.deepEqual(first.read, [10, 13]);
+    assert.deepEqual(collect(), { shares: first.shares, read: [] });
+    view.setProperty(10, 'Pset_New', 'P', 'x', PropertyValueType.String);
+    assert.deepEqual(collect(), { shares: first.shares, read: [10] });
+    view.setAttribute(10, 'Name', 'Renamed');
+    assert.deepEqual(collect(), { shares: first.shares, read: [10] });
+    assert.deepEqual(inFull(), first.shares);
+  });
+
+  it('reads every element after an edit that can reach materials, and the file\'s shares return when it is taken back', async () => {
+    const { view, collect } = await edited();
+    const { shares } = collect();
+    view.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 12, QuantityType.Volume);
+    const after = collect();
+    assert.deepEqual([after.read, volumeOf(after.shares, 10)], [[10, 13], [12]]);
+    view.removeQuantityMutation(10, 'Qto_WallBaseQuantities', 'NetVolume');
+    assert.deepEqual(collect().shares, shares);
+    view.setAttribute(11, 'Name', 'Holz');
+    assert.deepEqual(collect().shares[0].materialName, 'Holz');
+    view.clear();
+    assert.deepEqual(collect(), { shares, read: [] });
+  });
+
+  it('sees a missing volume set to zero, which shows as the same quantity', async () => {
+    const { view, collect, inFull } = await edited();
+    // First read with the edit pending: what is kept is still the file's.
+    view.setQuantity(13, 'Qto_WallBaseQuantities', 'NetVolume', 0, QuantityType.Volume);
+    const { shares } = collect();
+    assert.deepEqual(volumeOf(shares, 13), [0, 0]);
+    assert.deepEqual(shares, inFull());
+    view.clear();
+    assert.deepEqual(volumeOf(collect().shares, 13), [2, 4]);
+  });
+
+  it('reads one edited model of a federation, not the others', async () => {
+    const a = await edited(), b = await edited();
+    const both = () => a.collect(a.model(), b.model({ modelId: 'b', idOffset: 1000 }));
+    const first = both();
+    assert.deepEqual(first.read, [10, 13, 10, 13]);
+    b.view.setQuantity(10, 'Qto_WallBaseQuantities', 'NetVolume', 12, QuantityType.Volume);
+    const after = both();
+    assert.deepEqual(after.read, [10, 13]);
+    assert.deepEqual([volumeOf(after.shares, 10), volumeOf(after.shares, 1010)], [[8], [12]]);
+  });
+
+  it('keeps no shares under another offset, class or reader', async () => {
+    const { store, model, collect } = await edited();
+    collect();
+    assert.deepEqual(collect(model({ idOffset: 1000 })).shares.map((s) => s.elementId), [1010, 1013, 1013]);
+    assert.deepEqual(collect().shares.map((s) => s.elementId), [10, 13, 13]);
+    store.entities.setTypeOverride(10, 'IfcSlab');
+    assert.equal(collect().shares[0].ifcType, 'IfcSlab');
+    store.entities.setTypeOverride(10, null);
+    assert.equal(collect().shares[0].ifcType, 'IfcWall');
+    assert.deepEqual(volumeOf(collectShares([model()], 0, (_s, entityId) => ({ entityId, elementVolume: 1, complete: true, associations: [] })), 10), [1]);
+  });
+
+  it('keeps nothing while the relationships are still loading', async () => {
+    const { store, model, collect } = await edited();
+    const pending = model({ store: { ...store, relationshipsPending: true }, view: null });
+    assert.deepEqual([collect(pending).read, collect(pending).read], [[10, 13], [10, 13]]);
   });
 });
 

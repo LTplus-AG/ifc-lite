@@ -29,7 +29,7 @@ import { isMainEntry } from './lib/is-main-entry.mjs';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** TS7's native `tsc`, from its per-platform optional dependency. Throws if absent. */
-function ts7Executable() {
+export function ts7Executable() {
   const name = `@typescript/typescript-${process.platform}-${process.arch}`;
   let platformPackage;
   try {
@@ -41,11 +41,16 @@ function ts7Executable() {
   return path.join(path.dirname(platformPackage), 'lib', process.platform === 'win32' ? 'tsc.exe' : 'tsc');
 }
 
+/** Environment for TS7 with the default 6GiB Go memory cap unless caller overrides it. */
+export function ts7Env(env = process.env) {
+  return { ...env, GOMEMLIMIT: env.GOMEMLIMIT || '6GiB' };
+}
+
 if (isMainEntry(import.meta.url)) {
   try {
     const result = spawnSync(ts7Executable(), ['--checkers', '2', ...process.argv.slice(2)], {
       stdio: 'inherit',
-      env: { ...process.env, GOMEMLIMIT: process.env.GOMEMLIMIT || '6GiB' },
+      env: ts7Env(),
     });
     if (result.error) throw result.error;
     if (result.signal) console.error(`tsc7: TypeScript 7 was killed by ${result.signal}`);

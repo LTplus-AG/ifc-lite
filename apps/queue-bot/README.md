@@ -116,7 +116,9 @@ Verified read-only against ifc-lite PRs #12207, #12190 and #12193 (2026-12-01): 
 
 ### Failure classes (C-4)
 
-GitHub can report a job time limit as `timed_out` or as `cancelled` with a job-level time limit annotation. For current required or gated cancellations, the reader checks up to three [annotation pages](https://docs.github.com/en/rest/checks/runs#list-check-run-annotations) using the app's Checks access. If the pages are unavailable or the request budget runs low, the job stays cancelled. A failing cleanup step alone cannot establish a timeout.
+GitHub can report a job time limit as `timed_out` or as `cancelled` with a job-level time limit annotation. For current required or gated cancellations, the reader checks up to three [annotation pages](https://docs.github.com/en/rest/checks/runs#list-check-run-annotations) using the app's Checks access. The reader skips attempts already waiting for a rerun. If the pages are unavailable or the remaining budget is reserved for other requests, the job stays cancelled. A rate limit or exhausted client budget stops the tick.
+
+Step order matters for ordinary cancellations, even if annotations are unavailable. A failed upload after a cancelled step counts as cleanup, so the cancellation follows the infrastructure policy. A failure before a cancelled step stays visible. For example, a failed test before cancellation makes the dependency gate `unknown` instead of an infrastructure fault. When the steps do not establish their order, the existing direct-job and gate rules apply.
 
 The first timeout in a workflow run gets one retry even after a runner loss, regardless of log availability or infrastructure signatures. If the run hits a limit again, the bot names the timed-out job and ejects the PR or splits the group. Neither timeout increments the infrastructure counter.
 

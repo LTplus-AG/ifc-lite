@@ -42,6 +42,7 @@
 import { bisectGroups } from './batching.js';
 import { classifyBatch, gatedTimeouts, isAggregate, type Classification, type FailureClass } from './classify.js';
 import { jobNameMatches } from './glob.js';
+import { rerunsInFlight, spentTimeoutRetry } from './memory.js';
 import { evaluateRuns, isPassing, latestJobs, settledJob, type BatchResult } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
 import { eject, failureEvidence } from './plan-eject.js';
@@ -85,13 +86,15 @@ export function handleFailure(ctx: PlanContext, b: BatchMemory, failed: FailedRe
     const run = jobs.get(job.name)?.run;
     return run?.jobs.map((sibling) => settledJob(sibling, run) ?? sibling) ?? [];
   };
-  const timeouts = result.failed.filter(isAggregate).flatMap((gate) => gatedTimeouts(gate, ctx.policy, siblingsFor(gate)));
-  const causes = [...result.failed, ...timeouts];
-  const timeoutRunIds = causes.flatMap((j) => {
-    const run = jobs.get(j.name)?.run;
-    return j.conclusion === 'timed_out' && run ? [run.runId] : [];
+  const timeoutRuns = new Set<number>();
+  const causes = result.failed.flatMap((job) => {
+    const run = jobs.get(job.name)?.run;
+    const dependencies = isAggregate(job) ? gatedTimeouts(job, ctx.policy, siblingsFor(job)) : [];
+    // A same-named shard in a different workflow cannot own this gate's retry.
+    if (run && (job.conclusion === 'timed_out' || dependencies.length)) timeoutRuns.add(run.runId);
+    return [job, ...dependencies];
   });
-  const judged = timeoutRunIds.length ? { ...result, failed: causes, timeoutRunIds: [...new Set(timeoutRunIds)] } : result;
+  const judged = timeoutRuns.size ? { ...result, failed: causes, timeoutRunIds: [...timeoutRuns] } : result;
   if (prior?.action === 'decide') {
     const early = b.failures[EARLY_KEY_PREFIX + key];
     const reusedEarly = early?.action === 'decide' && early.decisionId === prior.decisionId;
@@ -111,8 +114,7 @@ export function handleFailure(ctx: PlanContext, b: BatchMemory, failed: FailedRe
  * Null when nothing else failed.
  */
 function withoutRerunsInFlight(ctx: PlanContext, b: BatchMemory, result: FailedResult): FailedResult | null {
-  const inFlight = new Set<string>();
-  for (const [key, f] of Object.entries(b.failures ?? {})) if (f.action === 'rerun') for (const k of key.split(',')) inFlight.add(k);
+  const inFlight = rerunsInFlight(b);
   if (!result.runs.some((r) => inFlight.has(`${r.runId}#${r.attempt}`))) return result;
   // A run being rerun keeps its place: passing jobs stay, every other job reads
   // as pending, so it still outranks an older run's job of the same name (red or
@@ -132,11 +134,9 @@ function act(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string
   const failures = (b.failures ??= {});
   const reruns = (b.reruns ??= []);
   const fresh = result.runs.every(({ runId }) => result.timeoutRunIds?.includes(runId)
-    ? !Object.entries(failures).some(([k, f]) => f.timeoutRunIds?.includes(runId) && k.split(',').some((part) => part.startsWith(`${runId}#`)))
+    ? !spentTimeoutRetry(b, runId)
     : !reruns.includes(runId));
-  const record = (r: FailureRecord): void => {
-    failures[key] = r;
-  };
+  const record = (r: FailureRecord): void => { failures[key] = r; };
 
   if ((cls.class === 'flake-suspect' || cls.class === 'infra') && mustWait(ctx, b, result)) return 'keep';
   const refused = refusedOut(b, result);

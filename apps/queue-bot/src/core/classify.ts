@@ -24,6 +24,7 @@ import type { JobState } from './world.js';
  * carry one next to the job that really failed (the other 25 are the verdict
  * replay gate).
  */
+export const DEPENDENCY_GATE = 'Build + WASM + Rust + Node';
 export const AGGREGATE_STEPS: readonly string[] = ['Gate on dependencies'];
 
 export function isAggregate(job: JobState): boolean {
@@ -51,14 +52,15 @@ function firstMatch(signatures: readonly string[], haystacks: readonly string[])
 
 /** Only the required gate's own attempt can explain its dependency failure. */
 function gateBlockers(job: JobState, policy: QueuePolicy, siblings: readonly JobState[]): JobState[] {
-  if (job.conclusion !== 'failure' || job.name !== 'Build + WASM + Rust + Node' || !isAggregate(job)) return [];
+  if (job.conclusion !== 'failure' || job.name !== DEPENDENCY_GATE || !isAggregate(job)) return [];
   // The gate can also reject a missing native-adapter reuse verdict.
   const reuseRejected = /^\s*(?:##\[error\]|::error[^\n]*::).*the native adapter was skipped/im;
   if (reuseRejected.test(job.logMarker ?? '') || reuseRejected.test(job.logExcerpt ?? '')) return [];
-  return siblings.filter((sibling) =>
+  const blockers = siblings.filter((sibling) =>
     jobNameMatches(sibling.name, policy.queueRef.failFastJobs) &&
     sibling.conclusion !== 'success' && sibling.conclusion !== 'skipped',
   );
+  return blockers.some((b) => b.failedBeforeCancellation) ? [] : blockers;
 }
 
 /** Include timed-out dependencies in both classification and eject/split evidence.

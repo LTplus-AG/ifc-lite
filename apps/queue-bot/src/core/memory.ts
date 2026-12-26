@@ -11,10 +11,26 @@
  */
 
 import { pushOutcome } from './batching.js';
-import type { DoMemory, ManualPauseSource, Millis, Priority, SafetyCause, Verdict } from './world.js';
+import type { BatchMemory, DoMemory, ManualPauseSource, Millis, Priority, SafetyCause, Verdict } from './world.js';
 
 export function cloneMemory(m: DoMemory): DoMemory {
   return structuredClone(m);
+}
+
+/** Attempts awaiting a rerun stay red until GitHub reports the next attempt. */
+export function rerunsInFlight(b: BatchMemory): Set<string> {
+  const inFlight = new Set<string>();
+  for (const [key, f] of Object.entries(b.failures ?? {})) {
+    if (f.action === 'rerun') for (const k of key.split(',')) inFlight.add(k);
+  }
+  return inFlight;
+}
+
+/** A refused request may leave only the other runs in a shared failure key. */
+export function spentTimeoutRetry(b: BatchMemory, runId: number): boolean {
+  return Object.entries(b.failures ?? {}).some(([key, f]) =>
+    f.timeoutRunIds?.includes(runId) && key.split(',').some((k) => k.startsWith(`${runId}#`)),
+  );
 }
 
 export type BuildResult =

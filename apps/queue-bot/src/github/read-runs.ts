@@ -4,11 +4,13 @@
 
 /** Actions runs and jobs for each batch tip under test (`readWorld`, request plan step 3). */
 
+import { DEPENDENCY_GATE } from '../core/classify.js';
+import { rerunsInFlight } from '../core/memory.js';
 import { jobNameMatches } from '../core/glob.js';
 import { latestJobs } from '../core/plan-batches.js';
 import type { DoMemory, JobState, RunState, RunStatus } from '../core/world.js';
 import type { GitHubClient } from './client.js';
-import { BudgetExceededError, GitHubApiError, GitHubTransportError, RateLimitError } from './errors.js';
+import { GitHubApiError, GitHubTransportError } from './errors.js';
 import { readJobLog, type JobLogResult } from './job-logs.js';
 import { QUEUE_ACTION_REQUEST_RESERVE } from './workflow-approval.js';
 
@@ -76,29 +78,32 @@ interface Annotation {
   message: string;
 }
 
-async function readCancellation(client: GitHubClient, api: string, id: number | undefined, job: JobState): Promise<void> {
-  if (id !== undefined && canReadPage(client)) {
-    try {
-      // No resends. Leave all three log reads and the mutation reserve intact.
-      const pagesLeft = client.remainingBudget - QUEUE_ACTION_REQUEST_RESERVE - MAX_EXCERPTS;
-      const { pages, truncated } = await client.paginateChecked<Annotation[]>(
-        `${api}/check-runs/${id}/annotations`, { retry: false }, Math.min(3, pagesLeft),
-      );
-      if (pages.flat().some((a) => a?.path === '.github' && a.annotation_level === 'failure' &&
-          /^The job has exceeded the maximum execution time of (?:\d+h)?(?:\d+m)?\d+s\.?$/.test(a.message))) {
-        job.conclusion = 'timed_out';
-      } else if (!truncated && pages.every(Array.isArray)) {
-        return; // An ordinary cancellation retains its existing classification.
-      }
-    } catch (error) {
-      if (!(error instanceof GitHubApiError || error instanceof GitHubTransportError ||
-          error instanceof RateLimitError || error instanceof BudgetExceededError)) throw error;
-      console.warn(`queue-bot: cannot read cancellation annotations for job ${id}: ${error.message}`);
+async function readCancellation(client: GitHubClient, api: string, raw: RawJob, job: JobState): Promise<void> {
+  const cancelled = raw.steps?.findIndex((s) => s.conclusion === 'cancelled') ?? -1;
+  const failed = raw.steps?.findIndex((s) => s.conclusion === 'failure') ?? -1;
+  if (cancelled >= 0 && failed >= 0) {
+    if (failed < cancelled) {
+      job.failedBeforeCancellation = true;
+      return;
     }
+    delete job.failedStep; // Only cleanup after a known cancellation.
   }
-  // A cleanup failure must not be blamed on the PR when the cause is a
-  // timeout or could not be read. Without evidence keep the cancellation.
-  delete job.failedStep;
+  if (raw.id === undefined || !canReadPage(client)) return;
+  try {
+    // No resends. Leave all three log reads and the mutation reserve intact.
+    const pagesLeft = client.remainingBudget - QUEUE_ACTION_REQUEST_RESERVE - MAX_EXCERPTS;
+    const { pages } = await client.paginateChecked<Annotation[]>(
+      `${api}/check-runs/${raw.id}/annotations`, { retry: false }, Math.min(3, pagesLeft),
+    );
+    if (pages.flat().some((a) => a?.path === '.github' && a.annotation_level === 'failure' &&
+        /^The job has exceeded the maximum execution time of (?:\d+h)?(?:\d+m)?\d+s\.?$/.test(a.message))) {
+      job.conclusion = 'timed_out';
+    }
+  } catch (error) {
+    // Rate and budget errors stop the tick, as for job logs.
+    if (!(error instanceof GitHubApiError || error instanceof GitHubTransportError)) throw error;
+    console.warn(`queue-bot: cannot read cancellation annotations for job ${raw.id}: ${error.message}`);
+  }
 }
 
 /**
@@ -162,6 +167,7 @@ export async function readRuns(
     }
   }
   const checked = new Map<string, Set<string>>();
+  const inFlight = new Set(memory.batches.flatMap((b) => [...rerunsInFlight(b)]));
   for (const b of memory.batches) {
     for (const [rk, names] of Object.entries(b.earlyChecked ?? {})) {
       let set = checked.get(rk);
@@ -204,14 +210,20 @@ export async function readRuns(
     }
     return 4;
   };
-  // Look only at current required or gated jobs, in batch order. A cancelled
-  // advisory job or an older attempt cannot influence this decision.
+  // A gated dependency belongs to the gate's workflow, even when another
+  // workflow has a newer job with the same name. Skip attempts already rerun.
   for (const { run, raws } of out) {
+    if (inFlight.has(`${run.runId}#${run.attempt}`)) continue;
     const latest = latestBySha.get(run.headSha);
+    const owns = (name: string) => {
+      const hit = latest?.get(name);
+      return hit?.runId === run.runId && hit.attempt === run.attempt;
+    };
     for (const [i, job] of run.jobs.entries()) {
-      if (job.conclusion !== 'cancelled' || (!required.includes(job.name) && !jobNameMatches(job.name, failFast))) continue;
-      const hit = latest?.get(job.name);
-      if (hit?.runId === run.runId && hit.attempt === run.attempt) await readCancellation(client, api, raws[i].id, job);
+      if (job.conclusion !== 'cancelled') continue;
+      const direct = required.includes(job.name) && owns(job.name);
+      const gated = jobNameMatches(job.name, failFast) && (owns(DEPENDENCY_GATE) || (run.status !== 'completed' && owns(job.name)));
+      if (direct || gated) await readCancellation(client, api, raws[i], job);
     }
   }
   // No budget check: every page read held back MAX_EXCERPTS requests, and a log read costs one (#13701).

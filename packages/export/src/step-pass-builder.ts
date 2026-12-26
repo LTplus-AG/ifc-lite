@@ -39,6 +39,7 @@ import { effectiveCreatedRecord } from './effective-source-record.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { computeWithheldRefIds } from './schema-untranslatable.js';
+import { warnAboutRecords } from './record-warnings.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { prepareSourceConversion } from './step-pass-source-conversion.js';
 
@@ -88,6 +89,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     newEntityCount: 0,
     schema,
     sourceSchema,
+    countSchema: options.countSchema ?? schema,
     converting,
     sourceHeader,
     schemaToken,
@@ -319,6 +321,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     typeOwnedQuantityIdsByEntity: new Map(),
     addedTypeOwnedQuantityIds: new Map(),
     typeOwnedPsetNamesByEntity: new Map<number, Set<string>>(),
+    retainedEmptyTypePsets: new Map<number, Set<number>>(),
     typeOwnedPsetIdsByEntity: new Map<number, number[]>(),
     rewrittenEntityIds: new Set<number>(),
     rewrittenEntityLines: new Map<number, string>(),
@@ -328,14 +331,22 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
 
     // Track property set IDs and relationship IDs to skip
     skipPropertySetIds: new Set<number>(),
+    sourceMembersOfWithheldSets: new Set<number>(),
+    membersRetainedForOmittedOwners: new Set<number>(),
     skipRelationshipIds: new Set<number>(),
     relationSplits: new Map(),
+    anchoredQuantityRels: { positions: new Map(), pending: [] },
 
     // Written by the georeferencing pass and read again by the final
     // assembly, which is why they are pass state and not phase locals.
     newGeorefLines: [],
     warnings: [],
+    warningDetails: [],
     georeferencingWarnings: [],
+    changedValues: [],
+    recordWarnings: [],
+    roundedValues: [],
+    unitWarnings: [],
     slotFill: new Ifc2x3SlotFill(),
     ifc4Slots: new Ifc4SlotCheck(),
     enums: new EnumReconciliation(true),
@@ -357,7 +368,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
       if (mutationView && effective.isOverlayCreated(id)) {
         try { return effectiveCreatedRecord(mutationView, id, sourceSchema)?.text; } catch (error) {
           const why = error instanceof Error ? error.message : String(error);
-          pass.warnings.push(`${why.startsWith(`#${id}:`) ? why : `#${id}: ${why}`}; it was read while resolving an IfcMaterialProperties Material (#10763).`);
+          warnAboutRecords(pass, [id], `${why.startsWith(`#${id}:`) ? why : `#${id}: ${why}`}; it was read while resolving an IfcMaterialProperties Material (#10763).`);
           return undefined;
         }
       }

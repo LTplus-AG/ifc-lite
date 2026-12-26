@@ -4,6 +4,8 @@
 
 import { parseIDS } from '@ifc-lite/ids';
 import { parseRuleSetFile } from '@ifc-lite/rules';
+import { startupRefusal } from '../startup-refusals.js';
+import { refusalFrom, type Refusal } from '../refusal.js';
 import { optionalLocalStorage, preserveUnreadableEntry } from '../storage/unreadable-entry.js';
 import {
   DEFINITION_LIBRARY_KEY, MAX_DEFINITION_BYTES, MAX_DEFINITIONS,
@@ -16,21 +18,21 @@ export * from './definition-library-core.js';
 const record = (raw: unknown): raw is Record<string, unknown> =>
   raw !== null && typeof raw === 'object' && !Array.isArray(raw);
 
-export function saveDefinitionLibrary(library: DefinitionLibrary, writable: boolean): string | null {
-  if (!writable) return 'Saved checks could not be read or backed up. Existing storage has been preserved.';
+export function saveDefinitionLibrary(library: DefinitionLibrary, writable: boolean): Refusal | null {
+  if (!writable) return startupRefusal('library.unreadable');
   try {
     // Editors may briefly emit an incomplete draft. Keep it usable in this
     // session, but never overwrite the last restorable record with it.
     for (const entry of library.entries) if (entry.kind === 'rules') {
       const parsed = parseRuleSetFile(entry.file);
-      if (!parsed.ok) return `Edits remain available in this session. Complete the rule set before saving: ${parsed.error}`;
+      if (!parsed.ok) return startupRefusal('library.incomplete', { reason: parsed.error });
     }
     const storage = optionalLocalStorage();
-    if (!storage) return 'Checks remain available in this session, but browser storage is unavailable.';
+    if (!storage) return startupRefusal('library.noStorage');
     storage.setItem(DEFINITION_LIBRARY_KEY, encodeDefinitionLibrary(library)); return null;
   } catch (error) {
     console.warn('[ifc-lite] validation definition library could not be saved.', error);
-    return error instanceof Error ? `Checks remain available in this session, but could not be saved: ${error.message}` : 'Checks could not be saved.';
+    return error instanceof Error ? startupRefusal('library.notSavedBecause', { reason: refusalFrom(error) }) : startupRefusal('library.notSaved');
   }
 }
 
@@ -71,7 +73,7 @@ export function loadDefinitionLibrary(): DefinitionLibraryRead {
   } catch (error) {
     const writable = preserveUnreadableEntry(storage, DEFINITION_LIBRARY_KEY, error);
     return { library: emptyDefinitionLibrary(), writable,
-      error: writable ? 'Saved checks could not be read; their original bytes have been backed up.' : 'Saved checks could not be read or backed up; existing storage has been preserved.' };
+      error: startupRefusal(writable ? 'library.backedUp' : 'library.unreadable') };
   }
 }
 

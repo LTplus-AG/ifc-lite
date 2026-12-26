@@ -12,10 +12,22 @@
 //! writer's parity target is what those readers answer, not what the record
 //! means.
 
+use std::borrow::Cow;
+
 use ifc_lite_core::parser::is_step_space;
 use ifc_lite_core::step_encoding::{decode_step_literal, step_string_literal_end};
 
 use crate::step_record_frame::{record_frame, record_head};
+use crate::step_slot::without_comments;
+
+/// `line` with its comments gone: a `#3` in one names nothing (#14842).
+fn uncommented(line: &str) -> Cow<'_, str> {
+    if line.contains("/*") {
+        Cow::Owned(without_comments(line))
+    } else {
+        Cow::Borrowed(line)
+    }
+}
 
 /// JavaScript's `\s` over ASCII is the STEP whitespace set (space, tab, LF,
 /// CR, FF and VT): core's [`is_step_space`]. `u8::is_ascii_whitespace` leaves
@@ -100,9 +112,24 @@ pub(crate) fn element_quantity_name(line: &str) -> Option<String> {
     quoted_third(line, "IFCELEMENTQUANTITY")
 }
 
+/// An explicit empty source aggregate, never a missing or unreadable slot.
+pub(crate) fn has_empty_source_members(line: &str, class: &str, slot: usize) -> bool {
+    let Some(frame) = record_frame(line) else { return false };
+    if !frame.head.type_name(line).eq_ignore_ascii_case(class) {
+        return false;
+    }
+    let Some(slots) = crate::step_slot::slots_of(frame.args(line)) else { return false };
+    slots.get(slot).is_some_and(|slot| {
+        let slot = uncommented(slot);
+        slot.trim().strip_prefix('(').and_then(|s| s.strip_suffix(')')).is_some_and(|s| s.trim().is_empty())
+    })
+}
+
 /// `getPropertyIdsInSet`: `/\(\s*(#[^)]+)\s*\)\s*$/` over the record's
 /// argument list (its frame, #7682), the members of its closing list.
 pub(crate) fn property_ids_in_set(line: &str) -> Vec<u32> {
+    let line = uncommented(line);
+    let line = line.as_ref();
     let Some(frame) = record_frame(line) else { return Vec::new() };
     let b = line.as_bytes();
     let k = ws_back(b, frame.close);
@@ -129,6 +156,8 @@ pub(crate) fn property_ids_in_set(line: &str) -> Vec<u32> {
 /// may not open inside the match, or a set OwnerHistory is read as a related
 /// object (#5794).
 pub(crate) fn related_entities(line: &str) -> Vec<u32> {
+    let line = uncommented(line);
+    let line = line.as_ref();
     let Some(frame) = record_frame(line) else { return Vec::new() };
     let frame_close = frame.close;
     let b = line.as_bytes();
@@ -164,6 +193,8 @@ pub(crate) fn related_entities(line: &str) -> Vec<u32> {
 /// `getRelatedPropertySet`: `/,\s*#(\d+)\s*$/` over the record's argument
 /// list (its frame, #7682).
 pub(crate) fn related_property_set(line: &str) -> Option<u32> {
+    let line = uncommented(line);
+    let line = line.as_ref();
     let frame = record_frame(line)?;
     let b = line.as_bytes();
     let mut k = ws_back(b, frame.close);
@@ -210,8 +241,8 @@ pub(crate) fn owner_history_ref(line: &str) -> Option<u32> {
     line[digits..i].parse().ok()
 }
 
-/// `authoredEntityRefs` over an authored string value: exactly one `#<id>`,
-/// canonically spelled, or nothing.
+/// `authoredEntityRefs` over an authored string value: exactly one `#<id>` in
+/// every spelling the writer takes for a reference (`#0028` is record 28), or nothing.
 pub(crate) fn authored_entity_refs(value: &str) -> Vec<u32> {
     let t = value.trim();
     let Some(digits) = t.strip_prefix('#') else { return Vec::new() };
@@ -219,7 +250,7 @@ pub(crate) fn authored_entity_refs(value: &str) -> Vec<u32> {
         return Vec::new();
     }
     match digits.parse::<u32>() {
-        Ok(id) if id > 0 && id.to_string() == digits => vec![id],
+        Ok(id) if id > 0 => vec![id],
         _ => Vec::new(),
     }
 }

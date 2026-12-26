@@ -27,6 +27,8 @@ export interface GeometrySummary {
   reshaped: boolean;
   /** Per-axis bounding-box size change A→B in the display frame (x, y=plan, z=up). */
   sizeDelta: { x: number; y: number; z: number };
+  /** Both sides are drawn, but the box of one is not known: the element changed, how is not known (#14846). */
+  unmeasured?: true;
 }
 
 /** A centre shift below this (renderer metres) is tessellation / float noise,
@@ -210,8 +212,8 @@ export function meshBoundsIndex(
  * represent (a reshape-in-place would read "moved 0"). `ref.meshed === false`
  * is the recorded fact "the geometry pass produced nothing drawable for this
  * id", so this summary answers only when BOTH sides say so; anything else
- * falls back to the box comparison, whose missing-side answer ("reshaped") is
- * the honest reading for a meshed entity we cannot bound. For the pair this
+ * goes to {@link summarizeElementChange}, which says that a meshed entity
+ * without a box was not measured. For the pair this
  * exists for, falling through instead answered "Reshaped" with an empty
  * `MovedDistance_m` — the same false "Reshaped" the field report flagged,
  * from the other direction.
@@ -261,9 +263,8 @@ export function placementMoveSummary(
  * makes a mixed-frame pair (the #2659 defect) a type error instead of a
  * plausible-looking displacement.
  */
-export function summarizeGeometryChange(ba: WorldAabb | null, bb: WorldAabb | null): GeometrySummary | null {
+export function summarizeGeometryChange(ba: WorldAabb, bb: WorldAabb): GeometrySummary {
   const zero = { x: 0, y: 0, z: 0 };
-  if (!ba || !bb) return { movedDistance: 0, delta: zero, reshaped: true, sizeDelta: zero };
 
   // Position is the AABB *centre*, not a vertex-weighted centroid: a void re-cut
   // or a different triangulation redistributes mesh vertices and drags a weighted
@@ -287,4 +288,19 @@ export function summarizeGeometryChange(ba: WorldAabb | null, bb: WorldAabb | nu
   const sizeDelta = reshaped ? { x: sdx, y: sdz, z: sdy } : zero;
 
   return { movedDistance, delta, reshaped, sizeDelta };
+}
+
+/**
+ * {@link summarizeGeometryChange} for a pair of which a box can be missing. A side that draws nothing
+ * (`meshed === false`) against one that does is a changed shape. Otherwise a missing box says nothing about the
+ * shape: an instanced element has none in the flat meshes, and the box of a reopened model that was turned is
+ * withheld (#14846), so the answer is `unmeasured` rather than a claim.
+ */
+export function summarizeElementChange(
+  ba: WorldAabb | null, aRef: CompareRef, bb: WorldAabb | null, bRef: CompareRef,
+): GeometrySummary {
+  if (ba && bb) return summarizeGeometryChange(ba, bb);
+  const zero = { x: 0, y: 0, z: 0 };
+  const oneSided = (aRef.meshed === false) !== (bRef.meshed === false);
+  return { movedDistance: 0, delta: zero, reshaped: oneSided, sizeDelta: zero, ...(oneSided ? {} : { unmeasured: true }) };
 }

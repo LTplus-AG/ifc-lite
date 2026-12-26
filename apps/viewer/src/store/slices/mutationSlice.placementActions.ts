@@ -13,6 +13,8 @@ import { refused, refusal } from '@/lib/refusal';
 import { moveWithGeneratedRooms, notifySkippedRoomRotation, rotateWithGeneratedRooms } from './mutation-placement-rooms.js';
 import { moveAttachedTargetIn } from './mutation-attached-target-move.js';
 import { toGlobalIdFromModels } from '../globalId.js';
+import { moveElementMesh } from '@/lib/model-placement/move-element';
+import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
 import { opfsPlacementRefusal } from '@/lib/model-placement/opfs-edit-admission';
 import { remeshGridPlacementAfterCommit } from './mutation-grid-remesh';
 import { presentEntityRotation, rotateImplicitRefEntity } from './mutation-rotate-entity.js';
@@ -76,13 +78,10 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, moveBatch)) {
 
       // Push the renderer-frame delta so the visible mesh follows
-      // the IFC mutation. IFC is Z-up; renderer is Y-up. Conversion:
-      //   renderer.x =  ifc.x
-      //   renderer.y =  ifc.z
-      //   renderer.z = -ifc.y
+      // the IFC mutation, which is along the axes of the parent placement.
       const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
-      const rendererDelta: [number, number, number] = [delta[0], delta[2], -delta[1]];
-      get().setPendingMeshTranslations(new Map([[globalId, rendererDelta]]));
+      const rendererDelta = moveInModelAxes(get(), modelId, expressId, delta);
+      moveElementMesh(get(), modelId, globalId, rendererDelta);
 
       // Record the mesh translation against the mutation id so undo /
       // redo can move the rendered mesh back / forward — the mutation
@@ -136,8 +135,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       }
       return refused(refusal('notices.edit.placementChain'));
     }
-    // Push the IFC → renderer delta for the rendered mesh. Same
-    // Z-up → Y-up conversion as `translateEntity` above. `position` is
+    // Push the IFC → renderer delta for the rendered mesh, converted
+    // as in `translateEntity` above. `position` is
     // metres; the point holds the file's native unit (#6233).
     const [oldX, oldY, oldZ] = pointToMetres(dataStore, chain.coordinates);
     const dx = position[0] - oldX;
@@ -155,8 +154,8 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     if (dx !== 0 || dy !== 0 || dz !== 0) {
       if (!remeshGridPlacementAfterCommit(get, modelId, expressId, mutation, updated?.batch)) {
         const globalId = toGlobalIdFromModels(get().models, modelId, expressId);
-        const rendererDelta: [number, number, number] = [dx, dz, -dy];
-        get().setPendingMeshTranslations(new Map([[globalId, rendererDelta]]));
+        const rendererDelta = moveInModelAxes(get(), modelId, expressId, [dx, dy, dz]);
+        moveElementMesh(get(), modelId, globalId, rendererDelta);
         // Record so undo / redo can move the rendered mesh — see the
         // matching note in `translateEntity`.
         if (mutation) {
@@ -176,7 +175,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
     if (denial) return refused(denial);
     const updated = rotateWithGeneratedRooms(api, modelId, expressId, deltaYaw);
     if (updated) {
-      if (updated.result.ok) presentEntityRotation(get, modelId, expressId, deltaYaw, updated.mutation, updated.batch);
+      if (updated.result.ok) presentEntityRotation(get, modelId, expressId, deltaYaw, updated.mutation, updated);
       return updated.result;
     }
     const view = writeView(get, modelId);
@@ -236,16 +235,15 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
 
   readEntityPosition: (modelId, expressId) => {
     // Mirror of `readEntityRotation`'s lazy-create pattern. Used by
-    // `GeometryEditCard` to seed its inputs AND by `GizmoOverlay`
-    // as its "is this entity movable?" gate — one code path means
-    // the controls and the visual gizmo agree on availability.
+    // `GeometryEditCard` to seed its inputs, and as the "is this entity
+    // movable?" gate of whatever offers a move.
     //
     // The STEP chain needs the mutation view + editor; but the collab
     // fallback (recipient's IFCX-reconstructed store) reads placement
     // straight from the doc, so it must NOT be gated on the view. A
     // freshly-joined recipient creates its MutablePropertyView lazily
     // *after* first selection, so gating the whole read on the view would
-    // hide the gizmo on the first selection. Try the STEP chain when we
+    // hide the card on the first selection. Try the STEP chain when we
     // can, then always offer the collab fallback.
     const view = get().mutationViews.get(modelId);
     const dataStore = get().models.get(modelId)?.ifcDataStore;
@@ -257,9 +255,7 @@ export const createPlacementActions = (set: MutationSet, get: MutationGet, api: 
       }
     }
     // No STEP chain (recipient's IFCX-reconstructed store): fall back to the
-    // collab placement so the move gizmo + geometry card still surface. The
-    // gizmo's origin comes from the mesh bbox, so a [0,0,0] here is fine — this
-    // is purely the "is this entity movable?" gate.
+    // collab placement so the geometry card still surfaces.
     return get().readCollabPlacement(modelId, expressId)?.location ?? null;
   },
 });

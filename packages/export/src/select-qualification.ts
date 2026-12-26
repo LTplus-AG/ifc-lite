@@ -19,16 +19,19 @@
  * A genuinely ambiguous slot (a number in `IfcValue`, which has 100+ REAL
  * members) is left for the caller's explicit `{ typed }` marker to resolve.
  *
- * Registry coverage is IFC4 (`SCHEMA_REGISTRY` is the parser's IFC4 pin); SELECT
- * definitions are highly stable across schema versions, and the `{ typed }`
- * marker is the version-independent escape hatch, so this is best-effort: an
- * entity the registry doesn't know simply isn't auto-qualified.
+ * Consults `form?.registry` (the file's own schema registry) and falls back to
+ * IFC4 (`SCHEMA_REGISTRY`) when no registry is supplied. IFC2X3 and IFC4
+ * disagree on whether several slots are `SELECT`s (notably the four structural
+ * boundary-condition classes, which are plain REAL measures in IFC2X3 and
+ * `SELECT`s in IFC4, #14981); an entity the active registry does not know is
+ * not auto-qualified.
  */
 
-import { getAllAttributesForEntity } from '@ifc-lite/parser';
+import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
+import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { ifc4Registry } from './ifc4-registry.js';
 import type { IfcAttributeValue, SchemaRegistry } from '@ifc-lite/parser';
-import { resolveExpressBase, serializeTypedMarker } from './step-serialization.js';
+import { resolveExpressBase, serializeTypedMarker, type SlotForm } from './step-serialization.js';
 
 function isSelectType(type: string, registry: SchemaRegistry = ifc4Registry()): boolean {
   return Object.prototype.hasOwnProperty.call(registry.selects, type);
@@ -89,24 +92,30 @@ export function getSelectDefinedLeaves(selectName: string, registry: SchemaRegis
   return leaves;
 }
 
-// Memoized `ENTITY` → Map<slotIndex, selectName> for scalar (non-aggregate)
-// slots whose declared type is a SELECT.
-const selectSlotCache = new Map<string, Map<number, string>>();
+// Memoized, per registry, `ENTITY` → Map<slotIndex, selectName> for scalar
+// (non-aggregate) slots whose declared type is a SELECT.
+const selectSlotCache = new WeakMap<SchemaRegistry, Map<string, Map<number, string>>>();
 
-function getSelectSlots(entityType: string): Map<number, string> {
+function getSelectSlots(entityType: string, registry: SchemaRegistry = ifc4Registry()): Map<number, string> {
+  let cache = selectSlotCache.get(registry);
+  if (!cache) selectSlotCache.set(registry, (cache = new Map()));
   const key = entityType.toUpperCase();
-  const cached = selectSlotCache.get(key);
+  const cached = cache.get(key);
   if (cached) return cached;
   const slots = new Map<number, string>();
-  const attrs = getAllAttributesForEntity(entityType);
+  const canonical = IFC_ENTITY_NAMES[key] ?? entityType;
+  const entity = Object.prototype.hasOwnProperty.call(registry.entities, canonical)
+    ? registry.entities[canonical]
+    : undefined;
+  const attrs = entity?.allAttributes ?? entity?.attributes ?? [];
   attrs.forEach((attr, i) => {
     // Only scalar SELECT slots — an aggregate of a select carries a list value
     // and is left to the default serializer.
-    if (!attr.isArray && !attr.isList && !attr.isSet && isSelectType(attr.type)) {
+    if (!attr.isArray && !attr.isList && !attr.isSet && isSelectType(attr.type, registry)) {
       slots.set(i, attr.type);
     }
   });
-  selectSlotCache.set(key, slots);
+  cache.set(key, slots);
   return slots;
 }
 
@@ -143,8 +152,12 @@ function preferredBases(value: boolean | number | string): string[] {
  * `null` when zero or more-than-one members match — the ambiguous case the
  * `{ typed }` marker exists for.
  */
-function qualifyingMember(selectName: string, value: boolean | number | string): string | null {
-  const leaves = getSelectDefinedLeaves(selectName);
+function qualifyingMember(
+  selectName: string,
+  value: boolean | number | string,
+  registry: SchemaRegistry = ifc4Registry(),
+): string | null {
+  const leaves = getSelectDefinedLeaves(selectName, registry);
   if (leaves.size === 0) return null;
   for (const family of preferredBases(value)) {
     const matches: string[] = [];
@@ -167,11 +180,156 @@ export function serializeQualifiedSelectSlot(
   entityType: string,
   index: number,
   value: IfcAttributeValue,
+  form?: SlotForm,
 ): string | null {
-  const selectName = getSelectSlots(entityType).get(index);
+  const registry = form?.registry ?? ifc4Registry();
+  const selectName = getSelectSlots(entityType, registry).get(index);
   if (selectName === undefined) return null;
   if (!isQualifiableScalar(value)) return null;
-  const member = qualifyingMember(selectName, value);
+  const member = qualifyingMember(selectName, value, registry);
   if (member === null) return null;
-  return serializeTypedMarker(member, value);
+  return serializeTypedMarker(member, value, form);
+}
+
+const NUMERIC_BASES = new Set(['REAL', 'NUMBER', 'INTEGER']);
+const BOOLEAN_TRUE = new Set(['.T.', 'TRUE']);
+const BOOLEAN_FALSE = new Set(['.F.', 'FALSE']);
+const LOGICAL_UNKNOWN = new Set(['.U.', 'UNKNOWN']);
+
+export type NamedSelectResult =
+  | { kind: 'not-numeric-select' }
+  | { kind: 'written'; token: string }
+  | { kind: 'rejected'; reason: string };
+
+/** Reason when a bare number cannot pick among several measure members of a SELECT (#14985). */
+export function needsSelectMemberType(value: string, selectName: string): string {
+  return `${JSON.stringify(value)} needs a member type for ${selectName}`;
+}
+
+/** Reason when a value does not name or fit any member of a SELECT (#14985). */
+export function invalidSelectMember(value: string, selectName: string): string {
+  return `${JSON.stringify(value)} is not a valid member of ${selectName}`;
+}
+
+/** Whether `selectName` in `registry` admits at least one entity reference member. */
+function selectHasEntityMember(selectName: string, registry: SchemaRegistry): boolean {
+  return getSelectMembers(selectName, registry).some((member) =>
+    Object.prototype.hasOwnProperty.call(registry.entities, member));
+}
+
+function parseExplicitSelectToken(
+  selectName: string,
+  value: string,
+  trimmed: string,
+  leaves: ReadonlyMap<string, string>,
+  form?: SlotForm,
+): Exclude<NamedSelectResult, { kind: 'not-numeric-select' }> | null {
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/.exec(trimmed);
+  if (!match) return null;
+  const [, rawType, rawInner] = match;
+  const upperType = rawType.toUpperCase();
+  let matched: [string, string] | undefined;
+  for (const entry of leaves) {
+    if (entry[0].toUpperCase() === upperType) {
+      matched = entry;
+      break;
+    }
+  }
+  if (!matched) {
+    return /^IFC[A-Z0-9_]+$/.test(upperType)
+      ? { kind: 'rejected', reason: invalidSelectMember(value, selectName) }
+      : null;
+  }
+  const [member, base] = matched;
+  const inner = rawInner.trim();
+  if (base === 'REAL' || base === 'NUMBER' || base === 'INTEGER') {
+    if (!isCompleteStepNumericLiteral(inner)) return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    const numberValue = Number(inner);
+    if (!Number.isFinite(numberValue)) return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    return { kind: 'written', token: serializeTypedMarker(member, base === 'REAL' ? numberValue : inner, form) };
+  }
+  if (base === 'BOOLEAN' || base === 'LOGICAL') {
+    const up = inner.toUpperCase();
+    if (BOOLEAN_TRUE.has(up)) return { kind: 'written', token: `${upperType}(.T.)` };
+    if (BOOLEAN_FALSE.has(up)) return { kind: 'written', token: `${upperType}(.F.)` };
+    if (base === 'LOGICAL' && LOGICAL_UNKNOWN.has(up)) return { kind: 'written', token: `${upperType}(.U.)` };
+    return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+  }
+  if (base === 'STRING') {
+    return inner.startsWith("'") && !/[\r\n]/.test(inner) && stepStringLiteralEnd(inner, 0) === inner.length
+      ? { kind: 'written', token: `${upperType}(${inner})` }
+      : { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+  }
+  if (base === 'BINARY') {
+    return /^"[0-3][0-9A-F]*"$/i.test(inner)
+      ? { kind: 'written', token: `${upperType}(${inner.toUpperCase()})` }
+      : { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+  }
+  return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+}
+
+/**
+ * Serialize a named string edit into a scalar SELECT slot that admits measure /
+ * numeric defined types (#14985). Emits a type-qualified STEP token when the
+ * member is unambiguous or explicitly supplied (`IFCPARAMETERVALUE(1.5)`), an
+ * entity reference when the SELECT admits entities, or refuses with a reason so
+ * the caller keeps the old value and warns.
+ */
+export function serializeNamedSelectSlot(
+  entityType: string,
+  index: number,
+  value: string,
+  form?: SlotForm,
+): NamedSelectResult {
+  const registry = form?.registry ?? ifc4Registry();
+  const selectName = getSelectSlots(entityType, registry).get(index);
+  if (selectName === undefined) return { kind: 'not-numeric-select' };
+  const leaves = getSelectDefinedLeaves(selectName, registry);
+  let hasNumeric = false;
+  let hasBoolOrLogical = false;
+  for (const base of leaves.values()) {
+    if (NUMERIC_BASES.has(base)) hasNumeric = true;
+    if (base === 'BOOLEAN' || base === 'LOGICAL') hasBoolOrLogical = true;
+  }
+  if (!hasNumeric) return { kind: 'not-numeric-select' };
+
+  const trimmed = value.trim();
+  if (trimmed === '' || trimmed === '$') return { kind: 'written', token: '$' };
+  if (trimmed === '*') return { kind: 'written', token: '*' };
+  if (/^#\d+$/.test(trimmed)) {
+    return selectHasEntityMember(selectName, registry)
+      ? { kind: 'written', token: trimmed.replace(/^#0+(?=\d)/, '#') }
+      : { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+  }
+  const explicit = parseExplicitSelectToken(selectName, value, trimmed, leaves, form);
+  if (explicit !== null) return explicit;
+
+  if (isCompleteStepNumericLiteral(trimmed)) {
+    const numberValue = Number(trimmed);
+    if (!Number.isFinite(numberValue)) return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    const member = qualifyingMember(selectName, numberValue, registry);
+    if (member === null) return { kind: 'rejected', reason: needsSelectMemberType(value, selectName) };
+    return { kind: 'written', token: serializeTypedMarker(member, numberValue, form) };
+  }
+
+  const upper = trimmed.toUpperCase();
+  if (hasBoolOrLogical || upper === '.T.' || upper === '.F.' || upper === '.U.') {
+    if (BOOLEAN_TRUE.has(upper) || BOOLEAN_FALSE.has(upper)) {
+      const boolValue = BOOLEAN_TRUE.has(upper);
+      const member = qualifyingMember(selectName, boolValue, registry);
+      if (member !== null) return { kind: 'written', token: serializeTypedMarker(member, boolValue, form) };
+      return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    }
+    if (LOGICAL_UNKNOWN.has(upper)) {
+      const logicals = [...leaves].filter(([, base]) => base === 'LOGICAL').map(([type]) => type);
+      if (logicals.length === 1) return { kind: 'written', token: `${logicals[0].toUpperCase()}(.U.)` };
+      return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+    }
+  }
+
+  if (isQualifiableScalar(value)) {
+    const member = qualifyingMember(selectName, value, registry);
+    if (member !== null) return { kind: 'written', token: serializeTypedMarker(member, value, form) };
+  }
+  return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
 }

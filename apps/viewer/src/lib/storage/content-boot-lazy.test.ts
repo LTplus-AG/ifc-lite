@@ -55,7 +55,7 @@ describe('PR 6 lazy content boot, validation codecs, and authoring runners', () 
     localStorage.setItem(DEFINITION_LIBRARY_KEY, sentinel);
     assert.equal(defMod.isDefinitionLibraryRuntimeLoaded(), false, 'codec starts unloaded before store/runtime loads');
     const err = defMod.saveDefinitionLibrary(defMod.emptyDefinitionLibrary(), true);
-    assert.ok(err && /preserved/i.test(err), 'cold save refuses to overwrite existing localStorage');
+    assert.ok(err && /preserved/i.test(err.reason), 'cold save refuses to overwrite existing localStorage');
     assert.equal(localStorage.getItem(DEFINITION_LIBRARY_KEY), sentinel, 'pre-existing localStorage bytes stay intact');
 
     await defMod.ensureDefinitionLibraryRuntime();

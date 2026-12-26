@@ -9,7 +9,7 @@
 //! Mirrored by the TypeScript `packages/parser/src/project-units.ts` and pinned
 //! by the shared parity vectors.
 
-use crate::units::get_si_prefix_multiplier;
+use crate::unit_labels::si_prefix_ignore_ascii_case;
 
 /// Symbol for an SI prefix as it prepends a unit symbol (`k`, `m`, `\u{00B5}`, ...).
 /// Unknown / empty prefix yields the empty string.
@@ -74,14 +74,17 @@ pub fn si_unit_name(name: &str) -> Option<SiUnitName> {
 ///
 /// `symbol` prepends the prefix symbol to the base (`c` + `m\u{00B2}` -> `cm\u{00B2}`);
 /// `si_scale` folds `base_scale * prefix_multiplier^prefix_power` (so `cm\u{00B2}`
-/// is `(10^-2)^2 = 1e-4`, `kg` is `1e-3 * 10^3 = 1.0`).
+/// is `(10^-2)^2 = 1e-4`, `kg` is `1e-3 * 10^3 = 1.0`). `None` for a name or a
+/// prefix IFC does not define: read as the base unit, 2700 `.BANANA.` metres
+/// would pass for 2700 m.
 pub fn si_unit_symbol_and_scale(name: &str, prefix: Option<&str>) -> Option<(String, f64)> {
     let base = si_unit_name(name)?;
     let (prefix_sym, prefix_mult) = match prefix {
-        Some(p) if !p.trim().trim_matches('.').is_empty() => {
-            (si_prefix_symbol(p), get_si_prefix_multiplier(p.trim().trim_matches('.')))
+        Some(p) => {
+            let row = si_prefix_ignore_ascii_case(p.trim().trim_matches('.'))?;
+            (row.symbol, row.factor)
         }
-        _ => ("", 1.0),
+        None => ("", 1.0),
     };
     let symbol = format!("{prefix_sym}{}", base.symbol);
     let scale = base.base_scale * prefix_mult.powi(base.prefix_power);
@@ -226,6 +229,12 @@ mod tests {
         let (sym, scale) = si_unit_symbol_and_scale("CUBIC_METRE", Some("MILLI")).unwrap();
         assert_eq!(sym, "mm\u{00B3}");
         assert!((scale - 1e-9).abs() < 1e-24, "expected 1e-9 (cubed), got {scale}");
+    }
+
+    #[test]
+    fn unknown_prefix_has_no_scale() {
+        assert_eq!(si_unit_symbol_and_scale("METRE", Some("BANANA")), None);
+        assert_eq!(si_unit_symbol_and_scale("METRE", None), Some(("m".to_string(), 1.0)));
     }
 
     #[test]

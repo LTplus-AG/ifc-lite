@@ -21,9 +21,10 @@
  *     generic STEP token, and worth reading on its own.
  */
 
+import type { NoteWhole } from './rounded-records.js';
 import { serializeValue, type IfcAttributeValue, type SchemaRegistry } from '@ifc-lite/parser';
 import { ifc4Registry } from './ifc4-registry.js';
-import { QuantityType, formatStepReal, escapeStepString, isCompleteStepNumericLiteral } from '@ifc-lite/data';
+import { QuantityType, formatStepReal, escapeStepString, isCompleteStepNumericLiteral, largeIntegerDigits } from '@ifc-lite/data';
 
 /**
  * Re-exported so every existing `import { escapeStepString } from
@@ -107,12 +108,9 @@ function coerceLogical(value: string | number | boolean): boolean | null {
   return null;
 }
 
-/**
- * INTEGER digits a double cannot hold (`'1234567890123456789'`), which a copied
- * record or property carries as text and which are written as they stand.
- */
-export function largeIntegerDigits(value: unknown): string | null {
-  return typeof value === 'string' && /^[+-]?\d+$/.test(value) && !Number.isSafeInteger(Number(value)) ? value : null;
+/** The digits written for a value where only a whole number can stand: rounded, halves up. `null`: there are none. */
+export function stepIntegerDigits(value: unknown): string | null {
+  return largeIntegerDigits(value) ?? toStepInteger(Math.round(Number(value)));
 }
 
 /**
@@ -121,18 +119,17 @@ export function largeIntegerDigits(value: unknown): string | null {
  * point; BOOLEAN/LOGICAL emit `.T.`/`.F.`/`.U.`; STRING/BINARY are quoted.
  * An unresolved base falls back to inferring from the JS value.
  */
-function serializeInnerByBase(value: string | number | boolean, base: string | null): string {
+function serializeInnerByBase(value: string | number | boolean, base: string | null, note?: NoteWhole): string {
   switch (base) {
     case 'REAL':
       return toStepReal(Number(value));
     case 'NUMBER':
       return largeIntegerDigits(value) ?? toStepReal(Number(value));
     case 'INTEGER': {
-      const large = largeIntegerDigits(value);
-      if (large !== null) return large;
-      const n = Math.trunc(Number(value));
-      const digits = toStepInteger(n);
-      if (digits === null) throw new Error(`Cannot write ${n} as a STEP INTEGER: it is not a finite value below 1e21`);
+      // Rounded as a property is, and noted for `rounded-records.ts` (#14819).
+      const digits = stepIntegerDigits(value);
+      if (digits === null) throw new Error(`Cannot write ${Number(value)} as a STEP INTEGER: it is not a finite value below 1e21`);
+      note?.(value, digits);
       return digits;
     }
     case 'BOOLEAN':
@@ -158,7 +155,7 @@ function serializeInnerByBase(value: string | number | boolean, base: string | n
  * `IFCLENGTHMEASURE(3.)`). `type` is the IFC type name (`'IfcBoolean'`); the
  * inner value is serialized to match that type's underlying primitive.
  */
-export function serializeTypedMarker(type: string, value: string | number | boolean | number[]): string {
+export function serializeTypedMarker(type: string, value: string | number | boolean | number[], form: SlotForm = {}): string {
   let token = type.toUpperCase();
   if (!token.startsWith('IFC')) token = `IFC${token}`;
   // The token is written bare, outside any string quotes: a `(`, `;` or newline
@@ -176,7 +173,8 @@ export function serializeTypedMarker(type: string, value: string | number | bool
     }
     return `${token}((${value.join(',')}))`;
   }
-  return `${token}(${serializeInnerByBase(value, resolveExpressBase(type))})`;
+  const base = (form.registry && resolveExpressBase(type, form.registry)) ?? resolveExpressBase(type);
+  return `${token}(${serializeInnerByBase(value, base, form.note)})`;
 }
 
 /**
@@ -262,7 +260,7 @@ export function textEdit(value: unknown): string {
   return text === '' ? '$' : (new TextEditValue(text) as unknown as string);
 }
 
-export function serializeAttributeValue(value: string, currentToken: string): string {
+export function serializeAttributeValue(value: string, currentToken: string, note?: NoteWhole): string {
   const trimmed = value.trim();
   const current = currentToken.trim();
 
@@ -278,7 +276,7 @@ export function serializeAttributeValue(value: string, currentToken: string): st
 
   if (value === '') return '$';
   if (trimmed === '$' || trimmed === '*') return trimmed;
-  if (/^#\d+$/.test(trimmed)) return trimmed;
+  if (/^#\d+$/.test(trimmed)) return trimmed.replace(/^#0+(?=\d)/, '#');
 
   if (/^\.[A-Z0-9_]+\.$/i.test(current) || /^\.[A-Z0-9_]+\.$/i.test(trimmed)) {
     return `.${trimmed.replace(/^\./, '').replace(/\.$/, '').toUpperCase()}.`;
@@ -297,9 +295,10 @@ export function serializeAttributeValue(value: string, currentToken: string): st
   if (isCompleteStepNumericLiteral(trimmed) && isCompleteStepNumericLiteral(current)) {
     const numberValue = Number(trimmed);
     if (!Number.isFinite(numberValue)) return '$';
-    return current.includes('.') || /E/i.test(current) || !Number.isInteger(numberValue)
-      ? toStepReal(numberValue)
-      : integralToken(numberValue);
+    if (current.includes('.') || /E/i.test(current) || !Number.isInteger(numberValue)) return toStepReal(numberValue);
+    const token = integralToken(numberValue);
+    if (toStepInteger(numberValue) !== null) note?.(value, token);
+    return token;
   }
 
   return serializeValue(value);
@@ -324,50 +323,62 @@ export function serializeAttributeValue(value: string, currentToken: string): st
  * It never overrides the explicit `{ real }` marker, which is always REAL.
  */
 export function serializeStepValue(value: IfcAttributeValue, forceReal = false): string {
-  return serializeStepValueAt(value, forceReal, false);
+  return serializeSlotValue(value, { real: forceReal });
 }
 
-/**
- * `inList` separates the two places a non-finite number can arrive. As a
- * whole attribute, `$` is the ISO 10303-21 token for "omitted", which is
- * what an optional REAL slot fed `NaN` means (`IfcMapConversion.Scale`,
- * pinned by `real-slot-non-numeric.test.ts`). As a list member there is no
- * such reading: `$` omits a whole attribute and is not a legal element, so
- * `IfcCartesianPoint((NaN,0,0))` would ship as `(($,0,0))`, a malformed
- * `LIST [1:3] OF IfcLengthMeasure` (#5217). That case throws.
- */
-function serializeStepValueAt(value: IfcAttributeValue, forceReal: boolean, inList: boolean): string {
-  if (value && typeof value === 'object' && 'literal' in value) return serializeValue(value);
-  if (value === null || value === undefined) return '$';
-  if (typeof value === 'boolean') return value ? '.T.' : '.F.';
+/** How a slot is written: REAL, whole, or count numbers; `reject` is told of a non-number in a numeric slot (#15069). */
+export interface SlotForm { real?: boolean; whole?: boolean; number?: boolean; note?: NoteWhole; registry?: SchemaRegistry; reject?: (value: unknown) => void }
+
+/** Serialize one STEP value; non-finite numbers become `$` at top level and throw in lists (#5217). */
+export function serializeSlotValue(value: IfcAttributeValue, form: SlotForm, inList = false): string {
+  const numeric = Boolean(form.real || form.whole || form.number);
+  if (value === null || value === undefined) { if (numeric && inList) form.reject?.(null); return '$'; }
+  if (typeof value === 'boolean') {
+    if (numeric) { form.reject?.(value); return '$'; }
+    return value ? '.T.' : '.F.';
+  }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
       if (inList) {
-        throw new Error(
-          `Cannot write ${value} as a STEP list member: '$' omits a whole attribute and is not a legal list element`,
-        );
+        throw new Error(`Cannot write ${value} as a STEP list member: '$' omits a whole attribute and is not a legal list element`);
       }
+      form.note?.(value, null);
       return '$';
     }
-    if (forceReal) return toStepReal(value);
+    if (form.real) return toStepReal(value);
+    if (form.whole) return serializeInnerByBase(value, 'INTEGER', form.note);
     return Number.isInteger(value) ? integralToken(value) : toStepReal(value);
   }
   if (Array.isArray(value)) {
-    return `(${value.map(v => serializeStepValueAt(v, forceReal, true)).join(',')})`;
+    const parts: string[] = [];
+    for (const v of value) {
+      let bad = false;
+      const part = serializeSlotValue(v, numeric ? { ...form, reject: (x) => { bad = true; form.reject?.(x); } } : form, true);
+      if (bad) return '$';
+      parts.push(part);
+    }
+    return `(${parts.join(',')})`;
   }
-  if (typeof value === 'object' && 'real' in value) {
-    // Write-only typed-real marker (see `IfcAttributeValue`): always a REAL
-    // literal with a decimal point, even for whole numbers.
-    return toStepReal(value.real);
-  }
-  if (typeof value === 'object' && 'typed' in value) {
-    // Write-only typed-value marker (see `IfcAttributeValue`): a type-qualified
-    // token `IFC<TYPE>(<value>)` for SELECT members / the IfcValue family.
-    return serializeTypedMarker(value.typed.type, value.typed.value);
+  if (typeof value === 'object' && 'real' in value) return toStepReal(value.real);
+  if (typeof value === 'object' && 'typed' in value) return serializeTypedMarker(value.typed.type, value.typed.value, form);
+  if (typeof value === 'object' && 'literal' in value) {
+    if (numeric) { form.reject?.(value.literal); return '$'; }
+    return serializeValue(value);
   }
   const trimmed = String(value).trim();
-  if (trimmed === '$' || trimmed === '*') return trimmed;
-  if (/^#\d+$/.test(trimmed)) return trimmed;
+  if ((trimmed === '$' || trimmed === '*') && !(numeric && inList)) return trimmed;
+  if (numeric) {
+    if (isCompleteStepNumericLiteral(trimmed)) {
+      if (form.whole) return serializeInnerByBase(trimmed, 'INTEGER', form.note);
+      const large = form.number ? largeIntegerDigits(trimmed) : null;
+      if (large !== null) return large;
+      const n = Number(trimmed);
+      if (Number.isFinite(n)) return toStepReal(n);
+    }
+    form.reject?.(typeof value === 'string' ? value : String(value));
+    return '$';
+  }
+  if (/^#\d+$/.test(trimmed)) return trimmed.replace(/^#0+(?=\d)/, '#');
   if (/^\.[A-Z0-9_]+\.$/i.test(trimmed)) return trimmed.toUpperCase();
   return `'${escapeStepString(String(value))}'`;
 }

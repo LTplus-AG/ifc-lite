@@ -7,6 +7,8 @@ import type { AgreementAcceptanceInput, AgreementReceipt, ModelUpload, PublicSha
 import { isPublicSharingConsent } from '@ifc-lite/report-contract';
 import { ReportClient } from './client';
 import { uploadModel } from './upload';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError } from '@/lib/refusal';
 export interface ReviewedReport {
   draft: ReportDraftInput;
   file?: File;
@@ -29,21 +31,21 @@ export class ReportSubmission {
     const review = this.reviewed;
     if (review.file && review.draft.visibility === 'public' &&
       (review.confidentiality !== 'none' || !review.publicModelConfirmed || !isPublicSharingConsent(review.publicSharingConsent)))
-      throw new Error('Review all public model sharing permissions before sending');
+      throw new RefusalError(featureRefusal('report.publicPermissions'));
     this.started = true;
     if (!this.receipt) this.receipt = await this.client.request<ReportReceipt>('/drafts', 'POST', review.draft, signal);
     rememberReport(this.receipt.id);
     const path = `/${encodeURIComponent(this.receipt.id)}`;
     if (review.confidentiality === 'custom' && review.file && this.receipt.customNdaStatus !== 'approved') {
       this.receipt = await this.client.request<ReportReceipt>(`${path}/custom-nda`, 'POST', { message: review.customNdaMessage ?? 'Please contact me to arrange a custom NDA before any model upload.' }, signal);
-      if (this.receipt.status !== 'manual_review') throw new Error('The NDA request was not accepted for review');
+      if (this.receipt.status !== 'manual_review') throw new RefusalError(featureRefusal('report.nda'));
       return this.receipt;
     }
     if (review.file) {
       if (review.confidentiality === 'standard' && !this.agreementReceipt && !this.receipt.agreementAccepted) {
-        if (!review.acceptance) throw new Error('Accept the displayed agreement before uploading');
+        if (!review.acceptance) throw new RefusalError(featureRefusal('report.agreement'));
         this.agreementReceipt = await this.client.request<AgreementReceipt>(`${path}/consent`, 'POST', review.acceptance, signal);
-        if (this.agreementReceipt.agreementSha256 !== review.acceptance.agreementSha256) throw new Error('The accepted agreement does not match your review');
+        if (this.agreementReceipt.agreementSha256 !== review.acceptance.agreementSha256) throw new RefusalError(featureRefusal('report.agreementDiffers'));
       }
       if (!this.upload) this.upload = await this.client.request<ModelUpload>(`${path}/uploads`, 'POST', {
         name: review.file.name, size: review.file.size, type: 'application/octet-stream',
@@ -53,7 +55,7 @@ export class ReportSubmission {
       await uploadModel(this.client, this.receipt.id, this.upload, review.file, signal, progress);
     }
     this.receipt = await this.client.request<ReportReceipt>(`${path}/submit`, 'POST', { publicModelConfirmed: review.publicModelConfirmed }, signal);
-    if (!['submitted', 'published'].includes(this.receipt.status)) throw new Error('The report is not yet submitted');
+    if (!['submitted', 'published'].includes(this.receipt.status)) throw new RefusalError(featureRefusal('report.notSubmitted'));
     if (this.receipt.status === 'published') completeReport(this.receipt.id);
     return this.receipt;
   }

@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { Database } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { shownRefusal } from '@/lib/refusal';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { useViewerStore } from '@/store';
@@ -29,7 +30,7 @@ function JobRow({ row, onOpen }: { row: ActivityRow; onOpen: (row: ActivityRow) 
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
         {time && <time dateTime={new Date(row.at).toISOString()}>{time}</time>}
-        {row.phase && <span className="truncate">{row.phase}</span>}
+        {row.phase && <span className="truncate">{shownRefusal({ reason: row.phase, message: row.phaseMessage }, t)}</span>}
         {row.progress && <span className="tabular-nums">{t('activityTray.progress', { done: number(row.progress.done), total: number(row.progress.total) })}</span>}
         {row.publication && (
           <span className="tabular-nums">{t('activityTray.publication.effects', { done: number(row.publication.done), total: number(row.publication.total) })}</span>
@@ -56,7 +57,7 @@ function JobRow({ row, onOpen }: { row: ActivityRow; onOpen: (row: ActivityRow) 
       </div>
       {(row.detailKey || row.detail) && (
         <p className={cn('text-2xs', row.status === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>
-          {row.detailKey ? t(row.detailKey, { count: row.detailCount ?? 0 }) : row.detail}
+          {row.detailKey ? t(row.detailKey, { count: row.detailCount ?? 0 }) : shownRefusal({ reason: row.detail ?? '', message: row.detailMessage }, t)}
         </p>
       )}
     </li>

@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/export",
-  "version": "10.0.1",
+  "version": "11.0.0",
   "description": "Export formats for IFC-Lite",
   "type": "module",
   "sideEffects": [
@@ -24,6 +24,11 @@
       "types": "./dist/merged-exporter.d.ts",
       "import": "./dist/merged-exporter.js",
       "default": "./dist/merged-exporter.js"
+    },
+    "./artifact-content": {
+      "types": "./dist/artifact-content.d.ts",
+      "import": "./dist/artifact-content.js",
+      "default": "./dist/artifact-content.js"
     }
   },
   "scripts": {

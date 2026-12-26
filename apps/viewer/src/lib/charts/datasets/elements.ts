@@ -19,13 +19,13 @@ import { getVisibleBasketEntityRefsFromStore, visibilityFingerprint } from '@/st
 import { ownsCurrentIsolation } from '@/lib/visibility/ownership';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { stringToEntityRef, type EntityRef } from '@/store/types';
-import { createElementFieldReader } from '@/lib/charts/element-field-reader';
+import { createElementFieldReader, type ResolvedElementFieldValue } from '@/lib/charts/element-field-reader';
 import { resolveFieldCell, resolveFieldColumnUnit } from '@/lib/charts/element-field-units';
-import { extractProjectUnits, type ProjectUnits } from '@ifc-lite/parser';
+import { effectiveStoreyResolver, extractProjectUnits, type ProjectUnits } from '@ifc-lite/parser';
 import type { ColumnDefinition } from '@ifc-lite/lists';
 import { resolveListColumnUnits } from '@/lib/units/list-column-units';
 import { effectiveChartEntities } from './effective-elements';
-import { effectiveStoreyId } from '@/lib/effective-storey';
+import { effectiveSpatialContext } from '@/lib/effective-storey';
 import { effectiveAttribute } from '@/lib/document/effective-binding-fields';
 
 type ModelsState = Pick<ViewerState, 'models' | 'activeModelId' | 'pinboardEntities' | 'mutationViews' | 'mutationVersion' | 'unitDisplayOverrides'>;
@@ -106,6 +106,12 @@ export function buildElementsDataset(
     return { ...field, ...(unit ? { unit } : {}) };
   });
   const fieldIndex = new Map(resolvedFields.map((field, index) => [elementFieldColumnId(field), index]));
+  const rowKeys = [...fieldIndex.keys()];
+  // elementsDataset reads each deduplicated field in order for every row.
+  const lastField = rowKeys.at(-1);
+  const rowFields = [...fieldIndex.values()].map(index => resolvedFields[index]);
+  const propertySets = rowFields.flatMap(field => field.kind === 'property' ? [field.psetName] : []);
+  const repeatsPropertySet = new Set(propertySets).size < propertySets.length;
   const models: ElementsDatasetModel[] = [];
   for (const model of state.models.values()) {
     const store = model.ifcDataStore;
@@ -113,9 +119,14 @@ export function buildElementsDataset(
     const include = includes?.get(model.id) ?? (includes ? new Set<number>() : undefined);
     // The store's federation id rule, not offset arithmetic of our own.
     const modelId = model.id;
-    const reader = resolvedFields.length > 0 ? createElementFieldReader(store, state.mutationViews.get(modelId)) : undefined;
+    const reader = resolvedFields.length > 0 ? createElementFieldReader(store, state.mutationViews.get(modelId), resolvedFields) : undefined;
     const mutationView = state.mutationViews.get(modelId);
+    const convert = (cell: ResolvedElementFieldValue, field: ElementFieldBinding, index = fieldIndex.get(elementFieldColumnId(field)) ?? -1) =>
+      index < 0 ? cell : resolveFieldCell(cell, { field, index, columnUnit: resolvedFields[index].unit, modelId, projectUnits: modelUnits.get(modelId), resolver });
+    let liveRow: { id: number; cells: Map<string, ReturnType<typeof convert>> } | undefined;
     const bindingModel = { id: modelId, name: model.name ?? modelId, store, view: mutationView };
+    // Build parent maps on the first included row of this synchronous scan.
+    let resolveStorey: ReturnType<typeof effectiveStoreyResolver> | undefined;
     models.push({
       store: mutationView?.hasChanges()
         ? { entities: effectiveChartEntities(store, mutationView), spatialHierarchy: store.spatialHierarchy }
@@ -124,7 +135,8 @@ export function buildElementsDataset(
       name: model.name ?? modelId,
       ...(mutationView?.hasPendingChanges() ? {
         storeyName: (expressId: number) => {
-          const storeyId = effectiveStoreyId(store, mutationView, expressId);
+          resolveStorey ??= effectiveStoreyResolver(store, effectiveSpatialContext(store, mutationView));
+          const storeyId = resolveStorey(expressId);
           return storeyId ? effectiveAttribute(bindingModel, storeyId, 'Name') : '';
         },
       } : {}),
@@ -132,10 +144,21 @@ export function buildElementsDataset(
       valueRevision: `${model.sourceFingerprint ?? model.sourceContentHash ?? model.loadedAt}:${state.mutationVersion}:${JSON.stringify(state.unitDisplayOverrides)}`,
       ...(reader ? {
         readField: (expressId, field) => {
-          const index = fieldIndex.get(elementFieldColumnId(field)) ?? -1;
-          const cell = reader.readResolved(expressId, field);
-          if (index < 0) return cell;
-          return resolveFieldCell(cell, { field, index, columnUnit: resolvedFields[index].unit, modelId, projectUnits: modelUnits.get(modelId), resolver });
+          const key = elementFieldColumnId(field);
+          if (mutationView && repeatsPropertySet) {
+            // One element's cells, read together. The scan is synchronous, so no edit falls between them.
+            if (liveRow?.id !== expressId) {
+              const cells = reader.readRow(expressId, rowFields, convert);
+              liveRow = { id: expressId, cells: new Map(rowKeys.map((rowKey, i) => [rowKey, cells[i]])) };
+            }
+            const cell = liveRow.cells.get(key);
+            if (cell !== undefined) return cell;
+          }
+          const index = fieldIndex.get(key) ?? -1;
+          const cell = !mutationView && fieldIndex.size > 1
+            ? reader.readRowField(expressId, field, key === lastField)
+            : reader.readResolved(expressId, field);
+          return convert(cell, field, index);
         },
       } : {}),
     });

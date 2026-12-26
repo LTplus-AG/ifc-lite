@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use ifc_lite_core::slot;
 
+use super::finished::Changed;
 use super::ledger::{Delivery, Ledger, Nominees};
 use super::overlay::Overlay;
 use super::source::Source;
@@ -21,6 +22,8 @@ pub(crate) struct Pass<'s, 'a> {
     pub(crate) src: &'s Source<'a>,
     /// Source schema family (`IFC2X3` / `IFC4` / `IFC4X3` / `IFC5`).
     pub(crate) schema: &'static str,
+    /// The finished file holds counts as whole numbers only (#14817): its schema decides, in a merge the merged file's.
+    pub(crate) whole_counts: bool,
     pub(crate) overlay: Overlay,
     pub(crate) ledger: Ledger,
     pub(crate) nominees: Nominees,
@@ -47,9 +50,13 @@ pub(crate) struct Pass<'s, 'a> {
     pub(crate) rewritten_lines: Vec<(u32, String)>,
     pub(crate) type_owned_names: Vec<(u32, Vec<String>)>,
     pub(crate) type_owned_ids: HashMap<u32, Vec<u32>>,
+    pub(crate) retained_empty_type_psets: HashMap<u32, HashSet<u32>>,
     /// Generated property and quantity set records, `(id, line)`, in the
     /// source schema's layout: the writer converts them like any other.
     pub(crate) generated: Vec<(u32, String)>,
+    /// Generated replacement relations placed at a source relation's position to preserve same-name set order (#15056).
+    pub(crate) anchored_generated: HashMap<u32, Vec<usize>>,
+    pub(crate) anchored_generated_set: HashSet<usize>,
     /// Records the georeferencing edits create, `(id, line)`, in allocation order.
     pub(crate) georef_lines: Vec<(u32, String)>,
     /// A created type object's repointed `HasPropertySets`, applied as a slot
@@ -61,6 +68,10 @@ pub(crate) struct Pass<'s, 'a> {
     /// Source lines the log rewrites, with what each carries.
     pub(crate) mutated_lines: HashMap<u32, (Result<String, String>, Delivery)>,
     pub(crate) warnings: Vec<String>,
+    /// Values of regenerated properties and quantities, and of created and edited
+    /// records, that are not written as given (#14870).
+    pub(crate) changed: Vec<Changed>,
+    pub(crate) rounded: Vec<Changed>,
     pub(super) ids: crate::step_ids::IdAllocator,
     owner_history_of: HashMap<u32, Option<u32>>,
     owner_history_fallback: Option<Option<u32>>,
@@ -72,6 +83,7 @@ impl<'s, 'a> Pass<'s, 'a> {
         Pass {
             src,
             schema,
+            whole_counts: super::counts::are_whole(schema),
             overlay,
             ledger: Ledger::default(),
             nominees: Nominees::default(),
@@ -88,18 +100,29 @@ impl<'s, 'a> Pass<'s, 'a> {
             rewritten_lines: Vec::new(),
             type_owned_names: Vec::new(),
             type_owned_ids: HashMap::new(),
+            retained_empty_type_psets: HashMap::new(),
             generated: Vec::new(),
+            anchored_generated: HashMap::new(),
+            anchored_generated_set: HashSet::new(),
             georef_lines: Vec::new(),
             overlay_type_owned: Vec::new(),
             created_lines: Vec::new(),
             new_entity_count: 0,
             mutated_lines: HashMap::new(),
             warnings: Vec::new(),
+            changed: Vec::new(),
+            rounded: Vec::new(),
             ids: crate::step_ids::IdAllocator::after(src.max_id.max(next_allocated)),
             owner_history_of: HashMap::new(),
             owner_history_fallback: None,
             fresh_set_global_ids: false,
         }
+    }
+
+    /// Record a generated relation's index at a source relation's anchor position (#15056).
+    pub(crate) fn anchor_generated(&mut self, anchor: u32, idx: usize) {
+        self.anchored_generated.entry(anchor).or_default().push(idx);
+        self.anchored_generated_set.insert(idx);
     }
 
     /// `allocateExpressId`, refusing once the file has spent the id space
@@ -274,22 +297,29 @@ impl<'s, 'a> Pass<'s, 'a> {
     /// STEP spelling exists for, which fails the TypeScript export too.
     pub(crate) fn mutate_line(&mut self, id: u32, text: &str) -> Result<(String, Delivery), super::values::Unwritable> {
         let mut warnings = Vec::new();
-        let mutated = self.mutated_line(id, text, &mut warnings);
+        let mutated = self.mutated_line(id, text, Default::default(), &mut warnings);
         self.warnings.append(&mut warnings);
         mutated
     }
 
+    /// How this export writes a record.
+    pub(crate) fn write_as(&self) -> super::counts::WriteAs {
+        super::counts::WriteAs { schema: self.schema, whole_counts: self.whole_counts }
+    }
+
     /// [`Self::mutate_line`] without the pass: its warnings go to `warnings`.
-    /// A created record's edits apply against its authored class (`nativeSetLine`).
-    pub(crate) fn mutated_line(&self, id: u32, text: &str, warnings: &mut Vec<String>) -> Result<(String, Delivery), super::values::Unwritable> {
+    /// A created record's edits apply against its authored class (`nativeSetLine`),
+    /// and `authored` is what was noted when its payload was written.
+    pub(crate) fn mutated_line(&self, id: u32, text: &str, authored: super::rounded::Rounded, warnings: &mut Vec<String>) -> Result<(String, Delivery), super::values::Unwritable> {
         let record_type = self.src.type_of(id).or_else(|| self.overlay.created(id).map(|e| e.entity_type.to_uppercase())).unwrap_or_default();
         let edits = RecordEdits {
             retype: self.overlay.retypes.get(&id),
             named: self.attribute_edits(id).unwrap_or(&[]),
             positionals: self.overlay.positionals(id),
+            authored,
         };
         let text_edit = |name: &str| self.text_edits.contains(&(id, name.to_string()));
-        apply_record_edits(id, text, &record_type, edits, self.schema, &text_edit, warnings)
+        apply_record_edits(id, text, &record_type, edits, self.write_as(), &text_edit, warnings)
     }
 }
 
@@ -298,48 +328,48 @@ pub(crate) struct RecordEdits<'e> {
     pub(crate) retype: Option<&'e (String, Option<String>)>,
     pub(crate) named: &'e [(String, String)],
     pub(crate) positionals: &'e [(usize, serde_json::Value)],
+    /// What was noted when a created record's payload was written.
+    pub(crate) authored: super::rounded::Rounded,
 }
 
 /// `applySourceLineMutations` over `text`, record `id` of class `record_type`:
 /// retype, then named edits against the (new) class, then positional edits.
-/// Reports a REAL-slot refusal and an unreadable argument list the way
-/// `applySourceLineMutationsReported` does. `Err` is a positional value no
-/// STEP spelling exists for, which fails the TypeScript export too.
+/// Reports a refused named edit and an unreadable argument list the way
+/// `applySourceLineMutationsReported` does. `Err` is a value no STEP spelling
+/// exists for that no later edit replaced, which fails the TypeScript export too.
 pub(crate) fn apply_record_edits(
     id: u32,
     text: &str,
     record_type: &str,
     edits: RecordEdits<'_>,
-    schema: &'static str,
+    to: super::counts::WriteAs,
     text_edit: &dyn Fn(&str) -> bool,
     warnings: &mut Vec<String>,
 ) -> Result<(String, Delivery), super::values::Unwritable> {
-    let RecordEdits { retype, named, positionals } = edits;
+    let RecordEdits { retype, named, positionals, authored } = edits;
     let mut out = text.to_string();
-    let mut delivery = Delivery::default();
+    let mut delivery = Delivery { rounded: authored, ..Default::default() };
     let mut working = record_type.to_string();
     if let Some((new_type, predefined)) = retype {
-        let retyped = super::retype::retype_line(&out, record_type, new_type, predefined.as_deref(), schema);
+        let retyped = super::retype::retype_line(&out, record_type, new_type, predefined.as_deref(), to.schema);
         delivery.retyped = retyped != out;
         out = retyped;
         working = new_type.to_uppercase();
+        delivery.rounded = delivery.rounded.retyped(record_type, &working, to.schema);
     }
     if !named.is_empty() {
-        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, schema, text_edit);
-        for (attr, value) in rejected {
-            warnings.push(format!(
-                "entity #{id}: attribute {attr} not written - {} is not a number and the slot is REAL-typed",
-                serde_json::Value::String(value)
-            ));
-        }
+        let (edited, rejected) = super::attrs::apply_named(&out, &working, named, to, text_edit, &mut delivery.rounded);
+        warnings.extend(rejected.into_iter().map(|(attr, reason)| format!("entity #{id}: attribute {attr} not written - {reason}")));
         delivery.attributed = edited != out;
         out = edited;
     }
     if !positionals.is_empty() {
-        let edited = super::attrs::apply_positional(&out, &working, positionals, schema)?;
+        let (edited, rejected) = super::attrs::apply_positional(&out, &working, positionals, to, &mut delivery.rounded);
+        warnings.extend(rejected.into_iter().map(|(attr, reason)| format!("entity #{id}: attribute {attr} not written - {reason}")));
         delivery.positional = edited != out;
         out = edited;
     }
+    delivery.rounded.refuse_unwritable()?;
     let requested = retype.is_some() || !named.is_empty() || !positionals.is_empty();
     if requested && !delivery.attributed && !delivery.retyped && !delivery.positional && !super::attrs::argument_list_scans(text) {
         warnings.push(unreadable_warning(id, record_type));

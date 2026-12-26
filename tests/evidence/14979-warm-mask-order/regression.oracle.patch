@@ -1,0 +1,10 @@
+diff --git a/apps/viewer/src/lib/unbounded/shadowed-record-file.ts b/apps/viewer/src/lib/unbounded/shadowed-record-file.ts
+--- a/apps/viewer/src/lib/unbounded/shadowed-record-file.ts
++++ b/apps/viewer/src/lib/unbounded/shadowed-record-file.ts
+@@ -100,5 +100,5 @@
+   if (expectedBytes === undefined) return undefined;
+   const file = await dir.readFile?.(SHADOWED_RECORDS_NAME);
+-  if (!file || file.size !== expectedBytes) return null;
++  if (!file || file.size !== expectedBytes || !(await new ShadowedRecordMask(file, fileSize).isValid())) return null;
+   return file;
+ }

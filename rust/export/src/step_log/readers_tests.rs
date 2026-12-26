@@ -39,9 +39,12 @@ fn owner_history_is_slot_one_of_a_rooted_record() {
 }
 
 #[test]
-fn authored_refs_accept_exactly_one_canonical_reference() {
+fn authored_refs_accept_exactly_one_reference() {
     assert_eq!(authored_entity_refs(" #12 "), vec![12]);
-    assert!(authored_entity_refs("#012").is_empty());
+    assert_eq!(authored_entity_refs("#0012"), vec![12]);
+    assert!(authored_entity_refs("#0").is_empty());
+    assert!(authored_entity_refs("#").is_empty());
+    assert!(authored_entity_refs("#12a").is_empty());
     assert!(authored_entity_refs("(#1,#2)").is_empty());
 }
 
@@ -64,4 +67,15 @@ fn readers_treat_a_vertical_tab_as_whitespace_like_js() {
     assert_eq!(related_property_set(rel), Some(29));
     assert_eq!(owner_history_ref("#21=IFCWALL(\u{b}'g'\u{b},\u{b}#5,$);"), Some(5));
     assert_eq!(property_set_name("#1=IFCPROPERTYSET\u{b}('g',#5,'P',$,(#2));").as_deref(), Some("P"));
+}
+
+/// A reference in a comment names nothing, and a comment hides no reference (#14842).
+#[test]
+fn comments_in_a_line_name_no_member() {
+    for list in ["(#2,#4 /* was #3 */)", "(#2 /* (#3) */,#4)", "(/* #3 */ #2,#4)", "(#2,#4) /* (#3) */"] {
+        assert_eq!(property_ids_in_set(&format!("#1=IFCPROPERTYSET('g',#5,'P /* #9 */',$,{list});")), vec![2, 4], "{list}");
+        let rel = format!("#30=IFCRELDEFINESBYPROPERTIES('g',#5,$,$,{list},#29 /* was #28 */);");
+        assert_eq!(related_entities(&rel), vec![2, 4], "{list}");
+        assert_eq!(related_property_set(&rel), Some(29), "{list}");
+    }
 }

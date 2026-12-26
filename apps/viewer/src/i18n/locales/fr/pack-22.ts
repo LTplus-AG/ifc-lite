@@ -112,8 +112,8 @@ export const pack22Fr = {
   'layersPanel.merge.toastLoadedRef': 'Référence « {ref} » chargée ({count} couches).',
   'layersPanel.merge.discardEditsTitle': 'Abandonner les modifications non exportées ?',
   'layersPanel.merge.discardEditsDescription': {
-    one: 'Les modèles ouverts comportent {count} modification non exportée. Charger « {ref} » les fermera et l’abandonnera.',
-    other: 'Les modèles ouverts comportent {count} modifications non exportées. Charger « {ref} » les fermera et les abandonnera.',
+    one: '{count} modification n’a pas été exportée. Charger « {ref} » fermera les modèles ouverts et l’abandonnera.',
+    other: '{count} modifications n’ont pas été exportées. Charger « {ref} » fermera les modèles ouverts et les abandonnera.',
   },
   'layersPanel.merge.discardEditsConfirm': 'Charger et abandonner les modifications',
   'layersPanel.merge.editedWhileLoading': 'Les modèles ouverts ont été modifiés pendant le chargement de « {ref} » ; ils restent donc ouverts. Exportez les modifications ou chargez de nouveau la référence.',
@@ -226,6 +226,7 @@ export const pack22Fr = {
   'lensPanel.ruleEditor.colorAriaLabel': 'Couleur de la règle',
   'lensPanel.ruleEditor.nameAriaLabel': 'Nom de la règle',
   'lensPanel.ruleEditor.actionAriaLabel': 'Action de la règle',
+  'lensPanel.ruleEditor.unreadableGroups': 'les groupes de filtres enregistrés sont illisibles',
   'lensPanel.ruleEditor.unreadableCondition': 'La condition enregistrée est illisible : {reason}',
   'lensPanel.ruleEditor.replaceCondition': 'Remplacer la condition',
   'lensPanel.ruleEditor.compoundTypeAriaLabel': 'Type de critère composé (lecture seule, importé)',

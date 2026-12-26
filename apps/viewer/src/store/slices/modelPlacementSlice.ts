@@ -14,6 +14,7 @@ import { alignPlacements } from '../../lib/model-placement/two-point-align-apply
 import type { TwoPointAlignment } from '../../lib/model-placement/two-point-align.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { rotationRefusal } from '../../lib/model-placement/rotation-refusal.js';
+import { loadingPlacementRefusal } from '../../lib/model-placement/loading-refusal.js';
 import { constrainTranslation, equalTranslation, finiteTranslation, fromRenderTranslation, subtractTranslation,
   ZERO_TRANSLATION, type Translation, type MoveConstraint } from '../../lib/model-placement/translation.js';
 import type { Vec3 } from '@ifc-lite/geometry';
@@ -78,6 +79,18 @@ function withInvalidatedContextReceipts(
   return nextSiteContext ? { modelPlacement, siteContextModels: nextSiteContext } : { modelPlacement };
 }
 
+/** The one gate of every command that changes a place. An open preview is committed or dropped by most of them, so its models count too. */
+function refuseWhileLoading({ modelPlacement }: ViewerState, ids: Iterable<string>): void {
+  const refusal = loadingPlacementRefusal(modelPlacement, [...ids, ...(modelPlacement.preview?.modelIds ?? [])]);
+  if (refusal) throw new Error(refusal);
+}
+
+/** Undo or redo of a placement command, refused when it has a model that is still loading. */
+function replayed(state: ViewerState, direction: 'undo' | 'redo') {
+  refuseWhileLoading(state, state.modelPlacement[direction].at(-1)?.before.keys() ?? []);
+  return withInvalidatedContextReceipts(state, replayPlacement(state.modelPlacement, direction));
+}
+
 export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelPlacementSlice> = (set, get) => ({
   modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, placementStaleMeasurements: new Set<string>(),
   importModelPlacements: (manifest, bindings) => set((state) => {
@@ -86,7 +99,8 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
     // by the import panel, rather than silently dropping the heading.
     // The same refusal the rotate command applies, so no path can record a
     // heading the bake would only partly carry out.
-    const refusal = rotationRefusal(state, [...incoming].filter(([, placement]) => placement.rotation.angle !== 0).map(([id]) => id));
+    const refusal = loadingPlacementRefusal(state.modelPlacement, incoming.keys())
+      ?? rotationRefusal(state, [...incoming].filter(([, placement]) => placement.rotation.angle !== 0).map(([id]) => id));
     if (refusal) throw new PlacementManifestTargetError('rotation', refusal);
     return withInvalidatedContextReceipts(state, importPlacements(state.modelPlacement, incoming));
   }),
@@ -94,6 +108,7 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
     if (!isFeatureEnabled('edit.placement')) return;
     const state = get();
     const ids = modelIds ?? (state.activeModelId ? [state.activeModelId] : [...state.models.keys()].slice(0, 1));
+    refuseWhileLoading(state, ids);
     const modelPlacement = beginPlacement(state.modelPlacement, ids, new Set(state.models.keys()));
     state.setActiveTool('select', 'programmatic');
     set({ modelPlacement, repositionOpen: true });
@@ -128,21 +143,26 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
   // (`persistence.ts`) recompute the frame fresh from live `state.models` on
   // every read, so there is nothing here to keep warm, and nothing that could
   // go stale under a later RTC convergence or a model leaving the federation.
-  applyModelTranslation: () => set((state) => withInvalidatedContextReceipts(state, commitPlacement(state.modelPlacement))),
+  applyModelTranslation: () => set((state) => {
+    refuseWhileLoading(state, []);
+    return withInvalidatedContextReceipts(state, commitPlacement(state.modelPlacement));
+  }),
   undoModelTranslation: () => {
     if (transientMutationDenialReason()) return;
-    set((state) => withInvalidatedContextReceipts(state, replayPlacement(state.modelPlacement, 'undo')));
+    set((state) => replayed(state, 'undo'));
   },
   redoModelTranslation: () => {
     if (transientMutationDenialReason()) return;
-    set((state) => withInvalidatedContextReceipts(state, replayPlacement(state.modelPlacement, 'redo')));
+    set((state) => replayed(state, 'redo'));
   },
   resetModelTranslations: (ids) => set((state) => {
     if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
+    refuseWhileLoading(state, ids);
     return { modelPlacement: resetPlacements(state.modelPlacement, ids) };
   }),
   setModelRotation: (ids, rotation) => set((state) => {
     if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
+    refuseWhileLoading(state, ids);
     // A rotation is baked into flat mesh geometry. Pointclouds and GPU-instanced
     // occurrences are drawn from renderer data it never touches, so refuse
     // rather than turn part of the selection (see rotation-refusal.ts).
@@ -152,6 +172,7 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
   }),
   alignModels: (ids, alignment) => set((state) => {
     if (ids.some((id) => !state.models.has(id))) throw new Error('A selected model is no longer loaded.');
+    refuseWhileLoading(state, ids);
     // The heading is baked like any other rotation, so the same refusal applies;
     // a pure move (heading 0) does not touch geometry.
     const refusal = alignment.heading === 0 ? null : rotationRefusal(state, ids);
@@ -165,6 +186,7 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
   }),
   setModelPositionLocked: (modelId, locked) => set((state) => {
     if (!state.models.has(modelId)) return {};
+    refuseWhileLoading(state, [modelId]);
     const base = state.modelPlacement.preview?.before.has(modelId) ? cancelPlacement(state.modelPlacement) : state.modelPlacement;
     const placements = new Map(base.placements);
     placements.set(modelId, { ...placementFor(base, modelId), locked });

@@ -13,7 +13,7 @@ import { AnchorEntityReader } from '../../../create/src/in-store/resolve-anchor.
 import { placementInAncestor, refId, type Frame3 } from '../../../create/src/in-store/host-geometry-frame.js';
 
 /** Wall #20 (shape #30, placement #10 which wall #21's placement #22 is relative to) voided by opening #40 that door #60 fills. */
-function model(schema: 'IFC4' | 'IFC2X3', options: { sharedMaterial?: boolean; sharedShape?: boolean; isolatedHost?: boolean; doorOnOpening?: boolean; otherAssociation?: boolean; rotated?: boolean } = {}): string {
+function model(schema: 'IFC4X3' | 'IFC4' | 'IFC2X3', options: { sharedMaterial?: boolean; sharedShape?: boolean; isolatedHost?: boolean; doorOnOpening?: boolean; otherAssociation?: boolean; rotated?: boolean } = {}): string {
   const related = options.sharedMaterial ? '(#20,#21)' : '(#20)';
   return `ISO-10303-21;
 HEADER;
@@ -76,8 +76,10 @@ END-ISO-10303-21;
 `;
 }
 
-async function session(schema: 'IFC4' | 'IFC2X3', options?: Parameters<typeof model>[1]) {
-  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(model(schema, options)).buffer, { disableWorkerScan: true });
+const session = (schema: 'IFC4' | 'IFC2X3', options?: Parameters<typeof model>[1]) => open(model(schema, options), schema);
+
+async function open(content: string, schema: 'IFC4X3' | 'IFC4' | 'IFC2X3') {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(content).buffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'm');
   const editor = new StoreEditor(store, view);
   const exported = () => new TextDecoder().decode(new StepExporter(store, view).export({ schema, applyMutations: true, timeStamp: '2026-12-03T00:00:00' }).content);
@@ -93,7 +95,7 @@ async function session(schema: 'IFC4' | 'IFC2X3', options?: Parameters<typeof mo
   };
   const undo = () => undoRecordedMutationOperations(view, 1, () => { throw new Error('Removal must record one compound'); });
   const related = (id: number) => [new AnchorEntityReader(store, view).entity(id)?.attributes[4]].flat().map(refId);
-  return { store, view, editor, exported, has, remove, undo, related };
+  return { store, view, editor, exported, has, ids, remove, undo, related };
 }
 
 describe.each(['IFC4', 'IFC2X3'] as const)('removing a product retires what only it used (#12372, %s)', schema => {
@@ -235,5 +237,161 @@ describe.each(['IFC4', 'IFC2X3'] as const)('removing a product retires what only
     const s = await session(schema);
     s.remove(20);
     expect(s.remove(20)).toEqual([]);
+  });
+});
+
+/** The records of `model` plus what hangs on wall #20 besides its opening: projection #200 through #210, and surface features
+ * #220 (placed at #221..#223, relative to the wall) and #224 (on the wall's own placement #10) through one relationship, #230.
+ * `secondHost` also ties #220 to wall #90, and `nested` ties surface feature #240 to the projection. */
+function hostedModel(options: { secondHost?: boolean; nested?: boolean } = {}, schema: 'IFC4X3' | 'IFC4' = 'IFC4X3'): string {
+  const guid = (id: number) => `'${String(id).padStart(22, '0')}'`;
+  return model(schema).replace('ENDSEC;\nEND-ISO', `#200=IFCPROJECTIONELEMENT(${guid(200)},$,'P',$,$,#201,$,$,$);
+#201=IFCLOCALPLACEMENT(#10,#202);
+#202=IFCAXIS2PLACEMENT3D(#203,$,$);
+#203=IFCCARTESIANPOINT((0.4,0.,0.));
+#210=IFCRELPROJECTSELEMENT(${guid(210)},$,$,$,#20,#200);
+#220=IFCSURFACEFEATURE(${guid(220)},$,'S1',$,$,#221,$,$,$);
+#221=IFCLOCALPLACEMENT(#10,#222);
+#222=IFCAXIS2PLACEMENT3D(#223,$,$);
+#223=IFCCARTESIANPOINT((0.2,0.,0.));
+#224=IFCSURFACEFEATURE(${guid(224)},$,'S2',$,$,#10,$,$,$);
+#230=IFCRELADHERESTOELEMENT(${guid(230)},$,$,$,#20,(#220,#224));
+${options.secondHost ? `#231=IFCRELADHERESTOELEMENT(${guid(231)},$,$,$,#90,(#220));\n` : ''}${options.nested ? `#240=IFCSURFACEFEATURE(${guid(240)},$,'S3',$,$,#241,$,$,$);
+#241=IFCLOCALPLACEMENT(#201,#242);
+#242=IFCAXIS2PLACEMENT3D(#243,$,$);
+#243=IFCCARTESIANPOINT((0.1,0.,0.));
+#250=IFCRELADHERESTOELEMENT(${guid(250)},$,$,$,#200,(#240));\n` : ''}ENDSEC;\nEND-ISO`);
+}
+
+describe('removing a product takes the features it hosts (#14626)', () => {
+  const hosted = (options?: Parameters<typeof hostedModel>[0]) => open(hostedModel(options), 'IFC4X3');
+
+  it('removes projections and every surface feature of the SET, with their placements and relationships', async () => {
+    const s = await hosted();
+    const removed = s.remove(20);
+    for (const id of [40, 50, 200, 201, 202, 203, 210, 220, 221, 222, 223, 224, 230]) expect(removed, `#${id}`).toContain(id);
+    expect(s.exported()).not.toMatch(/IFCPROJECTIONELEMENT|IFCSURFACEFEATURE|IFCRELPROJECTSELEMENT|IFCRELADHERESTOELEMENT/);
+  });
+
+  it('restores them all on undo (export byte-identical)', async () => {
+    const s = await hosted({ nested: true });
+    const before = s.exported();
+    s.remove(20);
+    s.undo();
+    expect(s.exported()).toBe(before);
+  });
+
+  it('leaves a product that is relative to the placement a feature shares with the host', async () => {
+    const s = await hosted();
+    s.remove(20);
+    // Wall #21 is relative to #10, which was also the placement of surface feature #224.
+    expect(s.exported()).toMatch(/^#22=IFCLOCALPLACEMENT\(#10,#2\);$/m);
+    expect(s.has(10)).toBe(true);
+  });
+
+  it('keeps a feature that another host still has, until that one goes too', async () => {
+    const s = await hosted({ secondHost: true });
+    s.remove(20);
+    expect([220, 221, 231].map(s.has)).toEqual([true, true, true]);
+    expect([224, 230].map(s.has)).toEqual([false, false]);
+    s.remove(90);
+    expect([220, 221, 231].map(s.has)).toEqual([false, false, false]);
+  });
+
+  it('takes a surface feature on a projection along, and leaves no record of its own', async () => {
+    const s = await hosted({ nested: true });
+    const before = s.ids();
+    s.remove(20);
+    for (const id of [200, 240, 241, 242, 243, 250]) expect(s.has(id), `#${id}`).toBe(false);
+    expect([...s.ids()].filter(id => !before.has(id))).toEqual([]);
+  });
+
+  // Twin of `ifc4_without_the_adheres_relationship_keeps_the_features` in rust/export/src/plan/delete_tests.rs.
+  it('keeps the surface features in an IFC4 file, whose schema has no such relationship', async () => {
+    const s = await open(hostedModel({}, 'IFC4'), 'IFC4');
+    const removed = s.remove(20);
+    for (const id of [220, 221, 222, 223, 224]) expect(s.has(id), `#${id}`).toBe(true);
+    expect(s.has(230), 'it names the deleted host').toBe(false);
+    for (const id of [40, 50, 200, 210]) expect(removed, `#${id}`).toContain(id);
+  });
+
+  it('leaves the host and the other surface features when one is removed', async () => {
+    const s = await hosted();
+    s.remove(220);
+    expect([20, 224].map(s.has)).toEqual([true, true]);
+    expect(s.exported()).toMatch(/^#230=IFCRELADHERESTOELEMENT\(.*,#20,\(#224\)\);$/m);
+  });
+});
+
+// Twin of `an_opening_goes_once_nothing_it_voids_is_left` in rust/export/src/plan/delete_tests.rs.
+describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('removing only the relationship to the host (#14854, %s)', schema => {
+  const guid = (id: number) => `'${String(id).padStart(22, '0')}'`;
+
+  it('takes the opening that no other element has, and keeps the host and the door, in one undo step', async () => {
+    const s = await open(model(schema, { doorOnOpening: true, rotated: true }), schema);
+    const world = () => placementInAncestor(new AnchorEntityReader(s.store, s.view), 61, null) as Frame3;
+    const before = s.exported(), frame = world();
+    const removed = s.remove(50);
+    expect(removed).toEqual(expect.arrayContaining([40, 41, 43, 44, 45, 46, 47, 48, 50, 70]));
+    for (const id of [10, 11, 20, 21, 22, 30, 60, 61, 63]) expect(s.has(id), `#${id} kept`).toBe(true);
+    for (const key of ['o', 'x', 'y', 'z'] as const) for (let i = 0; i < 3; i++) {
+      expect(Math.abs(world()[key][i] - frame[key][i]), `${key}[${i}]`).toBeLessThan(1e-3);
+    }
+    expect(s.exported()).not.toMatch(/IFCOPENINGELEMENT|IFCRELVOIDSELEMENT|IFCRELFILLSELEMENT/);
+    s.undo();
+    expect(s.exported()).toBe(before);
+  });
+
+  it('keeps the opening while another element has it, whichever relationship goes first', async () => {
+    const second = `#51=IFCRELVOIDSELEMENT(${guid(51)},$,$,$,#90,#40);\nENDSEC;\nEND-ISO`;
+    for (const [first, last] of [[50, 51], [51, 50]]) {
+      const s = await open(model(schema).replace('ENDSEC;\nEND-ISO', second), schema);
+      expect(s.remove(first)).toEqual([first]);
+      expect(s.has(40)).toBe(true);
+      expect(s.remove(last)).toEqual(expect.arrayContaining([last, 40, 43]));
+      expect([20, 90].map(s.has)).toEqual([true, true]);
+    }
+  });
+});
+
+describe.each(['IFC2X3', 'IFC4', 'IFC4X3'] as const)('a relationship that names a wall as the opening (#14854, %s)', schema => {
+  const malformed = model(schema).replace('#50=IFCRELVOIDSELEMENT(\'0000000000000000000050\',$,$,$,#20,#40);', '#50=IFCRELVOIDSELEMENT(\'0000000000000000000050\',$,$,$,#20,#90);');
+
+  it.each([['the relationship', 50], ['the host', 20]])('removing %s keeps that wall with its placement and shape', async (_, id) => {
+    expect(malformed).toContain('#20,#90);');
+    const s = await open(malformed, schema);
+    const before = s.exported();
+    const removed = s.remove(id);
+    expect(removed).toContain(50);
+    for (const kept of [90, 91, 92, 93, 94, 95, 96]) expect(s.has(kept), `#${kept} kept`).toBe(true);
+    if (id === 50) expect(removed).toEqual([50]);
+    s.undo();
+    expect(s.exported()).toBe(before);
+  });
+});
+
+describe('removing only the relationship of a projection or a surface feature (#14854)', () => {
+  it('takes the projection with the surface feature on it', async () => {
+    const s = await open(hostedModel({ nested: true }), 'IFC4X3');
+    const removed = s.remove(210);
+    expect([...removed].sort((a, b) => a - b)).toEqual([200, 201, 202, 203, 210, 240, 241, 242, 243, 250]);
+  });
+
+  it('takes the surface features of the SET that no other element has, and moves nothing placed on the host', async () => {
+    const s = await open(hostedModel({ secondHost: true }), 'IFC4X3');
+    // #224 is on the wall's own placement #10, which the opening, the projection and wall #21 are relative to.
+    const relative = () => s.exported().match(/^#\d+=IFCLOCALPLACEMENT\(#10,.*$/gm);
+    const before = relative();
+    const known = s.ids();
+    expect([...s.remove(230)].sort((a, b) => a - b)).toEqual([224, 230]);
+    expect(relative()).toEqual(before);
+    expect([...s.ids()].filter(id => !known.has(id))).toEqual([]);
+    s.remove(231);
+    expect([220, 221, 222, 223].map(s.has)).toEqual([false, false, false, false]);
+  });
+
+  it('removes the relationship alone in an IFC4 file, whose schema does not have it', async () => {
+    const s = await open(hostedModel({}, 'IFC4'), 'IFC4');
+    expect(s.remove(230)).toEqual([230]);
   });
 });

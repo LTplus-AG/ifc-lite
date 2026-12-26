@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { createChunkDataPool, MemoryReadFileSystem, readPly, readSplat, type ChunkSource } from '@playcanvas/splat-transform';
 import { inspectGaussianDecodeAdmission } from './gaussianAdmission.js';
+import { GaussianFailure, gaussianReplyError } from './gaussianFailure.js';
 import { gaussianDecodedChannels, validateGaussianDecoded, type GaussianDecoded } from './gaussianDecoded.js';
 import { GAUSSIAN_STREAM_ROWS } from './gaussianDecodeSession.js';
 import { openGaussianDecodeStream } from './gaussianDecodeStream.js';
@@ -11,7 +12,7 @@ import { rebaseGaussianPositions } from './gaussianPositionRebase.js';
 export async function decodeGaussianFile(file: File): Promise<GaussianDecoded> {
   const admission = await inspectGaussianDecodeAdmission(file, await file.slice(0, 4096).arrayBuffer());
   if (admission.kind !== 'capture') {
-    throw new Error(admission.kind === 'invalid' ? admission.reason : 'Not a Gaussian capture.');
+    throw admission.kind === 'invalid' ? gaussianReplyError({ ok: false, ...admission }) : new GaussianFailure('notCapture');
   }
   if (admission.format === 'gltf-splat') return decodeGltfSplatFile(file);
   const fs = new MemoryReadFileSystem();
@@ -30,7 +31,7 @@ export async function decodeGaussianFile(file: File): Promise<GaussianDecoded> {
     if (meta.numGaussians !== admission.count || meta.shBands !== admission.shDegree
       || meta.numLods !== 1 || meta.model !== 'default'
       || !GAUSSIAN_LAYERS.every(layer => meta.availableLayers.has(layer))) {
-      throw new Error('Unsupported or inconsistent decoded Gaussian schema.');
+      throw new GaussianFailure('decodedSchema');
     }
     // Only admitted Gaussian layers allocate output; unrelated PLY extras are
     // never materialized. Position locals are rebased before f32 narrowing.

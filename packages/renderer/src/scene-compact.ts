@@ -184,7 +184,7 @@ export class SceneCompact {
     }
     this.queue.consume(queue.length + decoded.length);
     for (const [index, source] of queue.entries()) {
-      registerPlacedMesh(this.scene.meshDataMap, placed[index]);
+      registerPlacedMesh(this.scene.meshDataMap, placed[index], this.scene.boundingBoxes, this.scene.flatBoundsUnfolded);
       this.members.set(source, placed[index]);
       const pieces = this.byId.get(source.expressId);
       if (pieces) pieces.push(source); else this.byId.set(source.expressId, [source]);

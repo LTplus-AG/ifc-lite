@@ -41,6 +41,8 @@ import { siteContextFileName } from '@/lib/site-context/site-context-glb';
 import { reserveContextSnapshot, reserveTemporaryContextDecode, type ContextSnapshotLease } from '@/lib/site-context/context-budget-session';
 import {
   FOOTPRINT_PREVIEW_UNPLACED,
+  OVERTURE_BUILDINGS_EMPTY,
+  OVERTURE_BUILDINGS_UNDERGROUND_ONLY,
   readViewerContext,
   encodeViewerCategory,
   inspectFootprintGroundState,
@@ -52,6 +54,7 @@ import { siteContextPlacementReference } from '@/lib/site-context/site-context-a
 import { adoptSiteContextModel } from '@/lib/site-context/site-context-arrival';
 import type { SiteContextArrival } from '../modelLoadOptions.js';
 import type { ViewerModelPayload } from './viewerModelIngest.js';
+import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 export interface SiteContextLoadOptions {
   buffer: ArrayBuffer | SharedArrayBuffer;
@@ -82,6 +85,8 @@ export interface SiteContextLoadOptions {
   loadSibling(file: File, name: string): void;
   /** The fetch run this load belongs to; absent for a dropped site-context GLB. */
   arrival?: SiteContextArrival;
+  /** Called when a panel-triggered empty footprint preview is handled inline without publishing a model. */
+  onHandledEmpty?(): void;
   onError(code: string, message: string): void;
 }
 
@@ -119,7 +124,9 @@ function gapsFirst(issues: SiteContextLayer['issues'], reasons: readonly string[
 function emptyCategoryMessage(layer: SiteContextLayer): string {
   if (layer.kind === 'buildings') {
     const ground = inspectFootprintGroundState(layer);
-    if (ground.status === 'ground-unavailable' && ground.groundIssue) return ground.groundIssue.message;
+    if ((ground.status === 'ground-unavailable' || ground.status === 'empty') && ground.groundIssue) {
+      return ground.groundIssue.message;
+    }
   }
   const reasons = layer.issues.map((issue) => issue.message).join('; ');
   const category = translate(`siteContext.category.${layer.kind}`);
@@ -129,10 +136,11 @@ function emptyCategoryMessage(layer: SiteContextLayer): string {
 }
 
 /**
- * Hand a valid panel-triggered footprint preview that omitted all N footprints
- * in source-heights mode back to the panel for inline reporting instead of
+ * Hand a valid panel-triggered footprint preview with expected zero geometry
+ * (empty Overture area, underground-only Overture area, or 0/N placed in
+ * source-heights mode) back to the panel for inline reporting instead of
  * raising a global model-load error. Strictly excludes ground-unavailable,
- * empty sources, corruption/format failures, and dropped standalone files.
+ * unknown empty layers, corruption/format failures, and dropped standalone files.
  */
 function tryHandleEmptyFootprintPreview(
   layer: SiteContextLayer,
@@ -140,6 +148,25 @@ function tryHandleEmptyFootprintPreview(
 ): boolean {
   if (layer.kind !== 'buildings') return false;
   const ground = inspectFootprintGroundState(layer);
+  if (
+    ground.status === 'empty'
+    && (ground.groundIssue?.code === OVERTURE_BUILDINGS_EMPTY
+      || ground.groundIssue?.code === OVERTURE_BUILDINGS_UNDERGROUND_ONLY)
+  ) {
+    const undergroundOnly = ground.groundIssue.code === OVERTURE_BUILDINGS_UNDERGROUND_ONLY;
+    return onEmpty({
+      kind: 'buildings',
+      reason: undergroundOnly ? 'underground-only' : 'no-buildings',
+      unplacedCount: 0,
+      totalCount: 0,
+      ...(undergroundOnly && typeof ground.groundIssue.count === 'number'
+        ? { undergroundCount: ground.groundIssue.count }
+        : {}),
+      message: ground.groundIssue.message,
+      issues: layer.issues,
+      attribution: layer.attribution,
+    });
+  }
   if (
     ground.status !== 'partial-unplaced'
     || ground.placedCount !== 0
@@ -151,6 +178,7 @@ function tryHandleEmptyFootprintPreview(
   }
   return onEmpty({
     kind: 'buildings',
+    reason: 'source-heights',
     unplacedCount: ground.unplacedCount,
     totalCount: ground.totalCount,
     message: ground.groundIssue.message,
@@ -202,7 +230,7 @@ export function siteRadiusFor(doc: ViewerContextDocument): number {
 export async function loadSiteContextModel(options: SiteContextLoadOptions): Promise<void> {
   const { isStale, setProgress, settleLoadUi } = options;
   const started = performance.now();
-  setProgress({ phase: 'Reading site context', percent: 10 });
+  setProgress({ ...loadPhase('siteContext'), percent: 10 });
   let lease: ContextSnapshotLease | undefined;
   let siblingDecodeLease: { release(): void } | undefined;
   let adopted = false;
@@ -226,12 +254,19 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       && options.arrival?.onEmptyFootprintPreview
       && tryHandleEmptyFootprintPreview(plan.empty[0], options.arrival.onEmptyFootprintPreview)
     ) {
+      options.onHandledEmpty?.();
       settleLoadUi();
       return;
     }
     for (const layer of plan.empty) toast.info(emptyCategoryMessage(layer));
     if (!plan.here) {
-      options.onError('no-geometry', plan.empty.map(emptyCategoryMessage).join(' ') || 'This site context holds no categories.');
+      options.onError('no-geometry', plan.empty.map(emptyCategoryMessage).join(' ') || fileOpeningText('siteContext.noCategories'));
+      settleLoadUi();
+      return;
+    }
+    const coverage = doc.snapshot?.layers.find((layer) => layer === plan.here)?.coverage;
+    if (!plan.here.complete && options.arrival?.onIncompleteLayer?.(gapsFirst(plan.here.issues, coverage?.reasons ?? []))) {
+      options.onHandledEmpty?.();
       settleLoadUi();
       return;
     }
@@ -268,7 +303,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     if (isStale()) return;
     lease?.adopt(payload.geometryResult);
     if (options.targetKind === 'primary') options.onPrimary(payload);
-    setProgress({ phase: 'Placing site context', percent: 80 });
+    setProgress({ ...loadPhase('placingSiteContext'), percent: 80 });
     await options.finalize(payload.dataStore, payload.geometryResult, 'IFC4', {
       loadPath: 'site-context', spatialReference: payload.spatialReference,
     });
@@ -289,7 +324,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
     const planBox = !doc.snapshot && plan.here.kind === 'terrain' ? terrainPlanBox(plan.here) : null;
     const subject = plan.here.kind === 'buildings' ? subjectOf(plan.here) : null;
     const replacement = terrainReplacementOf(plan.here);
-    const coverage = doc.snapshot?.layers.find((layer) => layer === plan.here)?.coverage;
+    // Read here: marking the project's own building above can add an issue.
     const issues = gapsFirst(plan.here.issues, coverage?.reasons ?? []);
     state.registerSiteContextModel(options.modelId, {
       kind: plan.here.kind,
@@ -306,6 +341,7 @@ export async function loadSiteContextModel(options: SiteContextLoadOptions): Pro
       ...(heightAssumed ? { heightAssumed } : {}),
       ...(subject ? { hiddenSubject: subject } : {}),
       ...(options.arrival?.worldwideAnchor ? { worldwideAnchor: options.arrival.worldwideAnchor } : {}),
+      ...(options.arrival?.fetchedArea ? { fetchedArea: options.arrival.fetchedArea } : {}),
     });
     // The model's own building, as swissBUILDINGS3D has it, would stand where
     // the model stands: it starts hidden through the ordinary per-entity hide

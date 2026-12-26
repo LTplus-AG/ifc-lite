@@ -18,17 +18,20 @@ import {
   loadLandXmlGeorefAssumptionSettings,
   saveLandXmlGeorefAssumptionSettings,
 } from './landXmlGeorefAssumptionSettings.js';
+import type { LoadProgress } from '@/lib/file-opening-text';
 
 export interface LoadingSlice {
   // State
   loading: boolean;
   geometryStreamingActive: boolean;
-  progress: { phase: string; percent: number; indeterminate?: boolean } | null;
-  geometryProgress: { phase: string; percent: number; indeterminate?: boolean } | null;
-  metadataProgress: { phase: string; percent: number; indeterminate?: boolean } | null;
+  progress: LoadProgress | null;
+  geometryProgress: LoadProgress | null;
+  metadataProgress: LoadProgress | null;
   error: string | null;
   /** Monotonic identity for stale error actions (#8947); never reset. */
   loadErrorSeq: number;
+  /** The `loadErrorSeq` of the last load that failed for want of browser storage; its card links to the stored models. */
+  storageFullErrorSeq: number | null;
   /**
    * Cancellation hook for an in-flight long-running operation (e.g.
    * streaming a 100M-point scan). UI components can show a Cancel
@@ -104,9 +107,9 @@ export interface LoadingSlice {
   // Actions
   setLoading: (loading: boolean) => void;
   setGeometryStreamingActive: (active: boolean) => void;
-  setProgress: (progress: { phase: string; percent: number; indeterminate?: boolean } | null) => void;
-  setGeometryProgress: (progress: { phase: string; percent: number; indeterminate?: boolean } | null) => void;
-  setMetadataProgress: (progress: { phase: string; percent: number; indeterminate?: boolean } | null) => void;
+  setProgress: (progress: LoadProgress | null) => void;
+  setGeometryProgress: (progress: LoadProgress | null) => void;
+  setMetadataProgress: (progress: LoadProgress | null) => void;
   setError: (error: string | null) => void;
   setActiveStreamCanceller: (cancel: (() => void) | null) => void;
   setActiveLoadCanceller: (cancel: (() => void) | null) => void;
@@ -128,6 +131,7 @@ export const createLoadingSlice: StateCreator<LoadingSlice, [], [], LoadingSlice
   metadataProgress: null,
   error: null,
   loadErrorSeq: 0,
+  storageFullErrorSeq: null,
   activeStreamCanceller: null,
   activeLoadCanceller: null,
   loadCancelSeq: 0,

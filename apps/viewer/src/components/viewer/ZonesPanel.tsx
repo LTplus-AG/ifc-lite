@@ -25,11 +25,11 @@ import {
   Layers3,
   Download,
   Upload,
-  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
-import { AssistantAction } from '@/components/viewer/assistant/AssistantAction';
+import { PanelHeader } from '@/components/ui/panel-header';
+import { useAssistantAction } from '@/components/viewer/assistant/AssistantAction';
 import { Input } from '@/components/ui/input';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useViewerStore } from '@/store';
@@ -38,6 +38,7 @@ import type { TranslationKey } from '@/i18n';
 import { downloadFile, sanitizeFilename } from '@/lib/export/download';
 import { toast } from '@/components/ui/toast';
 import { HiddenFileInput } from '@/components/ui/hidden-file-input';
+import { shownRefusal } from '@/lib/refusal';
 import { generateZonesFromStoreys } from '@/hooks/useZoneStoreyGeneration';
 import { selectElementsInZone } from '@/hooks/useZoneSelection';
 import { useZoneGeometrySplit } from '@/hooks/useZoneGeometrySplit';
@@ -50,6 +51,7 @@ interface ZonesPanelProps {
 }
 
 export function ZonesPanel({ onClose }: ZonesPanelProps) {
+  const assistantAction = useAssistantAction();
   const { t } = useTranslation();
   const zoneSets = useViewerStore((s) => s.zoneSets);
   const editingZone = useViewerStore((s) => s.editingZone);
@@ -100,7 +102,7 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
   const handleGenerateFromStoreys = useCallback(() => {
     const result = generateZonesFromStoreys();
     if (!result.ok) {
-      toast.error(t('zonesPanel.generateFromStoreysError', { error: result.error }));
+      toast.error(t('zonesPanel.generateFromStoreysError', { error: shownRefusal(result) }));
       return;
     }
     const id = createZoneSet('Storeys');
@@ -118,7 +120,7 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
       const text = await file.text();
       const result = importZoneSetsJSON(text);
       if (!result.ok) {
-        toast.error(t('zonesPanel.importFailed', { error: result.error }));
+        toast.error(t('zonesPanel.importFailed', { error: shownRefusal(result) }));
       } else {
         toast.success(t('zonesPanel.importSuccess'));
       }
@@ -131,23 +133,20 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b p-3">
-        <Box className="h-4 w-4 text-muted-foreground" />
-        <span className="font-medium text-sm flex-1">{t('zonesPanel.header.title')}</span>
-        <AssistantAction />
-        {onClose && (
-          <IconButton label={t('zonesPanel.header.closeLabel')} className="h-6 w-6" onClick={handleClose}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-      </div>
+      <PanelHeader
+        icon={<Box />}
+        title={t('zonesPanel.header.title')}
+        actions={[assistantAction]}
+        onClose={onClose && handleClose}
+        closeLabel={t('zonesPanel.header.closeLabel')}
+      />
 
-      <div className="flex items-center gap-1.5 border-b p-2">
+      <div className="flex flex-wrap items-center gap-1.5 border-b p-2">
         <Input aria-label={t('zonesPanel.header.newSetPlaceholder')}
           value={newSetName}
           onChange={(e) => setNewSetName(e.target.value)}
           placeholder={t('zonesPanel.header.newSetPlaceholder')}
-          className="h-7 flex-1 text-xs"
+          className="h-7 min-w-0 grow shrink basis-28 text-xs"
           onKeyDown={(e) => { if (e.key === 'Enter') handleAddSet(); }}
         />
         <Button size="sm" className="h-7" onClick={handleAddSet}>
@@ -155,8 +154,8 @@ export function ZonesPanel({ onClose }: ZonesPanelProps) {
         </Button>
       </div>
 
-      <div className="flex items-center gap-1.5 border-b p-2">
-        <Button variant="outline" size="sm" className="h-7 flex-1" onClick={handleGenerateFromStoreys}>
+      <div className="flex flex-wrap items-center gap-1.5 border-b p-2">
+        <Button variant="outline" size="sm" className="h-auto min-h-7 flex-auto whitespace-normal py-1" onClick={handleGenerateFromStoreys}>
           <Layers3 className="h-3.5 w-3.5" /> {t('zonesPanel.header.generateFromStoreysButton')}
         </Button>
         <IconButton label={t('zonesPanel.header.exportSetsTitle')} className="h-7 w-7" onClick={handleExport}>

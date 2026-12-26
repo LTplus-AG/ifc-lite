@@ -8,10 +8,18 @@
  * to force the interleaving.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { MemoryPersistence } from '../src/persistence.js';
 import { RoomManager } from '../src/room-manager.js';
+
+vi.mock('yjs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('yjs')>();
+  return {
+    ...actual,
+    mergeUpdates: vi.fn(actual.mergeUpdates),
+  };
+});
 
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 
@@ -141,5 +149,107 @@ describe('room persistence writes (PR #9489)', () => {
     held.release();
     await unloading;
     expect(await onDisk(p, 'fallback')).toEqual({ inflight: 1, queued: 2 });
+  });
+
+  it('burst behind a slow write avoids per-enqueue Y.mergeUpdates while preserving append count, compactEvery, and state', async () => {
+    const N = 250;
+    const p = new HeldPersistence();
+    const mgr = new RoomManager({ persistence: p, compactEvery: 250 });
+    const room = await mgr.getOrCreate('burst-work');
+    const held = p.hold('append');
+
+    const spy = vi.mocked(Y.mergeUpdates);
+    spy.mockClear();
+
+    room.doc.getMap('m').set('k0', 0);
+    await held.entered;
+    for (let i = 1; i < N; i++) room.doc.getMap('m').set(`k${i}`, i);
+    const mergeCallsDuringEnqueue = spy.mock.calls.length;
+
+    held.release();
+    await until(() => p.compactCalls === 1, 'compaction at compactEvery=250');
+    // Same append count (2) and compaction trigger (1 at 250 updates).
+    expect(p.appendCalls).toBe(2);
+    expect(p.compactCalls).toBe(1);
+    // Regression: on main, queueing 249 updates called Y.mergeUpdates 248 times
+    // during enqueue. Batching calls it O(N / 64) times instead, and still
+    // folds periodically (>= 1) so queued frame memory stays bounded.
+    expect(mergeCallsDuringEnqueue).toBeGreaterThanOrEqual(1);
+    expect(mergeCallsDuringEnqueue).toBeLessThan(20);
+    expect(spy.mock.calls.length).toBeLessThan(25);
+
+    const expected = Object.fromEntries(Array.from({ length: N }, (_, i) => [`k${i}`, i]));
+    expect(await onDisk(p, 'burst-work')).toEqual(expected);
+    await mgr.unloadAll();
+  });
+
+  it('preserves frameMaxBytes error behaviour when a coalesced burst exceeds backend limit', async () => {
+    const p = new HeldPersistence();
+    const originalAppend = p.append.bind(p);
+    let oversizedRejected = 0;
+    p.append = async (roomId, update) => {
+      if (update.byteLength > 200) {
+        oversizedRejected++;
+        throw new Error(`frame ${update.byteLength}B exceeds frameMaxBytes 200`);
+      }
+      return originalAppend(roomId, update);
+    };
+
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const mgr = new RoomManager({ persistence: p, compactEvery: 1000 });
+      const room = await mgr.getOrCreate('size-limit');
+      const held = p.hold('append');
+      room.doc.getMap('m').set('k0', 'init');
+      await held.entered;
+      // Queue enough distinct data that the single coalesced append exceeds 200B.
+      for (let i = 1; i <= 30; i++) room.doc.getMap('m').set(`k${i}`, `payload-${i}-xxxxxxxx`);
+      held.release();
+      await until(() => oversizedRejected === 1, 'oversized coalesced append rejected');
+      // Still only 1 coalesced append attempted for the whole burst (not split).
+      expect(p.appendCalls).toBe(1); // held initial append went through originalAppend
+      expect(oversizedRejected).toBe(1);
+      await mgr.unloadAll();
+      // Final compaction still persists full state.
+      expect(Object.keys(await onDisk(p, 'size-limit')).length).toBe(31);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('backs off periodic compaction after a failure instead of retrying on every subsequent edit (#15282)', async () => {
+    const p = new HeldPersistence();
+    p.failCompact = true;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const mgr = new RoomManager({ persistence: p, compactEvery: 3 });
+      const room = await mgr.getOrCreate('backoff');
+      for (let i = 0; i < 3; i++) {
+        room.doc.getMap('m').set(`k${i}`, i);
+        await until(() => p.appendCalls === i + 1, `append ${i + 1}`);
+      }
+      await until(() => p.compactCalls === 1, 'first periodic compaction');
+
+      // Next two edits must NOT retry compact on every edit.
+      room.doc.getMap('m').set('k3', 3);
+      await until(() => p.appendCalls === 4, 'append 4');
+      await tick();
+      expect(p.compactCalls).toBe(1);
+
+      room.doc.getMap('m').set('k4', 4);
+      await until(() => p.appendCalls === 5, 'append 5');
+      await tick();
+      expect(p.compactCalls).toBe(1);
+
+      // 3rd edit after reset reaches compactEvery again and retries once.
+      room.doc.getMap('m').set('k5', 5);
+      await until(() => p.compactCalls === 2, 'second periodic compaction after backoff');
+
+      p.failCompact = false;
+      await mgr.unloadAll();
+      expect(await onDisk(p, 'backoff')).toEqual({ k0: 0, k1: 1, k2: 2, k3: 3, k4: 4, k5: 5 });
+    } finally {
+      errSpy.mockRestore();
+    }
   });
 });

@@ -110,7 +110,7 @@ END-ISO-10303-21;`);
     const racing = gatherClashElements();
     roundTripPreview();
     finishRead();
-    await assert.rejects(racing, /placement changed/);
+    await assert.rejects(racing, /models changed during the run/);
     const gathered = await gatherClashElements();
     assert.equal(jobPlacementIsCurrent(gathered.federationIdentity, state()), true);
     roundTripPreview();

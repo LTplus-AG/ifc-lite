@@ -101,6 +101,8 @@ Two dependency entries that name the same predecessor, successor, and link type 
 
 **Importing replaces the schedule currently loaded in the panel**, and — because it's a destructive replace — the viewer asks for confirmation whenever there is hand-edited work or IFC-extracted tasks in the panel that the import would discard. A schedule with nothing to lose (nothing generated or extracted yet) is replaced without asking. This is the same behaviour as "Generate schedule" in every other respect: the panel holds one schedule at a time, so importing over an existing one — whether it was extracted from the model or generated — discards it from the panel. The IFC file on disk is untouched, so a schedule that came from the model can be recovered by reloading it.
 
+With several models open, an edited, generated or imported schedule stays in the panel while its model is open, also when another model is made active. The panel then names both models. **Discard schedule changes** in the toolbar drops all edits and generated tasks after a confirmation, which cannot be undone, and the panel reads the active model's schedule again. Exporting does not discard anything and does not end the edited state.
+
 Separately, task and work-schedule GlobalIds are derived deterministically from the file name plus the project name read from the file (when present) — not from a random value or the file's byte content. Re-importing the exact same file (the common "fixed one date, re-exported" workflow) therefore yields the same GlobalIds every time, which keeps a subsequent IFC export reproducible rather than producing a fresh set of identifiers on each round.
 
 ## Warnings

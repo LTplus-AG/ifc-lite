@@ -8,8 +8,8 @@
  * STEP hydration.
  */
 
+import { EntityExtractor } from '@ifc-lite/parser';
 import {
-  parseRefList,
   scanStepRecordsBytes,
   scanStepRecordsBytesWithState,
   type StepScanStateResult,
@@ -18,6 +18,7 @@ import {
   unescapeStepString,
   type DecodedStepRecord,
 } from './step-record-decode.js';
+import { scoutUnitScales, type ScoutUnitScales } from './scout-unit-scales.js';
 
 /** Complete IFC `IfcSIPrefix` scale factors (plus `''` for unprefixed `$`). */
 export const IFC_SI_PREFIX_SCALE: Readonly<Record<string, number>> = {
@@ -82,6 +83,10 @@ const UNIT_RECORD_TYPES = new Set([
   'IFCCONVERSIONBASEDUNIT',
   'IFCCONVERSIONBASEDUNITWITHOFFSET',
   'IFCMEASUREWITHUNIT',
+  // Never read, but a unit of the project that is there is not missing.
+  'IFCDERIVEDUNIT',
+  'IFCMONETARYUNIT',
+  'IFCCONTEXTDEPENDENTUNIT',
 ]);
 
 export interface ResolvedExplicitUnit {
@@ -118,6 +123,12 @@ export function parseExplicitUnitRef(raw: string | undefined): { hasToken: boole
     : { hasToken: true, refId: null };
 }
 
+/** The symbol of a conversion-based unit, or its name. Empty when it has none. */
+export const conversionUnitSymbol = (rawName: string | undefined): string => {
+  const name = rawName ? unescapeStepString(rawName).trim() : '';
+  return CONVERSION_UNIT_SYMBOLS[name.toUpperCase()] ?? name;
+};
+
 /** Resolve an explicit `IfcUnit` record (`IfcSIUnit`, `IfcConversionBasedUnit[WithOffset]`, `IfcMonetaryUnit`). */
 export function resolveExplicitUnit(
   unitId: number,
@@ -142,7 +153,6 @@ export function resolveExplicitUnit(
     };
   }
   if (rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
-    const rawName = args[2] ? unescapeStepString(args[2]).trim() : '';
     const measureId = parseExplicitUnitRef(args[3]).refId;
     const measureRec = measureId ? unitRecs.get(measureId) : undefined;
     if (!measureRec || measureRec.upperType !== 'IFCMEASUREWITHUNIT') return null;
@@ -151,7 +161,7 @@ export function resolveExplicitUnit(
     const baseId = parseExplicitUnitRef(mArgs[1]).refId;
     const base = baseId ? resolveExplicitUnit(baseId, unitRecs, depth + 1) : null;
     if (factor === null || factor <= 0 || !base || base.siScale === undefined) return null;
-    const symbol = CONVERSION_UNIT_SYMBOLS[rawName.toUpperCase()] ?? (rawName || base.symbol);
+    const symbol = conversionUnitSymbol(args[2]) || base.symbol;
     const siScale = factor * base.siScale;
     if (rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
       const rawOffset = parseMeasureNumeric(args[4]);
@@ -189,16 +199,30 @@ export function collectNextUnitHopRefs(unitRecs: ReadonlyMap<number, DecodedStep
   const ids = new Set<number>();
   for (const rec of unitRecs.values()) {
     if (ids.size >= limit) break;
-    const args = splitStepArgs(rec.body);
-    let refId: number | null = null;
-    if (rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
-      refId = parseExplicitUnitRef(args[3]).refId;
-    } else if (rec.upperType === 'IFCMEASUREWITHUNIT') {
-      refId = parseExplicitUnitRef(args[1]).refId;
-    }
+    const refId = nextUnitHopRef(rec);
     if (refId !== null && !unitRecs.has(refId)) ids.add(refId);
   }
   return Array.from(ids);
+}
+
+function nextUnitHopRef(rec: DecodedStepRecord): number | null {
+  if (rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
+    return parseExplicitUnitRef(splitStepArgs(rec.body)[3]).refId;
+  }
+  if (rec.upperType === 'IFCMEASUREWITHUNIT') return parseExplicitUnitRef(splitStepArgs(rec.body)[1]).refId;
+  return null;
+}
+
+export function projectUnitReferences(rec: DecodedStepRecord): number[] {
+  const slot = rec.upperType === 'IFCPROJECT' ? 8 : rec.upperType === 'IFCMEASUREWITHUNIT' ? 1
+    : rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET' ? 3 : undefined;
+  if (slot === undefined && rec.upperType !== 'IFCUNITASSIGNMENT') return [];
+  const bytes = new TextEncoder().encode(`#${rec.expressId}=${rec.upperType}${rec.body};`);
+  const ref = { expressId: rec.expressId, type: rec.upperType, byteOffset: 0, byteLength: bytes.length, lineNumber: 0 };
+  const extractor = new EntityExtractor(bytes);
+  if (slot === undefined) return extractor.referencesInList(ref, 0);
+  const id = extractor.extractEntity(ref)?.attributes[slot];
+  return typeof id === 'number' && extractor.isReference(ref, slot) ? [id] : [];
 }
 
 /** Whether a scan to the end of the file started on the wrong side of a quote. */
@@ -238,14 +262,18 @@ function scanTailUnitRecords(
   for (const [k, v] of (useRetry ? retry : firstPass)) out.set(k, v);
 }
 
-/** Fast lexical unit-scale detection from head+tail STEP slices (handles Revit head & IfcOpenShell tail). */
+/**
+ * Unit scales from the head and tail slices of a file (handles Revit head & IfcOpenShell tail). An empty tail says
+ * that the head is the whole file.
+ */
 export function detectUnitsFromHeadTail(
   headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array = new Uint8Array(),
-): {
-  lengthScale: number;
-  planeAngleToRadians: number;
-  schema: string;
-} {
+): ScoutUnitScales & { schema: string } {
+  const { unitRecs, schema } = collectUnitRecords(headBytes, tailBytes, precedingBytes);
+  return { ...scoutUnitScales(unitRecs, tailBytes.byteLength === 0), schema };
+}
+
+export function collectUnitRecords(headBytes: Uint8Array, tailBytes: Uint8Array, precedingBytes: Uint8Array) {
   const unitRecs = new Map<number, DecodedStepRecord>();
   const schema = scanStepRecordsBytes(headBytes, {
     targetTypes: UNIT_RECORD_TYPES,
@@ -253,69 +281,5 @@ export function detectUnitsFromHeadTail(
     onRecord: (rec) => { unitRecs.set(rec.expressId, rec); },
   }) ?? 'IFC4';
   if (tailBytes.byteLength > 0) scanTailUnitRecords(tailBytes, unitRecs, precedingBytes);
-
-  // Prefer the IFCUNITASSIGNMENT explicitly referenced by IfcProject.UnitsInContext (arg[8]).
-  let projectAssignId: number | null = null;
-  for (const rec of unitRecs.values()) {
-    if (rec.upperType === 'IFCPROJECT') {
-      projectAssignId = parseExplicitUnitRef(splitStepArgs(rec.body)[8]).refId;
-      if (projectAssignId !== null) break;
-    }
-  }
-
-  const assignedIds = new Set<number>();
-  let projectAssignMissing = false;
-  if (projectAssignId !== null) {
-    const assignRec = unitRecs.get(projectAssignId);
-    if (assignRec?.upperType === 'IFCUNITASSIGNMENT') {
-      for (const id of parseRefList(splitStepArgs(assignRec.body)[0])) assignedIds.add(id);
-    } else {
-      projectAssignMissing = true;
-    }
-  } else {
-    for (const rec of unitRecs.values()) {
-      if (rec.upperType === 'IFCUNITASSIGNMENT') {
-        for (const id of parseRefList(splitStepArgs(rec.body)[0])) assignedIds.add(id);
-      }
-    }
-  }
-  const isAssigned = (id: number) => !projectAssignMissing && (assignedIds.size === 0 || assignedIds.has(id));
-
-  let lengthScale: number | null = null;
-  let angleScale: number | null = null;
-
-  for (const rec of unitRecs.values()) {
-    if (!isAssigned(rec.expressId)) continue;
-    if (rec.upperType === 'IFCSIUNIT') {
-      const args = splitStepArgs(rec.body);
-      const kind = stripEnumDots(args[1]);
-      const unitName = stripEnumDots(args[3]);
-      const resolved = resolveExplicitUnit(rec.expressId, unitRecs);
-      if (!resolved || resolved.siScale === undefined) continue;
-      if (kind === 'LENGTHUNIT' && unitName === 'METRE' && lengthScale === null) lengthScale = resolved.siScale;
-      else if (kind === 'PLANEANGLEUNIT' && unitName === 'RADIAN' && angleScale === null) angleScale = resolved.siScale;
-    } else if (rec.upperType === 'IFCCONVERSIONBASEDUNIT' || rec.upperType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') {
-      const args = splitStepArgs(rec.body);
-      const kind = stripEnumDots(args[1]);
-      const name = args[2] ? unescapeStepString(args[2]).trim().toUpperCase() : '';
-      let scale = resolveExplicitUnit(rec.expressId, unitRecs)?.siScale ?? null;
-      if (scale === null) {
-        if (name === 'FOOT') scale = 0.3048;
-        else if (name === 'US SURVEY FOOT') scale = 1200 / 3937;
-        else if (name === 'INCH') scale = 0.0254;
-        else if (name === 'YARD') scale = 0.9144;
-        else if (name === 'DEGREE') scale = Math.PI / 180;
-      }
-      if (scale !== null) {
-        if (kind === 'LENGTHUNIT' && lengthScale === null) lengthScale = scale;
-        else if (kind === 'PLANEANGLEUNIT' && angleScale === null) angleScale = scale;
-      }
-    }
-  }
-
-  return {
-    lengthScale: lengthScale ?? 1.0,
-    planeAngleToRadians: angleScale ?? (Math.PI / 180),
-    schema,
-  };
+  return { unitRecs, schema };
 }

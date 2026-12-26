@@ -34,11 +34,12 @@
 
 import { useCallback } from 'react';
 import { Download } from 'lucide-react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { resolve } from '@/i18n/registry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
-import type { ChangedModelsResult } from '@/lib/export/model-changes';
+import { exportableChangeCount, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
+import type { ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { ExportDialogShell } from './ExportDialogShell';
 
 export interface EntityRowGroup {
@@ -53,6 +54,10 @@ export interface ModelReviewGroup {
   entities: EntityRowGroup[];
   /** Changes counted in the badge but not itemizable here (georef / schedule). */
   unitemizedCount: number;
+  /** The note on georeferencing edits that this model's file does not hold (#14804). */
+  georefLeftOut: TranslationKey | null;
+  /** The note on schedule edits that this model's IFCX file does not hold (#14804). */
+  scheduleLeftOut: ScheduleRefusal | null;
 }
 
 /** `IfcTypeName #expressId — Name`, or a fallback for entities the base store
@@ -106,7 +111,7 @@ function hasValuePair(kind: EffectiveChange['kind']): boolean {
 
 export function buildReviewGroups(
   mutationViews: ReadonlyMap<string, MutablePropertyView>,
-  changed: ChangedModelsResult,
+  changed: ExportableModelsResult,
 ): ModelReviewGroup[] {
   return changed.models.map((entry) => {
     const view = mutationViews.get(entry.id);
@@ -130,9 +135,9 @@ export function buildReviewGroups(
     entities.sort((a, b) => a.entityId - b.entityId);
 
     const itemizedCount = view ? view.getModifiedEntityCount() : 0;
-    const unitemizedCount = Math.max(0, entry.changeCount - itemizedCount);
+    const unitemizedCount = Math.max(0, exportableChangeCount(entry) - itemizedCount);
 
-    return { modelId: entry.id, modelName: entry.name, entities, unitemizedCount };
+    return { modelId: entry.id, modelName: entry.name, entities, unitemizedCount, georefLeftOut: entry.georefLeftOut, scheduleLeftOut: entry.scheduleLeftOut };
   });
 }
 
@@ -154,7 +159,8 @@ export function ExportChangesReviewDialog({
   onConfirm,
 }: ExportChangesReviewDialogProps) {
   const { t } = useTranslation();
-  const isEmpty = totalCount === 0 || groups.every((g) => g.entities.length === 0 && g.unitemizedCount === 0);
+  const exported = groups.filter((g) => g.entities.length > 0 || g.unitemizedCount > 0);
+  const isEmpty = totalCount === 0 || exported.length === 0;
   // The host owns the outcome: a confirm either closes the review and exports
   // in the background, or refuses and keeps it open. Neither is a result for
   // the shell's Alert, so it gets `null`.
@@ -172,9 +178,9 @@ export function ExportChangesReviewDialog({
       description={
         isEmpty
           ? t('exportChangesReviewDialog.noPendingChanges')
-          : t(groups.length === 1 ? 'exportChangesReviewDialog.changesSummaryOneFile' : 'exportChangesReviewDialog.changesSummaryMultipleFiles', {
+          : t(exported.length === 1 ? 'exportChangesReviewDialog.changesSummaryOneFile' : 'exportChangesReviewDialog.changesSummaryMultipleFiles', {
               count: totalCount,
-              models: t('exportChangesReviewDialog.modelsCount', { count: groups.length }),
+              models: t('exportChangesReviewDialog.modelsCount', { count: exported.length }),
             })
       }
       contentClassName="sm:max-w-2xl"
@@ -186,11 +192,12 @@ export function ExportChangesReviewDialog({
       exportDisabled={isExporting || isEmpty}
       onExport={handleExport}
     >
-      {isEmpty ? (
+      {isEmpty && groups.length === 0 && (
         <p className="py-4 text-sm text-muted-foreground">
           {t('exportChangesReviewDialog.emptyStateMessage')}
         </p>
-      ) : (
+      )}
+      {groups.length > 0 && (
         <div className="space-y-4">
           {groups.map((group) => (
             <div key={group.modelId}>
@@ -228,6 +235,12 @@ export function ExportChangesReviewDialog({
                   <div className="text-2xs text-muted-foreground px-2 py-1">
                     {t('exportChangesReviewDialog.unitemizedNote', { count: group.unitemizedCount })}
                   </div>
+                )}
+                {group.georefLeftOut && (
+                  <div className="text-2xs text-muted-foreground px-2 py-1">{t(group.georefLeftOut)}</div>
+                )}
+                {group.scheduleLeftOut && (
+                  <div className="text-2xs text-muted-foreground px-2 py-1">{t(group.scheduleLeftOut)}</div>
                 )}
               </div>
             </div>

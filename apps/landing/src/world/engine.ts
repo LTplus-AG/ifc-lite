@@ -5,37 +5,29 @@
 /** Runs the world: one loop that wakes when something moves and sleeps when nothing does. */
 import type { WebGLRenderer } from 'three';
 import type { HoverPoint, World, WorldOptions, WorldState } from './api.js';
-import { allBuilt } from './building.js';
-import { Composer, ramp, type View } from './composer.js';
+import { allBuilt, isBusy, suit } from './building.js';
+import { ramp, type View } from './composer.js';
 import { watchContext } from './context-loss.js';
 import type { IfcFact, Mode } from './contract.js';
 import { Eyes } from './eyes.js';
-import { Governor, sizeUp } from './governor.js';
+import { Faults } from './faults.js';
+import { cardOf, Governor, sizeUp } from './governor.js';
 import { Hand } from './hand.js';
 import { STOPS } from './journey.js';
 import type { Moment } from './life/types.js';
+import { Modes } from './modes.js';
 import { Flight, Follow } from './motion.js';
-import { Pipeline } from './pipeline.js';
-import { Plates } from './plates.js';
+import { Parts } from './parts.js';
+import type { Plates } from './plates.js';
 import { COUNT, wrap } from './route.js';
-import { halfHeight } from './scene.js';
+import { leanTo } from './scene.js';
 import { ScrollDriver, wayTo } from './scroll.js';
-import { opening, tell } from './state.js';
-import { Streamer } from './streamer.js';
+import { opening, show, tell, whileOpen } from './state.js';
 
-const WIPE_SECONDS = 0.9;
 /** Milliseconds of loading work allowed inside one animation frame. */
 const WORK = 3.5;
 /** A picture this close to a stop may settle onto its exact rest pose. */
 const SETTLE = 0.09;
-
-interface Parts {
-  pipeline: Pipeline;
-  steps: Generator<void>;
-  streamer: Streamer;
-  plates: Plates;
-  composer: Composer;
-}
 
 export class Engine implements World {
   readonly state: WorldState;
@@ -48,20 +40,20 @@ export class Engine implements World {
   private readonly watching = new AbortController();
   private readonly resize: ResizeObserver;
   private readonly eyes: Eyes;
+  /** To be called with every picture: the canvas may have been empty before it. */
+  private readonly pictured: () => void;
+  private readonly faults = new Faults((reason) => { this.lost = true; this.options.onFail?.(reason); });
   private free: number;
   private laps = 0;
   private flight: Flight | null = null;
   private nudge = { x: 0, y: 0 };
   private settle = 0;
   private refine = 0;
-  private modeFrom: Mode = 'render';
-  private modeTo: Mode = 'render';
-  private wipe = 1;
+  private readonly modes = new Modes();
   private queued = 0;
   private last = 0;
   private gap = 0;
   private time = 0;
-  private heading = 1;
   private wanted = true;
   private covered = false;
   private lost = false;
@@ -70,12 +62,12 @@ export class Engine implements World {
   private opened = false;
   private breath = 0;
 
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly renderer: WebGLRenderer, private readonly options: WorldOptions) {
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly renderer: WebGLRenderer, private options: WorldOptions) {
+    this.options = options = whileOpen(this.watching.signal, options);
     const start = options.start ?? 0;
     this.eyes = new Eyes(options.onHover);
-    const gl = renderer.getContext();
-    const info = gl.getExtension('WEBGL_debug_renderer_info');
-    const gpu = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    const gpu = cardOf(renderer.getContext());
+    suit(renderer, gpu);
     const machine = sizeUp(gpu, matchMedia('(pointer: coarse)').matches, Math.min(screen.width, screen.height));
     if (options.quality) machine.quality = machine.files = options.quality;
     this.still = options.reducedMotion ?? matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -93,8 +85,7 @@ export class Engine implements World {
           onJump: (stop) => { if (Math.abs(stop - this.follow.value) > 0.04) void this.fly(stop, { x: 0, y: 0 }, 0.8); },
         })
       : null;
-    const surfaces: EventTarget[] = [canvas, document.body, document.documentElement, ...sections];
-    if (options.track) surfaces.push(options.track);
+    const surfaces: EventTarget[] = [canvas, document.body, document.documentElement, ...sections, ...(options.track ? [options.track] : [])];
     this.hand = new Hand(canvas, surfaces, {
       onMove: () => this.wake(),
       onClick: (x, y) => this.clicked(x, y),
@@ -102,31 +93,36 @@ export class Engine implements World {
     });
     this.resize = new ResizeObserver(() => this.invalidate());
     this.resize.observe(canvas);
-    this.watch();
+    this.pictured = this.watch();
     this.invalidate();
   }
 
   private build(): Parts {
-    const { quality, files, software } = this.governor.machine;
-    const pipeline = new Pipeline(this.renderer, quality, this.invalidate, this.still || software);
-    const streamer = new Streamer(this.renderer, pipeline.levelTarget, files, this.invalidate, (stop) => this.options.onLost?.(stop));
-    const plates = new Plates(quality, this.invalidate);
-    return { pipeline, streamer, plates, composer: new Composer(streamer, plates), steps: pipeline.prepare() };
+    const { machine: { quality, files, software } } = this.governor;
+    return new Parts(this.renderer, { quality, files, calm: this.still || software, invalidate: this.invalidate, onLost: (stop) => this.options.onLost?.(stop), onStuck: (error) => this.faults.end(error) });
   }
 
-  private watch(): void {
+  private watch(): () => void {
     const { signal } = this.watching;
     document.addEventListener('visibilitychange', () => this.resume(), { signal });
-    watchContext(this.canvas, signal, {
+    // What could not be had is asked for again when the network is back, not only once the visitor has moved on.
+    addEventListener('online', () => {
+      this.parts.forgive();
+      this.invalidate();
+    }, { signal });
+    return watchContext(this.canvas, signal, {
       lost: () => {
         this.lost = true;
         // Everything on the GPU is gone already; let go of it while deleting is still a no-op.
-        this.tearDown();
+        this.parts.dispose();
+        show(this.state, 'render');
+        if (this.opened) this.options.onFrame?.(this.state);
       },
       back: () => {
         // Start over with what is in the browser cache.
         this.parts = this.build();
-        this.lost = false;
+        this.modes.restart();
+        this.lost = this.unread = false;
         this.resume();
       },
       gone: () => this.options.onFail?.('The graphics context was lost.'),
@@ -141,7 +137,7 @@ export class Engine implements World {
 
   private wake(): void {
     clearTimeout(this.breath);
-    if (this.queued || this.lost || this.covered || document.hidden) return;
+    if (this.queued || this.lost || this.covered || document.hidden || this.watching.signal.aborted) return;
     const next = (): void => { this.queued = requestAnimationFrame((now) => this.frame(now)); };
     // A machine this slow would do nothing but draw. Leave it as long again for everything else on the page.
     if (this.gap > 120) this.queued = -window.setTimeout(next, Math.min(500, this.gap));
@@ -151,12 +147,16 @@ export class Engine implements World {
   private resume(): void {
     this.last = 0;
     this.governor.reset();
+    this.faults.restart();
     this.invalidate();
   }
 
   private frame(now: number): void {
     this.queued = 0;
-    if (this.lost) return;
+    if (!this.lost && this.faults.during(() => this.step(now))) this.invalidate();
+  }
+
+  private step(now: number): void {
     const gap = this.last ? now - this.last : 16.7;
     // The pause given to a slow machine is not part of what the frame took.
     this.gap = this.gap > 120 ? gap - Math.min(500, this.gap) : gap;
@@ -167,15 +167,16 @@ export class Engine implements World {
     const { streamer, plates } = this.parts;
     const p = this.position;
     const goal = this.flight?.goal ?? null;
-    streamer.update(this.still ? Math.round(p) : p, this.heading, goal);
-    plates.aspect = (this.canvas.clientWidth || innerWidth) / (this.canvas.clientHeight || innerHeight);
+    streamer.update(this.still ? Math.round(p) : p, this.follow.heading, goal);
+    plates.aspect = this.size.width / this.size.height;
     plates.plan(p, streamer, this.flight ? 0 : this.still ? 1 : this.settle);
     // Time runs on through the short wait before settling, so the water has to run on with it, or it would jump.
     const draw = moved || this.wanted || (!this.still && this.waiting(now, plates));
     this.wanted = false;
     if (draw) {
       this.draw(p, dt);
-      if (moved && this.governor.frame(gap, now)) this.invalidate();
+      // While new shaders are built the pace says nothing about how much this card can draw.
+      if (moved && !isBusy(this.renderer, performance.now()) && this.governor.frame(gap, now)) this.invalidate();
     } else if ((this.parts.pipeline.life.due(performance.now()) ?? Infinity) <= 4) {
       this.parts.pipeline.refresh(this.moment(p));
     }
@@ -206,6 +207,10 @@ export class Engine implements World {
     return { now: performance.now(), t: p - Math.round(p), place: place && { x: place.x / clientWidth, y: place.y / clientHeight }, still: this.still };
   }
 
+  private get size(): { width: number; height: number } {
+    return { width: this.canvas.clientWidth || innerWidth, height: this.canvas.clientHeight || innerHeight };
+  }
+
   private get position(): number {
     const { value } = this.follow;
     const near = Math.round(value);
@@ -217,7 +222,7 @@ export class Engine implements World {
   private move(now: number, dt: number): boolean {
     const { hand, follow, scroll } = this;
     let busy = false;
-    const before = this.position;
+    const [before, from] = [this.position, follow.value];
     if (this.flight) {
       const flight = this.flight;
       const { p, nudge } = flight.step(dt);
@@ -239,43 +244,46 @@ export class Engine implements World {
       Math.min(1, Math.max(0, from + (up ? dt / rise : -dt / fall)));
     const settle = step(this.settle, calm, 1.4, 0.5);
     const near = wrap(Math.round(follow.value));
-    const exact = settle === 1 && !swaying && this.modeTo === 'render' && this.wipe === 1 && this.parts.plates.hasFull(near);
+    const exact = settle === 1 && !swaying && this.modes.plain && this.parts.plates.hasFull(near);
     const refine = step(this.refine, exact && calm, 0.9, 0.14);
-    const wipe = Math.min(1, this.wipe + dt / WIPE_SECONDS);
-    busy ||= swaying || settle !== this.settle || refine !== this.refine || wipe !== this.wipe;
+    const { composer } = this.parts;
+    const turned = this.modes.step(dt, this.still, (mode) => composer.draws(mode), (mode) => composer.lacks(this.position, mode), (mode) => composer.has(this.position, mode));
+    busy ||= swaying || settle !== this.settle || refine !== this.refine || turned;
     this.settle = settle;
     this.refine = refine;
-    this.wipe = wipe;
     this.time += this.still ? 0 : dt;
-    const change = this.position - before;
-    if (Math.abs(change) > 1e-7) this.heading = Math.sign(change);
-    return busy || change !== 0;
+    // Not that of the position: it is drawn to the nearest stop, and falls back from it when the visitor goes on.
+    follow.went(follow.value - from);
+    return busy || this.position !== before;
   }
 
   /** Something will start on its own soon, such as settling: keep going until then. Always ends by itself. */
   private waiting(now: number, plates: Plates): boolean {
     const near = Math.round(this.follow.value);
-    if (this.modeTo !== 'render' || Math.abs(this.follow.value - near) >= SETTLE) return false;
+    if (this.modes.chosen !== 'render' || Math.abs(this.follow.value - near) >= SETTLE) return false;
     if (this.settle === 1 && (this.refine === 1 || !plates.hasFull(wrap(near)))) return false;
     return (this.scroll?.quiet(now) ?? 1000) < 600 || this.hand.calm(now) < 1000 || this.settle < 1;
   }
 
-  private draw(p: number, dt: number): void {
-    const { pipeline, composer } = this.parts;
-    const width = this.canvas.clientWidth || innerWidth;
-    const height = this.canvas.clientHeight || innerHeight;
+  private tell(p: number): void {
+    const { width, height } = this.size;
     tell(this.state, this.parts.streamer, {
-      p, height, aspect: width / height, laps: this.laps, mode: this.modeTo, refine: this.refine, start: this.options.start ?? 0,
+      p, height, aspect: width / height, laps: this.laps, mode: this.modes.chosen, refine: this.refine, start: this.options.start ?? 0,
     });
+  }
+
+  private draw(p: number, dt: number): void {
+    const { parts: { pipeline, composer, streamer }, size: { width, height } } = this;
+    this.tell(p);
     // With nothing to show, the page keeps its poster at first and the last picture later on. A new size would wipe it.
-    if (!composer.hasPicture(p)) {
+    Object.assign(pipeline.effects, this.governor.effects);
+    if (!pipeline.canDraw || !composer.hasPicture(p, this.modes.to)) {
       if (this.opened) this.options.onFrame?.(this.state);
       return;
     }
     const ratio = this.governor.ratio(width, height);
-    Object.assign(pipeline.effects, this.governor.effects);
     pipeline.setSize(Math.round(width * ratio), Math.round(height * ratio), ratio);
-    const { modeFrom, modeTo, wipe, refine, time } = this;
+    const { refine, time, modes: { from: modeFrom, to: modeTo, wipe } } = this;
     const view: View = {
       p, dt, time, modeFrom, modeTo, refine,
       aspect: width / height,
@@ -286,6 +294,8 @@ export class Engine implements World {
       wipe: ramp(0, 1, wipe),
     };
     pipeline.render(composer.compose(view), this.moment(p));
+    show(this.state, composer.shownAs(p, modeTo), streamer.layer(Math.round(p))?.level.look);
+    this.pictured();
     // Only now is there a picture on the canvas: the page takes its poster away at the first call.
     this.opened = true;
     this.options.onFrame?.(this.state);
@@ -311,10 +321,8 @@ export class Engine implements World {
   }
 
   setMode(mode: Mode): void {
-    if (mode === this.modeTo) return;
-    this.modeFrom = this.modeTo;
-    this.modeTo = mode;
-    this.wipe = this.still ? 1 : 0;
+    if (mode === this.modes.chosen) return;
+    this.modes.choose(mode);
     this.invalidate();
   }
 
@@ -340,10 +348,7 @@ export class Engine implements World {
   private clicked(x: number, y: number): void {
     if (this.flight) return;
     const p = this.follow.value;
-    const { clientWidth: width, clientHeight: height } = this.canvas;
-    const size = halfHeight(STOPS[wrap(Math.round(p))].fov, width / height);
-    const lean = { x: ((x / width) * 2 - 1) * size * (width / height) * 0.55, y: (1 - (y / height) * 2) * size * 0.55 };
-    void this.fly(Math.floor(p + 0.12) + 1, lean);
+    void this.fly(Math.floor(p + 0.12) + 1, leanTo(x, y, this.size, STOPS[wrap(Math.round(p))].fov));
   }
 
   setPosition(p: number): void {
@@ -353,6 +358,8 @@ export class Engine implements World {
     this.follow.jump(near);
     this.settle = this.refine = 0;
     this.scroll?.scrollTo(near);
+    // The page may ask where the visitor is before the next picture, which a hidden tab or a slow machine draws late.
+    this.tell(this.position);
     this.invalidate();
   }
 
@@ -376,24 +383,17 @@ export class Engine implements World {
     if (!covered) this.resume();
   }
 
-  private tearDown(): void {
-    this.parts.streamer.dispose();
-    this.parts.plates.dispose();
-    this.parts.pipeline.dispose();
-  }
-
   dispose(): void {
     this.endFlight(false);
     if (this.queued > 0) cancelAnimationFrame(this.queued);
     else clearTimeout(-this.queued);
     clearTimeout(this.breath);
-    this.covered = true;
     this.watching.abort();
     this.resize.disconnect();
     this.scroll?.dispose();
     this.hand.dispose();
-    void allBuilt().then(() => {
-      this.tearDown();
+    void allBuilt(this.renderer).then(() => {
+      this.parts.dispose();
       this.renderer.dispose();
     });
   }

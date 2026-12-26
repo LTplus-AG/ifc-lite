@@ -534,7 +534,16 @@ const NATIVE_POST_MESSAGE = { filename: '[native code]', function: 'postMessage'
 
 type StackFrames = ReadonlyArray<Record<string, unknown>>;
 /** `synthetic`: posthog-js built the entry from a string, not a real Error. */
-type NoiseSample = { label: string; value: string; type?: string; currentUrl?: string; synthetic?: true; frames?: StackFrames };
+type NoiseSample = {
+  label: string;
+  value: string;
+  type?: string;
+  currentUrl?: string;
+  synthetic?: true;
+  frames?: StackFrames;
+  /** Set only on genuine production script-load failures that #15117–#15120 now group. */
+  expectedKind?: 'chunk_load_failed';
+};
 
 const DROPPED_NOISE_SAMPLES: ReadonlyArray<NoiseSample> = [
   {
@@ -769,16 +778,19 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     label: 'chunk load from production (#13718)',
     type: 'TypeError',
     value: 'error loading dynamically imported module: https://www.ifclite.com/assets/dpl_65JxL5MdjnvmWmZ3w5zy3wa9X1Qg/F6qrZo1V.js',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'chunk load from a host that only starts with localhost (#13718)',
     type: 'TypeError',
     value: 'Failed to fetch dynamically imported module: https://localhost.example.com/assets/F6qrZo1V.js',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'chunk load with localhost only in the path (#13718)',
     type: 'TypeError',
     value: 'Failed to fetch dynamically imported module: https://www.ifclite.com/localhost/F6qrZo1V.js',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'vite css preload from production (#13763)',
@@ -814,24 +826,28 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'https://www.ifclite.com/?model=secret',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'webkit module script failure on a host that only starts with localhost (#13763)',
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'https://localhost.example.com/',
+    expectedKind: 'chunk_load_failed',
   },
   {
     // No page origin, no evidence: the event stays.
     label: 'webkit module script failure without a page URL (#13763)',
     type: 'TypeError',
     value: 'Importing a module script failed.',
+    expectedKind: 'chunk_load_failed',
   },
   {
     label: 'webkit module script failure with an unparseable page URL (#13763)',
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'not a url',
+    expectedKind: 'chunk_load_failed',
   },
   {
     // WebKit's sentence on an error that is not WebKit's TypeError (#13763 review).
@@ -930,6 +946,7 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'http://local\thost:5173/',
+    expectedKind: 'chunk_load_failed',
   },
   {
     // A production failure earlier on the line is not part of a chunk id.
@@ -1050,6 +1067,7 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
     type: 'TypeError',
     value: 'Importing a module script failed.',
     currentUrl: 'http://local\u200bhost:8123/',
+    expectedKind: 'chunk_load_failed',
   },
   // `new URL()` folds an invisible mark or a full-width or percent-encoded
   // letter into a plain `localhost`, so only an ASCII host may count.
@@ -1074,6 +1092,7 @@ const KEPT_LOOKALIKE_SAMPLES: ReadonlyArray<NoiseSample> = [
       type: 'TypeError',
       value: 'Importing a module script failed.',
       currentUrl: `${origin}:8123/`,
+      expectedKind: 'chunk_load_failed',
     },
   ]),
   // A real `new Error(String(cause))` wrapper: not synthetic, so it is ours.
@@ -1401,11 +1420,11 @@ describe('scrubEvent — the noise filter never drops on a substring', () => {
     // Same assertions as the carrier loop, different axis: these are not the
     // registered noise wrapped in text, they are values whose SHAPE resembles
     // it closely enough that a matcher vague about identity would delete them.
-    for (const { label, value, type, currentUrl, synthetic } of KEPT_LOOKALIKE_SAMPLES) {
+    for (const { label, value, type, currentUrl, synthetic, expectedKind } of KEPT_LOOKALIKE_SAMPLES) {
       const out = scrubEvent(autocaptured(value, type, currentUrl, synthetic));
       assert.notEqual(out, null, label);
-      assert.equal(out?.properties?.error_kind, undefined, label);
-      assert.equal(out?.properties?.$exception_fingerprint, undefined, label);
+      assert.equal(out?.properties?.error_kind, expectedKind, label);
+      assert.equal(out?.properties?.$exception_fingerprint, expectedKind ? `ifc-lite:${expectedKind}` : undefined, label);
       assert.equal(out?.properties?.$exception_level, 'error', label);
     }
   });
@@ -2392,10 +2411,10 @@ describe('scrubEvent — handled WebGL degradation (#2354)', () => {
 });
 
 // ── before_send wiring ──────────────────────────────────────────────────────
-// The two skew gates are unit-tested in isolation (chunk-version-skew.test.ts,
-// wasm-skew-noise.test.ts). What only a test of `beforeSend` itself can catch is
-// the gate being DISCONNECTED from the pipeline: delete the call in analytics.ts
-// and every isolated test still passes while the noise silently returns.
+// The skew gate is unit-tested in isolation (chunk-version-skew.test.ts). What
+// only a test of `beforeSend` itself can catch is the gate being DISCONNECTED
+// from the pipeline: delete the call in analytics.ts and every
+// isolated test still passes while the noise silently returns.
 describe('beforeSend - chunk-skew gate wiring', () => {
   it('drops an exception captured while a chunk-skew reload is in flight', () => {
     __setChunkReloadPendingForTests(Date.now());

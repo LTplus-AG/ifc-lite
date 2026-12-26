@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-import { array, GltfSplatError, isIndex, isObject, list, refuse, shown, type Json } from './gaussianGltfJson.js';
+import { array, GltfSplatError, gltfShownParam, isIndex, isObject, list, refuse, type Json } from './gaussianGltfJson.js';
+import type { GltfSplatFailureCode, GltfSplatFailureParams } from './gaussianGltfFailure.js';
+import { isGlbHead } from './gaussianCandidate.js';
 import { instanceTransform } from './gaussianGltfNodes.js';
 
 /**
@@ -74,16 +76,8 @@ export interface GltfSplatLayout {
 
 export type GltfSplatProbe =
   | { kind: 'none' }
-  | { kind: 'invalid'; reason: string }
+  | { kind: 'invalid'; reason: string; gltfCode: GltfSplatFailureCode; params?: GltfSplatFailureParams }
   | { kind: 'splat'; layout: GltfSplatLayout };
-
-/** GLB framing: the `glTF` magic and container version 2. The magic alone is not enough: a headerless
- * `.splat` whose first X coordinate has those bits (and whose Y is not 2's bits) stays a `.splat`. */
-export function isGlbHead(head: ArrayBuffer | Uint8Array): boolean {
-  const bytes = head instanceof Uint8Array ? head : new Uint8Array(head);
-  return bytes.length >= 8 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46
-    && new DataView(bytes.buffer, bytes.byteOffset, 8).getUint32(4, true) === 2;
-}
 
 function containsAscii(bytes: Uint8Array, needle: string): boolean {
   const first = needle.charCodeAt(0);
@@ -135,12 +129,14 @@ export async function probeGltfSplat(file: Blob): Promise<GltfSplatProbe> {
   if (splats.length === 0 || meshPrimitives > 0) return { kind: 'none' };
   try {
     const declared = header.getUint32(8, true);
-    if (declared > file.size) refuse(`the GLB header declares ${declared} bytes but the file has ${file.size}.`);
-    if (declared < 20 + jsonLength) refuse(`the GLB header declares ${declared} bytes, which ends before its JSON chunk.`);
+    if (declared > file.size) refuse('headerTooLarge', { declared, size: file.size });
+    if (declared < 20 + jsonLength) refuse('headerBeforeJson', { declared });
     const bin = await binChunk(file, 20 + jsonLength, declared);
     return { kind: 'splat', layout: resolveLayout(json, splats, bin) };
   } catch (error) {
-    if (error instanceof GltfSplatError) return { kind: 'invalid', reason: error.message };
+    if (error instanceof GltfSplatError) {
+      return { kind: 'invalid', reason: error.message, gltfCode: error.code, ...(error.params ? { params: error.params } : {}) };
+    }
     throw error;
   }
 }
@@ -150,7 +146,7 @@ async function binChunk(file: Blob, at: number, end: number): Promise<{ start: n
   const view = new DataView(await file.slice(at, at + 8).arrayBuffer());
   if (view.byteLength < 8 || view.getUint32(4, true) !== GLB_BIN) return undefined;
   const length = view.getUint32(0, true);
-  if (at + 8 + length > end) refuse('the BIN chunk extends past the file.');
+  if (at + 8 + length > end) refuse('binPastFile');
   return { start: at + 8, length };
 }
 
@@ -162,33 +158,33 @@ function resolveLayout(json: Json, splats: Array<{ mesh: number; primitive: Json
     const extension = (primitive.extensions as Json)[KHR_GAUSSIAN_SPLATTING];
     return isObject(extension) && isObject(extension.extensions) && name in extension.extensions;
   }));
-  if (spz !== undefined) refuse(`SPZ compression (${spz}) is not supported.`);
+  if (spz !== undefined) refuse('spzUnsupported', { extension: spz });
   const unsupported = required.find(name => typeof name !== 'string' || !SUPPORTED_REQUIRED.has(name));
-  if (unsupported !== undefined) refuse(`the file requires the unsupported extension ${shown(unsupported)}.`);
-  if (splats.length > 1) refuse(`the file has ${splats.length} splat primitives; one is supported.`);
+  if (unsupported !== undefined) refuse('unsupportedExtension', gltfShownParam(unsupported));
+  if (splats.length > 1) refuse('multiplePrimitives', { count: splats.length });
   const { mesh, primitive } = splats[0];
   const extension = (primitive.extensions as Json)[KHR_GAUSSIAN_SPLATTING];
-  const ext = isObject(extension) ? extension : refuse('the extension object is malformed.');
-  if ((primitive.mode ?? 4) !== 0) refuse('the primitive mode must be POINTS (0).');
+  const ext = isObject(extension) ? extension : refuse('malformedExtension');
+  if ((primitive.mode ?? 4) !== 0) refuse('primitiveMode');
   // The spec: renderers that do not recognize a kernel fall back to ellipse (a required one is refused above).
-  if (typeof ext.kernel !== 'string') refuse('the required kernel property is missing.');
+  if (typeof ext.kernel !== 'string') refuse('missingKernel');
   if (ext.colorSpace !== 'srgb_rec709_display') {
-    refuse(`colorSpace ${JSON.stringify(ext.colorSpace)} is not supported (srgb_rec709_display only).`);
+    refuse('unsupportedColorSpace', { value: String(JSON.stringify(ext.colorSpace)) });
   }
-  if ((ext.projection ?? 'perspective') !== 'perspective') refuse(`projection ${JSON.stringify(ext.projection)} is not supported.`);
+  if ((ext.projection ?? 'perspective') !== 'perspective') refuse('unsupportedProjection', { value: String(JSON.stringify(ext.projection)) });
   // cameraDistance is the only defined method. The renderer sorts by camera distance in perspective views and by
   // projected depth in orthographic ones, which have no eye point (sortMetricFor in gaussian-luma-backend.ts).
-  if ((ext.sortingMethod ?? 'cameraDistance') !== 'cameraDistance') refuse(`sortingMethod ${JSON.stringify(ext.sortingMethod)} is not supported.`);
-  if (primitive.indices != null) refuse('indexed splat primitives are not supported.');
-  if (primitive.targets != null) refuse('morph targets are not supported.');
-  const attributes = isObject(primitive.attributes) ? primitive.attributes : refuse('the primitive has no attributes.');
+  if ((ext.sortingMethod ?? 'cameraDistance') !== 'cameraDistance') refuse('unsupportedSortingMethod', { value: String(JSON.stringify(ext.sortingMethod)) });
+  if (primitive.indices != null) refuse('indexedPrimitive');
+  if (primitive.targets != null) refuse('morphTargets');
+  const attributes = isObject(primitive.attributes) ? primitive.attributes : refuse('noAttributes');
   const shDegree = shDegreeOf(attributes);
   const embedded = embeddedBuffer(json, bin);
   const position = accessor(json, embedded, attributes, 'POSITION', 'VEC3', { [FLOAT]: false, [BYTE]: 'any', [UNSIGNED_BYTE]: 'any', [SHORT]: 'any', [UNSIGNED_SHORT]: 'any' });
   const count = position.count;
   const take = (semantic: string, type: string, components: ComponentRule) => {
     const resolved = accessor(json, embedded, attributes, semantic, type, components);
-    if (resolved.count !== count) refuse(`${semantic} has ${resolved.count} elements, POSITION has ${count}.`);
+    if (resolved.count !== count) refuse('attributeCountMismatch', { semantic, count: resolved.count, expected: count });
     return resolved.layout;
   };
   const rotation = take(`${PREFIX}ROTATION`, 'VEC4', { [FLOAT]: false, [BYTE]: true, [SHORT]: true });
@@ -210,13 +206,13 @@ function shDegreeOf(attributes: Json): number {
     const suffix = name.slice(PREFIX.length);
     if (suffix === 'ROTATION' || suffix === 'SCALE' || suffix === 'OPACITY') continue;
     const match = /^SH_DEGREE_(\d)_COEF_(\d+)$/.exec(suffix);
-    if (!match || Number(match[2]) > 2 * Number(match[1])) refuse(`unknown attribute ${name}.`);
+    if (!match || Number(match[2]) > 2 * Number(match[1])) refuse('unknownAttribute', { name });
     present.add(suffix);
     degree = Math.max(degree, Number(match[1]));
   }
-  if (!present.has('SH_DEGREE_0_COEF_0')) refuse('the SH_DEGREE_0_COEF_0 attribute is missing.');
+  if (!present.has('SH_DEGREE_0_COEF_0')) refuse('missingShDc');
   for (let l = 0; l <= degree; l++) for (let n = 0; n <= 2 * l; n++) {
-    if (!present.has(`SH_DEGREE_${l}_COEF_${n}`)) refuse(`spherical harmonics degree ${l} is incomplete (SH_DEGREE_${l}_COEF_${n} is missing).`);
+    if (!present.has(`SH_DEGREE_${l}_COEF_${n}`)) refuse('incompleteSh', { degree: l, attribute: `SH_DEGREE_${l}_COEF_${n}` });
   }
   return degree;
 }
@@ -232,38 +228,38 @@ type ComponentRule = Partial<Record<number, boolean | 'any'>>;
 function embeddedBuffer(json: Json, bin: { start: number; length: number } | undefined): { start: number; length: number } | undefined {
   const store = array(json.buffers, 'buffers')[0];
   if (!bin || !isObject(store) || store.uri !== undefined) return undefined;
-  if (!isIndex(store.byteLength) || store.byteLength < 1) refuse('buffer 0 has no valid byteLength.');
-  if (store.byteLength > bin.length) refuse('buffer 0 declares more bytes than the BIN chunk holds.');
+  if (!isIndex(store.byteLength) || store.byteLength < 1) refuse('bufferByteLength');
+  if (store.byteLength > bin.length) refuse('bufferPastBin');
   return { start: bin.start, length: store.byteLength };
 }
 
 function accessor(json: Json, embedded: { start: number; length: number } | undefined, attributes: Json, semantic: string,
   type: string, components: ComponentRule): { count: number; layout: GltfSplatAccessor } {
   const index = attributes[semantic];
-  if (index === undefined) refuse(`the ${semantic} attribute is missing.`);
+  if (index === undefined) refuse('missingAttribute', { semantic });
   const acc = isIndex(index) ? array(json.accessors, 'accessors')[index] : undefined;
-  if (!isObject(acc)) refuse(`${semantic} names a missing accessor.`);
+  if (!isObject(acc)) refuse('missingAccessor', { semantic });
   const { count, componentType, normalized = false, sparse, bufferView, byteOffset = 0 } = acc;
-  if (!isIndex(count) || count < 1) refuse(`${semantic} has an invalid count.`);
-  if (sparse !== undefined) refuse(`${semantic} is a sparse accessor (not supported).`);
-  if (acc.type !== type) refuse(`${semantic} must be ${type}, not ${shown(acc.type)}.`);
+  if (!isIndex(count) || count < 1) refuse('invalidAccessorCount', { semantic });
+  if (sparse !== undefined) refuse('sparseAccessor', { semantic });
+  if (acc.type !== type) refuse('wrongAccessorType', { semantic, expected: type, ...gltfShownParam(acc.type) });
   const rule = typeof componentType === 'number' ? components[componentType] : undefined;
   if (typeof componentType !== 'number' || rule === undefined || typeof normalized !== 'boolean' || (rule !== 'any' && rule !== normalized)) {
-    refuse(`${semantic} has an unsupported component type ${shown(componentType)}${normalized ? ' (normalized)' : ''}.`);
+    refuse(normalized ? 'unsupportedComponentTypeNormalized' : 'unsupportedComponentType', { semantic, ...gltfShownParam(componentType) });
   }
   const size = TYPE_SIZE[type];
   const element = size * COMPONENT_BYTES[componentType];
   const base = { componentType, normalized, size };
   if (bufferView === undefined) return { count, layout: { ...base, stride: element } };
   const view = isIndex(bufferView) ? array(json.bufferViews, 'bufferViews')[bufferView] : undefined;
-  if (!isIndex(bufferView) || !isObject(view)) refuse(`${semantic} names a missing bufferView.`);
+  if (!isIndex(bufferView) || !isObject(view)) refuse('missingBufferView', { semantic });
   const { buffer, byteOffset: viewOffset = 0, byteLength, byteStride = element } = view;
-  if (buffer !== 0 || !embedded) refuse('only buffers stored in the GLB BIN chunk are supported.');
+  if (buffer !== 0 || !embedded) refuse('externalBuffer');
   if (!isIndex(viewOffset) || !isIndex(byteLength) || !isIndex(byteOffset) || viewOffset + byteLength > embedded.length) {
-    refuse(`the bufferView of ${semantic} lies outside buffer 0.`);
+    refuse('bufferViewOutside', { semantic });
   }
-  if (!isIndex(byteStride) || byteStride < element || byteStride > MAX_VERTEX_STRIDE) refuse(`the bufferView of ${semantic} has an invalid byteStride.`);
-  if (byteOffset + (count - 1) * byteStride + element > byteLength) refuse(`${semantic} extends past its bufferView.`);
+  if (!isIndex(byteStride) || byteStride < element || byteStride > MAX_VERTEX_STRIDE) refuse('invalidByteStride', { semantic });
+  if (byteOffset + (count - 1) * byteStride + element > byteLength) refuse('pastBufferView', { semantic });
   return { count, layout: { ...base, stride: byteStride, offset: embedded.start + viewOffset + byteOffset } };
 }
 
@@ -328,14 +324,14 @@ export async function readGltfSplatRows(file: Blob, layout: GltfSplatLayout, sta
     const data = fill(`scale_${axis}`, layout.scale, axis);
     for (let row = 0; row < rows; row++) {
       const value = data[row];
-      if (!(value >= 0) || value === Infinity) throw new Error(`glTF Gaussian splats: scale ${value} at row ${start + row} is negative or not finite.`);
+      if (!(value >= 0) || value === Infinity) refuse('invalidScale', { value: String(value), row: start + row });
       data[row] = Math.log(Math.max(MIN_SCALE, value));
     }
   }
   const opacity = fill('opacity', layout.opacity, 0);
   for (let row = 0; row < rows; row++) {
     const value = opacity[row];
-    if (!(value >= 0 && value <= 1)) throw new Error(`glTF Gaussian splats: opacity ${value} at row ${start + row} is outside [0, 1].`);
+    if (!(value >= 0 && value <= 1)) refuse('invalidOpacity', { value: String(value), row: start + row });
     const clamped = Math.min(1 - OPACITY_EPSILON, Math.max(OPACITY_EPSILON, value));
     opacity[row] = Math.log(clamped / (1 - clamped));
   }

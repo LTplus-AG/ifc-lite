@@ -20,9 +20,9 @@ import { describeBlock, describeRequirement } from '@/lib/check-authoring/descri
 import { dryRunRules, isDryRunCurrent, type DryRun } from '@/lib/check-authoring/dry-run';
 import { openDefinition, saveRulesDraft, type SavedDefinition } from '@/lib/check-authoring/save';
 import { DryRunResults } from './DryRunResults';
+import { refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { Notice, ReviewCard, TextField, UnsupportedList } from './DraftParts';
 
-const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function RuleEditor({ rule, index, disabled, onChange }: { rule: InformationRule; index: number; disabled: boolean; onChange: (rule: InformationRule) => void }) {
   const { t } = useTranslation();
@@ -51,14 +51,14 @@ export function RulesDraftReview({ initial }: { initial: RulesProposal }) {
   const [run, setRun] = useState<DryRun | null>(null);
   const [running, setRunning] = useState(false);
   const [saved, setSaved] = useState<SavedDefinition | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const abort = useRef<AbortController | null>(null);
   useViewerStore(s => s.models); useViewerStore(s => s.mutationVersion); useViewerStore(s => s.geometryContentVersion);
   useEffect(() => () => abort.current?.abort(), []);
   // Every edit is re-read by the native rule-set parser; an invalid edit cannot be dry-run or saved.
   const invalid = useMemo(() => {
     try { nativeRuleSet(JSON.parse(JSON.stringify(proposal.ruleSet))); return null; }
-    catch (failure) { return message(failure); }
+    catch (failure) { return refusalFrom(failure); }
   }, [proposal.ruleSet]);
   const current = !invalid && isDryRunCurrent(run, proposal.ruleSet);
   const locked = saved !== null || running;
@@ -68,18 +68,18 @@ export function RulesDraftReview({ initial }: { initial: RulesProposal }) {
     abort.current = controller;
     setRunning(true); setError(null);
     try { const result = await dryRunRules(proposal.ruleSet, controller.signal); if (!controller.signal.aborted) setRun(result); }
-    catch (failure) { if (!controller.signal.aborted) setError(message(failure)); }
+    catch (failure) { if (!controller.signal.aborted) setError(refusalFrom(failure)); }
     finally { if (abort.current === controller) abort.current = null; setRunning(false); }
   };
   const save = () => {
     try { setSaved(saveRulesDraft(proposal, run)); setError(null); }
-    catch (failure) { setError(message(failure)); }
+    catch (failure) { setError(refusalFrom(failure)); }
   };
   return <ReviewCard label={t('checkAuthoring.rulesTitle')} icon={<ListChecks className="h-3.5 w-3.5 text-primary" aria-hidden="true" />}>
     <TextField id="rules-draft-name" label={t('checkAuthoring.ruleSetName')} value={proposal.ruleSet.name} disabled={locked}
       onChange={name => setProposal({ ...proposal, ruleSet: { ...proposal.ruleSet, name } })} />
     {proposal.rationale && <p className="text-muted-foreground break-words">{proposal.rationale}</p>}
-    {invalid && <Notice tone="error">{invalid}</Notice>}
+    {invalid && <Notice tone="error">{shownRefusal(invalid, t)}</Notice>}
     <ul aria-label={t('checkAuthoring.rules')} className="space-y-1.5">
       {rules.map((rule, index) => <RuleEditor key={rule.id} rule={rule} index={index} disabled={locked}
         onChange={next => setProposal({ ...proposal, ruleSet: { ...proposal.ruleSet, rules: rules.map((item, i) => i === index ? next : item) } })} />)}
@@ -95,10 +95,10 @@ export function RulesDraftReview({ initial }: { initial: RulesProposal }) {
     {!saved && !current && <p className="text-muted-foreground">{t('checkAuthoring.saveNeedsDryRun')}</p>}
     {saved && <Notice tone="success">
       <p>{t('checkAuthoring.rulesSaved')}</p>
-      {saved.warning && <p>{saved.warning}</p>}
+      {saved.warning && <p>{shownRefusal(saved.warning, t)}</p>}
       <Button size="sm" variant="outline" className="h-7" onClick={() => { openDefinition('rules', saved.id); panels.openInHome('validation'); }}>
         {t('checkAuthoring.openRules')}</Button>
     </Notice>}
-    {error && <Notice tone="error">{error}</Notice>}
+    {error && <Notice tone="error">{shownRefusal(error, t)}</Notice>}
   </ReviewCard>;
 }

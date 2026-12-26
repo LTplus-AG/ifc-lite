@@ -20,6 +20,9 @@ import { RelationshipType } from '@ifc-lite/data';
 import {
   extractAllEntityAttributes,
   extractAllMaterialsOnDemand,
+  extractProjectUnits,
+  scaledPropertyValue,
+  scaledQuantityValue,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { lensMaterialNames } from '@ifc-lite/rules';
@@ -32,7 +35,7 @@ import {
   fromEntityAabb,
   meshBounds,
   placementMoveSummary,
-  summarizeGeometryChange,
+  summarizeElementChange,
   type GeometrySummary,
   type WorldAabb,
 } from './geometrySummary.js';
@@ -123,7 +126,13 @@ interface ExtractedData {
   quantities: Map<string, ExtractedField>;
 }
 
+/** The number as the file has it. One in a unit that cannot be read is compared together with that unit, so it is shown
+ *  with it too: 3000 against 3000 would not say what changed (#14926). */
+const shownNumber = (value: unknown, compared: unknown): unknown =>
+  typeof value === 'number' && typeof compared === 'string' ? compared : value;
+
 function extractData(store: IfcDataStore, localId: number): ExtractedData {
+  const units = extractProjectUnits(store.source, store.entityIndex);
   const attributes = new Map<string, unknown>();
   attributes.set('Name', store.entities.getName(localId) || undefined);
   attributes.set('Description', store.entities.getDescription(localId) || undefined);
@@ -143,7 +152,7 @@ function extractData(store: IfcDataStore, localId: number): ExtractedData {
       properties.set(`${set.name} ${prop.name}`, {
         group: set.name,
         name: prop.name,
-        value: prop.value,
+        value: shownNumber(prop.value, scaledPropertyValue(prop.value, prop.dataType, units)),
       });
     }
   }
@@ -158,7 +167,7 @@ function extractData(store: IfcDataStore, localId: number): ExtractedData {
       quantities.set(`${set.name} ${qty.name}`, {
         group: set.name,
         name: qty.name,
-        value: qty.value,
+        value: shownNumber(qty.value, scaledQuantityValue(qty, units)),
       });
     }
   }
@@ -283,10 +292,7 @@ function geometrySummary(
   // summary checks `ref.meshed` — missing boxes alone also describe a
   // GPU-instanced entity, which must stay on the box path), the geometry
   // signal came from the composed world placement (`buildFingerprints.ts`).
-  // Describe THAT, rather than falling through to
-  // `summarizeGeometryChange(null, null)` — which answers "reshaped", and a
-  // product with no representation cannot reshape. That is the same false
-  // "Reshaped" the field report flagged, arriving from the other direction.
+  // Describe THAT, rather than falling through to the box comparison, which has nothing to compare.
   if (!ba && !bb) {
     const placement = placementMoveSummary(a, aRef, b, bRef);
     if (placement) return placement;
@@ -294,12 +300,10 @@ function geometrySummary(
     // (`ref.meshed === false` on BOTH — `placementMoveSummary` re-checks this
     // itself) and the placement composition abstained (unreadable chain,
     // cycle, missing store). There is no box AND no trustworthy placement
-    // delta, so answering `summarizeGeometryChange(null, null)`'s "Reshaped"
-    // would be the exact false positive this function exists to avoid,
-    // arriving from the abstention path instead of the meshed-mismatch path.
+    // delta, so there is no summary at all.
     if (aRef.meshed === false && bRef.meshed === false) return null;
   }
-  return summarizeGeometryChange(ba, bb);
+  return summarizeElementChange(ba, aRef, bb, bRef);
 }
 
 

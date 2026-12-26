@@ -121,9 +121,18 @@ export function createStreamingFragmentsInScene(
       scene.batchedMeshes.push(fragment);
       scene.streamingFragments.push(fragment);
       scene.bumpPickGeometryRevision();
-      // Ephemeral mode registers no meshes to filter, and keeps no geometry alive.
-      if (!scene.ephemeralStreamingMode) scene.fragmentPieces.record(fragment, chunk, sourceOf);
-      if (!scene.ephemeralStreamingMode && !chunk.some((piece) => sourceOf.has(piece))) scene.streamWork.record(fragment, chunk);
+      // Ephemeral mode registers no meshes to filter, and keeps no geometry alive —
+      // consolidatable replays record only the fragment's vertex count for GPU merge (#15080).
+      if (scene.ephemeralStreamingMode) {
+        if (scene.ephemeralConsolidate) {
+          let vertexCount = 0;
+          for (const piece of chunk) vertexCount += piece.positions.length / 3;
+          scene.streamWork.recordEphemeral(fragment, vertexCount);
+        }
+      } else {
+        scene.fragmentPieces.record(fragment, chunk, sourceOf);
+        if (!chunk.some((piece) => sourceOf.has(piece))) scene.streamWork.record(fragment, chunk);
+      }
     }
   }
 }
@@ -156,6 +165,6 @@ export function getEntityBoundingBoxInScene(
   expressId: number,
 ): BoundingBox | null {
   const cpu = scene.instanceSuppression.has(expressId) && !scene.meshDataMap.has(expressId)
-    ? null : cachedWorldAabb(expressId, scene.meshDataMap.get(expressId), scene.boundingBoxes);
+    ? null : cachedWorldAabb(expressId, scene.meshDataMap.get(expressId), scene.boundingBoxes, scene.flatBoundsUnfolded);
   return bridge.gpuBatches(scene).mergeEntityBounds(expressId, cpu);
 }

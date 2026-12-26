@@ -5,6 +5,7 @@
 import type { IfcAPI } from '@ifc-lite/wasm';
 import type { EntityBlockIndex, EntityBlockSpan } from './entity-block-index.js';
 import type { OpfsStorageController } from './opfs-storage-session.js';
+import type { ShadowedRecordMask } from './shadowed-record-file.js';
 import { packVoidArgs } from './unbounded-mesher-pack.js';
 
 const MAX_INSTALL = 4 * 1024 * 1024;
@@ -63,6 +64,7 @@ export type SideData = ReturnType<OpfsStorageController['lookupTileSideData']>;
 export type LookupSides = (sortedIds: Uint32Array) => Promise<SideData>;
 export type TileSource = {
   file: Blob;
+  mask?: ShadowedRecordMask;
   index: EntityBlockIndex;
   lookup: LookupSides;
 };
@@ -161,7 +163,7 @@ export function isRecoverableClosureLimitError(error: unknown): boolean {
   return error instanceof RangeError && isRecoverableClosureLimitMessage(error.message);
 }
 
-/** Unlike coalesceSpansForSortedIds, never split a STEP record at a byte limit. */
+/** Never splits a STEP record at a byte limit. */
 export function sparseReads(index: EntityBlockIndex, ids: Uint32Array, budget: Budget): EntityBlockSpan[] {
   return planSparseReads(index, ids, budget).reads.map(({ start, byteLength }) => ({ start, byteLength }));
 }
@@ -200,19 +202,20 @@ export async function installTileClosure(
     const buf = syncReader ? syncReader.readAsArrayBuffer(blob) : await blob.arrayBuffer();
     const bytes = new Uint8Array(buf);
     if (bytes.length !== end - start) throw new Error('Short IFC tile read');
-    return bytes;
+    return source.mask ? source.mask.apply(bytes, start) : bytes;
   }
 
   async function install(ids: Uint32Array): Promise<void> {
     const wanted = api.sparseExpand(ids, 0);
     if (wanted.length === 0) return;
     const { cached, reads } = planSparseReads(source.index, wanted, budget, blockCache);
-    for (const { block, bytes } of cached) {
-      api.sparseInstallFiltered(bytes, wanted, block.start >>> 0, Math.floor(block.start / U32));
-    }
-    for (const span of reads) {
-      const bytes = await readSlice(span.start, span.start + span.byteLength);
-      api.sparseInstallFiltered(bytes, wanted, span.start >>> 0, Math.floor(span.start / U32));
+    // Of two records with the same number the one installed first counts. In file order that does not depend on the cache.
+    const hits = cached.map(({ block, bytes }) => ({ start: block.start, bytes, span: undefined }));
+    const misses = reads.map(span => ({ start: span.start, bytes: undefined, span }));
+    for (const { start, bytes: hit, span } of [...hits, ...misses].sort((a, b) => a.start - b.start)) {
+      const bytes = hit ?? await readSlice(start, start + span!.byteLength);
+      api.sparseInstallFiltered(bytes, wanted, start >>> 0, Math.floor(start / U32));
+      if (!span) continue;
       if (span.blocks.length === 1 && span.blocks[0]!.byteLength === bytes.byteLength) {
         blockCache.set(span.start, bytes);
       } else {

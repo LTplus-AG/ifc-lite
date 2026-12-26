@@ -3,9 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #14719: an IFCX file holds no georeferencing edits. The dialog says so before and after the export, and does not
- * count them as pending changes of that file. For IFC and for the JSON delta, the count says whether that file will hold
- * other georeferencing than the model's own.
+ * #14805: an IFCX file has the model's georeferencing with the edits. What the format cannot hold the dialog says before and
+ * after the export, and does not count as a pending change of that file (#14719). For IFC and for the JSON delta, the count
+ * says whether that file will hold other georeferencing than the model's own.
  */
 
 import '@/test/setup-dom.js';
@@ -17,6 +17,8 @@ import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { cleanup, click, render, waitFor } from '@/test/render';
 import { model, OTHER, parseStep, seed } from '@/test/agent-tools-fixture';
 import { resolve } from '@/i18n/registry.js';
+import { parseIfcx } from '@ifc-lite/ifcx';
+import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { ExportDialog } from './ExportDialog.js';
 import { chooseMerged } from './export-dialog-scope.test-support';
@@ -46,15 +48,17 @@ async function openModel(schemaVersion: 'IFC4' | 'IFC5', source = OTHER): Promis
 const GEOREFERENCED = OTHER.replace('#40=', `#35=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);
 #36=IFCMAPCONVERSION(#20,#35,2600000.,$,400.,1.,0.,0.001);
 #40=`);
-/** The same, turned by 90 degrees. */
+/** The same with Northings. */
+const COMPLETE = GEOREFERENCED.replace('2600000.,$,', '2600000.,1200000.,');
+/** Without Northings, turned by 90 degrees. */
 const TURNED = GEOREFERENCED.replace('400.,1.,0.,', '400.,0.,1.,');
-/** The same, stating neither rotation nor scale; the panel shows 0 degrees and scale 1. */
+/** Without Northings, stating neither rotation nor scale; the panel shows 0 degrees and scale 1. */
 const NO_ROTATION = GEOREFERENCED.replace('400.,1.,0.,0.001', '400.,$,$,$');
 /** IFC2X3, georeferenced by property sets only: Eastings 2600000, CRS EPSG:2056. */
 const EPSET = new URL('../../../../../packages/georef-check/fixtures/clean-ifc2x3-epset.ifc', import.meta.url);
 /** One edit as the panel makes it: with the value it showed before. */
 const editField = (entity: 'projectedCRS' | 'mapConversion', field: string, value: string | number, oldValue?: string | number): void =>
-  act(() => store().setGeorefField('A', entity, field, value, oldValue));
+  act(() => { store().setGeorefField('A', entity, field, value, oldValue); });
 const undo = (): void => act(() => { store().undo('A'); });
 const editGeoref = (): void => act(() => {
   store().setGeorefFields('A', 'projectedCRS', [{ field: 'name', value: 'EPSG:2056' }]);
@@ -65,11 +69,18 @@ const editGeoref = (): void => act(() => {
 const editWall = (): void => act(() => { store().setProperty('A', WALL, 'Pset_WallCommon', 'TypeName', 'Edited type 7'); });
 
 const shell = (): string => document.querySelector('[data-export-dialog-shell]')?.textContent ?? '';
-const NOTE = resolve('exportDialog.ifcxGeorefNote');
+const NOTE = resolve('exportDialog.ifcxGeoref.incomplete');
+const NO_CODE = resolve('exportDialog.ifcxGeoref.epsgCode');
 const NOTHING = resolve('exportChangesReviewDialog.noPendingChanges');
 const count = (n: number): string => resolve('exportDialog.pendingChangesDescription', { count: n, countDisplay: n });
 /** How often the dialog shows the note. */
-const notes = (): number => shell().split(NOTE).length - 1;
+const notes = (note = NOTE): number => shell().split(note).length - 1;
+/** The georeferencing in an IFCX file, as our reader sees it. */
+async function placeIn(file: string | null) {
+  assert.ok(file, 'a file was written');
+  return (await parseIfcx(new TextEncoder().encode(file).buffer as ArrayBuffer)).georeferencing;
+}
+const PLACED = { IfcProjectedCRS: { Name: 'EPSG:2056' }, IfcMapConversion: { Eastings: EASTING, Northings: 1200456.5, OrthogonalHeight: 400, Scale: 1 } };
 
 function button(label: string): HTMLButtonElement {
   const found = [...document.querySelectorAll('button')].find(node => node.textContent?.trim() === label);
@@ -89,40 +100,79 @@ async function run(): Promise<string | null> {
 }
 
 describe('georeferencing edits in the export dialog (#14719)', () => {
-  it('changes-only IFCX with only georeferencing edits: counts nothing, writes nothing and says why', async () => {
+  it('changes-only IFCX with only georeferencing edits: counts and writes them', async () => {
     await openModel('IFC5');
     editGeoref();
     open(true);
-    assert.equal(shell().includes(resolve('exportDialog.pendingChangesTitle')), false, 'no pending changes are announced');
-    assert.equal(notes(), 1, 'the dialog says so before the export');
-    assert.equal(await run(), null);
-    assert.equal(notes(), 2, 'the refusal gives the reason');
+    assert.ok(shell().includes(count(1)));
+    const file = await run();
+    assert.partialDeepStrictEqual(await placeIn(file), PLACED);
+    assert.equal(JSON.parse(file!).data.length, 1, 'the file holds nothing else');
+    assert.equal(notes(), 0);
   });
 
-  it('changes-only IFCX with another edit: counts and writes that one, and says what is missing', async () => {
+  it('changes-only IFCX with another edit: counts and writes both', async () => {
     await openModel('IFC5');
     editGeoref();
     editWall();
     open(true);
-    assert.ok(shell().includes(count(1)));
-    assert.equal(notes(), 1);
+    assert.ok(shell().includes(count(2)));
     const file = await run();
     assert.ok(file?.includes('Edited type 7'), 'the new property value is in the file');
-    assert.equal(file?.includes(String(EASTING)), false);
-    assert.equal(notes(), 2);
+    assert.partialDeepStrictEqual(await placeIn(file), PLACED);
   });
 
-  it('full IFCX: the file is written without the edits, and the dialog says so', async () => {
+  it('full IFCX: counts and writes the edits', async () => {
     await openModel('IFC5');
     editGeoref();
     open(false);
-    assert.equal(shell().includes(resolve('exportDialog.pendingChangesTitle')), false);
-    assert.equal(notes(), 1);
-    const file = await run();
-    assert.ok(file, 'the model is written');
-    assert.equal(file.includes(String(EASTING)) || file.includes('EPSG:2056'), false, 'the edits are not in the file');
-    assert.equal(notes(), 2);
+    assert.ok(shell().includes(count(1)));
+    assert.partialDeepStrictEqual(await placeIn(await run()), PLACED);
+    assert.equal(notes(), 0);
   });
+
+  it('full IFCX without the edits: writes the place the file states', async () => {
+    await openModel('IFC5', COMPLETE);
+    editField('mapConversion', 'eastings', EASTING, 2600000);
+    open(false);
+    click(document.querySelectorAll<HTMLButtonElement>('[data-export-dialog-shell] [role="switch"]')[2]);
+    assert.partialDeepStrictEqual(await placeIn(await run()), { IfcMapConversion: { Eastings: 2600000, Northings: 1200000, Scale: 1 } });
+  });
+
+  // The members of the room gave the model a place, or took the file's own away. Without the edits, the export has the file's.
+  for (const [name, source, room, leftOut] of [
+    ['incomplete in the file, complete in the room', GEOREFERENCED, COMPLETE, 1],
+    ['complete in the file, cleared in the room', COMPLETE, null, 0],
+    ['an EPSG code in the file, none in the room', COMPLETE, COMPLETE.replace('EPSG:2056', 'LV95'), 0],
+  ] as const) {
+    it(`full IFCX without the edits, in a shared room: the dialog says before the export what the file will lack (${name})`, async () => {
+      const inRoom = room === null ? null : extractGeoreferencingOnDemand(await parseStep(new TextEncoder().encode(room)));
+      await openModel('IFC5', source);
+      const data = store().models.get('A')!.ifcDataStore!;
+      data.sourceGeoreferencing = extractGeoreferencingOnDemand(data);
+      data.georeferencing = inRoom;
+      open(false);
+      click(document.querySelectorAll<HTMLButtonElement>('[data-export-dialog-shell] [role="switch"]')[2]);
+      assert.deepEqual([notes(), notes(NO_CODE)], [leftOut, 0], 'before the export');
+      assert.equal(await placeIn(await run()) === undefined, leftOut === 1);
+      assert.deepEqual([notes(), notes(NO_CODE)], [leftOut * 2, 0], 'the result says the same');
+    });
+  }
+
+  for (const changesOnly of [true, false]) {
+    it(`edits IFCX cannot hold: not counted, and the dialog says why (${changesOnly ? 'changes only' : 'full'})`, async () => {
+      await openModel('IFC5');
+      editGeoref();
+      editField('projectedCRS', 'name', 'LV95', 'EPSG:2056');
+      open(changesOnly);
+      assert.equal(shell().includes(resolve('exportDialog.pendingChangesTitle')), false, 'no pending changes are announced');
+      assert.equal(notes(NO_CODE), 1, 'the dialog says so before the export');
+      const file = await run();
+      if (changesOnly) assert.equal(file, null);
+      else assert.equal(await placeIn(file), undefined);
+      assert.equal(notes(NO_CODE), 2, 'the result gives the reason');
+    });
+  }
 
   it('IFCX without georeferencing edits, also after undo: no note', async () => {
     await openModel('IFC5');
@@ -158,9 +208,12 @@ describe('georeferencing edits in the export dialog (#14719)', () => {
       await openModel('IFC5', source);
       edit();
       assert.ok(store().georefMutations.get('A'), 'the session still holds an entry');
-      open(false);
-      assert.ok(await run());
+      open(true);
       assert.equal(notes(), 0);
+      assert.equal(await run(), null);
+      cleanup();
+      open(false);
+      assert.equal(notes(), 1, 'the file itself states no Northings');
       cleanup();
       clearDownloads();
       written = [];

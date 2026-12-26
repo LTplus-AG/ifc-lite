@@ -282,6 +282,13 @@ export const pack25Fr = {
     many: '« {name} » : {count} de définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
     other: '« {name} » : {count} définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
   },
+  'loadReportPanel.mixedLengthUnits':
+    '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D dessine tout dans une seule unité ({drawn}) ; les objets des projets dans une autre unité peuvent donc avoir une taille et une position incorrectes. Pour les voir correctement, ouvrez plutôt les fichiers source.',
+  'loadReportPanel.mixedAngleUnits':
+    '« {name} » contient des projets dans des unités d’angle différentes ({units}). La vue 3D dessine tout dans une seule unité ({drawn}) ; les arcs et les pentes des projets dans une autre unité peuvent donc être incorrects. Pour les voir correctement, ouvrez plutôt les fichiers source.',
+  'loadReportPanel.mixedUnitsFirstUnreadable':
+    '« {name} » contient des projets dans des unités différentes ({units}), et l’unité du premier projet est illisible. La vue 3D utilise une seule unité pour tout le fichier ; les objets peuvent donc avoir une taille, une position ou une forme incorrecte.',
+  'loadReportPanel.unreadableUnit': 'unité illisible',
   // ---- GeometryModeBanner.tsx
   'geometryModeBanner.detailPinRemoved': 'Épingle de détail supprimée',
   'geometryModeBanner.fastEnabled': 'Géométrie rapide activée',
@@ -343,6 +350,12 @@ export const pack25Fr = {
     one: 'Exporter l’IFC modifié… avec {count} modification appliquée',
     many: 'Exporter l’IFC modifié… avec {count} de modifications appliquées',
     other: 'Exporter l’IFC modifié… avec {count} modifications appliquées',
+  },
+  'exportChangesButton.warningsTitle': 'Exporté avec des avertissements',
+  'exportChangesButton.warningsDescription': {
+    one: 'L’export a été enregistré, mais il a modifié ou omis des données. {countDisplay} avertissement :',
+    many: 'L’export a été enregistré, mais il a modifié ou omis des données. {countDisplay} avertissements :',
+    other: 'L’export a été enregistré, mais il a modifié ou omis des données. {countDisplay} avertissements :',
   },
   // ---- SearchableSelect.tsx
   'searchableSelect.defaultPlaceholder': 'Sélectionner…',

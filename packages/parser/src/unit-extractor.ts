@@ -15,7 +15,8 @@ import type { IfcSourceBytes } from './source-bytes.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 import { extractProjectUnits } from './project-units.js';
 import { declaredLengthUnitScale } from './declared-length-unit.js';
-import { declared, defaulted, unknownUnitMessage, type ResolvedLengthUnit } from './length-unit-source.js';
+import { conversionFactorScale, enumAt, namedLengthFactor, referenceAt, unitRecordReader } from './conversion-factor-scale.js';
+import { declared, defaulted, unknownPrefixReason, unknownUnitMessage, unusableFactor, withoutPrefix, type ResolvedLengthUnit } from './length-unit-source.js';
 
 export { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 export type { LengthUnitSource, ResolvedLengthUnit } from './length-unit-source.js';
@@ -79,6 +80,17 @@ export const CONVERSION_BASED_UNIT_FACTORS: Record<string, number> = {
 };
 
 /**
+ * The multiplier of an IfcSIUnit's Prefix, as `enumAt` reads it. An absent one is the base unit; so is one that is not an
+ * `IfcSIPrefix` member, but that is a guess and goes to `onUnknown`. Twin of `si_prefix_scale` in rust/core/src/units_prefix.rs.
+ */
+export function siPrefixScale(prefix: string | undefined, onUnknown: (prefix: string) => void): number {
+  if (prefix === undefined) return 1.0;
+  const multiplier = SI_PREFIX_MULTIPLIERS[prefix];
+  if (multiplier === undefined) onUnknown(prefix);
+  return multiplier ?? 1.0;
+}
+
+/**
  * De-duplicates the "unknown unit, defaulting to meters" warning per
  * `entityIndex` (i.e. per parsed model), so a caller that re-derives the
  * scale many times for the same store — {@link extractWallSegmentsForStorey}
@@ -95,10 +107,10 @@ const warnedEntityIndexes = new WeakSet<object>();
  * without this, a millimetre model whose unit declaration is malformed reads
  * as metres with no signal that the value is a guess rather than a fact.
  */
-function warnUnknownUnit(entityIndex: object, reason: string): void {
+function warnUnknownUnit(entityIndex: object, message: string): void {
   if (warnedEntityIndexes.has(entityIndex)) return;
   warnedEntityIndexes.add(entityIndex);
-  console.warn(`[UnitExtractor] ${unknownUnitMessage(reason)}`);
+  console.warn(`[UnitExtractor] ${message}`);
 }
 
 /**
@@ -156,8 +168,9 @@ export function resolveLengthUnit(
     ? defaulted('No IFCPROJECT found')
     : resolveLengthUnitForProjectId(resolvedProjectId, source, entityIndex);
   if (resolved.reason !== undefined) {
-    warnUnknownUnit(entityIndex, resolved.reason);
-    onDiagnostic?.(`units: ${unknownUnitMessage(resolved.reason)}`);
+    const message = unknownUnitMessage(resolved.reason, resolved.assumption);
+    warnUnknownUnit(entityIndex, message);
+    onDiagnostic?.(`units: ${message}`);
   }
   return resolved;
 }
@@ -194,7 +207,7 @@ function resolveLengthUnitForProjectId(
   const attrs = projectEntity.attributes || [];
   const unitsRef = attrs[8];
 
-  if (typeof unitsRef !== 'number') {
+  if (typeof unitsRef !== 'number' || !extractor.isReference(projectRef, 8)) {
     return defaulted('No UnitsInContext reference');
   }
 
@@ -216,138 +229,45 @@ function resolveLengthUnitForProjectId(
   }
 
   // IFCUNITASSIGNMENT has a single attribute: Units (list of references)
-  const unitsList = unitAssignment.attributes[0];
-  if (!Array.isArray(unitsList)) {
+  if (!Array.isArray(unitAssignment.attributes[0])) {
     return defaulted('IFCUNITASSIGNMENT.Units is not a list');
   }
 
+  let unknownPrefix: string | undefined;
+  const onUnknownPrefix = (prefix: string) => { unknownPrefix = prefix; };
+
   // Search for length unit
-  for (const unitRef of unitsList) {
-    if (typeof unitRef !== 'number') continue;
-
-    // @raw-entity-enumeration-ok resolve each parsed unit declared by the assignment
-    const unitEntityRef = entityIndex.byId.get(unitRef);
-    if (!unitEntityRef) continue;
-
-    const unitEntity = extractor.extractEntity(unitEntityRef);
+  const read = unitRecordReader(source, entityIndex);
+  for (const unitRef of extractor.referencesInList(unitAssignmentRef, 0)) {
+    const unitEntity = read(unitRef);
     if (!unitEntity) continue;
 
-    const unitType = unitEntity.type.toUpperCase();
-    const unitAttrs = unitEntity.attributes || [];
+    const unitType = unitEntity.type;
 
     // Handle IFCSIUNIT
     if (unitType === 'IFCSIUNIT') {
       // IFCSIUNIT: [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
-      const unitTypeValue = unitAttrs[1];
+      if (enumAt(unitEntity, 1) !== 'LENGTHUNIT') continue;
 
-      // Check if this is a length unit (enum value like .LENGTHUNIT.)
-      const isLengthUnit = typeof unitTypeValue === 'string' &&
-        unitTypeValue.replace(/\./g, '').toUpperCase() === 'LENGTHUNIT';
-
-      if (!isLengthUnit) continue;
-
-      // Extract prefix (can be null/$, enum like .MILLI., or string)
-      const prefix = unitAttrs[2];
-
-      if (prefix === null || prefix === undefined || prefix === '$') {
-        // No prefix = base meters
-        return declared(1.0);
-      }
-
-      // Clean up enum value (remove dots)
-      const prefixStr = typeof prefix === 'string'
-        ? prefix.replace(/\./g, '').toUpperCase()
-        : '';
-
-      const multiplier = SI_PREFIX_MULTIPLIERS[prefixStr];
-      if (multiplier !== undefined) {
-        return declared(multiplier);
-      }
-
-      return defaulted(`Unrecognized SI prefix "${prefixStr}"`);
+      const scale = siPrefixScale(enumAt(unitEntity, 2), onUnknownPrefix);
+      return unknownPrefix === undefined ? declared(scale) : defaulted(unknownPrefixReason(unknownPrefix));
     }
 
     // Handle IFCCONVERSIONBASEDUNIT (imperial units)
     if (unitType === 'IFCCONVERSIONBASEDUNIT') {
       // IFCCONVERSIONBASEDUNIT: [0] Dimensions, [1] UnitType, [2] Name, [3] ConversionFactor
-      const unitTypeValue = unitAttrs[1];
+      if (enumAt(unitEntity, 1) !== 'LENGTHUNIT') continue;
 
-      const isLengthUnit = typeof unitTypeValue === 'string' &&
-        unitTypeValue.replace(/\./g, '').toUpperCase() === 'LENGTHUNIT';
+      const known = namedLengthFactor(unitEntity.attributes[2]);
+      if (known !== undefined) return declared(known);
 
-      if (!isLengthUnit) continue;
-
-      // Try to get known conversion factor by name
-      const unitName = unitAttrs[2];
-      if (typeof unitName === 'string') {
-        const nameUpper = unitName.toUpperCase();
-        const knownFactor = CONVERSION_BASED_UNIT_FACTORS[nameUpper];
-        if (knownFactor !== undefined) {
-          return declared(knownFactor);
-        }
-      }
-
-      // Try to extract from ConversionFactor (IFCMEASUREWITHUNIT reference)
-      const conversionRef = unitAttrs[3];
-      if (typeof conversionRef === 'number') {
-        // @raw-entity-enumeration-ok read the parsed conversion measure for this source unit
-        const measureRef = entityIndex.byId.get(conversionRef);
-        if (measureRef) {
-          const measureEntity = extractor.extractEntity(measureRef);
-          if (measureEntity) {
-            // IFCMEASUREWITHUNIT: [0] ValueComponent, [1] UnitComponent
-            const valueAttr = measureEntity.attributes[0];
-            const unitComponentRef = measureEntity.attributes[1];
-            let conversionValue: number | undefined;
-
-            if (typeof valueAttr === 'number') {
-              conversionValue = valueAttr;
-            } else if (Array.isArray(valueAttr) && valueAttr.length === 2 && typeof valueAttr[1] === 'number') {
-              // Typed value like ['IFCLENGTHMEASURE', 0.3048]
-              conversionValue = valueAttr[1];
-            } else {
-              // Unreadable ValueComponent: default to 1.0 but STILL apply the
-              // UnitComponent prefix below — parity with the Rust extractor
-              // (rust/core/src/units.rs), which drives geometry scaling. A
-              // millimetre-based IfcMeasureWithUnit with a garbled value must
-              // resolve to 0.001 on both sides, not fall through to metres
-              // here while the meshes scale by 0.001.
-              conversionValue = 1.0;
-            }
-
-            if (conversionValue !== undefined && conversionValue > 0) {
-              // IMPORTANT: ValueComponent is expressed in UnitComponent's units.
-              // If UnitComponent is a prefixed SI unit (e.g., millimeters),
-              // we must multiply by that unit's scale factor.
-              let unitComponentScale = 1.0;
-
-              if (typeof unitComponentRef === 'number') {
-                // @raw-entity-enumeration-ok resolve the parsed component of a derived source unit
-                const unitCompEntityRef = entityIndex.byId.get(unitComponentRef);
-                if (unitCompEntityRef) {
-                  const unitCompEntity = extractor.extractEntity(unitCompEntityRef);
-                  if (unitCompEntity && unitCompEntity.type.toUpperCase() === 'IFCSIUNIT') {
-                    // IFCSIUNIT: [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
-                    const unitCompAttrs = unitCompEntity.attributes || [];
-                    const prefix = unitCompAttrs[2];
-                    if (prefix !== null && prefix !== undefined && prefix !== '$') {
-                      const prefixStr = typeof prefix === 'string'
-                        ? prefix.replace(/\./g, '').toUpperCase()
-                        : '';
-                      const prefixMultiplier = SI_PREFIX_MULTIPLIERS[prefixStr];
-                      if (prefixMultiplier !== undefined) {
-                        unitComponentScale = prefixMultiplier;
-                      }
-                    }
-                  }
-                }
-              }
-
-              return declared(conversionValue * unitComponentScale);
-            }
-          }
-        }
-      }
+      // Else its ConversionFactor (IFCMEASUREWITHUNIT: [0] ValueComponent, [1] UnitComponent)
+      const factor = referenceAt(unitEntity, 3);
+      if (factor === undefined) continue;
+      const scale = conversionFactorScale(read, factor, 'LENGTHUNIT', onUnknownPrefix);
+      // Parity with Rust, whose geometry refuses to mesh against an unusable factor: the unit is unknown.
+      if (scale === undefined) return unusableFactor();
+      return unknownPrefix === undefined ? declared(scale) : withoutPrefix(unknownPrefixReason(unknownPrefix), scale);
     }
   }
 
@@ -381,7 +301,8 @@ function resolveLengthUnitForProjectId(
  * rescale a millimetre-authored value owned by such a project by 1000x
  * instead of taking the file-wide answer, the same safe-miss direction
  * {@link extractLengthUnitScale} already documents for every other ambiguous
- * case.
+ * case. A `LENGTHUNIT` that is declared but unreadable is not absence: the
+ * other project's unit is not its unit either.
  */
 export function resolveEntityLengthUnitScale(
   source: Uint8Array | IfcSourceBytes,
@@ -392,9 +313,8 @@ export function resolveEntityLengthUnitScale(
   const ownerId = resolveOwningIfcProjectId(entityIndex, relationships, expressId);
   if (ownerId === undefined) return extractLengthUnitScale(source, entityIndex);
 
-  const declaresLengthUnit = extractProjectUnits(source, entityIndex, ownerId)
-    .resolvedForUnitType('LENGTHUNIT') !== undefined;
-  return declaresLengthUnit
+  const units = extractProjectUnits(source, entityIndex, ownerId);
+  return units.resolvedForUnitType('LENGTHUNIT') !== undefined || units.isUnreadable('LENGTHUNIT')
     ? extractLengthUnitScale(source, entityIndex, ownerId)
     : extractLengthUnitScale(source, entityIndex);
 }

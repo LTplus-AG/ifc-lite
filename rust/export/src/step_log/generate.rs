@@ -19,16 +19,17 @@ use ifc_lite_core::slot;
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
 
-use super::base::{qty, PSet, QSet};
+use super::base::{qty, PSet};
 use super::collect::Collected;
-use super::cow::{next_occurrence, ReuseByName, SourceSets};
+use super::cow::{next_occurrence, ReuseByName};
 use super::enumerated::enumerated_tokens;
-use super::jsval::{to_step_real, JsVal};
+use super::jsval::JsVal;
 use super::ledger::Kind;
 use super::live_members::current_set_name;
 use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
-use super::units::{find_length_unit_reference, normalize_map_unit_name};
+use super::quantity_sources::QuantityCopy;
+use super::units::find_value_unit_reference;
 use super::values::Unwritable;
 
 /// A generated record: its id (for the converter) and its line.
@@ -47,18 +48,15 @@ fn defines_by_properties(rel: u32, guid: &str, owner: &str, host: u32, set: u32)
 }
 
 #[inline(never)]
-fn set_record(id: u32, guid: &str, owner: &str, name: &str, refs: &str, quantity: bool) -> Line {
-    let (class, separator) = if quantity {
-        ("IFCELEMENTQUANTITY", "$,$,")
-    } else {
-        ("IFCPROPERTYSET", "$,")
-    };
-    (id, format!("#{id}={class}('{guid}',{owner},{},{separator}({refs}));", quoted(name)))
+fn set_record(id: u32, guid: &str, owner: &str, class: &str, name: &str, text: &str, refs: &str) -> Line {
+    (id, format!("#{id}={class}('{guid}',{owner},{},{text},({refs}));", quoted(name)))
 }
 
 /// The generated property-set lines, and the ids of the sets written for a
 /// type object's own names.
 type PsetLines = (Vec<Line>, Vec<(String, u32)>);
+/// Generated quantity-set lines, and `(anchor_rel_id, line_offset)` pairs for in-place relation ordering.
+type QsetLines = (Vec<Line>, Vec<(u32, usize)>);
 
 /// `HAS_PROPERTY_SETS_SLOT`.
 const HAS_PROPERTY_SETS_SLOT: usize = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
@@ -71,7 +69,7 @@ fn pset_token(ids: &[u32]) -> String {
     }
 }
 
-fn quantity_entity(ty: u8) -> &'static str {
+pub(crate) fn quantity_entity(ty: u8) -> &'static str {
     match ty {
         qty::LENGTH => "IFCQUANTITYLENGTH",
         qty::AREA => "IFCQUANTITYAREA",
@@ -142,7 +140,7 @@ fn set_global_id(
 }
 
 /// The first attribute of source record `id`, as text.
-fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+pub(super) fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
     let (_, attrs) = pass.src.entity(id)?;
     match attrs.into_iter().next()? {
         JsVal::Str(guid) => Some(guid),
@@ -153,8 +151,7 @@ fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
 /// `findUnitId`.
 fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
     let Some(unit) = unit.filter(|u| !u.is_empty()) else { return "$".to_string() };
-    let preferred = normalize_map_unit_name(unit);
-    find_length_unit_reference(&preferred, pass)
+    find_value_unit_reference(unit, pass)
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 
@@ -200,6 +197,7 @@ fn pset_lines(
             let id = pass.allocate()?;
             let explicit_dt = enum_source.and_then(|s| s.declared_data_type.as_ref()).map_or_else(|| pass.overlay.prop_data_type(host, &pset.name, &prop.name), Option::as_deref);
             let value = serialize_nominal_value_with_override(&prop.value, prop.ty, prop.data_type.as_deref(), explicit_dt);
+            let value = super::counts::property_token(pass, host, id, &pset.name, prop, value);
             // A unit the edit did not name stays the source member's own
             // `Unit` reference; `unit_token` resolves length units only. The
             // collector only records such members, whatever symbol the overlay carries.
@@ -223,7 +221,7 @@ fn pset_lines(
         let set_id = pass.allocate()?;
         let kept = source.map(|source| (source.set, source.rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
-        lines.push(set_record(set_id, &guid, &owner, &pset.name, &refs, false));
+        lines.push(set_record(set_id, &guid, &owner, "IFCPROPERTYSET", &pset.name, "$", &refs));
         if type_owned.contains(&pset.name) {
             match owned_ids.iter_mut().find(|(n, _)| *n == pset.name) {
                 Some(entry) => entry.1 = set_id,
@@ -242,20 +240,19 @@ fn pset_lines(
 /// (`Formula` only where the source schema declares it); the writer converts
 /// them to the target with every other record (#7378, #7682).
 fn qset_lines(
-    pass: &mut Pass<'_, '_>,
-    host: u32,
-    qsets: &[QSet],
-    replaces: &SourceSets<()>,
-    claimed: &mut HashSet<u32>,
-) -> Result<Vec<Line>, Unwritable> {
-    let mut lines = Vec::new();
+    pass: &mut Pass<'_, '_>, host: u32, qsets: &[QuantityCopy], claimed: &mut HashSet<u32>,
+) -> Result<QsetLines, Unwritable> {
+    let (mut lines, mut anchors) = (Vec::new(), Vec::new());
     let owner = pass.owner_history_token(host);
     for qset in qsets {
-        if qset.quantities.is_empty() {
-            continue;
-        }
         let mut refs = String::new();
-        for q in &qset.quantities {
+        for member in &qset.members {
+            // A quantity nobody edited stays the record of the file, a complex one with all it holds (#15056).
+            if let Some(id) = member.id.filter(|&id| pass.will_be_emitted(id) && !pass.skip.contains(&id)) {
+                append_reference(&mut refs, id);
+                continue;
+            }
+            let Some(q) = &member.row else { continue };
             let id = pass.allocate()?;
             let entity = quantity_entity(q.ty);
             // Formula was added in IFC4; the canonical schema registry also
@@ -268,31 +265,34 @@ fn qset_lines(
             } else {
                 ""
             };
-            lines.push((id, format!("#{id}={entity}({},$,$,{}{formula});", quoted(&q.name), to_step_real(q.value)?)));
+            let value = super::counts::quantity_token(pass, host, id, &qset.name, q)?;
+            lines.push((id, format!("#{id}={entity}({},$,$,{value}{formula});", quoted(&q.name))));
             append_reference(&mut refs, id);
         }
+        if refs.is_empty() {
+            continue;
+        }
         let set_id = pass.allocate()?;
-        let source = replaces.get(&qset.name);
-        let kept = source.map(|source| (source.set, source.rels.as_slice()));
+        let kept = qset.replaces.as_ref().map(|(set, rels)| (*set, rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
-        lines.push(set_record(set_id, &guid, &owner, &qset.name, &refs, true));
+        lines.push(set_record(set_id, &guid, &owner, "IFCELEMENTQUANTITY", &qset.name, qset.text.as_deref().unwrap_or("$,$"), &refs));
         let rel_id = pass.allocate()?;
         let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
+        if let Some(anchor) = qset.anchor_rel.filter(|&a| pass.src.has(a)) { anchors.push((anchor, lines.len())); }
         lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
     }
-    Ok(lines)
+    Ok((lines, anchors))
 }
 
 /// `resolveTypeOwnedPsetIds`.
-fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], replacements: &[(String, u32)]) -> Vec<u32> {
+fn resolve_owned(pass: &Pass<'_, '_>, owner: u32, original: &[u32], affected: &[String], replacements: &[(String, u32)]) -> Vec<u32> {
     let mut resolved = Vec::new();
     let mut used: HashSet<&str> = HashSet::new();
     for &set in original {
-        let name = current_set_name(pass, set).filter(|n| !n.is_empty());
+        let name = if pass.retained_empty_type_psets.get(&owner).is_some_and(|ids| ids.contains(&set)) { None } else { current_set_name(pass, set) };
         if let Some(name) = name.filter(|n| affected.contains(n)) {
             if let Some((n, id)) = replacements.iter().find(|(n, _)| *n == name) {
-                resolved.push(*id);
-                used.insert(n.as_str());
+                if used.insert(n.as_str()) { resolved.push(*id); }
             }
             continue;
         }
@@ -331,7 +331,7 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         }
         let replacements = owned_by_host.iter().rev().find(|(h, _)| *h == host).map(|(_, r)| r.clone()).unwrap_or_default();
         let original = pass.type_owned_ids.get(&host).cloned().unwrap_or_default();
-        let resolved = resolve_owned(pass, &original, &names, &replacements);
+        let resolved = resolve_owned(pass, host, &original, &names, &replacements);
         let emitted: Vec<u32> = resolved.iter().copied().filter(|&id| !pass.is_omitted(id)).collect();
         if pass.is_overlay_created(host) {
             let value = if emitted.is_empty() {
@@ -351,7 +351,9 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
             ));
             continue;
         };
-        let (mutated, delivery) = pass.mutate_line(host, &source_line)?;
+        let (mutated, mut delivery) = pass.mutate_line(host, &source_line)?;
+        let upper = pass.type_of(host).unwrap_or_default();
+        std::mem::take(&mut delivery.rounded).report(pass, host, &upper);
         let pre_narrow = super::lines::replace_argument(&mutated, HAS_PROPERTY_SETS_SLOT, &pset_token(&resolved));
         let (line, repointed, changed) = match pre_narrow {
             Some(unfiltered) => {
@@ -377,14 +379,12 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         }
     }
 
-    for (host, qsets, replaces) in &collected.new_qsets {
-        if !pass.will_be_emitted(*host) {
-            continue;
-        }
-        let lines = qset_lines(pass, *host, qsets, replaces, &mut claimed)?;
-        if !lines.is_empty() {
-            pass.ledger.record_emitted(*host, Kind::QuantitySet);
-        }
+    for (host, qsets) in &collected.new_qsets {
+        if !pass.will_be_emitted(*host) { continue; }
+        let (lines, anchors) = qset_lines(pass, *host, qsets, &mut claimed)?;
+        if !lines.is_empty() { pass.ledger.record_emitted(*host, Kind::QuantitySet); }
+        let base = pass.generated.len();
+        for (anchor, offset) in anchors { pass.anchor_generated(anchor, base + offset); }
         pass.new_entity_count += lines.len();
         pass.generated.extend(lines);
     }

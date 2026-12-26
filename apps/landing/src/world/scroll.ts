@@ -34,6 +34,8 @@ export class ScrollDriver {
   private lastInput = Number.NEGATIVE_INFINITY;
   private jumped = false;
   private held = false;
+  /** Until the page has loaded or the visitor does something, the browser may still go to the address's anchor by itself. */
+  private settling = true;
   private readonly listening = new AbortController();
   private readonly placed: number[] = [];
   private readonly restoration = history.scrollRestoration;
@@ -57,6 +59,7 @@ export class ScrollDriver {
     addEventListener('scrollend', () => this.paused(), options);
     const input = (): void => {
       this.lastInput = performance.now();
+      this.settling = false;
       this.jumped = false;
       events.onInput();
     };
@@ -112,7 +115,29 @@ export class ScrollDriver {
     });
   }
 
+  /**
+   * WebKit repeats its own jump to the anchor in the address while the page loads, after this has put the page where that
+   * anchor's stop is. The text would stand between two stops, where none of it shows. Undone within one task, so nobody
+   * sees it. Any other scroll is somebody's wish: a dragged scrollbar, find-in-page, a screen reader.
+   */
+  private jumpedToAnchor(): boolean {
+    if (!this.settling || this.held || Math.abs(scrollY - this.lastY) <= 2) return false;
+    const anchor = document.readyState === 'complete' ? null : document.querySelector(':target');
+    const [to, from] = [scrollY, this.lastY];
+    if (anchor) {
+      // The text sticks to the screen on the way, so where the jump leads can only be measured from where it began.
+      this.go(from);
+      const lands = scrollY + anchor.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(anchor).scrollMarginTop);
+      if (Math.abs(to - lands) <= 2) return true;
+      this.go(to);
+      this.lastY = from;
+    }
+    this.settling = false;
+    return false;
+  }
+
   private scrolled(): void {
+    if (this.jumpedToAnchor()) return;
     const now = performance.now();
     const far = Math.abs(scrollY - this.lastY) > this.map.screen * 0.4;
     // A flight keeps `lastY` in step with itself, so a difference means somebody else wants to go elsewhere.

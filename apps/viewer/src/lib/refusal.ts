@@ -12,7 +12,8 @@
  * that has no catalogue; its English is shown as it is.
  */
 
-import { englishMessage, resolve, resolveEnglish } from '@/i18n/registry';
+import { getLocale, resolve, resolveEnglish } from '@/i18n/registry';
+import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
 import type { TranslationParameter } from '@/i18n/types';
 
@@ -30,8 +31,9 @@ export interface Refusal {
 /** The two shapes an edit reports a refusal in. */
 export type Refused = { readonly ok: false } & Refusal;
 export type FailedEdit = { readonly error: string; readonly message?: RefusalMessage };
+export type FailedResult = { readonly ok: false } & FailedEdit;
 
-type Translate = (key: TranslationKey, params?: Readonly<Record<string, TranslationParameter>>) => string;
+export type Translate = (key: TranslationKey, params?: Readonly<Record<string, TranslationParameter>>) => string;
 
 /** A refusal whose English comes from the catalogue. */
 export function refusal(labelKey: TranslationKey, params?: RefusalMessage['params']): Refusal {
@@ -62,8 +64,14 @@ export const failedEdit = ({ reason, message }: Refusal): FailedEdit => ({ error
 /** A message in the language `t` speaks. Call it where the text is shown, and keep the message, not the result. */
 export function messageText({ labelKey, params }: RefusalMessage, t: Translate = resolve): string {
   if (!params) return t(labelKey);
-  return t(labelKey, Object.fromEntries(Object.entries(params).map(([name, value]) =>
-    [name, typeof value === 'object' ? (t === resolveEnglish ? value.reason : shownRefusal(value, t)) : value])));
+  const resolved: Record<string, TranslationParameter> = {};
+  for (const [name, value] of Object.entries(params)) {
+    resolved[name] = typeof value === 'object' ? (t === resolveEnglish ? value.reason : shownRefusal(value, t)) : value;
+  }
+  if (typeof resolved.count === 'number' && resolved.countDisplay === undefined) {
+    resolved.countDisplay = formatLocaleNumber(t === resolveEnglish ? 'en' : getLocale(), resolved.count);
+  }
+  return t(labelKey, resolved);
 }
 
 /** `labelKey` is a sentence that quotes, as its `reason`, why something was refused. */
@@ -73,7 +81,8 @@ export const quotedRefusalError = (labelKey: TranslationKey, quoted: Refusal | F
 /** What the user reads for a refusal. */
 export function shownRefusal(refused: Refusal | FailedEdit, t: Translate = resolve): string {
   const { message } = refused;
-  // A lazy catalogue that is not loaded would show its key; the English reason says more.
-  if (!message || englishMessage(message.labelKey) === undefined) return 'error' in refused ? refused.error : refused.reason;
-  return messageText(message, t);
+  const text = message && messageText(message, t);
+  // Without a text for the key (English of a lazy catalogue that is not loaded) `t` gives the key back; the reason says more.
+  if (text === undefined || text === message?.labelKey) return 'error' in refused ? refused.error : refused.reason;
+  return text;
 }

@@ -27,6 +27,7 @@ import { LocationMap, type PickedPosition } from './location-map-gate';
 import { computeOrthogonalHeightForBaseAltitude } from '@/lib/geo/cesium-placement';
 import {
   detectScaleUnitMismatch,
+  foreignPositionFields,
   mergeMapConversion,
   mapUnitDisplaySuffix,
   mergeProjectedCRS,
@@ -82,6 +83,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   const setGeorefFields = useViewerStore(s => s.setGeorefFields);
   const cesiumEnabled = useViewerStore(s => s.cesiumEnabled);
   const cesiumSourceModelId = useViewerStore(s => s.cesiumSourceModelId);
+  const heightsAreEllipsoidal = useViewerStore(s => !!modelId && s.cesiumEllipsoidalModelIds.has(modelId));
   const models = useViewerStore(s => s.models);
   const siteContextModels = useViewerStore(s => s.siteContextModels);
   const loading = useViewerStore(s => s.loading);
@@ -128,8 +130,14 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
   }, [georef?.projectedCRS, georef?.source, mutations?.projectedCRS, lengthUnitScale]);
 
   const mergedConversion = useMemo((): MapConversion | undefined => {
-    return mergeMapConversion(georef?.mapConversion, mutations?.mapConversion);
-  }, [georef?.mapConversion, mutations?.mapConversion]);
+    return mergeMapConversion(
+      georef?.mapConversion,
+      mutations?.mapConversion,
+      mutations?.explicitMapConversion,
+      mutations?.implicitMapConversion,
+      foreignPositionFields(georef, mergedCRS),
+    );
+  }, [georef, mergedCRS, mutations?.mapConversion, mutations?.explicitMapConversion, mutations?.implicitMapConversion]);
 
   const angleToGridNorth = useMemo(() => {
     return computeAngleToGridNorth(mergedConversion?.xAxisAbscissa, mergedConversion?.xAxisOrdinate);
@@ -162,7 +170,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
    * no storeys are present), return the IfcMapConversion.OrthogonalHeight
    * value (in map units, rounded to 0.01) that puts the ground floor there,
    * inverting the Cesium read path (RTC offset, Scale x FactorZ) so the
-   * "Set OrthogonalHeight to Cesium terrain elevation" button lands where
+   * "Set OrthogonalHeight to the ground height" button lands where
    * the model is drawn.
    */
   const oHeightForBaseAltitude = useCallback((targetBaseAltitude: number): number => {
@@ -292,7 +300,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
       {/* Federation alignment badge + anchor / re-align controls; hidden for one model (alignment is a federation concept). */}
       {modelId && models.size > 1 && <FederationAlignmentControls modelId={modelId} />}
       {/* CRS summary — always visible */}
-      <div className="px-3 py-1.5 flex items-center gap-2">
+      <div className="px-3 py-1.5 flex flex-wrap items-center gap-2">
         <Globe className="h-3 w-3 text-muted-foreground shrink-0" />
         {mergedCRS?.name && (
           <span className="text-xs font-mono font-medium text-foreground">{mergedCRS.name}</span>
@@ -301,7 +309,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
           <span className="text-xs text-muted-foreground">{t('properties.georef.noProjectedCrs')}</span>
         )}
         {mergedCRS?.description && (
-          <span className="text-xs font-mono text-muted-foreground truncate">{mergedCRS.description}</span>
+          <span className="min-w-12 flex-1 truncate text-xs font-mono text-muted-foreground">{mergedCRS.description}</span>
         )}
         {mergedCRS?.name && <><PrecisionGridBadge crsName={mergedCRS.name} /><CrsAssumedBadge crsName={mergedCRS.name} /></>}
         {editable && (
@@ -324,6 +332,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
         geometryResult={canExportKmz ? geometryResult : null}
         instancedModelRange={instancedModelRange}
         modelName={modelId ? models.get(modelId)?.name : undefined} lengthUnitScale={lengthUnitScale} editable={editable}
+        heightsAreEllipsoidal={heightsAreEllipsoidal}
         onApplyPosition={editable ? handleApplyPosition : undefined} />
       {showSurroundings && modelId && <SiteContextSection modelId={modelId} editable={editable === true} onConfirmVerticalDatum={handleConfirmVerticalDatum} />}
       {modelId && <GeorefDiagnosis modelId={modelId} editable={editable} mapUnitScale={mergedCRS?.mapUnitScale} shownInPanel={{ doubleGeoref: !!doubleGeoref, scaleMismatch: !!scaleMismatch }} />}

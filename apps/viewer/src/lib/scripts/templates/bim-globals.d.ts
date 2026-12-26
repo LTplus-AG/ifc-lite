@@ -132,6 +132,7 @@ interface BimFileAttachment {
 // the engine's own text, not a copy maintained in the generator:
 //   packages/data/src/file-schema-identifier.ts
 //   packages/sdk/src/namespaces/export.ts
+// Left out, as a script cannot use it: ExportStepOptions.onWarnings
 
 declare namespace BimExport {
   export interface ExportStepOptions {

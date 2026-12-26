@@ -189,7 +189,12 @@ on:
       - 'scripts/lib/wasm-dts-scanner.mjs'
       - 'scripts/lib/wasm-export-parity.mjs'
       - 'scripts/lib/license-header.mjs'
+      - 'scripts/lib/wasm-build-inputs.mjs'
       - 'packages/tiles3d/scripts/build-metadata-wasm.mjs'
+      - 'packages/tiles3d/scripts/copy-draco-wasm.mjs'
+      - 'packages/tiles3d/scripts/copy-metadata-wasm.mjs'
+      - 'scripts/lib/wasm-build-inputs.mjs'
+      - 'scripts/wasm-build-inputs.txt'
       - 'packages/wasm/retained.*'
       - 'packages/wasm/pkg-retained/**'
       - 'packages/wasm/test/retained-browser.test.mjs'
@@ -586,7 +591,7 @@ jobs:
       group: geometry-platform-na-wasm-${{ !inputs.batch && github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' && !inputs.batch }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
       head: ${{ steps.verdict.outputs.head }}
@@ -973,7 +978,7 @@ jobs:
       group: geometry-platform-na-cli-parity-${{ !inputs.batch && github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' && !inputs.batch }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
       head: ${{ steps.verdict.outputs.head }}

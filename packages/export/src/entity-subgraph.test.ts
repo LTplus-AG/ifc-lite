@@ -14,6 +14,8 @@ import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { RelationshipType } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { serializeEntitySubgraph, remeshContextRoots } from './entity-subgraph.js';
+import { getEffectiveEntityIndex } from './effective-index.js';
+import { presentationMapTarget } from './presentation-map-closure.js';
 import { collectRefsInByteRange } from './reference-collector.js';
 
 const WALL = 100;
@@ -294,4 +296,190 @@ ENDSEC;\nEND-ISO`);
   const sub = serializeEntitySubgraph(store, null, { targets: new Set([WALL]) });
   for (const id of [700, 701, 702, 703, 704, 705]) expect(sub.ids.has(id), `#${id}`).toBe(true);
   expect(sub.ids.has(707)).toBe(false);
+});
+
+/** Two proxies with a face set each, one with colours per triangle and one with a texture. */
+const PRESENTATION = `#800=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)));
+#801=IFCTRIANGULATEDFACESET(#800,$,.F.,((1,2,3),(1,2,4)),$);
+#802=IFCSHAPEREPRESENTATION(#23,'Body','Tessellation',(#801));
+#803=IFCPRODUCTDEFINITIONSHAPE($,$,(#802));
+#804=IFCBUILDINGELEMENTPROXY(${guid(804)},$,'Colours',$,$,#101,#803,$,$);
+#805=IFCCOLOURRGBLIST(((1.,0.,0.),(0.,0.,1.)));
+#806=IFCINDEXEDCOLOURMAP(#801,$,#805,(1,2));
+#811=IFCTRIANGULATEDFACESET(#800,$,.F.,((1,2,3),(1,2,4)),$);
+#812=IFCSHAPEREPRESENTATION(#23,'Body','Tessellation',(#811));
+#813=IFCPRODUCTDEFINITIONSHAPE($,$,(#812));
+#814=IFCBUILDINGELEMENTPROXY(${guid(814)},$,'Texture',$,$,#101,#813,$,$);
+#815=IFCIMAGETEXTURE(.T.,.T.,$,$,$,'brick.png');
+#816=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));
+#817=IFCINDEXEDTRIANGLETEXTUREMAP((#815),#811,#816,((1,2,3),(1,2,3)));`;
+
+describe('colours per triangle and textures', () => {
+  const COLOURS = [805, 806];
+  const TEXTURE = [815, 816, 817];
+  const held = (ids: ReadonlySet<number>) => [...COLOURS, ...TEXTURE].filter((id) => ids.has(id));
+
+  it('travel with the shape they name, and only with it', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    for (const [target, expected] of [[804, COLOURS], [814, TEXTURE], [WALL, []]] as const) {
+      const sub = serializeEntitySubgraph(store, null, { targets: new Set([target]) });
+      expect(held(sub.ids), `#${target}`).toEqual(expected);
+      expect(closure(await parse(sub.bytes)).dangling).toEqual([]);
+    }
+  });
+
+  it('travel with a copy that shares the shape', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    const { view, editor } = withEditor(store);
+    const copy = editor.addEntity('IfcBuildingElementProxy', [guid(9).slice(1, -1), null, 'Copy', null, null, '#101', '#803', null, null]).expressId;
+    expect(held(serializeEntitySubgraph(store, view, { targets: new Set([copy]) }).ids)).toEqual(COLOURS);
+  });
+
+  it('follow the edits of the session', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    // Read once before the edits: the file's maps are remembered, the session's are not.
+    expect(held(serializeEntitySubgraph(store, null, { targets: new Set([804]) }).ids)).toEqual(COLOURS);
+    const { view, editor } = withEditor(store);
+    const idsOf = (target: number) => serializeEntitySubgraph(store, view, { targets: new Set([target]) }).ids;
+
+    editor.setPositionalAttribute(806, 0, '#811');
+    expect(held(idsOf(804)), 'the map names another shape').toEqual([]);
+    expect(held(idsOf(814))).toEqual([...COLOURS, ...TEXTURE]);
+
+    editor.removeEntity(817);
+    expect(held(idsOf(814)), 'the texture is deleted').toEqual(COLOURS);
+
+    const created = editor.addEntity('IfcIndexedColourMap', ['#801', null, '#805', [2, 1]]).expressId;
+    expect(idsOf(804).has(created), 'a map of this session').toBe(true);
+  });
+
+  it('include a record that became a map in the session', async () => {
+    const store = await parse(model(0, [PRESENTATION, '#819=IFCINDEXEDTEXTUREMAP((#815),#811,#816,((1,2,3),(1,2,3)));']));
+    const { view, editor } = withEditor(store);
+    editor.setEntityType(819, 'IfcIndexedTriangleTextureMap');
+    expect(serializeEntitySubgraph(store, view, { targets: new Set([814]) }).ids.has(819)).toBe(true);
+  });
+
+  it('follow a map whose class changed in the session (#15017)', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    const { view, editor } = withEditor(store);
+    // Source IfcIndexedColourMap (#806) -> IfcIndexedTriangleTextureMap targeting #811 (proxy #814).
+    editor.setEntityType(806, 'IfcIndexedTriangleTextureMap');
+    editor.setPositionalAttribute(806, 0, ['#815']);
+    editor.setPositionalAttribute(806, 1, '#811');
+    editor.setPositionalAttribute(806, 2, '#816');
+    editor.setPositionalAttribute(806, 3, [[1, 2, 3], [1, 2, 3]]);
+
+    // Source IfcIndexedTriangleTextureMap (#817) -> IfcIndexedColourMap targeting #801 (proxy #804).
+    editor.setEntityType(817, 'IfcIndexedColourMap');
+    editor.setPositionalAttribute(817, 0, '#801');
+    editor.setPositionalAttribute(817, 1, null);
+    editor.setPositionalAttribute(817, 2, '#805');
+    editor.setPositionalAttribute(817, 3, [1, 2]);
+
+    const sub814 = serializeEntitySubgraph(store, view, { targets: new Set([814]) });
+    expect(sub814.ids.has(806), 'retyped colour->texture map stays with #814').toBe(true);
+    expect(sub814.ids.has(815) && sub814.ids.has(816), 'new texture resources pulled in').toBe(true);
+    expect(sub814.ids.has(817), 'retyped texture->colour map leaves #814').toBe(false);
+    expect(closure(await parse(sub814.bytes)).dangling).toEqual([]);
+
+    const sub804 = serializeEntitySubgraph(store, view, { targets: new Set([804]) });
+    expect(sub804.ids.has(817), 'retyped texture->colour map stays with #804').toBe(true);
+    expect(sub804.ids.has(805), 'colour list pulled in').toBe(true);
+    expect(sub804.ids.has(806), 'retyped colour->texture map leaves #804').toBe(false);
+    expect(closure(await parse(sub804.bytes)).dangling).toEqual([]);
+  });
+
+  it('carry MappedTo across a class change without overriding it and handle overlay-created retypes (#15017)', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    const { view, editor } = withEditor(store);
+    // Source #806 keeps MappedTo=#801 carried by name from slot 0 to slot 1.
+    editor.setEntityType(806, 'IfcIndexedTriangleTextureMap');
+    editor.setPositionalAttribute(806, 0, ['#815']);
+    editor.setPositionalAttribute(806, 2, '#816');
+    editor.setPositionalAttribute(806, 3, [[1, 2, 3], [1, 2, 3]]);
+
+    // Overlay-created colour map retyped to texture map: one overriding MappedTo, one carrying it over.
+    const moved = editor.addEntity('IfcIndexedColourMap', ['#801', null, '#805', [1, 2]]).expressId;
+    editor.setEntityType(moved, 'IfcIndexedTriangleTextureMap');
+    editor.setPositionalAttribute(moved, 0, ['#815']);
+    editor.setPositionalAttribute(moved, 1, '#811');
+    editor.setPositionalAttribute(moved, 2, '#816');
+    editor.setPositionalAttribute(moved, 3, [[1, 2, 3], [1, 2, 3]]);
+
+    const carried = editor.addEntity('IfcIndexedColourMap', ['#801', null, '#805', [1, 2]]).expressId;
+    editor.setEntityType(carried, 'IfcIndexedTriangleTextureMap');
+    editor.setPositionalAttribute(carried, 0, ['#815']);
+    editor.setPositionalAttribute(carried, 2, '#816');
+    editor.setPositionalAttribute(carried, 3, [[1, 2, 3], [1, 2, 3]]);
+
+    const sub804 = serializeEntitySubgraph(store, view, { targets: new Set([804]) });
+    expect(sub804.ids.has(806), 'source retype carries MappedTo=#801').toBe(true);
+    expect(sub804.ids.has(carried), 'created retype carries MappedTo=#801').toBe(true);
+    expect(sub804.ids.has(moved), 'created retype moved to #811 leaves #804').toBe(false);
+    expect(closure(await parse(sub804.bytes)).dangling).toEqual([]);
+
+    const sub814 = serializeEntitySubgraph(store, view, { targets: new Set([814]) });
+    expect(sub814.ids.has(moved), 'created retype moved to #811 stays with #814').toBe(true);
+    expect(closure(await parse(sub814.bytes)).dangling).toEqual([]);
+  });
+
+  it('read MappedTo from its slot even when earlier or target slots are empty (#15017)', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    const { view, editor } = withEditor(store);
+    // Clearing MappedTo on #806 must not shift Colours (#805) into slot 0.
+    editor.setPositionalAttribute(806, 0, null);
+    // Clearing Maps on #817 must not shift MappedTo (#811) out of slot 1.
+    editor.setPositionalAttribute(817, 0, null);
+
+    const index = getEffectiveEntityIndex(store, view, true);
+    expect(presentationMapTarget(store.source, index, 806, store.schemaVersion)).toBeUndefined();
+    expect(presentationMapTarget(store.source, index, 817, store.schemaVersion)).toBe(811);
+    expect(serializeEntitySubgraph(store, view, { targets: new Set([804]) }).ids.has(806)).toBe(false);
+    expect(serializeEntitySubgraph(store, view, { targets: new Set([814]) }).ids.has(817)).toBe(true);
+  });
+
+  it('do not rescue an overlay-created non-map retyped to a colour map without MappedTo (#15017)', async () => {
+    const store = await parse(model(0, [PRESENTATION]));
+    const { view, editor } = withEditor(store);
+    // IfcStyledItem.Item is at slot 0, where IfcIndexedColourMap puts MappedTo.
+    // Retyping without setting MappedTo writes $, so the map must not target #801.
+    const styled = editor.addEntity('IfcStyledItem', ['#801', ['#141'], null]).expressId;
+    editor.setEntityType(styled, 'IfcIndexedColourMap');
+
+    const index = getEffectiveEntityIndex(store, view, true);
+    expect(presentationMapTarget(store.source, index, styled, store.schemaVersion)).toBeUndefined();
+    expect(serializeEntitySubgraph(store, view, { targets: new Set([804]) }).ids.has(styled)).toBe(false);
+  });
+
+  it('keep the order of the file, then of the session: the first map of a shape counts', async () => {
+    const other = '#809=IFCINDEXEDTRIANGLETEXTUREMAP((#815),#811,#816,((3,2,1),(3,2,1)));';
+    const store = await parse(model(0, [PRESENTATION, other]));
+    const { view, editor } = withEditor(store);
+    const first = editor.addEntity('IfcIndexedColourMap', ['#811', null, '#805', [2, 1]]).expressId;
+    const second = editor.addEntity('IfcIndexedColourMap', ['#811', null, '#805', [1, 2]]).expressId;
+    const text = new TextDecoder().decode(serializeEntitySubgraph(store, view, { targets: new Set([814]) }).bytes);
+    const order = [...text.matchAll(/^#(\d+)=IFCINDEXED\w+MAP\(/gm)].map((match) => Number(match[1]));
+    expect(order).toEqual([817, 809, first, second]);
+  });
+
+  it('cost the same however many maps the rest of the model has, edited or not', async () => {
+    const visits = async (others: number, edited: number) => {
+      const rest = Array.from({ length: others }, (_, i) => `#${1_000_000 + 2 * i}=IFCTRIANGULATEDFACESET(#800,$,.F.,((1,2,3)),$);
+#${1_000_001 + 2 * i}=IFCINDEXEDCOLOURMAP(#${1_000_000 + 2 * i},$,#805,(1));`);
+      const store = await parse(model(0, [PRESENTATION, ...rest]));
+      const { view, editor } = withEditor(store);
+      const run = () => serializeEntitySubgraph(store, view, { targets: new Set([804]) });
+      run(); // The file's maps are read once.
+      editor.setPositionalAttribute(806, 3, [2, 1]);
+      for (let i = 0; i < edited; i++) editor.setPositionalAttribute(1_000_001 + 2 * i, 3, [2]);
+      const reads = [vi.spyOn(store.entityIndex.byId, 'get'), vi.spyOn(view, 'getPositionalMutationsForEntity')];
+      expect(held(run().ids)).toEqual(COLOURS);
+      return { records: reads[0].mock.calls.length, edits: reads[1].mock.calls.length };
+    };
+    const few = await visits(2, 0);
+    expect(await visits(2_000, 0), 'maps').toEqual(few);
+    // Which class an edited record has is asked for all of them (remesh-context-roots.ts).
+    expect((await visits(2_000, 500)).edits, 'edited maps').toBe(few.edits);
+  });
 });

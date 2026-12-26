@@ -16,13 +16,15 @@ import type { IfcxParseOptions, IfcxParseResult } from './parse-result.js';
 import type { FederatedIfcxParseResult, FederatedParseOptions } from './index.js';
 import { extractGeoreference } from './georeference.js';
 import { ATTR, SPATIAL_TYPES, isTypedPropertyValue, parseV5aKey } from './types.js';
+import { quantityTypeOf } from './quantity-records.js';
 import { extractEntities } from './entity-extractor.js';
+import { guessQuantityType } from './quantity-type-guess.js';
 import { extractProperties, mirroredFlatPropertyKeys, routesToQuantityTable } from './property-extractor.js';
 import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
 import { IFCX_LENGTH_UNIT_SCALE } from './units.js';
 import { withoutStatedValues } from './param/parameter-values.js';
-import { materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
+import { ifcClassCode, materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
 import {
   StringTable,
   RelationshipGraphBuilder,
@@ -47,14 +49,14 @@ export async function finalizeIfcx(
   startTime: number,
   options: IfcxParseOptions
 ): Promise<IfcxParseResult> {
-  const georeferencing = extractGeoreference(composed);
+  const { georeference: georeferencing, paths: georeferencePaths } = extractGeoreference(composed);
   const types = typeDefinitions(composed);
   const getDefinition = embeddedDefinitionReader(composed);
 
   // Phase 3: Extract entities
   options.onProgress?.({ phase: 'entities', percent: 0 });
   const strings = new StringTable();
-  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings, types);
+  const { entities, derived, pathToId, idToPath } = extractEntities(composed, strings, types, options.knownIds);
   options.onProgress?.({ phase: 'entities', percent: 100 });
 
   // Phase 4: Extract properties
@@ -113,6 +115,7 @@ export async function finalizeIfcx(
     entityCount: entities.count,
     parseTime,
     georeferencing,
+    ...(georeferencing ? { georeferencePaths } : {}),
   };
 }
 
@@ -181,7 +184,7 @@ function buildRelationships(
     const parentId = pathToId.get(node.path);
     if (parentId === undefined) continue;
 
-    for (const child of node.children.values()) {
+    for (const child of nearestEntities(node, pathToId)) {
       const childId = pathToId.get(child.path);
       // No container holds a type, wherever the file lists its node.
       if (childId !== undefined && !types.has(child.path)) {
@@ -223,6 +226,23 @@ function buildRelationships(
   return builder.build();
 }
 
+/** The entities directly below `node`: a node without a class, such as a plain transform, stands for the ones below it. */
+function nearestEntities(node: ComposedNode, pathToId: Map<string, number>): Iterable<ComposedNode> {
+  const found = new Set<ComposedNode>();
+  const visited = new Set<string>([node.path]);
+  const pending = [node.children.values()];
+  while (pending.length > 0) {
+    const next = pending[pending.length - 1].next();
+    if (next.done) { pending.pop(); continue; }
+    const child = next.value;
+    if (visited.has(child.path)) continue;
+    visited.add(child.path);
+    if (pathToId.has(child.path)) found.add(child);
+    else pending.push(child.children.values());
+  }
+  return found;
+}
+
 /**
  * Collect the `ref` targets of a relationship-valued IFCX attribute. The
  * buildingSMART samples author these as an array of `{ ref: "<path>" }`
@@ -245,8 +265,8 @@ function determineRelationshipType(
   parent: ComposedNode,
   child: ComposedNode
 ): RelationshipType {
-  const parentClass = (parent.attributes.get(ATTR.CLASS) as { code?: string })?.code;
-  const childClass = (child.attributes.get(ATTR.CLASS) as { code?: string })?.code;
+  const parentClass = ifcClassCode(parent);
+  const childClass = ifcClassCode(child);
 
   // Spatial containment
   if (isSpatialElement(parentClass) && !isSpatialElement(childClass)) {
@@ -279,31 +299,12 @@ function buildQuantities(
 ): QuantityTable {
   const builder = new QuantityTableBuilder(strings);
 
-  // Map property names to quantity types
-  const LENGTH_NAME_RE = /(Length|Width|Height|Depth|Thickness|Perimeter|Radius|Diameter)$/;
-  const getQuantityType = (propName: string, qtoSet: boolean): number => {
-    // Volume types
-    if (propName === 'Volume' || propName.endsWith('Volume')) return 2; // QuantityType.Volume
-    // Area types
-    if (propName === 'Area' || propName.endsWith('Area')) return 1; // QuantityType.Area
-    // Count types
-    if (propName === 'Count' || propName.endsWith('Count')) return 3; // QuantityType.Count
-    // Weight types
-    if (propName === 'Weight' || propName === 'Mass' ||
-        propName.endsWith('Weight') || propName.endsWith('Mass')) return 4; // QuantityType.Weight
-    if (LENGTH_NAME_RE.test(propName)) return 0; // QuantityType.Length
-    // Standard Qto_* members are dimension-like by convention; a custom
-    // set's unrecognized numeric (FireResistance: 60) must not pick up a
-    // fabricated length unit in the viewer — Count renders unitless.
-    return qtoSet ? 0 : 3;
-  };
-
   for (const node of composed.values()) {
     const expressId = pathToId.get(node.path);
     if (expressId === undefined) continue;
 
     // Get the IFC class to use as context for qset naming
-    const ifcClass = (node.attributes.get(ATTR.CLASS) as { code?: string })?.code;
+    const ifcClass = ifcClassCode(node);
     const qsetName = ifcClass ? `Qto_${ifcClass.replace('Ifc', '')}BaseQuantities` : 'BaseQuantities';
     const attributes = withoutStatedValues(node.attributes);
     const mirrored = mirroredFlatPropertyKeys(attributes); // #5376: a flat mirror of a qualified value
@@ -324,7 +325,7 @@ function buildQuantities(
         qsetName: v5a ? v5a.setName : qsetName,
         qsetGlobalId: '', // IFCX's flat model has no qset GlobalId; parity with property-extractor.ts's psetGlobalId.
         quantityName: propName,
-        quantityType: getQuantityType(propName, v5a ? v5a.setName.startsWith('Qto_') : true),
+        quantityType: (v5a ? quantityTypeOf(value) : undefined) ?? guessQuantityType(propName, v5a?.setName ?? 'Qto_'),
         value: effective as number,
         ...(isTypedPropertyValue(value) && value.unit ? { unitSymbol: value.unit } : {}),
       });

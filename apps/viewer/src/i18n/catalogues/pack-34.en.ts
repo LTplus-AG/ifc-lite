@@ -107,8 +107,8 @@ export const pack34En = {
   'layersPanel.merge.toastLoadedRef': "Loaded ref '{ref}' ({count} layers).",
   'layersPanel.merge.discardEditsTitle': 'Discard unexported changes?',
   'layersPanel.merge.discardEditsDescription': {
-    one: "The open models have {count} change that has not been exported. Loading '{ref}' closes them and discards it.",
-    other: "The open models have {count} changes that have not been exported. Loading '{ref}' closes them and discards them.",
+    one: "{count} change has not been exported. Loading '{ref}' closes the open models and discards it.",
+    other: "{count} changes have not been exported. Loading '{ref}' closes the open models and discards them.",
   },
   'layersPanel.merge.discardEditsConfirm': 'Load and discard changes',
   'layersPanel.merge.editedWhileLoading': "The open models were edited while '{ref}' was loading, so they stay open. Export the changes, or load the ref again.",
@@ -217,6 +217,7 @@ export const pack34En = {
   'lensPanel.ruleEditor.colorAriaLabel': 'Rule color',
   'lensPanel.ruleEditor.nameAriaLabel': 'Rule name',
   'lensPanel.ruleEditor.actionAriaLabel': 'Rule action',
+  'lensPanel.ruleEditor.unreadableGroups': 'Saved filter groups are unreadable',
   'lensPanel.ruleEditor.unreadableCondition': 'Saved condition cannot be read: {reason}',
   'lensPanel.ruleEditor.replaceCondition': 'Replace condition',
   'lensPanel.ruleEditor.compoundTypeAriaLabel': 'Compound criteria type (read-only, imported)',

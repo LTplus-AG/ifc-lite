@@ -4,7 +4,7 @@
 
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { GaussianReadiness, Renderer } from '@ifc-lite/renderer';
+import type { Renderer } from '@ifc-lite/renderer';
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { identifyLoadedPlacementSource } from '@/lib/model-placement/loaded-source-identity';
@@ -18,15 +18,19 @@ import { adoptGaussianAsset, forgetPendingGaussianAsset, uploadInGaussianFrame }
 import {
   gaussianModelShell, inMemoryGaussianCapture, prepareGaussianCapture, uploadGaussianCapture, type GaussianSplatModel, type GaussianUploadCapture,
 } from './gaussianIngest.js';
-import { captureLoadFailure, captureRefusal, type CaptureRefusal } from './gaussianRefusals.js';
+import { captureFailureText, captureLoadFailure, captureRefusal, gaussianLoadPhase, type CaptureRefusal, type GaussianLoadPhaseKey } from './gaussianRefusals.js';
 import { reserveSceneSplats } from './gaussianSceneBudget.js';
 import { reportCaptureLoad } from './gaussianTelemetry.js';
-import { mountedRenderer, rendererDeadline, rendererStart } from './rendererStart.js';
+import { startedRenderer } from './rendererStart.js';
 import { openGaussianCaptureRows, type decodeGaussianInWorker } from './gaussianWorker.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
 import { webGPUUnavailable } from '../useWebGPU.js';
 
-const FORMAT_LABEL: Readonly<Record<GaussianSplatModel['format'], string>> = { splat: '.splat', 'gaussian-ply': 'Gaussian PLY', 'gltf-splat': 'glTF Gaussian' };
+const DECODING_PHASE: Readonly<Record<GaussianSplatModel['format'], Exclude<GaussianLoadPhaseKey, 'uploading'>>> = {
+  splat: 'decodingSplat',
+  'gaussian-ply': 'decodingPly',
+  'gltf-splat': 'decodingGltf',
+};
 
 export interface GaussianLoadContext {
   file: File;
@@ -89,15 +93,14 @@ async function runGaussianCapture(ctx: GaussianLoadContext, noteFailure: (code: 
   if (!gaussianAdmissionEnabled()) return refuse(captureRefusal({ kind: 'disabled' }));
   if (ctx.admission.kind === 'invalid') {
     return refuse(ctx.admission.breach ? captureRefusal({ kind: 'limit', breach: ctx.admission.breach })
-      : { message: ctx.admission.reason, code: 'gaussian_invalid_input' });
+      : { message: captureFailureText(ctx.admission.reason, ctx.admission.code, ctx.admission.gltfCode, ctx.admission.params), code: 'gaussian_invalid_input' });
   }
-  const deadline = rendererDeadline();
-  const renderer = await mountedRenderer(() => cancelled(ctx), deadline);
+  // Wait out initialization only; loss and disposal are reported, not awaited. A hung or failed start stays `initializing`.
+  const { renderer } = await startedRenderer(() => cancelled(ctx), (mounted) => mounted.getGaussianReadiness().state === 'initializing');
   if (cancelled(ctx)) return 'cancelled';
   // The viewer has a renderer only on a WebGPU device; captures need nothing less.
   if (!renderer) return refuse(captureRefusal(webGPUUnavailable() ? { kind: 'webgpu' } : { kind: 'renderer', state: 'initializing' }));
-  const readiness = await settledReadiness(ctx, renderer, deadline);
-  if (cancelled(ctx)) return 'cancelled';
+  const readiness = renderer.getGaussianReadiness();
   if (readiness.state !== 'blocked' || readiness.upstream === 'missing') {
     return refuse(captureRefusal({ kind: 'renderer', state: readiness.state }));
   }
@@ -129,7 +132,7 @@ async function decodeAndPublish(
 ): Promise<GaussianLoadOutcome> {
   const store = useViewerStore.getState();
   const splats = renderer.gaussianSplats;
-  store.setProgress({ phase: `Decoding ${FORMAT_LABEL[format]} capture`, percent: 10 });
+  store.setProgress({ ...gaussianLoadPhase(DECODING_PHASE[format]), percent: 10 });
   let upload: Awaited<ReturnType<typeof uploadGaussianCapture>>;
   let closeCapture = () => {};
   try {
@@ -142,7 +145,7 @@ async function decodeAndPublish(
       capture = opened;
     }
     if (!ctx.isCurrent()) return 'cancelled';
-    store.setProgress({ phase: 'Uploading Gaussian capture', percent: 70 });
+    store.setProgress({ ...gaussianLoadPhase('uploading'), percent: 70 });
     upload = await uploadInGaussianFrame(splats, frame => uploadGaussianCapture({
       modelId: ctx.modelId, format, capture, splats, generation,
       currentGeneration: () => blockedGeneration(renderer), models: () => useViewerStore.getState().models,
@@ -154,7 +157,7 @@ async function decodeAndPublish(
   } catch (error) {
     // A superseded or cancelled load: its canceller or successor owns the UI.
     if (!ctx.isCurrent()) return 'cancelled';
-    return fail(captureLoadFailure(error instanceof Error ? error.message : String(error)), 'gaussian_load_failed');
+    return fail(captureLoadFailure(error), 'gaussian_load_failed');
   } finally {
     closeCapture(); // a decode the renderer never read ends here
   }
@@ -191,12 +194,6 @@ async function decodeAndPublish(
 }
 
 const cancelled = (ctx: GaussianLoadContext) => !ctx.isCurrent() || ctx.signal.aborted;
-
-/** Wait out initialization only; loss and disposal are reported, not awaited. A hung start stays `initializing`. */
-async function settledReadiness(ctx: GaussianLoadContext, renderer: Renderer, deadline: number): Promise<GaussianReadiness> {
-  if (renderer.getGaussianReadiness().state === 'initializing') await rendererStart(renderer, () => cancelled(ctx), deadline);
-  return renderer.getGaussianReadiness();
-}
 
 function blockedGeneration(renderer: Renderer): number | undefined {
   const readiness = renderer.getGaussianReadiness();

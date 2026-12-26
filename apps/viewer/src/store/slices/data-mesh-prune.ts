@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { GeometryResult } from '@ifc-lite/geometry';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
 import { meshGeometryCounts } from '@/lib/released-mesh-provenance';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
@@ -98,15 +98,20 @@ function prunePreAlignment(
   };
 }
 
+/** Called for every mesh the prune passes, and whether it drops it. */
+type PruneVisitor = (mesh: MeshData, removed: boolean) => void;
+
 /** A pruned copy of `geometry`, or `geometry` itself when nothing matched. */
-function pruneGeometry(geometry: GeometryResult, ids: Set<number>): GeometryResult {
+function pruneGeometry(geometry: GeometryResult, ids: Set<number>, visit?: PruneVisitor): GeometryResult {
   const meshes = geometry.meshes;
   const kept: typeof meshes = [];
   let removedTriangles = 0;
   let removedVertices = 0;
   for (let i = 0; i < meshes.length; i++) {
     const mesh = meshes[i];
-    if (removesMesh(mesh, ids)) {
+    const removed = removesMesh(mesh, ids);
+    visit?.(mesh, removed);
+    if (removed) {
       const counts = meshGeometryCounts(mesh);
       removedTriangles += counts.triangles;
       removedVertices += counts.vertices;
@@ -135,7 +140,7 @@ function pruneGeometry(geometry: GeometryResult, ids: Set<number>): GeometryResu
 }
 
 export function pruneMeshesFromGeometry(
-  state: PruneMeshesState, ids: Set<number>,
+  state: PruneMeshesState, ids: Set<number>, visit?: PruneVisitor,
 ): PruneMeshesPatch {
   if (ids.size === 0) return {};
 
@@ -145,7 +150,7 @@ export function pruneMeshesFromGeometry(
   const prune = (geometry: GeometryResult): GeometryResult => {
     let next = pruned.get(geometry);
     if (!next) {
-      next = pruneGeometry(geometry, ids);
+      next = pruneGeometry(geometry, ids, visit);
       pruned.set(geometry, next);
     }
     return next;

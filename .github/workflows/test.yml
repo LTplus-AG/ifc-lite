@@ -969,13 +969,17 @@ jobs:
       # .github/actions/setup-wasm-build so the four wasm-building
       # workflows stay in lock-step. Skipped on the prebuilt fast path and on
       # a used cache hit, unless the imported-geometry freshness check below
-      # needs cargo.
+      # needs cargo (every queue batch: it declares all areas changed). On a
+      # used hit that setup leaves wasm-pack out, or `Build packages` would
+      # rebuild the restored WASM (14 min median). `build` is empty when Resolve
+      # was skipped or crashed, and that still installs wasm-pack.
       - name: Setup WASM build toolchain
         if: (needs.changes.outputs.wasm_prebuilt != 'true' && steps.wasm.outputs.build != 'false') || needs.changes.outputs.rust == 'true'
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: ci-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          wasm-pack: ${{ steps.wasm.outputs.build != 'false' }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -1108,6 +1112,16 @@ jobs:
       - name: Verify imported geometry artifacts are current
         if: needs.changes.outputs.rust == 'true'
         run: node scripts/build-imported-geometry.mjs --check
+
+      # The two places scripts/build-wasm.sh looks for wasm-pack. Finding one
+      # makes the next step rebuild what the cache restored: correct, but slow
+      # and otherwise silent. A warning, not a failure, for that reason.
+      - name: Warn when a used WASM cache hit would be rebuilt
+        if: steps.wasm.outputs.build == 'false'
+        run: |
+          if command -v wasm-pack >/dev/null || [ -x "$HOME/.cargo/bin/wasm-pack" ]; then
+            echo "::warning title=WASM cache hit will be rebuilt::wasm-pack is on this runner, so Build packages recompiles the WASM this run restored from the cache"
+          fi
 
       # Build all workspace packages so their dist/ artifacts exist for
       # downstream consumers — turbo handles the dep graph.
@@ -1349,6 +1363,12 @@ jobs:
       # contain retained/SMLib code or assets.
       - name: Verify default viewer is retained-free
         run: node scripts/check-viewer-retained-free.mjs
+
+      # Vercel writes the viewer's chunks to assets/<deploymentId>/, CI to
+      # assets/. A build check that knows only the second passes here and stops
+      # the deployment, so run every one of them on Vercel's layout too.
+      - name: Run the viewer build checks on Vercel's asset layout
+        run: node scripts/check-viewer-vercel-layout.mjs
 
       # Fail the build if shared modules or a later static import pull these
       # on-demand features back into the HTML/static-import startup closure.
@@ -2717,6 +2737,7 @@ jobs:
             scripts/check-test-teardown-order.test.mjs \
             scripts/check-test-wiring.test.mjs \
             scripts/check-tla-chunk-await.test.mjs \
+            scripts/check-viewer-vercel-layout.test.mjs \
             scripts/check-workflow-report-paths.test.mjs \
             scripts/check-yield-copies.test.mjs \
             scripts/docs/check-package-readmes.test.mjs \
@@ -2728,6 +2749,7 @@ jobs:
             scripts/lib/crates-io.test.mjs \
             scripts/lib/module-size-ratchet.test.mjs \
             scripts/lib/npm-pack-output.test.mjs \
+            scripts/lib/replacing-loads.test.mjs \
             scripts/lib/pr-green-sweep.test.mjs \
             scripts/lib/refwalk-classify.test.mjs \
             scripts/lib/rust-major-offset.test.mjs \

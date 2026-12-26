@@ -7,13 +7,13 @@
  * Builds spatial hierarchy from composed nodes
  */
 
-import type { ComposedNode, IfcClass } from './types.js';
+import type { ComposedNode } from './types.js';
 import { ATTR, SPATIAL_TYPES } from './types.js';
 import { nodeName } from './names.js';
 import { collectIncomingEdgeNames, collectSiblingEdgeNames } from './traversal.js';
 import { localZ } from './placement.js';
-import { typeDefinitions } from './definitions.js';
-import { IfcTypeEnum, IfcTypeEnumFromString, findStoreyByElevation } from '@ifc-lite/data';
+import { ifcClassCode, typeDefinitions } from './definitions.js';
+import { IfcTypeEnum, IfcTypeEnumFromString, findStoreyByElevation, isSpaceLikeSpatialType } from '@ifc-lite/data';
 import type { SpatialHierarchy, SpatialNode } from '@ifc-lite/data';
 
 /**
@@ -130,8 +130,7 @@ export function buildHierarchy(
  */
 function findProjectRoot(composed: Map<string, ComposedNode>): ComposedNode | null {
   for (const node of composed.values()) {
-    const ifcClass = node.attributes.get(ATTR.CLASS) as IfcClass | undefined;
-    if (ifcClass?.code === 'IfcProject') {
+    if (ifcClassCode(node) === 'IfcProject') {
       return node;
     }
   }
@@ -148,9 +147,9 @@ function buildSpatialNode(
   siblingEdgeNames: ReadonlyMap<string, ReadonlySet<string>>,
   types: ReadonlyMap<string, string>,
 ): SpatialNode {
-  const ifcClass = node.attributes.get(ATTR.CLASS) as IfcClass | undefined;
+  const nodeClass = ifcClassCode(node);
   const expressId = pathToId.get(node.path) ?? 0;
-  const typeEnum = IfcTypeEnumFromString(ifcClass?.code ?? '');
+  const typeEnum = IfcTypeEnumFromString(nodeClass ?? '');
   const elementIds = new Set<number>();
 
   // No source attribute means the spatial node genuinely has no Name —
@@ -178,7 +177,7 @@ function buildSpatialNode(
   };
 
   // Extract elevation for storeys
-  if (ifcClass?.code === 'IfcBuildingStorey') {
+  if (nodeClass === 'IfcBuildingStorey') {
     const elevation = node.attributes.get('bsi::ifc::prop::Elevation');
     // Elevation is optional; without it the Z of the storey's own placement stands in, as the STEP builder's
     // `extractPlacementElevation` does, so the storey orders and levels the same whether the file says an
@@ -189,19 +188,19 @@ function buildSpatialNode(
   // Process children
   for (const [, child] of node.children) {
     if (types.has(child.path)) continue;
-    const childClass = child.attributes.get(ATTR.CLASS) as IfcClass | undefined;
+    const childCode = ifcClassCode(child);
 
-    if (childClass && SPATIAL_TYPES.has(childClass.code)) {
+    if (childCode && SPATIAL_TYPES.has(childCode)) {
       // Spatial child - recurse
       spatialNode.children.push(buildSpatialNode(child, pathToId, incomingEdgeNames, siblingEdgeNames, types));
     } else {
-      if (ifcClass?.code === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childClass?.code)) {
+      if (nodeClass === 'IfcSpace' && isSpaceBoundaryRelationshipClass(childCode)) {
         collectSpaceBoundaryElementIds(child, pathToId, elementIds);
         continue;
       }
 
       collectElementIds(child, pathToId, elementIds, new Set(), types);
-      if (ifcClass?.code === 'IfcSpace') {
+      if (nodeClass === 'IfcSpace') {
         collectSpaceBoundaryElementIds(child, pathToId, elementIds);
       }
     }
@@ -239,7 +238,7 @@ function populateMaps(
     // builder maps them to it all the same (a selected space must resolve its storey, and a room list
     // reads a room's level through it); IFCX does too.
     for (const child of node.children) {
-      if (child.type === IfcTypeEnum.IfcSpace || child.type === IfcTypeEnum.IfcSpatialZone) elementToStorey.set(child.expressId, node.expressId);
+      if (isSpaceLikeSpatialType(child.type)) elementToStorey.set(child.expressId, node.expressId);
     }
   } else if (node.type === IfcTypeEnum.IfcBuilding) {
     currentBuilding = node.expressId;
@@ -249,6 +248,12 @@ function populateMaps(
     bySite.set(node.expressId, []);
   } else if (node.type === IfcTypeEnum.IfcSpace) {
     bySpace.set(node.expressId, []);
+  }
+
+  // A space nested in another space is on the storey around them both (#14643).
+  // A storey that lists it directly wins.
+  if (currentStorey !== null && isSpaceLikeSpatialType(node.type) && !elementToStorey.has(node.expressId)) {
+    elementToStorey.set(node.expressId, currentStorey);
   }
 
   // Add elements to appropriate maps
@@ -324,9 +329,9 @@ function collectElementIds(
   if (visited.has(node.path) || types.has(node.path)) return;
   visited.add(node.path);
 
-  const ifcClass = node.attributes.get(ATTR.CLASS) as IfcClass | undefined;
-  if (ifcClass?.code) {
-    if (SPATIAL_TYPES.has(ifcClass.code) || isSpaceBoundaryRelationshipClass(ifcClass.code)) return;
+  const code = ifcClassCode(node);
+  if (code) {
+    if (SPATIAL_TYPES.has(code) || isSpaceBoundaryRelationshipClass(code)) return;
     const elementId = pathToId.get(node.path);
     if (elementId !== undefined) {
       elementIds.add(elementId);

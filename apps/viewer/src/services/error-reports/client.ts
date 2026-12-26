@@ -3,9 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ReportSession } from '@ifc-lite/report-contract';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError, type Refusal } from '@/lib/refusal';
 
-export class ReportRequestError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) { super(message); this.name = 'ReportRequestError'; }
+/** Carries the service's own words, or the viewer's when the service gave none. */
+export class ReportRequestError extends RefusalError {
+  constructor(message: string | Refusal, readonly status: number, readonly code?: string) { super(typeof message === 'string' ? { reason: message } : message); this.name = 'ReportRequestError'; }
 }
 export class ReportClient {
   private csrfToken = '';
@@ -24,7 +27,7 @@ export class ReportClient {
     });
     if (!response.ok) {
       let code: string | undefined;
-      let message = `Reporting request failed (${response.status})`;
+      let message: string | Refusal = featureRefusal('report.request', { status: String(response.status) });
       if (response.headers.get('content-type')?.includes('application/json')) {
         try {
           const body: unknown = await response.json();
@@ -39,12 +42,12 @@ export class ReportClient {
   }
   async putPart(url: string, bytes: ArrayBuffer, checksum: string, signal: AbortSignal): Promise<void> {
     const target = new URL(url);
-    if (target.protocol !== 'https:' && !(target.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(target.hostname))) throw new Error('Unsafe upload destination');
+    if (target.protocol !== 'https:' && !(target.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(target.hostname))) throw new RefusalError(featureRefusal('report.destination'));
     const response = await this.transport(url, {
       method: 'PUT', body: bytes, signal, credentials: 'omit', referrerPolicy: 'no-referrer',
       headers: { 'x-amz-checksum-sha256': checksum, 'Content-Type': 'application/octet-stream' },
     });
-    if (!response.ok) throw new Error(`Model upload failed (${response.status})`);
+    if (!response.ok) throw new RefusalError(featureRefusal('report.upload', { status: String(response.status) }));
   }
 }
 

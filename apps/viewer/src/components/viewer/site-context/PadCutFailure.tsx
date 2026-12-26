@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { modelLabels } from '@/lib/model-placement/pick-eligibility';
 import { cutAnchorFootprintFromTerrain, type PadCutResult } from '@/lib/site-context/cut-terrain-footprint';
+import { refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import { useViewerStore } from '@/store';
 
 export interface CutFailure {
@@ -17,7 +18,7 @@ export interface CutFailure {
   several: boolean;
   refused: PadCutResult['refused'];
   /** What went wrong before any terrain was reached. */
-  error?: string;
+  error?: Refusal;
 }
 
 /** `loading`: the surroundings are being loaded again. That or another plan ends the last message. */
@@ -35,7 +36,7 @@ export function usePadCut(modelId: string, planKey: string, loading: boolean) {
         setCutFailure({ planKey, several: cut.length + refused.length + skipped.length > 1, refused });
       }
     } catch (failure) {
-      setCutFailure({ planKey, several: false, refused: [], error: failure instanceof Error ? failure.message : String(failure) });
+      setCutFailure({ planKey, several: false, refused: [], error: refusalFrom(failure) });
     } finally {
       setCutting(false);
     }
@@ -52,15 +53,18 @@ export function PadCutFailure({ failure: { several, refused, error } }: { failur
   /** Models that share a name are numbered, and no label is the name of another model. */
   const labels = modelLabels(models.keys(), id => models.get(id)?.name ?? id);
   const nameOf = (id: string) => labels.get(id) ?? id;
-  const missing = left.find(({ missingFile }) => missingFile)?.reason;
+  const missing = left.find(({ missingFile }) => missingFile);
   // The message above already gives the reason of a terrain that lacks a file of the app.
-  const lineOf = ({ modelId, reason, missingFile }: CutFailure['refused'][number]) =>
-    (!several ? (missingFile ? [] : [reason]) : [missingFile ? nameOf(modelId) : `${nameOf(modelId)}: ${reason}`]);
-  const reasons = error === undefined ? left.flatMap(lineOf) : [error];
+  const lineOf = ({ modelId, missingFile, ...refused }: CutFailure['refused'][number]) => {
+    if (missingFile) return several ? [nameOf(modelId)] : [];
+    const reason = shownRefusal(refused, t);
+    return [several ? `${nameOf(modelId)}: ${reason}` : reason];
+  };
+  const reasons = error === undefined ? left.flatMap(lineOf) : [shownRefusal(error, t)];
   return (
     <div className="text-2xs">
       <p role="alert" className="text-xs text-error break-words">
-        {missing ?? (several && left.length > 0
+        {missing ? shownRefusal(missing, t) : (several && left.length > 0
           ? t('siteContext.worldwide.cutPadIncomplete', { terrains: left.map(({ modelId }) => nameOf(modelId)).join(', ') })
           : t('siteContext.worldwide.cutPadFailed'))}
       </p>

@@ -16,7 +16,7 @@ const PANEL_EXPORT_SURFACES = [
 export type ExportSurface = UiSurface | (typeof PANEL_EXPORT_SURFACES)[number];
 
 const EXPORT_FORMATS = [
-  'ifc', 'ifcx', 'ifczip', 'ifc-anonymized', 'zip', 'glb', 'kmz', 'cityjson', 'cityjsonseq', 'usda', '3dm', 'hbjson',
+  'ifc', 'ifcx', 'ifczip', 'ifc-anonymized', 'zip', 'glb', 'kmz', 'cityjson', 'cityjsonseq', 'usda', 'usdz', '3dm', 'hbjson',
   'dfjson', 'csv', 'json', 'png', 'png-render', 'mp4-render', 'pdf', 'pdf-3d-view', 'xlsx', 'bcfzip', 'dxf',
   'svg', 'html', 'ids', 'iflv', 'xml', 'landxml', 'extension', 'other',
 ] as const;
@@ -86,7 +86,7 @@ const ENUMS: Readonly<Record<string, readonly string[]>> = {
   projection_mode: ['perspective', 'orthographic'],
   render_mode: ['lines', 'shaded'],
 };
-const RELATION_TOGGLES = new Set(['voids', 'fills', 'aggregates', 'type', 'material', 'psets', 'connected']);
+const RELATION_TOGGLES = new Set(['voids', 'projects', 'adheres', 'fills', 'aggregates', 'type', 'material', 'psets', 'connected']);
 
 /** Runtime allowlist at PostHog's before_send boundary. */
 export function scrubExportEvent<T extends { event?: string; properties?: Record<string, unknown> } | null>(event: T): T | null {

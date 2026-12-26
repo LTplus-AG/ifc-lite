@@ -82,18 +82,43 @@ export function extractMapConversion(entity: IfcEntity): MapConversion | null {
   // [5] XAxisAbscissa (OPTIONAL IfcReal)
   // [6] XAxisOrdinate (OPTIONAL IfcReal)
   // [7] Scale (OPTIONAL IfcReal)
+  return buildMapConversion(
+    entity.expressId,
+    getReference(entity.attributes[0]) || 0,
+    getReference(entity.attributes[1]) || 0,
+    (slot) => entity.attributes[slot],
+  );
+}
+
+/**
+ * Build one `MapConversion` from its nine numeric values in `TRANSFORM_NUMERIC_SLOTS` order.
+ * Unset mandatory coordinates read as 0 and are listed in `unstated`; explicit 0 axis factors
+ * read as unset and are listed in `zeroFactors`.
+ */
+export function buildMapConversion(
+  id: number,
+  sourceCRS: number,
+  targetCRS: number,
+  readValue: (slot: number, name: string) => unknown,
+): MapConversion {
+  const nums = TRANSFORM_NUMERIC_SLOTS.map(([slot, name]) => getNumber(readValue(slot, name)));
+  const [eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate, scale, factorX, factorY, factorZ] = nums;
+  const unstated = (['eastings', 'northings', 'orthogonalHeight'] as const).filter((_, i) => nums[i] === undefined);
+  const zeroFactors = (['factorX', 'factorY', 'factorZ'] as const).filter((_, i) => nums[i + 6] === 0);
   return {
-    id: entity.expressId,
-    sourceCRS: getReference(entity.attributes[0]) || 0,
-    targetCRS: getReference(entity.attributes[1]) || 0,
-    eastings: getNumber(entity.attributes[2]) || 0,
-    northings: getNumber(entity.attributes[3]) || 0,
-    orthogonalHeight: getNumber(entity.attributes[4]) || 0,
-    xAxisAbscissa: getNumber(entity.attributes[5]),
-    xAxisOrdinate: getNumber(entity.attributes[6]),
-    scale: getNumber(entity.attributes[7]),
-    factorX: getNumber(entity.attributes[8]) || undefined,
-    factorY: getNumber(entity.attributes[9]) || undefined,
-    factorZ: getNumber(entity.attributes[10]) || undefined,
+    id,
+    sourceCRS,
+    targetCRS,
+    eastings: eastings || 0,
+    northings: northings || 0,
+    orthogonalHeight: orthogonalHeight || 0,
+    xAxisAbscissa,
+    xAxisOrdinate,
+    scale,
+    factorX: factorX || undefined,
+    factorY: factorY || undefined,
+    factorZ: factorZ || undefined,
+    ...(unstated.length ? { unstated } : {}),
+    ...(zeroFactors.length ? { zeroFactors } : {}),
   };
 }

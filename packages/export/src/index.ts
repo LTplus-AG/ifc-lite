@@ -14,6 +14,9 @@ export { ParquetExporter, type ParquetExportOptions } from './parquet-exporter.j
 // JSONLDExporter removed — JSON-LD is now produced in Rust (ifc-lite-export).
 // Use GeometryProcessor.exportJsonld(bytes, …).
 export { StepExporter, exportToStep, type StepExportOptions, type StepExportResult, type StepExportProgress } from './step-exporter.js';
+export type { ChangedValue } from './changed-integer-values.js';
+export type { RecordWarning } from './record-warnings.js';
+export { leftOutDetail, type ExportWarningCode, type ExportWarningDetail } from './export-warning-details.js';
 export { isGeorefRefusal } from './step-coordinate-options.js';
 export { mergeWarningLabel } from './merged-bake.js';
 export { isExpressibleMapUnit } from './step-map-unit.js';
@@ -58,6 +61,10 @@ export {
   type EntityConversionKind,
 } from './schema-conversion-loss-report.js';
 export { Ifc5Exporter, type Ifc5ExportOptions, type Ifc5ExportResult } from './ifc5-exporter.js';
+export type { Ifc5ElementRef, Ifc5LeftOutElement } from './ifc5-left-out.js';
+export type { Ifc5LeftOutProperty } from './ifc5-property-units.js';
+export type { Ifc5LeftOutQuantity } from './ifc5-quantities.js';
+export { resolveIfc5Georeference, type Ifc5Georeference, type Ifc5GeoreferenceInput, type Ifc5GeoreferenceLeftOut } from './ifc5-georeference.js';
 export {
   exportIfcxToStep,
   type IfcxToStepOptions,
@@ -152,3 +159,25 @@ export { exportEnergyArtifact } from './energy-artifact.js';
 export { exportRustArtifact } from './rust-artifact.js';
 export { skipStepTrivia } from './step-slot-grammar.js';
 export { frameArgs, literalClosedCleanly, stepArgumentListOpenInBytes, stepRecordFrame } from './step-record-frame.js';
+
+export {
+  USDZ_DEFAULTS,
+  UsdzExportError,
+  type UsdzExportErrorCode,
+  type UsdzUnits,
+  type UsdzUpAxis,
+  type UsdzArchiveEntry,
+  type UsdzArchiveEntryInfo,
+  type UsdzArchiveReport,
+  type UsdzExportOptions,
+  type UsdzExportResult,
+} from './usdz-types.js';
+export { writeUsdzArchive, readUsdzArchive } from './usdz-archive.js';
+export { encodeRgbaToPng, detectImageExtension } from './usdz-png.js';
+export {
+  packageUsdaToUsdz,
+  exportMeshesToUsdz,
+  exportUsdzFromIfc,
+  normalizeUsdzArchiveResources,
+  type UsdzArchiveResourceSource,
+} from './usdz-exporter.js';

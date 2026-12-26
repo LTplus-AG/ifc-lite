@@ -3,28 +3,56 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * ifc-lite convert <file.ifc> --schema IFC4 --out <output.ifc>
+ * ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--crs CRS] [--diameter M] --out <output.ifc>
  *
- * Convert an IFC file between schema versions.
- * Supports: IFC2X3, IFC4, IFC4X3, IFC5
+ * Convert an IFC file between schema versions (IFC2X3, IFC4, IFC4X3, IFC5)
+ * or convert AGS 4 ground investigation data into an IFC4X3 file.
  */
 
 import { guardOutputs, isSameFile } from '../same-file.js';
 import { writeFile } from 'node:fs/promises';
 import { localModelPath, readModelInput } from '../model-input.js';
 import { loadIfcBytes } from '../loader.js';
-import { getFlag, hasFlag, fatal, printJson, positionals } from '../output.js';
+import { getFlag, hasFlag, fatal, printJson, positionals, splitInlineValues } from '../output.js';
 import { validateStepTargetSchema, type ResolvedStepTargetSchema } from '@ifc-lite/data';
 import {
   Ifc5Exporter,
   StepExporter,
   analyzeConversionLoss,
   exportIfcxToStep,
+  type Ifc5GeoreferenceLeftOut,
+  type Ifc5LeftOutElement,
+  type Ifc5LeftOutProperty,
+  type Ifc5LeftOutQuantity,
   type IfcSchemaVersion,
 } from '@ifc-lite/export';
+import {
+  checkAgs4LocalSize,
+  hasAgsExtension,
+  isLocalAgs4File,
+  runAgs4Convert,
+  shouldConvertAsAgs4,
+} from './convert-ags4.js';
+
+/** Why a quantity is not among the IFC5 attributes (#14955). */
+const QUANTITY_REASONS: Record<Ifc5LeftOutQuantity['reason'], string> = {
+  'no-official-name': 'IFC5 has no official name for it',
+  'name-taken': 'another value has the same name',
+  'unknown-unit': 'its unit is not known',
+  'not-writable': 'its name or value cannot be written',
+  grouped: 'it groups other quantities, and IFCX has no form for that',
+  unreadable: 'the model has no readable value for it',
+};
+
+/** Why a property is not among the IFC5 attributes (#14990). */
+const PROPERTY_REASONS: Record<Ifc5LeftOutProperty['reason'], string> = {
+  'unknown-unit': 'its unit is not known',
+  'not-writable': 'its value would lose a unit or a part of it',
+  'other-meaning': 'its official IFC5 name stands for something else',
+};
 
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
-const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema']);
+const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema', '--crs', '--diameter']);
 
 function startsWithJsonObject(bytes: Uint8Array): boolean {
   let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
@@ -39,32 +67,81 @@ function decodeStrictUtf8(bytes: Uint8Array): string {
   return new TextDecoder('utf-8', { fatal: true }).decode(view);
 }
 
-export async function convertCommand(args: string[]): Promise<void> {
+export async function convertCommand(rawArgs: string[]): Promise<void> {
+  const args = splitInlineValues(rawArgs, ['--out', '--schema', '--crs', '--diameter']);
   const [filePath] = positionals(args, CONVERT_VALUE_FLAGS);
-  if (!filePath) fatal('Usage: ifc-lite convert <file.ifc|file.ifcx> --schema IFC4 --out output.ifc');
+  if (!filePath) fatal('Usage: ifc-lite convert <file.ifc|file.ifcx|file.ags> [--schema IFC4X3] [--crs CRS] [--diameter M] --out output.ifc');
 
-  const targetSchema = getFlag(args, '--schema');
-  if (!targetSchema) fatal('--schema is required (IFC2X3, IFC4, IFC4X3, IFC5)');
-  let resolvedTarget: ResolvedStepTargetSchema | undefined;
-  try {
-    resolvedTarget = validateStepTargetSchema(targetSchema);
-  } catch (err) {
-    fatal(`Invalid schema: ${targetSchema}. ${err instanceof Error ? err.message : String(err)}`);
+  const crsFlag = getFlag(args, '--crs');
+  if (hasFlag(args, '--crs') && (crsFlag === undefined || crsFlag.trim() === '' || crsFlag.startsWith('-'))) {
+    fatal('--crs requires a CRS identifier (e.g. --crs EPSG:27700)');
   }
-  if (!resolvedTarget) fatal('--schema is required (IFC2X3, IFC4, IFC4X3, IFC5)');
+  const diameterRaw = getFlag(args, '--diameter');
+  let diameterMeters: number | undefined;
+  if (hasFlag(args, '--diameter')) {
+    const trimmed = diameterRaw?.trim() ?? '';
+    if (trimmed === '' || (trimmed.startsWith('-') && Number.isNaN(Number(trimmed)))) {
+      fatal('--diameter requires a positive number in metres (e.g. --diameter 0.15)');
+    }
+    diameterMeters = Number(trimmed);
+    if (!Number.isFinite(diameterMeters) || diameterMeters <= 0) {
+      fatal(`Invalid --diameter: "${diameterRaw}" (must be a positive finite number in metres)`);
+    }
+  }
+  const noRebase = hasFlag(args, '--no-rebase');
+
+  const local = localModelPath(filePath) !== undefined;
+  const ags4Input = local ? await isLocalAgs4File(filePath) : hasAgsExtension(filePath);
+
+  const hasSchemaFlag = hasFlag(args, '--schema');
+  const targetSchema = getFlag(args, '--schema');
+  let resolvedTarget: ResolvedStepTargetSchema | undefined;
+  if (targetSchema) {
+    try {
+      resolvedTarget = validateStepTargetSchema(targetSchema);
+    } catch (err) {
+      fatal(`Invalid schema: ${targetSchema}. ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else if (!ags4Input) {
+    fatal('--schema is required (IFC2X3, IFC4, IFC4X3, IFC5)');
+  } else if (hasSchemaFlag) {
+    fatal('--schema requires a value (IFC4X3)');
+  }
 
   const outPath = getFlag(args, '--out');
   if (!outPath) fatal('--out is required for convert command');
 
   const jsonOutput = hasFlag(args, '--json');
-  const targetSchemaVersion: IfcSchemaVersion = resolvedTarget.family;
-  const local = localModelPath(filePath) !== undefined;
   // Only IFC5 can be a byte-preserving pass-through. Every other target
   // can reject an alias before reading a potentially large model.
-  if (local && targetSchemaVersion !== 'IFC5') guardOutputs([filePath], { '--out': outPath });
+  if (local && resolvedTarget?.family !== 'IFC5') guardOutputs([filePath], { '--out': outPath });
+  if (local && ags4Input) await checkAgs4LocalSize(filePath);
 
   process.stderr.write(`Loading ${filePath}...\n`);
   const input = await readModelInput(filePath);
+
+  if (shouldConvertAsAgs4(filePath, input.bytes)) {
+    if (resolvedTarget && resolvedTarget.family !== 'IFC4X3') {
+      fatal(`AGS 4 conversion outputs IFC4X3; pass --schema IFC4X3 or omit --schema (got ${resolvedTarget.family}).`);
+    }
+    await runAgs4Convert({
+      bytes: input.bytes,
+      sourceFileName: input.name,
+      outPath,
+      crsName: crsFlag?.trim(),
+      defaultDiameterMeters: diameterMeters,
+      rebaseCoordinates: noRebase ? false : undefined,
+      jsonOutput,
+    });
+    return;
+  }
+
+  if (!resolvedTarget) fatal('--schema is required (IFC2X3, IFC4, IFC4X3, IFC5)');
+  if (crsFlag !== undefined || diameterMeters !== undefined || noRebase) {
+    fatal('--crs, --diameter, and --no-rebase are only supported when converting AGS 4 files.');
+  }
+
+  const targetSchemaVersion: IfcSchemaVersion = resolvedTarget.family;
   const isIfcx = startsWithJsonObject(input.bytes);
   if (local && targetSchemaVersion === 'IFC5' && !isIfcx) guardOutputs([filePath], { '--out': outPath });
 
@@ -137,9 +214,16 @@ export async function convertCommand(args: string[]): Promise<void> {
     } catch (err) {
       fatal(`Cannot convert ${filePath} to IFC5: ${err instanceof Error ? err.message : String(err)}`);
     }
+    const { leftOutElements, groupMembersLeftOut } = result.stats;
     const warnings = [
+      ...(leftOutElements.length ? [openingsWarning(leftOutElements)] : []),
+      ...(groupMembersLeftOut.length ? [groupsWarning(groupMembersLeftOut)] : []),
+      ...result.stats.georeferencingLeftOut.map(georeferencingWarning),
       ...result.stats.unrepresentedPropertySets.map((u) => `Property set "${u.psetName}" on #${u.entityId} has no native IFC5 properties (preserved in STEP provenance).`),
       ...result.stats.propertyCollisions.map((c) => `Property "${c.propertyName}" on #${c.entityId} collided across ${c.psetNames.join(', ')}${c.valueLost ? ' (value overwritten)' : ''}.`),
+      ...result.stats.roundedIntegers.map((r) => `Integer "${r.propertyName}" of ${r.psetName} on #${r.entityId} is beyond 2^53${r.valueLost ? ' and was written rounded' : ': the file has every digit, but a reader that parses JSON numbers as doubles rounds it'}.`),
+      ...result.stats.quantitiesLeftOut.map((q) => `Quantity "${q.quantityName}" of "${q.setName}" on #${q.entityId} is not among the IFC5 attributes: ${QUANTITY_REASONS[q.reason]} (preserved in STEP provenance).`),
+      ...result.stats.propertiesLeftOut.map((p) => `Property "${p.propertyName}" of "${p.setName}" on #${p.entityId} is not among the IFC5 attributes: ${PROPERTY_REASONS[p.reason]} (preserved in STEP provenance).`),
     ];
     const content = Buffer.from(result.content, 'utf-8');
     await writeFile(outPath, content);
@@ -196,6 +280,40 @@ export async function convertCommand(args: string[]): Promise<void> {
     warnings,
     jsonOutput,
   );
+}
+
+/** How many left out elements a warning names; it always gives the full number. */
+const NAMED_ELEMENTS = 10;
+
+const namesOf = (elements: readonly Pick<Ifc5LeftOutElement, 'entityId' | 'name'>[]): string =>
+  elements.slice(0, NAMED_ELEMENTS).map(({ entityId, name }) => (name ? `"${name}" (#${entityId})` : `#${entityId}`)).join(', ')
+  + (elements.length > NAMED_ELEMENTS ? ` and ${elements.length - NAMED_ELEMENTS} more` : '');
+
+function groupsWarning(groups: Parameters<typeof namesOf>[0]): string {
+  return `IFCX cannot state what belongs to a group that is no system (preserved in STEP provenance), so ${groups.length} `
+    + `${groups.length === 1 ? 'group has' : 'groups have'} no members in the file: ${namesOf(groups)}.`;
+}
+
+const GEOREFERENCING_REASONS: Record<Exclude<Ifc5GeoreferenceLeftOut['reason'], 'notCarried'>, (named: string, value: string) => string> = {
+  epsgCode: (_, value) => `the name of the coordinate reference system has to hold one EPSG code and is ${JSON.stringify(value)}`,
+  geographic: (_, value) => `IFCX holds no coordinates in degrees, and ${JSON.stringify(value)} is a geographic system`,
+  mapUnit: (_, value) => `the map unit${value && ` ${JSON.stringify(value)}`} cannot be converted to metres`,
+  incomplete: (named) => `the file does not state ${named}`,
+  invalid: (named) => `IFCX does not allow the value of ${named}`,
+  factors: (named) => `IFCX has one scale, and ${named} differ`,
+  recordEdits: () => 'its records were edited',
+};
+
+function georeferencingWarning({ reason, attributes, value = '' }: Ifc5GeoreferenceLeftOut): string {
+  const named = attributes.join(', ');
+  return reason === 'notCarried' ? `IFCX has no place for ${named} of the coordinate reference system (preserved in STEP provenance).`
+    : `The georeferencing is not written (preserved in STEP provenance): ${GEOREFERENCING_REASONS[reason](named, value)}.`;
+}
+
+/** A conversion of a whole model leaves out openings only (see `Ifc5LeftOutElement`). */
+function openingsWarning(openings: readonly Ifc5LeftOutElement[]): string {
+  return `${openings.length} ${openings.length === 1 ? 'opening is' : 'openings are'} not written as ${openings.length === 1 ? 'an element of its own' : 'elements of their own'}`
+    + ` (preserved in STEP provenance): ${namesOf(openings)}.`;
 }
 
 function emitResult(

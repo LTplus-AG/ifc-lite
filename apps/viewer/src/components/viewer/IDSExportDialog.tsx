@@ -15,6 +15,7 @@
  */
 
 import { useState, useCallback } from 'react';
+import { shownRefusal, type Refusal } from '@/lib/refusal';
 import { FileBox, Camera, Focus, Upload } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
@@ -60,7 +61,8 @@ export interface IDSExportProgress {
   phase: 'building' | 'snapshots' | 'writing' | 'done';
   current: number;
   total: number;
-  message: string;
+  /** Shown in the language at that moment, not the one the export started in. */
+  message: Refusal;
 }
 
 interface IDSExportDialogProps {
@@ -255,7 +257,7 @@ export function IDSExportDialog({
           {progress && (
             <div className="space-y-2 pt-2 border-t">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">{progress.message}</span>
+                <span className="text-muted-foreground">{shownRefusal(progress.message, t)}</span>
                 <span className="font-mono text-xs">{progress.current}/{progress.total}</span>
               </div>
               <Progress value={progressPercent} className="h-2" />

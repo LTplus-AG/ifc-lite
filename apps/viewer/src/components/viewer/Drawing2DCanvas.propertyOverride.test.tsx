@@ -215,11 +215,11 @@ function renderCanvas(overrideEngine: GraphicOverrideEngine, drawing = EMPTY_DRA
 
 describe('Drawing2DCanvas live-canvas property overrides (#3523 gap: the export half only)', () => {
   beforeEach(async () => {
-    useViewerStore.getState().setIfcDataStore(await parseFixture());
+    useViewerStore.getState().setIfcDataStore(null, await parseFixture());
   });
 
   afterEach(() => {
-    useViewerStore.getState().setIfcDataStore(null);
+    useViewerStore.getState().setIfcDataStore(null, null);
     for (const { root, container } of mounted.splice(0)) {
       act(() => root.unmount());
       container.remove();
@@ -314,7 +314,7 @@ describe('Drawing2DCanvas live-canvas property overrides (#3523 gap: the export 
   });
 
   it('merges two property sets that share a name instead of letting the second erase the first', async () => {
-    useViewerStore.getState().setIfcDataStore(await parseModel(MODEL_DUPLICATE_PSET_NAMES));
+    useViewerStore.getState().setIfcDataStore(null, await parseModel(MODEL_DUPLICATE_PSET_NAMES));
 
     // Both halves of the merge are asserted at once: `LoadBearing` lives only
     // on the FIRST `Pset_WallCommon` and `Reference` only on the SECOND, so
@@ -364,7 +364,7 @@ describe('Drawing2DCanvas live-canvas property overrides (#3523 gap: the export 
         return Reflect.get(target, prop, receiver);
       },
     });
-    useViewerStore.getState().setIfcDataStore(proxiedStore);
+    useViewerStore.getState().setIfcDataStore(null, proxiedStore);
 
     const stub = installCanvasStub();
     const container = document.createElement('div');
@@ -405,7 +405,7 @@ describe('Drawing2DCanvas live-canvas property overrides (#3523 gap: the export 
       act(() => root.unmount());
       container.remove();
       stub.restore();
-      useViewerStore.getState().setIfcDataStore(null);
+      useViewerStore.getState().setIfcDataStore(null, null);
     }
   });
 });

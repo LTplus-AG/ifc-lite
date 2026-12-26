@@ -24,7 +24,8 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import { APPROXIMATE_HEIGHTS } from './site-context-model';
 import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from './site-context-snapshot';
 import { clearWorldwideContextPlanCache, type WorldwideContextPlanResult } from './worldwide-context-plan';
-import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY, loadWorldwideContext } from './worldwide-context-load';
+import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-snapshot';
+import { loadWorldwideContext } from './worldwide-context-load';
 import { WorldwideContextSection } from '@/components/viewer/site-context/WorldwideContextSection';
 
 const initialState = useViewerStore.getState();
@@ -288,6 +289,7 @@ test('loadWorldwideContext preserves terrain, previously valid buildings layer, 
     crs: 'EPSG:2154',
     projectedCenter: [653210, 6862010],
     bounds: [2.36, 48.85, 2.37, 48.86],
+    area: { cell: [2.36, 48.85, 2.37, 48.86], radius: 100, projected: {} },
     verticalCrs: null,
     placementKey: `${anchor.id}:EPSG:2154:none`,
     layers: [{ kind: 'buildings', dataset: footprintDataset, bounds: [2.36, 48.85, 2.37, 48.86], approximatePreview: true }],
@@ -351,6 +353,7 @@ test('a failed preferred source stays reported when its footprint fallback comes
     crs: 'EPSG:2154',
     projectedCenter: [653210, 6862010],
     bounds,
+    area: { cell: bounds, radius: 100, projected: {} },
     verticalCrs: null,
     placementKey: captureSiteContextAnchorInputs(anchor.id).placement,
     layers: [{ ...footprints, fallback: footprints }],

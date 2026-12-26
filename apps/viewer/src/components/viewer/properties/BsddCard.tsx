@@ -27,6 +27,7 @@ import {
 } from '@/services/bsdd';
 import { toPropertyValueType, defaultValue } from './bsddInlineValue.js';
 import { BsddPropertySet } from './BsddPropertySet.js';
+import { memberKey } from './memberKey.js';
 import { localeCount, useTranslation } from '@/i18n';
 
 /** Returns true when the property set name denotes a quantity set */
@@ -62,11 +63,11 @@ export interface BsddCardProps {
   entityId: number;
   /** Names of property sets already present on the entity */
   existingPsets: string[];
-  /** Names of properties already present on the entity (flat list: "PsetName:PropName") */
+  /** Names of properties already present on the entity (by `memberKey`) */
   existingProps: Set<string>;
   /** Names of quantity sets already present on the entity */
   existingQsets?: string[];
-  /** Names of quantities already present (flat list: "QsetName:QuantName") */
+  /** Names of quantities already present (by `memberKey`) */
   existingQuants?: Set<string>;
   /** Names of entity-level attributes that already have values */
   existingAttributes?: Set<string>;
@@ -215,7 +216,7 @@ export function BsddCard({
       }
 
       bumpMutationVersion();
-      setAddedKeys((prev) => new Set(prev).add(`${psetName}:${prop.name}`));
+      setAddedKeys((prev) => new Set(prev).add(memberKey(psetName, prop.name)));
 
       // Stay in the bSDD card — the user may want to add more (issue #1107).
       // Don't yank them to the Properties tab or flip edit mode here. Instead
@@ -246,11 +247,11 @@ export function BsddCard({
       // Determine which "existing" set to check against
       const existingSet = isAttrGroup ? existingAttributes : existingProps;
 
-      // For attributes, key is just the name; for props, key is "PsetName:PropName"
+      // For attributes, key is just the name; for props, key is `memberKey`
       const toAdd = props.filter(
         (p) => {
-          const key = isAttrGroup ? p.name : `${psetName}:${p.name}`;
-          const addedKey = `${psetName}:${p.name}`;
+          const key = isAttrGroup ? p.name : memberKey(psetName, p.name);
+          const addedKey = memberKey(psetName, p.name);
           return !existingSet.has(key) && !addedKeys.has(addedKey);
         },
       );
@@ -270,7 +271,7 @@ export function BsddCard({
       bumpMutationVersion();
       setAddedKeys((prev) => {
         const next = new Set(prev);
-        for (const p of toAdd) next.add(`${psetName}:${p.name}`);
+        for (const p of toAdd) next.add(memberKey(psetName, p.name));
         return next;
       });
 

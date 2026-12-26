@@ -29,5 +29,9 @@
 // large files checks this revision in its manifest.
 // 8: the changes listed in #14534: openings, cuts, extrusions, curved faces and mesh cleanup.
 // 9: the geometry changes that landed after #14534.
+// 10: the geometry changes that landed after #14729, such as #14476 (the union of boxes a narrow gap apart).
+// 11: the geometry and 2D symbol changes that landed after #15030, including #14478 (#14443),
+// #15050 (#14579), #15114 (#14861), #15144, #15160 (#14808), #15070 (#14569), #15168 (#14982),
+// and the geometry batch queued immediately ahead of this raise (#15097, #15154, #15156, #15190, #15149).
 // A change to the meshes that lands after the newest number here needs the next one.
-export const GEOMETRY_OUTPUT_REVISION = 9;
+export const GEOMETRY_OUTPUT_REVISION = 11;

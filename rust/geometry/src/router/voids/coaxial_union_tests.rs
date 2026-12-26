@@ -543,7 +543,8 @@ fn accept_cut_reads_before_and_after_about_one_point_on_an_open_far_host_4632() 
 
     let run = |max_removed: f64| {
         let mut result = host.clone();
-        accept_cut(&mut result, cut.clone(), max_removed)
+        let tri_before = result.triangle_count();
+        accept_cut(&mut result, cut.clone(), tri_before, max_removed)
     };
     assert!(run(rod_volume * (1.0 + 1e-6)), "a bound just above the rod's volume admits the cut");
     assert!(!run(rod_volume * (1.0 - 1e-3)), "a bound just below the rod's volume refuses it");
@@ -777,7 +778,8 @@ fn cut_cluster(host: &Mesh, cands: &[UnionCand]) -> (Mesh, Vec<bool>, bool, Clip
     let clipper = ClippingProcessor::new();
     let (mut result, mut consumed, mut mutated) = (host.clone(), vec![false; cands.len()], false);
     let members: Vec<usize> = (0..cands.len()).collect();
-    execution.cut_overlapping_cluster(&mut result, cands, &members, &mut consumed, &mut mutated, &clipper);
+    let tri_before = result.triangle_count();
+    execution.cut_overlapping_cluster(&mut result, cands, &members, &mut consumed, &mut mutated, tri_before, &clipper);
     (result, consumed, mutated, clipper)
 }
 

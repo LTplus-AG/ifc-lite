@@ -12,12 +12,15 @@ import type { FederatedModel, PreAlignmentSnapshot } from '@/store';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import type { LandXmlTinDocument } from './landXmlSemantics';
-import { alignGeometryToReference, alignmentReferenceRecord, extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from './federationAlign';
-import { capturePreAlignment } from './federationRealign';
+import { alignGeometryToReference, alignmentReferenceRecord, extractModelSpatialPlacement, type ModelSpatialPlacement } from './federationAlign';
+import { capturePreAlignment, restorePreAlignment } from './federationRealign';
+import { sameFrame, standingReference } from './realignReference';
+import { InstanceAlignmentPass, type ModelInstanceAlignment } from '@/lib/geo/instance-alignment';
 import { applyLandXmlRenderedLineUpdates, buildLandXmlRenderedLineUpdates } from './landXmlSpatialLines';
 import type { FederatedLandXmlStreamingFinalization } from './federatedLandXmlStreaming';
 import { unknownVerticalPolicy, type LandXmlGeorefAssumption, type LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions';
 import { landXmlAssumptionsApplied } from './sourceSpatialReference';
+import { loadPhase } from '@/lib/file-opening-text';
 
 export interface FederatedSpatialFinalizeResult {
   preAlignment?: PreAlignmentSnapshot;
@@ -25,6 +28,12 @@ export interface FederatedSpatialFinalizeResult {
   federationAlignmentStatus: FederatedModel['federationAlignmentStatus'];
   /** The anchor placement the geometry was re-baked into; see `FederatedModel.alignmentReference`. */
   alignmentReference?: ModelSpatialPlacement;
+  /** The model's own georeference it was re-baked with; see `FederatedModel.alignmentSource`. */
+  alignmentSource?: ModelSpatialReference;
+  /** For a georeferenced model: the reference it was aligned to, or null when there was none. */
+  alignedTo?: ModelSpatialPlacement | null;
+  /** Where that placement puts the model's instanced parts; see `FederatedModel.instanceAlignment`. */
+  instanceAlignment?: ModelInstanceAlignment;
   /** LandXML only, and only when non-empty: the assumptions the placement actually rests on. */
   landXmlAssumptionsApplied?: readonly LandXmlGeorefAssumption[];
 }
@@ -34,12 +43,12 @@ function appliedPatch(applied: readonly LandXmlGeorefAssumption[] | undefined): 
   return applied && applied.length > 0 ? { landXmlAssumptionsApplied: applied } : {};
 }
 
-/** The reference a `same-crs` or `reprojected` alignment re-baked the geometry into (#9229). */
-function alignmentReferencePatch(
-  status: FederatedModel['federationAlignmentStatus'], reference: ModelSpatialPlacement | null,
-): Pick<FederatedSpatialFinalizeResult, 'alignmentReference'> {
-  return reference && (status === 'same-crs' || status === 'reprojected')
-    ? { alignmentReference: alignmentReferenceRecord(reference) } : {};
+/** What a `same-crs` or `reprojected` alignment re-baked the geometry from (#14950) and into (#9229). */
+function alignmentRecordPatch(
+  status: FederatedModel['federationAlignmentStatus'], source: ModelSpatialPlacement | null | undefined, reference: ModelSpatialPlacement | null | undefined,
+): Pick<FederatedSpatialFinalizeResult, 'alignmentReference' | 'alignmentSource'> {
+  return source && reference && (status === 'same-crs' || status === 'reprojected')
+    ? { alignmentReference: alignmentReferenceRecord(reference), alignmentSource: source.spatialReference } : {};
 }
 
 /** Keep the index-aligned restore baseline in lock-step with reframe clipping. */
@@ -121,6 +130,8 @@ function reportFederationAlignmentOutcome(
 export async function finalizeFederatedSpatialPlacement(options: {
   dataStore: IfcDataStore;
   geometry: GeometryResult;
+  /** The model's GPU-instancing shards, read and never changed: they are also what the cache stores. */
+  instancedShards?: readonly ArrayBuffer[];
   modelId: string;
   fileName: string;
   spatialReference?: ModelSpatialReference;
@@ -169,59 +180,71 @@ export async function finalizeFederatedSpatialPlacement(options: {
     const status = options.federatedLandXmlStreamingPlan.federationAlignmentStatus;
     return {
       preAlignment: options.federatedLandXmlStreamingPlan.preAlignment,
-      federationAlignmentStatus: status,
-      ...alignmentReferencePatch(status, reference),
+      federationAlignmentStatus: status, ...(source ? { alignedTo: reference } : {}),
+      ...alignmentRecordPatch(status, source, reference),
       ...appliedPatch(applied),
     };
   }
-  const reference = findReferenceSpatialModel()?.placement ?? null;
-  const mutation = useViewerStore.getState().georefMutations.get(options.modelId);
-  const parsed = options.spatialReference
-    ? { spatialReference: options.spatialReference, coordinateInfo: options.geometry.coordinateInfo }
-    : extractModelSpatialPlacement(options.dataStore, options.geometry.coordinateInfo, mutation);
-  let preAlignment: PreAlignmentSnapshot | undefined;
-  let federationAlignmentStatus: FederatedModel['federationAlignmentStatus'] = 'none';
   const assumeIfcSharedVertical = useViewerStore.getState().ifcSharedVerticalDatum;
-  const unknownVertical = options.landXmlDocument ? unknownVerticalPolicy(options.landXmlAssumptions)
-    : parsed && reference ? ifcUnknownVerticalPolicy(parsed.spatialReference, reference.spatialReference, assumeIfcSharedVertical) : 'refuse';
-  if (reference && parsed) {
-    options.setProgress({ phase: 'Aligning georeferenced model', percent: 90 });
-    preAlignment = capturePreAlignment(options.geometry);
+  // Loaded first, so that nothing below waits once the reference is known to stand.
+  const { reframeLandXmlGeometry } = options.postAlignmentReframe && options.landXmlDocument
+    ? await import('./landXmlLoad.js') : { reframeLandXmlGeometry: null };
+  let captured: PreAlignmentSnapshot | undefined;
+  /** Align the geometry as it was loaded to `reference`. Null when the load was superseded meanwhile. */
+  const alignTo = async (reference: ModelSpatialPlacement | null) => {
+    const mutation = useViewerStore.getState().georefMutations.get(options.modelId);
+    const parsed = options.spatialReference
+      ? { spatialReference: options.spatialReference, coordinateInfo: options.geometry.coordinateInfo }
+      : extractModelSpatialPlacement(options.dataStore, options.geometry.coordinateInfo, mutation);
+    const unknownVertical = options.landXmlDocument ? unknownVerticalPolicy(options.landXmlAssumptions)
+      : parsed && reference ? ifcUnknownVerticalPolicy(parsed.spatialReference, reference.spatialReference, assumeIfcSharedVertical) : 'refuse';
+    if (!reference || !parsed) return { reference, parsed, unknownVertical, status: parsed ? 'anchor' as const : 'none' as const };
+    options.setProgress({ ...loadPhase('aligning'), percent: 90 });
+    // Before anything is moved. A reference that changes during the load is noticed below, like one that changes during a download.
+    const { measureShardBytes } = await import('@/lib/geo/instance-measure');
+    captured ??= capturePreAlignment(options.geometry);
+    const { instancedShards = [] } = options;
+    const instances = new InstanceAlignmentPass((map) => measureShardBytes(instancedShards, map));
     const status = await alignGeometryToReference(options.geometry, parsed, reference, {
       allowEmptyGeometry: hasLandXmlSpatialRecords(options.landXmlDocument),
       unknownVertical,
+      instances,
     });
     if (!options.isCurrent()) return null;
-    federationAlignmentStatus = status;
+    const renderedLines = options.landXmlDocument && (status === 'same-crs' || status === 'reprojected' || status === 'identity')
+      ? await buildLandXmlRenderedLineUpdates(
+        options.landXmlDocument,
+        parsed.spatialReference, reference.spatialReference, reference.coordinateInfo, unknownVertical,
+      ) : undefined;
+    return options.isCurrent() ? { reference, parsed, unknownVertical, status, renderedLines, instanceAlignment: instances.record(status) } : null;
+  };
+  let aligned = await alignTo(standingReference());
+  // The other models may have been aligned to another reference while this one waited for a map projection (#14950).
+  while (aligned && !sameFrame(aligned.reference, standingReference())) {
+    if (captured) restorePreAlignment(options.geometry, captured);
+    aligned = await alignTo(standingReference());
+  }
+  if (!aligned) return null;
+  const { reference, parsed, unknownVertical, status: federationAlignmentStatus, renderedLines, instanceAlignment } = aligned;
+  let preAlignment = reference && parsed ? captured : undefined;
+  if (reference && parsed) {
     // An identity spatial transform leaves vertices untouched, but the model
     // has nevertheless entered the reference frame. Commit that frame before
     // the LandXML render-frame pass below: reframing from the old source RTC
     // would translate an already destination-relative mesh a second time.
-    if (status === 'identity' && reference.coordinateInfo) {
+    if (federationAlignmentStatus === 'identity' && reference.coordinateInfo) {
       adoptIdentityFrame(options.geometry, reference.coordinateInfo);
     }
-    if (options.landXmlDocument && (status === 'same-crs' || status === 'reprojected' || status === 'identity')) {
-      const renderedLines = await buildLandXmlRenderedLineUpdates(
-        options.landXmlDocument,
-        parsed.spatialReference, reference.spatialReference, reference.coordinateInfo, unknownVertical,
-      );
-      if (!options.isCurrent()) return null;
-      applyLandXmlRenderedLineUpdates(renderedLines);
-    }
-    reportFederationAlignmentOutcome(status, options.fileName, parsed, reference, unknownVertical,
-      status === 'failed' && !options.landXmlDocument
+    if (renderedLines) applyLandXmlRenderedLineUpdates(renderedLines);
+    reportFederationAlignmentOutcome(federationAlignmentStatus, options.fileName, parsed, reference, unknownVertical,
+      federationAlignmentStatus === 'failed' && !options.landXmlDocument
         ? ifcVerticalAssumptionHint(parsed.spatialReference, reference.spatialReference, assumeIfcSharedVertical) : '');
-  } else if (parsed) {
-    federationAlignmentStatus = 'anchor';
   }
-  if (options.postAlignmentReframe && options.landXmlDocument) {
+  if (reframeLandXmlGeometry && options.landXmlDocument) {
     // Unknown-CRS sources cannot participate in geographic alignment, but an
     // already-published render frame still has to be shared so absolute survey
     // coordinates retain their separation without exceeding the GPU frame.
     // This is a render-origin operation only: it never claims CRS equivalence.
-    // Load the reframer first so the frame below is read after the await.
-    const { reframeLandXmlGeometry } = await import('./landXmlLoad.js');
-    if (!options.isCurrent()) return null;
     const renderFrame = reference?.coordinateInfo
       ?? sharedRenderFrame(useViewerStore.getState().models.values());
     if (renderFrame) {
@@ -244,6 +267,6 @@ export async function finalizeFederatedSpatialPlacement(options: {
   const ifcSharedVerticalDatumAssumed = parsed && reference && !options.landXmlDocument
     ? ifcSharedVerticalDatumApplied(parsed.spatialReference, reference.spatialReference, federationAlignmentStatus, assumeIfcSharedVertical)
     : undefined;
-  return { preAlignment, federationAlignmentStatus, ifcSharedVerticalDatumAssumed,
-    ...alignmentReferencePatch(federationAlignmentStatus, reference), ...appliedPatch(applied) };
+  return { preAlignment, federationAlignmentStatus, ifcSharedVerticalDatumAssumed, ...(parsed ? { alignedTo: reference } : {}),
+    ...alignmentRecordPatch(federationAlignmentStatus, parsed, reference), ...(instanceAlignment ? { instanceAlignment } : {}), ...appliedPatch(applied) };
 }

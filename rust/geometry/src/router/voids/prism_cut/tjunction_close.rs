@@ -11,8 +11,8 @@
 //! the small stored coordinates, left unmerged, plus T-junctions along the
 //! seam. This pass re-welds at the world quantum, then splits each open edge
 //! at the open-edge endpoints that lie on it, which makes the two subdivisions
-//! agree. For a world-frame material interface (#11604), keep the original
-//! positions and require balanced edges at f32 precision and on the 1 mm grid.
+//! agree. For a material interface (#11604), keep the original positions and
+//! require balanced edges at f32 precision and on the 1 mm grid.
 
 use super::super::frame_snap::closed_and_consistently_wound;
 use super::super::geom::mesh_signed_volume;
@@ -28,7 +28,9 @@ pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     if host.origin == [0.0; 3] {
         return close_material_seams(cut, host);
     }
-    close_welded_seams(cut, host)
+    // The welded pass wants each edge used once each way. Two layers that share
+    // an interface never pass that, whichever frame they are stored in (#14569).
+    close_welded_seams(cut, host).or_else(|| close_material_seams(cut, host))
 }
 
 fn close_welded_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
@@ -69,6 +71,91 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     conflicts(&finished)?.is_empty().then_some(finished)
 }
 
+#[inline]
+fn vertex_pos(cut: &Mesh, i: u32) -> [f64; 3] {
+    let b = i as usize * 3;
+    [cut.positions[b] as f64, cut.positions[b + 1] as f64, cut.positions[b + 2] as f64]
+}
+
+/// The lattice cell of vertex `i` (`vertex_pos` is the exact f32 widening).
+#[inline]
+fn vertex_key(cut: &Mesh, lattice: VertexKey, i: u32) -> Key3 {
+    let b = i as usize * 3;
+    lattice.point([cut.positions[b], cut.positions[b + 1], cut.positions[b + 2]]).unwrap_or_default()
+}
+
+/// Candidate split points on open edge `(a, b)`, ordered along `a -> b`.
+fn edge_split_hits(
+    cut: &Mesh,
+    a: u32,
+    b: u32,
+    candidates: &[u32],
+    tol: f64,
+    end_tol: f64,
+    lattice: VertexKey,
+) -> Vec<(f64, u32)> {
+    let (pa, pb) = (vertex_pos(cut, a), vertex_pos(cut, b));
+    let (ka, kb) = (vertex_key(cut, lattice, a), vertex_key(cut, lattice, b));
+    let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    let len = len2.sqrt();
+    let mut hits: Vec<(f64, u32)> = Vec::new();
+    for &q in candidates {
+        let pq = vertex_pos(cut, q);
+        let kq = vertex_key(cut, lattice, q);
+        if kq == ka || kq == kb {
+            continue;
+        }
+        let aq = [pq[0] - pa[0], pq[1] - pa[1], pq[2] - pa[2]];
+        let s = (aq[0] * ab[0] + aq[1] * ab[1] + aq[2] * ab[2]) / len2;
+        if s * len <= end_tol || (1.0 - s) * len <= end_tol {
+            continue;
+        }
+        let off = [pa[0] + s * ab[0] - pq[0], pa[1] + s * ab[1] - pq[1], pa[2] + s * ab[2] - pq[2]];
+        if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > tol * tol {
+            continue;
+        }
+        hits.push((s, q));
+    }
+    // Deterministic: by position along the edge, then by index.
+    hits.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+    hits.dedup_by(|x, y| vertex_key(cut, lattice, x.1) == vertex_key(cut, lattice, y.1));
+    hits
+}
+
+/// A point within the distance tolerance can still turn a sliver inside out.
+/// Every subdivision must face forward.
+fn subdivision_faces_forward(
+    cut: &Mesh,
+    a: u32,
+    b: u32,
+    apex_idx: u32,
+    hits: &[(f64, u32)],
+) -> bool {
+    use crate::math::v3::{cross, dot, sub};
+    let (pa, pb, apex) = (vertex_pos(cut, a), vertex_pos(cut, b), vertex_pos(cut, apex_idx));
+    let face = cross(sub(pa, apex), sub(pb, apex));
+    let mut prev = pa;
+    for next in hits.iter().map(|&(_, q)| vertex_pos(cut, q)).chain([pb]) {
+        if dot(cross(sub(prev, apex), sub(next, apex)), face) <= 0.0 {
+            return false;
+        }
+        prev = next;
+    }
+    true
+}
+
+fn append_split_attributes(closed: &mut Mesh, cut: &Mesh, attributes: Vec<(u32, u32, u32, f64)>) {
+    let normal = |i: u32| [0, 1, 2].map(|k| f64::from(cut.normals[3 * i as usize + k]));
+    for (q, a, b, fraction) in attributes {
+        let (na, nb) = (normal(a), normal(b));
+        let mixed = [0, 1, 2].map(|k| na[k] + fraction * (nb[k] - na[k]));
+        let n = crate::math::v3::normalize(mixed, crate::math::tol::DIRECTION_MIN_LEN).unwrap_or(na);
+        closed.positions.extend_from_slice(&cut.positions[3 * q as usize..3 * q as usize + 3]);
+        closed.normals.extend(n.map(|v| v as f32));
+    }
+}
+
 /// Split open edges at existing endpoints within `tol`. After a weld, ignore
 /// its endpoint band; on the exact keys even a very short sub-edge is real.
 /// Callers certify the resulting boundary in its original frame.
@@ -81,22 +168,13 @@ fn close_t_junctions(
     let exact = lattice == VertexKey::BitsZeroFolded;
     let end_tol = if exact { 0.0 } else { tol };
     let vc = cut.positions.len() / 3;
-    let pos = |i: u32| -> [f64; 3] {
-        let b = i as usize * 3;
-        [cut.positions[b] as f64, cut.positions[b + 1] as f64, cut.positions[b + 2] as f64]
-    };
-    // The lattice cell of vertex `i` (`pos` is the exact f32 widening).
-    let key = |i: u32| -> Key3 {
-        let b = i as usize * 3;
-        lattice.point([cut.positions[b], cut.positions[b + 1], cut.positions[b + 2]]).unwrap_or_default()
-    };
     if cut.indices.iter().any(|&i| i as usize >= vc) {
         return None;
     }
     // Only a zero-length edge is skipped; its triangle's other edges still count.
     let ledger = EdgeLedger::build(cut, lattice, Degenerate::SkipEdge);
     let open = |a: u32, b: u32| {
-        let (ka, kb) = (key(a), key(b));
+        let (ka, kb) = (vertex_key(cut, lattice, a), vertex_key(cut, lattice, b));
         ka != kb && ledger.net(ka, kb) != 0
     };
     // Candidate split points: every endpoint of an open edge, in index order.
@@ -114,10 +192,12 @@ fn close_t_junctions(
     candidates.sort_unstable();
     candidates.dedup();
 
+    let restored_set = cut.restored_index_set();
+    let mut new_restored = Vec::new();
     let mut indices = Vec::with_capacity(cut.indices.len() + 16);
     let mut changed = false;
     let mut attributes = Vec::new();
-    for t in cut.indices.chunks_exact(3) {
+    for (tri_idx, t) in cut.indices.chunks_exact(3).enumerate() {
         let mut ring: Vec<u32> = Vec::with_capacity(6);
         let mut split_edges = [false; 3];
         for (e, (a, b)) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].into_iter().enumerate() {
@@ -125,46 +205,10 @@ fn close_t_junctions(
             if !open(a, b) {
                 continue;
             }
-            let (pa, pb) = (pos(a), pos(b));
-            let (ka, kb) = (key(a), key(b));
-            let ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-            let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-            let len = len2.sqrt();
-            let mut hits: Vec<(f64, u32)> = Vec::new();
-            for &q in &candidates {
-                let pq = pos(q);
-                let kq = key(q);
-                if kq == ka || kq == kb {
-                    continue;
-                }
-                let aq = [pq[0] - pa[0], pq[1] - pa[1], pq[2] - pa[2]];
-                let s = (aq[0] * ab[0] + aq[1] * ab[1] + aq[2] * ab[2]) / len2;
-                if s * len <= end_tol || (1.0 - s) * len <= end_tol {
-                    continue;
-                }
-                let off = [pa[0] + s * ab[0] - pq[0], pa[1] + s * ab[1] - pq[1], pa[2] + s * ab[2] - pq[2]];
-                if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > tol * tol {
-                    continue;
-                }
-                hits.push((s, q));
-            }
-            // Deterministic: by position along the edge, then by index.
-            hits.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-            hits.dedup_by(|x, y| key(x.1) == key(y.1));
+            let hits = edge_split_hits(cut, a, b, &candidates, tol, end_tol, lattice);
             if !hits.is_empty() {
-                if exact {
-                    // A point within the distance tolerance can still turn a
-                    // sliver inside out. Every subdivision must face forward.
-                    use crate::math::v3::{cross, dot, sub};
-                    let apex = pos(t[(e + 2) % 3]);
-                    let face = cross(sub(pa, apex), sub(pb, apex));
-                    let mut prev = pa;
-                    for next in hits.iter().map(|&(_, q)| pos(q)).chain([pb]) {
-                        if dot(cross(sub(prev, apex), sub(next, apex)), face) <= 0.0 {
-                            return None;
-                        }
-                        prev = next;
-                    }
+                if exact && !subdivision_faces_forward(cut, a, b, t[(e + 2) % 3], &hits) {
+                    return None;
                 }
                 split_edges[e] = true;
                 for (fraction, q) in hits {
@@ -180,6 +224,11 @@ fn close_t_junctions(
             }
         }
         if !split_edges.contains(&true) {
+            if let Some(ref set) = restored_set {
+                if set.contains(&(tri_idx as u32)) {
+                    new_restored.push((indices.len() / 3) as u32);
+                }
+            }
             indices.extend_from_slice(t);
             continue;
         }
@@ -193,6 +242,11 @@ fn close_t_junctions(
         for k in 1..n - 1 {
             indices.extend_from_slice(&[ring[apex], ring[(apex + k) % n], ring[(apex + k + 1) % n]]);
         }
+        if let Some(ref set) = restored_set {
+            if set.contains(&(tri_idx as u32)) {
+                new_restored.extend((start / 3) as u32..(indices.len() / 3) as u32);
+            }
+        }
         if let Some(fans) = &mut fans {
             fans.push(start..indices.len());
         }
@@ -202,15 +256,11 @@ fn close_t_junctions(
         return None;
     }
     let mut closed = cut.clone();
-    for (q, a, b, fraction) in attributes {
-        let normal = |i: u32| [0, 1, 2].map(|k| f64::from(cut.normals[3 * i as usize + k]));
-        let (na, nb) = (normal(a), normal(b));
-        let mixed = [0, 1, 2].map(|k| na[k] + fraction * (nb[k] - na[k]));
-        let n = crate::math::v3::normalize(mixed, crate::math::tol::DIRECTION_MIN_LEN).unwrap_or(na);
-        closed.positions.extend_from_slice(&cut.positions[3 * q as usize..3 * q as usize + 3]);
-        closed.normals.extend(n.map(|v| v as f32));
-    }
+    append_split_attributes(&mut closed, cut, attributes);
     closed.indices = indices;
+    if restored_set.is_some() {
+        closed.restored_needles = new_restored;
+    }
     // Per-triangle plane tags no longer line up with the new index buffer.
     closed.plane_tags = None;
     Some(closed)
@@ -252,5 +302,18 @@ mod tests {
         let mut cut = t_junction_tetrahedron(0.0);
         cut.indices.truncate(cut.indices.len() - 3);
         assert!(close_welded_seams(&cut, &cut).is_none(), "a hole is not a seam");
+    }
+
+    #[test]
+    fn t_junction_split_remaps_restored_needles() {
+        let mut cut = t_junction_tetrahedron(0.0);
+        cut.restored_needles = vec![4];
+        let closed = close_welded_seams(&cut, &cut).expect("the seam closes");
+        assert_eq!(closed.restored_needles, vec![5], "splitting face 0 shifts face 4 to 5");
+
+        let mut cut_split = t_junction_tetrahedron(0.0);
+        cut_split.restored_needles = vec![0, 4];
+        let closed_split = close_welded_seams(&cut_split, &cut_split).expect("the seam closes");
+        assert_eq!(closed_split.restored_needles, vec![0, 1, 5], "split face fans to [0, 1] and shifts 4 -> 5");
     }
 }

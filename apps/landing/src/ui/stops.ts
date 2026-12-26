@@ -74,11 +74,12 @@ class Sheet {
 
   frame(t: number): void {
     this.holdStill();
+    this.section.classList.add('near');
     this.section.classList.toggle('here', Math.abs(t) < PLATEAU);
   }
 
   leave(): void {
-    this.section.classList.remove('here');
+    this.section.classList.remove('here', 'near');
   }
 
   /** The sticky child would slide off with its section as it leaves. This takes that slide out again. */
@@ -168,6 +169,6 @@ export class Sheets {
     here.frame(state.t);
     // Every rendered picture and the mesh view are dark enough behind the headline for white, scripts/headline.mjs
     // measures it. A drawing is on paper. So the ink is known before any picture is.
-    document.documentElement.dataset.ink = state.mode === 'drawing' ? 'dark' : 'light';
+    document.documentElement.dataset.ink = state.shown === 'drawing' ? 'dark' : 'light';
   }
 }

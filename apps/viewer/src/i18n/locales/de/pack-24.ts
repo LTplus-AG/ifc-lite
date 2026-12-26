@@ -103,8 +103,8 @@ export const pack24De = {
   'layersPanel.merge.toastLoadedRef': 'Ref „{ref}“ geladen ({count} Ebenen).',
   'layersPanel.merge.discardEditsTitle': 'Nicht exportierte Änderungen verwerfen?',
   'layersPanel.merge.discardEditsDescription': {
-    one: 'Die geöffneten Modelle haben {count} nicht exportierte Änderung. Beim Laden von „{ref}“ werden sie geschlossen und die Änderung wird verworfen.',
-    other: 'Die geöffneten Modelle haben {count} nicht exportierte Änderungen. Beim Laden von „{ref}“ werden sie geschlossen und die Änderungen werden verworfen.',
+    one: '{count} Änderung ist nicht exportiert. Beim Laden von „{ref}“ werden die geöffneten Modelle geschlossen und die Änderung wird verworfen.',
+    other: '{count} Änderungen sind nicht exportiert. Beim Laden von „{ref}“ werden die geöffneten Modelle geschlossen und die Änderungen werden verworfen.',
   },
   'layersPanel.merge.discardEditsConfirm': 'Laden und Änderungen verwerfen',
   'layersPanel.merge.editedWhileLoading': 'Die geöffneten Modelle wurden bearbeitet, während „{ref}“ geladen wurde, und bleiben deshalb geöffnet. Exportiere die Änderungen oder lade die Ref erneut.',
@@ -205,6 +205,7 @@ export const pack24De = {
   'lensPanel.ruleEditor.colorAriaLabel': 'Regelfarbe',
   'lensPanel.ruleEditor.nameAriaLabel': 'Regelname',
   'lensPanel.ruleEditor.actionAriaLabel': 'Regelaktion',
+  'lensPanel.ruleEditor.unreadableGroups': 'Gespeicherte Filtergruppen sind nicht lesbar',
   'lensPanel.ruleEditor.unreadableCondition': 'Gespeicherte Bedingung kann nicht gelesen werden: {reason}',
   'lensPanel.ruleEditor.replaceCondition': 'Bedingung ersetzen',
   'lensPanel.ruleEditor.compoundTypeAriaLabel': 'Zusammengesetzter Kriterientyp (schreibgeschützt, importiert)',

@@ -6,6 +6,8 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { roomStepExportSource, type RoomStepExportSource } from '@/lib/collab/room-step-export';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, shownRefusal } from '@/lib/refusal';
 import { stepRecordsUnavailableReason } from './step-records-reason';
 
 /**
@@ -34,7 +36,7 @@ export function exportFailureMessage(
   if (error instanceof StepRecordsUnavailableError) {
     return t(`exportDialog.stepRecords.${error.reason}`, { model: error.modelName ?? fallbackModelName });
   }
-  return `Export failed: ${error instanceof Error ? error.message : 'Unknown error'}`;
+  return shownRefusal(featureRefusal('export.failed', { reason: refusalFrom(error) }));
 }
 
 /**

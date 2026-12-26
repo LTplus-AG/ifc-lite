@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Role gates and outbound mutation-mirror helpers extracted from `collabSlice.ts`.
+ * Outbound mutation-mirror helpers extracted from `collabSlice.ts`.
  *
  * Every caller in `collabSlice.ts` resolves the room store via
  * `roomStoreFor(get(), modelId)` before invoking these helpers so the
@@ -13,32 +13,22 @@
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } from '@/lib/collab/entity-paths';
-import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
+import { collabNotice } from '@/lib/collab/collab-notices';
+import { pathForEntity } from '@/lib/collab/entity-paths';
+import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import { hasOwnFile } from '@/lib/collab/placement-into-file';
+import type { Vec3 } from '@/lib/collab/placement-point';
+import { withoutPlacement } from '@/lib/collab/unplaced-shape';
+import { displayedMove } from '@/lib/model-placement/displayed-move';
+import { standsAt } from '@/lib/model-placement/move-element';
+import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
-import type { CollabRole, CollabSessionRuntime } from './collabSlice.types.js';
+import type { CollabSessionRuntime } from './collabSlice.types.js';
+import { currentPlacement, reportUnpublishedRoomEdit } from './collabSlice.createMirror.js';
 
-/**
- * The single role -> edit rule. `canCollabEdit()` is its store-bound form.
- * `null` = not in a shared room, so local single-user editing rules apply.
- */
-export function roleCanEdit(role: CollabRole | null): boolean {
-  if (role === null) return true;
-  return role === 'editor' || role === 'admin';
-}
-
-export function roleCanComment(role: CollabRole | null): boolean {
-  if (role === null) return true;
-  return role === 'commenter' || role === 'editor' || role === 'admin';
-}
-
-/** Normalize a builder's STEP-uppercase type ('IFCWALL') to IFC case ('IfcWall'). */
-function normalizeIfcClass(stepType: string): string {
-  if (!stepType.toUpperCase().startsWith('IFC')) return stepType;
-  const rest = stepType.slice(3);
-  return `Ifc${rest.charAt(0).toUpperCase()}${rest.slice(1).toLowerCase()}`;
-}
+export { readRoomEntityPlacement, runMirrorEntityCreate } from './collabSlice.createMirror.js';
 
 /**
  * Compose a placement edit — IFC translation `deltaIfc` + yaw `deltaYaw`
@@ -74,46 +64,59 @@ export function applyMirroredPlacementEdit(params: {
   entityId: number;
   deltaIfc: [number, number, number];
   deltaYaw: number;
-}): void {
-  const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw } = params;
+  setNotice?: (message: string) => void;
+}): boolean {
+  const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw, setNotice } = params;
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
-  if (!path) return;
+  if (!path) {
+    if (setNotice) reportUnpublishedRoomEdit(setNotice, modelId, entityId, 'placement');
+    return false;
+  }
+  const prev = placementToMoveFrom(placementApi, session, path);
   const baseline = placementApi.getPlacementBaseline(session.doc, path);
-  const prev =
-    placementApi.getEntityPlacement(session.doc, path) ?? baseline ?? { location: [0, 0, 0] };
   const next = composePlacement(prev, deltaIfc, deltaYaw);
-  rt.mirrorPlacement(docApi, session, store, entityId, next);
+  const sent = rt.mirrorPlacement(docApi, session, store, entityId, next);
+  if (!sent) {
+    if (setNotice) reportUnpublishedRoomEdit(setNotice, modelId, entityId, 'placement');
+    return false;
+  }
   // The local mesh was already moved/rotated by the edit path; record the
   // resulting baked offset + yaw so we don't double-apply on a later remote
   // edit (and so a remote edit computes the correct incremental).
   const globalId = toGlobalIdFromModels(models, modelId, entityId);
-  attempt.placementAppliedLoc.set(globalId, rt.rendererDeltaForPlacement(baseline, next));
-  attempt.placementAppliedYaw.set(globalId, rt.yawOf(next) - rt.yawOf(baseline));
+  noteAppliedPlacement(attempt, store, rt, entityId, globalId, baseline, next);
+  if (hasOwnFile(store)) {
+    // The own edit alone went into the file, whatever else the room holds.
+    const { file } = attempt.placementsFor(store);
+    const { move, yaw } = file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 }, by = rt.rendererDeltaForPlacement(prev, next);
+    file.set(entityId, { move: [move[0] + by[0], move[1] + by[1], move[2] + by[2]], yaw: yaw + deltaYaw });
+  }
+  return true;
 }
 
-/** The entity's live placement, else its baseline, else the origin. The result
- *  is returned as stored, so a placement without a `refDirection` yields
- *  `refDirection: undefined` from translate rather than a defaulted +X. */
-function currentPlacement(
+/** The mesh on screen is at `placement` already. */
+function noteAppliedPlacement(attempt: CollabAttempt, store: IfcDataStore, rt: CollabSessionRuntime, entityId: number, globalId: number,
+  baseline: LocalPlacement | null, placement: LocalPlacement | null): void {
+  if (!placement) return;
+  const own = hasOwnFile(store), key = own ? entityId : globalId;
+  const placed = own ? attempt.placementsFor(store) : null;
+  (placed ? placed.loc : attempt.placementAppliedLoc).set(key, rt.rendererDeltaForPlacement(baseline, placement));
+  (placed ? placed.yaw : attempt.placementAppliedYaw).set(key, rt.yawOf(placement) - rt.yawOf(baseline));
+}
+/**
+ * The same for an edit, which adds to it. An element without a mesh got no
+ * baseline at the share: what it has before its first move is where it starts.
+ * Left to whoever receives the move, the start would be the place after it.
+ */
+function placementToMoveFrom(
   placementApi: CollabAttemptApis['placement'],
   session: CollabSession,
   path: NonNullable<ReturnType<typeof pathForEntity>>,
 ): LocalPlacement {
-  return placementApi.getEntityPlacement(session.doc, path) ??
-    placementApi.getPlacementBaseline(session.doc, path) ?? { location: [0, 0, 0] };
-}
-
-export function readRoomEntityPlacement(
-  session: CollabSession,
-  store: IfcDataStore,
-  apis: CollabAttemptApis,
-  entityId: number,
-): LocalPlacement | null {
-  const { doc: docApi, placement: placementApi } = apis;
-  const path = pathForEntity(store, entityId);
-  if (!path || !docApi.hasEntity(session.doc, path)) return null;
-  return currentPlacement(placementApi, session, path);
+  const placement = currentPlacement(placementApi, session, path);
+  if (!placementApi.getPlacementBaseline(session.doc, path)) placementApi.setPlacementBaseline(session.doc, path, placement);
+  return placement;
 }
 
 export function applyCollabTranslateEntity(params: {
@@ -129,7 +132,7 @@ export function applyCollabTranslateEntity(params: {
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) return false;
-  const prev = currentPlacement(placementApi, session, path);
+  const prev = placementToMoveFrom(placementApi, session, path);
   const next: LocalPlacement = {
     location: [
       prev.location[0] + deltaIfc[0],
@@ -157,73 +160,33 @@ export function applyCollabRotateEntity(params: {
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) return false;
-  const prev = currentPlacement(placementApi, session, path);
+  const prev = placementToMoveFrom(placementApi, session, path);
   const next = composePlacement(prev, [0, 0, 0], deltaYaw);
   rt.mirrorPlacement(docApi, session, store, entityId, next);
   reconcile(next);
   return true;
 }
 
-export function runMirrorEntityCreate(params: {
+/** Give the room back an element deleted here, as it was. Reports whether the restored record already carries geometry,
+ *  or false when nothing is noted of it. */
+export function runMirrorEntityRestore(params: {
   session: CollabSession;
   store: IfcDataStore;
   attempt: CollabAttempt;
   apis: CollabAttemptApis;
-  getRuntime: () => CollabSessionRuntime | null;
-  setGeometryNotice: (message: string) => void;
+  rt: CollabSessionRuntime;
+  models: Map<string, FederatedModel>;
+  modelId: string;
   entityId: number;
-  ifcType: string;
-  guid: string | null;
-  mesh: MeshData | null;
-  initialAttributes?: Record<string, unknown>;
-  sourceExpressId?: number;
-}): void {
-  const {
-    session, store, attempt, apis, getRuntime, setGeometryNotice,
-    entityId, ifcType, guid, mesh, initialAttributes, sourceExpressId,
-  } = params;
-  // Register the overlay identity before publication; roll it back if create fails.
-  const existingPath = pathForEntity(store, entityId);
-  const path = existingPath ?? (guid ? pathForGuid(store, guid) : null);
-  if (!path) return;
-  const generatedPath = !existingPath;
-  const ifcClass = normalizeIfcClass(ifcType);
-  const api = apis.doc;
-  if (generatedPath) registerEntityPath(store, entityId, path);
-  try {
-    session.transact(() => api.createEntity(session.doc, path, {
-      ifcClass,
-      attributes: { 'bsi::ifc::class': { code: ifcClass }, ...initialAttributes },
-      ...(sourceExpressId === undefined ? {} : { meta: { 'ifc-lite::sourceExpressId': sourceExpressId } }),
-    }));
-  } catch (error) {
-    if (generatedPath) unregisterEntityPath(store, entityId);
-    throw error;
-  }
-  // The mesh blob is baked at the element's world position → identity baseline.
-  apis.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] });
-  if (mesh && attempt.hasBlobStore()) {
-    const geom = apis.geom;
-    void (async () => {
-      try {
-        const blobStore = await attempt.blobStore();
-        const rt = getRuntime();
-        if (!attempt.live || !rt) return;
-        const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path);
-        if (!attempt.live) return;
-        if (report.seeded === 0) {
-          console.error('[collab] mirror create geometry failed:', report);
-          setGeometryNotice('The new element could not be shared with the room.');
-        }
-      } catch (err) {
-        if (!attempt.live) return;
-        console.error('[collab] mirror create geometry failed:', err);
-        setGeometryNotice('The new element could not be shared with the room.');
-      }
-    })();
-  }
+}): 'with-geometry' | 'without-geometry' | false {
+  const { session, store, attempt, apis, rt, models, modelId, entityId } = params;
+  const path = pathForEntity(store, entityId), before = path && deletedRoomEntity(session.doc, path);
+  if (!path || !before) return false;
+  session.transact(() => apis.doc.createEntity(session.doc, path, { ...before, stampCreatedAt: false }));
+  noteAppliedPlacement(attempt, store, rt, entityId, toGlobalIdFromModels(models, modelId, entityId),
+    apis.placement.getPlacementBaseline(session.doc, path), apis.placement.getEntityPlacement(session.doc, path));
+  return before.geometryRef?.geomIds?.length ? 'with-geometry' : 'without-geometry';
 }
-
 export function runMirrorEntityGeometry(params: {
   session: CollabSession;
   store: IfcDataStore;
@@ -231,37 +194,63 @@ export function runMirrorEntityGeometry(params: {
   geom: CollabAttemptApis['geom'];
   getRuntime: () => CollabSessionRuntime | null;
   setGeometryNotice: (message: string) => void;
-  models: Map<string, FederatedModel>;
+  state: Pick<ViewerState, 'models' | 'modelPlacement' | 'setPendingMeshTranslations' | 'pendingElementMoves' | 'pendingMeshRotations'>;
   modelId: string;
   entityId: number;
   meshes: readonly MeshData[];
+  /** Where its own placement stands now, as `meshes` have it. */
+  point: Vec3 | null;
+  /** File placements captured when a remesh read the IFC store (before any mid-remesh peer moves). */
+  bakedPlacement?: BakedFilePlacement;
 }): void {
   const {
     session, store, attempt, geom, getRuntime, setGeometryNotice,
-    models, modelId, entityId, meshes,
+    state, modelId, entityId, meshes, point, bakedPlacement,
   } = params;
   const path = pathForEntity(store, entityId);
   if (!path) return;
-  const globalId = toGlobalIdFromModels(models, modelId, entityId);
-  attempt.placementAppliedLoc.delete(globalId);
-  attempt.placementAppliedYaw.delete(globalId);
+  const globalId = toGlobalIdFromModels(state.models, modelId, entityId);
+  let shape = meshes, start: Vec3 | null = null;
+  if (!hasOwnFile(store)) {
+    // Moves by others are not in the edits here, so the new shape, made from them, is without those moves.
+    attempt.placementAppliedLoc.delete(globalId);
+    attempt.placementAppliedYaw.delete(globalId);
+  } else {
+    // It has the moves that were in the file when it was meshed. Everyone applies all of them on top of the shape in the room (#14949).
+    const placed = attempt.placementsFor(store);
+    const live = placed.file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 };
+    const { move, yaw } = bakedPlacement ? bakedPlacement(attempt.roomId, entityId) : live;
+    const at = standsAt(state, modelId, globalId);
+    const from: Vec3 | null = at && [at[0] - move[0], at[1] - move[1], at[2] - move[2]];
+    const shown = displayedMove(state, modelId, move, from);
+    const driftInModel: Vec3 = [live.move[0] - move[0], live.move[1] - move[1], live.move[2] - move[2]];
+    const drift = driftInModel.some((v) => v !== 0) ? displayedMove(state, modelId, driftInModel, at) : [0, 0, 0] as const;
+    const meshPoint: Vec3 | null = point && [point[0] - drift[0], point[1] - drift[1], point[2] - drift[2]];
+    shape = withoutPlacement(meshes, shown, yaw, meshPoint);
+    start = meshPoint && [meshPoint[0] - shown[0], meshPoint[1] - shown[1], meshPoint[2] - shown[2]];
+    placed.loc.set(entityId, move);
+    placed.yaw.set(entityId, yaw);
+    attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
+  }
+  const superseded = attempt.sendShape(path);
   void (async () => {
     try {
       const blobStore = await attempt.blobStore();
       const rt = getRuntime();
       if (!attempt.live || !rt) return;
-      const report = await rt.seedGeometryToRoom(geom, session, blobStore, meshes, () => path, {
-        replace: true,
+      const report = await rt.seedGeometryToRoom(geom, session, blobStore, shape, () => path, {
+        replace: true, superseded,
+        onReplace: () => { if (start) attempt.apis?.placement.setPlacementPoint(session.doc, path, start); },
       });
-      if (!attempt.live) return;
+      if (!attempt.live || superseded()) return;
       if (report.seeded === 0) {
         console.error('[collab] mirror resize geometry failed:', report);
-        setGeometryNotice('The updated geometry could not be shared with the room.');
+        setGeometryNotice(collabNotice.updatedGeometryNotShared());
       }
     } catch (err) {
-      if (!attempt.live) return;
+      if (!attempt.live || superseded()) return;
       console.error('[collab] mirror resize geometry failed:', err);
-      setGeometryNotice('The updated geometry could not be shared with the room.');
+      setGeometryNotice(collabNotice.updatedGeometryNotShared());
     }
   })();
 }

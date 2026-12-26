@@ -131,7 +131,16 @@ export function MeasureQuantities() {
 
   if (!summary) return <QuantityResultView quantities={quantities} />;
 
-  const { declared, geometry, meshArea, weights, elements } = summary;
+  const {
+    declared,
+    geometry,
+    meshArea,
+    weights,
+    elements,
+    meshAreaLoading,
+    meshAreaUnreadableReasons,
+    meshAreaRescaledReasons,
+  } = summary;
   // Derived-mass rows only. The `declared` basis is already a row of the
   // `declared` table above; see DERIVED_WEIGHT_LABEL.
   const derivedWeights = weights.rows.filter((r) => r.basis !== 'declared');
@@ -141,13 +150,18 @@ export function MeasureQuantities() {
   const nothing = declared.length === 0
     && geometry.proved === 0
     && meshArea.withMesh === 0
+    && meshAreaLoading === 0
     && derivedWeights.length === 0;
 
   return (
     <QuantityResultView quantities={quantities} evidence={<SourceQuantityInspection />}>
     <div className="space-y-1.5 px-3 py-2">
       {nothing ? (
-        <ResultState kind="partial" title={t('measure.quantities.nothingFound')} />
+        <ResultState
+          kind="partial"
+          title={t('measure.quantities.nothingFound')}
+          details={[...meshAreaRescaledReasons, ...meshAreaUnreadableReasons]}
+        />
       ) : (
         <div className="space-y-0.5 overflow-x-auto">
           {declared.length > 0 && <div className="font-mono text-2xs uppercase tracking-wider text-muted-foreground">{t('measure.quantities.authoredHeading')}</div>}
@@ -170,7 +184,7 @@ export function MeasureQuantities() {
             </div>
           ))}
 
-          {(geometry.proved > 0 || meshArea.withMesh > 0 || derivedWeights.length > 0) &&
+          {(geometry.proved > 0 || meshArea.withMesh > 0 || meshAreaLoading > 0 || derivedWeights.length > 0) &&
             <div className="font-mono text-2xs uppercase tracking-wider text-muted-foreground">{t('measure.quantities.computedHeading')}</div>}
 
           {geometry.proved > 0 && (
@@ -199,11 +213,23 @@ export function MeasureQuantities() {
                 {t('measure.quantities.areaMeshLabel')}
               </span>
               <span className="font-mono text-2xs tabular-nums">{render(meshArea.total, 1)}</span>
-              {meshArea.withoutMesh > 0 && (
+              {meshArea.withMesh < elements && (
                 <span className="font-mono text-2xs text-warn">
                   {meshArea.withMesh}/{elements}
                 </span>
               )}
+            </div>
+          )}
+
+          {meshArea.withMesh === 0 && meshAreaLoading > 0 && (
+            <div
+              className="flex items-baseline gap-2 whitespace-nowrap"
+              title={t('measure.quantities.areaMeshTitle')}
+            >
+              <span className="w-22 shrink-0 font-mono text-2xs uppercase tracking-wider text-muted-foreground">
+                {t('measure.quantities.areaMeshLabel')}
+              </span>
+              <span className="font-mono text-2xs text-muted-foreground">{t('common.loading')}</span>
             </div>
           )}
 

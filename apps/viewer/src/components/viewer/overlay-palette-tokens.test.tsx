@@ -14,7 +14,6 @@ import { renderScene } from '@/components/viewport-ui/scene/test/scene-test-supp
 import { useViewerStore, type FederatedModel } from '@/store';
 import { BasepointOverlay } from './BasepointOverlay';
 import { ZoneLabel, ZoneOverlay } from './tools/ZoneOverlay';
-import { GizmoOverlay } from './tools/GizmoOverlay';
 import { WallEndpointOverlay } from './tools/WallEndpointOverlay';
 
 const initial = useViewerStore.getState();
@@ -207,7 +206,7 @@ describe('overlay palette design-token convergence', () => {
     assert.notEqual(firstCircleXAfter, firstCircleXBefore);
   });
 
-  it('GizmoOverlay and WallEndpointOverlay use z-(--z-hud-popover) instead of raw z-30', async () => {
+  it('WallEndpointOverlay uses z-(--z-hud-popover) instead of raw z-30', async () => {
     await seedModelingSession();
     const added = useViewerStore.getState().addWall(MODEL_ID, STOREY, {
       Start: [0, 0, 0],
@@ -247,12 +246,6 @@ describe('overlay palette design-token convergence', () => {
         projectToScreen: (p) => ({ x: 100 + p.x * 10, y: 100 - p.y * 10 }),
       },
     });
-
-    const gizmoContainer = render(<GizmoOverlay />);
-    const gizmoSvg = gizmoContainer.querySelector('svg');
-    assert.ok(gizmoSvg, 'GizmoOverlay renders svg');
-    assert.ok(hasClass(gizmoSvg, 'z-(--z-hud-popover)'));
-    assert.ok(!hasClass(gizmoSvg, 'z-30'));
 
     const wallContainer = render(<WallEndpointOverlay />);
     const wallSvg = wallContainer.querySelector('svg');

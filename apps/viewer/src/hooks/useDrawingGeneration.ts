@@ -21,6 +21,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
+import { ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
 import { captureDrawingTrueNorth } from '@/lib/drawing/sheet-north-arrow';
 import { placedConstructionProfiles } from '@/lib/model-placement/construction-profiles';
 import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
@@ -68,6 +69,7 @@ export const ANNOTATION_VIEW_DEPTH = 1.2;
 
 export function useDrawingGeneration({
   geometryResult,
+  placeGeometry,
   ifcDataStore,
   sectionPlane,
   displayOptions,
@@ -85,6 +87,7 @@ export function useDrawingGeneration({
   setDrawingError,
 }: UseDrawingGenerationParams): UseDrawingGenerationResult {
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
+  const modelPlacement = useViewerStore((s) => s.modelPlacement);
   const retypedClasses = useRetypedClasses();
   const materialMutationKey = useMaterialJoinMutationKey((ifcDataStore as IfcDataStore | null) ?? null);
   const publishDrawingWithPlanSymbols = usePlanOpeningMetadataSync(drawing, setDrawing);
@@ -115,8 +118,15 @@ export function useDrawingGeneration({
   // meshless model still clears the drawing.
   const symbolicPlanPossible = displayOptions.useSymbolicRepresentations && !!ifcDataStore?.source && models.size === 0;
 
+  const cutGeometry = useCallback(() => (placeGeometry ? placeGeometry() : geometryResult), [placeGeometry, geometryResult]);
   const computeDrawing = useCallback(async (isRegenerate: boolean, isCurrent: () => boolean, signal: AbortSignal) => {
-    if (isGeometryHeld(useViewerStore.getState())) return;
+    if (isGeometryHeld(useViewerStore.getState())) return 'held';
+    // Geometry, annotations and grid are cut at this render's placement. A model that moved since ends the attempt, and
+    // `useDrawingRequests` cuts again with the next render's, whether or not a drawing view is open (#15204).
+    const moved = () => useViewerStore.getState().modelPlacement !== modelPlacement;
+    const assertUnmoved = () => { if (moved()) throw new ShapesMovedError(); };
+    assertUnmoved();
+    const geometryResult = cutGeometry();
     // An instanced-only model has no flat meshes but still draws (#10264). A single model whose
     // symbolic representations are on may still draw curve-only IfcAnnotation linework, which
     // needs no mesh (#12725): the annotation check below decides once the symbols are parsed.
@@ -209,7 +219,7 @@ export function useDrawingGeneration({
 
     let generator: Drawing2DGenerator | null = null;
     try {
-      const [{ Drawing2DGenerator }, { drawingWithGrid }] = await Promise.all([
+      const [{ Drawing2DGenerator }, { drawingWithGrid, placeDrawingSymbolicLines }] = await Promise.all([
         loadDrawing2DHeavy(),
         import('@/lib/drawing/drawing-with-grid'),
       ]);
@@ -221,11 +231,16 @@ export function useDrawingGeneration({
       const instancedAtStart = instancedEpoch(), drawingSource = await import('@/lib/drawing/drawing-geometry-context');
       if (!isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer()); // every instanced occurrence is visible to it
+      assertUnmoved();
       const geometry = await drawingSource.liveDrawingGeometry(geometryResult.meshes, isCurrent);
       if (!isCurrent()) return;
+      assertUnmoved();
+
+      const placedSymbolicLines = placeDrawingSymbolicLines(symbolicLines, symbolicStore, modelPlacement);
 
       const { axis, position, config } = await resolveDrawingSectionConfig({
-        sectionPlane, displayOptions, geometryResult, geometry, modelMesh, meshless, symbolicLines,
+        sectionPlane, displayOptions, geometryResult, geometry, modelMesh, meshless,
+        symbolicLines: placedSymbolicLines,
         projectionOn, boundedProjection, manualDepth, modelsSize: models.size,
         combinedIsolatedIds, computedIsolatedIds,
         spatialHierarchy: ifcDataStore?.spatialHierarchy, storeyFloorsCache: storeyFloorsCacheRef.current,
@@ -248,7 +263,8 @@ export function useDrawingGeneration({
 
       // If visibility filtered every mesh out, clear the drawing, unless a visible in-slab plan
       // annotation remains to be drawn (it has no mesh to cut).
-      if (geometry.isEmpty(keep, { instanced: true }) && !symbolicLines.some((line) => annotationInPlan(line) && inAnnotationSlab(line))) {
+      assertUnmoved();
+      if (geometry.isEmpty(keep, { instanced: true }) && !placedSymbolicLines.some((line) => annotationInPlan(line) && inAnnotationSlab(line))) {
         setDrawing(null);
         setDrawingStatus('idle');
         setDrawingError(meshless ? 'No visible geometry' : null);
@@ -260,12 +276,14 @@ export function useDrawingGeneration({
 
       const generated = await executeDrawingCutAndOverlays({
         generator, geometry, geometryResult, config, axis, position, sectionPlane, keep,
-        projectionOn, projectionProfiles, symbolicLines, entitiesWithSymbols, inAnnotationSlab,
+        projectionOn, projectionProfiles, symbolicLines: placedSymbolicLines,
+        gridSymbolicLines: symbolicLines, entitiesWithSymbols, inAnnotationSlab,
         annotationInPlan, toGlobal, combinedHiddenIds, symbolicStore, ifcDataStore,
-        instancedAtStart, signal, isCurrent, onProgress: progressCallback, drawingWithGrid,
+        modelPlacement, instancedAtStart, signal, isCurrent, onProgress: progressCallback, drawingWithGrid,
       });
       if (!generated || !isCurrent()) return;
       assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart);
+      assertUnmoved();
       publishDrawingWithPlanSymbols(
         generated.drawing, generated.planSymbols,
         { store: symbolicStore, entities: generated.authoredSymbols }, sectionPlane, recordTrueNorth,
@@ -279,10 +297,15 @@ export function useDrawingGeneration({
       setDrawingStatus('ready');
     } catch (error) {
       // Instanced shards still queued: the request waits for the queue to move and cuts again
-      // (`useDrawingRequests`), or ends in an error when it stops moving.
+      // (`useDrawingRequests`), or ends in an error when it stops moving. The same for shapes moved while they were read.
       if (error instanceof DrawingGeometryPendingError) {
         if (isCurrent()) setDrawingProgress(0, 'Waiting for instanced geometry...');
         throw error;
+      }
+      if (error instanceof ShapesMovedError) throw error;
+      if (moved()) { // most likely a read that failed because of the move
+        if (isCurrent()) console.warn('Drawing cut failed after a model moved:', error);
+        throw new ShapesMovedError();
       }
       console.error('Drawing generation failed:', error);
       if (isCurrent()) setDrawingError(error instanceof Error ? error.message : 'Generation failed');
@@ -291,7 +314,7 @@ export function useDrawingGeneration({
       generator?.dispose();
     }
   }, [
-    geometryResult,
+    cutGeometry,
     ifcDataStore,
     symbolicStore,
     sectionPlane,
@@ -301,6 +324,7 @@ export function useDrawingGeneration({
     combinedIsolatedIds,
     computedIsolatedIds,
     models,
+    modelPlacement,
     symbolicPlanPossible,
     drawingRtcContext,
     drawingRtcContextKey,
@@ -335,7 +359,7 @@ export function useDrawingGeneration({
       sectionPlane.custom]);
     const inputs = [geometryResult, geometryResult?.meshes.length, ifcDataStore,
       displayOptions, typeVisibility, structuralViewMode, retypedClasses, materialMutationKey, combinedHiddenIds, combinedIsolatedIds,
-      computedIsolatedIds, models, drawingRtcContextKey, isGeometryHeld(useViewerStore.getState()), instancedRevision];
+      computedIsolatedIds, models, modelPlacement, drawingRtcContextKey, isGeometryHeld(useViewerStore.getState()), instancedRevision];
     const changed = inputs.some((value, index) => value !== previousInputs.current[index]);
     const planeChanged = plane !== previousPlane.current;
     const activated = drawingActive && !wasActive.current;

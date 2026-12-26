@@ -7,7 +7,7 @@
  * over OPFS `FileSystemSyncAccessHandle`.
  */
 
-import { shortRead } from './opfs-storage-error.js';
+import { shortRead, shortWrite } from './opfs-storage-error.js';
 import { SST_PAGE_BYTES, type SyncAccessHandleLike } from './sorted-run-table.js';
 
 const MAX_MERGE_FANIN = 64;
@@ -99,6 +99,11 @@ export class SortedGuidTable {
   private readonly pageScratch = new Uint32Array(SortedGuidTable.RECORDS_PER_PAGE * 3);
   private readonly pageScratchBytes = new Uint8Array(this.pageScratch.buffer);
 
+  discardPending(): void {
+    this.runHandle?.truncate(0);
+    this.runs.length = this.bufCount = this.runWritePos = 0;
+  }
+
   constructor(
     private readonly runHandle: SyncAccessHandleLike | null,
     private readonly sstHandle: SyncAccessHandleLike,
@@ -141,7 +146,7 @@ export class SortedGuidTable {
     sortGuidTriples(this.sortBuf, this.bufCount);
     const byteLen = this.bufCount * 12;
     const written = this.runHandle.write(new Uint8Array(this.sortBuf.buffer, 0, byteLen), { at: this.runWritePos });
-    if (written !== byteLen) throw new Error(`SortedGuidTable: short run write (${written}/${byteLen})`);
+    if (written !== byteLen) throw shortWrite('SortedGuidTable: short run write', written, byteLen);
     this.runs.push({ offset: this.runWritePos, count: this.bufCount });
     this.runWritePos += byteLen;
     this.bufCount = 0;
@@ -209,7 +214,7 @@ export class SortedGuidTable {
       if (fHi && fLo) { fHi.push(outBuf[0]!); fLo.push(outBuf[1]!); }
       const byteLen = outCount * 12;
       const written = dest.write(new Uint8Array(outBuf.buffer, 0, byteLen), { at: writeAt });
-      if (written !== byteLen) throw new Error(`SortedGuidTable: short SST write (${written}/${byteLen})`);
+      if (written !== byteLen) throw shortWrite('SortedGuidTable: short SST write', written, byteLen);
       writeAt += byteLen; outCount = 0;
     };
     while (true) {

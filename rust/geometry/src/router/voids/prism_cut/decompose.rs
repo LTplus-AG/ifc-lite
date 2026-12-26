@@ -7,6 +7,7 @@
 
 use crate::cdt::triangulate_pslg;
 use super::cap_cdt::{resolve_crossings, PointPool};
+use super::coplanar::host_tri_inside_cutter;
 use super::face::{Seam, face_coords};
 use super::frame::{Face, PrismFrame};
 use super::kit::{V2, V3, add, cross, dot, lerp, normalize, scale, sub};
@@ -23,6 +24,9 @@ pub(super) fn decompose_tri(
     faces: &[Face],
     segs: &[(usize, V3, V3)],
     edge_pts: &[Vec<V3>; 3],
+    tri_n: Option<V3>,
+    coplanar_faces: &[Face],
+    band: f64,
     out: &mut Vec<PTri>,
     inside: &mut Vec<PTri>,
     seams: &mut [Vec<Seam>],
@@ -74,7 +78,7 @@ pub(super) fn decompose_tri(
             let idx = pool.intern(to2(*p), *p, nn);
             on_edge.push((tt, idx));
         }
-        on_edge.sort_by(|x, y| x.0.total_cmp(&y.0));
+        super::super::geom::sort_by_value(&mut on_edge);
         let mut prev = tri_idx[e];
         for &(_, idx) in &on_edge {
             if idx != prev {
@@ -115,7 +119,7 @@ pub(super) fn decompose_tri(
     let existing_points = pool.nrm.len();
     resolve_crossings(
         &mut pool,
-        |q| add(t0, add(scale(u, q[0]), scale(v, q[1]))),
+        &|q| add(t0, add(scale(u, q[0]), scale(v, q[1]))),
         &mut segments,
     );
     for n in pool.nrm.iter_mut().skip(existing_points) {
@@ -137,7 +141,7 @@ pub(super) fn decompose_tri(
             p,
             n: [pool.nrm[a], pool.nrm[b], pool.nrm[c]],
         };
-        if pf.contains(centroid) {
+        if host_tri_inside_cutter(pf, centroid, tri_n, coplanar_faces, band) {
             inside.push(piece);
         } else {
             out.push(piece);

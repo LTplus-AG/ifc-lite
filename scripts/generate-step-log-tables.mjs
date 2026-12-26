@@ -17,6 +17,7 @@
  *  - ENUM and STRING slots (`getEnumTypedSlots` / `getStringTypedSlots`,
  *    `attribute-slot-types.ts`), which decide how a named edit is serialized;
  *  - REAL slots per data schema (`getRealTypedSlots`, `attribute-real-slots.ts`);
+ *  - INTEGER slots per schema, and which of them hold a list (`getWholeTypedSlots`);
  *  - the `IfcValue` leaves a regenerated property's `NominalValue` may be
  *    declared as, with the relaxation `declaredNominalValueType` applies to a
  *    value outside a constrained member's domain (`declared-property-type.ts`).
@@ -59,7 +60,7 @@ const src = async (rel) => import(pathToFileURL(join(ROOT, rel)).href);
 
 const { attrIndex } = await src('packages/export/src/subset-entity-reader.ts');
 const { getEnumTypedSlots, getStringTypedSlots } = await src('packages/export/src/attribute-slot-types.ts');
-const { getRealTypedSlots } = await src('packages/export/src/attribute-real-slots.ts');
+const { getRealTypedSlots, getWholeTypedSlots } = await src('packages/export/src/attribute-real-slots.ts');
 const { declaredNominalValueType, CONSTRAINED_IFC_VALUE_MEMBERS } = await src(
   'packages/export/src/declared-property-type.ts',
 );
@@ -73,8 +74,9 @@ const { STYLE_RESCUE_TYPES } = await src('packages/export/src/style-closure.ts')
 const { getEntityLengthPlan } = await src('packages/export/src/unit-normalize.ts');
 const { getAngleSlots, SEGMENTS_2D } = await src('packages/export/src/merged-unit-values.ts');
 const { entityLengthPlanSection } = await import('./lib/entity-length-plans.mjs');
+const { selectQualificationRows } = await import('./lib/select-qualification-rows.mjs');
 const { resolveExpressBase } = await src('packages/export/src/step-serialization.ts');
-const { getAttributeNamesForSchema, getAllAttributesForEntity, SCHEMA_REGISTRY, getSchemaRegistryForVersion } = await src('packages/parser/dist/index.js');
+const { getAttributeNamesForSchema, SCHEMA_REGISTRY, getSchemaRegistryForVersion } = await src('packages/parser/dist/index.js');
 const { ENTITIES_IFC2X3, ENTITIES_IFC4_EXPRESS, ENTITIES_IFC4X3, PropertyValueType } = await src('packages/data/dist/index.js');
 const { ENTITY_NAME_ALIASES, getAttributeNamesAcrossSchemas } = await src('packages/parser/dist/ifc-schema.js');
 
@@ -164,14 +166,15 @@ for (const upper of [...universe.keys()].sort()) {
     const n = getAttributeNamesForSchema(type, v);
     return n.length > 0 ? n : null;
   });
-  const enums = mask(getEnumTypedSlots(type), type);
-  const strings = mask(getStringTypedSlots(type), type);
-  const reals = ['IFC2X3', 'IFC4', 'IFC4X3'].map((v) => mask(getRealTypedSlots(type, v), type));
-  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && enums === 0n && strings === 0n && reals.every((r) => r === 0n)) continue;
+  const perSchema = (slots) => ['IFC2X3', 'IFC4', 'IFC4X3'].map((v) => mask(slots(type, v), type));
+  const [enums, strings, reals] = [getEnumTypedSlots, getStringTypedSlots, getRealTypedSlots].map(perSchema);
+  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && [...enums, ...strings, ...reals].every((m) => m === 0n)) continue;
   rows.push(
-    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: ${enums}, strings: ${strings}, reals: [${reals.join(', ')}] }),`,
+    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: [${enums.join(', ')}], strings: [${strings.join(', ')}], reals: [${reals.join(', ')}] }),`,
   );
 }
+
+const { wholeSlotsTable } = await import(pathToFileURL(join(ROOT, 'scripts/lib/step-log-whole-slots.mjs')).href);
 
 const { ifcValueMemberRows } = await import(pathToFileURL(join(ROOT, 'scripts/lib/ifc-value-members.mjs')).href);
 const leaves = ifcValueMemberRows({
@@ -198,23 +201,12 @@ for (const [schema, table] of [['IFC2X3', ENTITIES_IFC2X3], ['IFC4', ENTITIES_IF
 retypeRows.sort();
 
 // Select qualification (`select-qualification.ts`): non-aggregate SELECT slots
-// of the pinned registry, and each select's defined-type leaves.
-const selectSlotRows = [];
-const selectsUsed = new Set();
-for (const upper of [...universe.keys()].sort()) {
-  getAllAttributesForEntity(universe.get(upper)).forEach((attr, i) => {
-    if (!attr.isArray && !attr.isList && !attr.isSet && Object.hasOwn(SCHEMA_REGISTRY.selects, attr.type)) {
-      selectSlotRows.push(`    (${JSON.stringify(upper)}, ${i}, ${JSON.stringify(attr.type)}),`);
-      selectsUsed.add(attr.type);
-    }
-  });
-}
-const selectLeafRows = [];
-for (const sel of [...selectsUsed].sort()) {
-  for (const [member, base] of getSelectDefinedLeaves(sel)) {
-    selectLeafRows.push(`    (${JSON.stringify(sel)}, ${JSON.stringify(member)}, ${JSON.stringify(base)}),`);
-  }
-}
+// and each select's defined-type leaves across IFC2X3, IFC4 and IFC4X3 (#14981).
+const { selectSlotRows, selectLeafRows, selectEntityBearingRows } = selectQualificationRows({
+  getSchemaRegistryForVersion,
+  getSelectDefinedLeaves,
+  getSelectMembers,
+});
 const definedBaseRows = Object.keys(SCHEMA_REGISTRY.types)
   .map((t) => [t, resolveExpressBase(t)])
   .filter(([, b]) => b !== null)
@@ -258,7 +250,7 @@ const text = `// This Source Code Form is subject to the terms of the Mozilla Pu
 //! Schema facts for the mutation-log STEP writer (\`crate::step_log\`, #5941),
 //! computed by running the TypeScript \`StepExporter\`'s own functions, which
 //! are that writer's parity target: \`attrIndex\`, \`getEnumTypedSlots\`,
-//! \`getStringTypedSlots\`, \`getRealTypedSlots\` and
+//! \`getStringTypedSlots\`, \`getRealTypedSlots\`, \`getWholeTypedSlots\` and
 //! \`declaredNominalValueType\`.
 //!
 //! DO NOT EDIT - regenerate with
@@ -273,11 +265,11 @@ ${listRows.join('\n')}
 /// Index into [\`NAME_LISTS\`], or none.
 pub const NONE: u16 = u16::MAX;
 
-/// Shared masks for serializing named edits. Identical masks have one static representation.
+/// Shared masks for serializing named edits, each for IFC2X3, IFC4 and IFC4X3.
+/// Identical masks have one static representation.
 pub struct SlotMasks {
-    pub enums: u64,
-    pub strings: u64,
-    /// REAL slots in IFC2X3, IFC4 and IFC4X3.
+    pub enums: [u64; 3],
+    pub strings: [u64; 3],
     pub reals: [u64; 3],
 }
 
@@ -288,22 +280,30 @@ pub static SLOT_ROWS: &[SlotRow] = &[
 ${rows.join('\n')}
 ];
 
+${wholeSlotsTable({ universe, getWholeTypedSlots, getRealTypedSlots, mask })}
+
 /// \`(schema, UPPERCASE type, attribute list, PredefinedType list)\` from
 /// each schema's entity table (\`retype.ts\`'s \`lookupEntityInfo\`), sorted.
 pub static RETYPE_ROWS: &[(&str, &str, u16, u16)] = &[
 ${retypeRows.join('\n')}
 ];
 
-/// \`(UPPERCASE type, slot, SELECT name)\` for every non-aggregate SELECT slot
-/// (\`getSelectSlots\`), sorted.
-pub static SELECT_SLOTS: &[(&str, u8, &str)] = &[
+/// \`(UPPERCASE type, slot, SELECT name, schema mask)\` for every non-aggregate
+/// SELECT slot (\`getSelectSlots\`), sorted. Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
+pub static SELECT_SLOTS: &[(&str, u8, &str, u8)] = &[
 ${selectSlotRows.join('\n')}
 ];
 
-/// \`(SELECT, defined-type member, EXPRESS base)\` (\`getSelectDefinedLeaves\`),
-/// sorted by SELECT, members in the registry's order.
-pub static SELECT_LEAVES: &[(&str, &str, &str)] = &[
+/// \`(SELECT, defined-type member, EXPRESS base, schema mask)\` (\`getSelectDefinedLeaves\`),
+/// sorted by SELECT, members in the registries' order. Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
+pub static SELECT_LEAVES: &[(&str, &str, &str, u8)] = &[
 ${selectLeafRows.join('\n')}
+];
+
+/// \`(SELECT, schema mask)\` for every SELECT in \`SELECT_SLOTS\` that admits at
+/// least one entity reference member (#14985), sorted. Mask bits: 1 = IFC2X3, 2 = IFC4, 4 = IFC4X3.
+pub static SELECT_ENTITY_BEARING: &[(&str, u8)] = &[
+${selectEntityBearingRows.join('\n')}
 ];
 
 /// \`(defined type, EXPRESS base)\` (\`resolveExpressBase\`), sorted.

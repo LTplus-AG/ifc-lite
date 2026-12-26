@@ -12,6 +12,7 @@ import type { SchemaVersion } from '../../store/types.js';
 import type { ContainerVisibilityPlan } from '../../lib/container-visibility.js';
 import { calculateMeshBounds, createCoordinateInfo, expandBoundsForPointClouds, normalizeColor, updateBoundsFromPositions } from '../../utils/localParsingUtils.js';
 import { withIfcxParamEvaluation } from './ifcxParamEvaluation.js';
+import { loadPhase, type LoadPhaseKey } from '@/lib/file-opening-text';
 
 export { buildIfcxDataStore };
 
@@ -64,6 +65,8 @@ export interface ParseIfcxOptions {
    * collab is M1c (#13035).
    */
   paramEvaluation?: boolean;
+  /** The ids entities of an earlier version of this document have (`IfcxParseOptions.knownIds`). */
+  knownIds?: ReadonlyMap<string, number>;
   /** False once the load is no longer wanted (a newer load replaced it). */
   isCurrent?: () => boolean;
 }
@@ -137,7 +140,7 @@ export async function parseIfcxViewerModel(
   // (~600 KB). Importing it on demand keeps it out of the eager startup chunks.
   const { parseIfcx } = await import('@ifc-lite/ifcx');
   const parse = (param?: Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic'>) =>
-    parseIfcx(buffer, { ...param, onProgress: ifcxLoadProgress(onProgress) });
+    parseIfcx(buffer, { ...param, knownIds: opts?.knownIds, onProgress: ifcxLoadProgress(onProgress) });
   const ifcxResult = opts?.paramEvaluation === false
     ? await parse()
     : await withIfcxParamEvaluation(parse, { isCurrent: opts?.isCurrent });
@@ -146,8 +149,16 @@ export async function parseIfcxViewerModel(
 
 /** Maps IFCX parser progress into the load's 10-90% band. */
 export function ifcxLoadProgress(onProgress?: (progress: { phase: string; percent: number }) => void) {
-  return (progress: { phase: string; percent: number }) => onProgress?.({ phase: `IFCX ${progress.phase}`, percent: 10 + (progress.percent * 0.8) });
+  return ({ phase, percent }: { phase: string; percent: number }) => {
+    // A stack reports `compose-<step>`: `phase` keeps the step for scripts, the user reads that the layers are put together.
+    const step = IFCX_STEPS.get(phase.split('-')[0]);
+    onProgress?.({ ...(step && loadPhase(step)), phase: `IFCX ${phase}`, percent: 10 + (percent * 0.8) });
+  };
 }
+const IFCX_STEPS: ReadonlyMap<string, LoadPhaseKey> = new Map([
+  ['parse', 'ifcxParse'], ['compose', 'ifcxCompose'], ['entities', 'ifcxEntities'], ['properties', 'ifcxProperties'],
+  ['geometry', 'ifcxGeometry'], ['hierarchy', 'ifcxHierarchy'], ['relationships', 'ifcxRelationships'],
+]);
 
 /** Whether an IFCX file states anything. One that only changes values of another file has no entity to count. */
 function statesNodes(buffer: ArrayBuffer): boolean {

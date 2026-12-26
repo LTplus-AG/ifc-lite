@@ -16,14 +16,21 @@ import { createSchemaEntityNameSnapshot, EntityExtractor, getSchemaRegistryForVe
 import { iterateEffectiveEntities, type EffectiveEntityOverlay } from '@ifc-lite/data';
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
-import { projectMeasureScales } from './project-measure-scales.js';
-import { safeLengthUnitScale } from './length-unit-scale.js';
+import { projectMeasureScales, readableMeasureScale, writableLengthUnitScale } from './project-measure-scales.js';
 
 export function resolveSpatialAnchor(
   store: IfcDataStore,
   storeyExpressId: number,
   view?: MutablePropertyView | null,
 ): SpatialAnchor {
+  // Builder params are metres; the file may not be (e.g. millimetre Revit
+  // exports). Resolve the length-unit scale here so builders can emit
+  // coordinates in the file's native unit — mirrors the read-side
+  // conversion in extract-walls.ts.
+  // Keep the metre fallback on a failed lookup, but don't hide it — a wrong
+  // scale emits silently mis-sized geometry. `safeLengthUnitScale` warns.
+  // A shared model says when its unit is not known, and is refused (#14943).
+  const lengthUnitScale = writableLengthUnitScale(store, 'resolveSpatialAnchor');
   const reader = new AnchorEntityReader(store, view);
   // OwnerHistory is OPTIONAL from IFC4 onward — minimal files (including
   // ifc-lite's own exports) legitimately omit it. Builders emit `$` then.
@@ -61,17 +68,8 @@ export function resolveSpatialAnchor(
     );
   }
 
-  // Builder params are metres; the file may not be (e.g. millimetre Revit
-  // exports). Resolve the length-unit scale here so builders can emit
-  // coordinates in the file's native unit — mirrors the read-side
-  // conversion in extract-walls.ts.
-  // Keep the metre fallback on a failed lookup, but don't hide it — a wrong
-  // scale emits silently mis-sized geometry. `safeLengthUnitScale` warns.
-  const lengthUnitScale = store.source.byteLength > 0
-    ? safeLengthUnitScale(store.source, store.entityIndex, 'resolveSpatialAnchor') ?? 1.0
-    : 1.0;
-
-  return { ownerHistoryId, bodyContextId, axisContextId, rootContextId, storeyId: storeyExpressId, storeyPlacementId, schema, lengthUnitScale, getMeasureUnitScales: () => projectMeasureScales(store) };
+  return { ownerHistoryId, bodyContextId, axisContextId, rootContextId, storeyId: storeyExpressId, storeyPlacementId, schema, lengthUnitScale, getMeasureUnitScales: () => projectMeasureScales(store),
+    readMeasureUnitScale: measure => readableMeasureScale(store, measure) };
 }
 
 /**
@@ -153,6 +151,16 @@ export class AnchorEntityReader {
       : null;
   }
 
+  /** Whether the file's schema declares `type`. {@link entity} also reads a type it does not, with the names of another schema. */
+  declares(type: string): boolean {
+    return this.names().resolve(type) !== undefined;
+  }
+
+  private names(): SchemaEntityNameSnapshot {
+    const schema = this.store?.schemaVersion;
+    return this.schemaNames ??= createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(schema === 'IFC2X3' ? schema : schema === 'IFC4X3' || schema === 'IFC5' ? 'IFC4X3' : 'IFC4'));
+  }
+
   entity(id: number): EffectiveEntityRecord | null {
     if (this.view?.isDeleted(id)) return null;
     const created = this.view?.readNewEntity?.(id) ?? this.view?.getNewEntity(id);
@@ -161,12 +169,10 @@ export class AnchorEntityReader {
     const source = ref && this.extractor ? this.extractor.extractEntity(ref) : null;
     const entity = created ?? source;
     if (!entity) return null;
-    const schema = this.store?.schemaVersion;
-    this.schemaNames ??= createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(schema === 'IFC2X3' ? schema : schema === 'IFC4X3' || schema === 'IFC5' ? 'IFC4X3' : 'IFC4'));
     return resolveEffectiveEntityRecord(entity, {
       retype: this.view?.getEntityTypeMutation(id)?.newType,
       named: this.view?.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const) ?? [],
       positional: this.view?.getPositionalMutationsForEntity(id) ?? [],
-    }, this.store?.schemaVersion, this.schemaNames);
+    }, this.store?.schemaVersion, this.names());
   }
 }

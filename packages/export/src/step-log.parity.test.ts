@@ -43,6 +43,8 @@ interface Case {
   schema?: StepExportOptions['schema'];
   log: { mutations: unknown[]; newEntities?: NewEntity[]; georefMutations?: StepExportOptions['georefMutations'] };
   expected: string[];
+  wholeWarnings?: string[];
+  warnings?: string[];
 }
 
 interface MergedCase {
@@ -52,6 +54,8 @@ interface MergedCase {
   unitReconciliation?: 'auto' | 'normalize' | 'assume-shared';
   models: Array<{ source: string; log: Case['log'] }>;
   expected: string[];
+  /** Every warning about one of the models, sorted (#14870). */
+  warnings?: string[];
 }
 
 // NOT guarded by existsSync: a missing fixture means the pin is not enforced.
@@ -101,6 +105,10 @@ function normalise(lines: string[], maxId: number, sourceGuids: ReadonlySet<stri
   });
 }
 
+/** The warnings for values rounded, or left out, where only whole numbers can stand (#14870). */
+const whole = (warnings: readonly string[]): string[] =>
+  warnings.filter((w) => /(?:holds whole numbers only|cannot be written as a whole number, so the property was written without a value|is not a finite number, so the (?:property|attribute) was written without a value)\.$/.test(w));
+
 describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
   it('carries cases', () => {
     expect(fixture.cases.length).toBeGreaterThan(0);
@@ -125,6 +133,8 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
       if (lines[lines.length - 1] === '') lines.pop();
       const sourceGuids = new Set(source.flatMap((l) => [...l.matchAll(/'([0-9A-Za-z_$]{22})'/g)].map((m) => m[1])));
       expect(normalise(lines, maxId, sourceGuids)).toEqual(c.expected);
+      expect(whole(result.stats.warnings)).toEqual(c.wholeWarnings ?? []);
+      if (c.warnings !== undefined) expect([...result.stats.warnings].sort()).toEqual([...c.warnings].sort());
     });
   }
 
@@ -160,6 +170,7 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
         return m && !knownGuids.has(m[1]) ? l.replace(m[1], '<GUID>') : l;
       });
       expect(normalised).toEqual(c.expected);
+      expect(result.stats.warnings.filter((w) => /^m\d+: /.test(w)).sort()).toEqual(c.warnings ?? []);
     });
   }
 

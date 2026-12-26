@@ -9,7 +9,7 @@ import { contextSnapshotFromFootprintIntermediate } from '../footprint-preview.j
 import { readElevationMosaic } from './elevation-mosaic.js';
 import { createElevationGridSampler, readPlanetaryElevationCatalog } from './elevation-planetary.js';
 import { elevationRangeClient } from './elevation-range.js';
-import { prepareTerrainTileSnapshot, readTerrainGround } from './mapterhorn.js';
+import { prepareTerrainTileSnapshot, readTerrainGround, readTerrainHeight } from './mapterhorn.js';
 import { readOvertureFootprints } from './overture.js';
 import type { ElevationCogSource, ElevationWindowGrid } from './elevation-types.js';
 
@@ -110,6 +110,36 @@ describe('Mapterhorn browser-direct terrain', () => {
     expect(sample(500_000, 5_246_839.812012)).toBeCloseTo(443, 2);
   });
 
+  it('takes no height from a transparent or damaged pixel (#14828)', async () => {
+    const pixels = terrariumPixels(400);
+    const at = (column: number, row: number) => (row * 512 + column) * 4;
+    pixels.fill(0, at(204, 200), at(205, 200));
+    pixels.set(terrariumPixels(20_000).subarray(0, 4), at(204, 203));
+    const read = {
+      bounds: [8.995, 47.37, 9.005, 47.38] as const,
+      decodeTile: async () => pixels,
+      fetch: async (url: string) => (url.includes('/12/') ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 })),
+    };
+    let valid: boolean[] = [];
+    const snapshot = await prepareTerrainTileSnapshot({ ...read, decoderVersion: 'test-1', buildHeightGrid: bytes => {
+      const input = JSON.parse(new TextDecoder().decode(bytes)) as { positions: number[][]; valid: boolean[] };
+      valid = input.valid;
+      expect(input.positions.filter((_, i) => input.valid[i]).every(position => position[2] === 400)).toBe(true);
+      return fakeHeightGrid(bytes);
+    } });
+    expect(valid.filter(known => !known)).toHaveLength(2);
+    expect(snapshot.layers[0].complete).toBe(false);
+    expect(snapshot.layers[0].coverage.reasons).toEqual(['Some terrain heights for this area are missing or damaged at the source.']);
+
+    const sample = await readTerrainGround({ ...read, crs: 'EPSG:32632' });
+    // The point of the interpolation test above, between columns 204 and 205 and rows 200 and 201.
+    const [x, y] = [500_000, 5_246_839.812012];
+    expect(sample(x, y)).toBeNull();
+    // Rows 202 and 203 hold the damaged pixel; rows 201 and 202 are whole. One zoom 12 pixel is about 12.9 m here.
+    expect(sample(x, y - 2 * 12.9)).toBeNull();
+    expect(sample(x, y - 12.9)).toBeCloseTo(400, 6);
+  });
+
   it('reads the last column of a tile whose neighbours are not published', async () => {
     const sample = await readTerrainGround({
       bounds: [8.608, 47.334, 8.618, 47.344],
@@ -125,6 +155,117 @@ describe('Mapterhorn browser-direct terrain', () => {
     // One metre further east or south, a pixel of a missing tile carries weight.
     expect(sample(x + 1, y)).toBeNull();
     expect(sample(x, y - 1)).toBeNull();
+  });
+
+  it('reads one WGS84 point from the finest published tile and says whether it is a detailed model', async () => {
+    const pixels = terrariumPixels(0);
+    for (const [column, row, height] of [[204, 200, 400], [205, 200, 440], [204, 201, 500], [205, 201, 620]]) {
+      pixels.set(terrariumPixels(height).subarray(0, 4), (row * 512 + column) * 4);
+    }
+    const urls: string[] = [];
+    const at = (zoom: number) => readTerrainHeight({
+      lat: 47.37501746853, lon: 9, decodeTile: async () => pixels,
+      fetch: async url => {
+        urls.push(url);
+        return url.includes(`/${zoom}/`) ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 });
+      },
+    });
+    // The same point and pixels as the interpolation above, so 443 m again.
+    const worldwide = await at(12);
+    expect(worldwide?.height).toBeCloseTo(443, 2);
+    expect(worldwide?.detailed).toBe(false);
+    expect(worldwide?.attribution.text).toContain('Mapterhorn');
+    expect(urls.map(url => Number(url.split('/')[3]))).toEqual([17, 16, 15, 14, 13, 12]);
+    expect((await at(14))?.detailed).toBe(true);
+  });
+
+  it('gives no point height where no tile is published, and rejects when the service fails', async () => {
+    const at = (lat: number, status: number) => readTerrainHeight({
+      lat, lon: 8.54, decodeTile: async () => terrariumPixels(100), fetch: async () => new Response(null, { status }),
+    });
+    expect(await at(47.37, 404)).toBeNull();
+    expect(await at(89, 200)).toBeNull();
+    await expect(at(47.37, 503)).rejects.toThrow(/HTTP 503/);
+  });
+
+  it('gives no point height when a pixel it uses is damaged, however little that pixel weighs', async () => {
+    const at = async (damaged: readonly [number, number]) => {
+      const pixels = terrariumPixels(400);
+      // Alone it is no height on land; mixed in at 7.5 % it would give 182.5 m, which looks like one.
+      pixels.set(terrariumPixels(-2500).subarray(0, 4), (damaged[1] * 512 + damaged[0]) * 4);
+      return readTerrainHeight({
+        lat: 47.37501746853, lon: 9, decodeTile: async () => pixels,
+        fetch: async url => (url.includes('/12/') ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 })),
+      });
+    };
+    // Columns 204 and 205, rows 200 and 201 surround the point (see above); 205/201 weighs 0.3 * 0.25.
+    expect(await at([205, 201])).toBeNull();
+    expect((await at([206, 201]))?.height).toBe(400);
+  });
+
+  it('reads points at the date line, from the tiles on both sides of it', async () => {
+    const columns: string[] = [];
+    // The westernmost tile of the world lies at 100 m, the easternmost at 300 m.
+    const at = (lon: number) => {
+      return readTerrainHeight({
+        lat: 66.5, lon, decodeTile: async blob => terrariumPixels((await blob.text()) === 'east' ? 300 : 100),
+        fetch: async url => {
+          const [zoom, x] = url.split('/').slice(3).map(Number);
+          if (zoom !== 12) return new Response(null, { status: 404 });
+          columns.push(`${x}`);
+          return x === 0 || x === 4095 ? new Response(x === 0 ? 'west' : 'east') : new Response(null, { status: 404 });
+        },
+      });
+    };
+    for (const lon of [180, -180]) expect((await at(lon))?.height).toBeCloseTo(200, 6);
+    // One zoom 12 pixel spans 0.0001717 degrees; half of one from the line, a single pixel counts.
+    expect((await at(179.9999999))?.height).toBeCloseTo(200, 0);
+    expect((await at(-179.9999999))?.height).toBeCloseTo(200, 0);
+    expect((await at(179.9998))?.height).toBeCloseTo(300, 6);
+    expect((await at(-179.9998))?.height).toBeCloseTo(100, 6);
+    expect(new Set(columns)).toEqual(new Set(['0', '4095']));
+    expect(await at(180.1)).toBeNull();
+  });
+
+  it('asks only for tiles with a pixel that counts, so an unpublished neighbour does not cost the detail', async () => {
+    for (const [lon, own] of [[179.99999731779099, 2 ** 17 - 1], [-179.99999731779099, 0]]) {
+      const columns = new Set<number>();
+      // Exactly on the centre of the outermost zoom 17 pixel: the one across the date line weighs nothing.
+      const found = await readTerrainHeight({
+        lat: 30, lon, decodeTile: async blob => terrariumPixels(Number(await blob.text())),
+        fetch: async url => {
+          const [zoom, x] = url.split('/').slice(3).map(Number);
+          if (zoom === 17) columns.add(x);
+          if (zoom === 17 && x === own) return new Response('100');
+          return zoom === 12 ? new Response('200') : new Response(null, { status: 404 });
+        },
+      });
+      expect(found).toMatchObject({ height: 100, detailed: true });
+      expect([...columns]).toEqual([own]);
+    }
+  });
+
+  it('gives a point height or none right up to the latitude limit', async () => {
+    for (const lat of [84.9999999995, -84.9999999995]) {
+      const at = (status: number) => readTerrainHeight({
+        lat, lon: 8.54, decodeTile: async () => terrariumPixels(100), fetch: async () => new Response(status === 200 ? 'tile' : null, { status }),
+      });
+      expect((await at(200))?.height).toBeCloseTo(100, 6);
+      expect(await at(404)).toBeNull();
+    }
+  });
+
+  it('does not take a transparent pixel for a height', async () => {
+    const at = (column: number) => {
+      const pixels = terrariumPixels(400);
+      pixels[(201 * 512 + column) * 4 + 3] = 0;
+      return readTerrainHeight({
+        lat: 47.37501746853, lon: 9, decodeTile: async () => pixels,
+        fetch: async url => (url.includes('/12/') ? new Response(new Uint8Array([1])) : new Response(null, { status: 404 })),
+      });
+    };
+    expect(await at(205)).toBeNull();
+    expect((await at(206))?.height).toBe(400);
   });
 
   it('rejects when the read is cancelled or times out while a tile is being decoded', async () => {
@@ -981,5 +1122,127 @@ describe('Overture browser-direct security & footprint parts', () => {
     );
     expect(snapshot.layers[0].complete).toBe(true);
     expect(snapshot.layers[0].features.map(f => f.sourceObjectId)).toEqual(['b-surface']);
+  });
+
+  it('returns an explicit empty model without throwing when Overture lists no buildings in the area (#15131)', async () => {
+    const release = '2026-12-01.0';
+    // Case 1: no STAC item overlaps the site bounds.
+    let parseCalled = false;
+    const noStacOverlap = await readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: (bytes) => { parseCalled = true; return parseIntermediateCityJson(bytes); },
+      fetch: async (url) => {
+        if (url.endsWith('/catalog.json')) return new Response(JSON.stringify({ latest: release }), { status: 200 });
+        if (url.endsWith('/collection.json')) {
+          return new Response(JSON.stringify({
+            extent: { spatial: { bbox: [[-180, -90, 180, 90], [0, 0, 1, 1]] } },
+            links: [{ rel: 'item', href: `https://stac.overturemaps.org/${release}/buildings/building/part-0.json` }],
+          }), { status: 200 });
+        }
+        throw new Error(`unexpected ${url}`);
+      },
+    });
+    expect(parseCalled).toBe(false);
+    expect(noStacOverlap.model.complete).toBe(true);
+    expect(noStacOverlap.model.features).toEqual([]);
+    expect(noStacOverlap.model.diagnostics).toEqual([
+      expect.objectContaining({ code: 'overture-buildings-empty', object_id: null }),
+    ]);
+
+    // Case 2: STAC item overlaps, but every row in the parquet lies outside the site bounds.
+    const farParquet = buildOvertureParquet([
+      { id: 'b-far', height: 10, geometry: wkbSquare(8.9, 47.9), bbox: { xmin: 8.9, ymin: 47.9, xmax: 8.901, ymax: 47.901 } },
+    ]);
+    const outsideRows = await readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: (bytes) => { parseCalled = true; return parseIntermediateCityJson(bytes); },
+      fetch: overtureFetch(farParquet),
+    });
+    expect(parseCalled).toBe(false);
+    expect(outsideRows.model.features).toEqual([]);
+    expect(outsideRows.model.diagnostics.map(d => d.code)).toEqual(['overture-buildings-empty']);
+
+    const snapshot = await contextSnapshotFromFootprintIntermediate(
+      outsideRows.model,
+      { id: 'overture:test', name: 'Overture test' },
+      'EPSG:32632',
+    );
+    expect(snapshot.layers).toHaveLength(1);
+    expect(snapshot.layers[0].kind).toBe('buildings');
+    expect(snapshot.layers[0].features).toEqual([]);
+    expect(snapshot.layers[0].complete).toBe(false);
+    expect(snapshot.layers[0].issues.some(i => i.code === 'overture-buildings-empty')).toBe(true);
+    expect(snapshot.layers[0].issues.some(i => i.code === 'context-heights-approximate')).toBe(true);
+  });
+
+  it('distinguishes an underground-only area with its count, while still throwing on real failures (#15131)', async () => {
+    const undergroundParquet = buildOvertureParquet([
+      { id: 'u-1', height: 5, is_underground: true, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+      { id: 'u-2', height: 4, is_underground: true, geometry: wkbSquare(8.536, 47.376), bbox: { xmin: 8.536, ymin: 47.376, xmax: 8.537, ymax: 47.377 } },
+    ]);
+    const res = await readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: () => { throw new Error('should not parse'); },
+      fetch: overtureFetch(undergroundParquet),
+    });
+    expect(res.model.complete).toBe(true);
+    expect(res.model.features).toEqual([]);
+    expect(res.model.diagnostics).toEqual([
+      expect.objectContaining({ code: 'overture-buildings-underground-only', object_id: null, count: 2 }),
+    ]);
+
+    const snapshot = await contextSnapshotFromFootprintIntermediate(
+      res.model,
+      { id: 'overture:test', name: 'Overture test' },
+      'EPSG:32632',
+    );
+    const issue = snapshot.layers[0]?.issues.find(i => i.code === 'overture-buildings-underground-only');
+    expect(issue).toBeDefined();
+    expect(issue?.count).toBe(2);
+    expect(issue?.message).toContain('2 underground buildings');
+
+    // Singular underground-only wording and count.
+    const singleUnderground = await readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: () => { throw new Error('should not parse'); },
+      fetch: overtureFetch(buildOvertureParquet([
+        { id: 'u-only', height: 5, is_underground: true, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+      ])),
+    });
+    expect(singleUnderground.model.diagnostics).toEqual([
+      expect.objectContaining({
+        code: 'overture-buildings-underground-only',
+        object_id: null,
+        count: 1,
+        message: 'Overture lists only 1 underground building in this area; underground buildings are omitted.',
+      }),
+    ]);
+
+    // Real failures must still reject: HTTP 503, missing/duplicate id (including underground), and unreadable geometry.
+    await expect(readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: parseIntermediateCityJson,
+      fetch: async () => new Response(null, { status: 503 }),
+    })).rejects.toThrow(/HTTP 503/);
+
+    const duplicateUnderground = buildOvertureParquet([
+      { id: 'dup-u', is_underground: true, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+      { id: 'dup-u', is_underground: true, geometry: wkbSquare(8.536, 47.376), bbox: { xmin: 8.536, ymin: 47.376, xmax: 8.537, ymax: 47.377 } },
+    ]);
+    await expect(readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: parseIntermediateCityJson,
+      fetch: overtureFetch(duplicateUnderground),
+    })).rejects.toThrow(/no unique id/);
+
+    const undergroundPlusUnreadable = buildOvertureParquet([
+      { id: 'u-ok', is_underground: true, geometry: wkbSquare(8.535, 47.375), bbox: { xmin: 8.535, ymin: 47.375, xmax: 8.536, ymax: 47.376 } },
+      { id: 'bad-surface', is_underground: false, geometry: new Uint8Array([1, 3, 0, 0, 0, 99]), bbox: { xmin: 8.536, ymin: 47.376, xmax: 8.537, ymax: 47.377 } },
+    ]);
+    await expect(readOvertureFootprints({
+      bounds: [8.53, 47.37, 8.54, 47.38],
+      parseCityJson: parseIntermediateCityJson,
+      fetch: overtureFetch(undergroundPlusUnreadable),
+    })).rejects.toThrow(/1 building with unreadable geometry/);
   });
 });

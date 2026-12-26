@@ -14,18 +14,25 @@
  * (see `read-subject.ts`).
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import type { extractPropertiesOnDemand, IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { numericOpMatches, valueOpMatches } from './filter-ops.js';
 import { readSubject, type SubjectValue } from './read-subject.js';
 import { NEGATED_VALUE_OP } from './filter-match.js';
 
+type PropertySetCache = Map<string, ReturnType<typeof extractPropertiesOnDemand>>;
+
 /**
- * `subject` with every value that has a unit converted to SI base units.
+ * `rule`'s subject with every value that has a unit converted to SI base units.
  * A value with no SI factor (a label, a count) is left as it is.
+ *
+ * A number whose unit cannot be read has no SI value, so a rule that compares
+ * it has no answer: it throws, as every rule that cannot be answered does,
+ * rather than pass or fail on the bare number (#14926). A rule that only asks
+ * whether the value is there still has one.
  */
-export function toSiValues(subject: SubjectValue): SubjectValue {
+export function toSiValues(subject: SubjectValue, rule: PropertyRule | QuantityRule): SubjectValue {
   const scales = subject.valueSiScales;
   if (!scales) return subject;
   let converted = false;
@@ -35,6 +42,11 @@ export function toSiValues(subject: SubjectValue): SubjectValue {
     const n = typeof value === 'number' ? value : Number(value);
     if (typeof value === 'string' && value.trim() === '') return value;
     if (!Number.isFinite(n)) return value;
+    if (Number.isNaN(scale)) {
+      if (rule.op === 'isSet' || rule.op === 'isNotSet') return value;
+      const name = rule.kind === 'quantity' ? rule.quantityName : rule.propertyName;
+      throw new Error(`${rule.setName}.${name} cannot be compared: its unit in the model cannot be read.`);
+    }
     converted = true;
     const si = n * scale;
     return typeof value === 'number' ? si : String(si);
@@ -49,9 +61,10 @@ function readRuleSubject(
   store: IfcDataStore,
   expressId: number,
   mutationView?: MutablePropertyView,
+  propertySetCache?: PropertySetCache,
 ): SubjectValue {
-  const subject = readSubject(rule, { store, expressId, mutationView });
-  return rule.valueUnit === 'si' ? toSiValues(subject) : subject;
+  const subject = readSubject(rule, { store, expressId, mutationView, propertySetCache });
+  return rule.valueUnit === 'si' ? toSiValues(subject, rule) : subject;
 }
 
 /**
@@ -64,8 +77,9 @@ export function matchRuleThroughSubject(
   store: IfcDataStore,
   expressId: number,
   mutationView?: MutablePropertyView,
+  propertySetCache?: PropertySetCache,
 ): boolean {
-  const subject = readRuleSubject(rule, store, expressId, mutationView);
+  const subject = readRuleSubject(rule, store, expressId, mutationView, propertySetCache);
   if (rule.kind === 'quantity') {
     return subject.values.some((v) => numericOpMatches(rule.op, Number(v), rule.value));
   }

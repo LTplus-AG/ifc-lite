@@ -44,16 +44,16 @@ export default function SolarAnalysisPanel({onClose}:{onClose?:()=>void}) {
   const error = useAnalysis(s=>s.error);
   const stale = useStaleStudy();
   return <div ref={activate} className="flex h-full min-h-0 flex-col text-xs">
-    <div className="flex items-center gap-2 border-b p-3">
-      <Sun className="h-4 w-4"/><h2 className="flex-1 text-sm font-medium">{t('solarAnalysis.title')}</h2>
+    <div className="flex items-center gap-2 border-b p-3 @max-3xs/panel:gap-1 @max-3xs/panel:px-2">
+      <Sun className="h-4 w-4 shrink-0 @max-3xs/panel:hidden"/><h2 className="min-w-0 flex-1 break-words text-sm font-medium @max-3xs/panel:text-xs">{t('solarAnalysis.title')}</h2>
       {onClose && <IconButton label={t('solarAnalysis.close')} className="h-6 w-6" onClick={onClose}><X className="h-4 w-4"/></IconButton>}
     </div>
-    <nav className="flex gap-1 border-b p-2">
+    <nav className="flex flex-wrap gap-1 border-b p-2">
       {(['setup','results','panels'] as const).map(id=><Button key={id} size="segment" className="flex-1"
         variant={tab===id?'default':'ghost'} aria-pressed={tab===id} disabled={busy || (id!=='setup'&&!study)}
         onClick={()=>patch({tab:id,panels:id==='panels',error:''})}>{t(`solarAnalysis.${id}`)}</Button>)}
     </nav>
-    <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+    <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 @max-3xs/panel:px-2">
       {error && <div role="alert" className="break-words rounded border border-destructive p-2">
         <p>{error}</p><Button variant="ghost" size="segment" onClick={()=>patch({error:''})}>{t('solarAnalysis.dismiss')}</Button>
       </div>}

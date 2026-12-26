@@ -8,12 +8,16 @@
 //! side reads off its registries; here they come from
 //! `generated::step_log_tables`, which those same functions produced.
 
+use serde_json::Value;
+
 use crate::generated::step_log_tables::{SlotRow, NAME_LISTS, NONE, SLOT_ROWS};
 use super::lines::split_args;
 use crate::step_record_frame::{opens_record, record_frame, RecordFrame};
 use crate::step_text::quoted;
 
-use super::jsval::{format_step_real, integral_token, to_step_real};
+use super::counts::{integer_digits, whole_slot, Whole, WriteAs, COUNT_SLOTS};
+use super::jsval::{format_step_real, integral_token, step_integer, to_step_real};
+use super::rounded::{note, Notes, Rounded};
 
 /// The source schema family (`dataStore.schemaVersion`): `IFC2X3`, `IFC4`,
 /// `IFC4X3` or `IFC5`, from the first `FILE_SCHEMA` identifier that names
@@ -47,27 +51,6 @@ pub(crate) fn attr_index(upper: &str, name: &str, schema: &str) -> Option<usize>
     NAME_LISTS[usize::from(list)].iter().position(|n| *n == name)
 }
 
-/// The declared attribute names `attrIndex` resolves against, for readers
-/// that need a name by position.
-pub(crate) fn attr_names(upper: &str, schema: &str) -> &'static [&'static str] {
-    let Some(row) = row(upper) else { return &[] };
-    let column = match schema {
-        "IFC2X3" => 0,
-        "IFC4" => 1,
-        "IFC4X3" => 2,
-        _ => 3,
-    };
-    let list = match row.1[column] {
-        NONE => row.1[3],
-        i => i,
-    };
-    if list == NONE {
-        &[]
-    } else {
-        NAME_LISTS[usize::from(list)]
-    }
-}
-
 /// `getAttributeNamesForSchema(type, schema)`: the schema registry's list
 /// when it declares the type, else the cross-schema one.
 pub(crate) fn schema_names(upper: &str, schema: &str) -> &'static [&'static str] {
@@ -93,28 +76,35 @@ fn has(mask: u64, index: usize) -> bool {
     index < 64 && mask & (1 << index) != 0
 }
 
-pub(crate) fn is_enum_slot(upper: &str, index: usize) -> bool {
-    row(upper).is_some_and(|r| has(r.2.enums, index))
-}
-
-pub(crate) fn is_string_slot(upper: &str, index: usize) -> bool {
-    row(upper).is_some_and(|r| has(r.2.strings, index))
-}
-
-/// `getRealTypedSlots(type, version).has(index)`; anything but IFC2X3 and
-/// IFC4X3 reads the IFC4 column, as `toDataSchemaVersion` does.
-pub(crate) fn is_real_slot(upper: &str, index: usize, schema: &str) -> bool {
-    let column = match schema {
+/// The column of `schema` in `SlotMasks`; anything but IFC2X3 and IFC4X3 reads
+/// the IFC4 one, as `getSlotTypes` and `toDataSchemaVersion` do.
+fn mask_column(schema: &str) -> usize {
+    match schema {
         "IFC2X3" => 0,
         "IFC4X3" => 2,
         _ => 1,
-    };
-    row(upper).is_some_and(|r| has(r.2.reals[column], index))
+    }
 }
 
-/// `serializeStringSlot`.
+/// `getEnumTypedSlots(type, version).has(index)`.
+pub(crate) fn is_enum_slot(upper: &str, index: usize, schema: &str) -> bool {
+    row(upper).is_some_and(|r| has(r.2.enums[mask_column(schema)], index))
+}
+
+/// `getStringTypedSlots(type, version).has(index)`.
+pub(crate) fn is_string_slot(upper: &str, index: usize, schema: &str) -> bool {
+    row(upper).is_some_and(|r| has(r.2.strings[mask_column(schema)], index))
+}
+
+/// `getRealTypedSlots(type, version).has(index)`.
+pub(crate) fn is_real_slot(upper: &str, index: usize, schema: &str) -> bool {
+    row(upper).is_some_and(|r| has(r.2.reals[mask_column(schema)], index))
+}
+
+/// `serializeStringSlot`: `$` clears the slot. `*` is text, since no IFC
+/// schema derives a text attribute (#14669).
 pub(crate) fn string_slot(value: &str) -> String {
-    if value == "$" || value == "*" {
+    if value == "$" {
         value.to_string()
     } else {
         quoted(value)
@@ -149,8 +139,14 @@ fn is_enum_like(s: &str) -> bool {
         && s[1..s.len() - 1].chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn is_ref(s: &str) -> bool {
-    s.len() >= 2 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_digit())
+/// `s` as a reference is written, if it is one: `#0028` is record 28 (#14996).
+pub(crate) fn reference_token(s: &str) -> Option<String> {
+    let digits = s.strip_prefix('#')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let id = digits.trim_start_matches('0');
+    Some(format!("#{}", if id.is_empty() { "0" } else { id }))
 }
 
 /// `isCompleteStepNumericLiteral`: the whole of `s` is one STEP `REAL` or
@@ -158,12 +154,12 @@ fn is_ref(s: &str) -> bool {
 /// regex `/^-?\d+(?:\.\d+)?(?:E[+-]?\d+)?$/i`, which refused `.5`, `+1`,
 /// `1.E5`, `+1.` and `-0.`, so a slot already written that way was rewritten
 /// quoted (F4 M-export-a, CORE-6).
-fn is_step_number(s: &str) -> bool {
+pub(crate) fn is_step_number(s: &str) -> bool {
     ifc_lite_core::parser::step_numeric_literal_len(s.as_bytes()) == Some(s.len())
 }
 
 /// `serializeAttributeValue`: infer the token from the one it replaces.
-fn attribute_value(value: &str, current_token: &str) -> String {
+fn attribute_value(value: &str, current_token: &str, notes: &mut Notes) -> String {
     let trimmed = value.trim();
     let current = current_token.trim();
     if current.len() >= 2 && current.starts_with('\'') && current.ends_with('\'') {
@@ -172,8 +168,11 @@ fn attribute_value(value: &str, current_token: &str) -> String {
     if value.is_empty() {
         return "$".to_string();
     }
-    if trimmed == "$" || trimmed == "*" || is_ref(trimmed) {
+    if trimmed == "$" || trimmed == "*" {
         return trimmed.to_string();
+    }
+    if let Some(reference) = reference_token(trimmed) {
+        return reference;
     }
     if is_enum_like(current) || is_enum_like(trimmed) {
         let inner = trimmed.strip_prefix('.').unwrap_or(trimmed);
@@ -191,29 +190,92 @@ fn attribute_value(value: &str, current_token: &str) -> String {
         // A literal `f64` cannot hold (`1.E400`) is no value: `$`.
         let Some(n) = ifc_lite_core::parse_step_real(trimmed.as_bytes()) else { return "$".to_string() };
         let real_slot = current.contains('.') || current.contains(['e', 'E']);
-        return if !real_slot && n.fract() == 0.0 { integral_token(n) } else { format_step_real(n) };
+        if real_slot || n.fract() != 0.0 {
+            return format_step_real(n);
+        }
+        let token = integral_token(n);
+        // A long whole number loses digits a double cannot hold.
+        if step_integer(n).is_some() {
+            note(notes, &Value::from(value), &token);
+        }
+        return token;
     }
     quoted(value)
 }
 
-/// `serializeNamedAttribute`. `None` is a refusal: a REAL slot handed text
-/// that is not a number.
-pub(crate) fn named_attribute(upper: &str, index: usize, value: &str, current: &str, schema: &str) -> Option<String> {
-    if is_enum_slot(upper, index) {
-        return Some(enum_token(value));
+/// `serializeNamedAttribute`. `None` is a refusal (with the reason recorded in
+/// `reason` when supplied): a REAL/whole slot handed text that is not a number,
+/// or a SELECT of measures handed an ambiguous or invalid value (#14985).
+/// An error is a number no whole one can be written for. `name` is the
+/// attribute that was set: `index` can be the place of another one in its
+/// schema, and that one is not rounded.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn named_attribute(
+    upper: &str,
+    name: &str,
+    index: usize,
+    value: &str,
+    current: &str,
+    to: WriteAs,
+    notes: &mut Notes,
+    reason: &mut Option<String>,
+) -> Result<Option<String>, super::values::Unwritable> {
+    if is_enum_slot(upper, index, to.schema) {
+        return Ok(Some(enum_token(value)));
     }
-    if is_string_slot(upper, index) {
-        return Some(string_slot(value));
+    if is_string_slot(upper, index, to.schema) {
+        return Ok(Some(string_slot(value)));
     }
-    if is_real_slot(upper, index, schema) {
+    match super::select_named::named_select(upper, index, value, to, notes)? {
+        super::select_named::NamedSelect::Written(tok) => return Ok(Some(tok)),
+        super::select_named::NamedSelect::Rejected(msg) => {
+            *reason = Some(msg);
+            return Ok(None);
+        }
+        super::select_named::NamedSelect::NotNumericSelect => {}
+    }
+    // A named edit cannot give a list of point records for `IfcOffsetCurveByDistances.OffsetValues` (#14967, #15069).
+    if is_real_slot(upper, index, to.schema) || (upper == "IFCOFFSETCURVEBYDISTANCES" && index == 1) {
         let trimmed = value.trim();
         if trimmed.is_empty() {
-            return Some("$".to_string());
+            return Ok(Some("$".to_string()));
         }
-        let n = super::jsval::js_to_number(&serde_json::Value::String(trimmed.to_string()));
-        return to_step_real(n).ok();
+        let n = super::jsval::js_to_number(&Value::String(trimmed.to_string()));
+        let written = to_step_real(n).ok();
+        if written.is_none() {
+            *reason = Some(not_a_number(value, true));
+        }
+        return Ok(written);
     }
-    Some(attribute_value(value, current))
+    let whole = whole_slot(upper, index, to) == Some(Whole::Scalar);
+    // Before IFC4X3 a count may have a fraction, but it is a number there too.
+    if (whole || COUNT_SLOTS.contains(&(upper, index))) && attr_index(upper, name, to.schema) == Some(index) {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Ok(Some("$".to_string()));
+        }
+        if trimmed == "$" || trimmed == "*" {
+            return Ok(Some(trimmed.to_string()));
+        }
+        // Text is refused as in a REAL slot, and the slot stays as it was (#15053).
+        if !is_step_number(trimmed) {
+            *reason = Some(not_a_number(value, false));
+            return Ok(None);
+        }
+        if !whole {
+            // No double holds `1e400`: refused, as in a REAL slot.
+            if ifc_lite_core::parse_step_real(trimmed.as_bytes()).is_none() {
+                *reason = Some(not_a_number(value, false));
+                return Ok(None);
+            }
+            // Only a number tells how to write another one: `$` would have it quoted.
+            return Ok(Some(attribute_value(value, if is_step_number(current.trim()) { current } else { "0." }, notes)));
+        }
+        let digits = integer_digits(&Value::from(trimmed))?;
+        note(notes, &Value::from(value), &digits);
+        return Ok(Some(digits));
+    }
+    Ok(Some(attribute_value(value, current, notes)))
 }
 
 /// The argument list of a record, split for by-index writes, with the frame
@@ -235,33 +297,53 @@ pub(crate) fn argument_list_scans(text: &str) -> bool {
     }
 }
 
-/// `applyAttributeMutations`: `(text, rejected attribute names)`.
+/// `notANumber`: why [`named_attribute`] or a numeric positional/creation slot refuses a value.
+pub(crate) fn not_a_number(value: &str, real: bool) -> String {
+    not_a_number_value(&Value::from(value), real)
+}
+
+pub(crate) fn not_a_number_value(value: &Value, real: bool) -> String {
+    format!("{value} is not a number and the slot {}", if real { "is REAL-typed" } else { "holds numbers only" })
+}
+
+/// `noSuchAttribute`: why a name `upper` does not have in `schema` is not written.
+pub(crate) fn no_such_attribute(value: &str, upper: &str, schema: &str) -> String {
+    let class = ifc_lite_core::IfcType::from_str(upper);
+    format!("{} has no place, because {} has no such attribute in {schema}", Value::from(value), class.name())
+}
+
+/// `applyAttributeMutations`: the text, and each attribute it refused with the reason.
 pub(crate) fn apply_named(
     text: &str,
     upper: &str,
     edits: &[(String, String)],
-    schema: &str,
+    to: WriteAs,
     is_text: &dyn Fn(&str) -> bool,
+    rounded: &mut Rounded,
 ) -> (String, Vec<(String, String)>) {
     let Some((frame, mut args)) = split_record(text) else { return (text.to_string(), Vec::new()) };
-    let lookup_schema = match schema {
-        "IFC2X3" | "IFC4" | "IFC4X3" => schema,
+    let lookup_schema = match to.schema {
+        "IFC2X3" | "IFC4" | "IFC4X3" => to.schema,
         _ => "",
     };
     let mut changed = false;
     let mut rejected = Vec::new();
     for (name, value) in edits {
-        let Some(index) = attr_index(upper, name, lookup_schema) else { continue };
+        let Some(index) = attr_index(upper, name, lookup_schema) else {
+            rejected.push((name.clone(), no_such_attribute(value, upper, to.schema)));
+            continue;
+        };
         if index >= args.len() {
             continue;
         }
         // An edit the georeferencing writer marked as text is written as a quoted string, whatever the text looks like.
-        match if is_text(name) { Some(quoted(value)) } else { named_attribute(upper, index, value, &args[index], schema) } {
+        let mut reason = None;
+        match rounded.slot(index, |notes| if is_text(name) { Ok(Some(quoted(value))) } else { named_attribute(upper, name, index, value, &args[index], to, notes, &mut reason) }) {
             Some(serialized) => {
                 args[index] = serialized;
                 changed = true;
             }
-            None => rejected.push((name.clone(), value.clone())),
+            None => rejected.push((name.clone(), reason.unwrap_or_else(|| not_a_number(value, is_real_slot(upper, index, to.schema))))),
         }
     }
     if !changed {
@@ -271,26 +353,40 @@ pub(crate) fn apply_named(
 }
 
 /// `applyPositionalMutations`: every in-range slot is rewritten, in the order
-/// the edits were queued.
+/// the edits were queued. Returns the text and any numeric-slot refusals.
 pub(crate) fn apply_positional(
     text: &str,
     upper: &str,
-    positionals: &[(usize, serde_json::Value)],
-    schema: &str,
-) -> Result<String, super::values::Unwritable> {
-    let Some((frame, mut args)) = split_record(text) else { return Ok(text.to_string()) };
+    positionals: &[(usize, Value)],
+    to: WriteAs,
+    rounded: &mut Rounded,
+) -> (String, Vec<(String, String)>) {
+    let Some((frame, mut args)) = split_record(text) else { return (text.to_string(), Vec::new()) };
+    let names = schema_names(upper, to.schema);
     let mut changed = false;
+    let mut rejected = Vec::new();
     for (index, value) in positionals {
         if *index >= args.len() {
             continue;
         }
-        args[*index] = super::values::positional_override(upper, *index, value, &args[*index], schema)?;
-        changed = true;
+        let mut bad = None;
+        match rounded.slot(*index, |notes| super::values::positional_override(upper, *index, value, &args[*index], to, notes, &mut bad)) {
+            Some(token) => {
+                args[*index] = token;
+                changed = true;
+            }
+            None => {
+                if let Some(val) = bad {
+                    let name = names.get(*index).map_or_else(|| index.to_string(), |n| (*n).to_string());
+                    rejected.push((name, not_a_number_value(&val, is_real_slot(upper, *index, to.schema))));
+                }
+            }
+        }
     }
     if !changed {
-        return Ok(text.to_string());
+        return (text.to_string(), rejected);
     }
-    Ok(frame.with_args(text, &args.join(",")))
+    (frame.with_args(text, &args.join(",")), rejected)
 }
 
 #[cfg(test)]

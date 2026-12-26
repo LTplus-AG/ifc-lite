@@ -62,6 +62,8 @@ import {
 import { scaleCorrectionForWrite } from '@/hooks/ids/idsCorrectionScale';
 import type { IDSEntityResult, IDSSpecificationResult } from '@ifc-lite/ids';
 import { getCorrectableRequirements } from '@/hooks/ids/idsCorrectableRequirements';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { failedEdit, shownRefusal } from '@/lib/refusal';
 import type { ChangeConversion } from '@/lib/actions/change-conversion';
 import { idsCorrectionToModelChanges } from '@/lib/actions/ids-changes';
 import { ChangeReviewDialog } from './actions/ChangeReviewDialog';
@@ -86,6 +88,7 @@ export function IDSCorrectionDialog({
   onRevalidate,
 }: IDSCorrectionDialogProps) {
   const { t } = useTranslation();
+  const reasonOf = ({ error = '', message }: CorrectionApplyResult) => shownRefusal({ error, message }, t);
   const models = useIfc().models;
   const legacyIfcDataStore = useViewerStore((s) => s.ifcDataStore);
   const getMutationView = useViewerStore((s) => s.getMutationView);
@@ -160,46 +163,48 @@ export function IDSCorrectionDialog({
       const accessor = createDataAccessor(dataStore, modelId, mutationView);
       const applied: CorrectionApplyResult[] = [];
 
-      for (const expressId of ids) {
-        const existing = accessor.getPropertyValue(
-          expressId,
-          activeRequirement.target.psetName,
-          activeRequirement.target.propName,
-        );
-        const valueType = inferValueType(existing?.dataType, activeRequirement.facetDataType);
-
-        let value: string | number | boolean;
-        try {
-          value = parseCorrectionValue(rawValue, valueType);
-        } catch (err) {
-          applied.push({
+      useViewerStore.getState().editTogether(() => {
+        for (const expressId of ids) {
+          const existing = accessor.getPropertyValue(
             expressId,
-            applied: false,
-            error: err instanceof CorrectionValueError ? err.message : 'Invalid value',
-          });
-          continue;
+            activeRequirement.target.psetName,
+            activeRequirement.target.propName,
+          );
+          const valueType = inferValueType(existing?.dataType, activeRequirement.facetDataType);
+
+          let value: string | number | boolean;
+          try {
+            value = parseCorrectionValue(rawValue, valueType);
+          } catch (err) {
+            applied.push({
+              expressId,
+              applied: false,
+              ...failedEdit(err instanceof CorrectionValueError ? err.refusal : featureRefusal('correction.invalid')),
+            });
+            continue;
+          }
+
+          // Convert the user-typed, IDS-facing (base-SI) value into the raw
+          // frame the model stores — see idsCorrectionScale.ts for why.
+          const dataType = existing?.dataType || activeRequirement.facetDataType;
+          value = scaleCorrectionForWrite(dataStore, expressId, activeRequirement.target, dataType, value);
+
+          const result = applyPropertyCorrection(
+            {
+              setProperty: (entityId, pset, prop, v, vt, dt) =>
+                setStoreProperty(modelId, entityId, pset, prop, v, vt, dt),
+              getPropertyValue: (entityId, pset, prop) =>
+                mutationView!.getPropertyValue(entityId, pset, prop),
+            },
+            expressId,
+            activeRequirement.target,
+            value,
+            valueType,
+            dataType,
+          );
+          applied.push(result);
         }
-
-        // Convert the user-typed, IDS-facing (base-SI) value into the raw
-        // frame the model stores — see idsCorrectionScale.ts for why.
-        const dataType = existing?.dataType || activeRequirement.facetDataType;
-        value = scaleCorrectionForWrite(dataStore, expressId, activeRequirement.target, dataType, value);
-
-        const result = applyPropertyCorrection(
-          {
-            setProperty: (entityId, pset, prop, v, vt, dt) =>
-              setStoreProperty(modelId, entityId, pset, prop, v, vt, dt),
-            getPropertyValue: (entityId, pset, prop) =>
-              mutationView!.getPropertyValue(entityId, pset, prop),
-          },
-          expressId,
-          activeRequirement.target,
-          value,
-          valueType,
-          dataType,
-        );
-        applied.push(result);
-      }
+      });
 
       setResults(applied);
 
@@ -234,6 +239,7 @@ export function IDSCorrectionDialog({
       expressIds: failedEntities.map((e) => e.expressId).filter((id) => effectiveSelection.has(id)) }));
   };
 
+  const resultsById = useMemo(() => new Map(results?.map((r) => [r.expressId, r])), [results]);
   const appliedCount = results?.filter((r) => r.applied).length ?? 0;
   const failedCount = results ? results.length - appliedCount : 0;
 
@@ -309,7 +315,7 @@ export function IDSCorrectionDialog({
               <ScrollArea className="border rounded-md max-h-48">
                 <div className="divide-y">
                   {failedEntities.map((entity) => {
-                    const result = results?.find((r) => r.expressId === entity.expressId);
+                    const result = resultsById.get(entity.expressId);
                     return (
                       <label
                         key={entity.expressId}
@@ -325,7 +331,7 @@ export function IDSCorrectionDialog({
                         {result && (
                           result.applied
                             ? <Check className="h-3.5 w-3.5 text-ok shrink-0" aria-label={t('idsPanel.correction.applied')} />
-                            : <AlertCircle className="h-3.5 w-3.5 text-danger shrink-0" aria-label={result.error} />
+                            : <AlertCircle className="h-3.5 w-3.5 text-danger shrink-0" aria-label={reasonOf(result)} />
                         )}
                       </label>
                     );
@@ -350,7 +356,7 @@ export function IDSCorrectionDialog({
                   {failedCount > 0 && (
                     <ul className="mt-1 list-disc list-inside">
                       {results.filter((r) => !r.applied).map((r) => (
-                        <li key={r.expressId}>#{r.expressId}: {r.error}</li>
+                        <li key={r.expressId}>#{r.expressId}: {reasonOf(r)}</li>
                       ))}
                     </ul>
                   )}

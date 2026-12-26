@@ -8,10 +8,11 @@
 
 import { logger } from './logger.js';
 import { readModelInput, type ModelInput } from './model-input.js';
-import { IfcParser, IfcInputError, assertParsedEntities, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
-import { createBimContext, type BimContext } from '@ifc-lite/sdk';
-import { HeadlessBackend } from './headless-backend.js';
-import { createStreamingViewerAdapter, createStreamingVisibilityAdapter } from './streaming-viewer.js';
+import { IfcParser, IfcInputError, assertParsedEntities, unwrapIfcZipWithResources, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
+import type { BimContext } from '@ifc-lite/sdk';
+import type { HeadlessReadBim } from '@ifc-lite/sdk/headless/read';
+import type { HeadlessBackend } from './headless-backend.js';
+import { normalizePropertyValue } from './normalize-property-value.js';
 
 /**
  * Parse an IFC model (a local path or an `oci://` reference) into an
@@ -45,6 +46,41 @@ export async function loadIfcBytes(
 /** The `scan:` diagnostics each loaded store was parsed with (#7610). */
 const incompleteScans = new WeakMap<IfcDataStore, readonly string[]>();
 
+/** Compact raw `.ifczip` archive bytes retained per store for lazy texture extraction during USDZ export. */
+const retainedZipBytes = new WeakMap<IfcDataStore, Uint8Array>();
+
+/** Cached lazily extracted & normalized sibling resources per store. */
+const resolvedZipResources = new WeakMap<
+  IfcDataStore,
+  { readonly resources: ReadonlyMap<string, Uint8Array>; readonly incomplete: boolean }
+>();
+
+/**
+ * Lazily extract and normalize `.ifczip` sibling image resources for `store`.
+ * Returns `undefined` when `store` was not loaded from a `.ifczip` archive.
+ * Commands that never export textures pay zero image-decompression cost.
+ */
+export async function resolveRetainedArchiveResources(
+  store: IfcDataStore,
+): Promise<{ readonly resources: ReadonlyMap<string, Uint8Array>; readonly incomplete: boolean } | undefined> {
+  const cached = resolvedZipResources.get(store);
+  if (cached) return cached;
+  const rawZip = retainedZipBytes.get(store);
+  if (!rawZip) return undefined;
+  const exact = new Uint8Array(rawZip.byteLength);
+  exact.set(rawZip);
+  const [{ normalizeUsdzArchiveResources }, unwrapped] = await Promise.all([
+    import('@ifc-lite/export'),
+    unwrapIfcZipWithResources(exact.buffer),
+  ]);
+  const result = {
+    resources: normalizeUsdzArchiveResources(unwrapped),
+    incomplete: unwrapped.resourcesIncomplete,
+  };
+  resolvedZipResources.set(store, result);
+  return result;
+}
+
 /**
  * The scan diagnostics `store` was loaded with: empty when every record the
  * file declares was read, otherwise the lines already warned on stderr. Lets
@@ -73,7 +109,10 @@ export async function parseIfcBytes(
   label = 'input',
 ): Promise<IfcDataStore> {
   try {
-    return await parseValidStep(await validateStepInput(bytes, label), label);
+    const isZip = bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+    const store = await parseValidStep(await validateStepInput(bytes, label), label);
+    if (isZip) retainedZipBytes.set(store, bytes);
+    return store;
   } catch (error) {
     if (!(error instanceof IfcInputError)) throw error;
     throw new IfcBytesRejectedError(error.message);
@@ -133,12 +172,31 @@ async function parseValidStep(bytes: Uint8Array, label: string): Promise<IfcData
 }
 
 /**
+ * Create a lightweight read-only query context backed directly by the parsed
+ * store (no mutation overlay, authoring, or export namespaces).
+ */
+export async function createReadOnlyContext(source: string | ModelInput): Promise<{ bim: HeadlessReadBim; store: IfcDataStore; input: ModelInput }> {
+  const input = typeof source === 'string' ? await readModelInput(source) : source;
+  const store = await loadIfcBytes(input.bytes, input.label);
+  const { createHeadlessReadBim } = await import('@ifc-lite/sdk/headless/read');
+  const bim = createHeadlessReadBim(store, 'default', {
+    paginationError: TypeError,
+    normalizeTypePropertyValue: normalizePropertyValue,
+  });
+  return { bim, store, input };
+}
+
+/**
  * Create a BimContext backed by a headless backend from an IFC model: a path
  * or `oci://` reference, or a {@link ModelInput} the caller already read.
  */
 export async function createHeadlessContext(source: string | ModelInput): Promise<{ bim: BimContext; store: IfcDataStore; backend: HeadlessBackend }> {
   const input = typeof source === 'string' ? await readModelInput(source) : source;
   const store = await loadIfcBytes(input.bytes, input.label);
+  const [{ createBimContext }, { HeadlessBackend }] = await Promise.all([
+    import('@ifc-lite/sdk'),
+    import('./headless-backend.js'),
+  ]);
   const backend = new HeadlessBackend(store, input.name);
   const bim = createBimContext({ backend });
   return { bim, store, backend };
@@ -156,6 +214,11 @@ export async function createStreamingContext(
 ): Promise<{ bim: BimContext; store: IfcDataStore }> {
   const input = await readModelInput(filePath);
   const store = await loadIfcBytes(input.bytes, input.label);
+  const [{ createBimContext }, { HeadlessBackend }, { createStreamingViewerAdapter, createStreamingVisibilityAdapter }] = await Promise.all([
+    import('@ifc-lite/sdk'),
+    import('./headless-backend.js'),
+    import('./streaming-viewer.js'),
+  ]);
   const backend = new HeadlessBackend(store, input.name);
 
   backend.attachStreamingAdapters(createStreamingViewerAdapter(viewerPort), createStreamingVisibilityAdapter(viewerPort));

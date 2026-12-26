@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/apps/viewer/src/lib/held-lift.ts b/apps/viewer/src/lib/held-lift.ts
+--- a/apps/viewer/src/lib/held-lift.ts
++++ b/apps/viewer/src/lib/held-lift.ts
+@@ -33,7 +33,7 @@ function vertexArray(mesh: MeshData): Float32Array | undefined {
+ /** The lift `mesh`'s vertices hold, in metres of renderer Y. */
+ export function heldLift(mesh: MeshData): number {
+   const positions = vertexArray(mesh);
+-  return positions ? 0 : 0;
++  return positions ? held.get(positions) ?? 0 : 0;
+ }
+ 
+ /** Record that `positions` hold `lift`. */

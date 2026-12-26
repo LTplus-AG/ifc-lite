@@ -8,6 +8,15 @@ import { paramDefinitionDe } from './de/param-definition';
 import { siteLayersDe } from './de/site-layers';
 import { noticesDe } from './de/notices';
 import { editRefusalsDe } from './de/edit-refusals';
+import { featureRefusalsDe } from './de/feature-refusals';
+import { storageRefusalsDe } from './de/storage-refusals';
+import { workflowRefusalsDe } from './de/workflow-refusals';
+import { readingRefusalsDe } from './de/reading-refusals';
+import { panelHintsDe } from './de/panel-hints';
+import { terrainRefusalsDe } from './de/terrain-refusals';
+import { exportWarningsDe } from './de/export-warnings';
+import { fileOpeningDe } from './de/file-opening';
+import { captureValidationRefusalsDe } from './de/capture-validation-refusals';
 import { productEditorDe } from './de/product-editor';
 import { ifcrenderDe } from './de/ifcrender';
 import { pack01De } from './de/pack-01';
@@ -119,4 +128,13 @@ export default {
   ...siteLayersDe,
   ...noticesDe,
   ...editRefusalsDe,
+  ...featureRefusalsDe,
+  ...storageRefusalsDe,
+  ...workflowRefusalsDe,
+  ...readingRefusalsDe,
+  ...panelHintsDe,
+  ...terrainRefusalsDe,
+  ...exportWarningsDe,
+  ...fileOpeningDe,
+  ...captureValidationRefusalsDe,
 } satisfies Catalogue;

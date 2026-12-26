@@ -154,6 +154,19 @@ console.log(view.hasChanges(wallExpressId));  // true
 console.log(view.getModifiedEntityCount());   // 1
 ```
 
+The history keeps every recorded edit. When an unrecorded write (`skipHistory`,
+`restoreSetOverlay` or one of the `remove…Mutation` methods) undoes an edit, its
+record gets `undone: true`; a redo clears it. A host with undo and redo must make
+such writes inside `view.replayRecord(record, 'undo' | 'redo', write)`, which
+names the record. `replayPropertyMutation` and `replayQuantityMutation` with
+`skipHistory`, and `restoreSetOverlay` with a snapshot of the record itself, name
+it too. Without the name, the view compares values and can take the undo or redo
+for another record with the same values. The exported history can then differ from
+the session.
+`applyMutations` skips undone records,
+and `recordsInEffect(records)` lists the others. A rename writes two records per
+element and counts as undone on that element only when both are.
+
 Reset back to the source data:
 
 ```typescript
@@ -168,6 +181,10 @@ const json = view.exportMutations();
 
 mutationView.importMutations(json);
 ```
+
+The export leaves out edits that are undone at that moment, so a replay gives
+the model the session shows. Journals exported by earlier versions still import,
+but they do not say which of their edits had been undone.
 
 **`importMutations` is not a full inverse of `exportMutations` for created
 entities.** A `CREATE_ENTITY` record (from `view.createEntity(...)`) carries
@@ -186,8 +203,10 @@ view) **before** calling `importMutations`:
 Native `createEntity()` records carry `creationId`, matching their original
 `CREATE_ENTITY` mutation UUID. This is provenance metadata, not an IFC
 attribute. Preserve the original token when cloning an original record for
-undo or recovery. A tokenless replacement body cannot borrow an old journal
-entry as identity, even if its express ID and fields match.
+undo or recovery. Importing a journal with a matching token retains the
+creation row in its original order and reports no skipped-creation warning.
+A tokenless replacement body cannot
+borrow an old journal entry as identity, even if its express ID and fields match.
 
 ```typescript
 const json = view.exportMutations();

@@ -29,6 +29,7 @@ import type {
 } from '@ifc-lite/clash';
 import { optionalLocalStorage } from '../storage/unreadable-entry.js';
 import type { SaveResult } from './persistence.js';
+import { saveFailureOf } from '../storage/save-result.js';
 
 export const BASELINE_KEY = 'ifc-lite-clash-revision-baseline';
 const SCHEMA_VERSION = 1;
@@ -350,7 +351,7 @@ export function encodeRevisionBaseline(baseline: ClashRevisionBaseline): string 
 /** Save (or clear, with `null`) the baseline. */
 export function saveRevisionBaseline(baseline: ClashRevisionBaseline | null): SaveResult {
   const storage = optionalLocalStorage();
-  if (!storage) return { ok: false, reason: 'unreadable', message: 'Local storage is unavailable.' };
+  if (!storage) return saveFailureOf('unreadable', 'notices.save.unavailable', 'clashBaseline');
   try {
     if (baseline === null) {
       storage.removeItem(BASELINE_KEY);
@@ -363,6 +364,6 @@ export function saveRevisionBaseline(baseline: ClashRevisionBaseline | null): Sa
     return { ok: true };
   } catch (error) {
     console.warn('[clash] failed to save revision baseline', error);
-    return { ok: false, reason: 'quota', message: 'Browser storage is full; the baseline was not saved.' };
+    return saveFailureOf('quota', 'notices.save.full', 'clashBaseline');
   }
 }

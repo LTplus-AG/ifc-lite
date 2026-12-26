@@ -4,10 +4,12 @@
 
 import { IfcParser } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { ChangedValue } from './changed-integer-values.js';
 import type { MergeModelInput } from './merged-exporter.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { hasGeorefEdits, IFC2X3_GEOREF_REFUSAL, isGeorefRefusal } from './step-coordinate-options.js';
+import { hasGeorefEdits, isGeorefRefusal } from './step-coordinate-options.js';
 import { StepExporter } from './step-exporter.js';
+import { georefRefusal, leftOutDetail, modelWarningDetails, type ExportWarningDetail } from './export-warning-details.js';
 
 /**
  * True when a mutation view carries pending edits the exporter would bake.
@@ -21,7 +23,12 @@ import { StepExporter } from './step-exporter.js';
  */
 function viewHasMutations(view: MutablePropertyView | undefined): boolean {
   if (!view) return false;
-  if (typeof view.hasPendingChanges === 'function') return view.hasPendingChanges();
+  if (typeof view.hasPendingChanges === 'function') {
+    // An active name-wide delete can reach an empty file set absent from the property view.
+    return view.hasPendingChanges() || view.getMutations?.().some(
+      row => !row.undone && row.type === 'DELETE_PROPERTY_SET' && row.setGlobalId === undefined,
+    ) === true;
+  }
   // Legacy fallback (older MutablePropertyView without hasPendingChanges).
   const muts = typeof view.getMutations === 'function' ? view.getMutations() : [];
   if (muts.length > 0) return true;
@@ -62,17 +69,28 @@ export function needsBake(model: MergeModelInput): boolean {
  *
  * A georeference edit the exporter refuses (a partial position) or that
  * `targetSchema` cannot hold (IFC2X3) is left out and named in `warnings`, as
- * single-model export does; so is one it wrote only in part.
+ * single-model export does; so is one it wrote only in part. `warnings` also
+ * names every other edit the bake refused, every record a deletion or a retype
+ * took with it, and every repeated id it dropped a record for (#14870). A value
+ * the bake wrote rounded is in `changedValues`, by model: the merge names only
+ * those its finished file holds (#14819).
  */
-export async function bakeMutatedModels(models: readonly MergeModelInput[], targetSchema: IfcSchemaVersion): Promise<{ models: MergeModelInput[]; warnings: string[] }> {
+export async function bakeMutatedModels(models: readonly MergeModelInput[], targetSchema: IfcSchemaVersion): Promise<{ models: MergeModelInput[]; warnings: string[]; warningDetails: ExportWarningDetail[]; changedValues: Map<string, ChangedValue[]> }> {
   const baked: MergeModelInput[] = [];
   const warnings: string[] = [];
+  const warningDetails: ExportWarningDetail[] = [];
+  const changedValues = new Map<string, ChangedValue[]>();
   let parser: IfcParser | null = null;
   for (const model of models) {
     const label = mergeWarningLabel(model, models);
+    const leaveOutGeoref = (refusal: Error): void => {
+      const line = `${GEOREF_NOT_WRITTEN} ${refusal.message}`;
+      warnings.push(`${label}: ${line}`);
+      warningDetails.push(...modelWarningDetails(label, leftOutDetail(line, refusal)));
+    };
     let georef = hasGeorefEdits(model.georefMutations) ? model.georefMutations : undefined;
     if (georef && targetSchema === 'IFC2X3') {
-      warnings.push(`${label}: ${GEOREF_NOT_WRITTEN} ${IFC2X3_GEOREF_REFUSAL}`);
+      leaveOutGeoref(georefRefusal('georefIfc2x3'));
       georef = undefined;
     }
     const sourceSchema = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
@@ -80,7 +98,7 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
     // target schema per entity. An IFC2X3 source cannot hold georeference edits,
     // so with edits it converts here instead, as single-model export and section
     // cropping do.
-    const bake = (schema: IfcSchemaVersion, georefMutations?: typeof georef) => ({ schema, result: new StepExporter(model.dataStore, model.mutationView).export({
+    const bake = (schema: IfcSchemaVersion, georefMutations?: typeof georef) => new StepExporter(model.dataStore, model.mutationView).export({
       schema,
       applyMutations: true,
       includeGeometry: true,
@@ -88,22 +106,29 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
       georefMutations,
       // A kept set GlobalId would unify onto another model's set (#12616, #12648).
       freshEditedSetGlobalIds: models.length > 1,
-    }) });
+      keepQuantityNumbers: true,
+      countSchema: targetSchema,
+    });
     let exported: ReturnType<typeof bake> | null = null;
     if (georef) {
       try { exported = bake(sourceSchema === 'IFC2X3' ? targetSchema : sourceSchema, georef); } catch (error) {
         if (!isGeorefRefusal(error)) throw error;
-        warnings.push(`${label}: ${GEOREF_NOT_WRITTEN} ${error.message}`);
+        leaveOutGeoref(error);
       }
     }
     if (!exported && !viewHasMutations(model.mutationView)) {
       baked.push(model);
       continue;
     }
-    const { schema, result } = exported ?? bake(sourceSchema);
-    // A converting bake reports its conversion warnings too: the merge loop sees an already-converted store.
-    const reported = schema !== sourceSchema ? result.stats.warnings : result.stats.georeferencingWarnings ?? [];
-    for (const warning of reported) warnings.push(`${label}: ${warning}`);
+    const result = exported ?? bake(sourceSchema);
+    // The merge reads the baked text, so only the bake can name an edit that is missing from it, or that took other
+    // records with it (#15019, #14870). A converting bake (IFC2X3 with georeference edits) names its conversion too.
+    const reported = result.stats.warnings;
+    const changed = result.stats.changedValues ?? [];
+    changedValues.set(model.id, changed.map((change) => ({ ...change, message: `${label}: ${change.message}` })));
+    const changedMessages = new Set(changed.map(({ message }) => message));
+    for (const warning of reported) if (!changedMessages.has(warning)) warnings.push(`${label}: ${warning}`);
+    warningDetails.push(...modelWarningDetails(label, result.stats.warningDetails));
     parser = parser ?? new IfcParser();
     // slice() yields an exact-length ArrayBuffer-backed copy for the parser.
     const reparsed = await parser.parseColumnar(result.content.slice().buffer, {
@@ -118,5 +143,5 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
       lengthUnitScale: model.lengthUnitScale ?? model.dataStore.lengthUnitScale,
     });
   }
-  return { models: baked, warnings };
+  return { models: baked, warnings, warningDetails, changedValues };
 }

@@ -5,43 +5,28 @@
 /**
  * Drive the Exploded level-display offsets, and keep the Solo mode flag honest.
  *
- * Stacked:
- *   - Subtract any previously-applied Exploded offsets so the renderer's mesh
- *     positions revert to their loaded values.
- *
- * Exploded:
- *   - Compute current per-storey and per-entity target offsets for each loaded
- *     model, diff against the last applied per-entity offsets, and push the
- *     deltas into `pendingMeshTranslations`. This also catches membership edits
- *     while the Exploded gap stays unchanged.
- *
- * Solo:
- *   - NOT handled here. Solo == "this storey isolated", which is the existing
- *     `selectedStoreys` filter (resolved to globalIds by `computedIsolatedIds`
- *     in ViewportContainer). `applyLevelDisplayMode` sets that filter on entry
- *     and clears it on exit, so there is ONE isolation channel and it can never
- *     get stranded across a mode switch. Solo also carries no Exploded offsets,
- *     so the offset effect below reverts any lift when entering Solo.
- *
- * The second effect is a guard: if the storey isolation is cleared anywhere
- * else (hierarchy footer ×, Home / Show-all, Esc), drop the Solo flag back to
- * Stacked so the segmented control and the in-viewport chip stay truthful.
+ * `lib/level-targets.ts` (and its `@ifc-lite/create` storey-elevation and
+ * spatial-group helpers) loads on demand the first time Exploded mode is
+ * activated, keeping it off the cold viewer boot path.
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import { gpuParametricGlobalRevision, subscribeGpuParametricBlobs } from '@/store/gpuParametricQueue';
-import { toGlobalIdFromModels } from '@/store/globalId';
-import {
-  computeStoreyOffsets,
-  buildEntityLevelOffsets,
-  diffEntityLevelOffsets,
-  type StoreyOffsets,
-} from '@/lib/level-offsets';
-import { effectiveLevelElevations } from '@/lib/effective-level-elevations';
-import { effectiveScheduleGroups } from '@/lib/effective-spatial-groups';
-import { modelGeometryRefs } from '@/lib/level-arrival';
+import { diffEntityLevelOffsets, type StoreyOffsets } from '@/lib/level-offsets';
+import { ensureLevelTargetsLoaded, useLevelTargetsModule } from '@/lib/level-targets.entry';
 import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
+
+type LevelEntry = AppliedEntityLevelOffsets extends Map<string, infer E> ? E : never;
+
+function sameLevelEntry(a: LevelEntry, b: LevelEntry): boolean {
+  if (a === b) return true;
+  if (a.store !== b.store || a.offsets.size !== b.offsets.size) return false;
+  for (const [id, offset] of a.offsets) {
+    if (b.offsets.get(id) !== offset || b.geometryRefs.get(id) !== a.geometryRefs.get(id)) return false;
+  }
+  return true;
+}
 
 function sameStoreyOffsets(a: ReadonlyMap<string, StoreyOffsets>, b: ReadonlyMap<string, StoreyOffsets>): boolean {
   if (a.size !== b.size) return false;
@@ -57,10 +42,7 @@ function sameEntityOffsets(a: AppliedEntityLevelOffsets, b: AppliedEntityLevelOf
   if (a.size !== b.size) return false;
   for (const [modelId, entry] of a) {
     const other = b.get(modelId);
-    if (!other || other.store !== entry.store || other.offsets.size !== entry.offsets.size) return false;
-    for (const [id, offset] of entry.offsets) {
-      if (other.offsets.get(id) !== offset || other.geometryRefs.get(id) !== entry.geometryRefs.get(id)) return false;
-    }
+    if (!other || !sameLevelEntry(entry, other)) return false;
   }
   return true;
 }
@@ -75,40 +57,27 @@ export function useLevelDisplayEffect(): void {
   const appliedEntityLevelOffsets = useViewerStore((s) => s.appliedEntityLevelOffsets);
   const setAppliedStoreyOffsets = useViewerStore((s) => s.setAppliedStoreyOffsets);
   const setAppliedEntityLevelOffsets = useViewerStore((s) => s.setAppliedEntityLevelOffsets);
-  const setPendingMeshTranslations = useViewerStore((s) => s.setPendingMeshTranslations);
+  const queueLevelMoves = useViewerStore((s) => s.queueLevelMoves);
   const selectedStoreys = useViewerStore((s) => s.selectedStoreys);
   const setLevelDisplayMode = useViewerStore((s) => s.setLevelDisplayMode);
   const gpuParametricRev = useSyncExternalStore(subscribeGpuParametricBlobs, gpuParametricGlobalRevision);
+  const levelTargets = useLevelTargetsModule();
 
   useEffect(() => {
     // Compute the target Exploded offsets per model. `target` is empty unless
     // Exploded is active — diffing against the previously-applied offsets then
     // reverts any lift (covers Stacked and Solo).
+    if (levelDisplayMode === 'exploded' && !levelTargets) {
+      ensureLevelTargetsLoaded();
+      return;
+    }
     const target: typeof appliedStoreyOffsets = new Map();
     const targetEntities: AppliedEntityLevelOffsets = new Map();
-    const geometryRefsByModel = new Map<string, Map<number, object>>();
-    if (levelDisplayMode === 'exploded' || appliedEntityLevelOffsets.size > 0) {
-      for (const [modelId, model] of models) geometryRefsByModel.set(modelId, modelGeometryRefs(model));
-    }
-    if (levelDisplayMode === 'exploded') {
-      for (const [modelId, model] of models) {
-        const dataStore = model.ifcDataStore;
-        if (!dataStore) continue;
-        const view = mutationViews.get(modelId);
-        const members = view?.hasPendingChanges()
-          ? effectiveScheduleGroups(dataStore, view, 'IfcBuildingStorey', { includeSpatialNodes: true }) : undefined;
-        const elevations = members && view ? effectiveLevelElevations(dataStore, view, members.keys()) : undefined;
-        const offsets = computeStoreyOffsets(dataStore, explodedGap, elevations);
-        if (offsets.size > 0) target.set(modelId, offsets);
-        const toGlobalId = (localExpressId: number): number =>
-          toGlobalIdFromModels(models, modelId, localExpressId);
-        const entityOffsets = buildEntityLevelOffsets(dataStore, offsets, toGlobalId, members);
-        // A relationship may be authored before its mesh has arrived. The
-        // renderer drops translations for absent IDs when it drains the map,
-        // so only record a lift once the model publishes that entity's mesh.
-        const geometryRefs = geometryRefsByModel.get(modelId)!;
-        for (const id of entityOffsets.keys()) if (!geometryRefs.has(id)) entityOffsets.delete(id);
-        if (entityOffsets.size > 0) targetEntities.set(modelId, { store: dataStore, offsets: entityOffsets, geometryRefs });
+    if (levelDisplayMode === 'exploded' && levelTargets) {
+      for (const modelId of models.keys()) {
+        const next = levelTargets.levelTargetOf(modelId, models, explodedGap, mutationViews.get(modelId), appliedEntityLevelOffsets.get(modelId));
+        if (next && next.storeys.size > 0) target.set(modelId, next.storeys);
+        if (next?.entry) targetEntities.set(modelId, next.entry);
       }
     }
 
@@ -120,6 +89,7 @@ export function useLevelDisplayEffect(): void {
       if (!model.ifcDataStore) continue;
       const previous = appliedEntityLevelOffsets.get(modelId);
       const nextEntry = targetEntities.get(modelId);
+      if (previous && previous === nextEntry) continue; // nothing of this model changed
       const previousOffsets = new Map<number, number>();
       if (previous?.store === model.ifcDataStore) for (const [id, offset] of previous.offsets) {
         // Every renderer upload pre-lifts replacement geometry from this
@@ -137,7 +107,7 @@ export function useLevelDisplayEffect(): void {
       }
     }
     if (aggregated.size > 0) {
-      setPendingMeshTranslations(aggregated);
+      queueLevelMoves(aggregated, appliedEntityLevelOffsets);
     }
     // Write only a changed snapshot: `models` also changes on every geometry
     // update, and a fresh empty Map each time is a store notification (#6232).
@@ -148,7 +118,7 @@ export function useLevelDisplayEffect(): void {
     // are mutable and can retain their identity across edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [levelDisplayMode, explodedGap, models, mutationViews, mutationVersion, gpuParametricRev,
-    setPendingMeshTranslations, setAppliedStoreyOffsets, setAppliedEntityLevelOffsets]);
+    queueLevelMoves, setAppliedStoreyOffsets, setAppliedEntityLevelOffsets, levelTargets]);
 
   // Guard: Solo is "a storey isolated via selectedStoreys". If that isolation
   // is dropped from anywhere else, Solo is no longer active — fall back to

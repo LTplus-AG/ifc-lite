@@ -7,6 +7,7 @@ import type { Clash, ClashResult, ClashReviewStatus } from '@ifc-lite/clash';
 import type { ClashFocusMode, useClash } from '@/hooks/useClash';
 import type { AsyncRun } from '@/hooks/useAsyncRun';
 import type { SaveResult } from '@/lib/clash/persistence';
+import { shownSaveFailure } from '@/lib/storage/save-result';
 import { createNativeClashTopic } from '@/lib/clash/clash-native-topic';
 import { rerunClashRequest, runRequestOf } from '@/lib/clash/run-request';
 import { releaseOwnedClashVisibility } from '@/lib/clash/visibility-ownership';
@@ -96,7 +97,7 @@ export function useClashPanelActions({
   const applyReview = useCallback(
     (clash: Clash, patch: { status?: ClashReviewStatus; comment?: string; disposition?: 'ignored' | null }): void => {
       const res = setReview(clash, patch);
-      if (!res.ok) toast.error(res.message);
+      if (!res.ok) toast.error(shownSaveFailure(res));
     },
     [setReview],
   );
@@ -104,7 +105,7 @@ export function useClashPanelActions({
   /** Add an exclusion, surfacing a refused write instead of dropping it. */
   const applyExclusion = useCallback((add: () => SaveResult): void => {
     const res = add();
-    if (!res.ok) toast.error(res.message);
+    if (!res.ok) toast.error(shownSaveFailure(res));
   }, []);
 
   /** How many clashes of the current result share a type pair. */

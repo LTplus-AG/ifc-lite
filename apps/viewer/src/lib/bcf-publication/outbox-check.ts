@@ -22,6 +22,8 @@
 
 import type { BcfCommentDto, BcfTopicDto } from '@ifc-lite/bcf-api';
 import { parseDraftFooter } from '../bcf-drafts/draft-footer.js';
+import { clipOutboxText, isValidOutboxGuid, MAX_OUTBOX_CANDIDATE_TEXT, MAX_OUTBOX_DATE } from './outbox-codec.js';
+import { checkNote, ownFailure } from './outbox-text.js';
 import { commentMarker, ownedFields, sameOwnedFields, statedOwnedFields } from './outbox-plan.js';
 import { markDone, replaceEntry, requeue } from './outbox-state.js';
 import { mutatePublication, readPublication } from './outbox-store.js';
@@ -97,18 +99,51 @@ async function allTopics(connection: PublicationConnection, projectId: string): 
   return { topics, complete: false };
 }
 
-const candidateOf = (item: BcfTopicDto | BcfCommentDto): OutboxCandidate => ({ guid: item.guid,
-  ...('topic_type' in item || 'title' in item ? { fields: statedOwnedFields(item) } : {}),
-  ...('title' in item && item.title ? { title: item.title } : {}),
-  ...('creation_author' in item && item.creation_author ? { author: item.creation_author } : {}),
-  ...('author' in item && item.author ? { author: item.author } : {}),
-  ...('creation_date' in item && item.creation_date ? { date: item.creation_date } : {}),
-  ...('date' in item && item.date ? { date: item.date } : {}) });
+const cleanCandidateText = (value: string | null | undefined, max: number): string | undefined => {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? clipOutboxText(trimmed, max) : undefined;
+};
 
-function verdict(strong: OutboxCandidate[], weak: OutboxCandidate[], at: string, note?: string): OutboxCheck {
+const candidateOf = (item: BcfTopicDto | BcfCommentDto): OutboxCandidate | null => {
+  if (!isValidOutboxGuid(item.guid)) return null;
+  const title = 'title' in item ? cleanCandidateText(item.title, MAX_OUTBOX_CANDIDATE_TEXT) : undefined;
+  const rawAuthor = 'creation_author' in item && item.creation_author?.trim() ? item.creation_author
+    : 'author' in item ? item.author : undefined;
+  const author = cleanCandidateText(rawAuthor, MAX_OUTBOX_CANDIDATE_TEXT);
+  const rawDate = 'creation_date' in item && item.creation_date?.trim() ? item.creation_date
+    : 'date' in item ? item.date : undefined;
+  const date = cleanCandidateText(rawDate, MAX_OUTBOX_DATE);
+  return {
+    guid: item.guid,
+    ...('topic_type' in item || 'title' in item ? { fields: statedOwnedFields(item) } : {}),
+    ...(title ? { title } : {}),
+    ...(author ? { author } : {}),
+    ...(date ? { date } : {}),
+  };
+};
+const candidatesOf = (items: ReadonlyArray<BcfTopicDto | BcfCommentDto>): OutboxCandidate[] =>
+  items.flatMap(item => { const found = candidateOf(item); return found ? [found] : []; });
+
+const noted = (noteCode: NonNullable<OutboxCheck['noteCode']>, fields?: Record<string, unknown>): Pick<OutboxCheck, 'note' | 'noteCode'> =>
+  ({ note: checkNote(noteCode, fields).reason, noteCode });
+
+function verdict(strong: OutboxCandidate[], weak: OutboxCandidate[], at: string, noteCode?: OutboxCheck['noteCode']): OutboxCheck {
   if (strong.length === 1 && weak.length === 0) return { at, result: 'committed', candidates: strong };
   const candidates = [...strong, ...weak].slice(0, 50);
-  return { at, result: candidates.length ? 'ambiguous' : 'absent', candidates, ...(note ? { note } : {}) };
+  return { at, result: candidates.length ? 'ambiguous' : 'absent', candidates, ...(noteCode ? noted(noteCode) : {}) };
+}
+
+function safeVerdict(
+  strongItems: ReadonlyArray<BcfTopicDto | BcfCommentDto>,
+  weakItems: ReadonlyArray<BcfTopicDto | BcfCommentDto>,
+  at: string,
+  noteCode?: OutboxCheck['noteCode'],
+): OutboxCheck {
+  if (strongItems.some(item => !isValidOutboxGuid(item.guid)) || weakItems.some(item => !isValidOutboxGuid(item.guid))) {
+    return { at, result: 'unavailable', candidates: [] };
+  }
+  return verdict(candidatesOf(strongItems), candidatesOf(weakItems), at, noteCode);
 }
 
 export async function lookupEntry(connection: PublicationConnection, record: BcfPublication, entry: OutboxEntry,
@@ -119,28 +154,30 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
   if (entry.operation === 'createTopic') {
     const { topics, complete } = await allTopics(connection, projectId);
     const listed = (check: OutboxCheck): OutboxCheck => check.result === 'absent' && !complete
-      ? { at, result: 'unavailable', candidates: [], note: 'The server topic list could not be read completely, so absence is not proven.' } : check;
+      ? { at, result: 'unavailable', candidates: [], ...noted('list-incomplete') } : check;
     if (record.origin === 'draft') {
       const sent = parseDraftFooter(String(entry.payload.description ?? ''));
       const ours = topics.filter(topic => {
         const footer = parseDraftFooter(topic.description ?? undefined);
         return footer && sent && footer.topicGuid === sent.topicGuid && footer.digest === sent.digest;
       });
-      const strong = ours.filter(topic => author(topic.creation_author)).map(candidateOf);
-      const weak = ours.filter(topic => !author(topic.creation_author)).map(candidateOf);
-      return listed(verdict(strong, weak, at, weak.length ? 'Matching topics by another author need your decision.' : undefined));
+      const strong = ours.filter(topic => author(topic.creation_author));
+      const weak = ours.filter(topic => !author(topic.creation_author));
+      return listed(safeVerdict(strong, weak, at, weak.length ? 'other-author' : undefined));
     }
     const weak = topics.filter(topic => topic.title === entry.payload.title && author(topic.creation_author)
-      && withinWindow(topic.creation_date, entry, now)).map(candidateOf);
-    return listed(verdict([], weak, at, 'Flow writes carry no correlation marker; a title match is not proof.'));
+      && withinWindow(topic.creation_date, entry, now));
+    return listed(safeVerdict([], weak, at, 'flow-title'));
   }
   const dependency = record.entries.find(item => item.id === entry.dependsOn);
   const topicGuid = entry.remoteTopicGuid ?? dependency?.receipt?.remoteGuid;
-  if (!topicGuid) return { at, result: 'unavailable', candidates: [], note: 'The server topic is not known yet; check the topic first.' };
+  if (!topicGuid) return { at, result: 'unavailable', candidates: [], ...noted('topic-unknown') };
   if (entry.operation === 'createViewpoint') {
     try {
       const found = await connection.client.getViewpoint(projectId, topicGuid, String(entry.payload.guid));
-      return { at, result: 'committed', candidates: [{ guid: found.guid }] };
+      return isValidOutboxGuid(found.guid)
+        ? { at, result: 'committed', candidates: [{ guid: found.guid }] }
+        : { at, result: 'unavailable', candidates: [] };
     } catch (error) {
       const status = error instanceof Error ? (error as Error & { status?: unknown }).status : undefined;
       if (status === 404) return { at, result: 'absent', candidates: [] };
@@ -149,19 +186,22 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
   }
   if (entry.operation === 'updateTopic') {
     const remote = await connection.client.getTopic(projectId, topicGuid);
-    if (sameOwnedFields(remote, entry.payload)) return { at, result: 'committed', candidates: [candidateOf(remote)] };
+    const remoteCandidate = candidatesOf([remote]);
+    if (sameOwnedFields(remote, entry.payload)) return remoteCandidate.length
+      ? { at, result: 'committed', candidates: remoteCandidate }
+      : { at, result: 'unavailable', candidates: [] };
     if (entry.baseline && sameOwnedFields(remote, entry.baseline)) return { at, result: 'absent', candidates: [] };
-    return { at, result: 'ambiguous', candidates: [candidateOf(remote)], note: `The server topic differs from both the update and its baseline: ${JSON.stringify(ownedFields(remote)).slice(0, 300)}` };
+    return { at, result: 'ambiguous', candidates: remoteCandidate, ...noted('topic-differs', ownedFields(remote)) };
   }
   const comments = await connection.client.getComments(projectId, topicGuid);
   const text = String(entry.payload.comment ?? '');
   if (record.origin === 'draft' && entry.subject) {
     const ours = comments.filter(comment => comment.comment?.includes(commentMarker(entry.subject ?? '')));
-    return verdict(ours.filter(comment => author(comment.author)).map(candidateOf), ours.filter(comment => !author(comment.author)).map(candidateOf), at);
+    return safeVerdict(ours.filter(comment => author(comment.author)), ours.filter(comment => !author(comment.author)), at);
   }
-  return verdict([], comments.filter(comment => comment.comment === text && author(comment.author)
-    && withinWindow(comment.date, entry, now)).map(candidateOf), at,
-    'Flow comments carry no correlation marker; equal text is not proof.');
+  return safeVerdict([], comments.filter(comment => comment.comment === text && author(comment.author)
+    && withinWindow(comment.date, entry, now)), at,
+    'flow-comment');
 }
 
 /**
@@ -222,7 +262,7 @@ export async function requeueAfterCheck(id: string, entryId: string, connection:
     const latest = current?.entries.find(item => item.id === entryId);
     if (!current || !latest || latest.check?.result !== 'absent' || !CHECKABLE.has(latest.state)) return null;
     const next = current.origin === 'flow'
-      ? { ...latest, state: 'failed' as const, failure: { code: 'confirmed-absent' as const, message: 'The server has no trace of this write.', at: now.toISOString() } }
+      ? { ...latest, state: 'failed' as const, failure: ownFailure(now.toISOString(), { code: 'confirmed-absent' }) }
       : requeue(latest);
     return replaceEntry(current, next, now.toISOString());
   });
@@ -238,7 +278,7 @@ export async function settleRemoteConflict(id: string, entryId: string, choice: 
     if (!current || !latest || !applied) return null;
     const { blocked: _blocked, ...rest } = latest;
     const next: OutboxEntry = choice === 'overwrite' ? { ...rest, state: 'queued', force: true }
-      : { ...rest, state: 'failed', failure: { code: 'discarded', message: 'Update discarded after a conflicting remote edit.', at: now.toISOString() } };
+      : { ...rest, state: 'failed', failure: ownFailure(now.toISOString(), { code: 'discarded' }) };
     return replaceEntry(current, next, now.toISOString());
   });
   return applied ? record : null;

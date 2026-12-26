@@ -12,7 +12,12 @@
  */
 
 import { PropertyValueType, formatStepReal } from '@ifc-lite/data';
-import { escapeStepString, largeIntegerDigits, toStepInteger } from './step-serialization.js';
+import { escapeStepString, stepIntegerDigits } from './step-serialization.js';
+
+/** Blank text states no number, whereas `Number('')` is 0 (#14650). */
+function isBlankText(value: unknown): boolean {
+  return typeof value === 'string' && value.trim() === '';
+}
 
 /**
  * Serialize a property value to STEP format (e.g. IFCLABEL, IFCREAL, etc.).
@@ -82,15 +87,15 @@ export function serializePropertyValue(value: unknown, type: PropertyValueType):
       return `IFCIDENTIFIER('${escapeStepString(String(value))}')`;
 
     case PropertyValueType.Real: {
-      const num = Number(value);
+      const num = isBlankText(value) ? NaN : Number(value);
       if (!Number.isFinite(num)) return '$';
       return `IFCREAL(${formatStepReal(num)})`;
     }
 
     case PropertyValueType.Integer: {
-      // No finite integer below 1e21 (NaN, Infinity, 1e21): the same `$` a
+      // No finite integer below 1e21 (NaN, Infinity, 1e21, blank text): the same `$` a
       // non-finite Real gets, never `IFCINTEGER(NaN)` or `IFCINTEGER(1e+21)` (#7679).
-      const digits = largeIntegerDigits(value) ?? toStepInteger(Math.round(Number(value)));
+      const digits = isBlankText(value) ? null : stepIntegerDigits(value);
       return digits === null ? '$' : `IFCINTEGER(${digits})`;
     }
 

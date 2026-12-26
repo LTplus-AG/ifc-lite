@@ -20,6 +20,7 @@
 
 import { blake3 } from '@noble/hashes/blake3.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { bakedNodePaths, bareIntegerLiteral } from './integer-json-write.js';
 import type { IfcxFile, IfcxNode } from './types.js';
 import { IFCLITE_ATTR, PROVENANCE_KEY } from './types.js';
 
@@ -71,6 +72,33 @@ export function canonicalStringify(value: unknown, depth = 0): string {
   }
 }
 
+function canonicalAttributes(attributes: object, allowBareIntegers: boolean): string {
+  const entries = Object.entries(attributes)
+    .filter(([, value]) => value !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const parts = entries.map(([key, value]) => {
+    // Match `stringifyIfcx`: non-baked, non-quantity bare-value keys carry large integers
+    // as exact JSON integer literals so the file on disk and its canonical bytes agree (#15106).
+    const bare = allowBareIntegers ? bareIntegerLiteral(key, value) : null;
+    return `${JSON.stringify(key.normalize('NFC'))}:${bare ?? canonicalStringify(value, 2)}`;
+  });
+  return `{${parts.join(',')}}`;
+}
+
+function canonicalNode(node: IfcxNode, allowBareIntegers: boolean): string {
+  const entries = Object.entries(node)
+    .filter(([, value]) => value !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const parts = entries.map(([key, value]) => {
+    const encoded =
+      key === 'attributes' && value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? canonicalAttributes(value, allowBareIntegers)
+        : canonicalStringify(value, 1);
+    return `${JSON.stringify(key.normalize('NFC'))}:${encoded}`;
+  });
+  return `{${parts.join(',')}}`;
+}
+
 /**
  * Produce the canonical byte form of a layer document.
  *
@@ -80,10 +108,11 @@ export function canonicalStringify(value: unknown, depth = 0): string {
  * the hash minus its `signatures` field.
  */
 export function canonicalizeLayer(file: IfcxFile): Uint8Array {
-  const data = file.data
-    .filter((node) => node.attributes?.[IFCLITE_ATTR.DERIVED] !== true)
+  const surviving = file.data.filter((node) => node.attributes?.[IFCLITE_ATTR.DERIVED] !== true);
+  const baked = bakedNodePaths(surviving);
+  const data = surviving
     .map((node) => stripDerivedAttributes(node))
-    .map((node) => ({ node, text: canonicalStringify(node) }));
+    .map((node) => ({ node, text: canonicalNode(node, !baked.has(node.path)) }));
 
   // Stable sort by path only. The relative order of same-path nodes is
   // semantic (composition applies them in array order, later opinions

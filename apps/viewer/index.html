@@ -118,21 +118,24 @@
         var m = document.cookie.match(/(?:^|;\s*)ifc-lite-boot-reload=(\d+)/);
         return m ? (Number(m[1]) || 0) : 0;
       }
-      // Persist n in both stores; returns false only when NEITHER took, so a
-      // caller can refuse to reload rather than loop forever.
+      // Persist n in both stores; returns whether the reloaded page will read it
+      // back, so a caller can refuse to reload rather than loop forever. Asked
+      // through attempts(): a browser that refuses a cookie does not throw, and
+      // an old sessionStorage value would hide a cookie that was kept.
       function recordAttempts(n) {
-        var ok = false;
         try {
           sessionStorage.setItem(KEY, String(n));
-          ok = (Number(sessionStorage.getItem(KEY)) || 0) === n;
         } catch (e) { warn('sessionStorage unwritable: ' + e); }
         try {
           // 120s: long enough to survive a reload, short enough that a later
           // genuine deploy in the same tab can self-heal again.
           document.cookie = COUNT_COOKIE + '=' + n + '; path=/; Max-Age=120; SameSite=Lax';
-          ok = true;
-        } catch (e) { warn('could not persist reload count: ' + e); }
-        return ok;
+        } catch (e) { warn('cookie unwritable: ' + e); }
+        // Apart from the writes: one store that throws must not hide that the other kept it.
+        try {
+          return attempts() === n;
+        } catch (e) { warn('could not read the reload count back: ' + e); }
+        return false;
       }
       function mounted() {
         var r = document.getElementById('root');

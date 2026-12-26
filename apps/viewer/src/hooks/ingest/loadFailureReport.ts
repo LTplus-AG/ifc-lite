@@ -12,12 +12,25 @@
  */
 
 import { useViewerStore } from '@/store';
+import { instancedShardsSince } from '@/store/instancedShardModels';
 import { showLoadError as reportLoadError } from '@/lib/analytics';
 import { classifyLoadError } from '@/lib/load-errors';
 import { formatLoadError } from '@/lib/load-error-message';
 import { surfaceStaleDeployment } from '@/lib/missing-file';
 import { isStaleDeploymentLoadFailure, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume';
 import { instancedShardRevision } from '@/store/instancedShardModels';
+import { getUnboundedStreamingModel, UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming';
+import { toast } from '@/components/ui/toast';
+import { resolve as translate } from '@/i18n/registry';
+
+/** The card says why the open streamed model failed. An add beside it is refused, and leaves that message and its Retry in place (#14726). */
+export function streamedFailureShown(): boolean {
+  const { models, error } = useViewerStore.getState();
+  return error !== null && getUnboundedStreamingModel(models)?.loadError === error;
+}
+
+/** Failures that clearing the stored models may end (#14851). */
+const STORAGE_FULL: ReadonlySet<string> = new Set(['unbounded_storage_full', 'unbounded_storage_too_small']);
 
 /**
  * Show `message` as this load's failure; `retry` defaults to re-running this
@@ -41,6 +54,11 @@ export function loadFailureReporter(
     const noSimd = rawSimd || code === 'wasm_simd_unsupported';
     const shown = activity.fail(rawSimd ? formatLoadError(message) : message);
     if (surroundings) { onLoadError?.(shown); return; }
+    if (code === 'unbounded_federation_unsupported' && streamedFailureShown()) {
+      onLoadError?.(shown);
+      toast.error(translate(UNBOUNDED_FEDERATION_REASON));
+      return;
+    }
     reportLoadFailure(shown, noSimd ? 'wasm_simd_unsupported' : code, noSimd ? null : retry, onLoadError, file);
   };
 }
@@ -56,6 +74,7 @@ export function reportLoadFailure(
   onLoadError?.(message);
   const { setError, setLastLoadRetry } = useViewerStore.getState();
   reportLoadError(setError, setLastLoadRetry, message, code, retry, file);
+  if (STORAGE_FULL.has(code)) useViewerStore.setState(({ loadErrorSeq }) => ({ storageFullErrorSeq: loadErrorSeq }));
 }
 
 /**
@@ -86,7 +105,8 @@ export async function settleKernelRefusal(
  * A primary load of `file` registers a placeholder model before it knows the
  * file is loadable. When the load fails having published nothing (no geometry,
  * no data store, no instanced shards), that row is a phantom: an "IFC Model"
- * with 0 entities. Drop it; the error card already carries the refusal. Kept:
+ * with 0 entities. Drop it; the error card already carries the refusal, and a
+ * size prompt the user declined needs none (`loadError: 'declined'`). Kept:
  * a stale-deployment failure (reload-resume reopens it), a cancel (callers
  * read `loadError: 'cancelled'` to tell it from a failure) and a processed
  * model, which has no `sourceFile` and whose host start view reads the record.
@@ -95,6 +115,7 @@ export async function settleKernelRefusal(
  *
  * Call as the load starts: shards are counted from then, since a model id can
  * be reused and the shard registry remembers every id that ever had shards.
+ * Those of a stored scene that was withdrawn do not count.
  */
 export function failedPlaceholderDiscard(modelId: string): (file: File | undefined, placeholderFile?: File) => void {
   const shardsAtStart = instancedShardRevision(modelId);
@@ -103,7 +124,7 @@ export function failedPlaceholderDiscard(modelId: string): (file: File | undefin
     const model = state.models.get(modelId);
     const ownsRow = model !== undefined && (placeholderFile !== file ? model.sourceFile === placeholderFile : (model.sourceFile ?? file) === file);
     if (!file || !ownsRow || model.loadState !== 'error') return;
-    if (model.geometryResult || model.ifcDataStore || instancedShardRevision(modelId) !== shardsAtStart) return;
+    if (model.geometryResult || model.ifcDataStore || instancedShardsSince(modelId, shardsAtStart)) return;
     if (model.loadError === 'cancelled' || (model.sourceFile && isStaleDeploymentLoadFailure(file))) return; // reload-resume reopens only a model with its own file
     state.removeModel(modelId);
   };

@@ -285,6 +285,8 @@ exportJson(content, pretty, includeProperties, includeQuantities): Uint8Array;
 exportJsonld(content, context, includeProperties, includeQuantities, pretty, included?): Uint8Array;
 exportIfcx(content, onlyKnownProperties, pretty): Uint8Array;
 exportStep(content, schema, included, mutationsJson): Uint8Array;  // `included` accepts undefined
+// The same export with its warnings, one text per value the file holds otherwise than given.
+exportStepWithWarnings(content, schema, included, mutationsJson): { content: Uint8Array; warnings: string[] };
 exportMerged(concatenated, lengths, schema): Uint8Array;
 exportHbjson(content, name): Uint8Array;
 exportDfjson(content, name): string;  // Dragonfly DFJSON text, not bytes
@@ -328,7 +330,7 @@ parseSymbolicRepresentations(content: string): SymbolicRepresentationCollection;
 diagnoseGeometry(content: Uint8Array): any;                           // CSG / opening diagnostics
 ```
 
-Grid endpoints must be `IfcCartesianPoint` records with two or three finite numeric coordinates; two-dimensional points use zero elevation. A malformed endpoint omits that axis. Grid and alignment overlays omit an item whose authored placement cannot be resolved. A genuinely absent placement keeps the identity transform. Omitted items are not reported; the result simply has fewer entries.
+A grid axis is drawn along its `AxisCurve`: `parseGridLines` gives one segment for a straight axis and several for an arc or a curve of several segments, and `GridAxisJs.points` gives the same course as `[x0,y0,z0, x1,y1,z1, …]` (`start` and `end` are its ends). `IfcPolyline`, `IfcIndexedPolyCurve`, `IfcTrimmedCurve` of a line, circle or ellipse, `IfcCircle` and an `IfcCompositeCurve` of these are read. An axis on any other curve, or on one that lists or is drawn with more than 4,096 points, is omitted. Its points must have two or three finite numeric coordinates; two-dimensional points use zero elevation. A malformed point omits that axis. Grid and alignment overlays omit an item whose authored placement cannot be resolved. A genuinely absent placement keeps the identity transform. Omitted items are not reported; the result simply has fewer entries.
 
 Grid, alignment, and symbolic parsing can instead reuse the exact effective
 mesh-producer RTC frame (after any federation override):
@@ -455,6 +457,7 @@ The global instance plan is opt-in; nothing changes until it is installed.
 - To install the plan, a worker passes both columns to `setGlobalInstancePlan`, then calls `addGlobalKeyPlan` with each chunk's planned job ids and indices.
 - With the plan installed, `processGeometryBatchPartitioned*` meshes exactly as without it, so flat meshes and geometry fingerprints are unchanged. It instances the planned geometry whatever the batch holds.
 - The shard appends an `IFNL` key trailer after the data pools: the magic, a u32 template count, then one u64 key per template record as (hi, lo) u32 words. Records sharing a key across shards of one model are one template, and every keyed record carries its geometry. Readers that predate the trailer ignore it.
+- Every shard of `processGeometryBatchPartitioned*` ends with an `IFNO` own-order mark, with or without a plan: the magic and a u32 version (1). It states that every template lists its triangles in the order of the shape itself. An occurrence whose transform mirrors (negative determinant) has them reversed, with the second and third corner swapped. A copy whose stored f32 transform is too flat to tell stays in the flat meshes. A shard without the mark does not say which order its mirrored occurrences need. Readers that predate the mark ignore it.
 - `setGpuParametricEnabled(true)` enables `IFGP` v1 descriptors for eligible standalone `IfcExtrudedAreaSolid`, `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid` and `IfcSurfaceCurveSweptAreaSolid` elements. The default is `false`. Unsupported elements and `processGeometryBatchInstanced` continue to use CPU meshing.
 - When enabled, call `takeGpuParametric(): Uint8Array` on the `MeshCollection` returned by `processGeometryBatch` or the `PartitionedBatch` returned by `processGeometryBatchPartitioned` before freeing it. Emitted elements are absent from the CPU meshes. The first call transfers the descriptors and subsequent calls return an empty array. Disable the flag and reprocess the batch to obtain CPU meshes if GPU processing fails.
 - An `IFGP` record whose kind has bit 31 set carries the item's authored metallic and roughness as two little-endian f32 values before its geometry payload, NaN when a lane is not authored. Its payload length includes these 8 bytes. A GPU product takes its colour and finish with the CPU precedence: the item's own style, then a single material colour, then the element style. Products with several material colours or several solid records, and extrusions whose CPU mesh would open at a nearly collinear profile vertex that GPU sanitizing drops, stay on the CPU.

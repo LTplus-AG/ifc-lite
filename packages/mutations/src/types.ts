@@ -2,9 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * Types for IFC mutation tracking
- */
+/** Types for IFC mutation tracking */
 
 import type { MutationType } from './mutation-type.js';
 import type { Property, PropertyValueType, PropertySet, QuantitySet, IfcAttributeValue as CanonicalIfcAttributeValue } from '@ifc-lite/data';
@@ -21,9 +19,7 @@ export interface PropertyPath { psetName: string; propName?: string }
 
 export type { MutationType } from './mutation-type.js';
 
-/**
- * A single mutation operation
- */
+/** A single mutation operation */
 export interface Mutation {
   /** Unique identifier for this mutation */
   id: string;
@@ -45,13 +41,14 @@ export interface Mutation {
   /** Retain the source set's visibility when replaying a standalone removal. */
   renameRemoval?: PropertyMutation['renameRemoval'];
   /** On both records of a rename, the source removal and the destination
-   * write: the paths it moved between, so a replay repeats the rename and
-   * keeps the source record's provenance. */
+   * write: the paths it moved between, so a replay repeats the rename and keeps the source record's provenance. */
   renamedPath?: { from: PropertyPath; to: PropertyPath; operation: string };
+  /** Both overlay rows of a rename, or of an edit of a renamed property, for undo and redo; not in an exported journal. */
+  rows?: Record<'before' | 'after', PropertyMutation | null>;
   /** Property set or quantity set name */
   psetName?: string;
-  /** Restrict a set deletion to this source GlobalId (#13829). */
-  setGlobalId?: string;
+  setGlobalId?: string; // Restricts a set deletion to this source GlobalId (#13829).
+  besidePredefined?: true; // This set deletion keeps a predefined set of the name, also when replayed (#14924).
   setExpressId?: number; // Native record pinned at detachment.
   /** Property or quantity name */
   propName?: string;
@@ -63,31 +60,33 @@ export interface Mutation {
   valueType?: PropertyValueType;
   /** Explicit IFC value/measure dataType (e.g. `"IfcText"`, `"IFCLENGTHMEASURE"`) declared on a property edit or preserved on DELETE_PROPERTY for undo */
   dataType?: string;
+  /** The property was the file's own, without an earlier edit: an undo lets it show again. */
+  oldFromFile?: true;
+  /** The property's value type before an UPDATE_PROPERTY, for undo; absent in older histories. */
+  oldValueType?: PropertyValueType;
   /** The edited property's own explicit dataType before an UPDATE_PROPERTY, for undo; absent when it had none. */
   oldDataType?: string;
+  oldValueCleared?: true; // The positional slot had been cleared: its `oldValue` null is a value, not "never edited".
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
-  /** Previous quantity class; absent only in older history entries. */
-  oldQuantityType?: number;
-  /** Previous unit; null records an explicitly absent unit. */
+  /** Previous quantity class; absent in older history entries. */ oldQuantityType?: number;
+  /** The quantity was deleted before this CREATE_QUANTITY: an undo deletes it again. */ oldDeleted?: true;
+  /** Previous unit; null records an explicitly absent unit of a quantity, and for a property that no edit had set one. */
   oldUnit?: string | null;
-  /** Unit (for quantities) */
-  unit?: string;
-  /** Explicitly removed unit in a quantity edit; absent in older histories. */
+  /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755). */
+  oldUnitFromFile?: true | 'unused';
+  unitFromFile?: true | 'unused'; oldUnitSiScale?: number; unitSiScale?: number; // SI factor of `oldUnit` and `unit`, when that is the file's unit.
+  oldUnitRemoved?: true; // An edit had removed the unit before this write.
+  unit?: string; // Unit (for quantities)
+  /** Explicitly removed unit in a quantity or property edit; absent in older histories. */
   unitRemoved?: boolean;
-
-  // Attribute specific fields
   /** Attribute name (IFC entity attributes like Name, Description, ObjectType, Tag, etc.) */
   attributeName?: string;
-
-  // Entity-type (retype) specific fields
   /** New IFC class keyword for UPDATE_ENTITY_TYPE (canonical PascalCase, e.g. "IfcColumn"). */
   entityType?: string;
-  /**
-   * Optional PredefinedType to set on the retyped entity. Validated against the
+  /** Optional PredefinedType to set on the retyped entity. Validated against the
    * target class's enum domain at export; an unknown value falls back to
-   * USERDEFINED + ObjectType (mirrors IfcOpenShell's reassign_class).
-   */
+   * USERDEFINED + ObjectType (mirrors IfcOpenShell's reassign_class). */
   predefinedType?: string | null;
 
   /**
@@ -100,19 +99,20 @@ export interface Mutation {
    * content keeps both sides as first recorded, for a further replay (#14584).
    */
   setOverlay?: Record<'before' | 'after', SetOverlaySnapshot> & { recorded?: Record<'before' | 'after', SetOverlaySnapshot> };
+  undone?: true; // Undone and not redone, or the deletion of an added element (#14640): left out of an exported journal and a replay.
 }
 
-/**
- * Every overlay row one property or quantity set owns on one entity, captured
- * verbatim. Base (file) data is immutable and not part of it.
- */
+/** Every overlay row one property or quantity set owns on one entity, captured
+ * verbatim. Base (file) data is immutable and not part of it. */
 export type SetOverlaySnapshot = {
   entityId: number;
   setName: string;
   masked: boolean; // A base set of this name is masked by a whole-set deletion.
   detachedGlobalIds?: string[];
   detachedRecords?: Array<[globalId: string, expressId: number]>;
-  otherSets?: Array<[key: string, row: QuantityMutation]>; // The quantity `entries` that belong to `Q:Extra` rather than `Q`.
+  /** All `entries` belong to this set. Without it, an earlier version wrote the record: some may be rows of `Q:Extra` rather than `Q`. */
+  ownRows?: true;
+  otherSets?: Array<[key: string, row: QuantityMutation]>; // Those that such a version knew of (#14841).
 } & (
   | {
     kind: 'property';
@@ -187,16 +187,15 @@ export interface PropertyMutation {
  * Quantity mutation for overlay tracking
  */
 export interface QuantityMutation {
-  /** Operation type */
   operation: 'SET' | 'DELETE';
-  /** New value (for SET operations) */
   value?: number;
-  /** Quantity type (Length, Area, Volume, etc.) */
-  quantityType?: number;
-  /** Unit (optional). */
+  quantityType?: number; // Quantity type (Length, Area, Volume, etc.)
   unit?: string;
-  /** Explicitly clear an inherited source unit rather than retaining it. */
-  unitRemoved?: boolean;
+  unitRemoved?: boolean; // Explicitly clear an inherited source unit rather than retaining it.
+  /** Recorded SI scale of `unit` when the current file cannot supply it (#15109). */
+  unitSiScale?: number;
+  /** Deferred file-unit check recorded before a quantity source was connected (#15109). */
+  pendingUnit?: { symbol: string | null | undefined; siScale?: number; named?: boolean };
 }
 
 /**
@@ -379,14 +378,14 @@ export function generateChangeSetId(): string {
 }
 
 /**
- * Create a mutation key for property lookup
+ * The text of a property row in a record; the overlay itself uses `overlayRowKey`
  */
 export function propertyKey(entityId: number, psetName: string, propName: string): string {
   return `${entityId}:${psetName}:${propName}`;
 }
 
 /**
- * Create a mutation key for quantity lookup
+ * The text of a quantity row in a record; the overlay itself uses `overlayRowKey`
  */
 export function quantityKey(entityId: number, qsetName: string, quantName: string): string {
   return `${entityId}:${qsetName}:${quantName}`;

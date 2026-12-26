@@ -373,3 +373,21 @@ export function extractTaskTime(
     completion: asNumber(a[TASK_TIME_ATTR.Completion]),
   };
 }
+
+/** Append `value` to `list` once per `key`, using a call-local `Set` to avoid O(N²) `.includes()` scans while preserving insertion order. */
+export function pushUnique<K, V>(
+  seenByKey: Map<K, Set<V>>,
+  key: K,
+  list: V[],
+  value: V,
+): boolean {
+  let seen = seenByKey.get(key);
+  if (!seen) {
+    seen = new Set(list);
+    seenByKey.set(key, seen);
+  }
+  if (seen.has(value)) return false;
+  seen.add(value);
+  list.push(value);
+  return true;
+}

@@ -84,6 +84,7 @@ impl GeometryRouter {
         mutated: &mut bool,
         clipper: &ClippingProcessor,
     ) {
-        self.test_execution(|e| e.coaxial_union_prepass(mesh, openings, consumed, mutated, clipper))
+        let unsplit = mesh.triangle_count();
+        self.test_execution(|e| e.coaxial_union_prepass(mesh, openings, consumed, mutated, unsplit, clipper))
     }
 }

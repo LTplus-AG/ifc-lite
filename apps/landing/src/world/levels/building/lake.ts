@@ -48,7 +48,7 @@ vec3 mirrored(vec3 at, vec3 ray) {
   // Everything mirrored stands on the front of the house. That is true at rest, and close enough on the way.
   float along = dot(front - at, facing) / min(-0.05, dot(ray, facing));
   vec3 seen = normalize(at + ray * clamp(along, 10.0, 400.0) - below);
-  float heading = degrees(atan(seen.x, -seen.z)), rise = degrees(asin(seen.y));
+  float heading = degrees(atan(seen.x, -seen.z)), rise = degrees(asin(clamp(seen.y, -1.0, 1.0)));
   vec2 uv = vec2((heading - frame.x) / (frame.y - frame.x), (frame.w - rise) / (frame.w - frame.z));
   // Only from the rest pose does it fit what stands above the water. Further off it blurs into light and dark, and so
   // it does past its own edges: from tree to hill to sky, but no outline of a tree that is not there.
@@ -73,7 +73,7 @@ vec3 lakeLight(vec3 place, vec3 toCamera) {
   vec2 p = place.xz;
   away = smoothstep(0.35, 1.3, distance(place + toCamera, rest) / reach);
   // Seen at a slant a pixel covers much more water lengthwise than across.
-  float pixel = far * 0.0006 / max(0.08, sqrt(toEye.y));
+  float pixel = far * 0.0006 / max(0.08, sqrt(max(toEye.y, 0.0)));
   float rough = 0.002;
   float gust = mix(0.12, 0.42, smoothstep(0.36, 0.68, noise(p * vec2(0.024, 0.06) + time * 0.012).x));
   vec2 slope = waves(p, vec2(0.30, 0.66), vec2(0.05, 0.22), 0.017, pixel, rough);

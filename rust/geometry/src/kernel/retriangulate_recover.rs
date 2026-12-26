@@ -14,7 +14,7 @@
 
 use super::interner::{Interner, Vid};
 use super::retriangulate::{
-    cmp_lex_v, coord2d_cached, earcut, edge_exists, insert_point, lex_cmp, orient2d_v, orient_ring,
+    cmp_lex_v, coord2d_cached, earcut, edge_exists, insert_point, orient2d_v, orient_ring, sort_vids,
     tri_aabb_disjoint, tri_edges, Mesh2d, SubTri, PREFILTER_MIN,
 };
 use super::retriangulate_audit::pocket_rebuild_valid;
@@ -184,7 +184,7 @@ pub(crate) fn recover_subsegment(mesh: &mut Mesh2d, it: &Interner, a: Vid, b: Vi
         .collect::<BTreeSet<Vid>>()
         .into_iter()
         .collect();
-    lost.sort_by(|&x, &y| lex_cmp(it, x, y)); // deterministic re-insert order
+    sort_vids(it, &mut lost); // deterministic re-insert order
     let ia = loop_v.iter().position(|&x| x == a);
     let ib = loop_v.iter().position(|&x| x == b);
     // The replacement triangles for the channel region: either two earcut

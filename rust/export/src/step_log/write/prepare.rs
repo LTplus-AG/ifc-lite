@@ -26,7 +26,8 @@ pub(super) fn prepare_edited_lines(pass: &mut Pass<'_, '_>, src: &Source<'_>) ->
     let mut edited: Vec<u32> = pass.modified_attributes.iter().map(|(id, _)| *id).collect();
     edited.extend(pass.overlay.positional.keys().copied());
     edited.extend(pass.overlay.retype_order.iter().copied());
-    edited.sort_unstable();
+    // In file order, as the TypeScript walk edits them: their warnings come out in it (#14624).
+    edited.sort_unstable_by_key(|&id| src.span(id));
     edited.dedup();
     for id in edited {
         if pass.skip.contains(&id)
@@ -99,7 +100,7 @@ fn write_line<W: Write>(
     out.write_all(b"\n").map(|()| true)
 }
 
-/// Write source records in express-id order, then generated and created records.
+/// Write source records in file order (#14624), then generated and created records.
 pub(super) fn write_body_records(
     body: &mut crate::schema_ifc2x3_placements::Body<'_>,
     pass: &mut Pass<'_, '_>,
@@ -111,46 +112,59 @@ pub(super) fn write_body_records(
 ) -> io::Result<usize> {
     let mut written = 0usize;
     for &id in &src.order {
-        if pass.skip.contains(&id)
+        if !(pass.skip.contains(&id)
             || pass.rewritten.contains(&id)
             || pass.is_deleted(id)
             || flatten.drops(id)
             || checks.drops(id)
-            || checks.georef.drops(id)
+            || checks.georef.drops(id))
         {
-            continue;
-        }
-        let owned;
-        let text: &str = match pass.mutated_lines.get(&id) {
-            Some((Ok(text), _)) => text,
-            Some((Err(warning), _)) => {
-                body.note_omitted(id);
-                pass.warnings.push(warning.clone());
-                continue;
-            }
-            None => {
-                let Some(raw) = src.line(id) else { continue };
-                let Some(raw) = super::super::cow::detach(pass, id, raw.into_owned()) else {
-                    continue;
-                };
-                let upper = pass.type_of(id).unwrap_or_default();
-                owned = match filter_log_line(pass, raw, id, &upper) {
-                    Ok(text) => text,
-                    Err(warning) => {
-                        body.note_omitted(id);
-                        pass.warnings.push(warning);
-                        continue;
+            let owned;
+            let text: Option<&str> = match pass.mutated_lines.get(&id) {
+                Some((Ok(text), _)) => Some(text),
+                Some((Err(warning), _)) => {
+                    body.note_omitted(id);
+                    pass.warnings.push(warning.clone());
+                    None
+                }
+                None => match src.line(id).and_then(|raw| super::super::cow::detach(pass, id, raw.into_owned())) {
+                    None => None,
+                    Some(raw) => {
+                        let upper = pass.type_of(id).unwrap_or_default();
+                        match filter_log_line(pass, raw, id, &upper) {
+                            Ok(text) => {
+                                owned = text;
+                                Some(&owned)
+                            }
+                            Err(warning) => {
+                                body.note_omitted(id);
+                                pass.warnings.push(warning);
+                                None
+                            }
+                        }
                     }
-                };
-                &owned
+                },
+            };
+            if let Some(text) = text {
+                written += usize::from(write_line(body, text, id, ctx, slot_fill, checks, flatten)?);
             }
-        };
-        written += usize::from(write_line(body, text, id, ctx, slot_fill, checks, flatten)?);
+        }
+        if let Some(indices) = pass.anchored_generated.get(&id).cloned() {
+            for idx in indices {
+                let (gen_id, line) = &pass.generated[idx];
+                if !flatten.drops(*gen_id) {
+                    written += usize::from(write_line(body, line, *gen_id, ctx, slot_fill, checks, flatten)?);
+                }
+            }
+        }
     }
     // Convert each appended source-layout record through the same writer, in TypeScript export order (#7682).
     let appended = pass
         .generated
         .iter()
+        .enumerate()
+        .filter(|(idx, _)| !pass.anchored_generated_set.contains(idx))
+        .map(|(_, item)| item)
         .chain(&pass.rewritten_lines)
         .chain(&pass.georef_lines)
         .chain(&pass.created_lines);

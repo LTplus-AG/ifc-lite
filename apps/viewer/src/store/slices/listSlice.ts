@@ -11,6 +11,7 @@ import type { ListDefinition, ListResult } from '@ifc-lite/lists';
 import { loadListDefinitions, saveListDefinitionsResult } from '../../lib/lists/persistence.js';
 import { defineSliceTeardown } from '../teardown.js';
 import type { VisibilityOwnership } from '../../lib/visibility/ownership.js';
+import type { RefusalMessage } from '../../lib/refusal.js';
 
 export interface ListSlice {
   // State
@@ -26,6 +27,8 @@ export interface ListSlice {
    *  there is none to show. Distinct from an empty `listResult` — a genuinely
    *  empty result set is not an error and must never populate this field. */
   listError: string | null;
+  /** `listError` as a catalogue key, when it has one: the panel shows it, scripts read the English (#14777). */
+  listErrorShown: RefusalMessage | null;
   /** A list definition handed off from elsewhere (e.g. "Create list" in the
    *  search filter) for the ListPanel to open straight into the builder. */
   pendingListDraft: ListDefinition | null;
@@ -65,14 +68,15 @@ export const createListSlice: StateCreator<ListSlice, [], [], ListSlice> = (set,
   listPanelVisible: false,
   listExecuting: false,
   listError: null,
+  listErrorShown: null,
   pendingListDraft: null,
   listVisibilityOwned: null,
 
   // Actions
   setListDefinitions: (listDefinitions) => {
     const saved = saveListDefinitionsResult(listDefinitions);
-    if (!saved.ok) { set({ listError: saved.message }); return false; }
-    set({ ...savedListState(saved.rows, get().activeListId), listError: null });
+    if (!saved.ok) { set({ listError: saved.message, listErrorShown: saved.shown ?? null }); return false; }
+    set({ ...savedListState(saved.rows, get().activeListId), listError: null, listErrorShown: null });
     return true;
   },
 
@@ -80,7 +84,7 @@ export const createListSlice: StateCreator<ListSlice, [], [], ListSlice> = (set,
     const updated = [...get().listDefinitions, definition];
     set({ listDefinitions: updated });
     const saved = saveListDefinitionsResult(updated, get().listDefinitionSource);
-    set({ listError: saved.ok ? null : saved.message,
+    set({ listError: saved.ok ? null : saved.message, listErrorShown: saved.ok ? null : saved.shown ?? null,
       ...(saved.ok ? savedListState(saved.rows, get().activeListId) : {}) });
   },
 
@@ -90,7 +94,7 @@ export const createListSlice: StateCreator<ListSlice, [], [], ListSlice> = (set,
     );
     set({ listDefinitions: updated });
     const saved = saveListDefinitionsResult(updated, get().listDefinitionSource);
-    set({ listError: saved.ok ? null : saved.message,
+    set({ listError: saved.ok ? null : saved.message, listErrorShown: saved.ok ? null : saved.shown ?? null,
       ...(saved.ok ? savedListState(saved.rows, get().activeListId) : {}) });
   },
 
@@ -100,7 +104,7 @@ export const createListSlice: StateCreator<ListSlice, [], [], ListSlice> = (set,
     const listResult = get().activeListId === id ? null : get().listResult;
     set({ listDefinitions: updated, activeListId, listResult });
     const saved = saveListDefinitionsResult(updated, get().listDefinitionSource);
-    set({ listError: saved.ok ? null : saved.message,
+    set({ listError: saved.ok ? null : saved.message, listErrorShown: saved.ok ? null : saved.shown ?? null,
       ...(saved.ok ? savedListState(saved.rows, get().activeListId) : {}) });
   },
 
@@ -109,7 +113,7 @@ export const createListSlice: StateCreator<ListSlice, [], [], ListSlice> = (set,
   setListPanelVisible: (listPanelVisible) => set({ listPanelVisible }),
   toggleListPanel: () => set((state) => ({ listPanelVisible: !state.listPanelVisible })),
   setListExecuting: (listExecuting) => set({ listExecuting }),
-  setListError: (listError) => set({ listError }),
+  setListError: (listError) => set({ listError, listErrorShown: null }),
   setPendingListDraft: (pendingListDraft) => set({ pendingListDraft }),
   };
 };

@@ -114,6 +114,12 @@ export function registerEntityMaps(
   mapCache.set(store, { toPath: idToPath, toExpressId: pathToId, derived: false });
 }
 
+/** The registered elements of a store with their paths, those made in the room included. Of two at one path only the live one. */
+export function registeredPaths(store: IfcDataStore): Array<[expressId: number, path: string]> {
+  const maps = mapCache.get(store);
+  return maps && !maps.derived ? Array.from(maps.toExpressId, ([path, id]) => [id, path]) : [];
+}
+
 /**
  * Add a single expressId↔path mapping to a store's cache. Needed for entities
  * created at runtime (StoreEditor overlay entities), which are intentionally

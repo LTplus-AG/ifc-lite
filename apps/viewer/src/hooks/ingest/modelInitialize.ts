@@ -6,7 +6,7 @@
  * The point where `loadFile` commits to a load: a primary takes its session
  * and resets the scene, every load resets its per-load accounting, and a
  * primary gets its placeholder row. Moved out of `useIfcLoader.ts`
- * (module-size budget); behaviour is unchanged.
+ * (module-size budget).
  */
 
 import { clearDirectSnapshotOwner } from '../../components/viewer/sceneSnapshotOwnership.js';
@@ -26,6 +26,7 @@ import { notifyPrimaryLoadReset } from './earlyScoutSlot.js';
 import { clearLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
 import type { pendingPrimarySession } from './pendingPrimarySession.js';
 import { captureReplacedScene, type ReplacedScene } from './primaryReplacement.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 /** The load's session state the initializer moves forward; the hook owns the bindings. */
 export interface LoadSessionState {
@@ -76,8 +77,8 @@ export function createModelInitializer(ctx: ModelInitializerContext) {
     primarySession?.claimIds();
     clearDirectSnapshotOwner(); // release the old GPU scene only after admitting the replacement
   };
-  const initializeModel = (mode?: 'unbounded') => {
-    if (session.initialized) return;
+  const initializeModel = (mode?: 'unbounded' | 'snapshot') => {
+    if (session.initialized) { if (mode !== 'snapshot') primarySession?.settle(true); return; }
     commitPrimarySession();
     session.initialized = true;
     // Reset all viewer state before loading new file — PRIMARY ONLY. A
@@ -94,7 +95,7 @@ export function createModelInitializer(ctx: ModelInitializerContext) {
       resetGpuParametricForPrimaryLoad(prevScene);
       if (useViewerStore.getState().layerStack.length > 0) useViewerStore.getState().clearLayerStack();
     }
-    primarySession?.settle(true);
+    if (mode !== 'snapshot') primarySession?.settle(true); // a snapshot's adds wait until its ids are registered, or its load falls back
     session.shardGeneration = instancedShardSupplyToken(modelId); session.gpuParamGen = gpuParametricGeneration(); session.gpuParamModelGen = gpuParametricModelGeneration(modelId);
 
     // Reset memory accounting so per-load summaries don't accumulate across files.
@@ -109,7 +110,7 @@ export function createModelInitializer(ctx: ModelInitializerContext) {
     // #5175: a fresh load attempt (including the retry a refusal prompt
     // triggers) always supersedes whatever refusal prompted it.
     clearLandXmlRefusalPrompts();
-    setProgress({ phase: 'Loading file', percent: 0 });
+    setProgress({ ...loadPhase('loadingFile'), percent: 0 });
 
     // Primary creates its placeholder; federation registers atomically at finalize
     // so existing active-model/UI slots and collapsed defaults remain untouched.

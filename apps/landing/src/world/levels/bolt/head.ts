@@ -4,6 +4,7 @@
 
 /** The bolt head as our kernel tessellated it, and what the IFC file says about it. */
 import { BufferAttribute, BufferGeometry, Vector3 } from 'three';
+import { fetchJson } from '../../again.js';
 import type { IfcFact, LevelContext } from '../../contract.js';
 
 type Triple = [number, number, number];
@@ -15,13 +16,7 @@ export interface HeadFile {
   head: { vertices: Triple[]; triangles: Triple[] };
 }
 
-async function json<T>(context: LevelContext, path: string): Promise<T> {
-  const response = await fetch(context.asset(path), { signal: context.signal });
-  if (!response.ok) throw new Error(`${path}: ${response.status}`);
-  return (await response.json()) as T;
-}
-
-export const loadHead = (context: LevelContext): Promise<HeadFile> => json<HeadFile>(context, 'mesh/head.json');
+export const loadHead = (context: LevelContext): Promise<HeadFile> => fetchJson<HeadFile>(context.asset('mesh/head.json'), context);
 
 /** One flat normal per triangle: the kernel's triangles exactly, in its order, so a face index is a triangle index. */
 export function headGeometry({ head }: HeadFile): BufferGeometry {
@@ -78,7 +73,7 @@ const toFact = (element: ModelFile['elements'][number]): IfcFact => ({
 
 /** Ids and lines of the hero bolt from the building's own file. They move with every build, so they are read, not known. */
 export async function loadFacts(context: LevelContext): Promise<Facts> {
-  const model = await json<ModelFile>(context, 'model/terrace.json');
+  const model = await fetchJson<ModelFile>(context.asset('model/terrace.json'), context);
   const { bolt, faceSet, heroVertex } = model.step;
   const element = model.elements.find((e) => e.expressId === bolt?.expressId);
   if (!element || !faceSet || !heroVertex) throw new Error('terrace.json does not name the hero bolt');

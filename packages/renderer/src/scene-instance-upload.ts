@@ -24,7 +24,7 @@ import {
 } from './instanced-render.js';
 import type { ModelTranslations } from './model-translation.js';
 import type { BoundingBox } from './scene-raycaster.js';
-import { unionInstancedWorldAabb } from './scene-instance-bounds.js';
+import { templateLocalBox, unionInstancedWorldAabb } from './scene-instance-bounds.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 
 /** The Scene state an instanced upload writes. */
@@ -35,6 +35,8 @@ export interface InstanceUploadHost {
   instancedSelected: Set<number>;
   instancedOverrideColors: ReadonlyMap<number, readonly [number, number, number, number]> | null;
   boundingBoxes: Map<number, BoundingBox>;
+  meshDataMap?: ReadonlyMap<number, unknown>;
+  flatBoundsUnfolded?: Set<number>;
   modelTranslations: ModelTranslations;
   instancePool: SceneInstancePool;
   bumpPickGeometryRevision?(): void;
@@ -72,17 +74,7 @@ export function interleaveTemplateVertices(positions: Float32Array, normals: Flo
   return vtx;
 }
 
-/** Template-local AABB, used to derive per-occurrence world AABBs cheaply. */
-export function templateLocalBox(positions: Float32Array): { min: [number, number, number]; max: [number, number, number] } {
-  let lmnx = Infinity, lmny = Infinity, lmnz = Infinity;
-  let lmxx = -Infinity, lmxy = -Infinity, lmxz = -Infinity;
-  for (let i = 0; i < positions.length; i += 3) {
-    const x = positions[i], y = positions[i + 1], z = positions[i + 2];
-    if (x < lmnx) lmnx = x; if (y < lmny) lmny = y; if (z < lmnz) lmnz = z;
-    if (x > lmxx) lmxx = x; if (y > lmxy) lmxy = y; if (z > lmxz) lmxz = z;
-  }
-  return { min: [lmnx, lmny, lmnz], max: [lmxx, lmxy, lmxz] };
-}
+export { templateLocalBox };
 
 /**
  * Upload one shard template as its own slot (slots are stable identities,
@@ -100,7 +92,8 @@ export function uploadInstancedTemplate(
   if (Math.floor(t.positions.length / 3) === 0 || t.indices.length === 0 || t.instanceCount === 0) return;
   // instanceBuffer is already the interleaved mat4 + entityId + rgba block
   // (INSTANCE_STRIDE_BYTES per occurrence) from prepareInstancedRender.
-  host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
+  const box = templateLocalBox(t.positions);
+  host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations, box);
   // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
   const pooled = host.instancePool.enabled;
   const uploadRecords = () => createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
@@ -124,13 +117,12 @@ export function uploadInstancedTemplate(
       canonicalAnchors: t.canonicalAnchors, rteDeltas, bounds: null, maxOccRadius: 0, selectedCount: 0,
     };
     host.instancedTemplates[templateIndex] = template;
-    const box = templateLocalBox(t.positions);
     // Retain the compact CPU geometry + the packed instance records (mat4 per
     // occurrence) so CPU consumers can reach instanced geometry without a full
     // per-occurrence MeshData each. These are references into the decoded shard.
     // Slot-assigned because release empties the CPU array while GPU slots live on; push would misalign them.
     host.instancedTemplateCpu[templateIndex] = {
-      modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, instanceData: t.instanceBuffer,
+      modelIndex, positions: t.positions, normals: t.normals, indices: t.indices, ownOrder: t.ownOrder, instanceData: t.instanceBuffer,
       canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
       localMin: box.min, localMax: box.max,
     };
@@ -182,6 +174,7 @@ export function registerInstancedOccurrences(
   for (let i = 0; i < t.instanceCount; i++) {
     const byteOffset = i * INSTANCE_STRIDE_BYTES;
     const eid = t.entityIds[i];
+    if (!(eid >= template.firstEntityId!)) template.firstEntityId = eid;
     const originalColor: [number, number, number, number] = [
       cdv.getFloat32(byteOffset + INSTANCE_COLOR_OFFSET, true),
       cdv.getFloat32(byteOffset + INSTANCE_COLOR_OFFSET + 4, true),
@@ -210,6 +203,7 @@ export function registerInstancedOccurrences(
     }
     if (host.instancedOverrideColors?.has(eid)) late.overridden.add(eid);
     if (haveBox) {
+      if (!host.boundingBoxes.has(eid) && host.meshDataMap?.has(eid)) host.flatBoundsUnfolded?.add(eid);
       const w = unionInstancedWorldAabb(host.boundingBoxes, eid, cdv, byteOffset, t.canonicalAnchors, lmnx, lmny, lmnz, lmxx, lmxy, lmxz);
       // Fold the occurrence's world box into the template's cull metadata
       // (union bounds + largest occurrence bounding-sphere radius) for the

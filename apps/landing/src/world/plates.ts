@@ -8,7 +8,7 @@ import { fetchFile } from './again.js';
 import { assetUrl, hasAsset } from './context.js';
 import type { Quality } from './contract.js';
 import { STOPS } from './journey.js';
-import type { PlateView } from './pipeline.js';
+import type { PlateView } from './shot.js';
 import { COUNT, type Pose, restAt, UPRIGHT, wrap } from './route.js';
 import { halfHeight, PLATE_ASPECT } from './scene.js';
 import type { Streamer } from './streamer.js';
@@ -22,6 +22,8 @@ const shapeOf = ({ image }: Texture): number => (image as ImageBitmap).width / (
 export class Plates {
   private readonly textures = new Map<string, Texture | null>();
   private readonly camera = new PerspectiveCamera();
+  /** Stills that did not come. They are asked for again after a while. */
+  private readonly failed = new Set<string>();
   private loading = 0;
   private closed = false;
   /** Stops whose level last showed something else than its plate. */
@@ -73,9 +75,16 @@ export class Plates {
         this.invalidate();
       }, (error: unknown) => {
         console.warn(`[world] no ${size} plate for ${STOPS[index].id}`, error);
-        setTimeout(() => this.textures.delete(key), RETRY);
+        this.failed.add(key);
+        setTimeout(() => { if (this.failed.delete(key)) this.textures.delete(key); }, RETRY);
       })
       .finally(() => { this.loading -= 1; });
+  }
+
+  /** The network is back: stills that did not come may be asked for at once. */
+  forgive(): void {
+    for (const key of this.failed) this.textures.delete(key);
+    this.failed.clear();
   }
 
   /** Asks for what the place needs: stand-ins for missing levels, the large still at rest, then the small ones. */
@@ -123,7 +132,7 @@ export class Plates {
    * Lays a stop's still over the screen where the camera would see it. At the rest pose that is the exact cover
    * crop; away from it the still grows or shrinks about the stop's origin like a flat picture hung there.
    */
-  view(index: number, pose: Pose, aspect: number, alpha: number, aim: (camera: PerspectiveCamera, pose: Pose, aspect: number) => void): PlateView | null {
+  view(index: number, pose: Pose, aspect: number, alpha: number, aim: (camera: PerspectiveCamera, pose: Pose, aspect: number) => void): Omit<PlateView, 'instead'> | null {
     const texture = this.get(index);
     if (!texture || alpha <= 0) return null;
     const rest = restAt(index, aspect);

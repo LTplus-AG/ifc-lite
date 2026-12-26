@@ -935,6 +935,10 @@
     "value": "{name} - {secondaryName}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
   },
+  "hierarchy.panel.groupFilter.classifications": {
+    "value": "Classifications",
+    "reason": "Classifications is the French plural for IFC classification systems."
+  },
   "hierarchy.panel.groupFilter.zones": {
     "value": "Zones",
     "reason": "French uses the same spelling « Zones » for this contextual label; reviewed against its feature meaning."
@@ -2314,6 +2318,10 @@
   "exportCommands.cityjson.label": {
     "value": "CityJSON",
     "reason": "Canonical interoperable file format name and extension."
+  },
+  "exportWarning.andAlso": {
+    "value": "{line} {next}",
+    "reason": "Composition of two already translated sentences separated by a space; no English sentence is embedded."
   },
   "cityJsonExport.document": {
     "value": "CityJSON (.city.json)",

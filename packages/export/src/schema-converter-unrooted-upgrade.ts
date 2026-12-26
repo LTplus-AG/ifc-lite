@@ -15,6 +15,8 @@ import { getCompleteEntityIndex, getMaxExpressId } from './entity-iteration.js';
 import { SourceRecords, type SourceStore } from './schema-converter-structural-source.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { isStepValue, skipStepTrivia } from './step-slot-grammar.js';
+import { recordsNamedBy } from './record-warnings.js';
+import { isOmittedQuantityNumber, omittedQuantityWarnings, omitsQuantityNumber } from './quantity-number-omission.js';
 
 type OutputRecord = { id: number; type: string; line: string; raw: string; frame: StepRecordFrame | null };
 type Attribute = { optional: boolean; isList: boolean; isSet: boolean; arrayBounds?: readonly [number, number] };
@@ -60,6 +62,10 @@ function record(line: string): OutputRecord | undefined {
 
 /** Collect direct omissions only from the source model that is being upgraded. */
 function noteUpgradeSeed(line: string, seeds: Set<number>, from: IfcSchemaVersion, to: IfcSchemaVersion, varying?: Set<number>): void {
+  if (isOmittedQuantityNumber(line, to)) {
+    seeds.add(outputRecordId(line));
+    return;
+  }
   if (!removesObsoleteResources(from, to)) return;
   const head = stepRecordHead(line);
   if (!head) return;
@@ -148,15 +154,16 @@ function cascadeOmissions(records: Iterable<OutputRecord | undefined>, seeds: Re
 /** Preview required-reference losses on the target layouts of an unedited source. */
 export function previewUpgradeDependents(store: SourceStore, from: IfcSchemaVersion, to: IfcSchemaVersion, boundaryIds: readonly number[]): Set<number> {
   const seeds = new Set(boundaryIds);
-  if (!removesObsoleteResources(from, to) || from === 'IFC5' || (to !== 'IFC4' && to !== 'IFC4X3')) return seeds;
+  if (from === to || from === 'IFC5' || to === 'IFC5') return seeds;
+  const upgrade = removesObsoleteResources(from, to);
   const routeOf = (type: string) => missingTypeRoute(type, from, to, attributes(type, from) !== undefined,
     attributes(convertEntityType(type, from, to), to) !== undefined);
   const source = new SourceRecords(store);
   // @raw-entity-enumeration-ok enumerate the kinds in the unedited parsed source; SourceRecords supplies the kept IDs
   for (const type of store.entityIndex.byType.keys()) {
-    if (routeOf(type.toUpperCase()) === 'omitted') for (const id of source.ids(type)) seeds.add(id);
+    if (upgrade ? routeOf(type.toUpperCase()) === 'omitted' : omitsQuantityNumber(type, to)) for (const id of source.ids(type)) seeds.add(id);
   }
-  if (seeds.size === 0) return seeds;
+  if (seeds.size === 0 || (!upgrade && seeds.size === boundaryIds.length)) return seeds;
 
   const styles = StyleFlatten.fromStore(store, from, to);
   const enums = new EnumReconciliation(true, new StructuralDiagnostics(true));
@@ -195,21 +202,27 @@ function rewrite(rec: OutputRecord, dropped: ReadonlySet<number>, to: RegistrySc
   return withFrameArgs(rec.line, rec.frame, kept.join(','));
 }
 
+/** A line about an omitted record, and the kept records it matters to: the elements of its set or relation. */
+type PruneWarning = { message: string; recordIds: readonly number[] };
+
 /** Run after conversion so every reference is in the final id space and slot. */
-function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchemaVersion, onOmitted?: (id: number) => void, issue = to === 'IFC4' ? 10970 : 10971): string[] {
+function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchemaVersion, onOmitted?: (id: number) => void, issue = to === 'IFC4' ? 10970 : 10971): PruneWarning[] {
   if (seeds.size === 0) return [];
   // IFC5-labelled STEP uses IFC4X3 mappings. Only the assignment pass has
   // concrete omitted IDs for this target; there is no IFC5 EXPRESS registry.
   const layout = to === 'IFC5' ? 'IFC4X3' : to;
   const records = lines.map(record);
   const dropped = cascadeOmissions(records, seeds, layout);
-  const warnings: string[] = [];
+  const quantities = omittedQuantityWarnings(records, seeds, to);
+  const warnings: PruneWarning[] = [];
   let next = 0;
   for (const [index, rec] of records.entries()) {
     if (rec && dropped.has(rec.id)) {
       onOmitted?.(rec.id);
       const reason = seeds.has(rec.id) ? `the ${to} schema does not declare its type` : `a required ${to} attribute lost a reference`;
-      warnings.push(`#${rec.id} (${rec.type}) was omitted because ${reason} (#${issue}).`);
+      const message = quantities.warnings.get(rec.id) ?? `#${rec.id} (${rec.type}) was omitted because ${reason} (#${issue}).`;
+      const recordIds = quantities.owners.get(rec.id) ?? (rec.type.startsWith('IFCREL') ? recordsNamedBy(rec.line, (id) => dropped.has(id)) : []);
+      warnings.push({ message, recordIds });
     } else {
       lines[next++] = rec ? rewrite(rec, dropped, layout) : lines[index];
     }
@@ -243,7 +256,7 @@ export class MergedUpgradePruning {
     guids: Map<string, T> & { releaseOmitted?(omitted: ReadonlySet<number>): void },
     claims: InverseClaims,
   ): void {
-    if (!this.seeds.size || (this.target !== 'IFC4' && this.target !== 'IFC4X3')) return;
+    if (!this.seeds.size || this.target === 'IFC5') return;
     const previousCount = this.omitted.size;
     for (const id of this.seeds) this.omitted.add(id);
     // Model offsets keep emitted ids disjoint. Remaps can refer back to an
@@ -258,7 +271,7 @@ export class MergedUpgradePruning {
 
   finish(lines: string[], claims?: InverseClaims, guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void }): string[] {
     const pruned = new Set<number>();
-    const warnings = this.target === 'IFC5' ? [] : pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id));
+    const warnings = this.target === 'IFC5' ? [] : pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id)).map(({ message }) => message);
     if (pruned.size > 0) {
       claims?.releaseOmitted(pruned);
       guids?.releaseOmitted?.(pruned);
@@ -268,9 +281,13 @@ export class MergedUpgradePruning {
   }
 }
 
-/** Single-model output contains only converted records, including pending edits. */
-export function pruneUpgradeFromSource(lines: string[], from: IfcSchemaVersion, to: IfcSchemaVersion, omitted: Iterable<number>, assignments: ReadonlySet<number>, onOmitted: (id: number) => void): string[] {
-  if (!removesObsoleteResources(from, to)) return pruneUpgrade(lines, assignments, to, onOmitted, 11500);
+/**
+ * Single-model output contains only converted records, including pending edits.
+ * `assignments`: ids to leave out whatever the schemas, such as a type assignment
+ * a retype broke (#11500) or a quantity the target has no class for (#14882).
+ */
+export function pruneUpgradeFromSource(lines: string[], from: IfcSchemaVersion, to: IfcSchemaVersion, omitted: Iterable<number>, assignments: ReadonlySet<number>, onOmitted: (id: number) => void, issue: number): PruneWarning[] {
+  if (!removesObsoleteResources(from, to)) return pruneUpgrade(lines, assignments, to, onOmitted, issue);
   const seeds = new Set(omitted);
   for (const id of assignments) seeds.add(id);
   for (const line of lines) noteUpgradeSeed(line, seeds, from, to);

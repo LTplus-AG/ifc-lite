@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
+import { replayPropertyMutation } from './property-replay.js';
 import { snapshotOverlay } from './overlay-snapshot.js';
 import { propertyKey, quantityKey, type Mutation } from './types.js';
 
@@ -65,6 +66,34 @@ describe('replaying a whole-set record (#14584)', () => {
     expect(ordinary(target)).toEqual([{ Keep: 'base', Own: 'mine' }]);
   });
 
+  it('keeps the target session set rows when a copied-edit record has after.created === null', () => {
+    // Source file has [Note, Keep]; target file has [Note, Keep, Extra], deletes SET, and adds its own SET = [Extra, Custom].
+    const session = open(false);
+    carry(session, 1, { Note: 'carried' });
+    const target = new MutablePropertyView(null, 'm');
+    target.setOnDemandExtractor(() => [
+      { name: SET, globalId: 'g2', properties: ['Note', 'Keep', 'Extra'].map(name => ({ name, type: PropertyValueType.Label, value: 'base' })) },
+    ]);
+    target.deletePropertySet(1, SET);
+    target.createPropertySet(1, SET, [
+      { name: 'Extra', value: 'mine', type: PropertyValueType.Label },
+      { name: 'Custom', value: 'typed', type: PropertyValueType.Label, dataType: 'IFCLABEL' },
+    ]);
+    target.importMutations(session.exportMutations());
+
+    expect(ordinary(target)).toEqual([{ Extra: 'mine', Custom: 'typed', Note: 'carried' }]);
+    expect(target.getPropertyValue(1, SET, 'Extra')).toBe('mine');
+    expect(target.getPropertyMutation(1, SET, 'Extra')).toMatchObject({ operation: 'SET', value: 'mine' });
+    expect(target.getPropertyMutation(1, SET, 'Custom')).toMatchObject({ operation: 'SET', value: 'typed', dataType: 'IFCLABEL' });
+
+    // Editing Extra and undoing it must restore 'mine', not remove Extra.
+    const edit = target.setProperty(1, SET, 'Extra', 'later', PropertyValueType.Label);
+    expect(edit).toMatchObject({ type: 'UPDATE_PROPERTY', oldValue: 'mine' });
+    replayPropertyMutation(target, edit, 'undo', true);
+    expect(target.getPropertyValue(1, SET, 'Extra')).toBe('mine');
+    expect(ordinary(target)).toEqual([{ Extra: 'mine', Custom: 'typed', Note: 'carried' }]);
+  });
+
   describe.each(['property', 'quantity'] as const)('of a %s set, applied to a target with other values', kind => {
     const write = (view: MutablePropertyView, name: string, value: number) => kind === 'property'
       ? view.setProperty(1, 'P', name, value, PropertyValueType.Real) : view.setQuantity(1, 'P', name, value, QuantityType.Count);
@@ -92,8 +121,8 @@ describe('replaying a whole-set record (#14584)', () => {
       view.restoreSetOverlay(after);
     }
     /** The session's edits after its first one, applied where that one has another value. */
-    function later(members: Record<string, number>) {
-      const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
+    function later(members: Record<string, number>, start = () => new MutablePropertyView(null, 'm')) {
+      const session = start(), target = start();
       write(session, 'A', 1);
       const cursor = session.getMutationCount();
       create(session, members);
@@ -103,7 +132,8 @@ describe('replaying a whole-set record (#14584)', () => {
     }
 
     it('keeps a member the recorded edit left alone, also through undo and redo', () => {
-      const target = later({ B: 2 });
+      // In a set of the file: one that was added in the session is replaced (#14667).
+      const target = later({ B: 2 }, open);
       expect(edits(target)).toEqual({ A: 9, B: 2 });
       const { before, after } = target.getMutations().at(-1)!.setOverlay!;
       target.restoreSetOverlay(before);
@@ -418,8 +448,8 @@ describe('a set whose name starts another set name (#14584)', () => {
     const rows = journalOf(session);
     const { before, after } = rows[1].setOverlay!;
     for (const side of [before, after]) {
-      expect(side.entries.map(([key]) => key)).toContain(quantityKey(1, 'Q', 'Extra:Count'));
-      delete side.otherSets; // Not recorded then.
+      (side.entries as unknown[]).unshift([quantityKey(1, 'Q', 'Extra:Count'), { operation: 'SET', value: 3, quantityType: QuantityType.Count }]);
+      Object.assign(side, { ownRows: undefined }); // Not recorded then.
     }
     const fresh = new MutablePropertyView(null, 'm');
     fresh.applyMutations(rows);
@@ -489,7 +519,8 @@ describe('malformed rows in the recorded state of a set (#14584)', () => {
   it('keeps an edit of the target that a malformed row names', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const session = new MutablePropertyView(null, 'm'), target = new MutablePropertyView(null, 'm');
-    target.setOnDemandExtractor(() => [{ name: 'P', globalId: 'p', properties: [{ name: 'A', value: 0, type: PropertyValueType.Real }] }]);
+    // Both show the set of the file, so the new set keeps `A` and its row is in the record.
+    for (const view of [session, target]) view.setOnDemandExtractor(() => [{ name: 'P', globalId: 'p', properties: [{ name: 'A', value: 0, type: PropertyValueType.Real }] }]);
     target.setProperty(1, 'P', 'A', 9, PropertyValueType.Real);
     session.setProperty(1, 'P', 'A', 9, PropertyValueType.Real);
     const cursor = session.getMutationCount();

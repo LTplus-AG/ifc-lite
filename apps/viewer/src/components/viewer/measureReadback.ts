@@ -11,6 +11,8 @@
  */
 
 import { useViewerStore } from '@/store';
+import { sceneNeedsMeasureReadback } from '@/lib/geometry-backing/scene-released';
+import { storedSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 
 export type ReadbackKind = 'hover' | 'drag' | 'place' | 'finish';
@@ -38,12 +40,12 @@ function loadGate(): Promise<Gate> {
  * read it finished) returns false: act now. The scope a placement is dropped by is captured here, now.
  */
 export function viaReadback(ctx: MouseHandlerContext, kind: ReadbackKind, act: () => void, x = 0, y = 0): boolean {
-  const scene = ctx.renderer.getScene() as { isGeometryDataReleased?: () => boolean };
-  if (acting || scene.isGeometryDataReleased?.() !== true) return false;
+  const sceneRead = storedSceneRead();
+  if (acting || (!sceneRead && !sceneNeedsMeasureReadback(ctx.renderer))) return false;
   // A placement's (x, y) names a surface only under the view and the visibility it was clicked in: keep both.
   const place = kind === 'place';
   const scope = { tool: ctx.activeToolRef.current, gesture: useViewerStore.getState().measureGestureEpoch,
-    view: place ? viewOf(ctx) : undefined, shown: place ? shownOf(ctx) : undefined };
+    view: place ? viewOf(ctx) : undefined, shown: place ? shownOf(ctx) : undefined, sceneRead };
   // A gate that fails to load acts on nothing (a released scene cannot raycast without its readback) and says so.
   void loadGate().then(
     (loaded) => loaded.route(ctx, kind, act, x, y, scope, actNow, useViewerStore.getState, () => viewOf(ctx), () => shownOf(ctx)),
@@ -59,7 +61,7 @@ export function viaReadback(ctx: MouseHandlerContext, kind: ReadbackKind, act: (
  * size (a proportional resize keeps the matrix but moves the ray a CSS pixel names; a drawing-buffer-only
  * resize, as in Point mode, changes nothing here). Undefined when the renderer has no camera to ask.
  */
-export function viewOf(ctx: MouseHandlerContext): readonly number[] | undefined {
+export function viewOf(ctx: Pick<MouseHandlerContext, 'renderer'> & { canvas?: MouseHandlerContext['canvas'] }): readonly number[] | undefined {
   const renderer = ctx.renderer as {
     getCamera?: () => { getViewProjMatrix?: () => { m: ArrayLike<number> } };
     getPickGeometryRevision?: () => number;
@@ -92,4 +94,50 @@ export function actNow(act: () => void): void {
 export function cancelMeasureReadbacks(): void {
   // A gate that failed to load has nothing pending.
   void gate?.then((loaded) => loaded.invalidatePendingMeasureReadbacks(), () => undefined);
+}
+
+export interface SurfaceReadbackHost {
+  renderer: MouseHandlerContext['renderer'];
+  canvas?: MouseHandlerContext['canvas'];
+  visibility: () => { hiddenIds?: ReadonlySet<number>; isolatedIds?: ReadonlySet<number> | null };
+}
+
+/** Non-Measure CPU raycast action routed on demand through the shared lazy readback gate. */
+export function viaSurfaceReadback(
+  host: SurfaceReadbackHost, x: number, y: number, stillValid: () => boolean, act: () => void, skipped?: () => void,
+): boolean {
+  const sceneRead = storedSceneRead();
+  if (acting || (!sceneRead && !sceneNeedsMeasureReadback(host.renderer))) return false;
+  const view = viewOf(host), initial = host.visibility();
+  void loadGate().then(
+    (g) => g.routeSurface(host, x, y, initial, view, () => viewOf(host), () => actNow(act), stillValid, skipped, sceneRead),
+    (e: unknown) => { console.error('[Readback] Geometry readback did not load', e); skipped?.(); },
+  );
+  return true;
+}
+
+/** Non-Measure CPU raycast hover preview routed through the shared lazy readback gate. */
+export function viaSurfaceHoverReadback(
+  host: SurfaceReadbackHost, x: number, y: number, stillValid: () => boolean, run: () => void, clear: () => void,
+): boolean {
+  const sceneRead = storedSceneRead();
+  if (acting || (!sceneRead && !sceneNeedsMeasureReadback(host.renderer))) return false;
+  void loadGate().then(
+    (g) => g.hoverWithReadback(host.renderer, x, y, host.visibility(), () => actNow(run), stillValid, clear, sceneRead),
+    (e: unknown) => { console.error('[Readback] Geometry readback did not load', e); clear(); },
+  );
+  return true;
+}
+
+/** Run `act` after queued surface readbacks on a reopened/released scene; false on resident scenes. */
+export function afterSurfaceReadbacks(
+  renderer: MouseHandlerContext['renderer'], stillValid: () => boolean, act: () => void,
+): boolean {
+  const sceneRead = storedSceneRead();
+  if (acting || (!sceneRead && !sceneNeedsMeasureReadback(renderer))) return false;
+  void loadGate().then(
+    (g) => g.afterPlacements(renderer, () => actNow(act), stillValid, sceneRead),
+    (e: unknown) => console.error('[Readback] Geometry readback did not load', e),
+  );
+  return true;
 }

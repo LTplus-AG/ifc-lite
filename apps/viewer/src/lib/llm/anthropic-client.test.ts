@@ -15,6 +15,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { APIUserAbortError } from '@anthropic-ai/sdk';
 import { captureFetch, jsonResponse } from '@/test/fetch-stub.js';
 import {
   anthropicErrorMessage,
@@ -243,12 +244,29 @@ test('anthropicErrorMessage keeps the rate-limit message', async () => {
   );
 });
 
-test('a failure with no status keeps the SDK wording instead of "(undefined)"', async () => {
-  // Connection errors and aborts are APIErrors with `status === undefined`.
+test('a request that never reached Anthropic gets our wording, not the SDK\'s', async () => {
+  // Users see this text. The SDK's own reworded itself in a minor release.
   const { error } = await sendOnce('', () => { throw new TypeError('Failed to fetch'); });
-  const message = anthropicErrorMessage(error, '');
+  assert.equal(
+    anthropicErrorMessage(error, ''),
+    'Could not reach Anthropic. Check your internet connection and try again.',
+  );
+});
+
+test('a request that timed out says so rather than blaming the connection', async () => {
+  // The SDK's timeout error is also a connection error, so the order matters.
+  const { error } = await sendOnce('', () => { throw new DOMException('timed out', 'TimeoutError'); });
+  assert.equal(
+    anthropicErrorMessage(error, ''),
+    'Anthropic took too long to answer. Please try again.',
+  );
+});
+
+test('an aborted request keeps the SDK wording instead of "(undefined)"', () => {
+  // An abort is an APIError with `status === undefined` too.
+  const message = anthropicErrorMessage(new APIUserAbortError(), '');
   assert.doesNotMatch(message, /undefined/);
-  assert.match(message, /[Cc]onnection error/);
+  assert.match(message, /abort/i);
 });
 
 test('anthropicErrorMessage passes through non-API errors', () => {

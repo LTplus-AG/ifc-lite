@@ -49,6 +49,9 @@ export function isUnboundedStreamingStore(store: object | null | undefined): boo
 /** Why the schedule in a streamed file is not read, and none is generated from it (#14751). */
 export const UNBOUNDED_SCHEDULE_REASON: TranslationKey = 'unboundedStreaming.schedule.reason';
 
+/** Why no schedule is imported beside a streamed model: the export that would save it is refused (#14809). */
+export const UNBOUNDED_SCHEDULE_IMPORT_REASON: TranslationKey = 'unboundedStreaming.schedule.importReason';
+
 /** Tooltip / disabled reason for tools disabled in read-only streaming mode. */
 export const UNBOUNDED_READ_ONLY_REASON: TranslationKey = 'unboundedStreaming.readOnlyReason';
 
@@ -58,10 +61,6 @@ export const UNBOUNDED_FEDERATION_REASON: TranslationKey = 'unboundedStreaming.f
 /** Plain-text refusal used by non-React clash runner when invoked directly. */
 export const UNBOUNDED_CLASH_REFUSAL_MESSAGE =
   'This model is open in read-only streaming mode. Clash detection is unavailable for large streamed IFC models.';
-
-/** Plain-text refusal surfaced when adding a federated model while unbounded streaming is active. */
-export const UNBOUNDED_FEDERATION_REFUSAL_MESSAGE =
-  'Adding federated models is not supported while a large IFC model is open in read-only streaming mode.';
 
 /** Formats a byte count in GiB / MiB for the read-only streaming HUD badge. */
 export function formatStreamingFileSize(bytes: number | undefined): string | null {

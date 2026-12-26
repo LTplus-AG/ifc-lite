@@ -70,6 +70,7 @@ pub mod rooted_type;
 mod scene_input;
 mod schema_attr_maps;
 mod schema_convert;
+mod schema_legacy_losses;
 mod schema_type_maps;
 mod schema_structural;
 mod schema_structural_diagnostics;
@@ -112,6 +113,7 @@ mod schema_retyped;
 mod schema_userdefined;
 mod schema_userdefined_label;
 mod schema_style_flatten;
+mod schema_quantity_number;
 mod schema_unrepresented;
 mod schema_typed_properties;
 mod schema_unrooted_upgrade;
@@ -216,7 +218,7 @@ pub use step::{
     export_step_to_writer_with_diagnostics, AttrMutation, CopyOnWriteMutation,
     PropMutation, StepOptions, StepStats,
 };
-pub use step_json::export_step_json;
+pub use step_json::{export_step_json, export_step_json_with_warnings};
 pub use step_log::{
     export_merged_models_with_logs, export_step_with_log, export_step_with_log_to_writer, GeorefMutations, LogExportStats, LogMutation,
     LogNewEntity, MutationKind, MutationLog, StepCounters,

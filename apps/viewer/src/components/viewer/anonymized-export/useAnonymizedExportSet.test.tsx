@@ -165,6 +165,8 @@ describe('useAnonymizedExportSet', () => {
     act(() => {
       latest!.setOption({
         IfcRelVoidsElement: false,
+        IfcRelProjectsElement: false,
+        IfcRelAdheresToElement: false,
         IfcRelFillsElement: false,
         IfcRelAggregates: 'none',
         IfcRelNests: 'none',

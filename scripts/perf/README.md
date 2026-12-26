@@ -8,6 +8,53 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Large-pack IDS linting (`perf/ids-lint-large-packs`)
+
+**Shipped: linear-time node sharing, candidate ranking, and cross-spec overlap checks in `@ifc-lite/ids-authoring`.**
+Linting large IDS packs spent quadratic time in four places: simulating quick fixes allocated a fresh `NodeIndex` and rebuilt the full document lookup map even when node ids and key order were unchanged (`reducer/edit.ts`, `reducer/value-ops.ts`), suggestion ranking re-lowercased, re-tokenized, and ran allocating Damerau-Levenshtein over all schema property-set names per specification (`gate/rank.ts`), `IDSL-SPEC-006` compared every earlier specification pair linearly (`lint/rules/spec-doc.ts`), and document-rule owner attribution and `IDSL-PSET-001` alternatives scanned linearly per finding (`lint/engine.ts`, `lint/rules/pset.ts`). Reusing unchanged node records when constraint ids and key order match, preparing candidate pools per array lifetime in a `WeakMap` (with per-slot value checks and never storing queries) plus reusable scratch buffers and an exact IEEE-754 length/token upper bound, and indexing `IDSL-SPEC-006` by applicability and required subject keep diagnostics, fixes, JSON serialization, and ordering byte-identical while removing the quadratic scaling.
+
+**Rejected:** Module-level string-keyed `PREPARED_CACHE` and per-pool query match caches (`markStaticPool` + freezing) kept entire IDS XML buffers alive through V8 sliced substrings, growing retained heap across dropped documents; `DELTA_CACHE` (`SpecDelta` in `document/node-index.ts`) brought no measurable lint gain over node sharing and risked missing in-place specification replacement by a host.
+
+**Lesson:** Never key a module-level cache on strings parsed from user documents (a short V8 substring retains its whole parent XML buffer), and reuse unchanged structural-sharing objects only when both values and key order match.
+
+## Detaching the five-schema attribute registries from core WASM
+
+**Shipped: remove the last two core-WASM roots reaching `SchemaVersion::attribute_layout` / `attribute_names`.**
+Even after #12969 replaced per-class `IfcType` match arms with static tables and
+#14771 compacted `attribute_names()` / `attribute_flags()` into static layout
+tables, all five generated EXPRESS schema registries (`ifc2x3`, `ifc4`,
+`ifc4x1`, `ifc4x2`, and canonical `schema` layout tables) remained linked into
+the single-thread core WASM bundle through just two call sites:
+
+1. `SchemaSlot::entity_declared_in` (`rust/core/src/slot.rs`) fell back to
+   `SchemaVersion::attribute_names` for legacy two-argument `SchemaSlot::new`
+   values, and dynamic callers (`EntityDecoder::slot_or`) prevented LLVM from
+   constant-folding that branch away. Codegen now emits a compact per-`IfcType`
+   declaration bitmask table (`KNOWN_SCHEMA_MASKS` in `generated/slots.rs`,
+   indexed by `IfcType::known_tag()`), preserving exact parity across every
+   canonical type and bundled schema without referencing the five full
+   registries.
+2. `AsymmetricI::read` (`rust/geometry/src/profiles/asymmetric_i.rs`) called
+   `EntityDecoder::attribute_index` solely to choose IFC2X3 vs IFC4+ error
+   strings; checking `decoder.slot(Shape::BOTTOM_FLANGE_EDGE_RADIUS).is_some()`
+   answers the same question through a const `SchemaSlot` without pulling in
+   `SchemaVersion::attribute`.
+
+The split reduced core WASM size with a small increase in extras. FZK mesh and
+triangle counts were unchanged. Instruction count rose slightly and interleaved
+timing was inconclusive.
+
+Lessons:
+
+- **Trace live call roots before compacting cold tables further.** Shrinking a
+  table saves part of its bytes; removing the last one or two dynamic fallback
+  references lets LTO drop the entire table family from the core bundle.
+- **Avoid dynamic `attribute_index` / `attribute_names` checks in geometry
+  readers.** Prefer generated `const` `Slot` / `SchemaSlot` lookups (or a
+  generated per-tag bitmask when legacy constructors need a runtime fallback)
+  so core geometry never pulls the full multi-schema attribute registries into
+  `wasm-core`.
+
 ## An interval pre-filter cannot certify "on the plane" (#14233)
 
 **Shipped: `mixed::validate_one` checks supported seam endpoints with
@@ -87,6 +134,15 @@ not bytes. Replacing a `Map` or an array of pairs with two transferred arrays
 removes the work, where slicing the hydration would only have moved it. An
 earlier attempt that sent the unchanged hierarchy once instead of twice cut
 unpack time a little and left the worst gap alone, because a larger pause hid it.
+
+## Compiled per-transformer point projection (`@ifc-lite/geo`)
+
+**Shipped: each `CrsTransformer` compiles its `proj4` converter lazily once and reuses it across `toWgs84`, `fromWgs84`, and `gridFactors`; `computeGridPointFactors` compiles once instead of four times.**
+Previously every point call re-ran `isGeographicProj4`, `projectedDefinitionInMetres`, and `proj4(from, to, coords)`, re-parsing the PROJ definition and constructing new `Projection` objects per vertex. The compiled converter lives on the `CrsTransformer` instance (no global cache) and only until the running synchronous code ends; until then every call compares the `proj4.defs` references. A definition that names a datum grid the package did not load itself is compiled for every point, because proj4 does not tell when such a grid is loaded or replaced. Functions for a single point keep nothing. A failed compile is never kept, so broken definitions report the same error on every call. Output is bit-identical across projected, geographic, foot, and bounded-WKT CRSs.
+
+Rejected: keeping the converter for the life of the transformer. A datum grid that is loaded late or replaced, or a definition changed in place, was then ignored.
+
+Lesson: a cache over a library with hidden mutable registries can live for one synchronous loop, which is where the repeated work is. Keep input validation ahead of lazy compilation so invalid coordinates on broken definitions stay silent.
 
 ## Thin wall containment after translation (#14414)
 
@@ -194,6 +250,22 @@ viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
 - **500 MiB+ default local STEP streaming (`perf.unbounded=0` kill switch for full-edit < 2 GiB) + unbounded stability fixes:**
   Fixed four production blockers on large real models: late renderer acquisition right before synchronous preview upload & attach (`UnboundedSessionCoordinator`) so viewport remounts during storage/scout/preview preflight do not orphan the tile layer (with cancellation guards across awaits and post-attachment detachment detection before index install), guarded async `onTilesChanged` redraw wiring from `UnboundedTileLayer` (`onProductBufferVerified`/`onDrained`) eliminating blank preview stalls, a bounded per-tile `TileBlockCache` + `FileReaderSync` eliminating redundant disk re-reads across closure rounds, and raised closure/OPFS side-data limits with shared recoverable-limit classification, recursive batch half-splitting, and HLOD preservation when all products in a tile fail. Promoted `wantsLocalStreaming` default to `>= 500 MiB` (`?perf.unbounded=0` opts out below the 2 GiB WASM limit; optional `< 2 GiB` loads fall back to standard local admission if WebGPU/OPFS prerequisites are unavailable and skip streaming during multi-model federation restoration).
 
+## Requesting Dalux version sets four at a time (#15259)
+
+**Shipped.** The history of a Dalux model reads the file list of every version set of the project, one
+request after another before. Up to four lists are now read at once per history, and they are still merged
+in the order of the sets. After the first refusal (429, 503) or dropped connection, lists already being
+read are finished and the rest is read one at a time. A list that stays refused ends the sweep, because
+an incomplete history is not shown anyway.
+
+**Lesson:** look for retries in the layers below before adding one. The source host already waits as long
+as a `Retry-After` header asks, up to 30 seconds for each request, so a second reading of that header only
+added time and mistakes. And limit the time of the whole action: with a server that refuses everything,
+180 lists that each wait 30 seconds take 90 minutes to report a failure that the first one already proves.
+
+**Not shipped:** the same for a Forma proposal import (up to four large meshes in memory at once, and no
+way to test against the service) and for the BCF server pull (already runs up to twelve requests at once).
+
 ## Rust alignment decomposition (W1-03d)
 
 Five paired FZK-Haus probes kept mesh, vertex, and triangle counts identical.
@@ -233,6 +305,25 @@ Lessons:
   behind dynamic imports so Rolldown `__vite__mapDeps` tables do not inflate
   `viewer-eager-js-bytes`.
 
+**Won again on reopen (local Mac, headless Chrome on Metal).** An entry that did not
+hold a world view now draws from `gpu.bin` alone; metadata decodes after the first frame, and an entry
+that then fails validation withdraws the scene and loads normally. The instance pool engages before the
+first stored shard instead of after its threshold (no second upload), the source fingerprint reads its
+windows concurrently, and the snapshot stores the storeys' own source blocks verbatim, which the
+publishing render used to inflate one by one. Settled pixels, picks, hierarchy and property samples were
+identical in every run. The full click-to-selection time gained less than the first frame did, and on
+the smallest model it did not gain at all: work moved behind the first frame still runs before a click
+is answered. Judge a reopen by click-to-selection, not by the first frame or a pick probe.
+
+- A reopen runs its hot functions once, cold. A rewrite of the annotation key's printed digest that was
+  three times faster in a warm microbenchmark saved nothing in the browser. Summing a number per pair
+  instead (#14404, "Parser lookups as typed columns") removed the printing and the sort, so the key is
+  computed at reopen and not stored: it stays private to the session and can change without a format bump.
+- A lazy field is built by the first object spread that copies it. `captureSettledGeometry` copies
+  property descriptors for that reason.
+- Remaining on the instance-heavy model: the per-template columns, bounds and geometry hashes that
+  `addInstancedShard` derives. They could be stored in the snapshot, which needs a format bump.
+
 ## Startup JS in one boot chunk (#13220)
 
 Non-recursive `codeSplitting` groups left Rolldown to give each module shared
@@ -261,6 +352,13 @@ chunk boundaries meant less import/export glue.
   all startup code for it.
 - The hosted error screen's translator gets its own chunk (`hosted-translator`),
   and the build fails if the hosted entry reaches boot other than through the viewer.
+
+## Autodesk Forma version check reads each proposal list once
+
+**Shipped: share a lazy per-site proposal index within one `AutodeskProvider.watchRevisions` call (Refs #15259).**
+`watchRevisions` previously restarted Forma proposal paging from page 1 for every watched proposal, turning multi-proposal checks on a multi-page site into quadratic repeated page fetches. Retaining a call-local `(region, project)` page cursor and first-seen revision map reads each site page at most once while stopping as soon as every requested proposal is located, and deduplicates repeated ACC item refs within the same check. ACC items already resolve one item endpoint per distinct model rather than re-reading a shared list, so they remain serial. Output order, deleted detection, error propagation, and abort handling match `main`.
+
+**Lesson:** Page lazily per site rather than eagerly reading every page up front: a single open proposal on page 1 stays at one request instead of regressing to a full-site sweep, and pages beyond the last watched proposal are never touched (avoiding spurious errors on later pages).
 
 ## IFCX parameter slice WASM payload (#13035)
 
@@ -404,6 +502,44 @@ but adds GPU work and extends buffer lifetimes. Traced Snowdon loads settled
 later in paired runs. Upload savings alone establish no latency or peak
 memory improvement.
 
+## Raycast spatial index for instanced parts and scalar triangle scan (Refs #15259)
+
+**Shipped: flat typed-array BVH (reusing `bvh.ts`) for GPU-instanced occurrences plus allocation-free scalar Möller–Trumbore in `Raycaster`.**
+`RaycastInstancedIndex` indexes instanced entity world AABBs above the BVH
+threshold using `bvh.ts`'s outward-rounded `Float32Array` median-split tree,
+keyed on both `getPickGeometryRevision()` and `getInstancedEntityRevision()`,
+method identity, and count (plain scalar scan below threshold, without
+revisions, or when nearly all boxes are non-finite/invalid). It counts scanned
+parts at an unchanged revision (no clock) and builds the tree only once plain
+scans have paid for the build, so streaming loads, drags, and a single
+`raycastSceneMagnetic` call per revision change never trigger a throwaway build.
+Hit ordinals are sorted back into scan order before materializing pieces so
+equal-distance tie-breaking matches the linear scan. `Raycaster.raycastMesh`
+replaces per-triangle `Vec3` allocations with a stateless scalar
+Möller–Trumbore scan. Output hashes match across real IFC models and synthetic
+edge cases.
+
+**Rejected: lazy per-mesh triangle BVH inside `Raycaster` / `RaycastEngine`.**
+A per-mesh triangle BVH built on the second ray was tried and dropped: on a
+dense mesh it blocks a single pointer move for a noticeable stall during the
+build, while on real architectural/structural models (where per-ray time is
+dominated by the flat-scene broad phase and most meshes are modest in size) it
+added only a small gain over the allocation-free scalar scan.
+
+Lessons:
+
+- **Pay for a lazy index with scanned work before building it.** Counting
+  scanned parts at one revision (no clock) keeps single-ray and single
+  `raycastSceneMagnetic` revision churn strictly faster than `main` while still
+  building automatically once interactive hovering pays off. Any future
+  per-mesh triangle index would likewise need to be paid for by prior triangle
+  scans before blocking a pointer move.
+- **Key instanced freshness on both revision channels and keep tie-break order explicit.**
+  Suppression moves `instancedEntityRevision` without `pickGeometryRevision`,
+  while transforms and pass visibility move `pickGeometryRevision` without
+  `instancedEntityRevision`; sorting the small per-ray hit set by scan ordinal
+  preserves equal-distance winners at negligible cost.
+
 ## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
 
 **Measured win on the deterministic BeginFrame rig (Snowdon and FZK-Haus).**
@@ -475,6 +611,18 @@ await `initExtras()` before calling extras-backed entry points. The default
 initializer returns core WASM exports. Raw extras exports come from the
 secondary module.
 
+## Browser core source capture and stable sorting
+
+A constant opt-in check alone left the coefficient walker in the core engine.
+Curve extraction also calls the recorder on a default capture, so make the
+enabled check constant at that point too. Native and opt-in builds still
+consult the capture state on each visit.
+
+Identical closure bodies at separate call sites can produce separate copies
+of Rust’s stable sort in WASM. Reuse a closure or slice helper where both the
+element type and ordering match. Keep NaN-last and `total_cmp` separate and
+preserve insertion order for equal keys.
+
 ## Rust core WASM compaction and scoped `[profile.wasm-core]` (`perf/wasm-core-compaction`)
 
 Compacting generated `IfcType` dispatch tables (replacing per-variant match
@@ -518,6 +666,20 @@ and after engines emitted identical STEP bytes for the Archicad house and
 the indexed-curve and attribute-edit cases. Size-optimizing the entire
 export crate more aggressively also fit, but slowed the house export.
 
+## Linear deduplication when reading 4D schedules (`perf/schedule-reading`)
+
+**Shipped: replace per-link `.includes()` scans in `extractScheduleOnDemand` with call-local `Set`s.**
+Walking `IfcRelNests`, `IfcRelAssignsToControl`, and `IfcRelAssignsToProduct` previously checked
+`Array.prototype.includes` on growing `childGlobalIds`, `taskGlobalIds`, `childScheduleGlobalIds`,
+`outputProductExpressIds`, and `calendarGlobalIds` lists for every link, making schedule extraction
+quadratic on large master schedules. A call-local `Map<owner, Set<id>>` keeps exact insertion order
+and frees all state on return with no cross-call cache.
+
+- **Lesson:** removing the quadratic `.includes()` scans alone delivers the order-of-magnitude win
+  with zero semantic drift; bypassing `CostEntityReader.get` for product `GlobalId` reads was
+  deliberately skipped because the columnar entity table does not share `EntityExtractor`'s STEP
+  string unescaping, refused-record checks, or host-object/overlay semantics.
+
 ## IFC2X3 custom CRS from a property set (#12296)
 
 The native worker-pool probe on FZK-Haus produced identical ordered mesh
@@ -538,6 +700,14 @@ The paired cohort exceeded the baseline spread limit, leaving its timing
 inconclusive. Test the topology pass separately from ordinary model loading:
 only the analysis request collects door boundary evidence and restricts jobs
 to the required space, opening and host bodies.
+
+## Sub-cells for crowded places when clashes are grouped (`@ifc-lite/clash`)
+
+**Shipped: `clusterBucketPoints` keeps its `epsilon`-grid, but leaves cells with more than 16 points, and the points that reach one, to cells of `0.577 * epsilon`.** Two points in one such cell are always in reach of each other (`3 * 0.577^2 < 1`, with room for rounding), so they are joined without a test, and all pairs in reach lie at most two cells apart. Before, every new clash in a crowded place was compared with all earlier ones there. Groups, ids, titles and order are identical.
+
+Rejected: switching the whole set to the small cells, on the fullest cell or on the work done so far. One crowded spot in a large, spread-out set then slowed down all of it, and the result depended on the order of the clashes.
+
+Lesson: treat the crowded places, not the set they are in. Pick the cell factor with explicit room for rounding (`0.577`, not `1/sqrt(3)`). Mix the cell hash axis by axis: a plain XOR of three products put regularly spaced points into one run of slots, before this change too.
 
 ## Room occupancy, shared walls, and vertical connectivity
 
@@ -573,6 +743,20 @@ Run `node scripts/perf/gen-mapped-mep.mjs > mapped-mep.ifc` to reproduce the
 pipe workload. It matches the reported map and occurrence counts with an
 assumed mix of common fittings and unique runs. The original model was
 unavailable, so these results cannot predict its load time.
+
+## Section cap fill triangulation (`perf/section-cap-fill`)
+
+**Shipped: exact-order linked-list ear clipping with blocker waitlists, bounded reflex grid, and AABB-culled hole bridging and ring nesting.**
+`earClip` (`packages/renderer/src/fill-ear-clip.ts`, `fill-triangulate.ts`) previously restarted from index 0 after every ear, re-evaluated every vertex's orientation on every candidate check, and `splice`d the index array, growing cubically on curved cut rings. Keeping the ring in a doubly-linked list indexed by initial rank, picking the lowest-rank candidate from a two-level bitset, parking each blocked vertex on its blocking reflex vertex's waitlist until that blocker leaves the reflex set or a neighbour is clipped, and indexing reflex vertices in a direct-addressed bounded 2D grid preserves byte-for-byte identical triangle output and order while eliminating the cubic rescans. `chooseBridgeAnchor` (`fill-bridge-anchor.ts`) now tests the nearest right-side candidate before allocating and sorting all candidates and prunes distant edges with padded segment AABBs; `groupRingsByNesting` skips disjoint pairs by AABB. Rings below twelve vertices stay on the allocation-free loop so four-corner quads do not regress.
+
+Lesson: exact output parity does not require giving up asymptotic speed — remembering which reflex vertex blocked a corner lets a linked-list clipper reproduce the exact first-in-ring-order triangulation, and bounding AABB/grid pruning to finite non-overflow/non-underflow coordinates keeps NaN, huge, and subnormal inputs bit-exact without a persistent cache.
+
+## Hidden-line depth raster (`perf/drawing-cut`)
+
+**Shipped: one transform per vertex, inlined weights, rows narrowed within a proven bound, and early exit for pixels that would keep nothing.**
+Hidden-line removal in `packages/drawing-2d` was the largest part of a section cut with construction lines. `hidden-line-raster.ts` transformed every vertex again for each triangle corner and ran the barycentric test over each triangle's whole box. It now transforms a mesh's vertices once (or only the named corners, when a chunk indexes a few vertices of a large shared array), skips a mesh with no vertex in the window, and scans only the columns of a row that can pass. The exact test still decides every scanned pixel, with the same float operations in the same order, so all four buffers are identical. Two smaller exact savings came with it: `Math.hypot` only decides points within a hair of the tolerance in `cut-face-occlusion.ts`, and a triangle that needs no clipping is not copied in `outline-depth.ts`.
+
+Lesson: a narrowed scan needs its rounding bound derived, not guessed. A test with no slack fails only on needles, edge-on triangles and corners on pixel centres, which real models rarely show. What remains of a cut is spread over the WASM outlines, line clipping and garbage collection, with no single large part left.
 
 ## Swept-disk miter joints
 
@@ -664,6 +848,12 @@ phase was below timer resolution. Mesh fingerprints matched in every round.
 USD requests finishes from the existing native scan and keys its materials
 by finish as well as colour, so per-occurrence styles can share geometry.
 
+## Long lists of failing elements mount only the rows in view (validation results)
+
+**Shipped: a requirement with more than 50 failing elements, or a set check with more than 50 members, uses the list component that the list by element beside it already uses.** Up to 50 rows the markup is unchanged.
+
+Lesson: mounting fewer rows can drop the row that has the keyboard focus. Keep that row, found by its key, and its two neighbours mounted while the focus is in the list, and test with real Tab presses after the row has scrolled away.
+
 ## Renderer-first edits: panels settle after the edit (#10535)
 
 **Maintainer decision, measured locally; the qualified Pop number is pending.**
@@ -701,6 +891,21 @@ drag tool commits on `pointerup` stays held. Each new edit restarts the
 close, so it gets its own drain and frames; the first edit's cap still
 bounds the window.
 
+## Playback in the Gantt panel (#15259)
+
+**Shipped: a task bar gets its phase (not started, running, done) instead of the playback time, the layers that do not depend on the time are memoised, and the panel hands stable callbacks to the task tree.**
+Every playback step used to render every row, bar and grid line again. The memo around the bars and around the task tree could never hold: the bars got the time itself, and the panel made new callbacks on each step. Opening a large schedule still mounts every row and bar.
+
+**Lesson:** a `memo` only pays off if everything passed in stays the same. Count renders per step in a test, because nothing else shows that a memo stopped working.
+
+## Rows of a large Gantt schedule (#15259)
+
+**Shipped: above 500 rows the task tree and the timeline draw only the rows in view, and only the dependency arrows that cross them.** Up to 500 rows every row is drawn as before: rows that are not drawn cannot be found by the browser's own search, so the limit is a product decision, not the point where the gain starts.
+
+**Rejected:** windowing only the SVG of the timeline: the table of tasks alone still ran out of memory on a very large schedule. Also a virtualizer library for this: it kept a scroll position of its own next to the one the two panes share, and a fast scroll threw a pane back.
+
+**Lesson:** all rows are equally high, so the shared position and the height of the window say which rows to draw; nothing has to be observed or measured. Keep the first, the last, the focused and the dragged row in the page, or Tab and dragging lose their place, and the widest rows, or the browser sizes the columns anew while scrolling. A panel can have a window of its own: listen for the print of that window, and draw every row before `beforeprint` returns.
+
 ## Hierarchy rows survive a loaded-tower edit (#10535, part)
 
 **Partial lever; the F5 edit target is still open.** A fiber census of one
@@ -724,6 +929,11 @@ publication than it saved. Cutting what each render does inside the panel
 leaves the subscriptions and the store's publication unchanged. Check a
 "hidden" panel experiment against a fiber census: collapsing the left panel
 keeps the hierarchy mounted and rendering, so it bounds nothing.
+
+## Hierarchy rebuilds with pending property edits (#15259)
+
+Restrict relationship resolution to edited relationship candidates before reading base values.
+Check candidates for net changes and keep source-id order so undo and member ordering survive the faster rebuild.
 
 ## Post-cut sliver bisection removed (#10511)
 
@@ -954,6 +1164,22 @@ Lesson: streaming removes the retained mesh set, while the data model and the ge
 
 Lesson: Size a gated hold from the real chain, not from stage arithmetic: publishing metadata earlier moved the panel commit in front of the chunk decode, so the hold was ~480 ms instead of the estimated 150-300 ms and the old mark moved later. Input replay during a short hold costs more than it saves: every input path needs its own replay semantics, and three review rounds found 17 bugs before the user chose to ignore held input.
 
+## One store update for an edit of many elements
+
+**Shipped: reviewed changes, IDS corrections, the rename of a selection and semantic projections update the viewer store once, not once per element.**
+
+Each edit ran every store subscriber and copied the undo stack and the active change set, so the cost grew with the square of the number of edits. `editTogether` leaves checks and writes as they are and only holds the history entries until the action ends.
+
+Lessons:
+
+- A first version wrote to the models beside the store actions and committed at the end. An action that threw halfway left edits that no undo knew, and the room code existed twice. Holding one step, the history entry, needed a tenth of the code and none of that.
+- Enter the held edits in `finally`: what is written has to be undoable, also after an error.
+- In a shared room every edit still updates the store by itself, because it is sent as it is made.
+- Holding entries hides them from code that reads history as it goes. Edits grouped by model lost their order in the change set, and a transaction inside a held action did not find its own edits. Letting them nest took two rounds and made new cases each time (a stale review accepted, an undo step that took an outer edit). Nothing nests, so a transaction or a second `editTogether` inside a held action now throws before it writes, and nothing is published before the action ends.
+- After the store updates were gone, a profile of the projections showed what was left: every projection read all elements of the model again, in the preview and once more before applying. Nothing is written while a batch is checked, so it reads them once. That was the larger part of the win.
+
+Open: `commitModelChanges` checks all rows again before it writes. That check is now most of its time.
+
 ## One store notification for a primary load's reset (#10196, closed)
 
 **Rejected before timing: holding store notifications through the synchronous reset at a primary load's pick saves about 5 ms, not the 25-35 ms the profile suggested.**
@@ -966,6 +1192,15 @@ Lesson: Size a gated hold from the real chain, not from stage arithmetic: publis
 - That is roughly 0-10 ms, below every capped 2x floor (FZK cold 6.6%, about 33 ms), so no timed slot was spent.
 
 Lesson: a profile category matched by stack ("anything with zustand in the stack") counts selector evaluation inside React's render and mount together with notification fan-out. Here the selectors run by the shell's own mount were most of it. Separate the two before sizing a change: count the store writes and their subscriber callbacks (a store-update log), and read the listener loop's self time, not the category total.
+
+## Extension action and audit log at startup (#15259)
+
+**Shipped: `ActionLog.hydrate` and `AuditLog.hydrate` walk back from the newest stored row and stop at the limit.**
+Both used to copy, freeze and measure every stored row and then trim the excess one row at a time from the front of a large array, which is quadratic. Stored rows are only removed by a manual clear, so this grew with the age of the profile. The kept rows, their order, the byte size and the next sequence number are unchanged.
+
+**Tried, not shipped: reading only the newest rows from IndexedDB.** It gained much less than the change above, needed a reader of its own with a fallback for unusual keys, and changed what the pattern miner receives at startup (it gets every stored row, not only the kept ones). A reverse `openCursor` row by row was slower than one `getAll()`.
+
+**Lesson:** look at how a capped log trims itself before looking at how it is read.
 
 ## After-load jobs wait for the load window (#9915, closed)
 
@@ -1011,6 +1246,24 @@ The untraced sizing expected −95..−130 ms. It assumed the worker decode over
 
 **Lesson:** moving work to another thread pays only if something on the critical path was waiting for that thread's time. Check from untraced spans that the main thread is busy, not idle, in the window before moving work out of it. Size the overlap from the same main the PR will be timed against.
 
+## Read-only CLI commands load only what they read
+
+**Shipped: `info`, `props`, `query`, `stats`, `validate` and `ask` no longer load the authoring, export, geometry, rules and registry packages.**
+
+On a small file most of a command's time was loading modules, not reading the model. Four static imports pulled nearly every package into each command:
+
+1. The CLI loader and the model reader imported the SDK, the headless backend, the streaming viewer and the OCI client. They now load where they are used.
+2. The query commands built the full SDK context to ask read-only questions. `@ifc-lite/sdk/headless/read` offers the same query code without the rest.
+3. `validate` imported the authoring package for one structural check. It now loads only for a model that has structural curve members.
+4. `@ifc-lite/ifcx` read one string constant from `@ifc-lite/mutations`, so the parser loaded that whole package. The constant now lives in `@ifc-lite/data`.
+
+Lessons:
+
+- A dynamic `import()` per command saves nothing while the command's own loader or a package's index file statically imports its siblings.
+- Look for leaf constants and small helpers that sit next to heavy imports. One string can pull in a package.
+- Guard this with a test that lists the loaded modules. It needs no clock.
+- `export` was left alone, and `schedule` with it, which imports from it: #15285 already restructures it.
+
 ## Snapshot read during renderer start-up and cache key from file slices (#9826, #9827, closed)
 
 **Rejected: reading the stored scene while the renderer starts (#9826) and
@@ -1045,6 +1298,46 @@ after the renderer and read reordering most of it is device and pipeline
 start-up, not cache work. Moving cache work earlier gives first-frame gains
 that interactive time does not show, and every change on the shared pick path
 must be checked on cold misses.
+
+## Filters that read only the sets they name (#15259)
+
+**Shipped.** A property or quantity rule names a set, but the filter evaluator
+decoded every set of every element. It now reads the set names first and
+decodes only what a rule of the run can match (`asked-set-reads.ts` in
+`@ifc-lite/rules`, over `createSourceSetReader`). The rules that ask for absence
+gain as well: they too are decided by the rows of the named set alone.
+
+Lessons:
+
+- A gate on `store.getProperties` being the parser's own reader shuts out every
+  model that comes from the parse worker or the cache, so a gain measured on a
+  directly parsed store would not have reached the viewer. The evaluator reads
+  the file whatever is on the store, so its reader does as well.
+- **Rejected: the file reader for a mutation view without edits.** Such a view is
+  not the same as no view. It can have another reader or an element that stands
+  for another, it reads a repeated relationship record in its own way, and it has
+  limits of its own. Instead the view itself takes the name test: it finds the
+  sets as before and only passes over the members of those with another current
+  name. The viewer makes a view when an element is selected, so without this the
+  gain ends at the first click.
+- The first filter through a view costs several times a repeated one, because the
+  view keeps each decoded record until the next edit. Measure both.
+- Quantities through a view are still all read. The view refuses an element whose
+  quantity sets are unreadable or too many, which takes reading them.
+- **Rejected: a reader that remembers decoded sets across elements, for filters.**
+  Unbounded it held hundreds of MB for a small file with long values. Bounded and
+  cleared as a whole, it made SDK queries over cyclically shared sets several
+  times slower. Filters never kept anything, and they gain as much without it.
+  SDK queries keep their unbounded cache. A benchmark that visits the elements in
+  the order of the relationship map does not show the cyclic case.
+- A look at the name alone comes on top of the full read where a set is asked for.
+  Without a cache that made a filter slower than before on a model where every
+  set is asked for. Testing the name on the decoded record instead gave away half
+  the gain where most sets are passed over. The reader does the first or the
+  second by what the last sets needed.
+- A `WeakMap` entry for each element costs more than the work it saves. The
+  sets of a type are cached by their list, and an element without a type brings
+  a new empty list each time.
 
 ## Renderer device requested at the file pick (#9825, closed)
 
@@ -1181,6 +1474,27 @@ Lessons:
   1.79 MB on FZK). Recovery and release now clear them, and a finalize after a loss rebuilds from CPU.
 - **What still falls back.** Buckets whose fragments are f32, mostly thin members that fail the #9068 collapse
   check (skolebygg: 105 of 426). They would need a per-entity collapse verdict carried with each fragment.
+
+## Run-scoped rule-engine applicability and entity read cache (#15259)
+
+**Shipped win, identical validation output.** Above a small rule-count threshold
+when at least one applicability block repeats (and no target model carries a
+live `mutationView`), `runRuleSet` keeps a single-run cache of repeated
+applicability results (skipping host-callback and non-serializable blocks,
+replaying exact progress events, and yielding on multi-chunk hits so timer
+cancellation stays responsive) and per-entity on-demand reads (merged property
+sets, type-level quantities, attributes, materials, and classifications), keyed
+per `IfcDataStore` and discarded when the run ends. Type property sets and own
+quantities were dropped after ablation showed no net gain. Failed reads are
+never stored, so repeated failing rules report the same errors. Property sets are
+the largest reads and grow with the model, so the run keeps at most a
+fixed number of properties and list entries and reads the rest per rule, as before.
+
+Lesson: caching extracted per-entity object graphs unconditionally slows down
+small or non-overlapping rule sets through extra old-space GC promotion;
+requiring both a small rule-count threshold and at least one repeated
+applicability block keeps non-overlapping runs on the exact uncached path while
+capturing the full speedup on repeated packs without a separate planner.
 
 ## LOD1 cell table on typed arrays (#9685)
 
@@ -1611,6 +1925,20 @@ edges: skipping them merely because assignments target shape models would lose
 layers reached through representation maps. This is an index-only measurement,
 not a geometry throughput or browser click-to-populated claim.
 
+## Report, chart and filter editing (#15259)
+
+**Measured win on loaded models.** Report typing and chart saves reuse element
+datasets when the full ordered bindings are equal. The filter editor reuses
+scoped property suggestions when the ordered IFC classes are equal. Include
+the whole binding because value kind, unit and declared type can change while
+the field still names the same attribute.
+
+A populated entity-table column already supplies the value for its attribute
+on an unedited entity. Read it directly and use full record resolution for
+blank columns and attribute overlays. Resolve scalar status and declared type
+through the shared reader for both paths. Compare complete datasets,
+aggregations and suggestions as well as counting the reads removed.
+
 ## Retained selection highlights (#9835, #9916)
 
 **Diagnostic win on the real large-model WebGPU path.** Retaining merged highlight
@@ -1724,6 +2052,20 @@ Lesson: avoid global history-count keys for derived IFC state. Read dependencies
 include absent records and effective class discovery, and must be checked against
 live overlay revisions rather than journal length. Read-only creation snapshots
 also avoid exposing mutable rows to the next atomic transaction's guard.
+
+## Named set reads in lenses, lists and charts (#15259)
+
+Exact-name reads skip unrelated STEP properties and quantities and release decoded
+sets after each element. Multiple fields of one set reuse the decoded records
+within the row, including Lists conditions and Lens provider callbacks. Worker
+and cache stores use the same source maps.
+Wide lists and charts can spend more checking each set against many names, so
+they read each entity's sets in one pass. Selecting an element in the Properties
+panel can create a live view, whose reads keep their existing limits. Models with
+complex properties keep the full read so the walk-budget diagnostic still appears.
+After the Properties panel opens a live view, exact property reads can still skip
+unrelated sets. Charts share reads within a synchronous row. Other live reads use
+the view's current records, and live quantity reads validate the full collection.
 
 ## Raycast keeps one index across visibility changes (#9504)
 
@@ -1852,6 +2194,20 @@ Lesson: a loading flag is not scene readiness. Check the renderer's actual
 protocol, including finalisation after its fragment collection has been emptied.
 Keep negative visibility/UI-flag results so future changes do not reintroduce
 a gate that only appears to leave the critical window.
+
+## Floor plan snapping skips distant linework (#15259)
+
+**Placement verdict: keep one flat bounds scan for a reused plan cut.** Dental
+Clinic slab placement spent most of its pointer handling re-reading segments
+that could never snap. A bounds scan before candidate collection cleared the
+target on the original cut, so the grid prototype was unnecessary. Sketch-size
+inputs kept the direct scan.
+
+The bounds belong to the immutable cut snapshot, and the source builds them
+only after reuse. Keep the endpoint, midpoint and edge passes in their original
+order for ties. A free pointer can reject by bounds, while locked or inferred
+snaps may need distant geometry. Keep the original distance test as the final
+check, including at the snap radius and at large coordinate magnitudes.
 
 ## Presentation-layer membership follows the selected shape (#9273)
 
@@ -2104,6 +2460,14 @@ the one the viewer shows at spatial-ready time has typing edges but no definitio
 and the panel reads synchronously in render, so a first click there read every definition
 relationship from source (Holter 1.6 s, slower than base's refusal). Past 65,536 rows that
 store now refuses as still loading without reading a relationship; the full store answers.
+
+## Records of the file survive an edit (#15259)
+
+**Measured win on loaded models, Node, no browser run.** `effectiveMetadataRecord` keeps decoded records per view and edit revision, so one renamed element made the next filter, lens, list or chart decode every record of the model again. Records that come only from the file now move into the memo of the next revision, one by one as they are read. A large read followed by an edit and a few small reads can keep the earlier heap level until another edit and read. This extends the lifetime of those rows while keeping the measured session peak near main.
+
+**Lesson:** a cache keyed by revision throws away what the edit never touched. Before it may be kept, list all inputs of a record: source, indexes, schema, accessor, tables and the edits of that entity. A guarded read may leave out a nested list, so the first one of a revision still builds its record. Without a limit on misses, the records of the last search stay in memory beside those of the next one, which searches something else. Count only file rows that could have been reused. Edited and guarded reads need fresh work even when the search stays the same.
+
+**Rejected:** a small cache that drops most records. It holds far less memory, but a repeated filter gets several times slower.
 
 ## Right-sized in-circle scratch restores the large instruction ceiling (#9016)
 
@@ -7334,6 +7698,14 @@ approximations and refused fallback geometry, and charge failed frames to the
 model sampling budget. Per-axis output limits alone do not bound model-wide
 sampling work or diagnostic output.
 
+## Material views after an edit (#15259)
+
+The material tree and the material totals read a copy of the model with the pending edits written in: a STEP export plus a parse on the main thread, again after every edit. Most edits are properties, which neither view reads. `editsCanReachMaterials` lets those keep the store of the file; quantities, classes, types, relationships, materials, added and deleted elements still take the copy.
+
+Quantities are compared as read, not through `getEffectiveChanges()`, which leaves out an edit that keeps the number and changes the kind or unit.
+
+**Lesson:** ask what a derived copy is read for before making it cheaper to build. The other callers of `materializeEffectiveIfcStore` (compare, checks) do read properties and keep it.
+
 ## Opt-in alignment section worker (#6603)
 
 The retained WASM axis handle and dedicated evaluator worker are opened only by
@@ -8593,11 +8965,33 @@ Lessons:
   and does not feed the GLB assembler. Staying byte-identical needs a new Rust shard/merge API,
   and that lands at ~4-6 s on Holter.
 
+## CLI export of whole models needs no TypeScript parse
+
+An unfiltered `ifc-lite export` parsed the model in TypeScript, listed all elements and started the core WASM module, and then passed the unchanged bytes to the Rust exporter. It now checks the bytes and passes them on.
+
+**Lesson:** the parse was also where a user heard about damaged records, a draft schema or a refused filter. Repeating those messages on the short path missed cases in every review round. The short path therefore takes only a model the parser would accept without a word, and gives every other model to the parser.
+
+## MCP lookups by GlobalId (#15260)
+
+Every tool call that names an element by GlobalId scanned all entities of the file. The session now keeps an index per model revision, and analysis results that were computed again for each page are kept with it.
+
+**Lesson:** a server that answers many small questions about one model pays for a scan each time, however cheap one scan is. What the index must keep is which of several elements with one GlobalId is found, and what session edits hide.
+
+## Merging layers with deleted elements (#15261)
+
+One deleted element in a layer's history turned the fast comparison of two layers off, so merge, compare and revert read every element. Deleted elements are now part of the fast path.
+
 ## Review the entry dominators before deferring more UI (#9742)
 
 **Measured: entry and complete eager JavaScript both shrink; boot observations pending.** Lists authoring/results, the Gantt schedule UI and Extensions management were static imports of the shared panel router. The entry-specific module graph exposed those three exclusive import subtrees; reusing the existing deferred-panel boundary removes their UI from the entry and complete HTML preload closure while the eager extension host and shared feature state retain their lifecycle. Pending authoring/deep-link requests survive until mount, and tours share the same asynchronous module factories.
 
 Lesson: trace imports from the actual entry and verify emitted module ownership, rather than treating a large source file or separate manual chunk as guaranteed savings. Cold-feature tests should drive real controls after readiness; their pending-shell witness must also remain runnable when production code is reverted. The full emitted-graph lazy assertion is already a CI gate. Bundle measurements, total-JS cost and boot observations belong in the PR evidence.
+
+## Viewer panels read what they show (#15275)
+
+Selecting many elements built a number formatter for every number, read a name for every element although 50 are listed, and read and formatted the sets of 500 elements before asking which values they share. Clash filtering compared every clash with every exclusion rule. Formatters are kept by locale and options, a property is dropped as soon as one element lacks it, and rules are looked up by kind and key.
+
+**Lesson:** building an `Intl` formatter cost more than all other work of the panel. Decide what is shown first, then read and format. Walls gain only about half, because they really share their sets and every one has to be read. Quantity reads must go on when a session view exists even if nothing is left to share, because the panel lists every refused read.
 
 ## Symbolic spatial keys share the mutation-view binding (#9621)
 
@@ -8647,6 +9041,14 @@ acceptance source for end-to-end timing.
 - Saving the whole ~30 ms means skipping placement entirely when the model has no translation. The copies would then be created on the model's first move and swapped into every holder: `scene.pieces`, `bucket.meshData`, `meshDataBucket` and the mesh registry. That was judged too risky for ~30 ms.
 
 **Lesson.** A traced profile inflates small, call-heavy JavaScript the most. The profiler more than doubled this path (63 vs 29.6 ms). Size every candidate from untraced spans, or from an untraced micro-benchmark of the real code, before ranking it. The same correction cut the expectation for the chunk-decode-on-workers step (#9925) from 150-200 ms traced to an untraced estimate of about 75-110 ms on Holter's reopens.
+
+## SDK queries: counts, pages and filters
+
+`bim.query()` walked every record of the file for a count or a page of rows, and a filter for one property set decoded all sets of every element. Classes that cannot be objects are now skipped, rows are built only for the asked page, and the name of a set is read before its members.
+
+**Lesson:** make the shared step cheap before adding a second way around it. A separate count and a separate storey lookup on the backend were faster still, by a few milliseconds, and gave other answers for a wrapped backend, for a record number declared twice and after a direct change of a table. Making the shared lookup of related elements read one direction only gave most of the gain without them.
+
+**Keep:** a host may replace `getProperties` and `getQuantities` on a store, so the reader by name is only used while both are the parser's own. After a class change the full walk stays, because it decides place and number of rows.
 
 ## Parser store publish gate after the geometry tail (#9830, closed)
 
@@ -8730,6 +9132,18 @@ samples ran thermally throttled (package 100 C).
 less than ~180 ms on a 0.5 s load cannot be accepted by a timed A/B. Size the
 expected gain against the A/A floor before spending a slot, and give a unit's
 cap room for every arm it plans to run.
+
+## LandXML terrain in pieces
+
+A LandXML surface is drawn in pieces, and every piece read all points of the surface again. On the direct path the whole geometry was also built twice, once only to measure it. Each surface now has one index of its points for all its pieces, and the direct path measures while it builds.
+
+**Keep:** the two passes when a file is read as a stream. They limit the memory, and joining them would hold the whole surface at once.
+
+**Lesson:** of two points with one id, the last gives the position, and both stay in the list of corners in file order. An index has to keep all places of an id, not only the last one.
+
+## Rejected: extras WASM compiled for speed
+
+The lazy bundle for exports, clash and 2D tools is compiled for size. Compiling its engine crates for speed made the download about a fifth larger, and clash detection became slower, not faster. Also compiling the clash crate for speed only brought clash back to where it was. Exports gained too little on a small model to pay for that. The output was the same in all variants. Larger models were not measured.
 
 ## Camera-fit bounds folded as streamed meshes commit (#9948, closed)
 
@@ -8935,6 +9349,16 @@ ArchiCAD FZK-Haus sample. STEP conversion trades some throughput for the
 smaller bundle. GLB export timing was comparable and native builds retain
 their existing optimization level.
 
+## Collaboration rooms: many saved updates (#15274)
+
+A room was loaded from S3 one update per request, and updates were merged with one `Y.mergeUpdates` call whose time grows with the square of their number. Loads now share a small number of requests, and merges go in groups of 64.
+
+**Lesson:** keep the order snapshot, log listing, log entries. Listing first loses an update that arrives before the snapshot is read, because the close of the room then deletes it.
+
+**Rejected:** reading the snapshot again when a listed entry is gone, because another server compacted the room meanwhile. Taking only the new snapshot loses what that server never saw, and taking both mixes a deleted room with its successor. A load skips such an entry, as before; a correct answer needs a mark that says which log a snapshot holds.
+
+**Rejected:** retries for throttled requests. A second listing during a compaction sees updates that came after the merge and deletes them, and a failed load kept its requests open. The AWS SDK retries single requests already. Writing the audit log in batches is not worth its failure handling: it only helps with file sync on and hundreds of entries at once.
+
 ## iOverlay 9 upgrade (#10834)
 
 The paired native probe found no phase change beyond the existing timing
@@ -8956,6 +9380,12 @@ the embedded texture output byte-identical. The stricter size setting slowed
 the larger texture decode beyond the accepted limit. Use an identical-engine
 control before comparing cold texture loads. Batching independent fresh loads
 made the short decode cases repeatable without warming the decoder.
+
+## IDS rules without an entity type (#15276)
+
+A rule that selects by property, material, classification or part-of checked every entity of the file, geometry records included. Relationships and property maps now give a set that holds every possible match, and the check itself still decides.
+
+**Lesson:** three things make a tempting shortcut wrong. The reader accepts property sets at the sixth attribute of any record, so the set must include them. The order of the full search is part of the report. And an entity that is left out can hide an error: a pattern the checker refuses, or a property lookup that throws, so those rules are narrowed by entity type only. Do not build these sets for a rule that names an entity type: its own list is short, and reading every record costs more than checking the few entities, many times more on compressed bytes.
 
 ## Shared STEP attribute masks (#11664)
 
@@ -8979,6 +9409,12 @@ in #11604 to fit the existing size allowance. Both engines passed the public
 WASM contract suite. The capped build reproduced the viewer meshes, placements
 and audited STEP sections. Applying size optimization to the entire bindings
 crate increased the full engine size.
+
+## BCF archives: one pass over the listing (#15272)
+
+Reading an archive walked the whole listing again for every topic, and every automatic save encoded all snapshots again. The viewpoint files of all topics are now collected in one pass, and the encoded text of an image is kept as long as the image, checked by its length and two checksums.
+
+**Rejected:** yielding to the event loop during the read. The longest pause did not get shorter, because one large archive entry is one step. A second copy of the project format that skips the check on read-back was also dropped: it saved little and could keep a damaged project.
 
 ## Authored IFC finish in glTF (#12436)
 
@@ -9041,3 +9477,37 @@ remain release gates; native decode timing is not a substitute.
 ## EXPRESS string width counting (#14268)
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
+
+## CSV export of a large model runs in a worker (#15259)
+
+**Measured win for the longest main-thread stop, in Node with the real worker script; no browser run.** The export is one synchronous wasm call, so the page stood still for all of it. It now runs in a worker that is ended after the job (`apps/viewer/src/lib/export/csv.ts`). A first export takes about as long as before. A repeated one takes longer: every new worker starts its engine and runs it unoptimised at first, while the main thread kept its warm engine and the wasm memory.
+
+**Lesson:** the worker gets a copy of an `ArrayBuffer` source, never the source. `materialize()` can return the buffer the loaded model reads from, and the fallback on the main thread needs the bytes again. The copy costs a few milliseconds. A `SharedArrayBuffer` source is not copied: posting it takes nothing away from the page, and both sides only read it. Let the worker decode the text: the page takes over a finished string faster than it decodes the bytes. Small files stay on the main thread, because the engine start costs more than their export.
+
+## Elements chart of an edited model (#15259)
+
+**Measured win on loaded models, CPU time of the dataset, no browser run.** With one pending edit, the Elements dataset asked for the attribute names of a class once per element and built the containment maps of the whole change list once per element. Both answers are the same for every row of one synchronous scan, so the scan now keeps the names per class and makes one storey resolver per model.
+
+**Lesson:** look at the edited path apart from the untouched one. One edit switches a whole scan to readers that were written for a single element. Keep such a cache inside the scan: the chunked field scan yields between rows, so it still looks the names up each time.
+
+## Crossings of cut lines on one triangle skip pairs that lie apart (#14931)
+
+`split_crossings` compared every pair of cut lines on a triangle. A cutter with 24,576 arc segments puts 12,289 of them on one host triangle: 75,503,616 pairs, and only then did the budget (#1109) run out, in the step after it. From 65 cut lines on, the loop now takes its pairs from the same box tree as that step (`mixed_broadphase.rs`): 12,288 pairs. The boxes compare the two projected axes only, because a point welded onto the plane may lie a little off it.
+
+A check of the budget inside the loop does not help here: the loop of this cut spends none of it. Pieces of one straight line do spend it, one exact check per pair (31,653 checks before, 1,028 after, for a side in 100 pieces). A cut that was refused for those checks alone can now be accepted.
+
+**Open:** finding the triangle pairs is now the largest part of this refusal. It grows with the number of segments and spends no budget.
+
+## One write to the viewer store enumerated 1,700 keys
+
+The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot keep that many as fast properties (the limit is 1,020 per object), so the state is a dictionary, and zustand's `Object.assign({}, state, patch)` collects and sorts its keys on every write. That was about three quarters of the copy. Copying by a remembered key list (`apps/viewer/src/store/state-copy.ts`) removes it and commits the same plain object.
+
+**Rejected:** actions on a prototype. The gain is the same, but about 18 places in the viewer spread the whole state and some call an action on the copy, which type checks and then fails at run time. A `Proxy` that hides the split makes a write cheaper still, but every read of the state and every spread dearer.
+
+**Open:** with the whole layout mounted, most of what is left of one write is its subscribers' selectors, not the copy.
+
+## Model inspector updates during multi-selection (#15259)
+
+The Model inspector subscribed to the entire viewer store. Moving the pointer or setting an absolute camera rotation made it resolve every selected element and render the list again. Subscribing to selection, models, mutation views and their revision removed that work in the mounted panel. Live orbit already uses callbacks outside the store. A click that replaces the selection still has to render the new inspector.
+
+Keep the permission check live. A readable, editable selection belongs to a single model, so the selector can check that model once on each notification. A role or write lock can change without replacing the model or selected IDs. Measure notifications separately from commits to distinguish those checks from rebuilding the list.

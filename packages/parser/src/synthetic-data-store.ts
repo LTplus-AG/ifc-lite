@@ -13,7 +13,8 @@ import {
 } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { EntityRef } from './types.js';
-import { attachDataStoreAccessors, type IfcStoreData } from './data-store-accessors.js';
+import type { IfcStoreData } from './data-store-accessors.js';
+import { attachTableDataStoreAccessors } from './table-data-store-accessors.js';
 
 /**
  * A single entity row for a synthetic store. Each spec becomes a real row in
@@ -109,7 +110,9 @@ export function createSyntheticDataStore(opts: SyntheticDataStoreOptions): IfcDa
     properties: new PropertyTableBuilder(strings).build(),
     quantities: new QuantityTableBuilder(strings).build(),
     relationships: new RelationshipGraphBuilder().build(),
+    // No IFC source, so no IFC georeferencing to read: known to have none, not unknown.
+    ...(opts.source?.length ? {} : { georeferencing: null }),
   };
 
-  return attachDataStoreAccessors(storeData);
+  return attachTableDataStoreAccessors(storeData);
 }

@@ -7,14 +7,19 @@ import { hasDanglingDefinedTarget, relatedQuantitySetIds } from './defined-set-o
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { readCurrentTypeQuantities } from './current-type-quantities.js';
-import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
+import { effectiveMetadataRecord, entityTypeMutation, hasViewAttributeValue, viewNewEntity, type MetadataReadView } from './effective-metadata-record.js';
 import type { IfcDataStore } from './columnar-parser.js';
+import { strictRef } from './attribute-helpers.js';
 import { sourceQuantityRead, type QuantityReadContext, MissingQuantityChild, type GroupReader, readQuantitySet, readQuantitySetRecord, type CollectedQuantity, type QuantityEntityReader } from './quantity-collect.js';
 import { appendRelatedQuantitySets, ownedGroupReader, setIdentityKey } from './property-set-merge.js';
 import type { TypeQuantityInfo } from './on-demand-extractors.js';
 import { getInheritanceChain } from './ifc-schema.js';
-import { resolveUnitByRef } from './project-units.js';
+import { resolveCurrentUnit } from './named-units.js';
+import { MAX_RECORD_REFERENCES } from './project-unit-walk.js';
 import { positionalMetadataValue } from './metadata-edit-value.js';
+import { isDecodedTyped } from './decoded-step-kind.js';
+import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
+import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
 
 /**
  * Extract quantity sets (IfcElementQuantity) from a list of set IDs using the
@@ -89,14 +94,73 @@ export function readTypeQuantitiesForElement(
     }
 }
 
-/** Canonical source quantity sets for a selected type object or a native writer's base (#7355). */
+/** Canonical source quantity sets for a selected type object or a native writer's base (#7355).
+ *  Pass `{ strict: false }` for filter/display reads that honour live entity deletions and
+ *  positional edits without aborting on unrelated broken references (#15341). */
 export function extractTypeEntityOwnQuantities(
     store: IfcDataStore,
     typeId: number,
     view?: MetadataReadView,
+    options?: { strict?: boolean },
 ): Array<{ name: string; globalId?: string; quantities: Array<CollectedQuantity & { explicitUnitType?: string }> }> {
-    if (view) return currentTypeOwnQuantities(store, typeId, view);
+    if (view) {
+        return options?.strict === false
+            ? lenientCurrentTypeOwnQuantities(store, typeId, view)
+            : currentTypeOwnQuantities(store, typeId, view);
+    }
     return sourceTypeQuantities(store, typeId)?.quantities ?? [];
+}
+
+function lenientCurrentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView) {
+    if (!store.source?.length) return [];
+    const type = effectiveMetadataRecord(store, typeId, view);
+    if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) return [];
+    const ownSetIds = hasViewAttributeValue(view, typeId, 5, 'HasPropertySets')
+        ? (() => {
+            const hasPropertySets = type.attributes[5];
+            return hasPropertySets !== null && Array.isArray(hasPropertySets) && !isDecodedTyped(hasPropertySets)
+                ? propertyDefinitionRefsOfValue(hasPropertySets, (member) => strictRef(member, true))
+                : [];
+        })()
+        : (() => {
+            const ref = getEntityRefFromStore(store, typeId);
+            return ref ? new EntityExtractor(store.source).referencesInList(ref, 5).filter((id) => id > 0) : [];
+        })();
+    const liveIdsOf = (ids: readonly number[], seen: Set<number>): number[] => {
+        const live: number[] = [];
+        for (const id of ids) {
+            if (seen.has(id) || view.isDeleted(id)) continue;
+            seen.add(id);
+            const created = viewNewEntity(view, id);
+            const retype = entityTypeMutation(view, id);
+            const liveType = (retype ?? created?.type ?? getEntityRefFromStore(store, id)?.type)?.toUpperCase();
+            if (liveType === 'IFCELEMENTQUANTITY') live.push(id);
+        }
+        return live;
+    };
+    const seenIds = new Set<number>();
+    const liveOwn = liveIdsOf(ownSetIds, seenIds);
+    const liveRelated = liveIdsOf(relatedQuantitySetIds(store, typeId), seenIds);
+    const liveAll = [...liveOwn, ...liveRelated];
+    if (liveAll.length === 0) return [];
+    const sets = readOccurrenceQuantities(store, liveAll, view, undefined, undefined, undefined, () => {});
+    if (liveRelated.length === 0) return sets;
+    const ownIds = new Set(liveOwn);
+    const own: typeof sets = [];
+    const related: typeof sets = [];
+    for (const set of sets) {
+        const setId = (set as { expressId?: number }).expressId;
+        if (setId !== undefined && ownIds.has(setId)) own.push(set);
+        else related.push(set);
+    }
+    const known = new Set(own.filter((set) => set.name || set.globalId).map(setIdentityKey));
+    return [...own, ...related.filter((set) => {
+        if (!set.name && !set.globalId) return true;
+        const key = setIdentityKey(set);
+        if (known.has(key)) return false;
+        known.add(key);
+        return true;
+    })];
 }
 
 function sourceTypeQuantities(
@@ -122,17 +186,18 @@ function sourceTypeQuantities(
         onMissingMember?.();
     } else {
         const hasPropertySets = typeEntity.attributes?.[5];
-        if (Array.isArray(hasPropertySets)) {
-            for (const id of hasPropertySets) {
-                if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) ownSetIds.add(id);
-                else onMissingMember?.();
+        if (hasPropertySets !== null) {
+            const rawRefs = extractor.referencesInList(typeRef, 5).filter((id) => id > 0);
+            if (!Array.isArray(hasPropertySets) || isDecodedTyped(hasPropertySets) || rawRefs.length !== hasPropertySets.length) {
+                onMissingMember?.();
             }
-            for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
-                seenQsetKeys.add(setIdentityKey(qset));
-                allQsets.push(qset);
+            for (const id of rawRefs) ownSetIds.add(id);
+            if (ownSetIds.size > 0) {
+                for (const qset of extractQsetsFromIds(store, extractor, [...ownSetIds], visitOwn, context)) {
+                    seenQsetKeys.add(setIdentityKey(qset));
+                    allQsets.push(qset);
+                }
             }
-        } else if (hasPropertySets !== null) {
-            onMissingMember?.();
         }
     }
 
@@ -151,20 +216,20 @@ function sourceTypeQuantities(
 /** Native writer bases use canonical quantity decoding without losing opaque source atoms. */
 function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: MetadataReadView) {
     let reads = 0;
+    const find: QuantityEntityReader = id => {
+        const record = effectiveMetadataRecord(store, id, view);
+        return record && { ...record, attributes: record.attributes.map(value => Array.isArray(value) ? value.map(positionalMetadataValue) : value), expressId: id };
+    };
     const read: QuantityEntityReader = id => {
         if (++reads > 8192) throw new Error('Current type quantity entity reads exceed the limit');
         const record = effectiveMetadataRecord(store, id, view);
         if (!record) throw new Error(`Current type quantity dependency #${id} is unavailable`);
-        const attributes = record.attributes.map(value => {
-            if (!Array.isArray(value)) return value;
-            if (value.length > 4096) throw new Error('Current type quantity attribute references exceed the limit');
-            return value.map(positionalMetadataValue);
-        });
-        return { ...record, attributes, expressId: id };
+        if (record.attributes.some(value => Array.isArray(value) && value.length > MAX_RECORD_REFERENCES)) throw new Error('Current type quantity attribute references exceed the limit');
+        return find(id);
     };
     const refs = (value: unknown, max: number, optional = false): number[] => {
         if (optional && value === null) return [];
-        if (!Array.isArray(value) || value.length > max || (!optional && value.length === 0)
+        if (!Array.isArray(value) || isDecodedTyped(value) || value.length > max || (!optional && value.length === 0)
             || value.some(id => typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)) {
             throw new Error('Current type quantity references are unreadable or exceed the limit');
         }
@@ -174,15 +239,13 @@ function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: Met
     if (!type || !getInheritanceChain(type.type).includes('IfcTypeObject')) throw new Error('Current quantity owner is not an available IfcTypeObject');
     const definitions = refs(type.attributes[5], 256, true);
     const extractor = new EntityExtractor(store.source);
-    let unitReads = 0;
-    const units = new Map<number, ReturnType<typeof resolveUnitByRef>>();
+    const units = new Map<number, ReturnType<typeof resolveCurrentUnit>>();
+    // A unit that cannot be read leaves its quantity `explicitUnitUnresolved`. Each has a budget of its own, so the
+    // number of units in the sets never decides whether one is read (#14672).
     const resolveUnit = (id: number) => {
-        if (units.has(id)) return units.get(id)!;
-        const unit = resolveUnitByRef(extractor, store.entityIndex, id, unitId => {
-            if (++unitReads > 512) throw new Error('Current type quantity unit reads exceed the limit');
-            return read(unitId);
-        });
-        if (!unit || !Number.isFinite(unit.resolved.siScale) || unit.resolved.siScale <= 0) throw new Error('Current type quantity explicit unit is unavailable');
+        const known = units.get(id);
+        if (known !== undefined) return known;
+        const unit = resolveCurrentUnit(store, extractor, id, find, true);
         units.set(id, unit);
         return unit;
     };
@@ -204,11 +267,8 @@ function currentTypeOwnQuantities(store: IfcDataStore, typeId: number, view: Met
             if (quantity.type.toUpperCase() !== 'IFCPHYSICALCOMPLEXQUANTITY') onlyComplexMembers = false;
             if (getInheritanceChain(quantity.type).includes('IfcPhysicalSimpleQuantity')) {
                 const unit = quantity.attributes[2];
-                if (unit !== null && (typeof unit !== 'number' || !Number.isSafeInteger(unit) || unit <= 0)) throw new Error('Current type quantity unit reference is unreadable');
-                if (typeof unit === 'number') {
-                    const resolved = resolveUnit(unit);
-                    if (typeof quantity.attributes[0] === 'string' && resolved.unitType) unitTypes.set(quantity.attributes[0], resolved.unitType);
-                }
+                const unitType = typeof unit === 'number' ? resolveUnit(unit)?.unitType : undefined;
+                if (typeof quantity.attributes[0] === 'string' && unitType) unitTypes.set(quantity.attributes[0], unitType);
                 if (typeof quantity.attributes[3] !== 'number' || !Number.isFinite(quantity.attributes[3])) throw new Error('Current type quantity measure is unreadable');
             }
         }

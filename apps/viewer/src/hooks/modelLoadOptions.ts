@@ -18,6 +18,8 @@ export interface CompositionReplacement {
   requireIdle?: boolean;
   /** Called only after this primary load has cleared the previous scene. */
   onPrimaryReset?: () => void;
+  /** What Retry on the error card does, when the caller decides again instead of repeating the load. */
+  retry?: () => Promise<unknown>;
 }
 
 export interface IfcxOverlayAddOptions extends CompositionReplacement {
@@ -81,11 +83,15 @@ export interface ModelLoadOptions {
   siteContextArrival?: SiteContextArrival;
 }
 
-/** Structured detail when a valid footprint preview has zero 3D geometry solely because source heights/ground omitted all footprints. */
+/** Structured detail when a valid footprint preview has zero 3D geometry (missing source heights, empty area, or underground buildings only). */
 export interface EmptyFootprintPreviewDetail {
   kind: 'buildings';
+  /** Why no buildings were placed; defaults to `'source-heights'` when omitted. */
+  reason?: 'source-heights' | 'no-buildings' | 'underground-only';
   unplacedCount: number;
   totalCount: number;
+  /** Number of underground buildings omitted when `reason === 'underground-only'`. */
+  undergroundCount?: number;
   message: string;
   issues: readonly SiteContextIssue[];
   attribution: readonly Attribution[];
@@ -101,10 +107,14 @@ export interface SiteContextArrival {
   wholeCategory?: boolean;
   /** Recorded with the model, so a changed project location retires it from the moment it is registered. */
   worldwideAnchor?: WorldwideAnchor;
+  /** Recorded with a Swiss layer, so a later load can tell whether it asks for the same area. */
+  fetchedArea?: string;
   /** False once the run was cancelled, replaced or detached: its model is then not adopted. */
   isCurrent(): boolean;
-  /** Panel-owned handler when a valid footprint preview yields 0/N placed 3D buildings in source-heights mode. Return true if handled inline so global load-error UI is not shown. */
+  /** Panel-owned handler when a valid footprint preview yields zero buildings (empty area, underground-only, or 0/N placed in source-heights mode). Return true if handled inline so global load-error UI is not shown. */
   onEmptyFootprintPreview?: (detail: EmptyFootprintPreviewDetail) => boolean;
+  /** Asked before a layer with known gaps goes into the scene. Return true to leave it out: the panel then reports why. */
+  onIncompleteLayer?: (issues: readonly SiteContextIssue[]) => boolean;
 }
 
 /** Federation placement/display options share loader ownership and source handles. */

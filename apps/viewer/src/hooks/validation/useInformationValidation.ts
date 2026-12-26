@@ -31,6 +31,8 @@ import { evaluatorModelsFromState, definedModelTagIdsOf } from '@/lib/model-tags
 import {
   addRecentRuleSet, loadRecentRuleSets, removeRecentRuleSet, type RecentRuleSet,
 } from '@/lib/validation/recent-rule-sets';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusal, refusalFrom, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 import { useValidationEpoch } from './useValidationEpoch';
 import { captureRunIdentity, guardAnalysisRun } from '../analysisRunGuard';
 import { activeDefinition } from '@/lib/validation/definition-library';
@@ -57,10 +59,8 @@ export interface UseInformationValidationResult {
   setFile: (next: RuleSetFile) => void;
   /** Start authoring a brand new, empty rule set. */
   newRuleSet: () => void;
-  /** Parse a picked `.rules.json` File; `ok: false` carries a message to show
-   *  (also written to `error`, so a caller that only checks `error` still
-   *  sees it). */
-  openFromFile: (file: File) => Promise<{ ok: boolean; error?: string }>;
+  /** Parse a picked `.rules.json` File; after `ok: false` the reason is in `error`. */
+  openFromFile: (file: File) => Promise<{ ok: boolean }>;
   /** Load a "Recent rule sets" entry by re-parsing its cached content.
    *  Never throws: a corrupt entry (bad JSON, or JSON that no longer parses
    *  as a rule set) is reported through `error` and dropped from the cache
@@ -71,7 +71,7 @@ export interface UseInformationValidationResult {
   /** Download the current file's IDS-expressible rules as `<name>.ids` (#5225). */
   exportIds: () => void;
   /** Convert a picked IDS file's simple specifications into a new rule set (#5225). */
-  importIds: (file: File) => Promise<{ ok: boolean; error?: string }>;
+  importIds: (file: File) => Promise<{ ok: boolean }>;
   /** The last IDS export/import outcome, until dismissed or superseded. */
   idsSummary: IdsInterchangeSummary | null;
   dismissIdsSummary: () => void;
@@ -98,7 +98,7 @@ export function useInformationValidation(): UseInformationValidationResult {
   const setEditing = useViewerStore((s) => s.setValidationRuleSetEditing);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<RuleEngineProgress | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const [recentRuleSets, setRecentRuleSets] = useState<RecentRuleSet[]>(() => loadRecentRuleSets());
   const [idsSummary, setIdsSummary] = useState<IdsInterchangeSummary | null>(null);
 
@@ -122,15 +122,15 @@ export function useInformationValidation(): UseInformationValidationResult {
     setEditing(true);
   }, [setEditing, t]);
 
-  const openFromFile = useCallback(async (pickedFile: File): Promise<{ ok: boolean; error?: string }> => {
+  const openFromFile = useCallback(async (pickedFile: File): Promise<{ ok: boolean }> => {
     const owner = beginDefinitionImport(useViewerStore, 'rules');
     const result = await importRuleSetFile(pickedFile);
     if (!owner.wanted()) return { ok: false };
     if (!result.ok) {
-      setError(result.error);
-      return { ok: false, error: result.error };
+      setError(new RefusalError(result).refusal);
+      return { ok: false };
     }
-    if (!useViewerStore.getState().addValidationDefinition({ kind: 'rules', file: result.file })) return { ok: false, error: useViewerStore.getState().validationDefinitionsError ?? 'The rule set could not be added.' };
+    if (!useViewerStore.getState().addValidationDefinition({ kind: 'rules', file: result.file })) return { ok: false }; // the library toolbar says why
     owner.committed();
     setEditing(true);
     setRecentRuleSets(addRecentRuleSet(result.file.name, JSON.stringify(result.file, null, 2)));
@@ -142,19 +142,19 @@ export function useInformationValidation(): UseInformationValidationResult {
     try {
       parsed = JSON.parse(entry.content);
     } catch {
-      setError(t('validationPanel.error.corruptRecent', { name: entry.name }));
+      setError(refusal('validationPanel.error.corruptRecent', { name: entry.name }));
       setRecentRuleSets(removeRecentRuleSet(entry.name));
       return;
     }
     const result = parseRuleSetFile(parsed);
     if (!result.ok) {
-      setError(t('validationPanel.error.corruptRecent', { name: entry.name }));
+      setError(refusal('validationPanel.error.corruptRecent', { name: entry.name }));
       setRecentRuleSets(removeRecentRuleSet(entry.name));
       return;
     }
     if (!useViewerStore.getState().addValidationDefinition({ kind: 'rules', file: result.file })) return;
     setEditing(true);
-  }, [setEditing, t]);
+  }, [setEditing]);
 
   const save = useCallback(() => {
     if (!file) return;
@@ -180,13 +180,13 @@ export function useInformationValidation(): UseInformationValidationResult {
     });
   }, [file]);
 
-  const importIds = useCallback(async (pickedFile: File): Promise<{ ok: boolean; error?: string }> => {
+  const importIds = useCallback(async (pickedFile: File): Promise<{ ok: boolean }> => {
     const owner = beginDefinitionImport(useViewerStore, 'rules');
     const outcome = await importIdsFileAsRuleSet(pickedFile);
     if (!owner.wanted()) return { ok: false };
     if (!outcome.ok) {
-      setError(outcome.error);
-      return { ok: false, error: outcome.error };
+      setError(new RefusalError(outcome).refusal);
+      return { ok: false };
     }
     const { result } = outcome;
     const imported = result.file?.rules.length ?? 0;
@@ -202,7 +202,7 @@ export function useInformationValidation(): UseInformationValidationResult {
       setError(null);
       return { ok: false };
     }
-    if (!useViewerStore.getState().addValidationDefinition({ kind: 'rules', file: result.file })) return { ok: false, error: useViewerStore.getState().validationDefinitionsError ?? 'The rule set could not be added.' };
+    if (!useViewerStore.getState().addValidationDefinition({ kind: 'rules', file: result.file })) return { ok: false }; // the library toolbar says why
     owner.committed();
     setEditing(true);
     return { ok: true };
@@ -224,7 +224,7 @@ export function useInformationValidation(): UseInformationValidationResult {
 
   const run = useCallback(async () => {
     if (isNativeWorkflowBusy()) {
-      setError('A workflow is running; wait or cancel it.');
+      setError(featureRefusal('checks.workflowBusy'));
       return;
     }
     if (!file) return;
@@ -240,7 +240,7 @@ export function useInformationValidation(): UseInformationValidationResult {
     const job = beginActivity({ kind: 'check', title: 'activityTray.job.validation', panel: 'validation', subject: file.name,
       cancel: cancelThisRun });
     let outcome: 'completed' | 'failed' | 'cancelled' = 'cancelled';
-    let detail: string | undefined;
+    let failure: Refusal | undefined;
 
     setRunning(true);
     setProgress(null);
@@ -281,23 +281,23 @@ export function useInformationValidation(): UseInformationValidationResult {
       // see `resolveValidationTarget.ts`'s `IdsErrorState` doc); only the
       // FALLBACK, shown when there is no such message, is a fixed
       // user-visible string and goes through the catalogue.
-      detail = err instanceof Error ? err.message : t('validationPanel.error.validationFailed');
-      setError(detail);
+      failure = err instanceof Error ? refusalFrom(err) : refusal('validationPanel.error.validationFailed');
+      setError(failure);
       outcome = 'failed';
     } finally {
       federation.dispose();
-      finishActivity(job, outcome, detail ? { detail } : {});
+      finishActivity(job, outcome, failure ? { detail: failure.reason, ...(failure.message && { detailMessage: failure.message }) } : {});
       if (abortRef.current === controller) abortRef.current = null;
       if (stillWanted(myEpoch)) {
         setRunning(false);
         setProgress(null);
       }
     }
-  }, [file, cancel, bumpEpoch, stillWanted, setIdsValidationReport, setEditing, t]);
+  }, [file, cancel, bumpEpoch, stillWanted, setIdsValidationReport, setEditing]);
 
   return {
     file, setFile, newRuleSet, openFromFile, loadFromRecent, save,
     exportIds, importIds, idsSummary, dismissIdsSummary,
-    editing, setEditing, run, cancel, running, progress, error, recentRuleSets,
+    editing, setEditing, run, cancel, running, progress, error: error && shownRefusal(error, t), recentRuleSets,
   };
 }

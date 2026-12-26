@@ -898,6 +898,14 @@ Every playback step used to render every row, bar and grid line again. The memo 
 
 **Lesson:** a `memo` only pays off if everything passed in stays the same. Count renders per step in a test, because nothing else shows that a memo stopped working.
 
+## Rows of a large Gantt schedule (#15259)
+
+**Shipped: above 500 rows the task tree and the timeline draw only the rows in view, and only the dependency arrows that cross them.** Up to 500 rows every row is drawn as before: rows that are not drawn cannot be found by the browser's own search, so the limit is a product decision, not the point where the gain starts.
+
+**Rejected:** windowing only the SVG of the timeline: the table of tasks alone still ran out of memory on a very large schedule. Also a virtualizer library for this: it kept a scroll position of its own next to the one the two panes share, and a fast scroll threw a pane back.
+
+**Lesson:** all rows are equally high, so the shared position and the height of the window say which rows to draw; nothing has to be observed or measured. Keep the first, the last, the focused and the dragged row in the page, or Tab and dragging lose their place, and the widest rows, or the browser sizes the columns anew while scrolling. A panel can have a window of its own: listen for the print of that window, and draw every row before `beforeprint` returns.
+
 ## Hierarchy rows survive a loaded-tower edit (#10535, part)
 
 **Partial lever; the F5 edit target is still open.** A fiber census of one
@@ -2055,6 +2063,9 @@ Wide lists and charts can spend more checking each set against many names, so
 they read each entity's sets in one pass. Selecting an element in the Properties
 panel can create a live view, whose reads keep their existing limits. Models with
 complex properties keep the full read so the walk-budget diagnostic still appears.
+After the Properties panel opens a live view, exact property reads can still skip
+unrelated sets. Charts share reads within a synchronous row. Other live reads use
+the view's current records, and live quantity reads validate the full collection.
 
 ## Raycast keeps one index across visibility changes (#9504)
 

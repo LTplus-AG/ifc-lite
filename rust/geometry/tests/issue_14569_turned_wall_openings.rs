@@ -10,7 +10,7 @@
 mod voids_common;
 
 use ifc_lite_core::{build_entity_index, EntityDecoder};
-use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, VertexKey};
+use ifc_lite_geometry::mesh_check::{closed_enough_to_emit, signed_volume, Degenerate, EdgeLedger, VertexKey};
 use ifc_lite_geometry::{GeometryRouter, RouterConfig};
 use voids_common::production::build_void_index_like_production;
 
@@ -162,10 +162,11 @@ fn volume(b: &Box3) -> f64 {
 }
 
 /// What `host` keeps of its volume, in litres off the calculated value, and
-/// the open edges of the cut on a millimetre grid. The volume is read off the
+/// the open edges of the cut on a millimetre grid, and whether the emit gate
+/// takes it, which reads the 0.1 mm grid. The volume is read off the
 /// vertices as stored: `kernel::mesh_volume` rounds each to the grid again,
 /// which adds a second [`rounding`] to the one of the cut.
-fn cut_error(content: &str, local_frame: bool, expected: f64) -> (f64, usize) {
+fn cut_error(content: &str, local_frame: bool, expected: f64) -> (f64, usize, bool) {
     let voids = build_void_index_like_production(content);
     let mut decoder = EntityDecoder::with_index(content, build_entity_index(content));
     let host = decoder.decode_by_id(100).unwrap();
@@ -175,7 +176,7 @@ fn cut_error(content: &str, local_frame: bool, expected: f64) -> (f64, usize) {
     });
     let mesh = router.process_element_with_voids(&host, &mut decoder, &voids).expect("the host meshes");
     let ledger = EdgeLedger::build(&mesh, VertexKey::GridMul(1.0e3), Degenerate::SkipTriangle);
-    ((signed_volume(&mesh) - expected) * 1000.0, ledger.unbalanced().count())
+    ((signed_volume(&mesh) - expected) * 1000.0, ledger.unbalanced().count(), closed_enough_to_emit(&mesh))
 }
 
 /// The kernel's grid in metres.
@@ -225,9 +226,6 @@ fn default_route() -> bool {
 struct Known {
     /// It may remove up to this much more.
     overcut: f64,
-    /// It is off by this much. A case that is not any longer fails, so that
-    /// it is taken off the list.
-    off: f64,
 }
 
 /// #14843: the cut of an extruded wall by a recess extruded across it goes
@@ -238,39 +236,28 @@ fn floor_overcut(host: Body, opening: Body, solid: &Box3, cut: &Box3) -> Known {
         return Known::default();
     }
     let floor = (cut[0][1] - cut[0][0]) * (cut[2][1] - cut[2][0]);
-    Known { overcut: 1.0e-4 * floor * 1000.0, ..Known::default() }
-}
-
-/// #14857: four cases, each layer layout with an opening swept up and one as
-/// triangles. The recess cut at its own size tears, so the wall keeps the cut
-/// it had before #14569: the recess's bounds, whose corner lies `sin(turn)` in
-/// the core. Of a 1 m by 1 m recess that takes a wedge of half that depth.
-fn cut_as_its_bounds(turn: f64, core: &Box3, opening: Body, cut: &Box3, local_frame: bool) -> Known {
-    let listed = turn == 0.375 && *core != WALL && *cut == TO_CORE && opening != Body::SweptAcross;
-    if !(listed && default_route() && !local_frame) {
-        return Known::default();
-    }
-    Known { off: -0.5 * turn.to_radians().tan() * 1000.0, ..Known::default() }
+    Known { overcut: 1.0e-4 * floor * 1000.0 }
 }
 
 /// Both vertex storages of one case: absolute (server) and relative to the
 /// element's own origin (browser). `limit` is in litres, either way; `known`
-/// is asked per storage. No case may have an open edge.
+/// is asked per storage. No case may have an open edge on the
+/// millimetre grid, nor on the 0.1 mm grid one without edges opposite it.
 fn check(failures: &mut Vec<String>, case: &str, content: &str, expected: f64, limit: f64, known: impl Fn(bool) -> Known) {
     for local_frame in [false, true] {
-        let (litres, open) = cut_error(content, local_frame, expected);
-        let Known { overcut, off } = known(local_frame);
-        let (least, most) = (off - limit - overcut, off + limit);
-        let line = format!("{case} local_frame={local_frame}: {litres:+.4} l, limit {least:+.4} {most:+.4}, {open} open edges");
+        let (litres, open, tight) = cut_error(content, local_frame, expected);
+        let Known { overcut } = known(local_frame);
+        let (least, most) = (-limit - overcut, limit);
+        let line = format!("{case} local_frame={local_frame}: {litres:+.4} l, limit {least:+.4} {most:+.4}, {open} open edges, tight at 0.1 mm: {tight}");
         println!("{line}");
-        if !(least..=most).contains(&litres) || open != 0 {
+        if !(least..=most).contains(&litres) || open != 0 || !tight {
             failures.push(line);
         }
     }
 }
 
-/// At 0.002°, 0.0035° and 0.375° the cut of a two-layer wall tears (#14857):
-/// without the second cut in `closed_cut` those cases have open edges.
+/// At 0.002°, 0.0035° and 0.375° the cut of a two-layer wall used to tear, and
+/// the cut that replaced it at 0.375° removed 3.27 l too much (#14857).
 const TURNS: [f64; 19] = [
     0.0, 0.001, 0.002, 0.003, 0.0035, 0.006, 0.008, 0.01, 0.05, 0.168, 0.375, 0.5, 0.9, 0.99, 1.0,
     1.5, -0.3, 89.7, 180.4,
@@ -326,8 +313,7 @@ fn an_opening_turned_with_a_wall_of_two_layers_removes_its_own_volume() {
                         let case = format!("{turn}° {layers}, {body:?} {name}");
                         let faces = [&core, &finish].map(|layer| surface(layer) + surface_added(layer, &cut));
                         let limit = rounding(faces.iter().sum(), turn);
-                        let known = |local_frame| cut_as_its_bounds(turn, &core, body, &cut, local_frame);
-                        check(&mut failures, &case, &content, whole - removed, limit, known);
+                        check(&mut failures, &case, &content, whole - removed, limit, |_| Known::default());
                     }
                 }
             }
@@ -405,10 +391,10 @@ fn a_shell_beside_the_opening_does_not_widen_it() {
                 plate_and_wall += if beside { 9.0 + 0.05 * (6.0 + 18.0f64.sqrt()) } else { 0.0 };
                 let limit = rounding(plate_and_wall, turn);
                 for local_frame in [false, true] {
-                    let (litres, open) = cut_error(&content, local_frame, whole - 0.2);
-                    let line = format!("{turn}° {body:?} plate={beside} local_frame={local_frame}: {litres:+.4} l, limit {limit:.4}, {open} open edges");
+                    let (litres, open, tight) = cut_error(&content, local_frame, whole - 0.2);
+                    let line = format!("{turn}° {body:?} plate={beside} local_frame={local_frame}: {litres:+.4} l, limit {limit:.4}, {open} open edges, tight at 0.1 mm: {tight}");
                     println!("[shell] {line}");
-                    if litres.abs() > limit || open != 0 {
+                    if litres.abs() > limit || open != 0 || !tight {
                         failures.push(line);
                     }
                 }
@@ -461,15 +447,15 @@ fn a_face_that_reaches_a_hair_over_the_opening_leaves_it_closed() {
                             let area: f64 = (0..4).map(|i| ring[i][0] * ring[(i + 1) % 4][1] - ring[(i + 1) % 4][0] * ring[i][1]).sum::<f64>() * 0.5;
                             let limit = rounding(surface(&WALL) + surface_added(&WALL, &WINDOW) + 5.0, turn);
                             for local_frame in [false, true] {
-                                let (litres, open) = cut_error(&content, local_frame, volume(&WALL) + 2.0 * area - 0.2);
+                                let (litres, open, tight) = cut_error(&content, local_frame, volume(&WALL) + 2.0 * area - 0.2);
                                 total += 1;
                                 own += usize::from(litres.abs() <= limit);
                                 let case = format!("{turn}° {body:?} {side} hair {hair:e} off {off:e} slope {slope} local_frame={local_frame}");
-                                let left_open = open != 0 && !known.remove(case.as_str());
+                                let left_open = (open != 0 || !tight) && !known.remove(case.as_str());
                                 let beyond = -bounds - limit - litres;
                                 let too_wide = beyond > 0.0 && !(known.remove(format!("wide {case}").as_str()) && beyond < 1.0);
                                 if left_open || too_wide || litres > limit {
-                                    failures.push(format!("{case}: {litres:+.4} l, limit {limit:.4}, {open} open edges"));
+                                    failures.push(format!("{case}: {litres:+.4} l, limit {limit:.4}, {open} open edges, tight at 0.1 mm: {tight}"));
                                 }
                             }
                         }

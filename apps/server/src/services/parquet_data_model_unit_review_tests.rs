@@ -62,10 +62,10 @@ fn issue_15311_review_dangling_unit_assignment_does_not_become_undeclared() {
 #[test]
 fn issue_15311_review_out_of_range_derived_scales_are_unreadable() {
     for exponent in [-1000, 1000] {
-        let ifc = MIXED_UNITS_IFC.replace("IFCLENGTHMEASURE(5.),#6", "IFCLENGTHMEASURE(5.),#91");
+        let ifc = MIXED_UNITS_IFC.replace("IFCLENGTHMEASURE(5.),#6", "IFCLINEARVELOCITYMEASURE(5.),#91");
         let ifc = append_records(
             &ifc,
-            &format!("#90=IFCDERIVEDUNITELEMENT(#3,{exponent});\n#91=IFCDERIVEDUNIT((#90),.USERDEFINED.,'test');"),
+            &format!("#90=IFCDERIVEDUNITELEMENT(#3,{exponent});\n#91=IFCDERIVEDUNIT((#90),.LINEARVELOCITYUNIT.,$);"),
         );
         let (properties, _, _) = payload_tables(&ifc);
         let row = row_named(&properties, "property_name", "OwnMetreHeight");

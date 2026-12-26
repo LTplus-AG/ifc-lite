@@ -12,6 +12,8 @@ use arrow::record_batch::RecordBatch;
 
 #[path = "parquet_data_model_unit_review_tests.rs"]
 mod review_tests;
+#[path = "parquet_data_model_unit_conversion_tests.rs"]
+mod conversion_tests;
 
 /// Millimetre project whose AREAUNIT is square metres, one length quantity
 /// with its own metre unit, one length property with that same metre unit,

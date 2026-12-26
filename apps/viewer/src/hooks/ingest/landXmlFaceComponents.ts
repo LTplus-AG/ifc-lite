@@ -9,11 +9,18 @@ export function connectedFaceComponents(
   faces: LandXmlTinSurface['faces'],
 ): Array<LandXmlTinSurface['faces']> {
   const byPoint = new Map<string, number[]>();
-  faces.forEach((face, index) => face.forEach((point) => {
-    const indexes = byPoint.get(point) ?? [];
-    indexes.push(index);
-    byPoint.set(point, indexes);
-  }));
+  for (let index = 0; index < faces.length; index++) {
+    const face = faces[index]!;
+    for (let k = 0; k < face.length; k++) {
+      const point = face[k]!;
+      let indexes = byPoint.get(point);
+      if (indexes === undefined) {
+        indexes = [];
+        byPoint.set(point, indexes);
+      }
+      indexes.push(index);
+    }
+  }
   const visited = new Uint8Array(faces.length);
   const components: Array<LandXmlTinSurface['faces']> = [];
   for (let start = 0; start < faces.length; start++) {

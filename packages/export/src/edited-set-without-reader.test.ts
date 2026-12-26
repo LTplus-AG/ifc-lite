@@ -567,4 +567,82 @@ describe('an edited property set of a view without a property reader (#14977)', 
       view.renameProperty([wall], { psetName: 'Pset_X' }, { psetName: 'Pset_Y' });
     })).toThrow('Cannot export the rename of "Pset_X"');
   });
+
+  it('stays consistent with retained source-record caching (#15357) and named-set reads (#15373) across edit, undo, and redo', async () => {
+    const store = await parse();
+    const view = makeView(store, 'none');
+    // Warm #15357's per-view retained metadata cache on (store, view) before blind edits.
+    expect(await readBack(step(store, view), WALL)).toMatchObject({
+      'Pset_X.A': ['a', 'IFCLABEL', undefined],
+      'Pset_X.B': ['b', 'IFCIDENTIFIER', undefined],
+      'Pset_Dup.D1': ['d1', 'IFCLABEL', undefined],
+    });
+
+    editB(view);
+    view.deleteProperty(WALL, 'Pset_X', 'B');
+    view.createPropertySet(WALL, 'Pset_X', [{ name: 'C', value: 'c' }]);
+    const again = view.setProperty(WALL, 'Pset_X', 'B', 'again');
+    expect(await readBack(step(store, view), WALL)).toMatchObject({
+      'Pset_X.A': ['a', 'IFCLABEL', undefined],
+      'Pset_X.B': ['again', 'IFCIDENTIFIER', undefined],
+      'Pset_X.C': ['c', 'IFCLABEL', undefined],
+    });
+    // Untouched sibling wall #9 keeps its cached untouched values.
+    expect(await readBack(step(store, view), 9)).toMatchObject({
+      'Pset_X.A': ['a', 'IFCLABEL', undefined],
+      'Pset_X.B': ['b', 'IFCIDENTIFIER', undefined],
+    });
+
+    replay(view, again, 'undo');
+    const afterUndo = await readBack(step(store, view), WALL);
+    expect(afterUndo).toMatchObject({ 'Pset_X.A': ['a', 'IFCLABEL', undefined], 'Pset_X.C': ['c', 'IFCLABEL', undefined] });
+    expect(afterUndo).not.toHaveProperty(['Pset_X.B']);
+
+    replay(view, again, 'redo');
+    expect(await readBack(step(store, view), WALL)).toMatchObject({
+      'Pset_X.A': ['a', 'IFCLABEL', undefined],
+      'Pset_X.B': ['again', 'IFCIDENTIFIER', undefined],
+      'Pset_X.C': ['c', 'IFCLABEL', undefined],
+    });
+
+    replay(view, again, 'undo');
+    expect(await readBack(step(store, view), WALL)).not.toHaveProperty(['Pset_X.B']);
+
+    // Source-record attribute rename and undo must not return a stale cached set name from #15357.
+    view.setAttribute(26, 'Name', 'Pset_Renamed');
+    expect(await readBack(step(store, view), WALL)).toMatchObject({
+      'Pset_Renamed.D1': ['d1', 'IFCLABEL', undefined],
+      'Pset_Dup.D2': ['d2', 'IFCLABEL', undefined],
+    });
+    view.removeAttributeMutation(26, 'Name');
+    const afterAttrUndo = await readBack(step(store, view), WALL);
+    expect(afterAttrUndo).toMatchObject({
+      'Pset_Dup.D1': ['d1', 'IFCLABEL', undefined],
+      'Pset_Dup.D2': ['d2', 'IFCLABEL', undefined],
+    });
+    expect(afterAttrUndo).not.toHaveProperty(['Pset_Renamed.D1']);
+
+    // Connecting a readsByName extractor (#15373) after blind edits honors deletions across undo and redo
+    // while decoding only the asked set.
+    const askedCalls: Array<string[]> = [];
+    view.setOnDemandExtractor((id, current = view, occ = id, options) => {
+      const sets = extractPropertiesOnDemand(store, id, current, occ, options);
+      askedCalls.push(sets.map(s => s.name));
+      return sets;
+    }, { readsByName: true });
+
+    const readNamed = (target: string) => view.getForEntity(WALL, undefined, { asked: name => name === target })
+      .flatMap(set => set.properties.map(p => `${set.name}.${p.name}=${String(p.value)}`));
+
+    expect(readNamed('Pset_X')).toEqual(['Pset_X.A=a', 'Pset_X.Depth=120', 'Pset_X.C=c']);
+    expect(askedCalls.at(-1)).toEqual(['Pset_X']);
+
+    replay(view, again, 'redo');
+    expect(readNamed('Pset_X')).toEqual(['Pset_X.A=a', 'Pset_X.B=again', 'Pset_X.Depth=120', 'Pset_X.C=c']);
+
+    replay(view, again, 'undo');
+    expect(readNamed('Pset_X')).toEqual(['Pset_X.A=a', 'Pset_X.Depth=120', 'Pset_X.C=c']);
+    expect(readNamed('Pset_Dup')).toEqual(['Pset_Dup.D1=d1', 'Pset_Dup.D2=d2']);
+    expect(askedCalls.at(-1)).toEqual(['Pset_Dup', 'Pset_Dup']);
+  });
 });

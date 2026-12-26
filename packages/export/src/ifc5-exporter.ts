@@ -161,7 +161,7 @@ export class Ifc5Exporter {
     const emittedRows: Ifc5EntityRow[] = [];
     let propertyCount = 0;
     let meshCount = 0;
-    const quantities = new Ifc5QuantityWriter(this.dataStore, options.applyMutations !== false ? this.mutationView : null, options.onlyKnownProperties !== false);
+    const quantities = new Ifc5QuantityWriter(this.dataStore, options.applyMutations !== false ? this.mutationView : null, options.onlyKnownProperties !== false, treeScope.parentOf);
     const addRemovals = removedValues(
       this.dataStore,
       options.changesOnly && options.applyMutations !== false ? this.mutationView : null,

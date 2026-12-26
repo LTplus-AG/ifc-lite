@@ -12,7 +12,7 @@ import { isWhollyNumeric } from '@ifc-lite/encoding';
 import { expandMaterialLayers } from './material-layers.js';
 import { resolveSourceSet } from './source-set.js';
 import { summariseListRows } from './grouping.js';
-import { extractColumnValues, type ColumnMeta } from './column-values.js';
+import { columnSetReaders, extractColumnValues, type ColumnMeta } from './column-values.js';
 import { matchesAllConditions } from './conditions.js';
 import type { ListDataProvider, ListDefinition, ListResult, ListRow, CellValue } from './types.js';
 
@@ -43,10 +43,12 @@ export function executeList(
   // knows what unit-KIND a raw numeric cell is in without re-deriving it.
   let rows: ListRow[] = new Array(matchedIds.length);
   const columnMeta: ColumnMeta[] = definition.columns.map(() => ({}));
+  const materialLayers = Boolean(definition.materialLayers);
+  const setReaders = columnSetReaders(definition.columns, provider, materialLayers);
 
   for (let i = 0; i < matchedIds.length; i++) {
     const entityId = matchedIds[i];
-    const values = extractColumnValues(definition.columns, entityId, provider, columnMeta, !!definition.materialLayers);
+    const values = extractColumnValues(definition.columns, entityId, provider, columnMeta, setReaders, materialLayers);
     rows[i] = { entityId, modelId, values };
   }
 

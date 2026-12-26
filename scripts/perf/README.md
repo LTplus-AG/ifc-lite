@@ -1262,11 +1262,17 @@ Lessons:
   model that comes from the parse worker or the cache, so a gain measured on a
   directly parsed store would not have reached the viewer. The evaluator reads
   the file whatever is on the store, so its reader does as well.
-- **Rejected: the same for a mutation view without edits.** Such a view is not
-  the same as no view. It can have another reader or an element that stands for
-  another, it reads a repeated relationship record in its own way, and it has
-  limits of its own. With a view all sets are read, through the view. The viewer
-  makes one when an element is selected, so the gain ends there.
+- **Rejected: the file reader for a mutation view without edits.** Such a view is
+  not the same as no view. It can have another reader or an element that stands
+  for another, it reads a repeated relationship record in its own way, and it has
+  limits of its own. Instead the view itself takes the name test: it finds the
+  sets as before and only passes over the members of those with another current
+  name. The viewer makes a view when an element is selected, so without this the
+  gain ends at the first click.
+- The first filter through a view costs several times a repeated one, because the
+  view keeps each decoded record until the next edit. Measure both.
+- Quantities through a view are still all read. The view refuses an element whose
+  quantity sets are unreadable or too many, which takes reading them.
 - **Rejected: a reader that remembers decoded sets across elements, for filters.**
   Unbounded it held hundreds of MB for a small file with long values. Bounded and
   cleared as a whole, it made SDK queries over cyclically shared sets several
@@ -1975,6 +1981,17 @@ include absent records and effective class discovery, and must be checked agains
 live overlay revisions rather than journal length. Read-only creation snapshots
 also avoid exposing mutable rows to the next atomic transaction's guard.
 
+## Named set reads in lenses, lists and charts (#15259)
+
+Exact-name reads skip unrelated STEP properties and quantities and release decoded
+sets after each element. Multiple fields of one set reuse the decoded records
+within the row, including Lists conditions and Lens provider callbacks. Worker
+and cache stores use the same source maps.
+Wide lists and charts can spend more checking each set against many names, so
+they read each entity's sets in one pass. Selecting an element in the Properties
+panel can create a live view, whose reads keep their existing limits. Models with
+complex properties keep the full read so the walk-budget diagnostic still appears.
+
 ## Raycast keeps one index across visibility changes (#9504)
 
 **Shipped.** `collectVisibleMeshData` rebuilt its list on every ray, and the BVH was
@@ -2368,6 +2385,14 @@ the one the viewer shows at spatial-ready time has typing edges but no definitio
 and the panel reads synchronously in render, so a first click there read every definition
 relationship from source (Holter 1.6 s, slower than base's refusal). Past 65,536 rows that
 store now refuses as still loading without reading a relationship; the full store answers.
+
+## Records of the file survive an edit (#15259)
+
+**Measured win on loaded models, Node, no browser run.** `effectiveMetadataRecord` keeps decoded records per view and edit revision, so one renamed element made the next filter, lens, list or chart decode every record of the model again. Records that come only from the file now move into the memo of the next revision, one by one as they are read. A large read followed by an edit and a few small reads can keep the earlier heap level until another edit and read. This extends the lifetime of those rows while keeping the measured session peak near main.
+
+**Lesson:** a cache keyed by revision throws away what the edit never touched. Before it may be kept, list all inputs of a record: source, indexes, schema, accessor, tables and the edits of that entity. A guarded read may leave out a nested list, so the first one of a revision still builds its record. Without a limit on misses, the records of the last search stay in memory beside those of the next one, which searches something else. Count only file rows that could have been reused. Edited and guarded reads need fresh work even when the search stays the same.
+
+**Rejected:** a small cache that drops most records. It holds far less memory, but a repeated filter gets several times slower.
 
 ## Right-sized in-circle scratch restores the large instruction ceiling (#9016)
 
@@ -9024,6 +9049,18 @@ samples ran thermally throttled (package 100 C).
 less than ~180 ms on a 0.5 s load cannot be accepted by a timed A/B. Size the
 expected gain against the A/A floor before spending a slot, and give a unit's
 cap room for every arm it plans to run.
+
+## LandXML terrain in pieces
+
+A LandXML surface is drawn in pieces, and every piece read all points of the surface again. On the direct path the whole geometry was also built twice, once only to measure it. Each surface now has one index of its points for all its pieces, and the direct path measures while it builds.
+
+**Keep:** the two passes when a file is read as a stream. They limit the memory, and joining them would hold the whole surface at once.
+
+**Lesson:** of two points with one id, the last gives the position, and both stay in the list of corners in file order. An index has to keep all places of an id, not only the last one.
+
+## Rejected: extras WASM compiled for speed
+
+The lazy bundle for exports, clash and 2D tools is compiled for size. Compiling its engine crates for speed made the download about a fifth larger, and clash detection became slower, not faster. Also compiling the clash crate for speed only brought clash back to where it was. Exports gained too little on a small model to pay for that. The output was the same in all variants. Larger models were not measured.
 
 ## Camera-fit bounds folded as streamed meshes commit (#9948, closed)
 

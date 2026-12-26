@@ -97,7 +97,7 @@ function copyTriangles(parts: MeshData[], checkCurrent: () => void): Float32Arra
 /** Snapshot placed geometry independent of renderer visibility and section controls. */
 export async function collectSources(selected: number[], signal: AbortSignal, modelIds?: string[]): Promise<Source[]> {
   const settling = storedModelChangesSettled(modelIds && new Set(modelIds), signal); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
-  if (settling) await settling;
+  if (settling) (await settling)();
   const state = useViewerStore.getState();
   const wanted = new Set(
     modelIds ?? [...state.models.keys()].filter(id => !state.siteContextModels.has(id)),

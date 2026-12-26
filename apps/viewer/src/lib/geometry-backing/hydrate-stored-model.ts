@@ -43,7 +43,6 @@ import {
 } from './stored-flat-meshes';
 import { storedSceneReadFor } from './stored-scene-read';
 
-const inFlight = new WeakMap<IfcDataStore, Promise<boolean>>();
 const hydratedStores = new WeakSet<IfcDataStore>();
 
 /** Whether this loaded store was hydrated from its OPFS copy in this session. */
@@ -58,49 +57,48 @@ export interface ReadModel {
   readonly clearDirectSnapshotOwner: typeof ClearDirectSnapshotOwner;
 }
 
-interface SharedStoredRead { readonly controller: AbortController; readonly users: Set<StoredReadOptions>; readonly result: Promise<ReadModel | null>; share: number }
-/** The reads under way: an edit and a turn can want the same shapes at once, and decoded twice they would need the memory twice (#14787). */
+interface SharedStoredRead { readonly controller: AbortController; readonly users: Set<Pick<StoredReadOptions, 'onProgress'>>; readonly result: Promise<ReadModel | null>; share: number }
+/** The reads that are under way or whose shapes someone holds: decoded twice, they would need the memory twice (#14787). */
 const sharedReads = new Map<IfcDataStore, SharedStoredRead>();
-/** Whether the shapes of this store are being read into memory. */
+/** Whether the shapes of this store are being read into memory, or held there. */
 export const isReadForHydration = (store: IfcDataStore): boolean => sharedReads.has(store);
 
-/**
- * Read the stored flat meshes of `model`, together with everyone who does so now; null when it keeps its meshes in
- * memory. `signal` ends the wait of this caller alone, and the read once nobody waits for it any more.
- */
-export async function readForHydration(model: FederatedModel, options: StoredReadOptions = {}): Promise<ReadModel | null> {
-  const { signal, onProgress } = options, store = model.ifcDataStore;
-  signal?.throwIfAborted();
-  if (!store) return readNow(model, options);
-  const read = sharedReads.get(store) ?? startRead(model, store);
-  read.users.add(options);
+export interface StoredReadHold {
+  /** The shapes; null when the model keeps its meshes in memory. Rejects with the reason of the caller's `signal`. */
+  readonly result: Promise<ReadModel | null>;
+  /** Lets go of them: once they are the model's own, or are not wanted any more. Without anyone left, a read under way ends. */
+  release(): void;
+}
+
+/** Read the stored flat meshes of `model`, or share the read or the shapes of whoever holds them now. `signal` ends the wait of this caller alone. */
+export function holdStoredRead(model: FederatedModel, { signal, onProgress }: StoredReadOptions = {}): StoredReadHold {
+  const store = model.ifcDataStore;
+  if (signal?.aborted || !store) return { result: signal?.aborted ? Promise.reject(signal.reason) : Promise.resolve(null), release() {} };
+  const read = sharedReads.get(store) ?? startRead(model, store), user = { onProgress };
+  read.users.add(user);
   if (read.share > 0) onProgress?.(read.share);
-  let withdraw = () => {};
-  try {
-    return await Promise.race([read.result, new Promise<never>((_, reject) => {
-      withdraw = () => reject(signal?.reason);
-      signal?.addEventListener('abort', withdraw, { once: true });
-    })]);
-  } finally {
-    signal?.removeEventListener('abort', withdraw);
-    read.users.delete(options);
-    if (read.users.size === 0 && sharedReads.get(store) === read) {
-      sharedReads.delete(store); // whoever comes from now on starts a read of its own
-      read.controller.abort(new DOMException('Nobody waits for these shapes any more', 'AbortError'));
-    }
-  }
+  const release = () => {
+    if (!read.users.delete(user) || read.users.size > 0) return;
+    if (sharedReads.get(store) === read) sharedReads.delete(store); // whoever comes from now on starts a read of its own
+    read.controller.abort(new DOMException('Nobody waits for these shapes any more', 'AbortError'));
+  };
+  const result = new Promise<ReadModel | null>((resolve, reject) => {
+    const withdraw = () => { reject(signal?.reason); release(); };
+    signal?.addEventListener('abort', withdraw, { once: true });
+    void read.result.then(resolve, reject).finally(() => signal?.removeEventListener('abort', withdraw));
+  });
+  return { result, release };
 }
 
 function startRead(model: FederatedModel, store: IfcDataStore): SharedStoredRead {
-  const controller = new AbortController(), users = new Set<StoredReadOptions>();
+  const controller = new AbortController(), users: SharedStoredRead['users'] = new Set();
   const result = readNow(model, { signal: controller.signal, onProgress: (share) => {
     read.share = share;
     for (const user of users) user.onProgress?.(share);
   } });
   const read: SharedStoredRead = { controller, users, result, share: 0 };
   sharedReads.set(store, read);
-  const forget = () => { if (sharedReads.get(store) === read) sharedReads.delete(store); };
-  void result.then(forget, forget);
+  result.catch(() => { if (sharedReads.get(store) === read) sharedReads.delete(store); }); // a failed read is not handed on
   return read;
 }
 
@@ -204,7 +202,18 @@ export function prepareReadModels(reads: readonly ReadModel[], complete = false)
   };
 }
 
-async function hydrateNow(modelId: string): Promise<boolean> {
+/**
+ * Hydrate a reopened model's stored flat meshes into `geometryResult.meshes`.
+ * Returns `true` if hydration ran, `false` if the model was already resident.
+ * Throws `ModelShapesUnreadableError` / `ModelShapesChangedError` if the stored
+ * shapes cannot be read, or the model changed while reading, and the reason of
+ * `signal` as soon as that aborts: this caller then changes nothing. Others that
+ * hydrate the model at the same time share the read and go on.
+ */
+export async function hydrateStoredModelMeshes(modelId: string, signal?: AbortSignal): Promise<boolean> {
+  const wait = storedSceneReadFor(modelId, signal);
+  if (wait) await wait;
+  signal?.throwIfAborted();
   const model = getViewerState().models.get(modelId);
   if (!model?.ifcDataStore || !model.geometryResult || !keepsFlatMeshesStored(model)) return false;
 
@@ -212,35 +221,18 @@ async function hydrateNow(modelId: string): Promise<boolean> {
   // shapeEdits here while still checking model identity and placement.
   const bound = bindStoredModels([modelId], true);
   assertBoundInPlace(bound);
-  const read = await readForHydration(model);
-  const now = getViewerState().models.get(modelId);
-  // A turn or a move that waited for the same shapes has brought them in meanwhile (#14787).
-  if (now?.ifcDataStore === model.ifcDataStore && !keepsFlatMeshesStored(now)) return true;
-  assertBoundInPlace(bound);
-  if (!read) return false;
-  prepareReadModels([read])();
-  return true;
-}
-
-/**
- * Hydrate a reopened model's stored flat meshes into `geometryResult.meshes`.
- * Returns `true` if hydration ran, `false` if the model was already resident.
- * Throws `ModelShapesUnreadableError` / `ModelShapesChangedError` if the stored
- * shapes cannot be read, or the model changed while reading.
- */
-export async function hydrateStoredModelMeshes(modelId: string, signal?: AbortSignal): Promise<boolean> {
-  const wait = storedSceneReadFor(modelId, signal);
-  if (wait) await wait;
-  const model = getViewerState().models.get(modelId);
-  const store = model?.ifcDataStore;
-  if (!model || !store || !keepsFlatMeshesStored(model)) return false;
-  const existing = inFlight.get(store);
-  if (existing) return existing;
-  const run = hydrateNow(modelId);
-  inFlight.set(store, run);
-  const forget = () => { if (inFlight.get(store) === run) inFlight.delete(store); };
-  void run.then(forget, forget);
-  return run;
+  const held = holdStoredRead(model, { signal });
+  try {
+    const read = await held.result;
+    signal?.throwIfAborted();
+    const now = getViewerState().models.get(modelId);
+    // Another edit, or a turn or a move that waited for the same shapes, has brought them in meanwhile (#14787).
+    if (now?.ifcDataStore === model.ifcDataStore && !keepsFlatMeshesStored(now)) return true;
+    assertBoundInPlace(bound);
+    if (!read) return false;
+    prepareReadModels([read])();
+    return true;
+  } finally { held.release(); }
 }
 
 export type StoredRemeshStep =

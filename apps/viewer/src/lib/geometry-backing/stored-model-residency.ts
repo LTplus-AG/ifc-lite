@@ -19,10 +19,11 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { resolve as t } from '@/i18n/registry';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 import { sameOpening } from '@/lib/same-opening';
 import { isOutOfMemory } from '@/services/opfs-cache/out-of-memory';
 import type { FederatedModel, ViewerState } from '@/store';
-import { isReadForHydration, prepareReadModels, readForHydration, type ReadModel } from './hydrate-stored-model';
+import { holdStoredRead, isReadForHydration, prepareReadModels, type ReadModel, type StoredReadHold } from './hydrate-stored-model';
 import { keepsFlatMeshesStored, ModelShapesChangedError, ModelShapesUnreadableError } from './stored-flat-meshes';
 import { showStoredRead } from './stored-read-notice';
 import { shapesProbablyFit } from './stored-read-memory';
@@ -66,6 +67,8 @@ export interface ModelChange {
 
 interface SharedRead {
   controller: AbortController;
+  /** Held until no change needs it: others that want the shapes meanwhile get them from it, also once they are read. */
+  hold?: StoredReadHold;
   result?: ReadModel;
 }
 
@@ -133,20 +136,24 @@ function leave(change: WaitingChange): void {
  * Settles when no change to one of `modelIds` (all by default) waits for shapes: a reader that starts then sees those
  * models as they will be. Rejects with the reason of `signal` as soon as that aborts; the changes themselves go on.
  * Rejects with a {@link ModelShapesChangedError} when one of those models was closed or replaced meanwhile: what the
- * reader was asked for then is not there any more, and another model can have its id.
+ * reader was asked for then is not there any more, and another model can have its id. It resolves to the same check, for
+ * the reader to call when it takes the models: `(await settling)()`. Between the two, one can still be replaced.
  * Nothing when none waits now, so a reader of ordinary models starts in the same tick as ever.
  */
-export function storedModelChangesSettled(modelIds?: ReadonlySet<string>, signal?: AbortSignal): Promise<void> | undefined {
+export function storedModelChangesSettled(modelIds?: ReadonlySet<string>, signal?: AbortSignal): Promise<() => void> | undefined {
   const pending = () => waiting.some((change) => !modelIds || [...change.models.keys()].some((id) => modelIds.has(id)));
   if (!pending()) return undefined;
   const { api } = waiting[0], asked = [...api.getState().models.values()].filter(({ id }) => !modelIds || modelIds.has(id));
-  return new Promise<void>((resolve, reject) => {
+  const assertOpen = () => {
+    const { models } = api.getState(), gone = asked.find((model) => !sameOpening(model, models.get(model.id)));
+    if (gone) throw new ModelShapesChangedError(gone);
+  };
+  return new Promise<() => void>((resolve, reject) => {
     const end = (settle: () => void) => { onRound.delete(look); signal?.removeEventListener('abort', cancel); settle(); };
     const cancel = () => end(() => reject(reasonOf(signal)));
     const look = () => {
-      const { models } = api.getState(), gone = asked.find((model) => !sameOpening(model, models.get(model.id)));
-      if (gone) end(() => reject(new ModelShapesChangedError(gone)));
-      else if (!pending()) end(resolve);
+      try { assertOpen(); } catch (error) { end(() => reject(error)); return; }
+      if (!pending()) end(() => resolve(assertOpen));
     };
     if (signal?.aborted) { cancel(); return; }
     signal?.addEventListener('abort', cancel, { once: true });
@@ -177,6 +184,7 @@ function commitRound(): void {
     if (waiting.some((change) => needsRead(change, store))) continue;
     reads.delete(store);
     read.controller.abort(new DOMException('No change waits for these shapes any more', 'AbortError'));
+    read.hold?.release();
   }
   for (const look of [...onRound]) look();
 }
@@ -215,7 +223,8 @@ function settle(next: WaitingChange): boolean {
   try {
     const state = next.api.getState();
     const stored = next.rewrites.map((id) => state.models.get(id)).filter((model) => model !== undefined).filter(keepsFlatMeshesStored);
-    read = stored.map((model) => model.name).join(', ');
+    // Without one the shapes came in meanwhile, and the change alone can still run out of memory.
+    read = (stored.length > 0 ? stored : [...next.models.values()]).map((model) => model.name).join(', ');
     const missing = stored.filter((model) => model.ifcDataStore && !reads.has(model.ifcDataStore));
     if (missing.length > 0) {
       const reading = new Set([...stored, ...[...state.models.values()].filter(({ ifcDataStore }) => ifcDataStore && (reads.has(ifcDataStore) || isReadForHydration(ifcDataStore)))].map(({ id }) => id));
@@ -233,8 +242,8 @@ function settle(next: WaitingChange): boolean {
       changed = true;
       publish?.();
       const { api, change } = next, before = api.getState();
-      try { change.commit(); } catch (error) {
-        // The commit can run out of memory after it wrote to the store, while the vertices are turned. The shapes stay.
+      try { modelRotationBaker.atomically(() => change.commit()); } catch (error) {
+        // The commit can run out of memory after it wrote to the store, while the vertices are turned: they stand as before again. The shapes stay.
         const now = api.getState();
         api.setState({ ...before, geometryUpdateTick: now.geometryUpdateTick + 1, geometryContentVersion: now.geometryContentVersion + 1 });
         changed = false;
@@ -270,11 +279,13 @@ function readOf(model: FederatedModel): SharedRead {
       const refusal = signal.aborted && signal.reason instanceof Error ? signal.reason : asRefusal(error, model.name);
       const refusedNow = waiting.filter((change) => needsRead(change, store));
       reads.delete(store);
+      read.hold?.release();
       for (const change of refusedNow) { leave(change); change.reject(refusal); }
     }
     commitReady();
   };
-  void readForHydration(model, { signal, onProgress: notice.progress }).then((result) => {
+  read.hold = holdStoredRead(model, { signal, onProgress: notice.progress });
+  void read.hold.result.then((result) => {
     signal.throwIfAborted();
     if (!result) throw new ModelShapesUnreadableError(model);
     read.result = result;

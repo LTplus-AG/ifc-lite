@@ -94,7 +94,7 @@ export async function atOneStoreyHeight<T>(
 ): Promise<T> {
   // A turn or shift that waits for a reopened model's shapes comes first: during the run it would end it (#14787).
   const settling = storedModelChangesSettled(modelId === undefined ? undefined : new Set([modelId]), signal);
-  if (settling) await settling.catch((error: unknown) => { throw error instanceof ModelShapesChangedError ? new ClashRunInterruptedError('modelsChanged') : error; });
+  try { if (settling) (await settling)(); } catch (error) { throw error instanceof ModelShapesChangedError ? new ClashRunInterruptedError('modelsChanged') : error; }
   const { mutationVersion, modelPlacement: { revision }, models } = since ?? useViewerStore.getState();
   const readable = readableModels(models, modelId);
   // A grown id range counts as replaced: instances left out before are the model's own now.

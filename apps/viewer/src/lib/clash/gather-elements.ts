@@ -25,7 +25,7 @@ export async function gatherClashElements(modelIds?: ReadonlySet<string>, prepar
   elements: ClashElement[]; exclusions: ExclusionSet; federationIdentity: ClashFederationIdentity;
 }> {
     const settling = storedModelChangesSettled(modelIds, signal); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
-    if (settling) await settling;
+    if (settling) (await settling)();
     const state = useViewerStore.getState(), context = withAppliedLift(prepared, state);
     if (begun) assertUnchanged(begun, state);
     const elements: ClashElement[] = [];

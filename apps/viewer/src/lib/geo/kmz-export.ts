@@ -230,7 +230,7 @@ export async function buildKmzForResolvedGeoref(
   let { coordinateInfo } = input;
   const assertAsked = askedModel(input.instancedModelRange?.modelId);
   const turning = scope && storedModelChangesSettled(new Set(scope));
-  if (turning) await turning;
+  if (turning) (await turning)();
   const bound = bindStoredModels(scope); // checked again once the file is written: the reprojection and the engine take a while
   const meshes = await withReleasedExportGeometry((context) => {
     const geometryResult = assertAsked(input.geometryResult);

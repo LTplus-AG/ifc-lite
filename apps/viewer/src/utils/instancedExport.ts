@@ -296,7 +296,7 @@ export async function withReleasedExportGeometry<T>(run: (context: ReleasedExpor
   const scope = modelIds === undefined ? undefined : [...modelIds];
   // A reopened model that is being turned is written as it will be. A view starts again by itself, and with 'skip' the caller waits.
   const turning = options?.stored === 'skip' || options?.ignoreEdits ? undefined : storedModelChangesSettled(scope && new Set(scope));
-  if (turning) await turning;
+  if (turning) (await turning)();
   const bound = options?.stored === 'skip' ? undefined : bindStoredModels(scope, options?.ignoreEdits); // 'unread' still refuses a model that changed
   const previous = exportTail;
   let finish!: () => void;

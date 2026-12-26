@@ -74,7 +74,7 @@ export async function buildClashCatalog(
   const unread = storedSceneRead(signal);
   if (unread) await unread; // a drawn scene has no data yet, so its model would be left out (#14752)
   const settling = storedModelChangesSettled(modelIds, signal); // a turn or shift that waits for a reopened model's shapes comes first (#14787)
-  if (settling) await settling;
+  if (settling) (await settling)();
   if (signal?.aborted) throw new DOMException('Clash run aborted', 'AbortError');
   const begun = useViewerStore.getState();
   const hidden = hiddenInstances(); // once for all models, before the first wait: a preview that starts later takes no shape out of the run (#14813)

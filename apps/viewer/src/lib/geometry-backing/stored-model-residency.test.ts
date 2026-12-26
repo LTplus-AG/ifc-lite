@@ -27,7 +27,7 @@ import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-
 import { useViewerStore } from '@/store/index.js';
 import { discardInstancedShards, markInstancedPartMissing } from '@/store/instancedShardQueue.js';
 import { holdReads, modelNamed, rebuildScene, shapes, turnInstancedShapes } from '@/test/reopened-model-control.js';
-import { disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser } from '@/test/reopened-model-fixture.js';
+import { addStoredModel, disk, firstOpening, installBrowser, MODEL, reopen, restoreBrowser, wall } from '@/test/reopened-model-fixture.js';
 import { fixtureModel } from '@/test/store-fixture.js';
 import { hydrateStoredModelMeshes } from './hydrate-stored-model.js';
 import { keepsFlatMeshesStored, ModelShapesChangedError } from './stored-flat-meshes.js';
@@ -226,6 +226,77 @@ it('memory that runs out while the shapes are turned leaves the model in its old
   assert.equal(change(), undefined);
   assert.deepEqual(await shapes(), turned);
   failing.mock.restore();
+});
+
+it('memory that stays out while a second model is turned leaves the first in its old heading, in its own arrays', async ({ mock }) => {
+  await asked(); // the first one is in memory and turned
+  addStoredModel('annex', [wall(1, 0, [1, 0, 0, 1])]);
+  const before = await shapes(), meshes = modelNamed(MODEL).geometryResult?.meshes ?? [], arrays = meshes.map((mesh) => mesh.positions);
+  const both = () => Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [MODEL, 'annex'], rewrites: [MODEL, 'annex'],
+    commit: () => state().setModelRotation([MODEL, 'annex'], { angle: 1, pivot: [0, 0, 0] }) }));
+  const clone = globalThis.structuredClone;
+  let calls = 0;
+  const failing = mock.method(globalThis, 'structuredClone', (value: unknown) => {
+    if (heading() === 1) calls++;
+    if (calls > 1) throw new RangeError('Array buffer allocation failed'); // the first model gets its new heading, then nothing is left
+    return clone(value);
+  });
+  try { await assert.rejects(both(), refusedAs('memory')); } finally { failing.mock.restore(); }
+  assert.equal(calls, 2, 'turning back needs no memory');
+  assert.equal(heading(), Math.PI / 2);
+  assert.ok(meshes.length > 0 && meshes.every((mesh, i) => mesh.positions === arrays[i]));
+  assert.deepEqual(await shapes(), before);
+  await both();
+  assert.equal(heading(), 1);
+});
+
+it('an edit that is cancelled ends at once and publishes nothing, also when a turn shares its read', async () => {
+  const read = holdReads(MODEL), stopEdit = new AbortController(), stopTurn = new AbortController();
+  const work = assert.rejects(asked(() => assert.fail('the change was made'), { signal: stopTurn.signal }), { name: 'AbortError' });
+  const edit = assert.rejects(hydrateStoredModelMeshes(MODEL, stopEdit.signal), { name: 'AbortError' });
+  await pause();
+  stopEdit.abort();
+  await edit; // the read is still held
+  assert.equal(read.reads, 1);
+  stopTurn.abort();
+  await work;
+  read.release();
+  await pause();
+  await assertUntouched();
+});
+
+it('shapes that a turn holds while it waits for another model are not read again for an edit', async () => {
+  addStoredModel('annex', [wall(1, 0, [1, 0, 0, 1])]);
+  const house = holdReads(MODEL), annex = holdReads('annex');
+  const work = withStoredModelsInMemory(useViewerStore, { modelIds: [MODEL, 'annex'], rewrites: [MODEL, 'annex'], commit: () => {} });
+  house.release();
+  await pause();
+  assert.deepEqual([house.reads, annex.reads, isStored()], [1, 1, true], 'one is read and waits for the other');
+  assert.equal(await hydrateStoredModelMeshes(MODEL), true);
+  assert.deepEqual([house.reads, isStored()], [1, false]);
+  annex.release();
+  await work;
+  assert.deepEqual([house.reads, annex.reads, keepsFlatMeshesStored(modelNamed('annex'))], [1, 1, false]);
+});
+
+it('a reader does not take a model that is replaced between the end of the wait and its own next step', async () => {
+  const READERS: Record<string, () => Promise<unknown>> = {
+    catalog: () => buildClashCatalog(), clash: () => shapes(), solar: () => collectSources([1], new AbortController().signal, [MODEL]),
+  };
+  for (const [name, start] of Object.entries(READERS)) {
+    const read = holdReads(MODEL), stop = new AbortController();
+    const work = assert.rejects(asked(undefined, { signal: stop.signal }), { name: 'AbortError' });
+    const reader = assert.rejects(start(), ModelShapesChangedError, name);
+    await pause();
+    stop.abort(); // ends the wait
+    const { ifcDataStore } = modelNamed(MODEL);
+    assert.ok(ifcDataStore);
+    state().removeModel(MODEL);
+    state().addModel({ ...fixtureModel(MODEL), ifcDataStore: { ...ifcDataStore } });
+    read.release();
+    await Promise.all([work, reader]);
+    await reopen();
+  }
 });
 
 it('an edit and a turn at the same time read the shapes once, and either can be cancelled alone', async () => {

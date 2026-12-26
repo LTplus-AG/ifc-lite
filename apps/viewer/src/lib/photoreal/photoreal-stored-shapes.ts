@@ -48,7 +48,7 @@ export function drawnModelsRead(signal: AbortSignal): Promise<unknown> | undefin
 export async function readDrawnShapes(scene: Scene, signal: AbortSignal): Promise<PhotorealSceneSource> {
   for (;;) {
     // A turn or move that waits for a reopened model's shapes comes first (#14787). Of a model closed meanwhile nothing is shown.
-    try { await storedModelChangesSettled(undefined, signal); } catch (error) { if (!(error instanceof ModelShapesChangedError)) throw error; continue; }
+    try { (await storedModelChangesSettled(undefined, signal))?.(); } catch (error) { if (!(error instanceof ModelShapesChangedError)) throw error; continue; }
     signal.throwIfAborted();
     const reopened = reopenedModels();
     if (reopened.length === 0) return scene;

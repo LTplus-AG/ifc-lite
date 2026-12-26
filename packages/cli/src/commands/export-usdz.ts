@@ -9,12 +9,13 @@
 import { writeFile } from 'node:fs/promises';
 import {
   exportUsdzFromIfc,
+  normalizeUsdzArchiveResources,
   type UsdzExportOptions,
   type UsdzUnits,
   type UsdzUpAxis,
 } from '@ifc-lite/export';
 import { unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
-import { retainedArchiveResources } from '../loader.js';
+import { resolveRetainedArchiveResources } from '../loader.js';
 import { logger } from '../logger.js';
 import { readModelInput } from '../model-input.js';
 import { fatal, getFlag, hasFlag } from '../output.js';
@@ -49,13 +50,23 @@ export async function exportUsdzCli(
   }
 
   const options = parseUsdzCliOptions(args);
-  let resources = retainedArchiveResources(store);
-  if (!resources && /\.ifczip$/i.test(filePath)) {
+  let resources: ReadonlyMap<string, Uint8Array> | undefined;
+  const retained = await resolveRetainedArchiveResources(store);
+  if (retained) {
+    if (retained.incomplete) {
+      logger.warn('Some sibling image resources in the .ifczip archive were omitted because they exceeded archive extraction limits.');
+    }
+    if (retained.resources.size > 0) resources = retained.resources;
+  } else if (/\.ifczip$/i.test(filePath)) {
     const raw = await readModelInput(filePath);
     const exact = new Uint8Array(raw.bytes.byteLength);
     exact.set(raw.bytes);
     const unwrapped = await unwrapIfcZipWithResources(exact.buffer);
-    if (unwrapped.resources.size > 0) resources = unwrapped.resources;
+    if (unwrapped.resourcesIncomplete) {
+      logger.warn('Some sibling image resources in the .ifczip archive were omitted because they exceeded archive extraction limits.');
+    }
+    const normalized = normalizeUsdzArchiveResources(unwrapped);
+    if (normalized.size > 0) resources = normalized;
   }
   const bytes = store.source.materialize();
   const result = await exportUsdzFromIfc(bytes, resources ? { ...options, resources } : options);

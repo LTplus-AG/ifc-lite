@@ -6,7 +6,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { exportEnergyArtifact, exportUsdzFromIfc, StepExporter, type UsdzExportOptions } from '@ifc-lite/export';
 import { logger } from './logger.js';
-import { retainedArchiveResources } from './loader.js';
+import { resolveRetainedArchiveResources } from './loader.js';
 
 async function withEffectiveBytes<T>(
   store: IfcDataStore,
@@ -53,14 +53,17 @@ export function exportDfjson(
   return exportEnergy('DFJSON', store, mutationView, name);
 }
 
-export function exportUsdz(
+export async function exportUsdz(
   store: IfcDataStore,
   mutationView: MutablePropertyView | null,
   options: UsdzExportOptions,
 ): Promise<Uint8Array> {
-  const retained = retainedArchiveResources(store);
-  const mergedResources = retained && retained.size > 0
-    ? (options.resources ? new Map<string, Uint8Array>([...retained, ...options.resources]) : retained)
+  const retained = await resolveRetainedArchiveResources(store);
+  if (retained?.incomplete) {
+    logger.warn('Some sibling image resources in the .ifczip archive were omitted because they exceeded archive extraction limits.');
+  }
+  const mergedResources = retained && retained.resources.size > 0
+    ? (options.resources ? new Map<string, Uint8Array>([...retained.resources, ...options.resources]) : retained.resources)
     : options.resources;
   const effectiveOptions = mergedResources ? { ...options, resources: mergedResources } : options;
   return withEffectiveBytes(store, mutationView, async (bytes) => {

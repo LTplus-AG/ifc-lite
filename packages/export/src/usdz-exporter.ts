@@ -31,6 +31,63 @@ import {
 
 const TEXTURE_ENTITY_RE = /\bIFC(?:IMAGE|BLOB|PIXEL)TEXTURE\s*\(/i;
 
+const INCOMPLETE_ARCHIVE_RESOURCES_WARNING =
+  'Some sibling image resources in the .ifczip archive were omitted because they exceeded archive extraction limits.';
+
+export interface UsdzArchiveResourceSource {
+  readonly originalResources?: ReadonlyMap<string, Uint8Array>;
+  readonly resources?: ReadonlyMap<string, Uint8Array>;
+  readonly modelPath?: string;
+}
+
+/**
+ * Normalize extracted `.ifcZIP` sibling images into a lookup map with
+ * deterministic precedence:
+ *  1. Original raw and normalized archive paths.
+ *  2. Paths relative to the model entry's directory (always overriding root
+ *     entries with the same relative path regardless of ZIP entry order).
+ *  3. Lowercase basename aliases as non-overwriting fallbacks.
+ */
+export function normalizeUsdzArchiveResources(
+  source: UsdzArchiveResourceSource,
+): Map<string, Uint8Array> {
+  const out = new Map<string, Uint8Array>();
+  const modelDir = source.modelPath
+    ? source.modelPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/[^/]*$/, '')
+    : '';
+  const orig = source.originalResources;
+  if (orig && orig.size > 0) {
+    // Pass 1: raw and cleaned original archive paths.
+    for (const [rawPath, bytes] of orig) {
+      out.set(rawPath, bytes);
+      const clean = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+      if (clean !== rawPath) out.set(clean, bytes);
+    }
+    // Pass 2: model-relative paths override root-level paths on collision.
+    if (modelDir) {
+      for (const [rawPath, bytes] of orig) {
+        const clean = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+        if (clean.startsWith(modelDir) && clean.length > modelDir.length) {
+          out.set(clean.slice(modelDir.length), bytes);
+        }
+      }
+    }
+    // Pass 3a: lowercase basename aliases from originalResources as non-overwriting fallback.
+    for (const [rawPath, bytes] of orig) {
+      const clean = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
+      const base = clean.split('/').pop()?.toLowerCase();
+      if (base && !out.has(base)) out.set(base, bytes);
+    }
+  }
+  // Pass 3b: pre-extracted lowercase basename aliases (e.g. IfcZipContents.resources) as fallback.
+  if (source.resources) {
+    for (const [key, bytes] of source.resources) {
+      if (!out.has(key)) out.set(key, bytes);
+    }
+  }
+  return out;
+}
+
 function mergeResourceMaps(
   archiveResources: ReadonlyMap<string, Uint8Array>,
   explicitResources?: ReadonlyMap<string, Uint8Array>,
@@ -133,16 +190,12 @@ export async function exportUsdzFromIfc(
     throw new UsdzExportError('NO_RENDER_GEOMETRY', 'USDZ export received empty IFC bytes.');
   }
   const config = resolveUsdzOptions(options);
-  const arrayBuffer: ArrayBuffer =
-    inputBytes.buffer instanceof ArrayBuffer &&
-    inputBytes.byteOffset === 0 &&
-    inputBytes.byteLength === inputBytes.buffer.byteLength
-      ? inputBytes.buffer
-      : inputBytes.slice().buffer;
-
-  const unwrapped = await unwrapIfcZipWithResources(arrayBuffer);
+  const copied = new Uint8Array(inputBytes.byteLength);
+  copied.set(inputBytes);
+  const unwrapped = await unwrapIfcZipWithResources(copied.buffer);
   const modelBytes = new Uint8Array(unwrapped.model);
-  const mergedResources = mergeResourceMaps(unwrapped.resources, options.resources);
+  const archiveResources = normalizeUsdzArchiveResources(unwrapped);
+  const mergedResources = mergeResourceMaps(archiveResources, options.resources);
 
   const modelTextSample = new TextDecoder('latin1').decode(modelBytes);
   const hasTextures = config.includeTextures && TEXTURE_ENTITY_RE.test(modelTextSample);
@@ -161,6 +214,9 @@ export async function exportUsdzFromIfc(
         geom.coordinateInfo,
       );
       const warnings = [...stage.warnings];
+      if (unwrapped.resourcesIncomplete) {
+        warnings.unshift(INCOMPLETE_ARCHIVE_RESOURCES_WARNING);
+      }
       if (stage.texturedMeshCount < stage.meshCount) {
         warnings.push(
           `Textures were embedded on ${stage.texturedMeshCount} of ${stage.meshCount} meshes. The others have no texture, no UV map, or an image format that cannot be embedded, and keep their plain colour.`,

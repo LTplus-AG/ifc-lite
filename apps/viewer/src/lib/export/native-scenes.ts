@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { GeometryProcessor } from '@ifc-lite/geometry';
-import { exportUsdzFromIfc, type UsdzExportOptions } from '@ifc-lite/export';
+import { exportUsdzFromIfc, normalizeUsdzArchiveResources, type UsdzExportOptions } from '@ifc-lite/export';
 import { unwrapIfcZipWithResources } from '@ifc-lite/parser';
 import { modelAppearanceAssets } from '../appearance/model-assets.js';
 import { useViewerStore } from '@/store';
@@ -39,44 +39,20 @@ export async function produceNativeUsd(model: StepExportModel, getMutationView =
     processor.dispose();
   }
 }
-function normalizeRetainedResources(
-  retained: ReadonlyMap<string, Uint8Array>,
-  modelPath?: string,
-): Map<string, Uint8Array> {
-  const normalized = new Map<string, Uint8Array>();
-  const modelDir = modelPath ? modelPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/[^/]*$/, '') : '';
-  const entries: Array<{ rawPath: string; clean: string; bytes: Uint8Array }> = [];
-  // Pass 1: record raw and normalized archive paths.
-  for (const [rawPath, bytes] of retained) {
-    const clean = rawPath.replace(/\\/g, '/').replace(/^\.\//, '');
-    entries.push({ rawPath, clean, bytes });
-    normalized.set(rawPath, bytes);
-    normalized.set(clean, bytes);
-  }
-  // Pass 2: model-relative paths always override root-level paths of the same name.
-  if (modelDir) {
-    for (const { clean, bytes } of entries) {
-      if (clean.startsWith(modelDir)) {
-        const rel = clean.slice(modelDir.length);
-        if (rel) normalized.set(rel, bytes);
-      }
-    }
-  }
-  // Pass 3: lowercase basename fallback only when not already mapped.
-  for (const { clean, bytes } of entries) {
-    const base = clean.split('/').pop()?.toLowerCase();
-    if (base && !normalized.has(base)) normalized.set(base, bytes);
-  }
-  return normalized;
-}
-
 export async function produceNativeUsdz(model: StepExportModel, options: UsdzExportOptions = {}, getMutationView = useViewerStore.getState().getMutationView, checkpoint = () => {}) {
   gate(model); checkpoint(); const bytes = await resolveStepExportBytes(model, getMutationView); checkpoint();
   const retainedExport = modelAppearanceAssets.exportResources(model.id);
-  const mergedResources = normalizeRetainedResources(retainedExport.resources, retainedExport.modelPath);
+  const mergedResources = normalizeUsdzArchiveResources({
+    originalResources: retainedExport.resources,
+    modelPath: retainedExport.modelPath,
+  });
+  const archiveWarnings: string[] = [];
   if (mergedResources.size === 0 && /\.ifczip$/i.test(model.sourceFile.name)) {
     const archive = await unwrapIfcZipWithResources(await model.sourceFile.arrayBuffer());
-    for (const [k, v] of archive.resources) mergedResources.set(k, v);
+    if (archive.resourcesIncomplete) {
+      archiveWarnings.push('Some sibling image resources in the .ifczip archive were omitted because they exceeded archive extraction limits.');
+    }
+    for (const [k, v] of normalizeUsdzArchiveResources(archive)) mergedResources.set(k, v);
   }
   if (options.resources) {
     for (const [k, v] of options.resources) mergedResources.set(k, v);
@@ -85,7 +61,7 @@ export async function produceNativeUsdz(model: StepExportModel, options: UsdzExp
   checkpoint();
   return {
     blob: new Blob([result.bytes as BlobPart], { type: 'model/vnd.usdz+zip' }),
-    warnings: translateUsdzWarnings(result.warnings),
+    warnings: translateUsdzWarnings([...archiveWarnings, ...result.warnings]),
   };
 }
 export async function produceNativeRhino(model: StepExportModel, settings: RhinoExportSettings, getMutationView = useViewerStore.getState().getMutationView, onProgress?: (p: RhinoExportProgress) => void, signal?: AbortSignal, checkpoint = () => {}) {

@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import {
@@ -958,6 +959,64 @@ def Xform "World"
         expect(err).toBeInstanceOf(UsdzExportError);
         expect((err as UsdzExportError).code).toBe('INVALID_OPTION');
       }
+    }
+  });
+
+  it.skipIf(!existsSync(WASM_PATH))('prefers model-relative archive textures over root collisions in exportUsdzFromIfc regardless of ZIP order', async () => {
+    const nestedPng = encodeRgbaToPng(new Uint8Array([255, 0, 0, 255]), 1, 1);
+    const rootPng = encodeRgbaToPng(new Uint8Array([0, 255, 0, 255, 0, 0, 255, 255]), 2, 1);
+    const ifcText = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('nested.ifc','2026-12-26T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0ProjDup00000000000001',$,'P',$,$,$,$,(#10),#15);
+#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);
+#11=IFCAXIS2PLACEMENT3D(#12,$,$);
+#12=IFCCARTESIANPOINT((0.,0.,0.));
+#15=IFCUNITASSIGNMENT((#16));
+#16=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#20=IFCSITE('0SiteDup00000000000001',$,'S',$,$,#21,$,$,.ELEMENT.,$,$,$,$,$);
+#21=IFCLOCALPLACEMENT($,#11);
+#22=IFCRELAGGREGATES('0AggS00000000000000001',$,$,$,#1,(#20));
+#25=IFCBUILDING('0BldgDup00000000000001',$,'B',$,$,#26,$,$,.ELEMENT.,$,$,$);
+#26=IFCLOCALPLACEMENT(#21,#11);
+#27=IFCRELAGGREGATES('0AggB00000000000000001',$,$,$,#20,(#25));
+#30=IFCBUILDINGSTOREY('0StorDup00000000000001',$,'F',$,$,#31,$,$,.ELEMENT.,0.);
+#31=IFCLOCALPLACEMENT(#26,#11);
+#32=IFCRELAGGREGATES('0AggF00000000000000001',$,$,$,#25,(#30));
+#40=IFCWALL('0WallDup00000000000001',$,'W',$,$,#41,#45,$,.STANDARD.);
+#41=IFCLOCALPLACEMENT(#31,#11);
+#45=IFCPRODUCTDEFINITIONSHAPE($,$,(#46));
+#46=IFCSHAPEREPRESENTATION(#10,'Body','Tessellation',(#50));
+#50=IFCTRIANGULATEDFACESET(#51,$,.T.,((1,2,3),(1,3,4)),$);
+#51=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(2.,0.,0.),(2.,0.,2.),(0.,0.,2.)));
+#52=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(1.,1.),(0.,1.)));
+#53=IFCINDEXEDTRIANGLETEXTUREMAP((#62),#50,#52,((1,2,3),(1,3,4)));
+#60=IFCSTYLEDITEM(#50,(#61),$);
+#61=IFCSURFACESTYLE('Wood',.BOTH.,(#63,#64));
+#62=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,$,'Textures/Wood.PNG');
+#63=IFCSURFACESTYLERENDERING(#65,0.,$,$,$,$,$,$,.NOTDEFINED.);
+#64=IFCSURFACESTYLEWITHTEXTURES((#62));
+#65=IFCCOLOURRGB($,1.,1.,1.);
+#90=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Cont00000000000000001',$,$,$,(#40),#30);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const ifcBytes = new TextEncoder().encode(ifcText);
+    const orders: ReadonlyArray<Record<string, Uint8Array>> = [
+      { 'Textures/Wood.PNG': rootPng, 'nested/m.ifc': ifcBytes, 'nested/Textures/Wood.PNG': nestedPng },
+      { 'nested/Textures/Wood.PNG': nestedPng, 'nested/m.ifc': ifcBytes, 'Textures/Wood.PNG': rootPng },
+    ];
+    for (const entries of orders) {
+      const zip = zipSync(entries, { level: 0 });
+      const res = await exportUsdzFromIfc(zip);
+      expect(res.textureCount).toBe(1);
+      const pngEntry = readUsdzArchive(res.bytes).entries.find((e) => e.name.endsWith('.png'));
+      expect(pngEntry).toBeDefined();
+      expect(Array.from(pngEntry!.data)).toEqual(Array.from(nestedPng));
     }
   });
 });

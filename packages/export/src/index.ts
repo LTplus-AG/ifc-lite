@@ -176,4 +176,6 @@ export {
   packageUsdaToUsdz,
   exportMeshesToUsdz,
   exportUsdzFromIfc,
+  normalizeUsdzArchiveResources,
+  type UsdzArchiveResourceSource,
 } from './usdz-exporter.js';

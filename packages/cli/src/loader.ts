@@ -9,6 +9,7 @@
 import { logger } from './logger.js';
 import { readModelInput, type ModelInput } from './model-input.js';
 import { IfcParser, IfcInputError, assertParsedEntities, unwrapIfcZipWithResources, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
+import { normalizeUsdzArchiveResources } from '@ifc-lite/export';
 import { createBimContext, type BimContext } from '@ifc-lite/sdk';
 import { HeadlessBackend } from './headless-backend.js';
 import { createStreamingViewerAdapter, createStreamingVisibilityAdapter } from './streaming-viewer.js';
@@ -45,41 +46,36 @@ export async function loadIfcBytes(
 /** The `scan:` diagnostics each loaded store was parsed with (#7610). */
 const incompleteScans = new WeakMap<IfcDataStore, readonly string[]>();
 
-/** Sibling texture resources retained from `.ifczip` archives for headless USDZ export. */
-const retainedZipResources = new WeakMap<IfcDataStore, ReadonlyMap<string, Uint8Array>>();
+/** Compact raw `.ifczip` archive bytes retained per store for lazy texture extraction during USDZ export. */
+const retainedZipBytes = new WeakMap<IfcDataStore, Uint8Array>();
 
-/** Return retained `.ifczip` sibling resources (if any) associated with `store`. */
-export function retainedArchiveResources(store: IfcDataStore): ReadonlyMap<string, Uint8Array> | undefined {
-  return retainedZipResources.get(store);
-}
+/** Cached lazily extracted & normalized sibling resources per store. */
+const resolvedZipResources = new WeakMap<
+  IfcDataStore,
+  { readonly resources: ReadonlyMap<string, Uint8Array>; readonly incomplete: boolean }
+>();
 
-function normalizeArchiveResources(
-  unwrapped: Awaited<ReturnType<typeof unwrapIfcZipWithResources>>,
-): Map<string, Uint8Array> {
-  const out = new Map<string, Uint8Array>();
-  const modelDir = unwrapped.modelPath
-    ? unwrapped.modelPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/[^/]+$/, '')
-    : '';
-  // Pass 1: raw and cleaned original archive paths.
-  for (const [key, bytes] of unwrapped.originalResources) {
-    out.set(key, bytes);
-    const clean = key.replace(/\\/g, '/').replace(/^\.\//, '');
-    if (clean !== key) out.set(clean, bytes);
-  }
-  // Pass 2: paths relative to the model entry directory override root entries on collision.
-  if (modelDir) {
-    for (const [key, bytes] of unwrapped.originalResources) {
-      const clean = key.replace(/\\/g, '/').replace(/^\.\//, '');
-      if (clean.startsWith(modelDir) && clean.length > modelDir.length) {
-        out.set(clean.slice(modelDir.length), bytes);
-      }
-    }
-  }
-  // Pass 3: lowercase basename aliases as non-overwriting fallback.
-  for (const [key, bytes] of unwrapped.resources) {
-    if (!out.has(key)) out.set(key, bytes);
-  }
-  return out;
+/**
+ * Lazily extract and normalize `.ifczip` sibling image resources for `store`.
+ * Returns `undefined` when `store` was not loaded from a `.ifczip` archive.
+ * Commands that never export textures pay zero image-decompression cost.
+ */
+export async function resolveRetainedArchiveResources(
+  store: IfcDataStore,
+): Promise<{ readonly resources: ReadonlyMap<string, Uint8Array>; readonly incomplete: boolean } | undefined> {
+  const cached = resolvedZipResources.get(store);
+  if (cached) return cached;
+  const rawZip = retainedZipBytes.get(store);
+  if (!rawZip) return undefined;
+  const exact = new Uint8Array(rawZip.byteLength);
+  exact.set(rawZip);
+  const unwrapped = await unwrapIfcZipWithResources(exact.buffer);
+  const result = {
+    resources: normalizeUsdzArchiveResources(unwrapped),
+    incomplete: unwrapped.resourcesIncomplete,
+  };
+  resolvedZipResources.set(store, result);
+  return result;
 }
 
 /**
@@ -110,23 +106,9 @@ export async function parseIfcBytes(
   label = 'input',
 ): Promise<IfcDataStore> {
   try {
-    let stepInput = bytes;
-    let zipResources: Map<string, Uint8Array> | undefined;
-    if (bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
-      const exact = new Uint8Array(bytes.byteLength);
-      exact.set(bytes);
-      try {
-        const unwrapped = await unwrapIfcZipWithResources(exact.buffer);
-        stepInput = new Uint8Array(unwrapped.model);
-        if (unwrapped.originalResources.size > 0 || unwrapped.resources.size > 0) {
-          zipResources = normalizeArchiveResources(unwrapped);
-        }
-      } catch (err) {
-        throw new IfcInputError('INVALID_ARCHIVE', `${label}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
-      }
-    }
-    const store = await parseValidStep(await validateStepInput(stepInput, label), label);
-    if (zipResources && zipResources.size > 0) retainedZipResources.set(store, zipResources);
+    const isZip = bytes.byteLength >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+    const store = await parseValidStep(await validateStepInput(bytes, label), label);
+    if (isZip) retainedZipBytes.set(store, bytes);
     return store;
   } catch (error) {
     if (!(error instanceof IfcInputError)) throw error;

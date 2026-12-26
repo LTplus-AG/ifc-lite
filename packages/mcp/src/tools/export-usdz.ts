@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import {
   UsdzExportError,
   exportUsdzFromIfc,
+  normalizeUsdzArchiveResources,
   type UsdzUnits,
   type UsdzUpAxis,
 } from '@ifc-lite/export';
@@ -69,6 +70,7 @@ export const exportUsdzTool: Tool = {
     const model = resolveModel(ctx, input.model_id as string | undefined);
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
     let resources: ReadonlyMap<string, Uint8Array> | undefined;
+    const archiveWarnings: string[] = [];
     if (model.filePath && /\.ifczip$/i.test(model.filePath)) {
       const canonical = await resolveSafePath(model.filePath, ctx, 'read');
       let raw: Buffer;
@@ -86,7 +88,11 @@ export const exportUsdzTool: Tool = {
       const copied = new Uint8Array(raw.byteLength);
       copied.set(raw);
       const unwrapped = await unwrapIfcZipWithResources(copied.buffer);
-      if (unwrapped.resources.size > 0) resources = unwrapped.resources;
+      if (unwrapped.resourcesIncomplete) {
+        archiveWarnings.push('Some sibling image resources in the .ifczip archive were omitted because they exceeded archive extraction limits.');
+      }
+      const normalized = normalizeUsdzArchiveResources(unwrapped);
+      if (normalized.size > 0) resources = normalized;
     }
     const exported = await withIfcBytes(model, async (bytes, sourceWarnings) => {
       try {
@@ -97,7 +103,7 @@ export const exportUsdzTool: Tool = {
           includeTextures: typeof input.include_textures === 'boolean' ? input.include_textures : undefined,
           ...(resources ? { resources } : {}),
         });
-        return { ...result, warnings: [...sourceWarnings, ...result.warnings] };
+        return { ...result, warnings: [...sourceWarnings, ...archiveWarnings, ...result.warnings] };
       } catch (err) {
         if (err instanceof UsdzExportError) {
           throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: err.message });

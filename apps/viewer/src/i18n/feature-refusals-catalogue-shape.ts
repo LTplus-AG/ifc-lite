@@ -134,6 +134,7 @@ const shape = {
   'gaussian.decode': [],
   'site.radiusCut': [],
   'site.detailedKept': [],
+  'site.completeKept': [],
   'site.sourceFailed': [],
   'site.subjectAmbiguous': [],
   'site.unplaced': ['count'],

@@ -15,6 +15,7 @@ import { readingRefusalsIt } from './it/reading-refusals';
 import { panelHintsIt } from './it/panel-hints';
 import { terrainRefusalsIt } from './it/terrain-refusals';
 import { fileOpeningIt } from './it/file-opening';
+import { captureValidationRefusalsIt } from './it/capture-validation-refusals';
 import { productEditorIt } from './it/product-editor';
 import { ifcrenderIt } from './it/ifcrender';
 import { pack01It } from './it/pack-01';
@@ -145,4 +146,5 @@ export default {
   ...panelHintsIt,
   ...terrainRefusalsIt,
   ...fileOpeningIt,
+  ...captureValidationRefusalsIt,
 } satisfies Catalogue;

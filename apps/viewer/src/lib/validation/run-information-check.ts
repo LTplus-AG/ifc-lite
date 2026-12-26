@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { runRuleSet, type EvaluatorModel, type RuleSetFile, type RuleEngineProgress } from '@ifc-lite/rules';
+import { captureValidationRefusal } from '@/lib/capture-validation-refusals';
 import { materializeEffectiveIfcStore } from '@/lib/effective-ifc-store';
+import { RefusalError } from '@/lib/refusal';
 import { validationReportSnapshot, type ReportScopeModel } from './reports/history';
 import { throwIfCheckAborted } from './run-ids-check';
 import { recordReportRuleSet, ruleSetContentOf } from './report-rule-set';
@@ -38,7 +40,9 @@ export async function runInformationCheck(options: RunInformationCheckOptions) {
     const schema = sourceSchema === 'IFC2X3' || sourceSchema === 'IFC4X3' || sourceSchema === 'IFC5' ? sourceSchema : 'IFC4';
     const store = await materializeEffectiveIfcStore(model.store, model.mutationView, schema);
     throwIfCheckAborted(options.signal);
-    if (store === model.store) throw new Error(`Cannot validate edited model ${model.id}: canonical STEP mutation export is unavailable`);
+    if (store === model.store) {
+      throw new RefusalError(captureValidationRefusal('validation.editedModelExportUnavailable', { modelId: model.id }));
+    }
     models.push({ ...model, store, mutationView: undefined });
   }
   const report = await runRuleSet({

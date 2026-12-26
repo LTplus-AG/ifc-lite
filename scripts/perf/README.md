@@ -915,6 +915,11 @@ leaves the subscriptions and the store's publication unchanged. Check a
 "hidden" panel experiment against a fiber census: collapsing the left panel
 keeps the hierarchy mounted and rendering, so it bounds nothing.
 
+## Hierarchy rebuilds with pending property edits (#15259)
+
+Restrict relationship resolution to edited relationship candidates before reading base values.
+Check candidates for net changes and keep source-id order so undo and member ordering survive the faster rebuild.
+
 ## Post-cut sliver bisection removed (#10511)
 
 The native mesh census found one changed wall across the capped fixture
@@ -9454,6 +9459,12 @@ remain release gates; native decode timing is not a substitute.
 ## EXPRESS string width counting (#14268)
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
+
+## CSV export of a large model runs in a worker (#15259)
+
+**Measured win for the longest main-thread stop, in Node with the real worker script; no browser run.** The export is one synchronous wasm call, so the page stood still for all of it. It now runs in a worker that is ended after the job (`apps/viewer/src/lib/export/csv.ts`). A first export takes about as long as before. A repeated one takes longer: every new worker starts its engine and runs it unoptimised at first, while the main thread kept its warm engine and the wasm memory.
+
+**Lesson:** the worker gets a copy of an `ArrayBuffer` source, never the source. `materialize()` can return the buffer the loaded model reads from, and the fallback on the main thread needs the bytes again. The copy costs a few milliseconds. A `SharedArrayBuffer` source is not copied: posting it takes nothing away from the page, and both sides only read it. Let the worker decode the text: the page takes over a finished string faster than it decodes the bytes. Small files stay on the main thread, because the engine start costs more than their export.
 
 ## LCA shares after an edit (#15259)
 

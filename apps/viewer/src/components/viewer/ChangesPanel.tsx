@@ -21,8 +21,7 @@ import { revertChangeOperation, type RevertRefusal } from '@/lib/changes/revert-
 import { ExportChangesButton } from './ExportChangesButton';
 import { ExportDialog } from './ExportDialog';
 import { useAssistantAction } from './assistant/AssistantAction';
-import { useChangedModels } from '@/hooks/useUnexportedChanges';
-import { totalChangeCount } from '@/lib/export/model-changes';
+import { useHasChangesToReview } from '@/hooks/useUnexportedChanges';
 
 function refusalKey(reason: RevertRefusal): TranslationKey {
   switch (reason) {
@@ -53,7 +52,7 @@ export function ChangesPanel({ onClose }: { onClose?: () => void }) {
   const mutationVersion = useViewerStore(state => state.mutationVersion);
   const models = useViewerStore(state => state.models);
   const activeModelId = useViewerStore(state => state.activeModelId);
-  const hasExportableChanges = totalChangeCount(useChangedModels()) > 0;
+  const hasExportableChanges = useHasChangesToReview();
   const deltaLabel = models.get(activeModelId ?? '')?.schemaVersion === 'IFC5'
     ? t('exportDialog.changesOnlyLabel.ifc5') : t('exportDialog.changesOnlyLabel.default');
   const [error, setError] = useState<TranslationKey | null>(null);

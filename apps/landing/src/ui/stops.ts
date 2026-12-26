@@ -169,6 +169,6 @@ export class Sheets {
     here.frame(state.t);
     // Every rendered picture and the mesh view are dark enough behind the headline for white, scripts/headline.mjs
     // measures it. A drawing is on paper. So the ink is known before any picture is.
-    document.documentElement.dataset.ink = state.mode === 'drawing' ? 'dark' : 'light';
+    document.documentElement.dataset.ink = state.shown === 'drawing' ? 'dark' : 'light';
   }
 }

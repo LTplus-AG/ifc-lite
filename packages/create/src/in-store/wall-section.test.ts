@@ -149,6 +149,19 @@ describe('wallSectionAcross (#15251)', () => {
     ['three leaves, where the one in the middle is still missing', [box(0, 0, 4, 0.1), box(0.55, 0.3, 4, 0.4), box(0, 0.7, 4, 0.8)], 0.05, 0.45, 'split'],
     ['the same with the one in the middle a little earlier', [box(0, 0, 4, 0.1), box(0.45, 0.3, 4, 0.4), box(0, 0.7, 4, 0.8)], 0.05, 0.4, 'split'],
     ['three leaves, clear of where the one in the middle starts', [box(0, 0, 4, 0.1), box(0.55, 0.3, 4, 0.4), box(0, 0.7, 4, 0.8)], 1, 1.9, [0, 0.8]],
+    ['a recess in a slanted end, at its deepest', [[[0, 0], [5, 0], [5, 0.6], [2.2, 0.6], [0.8, 0.24], [0.55, 0.24], [0.35, 0.56]]], 0.56, 0.79, [0, 0.24]],
+    ['three leaves, where the slanted one in the middle is still too thin', [box(0, 0, 4, 0.1), [[0, 0.2], [4, 0.2], [4, 0.45], [0.5, 0.45]], box(0, 0.9, 4, 1)], 0.1, 0.3, 'split'],
+    ['three leaves with a slanted one in the middle, clear of its end', [box(0, 0, 4, 0.1), [[0, 0.2], [4, 0.2], [4, 0.45], [0.5, 0.45]], box(0, 0.9, 4, 1)], 1, 1.9, [0, 1]],
+    ...[0.225, 0.234, 0.15, 0.29].map((x): [string, P[][], number, number, unknown] =>
+      [`two leaves on a common mitre with a point on it at ${x}`, [[[0, 0], [5, 0], [5, 0.1], [0.3, 0.1], [x, x / 3]], [[1.2, 0.4], [5, 0.4], [5, 0.5], [1.5, 0.5]]], 0.9, 1.8, [0, 0.5]]),
+    // Found by the cuts of wall-section-cuts.test.ts.
+    ['a leaf that ends 0.7 m early, with the tip of a slanted one behind it', [box(0.042, 0, 1.577, 0.25), box(0.128, 0.25, 0.881, 0.5), [[0.35, 0.5], [1.077, 0.5], [0.777, 0.6], [0.65, 0.6]]], 1.415, 2.015, [0, 0.25]],
+    ['a wall as deep all over the opening but for its last 7 mm', [box(0, 0, 3, 0.4), [[0, 0.4], [1, 0.4], [0.8, 0.6], [0, 0.6]]], 0.1, 0.807, [0, 0.6]],
+    ['a groove across a face 8 cm from the end', [[[0, 0], [0.08, 0.046], [0.455, 0], [2.839, 0], [2.839, 0.159], [0, 0.159]]], -0.039, 0.861, [0, 0.159]],
+    ...[1, -1].map((up): [string, P[][], number, number, unknown] => [`the back of a C with a layer on its ${up > 0 ? 'lower' : 'upper'} arm`,
+      [[[0, 0], [4.07, 0], [4.07, 0.137], [0.416, 0.137], [0.416, 0.638], [1.734, 0.638], [1.734, 0.775], [0, 0.775]] as P[], box(0.416, 0.137, 4.07, 0.187)]
+        .map((ring) => ring.map(([x, y]): P => [x, up * y])), -0.036, 0.064, 'uneven']),
+    ['an outline with its first point again at the end', [[...L, L[0]]], 2, 3, [0, 0.2]],
     // One solid whose two arms lie in line, with or without something in the air between them.
     ['two arms of one solid with air between them', [ARMS], 3, 4, 'split'],
     ['two arms of one solid with a layer in the air between them', [ARMS, box(0.2, 0.2, 9, 0.25)], 3, 4, 'split'],

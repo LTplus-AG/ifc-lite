@@ -44,6 +44,27 @@ function runTo(stretches: readonly Stretch[], x: number, least: number, tiny: nu
   return run;
 }
 
+/** Whether the wall jumps or turns a corner in these stretches of it, each with one part. */
+function bends(here: readonly Stretch[], ends: Interval, metre: number): boolean {
+  const tiny = NOISE * metre;
+  // Between its ends the wall may bend a little, but not jump or turn a corner.
+  let jumps = 0;
+  for (let i = 1; i < here.length; i++) {
+    const [before, after] = [here[i - 1], here[i]];
+    if (after.x[0] < ends[0] || before.x[1] > ends[1]) continue;
+    jumps += Math.max(...growth(before.parts[0].at[1], after.parts[0].at[0]));
+    if (jumps > FLUSH * metre) return true;
+  }
+  const proper = here.filter(({ x }) => x[1] > ends[0] + tiny && x[0] < ends[1] - tiny);
+  const turned = proper.map((stretch) => directions(stretch, metre)).filter((d) => d !== null);
+  for (const face of [0, 1]) {
+    const angles = turned.map((d) => d[face]);
+    if (angles.some((angle) => Math.abs(angle) > CORNER)) return true;
+    if (angles.length && Math.max(...angles) - Math.min(...angles) > CORNER) return true;
+  }
+  return false;
+}
+
 /** The wall across `[from, to]` alone. */
 function sectionOver({ stretches, ends }: Profile, from: number, to: number, metre: number): WallSection | null {
   const tiny = NOISE * metre;
@@ -51,32 +72,19 @@ function sectionOver({ stretches, ends }: Profile, from: number, to: number, met
   if (here.length === 0) return null;
   if (here.some(({ parts }) => parts.length > 1)) return 'split';
 
-  // Between its ends the wall may bend a little, but not jump or turn a corner.
-  let jumps = 0;
-  for (let i = 1; i < here.length; i++) {
-    const [before, after] = [here[i - 1], here[i]];
-    if (after.x[0] < ends[0] || before.x[1] > ends[1]) continue;
-    jumps += Math.max(...growth(before.parts[0].at[1], after.parts[0].at[0]));
-    if (jumps > FLUSH * metre) return 'uneven';
-  }
-  const proper = here.filter(({ x }) => x[1] > ends[0] + tiny && x[0] < ends[1] - tiny);
-  const turned = proper.map((stretch) => directions(stretch, metre)).filter((d) => d !== null);
-  for (const face of [0, 1]) {
-    const angles = turned.map((d) => d[face]);
-    if (angles.some((angle) => Math.abs(angle) > CORNER)) return 'uneven';
-    if (angles.length && Math.max(...angles) - Math.min(...angles) > CORNER) return 'uneven';
-  }
+  const sections = here.flatMap(({ parts }) => parts[0].at);
+  const faces = [0, 1].map((i) => sections.map((section) => section[i])), low = Math.min(...faces[0]), high = Math.max(...faces[1]);
+  if ((Math.max(...faces[0]) - low > FLUSH * metre || high - Math.min(...faces[1]) > FLUSH * metre) && bends(here, ends, metre)) return 'uneven';
 
   // A thicker piece of the wall takes an opening; a leg, deeper than it is long, does not.
-  let deepest = 0, at = from;
-  for (const { x, parts: [part] } of here) for (const i of [0, 1]) if (depth(part.at[i]) > deepest) { deepest = depth(part.at[i]); at = x[i]; }
-  const least = deepest * SAME - tiny;
-  const run = runTo(stretches, at, least, tiny) + runTo(mirrored(stretches), -at, least, tiny);
+  const deepest = Math.max(...sections.map(depth)), least = deepest * SAME - tiny;
+  const places = here.flatMap(({ x, parts: [part] }) => x.filter((_, i) => depth(part.at[i]) >= deepest - tiny));
+  const back = mirrored(stretches);
+  const run = Math.max(...places.map((at) => runTo(stretches, at, least, tiny) + runTo(back, -at, least, tiny)));
   const length = stretches.reduce((sum, { x }) => sum + x[1] - x[0], 0);
   if (run < deepest - tiny && length - run > run) return 'uneven';
 
-  const sections = here.flatMap(({ parts }) => parts[0].at);
-  return [Math.min(...sections.map(([lo]) => lo)), Math.max(...sections.map(([, hi]) => hi))];
+  return [low, high];
 }
 
 /** The wall across `[from, to]` of its length, or null when the outlines say nothing about it. */

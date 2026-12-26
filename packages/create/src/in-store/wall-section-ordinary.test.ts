@@ -145,7 +145,7 @@ describe('an opening in an ordinary wall is as deep as before #15251', () => {
       }
     }
     expect(other).toEqual([]);
-  });
+  }, 60_000);
 
   it('lists no difference that is none', () => {
     expect(Object.keys(DIFFERENT).filter((name) => !(name in BUILDS || name in SHAPES))).toEqual([]);

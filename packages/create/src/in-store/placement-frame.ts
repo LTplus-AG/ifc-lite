@@ -63,6 +63,8 @@ export interface PlacementFrame {
   origin: Vec2;
   /** Local X axis (RefDirection) projected onto the ground plane. */
   axisX: Vec2;
+  /** Vertical origin offset (IFC Z) in raw file units, composed across +Z links. */
+  z?: number;
 }
 
 /**
@@ -87,7 +89,7 @@ export function readOwnPlacementFrame(
     return entity?.type ? { type: entity.type, attributes: entity.attributes } : null;
   } }, axisPlacementId);
   if (!frame || Math.abs(frame.z[0]) > AXIS_EPS || Math.abs(frame.z[1]) > AXIS_EPS || frame.z[2] <= 0) return null;
-  return { origin: [frame.o[0], frame.o[1]], axisX: [frame.x[0], frame.x[1]] };
+  return { origin: [frame.o[0], frame.o[1]], axisX: [frame.x[0], frame.x[1]], z: frame.o[2] };
 }
 
 /**
@@ -148,7 +150,7 @@ export function storeyFrameAboveBy(
   storeyChain: ReadonlyMap<number, number>,
   hops: number,
 ): PlacementFrame | null {
-  let frame: PlacementFrame = { origin: [0, 0], axisX: [1, 0] };
+  let frame: PlacementFrame = { origin: [0, 0], axisX: [1, 0], z: 0 };
   let composed = 0;
   for (const id of storeyChain.keys()) {
     if (composed >= hops) break;
@@ -174,7 +176,7 @@ function invertFrame(frame: PlacementFrame): PlacementFrame {
   const c = frame.axisX[0];
   const s = frame.axisX[1];
   const [ox, oy] = frame.origin;
-  return { origin: [-(c * ox + s * oy), -(-s * ox + c * oy)], axisX: [c, -s] };
+  return { origin: [-(c * ox + s * oy), -(-s * ox + c * oy)], axisX: [c, -s], z: -(frame.z ?? 0) };
 }
 
 /**
@@ -192,6 +194,7 @@ function composeFrames(outer: PlacementFrame, inner: PlacementFrame): PlacementF
     origin: applyFrame(outer, inner.origin),
     // Directions rotate but do not translate.
     axisX: [ax * inner.axisX[0] + px * inner.axisX[1], ay * inner.axisX[0] + py * inner.axisX[1]],
+    z: (outer.z ?? 0) + (inner.z ?? 0),
   };
 }
 

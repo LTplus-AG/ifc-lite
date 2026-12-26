@@ -46,6 +46,8 @@ export interface StoreyAuthoringFrame {
   plan: StoreyPlanFrame;
   /** Model-world = rendered model frame + this (origin shift + survey anchor). */
   offset: Vec2;
+  /** Render-frame Y height of the storey placement chain in metres (absent when unplaced). */
+  elevation?: number;
 }
 
 const IDENTITY_PLAN: StoreyPlanFrame = { origin: [0, 0], axisX: [1, 0] };
@@ -60,8 +62,15 @@ export function storeyAuthoringFrame(
   const plan = store ? storeyPlanFrame(store, storeyExpressId, view) : null;
   const { cx, cy } = roomFramePlanOffsets(coordinateInfo);
   const { dx, dy } = roomFrameToModelWorld(coordinateInfo);
-  return { plan: plan ?? IDENTITY_PLAN, offset: [cx + dx, cy + dy],
-    ...(view && !plan ? { unavailable: true as const } : {}) };
+  const elevation = plan?.elevation !== undefined
+    ? plan.elevation - ((coordinateInfo?.originShift?.y ?? 0) + (coordinateInfo?.wasmRtcOffset?.z ?? 0))
+    : undefined;
+  return {
+    plan: plan ?? IDENTITY_PLAN,
+    offset: [cx + dx, cy + dy],
+    ...(elevation !== undefined ? { elevation } : {}),
+    ...(view && !plan ? { unavailable: true as const } : {}),
+  };
 }
 
 /** Storey-local plan point → the rendered model frame. Inverse of the above. */

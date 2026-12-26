@@ -29,7 +29,7 @@ import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-li
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
-import { attributeNamesForStore } from './schema-attribute-names';
+import { attributeNamesForStore, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomAttributeValue } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
@@ -216,7 +216,7 @@ export function applyRemoteAttribute(
   if (index >= 0) {
     const decoded = decodeRoomAttributeValue(store, value);
     if (decoded.ok) {
-      view.setPositionalAttribute(entityId, index, decoded.value as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+      view.setPositionalAttribute(entityId, index, roomSlotAttributeValue(store, entityType, index, decoded.value, attrName.startsWith('bsi::ifc::prop::')) as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
       return null;
     }
     return decoded.reason;

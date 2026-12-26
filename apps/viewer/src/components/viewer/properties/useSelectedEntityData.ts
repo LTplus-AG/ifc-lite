@@ -11,6 +11,7 @@ import type { EntityRef, FederatedModel } from '@/store/types';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { isMaterialDefinitionType } from '@/utils/materialDefinitionTypes';
+import { authoredText } from '@/utils/authoredText';
 import type { PropertySet } from './encodingUtils';
 import { effectiveTypeProperties, liveTypeOccurrences } from './effectiveTypeProperties';
 import { effectiveQuantitySets } from './effectiveSets';
@@ -27,6 +28,7 @@ import { relationshipPopulationUnavailable } from './effective-relationship-avai
 import { effectiveSelectedClass } from './effectiveSelectedClass';
 import { effectiveStructuralData } from './effectiveStructuralData';
 import { selectedOverlayEntity } from './selectedOverlayEntity';
+import { memberKey } from './memberKey';
 import { mergePropertySetLists, type DisplayPropertySet } from './mergePropertySetLists';
 
 export interface UseSelectedEntityDataParams {
@@ -69,9 +71,14 @@ export function useSelectedEntityData({
 
   const overlayAttr = useCallback((index: number): string | null => {
     if (!overlayEntity) return null;
-    const value = overlayEntity.attributes[index];
-    return typeof value === 'string' && value.length > 0 && value !== '$' ? value : null;
-  }, [overlayEntity]);
+    const modelId = normModelId(selectedEntity?.modelId);
+    const positional = modelId ? mutationViews.get(modelId)?.getPositionalMutationsForEntity(overlayEntity.expressId) : undefined;
+    const raw = positional?.has(index) ? positional.get(index) : overlayEntity.attributes[index];
+    const value = authoredText(raw);
+    return typeof value === 'string' && value.length > 0 && (raw !== value || value !== '$') ? value : null;
+    // Recompute when positional mutations bump mutationVersion.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlayEntity, selectedEntity?.modelId, mutationViews, mutationVersion]);
 
   const selectedClass = useMemo(() => {
     if (!selectedEntity) return null;
@@ -95,7 +102,7 @@ export function useSelectedEntityData({
       const mutatedKeys = new Set<string>();
       const newPsetNames = new Set<string>();
       for (const m of mutations) {
-        if (m.psetName && m.propName) mutatedKeys.add(`${m.psetName}:${m.propName}`);
+        if (m.psetName && m.propName) mutatedKeys.add(memberKey(m.psetName, m.propName));
         if (m.type === 'CREATE_PROPERTY_SET' && m.psetName) newPsetNames.add(m.psetName);
         if (m.type === 'CREATE_PROPERTY' && m.psetName) {
           const baseProps = entityNode?.properties() ?? [];
@@ -106,7 +113,7 @@ export function useSelectedEntityData({
         name: pset.name,
         ...(pset.globalId === PARAMETER_VALUES_SET ? { globalId: pset.globalId } : {}),
         properties: pset.properties.map((p) => ({
-          name: p.name, value: p.value, isMutated: !pset.predefined && mutatedKeys.has(`${pset.name}:${p.name}`), type: p.type, dataType: p.dataType, unit: p.unit,
+          name: p.name, value: p.value, isMutated: !pset.predefined && mutatedKeys.has(memberKey(pset.name, p.name)), type: p.type, dataType: p.dataType, unit: p.unit,
         })),
         isNewPset: !pset.predefined && newPsetNames.has(pset.name),
         ...(pset.predefined ? { predefined: true as const } : {}),
@@ -148,7 +155,7 @@ export function useSelectedEntityData({
   );
 
   const attributes = useMemo(() => {
-    const base = entityNode ? entityNode.allAttributes() : overlayEntity ? attributesFromOverlayEntity(overlayEntity) : [];
+    const base = overlayEntity ? attributesFromOverlayEntity(overlayEntity) : entityNode ? entityNode.allAttributes() : [];
     const modelId = normModelId(selectedEntity?.modelId);
     return mergeAttributeMutations(base, modelId ? mutationViews.get(modelId) : null, selectedEntity?.expressId, entityNode?.type ?? overlayEntity?.type);
     // Recompute when attribute mutations bump mutationVersion.
@@ -313,12 +320,12 @@ export function useSelectedEntityData({
 
   const existingProps = useMemo(() => {
     const keys = new Set<string>();
-    for (const pset of mergedProperties) for (const prop of pset.properties) keys.add(`${pset.name}:${prop.name}`);
+    for (const pset of mergedProperties) for (const prop of pset.properties) keys.add(memberKey(pset.name, prop.name));
     return keys;
   }, [mergedProperties]);
   const existingQuants = useMemo(() => {
     const keys = new Set<string>();
-    for (const qset of quantities) for (const q of qset.quantities) keys.add(`${qset.name}:${q.name}`);
+    for (const qset of quantities) for (const q of qset.quantities) keys.add(memberKey(qset.name, q.name));
     return keys;
   }, [quantities]);
   const existingAttributeNames = useMemo(() => {

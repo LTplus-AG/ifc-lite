@@ -33,7 +33,7 @@ function namedValue(store: IfcDataStore, type: string, name: string, value: unkn
 /** `attrName` is a plain attribute name, or a room key, whose value is taken as it is. `type` is the element's class. */
 export function roomAttributeEdit(store: IfcDataStore, entityId: number, type: string, attrName: string, value: unknown): RoomAttributeEdit {
   if (attrName.startsWith(PROPERTY)) {
-    return { key: attrName, olderKey: attrName.slice(PROPERTY.length), value: encodeRoomAttributeEdit(store, entityId, attrName, value) };
+    return { key: attrName, olderKey: attrName.slice(PROPERTY.length), value: encodeRoomAttributeEdit(store, entityId, attrName, value === '$' ? null : value) };
   }
   if (attrName.includes('::')) return { key: attrName, value: encodeRoomAttributeEdit(store, entityId, attrName, value) };
   const own = namedValue(store, type, attrName, value);

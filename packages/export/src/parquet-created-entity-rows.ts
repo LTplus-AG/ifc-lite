@@ -20,7 +20,12 @@ interface EntityColumns {
   GeometryIndex: number[];
 }
 
+const quoteLiteral = (value: unknown): unknown =>
+  value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
+    ? `'${value.literal.replaceAll("'", "''")}'` : value;
+
 function stepText(value: unknown): string {
+  if (value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string') return value.literal;
   if (typeof value !== 'string' || value === '$') return '';
   return value.startsWith("'") && value.endsWith("'")
     ? value.slice(1, -1).replaceAll("''", "'") : value;
@@ -37,11 +42,11 @@ export function appendCreatedParquetEntityRows(
   for (const created of view.readNewEntities?.() ?? view.getNewEntities()) {
     if (!effective.isOverlayCreated(created.expressId) || effective.isDeleted(created.expressId)) continue;
     const record = resolveEffectiveEntityRecord(
-      { type: created.type, attributes: created.attributes },
+      { type: created.type, attributes: created.attributes.map(quoteLiteral) },
       {
         retype: view.getTypeMutations().get(created.expressId)?.newType,
         named: view.getAttributeMutationsForEntity(created.expressId).map(({ name, value }) => [name, value] as const),
-        positional: view.getPositionalMutationsForEntity(created.expressId) ?? [],
+        positional: [...(view.getPositionalMutationsForEntity(created.expressId) ?? [])].map(([slot, value]) => [slot, quoteLiteral(value)] as const),
       },
       store.schemaVersion,
     );

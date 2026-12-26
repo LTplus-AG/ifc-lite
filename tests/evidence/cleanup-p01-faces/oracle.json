@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Shifting the hole origin independently of the outer ring moves the opening out of a translated wall (#13373).",
+  "key": "rust/geometry/src/triangulation/planar.rs",
+  "mutation": "tests/evidence/cleanup-p01-faces/hole-origin.oracle.patch",
+  "test": "rust/geometry/src/triangulation_tests.rs"
+}

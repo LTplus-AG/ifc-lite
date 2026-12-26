@@ -11,7 +11,7 @@
 
 import { unwrapIfcZipView } from '@ifc-lite/parser';
 import { fatal } from '../output.js';
-import { localModelPath, ModelInputError, openModelInput } from '../model-input.js';
+import { isModelInputError, localModelPath, openModelInput } from '../model-input.js';
 import { guardOutputs, isSameFile } from '../same-file.js';
 
 /**
@@ -70,7 +70,7 @@ export async function readModel(path: string): Promise<Uint8Array> {
   try {
     return (await openModelInput(path)).bytes;
   } catch (error) {
-    if (error instanceof ModelInputError) return fatal(error.message);
+    if (isModelInputError(error)) return fatal(error.message);
     return fatal(`Cannot read ${path}: ${(error as Error).message}`);
   }
 }

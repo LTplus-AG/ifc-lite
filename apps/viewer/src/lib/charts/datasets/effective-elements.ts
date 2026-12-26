@@ -34,7 +34,11 @@ export interface EffectiveChartRow {
 }
 
 /** The same live row membership for the dataset and the editor's chunked field scan. */
-export function* iterateEffectiveChartRows(store: IfcDataStore, view?: MutablePropertyView): IterableIterator<EffectiveChartRow> {
+export function* iterateEffectiveChartRows(
+  store: IfcDataStore,
+  view?: MutablePropertyView,
+  attributeNames = (type: string): readonly string[] => getAttributeNamesForSchema(type, store.schemaVersion),
+): IterableIterator<EffectiveChartRow> {
   const source = store.entities;
   if (!view) {
     for (let i = 0; i < source.count; i++) {
@@ -62,7 +66,7 @@ export function* iterateEffectiveChartRows(store: IfcDataStore, view?: MutablePr
       const namedRepresentation = namedEdits.get(expressId)?.get('Representation');
       const positional = view.getPositionalMutationsForEntity(expressId);
       if (retyped || namedRepresentation !== undefined || positional) {
-        const representationIndex = getAttributeNamesForSchema(effectiveType, store.schemaVersion).indexOf('Representation');
+        const representationIndex = attributeNames(effectiveType).indexOf('Representation');
         if (representationIndex < 0) rowFlags &= ~EntityFlags.HAS_GEOMETRY;
         else {
           const representation = positional?.has(representationIndex)
@@ -82,12 +86,23 @@ export function* iterateEffectiveChartRows(store: IfcDataStore, view?: MutablePr
 /** EntityTable-shaped chart rows after pending edits, without mutating the parsed table. */
 export function effectiveChartEntities(store: IfcDataStore, view: MutablePropertyView): ElementsEntityTable {
   const source = store.entities;
+  // The dataset consumes this table synchronously. The chunked field scan
+  // uses the default lookup because it can yield between rows.
+  const namesByType = new Map<string, readonly string[]>();
+  const attributeNames = (type: string): readonly string[] => {
+    let names = namesByType.get(type);
+    if (names === undefined) {
+      names = getAttributeNamesForSchema(type, store.schemaVersion);
+      namesByType.set(type, names);
+    }
+    return names;
+  };
   const ids: number[] = [];
   const flags: number[] = [];
   const types = new Map<number, string>();
   const createdNames = new Map<number, string>();
   const namedEdits = view.getAttributeMutationsByEntity();
-  for (const row of iterateEffectiveChartRows(store, view)) {
+  for (const row of iterateEffectiveChartRows(store, view, attributeNames)) {
     ids.push(row.expressId);
     flags.push(row.flags);
     types.set(row.expressId, row.type);
@@ -103,7 +118,7 @@ export function effectiveChartEntities(store: IfcDataStore, view: MutablePropert
     const named = namedEdits.get(id)?.get('Name');
     const positional = view.getPositionalMutationsForEntity(id);
     const nameIndex = positional
-      ? getAttributeNamesForSchema(types.get(id) ?? source.getTypeName(id), store.schemaVersion).indexOf('Name')
+      ? attributeNames(types.get(id) ?? source.getTypeName(id)).indexOf('Name')
       : -1;
     const edited = nameIndex >= 0 && positional?.has(nameIndex)
       ? positional.get(nameIndex)

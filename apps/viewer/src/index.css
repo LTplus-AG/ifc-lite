@@ -433,8 +433,21 @@
    `utilities`-layer class (every `border-*` utility) always wins regardless
    of stylesheet order, matching plain CSS cascade-layer semantics. */
 @layer base {
+  /* A native dropdown or field cannot wrap: an ellipsis says that its text goes on. */
+  select,
+  input {
+    text-overflow: ellipsis;
+  }
+
   * {
     border-color: var(--color-border);
+  }
+
+  /* Browsers never make a fieldset narrower than its content, so one long
+     `truncate` line pushed a whole group past the edge of its panel. `auto`
+     gives it the same rules as any other box. */
+  fieldset {
+    min-width: auto;
   }
 
   /* The focus ring's colour, width and offset, held at all times by every
@@ -712,8 +725,9 @@ body {
    their own box.
    A word breaks only if it is too long for a full line: a button keeps its
    natural width, up to the whole row, instead of being squeezed beside its
-   neighbours. Many browsers cannot hyphenate, so `anywhere` has to work alone. */
-@container panel (max-width: 200px) {
+   neighbours. Many browsers cannot hyphenate, so `anywhere` has to work alone.
+   The limit is the one of Tailwind's `@max-3xs`, which the panels use. */
+@container panel (width < 16rem) {
   .button-label:not(.p-0) {
     height: auto;
     min-height: 1.5rem;
@@ -723,6 +737,16 @@ body {
     overflow-wrap: anywhere;
     hyphens: auto;
     hyphenate-limit-chars: 16 5 4;
+  }
+
+  /* Plain text breaks a word that is longer than its line, too. */
+  .panel-container > * {
+    overflow-wrap: break-word;
+  }
+
+  .panel-container :is(h3, p, output, label, legend, [role='status'], [role='alert'], [role='tab']) {
+    hyphens: auto;
+    hyphenate-limit-chars: 12 4 3;
   }
 
   /* `min-w-0` marks a button that may shrink and shorten its label. */
@@ -752,6 +776,13 @@ body {
       margin-inline: 0.25rem;
       vertical-align: middle;
     }
+  }
+}
+
+/* At the very narrowest, Russian words from 12 letters on are wider than the line. */
+@container panel (width < 160px) {
+  .button-label:not(.p-0):lang(ru) {
+    hyphenate-limit-chars: 12 4 3;
   }
 }
 
@@ -1022,6 +1053,26 @@ body {
    structure readouts). */
 .inspector-kv-sub {
   grid-template-columns: minmax(var(--inspector-key-min), 2fr) minmax(0, 3fr);
+}
+
+/* Stack key above value below 160 px (e.g. 800 px window) so neither the key
+   label nor the trailing copy/chevron slot is squeezed or clipped (#15240). */
+@container panel (width < 160px) {
+  .inspector-kv {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0.125rem;
+    padding-block: 0.25rem;
+  }
+
+  .inspector-kv > :first-child {
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding-block: 0;
+  }
+
+  .inspector-kv-sub {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Disclosure chevron of inspector sections and grouping headers. */

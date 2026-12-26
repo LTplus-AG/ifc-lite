@@ -15,6 +15,7 @@ import { convergeFederationRtcFrame } from '@/hooks/ingest/federationRtcRebase';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { render, cleanup, click, press, type } from '@/test/render';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { useViewerStore } from '@/store';
 import { emptyPlacementState, placementFor } from '@/lib/model-placement/state';
 import { modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
@@ -23,6 +24,11 @@ import type { Translation } from '@/lib/model-placement/translation';
 import { ToolOverlays } from '../ToolOverlays';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { LocalTab } from './LocalTab';
+import { registerLocale, resolve as translate, setLocale } from '@/i18n/registry';
+import de from '@/i18n/locales/de';
+import fr from '@/i18n/locales/fr';
+import it_ from '@/i18n/locales/it';
+import ru from '@/i18n/locales/ru';
 
 // These interactions start with the Reposition runtime already available.
 await import('../ToolOverlays').then(m => m.loadRepositionTool?.());
@@ -58,11 +64,12 @@ describe('two-point align panel (#11505)', () => {
   beforeEach(() => {
     runtime = null;
     useViewerStore.setState({ ...fixtureModels(fixtureModel('ifc', { entities: [{ expressId: 1, type: 'IfcWall' }] }), { ...fixtureModel('scan'), ifcDataStore: null }),
-      editEnabled: true, modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, activeTool: 'select' });
+      editEnabled: true, modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, activeTool: 'select',
+      siteContextModels: new Map() }); // a test before may have made a model surroundings, which the panel does not list
     act(() => useViewerStore.getState().openReposition(['ifc']));
     ui = render(<><Probe /><SceneOverlayRoot><ToolOverlays /></SceneOverlayRoot><LocalTab /></>);
   });
-  afterEach(() => { cleanup(); setGlobalRendererRef({ current: null }); });
+  afterEach(() => { cleanup(); setLocale('en'); setGlobalRendererRef({ current: null }); });
 
   function pressCanvasEnter() {
     const canvas = ui.querySelector('canvas') ?? ui.appendChild(document.createElement('canvas'));
@@ -84,6 +91,45 @@ describe('two-point align panel (#11505)', () => {
     act(() => useViewerStore.getState().registerSiteContextModel('scan', { kind: 'terrain', attribution: [], issues: [], complete: true, origin: [0, 0, 0] }));
     assert.equal(ui.querySelectorAll('[role="switch"][aria-label="scan"]').length, 0, 'surroundings cannot be moved');
     assert.equal(ui.querySelectorAll('[role="switch"][aria-label="ifc"]').length, 1, 'the project can');
+  });
+
+  it('#14889 says in the panel, in every language, why a model whose saved heading cannot be read yet stays as it is', () => {
+    const { modelPlacement } = useViewerStore.getState();
+    const placements = new Map([['scan', { translation: [0, 0, 0] as const, rotation: { angle: 1, pivot: [1, 2, 0] as const }, locked: false, unread: 'loading' as const }]]);
+    act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements } }));
+    const alerts = () => [...ui.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
+    const messages = new Set<string>();
+    clearDownloads();
+    const mark = (unread: 'loading' | 'failed') => act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map([['scan', { ...placements.get('scan')!, unread }]]) } }));
+    const clickLock = (locale: string) => {
+      const lock = ui.querySelector<HTMLButtonElement>(`button[aria-label="${translate('repositionPanel.toggleLockAriaLabel', { action: translate('repositionPanel.lockAction'), name: 'scan' })}"]`);
+      assert.ok(lock, locale);
+      click(lock);
+    };
+    for (const [locale, catalogue] of [['en', null], ['de', de], ['fr', fr], ['it', it_], ['ru', ru]] as const) {
+      if (catalogue) registerLocale(locale, catalogue);
+      act(() => setLocale(locale));
+      clickLock(locale);
+      const message = translate('notices.placement.stillLoading');
+      assert.ok(alerts().includes(message), locale);
+      messages.add(message);
+      mark('failed');
+      click(button(ui, translate('repositionPanel.files.exportButton')));
+      const notExported = translate('notices.placement.notExported', { model: 'scan' });
+      assert.ok(alerts().includes(notExported), locale);
+      messages.add(notExported);
+      mark('loading');
+    }
+    act(() => setLocale('en'));
+    assert.equal(messages.size, 10);
+    assert.equal(placementFor(useViewerStore.getState().modelPlacement, 'scan').locked, false);
+    clickLock('en'); // a message that is shown stays in the language it was written in
+    click(button(ui, 'Export placements'));
+    assert.deepEqual(alerts(), [translate('notices.placement.stillLoading'), translate('notices.placement.stillLoading')], 'nor is it exported');
+    assert.deepEqual(downloadedNames(), [], 'no file is written beside the message, while it is loading or after it failed');
+    act(() => useViewerStore.setState({ modelPlacement: { ...modelPlacement, placements: new Map([['scan', { ...placements.get('scan')!, unread: undefined }]]) } }));
+    click(button(ui, 'Export placements'));
+    assert.deepEqual(downloadedNames(), ['model-placements.json'], 'it is once the heading can be read');
   });
 
   it('walks the four prompts in order and enables Apply only once the result exists', () => {

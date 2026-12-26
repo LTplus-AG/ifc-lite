@@ -15,7 +15,9 @@
 
 import { StoreEditor } from '@ifc-lite/mutations';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EditTarget } from './edit/target.js';
+import { readableMeasureScale } from './project-measure-scales.js';
 import { liveEntityConforms } from './resolve-relations.js';
 import { bodyThickness, layeredKind, resizeLayeredInStore, resizeStep } from './type-layer-thickness.js';
 import { typeLayerScopeInStore } from './type-layer-inheritance.js';
@@ -70,7 +72,7 @@ export function previewTypeLayerImpact(target: Pick<EditTarget, 'dataStore' | 'v
       joined: outcome.remesh.filter(id => !planned.has(id) && is(id, 'IfcWall')),
       openings: outcome.remesh.filter(id => is(id, 'IfcOpeningElement')),
       rooms: outcome.remesh.filter(id => is(id, 'IfcSpace'))
-        .map(id => ({ id, netFloorArea: { before: netFloorArea(target.view, id), after: netFloorArea(view, id) } })),
+        .map(id => ({ id, netFloorArea: { before: netFloorArea(dataStore, target.view, id), after: netFloorArea(dataStore, view, id) } })),
       notices: outcome.notices,
       remesh: outcome.remesh,
     };
@@ -79,8 +81,11 @@ export function previewTypeLayerImpact(target: Pick<EditTarget, 'dataStore' | 'v
   return prepared.result;
 }
 
-function netFloorArea(view: MutablePropertyView, spaceId: number): number | null {
-  const value = view.getQuantitiesForEntity(spaceId).find(set => set.name === 'Qto_SpaceBaseQuantities')
-    ?.quantities.find(q => q.name === 'NetFloorArea')?.value;
-  return typeof value === 'number' ? value : null;
+/** In m²; null without the quantity, or when its unit cannot be read. */
+function netFloorArea(store: IfcDataStore, view: MutablePropertyView, spaceId: number): number | null {
+  const quantity = view.getQuantitiesForEntity(spaceId).find(set => set.name === 'Qto_SpaceBaseQuantities')
+    ?.quantities.find(q => q.name === 'NetFloorArea');
+  if (typeof quantity?.value !== 'number' || quantity.explicitUnitUnresolved) return null;
+  const scale = quantity.explicitUnitSiScale ?? readableMeasureScale(store, 'IfcAreaMeasure');
+  return scale === null ? null : quantity.value * scale;
 }

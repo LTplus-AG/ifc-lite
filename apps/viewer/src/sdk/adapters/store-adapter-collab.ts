@@ -4,8 +4,9 @@
 
 import { stepString } from '@ifc-lite/data';
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
-import type { StoreEditor } from '@ifc-lite/mutations';
+import { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { EntityRef } from '@ifc-lite/sdk';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from '@/lib/collab/schema-attribute-names.js';
 import {
   encodeRoomAttributeValue,
@@ -15,7 +16,10 @@ import {
   type ReferenceTraversalBudget,
 } from '@/lib/collab/entity-reference-wire.js';
 import { entityForPath, pathForEntity, pathForGuid, unregisterEntityPath } from '@/lib/collab/entity-paths.js';
-import { getMutationViewForModel } from './mutation-view.js';
+import { rememberRoomAttributes } from '@/lib/collab/room-attribute-restore.js';
+import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
+import { treeBefore } from '@/lib/collab/tree-relations.js';
+import { getMutationViewForModel, normalizeMutationModelId } from './mutation-view.js';
 import type { StoreApi } from './types.js';
 
 // Bounds for what an edit pulls in from the file. Records of the session are not counted: they are all to be
@@ -111,6 +115,9 @@ function hasAllItRefersTo(value: unknown, resolvePath: (expressId: number) => st
   return true;
 }
 
+/** Shell registration failed (collaboration not ready yet), distinct from an explicit attribute or move refusal. */
+class RoomShellUnavailableError extends Error {}
+
 /** Materialize every unregistered reference before an outbound store mutation is published. */
 export function ensureSourceRoomEntities(
   store: StoreApi,
@@ -125,6 +132,8 @@ export function ensureSourceRoomEntities(
   },
   /** Creation metadata shares the graph's transaction and shell rollback. */
   afterPublish?: () => void,
+  /** Called when publication fails for a reason other than an unavailable shell. */
+  onRefusal?: (error: unknown) => void,
 ): boolean {
   const pending = Array.from(roots), further: number[] = [];
   const visited = new Set<number>();
@@ -208,7 +217,7 @@ export function ensureSourceRoomEntities(
       for (const entry of entries) {
         store.getState().mirrorEntityCreate(modelId, entry.expressId, entry.type, entry.roomKey, null, {}, entry.sourceExpressId);
         if (pathForEntity(dataStore, entry.expressId) !== candidates.get(entry.expressId)) {
-          throw new Error('A room entity shell was not registered');
+          throw new RoomShellUnavailableError('A room entity shell was not registered');
         }
         registered.push(entry.expressId);
       }
@@ -230,10 +239,78 @@ export function ensureSourceRoomEntities(
         store.getState().mirrorEntityRemove(modelId, expressId);
         unregisterEntityPath(dataStore, expressId);
       }
+      if (!(error instanceof RoomShellUnavailableError)) onRefusal?.(error);
       console.error('[collab] room graph publication refused', error);
       return false;
     }
   };
   const session = store.getState().collabSession;
   return noteSentTogether(() => session ? session.transact(publish) : publish(), (published) => published);
+}
+
+/**
+ * Write a positional attribute in a shared room, keeping the local overlay, the room record and any moved tree edges
+ * together: if publishing the attribute or moving the edges is refused, all three stay as they were.
+ */
+export function setSharedPositionalAttribute(
+  store: StoreApi,
+  ref: EntityRef,
+  index: number,
+  value: Parameters<StoreEditor['setPositionalAttribute']>[2],
+  editor: StoreEditor,
+  dataStore: IfcDataStore,
+  type: string | undefined,
+  name: string | undefined,
+): void {
+  const mayRefer = type ? (referenceAttributeSlotsForStore(dataStore, type)[index] ?? false) : false;
+  const view = editor.getMutationView();
+  const tree = treeBefore(dataStore, view, [ref.expressId]);
+  const wasMaterialized = pathForEntity(dataStore, ref.expressId) !== null;
+  const referenced = referencedExpressIds(value, mayRefer);
+  referenced.add(ref.expressId);
+  const prepared = view.prepareAtomic((draft) => {
+    new StoreEditor(dataStore, draft).setPositionalAttribute(ref.expressId, index, value);
+  }, 'edit');
+  prepared.commit();
+  let refusal: unknown;
+  let published: boolean;
+  try {
+    published = ensureSourceRoomEntities(
+      store, ref.modelId, editor, referenced, dataStore,
+      { expressId: ref.expressId, index, value },
+      () => {
+        if (!name) return;
+        const state = store.getState();
+        const putBack = wasMaterialized ? rememberRoomAttributes(state.collabSession, dataStore, ref.expressId) : null;
+        let takeBackMoves = () => {};
+        try {
+          if (wasMaterialized) {
+            const ok = state.mirrorAttributeEdit(
+              ref.modelId,
+              ref.expressId,
+              `bsi::ifc::prop::${name}`,
+              encodeRoomAttributeValue(dataStore, value ?? null, mayRefer),
+            );
+            if (ok === false) {
+              throw new Error(`bim.store.setPositionalAttribute: the edit on #${ref.expressId}.${name} could not be published to the room`);
+            }
+          }
+          takeBackMoves = mirrorTreeMoves(state, normalizeMutationModelId(state, ref.modelId), dataStore, view, tree);
+        } catch (error) {
+          try { takeBackMoves(); }
+          catch (restoreError) { console.error('could not take back where the moved elements belong', restoreError); }
+          putBack?.();
+          throw error;
+        }
+      },
+      (error) => { refusal = error; },
+    );
+  } catch (error) {
+    prepared.rollback();
+    throw error;
+  }
+  if (!published && refusal !== undefined) {
+    prepared.rollback();
+    throw refusal;
+  }
 }

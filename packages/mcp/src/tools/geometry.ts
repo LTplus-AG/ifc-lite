@@ -14,7 +14,7 @@
  */
 
 import { EntityNode } from '@ifc-lite/query';
-import { extractProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { extractProjectUnits, projectUnitSiScale, type IfcDataStore } from '@ifc-lite/parser';
 import type { Tool } from './types.js';
 import { okResult, resolveModel, resolveGlobalIds } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
@@ -36,7 +36,9 @@ function unitSymbol(store: IfcDataStore, unitType: string, fallback: string): st
     units = extractProjectUnits(store.source, store.entityIndex);
     projectUnitsCache.set(store, units);
   }
-  return units.resolvedForUnitType(unitType)?.symbol ?? (units.isUnreadable(unitType) ? null : fallback);
+  // An omitted area or volume inherits the length scale, which may be unreadable (#15057).
+  if (Number.isNaN(projectUnitSiScale(units, unitType))) return null;
+  return units.resolvedForUnitType(unitType)?.symbol ?? fallback;
 }
 
 const UNIT_NOT_KNOWN = '(in a unit that the file declares but that cannot be read)';

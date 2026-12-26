@@ -123,7 +123,11 @@ export function commitModelChanges(
   const chosen = fresh.rows.filter((row) => approved.has(row.index) && row.status === 'ready');
   if (chosen.length === 0) return { ok: false, reason: 'nothing-approved' };
   const byModel = new Map<string, PreviewRow[]>();
-  for (const row of chosen) byModel.set(row.modelId!, [...(byModel.get(row.modelId!) ?? []), row]);
+  for (const row of chosen) {
+    const rows = byModel.get(row.modelId!);
+    if (rows) rows.push(row);
+    else byModel.set(row.modelId!, [row]);
+  }
 
   const batches: ModelChangeReceipt['batches'] = [];
   for (const [modelId, rows] of byModel) {
@@ -131,7 +135,10 @@ export function commitModelChanges(
       id: 'assistant.modelChanges', labelKey: 'modelChanges.commandLabel', hud: {}, snap: 'modeling',
       init: () => null, pointerMove: (g) => g, pointerDown: (g) => g,
       commit: (_g, tx) => {
-        for (const row of rows) write(tx.store, modelId, row.expressId!, row.change);
+        modelEditTarget(tx.store, modelId); // registers a first view, which updates the store, before edits are held
+        tx.store.editTogether(() => {
+          for (const row of rows) write(tx.store, modelId, row.expressId!, row.change);
+        });
         return { created: [], deleted: [], remesh: [] };
       },
     };
@@ -150,7 +157,8 @@ export function commitModelChanges(
     field: changeField(row.change), before: row.current ?? null,
     after: row.change.op === 'property.delete' ? null : row.change.value,
   }));
-  const skipped = fresh.rows.filter((row) => !chosen.includes(row))
+  const written = new Set(chosen);
+  const skipped = fresh.rows.filter((row) => !written.has(row))
     .map((row) => ({ index: row.index, status: row.status === 'ready' ? 'not-approved' as const : row.status }));
   return { ok: true, receipt: { version: 1, id: crypto.randomUUID(), title: preview.batch.title, digest: preview.digest,
     createdAt: new Date().toISOString(), origin, batches, applied, skipped, status: 'applied' } };

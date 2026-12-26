@@ -188,7 +188,7 @@ Both percentages use IFC Lite's shared rounding policy: partial results stay bet
 
 ### Custom Data Sources
 
-If your IFC data does not come from `@ifc-lite/parser`, implement the `IFCDataAccessor` interface yourself. It requires `getAllEntityIds`, `getEntitiesByType`, `getEntityType`, `getEntityName`, `getGlobalId`, `getDescription`, `getObjectType`, `getPropertyValue`, `getPropertySets`, `getClassifications`, `getMaterials`, `getParent`, and `getAttribute`, plus optional methods (`getAncestors`, `getAttributeNames`, `getAttributeXsdTypes`, `getPredefinedTypeRaw`, `getSchemaVersion`, `getTypeEntityType`) that improve spec fidelity when provided.
+If your IFC data does not come from `@ifc-lite/parser`, implement the `IFCDataAccessor` interface yourself. It requires `getAllEntityIds`, `getEntitiesByType`, `getEntityType`, `getEntityName`, `getGlobalId`, `getDescription`, `getObjectType`, `getPropertyValue`, `getPropertySets`, `getClassifications`, `getMaterials`, `getParent`, and `getAttribute`, plus optional methods (`getAncestors`, `getAttributeNames`, `getAttributeXsdTypes`, `getPredefinedTypeRaw`, `getSchemaVersion`, `getTypeEntityType`, `getEntitiesWithProperties`, `getEntitiesWithClassifications`, `getEntitiesWithMaterials`, `getEntitiesWithPartOf`) that improve spec fidelity and applicability narrowing when provided.
 
 ## Facet Types
 

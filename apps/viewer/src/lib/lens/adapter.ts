@@ -34,6 +34,7 @@ import {
 } from '@ifc-lite/rules';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { FederatedModel } from '@/store/types';
+import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { computeMaxExpressId, effectiveRows, resolveGlobalId, type ModelEntry, type ModelRef } from './adapter-entities.js';
 import { effectiveGroupIds, effectiveGroupRecord, effectiveGroups, type EffectiveGroups } from './adapter-groups.js';
 
@@ -48,10 +49,10 @@ function resolveTypePropertySets(
   const typeIds = store.relationships.getRelated(expressId, RelationshipType.DefinesByType, 'inverse');
   if (typeIds.length === 0) return [];
   const typeId = typeIds[0];
-  const base = (store.source && store.source.length > 0
+  const base = store.source && store.source.length > 0
     ? extractTypePropertiesOnDemand(store, expressId)?.properties ?? []
-    : (store.properties?.getForEntity?.(typeId) ?? [])) as Parameters<typeof typePropertySetsFor>[0];
-  return typePropertySetsFor(base, typeId, mutationView) as PropertySetInfo[];
+    : store.properties?.getForEntity?.(typeId) ?? [];
+  return typePropertySetsFor(base, typeId, mutationView);
 }
 
 /**
@@ -98,6 +99,17 @@ export function createLensDataProvider(
   }
 
   const groupOverlays = new Map<string, EffectiveGroups | null>();
+  const namedSets = new Map<ModelEntry, ReturnType<typeof createNamedSourceSetReader>>();
+  let readingRow = false;
+  const namedSetsOf = (entry: ModelEntry, id: number) => {
+    // Even an unedited view uses the live readers, with their own definition
+    // sources and read limits.
+    if (entry.mutationView) return undefined;
+    if (!namedSets.has(entry)) namedSets.set(entry, createNamedSourceSetReader(entry.ifcDataStore));
+    const named = namedSets.get(entry);
+    if (readingRow && current?.entry === entry && current.expressId === id) named?.forElement(id);
+    return named;
+  };
 
   // Lens evaluation reads several fields inside forEachEntity's callback.
   // Carry that exact model-local ref through the callback so a million-row
@@ -136,7 +148,13 @@ export function createLensDataProvider(
             current.entry = entry;
             current.expressId = expressId;
           }
-          callback(globalId, entry.id);
+          readingRow = true;
+          try {
+            callback(globalId, entry.id);
+          } finally {
+            readingRow = false;
+            namedSets.get(entry)?.forElement();
+          }
         }
       }
     },
@@ -172,7 +190,9 @@ export function createLensDataProvider(
       // Mutation-aware (#5207) via filter-evaluate-mutations.ts's
       // ownPropertySetsFor, which handles both extraction modes internally.
       if (mutationView || (store.onDemandPropertyMap && store.source?.length > 0)) {
-        const own = findValue(ownPropertySetsFor(store, id, mutationView) as PropertySetInfo[]);
+        const named = namedSetsOf(resolved.entry, id);
+        const own = findValue(named?.propertySets?.(id, propertySetName)
+          ?? ownPropertySetsFor(store, id, mutationView));
         if (own !== undefined) return own;
         // Type-inherited (Pset_*Common is typically on IfcSpaceType/IfcWallType).
         return findValue(resolveTypePropertySets(store, id, mutationView));
@@ -192,13 +212,13 @@ export function createLensDataProvider(
       // exists. Mutation-aware (#5207) via ownPropertySetsFor. Instance
       // properties win per PROPERTY, not per set (#1913).
       if (mutationView || (store.onDemandPropertyMap && store.source?.length > 0)) {
-        const instancePsets = ownPropertySetsFor(store, id, mutationView) as PropertySetInfo[];
-        return mergeInheritedPropertySets(instancePsets, resolveTypePropertySets(store, id, mutationView));
+        const instancePsets = ownPropertySetsFor(store, id, mutationView);
+        return mergeInheritedPropertySets<PropertySetInfo>(instancePsets, resolveTypePropertySets(store, id, mutationView));
       }
 
       const psets = store.properties?.getForEntity?.(id);
       if (!psets) return [];
-      return psets as PropertySetInfo[];
+      return psets;
     },
 
     getEntityAttribute(globalId: number, attrName: string): string | undefined {
@@ -272,7 +292,7 @@ export function createLensDataProvider(
       // Mutation-aware occurrence read (#5207). Type-inherited quantities
       // stay base-only below: search's own qtysFor has no type-quantity
       // overlay to mirror, so this doesn't out-run that model.
-      const own = findIn(quantitySetsFor(store, id, mutationView));
+      const own = findIn(namedSetsOf(resolved.entry, id)?.quantitySets?.(id, qsetName) ?? quantitySetsFor(store, id, mutationView));
       if (own !== undefined) return own;
 
       // Type-inherited qsets (Qto_*BaseQuantities is sometimes attached to
@@ -305,19 +325,19 @@ export function createLensDataProvider(
 
       // Occurrence qsets, mutation-aware (#5207); merged with type-inherited
       // qsets, base-only (see getQuantityValue), occurrence wins per QUANTITY.
-      const instanceQsets = quantitySetsFor(store, id, mutationView) as ReadonlyArray<{ name: string; quantities: ReadonlyArray<{ name: string }> }>;
+      const instanceQsets = quantitySetsFor(store, id, mutationView);
       let typeQsets: ReadonlyArray<{ name: string; quantities: ReadonlyArray<{ name: string }> }> = [];
       if (store.onDemandQuantityMap && store.source?.length > 0) {
         const typeQtys = extractTypeQuantitiesOnDemand(store, id);
-        typeQsets = (typeQtys?.quantities ?? []) as typeof typeQsets;
+        typeQsets = typeQtys?.quantities ?? [];
       } else {
         const typeIds = store.relationships?.getRelated(id, RelationshipType.DefinesByType, 'inverse') ?? [];
         const typeId = typeIds[0];
         typeQsets = typeId !== undefined
-          ? (store.quantities?.getForEntity?.(typeId) ?? []) as typeof typeQsets
+          ? store.quantities?.getForEntity?.(typeId) ?? []
           : [];
       }
-      return mergeInheritedQuantitySets(instanceQsets, typeQsets);
+      return mergeInheritedQuantitySets<typeof typeQsets[number]>(instanceQsets, typeQsets);
     },
 
     getMaterialName(globalId: number): string | undefined {

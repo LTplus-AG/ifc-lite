@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "Treating a cell as void only where every opening overlaps keeps the two outer strips of a through-cut solid (#13373).",
+  "key": "rust/geometry/src/rect_fast/cells.rs",
+  "mutation": "tests/evidence/cleanup-p01-cells/opening-union.oracle.patch",
+  "test": "rust/geometry/src/rect_fast_tests.rs"
+}

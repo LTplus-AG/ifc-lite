@@ -32,17 +32,10 @@ import { UnitWarnings } from './merged-unit-verdict.js';
 import { MergedGuids } from './merged-content-guids.js';
 import { fileSchemaIdentifier, validateStepTargetSchema, yieldForPaint } from '@ifc-lite/data';
 import { parseStepAttributeToken } from './merged-spatial-unify.js';
-import {
-  buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, renderMergedEntity,
-} from './merged-entity-render.js';
-import {
-  applyContainerDrops, buildMergeSetup, claimModelParents, planMergedContainerDrops,
-  planMergedModel, resolveModelMode,
-} from './merged-model-plan.js';
-import type {
-  MergeBlobExportResult, MergeExportOptions, MergeExportResult,
-  MergeModelInput, MergeStoreAccess, ModelVisibility,
-} from './merged-exporter-types.js';
+import { buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, renderMergedEntity } from './merged-entity-render.js';
+import { applyContainerDrops, buildMergeSetup, claimModelParents, planMergedContainerDrops, planMergedModel, resolveModelMode } from './merged-model-plan.js';
+import type { MergeBlobExportResult, MergeExportOptions, MergeExportResult, MergeModelInput, MergeStoreAccess, ModelVisibility } from './merged-exporter-types.js';
+import { assertStepRecordsAvailable } from './step-tabular-refusal.js';
 
 export type {
   ExportProgress, MergeBlobExportResult, MergeExportOptions, MergeExportResult, MergeModelInput,
@@ -77,6 +70,7 @@ export class MergedExporter {
 
   private resolveTargetSchema(options: MergeExportOptions): { schema: IfcSchemaVersion; token: string; options: MergeExportOptions } {
     const explicit = validateStepTargetSchema(options.schema);
+    for (const model of this.models) assertStepRecordsAvailable(model.dataStore, model.name);
     if (explicit) {
       return {
         schema: explicit.family,
@@ -368,7 +362,7 @@ export class MergedExporter {
     const { roots, hiddenProductIds, excludedHostedFeatureIds } = getVisibleEntityIds(model.dataStore, hiddenIds, isolatedIds);
     const included = collectReferencedEntityIds(roots, source, completeIndex, hiddenProductIds);
     // @raw-entity-enumeration-ok style rescue for included geometry reads the materialized merge input after overlay baking
-    collectStyleEntities(included, source, { byId: completeIndex, byType: model.dataStore.entityIndex.byType }, hiddenProductIds);
+    collectStyleEntities(included, source, { byId: completeIndex, byType: model.dataStore.entityIndex.byType }, hiddenProductIds, model.dataStore.schemaVersion);
     // @raw-entity-enumeration-ok IFCMAPCONVERSION/IFCPROJECTEDCRS rescue reads the materialized merge input after overlay baking
     collectGeoreferencingEntities(included, source, { byId: completeIndex, byType: model.dataStore.entityIndex.byType }, hiddenProductIds);
     return { included, hiddenProductIds, selectedIds: isolatedIds, excludedHostedFeatureIds };

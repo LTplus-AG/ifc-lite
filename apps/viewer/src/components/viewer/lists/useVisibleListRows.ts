@@ -18,7 +18,7 @@ import { useViewerStore } from '@/store';
 import { getVisibleBasketEntityRefsFromStore } from '@/store/basketVisibleSet';
 import { ownsCurrentIsolation } from '@/lib/visibility/ownership';
 import { instancedPassDrawn } from '@/lib/visibility/visible-bounds';
-import { useInstancedSceneRevision } from '@/hooks/useSceneTriangleCounts';
+import { useInstancedMembershipRevision } from '@/hooks/useSceneTriangleCounts';
 
 export function useVisibleListRows(rows: ListRow[], filterByVisibility: boolean): ListRow[] {
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
@@ -29,7 +29,7 @@ export function useVisibleListRows(rows: ListRow[], filterByVisibility: boolean)
   const typeVisibility = useViewerStore((s) => s.typeVisibility);
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
   const instancedDrawn = useViewerStore(instancedPassDrawn);
-  const instancedRevision = useInstancedSceneRevision(filterByVisibility && instancedDrawn);
+  const instancedRevision = useInstancedMembershipRevision(filterByVisibility && instancedDrawn);
   const models = useViewerStore((s) => s.models);
   const activeBasketViewId = useViewerStore((s) => s.activeBasketViewId);
   const geometryResult = useViewerStore((s) => s.geometryResult);

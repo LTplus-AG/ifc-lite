@@ -31,6 +31,7 @@ import {
 import { CONTEXT_VISUAL_STYLES, type ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { applySiteContextVisualStyle } from '@/lib/site-context/apply-lookdev-style';
 import { shownIssue } from '@/lib/site-context/shown-issue';
+import { IssueList } from './IssueList';
 import { LabeledChoice } from './LabeledChoice';
 import { WorldContextToggle } from './WorldContextToggle';
 
@@ -194,14 +195,8 @@ export function SwissLayersPanel({
                 )}
               </div>
               {failure && <p role="alert" className="text-2xs text-error break-words">{failure}</p>}
-              {result?.status !== 'error' && result?.issues.length ? (
-                <details className="text-2xs text-muted-foreground break-words">
-                  <summary>{t('siteContext.card.issues')} ({result.issues.length})</summary>
-                  {[...new Set(result.issues.map((issue) => shownIssue(issue, t)))]
-                    .slice(0, 10)
-                    .map((message) => <p key={message}>{message}</p>)}
-                </details>
-              ) : null}
+              {/* The first issue of a failed layer is its alert. */}
+              <IssueList summary={t('siteContext.card.issues')} messages={result?.issues.map((issue) => shownIssue(issue, t)).filter((message) => message !== failureOf(kind)) ?? []} />
               {credits?.length ? (
                 <details className="text-2xs text-muted-foreground break-words">
                   <summary>{t('siteContext.card.attribution')}</summary>

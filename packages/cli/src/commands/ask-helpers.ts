@@ -6,7 +6,7 @@
  * Shared recipe types and property/quantity helpers for `ifc-lite ask`.
  */
 
-import { filterBuildingElements } from '@ifc-lite/sdk/headless';
+import { filterBuildingElements } from '@ifc-lite/sdk/headless/read';
 import { firstNonBlank } from '../output.js';
 import type { CliAskBim, CliAskEntity, CliAskStore, CliEntityRef } from './cli-bim-types.js';
 

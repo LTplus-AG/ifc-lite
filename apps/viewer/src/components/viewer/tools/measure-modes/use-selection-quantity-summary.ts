@@ -14,12 +14,13 @@ import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { pickElementQuantities, rollupQuantities, rollupGeometryVolumes, rollupMeshArea, MEASURABLE_QUANTITY_TYPES, type PickedQuantity } from './quantities';
 import { collectMeshAreas, type MeshAreaEntry } from './mesh-area';
 import {
-  planStoredMeshAreaTargets,
+  createStoredMeshAreaPlan,
   resolveSelectionMeshAreas,
   storedMeshAreasRevision,
   subscribeStoredMeshAreaPlan,
   type StoredAreaModel,
 } from './stored-mesh-areas';
+import { opfsAnalysisBackingVersion } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { MeshData } from '@ifc-lite/geometry';
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
@@ -104,19 +105,19 @@ export function useSelectionQuantitySummary() {
   ), [models.size, ifcDataStore, geometryResult]);
 
   // Identify reopened models whose OPFS flat meshes are needed for the current
-  // selection and not yet cached on their store. Reads start only when React
-  // commits the subscription below, keeping render pure.
-  const storedAreaPlan = useMemo(() => ({
-    request: {},
-    targets: planStoredMeshAreaTargets({
-      refs,
-      models,
-      legacyModel,
-      residentByModel: residentAreasByModel,
-      mutationViews,
-    }),
+  // selection. Keyed by `backingVersion` so replacing any backing re-plans
+  // selected owners (even when previous targets were empty) and mints a fresh
+  // monotonic run id. Reads start only on commit, keeping render pure.
+  const backingVersion = opfsAnalysisBackingVersion();
+  const storedAreaPlan = useMemo(() => createStoredMeshAreaPlan({
+    refs,
+    models,
+    legacyModel,
+    residentByModel: residentAreasByModel,
+    mutationViews,
+  }, backingVersion),
   // eslint-disable-next-line react-hooks/exhaustive-deps -- mutationViews is edited in place; mutationVersion signals deletions/restores.
-  }), [refs, models, legacyModel, residentAreasByModel, mutationViews, mutationVersion]);
+  [refs, models, legacyModel, residentAreasByModel, mutationViews, mutationVersion, backingVersion]);
 
   const subscribeStoredAreas = useCallback(
     (onStoreChange: () => void) => subscribeStoredMeshAreaPlan(storedAreaPlan, onStoreChange),
@@ -196,7 +197,7 @@ export function useSelectionQuantitySummary() {
       residentByModel: residentAreasByModel,
       meshAreasByModel,
       mutationViews,
-      request: storedAreaPlan.request,
+      plan: storedAreaPlan,
     });
 
     const unitsCache = new Map<string, ProjectUnits>();

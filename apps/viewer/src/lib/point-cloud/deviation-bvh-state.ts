@@ -85,11 +85,26 @@ export interface ActiveDeviationBvh {
   readonly pendingBeforeToken: number;
   readonly placement: ReturnType<typeof placementSnapshot>;
   readonly geometryContentVersion: number;
+  readonly dispatchSeq: number;
   revision: number;
 }
 
 /** The exact model-set, edit, placement and geometry state each renderer's live BVH was built from. */
 export const activeDeviationBvh = new WeakMap<object, ActiveDeviationBvh>();
+
+/** Monotonic dispatch sequence per renderer: raised before every GPU dispatch that mutates BVH/deviation buffers. */
+const latestDispatchSeq = new WeakMap<object, number>();
+let nextDispatchSeq = 1;
+
+export function claimDeviationDispatchSeq(renderer: object): number {
+  const seq = nextDispatchSeq++;
+  latestDispatchSeq.set(renderer, seq);
+  return seq;
+}
+
+export function isLatestDeviationDispatch(renderer: object, seq: number): boolean {
+  return latestDispatchSeq.get(renderer) === seq;
+}
 
 /**
  * Capture every loaded model with geometry — hidden ones included, matching
@@ -163,8 +178,9 @@ export function assertBvhModelsCurrent(
   }
 }
 
-export function activeBvhMatchesState(active: ActiveDeviationBvh, state: ViewerState): boolean {
-  return state.pointCloudDeviationComputed
+export function activeBvhMatchesState(renderer: object, active: ActiveDeviationBvh, state: ViewerState): boolean {
+  return isLatestDeviationDispatch(renderer, active.dispatchSeq)
+    && state.pointCloudDeviationComputed
     && state.pointCloudDeviationRevision === active.revision
     && state.geometryContentVersion === active.geometryContentVersion
     && bvhModelsCurrent(active.modelsSnapshot, active.pendingBeforeToken, state)
@@ -208,7 +224,7 @@ function filterDeletedSharedTriangles(
 export function collectDeviationMeshes(state: ViewerState, context: ReleasedExportContext): MeshData[] {
   const meshes: MeshData[] = [];
   for (const owner of deviationOwners(state)) {
-    const storedModel = owner.model ? keepsFlatMeshesStored(owner.model) : false;
+    const storedModel = keepsFlatMeshesStored(owner);
     if (owner.model && owner.geometryResult.meshes.length === 0 && !storedModel && (owner.maxExpressId ?? 0) === 0) continue;
     const range = owner.model ? instancedModelRangeOf(owner.id, state.models) : null;
     const complete = withInstancedMeshes(owner.geometryResult, range, context);

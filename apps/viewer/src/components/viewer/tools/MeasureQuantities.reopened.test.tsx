@@ -656,14 +656,14 @@ it('#14770 reopened secondary owner of a colour-merged flat mesh keeps its flat 
   assert.equal(latest?.summary?.meshArea.total, 10, 'Wall 4 gets its 10 m² flat triangles from colour-merged mesh');
   cleanup();
 
-  // Even on a pre-existing OPFS cache whose flatEvidence omitted secondary owner #4, cached stored areas still resolve #4.
+  // Even on an older/incomplete OPFS cache without sharedFlatOwners, selecting mixed Wall 4 FIRST still resolves its 10 m² flat area.
   await firstOpening();
   await reopen();
   const storedModel = useViewerStore.getState().models.get(MODEL)!;
   const origBacking = getOpfsAnalysisBacking(storedModel.ifcDataStore!)!;
   let legacyReads = 0;
   setOpfsAnalysisBacking(storedModel.ifcDataStore!, {
-    ...origBacking,
+    coordinateInfo: origBacking.coordinateInfo,
     flatEvidence: [{ expressId: 1 }, { expressId: 5 }],
     readMeshes: async () => {
       legacyReads += 1;
@@ -671,15 +671,47 @@ it('#14770 reopened secondary owner of a colour-merged flat mesh keeps its flat 
     },
   });
 
-  select({ modelId: MODEL, expressId: 1 });
+  select({ modelId: MODEL, expressId: 4 });
   render(<Probe />);
-  await waitFor(() => latest?.summary?.meshArea.total === 6, 'primary owner loads legacy backing', 1000);
+  await waitFor(() => latest?.summary?.meshArea.withMesh === 1, 'mixed Wall 4 selected FIRST on older incomplete backing resolves flat area', 1000);
   assert.equal(legacyReads, 1);
+  assert.equal(latest?.summary?.meshArea.total, 10);
+  cleanup();
+
+  // Selecting Wall 4 under a complete backing with empty targets (0 reads), then replacing with a backing that lists Wall 4, re-plans and loads it.
+  await firstOpening();
+  await reopen();
+  const storeEmpty = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const origEmpty = getOpfsAnalysisBacking(storeEmpty)!;
+  let emptyReads = 0;
+  setOpfsAnalysisBacking(storeEmpty, {
+    coordinateInfo: origEmpty.coordinateInfo,
+    flatEvidence: [],
+    sharedFlatOwners: [],
+    readMeshes: async () => {
+      emptyReads += 1;
+      return [];
+    },
+  });
 
   select({ modelId: MODEL, expressId: 4 });
-  assert.equal(latest?.summary?.meshArea.withMesh, 1, 'cached stored area resolves secondary owner with instanced part');
-  assert.equal(latest?.summary?.meshArea.total, 10);
-  assert.equal(legacyReads, 1);
+  render(<Probe />);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(emptyReads, 0, 'empty complete backing has empty targets and triggers 0 reads');
+  assert.equal(latest?.summary?.meshArea.withMesh, 0);
+
+  let replacedReads = 0;
+  setOpfsAnalysisBacking(storeEmpty, {
+    coordinateInfo: origEmpty.coordinateInfo,
+    flatEvidence: [{ expressId: 1 }, { expressId: 5 }],
+    sharedFlatOwners: [4],
+    readMeshes: async () => {
+      replacedReads += 1;
+      return [colourMergedMesh(wall(1, 0, [1, 0, 0, 1]), wideWall(4)), wall(5, 20, [1, 0, 0, 1])];
+    },
+  });
+  await waitFor(() => latest?.summary?.meshArea.total === 10, 'replacing empty backing re-plans selected Wall 4 and loads 10 m²', 1000);
+  assert.equal(replacedReads, 1);
 });
 
 it('#14770 replacing the OPFS analysis backing while selection stays fixed loads the new backing automatically', async () => {
@@ -732,4 +764,114 @@ it('#14770 replacing the OPFS analysis backing while selection stays fixed loads
   });
   await waitFor(() => latest?.summary?.meshArea.total === 6, 'post-cache backing swap refreshes fixed selection', 1000);
   assert.equal(readsC, 1, 'post-cache replacement backing C was read once');
+});
+
+it('#14770 multi-model and delayed-order backing swaps publish only the newest plan run across success and failure', async () => {
+  // 1. Select house + annex; annex succeeds while house A waits; replace house A with failing B (same selection);
+  //    after B reports unreadable, late house A resolve must NOT overwrite B's error with an empty error map.
+  await firstOpening();
+  await reopen();
+  addStoredModel('annex', [wall(1, 30, [1, 0, 0, 1])]);
+  const houseStore = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const origHouse = getOpfsAnalysisBacking(houseStore)!;
+  let resolveHouseA!: (meshes: MeshData[]) => void;
+  let houseReadsA = 0;
+  setOpfsAnalysisBacking(houseStore, {
+    ...origHouse,
+    readMeshes: () => {
+      houseReadsA += 1;
+      return new Promise<MeshData[]>((resolve) => { resolveHouseA = resolve; });
+    },
+  });
+
+  select({ modelId: MODEL, expressId: 1 }, { modelId: 'annex', expressId: 1 });
+  const root = render(<Probe />);
+  await waitFor(() => houseReadsA === 1 && latest?.summary?.meshArea.withMesh === 1, 'annex resolved while house A waits', 1500);
+
+  let houseReadsB = 0;
+  setOpfsAnalysisBacking(houseStore, {
+    ...origHouse,
+    readMeshes: async () => {
+      houseReadsB += 1;
+      throw new Error('house backing B unreadable');
+    },
+  });
+  await waitFor(
+    () => !root.querySelector('[data-status="running"]') && /“house” could not be read/.test(root.textContent ?? ''),
+    'house backing B reports unreadable alongside annex',
+    1500,
+  );
+  assert.equal(houseReadsB, 1);
+
+  // Late A resolves now: the old Promise.all (which also included annex) must NOT overwrite B's error.
+  await act(async () => {
+    resolveHouseA([wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  });
+  assert.match(root.textContent ?? '', /“house” could not be read/, 'late house A did not wipe house B unreadable error');
+  assert.equal(latest?.summary?.meshArea.withMesh, 1, 'only annex has mesh area while house B is unreadable');
+  assert.equal(latest?.summary?.meshArea.total, 6);
+  cleanup();
+
+  // 2. Two selections + two pending backings settling out of order (A resolves before B, then failing -> succeeding on fixed selection).
+  await firstOpening();
+  await reopen();
+  const store2 = useViewerStore.getState().models.get(MODEL)!.ifcDataStore!;
+  const orig2 = getOpfsAnalysisBacking(store2)!;
+  let resolveA2!: (meshes: MeshData[]) => void;
+  let resolveB2!: (meshes: MeshData[]) => void;
+  let readsA2 = 0;
+  let readsB2 = 0;
+  setOpfsAnalysisBacking(store2, {
+    ...orig2,
+    readMeshes: () => {
+      readsA2 += 1;
+      return new Promise<MeshData[]>((resolve) => { resolveA2 = resolve; });
+    },
+  });
+
+  select({ modelId: MODEL, expressId: 1 });
+  const root2 = render(<Probe />);
+  await waitFor(() => readsA2 === 1, 'backing A2 started on Wall 1', 1500);
+
+  setOpfsAnalysisBacking(store2, {
+    ...orig2,
+    readMeshes: () => {
+      readsB2 += 1;
+      return new Promise<MeshData[]>((resolve) => { resolveB2 = resolve; });
+    },
+  });
+  select({ modelId: MODEL, expressId: 2 });
+  await waitFor(() => readsB2 === 1, 'backing B2 started on Wall 2', 1500);
+
+  // Old A2 resolves BEFORE B2 settles: must not resolve Wall 2 with stale 6 m² or clear loading.
+  await act(async () => {
+    resolveA2([wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+  assert.equal(latest?.summary?.meshAreaLoading, 1, 'stale A2 did not end loading for newer pending B2');
+  assert.equal(latest?.summary?.meshArea.withMesh, 0);
+
+  await act(async () => {
+    resolveB2([wideWall(1), wideWall(2), wideWall(5)]);
+  });
+  await waitFor(() => latest?.summary?.meshArea.total === 10, 'newer B2 resolves Wall 2 with 10 m²', 1000);
+  assert.equal(readsB2, 1);
+
+  // Failing backing followed by succeeding backing on fixed selection clears the error and publishes 6 m².
+  setOpfsAnalysisBacking(store2, {
+    ...orig2,
+    readMeshes: async () => { throw new Error('temporary backing failure'); },
+  });
+  await waitFor(
+    () => !root2.querySelector('[data-status="running"]') && /“house” could not be read/.test(root2.textContent ?? ''),
+    'failing backing reports unreadable on fixed selection',
+    1000,
+  );
+  setOpfsAnalysisBacking(store2, {
+    ...orig2,
+    readMeshes: async () => [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 20, [1, 0, 0, 1])],
+  });
+  await waitFor(() => latest?.summary?.meshArea.total === 6, 'succeeding backing replaces error on fixed selection', 1000);
+  assert.doesNotMatch(root2.textContent ?? '', /“house” could not be read/);
 });

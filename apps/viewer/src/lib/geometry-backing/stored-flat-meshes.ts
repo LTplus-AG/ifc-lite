@@ -120,11 +120,15 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
  * primary host is deleted.
  */
 export function mergeStoredFlatMeshes(
-  state: SharedMeshState & Pick<ViewerState, 'modelPlacement'>, modelId: string,
+  state: SharedMeshState & Pick<ViewerState, 'modelPlacement'> & Partial<Pick<ViewerState, 'ifcDataStore' | 'geometryResult'>>,
+  modelId: string,
   stored: readonly MeshData[], resident: readonly MeshData[],
   preserveSharedForRenderer = false,
 ): MeshData[] {
-  const model = state.models.get(modelId);
+  const model = state.models.get(modelId)
+    ?? (state.models.size === 0 && modelId === '__legacy__' && state.geometryResult
+      ? { id: '__legacy__', name: '', ifcDataStore: state.ifcDataStore ?? null, geometryResult: state.geometryResult }
+      : undefined);
   if (model && storedShapesDisplaced(state, model)) throw new ModelShapesUnreadableError(model, undefined, 'modelLoad.shapesDisplaced');
   const edited = new Set(resident.map((mesh) => mesh.expressId));
   const edits = state.getMutationView(modelId), modelIndex = modelIndices(state.models).get(modelId);
@@ -212,8 +216,24 @@ export function assertModelShapesComplete(
 /** Whether the model draws, and keeps flat meshes in a stored copy. */
 export const drawsStoredMeshes = (model: FederatedModel): boolean => model.visible !== false && keepsFlatMeshesStored(model);
 
+type StoredOwner = Model & { visible?: boolean };
+
+function storedOwners(state: ViewerState): StoredOwner[] {
+  if (state.models.size > 0) return [...state.models.values()];
+  return state.geometryResult
+    ? [{ id: '__legacy__', name: '', ifcDataStore: state.ifcDataStore, geometryResult: state.geometryResult, visible: true }]
+    : [];
+}
+
+function findStoredOwner(state: ViewerState, modelId: string): StoredOwner | undefined {
+  if (state.models.size > 0) return state.models.get(modelId);
+  return modelId === '__legacy__' && state.geometryResult
+    ? { id: '__legacy__', name: '', ifcDataStore: state.ifcDataStore, geometryResult: state.geometryResult, visible: true }
+    : undefined;
+}
+
 interface BoundModel {
-  model: FederatedModel; backing: OpfsAnalysisBacking | undefined; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo | undefined; place: ReturnType<typeof placementSnapshot>;
+  model: StoredOwner; backing: OpfsAnalysisBacking | undefined; meshes: readonly MeshData[]; count: number; frame: CoordinateInfo | undefined; place: ReturnType<typeof placementSnapshot>;
   /** Undefined when edits do not matter. */
   edits: ShapeEdits | undefined;
 }
@@ -229,11 +249,12 @@ export interface StoredMeshes { readonly bound: StoredBinding; readonly flat: Re
 export function bindStoredModels(modelIds?: Iterable<string>, ignoreEdits = false): StoredBinding | undefined {
   const scope = modelIds && new Set(modelIds);
   const bound = new Map<string, BoundModel>(), state = getViewerState();
-  for (const model of state.models.values()) {
+  for (const model of storedOwners(state)) {
     if ((scope && !scope.has(model.id)) || !keepsFlatMeshesStored(model)) continue;
     const meshes = model.geometryResult?.meshes ?? [];
     const backing = model.ifcDataStore ? getOpfsAnalysisBacking(model.ifcDataStore) : undefined;
-    bound.set(model.id, { model, backing, meshes, count: meshes.length, frame: model.geometryResult?.coordinateInfo, place: placementSnapshot(state, [model.id], false),
+    bound.set(model.id, { model, backing, meshes, count: meshes.length, frame: model.geometryResult?.coordinateInfo,
+      place: placementSnapshot(state, state.models.has(model.id) ? [model.id] : [], false),
       edits: ignoreEdits ? undefined : shapeEdits(state, model.id) });
   }
   return bound.size ? bound : undefined;
@@ -241,7 +262,7 @@ export function bindStoredModels(modelIds?: Iterable<string>, ignoreEdits = fals
 
 /** Refuse when a bound model was closed, loaded again, partly meshed again or edited in a way that can change a shape: the operation holds shapes of both states. */
 function assertStillBound({ model, backing, meshes, count, edits }: BoundModel): void {
-  const state = getViewerState(), now = state.models.get(model.id);
+  const state = getViewerState(), now = findStoredOwner(state, model.id);
   const liveBacking = now?.ifcDataStore ? getOpfsAnalysisBacking(now.ifcDataStore) : undefined;
   if (now?.ifcDataStore !== model.ifcDataStore || liveBacking !== backing || now.geometryResult?.meshes !== meshes || meshes.length !== count
     || (edits && shapesEditedSince(edits, state, model.id))) throw new ModelShapesChangedError(model);
@@ -258,7 +279,7 @@ export function assertBoundInPlace(bound: StoredBinding | undefined, only?: stri
     if (only !== undefined && entry.model.id !== only) continue;
     assertStillBound(entry);
     if (storedShapesDisplaced(state, entry.model)) throw new ModelShapesUnreadableError(entry.model, undefined, 'modelLoad.shapesDisplaced');
-    if (state.models.get(entry.model.id)?.geometryResult?.coordinateInfo !== entry.frame
+    if (findStoredOwner(state, entry.model.id)?.geometryResult?.coordinateInfo !== entry.frame
       || !placementSnapshotIsCurrent(entry.place, state)) throw new ModelShapesChangedError(entry.model);
   }
 }
@@ -287,7 +308,7 @@ export async function readStoredModels(bound: StoredBinding, shouldStop?: () => 
 }
 
 /** Whether an element of the stored copy that was not deleted is missing from `present`. */
-function storedElementAbsent(model: FederatedModel, state: ViewerState, present: ReadonlySet<number>): boolean {
+function storedElementAbsent(model: Model, state: ViewerState, present: ReadonlySet<number>): boolean {
   const backing = model.ifcDataStore && getOpfsAnalysisBacking(model.ifcDataStore);
   if (!backing) return true; // its copy is gone
   const edits = state.getMutationView(model.id);
@@ -305,9 +326,9 @@ function storedElementAbsent(model: FederatedModel, state: ViewerState, present:
 export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMeshes | undefined, modelId?: string): GeometryResult {
   const state = getViewerState();
   for (const entry of stored?.bound.values() ?? []) assertStillBound(entry);
-  if (modelId !== undefined && !state.models.has(modelId) && isSeededSnapshot(geometry)) throw new ModelShapesChangedError({ id: modelId, name: '' });
+  if (modelId !== undefined && !findStoredOwner(state, modelId) && isSeededSnapshot(geometry)) throw new ModelShapesChangedError({ id: modelId, name: '' });
   let { meshes } = geometry;
-  for (const model of state.models.values()) {
+  for (const model of storedOwners(state)) {
     if (modelId === undefined ? model.visible === false : model.id !== modelId) continue;
     if (!keepsFlatMeshesStored(model)) continue;
     const read = stored?.flat.get(model.id);
@@ -328,7 +349,7 @@ export function withStoredFlatMeshes(geometry: GeometryResult, stored: StoredMes
 export function assertStoredModelsWhole(stored: StoredMeshes | undefined, modelId: string | undefined, meshes: readonly MeshData[], flatCount: number): void {
   const state = getViewerState();
   for (const id of stored?.flat.keys() ?? []) {
-    const model = state.models.get(id);
+    const model = findStoredOwner(state, id);
     if (model && (modelId === undefined ? model.visible !== false : id === modelId)) assertModelShapesComplete(state, model, meshes, flatCount, false);
   }
 }

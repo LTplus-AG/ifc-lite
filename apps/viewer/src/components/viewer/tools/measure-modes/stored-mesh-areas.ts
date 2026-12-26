@@ -25,7 +25,10 @@ import { keepsFlatMeshesStored, ModelShapesUnreadableError, readStoredFlatMeshes
 import { storedSceneRead, storedSceneReadFor, storedSceneReadRevision, subscribeStoredSceneRead } from '@/lib/geometry-backing/stored-scene-read';
 import {
   getOpfsAnalysisBacking,
+  hasCompleteOpfsFlatEvidence,
   hasOpfsFlatEntity,
+  hasOpfsSharedFlatOwner,
+  opfsAnalysisBackingVersion,
   subscribeOpfsAnalysisBacking,
   type OpfsAnalysisBacking,
 } from '@/services/opfs-cache/opfs-analysis-backing';
@@ -45,7 +48,8 @@ export interface ResidentModelMeshAreas {
 }
 
 export interface StoredMeshAreaPlan {
-  readonly request: object;
+  readonly runId: number;
+  readonly backingVersion: number;
   readonly targets: ReadonlyMap<string, StoredAreaModel>;
 }
 
@@ -66,9 +70,10 @@ interface PendingRead {
 
 const storedAreasByKey = new WeakMap<object, CachedAreas>();
 const inFlightByKey = new WeakMap<object, PendingRead>();
-const requestErrorsByToken = new WeakMap<object, ReadonlyMap<string, string>>();
+const requestErrorsByPlan = new WeakMap<StoredMeshAreaPlan, ReadonlyMap<string, string>>();
 const listeners = new Set<() => void>();
 let revision = 0;
+let nextPlanRunId = 1;
 
 function notify(): void {
   revision += 1;
@@ -76,7 +81,7 @@ function notify(): void {
 }
 
 export function storedMeshAreasRevision(): number {
-  return revision + storedSceneReadRevision();
+  return revision + storedSceneReadRevision() + opfsAnalysisBackingVersion();
 }
 
 const cacheKeyFor = (model: StoredAreaModel): object | null =>
@@ -99,10 +104,14 @@ function occurrenceOwnersFor(
   return owners;
 }
 
+const hasAnyFlatEvidence = (backing: OpfsAnalysisBacking): boolean =>
+  !backing.flatEvidence[Symbol.iterator]().next().done;
+
 /**
  * Whether `localId` has a flat mesh stored in `model`'s OPFS copy (or is a
- * meshed element on a seeded snapshot whose backing is missing, so readback
- * surfaces an honest unreadable error instead of silently claiming no mesh).
+ * meshed element on a seeded snapshot whose backing is missing or predates
+ * `sharedFlatOwners`, so readback surfaces an honest area or unreadable error
+ * instead of silently claiming no mesh).
  */
 function hasStoredFlatMesh(
   model: StoredAreaModel,
@@ -114,17 +123,17 @@ function hasStoredFlatMesh(
   const store = model.ifcDataStore as IfcDataStore | null | undefined;
   const backing = store ? getOpfsAnalysisBacking(store) : undefined;
   if (backing && store) {
-    if (hasOpfsFlatEntity(store, localId)) return true;
-    // Secondary owners of a stored colour-merged mesh appear in sharedMeshedIds
-    // without a dedicated flatEvidence row; exclude instanced-only entities.
-    return Boolean(
-      model.geometryResult
-      && isSeededSnapshot(model.geometryResult)
-      && sharedMeshedIds(model.geometryResult).has(globalId)
-      && !occurrenceOwnersFor(occurrenceOwnersCache, model.id).has(localId)
+    if (hasOpfsFlatEntity(store, localId) || hasOpfsSharedFlatOwner(store, localId)) return true;
+    if (!model.geometryResult || !isSeededSnapshot(model.geometryResult)) return false;
+    if (!sharedMeshedIds(model.geometryResult).has(globalId)) return false;
+    // Older/incomplete evidence lacks `sharedFlatOwners` and cannot prove that
+    // an instanced entity has no secondary colour-merged flat piece.
+    if (!hasCompleteOpfsFlatEvidence(store)) return hasAnyFlatEvidence(backing);
+    return (
+      !occurrenceOwnersFor(occurrenceOwnersCache, model.id).has(localId)
       && !model.geometryResult.instancedGeometryHashes?.has(globalId)
       && !model.geometryResult.instancedGeometryAabbs?.has(globalId)
-      && !model.geometryResult.instancedGeometryVolumes?.has(globalId),
+      && !model.geometryResult.instancedGeometryVolumes?.has(globalId)
     );
   }
   return Boolean(
@@ -196,74 +205,49 @@ function loadStoredMeshAreas(model: StoredAreaModel): Promise<ReadOutcome> {
 }
 
 /**
- * Committed subscription for `useSyncExternalStore`: listens for area cache and
- * stored-scene-read changes, and kicks off any needed OPFS reads for `plan`
- * strictly after commit (never during render). Failures are recorded on
- * `plan.request` only while the subscription stays active and unsuperseded.
+ * Committed subscription for `useSyncExternalStore`: listens for area cache,
+ * stored-scene-read, and OPFS analysis backing changes (even when `plan.targets`
+ * is empty so a replacement backing triggers a re-plan). Kicks off needed OPFS
+ * reads strictly after commit and publishes outcomes only while this plan run
+ * is still active and its `backingVersion` is still newest.
  */
 export function subscribeStoredMeshAreaPlan(
   plan: StoredMeshAreaPlan,
   onStoreChange: () => void,
 ): () => void {
   let active = true;
-  let backingCheckQueued = false;
+  let backingNotifyQueued = false;
   listeners.add(onStoreChange);
   const unsubRead = subscribeStoredSceneRead(onStoreChange);
-  const seenBackings = new Map<string, OpfsAnalysisBacking | undefined>();
-
-  const runPlan = () => {
-    if (!active || plan.targets.size === 0) return;
-    const entries: Array<{ modelKey: string; model: StoredAreaModel; backing: OpfsAnalysisBacking | undefined }> = [];
-    for (const [modelKey, model] of plan.targets) {
-      const backing = backingFor(model);
-      seenBackings.set(modelKey, backing);
-      if (!getCachedStoredMeshAreas(model)) entries.push({ modelKey, model, backing });
-    }
-    if (entries.length === 0) return;
-    void Promise.all(entries.map(({ model }) => loadStoredMeshAreas(model))).then((outcomes) => {
-      if (!active) return;
-      const errors = new Map<string, string>();
-      let needsRetry = false;
-      let hasActiveOutcome = false;
-      outcomes.forEach((outcome, index) => {
-        const { modelKey, model, backing } = entries[index];
-        const current = backingFor(model);
-        if (outcome.status === 'superseded' || current !== backing) {
-          if (seenBackings.get(modelKey) !== current) needsRetry = true;
-          return;
-        }
-        hasActiveOutcome = true;
-        if (outcome.status === 'rejected') errors.set(modelKey, outcome.reason);
-      });
-      if (needsRetry) {
-        requestErrorsByToken.delete(plan.request);
-        revision += 1;
-        onStoreChange();
-        runPlan();
-        return;
-      }
-      if (!hasActiveOutcome) return;
-      requestErrorsByToken.set(plan.request, errors);
-      revision += 1;
-      onStoreChange();
-    });
-  };
-
   const unsubBacking = subscribeOpfsAnalysisBacking(() => {
-    if (!active || backingCheckQueued || plan.targets.size === 0) return;
-    backingCheckQueued = true;
+    if (!active || backingNotifyQueued) return;
+    backingNotifyQueued = true;
     queueMicrotask(() => {
-      backingCheckQueued = false;
-      if (!active) return;
-      if (![...plan.targets].some(([key, model]) => seenBackings.get(key) !== backingFor(model))) return;
-      requestErrorsByToken.delete(plan.request);
-      revision += 1;
-      onStoreChange();
-      runPlan();
+      backingNotifyQueued = false;
+      if (active) onStoreChange();
     });
   });
 
-  if (plan.targets.size > 0 && !requestErrorsByToken.has(plan.request)) runPlan();
+  if (plan.targets.size > 0 && !requestErrorsByPlan.has(plan)) {
+    const entries = [...plan.targets.entries()]
+      .filter(([, model]) => !getCachedStoredMeshAreas(model))
+      .map(([modelKey, model]) => ({ modelKey, model, backing: backingFor(model) }));
+    if (entries.length > 0) {
+      void Promise.all(entries.map(({ model }) => loadStoredMeshAreas(model))).then((outcomes) => {
+        if (!active || opfsAnalysisBackingVersion() !== plan.backingVersion) return;
+        const errors = new Map<string, string>();
+        for (let i = 0; i < outcomes.length; i++) {
+          const outcome = outcomes[i];
+          const { modelKey, model, backing } = entries[i];
+          if (outcome.status === 'superseded' || backingFor(model) !== backing) return;
+          if (outcome.status === 'rejected') errors.set(modelKey, outcome.reason);
+        }
+        requestErrorsByPlan.set(plan, errors);
+        revision += 1;
+        onStoreChange();
+      });
+    }
+  }
 
   return () => {
     active = false;
@@ -285,10 +269,21 @@ const modelKeyFor = (models: ReadonlyMap<string, FederatedModel>, ref: EntityRef
   (models.size === 0 || ref.modelId === 'legacy' ? '__legacy__' : ref.modelId);
 
 /**
- * Pure planner identifying reopened models whose OPFS flat meshes are needed
- * for `refs` and not yet cached on their store. Skips resident, deleted,
- * instanced-only, and federation-alignment-rescaled models.
+ * Pure planner creating a versioned plan identifying reopened models whose OPFS
+ * flat meshes are needed for `refs`. Skips resident, deleted, instanced-only,
+ * and federation-alignment-rescaled models.
  */
+export function createStoredMeshAreaPlan(
+  context: StoredAreaLookupContext,
+  backingVersion: number,
+): StoredMeshAreaPlan {
+  return {
+    runId: nextPlanRunId++,
+    backingVersion,
+    targets: planStoredMeshAreaTargets(context),
+  };
+}
+
 export function planStoredMeshAreaTargets({
   refs, models, legacyModel, residentByModel, mutationViews,
 }: StoredAreaLookupContext): Map<string, StoredAreaModel> {
@@ -326,11 +321,11 @@ export interface SelectionMeshAreaResolution {
 export function resolveSelectionMeshAreas(
   context: StoredAreaLookupContext & {
     readonly meshAreasByModel: ReadonlyMap<string, ResidentModelMeshAreas>;
-    readonly request: object;
+    readonly plan: StoredMeshAreaPlan;
   },
 ): SelectionMeshAreaResolution {
-  const { refs, models, legacyModel, meshAreasByModel, mutationViews, request } = context;
-  const requestErrors = requestErrorsByToken.get(request);
+  const { refs, models, legacyModel, meshAreasByModel, mutationViews, plan } = context;
+  const requestErrors = requestErrorsByPlan.get(plan);
   const storedSettled = requestErrors !== undefined;
   let meshAreaIncomplete = 0;
   let meshAreaLoading = 0;

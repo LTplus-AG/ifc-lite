@@ -14,7 +14,7 @@ import 'fake-indexeddb/auto';
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, it } from 'node:test';
-import type { StoreApi } from 'zustand';
+import { createStore } from 'zustand/vanilla';
 import type { MeshData } from '@ifc-lite/geometry';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import type { CopcLodNode } from '@ifc-lite/pointcloud';
@@ -1198,16 +1198,65 @@ it('#14770 replacing the OPFS analysis backing with different vertices refuses i
   const runB = await computeNativeDeviation(harness2.renderer, 1.0);
   assert.ok(harness2.bvhUploads > uploadsAfterA, 'BVH must be rebuilt when OPFS analysis backing changes');
   assert.deepEqual(runB.result.bounds, { min: [-0.5, 0, -1], max: [41, 1, 1] }, 'rebuilt BVH reflects backing B vertices');
+
+  // 3. Restoring backing A while shifted backing B is mid-GPU must still invalidate A because B already overwrote the GPU BVH/buffers.
+  await firstOpening();
+  const scene3 = await reopen();
+  let holdGpu3 = false;
+  let gpuEntered3 = false;
+  let releaseGpu3 = () => {};
+  const harness3 = installDeviationRenderer(scene3, {
+    delayCompute: () => {
+      if (!holdGpu3) return Promise.resolve();
+      gpuEntered3 = true;
+      return new Promise<void>((resolve) => { releaseGpu3 = resolve; });
+    },
+  });
+  const store3 = model().ifcDataStore;
+  const backingA3 = getOpfsAnalysisBacking(store3)!;
+  await computeNativeDeviation(harness3.renderer, 1.0);
+  assert.equal(state().pointCloudDeviationComputed, true);
+  assert.equal(state().pointCloudColorMode, 'deviation');
+
+  setOpfsAnalysisBacking(store3, {
+    ...backingA3,
+    readMeshes: async () => [wall(1, 0, [1, 0, 0, 1]), wall(2, 0.5, [0, 0, 1, 1]), wall(5, 40, [1, 0, 0, 1])],
+  });
+  holdGpu3 = true;
+  const pendingB3 = computeNativeDeviation(harness3.renderer, 1.0);
+  for (let i = 0; i < 50 && !gpuEntered3; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(gpuEntered3, 'shifted backing B entered GPU dispatch and overwrote GPU buffers');
+
+  // Restore the exact same backingA3 object before B finishes GPU work.
+  setOpfsAnalysisBacking(store3, backingA3);
+  releaseGpu3();
+  await assert.rejects(pendingB3, ModelShapesChangedError, 'restoring A mid-GPU rejects B');
+  assert.equal(state().pointCloudDeviationComputed, false, 'post-dispatch failure must invalidate A even when A matches again');
+  assert.equal(state().pointCloudColorMode, 'rgb', 'colour mode reverts from deviation after GPU overwrite');
+
+  const sink3 = createCopcLodSink({ renderer: harness3.renderer, handle: { id: 1 } });
+  const callsAfterFail3 = harness3.computeCalls;
+  sink3.append(
+    { id: '3-0-0-99', entry: { key: { d: 3, x: 0, y: 0, z: 0 } } } as unknown as CopcLodNode,
+    { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+  );
+  sink3.passSettled();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(harness3.computeCalls, callsAfterFail3, 'LOD refresh must not reuse B BVH under invalidated A');
 });
 
-it('#14770 released __legacy__ model without a models map entry computes deviation instead of failing with noMeshError', async () => {
+it('#14770 released and reopened OPFS __legacy__ models without a models map entry compute deviation instead of failing with noMeshError', async () => {
+  // 1. Sealed, released CPU buffers on __legacy__ (empty models map).
   const scene = await firstOpening([]);
   const loaded = state().models.get(MODEL)!;
   const legacyGeometry = loaded.geometryResult!;
   const legacyStore = loaded.ifcDataStore!;
+  const tapStore = createStore<TapState>(() => ({
+    models: new Map([['__legacy__', { geometryResult: legacyGeometry }]]),
+    geometryContentVersion: 0,
+  }));
   useViewerStore.setState({ models: new Map(), geometryResult: legacyGeometry, ifcDataStore: legacyStore });
   const harness = installDeviationRenderer(scene);
-  const tapStore = useViewerStore as unknown as StoreApi<TapState>;
   await geometryBackingCommand(tapStore, undefined, {
     action: 'start',
     options: { database: { name: `deviation-legacy-released-${process.pid}`, locks: null } } as never,
@@ -1222,6 +1271,21 @@ it('#14770 released __legacy__ model without a models map entry computes deviati
   } finally {
     await geometryBackingCommand(tapStore, undefined, { action: 'stop' });
   }
+
+  // 2. Reopened OPFS model moved to __legacy__ (empty models map, empty geometryResult.meshes).
+  await firstOpening([]);
+  const reopenedScene = await reopen();
+  const reopenedModel = state().models.get(MODEL)!;
+  assert.equal(reopenedModel.geometryResult!.meshes.length, 0, 'reopened flat meshes stay in OPFS');
+  useViewerStore.setState({
+    models: new Map(),
+    geometryResult: reopenedModel.geometryResult,
+    ifcDataStore: reopenedModel.ifcDataStore,
+  });
+  const reopenedHarness = installDeviationRenderer(reopenedScene);
+  const reopenedRun = await computeNativeDeviation(reopenedHarness.renderer, 1.0);
+  assert.equal(reopenedRun.result.bvhTriangles, 36, 'reopened OPFS __legacy__ flat meshes are read back for deviation');
+  assert.deepEqual(reopenedRun.result.bounds, { min: [0, 0, 0], max: [21, 1, 1] });
 });
 
 it('#14770 deleting an element while GPU recomputes invalidates stale colours while preserving a newer completed run', async () => {

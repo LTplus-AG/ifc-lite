@@ -26,10 +26,12 @@ import {
   assertBvhModelsCurrent,
   bvhModelsCurrent,
   captureBvhModels,
+  claimDeviationDispatchSeq,
   collectDeviationMeshes,
   deviationOwners,
   identityToken,
   invalidateOwnedRun,
+  isLatestDeviationDispatch,
   raceAbort,
 } from './deviation-bvh-state';
 
@@ -81,13 +83,13 @@ export async function refreshDeviationForLod(
   }
   const active = activeDeviationBvh.get(renderer);
   if (active) {
-    if (!activeBvhMatchesState(active, before)) {
+    if (!activeBvhMatchesState(renderer, active, before)) {
       invalidateOwnedRun(renderer, active.revision, before);
       return false;
     }
     await renderer.computeDeviations({ maxRange, reuseBvh: true });
     const after = useViewerStore.getState();
-    if (activeDeviationBvh.get(renderer) !== active || !activeBvhMatchesState(active, after)) {
+    if (activeDeviationBvh.get(renderer) !== active || !activeBvhMatchesState(renderer, active, after)) {
       if (activeDeviationBvh.get(renderer) === active) invalidateOwnedRun(renderer, active.revision, after);
       return false;
     }
@@ -97,7 +99,7 @@ export async function refreshDeviationForLod(
   }
   // No recorded BVH snapshot (e.g. direct unit harness without computeNativeDeviation):
   // never blindly reuse an unvalidated BVH when stored or released models exist.
-  const hasStoredOrReleased = [...before.models.values()].some(keepsFlatMeshesStored) || geometryReleased();
+  const hasStoredOrReleased = deviationOwners(before).some(keepsFlatMeshesStored) || geometryReleased();
   if (hasStoredOrReleased) return false;
   const startRevision = before.pointCloudDeviationRevision;
   await renderer.computeDeviations({ maxRange });
@@ -126,32 +128,38 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   const owners = deviationOwners(initialState);
   for (const owner of owners) {
     if (instancedPartMissing(owner.id)) throw new ModelShapesUnreadableError(owner);
-    if (owner.model && keepsFlatMeshesStored(owner.model) && storedShapesDisplaced(initialState, owner.model)) {
-      throw new ModelShapesUnreadableError(owner.model, undefined, 'modelLoad.shapesDisplaced');
+    if (keepsFlatMeshesStored(owner) && storedShapesDisplaced(initialState, owner)) {
+      throw new ModelShapesUnreadableError(owner, undefined, 'modelLoad.shapesDisplaced');
     }
   }
   const placement = placementSnapshot(initialState);
   const modelsSnapshot = captureBvhModels(initialState);
   const pendingBeforeToken = identityToken(initialState.pendingMeshTranslations);
   const contentBefore = initialState.geometryContentVersion;
-  const hasStoredModels = owners.some((owner) => owner.model && keepsFlatMeshesStored(owner.model));
+  const hasStoredModels = owners.some(keepsFlatMeshesStored);
   const needsReadback = hasStoredModels || geometryReleased();
   const hasDeletedEntities = owners.some(
     (owner) => (initialState.getMutationView(owner.id)?.getTombstones().size ?? 0) > 0,
   );
   const previousActive = activeDeviationBvh.get(renderer);
+  const previousRevision = previousActive?.revision ?? initialState.pointCloudDeviationRevision;
   const sourceChanged = !previousActive
-    || previousActive.geometryContentVersion !== contentBefore
-    || !bvhModelsCurrent(previousActive.modelsSnapshot, previousActive.pendingBeforeToken, initialState)
-    || !placementSnapshotIsCurrent(previousActive.placement, initialState);
+    || !activeBvhMatchesState(renderer, previousActive, initialState);
   const t0 = performance.now();
   const invalidateStalePrevious = (s: ViewerState): void => {
-    if (previousActive && !activeBvhMatchesState(previousActive, s)) {
+    if (previousActive && !activeBvhMatchesState(renderer, previousActive, s)) {
       invalidateOwnedRun(renderer, previousActive.revision, s);
     }
   };
-  const assertCurrent = (s: ViewerState, checkPlacement = true): void => {
+  const invalidateAfterDispatch = (s: ViewerState, myDispatchSeq: number): void => {
+    if (!isLatestDeviationDispatch(renderer, myDispatchSeq)) return;
+    invalidateOwnedRun(renderer, previousActive?.revision ?? previousRevision, s);
+  };
+  const assertCurrent = (s: ViewerState, checkPlacement = true, dispatchedSeq?: number): void => {
     try {
+      if (dispatchedSeq !== undefined && !isLatestDeviationDispatch(renderer, dispatchedSeq)) {
+        throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
+      }
       assertBvhModelsCurrent(modelsSnapshot, pendingBeforeToken, s);
       if (s.geometryContentVersion !== contentBefore) {
         throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });
@@ -160,7 +168,8 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
         throw new NativeDeviationError('deviationPanel.positionsChangedError');
       }
     } catch (err) {
-      invalidateStalePrevious(s);
+      if (dispatchedSeq !== undefined) invalidateAfterDispatch(s, dispatchedSeq);
+      else invalidateStalePrevious(s);
       throw err;
     }
   };
@@ -192,17 +201,24 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
   const runAdmitted = async (): Promise<NativeDeviationOutput> => {
     assertCurrent(useViewerStore.getState());
 
+    const myDispatchSeq = claimDeviationDispatchSeq(renderer);
     const meshesToUpload = preparedMeshes;
     preparedMeshes = undefined;
     noteDeviationWrite(renderer);
-    const result = meshesToUpload !== undefined
-      ? await renderer.computeDeviations({ maxRange: clipRange, meshes: meshesToUpload, forceRebuild: sourceChanged })
-      : await renderer.computeDeviations({ maxRange: clipRange, forceRebuild: sourceChanged });
+    let result: DeviationResult;
+    try {
+      result = meshesToUpload !== undefined
+        ? await renderer.computeDeviations({ maxRange: clipRange, meshes: meshesToUpload, forceRebuild: sourceChanged })
+        : await renderer.computeDeviations({ maxRange: clipRange, forceRebuild: sourceChanged });
+    } catch (err) {
+      invalidateAfterDispatch(useViewerStore.getState(), myDispatchSeq);
+      throw err;
+    }
 
     const postDispatch = useViewerStore.getState();
-    assertCurrent(postDispatch);
+    assertCurrent(postDispatch, true, myDispatchSeq);
     if (result.bvhTriangles === 0 || result.pointsProcessed === 0) {
-      if (previousActive) invalidateOwnedRun(renderer, previousActive.revision, postDispatch);
+      invalidateAfterDispatch(postDispatch, myDispatchSeq);
       throw new NativeDeviationError(result.bvhTriangles === 0 ? 'deviationPanel.noMeshError' : 'deviationPanel.noPointsError');
     }
 
@@ -218,6 +234,7 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
       pendingBeforeToken,
       placement,
       geometryContentVersion: contentBefore,
+      dispatchSeq: myDispatchSeq,
       revision,
     });
     // Publish the admitted run before awaiting readback: native COPC can replace
@@ -227,7 +244,9 @@ export async function computeNativeDeviation<R = NativeDeviationOutput>(
     try { read = await renderer.readDeviationDistances(); }
     catch (error) { throw new NativeDeviationReadError(revision, error); }
     const after = useViewerStore.getState();
-    if (after.pointCloudDeviationRevision !== revision) throw new NativeDeviationReadError(revision, new Error('The native deviation run was superseded.'));
+    if (after.pointCloudDeviationRevision !== revision || !isLatestDeviationDispatch(renderer, myDispatchSeq)) {
+      throw new NativeDeviationReadError(revision, new Error('The native deviation run was superseded.'));
+    }
     if (!bvhModelsCurrent(modelsSnapshot, pendingBeforeToken, after) || after.geometryContentVersion !== contentBefore) {
       invalidateOwnedRun(renderer, revision, after);
       throw new ModelShapesChangedError({ id: modelsSnapshot[0]?.id ?? '', name: modelsSnapshot[0]?.name ?? '' });

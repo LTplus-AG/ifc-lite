@@ -23,6 +23,7 @@ export type { MutationType } from './mutation-type.js';
 export interface Mutation {
   /** Unique identifier for this mutation */
   id: string;
+  replayedFromId?: string; // Imported property edit reapplied after an intervening edit or undo.
   /** Type of mutation */
   type: MutationType;
   /** Timestamp when mutation was created */

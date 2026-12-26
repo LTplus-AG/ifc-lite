@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MutablePropertyView } from './mutable-property-view.js';
 
 it('keeps a restored creation between the imported edits and records it only once (#15105)', () => {
@@ -56,4 +56,62 @@ it('retries an imported set deletion in place and keeps a distinct later delete 
     ['CREATE_ENTITY', created.creationId],
     ['DELETE_PROPERTY_SET', later.id],
   ]);
+});
+
+describe('replaying a property-set journal (#15105)', () => {
+  const setName = 'Pset_WallCommon';
+  const fireRating = (view: MutablePropertyView) => view.getPropertyValue(10, setName, 'FireRating');
+  const edit = (view: MutablePropertyView) => view.setProperty(10, setName, 'FireRating', 'EI60');
+
+  function imported() {
+    const source = new MutablePropertyView(null, 'source');
+    edit(source);
+    source.deletePropertySet(10, setName);
+    const journal = source.exportMutations();
+    const received = new MutablePropertyView(null, 'received');
+    received.importMutations(journal);
+    expect(fireRating(received)).toBeNull();
+    return { journal, received };
+  }
+
+  function expectStillDeleted(view: MutablePropertyView, journal: string): void {
+    const count = view.getMutationCount();
+    view.importMutations(journal);
+    expect(fireRating(view)).toBeNull();
+    expect(view.getMutationCount()).toBe(count);
+
+    const reopened = new MutablePropertyView(null, 'reopened');
+    reopened.importMutations(view.exportMutations());
+    expect(fireRating(reopened)).toBeNull();
+    const reopenedCount = reopened.getMutationCount();
+    reopened.importMutations(journal);
+    expect(fireRating(reopened)).toBeNull();
+    expect(reopened.getMutationCount()).toBe(reopenedCount);
+  }
+
+  it('does not replay an earlier property write past its subsequent deletion', () => {
+    const { journal, received } = imported();
+    expectStillDeleted(received, journal);
+  });
+
+  it('can import the same deletion after it has been undone', () => {
+    const { journal, received } = imported();
+    const deletion = received.getMutations().find(row => row.type === 'DELETE_PROPERTY_SET')!;
+    received.restoreSetOverlay(deletion.setOverlay!.before);
+    expect(fireRating(received)).toBe('EI60');
+
+    received.importMutations(journal);
+    expect(fireRating(received)).toBeNull();
+    expectStillDeleted(received, journal);
+  });
+
+  it('reapplies a deletion after a later local write to the same set', () => {
+    const { journal, received } = imported();
+    edit(received);
+    expect(fireRating(received)).toBe('EI60');
+
+    received.importMutations(journal);
+    expect(fireRating(received)).toBeNull();
+    expectStillDeleted(received, journal);
+  });
 });

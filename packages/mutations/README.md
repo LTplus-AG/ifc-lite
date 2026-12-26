@@ -204,8 +204,8 @@ Native `createEntity()` records carry `creationId`, matching their original
 `CREATE_ENTITY` mutation UUID. This is provenance metadata, not an IFC
 attribute. Preserve the original token when cloning an original record for
 undo or recovery. Importing a journal with a matching token retains the
-creation row in its original order. Importing an already recorded property-set
-deletion again keeps its original journal position. A tokenless replacement body cannot
+creation row in its original order. Retrying an imported property-set edit keeps its journal position unless an
+undo or a later local edit to the same set makes it applicable again. A tokenless replacement body cannot
 borrow an old journal entry as identity, even if its express ID and fields match.
 
 ```typescript

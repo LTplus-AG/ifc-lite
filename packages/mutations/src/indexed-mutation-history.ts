@@ -328,6 +328,24 @@ export function purgeEntityHistory(rows: Mutation[], entityId: number, type?: Mu
   for (const row of removed) store.erase(row.id);
   return removed;
 }
+/** Keep the source identity on a single row just appended by a property import.
+ * If the same edit had to be applied again, its earlier row keeps its own place. */
+export function identifyImportedPropertyRow(rows: Mutation[], previousLength: number, source: Mutation): void {
+  const store = storeOf(rows);
+  const last = store.last();
+  if (last === null || store.length !== previousLength + 1) return;
+  const row = store.get(last);
+  if (row.entityId !== source.entityId || row.psetName !== source.psetName) return;
+  const earlier = store.has(source.id);
+  const replayedFromId = source.replayedFromId ?? (earlier ? source.id : undefined);
+  const identified = { ...row, id: earlier ? last : source.id, ...(replayedFromId && { replayedFromId }) };
+  if (identified.id === last) store.replaceRow(last, identified);
+  else {
+    store.erase(last);
+    store.append(identified);
+  }
+}
+
 export function forkHistory(rows: Mutation[]): Mutation[] { return facade(new History(stores.get(indexedHistory(rows))!)); }
 
 /** Returns undefined for an explicit whole-array rewrite; the existing full

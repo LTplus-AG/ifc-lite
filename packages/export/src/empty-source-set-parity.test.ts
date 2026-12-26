@@ -21,7 +21,13 @@ const fixture: {
 const refs = (slot: string) => Array.from(slot.matchAll(/#\d+/g), match => match[0]);
 
 describe('empty source set ownership (#15105)', () => {
-  for (const test of fixture.cases) {
+  const reattachment = fixture.cases.find(test => test.name === 'a new relationship reattaches the same empty set after deletion')!;
+  const editedThenReattached = {
+    ...reattachment,
+    name: 'editing then deleting a set before reattaching it survives journal retry',
+    edits: [{ type: 'CREATE_PROPERTY' as const, entityId: 10, psetName: 'P', propName: 'Reference', newValue: 'B', valueType: 0 }, ...reattachment.edits],
+  };
+  for (const test of [...fixture.cases, editedThenReattached]) {
     it(test.name, async () => {
       const input = [...fixture.header, ...fixture.sources[test.source], ...fixture.footer].join('\n');
       const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });

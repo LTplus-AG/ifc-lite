@@ -112,6 +112,7 @@ function journal(value: unknown): void {
     for (const size of [row.oldUnitSiScale, row.unitSiScale]) if (size !== undefined && !(typeof size === 'number' && Number.isFinite(size))) throw new TypeError('Invalid snapshot journal unit size.');
     if (row.oldUnitRemoved !== undefined && row.oldUnitRemoved !== true) throw new TypeError('Invalid snapshot journal unit removal.');
     optionalFlag(row.unitRemoved); optionalEnum(row.oldValueType); optionalEnum(row.oldQuantityType); optionalText(row.oldDataType);
+    optionalText(row.replayedFromId);
     if (row.oldUnit !== null) optionalText(row.oldUnit);
     if (row.rows !== undefined) for (const side of [record(row.rows).before, record(row.rows).after]) if (side !== null) historyRow(side);
     // Undo and redo restore these sides (#13912).

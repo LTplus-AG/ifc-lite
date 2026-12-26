@@ -13,8 +13,10 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { act } from 'react';
+import { IfcTypeEnum } from '@ifc-lite/data';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import { GEOM_CLASS_INSTANCED_TYPE } from '@ifc-lite/geometry/geometry-class';
+import type { ListDefinition } from '@ifc-lite/lists';
 import { ToolErrorCode, ToolExecutionError } from '@ifc-lite/mcp/browser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { rotatePlacements, placementFor } from '@/lib/model-placement/state';
@@ -36,6 +38,11 @@ import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { zoneOperations } from '@/lib/agent-tools/operations/authoring-zones';
 import { zoneWriteOperations } from '@/lib/agent-tools/operations/authoring-zone-writes';
 import { createListDataProvider } from '@/lib/lists/adapter';
+import { ZONE_MODE_VOLUME_LABEL } from '@/lib/lists/list-condition-fields';
+import { useListProviders } from '@/components/viewer/lists/useListProviders';
+import { useDocumentTables } from '@/components/viewer/document/useDocumentTables';
+import { DOCUMENT_VERSION, type DocumentSpec } from '@/lib/document/types';
+import type { TableState } from '@/lib/document/resolve-table';
 import { selectionAdapter } from '@/lib/assistant/adapters/selection';
 import { selectedZoneVolumeBreakdowns } from '@/lib/assistant/adapters/zone-volume-bases';
 import { zonesAdapter } from '@/lib/assistant/adapters/zones';
@@ -2596,5 +2603,151 @@ describe('#14770 reopened model: section & 2D drawings, extra caps, plan cut, zo
 
     useViewerStore.getState().clearPendingMeshTranslations();
     assert.equal((await readApportionmentRow())?.stale, true, 'zones.read must report stale=true after scene drain');
+  });
+
+  it('useListProviders stays identity-stable across scene drains while still withholding stale zone volumes', async () => {
+    await firstOpening([]);
+    useViewerStore.setState({
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+
+    let latest!: ReturnType<typeof useListProviders>;
+    const Harness = (): null => {
+      latest = useListProviders();
+      return null;
+    };
+    render(<Harness />);
+    try {
+      const pairsBefore = latest.pairs;
+      const beforeShares = latest.providers[0]?.getZoneVolumeShares?.(2, ZONE_SET.id);
+      assert.ok(beforeShares && beforeShares.shares.length > 0, 'fresh cached shares available before move');
+
+      act(() => {
+        useViewerStore.getState().setPendingMeshTranslations(new Map([[2, [0, 0.5, 0]]]));
+      });
+      assert.equal(
+        latest.pairs,
+        pairsBefore,
+        'useListProviders must keep pairs identity across pending scene move so running lists are not aborted',
+      );
+      assert.equal(
+        latest.providers[0]?.getZoneVolumeShares?.(2, ZONE_SET.id),
+        null,
+        'existing provider must still withhold stale zone volume shares while move is pending',
+      );
+
+      act(() => {
+        useViewerStore.getState().clearPendingMeshTranslations();
+      });
+      assert.equal(
+        latest.pairs,
+        pairsBefore,
+        'useListProviders must keep pairs identity after scene drain so running lists are not aborted',
+      );
+      assert.equal(
+        latest.providers[0]?.getZoneVolumeShares?.(2, ZONE_SET.id),
+        null,
+        'existing provider must still withhold stale zone volume shares after scene drain',
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('useDocumentTables re-resolves only zone-volume table blocks across scene drains while keeping plain tables intact', async () => {
+    await firstOpening([]);
+    useViewerStore.setState({
+      zoneSets: [ZONE_SET],
+      zoneAssignments: new Map(),
+      zoneApportionment: new Map(),
+    });
+    recomputeZoneAssignmentsNow();
+    await exportZoneTable(ZONE_SET, 'mesh', 'csv', () => {});
+
+    const plainList: ListDefinition = {
+      id: 'list-plain-name',
+      name: 'Plain Names',
+      createdAt: 0,
+      updatedAt: 0,
+      entityTypes: [IfcTypeEnum.IfcWall],
+      groups: [],
+      columns: [{ id: 'col-name', source: 'attribute', propertyName: 'Name', label: 'Name' }],
+    };
+    const zoneVolumeList: ListDefinition = {
+      id: 'list-zone-vol',
+      name: 'Zone Volumes',
+      createdAt: 0,
+      updatedAt: 0,
+      entityTypes: [IfcTypeEnum.IfcWall],
+      groups: [],
+      columns: [
+        { id: 'col-name', source: 'attribute', propertyName: 'Name', label: 'Name' },
+        { id: 'col-zv', source: 'zone', psetName: ZONE_SET.id, propertyName: ZONE_MODE_VOLUME_LABEL, label: 'Zone Vol' },
+      ],
+    };
+    const doc: DocumentSpec = {
+      version: DOCUMENT_VERSION,
+      id: 'doc-drain-scope',
+      name: 'Drain Scope Doc',
+      page: { size: 'A4', orientation: 'portrait', marginMm: 15 },
+      blocks: [
+        { kind: 'table', id: 'blk-plain', source: { kind: 'list', list: plainList } },
+        { kind: 'table', id: 'blk-zone', source: { kind: 'list', list: zoneVolumeList } },
+      ],
+    };
+
+    let latest!: ReadonlyMap<string, TableState>;
+    const Harness = (): null => {
+      latest = useDocumentTables(doc);
+      return null;
+    };
+    render(<Harness />);
+    try {
+      await waitFor(
+        () => latest.get('blk-plain')?.status === 'ok' && latest.get('blk-zone')?.status === 'ok',
+        'both document table blocks resolve before move',
+      );
+      const plainBefore = latest.get('blk-plain')!;
+      const zoneBefore = latest.get('blk-zone')!;
+      assert.equal(zoneBefore.status, 'ok');
+      const hasNumericVolume = (state: TableState): boolean =>
+        state.status === 'ok'
+        && state.kind !== 'validation'
+        && state.kind !== 'comparison'
+        && state.model.rows.some((r) => typeof r[1] === 'number');
+      assert.equal(hasNumericVolume(zoneBefore), true, 'zone-volume document table shows fresh volume before move');
+
+      act(() => {
+        useViewerStore.getState().setPendingMeshTranslations(new Map([[2, [0, 0.5, 0]]]));
+      });
+      assert.equal(
+        latest.get('blk-plain'),
+        plainBefore,
+        'plain document table without zone-volume columns must keep its resolved TableState when a move is queued',
+      );
+      await waitFor(
+        () => latest.get('blk-zone')?.status === 'ok' && !hasNumericVolume(latest.get('blk-zone')!),
+        'zone-volume document table drops old volume while move is pending',
+      );
+
+      act(() => {
+        useViewerStore.getState().clearPendingMeshTranslations();
+      });
+      assert.equal(
+        latest.get('blk-plain'),
+        plainBefore,
+        'plain document table without zone-volume columns must keep its resolved TableState after scene drain',
+      );
+      await waitFor(
+        () => latest.get('blk-zone')?.status === 'ok' && !hasNumericVolume(latest.get('blk-zone')!),
+        'zone-volume document table keeps old volume withheld after drain',
+      );
+    } finally {
+      cleanup();
+    }
   });
 });

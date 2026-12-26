@@ -35,7 +35,7 @@ useViewerStore.subscribe((now, prev) => {
     || (prev.pendingMeshRotations !== null && now.pendingMeshRotations === null);
   const pendingChanged = hasPendingSceneDrains(prev) !== hasPendingSceneDrains(now);
   if (completed) drainRevision += 1;
-  if (now.zoneApportionment !== prev.zoneApportionment) {
+  if (now.zoneApportionment && now.zoneApportionment !== prev.zoneApportionment) {
     for (const entry of now.zoneApportionment.values()) {
       if (!apportionmentDrainRev.has(entry)) apportionmentDrainRev.set(entry, drainRevision);
     }

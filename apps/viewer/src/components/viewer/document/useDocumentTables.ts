@@ -23,6 +23,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { ListDefinition } from '@ifc-lite/lists';
 import { useViewerStore } from '@/store';
 import { apportionmentDrainStateKey, subscribeDrainStaleness } from '@/lib/zones/scene-drain-state';
+import { listReadsZoneVolumes } from '@/lib/lists/list-condition-fields';
 import type { DocumentSpec, ListTableSource, TableBlock, ValidationTableSource } from '@/lib/document/types';
 import type { TableState } from '@/lib/document/resolve-table';
 import { resolveComparisonTableState } from '@/lib/document/resolve-comparison-table';
@@ -113,7 +114,7 @@ export function useDocumentTables(document: DocumentSpec | null): ReadonlyMap<st
   const dataKey = useStableKey([
     pairs.length,
     ...pairs.flatMap((p) => [p.modelId, p.store]),
-    unitDisplayOverrides, modelTags, modelTagAssignments, mutationVersion, zoneSets, zoneAssignments, zoneApportionment, drainKey,
+    unitDisplayOverrides, modelTags, modelTagAssignments, mutationVersion, zoneSets, zoneAssignments, zoneApportionment,
   ]);
   // Providers are rebuilt on every geometry batch; only a list reading world coordinates cares.
   const geometryVersion = useVersionOf(pairs);
@@ -126,10 +127,11 @@ export function useDocumentTables(document: DocumentSpec | null): ReadonlyMap<st
       const list = b.source.list;
       byBlock.set(b.id, listFingerprint(list)
         + (listReadsGeometry(list) ? `|geometry:${geometryVersion}` : '')
-        + (listReadsGroupings(list) ? `|groupings:${groupingVersion}` : ''));
+        + (listReadsGroupings(list) ? `|groupings:${groupingVersion}` : '')
+        + (listReadsZoneVolumes(list) ? `|zoneVolumes:${drainKey}` : ''));
     }
     return byBlock;
-  }, [blocks, geometryVersion, groupingVersion]);
+  }, [blocks, geometryVersion, groupingVersion, drainKey]);
   // The distinct lists to run. A document edit re-runs the effect, which then finds nothing left to do.
   const wantedList = useMemo(() => [...new Set(fingerprints.values())].sort(), [fingerprints]);
 

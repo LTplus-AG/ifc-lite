@@ -493,7 +493,7 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
     assert.equal(render(<Probe />).textContent, '3.25');
     cleanup();
 
-    // Table-backed quantities survive an unrelated edit when configureMutationView installs no quantity extractor (ASTRA 1 R2)
+    // Non-streaming stores without STEP bytes use the quantity table as the base across unrelated edits (#15312).
     const qBase = await parseStep(STEP_QTY_ONLY);
     const eagerQtyStore = {
       ...qBase,
@@ -509,7 +509,7 @@ describe('#15360 Seam 1: viewer readers read on-demand STEP properties/quantitie
     } as unknown as IfcDataStore;
     const eagerQtyView = new MutablePropertyView(eagerQtyStore.properties, 'm-eager-qty');
     configureMutationView(eagerQtyView, eagerQtyStore);
-    assert.equal(eagerQtyView.hasQuantityBase(), false);
+    assert.equal(eagerQtyView.hasQuantityBase(), true);
     eagerQtyView.setProperty(WALL_ID, 'Pset_Unrelated', 'Note', 'edited', PropertyValueType.Label);
     const eagerQtyModel = { ...fixtureModel('m-eager-qty'), ifcDataStore: eagerQtyStore } as unknown as FederatedModel;
     useViewerStore.setState({ ...fixtureModels(eagerQtyModel), ifcDataStore: eagerQtyStore, mutationViews: new Map([['m-eager-qty', eagerQtyView]]), mutationVersion: 1 });

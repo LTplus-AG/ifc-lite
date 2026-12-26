@@ -23,7 +23,7 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { WALL_MODEL, WALL_UNITS, seedRectangleWall } from '@/test/rectangle-wall-fixture';
 import { installScriptedMesher } from '@/test/scripted-mesher';
-import { CHAIR, DOOR, HANDLE, NAMES, ON_WALL, OPENING, SHELF, WALL, WINDOW, withHostedElements } from '@/test/hosted-on-wall-fixture';
+import { CHAIR, HANDLE, NAMES, ON_WALL, OPENING, SHELF, WALL, WINDOW, withHostedElements } from '@/test/hosted-on-wall-fixture';
 import { resolveSpatialAnchor } from '../../../../../packages/create/src/in-store/resolve-anchor';
 import { expandAffectedSet } from './affected-set';
 import { requestRemesh, setRemeshClientFactory } from './remesh-service';

@@ -9167,6 +9167,12 @@ remain release gates; native decode timing is not a substitute.
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
 
+## Elements chart of an edited model (#15259)
+
+**Measured win on loaded models, CPU time of the dataset, no browser run.** With one pending edit, the Elements dataset asked for the attribute names of a class once per element and built the containment maps of the whole change list once per element. Both answers are the same for every row of one synchronous scan, so the scan now keeps the names per class and makes one storey resolver per model.
+
+**Lesson:** look at the edited path apart from the untouched one. One edit switches a whole scan to readers that were written for a single element. Keep such a cache inside the scan: the chunked field scan yields between rows, so it still looks the names up each time.
+
 ## Crossings of cut lines on one triangle skip pairs that lie apart (#14931)
 
 `split_crossings` compared every pair of cut lines on a triangle. A cutter with 24,576 arc segments puts 12,289 of them on one host triangle: 75,503,616 pairs, and only then did the budget (#1109) run out, in the step after it. From 65 cut lines on, the loop now takes its pairs from the same box tree as that step (`mixed_broadphase.rs`): 12,288 pairs. The boxes compare the two projected axes only, because a point welded onto the plane may lie a little off it.

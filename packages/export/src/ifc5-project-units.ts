@@ -21,6 +21,10 @@ const LENGTH_POWER: Readonly<Record<string, number>> = { AREAUNIT: 2, VOLUMEUNIT
 const UNIT_RECORDS: ReadonlySet<string> = new Set(['IFCUNITASSIGNMENT', 'IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET',
   'IFCCONTEXTDEPENDENTUNIT', 'IFCDERIVEDUNIT', 'IFCDERIVEDUNITELEMENT', 'IFCMEASUREWITHUNIT', 'IFCMONETARYUNIT', 'IFCPROPERTYENUMERATION']);
 
+/** The projects of the model as it was opened. One without records of its own, such as one from a server, has them only as rows of its table. */
+export const projectsAsOpened = (store: IfcDataStore): number[] =>
+  [...iterateEffectiveEntities(store, undefined, ['IfcProject'])].map(({ expressId }) => expressId);
+
 export class Ifc5ProjectUnits {
   /** Whether the session changed anything that can say a unit. */
   readonly edited: boolean;
@@ -28,6 +32,8 @@ export class Ifc5ProjectUnits {
   readonly projectsEdited: boolean;
   /** Whether it changed the record of a property, which may point at another unit now. */
   readonly propertiesEdited: boolean;
+  /** The projects there were before any edit. */
+  readonly opened: readonly number[];
   private readonly projects: readonly number[];
   private readonly declared = new Map<number | undefined, ProjectUnits>();
   private readonly answers = new Map<string, unknown>();
@@ -35,6 +41,7 @@ export class Ifc5ProjectUnits {
 
   /** `parentOf` is the tree of the export, so an element the session moved belongs to the project it is in now. */
   constructor(private readonly store: IfcDataStore, private readonly view: MutablePropertyView | null, private readonly parentOf: ReadonlyMap<number, number>) {
+    this.opened = projectsAsOpened(store);
     this.projects = [...iterateEffectiveEntities(store, view ?? undefined, ['IfcProject'])].map(({ expressId }) => expressId);
     const changed = view ? this.changedClasses(view) : [];
     this.projectsEdited = view !== null && this.editsProjects(view);
@@ -160,9 +167,7 @@ export class Ifc5ProjectUnits {
   }
 
   private editsProjects(view: MutablePropertyView): boolean {
-    // @raw-entity-enumeration-ok asks which projects the source has, to notice those the session added or deleted
-    const saved = this.store.entityIndex.byType.get('IFCPROJECT') ?? [];
-    return saved.length !== this.projects.length || saved.some((id) => !this.projects.includes(id)
+    return this.opened.length !== this.projects.length || this.opened.some((id) => !this.projects.includes(id)
       || view.getPositionalMutationsForEntity?.(id)?.has(8)
       || view.getAttributeMutationsForEntity?.(id).some(({ name }) => name === 'UnitsInContext'));
   }

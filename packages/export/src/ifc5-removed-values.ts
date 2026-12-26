@@ -13,6 +13,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { getEffectiveEntityIndex } from './effective-index.js';
 import { IFC5_KNOWN_PROP_NAMES } from './ifc5-export-helpers.js';
+import { projectsAsOpened } from './ifc5-project-units.js';
 import { readPsetsForIfc5, writePsetProperties } from './ifc5-pset-properties.js';
 import { Ifc5PropertyUnits } from './ifc5-property-units.js';
 import { Ifc5QuantityWriter } from './ifc5-quantities.js';
@@ -79,8 +80,7 @@ export function removedValues(
 ): RemovedValues {
   if (!view) return () => {};
   // What the source says is in the units of the project the element was in there. The tree decides only between several projects.
-  // @raw-entity-enumeration-ok asks which projects the unedited source has
-  const parentBefore = (store.entityIndex.byType.get('IFCPROJECT')?.length ?? 0) < 2 ? parentOf
+  const parentBefore = projectsAsOpened(store).length < 2 ? parentOf
     : buildIfc5TreeScope(store, getEffectiveEntityIndex(store, null, false), null).parentOf;
   const before = new Ifc5QuantityWriter(store, null, false, parentBefore), after = new Ifc5QuantityWriter(store, view, false, parentOf);
   const unitsBefore = new Ifc5PropertyUnits(store, null, parentBefore), unitsAfter = new Ifc5PropertyUnits(store, view, parentOf);

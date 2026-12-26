@@ -69,8 +69,7 @@ export class Ifc5QuantityUnits {
   constructor(store: IfcDataStore, view: MutablePropertyView | null, parentOf: ReadonlyMap<number, number>) {
     this.units = new Ifc5ProjectUnits(store, view, parentOf);
     this.touched = touchedKinds(store, view, this.units);
-    // @raw-entity-enumeration-ok the project whose units the session reads from the file to measure with, whatever was edited since
-    this.measuredIn = store.entityIndex?.byType.get('IFCPROJECT')?.[0];
+    this.measuredIn = this.units.opened[0];
     this.tabularLength = this.lengthOfTabular(store);
   }
 
@@ -81,8 +80,7 @@ export class Ifc5QuantityUnits {
    */
   private lengthOfTabular(store: IfcDataStore): number | null | undefined {
     if (store.sourceKind !== 'tabular' || store.source?.length || declaredProjectUnits(store.entityIndex) !== undefined) return undefined;
-    // @raw-entity-enumeration-ok the projects the model was opened with; `edited` says whether the session changed them
-    const isCertain = !store.lengthUnitUnknown && !this.units.edited && (store.entityIndex?.byType.get('IFCPROJECT')?.length ?? 0) < 2;
+    const isCertain = !store.lengthUnitUnknown && !this.units.edited && this.units.opened.length < 2;
     return isCertain && store.lengthUnitSource !== 'default' ? store.lengthUnitScale ?? null : null;
   }
 

@@ -392,6 +392,40 @@ describe('tabular server-opened quantity units (#15311)', () => {
     expect(leftOut({ lengthUnitUnknown: true, projectIds: [1, 2], wallQuantities })).toEqual(neither);
   });
 
+  it('counts the projects of a model that has them only as rows of its table (#15081)', () => {
+    const tableOnly = (projectIds: number[]): IfcDataStore => {
+      const strings = new StringTable();
+      const entities = new EntityTableBuilder(projectIds.length + 1, strings), rows = new QuantityTableBuilder(strings);
+      for (const id of projectIds) entities.add(id, 'IFCPROJECT', guid(id), `Project ${id}`, '', '');
+      entities.add(20, 'IFCWALL', guid(20), 'wall', '', '');
+      rows.add({ entityId: 20, qsetName: 'Qto_WallBaseQuantities', quantityName: 'Height', quantityType: QuantityType.Length, value: 3000 });
+      const store = buildTabularDataStore({
+        strings, entities: entities.build(), properties: new PropertyTableBuilder(strings).build(), quantities: rows.build(),
+        relationships: new RelationshipGraphBuilder().build(),
+      }, { schemaVersion: 'IFC4', source: new ArrayBuffer(0), fileSize: 0, parseTime: 0, lengthUnitScale: 0.001, lengthUnitSource: 'declared' });
+      expect(store.entityIndex.byType.size).toBe(0);
+      return store;
+    };
+    const height = (projectIds: number[], withView: boolean, changesOnly = false): unknown => {
+      const store = tableOnly(projectIds);
+      const view = withView ? new MutablePropertyView(store.properties, 'm') : undefined;
+      view?.setQuantityExtractor((id) => store.quantities.getForEntity(id));
+      const { content, stats } = new Ifc5Exporter(store, null, view)
+        .export({ ...all, ...(changesOnly ? { changesOnly, visibleOnly: true, isolatedEntityIds: new Set([20]) } : {}) });
+      const written = Object.entries(wallAttributes(content)).filter(([key]) => key.endsWith('Height')).map(([, value]) => value);
+      return { written, leftOut: stats.quantitiesLeftOut.map(({ quantityName, reason }) => `${quantityName}: ${reason}`) };
+    };
+    // An official name is written with its set and once more by itself.
+    const inMetres = { written: [3, { type: 'IfcQuantityLength', value: 3, unit: 'm' }], leftOut: [] };
+    const unknown = { written: [], leftOut: ['Height: unknown-unit'] };
+    for (const [projectIds, expected] of [[[1], inMetres], [[1, 2], unknown]] as const) {
+      expect(height([...projectIds], false)).toEqual(expected);
+      expect(height([...projectIds], true)).toEqual(expected);
+      // Nothing was edited, so nothing is removed from the source either.
+      expect(height([...projectIds], true, true)).toEqual(expected);
+    }
+  });
+
   it('names a weight of a server model, whose unit the server does not say (#15081)', () => {
     const { stats } = new Ifc5Exporter(buildTabularServerStore({
       lengthUnitScale: 1, wallQuantities: [{ name: 'NetWeight', type: QuantityType.Weight, value: 5 }],

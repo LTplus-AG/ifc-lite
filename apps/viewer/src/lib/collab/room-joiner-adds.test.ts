@@ -895,7 +895,7 @@ describe('the records of the file in a room (#14903)', () => {
     // 4. A colleague's wall added in the room (after rebuild).
     const peerWallGuid = '0peerwall0000000000001';
     room.doc.transact(() => {
-      collab.createEntity(room.doc, roomPath(peerWallGuid), { ifcClass: 'IfcWall', name: 'Peer Wall', parentPath: roomPath(PLACED) });
+      collab.createEntity(room.doc, roomPath(peerWallGuid), { ifcClass: 'IfcWall', attributes: { 'bsi::ifc::prop::Name': 'Peer Wall' }, parentPath: roomPath(PLACED) });
     });
     await room.rebuilt();
     assertRefusedCleanly(room.id(peerWallGuid), 'colleague wall after rebuild');

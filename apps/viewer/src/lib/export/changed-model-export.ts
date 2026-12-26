@@ -183,7 +183,7 @@ export function quantityNotes(leftOut: readonly Ifc5LeftOutQuantity[]): string[]
  * changes-only file is laid over the source, which keeps its parametric data, so that is no loss there.
  */
 export function ifcxElementNotes(
-  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut, georeferencingLeftOut, propertiesLeftOut }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut' | 'georeferencingLeftOut' | 'propertiesLeftOut'>,
+  { leftOutElements, parametricDataLeftOut, globalIdsLeftOut, groupMembersLeftOut, quantitiesLeftOut, georeferencingLeftOut, propertiesLeftOut, serverLengthUnitNote }: Pick<Ifc5ExportResult['stats'], 'leftOutElements' | 'parametricDataLeftOut' | 'globalIdsLeftOut' | 'groupMembersLeftOut' | 'quantitiesLeftOut' | 'georeferencingLeftOut' | 'propertiesLeftOut' | 'serverLengthUnitNote'>,
   changesOnly: boolean,
 ): string[] {
   const notes = [
@@ -196,7 +196,8 @@ export function ifcxElementNotes(
     ['notices.export.groupMembersLeftOut', groupMembersLeftOut],
   ] as const;
   return [...notes.flatMap(([key, elements]) => elements.length ? [translate(key, { count: elements.length, names: namesOf(elements) })] : []), ...quantityNotes(quantitiesLeftOut), ...propertyNotes(propertiesLeftOut),
-    ...ifcxGeorefNotes(georeferencingLeftOut).map((note) => translate(note))];
+    ...ifcxGeorefNotes(georeferencingLeftOut).map((note) => translate(note)),
+    ...(serverLengthUnitNote ? [translate('notices.export.serverLengthUnitNote')] : [])];
 }
 
 /** Why models have no file, for the toast that names one reason: a failed export before a deliberate omission. */

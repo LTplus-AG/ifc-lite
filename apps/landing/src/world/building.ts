@@ -113,7 +113,7 @@ class Line {
   private readonly waits = new WeakMap<object, Wait>();
   /** What is being built, with how many shaders. */
   readonly open = new Map<object, number>();
-  /** How many may be in hand at once, and how many are. The others wait for those. */
+  /** How many may be in hand at once where nobody has to stand still for them, and how many are. The others wait for those. */
   wide = 1;
   private hands = 0;
   /** How many were waited for and are done. */
@@ -166,7 +166,7 @@ class Line {
   run(): void {
     const now = performance.now();
     if (this.hands === 0 && now - this.last >= AFTER) this.since = now;
-    while (this.hands < this.wide && this.next()) void this.takeTurns();
+    while (this.hands < (this.mute ? 1 : this.wide) && this.next()) void this.takeTurns();
   }
 
   private async takeTurns(): Promise<void> {

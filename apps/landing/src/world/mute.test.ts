@@ -6,24 +6,26 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { BoxGeometry, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, WebGLRenderTarget } from 'three';
-import { build } from './building.js';
+import { build, suit } from './building.js';
 import { testPage } from './test-page.js';
 import { drew, driver, Engine, pass, slow } from './test/slow.js';
 
 test('shaders are built one after another there too, with a breath in between, and each is used once before it is needed', async () => {
-  for (const mute of [false, true]) {
+  // An Apple card is handed four at once, but not where the page would stand still for all four.
+  for (const [mute, gpu] of [[false, ''], [true, ''], [true, 'Apple GPU']] as const) {
     Object.assign(driver, { mute, takes: 90, now: 1000 });
     const { renderer, frame } = testPage();
     const card = slow(renderer);
+    suit(renderer, gpu);
     const news = mock.fn();
     const at: number[] = [];
     const things = Array.from({ length: 8 }, (_, i) => new Mesh(new BoxGeometry(), new MeshBasicMaterial({ name: `${i}` })));
     let done = 0;
     void build(renderer, new Scene().add(...things), new PerspectiveCamera(), new WebGLRenderTarget(4, 4), { rank: () => 0, onBuilt: news }).then(() => { done = driver.now; });
     await pass(frame, 3000, () => { if (at.length < card.handed.length) at.push(driver.now); }, 5);
-    assert.deepEqual([card.handed.length, Math.max(...card.together), news.mock.callCount()], [8, 1, 8], `mute: ${mute}`);
+    assert.deepEqual([card.handed.length, Math.max(...card.together), news.mock.callCount()], [8, 1, 8], `mute: ${mute}, ${gpu}`);
     const least = Math.min(...at.slice(1).map((time, i) => time - at[i]));
-    assert.ok(least >= 130, `${least} milliseconds from one to the next, mute: ${mute}`);
+    assert.ok(least >= 130, `${least} milliseconds from one to the next, mute: ${mute}, ${gpu}`);
     assert.ok(done > 0);
   }
 });

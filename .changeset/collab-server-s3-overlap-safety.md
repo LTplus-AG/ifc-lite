@@ -1,8 +1,8 @@
 ---
-"@ifc-lite/collab-server": patch
+"@ifc-lite/collab-server": minor
 ---
 
-Prevent overlapping S3 loads, compactions, drops, and same-millisecond audit rotations from hiding or deleting room edits (#15282).
+Prevent overlapping S3 loads, compactions, drops, and same-millisecond audit rotations from hiding or deleting room edits (#15282). Callers using `S3Persistence` directly should handle `RoomReplacedError` (code `ROOM_REPLACED`, thrown by `compact()` when a room was dropped or recreated elsewhere) as well as the new conflict errors thrown by `load()`, `compact()`, and `drop()` when no consistent snapshot can be observed or committed after 4 attempts.
 
 - `S3Persistence.load()` now verifies that `.snap` did not change or vanish while the log was listed, retries up to 4 attempts on a mid-load compaction, drop, or `NoSuchKey` log frame, and throws if a consistent snapshot cannot be observed instead of silently returning an incomplete room.
 - `S3Persistence.compact()` now stamps snapshots with `snap-life` and `snap-gen` metadata, appends a 32-byte trailing generation footer (ignored by Yjs v13 on older servers and stripped on read when `snap-gen` matches) so identical Yjs payloads across generations have distinct ETags, uses conditional `PutObject` (`IfMatch` / `IfNoneMatch`), merges and retries when another server compacted the same room life (or a new room / unlabelled snapshot from an older server, marking adopted lives with `snap-adopted: '1'` so mixed-version upgrades do not misclassify live rooms as replaced), refuses to overwrite a dropped or recreated room (and `RoomWriter.closeAndCompact()` skips its fallback `append()` in that case so deleted rooms are never mixed into new ones), and deletes only the log keys this instance loaded or appended. `RoomWriter` also resets its periodic compaction counter after a failed compaction so it backs off instead of retrying on every edit.

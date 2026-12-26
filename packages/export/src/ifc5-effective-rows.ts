@@ -126,6 +126,7 @@ function latestRootEdit(view: MutablePropertyView, id: number, name: string, typ
   const slots = schemaSlots(type, schemaVersion);
   let latest: 'attribute' | 'property' | undefined;
   for (const mutation of view.getMutationsForEntity(id)) {
+    if (mutation.undone) continue;
     if (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName === name) latest = 'attribute';
     if (mutation.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && mutation.attributeName?.startsWith('@')
       && slots[Number(mutation.attributeName.slice(1))] === name) latest = 'attribute';
@@ -193,7 +194,7 @@ function applyProjectedRootPropertyEdits(
     if (latestRootEdit(view, id, name, type, schemaVersion) === 'attribute') return;
     const mut = view.getPropertyMutation(id, 'IFC Properties', name);
     if (!mut) return;
-    if (mut.operation === 'DELETE' && view.getMutationsForEntity?.(id).some((row) => row.type === 'DELETE_PROPERTY_SET' && row.psetName === 'IFC Properties')) return;
+    if (mut.operation === 'DELETE' && view.getMutationsForEntity?.(id).some((row) => !row.undone && row.type === 'DELETE_PROPERTY_SET' && row.psetName === 'IFC Properties')) return;
     values[field] = mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
   };
   apply('description', 'Description');
@@ -218,7 +219,7 @@ export function effectiveIfc5Name(
   if (latestRootEdit(view, id, 'Name', type, schemaVersion) === 'attribute') return sourceName;
   const mut = view.getPropertyMutation(id, 'IFC Properties', 'Name');
   if (!mut) return sourceName;
-  if (mut.operation === 'DELETE' && view.getMutationsForEntity?.(id).some((row) => row.type === 'DELETE_PROPERTY_SET' && row.psetName === 'IFC Properties')) return sourceName;
+  if (mut.operation === 'DELETE' && view.getMutationsForEntity?.(id).some((row) => !row.undone && row.type === 'DELETE_PROPERTY_SET' && row.psetName === 'IFC Properties')) return sourceName;
   return mut.operation === 'DELETE' || mut.value == null ? '' : String(mut.value);
 }
 

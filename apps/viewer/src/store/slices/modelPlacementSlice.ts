@@ -14,6 +14,7 @@ import { alignPlacements } from '../../lib/model-placement/two-point-align-apply
 import type { TwoPointAlignment } from '../../lib/model-placement/two-point-align.js';
 import { drawnModels, pointSince } from '../../lib/model-placement/drawn-models.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
+import { lastOperation, recordedAfter } from '../../lib/model-placement/operation-order.js';
 import { rotationRefusal } from '../../lib/model-placement/rotation-refusal.js';
 import { loadingPlacementRefusal } from '../../lib/model-placement/loading-refusal.js';
 import { constrainTranslation, equalTranslation, finiteTranslation, fromRenderTranslation, subtractTranslation,
@@ -107,14 +108,14 @@ function replayed(state: ViewerState, direction: 'undo' | 'redo') {
 function commitTurn(
   api: ViewerStoreAccess, waiting: Set<WaitingTurn>, ids: Iterable<string>, guard: CommitGuard | undefined, next: (state: ViewerState, waited: boolean) => PlacementState, replaces = false,
 ): void | Promise<void> {
-  const asked = api.getState(), first = next(asked, false);
+  const asked = api.getState(), operation = lastOperation(), first = next(asked, false);
   const turned = [...asked.models.keys()].filter((id) =>
     !equalRotation(placementFor(asked.modelPlacement, id).rotation, placementFor(first, id).rotation));
   let waited = false, frame = '';
   const compute = () => {
     if (turn.refused) throw turn.refused;
     const state = api.getState();
-    if (replayedSince(asked, state)) throw replayedMeanwhile();
+    if (replayedSince(asked, operation, state)) throw replayedMeanwhile();
     if (!waited) { waited = true; frame = placementFrameKey(state); } // asked for the first time: about to wait
     else if (placementFrameKey(state) !== frame || pendingMoveOtherThan(asked.modelPlacement.preview, state)) throw placementMovedMeanwhile();
     return next(state, waited);
@@ -157,16 +158,18 @@ function pendingMoveOtherThan(asked: PlacementState['preview'], { modelPlacement
   return Boolean(preview.source || preview.target || !equalTranslation(preview.delta, ZERO_TRANSLATION));
 }
 /**
- * Whether the user took back or did again a command of any kind since `then`: an edit, a reference or a move. The command
- * that waited would come on top of that as a new one, and clear what can be redone. Asked when it is about to be carried
- * out: a preview that is put back uses Undo as well, and restores the rest at once.
+ * Whether the user took back or did again a command of any kind since `then`, when `operation` was the last one: an edit,
+ * a reference or a move. The command that waited would come on top of that as a new one, and clear what can be redone.
+ * Asked when it is about to be carried out: a preview uses Undo as well, and puts what could be redone before it back, so
+ * a command that could neither be undone nor redone `then` and is older than that was only hidden by one.
  */
-function replayedSince(then: ViewerState, now: ViewerState): boolean {
+function replayedSince(then: ViewerState, operation: number, now: ViewerState): boolean {
   if (then.redoStacks === now.redoStacks && then.referenceRedo === now.referenceRedo && then.modelPlacement.redo === now.modelPlacement.redo) return false;
-  const redoable = (state: ViewerState): unknown[] => [...state.modelPlacement.redo, ...(state.referenceRedo ?? []), ...[...state.redoStacks.values()].flat()];
-  const before = new Set(redoable(then));
-  if (redoable(now).some((command) => !before.has(command))) return true;
-  return before.size > 0 && [...now.modelPlacement.undo, ...(now.referenceUndo ?? []), ...[...now.undoStacks.values()].flat()].some((command) => before.has(command));
+  const undoable = (state: ViewerState): object[] => [...state.modelPlacement.undo, ...(state.referenceUndo ?? []), ...[...state.undoStacks.values()].flat()];
+  const redoable = (state: ViewerState): object[] => [...state.modelPlacement.redo, ...(state.referenceRedo ?? []), ...[...state.redoStacks.values()].flat()];
+  const undone = new Set(undoable(then)), redone = new Set(redoable(then));
+  return redoable(now).some((command) => undone.has(command) || recordedAfter(command, operation))
+    || (redone.size > 0 && undoable(now).some((command) => redone.has(command)));
 }
 const replayedMeanwhile = () => new StoredModelChangeRefused(t('modelLoad.replayedMeanwhile'), 'moved');
 const placementMovedMeanwhile = () => new StoredModelChangeRefused(t('modelLoad.placementChanged'), 'moved');

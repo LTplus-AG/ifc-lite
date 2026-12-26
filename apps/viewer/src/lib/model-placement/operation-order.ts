@@ -10,6 +10,10 @@ export function recordOperation(command: object): void {
   if (!order.has(command)) order.set(command, ++sequence);
 }
 
+/** The place in the order that the last operation has, for {@link recordedAfter}. */
+export const lastOperation = (): number => sequence;
+export const recordedAfter = (command: object, operation: number): boolean => (order.get(command) ?? 0) > operation;
+
 export function compareOperations(a: { timestamp: number }, b: { timestamp: number }): number {
   const first = order.get(a), second = order.get(b);
   return first !== undefined && second !== undefined ? first - second : a.timestamp - b.timestamp;

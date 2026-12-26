@@ -237,17 +237,34 @@ it('#14787 an edit made while a turn waits does not refuse it', async () => {
   } finally { useViewerStore.setState({ editEnabled: false, undoStacks: new Map(), redoStacks: new Map() }); }
 });
 
-it('#14787 an edit that is previewed and put back while a turn waits does not refuse it', async () => {
+for (const [when, before] of [['while a turn waits', false], ['that was there before the turn was asked for', true]] as const) {
+  it(`#14787 the end of a preview ${when} does not refuse the turn`, async () => {
+    const edit = HISTORIES['an edit of another model'];
+    try {
+      edit.make();
+      state().undo('other');
+      const redoable = state().redoStacks, read = holdReads(MODEL);
+      if (before) edit.make();
+      const turning = turn();
+      if (!before) edit.make();
+      assert.equal(edit.left('redo'), 0, 'hidden by the preview');
+      state().undo('other');
+      useViewerStore.setState({ redoStacks: redoable }); // as `revertStoreyPreview` and a failed transaction do it
+      read.release();
+      await turning;
+      assert.equal(at()[1], QUARTER.angle);
+    } finally { useViewerStore.setState({ editEnabled: false, undoStacks: new Map(), redoStacks: new Map() }); }
+  });
+}
+
+it('#14787 an edit made and taken back with Undo while a turn waits refuses it', async () => {
   try {
+    const read = holdReads(MODEL), refused = assert.rejects(turn(), refusedAs('moved', t('modelLoad.replayedMeanwhile')));
     HISTORIES['an edit of another model'].make();
     state().undo('other');
-    const redoable = state().redoStacks, read = holdReads(MODEL), turning = turn();
-    HISTORIES['an edit of another model'].make();
-    state().undo('other');
-    useViewerStore.setState({ redoStacks: redoable }); // as `revertStoreyPreview` and a failed transaction do it
     read.release();
-    await turning;
-    assert.equal(at()[1], QUARTER.angle);
+    await refused;
+    assert.deepEqual([at()[1], state().redoStacks.get('other')?.length], [0, 1]);
   } finally { useViewerStore.setState({ editEnabled: false, undoStacks: new Map(), redoStacks: new Map() }); }
 });
 

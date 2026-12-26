@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isFeatureEnabled } from '@/lib/features';
+import type { WorkspacePanelId } from '@/lib/panels/registry';
 import { MessageSquare } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import type { PanelHeaderAction } from '@/components/ui/panel-header';
@@ -34,16 +35,22 @@ export function useAssistantAction({ source: explicit, labelKey = 'assistant.exp
   // Subscribed so a Data validation side switch re-resolves the panel's subject.
   useValidationSourceChoice(s => s.choice);
   const source = useViewerStore(s => explicit ?? panelSource(panel, s));
-  // Every panel's "Discuss with AI" entry comes through here, so this one check hides them all.
   if (!source || !isFeatureEnabled('ai.assistant')) return null;
   return {
     id: 'assistant',
     label: t(labelKey),
     icon: <MessageSquare className="h-4 w-4" />,
-    onSelect: () => {
-      replaceEvidence(captureEvidence(source));
-      // The user's placement choice decides the host; the source panel stays visible or becomes the return target.
-      openAssistant(panel ?? adapterFor(source).panelIds[0]);
-    },
+    onSelect: () => discuss(source, panel),
   };
+}
+
+function discuss(source: AssistantSource, panel: WorkspacePanelId | null): void {
+  replaceEvidence(captureEvidence(source));
+  openAssistant(panel ?? adapterFor(source).panelIds[0]);
+}
+
+/** Resolve Clash vs duplicate scan from the same live state that supplies the evidence. */
+export function discussPanel(panel: 'charts' | 'clash'): void {
+  const source = panelSource(panel, useViewerStore.getState());
+  if (source && isFeatureEnabled('ai.assistant')) discuss(source, panel);
 }

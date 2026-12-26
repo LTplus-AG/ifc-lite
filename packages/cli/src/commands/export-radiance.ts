@@ -6,7 +6,7 @@
  * CLI adapter for `--format radiance` (daylight simulation files).
  */
 
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
   exportRadianceFromIfc,
@@ -89,22 +89,14 @@ export async function exportRadianceCli(
   }
 
   await mkdir(outPath, { recursive: true });
-  // Remove stale exporter-generated space grids (`*_<expressId>.pts`) and glazing.rad
-  // from earlier exports into the same directory without deleting user-added `.pts` files.
-  const gridsDir = join(outPath, 'grids');
-  const existingGrids = await readdir(gridsDir).catch(() => [] as string[]);
-  for (const name of existingGrids) {
-    if (/_\d+\.pts$/.test(name) && !result.files[`grids/${name}`]) {
-      await rm(join(gridsDir, name), { force: true });
-    }
-  }
-  if (!result.files['glazing.rad']) {
-    await rm(join(outPath, 'glazing.rad'), { force: true });
+  // A filename cannot distinguish our old outputs from a user's own scene or edits.
+  if ((await readdir(outPath)).length > 0) {
+    throw new Error(`Radiance export requires a new or empty directory. Choose a different --out path: ${outPath}`);
   }
   for (const [relPath, content] of Object.entries(result.files)) {
     const target = join(outPath, relPath);
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, content, 'utf-8');
+    await writeFile(target, content, { flag: 'wx' });
   }
   process.stderr.write(
     `Wrote ${Object.keys(result.files).length} Radiance files (${result.stats.spaceCount} space grids, ${result.stats.totalSensorPoints} sensors) to ${outPath}\n`,

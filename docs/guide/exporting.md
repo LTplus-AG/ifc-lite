@@ -1551,10 +1551,12 @@ Export an IFC model for daylight simulation as a complete set of **Radiance** fi
   explicit `Z` or `±HH:MM` timezone), and True North offset.
 - `grids/<space>.pts` — per-`IfcSpace` workplane sensor grids (`px py pz nx ny nz`) sampled
   across all floor faces (including split-level floors) at configurable workplane height, spacing,
-  and wall offset. Repeat CLI exports to an existing directory remove previously generated
-  `grids/*_<id>.pts` files (any filename matching `_<digits>.pts`) and stale `glazing.rad` while
-  leaving other custom `.pts` files intact.
+  and wall offset.
 - `scene.rif` — Radiance control file tying the scene together.
+
+For directory output, choose a **new or empty directory**. The CLI refuses a nonempty
+directory, including one from a previous export, to preserve existing files and avoid
+mixing old sensor grids with the new scene.
 
 ```bash
 # Write Radiance files to a directory or a single .zip bundle

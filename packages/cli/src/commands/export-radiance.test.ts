@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,12 +89,7 @@ describe('CLI export --format radiance', () => {
     expect(Object.keys(parsed.grids).length).toBeGreaterThan(0);
 
     const dirOut = join(tmp, 'daylight-dir');
-    // Pre-seed a stale exporter-generated grid (`*_<id>.pts`) and a user-added custom grid.
-    await mkdir(join(dirOut, 'grids'), { recursive: true });
-    const stalePts = join(dirOut, 'grids', 'stale_old_room_999.pts');
-    const userPts = join(dirOut, 'grids', 'custom-desk-grid.pts');
-    await writeFile(stalePts, '0 0 0.8 0 0 1\n', 'utf-8');
-    await writeFile(userPts, '1 1 0.8 0 0 1\n', 'utf-8');
+    await mkdir(dirOut);
     await exportCommand([
       BUILDING_IFC,
       '--format', 'radiance',
@@ -102,11 +97,46 @@ describe('CLI export --format radiance', () => {
       '--grid-spacing', '1.5',
       '--out', dirOut,
     ]);
-    expect(existsSync(stalePts)).toBe(false);
-    expect(existsSync(userPts)).toBe(true);
+    expect((await readdir(join(dirOut, 'grids'))).some(name => name.endsWith('.pts'))).toBe(true);
     const rif = await readFile(join(dirOut, 'scene.rif'), 'utf-8');
     expect(rif).toContain('sky.rad');
     const sky = await readFile(join(dirOut, 'sky.rad'), 'utf-8');
     expect(sky).toContain('skyfunc');
+  });
+
+  it.skipIf(!existsSync(WASM_PATH))('refuses a first export over user grids and glazing without writing anything', async () => {
+    const dir = join(tmp, 'custom');
+    await mkdir(join(dir, 'grids'), { recursive: true });
+    const desk = join(dir, 'grids', 'desk_2.pts');
+    const glazing = join(dir, 'glazing.rad');
+    await writeFile(desk, '1 1 0.8 0 0 1\n');
+    await writeFile(glazing, '# custom glass\n');
+
+    await expect(exportCommand([BUILDING_IFC, '--format', 'radiance', '--out', dir]))
+      .rejects.toThrow(/new or empty directory/);
+    expect(await readFile(desk, 'utf8')).toBe('1 1 0.8 0 0 1\n');
+    expect(await readFile(glazing, 'utf8')).toBe('# custom glass\n');
+    expect((await readdir(dir)).sort()).toEqual(['glazing.rad', 'grids']);
+    expect(await readdir(join(dir, 'grids'))).toEqual(['desk_2.pts']);
+  });
+
+  it.skipIf(!existsSync(WASM_PATH))('keeps a prior scene intact when a renamed room would leave a stale grid', async () => {
+    const dir = join(tmp, 'prior');
+    const args = ['--format', 'radiance', '--out', dir];
+    await exportCommand([BUILDING_IFC, ...args]);
+    const grids = join(dir, 'grids');
+    const before = (await readdir(grids)).sort();
+    const oldGrid = join(grids, 'living_room_89.pts');
+    const points = await readFile(oldGrid);
+    const editedSky = join(dir, 'sky.rad');
+    await writeFile(editedSky, '# edited sky\n');
+
+    const renamed = join(tmp, 'renamed.ifc');
+    const model = await readFile(BUILDING_IFC, 'utf8');
+    await writeFile(renamed, model.replace("'living room'", "'study'"));
+    await expect(exportCommand([renamed, ...args])).rejects.toThrow(/new or empty directory/);
+    expect((await readdir(grids)).sort()).toEqual(before);
+    expect(await readFile(oldGrid)).toEqual(points);
+    expect(await readFile(editedSky, 'utf8')).toBe('# edited sky\n');
   });
 });

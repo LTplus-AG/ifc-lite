@@ -3,32 +3,32 @@
   "repin": "IFC_LITE_REPIN_GOLDEN=1 cargo test -p ifc-lite-server route_golden_tests  # rewrites all route-*.json; unmoved ones stay byte-identical",
   "cases": {
     "AB22_IFC4X3": {
-      "fnv1a64": "c13327358ac688a4",
-      "bytes": 59496
+      "fnv1a64": "54a0dcb67b32dd11",
+      "bytes": 59862
     },
     "AC20-FZK-Haus": {
-      "fnv1a64": "d5a583641d05e6bb",
-      "bytes": 440872
+      "fnv1a64": "6d07e60cb2822339",
+      "bytes": 441281
     },
     "BIMcollab_STR_IFC2X3": {
-      "fnv1a64": "54d87781e07391f4",
-      "bytes": 172502
+      "fnv1a64": "28ba3487fd16311e",
+      "bytes": 172913
     },
     "IfcOpenHouse_IFC4": {
-      "fnv1a64": "ac862f6df7e4414a",
-      "bytes": 66903
+      "fnv1a64": "1c89fe41c5b65b00",
+      "bytes": 67188
     },
     "c6-synthetic": {
-      "fnv1a64": "4d14db522190eaa9",
-      "bytes": 10606
+      "fnv1a64": "03de6e42f3c7d3f9",
+      "bytes": 10888
     },
     "parity-fixture": {
-      "fnv1a64": "08c477e18f795413",
-      "bytes": 12511
+      "fnv1a64": "db016439a282664b",
+      "bytes": 12793
     },
     "signal_IFC4X3_ADD2": {
-      "fnv1a64": "7b55a095fbbcb613",
-      "bytes": 182203
+      "fnv1a64": "a2078c4e0a04a167",
+      "bytes": 182569
     }
   }
 }

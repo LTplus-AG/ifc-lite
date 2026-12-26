@@ -216,12 +216,68 @@ for (const operation of ['save', 'discard']) {
   });
 }
 
-it('#15032 missing Web Locks keeps storage untouched and explains why saving is off', () => {
+function withoutWebLocks() {
   Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+}
+
+it('#15032 without Web Locks a normal move saves quietly and survives reload', () => {
+  withoutWebLocks();
   const ui = render(<Harness />);
   move();
-  assert.equal(localStorage.getItem(key()), null);
-  assert.match(ui.textContent ?? '', /saving.*unavailable/i);
+  assert.equal(ui.textContent, '');
+  cleanup();
+  open();
+  render(<Harness />);
+  assert.equal(x(), 3);
+});
+
+it('#15032 without Web Locks damage blocks saving until Discard, then moves persist', () => {
+  withoutWebLocks();
+  const raw = record(1, { ...entry('first'), locked: 'bad' }, entry('closed'));
+  localStorage.setItem(key(), raw);
+  const ui = render(<Harness />);
+  move();
+  assert.equal(localStorage.getItem(key()), raw);
+  discard(ui);
+  move();
+  cleanup();
+  open();
+  render(<Harness />);
+  assert.equal(x(), 6);
+  assert.equal(JSON.parse(localStorage.getItem(key())!).models.length, 2);
+});
+
+it('#15032 without Web Locks a stale Discard leaves the replacement intact', () => {
+  withoutWebLocks();
+  localStorage.setItem(key(), '{broken');
+  const ui = render(<Harness />);
+  const other = record(1, entry('closed'));
+  localStorage.setItem(key(), other);
+  discard(ui);
+  assert.equal(localStorage.getItem(key()), other);
+  assert.match(ui.textContent ?? '', /nothing was discarded/i);
+});
+
+it('#15032 without Web Locks a change during a merge stops the save', t => {
+  withoutWebLocks();
+  const storageKey = key();
+  localStorage.setItem(storageKey, record(1, entry('closed')));
+  const ui = render(<Harness />);
+  const other = record(1, entry('elsewhere'));
+  const read = localStorage.getItem.bind(localStorage);
+  let replaced = false;
+  t.mock.method(localStorage, 'getItem', (name: string) => {
+    const text = read(name);
+    if (name === storageKey && !replaced) {
+      replaced = true;
+      localStorage.setItem(name, other);
+    }
+    return text;
+  });
+  move();
+  assert.ok(replaced);
+  assert.equal(read(storageKey), other);
+  assert.match(ui.textContent ?? '', /could not be saved/i);
 });
 
 it('#15032 retries an earlier move when only its own saved row became damaged', () => {

@@ -20,36 +20,36 @@ function unavailable() {
   toast.error(translate('notices.placement.noLock'), key);
 }
 
-/** All tabs share one exclusive lock, including saves migrating a legacy key to the current key.
- * Never wait for a lock with a snapshot of the records we intend to merge or replace. */
+/** Share one exclusive lock across tabs and legacy keys. Without Web Locks, compare and write
+ * synchronously. Two tabs can still race in the gap between the last read and the write. */
 export function writePlacements(save: Save, problem?: UnreadablePlacements) {
   const frame = placementFrameKey(useViewerStore.getState());
-  try {
-    if (!navigator.locks) return unavailable();
-    void navigator.locks.request('ifc-lite:placements', () => {
-      const state = useViewerStore.getState();
-      if (!state.models.size || placementFrameKey(state) !== frame) return;
-      try {
-        if (problem) {
-          if (!discardUnreadablePlacements(localStorage, state, problem)) {
-            toast.error(translate('notices.placement.changed'), key);
-            return;
-          }
-          clearPlacementRecovery();
+  const commit = () => {
+    const state = useViewerStore.getState();
+    if (!state.models.size || placementFrameKey(state) !== frame) return;
+    try {
+      if (problem) {
+        if (!discardUnreadablePlacements(localStorage, state, problem)) {
+          toast.error(translate('notices.placement.changed'), key);
+          return;
         }
-        // Retry inside the same lock so no tab can write between Discard and the pending moves.
-        save(state, problem);
-      } catch (error) {
-        if (error instanceof UnreadablePlacements) return showPlacementRecovery(error, save);
-        console.warn('[Reposition] Position save failed', error);
-        toast.error(translate('notices.placement.notSaved'));
+        clearPlacementRecovery();
       }
-    }).catch(unavailable);
+      // Retry before releasing the lock, when available.
+      save(state, problem);
+    } catch (error) {
+      if (error instanceof UnreadablePlacements) return showPlacementRecovery(error, save);
+      console.warn('[Reposition] Position save failed', error);
+      toast.error(translate('notices.placement.notSaved'));
+    }
+  };
+  try {
+    if (!navigator.locks) return commit();
+    void navigator.locks.request('ifc-lite:placements', commit).catch(unavailable);
   } catch { unavailable(); }
 }
 
 export function showPlacementRecovery(problem: UnreadablePlacements, save: Save) {
-  if (!navigator.locks) return unavailable();
   const reason = {
     newer: 'notices.placement.newer',
     damaged: 'notices.placement.damaged',

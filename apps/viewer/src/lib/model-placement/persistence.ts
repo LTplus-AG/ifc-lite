@@ -257,7 +257,9 @@ export function saveWorkspacePlacements(storage: Pick<Storage, 'getItem' | 'setI
     if (ids.has(entry.instanceId)) entry.instanceId = `source:${entry.sourceContentHash}`;
     ids.add(entry.instanceId);
   }
-  storage.setItem(PREFIX + frame, placementText(manifest));
+  const text = placementText(manifest);
+  if (!stillCurrent(storage, state, previous)) throw new Error('Saved positions changed during the merge.');
+  storage.setItem(PREFIX + frame, text);
   return records;
 }
 
@@ -349,17 +351,22 @@ function savedManifest(storage: Pick<Storage, 'getItem'>, state: ViewerState): S
   return legacy && old !== null ? { text: old, frame: legacy } : undefined;
 }
 
-// Re-read both current and legacy keys. A stale action must never replace a different tab's work.
-// An empty record keeps the legacy fallback from reviving positions the user discarded.
-export function discardUnreadablePlacements(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, state: ViewerState, problem: UnreadablePlacements): boolean {
+// Recheck after preparing the replacement, including when the original was absent or used a legacy key.
+function stillCurrent(storage: Pick<Storage, 'getItem'>, state: ViewerState, expected?: SavedPlacements): boolean {
   const current = savedManifest(storage, state);
-  if (!current || current.frame !== problem.saved.frame || current.text !== problem.saved.text) return false;
-  const key = PREFIX + current.frame;
+  return current?.frame === expected?.frame && current?.text === expected?.text;
+}
+
+export function discardUnreadablePlacements(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, state: ViewerState, problem: UnreadablePlacements): boolean {
+  const { frame } = problem.saved;
+  const key = PREFIX + frame;
   const legacy = state.modelPlacement.realignedFrameKey ? undefined : legacyGeoreferencedFrameKey(state);
-  if (problem.remaining) storage.setItem(key, problem.remaining);
-  else if (legacy && current.frame !== legacy && storage.getItem(PREFIX + legacy) !== null) {
-    storage.setItem(key, placementText(makePlacementManifest(new Map(), new Map(), current.frame)));
-  } else storage.removeItem(key);
+  // Keep an empty record only when removing the key would bring back older positions.
+  const replacement = problem.remaining ?? (legacy && frame !== legacy && storage.getItem(PREFIX + legacy) !== null
+    ? placementText(makePlacementManifest(new Map(), new Map(), frame)) : undefined);
+  if (!stillCurrent(storage, state, problem.saved)) return false;
+  if (replacement !== undefined) storage.setItem(key, replacement);
+  else storage.removeItem(key);
   return true;
 }
 

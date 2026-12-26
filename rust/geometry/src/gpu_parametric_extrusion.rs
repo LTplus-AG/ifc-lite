@@ -5,9 +5,7 @@
 use super::profiles::ParametricProfileSpec;
 use crate::gpu_parametric_wire::{eval_placed_f32, is_affine_invertible_f32, mat4_to_affine3x4, GpuParametricKind};
 use crate::math::{geom2d::{on_segment, segments_intersect}, v2::{point_in_polygon, point_segment_distance}};
-use crate::processors::extrusion::plan::ExtrusionPlan;
 use crate::profile::Profile2D;
-use crate::router::processing::SourceHygiene;
 use crate::{coord_is_large, GeometryRouter};
 use nalgebra::{Matrix4, Point2, Point3, Vector3};
 
@@ -58,25 +56,41 @@ pub(super) fn same_sampled_contours(cpu: &Profile2D, gpu: &Profile2D) -> bool {
         && cpu_holes.zip(&gpu.holes).all(|(cpu, gpu)| same_ring(cpu, gpu))
 }
 
-/// Whether the CPU mesh of this extrusion stays closed after source hygiene.
+/// The share of the area that sanitizing may change. Rounding already has 0.0009
+/// of the 0.001 that the volumes of both paths may differ by.
+pub(super) const SANITIZED_AREA_LIMIT: f64 = 0.00005;
+
+/// How much of the profile's area sanitizing changed, as a share of what is
+/// left. `kept` has the rings of `raw` without some of their vertices.
 ///
-/// GPU sanitizing drops nearly collinear ring vertices that the CPU keeps on
-/// its side walls. Its ear-clipped cap can then carry a sliver at such a
-/// vertex, which source hygiene removes, leaving three open CPU edges where the
-/// GPU mesh is closed. Callers ask only when sanitizing changed a ring.
-pub(super) fn cpu_extrusion_closes(plan: &ExtrusionPlan, router: &GeometryRouter) -> bool {
-    plan.evaluate().is_ok_and(|mut mesh| {
-        // Hygiene's sliver cut is absolute, so it must see metres, as the CPU
-        // item path scales before it. A far raw-coordinate item may also be
-        // rebased there, which this probe cannot repeat: it stays on the CPU.
-        crate::router::processing::finish_item_mesh(&mut mesh, router.unit_scale(), None);
-        let far = |p: &[f32]| crate::coord_is_large((f64::from(p[0]), f64::from(p[1]), f64::from(p[2])));
-        if router.has_rtc_offset() && mesh.positions.chunks_exact(3).any(far) {
-            return false;
+/// A dropped vertex turns by less than a millionth, but on a long thin strip
+/// even that is a visible part of the width (#15210). Every triangle between a
+/// dropped run and its chord counts, so a bump and a dent do not cancel out.
+pub(super) fn sanitized_area_change(raw: &Profile2D, kept: &Profile2D) -> f64 {
+    let twice = |a: Point2<f64>, b: Point2<f64>, c: Point2<f64>| (b - a).perp(&(c - a)).abs();
+    let (mut changed, mut area) = (0.0, 0.0);
+    let raw_holes = raw.holes.iter().filter(|ring| !ring.is_empty());
+    let raws = std::iter::once(&raw.outer).chain(raw_holes);
+    for (i, (raw, kept)) in raws.zip(std::iter::once(&kept.outer).chain(&kept.holes)).enumerate() {
+        let Some(start) = raw.iter().position(|p| Some(p) == kept.first()) else { return f64::INFINITY; };
+        let mut next = kept.iter().cycle().skip(1).peekable();
+        let (mut chord, mut last) = (raw[start], raw[start]);
+        for &p in raw.iter().cycle().skip(start + 1).take(raw.len()) {
+            changed += twice(chord, last, p);
+            last = p;
+            if next.next_if_eq(&&p).is_some() {
+                chord = p;
+            }
         }
-        SourceHygiene::Watertight.for_router(router).apply(&mut mesh);
-        crate::exact_topology::strict_closed_mesh(&mesh)
-    })
+        let ring = twice_ring_area(kept);
+        area += if i == 0 { ring } else { -ring };
+    }
+    if area > 0.0 { changed / area } else { f64::INFINITY }
+}
+
+fn twice_ring_area(ring: &[Point2<f64>]) -> f64 {
+    let ring: Ring = ring.iter().map(|p| [p.x, p.y]).collect();
+    2.0 * crate::math::v2::polygon_area(&ring).abs()
 }
 
 /// Compare the actual rounding steps for translated, axis-aligned rectangles.
@@ -240,9 +254,9 @@ pub(super) fn parametric_widths(spec: &ParametricProfileSpec, depth: f64) -> Vec
     Vector3::new(x, y, depth)
 }
 
-type Ring = Vec<[f64; 2]>;
+pub(super) type Ring = Vec<[f64; 2]>;
 
-fn ring_edges(ring: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+pub(super) fn ring_edges(ring: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
     ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
 }
 

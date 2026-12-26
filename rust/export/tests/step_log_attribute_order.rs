@@ -59,3 +59,27 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         }
     }
 }
+
+#[test]
+fn issue_15337_named_ref_list_wraps_single_ref_and_refuses_invalid_list() {
+    let source = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#11=IFCEXTRUDEDAREASOLID($,$,$,1.);\n\
+#14=IFCSURFACESTYLE('Old',.BOTH.,());\n\
+#15=IFCSTYLEDITEM(#11,(#14),$);\n\
+#18=IFCSURFACESTYLE('New',.BOTH.,());\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    for (input, expected_styles) in [("#0018", "(#18)"), ("(#14, #0018)", "(#14,#18)")] {
+        let log = MutationLog::from_json(&serde_json::json!({
+            "mutations": [{"type":"UPDATE_ATTRIBUTE","entityId":15,"attributeName":"Styles","newValue":input}]
+        }).to_string()).expect("log parses");
+        let (out, stats) = export_step_with_log(source, &StepOptions::default(), &log).expect("export succeeds");
+        assert!(out.lines().any(|line| line == format!("#15=IFCSTYLEDITEM(#11,{expected_styles},$);")), "{out}");
+        assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    }
+    let bad = MutationLog::from_json(&serde_json::json!({
+        "mutations": [{"type":"UPDATE_ATTRIBUTE","entityId":15,"attributeName":"Styles","newValue":"not-a-list"}]
+    }).to_string()).expect("log parses");
+    let (out, stats) = export_step_with_log(source, &StepOptions::default(), &bad).expect("export succeeds");
+    assert!(out.lines().any(|line| line == "#15=IFCSTYLEDITEM(#11,(#14),$);"), "{out}");
+    assert!(stats.warnings.iter().any(|w| w.contains("not a valid STEP reference list")), "{:?}", stats.warnings);
+}

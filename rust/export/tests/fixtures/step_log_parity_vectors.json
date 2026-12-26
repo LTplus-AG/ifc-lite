@@ -20077,12 +20077,12 @@
     "mutations": [
      {
       "id": "m1",
-      "type": "UPDATE_ATTRIBUTE",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
       "timestamp": 0,
       "modelId": "model",
       "entityId": 33,
       "oldValue": null,
-      "attributeName": "HasPropertySets",
+      "attributeName": "@5",
       "newValue": "#32"
      },
      {

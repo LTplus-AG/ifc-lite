@@ -101,6 +101,11 @@ pub(crate) fn is_real_slot(upper: &str, index: usize, schema: &str) -> bool {
     row(upper).is_some_and(|r| has(r.2.reals[mask_column(schema)], index))
 }
 
+/// `getRefListTypedSlots(type, version).has(index)`.
+pub(crate) fn is_ref_list_slot(upper: &str, index: usize, schema: &str) -> bool {
+    row(upper).is_some_and(|r| has(r.2.ref_lists[mask_column(schema)], index))
+}
+
 /// `serializeStringSlot`: `$` clears the slot. `*` is text, since no IFC
 /// schema derives a text attribute (#14669).
 pub(crate) fn string_slot(value: &str) -> String {
@@ -275,6 +280,11 @@ pub(crate) fn named_attribute(
         note(notes, &Value::from(value), &digits);
         return Ok(Some(digits));
     }
+    if is_ref_list_slot(upper, index, to.schema) {
+        let written = super::ref_lists::ref_list_slot(value);
+        if written.is_none() { *reason = Some(super::ref_lists::invalid_ref_list(value)); }
+        return Ok(written);
+    }
     Ok(Some(attribute_value(value, current, notes)))
 }
 
@@ -346,46 +356,31 @@ pub(crate) fn apply_named(
             None => rejected.push((name.clone(), reason.unwrap_or_else(|| not_a_number(value, is_real_slot(upper, index, to.schema))))),
         }
     }
-    if !changed {
-        return (text.to_string(), rejected);
-    }
+    if !changed { return (text.to_string(), rejected); }
     (frame.with_args(text, &args.join(",")), rejected)
 }
 
 /// `applyPositionalMutations`: every in-range slot is rewritten, in the order
 /// the edits were queued. Returns the text and any numeric-slot refusals.
 pub(crate) fn apply_positional(
-    text: &str,
-    upper: &str,
-    positionals: &[(usize, Value)],
-    to: WriteAs,
-    rounded: &mut Rounded,
+    text: &str, upper: &str, positionals: &[(usize, Value)], to: WriteAs, rounded: &mut Rounded,
 ) -> (String, Vec<(String, String)>) {
     let Some((frame, mut args)) = split_record(text) else { return (text.to_string(), Vec::new()) };
     let names = schema_names(upper, to.schema);
     let mut changed = false;
     let mut rejected = Vec::new();
     for (index, value) in positionals {
-        if *index >= args.len() {
-            continue;
-        }
+        if *index >= args.len() { continue; }
         let mut bad = None;
         match rounded.slot(*index, |notes| super::values::positional_override(upper, *index, value, &args[*index], to, notes, &mut bad)) {
-            Some(token) => {
-                args[*index] = token;
-                changed = true;
-            }
-            None => {
-                if let Some(val) = bad {
-                    let name = names.get(*index).map_or_else(|| index.to_string(), |n| (*n).to_string());
-                    rejected.push((name, not_a_number_value(&val, is_real_slot(upper, *index, to.schema))));
-                }
-            }
+            Some(token) => { args[*index] = token; changed = true; }
+            None => if let Some(val) = bad {
+                let name = names.get(*index).map_or_else(|| index.to_string(), |n| (*n).to_string());
+                rejected.push((name, not_a_number_value(&val, is_real_slot(upper, *index, to.schema))));
+            },
         }
     }
-    if !changed {
-        return (text.to_string(), rejected);
-    }
+    if !changed { return (text.to_string(), rejected); }
     (frame.with_args(text, &args.join(",")), rejected)
 }
 

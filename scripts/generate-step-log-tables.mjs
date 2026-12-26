@@ -59,7 +59,7 @@ const OUT_REL = 'rust/export/src/generated/step_log_tables.rs';
 const src = async (rel) => import(pathToFileURL(join(ROOT, rel)).href);
 
 const { attrIndex } = await src('packages/export/src/subset-entity-reader.ts');
-const { getEnumTypedSlots, getStringTypedSlots } = await src('packages/export/src/attribute-slot-types.ts');
+const { getEnumTypedSlots, getRefListTypedSlots, getStringTypedSlots } = await src('packages/export/src/attribute-slot-types.ts');
 const { getRealTypedSlots, getWholeTypedSlots } = await src('packages/export/src/attribute-real-slots.ts');
 const { declaredNominalValueType, CONSTRAINED_IFC_VALUE_MEMBERS } = await src(
   'packages/export/src/declared-property-type.ts',
@@ -167,10 +167,10 @@ for (const upper of [...universe.keys()].sort()) {
     return n.length > 0 ? n : null;
   });
   const perSchema = (slots) => ['IFC2X3', 'IFC4', 'IFC4X3'].map((v) => mask(slots(type, v), type));
-  const [enums, strings, reals] = [getEnumTypedSlots, getStringTypedSlots, getRealTypedSlots].map(perSchema);
-  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && [...enums, ...strings, ...reals].every((m) => m === 0n)) continue;
+  const [enums, strings, reals, refLists] = [getEnumTypedSlots, getStringTypedSlots, getRealTypedSlots, getRefListTypedSlots].map(perSchema);
+  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && [...enums, ...strings, ...reals, ...refLists].every((m) => m === 0n)) continue;
   rows.push(
-    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: [${enums.join(', ')}], strings: [${strings.join(', ')}], reals: [${reals.join(', ')}] }),`,
+    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: [${enums.join(', ')}], strings: [${strings.join(', ')}], reals: [${reals.join(', ')}], ref_lists: [${refLists.join(', ')}] }),`,
   );
 }
 
@@ -271,6 +271,7 @@ pub struct SlotMasks {
     pub enums: [u64; 3],
     pub strings: [u64; 3],
     pub reals: [u64; 3],
+    pub ref_lists: [u64; 3],
 }
 
 /// Uppercase type, name lists (four attrIndex and three registry columns), and slot types.

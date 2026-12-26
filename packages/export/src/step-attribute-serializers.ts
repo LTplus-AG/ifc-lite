@@ -13,7 +13,7 @@
 import type { NoteWhole } from './rounded-records.js';
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
-import { getEnumTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
+import { getEnumTypedSlots, getRefListTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
 import { getWholeTypedSlots, isLiteralMarker, isTypedMarker, notANumberReason, typeRegistry } from './attribute-real-slots.js';
 import { serializeNamedSelectSlot, serializeQualifiedSelectSlot } from './select-qualification.js';
 import {
@@ -31,6 +31,36 @@ export type OnRejected = (attrName: string, reason: string) => void;
 /** The reason for a value {@link serializeNamedAttribute} or {@link serializePositionalOverride} refuses. */
 export function notANumber(value: unknown, real: boolean): string {
   return notANumberReason(value, real);
+}
+
+/** The reason for a value refused by a schema LIST/SET/ARRAY entity-reference slot (#15337). */
+export function invalidRefList(value: string): string {
+  return `${JSON.stringify(value)} is not a valid STEP reference list`;
+}
+
+function normalizeStepRef(token: string): string | null {
+  if (!/^#\d+$/.test(token)) return null;
+  return token.replace(/^#0+(?=\d)/, '#');
+}
+
+function serializeRefListSlot(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed === '' || trimmed === '$') return '$';
+  if (trimmed === '*') return '*';
+  const single = normalizeStepRef(trimmed);
+  if (single !== null) return `(${single})`;
+  if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+    const inner = trimmed.slice(1, -1).trim();
+    if (inner === '') return '()';
+    const items: string[] = [];
+    for (const part of inner.split(',')) {
+      const normalized = normalizeStepRef(part.trim());
+      if (normalized === null) return null;
+      items.push(normalized);
+    }
+    return `(${items.join(',')})`;
+  }
+  return null;
 }
 
 /** The reason for a name the class does not have in the schema of the file (#14967). */
@@ -125,6 +155,11 @@ export function serializeNamedAttribute(
     if (digits === null) throw new Error(`Cannot write ${Number(value)} as a STEP INTEGER: it is not a finite value below 1e21`);
     note?.(value, digits);
     return digits;
+  }
+  if (getRefListTypedSlots(entityType, schemaVersion).has(index)) {
+    const token = serializeRefListSlot(value);
+    if (token === null) onReason?.(invalidRefList(value));
+    return token;
   }
   return serializeAttributeValue(value, currentToken, note);
 }

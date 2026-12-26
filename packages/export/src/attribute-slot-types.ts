@@ -77,6 +77,8 @@ interface SlotTypes {
   readonly enums: ReadonlySet<number>;
   /** Slots whose declared type bottoms out in EXPRESS STRING. */
   readonly strings: ReadonlySet<number>;
+  /** 1D LIST/SET/ARRAY slots whose declared element type is strictly entity-reference-bearing. */
+  readonly refLists: ReadonlySet<number>;
 }
 
 const slotTypeCache = new Map<string, SlotTypes>();
@@ -91,7 +93,7 @@ const slotTypeCache = new Map<string, SlotTypes>();
  * classes either (IfcRoad → IfcFacility → IfcSpatialStructureElement: only the
  * last is pinned).
  */
-function pinnedAncestorAttributeTypes(info: IfcEntityInfo): Map<string, string> | null {
+function pinnedAncestorAttributeTypes(info: IfcEntityInfo): Map<string, { type: string; isAggregate: boolean }> | null {
   const seen = new Set<string>();
   let cursor: IfcEntityInfo | undefined = info.parent
     ? getUnionByUpper().get(info.parent.toUpperCase())
@@ -100,16 +102,35 @@ function pinnedAncestorAttributeTypes(info: IfcEntityInfo): Map<string, string> 
     seen.add(cursor.name);
     const attributes = getAllAttributesForEntity(cursor.name);
     if (attributes.length > 0) {
-      return new Map(attributes.map((a) => [a.name, a.type]));
+      return new Map(attributes.map((a) => [a.name, { type: a.type, isAggregate: Boolean(a.isList || a.isSet || a.isArray) }]));
     }
     cursor = cursor.parent ? getUnionByUpper().get(cursor.parent.toUpperCase()) : undefined;
   }
   return null;
 }
 
+function isEntityRefOnlyType(declaredType: string, registry: SchemaRegistry, seen = new Set<string>()): boolean {
+  if (registry.entities[declaredType]) return true;
+  if (seen.has(declaredType)) return false;
+  const nextSeen = new Set(seen);
+  nextSeen.add(declaredType);
+  const members = registry.selects[declaredType];
+  return Boolean(members && members.length > 0 && members.every((m) => isEntityRefOnlyType(m, registry, nextSeen)));
+}
+
 /** Classify one slot by its declared EXPRESS type. */
-function classify(declaredType: string, index: number, enums: Set<number>, strings: Set<number>, registry: SchemaRegistry = ifc4Registry()): void {
-  if (registry.enums[declaredType]) {
+function classify(
+  declaredType: string,
+  index: number,
+  enums: Set<number>,
+  strings: Set<number>,
+  refLists: Set<number>,
+  isAggregate: boolean,
+  registry: SchemaRegistry = ifc4Registry(),
+): void {
+  if (isAggregate && isEntityRefOnlyType(declaredType, registry)) {
+    refLists.add(index);
+  } else if (registry.enums[declaredType]) {
     enums.add(index);
   } else if (resolveExpressBase(declaredType, registry) === 'STRING') {
     strings.add(index);
@@ -139,37 +160,29 @@ function getSlotTypes(entityType: string, version?: IfcSchemaVersion): SlotTypes
 
   const enums = new Set<number>();
   const strings = new Set<number>();
+  const refLists = new Set<number>();
   const registry = own && getSchemaRegistryForVersion(own);
   const declared = registry?.entities[IFC_ENTITY_NAMES[upper] ?? canonical]?.allAttributes;
   const pinned = getAllAttributesForEntity(canonical);
   if (declared) {
-    declared.forEach(({ type }, i) => classify(type, i, enums, strings, registry));
+    declared.forEach(({ type, isList, isSet, isArray }, i) =>
+      classify(type, i, enums, strings, refLists, Boolean(isList || isSet || isArray), registry));
   } else if (pinned.length > 0) {
-    for (let i = 0; i < pinned.length; i++) classify(pinned[i].type, i, enums, strings);
+    for (let i = 0; i < pinned.length; i++) {
+      const a = pinned[i];
+      classify(a.type, i, enums, strings, refLists, Boolean(a.isList || a.isSet || a.isArray));
+    }
   } else {
     const info = getUnionByUpper().get(upper);
     if (info) {
-      // Inherited slots: take the declared type from the nearest pinned
-      // ancestor, matched BY NAME against this class's own attribute list.
-      //
-      // Not by index. The ancestor's list is not always a prefix of the leaf's
-      // (measured: 30 of the 169 classes with a pinned ancestor), and reusing
-      // its indices would classify the wrong slot — e.g. on
-      // IfcStructuralLinearActionVarying index 10 is `ProjectedOrTrue` in the
-      // ancestor and `CausedBy` in the leaf, so an edit to a reference slot
-      // would be written as `.SOMETHING.`. Name matching places
-      // `ProjectedOrTrue` at the leaf's index 11, where it belongs.
       const names = getAttributeNamesAcrossSchemas(canonical);
       const ancestorTypes = pinnedAncestorAttributeTypes(info);
       if (ancestorTypes) {
         for (let i = 0; i < names.length; i++) {
-          const declared = ancestorTypes.get(names[i]);
-          if (declared) classify(declared, i, enums, strings);
+          const declaredAttr = ancestorTypes.get(names[i]);
+          if (declaredAttr) classify(declaredAttr.type, i, enums, strings, refLists, declaredAttr.isAggregate);
         }
       }
-      // Leaf-declared PredefinedType: no ancestor declares it, and its enum
-      // type name is not in the union data — but a non-empty domain says the
-      // slot is an enumeration, which is all this needs to know.
       if (info.predefinedTypes.length > 0) {
         const index = names.indexOf('PredefinedType');
         if (index >= 0) enums.add(index);
@@ -177,9 +190,17 @@ function getSlotTypes(entityType: string, version?: IfcSchemaVersion): SlotTypes
     }
   }
 
-  const resolved: SlotTypes = { enums, strings };
+  const resolved: SlotTypes = { enums, strings, refLists };
   slotTypeCache.set(key, resolved);
   return resolved;
+}
+
+/**
+ * Zero-based positional slots on `entityType` whose declared type is a 1D
+ * LIST/SET/ARRAY of entity references (or entity-only SELECTs).
+ */
+export function getRefListTypedSlots(entityType: string, version?: IfcSchemaVersion): ReadonlySet<number> {
+  return getSlotTypes(entityType, version).refLists;
 }
 
 /**

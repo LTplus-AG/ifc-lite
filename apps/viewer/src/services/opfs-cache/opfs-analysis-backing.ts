@@ -29,6 +29,10 @@ export function getOpfsAnalysisBacking(store: IfcDataStore): OpfsAnalysisBacking
   return byStore.get(store)?.backing;
 }
 
+export function clearOpfsAnalysisBacking(store: IfcDataStore): void {
+  byStore.delete(store);
+}
+
 /** Build the flat lookup on demand. Presence is useful even for pieces without bounds. */
 function flatBoundsById(store: IfcDataStore): Map<number, EntityWorldAabb | undefined> | undefined {
   const entry = byStore.get(store);

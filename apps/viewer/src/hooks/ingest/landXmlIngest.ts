@@ -9,6 +9,7 @@ import { sourceCoordinateInfo } from './landXmlSourceFrame.js';
 import type { LandXmlTinDocument, LandXmlTinSurface, LandXmlUnitScales } from './landXmlSemantics.js';
 import { buildLandXmlPipeComponents } from './landXmlPipeGeometry.js';
 import { pipeRefusalWarnings } from './landXmlPipeWarnings.js';
+import { surfaceWarnings, type LandXmlWarning } from './landXmlWarnings.js';
 import { fragmentLandXmlGeometryComponent } from './landXmlComponentFragmentation.js';
 export {
   fragmentLandXmlGeometryComponent, MAX_LANDXML_COMPONENT_MESSAGE_BYTES,
@@ -24,7 +25,7 @@ export type LandXmlSourceBuffer = ArrayBuffer | SharedArrayBuffer;
 export interface LandXmlGeometryPayload {
   geometryResult: GeometryResult;
   schemaVersion: 'IFC4';
-  warnings: string[];
+  warnings: LandXmlWarning[];
   surfaceNames: string[];
   /** Durable source records, independent of all mesh/component partitioning. */
   semanticDocument: LandXmlTinDocument;
@@ -171,7 +172,7 @@ export function parseLandXmlGeometry(
   parsed: LandXmlTinDocument,
   preflight?: LandXmlGeometryPreflight,
 ): LandXmlGeometryPayload {
-  const warnings = [...parsed.warnings, ...pipeRefusalWarnings(parsed)];
+  const warnings: LandXmlWarning[] = [...parsed.warnings, ...pipeRefusalWarnings(parsed)];
   const renderableSurfaces = parsed.surfaces.filter((surface) => (
     surface.renderState === 'rendered' && surface.faceVisibility.some(Boolean)
   ));
@@ -204,15 +205,7 @@ export function parseLandXmlGeometry(
   for (const surface of renderableSurfaces) {
     const built = buildLandXmlSurfaceComponents(surface, parsed.units!, components.length + 1);
     components.push(...built.components);
-    if (built.droppedDegenerateFaces > 0) {
-      warnings.push(`Skipped ${built.droppedDegenerateFaces} degenerate face(s) in surface "${surface.name}"`);
-    }
-    if (built.droppedPrecisionFaces > 0) {
-      warnings.push(`Skipped ${built.droppedPrecisionFaces} face(s) in surface "${surface.name}" because their coordinate span exceeds render precision`);
-    }
-    if (built.components.length === 0) {
-      warnings.push(`Skipped surface "${surface.name}" because it has no non-degenerate faces`);
-    }
+    warnings.push(...surfaceWarnings(surface.name, built.droppedDegenerateFaces, built.droppedPrecisionFaces, built.components.length === 0));
     droppedBySurface.set(surface.sourceId, { degenerate: built.droppedDegenerateFaces, precision: built.droppedPrecisionFaces });
   }
   const pipeGeometry = buildLandXmlPipeComponents(parsed.pipeNetworks ?? null, components.length + 1);

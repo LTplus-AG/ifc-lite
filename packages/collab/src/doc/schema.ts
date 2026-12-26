@@ -43,6 +43,11 @@ export const TOP = {
    * `doc/child-history.ts`. Root-level for the same reason as above.
    */
   CHILD_HISTORY: 'children.history',
+  /**
+   * Which IFC type and unit a quantity was written with (#14866), owned by
+   * `doc/quantity-types.ts`. Root-level so that an older viewer passes it by.
+   */
+  QUANTITY_TYPES: 'quantities.types',
 } as const;
 
 /** Origin tag used for transactions originated by the local CollabSession. */
@@ -183,6 +188,7 @@ export function createCollabDoc(opts: { gc?: boolean } = {}): Y.Doc {
   doc.getMap(TOP.MODELS);
   doc.getMap(TOP.OVERLAY_TOMBSTONES);
   doc.getMap(TOP.CHILD_HISTORY);
+  doc.getMap(TOP.QUANTITY_TYPES);
   return doc;
 }
 

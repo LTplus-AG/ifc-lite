@@ -21,8 +21,11 @@
 import ts from 'typescript';
 import { isAllowlistedLiteral } from './i18n-literals-scan.mjs';
 
-/** Which argument is the message. Add a helper here when it hands a finished text to a toast. */
-const NOTICE_HELPERS = new Map([['notifyCommandRefusal', 0], ['notifyDeviceHealth', 1]]);
+/**
+ * Which argument is the message. Add a helper here when it hands a finished text to a toast.
+ * `showLoadError` has two shapes: the one a load is given starts with the message, the one of `lib/analytics` has two setters before it.
+ */
+const NOTICE_HELPERS = new Map([['notifyCommandRefusal', [0]], ['notifyDeviceHealth', [1]], ['showLoadError', [0, 2]], ['reportFederationError', [0]]]);
 
 /** Whether `source` can hold a notice at all; a cheap check before it is parsed. */
 export const mayHoldNotice = (source) => source.includes('toast') || [...NOTICE_HELPERS.keys()].some((name) => source.includes(name));
@@ -173,7 +176,7 @@ function messagesIn(node, refusals) {
     return [message, ...labels].filter(Boolean);
   }
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && NOTICE_HELPERS.has(node.expression.text)) {
-    return [node.arguments[NOTICE_HELPERS.get(node.expression.text)]].filter(Boolean);
+    return NOTICE_HELPERS.get(node.expression.text).map((index) => node.arguments[index]).filter(Boolean);
   }
   if (refusals && ts.isObjectLiteralExpression(node)) return refusalTextsIn(node);
   if (refusals && ts.isThrowStatement(node) && ts.isNewExpression(node.expression)

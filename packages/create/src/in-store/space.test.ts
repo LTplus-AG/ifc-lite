@@ -158,11 +158,59 @@ describe('addSpaceToStore', () => {
     const corner = points.find((p) => Array.isArray(p.attributes[0])
       && (p.attributes[0] as number[])[0] === 4000 && (p.attributes[0] as number[])[1] === 3000);
     expect(corner, 'expected a (4000, 3000) mm corner point').toBeTruthy();
-    // Areas/volumes stay in m²/m³ (their own units); LENGTH quantities scale.
+    // Areas and volumes have their own project units (SI here); LENGTH quantities scale.
     const named = namedQ(view, result.spaceId);
     expect(named['GrossFloorArea']).toBeCloseTo(12, 6);
     expect(named['Height']).toBeCloseTo(3000, 6);
     expect(named['GrossVolume']).toBeCloseTo(36, 6);
+  });
+
+  // #14947: none of these values names a unit, so a reader takes them in the project's area and volume units.
+  it('writes areas and the volume in the project units', () => {
+    const view = new MutablePropertyView(null, 'm1');
+    const editor = new StoreEditor(makeStore(40), view);
+    const squareFoot = 0.09290304, litre = 0.001;
+    const { spaceId } = addSpaceToStore(
+      editor,
+      { ownerHistoryId: 5, bodyContextId: 14, axisContextId: 15, storeyId: 43, storeyPlacementId: 54,
+        readMeasureUnitScale: measure => measure === 'IfcAreaMeasure' ? squareFoot : litre },
+      { Position: [0, 0, 0], Width: 4, Depth: 3, Height: 3, netFloorArea: 10 },
+    );
+    const named = namedQ(view, spaceId);
+    expect(named['GrossFloorArea']).toBeCloseTo(129.17, 2);
+    expect(named['NetFloorArea']).toBeCloseTo(107.64, 2);
+    expect(named['GrossVolume']).toBeCloseTo(36_000, 6);
+    expect(view.getPropertyValue(spaceId, 'Pset_SpaceCommon', 'GrossPlannedArea')).toBeCloseTo(129.17, 2);
+    expect(view.getPropertyValue(spaceId, 'Pset_SpaceCommon', 'NetPlannedArea')).toBeCloseTo(107.64, 2);
+  });
+
+  it('takes the project units from an anchor made by hand that only has getMeasureUnitScales', () => {
+    const view = new MutablePropertyView(null, 'm1');
+    const editor = new StoreEditor(makeStore(40), view);
+    const { spaceId } = addSpaceToStore(
+      editor,
+      { ownerHistoryId: 5, bodyContextId: 14, axisContextId: 15, storeyId: 43, storeyPlacementId: 54,
+        getMeasureUnitScales: () => ({ areaUnitScale: 0.01, volumeUnitScale: 0.001, planeAngleUnitScale: 1 }) },
+      { Position: [0, 0, 0], Width: 4, Depth: 3, Height: 3 },
+    );
+    const named = namedQ(view, spaceId);
+    expect(named['GrossFloorArea']).toBeCloseTo(1_200, 6);
+    expect(named['NetFloorArea']).toBeCloseTo(1_200, 6);
+    expect(named['GrossVolume']).toBeCloseTo(36_000, 6);
+  });
+
+  it('leaves the areas and the volume out when the file names a unit nobody can read', () => {
+    const view = new MutablePropertyView(null, 'm1');
+    const editor = new StoreEditor(makeStore(40), view);
+    const { spaceId } = addSpaceToStore(
+      editor,
+      { ownerHistoryId: 5, bodyContextId: 14, axisContextId: 15, storeyId: 43, storeyPlacementId: 54,
+        readMeasureUnitScale: () => null },
+      { Position: [0, 0, 0], Width: 4, Depth: 3, Height: 3 },
+    );
+    expect(Object.keys(namedQ(view, spaceId)).sort()).toEqual(['GrossPerimeter', 'Height', 'NetPerimeter']);
+    const common = view.getForEntity(spaceId).find(set => set.name === 'Pset_SpaceCommon');
+    expect(common?.properties.map(property => property.name).sort()).toEqual(['IsExternal', 'Reference']);
   });
 
   // #6232/#6531: the restored Room classification must not contradict its pset.

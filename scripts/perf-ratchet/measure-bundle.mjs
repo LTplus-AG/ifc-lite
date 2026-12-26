@@ -20,7 +20,7 @@
  *                           <script src> + modulepreload) (#7002)
  *   viewer-parser-worker-js-bytes
  *                           raw bytes of the parser worker's own chunk
- *                           (assets/parser.worker-*.js). Every cold load starts
+ *                           (parser.worker-*.js under assets/). Every cold load starts
  *                           this worker, and it fetches, compiles and evaluates
  *                           the whole chunk before it can accept a parse.
  *
@@ -159,16 +159,20 @@ export function eagerJsFiles(dist, html) {
 }
 
 /**
- * The parser worker's own chunk: the one `assets/parser.worker-*.js` Vite
- * emits for `new Worker(new URL('./parser.worker.ts', ...))`. Chunks it imports
- * on demand are not counted; they are not fetched before the worker runs.
- * None or several is an error, so a renamed worker cannot measure as zero.
+ * The parser worker's own chunk: the one `parser.worker-*.js` Vite emits for
+ * `new Worker(new URL('./parser.worker.ts', ...))`. It sits in `assets/`, or in
+ * `assets/<deploymentId>/` on a Skew-Protected Vercel build
+ * (`lib/deployment-assets-dir.mjs`), so the search covers both. Chunks it
+ * imports on demand are not counted; they are not fetched before the worker
+ * runs. None or several is an error, so a renamed worker cannot measure as zero.
  */
 export function parserWorkerFile(dist) {
   const assets = join(dist, 'assets');
-  const names = existsSync(assets) ? readdirSync(assets).filter((n) => /^parser\.worker-[^/]*\.js$/.test(n)) : [];
-  if (names.length !== 1) throw new Error(`expected one assets/parser.worker-*.js in ${dist}, found ${names.length}${names.length ? `: ${names.join(' ')}` : ''}`);
-  return { name: names[0], file: join(assets, names[0]) };
+  const files = existsSync(assets)
+    ? readdirSync(assets, { recursive: true }).filter((n) => /^parser\.worker-[^/]*\.js$/.test(basename(n)))
+    : [];
+  if (files.length !== 1) throw new Error(`expected one parser.worker-*.js under ${assets}, found ${files.length}${files.length ? `: ${files.join(' ')}` : ''}`);
+  return { name: basename(files[0]), file: join(assets, files[0]) };
 }
 
 /**

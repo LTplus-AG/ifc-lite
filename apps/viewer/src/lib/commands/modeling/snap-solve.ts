@@ -26,7 +26,10 @@ import { createSemanticSource, type SemanticSource } from '@/lib/snap/sources/se
 import { modelWallAxes } from './model-wall-axes';
 import { createIfcGridSource, type IfcGridSource } from '@/lib/snap/sources/ifc-grid';
 import { storeyGridAxes } from '@/lib/snap/sources/ifc-grid-store';
+import { gridLineHidden } from '@/lib/grids/grid-axis-owners';
+import { symbolicOverlayGate } from '@/lib/symbolic-overlay-gate';
 import { useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import type { CommandRuntimeState } from './runtime.js';
 import type { ModelingCommand, Workplane } from './types.js';
 
@@ -106,6 +109,44 @@ function semanticSource(modelId: string): SemanticSource {
   return source;
 }
 
+function gridVisibleInStore(s: ReturnType<typeof useViewerStore.getState>, modelId: string): boolean {
+  const model = s.models.get(modelId);
+  if (!model?.ifcDataStore || !model.visible) return false;
+  return symbolicOverlayGate({ annotation: false, grid: s.typeVisibility.ifcGrid }, s.hostHiddenIfcTypes).grid;
+}
+
+/**
+ * Revision for `ifcGridSource`: extends `sourceVersion` with grid visibility
+ * (`typeVisibility.ifcGrid`, `hostHiddenIfcTypes`, `model.visible`, and
+ * `hiddenEntities` / `models` references when entity hides are active) using
+ * weak references so closed models are never retained (#15253).
+ */
+function gridSourceVersion(modelId: string): () => number {
+  const baseVersion = sourceVersion(modelId);
+  let lastBase = -1;
+  let lastVisible: boolean | undefined;
+  let lastHidden: WeakRef<ReadonlySet<number>> | null | undefined;
+  let lastModels: WeakRef<object> | null | undefined;
+  let rev = 0;
+  return () => {
+    const s = useViewerStore.getState();
+    const base = baseVersion();
+    const visible = gridVisibleInStore(s, modelId);
+    const hidden = visible && s.hiddenEntities.size > 0 ? s.hiddenEntities : null;
+    const models = hidden ? s.models : null;
+    const sameHidden = hidden ? lastHidden?.deref() === hidden : lastHidden === null;
+    const sameModels = models ? lastModels?.deref() === models : lastModels === null;
+    if (base !== lastBase || visible !== lastVisible || !sameHidden || !sameModels) {
+      lastBase = base;
+      lastVisible = visible;
+      lastHidden = hidden ? new WeakRef(hidden) : null;
+      lastModels = models ? new WeakRef(models) : null;
+      rev++;
+    }
+    return rev;
+  };
+}
+
 /** One design-grid source per session model, rebuilt like the semantic one. */
 let designGrid: { modelId: string; source: IfcGridSource } | null = null;
 
@@ -113,12 +154,19 @@ export function ifcGridSource(modelId: string): IfcGridSource {
   if (designGrid?.modelId === modelId) return designGrid.source;
   const source = createIfcGridSource({
     modelId,
-    version: sourceVersion(modelId),
+    version: gridSourceVersion(modelId),
     storeyId: () => useViewerStore.getState().session?.storeyId ?? null,
     loadAxes: (storeyId) => {
       const s = useViewerStore.getState();
+      if (!gridVisibleInStore(s, modelId)) return [];
       const store = s.models.get(modelId)?.ifcDataStore;
-      return store ? storeyGridAxes(store, s.mutationViews.get(modelId), storeyId) : [];
+      if (!store) return [];
+      const view = s.mutationViews.get(modelId);
+      const axes = storeyGridAxes(store, view, storeyId);
+      if (s.hiddenEntities.size === 0 || axes.length === 0) return axes;
+      const hidden = gridLineHidden(store, view,
+        (id) => s.hiddenEntities.has(toGlobalIdFromModels(s.models, modelId, id)));
+      return axes.filter((axis) => !hidden(axis.axisId));
     },
   });
   designGrid = { modelId, source };
@@ -137,6 +185,8 @@ export interface CommandSnapInput {
   metresPerPixel: number;
   sources: readonly SnapSource[];
   mods: PointerModifiers;
+  /** The element the pointer ray hit (3D only), whatever the point then snaps to. */
+  pointed?: SnapResult['pointed'];
   /** Overrides the command's profile (the plan adds its own source ids). */
   profile?: SnapProfile;
   /** How the pointer aims; the default is `snap`. */
@@ -183,5 +233,7 @@ export function solveCommandSnap(runtime: CommandRuntimeState, plane: Workplane,
     render: plane.localToRender([solved.local[0], solved.local[1], 0]),
     modifiers: { shift: input.mods.shiftKey, alt: input.mods.altKey },
     metresPerPixel: input.metresPerPixel,
+    cursor: input.cursor,
+    pointed: input.pointed,
   };
 }

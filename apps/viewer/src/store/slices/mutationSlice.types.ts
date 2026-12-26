@@ -23,6 +23,10 @@ import type { MutationGeometryActions } from './mutationSlice.geometryTypes.js';
 export interface GeorefMutationData {
   projectedCRS?: Partial<ProjectedCRS>;
   mapConversion?: Partial<MapConversion>;
+  /** `mapConversion` fields explicitly supplied by the user/caller (e.g. a deliberate 0 height). */
+  explicitMapConversion?: readonly (keyof MapConversion)[];
+  /** `mapConversion` fields populated by viewer auto-completion or undo residue rather than user entry. */
+  implicitMapConversion?: readonly (keyof MapConversion)[];
 }
 
 export interface MutationSlice extends CostUndoMethods, MutationGeometryActions {
@@ -101,7 +105,7 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
   setGeorefFields: (
     modelId: string,
     entity: 'projectedCRS' | 'mapConversion',
-    fields: Array<{ field: string; value: string | number; oldValue?: string | number }>,
+    fields: Array<{ field: string; value: string | number; oldValue?: string | number; explicit?: boolean }>,
     /** One undo step with other writes made under the same id (the EPSG pick writes the CRS and its conversion). */
     batch?: string,
   ) => void;
@@ -225,6 +229,16 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
     updates: Array<{ entityId: number; index: number; value: IfcAttributeValue }>,
     batchId?: string,
   ) => string | null;
+  /**
+   * Run `action`, which edits many elements, with one store update instead of
+   * one per edit. It has to be synchronous and edit through `setProperty`,
+   * `deleteProperty`, `setQuantity` and `setAttribute` only: other actions
+   * enter history at once, ahead of the edits waiting here. A transaction or
+   * another `editTogether` inside it throws before it writes. Register the
+   * models' mutation views before it: a view's first use updates the store.
+   * Undo steps stay as they are; `tagMutationBatch` joins them.
+   */
+  editTogether: <T>(action: () => T) => T;
   /** Tag already-recorded mutations as one undo batch (SDK `bim.mutate.batch`). */
   tagMutationBatch: (mutationIds: readonly string[], batchId: string) => void;
   /**

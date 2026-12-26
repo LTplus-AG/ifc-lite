@@ -51,7 +51,7 @@ export class MutableOverlayState extends OverlayRevisions {
   protected detachedSets: DetachedSets = new Map();
   protected deletedPsets: Set<string> = new Set(); // `${entityId}:${psetName}`
   protected deletedQsets: Set<string> = new Set(); // `${entityId}:${qsetName}`
-  protected newPsets: Map<number, Map<string, PropertySet & { renamedFrom?: string; blindRename?: true }>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
+  protected newPsets: Map<number, Map<string, PropertySet & { renamedFrom?: string; blindRename?: true; blindCreated?: true; blindDetached?: readonly string[] }>> = new OrderedOverlayMap(); // entityId -> psetName -> PropertySet
   protected blindPropertyEntities: Set<number> = new Set();
   protected newQsets: Map<number, Map<string, QuantitySet>> = new Map(); // entityId -> qsetName -> QuantitySet
   protected attributeMutations: Map<string, AttributeMutation> = new Map(); // `${entityId}:attr:${attrName}`
@@ -164,8 +164,8 @@ export class MutableOverlayState extends OverlayRevisions {
   /** Current property overrides targeting `psetName` on `entityId`, from the overlay index. */
   getPropertyMutationsForSet(entityId: number, psetName: string): Array<readonly [string, Readonly<PropertyMutation>]> { return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations); }
   /** For an export of a view without a property reader: throws for an edit that the file's own sets (`base`) show to be wrong (#14977). */
-  refuseBlindEdits(entityId: number, base: readonly PropertySet[] | (() => readonly PropertySet[]), predefinedNames?: Iterable<string> | (() => Iterable<string>)): void { refuseBlindEdits(this.overlayState(), entityId, base, predefinedNames ?? (() => this.defaultPredefinedSetNames(entityId))); }
-  protected defaultPredefinedSetNames(_entityId: number): Iterable<string> { return []; }
+  refuseBlindEdits(entityId: number, base?: readonly PropertySet[] | (() => readonly PropertySet[]), predefinedNames?: Iterable<string> | (() => Iterable<string>)): void { refuseBlindEdits(this.overlayState(), entityId, base ?? (() => this.defaultBasePropertySets(entityId)), predefinedNames ?? (() => this.defaultPredefinedSetNames(entityId))); }
+  protected defaultBasePropertySets(_entityId: number): readonly PropertySet[] { return []; } protected defaultPredefinedSetNames(_entityId: number): Iterable<string> { return []; }
 
   /** Narrow creations by effective class; source rows remain conservative
    * candidates because this overlay does not own the immutable source index. */

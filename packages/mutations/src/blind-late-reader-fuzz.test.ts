@@ -6,14 +6,20 @@
  * Fixed-seed fuzz tests for blind edits followed by late reader attachment (#14977).
  *
  * Applies random sequences of property/set operations (set, delete, create set,
- * delete set, rename set, rename/move property, retype, snapshot/restore, undo,
- * redo) once with a property reader attached from the start and once starting
- * without a reader (attaching it mid-sequence or only at export).
+ * delete set by name or by GlobalId, rename set, rename/move property, retype,
+ * snapshot/restore, undo, redo) once with a property reader attached from the
+ * start and once starting without a reader (attaching it mid-sequence or only
+ * at export).
  *
- * Invariant: either `refuseBlindEdits` throws a clear refusal error, or the
- * effective property sets (set names, member names, values, types, dataTypes,
- * units) match the reader-first view identically — never silently dropping
- * members, losing source types/units, or modifying predefined sets.
+ * Checks BOTH directions:
+ *  1. Safety: either `refuseBlindEdits` throws a clear refusal error, or the
+ *     effective property sets (set names, member names, values, types,
+ *     dataTypes, units) match the reader-first view identically — never
+ *     silently dropping members, losing source types/units, or modifying
+ *     predefined sets.
+ *  2. No false refusals: unambiguous sequences (detaching all source sets of a
+ *     name by GlobalId or deleting by name before blind authoring/renaming, or
+ *     renaming purely in-session sets) are never refused and match identically.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -26,6 +32,13 @@ import type { Mutation } from './types.js';
 const ENTITY = 8;
 const SOURCE_HASH = `sha256:${'0'.repeat(64)}`;
 const PREDEFINED_NAMES = ['Lining', 'EmptyPredefined'] as const;
+
+const DETACH_TARGETS: ReadonlyArray<readonly [string, string]> = [
+  ['Pset_X', 'g-x'],
+  ['Pset_Other', 'g-other'],
+  ['Pset_Dup', 'g-dup1'],
+  ['Pset_Dup', 'g-dup2'],
+];
 
 function baseSets(): PropertySet[] {
   return [
@@ -43,6 +56,20 @@ function baseSets(): PropertySet[] {
       globalId: 'g-other',
       properties: [
         { name: 'K', value: 'k', type: PropertyValueType.Label },
+      ],
+    },
+    {
+      name: 'Pset_Dup',
+      globalId: 'g-dup1',
+      properties: [
+        { name: 'D', value: 'd1', type: PropertyValueType.Label, dataType: 'IFCIDENTIFIER' },
+      ],
+    },
+    {
+      name: 'Pset_Dup',
+      globalId: 'g-dup2',
+      properties: [
+        { name: 'D', value: 'd2', type: PropertyValueType.Label, dataType: 'IFCIDENTIFIER' },
       ],
     },
     {
@@ -87,7 +114,7 @@ function canonical(view: MutablePropertyView) {
         }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     }))
-    .sort((a, b) => a.name.localeCompare(b.name) || Number(a.predefined) - Number(b.predefined));
+    .sort((a, b) => a.name.localeCompare(b.name) || Number(a.predefined) - Number(b.predefined) || JSON.stringify(a.properties).localeCompare(JSON.stringify(b.properties)));
 }
 
 function revertSingle(view: MutablePropertyView, m: Mutation): void {
@@ -119,9 +146,9 @@ function redoOp(view: MutablePropertyView, records: readonly Mutation[]): void {
   }
 }
 
-const ORDINARY_SETS = ['Pset_X', 'Pset_Y', 'Pset_Z', 'Pset_W', 'Pset_Other'] as const;
+const ORDINARY_SETS = ['Pset_X', 'Pset_Y', 'Pset_Z', 'Pset_W', 'Pset_Other', 'Pset_Dup'] as const;
 const ALL_SETS = [...ORDINARY_SETS, 'Lining', 'EmptyPredefined'] as const;
-const ORDINARY_PROPS = ['A', 'B', 'B2', 'B3', 'Depth', 'K'] as const;
+const ORDINARY_PROPS = ['A', 'B', 'B2', 'B3', 'Depth', 'K', 'D'] as const;
 const ALL_PROPS = [...ORDINARY_PROPS, 'LiningDepth'] as const;
 const VALS = ['v1', 'v2', 'new'] as const;
 
@@ -182,12 +209,12 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
 
       const visible = blind.getForEntity(ENTITY).filter(set => !set.predefined);
       const r = rand();
-      if (r < 0.26) {
+      if (r < 0.24) {
         const set = visible.length && rand() < 0.35 ? pick(visible).name : pick(sets);
         const prop = pick(props);
         const val = pick(VALS);
         runOp(`set(${set}.${prop}=${val})`, v => { v.setProperty(ENTITY, set, prop, val, PropertyValueType.Label); });
-      } else if (r < 0.58) {
+      } else if (r < 0.54) {
         // renameProperty — strongly bias source toward visible sets/props so chained renames & moves fire densely
         const srcSet = visible.length && rand() < 0.9 ? pick(visible) : undefined;
         const fromSet = srcSet ? srcSet.name : pick(sets);
@@ -201,22 +228,26 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
           `rename(${from.psetName}${from.propName ? '.' + from.propName : ''}->${to.psetName}${to.propName ? '.' + to.propName : ''})`,
           v => { v.renameProperty([ENTITY], from, to); },
         );
-      } else if (r < 0.68) {
+      } else if (r < 0.63) {
         const srcSet = visible.length && rand() < 0.85 ? pick(visible) : undefined;
         const set = srcSet ? srcSet.name : pick(sets);
         const prop = srcSet && srcSet.properties.length ? pick(srcSet.properties).name : pick(props);
         runOp(`delProp(${set}.${prop})`, v => v.deleteProperty(ENTITY, set, prop) !== null);
-      } else if (r < 0.75) {
+      } else if (r < 0.70) {
         const set = pick(sets);
         const prop = pick(props);
         const val = pick(VALS);
         runOp(`createSet(${set}[${prop}=${val}])`, v => {
           v.createPropertySet(ENTITY, set, [{ name: prop, value: val, type: PropertyValueType.Label }]);
         });
-      } else if (r < 0.82) {
+      } else if (r < 0.76) {
         const set = visible.length && rand() < 0.5 ? pick(visible).name : pick(sets);
         runOp(`delSet(${set})`, v => { v.deletePropertySet(ENTITY, set); });
-      } else if (r < 0.89) {
+      } else if (r < 0.84) {
+        // Detach a source set by GlobalId (before or after blind edits/renames)
+        const [set, gid] = pick(DETACH_TARGETS);
+        runOp(`detach(${set}#${gid})`, v => { v.deletePropertySet(ENTITY, set, { globalId: gid }); });
+      } else if (r < 0.90) {
         const restoreWithReader = attached || rand() < 0.5;
         const snapBlind = snapshotOverlay(blind, { sourceContentHash: SOURCE_HASH });
         const nextBlind = new MutablePropertyView(null, 'm');
@@ -321,11 +352,123 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
 }
 
 describe('blind edits + late reader fixed-seed fuzz (#14977)', () => {
-  it('never silently drops members or loses types/units across 2,000 ordinary-set sequences', () => {
+  it('never silently drops members or loses types/units across 2,000 ordinary-set sequences (including GlobalId detaches)', () => {
     runFuzz(0x14977, 2000, ORDINARY_SETS, ORDINARY_PROPS);
   }, 60_000);
 
   it('never leaks predefined-set edits or silently drops members across 1,000 mixed sequences', () => {
     runFuzz(0x14977b, 1000, ALL_SETS, ALL_PROPS);
+  }, 60_000);
+
+  it('never falsely refuses unambiguous blind sequences (detach by GlobalId or delete by name before rewrite+rename) across 1,000 sequences', () => {
+    const rand = mulberry32(0x14977c);
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(rand() * items.length)]!;
+    const safeTargets = ['Pset_Y', 'Pset_Z', 'Pset_W'] as const;
+    const failures: string[] = [];
+
+    for (let seq = 0; seq < 1000; seq++) {
+      let blind = new MutablePropertyView(null, 'm');
+      let ref = new MutablePropertyView(null, 'm');
+      attachReader(ref);
+      const trace: string[] = [];
+      const both = (label: string, fn: (v: MutablePropertyView) => void) => {
+        fn(blind);
+        fn(ref);
+        trace.push(label);
+      };
+
+      // Choose a cleared source set: either detach all its source GlobalIds, delete it by name, or use a fresh set name.
+      const clearedKind = rand();
+      let setName: string;
+      if (clearedKind < 0.35) {
+        setName = 'Pset_X';
+        both('detach(Pset_X#g-x)', v => v.deletePropertySet(ENTITY, 'Pset_X', { globalId: 'g-x' }));
+      } else if (clearedKind < 0.55) {
+        setName = 'Pset_Dup';
+        both('detach(Pset_Dup#g-dup1)', v => v.deletePropertySet(ENTITY, 'Pset_Dup', { globalId: 'g-dup1' }));
+        both('detach(Pset_Dup#g-dup2)', v => v.deletePropertySet(ENTITY, 'Pset_Dup', { globalId: 'g-dup2' }));
+      } else if (clearedKind < 0.8) {
+        setName = rand() < 0.5 ? 'Pset_X' : 'Pset_Other';
+        both(`delSet(${setName})`, v => v.deletePropertySet(ENTITY, setName));
+      } else {
+        setName = pick(safeTargets);
+      }
+
+      // Author property via setProperty or createPropertySet while still blind.
+      const prop = pick(['A', 'B', 'Depth', 'K', 'D'] as const);
+      if (rand() < 0.5) {
+        both(`set(${setName}.${prop}=mine)`, v => v.setProperty(ENTITY, setName, prop, 'mine', PropertyValueType.Label));
+      } else {
+        both(`createSet(${setName}[${prop}=mine])`, v => v.createPropertySet(ENTITY, setName, [{ name: prop, value: 'mine', type: PropertyValueType.Label }]));
+      }
+
+      // Apply 1..3 unambiguous renames (within set, cross-set to a free target, or whole-set rename to a free target),
+      // optionally snapshot/restoring and attaching the reader mid-way or at the end.
+      let curSet = setName;
+      let curProp: string = prop;
+      let attached = false;
+      const renames = 1 + Math.floor(rand() * 3);
+      for (let step = 0; step < renames; step++) {
+        if (!attached && rand() < 0.4) {
+          attachReader(blind);
+          attached = true;
+          trace.push('ATTACH_READER');
+        }
+        const kind = rand();
+        if (kind < 0.34) {
+          const nextProp = pick(['B2', 'B3', 'C'] as const);
+          if (nextProp !== curProp) {
+            both(`rename(${curSet}.${curProp}->${curSet}.${nextProp})`, v => v.renameProperty([ENTITY], { psetName: curSet, propName: curProp }, { psetName: curSet, propName: nextProp }));
+            curProp = nextProp;
+          }
+        } else if (kind < 0.67) {
+          const nextSet = pick(safeTargets);
+          const nextProp = pick(['B2', 'B3', 'C'] as const);
+          if (nextSet !== curSet || nextProp !== curProp) {
+            both(`rename(${curSet}.${curProp}->${nextSet}.${nextProp})`, v => v.renameProperty([ENTITY], { psetName: curSet, propName: curProp }, { psetName: nextSet, propName: nextProp }));
+            curSet = nextSet;
+            curProp = nextProp;
+          }
+        } else {
+          const nextSet = pick(safeTargets);
+          if (nextSet !== curSet) {
+            both(`rename(${curSet}->${nextSet})`, v => v.renameProperty([ENTITY], { psetName: curSet }, { psetName: nextSet }));
+            curSet = nextSet;
+          }
+        }
+        if (rand() < 0.3) {
+          const snapB = snapshotOverlay(blind, { sourceContentHash: SOURCE_HASH });
+          const nextB = new MutablePropertyView(null, 'm');
+          if (attached || rand() < 0.5) { attachReader(nextB); attached = true; }
+          restoreOverlay(nextB, snapB, { sourceContentHash: SOURCE_HASH });
+          blind = nextB;
+          const snapR = snapshotOverlay(ref, { sourceContentHash: SOURCE_HASH });
+          const nextR = new MutablePropertyView(null, 'm');
+          attachReader(nextR);
+          restoreOverlay(nextR, snapR, { sourceContentHash: SOURCE_HASH });
+          ref = nextR;
+          trace.push(`snapshotRestore(reader=${attached})`);
+        }
+      }
+      if (!attached && rand() < 0.6) {
+        attachReader(blind);
+        attached = true;
+        trace.push('ATTACH_READER');
+      }
+
+      try {
+        blind.refuseBlindEdits(ENTITY, () => baseSets(), () => [...PREDEFINED_NAMES]);
+      } catch (err) {
+        if (failures.length < 25) failures.push(`[FALSE_REFUSAL] seq=${seq} trace=${trace.join(' -> ')} err=${String(err)}`);
+        continue;
+      }
+      const bCanon = canonical(blind);
+      const rCanon = canonical(ref);
+      if (JSON.stringify(bCanon) !== JSON.stringify(rCanon)) {
+        if (failures.length < 25) failures.push(`[MISMATCH] seq=${seq} trace=${trace.join(' -> ')}\n  blind=${JSON.stringify(bCanon)}\n  ref  =${JSON.stringify(rCanon)}`);
+      }
+    }
+
+    expect(failures, `Found ${failures.length} false refusals or mismatches:\n${failures.join('\n')}`).toEqual([]);
   }, 60_000);
 });

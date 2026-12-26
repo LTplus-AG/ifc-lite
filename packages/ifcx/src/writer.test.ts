@@ -20,7 +20,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { StringTable, EntityTableBuilder, IfcTypeEnum, PropertyValueType } from '@ifc-lite/data';
+import { StringTable, EntityTableBuilder, PropertyTableBuilder, IfcTypeEnum, PropertyValueType } from '@ifc-lite/data';
 import type { EntityTable, PropertySet, PropertyTable, SpatialHierarchy } from '@ifc-lite/data';
 // Import the built view without the mutations barrel's unrelated query engine;
 // tsx's test loader resolves that engine's regex-guard types condition.
@@ -744,8 +744,14 @@ describe('IfcxWriter effective spatial edges (#5249)', () => {
 });
 
 describe('IfcxWriter blind edits with late reader (#14977)', () => {
-  it('refuses blind renames and empty predefined-set edits even when properties table is omitted', () => {
+  it('refuses blind renames and empty predefined-set edits whether properties table is omitted, empty, or full', () => {
     const { entities, strings } = makeEntities([{ expressId: 1, typeEnum: TYPE_WALL }]);
+    const tableStrings = new StringTable();
+    const emptyTable = new PropertyTableBuilder(tableStrings).build();
+    const fullBuilder = new PropertyTableBuilder(tableStrings);
+    fullBuilder.add({ entityId: 1, psetName: 'Pset_File', psetGlobalId: 'g1', propName: 'Existing', propType: PropertyValueType.Label, value: 'orig' });
+    const fullTable = fullBuilder.build();
+
     const renameView = new MutablePropertyView(null, 'model');
     renameView.setProperty(1, 'Pset_New', 'A', 'a');
     renameView.renameProperty([1], { psetName: 'Pset_New' }, { psetName: 'Pset_File' });
@@ -753,18 +759,22 @@ describe('IfcxWriter blind edits with late reader (#14977)', () => {
       name: 'Pset_File', globalId: 'g1',
       properties: [{ name: 'Existing', value: 'orig', type: PropertyValueType.Label }],
     }]);
-    assert.throws(
-      () => new IfcxWriter({ entities, strings, mutationView: renameView }).export(),
-      /rename of "Pset_New".*has a set "Pset_File"/,
-    );
+    for (const properties of [undefined, emptyTable, fullTable]) {
+      assert.throws(
+        () => new IfcxWriter({ entities, strings, properties, mutationView: renameView }).export(),
+        /rename of "Pset_New".*has a set "Pset_File"/,
+      );
+    }
 
     const predefinedView = new MutablePropertyView(null, 'model');
     predefinedView.setProperty(1, 'Lining', 'LiningDepth', 50, PropertyValueType.Real);
     predefinedView.setOnDemandExtractor(() => []);
     predefinedView.setPredefinedSetNames(() => ['Lining']);
-    assert.throws(
-      () => new IfcxWriter({ entities, strings, mutationView: predefinedView }).export(),
-      /edit of "Lining".*predefined property set/,
-    );
+    for (const properties of [undefined, emptyTable, fullTable]) {
+      assert.throws(
+        () => new IfcxWriter({ entities, strings, properties, mutationView: predefinedView }).export(),
+        /edit of "Lining".*predefined property set/,
+      );
+    }
   });
 });

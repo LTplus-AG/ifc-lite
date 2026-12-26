@@ -10,10 +10,10 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { PropertyTableBuilder, PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { IfcParser, extractPredefinedPropertySetNames, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor, replayPropertyMutation, replayQuantityMutation, restoreOverlay, snapshotOverlay, type Mutation } from '@ifc-lite/mutations';
-import { ATTR, type IfcxFile } from '@ifc-lite/ifcx';
+import { ATTR, IfcxWriter, type IfcxFile } from '@ifc-lite/ifcx';
 import { Ifc5Exporter, exportIfcxToStep } from './ifc5-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
 import { ParquetExporter } from './parquet-exporter.js';
@@ -795,7 +795,7 @@ describe('an edited property set of a view without a property reader (#14977)', 
       'Pset_X.Depth': [120, 'IFCLENGTHMEASURE', 'mm'],
     });
 
-    // 4e. Detaching the source set by GlobalId after a blind property rename cannot bypass the source-origin check.
+    // 4e. Detaching the source set by GlobalId AFTER a blind property or whole-set rename cannot bypass the source-origin check.
     const blindMoveThenDetach = new MutablePropertyView(null, 'm');
     blindMoveThenDetach.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
     blindMoveThenDetach.renameProperty([WALL], { psetName: 'Pset_X', propName: 'B' }, { psetName: 'Pset_W', propName: 'B2' });
@@ -803,7 +803,14 @@ describe('an edited property set of a view without a property reader (#14977)', 
     attach(blindMoveThenDetach);
     expect(() => step(store, blindMoveThenDetach)).toThrow(/rename of "Pset_X\.B".*type and unit/);
 
-    // 4f. Deleting a set blind, recreating it with a replacement property, and renaming that property exports cleanly (authored origin, not file origin).
+    const blindSetNewPropThenDetach = new MutablePropertyView(null, 'm');
+    blindSetNewPropThenDetach.setProperty(WALL, 'Pset_X', 'OnlyNew', 'v', PropertyValueType.Label);
+    blindSetNewPropThenDetach.renameProperty([WALL], { psetName: 'Pset_X' }, { psetName: 'Pset_W' });
+    blindSetNewPropThenDetach.deletePropertySet(WALL, 'Pset_X', { globalId: guid(23) });
+    attach(blindSetNewPropThenDetach);
+    expect(() => step(store, blindSetNewPropThenDetach)).toThrow(/rename of "Pset_X".*other properties were not renamed/);
+
+    // 4f. Deleting by name OR detaching by GlobalId BEFORE authoring & renaming exports cleanly (and partial dup detach still refuses).
     const maskedReplaceRename = new MutablePropertyView(null, 'm');
     maskedReplaceRename.deletePropertySet(WALL, 'Pset_X');
     maskedReplaceRename.createPropertySet(WALL, 'Pset_X', [{ name: 'A', value: 'replacement', type: PropertyValueType.Label }]);
@@ -811,6 +818,22 @@ describe('an edited property set of a view without a property reader (#14977)', 
     expect(await readBack(step(store, maskedReplaceRename), WALL)).toMatchObject({
       'Pset_Y.B': ['replacement', 'IFCLABEL', undefined],
     });
+
+    const detachBeforeRename = new MutablePropertyView(null, 'm');
+    detachBeforeRename.deletePropertySet(WALL, 'Pset_X', { globalId: guid(23) });
+    detachBeforeRename.setProperty(WALL, 'Pset_X', 'A', 'mine', PropertyValueType.Label);
+    detachBeforeRename.renameProperty([WALL], { psetName: 'Pset_X', propName: 'A' }, { psetName: 'Pset_Y', propName: 'B' });
+    attach(detachBeforeRename);
+    expect(await readBack(step(store, detachBeforeRename), WALL)).toMatchObject({
+      'Pset_Y.B': ['mine', 'IFCLABEL', undefined],
+    });
+
+    const partialDupDetach = new MutablePropertyView(null, 'm');
+    partialDupDetach.deletePropertySet(WALL, 'Pset_Dup', { globalId: guid(26) });
+    partialDupDetach.setProperty(WALL, 'Pset_Dup', 'D2', 'mine', PropertyValueType.Label);
+    partialDupDetach.renameProperty([WALL], { psetName: 'Pset_Dup', propName: 'D2' }, { psetName: 'Pset_Y', propName: 'D3' });
+    attach(partialDupDetach);
+    expect(() => step(store, partialDupDetach)).toThrow(/rename of "Pset_Dup\.D2".*type and unit/);
 
     // 5. Reader-made besidePredefined set restored before attaching the reader is NOT falsely refused.
     const beside = makeView(store, 'reader');
@@ -835,4 +858,128 @@ describe('an edited property set of a view without a property reader (#14977)', 
       'Pset_OnlyNew2.C': ['c', 'IFCLABEL', undefined],
     });
   });
+
+  it('agrees across StepExporter and IfcxWriter (full, empty, and omitted property tables) on fixed-seed blind + GlobalId-detach sequences (#14977)', async () => {
+    const store = await parse();
+    const hash = { sourceContentHash: 'b'.repeat(64) };
+    const attach = (v: MutablePropertyView) => {
+      v.setOnDemandExtractor((id, current = v, occ = id) => extractPropertiesOnDemand(store, id, current, occ));
+      v.setPredefinedSetNames((id, occ, current) => extractPredefinedPropertySetNames(store, id, current, occ));
+    };
+
+    // Build all three PropertyTable modes for IfcxWriter: full (populated from store), empty (as STEP parser leaves it), and omitted.
+    const emptyTable = new PropertyTableBuilder(store.strings).build();
+    const fullBuilder = new PropertyTableBuilder(store.strings);
+    for (const set of extractPropertiesOnDemand(store, WALL)) {
+      for (const prop of set.properties) {
+        fullBuilder.add({ entityId: WALL, psetName: set.name, psetGlobalId: set.globalId ?? '', propName: prop.name, propType: prop.type, value: prop.value });
+      }
+    }
+    const fullTable = fullBuilder.build();
+    const ifcxProps = (view: MutablePropertyView, table: typeof fullTable | undefined) => {
+      const file = JSON.parse(new IfcxWriter({ entities: store.entities, strings: store.strings, properties: table, mutationView: view }).export().content) as IfcxFile;
+      const node = file.data.find(n => n.path === guid(WALL));
+      return Object.fromEntries(
+        Object.entries(node?.attributes ?? {})
+          .filter(([k]) => k.startsWith('bsi::ifc::v5a::'))
+          .sort(([a], [b]) => a.localeCompare(b)),
+      );
+    };
+
+    let state = 0x14977d >>> 0;
+    const rand = () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T,>(items: readonly T[]): T => items[Math.floor(rand() * items.length)]!;
+    const sets = ['Pset_X', 'Pset_Y', 'Pset_Z', 'Pset_Dup'] as const;
+    const props = ['A', 'B', 'B2', 'C', 'D1', 'Depth'] as const;
+    const detaches: ReadonlyArray<readonly [string, string]> = [['Pset_X', guid(23)], ['Pset_Dup', guid(26)], ['Pset_Dup', guid(29)]];
+
+    let stepMatched = 0;
+    let stepRefused = 0;
+    let ifcxMatched = 0;
+    let ifcxRefused = 0;
+
+    for (let seq = 0; seq < 120; seq++) {
+      let blind = new MutablePropertyView(null, 'm');
+      let ref = new MutablePropertyView(null, 'm');
+      attach(ref);
+      const steps = 3 + Math.floor(rand() * 4);
+      const attachAt = rand() < 0.25 ? steps + 1 : 1 + Math.floor(rand() * steps);
+      let attached = false;
+      let refDiverged = false;
+
+      for (let s = 0; s < steps; s++) {
+        if (s === attachAt && !attached) { attach(blind); attached = true; }
+        const visible = blind.getForEntity(WALL).filter(set => !set.predefined);
+        const r = rand();
+        const runBoth = (fn: (v: MutablePropertyView) => boolean | void) => {
+          try { if (fn(blind) === false) return; } catch { return; }
+          if (!refDiverged) { try { fn(ref); } catch { refDiverged = true; } }
+        };
+        if (r < 0.30) {
+          const set = pick(sets), prop = pick(props), val = rand() < 0.5 ? 'v1' : 'v2';
+          runBoth(v => { v.setProperty(WALL, set, prop, val, PropertyValueType.Label); });
+        } else if (r < 0.62) {
+          const srcSet = visible.length && rand() < 0.85 ? pick(visible) : undefined;
+          const fromSet = srcSet ? srcSet.name : pick(sets);
+          const toSet = pick(sets);
+          const fromProp = srcSet && srcSet.properties.length ? pick(srcSet.properties).name : pick(props);
+          const toProp = pick(props);
+          const whole = rand() < 0.45;
+          runBoth(v => { v.renameProperty([WALL], whole ? { psetName: fromSet } : { psetName: fromSet, propName: fromProp }, whole ? { psetName: toSet } : { psetName: toSet, propName: toProp }); });
+        } else if (r < 0.74) {
+          const [set, gid] = pick(detaches);
+          runBoth(v => { v.deletePropertySet(WALL, set, { globalId: gid }); });
+        } else if (r < 0.84) {
+          const set = pick(sets);
+          runBoth(v => { v.deletePropertySet(WALL, set); });
+        } else if (r < 0.92) {
+          const set = pick(sets), prop = pick(props);
+          runBoth(v => { v.createPropertySet(WALL, set, [{ name: prop, value: 'c1', type: PropertyValueType.Label }]); });
+        } else {
+          const snapB = snapshotOverlay(blind, hash), nextB = new MutablePropertyView(null, 'm');
+          if (attached || rand() < 0.5) { attach(nextB); attached = true; }
+          restoreOverlay(nextB, snapB, hash);
+          blind = nextB;
+          const snapR = snapshotOverlay(ref, hash), nextR = new MutablePropertyView(null, 'm');
+          attach(nextR);
+          restoreOverlay(nextR, snapR, hash);
+          ref = nextR;
+        }
+      }
+
+      // 1. StepExporter check
+      let stepText: string | null = null;
+      let stepDidRefuse = false;
+      try { stepText = step(store, blind); } catch (err) { expect(String(err)).toMatch(/Cannot export/); stepRefused++; stepDidRefuse = true; }
+      if (stepText && !refDiverged) {
+        expect(await readBack(stepText, WALL)).toEqual(await readBack(step(store, ref), WALL));
+        stepMatched++;
+      }
+
+      // 2. IfcxWriter check across full, empty, and omitted tables — must match StepExporter on both refusal and output.
+      const modes: Array<[string, typeof fullTable | undefined]> = attached
+        ? [['full', fullTable], ['empty', emptyTable], ['omitted', undefined]]
+        : [['full', fullTable]];
+      for (const [modeName, table] of modes) {
+        let out: Record<string, unknown> | null = null;
+        let ifcxDidRefuse = false;
+        try { out = ifcxProps(blind, table); } catch (err) { expect(String(err)).toMatch(/Cannot export/); ifcxRefused++; ifcxDidRefuse = true; }
+        expect(ifcxDidRefuse, `seq=${seq} mode=${modeName} stepRefused=${stepDidRefuse}`).toBe(stepDidRefuse);
+        if (out && !refDiverged) {
+          expect(out).toEqual(ifcxProps(ref, table));
+          ifcxMatched++;
+        }
+      }
+    }
+
+    expect(stepRefused).toBeGreaterThan(10);
+    expect(stepMatched).toBeGreaterThan(20);
+    expect(ifcxRefused).toBeGreaterThan(10);
+    expect(ifcxMatched).toBeGreaterThan(20);
+  }, 60_000);
 });

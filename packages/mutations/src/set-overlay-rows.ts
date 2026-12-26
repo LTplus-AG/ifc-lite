@@ -37,9 +37,14 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
     const properties = propertyRows(members, setName).map(row => ({ ...row, type: row.type ?? PropertyValueType.String }));
     read = properties.length;
     const blindSet = isRecord(created) && created.blindRename === true;
+    const blindCreated = isRecord(created) && created.blindCreated === true;
+    const blindDetached = (blindSet || blindCreated) && Array.isArray(created.blindDetached) && created.blindDetached.every(item => typeof item === 'string')
+      ? created.blindDetached as string[] : undefined;
     side = { ...base, kind, entries: rows((row, name) => propertyEdit(row, name, setName)),
       created: created === null ? null : { name: setName, globalId: id ?? '', properties,
-        ...(blindSet && { blindRename: true as const }), ...(blindSet && typeof created.renamedFrom === 'string' && { renamedFrom: created.renamedFrom }) } };
+        ...(blindSet && { blindRename: true as const }), ...(blindCreated && { blindCreated: true as const }),
+        ...(blindSet && typeof created.renamedFrom === 'string' && { renamedFrom: created.renamedFrom }),
+        ...(blindDetached?.length && { blindDetached }) } };
   } else {
     const quantities = quantityRows(members.map(row => isRecord(row) ? { ...row, quantityType: row.type } : row), setName)
       .map(({ quantityType, ...row }) => ({ ...row, type: quantityType }));
@@ -86,6 +91,9 @@ function propertyEdit(row: Fields, name: string, setName: string): PropertyMutat
     : Array.isArray(row.blindFrom) && row.blindFrom.length === 2 && typeof row.blindFrom[0] === 'string' && typeof row.blindFrom[1] === 'string'
       ? [row.blindFrom[0], row.blindFrom[1]] as const : null;
   if (blindFrom === null) return undefined;
+  const blindDetached = row.blindDetached === undefined ? undefined
+    : Array.isArray(row.blindDetached) && row.blindDetached.every(item => typeof item === 'string') ? row.blindDetached as string[] : null;
+  if (blindDetached === null) return undefined;
   const rename = {
     ...(renameRemoval && { renameRemoval }),
     ...(removedId !== undefined && { removedId }),
@@ -93,7 +101,7 @@ function propertyEdit(row: Fields, name: string, setName: string): PropertyMutat
     ...(row.deleteAll === true && { deleteAll: true as const }),
     ...(row.renameDestination === true && { renameDestination: true as const }),
     ...(row.blindRename === true && { blindRename: true as const }),
-    ...(blindFrom && { blindFrom }),
+    ...(blindFrom && { blindFrom }), ...(blindDetached?.length && { blindDetached }),
     ...(origin && { renamedFrom: origin }),
   };
   if (row.operation === 'DELETE') return { operation: 'DELETE', ...rename };

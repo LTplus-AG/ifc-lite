@@ -28,6 +28,7 @@ function edit(value: unknown): void {
   optionalText(row.unit); optionalText(row.dataType); optionalEnum(row.valueType); optionalEnum(row.quantityType);
   optionalFlag(row.unitRemoved); optionalFlag(row.blindRename);
   if (row.blindFrom !== undefined) { const pair = tuple(row.blindFrom, 2); text(pair[0]); text(pair[1]); }
+  if (row.blindDetached !== undefined) for (const item of list(row.blindDetached)) text(item);
   if (row.unitSiScale !== undefined && !(typeof row.unitSiScale === 'number' && Number.isFinite(row.unitSiScale))) {
     throw new TypeError('Invalid snapshot mutation unit size.');
   }
@@ -76,7 +77,8 @@ function attributeValue(value: unknown): void {
 }
 function entity(value: unknown): void { const row = record(value); id(row.expressId); text(row.type); for (const item of list(row.attributes)) attributeValue(item); }
 function sets(value: unknown, kind: 'property' | 'quantity'): void {
-  const row = record(value); text(row.name); optionalText(row.globalId); optionalFlag(row.blindRename);
+  const row = record(value); text(row.name); optionalText(row.globalId); optionalFlag(row.blindRename); optionalFlag(row.blindCreated);
+  if (row.blindDetached !== undefined) for (const item of list(row.blindDetached)) text(item);
   for (const item of list(row[kind === 'property' ? 'properties' : 'quantities'])) {
     const member = record(item); text(member.name); optionalEnum(member.type); optionalText(member.unit);
     if (kind === 'quantity' && typeof member.value !== 'number') throw new TypeError('Invalid snapshot quantity member.');

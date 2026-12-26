@@ -69,21 +69,23 @@ export function renamePropertyOverlay(
       ...(edited && { edited: true, unitChanged: prior.unit !== undefined }),
     };
   };
+  const detachedFor = (name: string) => [...ctx.detachedSets.get(id)?.values() ?? []].filter(d => d.kind === 'property' && d.name === name).map(d => d.globalId);
   if (from.propName === undefined || to.propName === undefined) {
     if (target) throw new Error(`Property set "${to.psetName}" already exists on #${id}`);
     const origins = new Map(source.properties.map(p => [p.name, origin(p)]));
     if (origins.size !== source.properties.length) throw new Error(`Duplicate property names in "${source.name}" on #${id}`);
     // Without a reader the file may have a set of this name. An export then asks where the new one came from (#14977).
     const blind = ctx.hasPropertyBase() || ctx.deletedPsets.has(`${id}:${source.name}`) ? undefined : source.name;
-    const blindOrigins = new Map<string, readonly [string, string]>();
+    const blindOrigins = new Map<string, { from: readonly [string, string]; detached?: readonly string[] }>();
     for (const p of source.properties) {
-      const bf = readPropertyMutation(ctx.propertyMutations, id, source.name, p.name)?.blindFrom;
-      if (bf) blindOrigins.set(p.name, bf);
+      const prior = readPropertyMutation(ctx.propertyMutations, id, source.name, p.name);
+      if (prior?.blindFrom) blindOrigins.set(p.name, { from: prior.blindFrom, detached: prior.blindDetached });
     }
+    const detachedAtRename = source.blindRename ? source.blindDetached : detachedFor(source.name);
     deletePropertySetOverlay(ctx, id, source.name).renamedPath = renamedPath;
     createPropertySetOverlay(ctx, id, to.psetName, source.properties, {
       name: source.renamedFrom ?? baseSets[0]?.name ?? blind, origins, maskBase: base.some(set => set.name === to.psetName),
-      blind: !ctx.hasPropertyBase() || source.blindRename === true, blindOrigins,
+      blind: !ctx.hasPropertyBase() || source.blindRename === true, blindOrigins, detachedAtRename,
     }).renamedPath = renamedPath;
     return;
   }
@@ -105,14 +107,15 @@ export function renamePropertyOverlay(
   // Write first so a one-member in-session set keeps its identity when
   // renaming in place. Replacing a previously deleted set needs a new row.
   const blindFrom = sourcePrior?.blindFrom ?? (!ctx.hasPropertyBase() && !original && !ctx.deletedPsets.has(`${id}:${source.name}`) ? [source.name, property.name] as const : undefined);
+  const blindDetached = sourcePrior?.blindFrom ? sourcePrior.blindDetached : (blindFrom ? detachedFor(source.name) : undefined);
   const blindProp = !ctx.hasPropertyBase() || sourcePrior?.blindRename === true || blindFrom !== undefined;
   if (!target && ctx.deletedPsets.has(`${id}:${to.psetName}`)) {
     createPropertySetOverlay(ctx, id, to.psetName, [{ ...property, name: to.propName }], {
-      origins: new Map([[to.propName, original]]), ...(blindFrom && { blindOrigins: new Map([[to.propName, blindFrom]]) }),
+      origins: new Map([[to.propName, original]]), ...(blindFrom && { blindOrigins: new Map([[to.propName, { from: blindFrom, detached: blindDetached }]]) }),
     }).renamedPath = renamedPath;
   } else {
     const write = writePropertyOverlay(ctx, id, to.psetName, to.propName, property.value, property.type,
-      property.unit, false, property.dataType, original, true, blindProp, blindFrom);
+      property.unit, false, property.dataType, original, true, blindProp, blindFrom, blindDetached);
     Object.assign(write, { renamedPath, rows: { before: before.target, after: rowAt(to.psetName, to.propName) } });
   }
   const vacated = source.name !== to.psetName && source.properties.length === 1;

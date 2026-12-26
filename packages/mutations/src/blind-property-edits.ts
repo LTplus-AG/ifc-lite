@@ -61,7 +61,7 @@ type Rows = Pick<PropertyOverlayContext, 'propertyMutations' | 'propertyTargets'
 
 function hasBlindEdits(ctx: Rows, entityId: number): boolean {
   if (ctx.blindPropertyEntities?.has(entityId)) return true;
-  for (const set of ctx.newPsets.get(entityId)?.values() ?? []) if (set.blindRename) return true;
+  for (const set of ctx.newPsets.get(entityId)?.values() ?? []) if (set.blindRename || set.blindCreated) return true;
   for (const key of ctx.propertyKeysByEntity.get(entityId) ?? []) if (ctx.propertyMutations.get(key)?.blindRename) return true;
   return false;
 }
@@ -101,11 +101,19 @@ export function refuseBlindEdits(
     .filter(row => row.operation === 'SET' && row.renameDestination && (!lazy || row.blindRename));
   const claimed = new Set(written.map(row => row.renamedFrom && JSON.stringify([row.renamedFrom.psetName, row.renamedFrom.property.name])));
   const blind = written.some(row => !row.renamedFrom);
-  for (const { renamedFrom, name, blindRename } of created?.values() ?? []) {
+  for (const { renamedFrom, name, blindRename, blindCreated, blindDetached } of created?.values() ?? []) {
+    if (blindCreated && !ordinaryNames.has(name) && !masked(name)) {
+      const ignored = blindDetached?.length ? new Set(blindDetached) : undefined;
+      if (base.some(set => !set.predefined && set.name === name && !(ignored && set.globalId && ignored.has(set.globalId)))) {
+        throw new Error(`Cannot export the edit of "${name}" on #${entityId}: the session had no property reader when it was edited, and a source set of that name was later detached. Set one with setOnDemandExtractor before the first edit.`);
+      }
+    }
     if (renamedFrom === undefined || (lazy && !blindRename)) continue;
-    // A blind set rename moved none of the file's other properties; a later deletePropertySet cannot retroactively move them.
+    // A blind set rename moved none of the file's other properties; later deletes/detaches cannot retroactively move them.
     const seen = blindRename ? undefined : new Set(rowsOf(renamedFrom).map(([member]) => member));
-    if (masked(renamedFrom) && ordinary.some(set => set.name === renamedFrom && set.properties.some(property => !seen?.has(property.name)))) {
+    const ignored = blindDetached?.length ? new Set(blindDetached) : undefined;
+    const sources = blindRename ? base.filter(set => !set.predefined && !(ignored && set.globalId && ignored.has(set.globalId))) : ordinary;
+    if (masked(renamedFrom) && sources.some(set => set.name === renamedFrom && set.properties.some(property => !seen?.has(property.name)))) {
       refuseRename(`"${renamedFrom}"`, 'so the set\'s other properties were not renamed');
     }
     if (ordinaryNames.has(name) && !masked(name)) refuseRename(`"${renamedFrom}"`, `and the file has a set "${name}" too`);
@@ -113,7 +121,9 @@ export function refuseBlindEdits(
   for (const row of written) {
     if (row.renamedFrom || !row.blindFrom) continue;
     const [srcSet, srcProp] = row.blindFrom;
-    if (base.some(set => !set.predefined && set.name === srcSet && set.properties.some(property => property.name === srcProp))) {
+    const ignored = row.blindDetached?.length ? new Set(row.blindDetached) : undefined;
+    if (base.some(set => !set.predefined && set.name === srcSet && !(ignored && set.globalId && ignored.has(set.globalId))
+      && set.properties.some(property => property.name === srcProp))) {
       refuseRename(`"${srcSet}.${srcProp}"`, 'so the type and unit it has in the file are unknown');
     }
   }

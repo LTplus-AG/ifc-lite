@@ -32,6 +32,7 @@ mod contact_stability;
 mod selection;
 mod promotion;
 mod finite;
+mod flush_faces;
 #[cfg(test)]
 use promotion::promote;
 mod separate_incidence;
@@ -266,6 +267,12 @@ const MAX_WELD_PASSES: usize = 4;
 /// inferring it from an unchanged golden.
 pub(crate) fn promote_cutter_verts_onto_host_faces(cutter: &mut [Tri], host: &[Tri]) -> usize {
     promotion::promote::<false, false>(cutter, host)
+}
+
+/// `IfcBooleanResult` operand form: whole flush faces first, see [`flush_faces`],
+/// then the corners that are left.
+pub(crate) fn promote_operand_onto_host_faces(cutter: &mut [Tri], host: &[Tri]) -> usize {
+    flush_faces::align(cutter, host) + promote_cutter_verts_onto_host_faces(cutter, host)
 }
 
 /// Opening-only form: additionally retain separate coincident host surfaces (#6940).

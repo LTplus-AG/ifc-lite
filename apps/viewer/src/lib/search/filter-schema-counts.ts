@@ -18,7 +18,7 @@
 
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
-import { mutationViewBaseStore, rebindConfiguredMutationView } from '@/utils/mutation-view-hooks';
+import { hasConfiguredReaders, mutationViewBaseStore, rebindConfiguredMutationView } from '@/utils/mutation-view-hooks';
 import { cappedKeys, effectiveCandidateIds } from './filter-schema-effective.js';
 import {
   addClassifications, addMaterials, addPredefinedType, eachPropertyValue, finalizePsetQto,
@@ -51,6 +51,22 @@ interface ModelCounts {
 
 const countsByStore = new WeakMap<IfcDataStore, ModelCounts>();
 
+/** The keys and targets of a map, in order: the sample and the order of the lists follow it. */
+function contentOf(map: ReadonlyMap<number, unknown> | undefined): string {
+  let a = 0x811c9dc5, b = 0x9e3779b9;
+  const add = (value: number) => {
+    a = Math.imul(a ^ value, 0x01000193); a ^= a >>> 15;
+    b = Math.imul(b + value, 0x85ebca6b); b ^= b >>> 13;
+  };
+  for (const [id, targets] of map ?? []) {
+    add(id);
+    if (!Array.isArray(targets)) continue;
+    add(-targets.length);
+    for (const target of targets) add(target);
+  }
+  return `${map?.size}:${a}:${b}`;
+}
+
 /** Everything a read depends on. A host may replace any of it in place. */
 function partsOf(store: IfcDataStore): unknown[] {
   const maps = [store.onDemandPropertyMap, store.onDemandQuantityMap, store.onDemandMaterialMap, store.onDemandClassificationMap];
@@ -58,7 +74,7 @@ function partsOf(store: IfcDataStore): unknown[] {
   const indexes = [store.entityIndex.byId, store.entityIndex.byType, store.deferredEntityIndex];
   return [
     store.source, store.source.byteLength, store.schemaVersion, store.getEntity, store.entities, store.relationships,
-    store.properties, store.quantities, store.entityIndex, ...indexes, ...maps, ...maps.map((map) => map?.size),
+    store.properties, store.quantities, store.entityIndex, ...indexes, ...maps, ...maps.map(contentOf),
   ];
 }
 
@@ -79,11 +95,12 @@ const FEW_EDITS = 64;
  * The elements with edits, if each edit can show on its own element only:
  * property and quantity edits and labels, on objects of the file. `null` when
  * anything else was edited, such as a type, a relationship, a set's own record
- * or a class, or when an element was added or deleted.
+ * or a class, or when an element was added or deleted. Also `null` for a view
+ * with readers of its own: the counts are shared by all views of the model.
  */
 function locallyEdited(store: IfcDataStore, view: MutablePropertyView): number[] | null {
   if (store.sourceKind !== 'step' || !store.source?.byteLength || store.relationshipsPending
-    || !store.onDemandPropertyMap || !store.onDemandQuantityMap || mutationViewBaseStore(view) !== store) return null;
+    || !store.onDemandPropertyMap || !store.onDemandQuantityMap || mutationViewBaseStore(view) !== store || !hasConfiguredReaders(view)) return null;
   const edited: number[] = [];
   const objects = new Map<string, boolean>();
   for (const id of view.getEditedEntityIds()) {

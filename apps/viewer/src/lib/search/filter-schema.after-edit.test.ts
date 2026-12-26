@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView, replayPropertyMutation, undoRecordedMutationOperations } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { configureMutationView } from '@/utils/configureMutationView';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import { discoverFilterValues, discoverPropertyAndQuantitySchema, propValueKey } from './filter-schema.js';
 
@@ -47,13 +48,17 @@ function elementsRead(run: () => unknown): Set<number> {
 
 /**
  * `count` walls from #1000 on, each with its own set `S` (A = its number) and the shared set #21 `Shared` (B = b).
- * `plain` walls after them have only `Shared`. `special` walls have a material, a classification and a class of their own.
+ * `plain` walls after them have only `Shared`. With `quantities`, the first wall has #70 `Qto` and no wall has #71 `Unused`. `special` walls have a material, a classification and a class of their own.
  */
-function walls(count: number, { plain = 0, special = [] }: { plain?: number; special?: readonly number[] } = {}): Promise<IfcDataStore> {
+function walls(count: number, { plain = 0, special = [], quantities = false }: { plain?: number; special?: readonly number[]; quantities?: boolean } = {}): Promise<IfcDataStore> {
   const ids = Array.from({ length: count + plain }, (_, index) => 1000 + index), every = ids.map((id) => `#${id}`).join(',');
   return parse([
     `#20=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('b'),$);`, `#21=IFCPROPERTYSET('${guid(21)}',$,'Shared',$,(#20));`,
     `#22=IFCRELDEFINESBYPROPERTIES('${guid(22)}',$,$,$,(${every}),#21);`,
+    ...(quantities ? [
+      `#68=IFCQUANTITYLENGTH('L',$,$,1.,$);`, `#70=IFCELEMENTQUANTITY('${guid(70)}',$,'Qto',$,$,(#68));`, `#71=IFCELEMENTQUANTITY('${guid(71)}',$,'Unused',$,$,(#68));`,
+      `#72=IFCRELDEFINESBYPROPERTIES('${guid(72)}',$,$,$,(#1000),#70);`,
+    ] : []),
     ...(special.length ? [
       `#23=IFCMATERIAL('Common',$,$);`, `#24=IFCRELASSOCIATESMATERIAL('${guid(24)}',$,$,$,(${every}),#23);`,
       `#25=IFCCLASSIFICATIONREFERENCE($,'Common',$,$,$,$);`, `#26=IFCRELASSOCIATESCLASSIFICATION('${guid(26)}',$,$,$,(${every}),#25);`,
@@ -111,6 +116,43 @@ test('an edit that other elements can show reads the model again (#15259)', asyn
     let lists: ReturnType<typeof listsOf> | undefined;
     assert.ok(elementsRead(() => { lists = listsOf(store, view); }).size > 1, label);
     assert.deepEqual(lists, scanned(store, view), label);
+  }
+});
+
+test('a map changed in place at the same size reads the model again (#15259)', async () => {
+  const changes: [string, (store: IfcDataStore) => void][] = [
+    ['an element moved to the end', ({ onDemandPropertyMap: map }) => { const sets = map!.get(1000)!; map!.delete(1000); map!.set(1000, sets); }],
+    ['another quantity set', ({ onDemandQuantityMap: map }) => { map!.set(1000, [71]); }],
+    ['a quantity set replaced inside its list', ({ onDemandQuantityMap: map }) => { map!.get(1000)![0] = 71; }],
+  ];
+  for (const [label, change] of changes) {
+    const store = await walls(300, { quantities: true }), view = createModelMutationView(store, 'm');
+    const before = listsOf(store, view);
+    change(store);
+    view.setAttribute(1001, 'Name', 'Renamed');
+    const lists = listsOf(store, view);
+    assert.deepEqual(lists, scanned(store, view), label);
+    assert.notDeepEqual(lists, before, label);
+  }
+});
+
+test('a view with a reader of its own neither uses nor fills the counts (#15259)', async () => {
+  const replaced: [string, (view: MutablePropertyView) => void][] = [
+    ['properties', (view) => view.setOnDemandExtractor(() => [])],
+    ['quantities', (view) => view.setQuantityExtractor(() => [])],
+  ];
+  for (const [label, replace] of replaced) {
+    const store = await walls(3, { quantities: true }), [own, other] = [createModelMutationView(store, 'a'), createModelMutationView(store, 'b')];
+    replace(own);
+    const empty = listsOf(store, own);
+    assert.deepEqual(empty, scanned(store, own), label);
+    assert.deepEqual(listsOf(store, other), scanned(store, other), label);
+    assert.notDeepEqual(listsOf(store, other), empty, label);
+    replace(other); // now that the counts are there
+    assert.deepEqual(listsOf(store, other), empty, label);
+    // Configured again, it reads the counts again.
+    configureMutationView(other, store);
+    assert.equal(elementsRead(() => listsOf(store, other)).size, 0, label);
   }
 });
 

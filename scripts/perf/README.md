@@ -9394,7 +9394,7 @@ finish data at export keeps that work out of the ordinary native load.
 
 ## Filter option lists after an edit (#15259)
 
-Every edit made the search filter read all elements again for its name and value lists. One scan now counts how many elements give each name and value, and an edit is counted off and on for its own element (`filter-schema-counts.ts`). Counts are the size of the lists; keeping every element's reads was as fast and held 16 to 63 MiB per model. Edits that other elements can show, full lists and equal-sorting names go to the scan.
+Every edit made the search filter read all elements again for its name and value lists. One scan now counts how many elements give each name and value, and an edit is counted off and on for its own element (`filter-schema-counts.ts`). Counts are the size of the lists; keeping every element's reads was as fast and held 16 to 63 MiB per model. Edits that other elements can show, full lists and equal-sorting names go to the scan. So does a view with a reader of its own, and an on-demand map changed in place starts new counts: its keys and targets are hashed at every opening.
 
 **Rejected:** reading unedited elements from the file instead of through the edit view. Once the records are kept (#15357) both cost the same. **Also rejected:** one shared pass for names and values, 1.2 times faster.
 

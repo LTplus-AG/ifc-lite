@@ -58,10 +58,7 @@ let nextIdentityToken = 1;
 function identityToken(value: unknown): number {
   if (!value || (typeof value !== 'object' && typeof value !== 'function')) return 0;
   let token = identityTokens.get(value);
-  if (token === undefined) {
-    token = nextIdentityToken++;
-    identityTokens.set(value, token);
-  }
+  if (token === undefined) { token = nextIdentityToken++; identityTokens.set(value, token); }
   return token;
 }
 
@@ -246,7 +243,9 @@ export async function refreshDeviationForLod(
   renderer: Pick<Renderer, 'computeDeviations'>,
   maxRange: number,
 ): Promise<boolean> {
-  if (storedSceneRead()) return false;
+  while (storedSceneRead()) {
+    try { await awaitStoredSceneRead(); } catch { /* swallow-ok: re-check live state after withdrawal */ }
+  }
   const before = useViewerStore.getState();
   if (!before.pointCloudDeviationComputed) {
     activeDeviationBvh.delete(renderer);

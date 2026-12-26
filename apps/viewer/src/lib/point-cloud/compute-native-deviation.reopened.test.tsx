@@ -27,6 +27,7 @@ import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { analysisStampOf, isAnalysisStale } from '@/hooks/useAnalysisStaleness';
 import { analyticsDeviationOperations } from '@/lib/agent-tools/operations/analytics-deviation';
 import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
+import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
 import { storedSceneDrawn } from '@/lib/geometry-backing/stored-scene-read';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
@@ -1014,4 +1015,133 @@ it('#14770 deleting all remaining geometry invalidates the previous deviation re
   );
   assert.equal(state().pointCloudDeviationComputed, false, 'previous deviation run must be invalidated when dispatch produces 0 BVH triangles');
   assert.equal(state().pointCloudColorMode, 'rgb', 'point cloud colour mode must revert from deviation after invalidation');
+});
+
+it('#14770 reopened model with stored colour-merged [1+2, 5] backing computes deviation and preserves surviving sibling on delete', async () => {
+  const makeSharedMesh = (primary: MeshData, secondary: MeshData): MeshData => {
+    const pVerts = primary.positions.length / 3;
+    const sVerts = secondary.positions.length / 3;
+    const positions = new Float32Array(primary.positions.length + secondary.positions.length);
+    positions.set(primary.positions, 0);
+    positions.set(secondary.positions, primary.positions.length);
+    const normals = new Float32Array(primary.normals.length + secondary.normals.length);
+    normals.set(primary.normals, 0);
+    normals.set(secondary.normals, primary.normals.length);
+    const indices = new Uint32Array(primary.indices.length + secondary.indices.length);
+    indices.set(primary.indices, 0);
+    for (let i = 0; i < secondary.indices.length; i++) {
+      indices[primary.indices.length + i] = secondary.indices[i] + pVerts;
+    }
+    const entityIds = new Uint32Array(pVerts + sVerts);
+    entityIds.fill(primary.expressId, 0, pVerts);
+    entityIds.fill(secondary.expressId, pVerts);
+    return { ...primary, positions, normals, indices, entityIds };
+  };
+
+  const setupReopenedShared = async () => {
+    await firstOpening();
+    const scene = await reopen();
+    const storedModel = state().models.get(MODEL)!;
+    const origBacking = getOpfsAnalysisBacking(storedModel.ifcDataStore!)!;
+    const merged = makeSharedMesh(wall(1, 0, [1, 0, 0, 1]), wall(2, 10, [1, 0, 0, 1]));
+    setOpfsAnalysisBacking(storedModel.ifcDataStore!, {
+      ...origBacking,
+      flatEvidence: [{ expressId: 1 }, { expressId: 5 }],
+      readMeshes: async () => [merged, wall(5, 20, [1, 0, 0, 1])],
+    });
+    return installDeviationRenderer(scene);
+  };
+
+  // 1. Live reopened [1+2, 5] backing + 3 instanced = 72 triangles (owner 2 must not fail as missing).
+  const harness = await setupReopenedShared();
+  const live = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(live.result.bvhTriangles, 72, 'live reopened [1+2, 5] backing includes both shared owners');
+
+  // 2. Delete primary owner 1: surviving secondary owner 2 must remain in the BVH (72 - 12 = 60).
+  const edits = editable();
+  edits.deleteEntity(1);
+  const afterPrimaryDelete = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(afterPrimaryDelete.result.bvhTriangles, 60, 'deleting primary owner 1 keeps surviving sibling 2 from stored shared mesh');
+
+  // 3. Delete secondary owner 2 as well: both owners dropped (60 - 12 = 48).
+  edits.deleteEntity(2);
+  const afterBothDeleted = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(afterBothDeleted.result.bvhTriangles, 48, 'deleting both owners drops the entire stored shared mesh');
+
+  // 4. Fresh reopen deleting only secondary owner 2: primary owner 1 survives (72 - 12 = 60).
+  const harness2 = await setupReopenedShared();
+  editable().deleteEntity(2);
+  const afterSecondaryDelete = await computeNativeDeviation(harness2.renderer, 1.0);
+  assert.equal(afterSecondaryDelete.result.bvhTriangles, 60, 'deleting secondary owner 2 keeps primary owner 1 from stored shared mesh');
+});
+
+it('#14770 COPC LOD refresh waits for unrelated stored scene read, coalesces chunks into one refresh, and invalidates if model closes while waiting', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  const harness = installDeviationRenderer(scene);
+  const initial = await computeNativeDeviation(harness.renderer, 1.0);
+  assert.equal(initial.result.bvhTriangles, 72);
+  const uploadsAfterInitial = harness.bvhUploads;
+
+  const sink = createCopcLodSink({ renderer: harness.renderer, handle: { id: 1 } });
+  const pushChunk = (id: string) => {
+    sink.append(
+      { id, entry: { key: { d: 3, x: 0, y: 0, z: 0 } } } as unknown as CopcLodNode,
+      { positions: new Float32Array(3), normalState: 'absent', pointCount: 1, bbox: { min: [0, 0, 0], max: [0, 0, 0] } },
+    );
+    sink.passSettled();
+  };
+
+  // 1. Unrelated stored scene read active during append/passSettled, then withdrawn and camera stops moving.
+  const revBefore1 = state().pointCloudDeviationRevision;
+  const callsBefore1 = harness.computeCalls;
+  const finishRead1 = storedSceneDrawn({ id: 'unrelated-1', name: 'unrelated-1.ifc' });
+  pushChunk('3-0-0-1');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(harness.computeCalls, callsBefore1, 'no GPU refresh runs while stored scene read is active');
+  assert.equal(state().pointCloudDeviationRevision, revBefore1);
+
+  finishRead1(false);
+  for (let i = 0; i < 40 && state().pointCloudDeviationRevision === revBefore1; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(state().pointCloudDeviationRevision, revBefore1 + 1, 'deferred refresh runs once unrelated read withdraws');
+  assert.equal(harness.computeCalls, callsBefore1 + 1, 'exactly one GPU refresh runs after withdrawal');
+  assert.equal(harness.bvhUploads, uploadsAfterInitial, 'deferred refresh reuses cached BVH');
+  assert.equal(harness.lastResult?.bvhTriangles, 72);
+
+  // 2. Several chunks arrive during one stored scene read -> coalesced into ONE refresh at the end.
+  const revBefore2 = state().pointCloudDeviationRevision;
+  const callsBefore2 = harness.computeCalls;
+  const finishRead2 = storedSceneDrawn({ id: 'unrelated-2', name: 'unrelated-2.ifc' });
+  pushChunk('3-0-0-2');
+  pushChunk('3-0-0-3');
+  pushChunk('3-0-0-4');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(harness.computeCalls, callsBefore2, 'coalesced chunks wait while read is active');
+
+  finishRead2(false);
+  for (let i = 0; i < 40 && state().pointCloudDeviationRevision === revBefore2; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(state().pointCloudDeviationRevision, revBefore2 + 1, 'multiple chunks during one read bump revision once');
+  assert.equal(harness.computeCalls, callsBefore2 + 1, 'multiple chunks during one read trigger exactly one refresh');
+  assert.equal(harness.bvhUploads, uploadsAfterInitial);
+
+  // 3. Model is closed while the update waits -> no GPU dispatch, stale run invalidated.
+  const revBefore3 = state().pointCloudDeviationRevision;
+  const callsBefore3 = harness.computeCalls;
+  const finishRead3 = storedSceneDrawn({ id: 'unrelated-3', name: 'unrelated-3.ifc' });
+  pushChunk('3-0-0-5');
+  useViewerStore.setState({ models: new Map(), geometryResult: null, ifcDataStore: null });
+  finishRead3(false);
+  for (let i = 0; i < 40 && state().pointCloudDeviationComputed; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(harness.computeCalls, callsBefore3, 'closing the model while waiting prevents stale GPU refresh');
+  assert.equal(state().pointCloudDeviationRevision, revBefore3, 'closing the model does not bump deviation revision');
+  assert.equal(state().pointCloudDeviationComputed, false, 'stale deviation run is invalidated when model closes while waiting');
+  assert.equal(state().pointCloudColorMode, 'rgb', 'colour mode reverts from deviation when invalidated');
 });

@@ -133,6 +133,10 @@ function hasOtherEntityIds(mesh: Pick<MeshAreaRecord, 'expressId' | 'entityIds'>
   return false;
 }
 
+function occurrenceGroupKey(occurrenceKey: string | undefined, owner: number): string {
+  return occurrenceKey ? `${occurrenceKey}#e:${owner}` : `e:${owner}`;
+}
+
 function accumulateSharedMeshAreas(
   mesh: MeshAreaRecord,
   groupAreas: Map<string, { expressId: number; area: number; incomplete: boolean }>,
@@ -143,7 +147,7 @@ function accumulateSharedMeshAreas(
   const vertexCount = positions.length / 3;
   const triCount = Math.floor(indices.length / 3);
   const ensureGroup = (owner: number) => {
-    const groupKey = mesh.occurrenceKey ? `${mesh.occurrenceKey}#e:${owner}` : `e:${owner}`;
+    const groupKey = occurrenceGroupKey(mesh.occurrenceKey, owner);
     let group = groupAreas.get(groupKey);
     if (!group) {
       group = { expressId: owner, area: 0, incomplete: false };
@@ -251,7 +255,7 @@ export function collectMeshAreas(
         accumulateSharedMeshAreas(mesh, groupAreas);
         continue;
       }
-      const groupKey = mesh.occurrenceKey ?? `e:${mesh.expressId}`;
+      const groupKey = occurrenceGroupKey(mesh.occurrenceKey, mesh.expressId);
       let group = groupAreas.get(groupKey);
       if (!group) {
         group = { expressId: mesh.expressId, area: 0, incomplete: false };

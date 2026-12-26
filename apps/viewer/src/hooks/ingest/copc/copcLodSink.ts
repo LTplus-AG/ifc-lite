@@ -27,6 +27,7 @@
  */
 
 import type { CopcLodNode, DecodedPointChunk } from '@ifc-lite/pointcloud';
+import { awaitStoredSceneRead, storedSceneRead } from '../../../lib/geometry-backing/stored-scene-read.js';
 import { useViewerStore } from '../../../store/index.js';
 import { refreshDeviationForLod } from '../../../lib/point-cloud/compute-native-deviation.js';
 import { addPointsToScanCache } from '../pointCloudScanCache.js';
@@ -44,10 +45,28 @@ export function createCopcLodSink(ctx: CopcIngestContext): CopcLodSink & { passS
   let sawClasses = false;
   let deviationRun: Promise<unknown> | null = null;
   let deviationAgain = false;
+  let waitingForRead: Promise<unknown> | null = null;
   /** Chunks were appended or removed since the last settled pass. */
   let changed = false;
 
   const rerunDeviation = () => {
+    if (storedSceneRead()) {
+      if (!waitingForRead) {
+        waitingForRead = (async () => {
+          while (storedSceneRead()) {
+            try {
+              await awaitStoredSceneRead();
+            } catch {
+              // swallow-ok: stored scene read withdrew; re-check live state once reads settle
+            }
+          }
+        })().finally(() => {
+          waitingForRead = null;
+          if (useViewerStore.getState().pointCloudDeviationComputed) rerunDeviation();
+        });
+      }
+      return;
+    }
     if (deviationRun) {
       deviationAgain = true;
       return;

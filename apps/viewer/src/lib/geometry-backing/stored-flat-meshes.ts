@@ -89,7 +89,11 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
   } catch (error) {
     throw new ModelShapesUnreadableError(model, error);
   }
-  const read = new Set(meshes.map((mesh) => mesh.expressId));
+  const read = new Set<number>();
+  for (const mesh of meshes) {
+    read.add(mesh.expressId);
+    if (mesh.entityIds) for (let i = 0; i < mesh.entityIds.length; i++) read.add(mesh.entityIds[i]);
+  }
   for (const { expressId } of backing.flatEvidence) {
     if (!read.has(expressId)) throw new ModelShapesUnreadableError(model, new Error(`Stored element ${expressId} has no mesh`));
   }
@@ -176,13 +180,20 @@ function sceneInstancesOf(state: Pick<ViewerState, 'models'>, modelId: string): 
  */
 export function assertModelShapesComplete(
   state: Pick<ViewerState, 'models' | 'getMutationView' | 'resolveGlobalIdInModel' | 'toGlobalId'>, model: Model,
-  meshes: readonly Pick<MeshData, 'expressId'>[], flatCount: number, fromScene = true,
+  meshes: readonly Pick<MeshData, 'expressId' | 'entityIds'>[], flatCount: number, fromScene = true,
 ): void {
   if (instancedPartMissing(model.id)) throw new ModelShapesUnreadableError(model);
   const { ifcDataStore: store, geometryResult } = model;
   if (!store || !geometryResult || !getOpfsAnalysisBacking(store)) return;
   const idOf = (mesh: Pick<MeshData, 'expressId'>) => mesh.expressId;
-  const flat = new Set(meshes.slice(0, flatCount).map(idOf)), materialized = new Set(meshes.slice(flatCount).map(idOf));
+  const flat = new Set<number>();
+  for (let i = 0; i < flatCount; i++) {
+    const mesh = meshes[i];
+    if (!mesh) continue;
+    flat.add(mesh.expressId);
+    if (mesh.entityIds) for (let j = 0; j < mesh.entityIds.length; j++) flat.add(mesh.entityIds[j]);
+  }
+  const materialized = new Set(meshes.slice(flatCount).map(idOf));
   const inScene = fromScene ? sceneInstancesOf(state, model.id) : () => false, remeshed = new Set(geometryResult.meshes.map(idOf));
   const instanced = (id: number) => materialized.has(id) || inScene(id);
   const edits = state.getMutationView(model.id);

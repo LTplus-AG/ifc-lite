@@ -18,11 +18,13 @@
   "occurrence initial [41, 46] first Q": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Q',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#10,#11),#46);"],
   "occurrence initial [] first P": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);"],
   "occurrence initial [41] first P": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#10,#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);"],
+  "occurrence initial [44] first P": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#32=IFCRELDEFINESBYPROPERTIES('1A00000000000000000032',$,$,$,(#11),#41);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#33=IFCRELDEFINESBYPROPERTIES('1A00000000000000000033',$,$,$,(#10,#11),#44);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#34=IFCRELDEFINESBYPROPERTIES('1A00000000000000000034',$,$,$,(#11),#46);"],
   "type initial [46] first Q": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Q',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#46),$,$,$,.STANDARD.);"],
   "type initial [41, 46] first Q": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'Q',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#41,#46),$,$,$,.STANDARD.);"],
   "type initial [] first P": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,$,$,$,$,.STANDARD.);"],
   "type initial [41] first P": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#41),$,$,$,.STANDARD.);"],
   "type initial [41] first P other Q": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'Q',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#41),$,$,$,.STANDARD.);"],
+  "type initial [44] first P": ["#11=IFCWALL('1A00000000000000000011',$,'Peer',$,$,$,$,$,$);", "#41=IFCPROPERTYSET('1A00000000000000000041',$,'P',$,(#43,#49));", "#43=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Original'),$);", "#49=IFCPROPERTYSINGLEVALUE('OriginalOnly',$,IFCLABEL('A'),$);", "#44=IFCPROPERTYSET('1A00000000000000000044',$,'P',$,(#45,#51));", "#45=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Alternate'),$);", "#51=IFCPROPERTYSINGLEVALUE('AlternateOnly',$,IFCLABEL('B'),$);", "#46=IFCPROPERTYSET('1A00000000000000000046',$,'P',$,(#47,#52));", "#47=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('Third'),$);", "#52=IFCPROPERTYSINGLEVALUE('ThirdOnly',$,IFCLABEL('C'),$);", "#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#44),$,$,$,.STANDARD.);"],
   "type quantities": ["#50=IFCWALLTYPE('1A00000000000000000050',$,'Type',$,$,(#20),$,$,$,.STANDARD.);", "#20=IFCELEMENTQUANTITY('1A00000000000000000020',$,'Q',$,$,(#21,#22));", "#21=IFCQUANTITYLENGTH('Length',$,$,3.,$);", "#22=IFCQUANTITYAREA('NetArea',$,$,12.,$);", "#30=IFCELEMENTQUANTITY('1A00000000000000000030',$,'R',$,$,(#31));", "#31=IFCQUANTITYLENGTH('Length',$,$,4.,$);"]
  },
  "cases": [
@@ -2666,6 +2668,58 @@
    ]
   },
   {
+   "name": "occurrence reuse unedited authored atom (#15365)",
+   "source": "occurrence initial [] first P",
+   "keepGuids": [],
+   "ownerType": [],
+   "occurrence": ["'Mine'=IFCLABEL('M'), 'New'=IFCLABEL('X')"],
+   "sdkJournal": true,
+   "checkLiveSession": true,
+   "newEntities": [{"expressId": 53, "type": "IfcPropertySingleValue", "attributes": ["Mine", null, {"typed": {"type": "IFCLABEL", "value": "M"}}, null]}, {"expressId": 54, "type": "IfcPropertySet", "attributes": ["1A00000000000000000054", null, "P", null, ["#53"]]}, {"expressId": 55, "type": "IfcRelDefinesByProperties", "attributes": ["1A00000000000000000055", null, null, null, ["#10"], "#54"]}],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Mine": "M", "New": "X"}], "setNames": ["P"]},
+   "ownedSourceAtoms": ["#53"],
+   "edits": [
+    {"type": "CREATE_ENTITY", "entityId": 53, "attributeName": "IfcPropertySingleValue"},
+    {"type": "CREATE_ENTITY", "entityId": 54, "attributeName": "IfcPropertySet"},
+    {"type": "CREATE_ENTITY", "entityId": 55, "attributeName": "IfcRelDefinesByProperties"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "New", "newValue": "X", "valueType": 0}
+   ]
+  },
+  {
+   "name": "occurrence drop superseded authored atom (#15365)",
+   "source": "occurrence initial [] first P",
+   "keepGuids": [],
+   "ownerType": [],
+   "occurrence": ["'Mine'=IFCLABEL('Changed')"],
+   "sdkJournal": true,
+   "checkLiveSession": true,
+   "newEntities": [{"expressId": 53, "type": "IfcPropertySingleValue", "attributes": ["Mine", null, {"typed": {"type": "IFCLABEL", "value": "M"}}, null]}, {"expressId": 54, "type": "IfcPropertySet", "attributes": ["1A00000000000000000054", null, "P", null, ["#53"]]}, {"expressId": 55, "type": "IfcRelDefinesByProperties", "attributes": ["1A00000000000000000055", null, null, null, ["#10"], "#54"]}],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"Mine": "Changed"}], "setNames": ["P"]},
+   "omitRecords": ["#53"],
+   "edits": [
+    {"type": "CREATE_ENTITY", "entityId": 53, "attributeName": "IfcPropertySingleValue"},
+    {"type": "CREATE_ENTITY", "entityId": 54, "attributeName": "IfcPropertySet"},
+    {"type": "CREATE_ENTITY", "entityId": 55, "attributeName": "IfcRelDefinesByProperties"},
+    {"type": "UPDATE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Mine", "newValue": "Changed", "valueType": 0}
+   ]
+  },
+  {
+   "name": "occurrence delete absent member keeps record identity (#15365)",
+   "source": "occurrence initial [44] first P",
+   "keepGuids": [],
+   "ownerType": [],
+   "occurrence": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
+   "sdkJournal": true,
+   "checkLiveSession": true,
+   "newEntities": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"AlternateOnly": "B", "Reference": "Alternate"}], "setNames": ["P"]},
+   "keepRecords": ["#33="],
+   "ownedSourceAtoms": ["#45", "#51"],
+   "edits": [
+    {"type": "DELETE_PROPERTY", "entityId": 10, "psetName": "P", "propName": "Missing"}
+   ]
+  },
+  {
    "name": "type rename into deleted name (#15365)",
    "source": "type initial [46] first Q",
    "keepGuids": [],
@@ -2780,6 +2834,57 @@
     {"type": "CREATE_ENTITY", "entityId": 54, "attributeName": "IfcPropertySet"},
     {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "ThirdOnly", "newValue": "E3", "valueType": 0},
     {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#44,#54,#41)"}
+   ]
+  },
+  {
+   "name": "type reuse unedited authored atom (#15365)",
+   "source": "type initial [] first P",
+   "keepGuids": [],
+   "ownerType": ["'Mine'=IFCLABEL('M'), 'New'=IFCLABEL('X')"],
+   "occurrence": [],
+   "sdkJournal": true,
+   "checkLiveSession": true,
+   "newEntities": [{"expressId": 53, "type": "IfcPropertySingleValue", "attributes": ["Mine", null, {"typed": {"type": "IFCLABEL", "value": "M"}}, null]}, {"expressId": 54, "type": "IfcPropertySet", "attributes": ["1A00000000000000000054", null, "P", null, ["#53"]]}],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Mine": "M", "New": "X"}], "setNames": ["P"]},
+   "ownedSourceAtoms": ["#53"],
+   "edits": [
+    {"type": "CREATE_ENTITY", "entityId": 53, "attributeName": "IfcPropertySingleValue"},
+    {"type": "CREATE_ENTITY", "entityId": 54, "attributeName": "IfcPropertySet"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#54)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "New", "newValue": "X", "valueType": 0}
+   ]
+  },
+  {
+   "name": "type drop superseded authored atom (#15365)",
+   "source": "type initial [] first P",
+   "keepGuids": [],
+   "ownerType": ["'Mine'=IFCLABEL('Changed')"],
+   "occurrence": [],
+   "sdkJournal": true,
+   "checkLiveSession": true,
+   "newEntities": [{"expressId": 53, "type": "IfcPropertySingleValue", "attributes": ["Mine", null, {"typed": {"type": "IFCLABEL", "value": "M"}}, null]}, {"expressId": 54, "type": "IfcPropertySet", "attributes": ["1A00000000000000000054", null, "P", null, ["#53"]]}],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"Mine": "Changed"}], "setNames": ["P"]},
+   "omitRecords": ["#53"],
+   "edits": [
+    {"type": "CREATE_ENTITY", "entityId": 53, "attributeName": "IfcPropertySingleValue"},
+    {"type": "CREATE_ENTITY", "entityId": 54, "attributeName": "IfcPropertySet"},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 50, "attributeName": "HasPropertySets", "newValue": "(#54)"},
+    {"type": "UPDATE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Mine", "newValue": "Changed", "valueType": 0}
+   ]
+  },
+  {
+   "name": "type delete absent member keeps record identity (#15365)",
+   "source": "type initial [44] first P",
+   "keepGuids": [],
+   "ownerType": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')"],
+   "occurrence": [],
+   "sdkJournal": true,
+   "checkLiveSession": true,
+   "newEntities": [],
+   "expectedSession": {"owner": 50, "ownerKind": "type", "sets": [{"AlternateOnly": "B", "Reference": "Alternate"}], "setNames": ["P"]},
+   "ownerTypeSlot": "(#44)",
+   "edits": [
+    {"type": "DELETE_PROPERTY", "entityId": 50, "psetName": "P", "propName": "Missing"}
    ]
   },
   {

@@ -80,6 +80,23 @@ def append_examples(sources, cases, make_source, member_tokens, guid):
             example('edit preserves authored member', [41], [delete, *create, edit('New', 'X')],
                     [('P', dict(Mine='M', New='X'))], entities=bodies)
 
+        # A new set may be the sole native source even without a prior delete.
+        attached = [*create, attach(54)] if direct else create
+        example('reuse unedited authored atom', [], [*attached, edit('New', 'X')],
+                [('P', dict(Mine='M', New='X'))], entities=bodies)
+        cases[-1]['ownedSourceAtoms'] = ['#53']
+        example('drop superseded authored atom', [], [*attached, edit('Mine', 'Changed')],
+                [('P', dict(Mine='Changed'))], entities=bodies)
+        cases[-1]['omitRecords'] = ['#53']
+        example('delete absent member keeps record identity', [44],
+                [dict(type='DELETE_PROPERTY', entityId=owner, psetName='P', propName='Missing')],
+                [('P', alternate)])
+        if direct:
+            cases[-1]['ownerTypeSlot'] = '(#44)'
+        else:
+            cases[-1]['keepRecords'] = ['#33=']
+            cases[-1]['ownedSourceAtoms'] = ['#45', '#51']
+
     sources['type quantities'] = [
         f"#50=IFCWALLTYPE('{guid(50)}',$,'Type',$,$,(#20),$,$,$,.STANDARD.);",
         f"#20=IFCELEMENTQUANTITY('{guid(20)}',$,'Q',$,$,(#21,#22));",

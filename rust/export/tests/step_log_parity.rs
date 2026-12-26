@@ -647,6 +647,8 @@ fn empty_source_set_ownership_15105() {
         #[serde(default)]
         keep_records: Vec<String>,
         #[serde(default)]
+        omit_records: Vec<String>,
+        #[serde(default)]
         isolated_occurrence: bool,
         #[serde(default)]
         new_entities: Vec<serde_json::Value>,
@@ -792,6 +794,7 @@ fn empty_source_set_ownership_15105() {
         if got != want || !unique(&occurrence) || !unique(&owner_type) || !separated || !kept_atoms
             || case.expected_peer.as_ref().is_some_and(|peer| members_of(&sets_of("#11")) != sorted(peer))
             || case.owner_type_slot.as_deref().is_some_and(|slot| Some(slot) != owner_type_slot)
+            || case.omit_records.iter().any(|id| rows.contains_key(id.as_str()))
             || case.keep_records.iter().any(|row| !text.lines().any(|line| line.starts_with(row)))
             || case.keep_guids.iter().any(|guid| text.matches(format!("'{guid}'").as_str()).count() != 1)
         {

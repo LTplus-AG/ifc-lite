@@ -14,7 +14,7 @@ const original: {
   header: string[];
   footer: string[];
   sources: Record<string, string[]>;
-  cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; ownerTypeSlot?: string; keepGuids: string[]; keepRecords?: string[];
+  cases: { name: string; source: string; edits: Partial<Mutation>[]; occurrence: string[]; ownerType: string[]; ownerTypeSlot?: string; keepGuids: string[]; keepRecords?: string[]; omitRecords?: string[];
     noPropertyBase?: boolean; isolatedOccurrence?: boolean; restoreWithoutCreationToken?: boolean; replaySavedPayload?: boolean; visibilityRoots?: number[]; newEntities?: NewEntity[];
     expectedTypeQuantities?: string[]; expectedPeer?: string[]; ownedSourceAtoms?: string[]; sdkMemberDelete?: boolean; checkLiveSession?: boolean; sdkJournal?: boolean; expectedSession?: { owner: number; ownerKind: 'type' | 'occurrence'; sets: Record<string, string>[]; setNames?: string[] } }[];
 } = JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/empty_source_set_ownership.json', import.meta.url), 'utf8'));
@@ -158,6 +158,7 @@ describe('empty source set ownership (#15105)', () => {
         expect(occurrenceSets.some(id => peerSets.includes(id))).toBe(false);
       }
       for (const guid of test.keepGuids) expect(text.split("'" + guid + "'")).toHaveLength(2);
+      for (const record of test.omitRecords ?? []) expect(rowsById.has(record)).toBe(false);
       for (const record of test.keepRecords ?? []) expect(rowsById.has(record.slice(0, -1))).toBe(true);
 
       const reopened = makeView();

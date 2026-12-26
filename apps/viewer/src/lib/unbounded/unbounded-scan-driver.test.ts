@@ -134,6 +134,7 @@ describe('cold scan publication (#13165)', () => {
         return true;
       });
       for (let tick = 1; tick < SHORT_LIMIT_MS / 5_000; tick++) t.mock.timers.tick(5_000);
+      assert.equal(typeof h.worker.onmessage, 'function', 'worker listener still active after 5 ticks (25 s < 30 s)');
       await Promise.resolve();
       assert.equal(settled, false, 'still alive after 5 ticks (25 s < 30 s)');
       assert.ok(!h.calls.includes('terminate'), 'not terminated before the 6th tick');
@@ -854,6 +855,7 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
       return true;
     });
     for (let tick = 1; tick < STEP_LIMIT_MS / 5_000; tick++) t.mock.timers.tick(5_000);
+    assert.equal(typeof stalled.worker.onmessage, 'function', 'worker listener still active after 119 ticks (595 s < 600 s)');
     await Promise.resolve();
     assert.equal(stalledSettled, false, 'still alive after 119 ticks (595 s < 600 s)');
     assert.ok(!stalled.calls.includes('terminate'), 'not terminated before tick 120');
@@ -919,6 +921,8 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
       });
       assert.equal(result.unresolvedDuplicates, true, `${label} opens with unresolvedDuplicates warning`);
       assert.equal(result.shadowedRecords, undefined, `${label} writes no shadowed.bin`);
+      const heldDir = await callOpenHeldFolder(`m_${key}`, env.storageFor({}));
+      assert.equal(await heldDir.readFile?.(SHADOWED_RECORDS_NAME), null, `${label} leaves no shadowed.bin in folder`);
       open.client.dispose();
       const nextOpen = makeSafariStorageClient(env);
       t.after(() => nextOpen.client.dispose());

@@ -21,8 +21,8 @@ function editor() {
   });
   return {
     doc, notices,
-    move(from: string | null, to: string | null, undo = false, children = [WALL]) {
-      doc.transact(() => observer?.record(children.map(child => ({ child, from, to })), undo));
+    move(from: string | null, to: string | null, children = [WALL]) {
+      doc.transact(() => observer?.record(children.map(child => ({ child, from, to }))));
     },
     receive(peer: { doc: ReturnType<typeof createCollabDoc> }) {
       roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(peer.doc));
@@ -40,8 +40,8 @@ test('#14789 one merged update groups overlaps across separate local edits', () 
   try {
     const before = snapshotToIfcx(a.doc, { timestamp: '0' });
     for (const child of children) {
-      a.move(LOWER, TOP, false, [child]);
-      b.move(LOWER, UPPER, false, [child]);
+      a.move(LOWER, TOP, [child]);
+      b.move(LOWER, UPPER, [child]);
     }
     a.receive(b);
     b.receive(a);
@@ -70,24 +70,21 @@ test('#14789 acknowledging a peer move before editing does not produce a notice'
   }
 });
 
-test('#14789 partial Undo, full Undo, Redo and a deliberate return count the active local moves', () => {
-  for (const [kind, expectNotice] of [
-    ['partial', true], ['full', false], ['redo', true], ['return', true],
-  ] as const) {
+test('#14789 distinct concurrent destinations warn after Undo, Redo and a deliberate return', () => {
+  for (const kind of ['partial', 'full', 'redo', 'return'] as const) {
     const a = editor(), b = editor();
     try {
       a.move(LOWER, UPPER);
       a.move(UPPER, TOP);
-      a.move(TOP, UPPER, true);
-      if (kind === 'full' || kind === 'redo') a.move(UPPER, LOWER, true);
+      a.move(TOP, UPPER);
+      if (kind === 'full' || kind === 'redo') a.move(UPPER, LOWER);
       if (kind === 'redo') a.move(LOWER, UPPER);
       if (kind === 'return') a.move(UPPER, LOWER);
       b.move(LOWER, FOURTH);
       a.receive(b);
       b.receive(a);
-      const expected = expectNotice ? [[WALL]] : [];
-      assert.deepEqual(a.notices, expected, kind);
-      assert.deepEqual(b.notices, expected, kind);
+      assert.deepEqual(a.notices, [[WALL]], kind);
+      assert.deepEqual(b.notices, [[WALL]], kind);
     } finally {
       a.dispose();
       b.dispose();
@@ -103,7 +100,7 @@ test('#14789 a concurrent move to the same storey does not erase earlier local m
     b.move(LOWER, TOP);
     a.receive(b);
     assert.deepEqual(a.notices, [], 'the peers reached the same storey');
-    a.move(TOP, UPPER, true);
+    a.move(TOP, UPPER);
     b.move(TOP, FOURTH);
     a.receive(b);
     b.receive(a);
@@ -115,13 +112,13 @@ test('#14789 a concurrent move to the same storey does not erase earlier local m
   }
 });
 
-test('#14789 an Undo of a move made before sharing introduces no outstanding move', () => {
+test('#14789 two undos that write the same destination stay silent', () => {
   const a = editor(), b = editor();
   try {
-    a.move(UPPER, TOP);
-    a.move(TOP, UPPER, true);
-    a.move(UPPER, LOWER, true);
-    b.move(UPPER, FOURTH);
+    a.move(LOWER, UPPER);
+    b.move(LOWER, TOP);
+    a.move(UPPER, LOWER);
+    b.move(TOP, LOWER);
     a.receive(b);
     b.receive(a);
     assert.deepEqual(a.notices, []);

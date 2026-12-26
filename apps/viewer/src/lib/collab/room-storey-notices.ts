@@ -11,7 +11,6 @@ interface Note {
   to: string | null;
   author: string;
   revision: number;
-  remaining: number;
   seen: Readonly<Record<string, number>>;
 }
 
@@ -25,11 +24,10 @@ function readNote(key: string, value: unknown): Note | undefined {
   const note = value as Partial<Note>;
   if (typeof note.child !== 'string' || typeof note.author !== 'string' || !authorId.test(note.author)
     || key !== keyFor(note.child, note.author) || (note.to !== null && typeof note.to !== 'string')
-    || !validRevision(note.revision) || typeof note.remaining !== 'number'
-    || !Number.isSafeInteger(note.remaining) || note.remaining < 0 || note.remaining > note.revision
+    || !validRevision(note.revision)
     || !note.seen || typeof note.seen !== 'object' || Array.isArray(note.seen)) return;
   const seen = Object.fromEntries(Object.entries(note.seen).filter(([author, revision]) => authorId.test(author) && validRevision(revision)));
-  return { ...note, child: note.child, to: note.to, author: note.author, revision: note.revision, remaining: note.remaining, seen };
+  return { child: note.child, to: note.to, author: note.author, revision: note.revision, seen };
 }
 
 const sessions = new WeakMap<Doc, ReturnType<typeof watchRoomStoreyNotices>>();
@@ -71,14 +69,15 @@ export function watchRoomStoreyNotices(doc: Doc, {
     const overlaps: string[] = [];
     for (const child of changed) {
       const move = local.get(child);
-      if (!move || move.remaining === 0) continue;
+      if (!move) continue;
       const group = [...byChild.get(child)?.values() ?? []];
       const newest = group.filter(note => !group.some(other => other !== note && saw(other, note)));
       if (!newest.some(note => note.author === move.author && note.revision === move.revision)) {
         local.delete(child);
         continue;
       }
-      const conflict = newest.some(note => note.author !== move.author && note.remaining > 0 && note.to !== move.to);
+      // Undo can write a fresh parent edge that competes with an unseen move.
+      const conflict = newest.some(note => note.author !== move.author && note.to !== move.to);
       if (!conflict) continue;
       overlaps.push(child);
       local.delete(child);
@@ -89,7 +88,7 @@ export function watchRoomStoreyNotices(doc: Doc, {
 
   const service = {
     isStorey,
-    record(moves: readonly StoreyMove[], undoing: boolean, sourceStoreys?: ReadonlySet<string>): () => void {
+    record(moves: readonly StoreyMove[], sourceStoreys?: ReadonlySet<string>): () => void {
       const author = String(doc.clientID);
       const previous: Array<{ key: string; child: string; raw: unknown; move: Note | undefined }> = [];
       for (const { child, from, to } of moves) {
@@ -99,9 +98,6 @@ export function watchRoomStoreyNotices(doc: Doc, {
         const raw = notes.get(key);
         const mine = readNote(key, raw);
         const group = [...byChild.get(child)?.values() ?? []];
-        // A peer arriving at the same parent has not replaced our local move history.
-        const remaining = mine && mine.to === from && group.every(note => note.author === author || note.to === from || saw(mine, note))
-          ? mine.remaining : 0;
         const revision = (mine?.revision ?? 0) + 1;
         if (!validRevision(revision)) continue;
         const seen = new Map<string, number>();
@@ -109,8 +105,7 @@ export function watchRoomStoreyNotices(doc: Doc, {
           for (const [peer, count] of Object.entries(note.seen)) seen.set(peer, Math.max(count, seen.get(peer) ?? 0));
           seen.set(note.author, Math.max(note.revision, seen.get(note.author) ?? 0));
         }
-        const note = { child, to, author, revision, remaining: undoing ? Math.max(0, remaining - 1) : remaining + 1,
-          seen: Object.fromEntries(seen) };
+        const note = { child, to, author, revision, seen: Object.fromEntries(seen) };
         previous.push({ key, child, raw, move: local.get(child) });
         notes.set(key, note);
         local.set(child, note);

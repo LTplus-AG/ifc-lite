@@ -120,7 +120,7 @@ function moveEdges(
   const takeBack = () => session.transact(() => { for (const step of undo.splice(0).reverse()) step(); });
   try {
     session.transact(() => {
-      const takeBackNotices = roomStoreyNoticesFor(doc)?.record(moves, replay === 'undo', sourceStoreys);
+      const takeBackNotices = roomStoreyNoticesFor(doc)?.record(moves, sourceStoreys);
       if (takeBackNotices) undo.push(takeBackNotices);
       for (const { holder, name, child } of outdated) {
         undo.push(() => api.setChild(doc, holder, name, child));

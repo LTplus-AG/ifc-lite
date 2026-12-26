@@ -136,6 +136,57 @@ it('#14789 independently moving the same wall reports a single notice', async ()
   assert.ok(getToasts().every(({ message }) => !message.startsWith('You and a collaborator')));
 });
 
+const UNDONE_EDITS = [
+  {
+    name: 'a storey move', destination: UPPER, storey: 'Level 1',
+    edit(modelId: string) { moveWall(modelId, TOP); },
+  },
+  {
+    name: 'a storey deletion', destination: TOP, storey: 'Level 2',
+    edit(modelId: string) {
+      const outcome = commitStoreyOp(useViewerStore, modelId, {
+        kind: 'delete', storeyId: LOWER, mode: { kind: 'move', targetStoreyId: UPPER },
+      });
+      assert.ok(outcome.ok, outcome.ok ? '' : outcome.reason);
+    },
+  },
+];
+
+for (const { name, destination, storey, edit } of UNDONE_EDITS) {
+  it(`#14789 undoing ${name} warns both editors when the restored edge competes`, async () => {
+    const seed = await joinRoom(STEP, { owner: true });
+    const seededRoom = { update: roomYjs.encodeStateAsUpdate(seed.doc), blobs: seed.blobs };
+    leaveRoom();
+
+    function apply(modelId: string, undo: boolean): void {
+      if (undo) {
+        edit(modelId);
+        state().undo(modelId);
+      } else {
+        moveWall(modelId, destination);
+      }
+    }
+
+    for (const undoLocally of [true, false]) {
+      const sender = await joinRoom(STEP, { owner: true, seededRoom });
+      apply(sender.modelId, !undoLocally);
+      const update = roomYjs.encodeStateAsUpdate(sender.doc);
+      leaveRoom();
+
+      const receiver = await joinRoom(STEP, { owner: true, seededRoom });
+      apply(receiver.modelId, undoLocally);
+      roomYjs.applyUpdate(receiver.doc, update);
+      roomYjs.applyUpdate(receiver.doc, update);
+      await Promise.resolve();
+
+      assert.deepEqual(roomLocations(receiver.doc, 'A').held, ['Level 0', storey]);
+      const messages = getToasts().filter(({ message }) => message.includes('changed the storey of “A”'));
+      assert.deepEqual(messages.map(({ count }) => count), [1], undoLocally ? 'editor who undid' : 'editor who moved');
+      leaveRoom();
+    }
+  });
+}
+
 it('#14789 redoing a storey deletion still reports a concurrent move out of that storey', async () => {
   const first = await joinRoom(STEP, { owner: true });
   const seededRoom = { update: roomYjs.encodeStateAsUpdate(first.doc), blobs: first.blobs };

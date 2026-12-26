@@ -43,3 +43,42 @@ END-ISO-10303-21;`);
   const view = new MutablePropertyView(null, 'empty');
   expect([...orderedWallJoinCandidates(store, view, walls, new AnchorEntityReader(store, view))]).toEqual(bounded);
 });
+
+it('#15259 looking up a fill skips unrelated source bytes and observes live slot edits', async () => {
+  const store = await parse(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('fills.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#4=IFCPROJECT('0proj00000000000000001',$,'Hosted openings',$,$,$,$,$,$);
+#1=IFCOPENINGELEMENT('0open00000000000000001',$,$,$,$,$,$,$,.OPENING.);
+#2=IFCDOOR('0door00000000000000002',$,$,$,$,$,$,$,$,$,$,$,$);
+#3=IFCDOOR('0door00000000000000003',$,$,$,$,$,$,$,$,$,$,$,$);
+#10=IFCRELFILLSELEMENT('0fill00000000000000001',$,$,$,#1,#2);
+#11=IFCRELFILLSELEMENT('0fill00000000000000002',$,$,$,#1,#3);
+#12=IFCCARTESIANPOINT((1.,2.,3.));
+ENDSEC;
+END-ISO-10303-21;`);
+  const view = new MutablePropertyView(null, 'm');
+  const reader = new AnchorEntityReader(store, view);
+  const find = (id: number) => [...orderedWallJoinCandidates(store, view, new Set([id]), reader, 'IFCRELFILLSELEMENT')];
+  const offsets = [10, 11].map(id => store.entityIndex.byId.get(id)!.byteOffset);
+  const reads = vi.spyOn(store.source, 'slice');
+  try {
+    expect(find(2)).toEqual([10]);
+    expect(reads.mock.calls.map(([start]) => start)).toEqual(offsets);
+    expect(find(3)).toEqual([11]);
+    expect(reads).toHaveBeenCalledTimes(2);
+    view.setPositionalAttribute(10, 5, '#3');
+    expect(find(2)).toEqual([]);
+    expect(find(3)).toEqual([10, 11]);
+    view.deleteEntity(10);
+    expect(find(3)).toEqual([11]);
+    view.clear();
+    expect(find(2)).toEqual([10]);
+  } finally {
+    reads.mockRestore();
+  }
+});

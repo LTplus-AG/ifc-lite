@@ -9511,3 +9511,15 @@ The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot
 The Model inspector subscribed to the entire viewer store. Moving the pointer or setting an absolute camera rotation made it resolve every selected element and render the list again. Subscribing to selection, models, mutation views and their revision removed that work in the mounted panel. Live orbit already uses callbacks outside the store. A click that replaces the selection still has to render the new inspector.
 
 Keep the permission check live. A readable, editable selection belongs to a single model, so the selector can check that model once on each notification. A role or write lock can change without replacing the model or selected IDs. Measure notifications separately from commits to distinguish those checks from rebuilding the list.
+
+## Plan handles on a selected element (#15259)
+
+**Measured win on first entry to edit mode.** Checking whether the selection
+fills an opening built the entire source inverse, including geometry and
+properties. Scan only the requested relationship class for fills, voids and
+wall joins. The compact index can skip unrelated source bytes directly from
+its type column. Keep every record of a matching ID in scan order because
+point lookups lose earlier duplicates. Reuse the existing live override and
+creation checks, and keep the complete scan when retypes can bring other
+classes into the result. Ownership checks still need the full inverse. Measure
+with a fresh store and a selection because reopening hides this cost.

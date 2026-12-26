@@ -102,6 +102,7 @@ function footprintPlan(modelId: string): WorldwideContextPlanResult {
     crs: 'EPSG:2154',
     projectedCenter: [653210, 6862010],
     bounds,
+    area: { cell: bounds, radius: 100, projected: {} },
     verticalCrs: null,
     placementKey: captureSiteContextAnchorInputs(modelId).placement,
     layers: [{ kind: 'buildings', dataset, bounds, approximatePreview: true }],

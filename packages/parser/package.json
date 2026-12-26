@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/parser",
-  "version": "11.7.0",
+  "version": "11.8.0",
   "description": "IFC/STEP parser for IFC-Lite",
   "type": "module",
   "sideEffects": [
@@ -24,6 +24,11 @@
     "./browser": {
       "types": "./dist/browser.d.ts",
       "import": "./dist/browser.js"
+    },
+    "./step-input": {
+      "types": "./dist/step-input.d.ts",
+      "import": "./dist/step-input.js",
+      "default": "./dist/step-input.js"
     }
   },
   "scripts": {

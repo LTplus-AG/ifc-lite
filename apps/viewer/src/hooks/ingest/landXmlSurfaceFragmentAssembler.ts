@@ -17,10 +17,10 @@ interface PendingPayload {
   bytes: number;
 }
 
-const ORDER: readonly LandXmlSurfaceStreamComponent[] = [
-  'start', 'points', 'canonical_vertices', 'source_data_points', 'faces',
-  'boundaries', 'breaklines', 'contours', 'end',
-];
+const COMPONENT_STAGE = new Map<string, number>([
+  ['start', 0], ['points', 1], ['canonical_vertices', 2], ['source_data_points', 3],
+  ['faces', 4], ['boundaries', 5], ['breaklines', 6], ['contours', 7], ['end', 8],
+]);
 
 /** Owns one in-progress surface until it can be transferred to its consumer. */
 export class LandXmlSurfaceFragmentAssembler {
@@ -34,7 +34,8 @@ export class LandXmlSurfaceFragmentAssembler {
   get hasPendingSurface(): boolean { return this.surface !== null || this.pending !== null; }
 
   push(fragment: LandXmlSurfaceStreamFragment): LandXmlAssembledSurface | null {
-    if (!ORDER.includes(fragment.component) || !Number.isInteger(fragment.sequence) || fragment.sequence < 0) {
+    const componentStage = COMPONENT_STAGE.get(fragment.component);
+    if (componentStage === undefined || !Number.isInteger(fragment.sequence) || fragment.sequence < 0) {
       throw new Error('LandXML stream emitted an invalid surface fragment envelope');
     }
     if (this.sourceId !== null && fragment.source_id !== this.sourceId) {
@@ -49,7 +50,6 @@ export class LandXmlSurfaceFragmentAssembler {
       } else if (this.surface === null) {
         throw new Error('LandXML stream emitted a surface component before Start');
       }
-      const componentStage = ORDER.indexOf(fragment.component);
       if (componentStage < this.stage) throw new Error(`LandXML stream emitted ${fragment.component} out of source order`);
       if (fragment.component === 'end') {
         if (fragment.continued || bytes(fragment.payload_utf8).byteLength !== 0) {
@@ -116,7 +116,7 @@ export class LandXmlSurfaceFragmentAssembler {
       case 'breaklines': surface.breaklines.push(value); break;
       case 'contours': surface.contours.push(value); break;
     }
-    const componentStage = ORDER.indexOf(component);
+    const componentStage = COMPONENT_STAGE.get(component)!;
     if (componentStage > this.stage) this.stage = componentStage;
   }
 

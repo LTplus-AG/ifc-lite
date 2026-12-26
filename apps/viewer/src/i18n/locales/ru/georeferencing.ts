@@ -47,6 +47,8 @@ export const georeferencingRu = {
   "properties.georef.unsupportedSchemaNotice": "Для редактирования геопривязки требуется IFC4 или более поздняя версия. IFC2X3 не поддерживает IfcProjectedCRS или IfcMapConversion.",
   "properties.georef.showFullWellKnownText": "Показать полное определение WKT",
   "properties.georef.coordinateOperationReadOnlyNotice": "Геопривязка задана через IfcRigidOperation или определение CRS IfcWellKnownText (IFC4X3). Этот вид доступен только для чтения.",
+  'properties.georef.unknownInFile': 'Не удалось прочитать геопривязку в файле этой модели, поэтому правка может перезаписать её координаты. Для редактирования откройте сам файл IFC.',
+  'properties.georef.unknownInRoom': 'В этой комнате нет читаемых данных о том, где модель находится на карте, поэтому правка может перезаписать её координаты. Попросите владельца один раз изменить положение или снова поделиться моделью.',
   "properties.georef.noProjectedCrs": "Нет проекционной CRS",
   "properties.georef.epsgButton": "EPSG",
   "properties.georef.doubleGeorefHeading": "Данная модель имеет двойную географическую привязку. IFClite исправил это.",

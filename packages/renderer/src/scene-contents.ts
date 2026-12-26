@@ -121,7 +121,7 @@ export interface SceneContents {
     trace?: LoadTrace,
   ): Promise<void>;
   isFinalizeInProgress(): boolean;
-  setEphemeralStreamingMode(enabled: boolean): void;
+  setEphemeralStreamingMode(enabled: boolean, consolidate?: boolean): void;
   /** Stop the current stream's fragment pass after about `maxIndices` (a cache hit); finalize first draws the rest. */
   limitStreamingFragments(maxIndices: number): void;
   isEphemeralStreaming(): boolean;

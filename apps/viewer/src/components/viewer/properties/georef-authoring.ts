@@ -9,6 +9,9 @@ import { posthog } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
 import { findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { dataMutationPermission, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
+import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal';
+import { shownRefusal } from '@/lib/refusal';
+import { getModelForRef } from '@/sdk/adapters/model-compat';
 import type { EpsgResult } from './epsg-lookup-results';
 
 // Placement still requires Model. Only enter on an explicit write, and keep
@@ -18,6 +21,11 @@ export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTransla
   const permission = dataMutationPermission(state, modelId);
   if (!permission.allowed) {
     toast.error(t(mutationDenialKey(permission.reason)));
+    return false;
+  }
+  const refused = georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore);
+  if (refused) {
+    toast.error(shownRefusal(refused, t));
     return false;
   }
   if (!state.editEnabled && state.enterModelWorkspace({ modelId, startIn3D: true })) {
@@ -50,8 +58,7 @@ export function saveGeorefField(
   if (!beginGeorefEdit(modelId, t)) return false;
   const setGeorefField = useViewerStore.getState().setGeorefField;
   if (!setGeorefField) return false;
-  setGeorefField(modelId, entity, field, value, oldValue);
-  return true;
+  return !setGeorefField(modelId, entity, field, value, oldValue);
 }
 
 /** One-click height declaration for surroundings. The write needs the Model workspace, but it is no request to start modelling. */

@@ -14,8 +14,6 @@
  * public entry point and delegates here.
  */
 
-import { safeUtf8Decode } from '@ifc-lite/data';
-
 import { isIndexableExpressId } from './express-id.js';
 import {
   countNewlines,
@@ -33,6 +31,8 @@ export interface ScannedEntityRef {
   length: number;
   line: number;
 }
+
+const KEYWORD_DECODER = new TextDecoder();
 
 /**
  * One balanced-parenthesis scan over one buffer.
@@ -267,9 +267,10 @@ export class BalancedEntityScan {
 
     if (end === start) return null;
 
-    // Named in upper case, like scanEntitiesFast. Folded only when the file
-    // wrote a lowercase letter, so an upper-case file allocates nothing more.
-    const typeName = safeUtf8Decode(this.buffer, start, end);
+    // Named in upper case, like scanEntitiesFast. Every byte in [start, end)
+    // is ASCII [A-Za-z0-9_], so this needs no @ifc-lite/data. The slice is a
+    // copy, because browsers refuse to decode a view of shared memory.
+    const typeName = KEYWORD_DECODER.decode(this.buffer.slice(start, end));
     this.position = end;
     return hasLowercase ? typeName.toUpperCase() : typeName;
   }

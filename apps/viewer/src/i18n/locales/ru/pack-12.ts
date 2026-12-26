@@ -79,6 +79,8 @@ export const pack12Ru = {
   "commandPalette.availability.workspace": "Сначала откройте рабочую область модели",
   "commandPalette.availability.storeyBoundary": "Нет следующего этажа в этом направлении",
   "commandPalette.availability.copyTarget": "Выберите элементы с копируемым размещением; зависимым элементам нужен хозяин",
+  "commandPalette.availability.copyUnreadableLengthUnit": "Не удаётся прочитать единицу длины этой модели, поэтому элементы нельзя скопировать.",
+  "commandPalette.availability.copyUnknownSharedUnits": "Единицы измерения этой общей модели неизвестны, поэтому элементы нельзя скопировать.",
   "commandPalette.availability.textSelection": "Снимите выделение текста перед копированием элементов",
   "commandPalette.availability.rendererEntity": "Выберите доступный элемент в модели; ссылка только в свойствах не открывает действия",
   "commandPalette.availability.world": "Сначала включите доступный 3D-контекст мира",

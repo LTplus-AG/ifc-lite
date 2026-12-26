@@ -114,6 +114,8 @@ export const pack19En = {
   'properties.georef.unsupportedSchemaNotice': 'Georeferencing editing requires IFC4 or newer. IFC2X3 does not support IfcProjectedCRS or IfcMapConversion.',
   'properties.georef.showFullWellKnownText': 'Show full WKT definition',
   'properties.georef.coordinateOperationReadOnlyNotice': 'Georeferenced by an IFC4X3 IfcRigidOperation or IfcWellKnownText CRS definition. This view is read-only.',
+  'properties.georef.unknownInFile': 'The georeferencing in this model\'s file could not be read, so an edit could overwrite its coordinates. Open the IFC file itself to edit it.',
+  'properties.georef.unknownInRoom': 'This room does not say readably where the model is on the map, so an edit could overwrite its coordinates. Ask the owner to edit the position once, or to share the model again.',
   'properties.georef.noProjectedCrs': 'No projected CRS',
   'properties.georef.epsgButton': 'EPSG',
   'properties.georef.doubleGeorefHeading': 'This model is georeferenced twice. IFClite corrected it.',

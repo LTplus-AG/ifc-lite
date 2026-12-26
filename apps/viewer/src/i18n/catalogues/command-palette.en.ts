@@ -102,6 +102,8 @@ export const commandPaletteEn = {
   "commandPalette.availability.workspace": "Open the Model workspace first",
   "commandPalette.availability.storeyBoundary": "No next storey in this direction",
   "commandPalette.availability.copyTarget": "Select elements with a copyable placement; hosted elements need their host",
+  "commandPalette.availability.copyUnreadableLengthUnit": "This model's length unit cannot be read, so elements cannot be copied.",
+  "commandPalette.availability.copyUnknownSharedUnits": "This shared model's units are not known, so elements cannot be copied.",
   "commandPalette.availability.textSelection": "Clear the selected page text before copying elements",
   "commandPalette.availability.rendererEntity": "Select a resolvable element in the model; a property-only reference cannot open entity actions",
   "commandPalette.availability.world": "Enable the available 3D world context first",

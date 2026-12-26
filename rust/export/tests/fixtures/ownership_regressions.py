@@ -43,7 +43,10 @@ def append_examples(sources, cases, make_source, member_tokens, guid):
         example('rename into deleted name', [46], [delete, attach(41), rename(41, 'P')], [('P', original)], q=True)
         example('rename sibling after restoring a set', [41, 46],
                 [delete, attach(44, 46), rename(46, 'Z')],
-                [('P', alternate), ('Z', third)] + ([] if direct else [('Q', original)]), q=True)
+                [('P', alternate), ('Z', third) if direct else ('Q', original)], q=True)
+        if not direct:
+            example('rename does not restore a deleted record', [41, 46], [delete, rename(46, 'Z')],
+                    [('Q', original)], q=True)
         example('replacement discards implicit member before first attachment', [],
                 [edit('Added', 'E3'), replace, attach(44)], [('P', dict(alternate, Fresh='F'))])
         example('edit stays on renamed record', [41],

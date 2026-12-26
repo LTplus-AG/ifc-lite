@@ -2538,14 +2538,29 @@
    "source": "occurrence initial [41, 46] first Q",
    "keepGuids": [],
    "ownerType": [],
-   "occurrence": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'Reference'=IFCLABEL('Third'), 'ThirdOnly'=IFCLABEL('C')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "occurrence": ["'AlternateOnly'=IFCLABEL('B'), 'Reference'=IFCLABEL('Alternate')", "'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
    "sdkJournal": true,
    "checkLiveSession": true,
    "newEntities": [],
-   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"AlternateOnly": "B", "Reference": "Alternate"}, {"ThirdOnly": "C", "Reference": "Third"}, {"OriginalOnly": "A", "Reference": "Original"}], "setNames": ["P", "Z", "Q"]},
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"AlternateOnly": "B", "Reference": "Alternate"}, {"OriginalOnly": "A", "Reference": "Original"}], "setNames": ["P", "Q"]},
    "edits": [
     {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
     {"type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 33, "attributeName": "@4", "newValue": ["#10", "#11"]},
+    {"type": "UPDATE_ATTRIBUTE", "entityId": 46, "attributeName": "Name", "newValue": "Z"}
+   ]
+  },
+  {
+   "name": "occurrence rename does not restore a deleted record (#15365)",
+   "source": "occurrence initial [41, 46] first Q",
+   "keepGuids": [],
+   "ownerType": [],
+   "occurrence": ["'OriginalOnly'=IFCLABEL('A'), 'Reference'=IFCLABEL('Original')"],
+   "sdkJournal": true,
+   "checkLiveSession": true,
+   "newEntities": [],
+   "expectedSession": {"owner": 10, "ownerKind": "occurrence", "sets": [{"OriginalOnly": "A", "Reference": "Original"}], "setNames": ["Q"]},
+   "edits": [
+    {"type": "DELETE_PROPERTY_SET", "entityId": 10, "psetName": "P"},
     {"type": "UPDATE_ATTRIBUTE", "entityId": 46, "attributeName": "Name", "newValue": "Z"}
    ]
   },

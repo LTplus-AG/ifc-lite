@@ -6,7 +6,7 @@
  * Pattern-matched question recipes for `ifc-lite ask`.
  */
 
-import { filterBuildingElements } from '@ifc-lite/sdk/headless';
+import { filterBuildingElements } from '@ifc-lite/sdk/headless/read';
 import { firstNonBlank } from '../output.js';
 import { extractFirstMaterialName, type CliAskEntity } from './cli-bim-types.js';
 import { findExtremeElement, getExteriorWalls, getQuantity, round, type Recipe } from './ask-helpers.js';

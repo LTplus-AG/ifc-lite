@@ -113,6 +113,7 @@ export const pack27Fr = {
   },
   "modelLoad.partUnreadable": "Une partie de « {model} » n’a pas pu être lue et manque dans la vue 3D. Essayez de rouvrir le fichier.",
   "modelLoad.shapesChanged": "Le modèle a changé pendant la préparation du résultat, il n’y en a donc pas. Réessayez.",
+  "modelLoad.shapesDisplaced": "« {model} » a été tourné ou aligné sur un autre modèle après son ouverture depuis la copie enregistrée dans ce navigateur. Ses formes seraient au mauvais endroit, il n’y a donc pas de résultat. Rouvrez le fichier seul, laissez l’orientation à 0 et réessayez.",
   "modelLoad.noDaylight": "L’éclairage n’a pas de lumière du jour. {reason}",
   "modelLoad.shapesUnreadable": "Certaines formes de « {model} » n’ont pas pu être lues, il n’y a donc pas de résultat complet. Si un aperçu d’apparence est ouvert, appliquez-le ou annulez-le d’abord. Sinon, rouvrez le fichier et réessayez.",
   "modelLoad.storedGeometryUnavailable": "La géométrie enregistrée du modèle n’a pas pu être lue. Essayez de rouvrir le fichier.",

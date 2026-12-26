@@ -395,6 +395,65 @@ it('#14770 re-meshing refuses when a reopened model cannot read its stored copy,
   }
 });
 
+it('#14913/#14770 turning a wall in a reopened model hydrates stored shapes, meshes the turn, and repeats failure notices', async () => {
+  await firstOpening();
+  const scene = await reopen();
+  attachWasmRtcFrame();
+  assert.equal(scene.hasDirectSnapshot(), true, 'reopen starts on a direct GPU snapshot');
+
+  const mesher = installScriptedMesher((request) =>
+    [...request.targets].map((id) => ({ ...triangleFor(id), ifcType: 'IfcWall' })));
+  try {
+    const outcome = await requestRemesh(useViewerStore.getState, MODEL, [1], 'turned');
+    assert.equal(outcome.status, 'applied');
+    assert.equal(scene.hasDirectSnapshot(), false, 'direct snapshot flat batches are cleared after hydration');
+    assert.equal(scene.isInstancedEntity(3), true, 'instanced templates survive hydration');
+    assert.deepEqual(model().geometryResult.meshes.map((mesh) => mesh.expressId).sort((a, b) => a - b), [1, 2, 5]);
+    assert.equal(model().geometryResult.totalTriangles, 25);
+    assert.equal(mesher.requests.length, 1);
+    assert.deepEqual([...mesher.requests[0].targets], [1]);
+
+    // Unreadable stored copy: each failed turn posts a notice so the owner knows the picture did not update.
+    await firstOpening();
+    disk.files.set('cpu.bin', new ArrayBuffer(64));
+    const corruptScene = await reopen();
+    attachWasmRtcFrame();
+    const latestSeq = () => Math.max(-1, ...getToasts().map(({ seq }) => seq));
+    const beforeCorrupt = latestSeq();
+    const first = await requestRemesh(useViewerStore.getState, MODEL, [1], 'turned');
+    const afterFirst = latestSeq();
+    const second = await requestRemesh(useViewerStore.getState, MODEL, [1], 'turned');
+    const afterSecond = latestSeq();
+    assert.equal(first.status, 'failed');
+    assert.equal(second.status, 'failed');
+    assert.equal(corruptScene.hasDirectSnapshot(), true);
+    assert.ok(afterFirst > beforeCorrupt, 'first failed turn notifies on an unreadable stored copy');
+    assert.ok(afterSecond > afterFirst, 'second failed turn notifies again on an unreadable stored copy');
+
+    // Generic hydration error (onFailed callback): each failed turn notifies too.
+    await firstOpening();
+    await reopen();
+    attachWasmRtcFrame();
+    const backing = getOpfsAnalysisBacking(model().ifcDataStore);
+    assert.ok(backing);
+    setOpfsAnalysisBacking(model().ifcDataStore, {
+      ...backing,
+      async readMeshes() { throw new Error('disk busy'); },
+    });
+    const beforeGeneric = latestSeq();
+    const g1 = await requestRemesh(useViewerStore.getState, MODEL, [1], 'turned');
+    const afterG1 = latestSeq();
+    const g2 = await requestRemesh(useViewerStore.getState, MODEL, [1], 'turned');
+    const afterG2 = latestSeq();
+    assert.equal(g1.status, 'failed');
+    assert.equal(g2.status, 'failed');
+    assert.ok(afterG1 > beforeGeneric, 'first failed turn notifies on a generic hydration error');
+    assert.ok(afterG2 > afterG1, 'second failed turn notifies again on a generic hydration error');
+  } finally {
+    mesher.restore();
+  }
+});
+
 it('#14770 re-meshing returns stale without posting a toast if the model is removed before a stored read rejects', async () => {
   await firstOpening();
   await reopen();

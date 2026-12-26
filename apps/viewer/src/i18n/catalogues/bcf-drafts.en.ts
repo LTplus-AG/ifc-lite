@@ -136,6 +136,7 @@ export const bcfDraftsEn = {
   'bcfDrafts.entry.sendAgain': 'Send again (no trace found)',
   'bcfDrafts.entry.releaseFlow': 'Allow the Flow node to run again',
   'bcfDrafts.entry.thisIsOurs': 'This is ours',
+  'bcfDrafts.entry.actionNotSaved': 'This change could not be recorded in browser storage. Reload or check the server before trying again.',
   'bcfDrafts.check.committed': 'Found on the server.',
   'bcfDrafts.check.absent': 'No trace on the server.',
   'bcfDrafts.check.ambiguous': { one: '{count} possible match — choose it only if it is this write.', other: '{count} possible matches — choose the one that is this write.' },

@@ -8,7 +8,7 @@
  */
 
 import { iterateEffectiveEntities, RelationshipType } from '@ifc-lite/data';
-import { extractProjectUnits, projectUnitSiScale, readCurrentProjectUnits, type IfcDataStore, type ProjectUnits, type ResolvedUnit } from '@ifc-lite/parser';
+import { declaredProjectUnits, extractProjectUnits, projectUnitSiScale, readCurrentProjectUnits, type IfcDataStore, type ProjectUnits, type ResolvedUnit } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { currentRelations } from './ifc5-current-relations.js';
 
@@ -21,11 +21,19 @@ const LENGTH_POWER: Readonly<Record<string, number>> = { AREAUNIT: 2, VOLUMEUNIT
 const UNIT_RECORDS: ReadonlySet<string> = new Set(['IFCUNITASSIGNMENT', 'IFCSIUNIT', 'IFCCONVERSIONBASEDUNIT', 'IFCCONVERSIONBASEDUNITWITHOFFSET',
   'IFCCONTEXTDEPENDENTUNIT', 'IFCDERIVEDUNIT', 'IFCDERIVEDUNITELEMENT', 'IFCMEASUREWITHUNIT', 'IFCMONETARYUNIT', 'IFCPROPERTYENUMERATION']);
 
+/** The projects of the model as it was opened. One without records of its own, such as one from a server, has them only as rows of its table. */
+export const projectsAsOpened = (store: IfcDataStore): number[] =>
+  [...iterateEffectiveEntities(store, undefined, ['IfcProject'])].map(({ expressId }) => expressId);
+
 export class Ifc5ProjectUnits {
   /** Whether the session changed anything that can say a unit. */
   readonly edited: boolean;
+  /** Whether it changed which projects there are, or which units one of them names. */
+  readonly projectsEdited: boolean;
   /** Whether it changed the record of a property, which may point at another unit now. */
   readonly propertiesEdited: boolean;
+  /** The projects there were before any edit. */
+  readonly opened: readonly number[];
   private readonly projects: readonly number[];
   private readonly declared = new Map<number | undefined, ProjectUnits>();
   private readonly answers = new Map<string, unknown>();
@@ -33,38 +41,53 @@ export class Ifc5ProjectUnits {
 
   /** `parentOf` is the tree of the export, so an element the session moved belongs to the project it is in now. */
   constructor(private readonly store: IfcDataStore, private readonly view: MutablePropertyView | null, private readonly parentOf: ReadonlyMap<number, number>) {
+    this.opened = projectsAsOpened(store);
     this.projects = [...iterateEffectiveEntities(store, view ?? undefined, ['IfcProject'])].map(({ expressId }) => expressId);
     const changed = view ? this.changedClasses(view) : [];
-    this.edited = view !== null && (changed.some((type) => UNIT_RECORDS.has(type)) || this.projectsEdited(view));
+    this.projectsEdited = view !== null && this.editsProjects(view);
+    this.edited = this.projectsEdited || changed.some((type) => UNIT_RECORDS.has(type));
     this.propertiesEdited = changed.some((type) => type.startsWith('IFCPROPERTY') || type === 'IFCCOMPLEXPROPERTY');
   }
 
   /**
    * The unit of one kind for the numbers of an entity; `null` where it is not known. `conversionOf` says what a unit does
    * to a number: m² may be declared by one project and follow from the metres of another, and is the same unit.
+   * `asInFile` reads the unit without its edits, for one that no edit touched. The project is the one of the session.
    */
-  unitOf(entityId: number, unitType: string, conversionOf: (unit: ProjectUnit) => unknown): ProjectUnit | null {
-    return this.ofOwner(entityId, unitType, (project) => this.read(project, unitType), (unit) => unit && conversionOf(unit));
+  unitOf(entityId: number, unitType: string, conversionOf: (unit: ProjectUnit) => unknown, asInFile = false): ProjectUnit | null {
+    return this.ofOwner(entityId, (project) => this.readOnce(project, unitType, asInFile), (unit) => unit && conversionOf(unit));
+  }
+
+  /** The unit of a project itself, `undefined` for a model without one; `null` too where the session has it no more. */
+  unitOfProject(project: number | undefined, unitType: string, asInFile = false): ProjectUnit | null {
+    const isThere = project === undefined ? this.projects.length === 0 : this.projects.includes(project);
+    return isThere || asInFile ? this.readOnce(project, unitType, asInFile) : null;
+  }
+
+  private readOnce(project: number | undefined, unitType: string, asInFile: boolean): ProjectUnit | null {
+    return this.once(`${project}|${unitType}|${asInFile}`, () => this.read(project, unitType, this.edited && !asInFile));
+  }
+
+  private once<T>(key: string, read: () => T): T {
+    if (!this.answers.has(key)) this.answers.set(key, read());
+    return this.answers.get(key) as T;
   }
 
   /** The currency of the project; `undefined` where the file declares none, `null` where it is not known. */
   currencyOf(entityId: number): string | undefined | null {
-    return this.ofOwner<string | undefined>(entityId, 'currency', (project) => {
+    // Units that were stated for a model without its source say nothing about a currency.
+    if (!this.store.source?.length) return null;
+    return this.ofOwner<string | undefined>(entityId, (project) => this.once(`${project}|currency`, () => {
       const units = this.edited ? readCurrentProjectUnits(this.store, this.view ?? undefined, project, new Set(['MONETARYUNIT'])).value : this.unitsOf(project);
       if (!units) return null;
       const currency = units.monetary();
       // An unnamed currency is declared too, and a part of the units that cannot be read may be one.
       return currency ? currency.symbol || null : units.isOmitted('MONETARYUNIT') ? undefined : null;
-    });
+    }));
   }
 
   /** `meaningOf` is what two projects have to agree on. */
-  private ofOwner<T>(entityId: number, kind: string, read: (project: number | undefined) => T | null, meaningOf: (answer: T | null) => unknown = (answer) => answer): T | null {
-    const answer = (project: number | undefined): T | null => {
-      const key = `${project}|${kind}`;
-      if (!this.answers.has(key)) this.answers.set(key, read(project));
-      return this.answers.get(key) as T | null;
-    };
+  private ofOwner<T>(entityId: number, answer: (project: number | undefined) => T | null, meaningOf: (answer: T | null) => unknown = (given) => given): T | null {
     if (this.projects.length < 2) return answer(this.projects[0]);
     const owner = this.ownerOf(entityId);
     if (owner !== undefined) return answer(owner);
@@ -101,22 +124,33 @@ export class Ifc5ProjectUnits {
     return this.occurrencesOf;
   }
 
-  private read(project: number | undefined, unitType: string): ProjectUnit | null {
+  private read(project: number | undefined, unitType: string, edited: boolean): ProjectUnit | null {
+    const { store, view } = this;
     // Without its source a model knows only the size of its length unit, and `default` or nothing means that none was read.
-    if (!this.store.source?.length) {
-      return unitType === 'LENGTHUNIT' && this.projects.length < 2 && !this.edited && this.store.lengthUnitSource === 'declared' && this.store.lengthUnitScale !== undefined
-        ? { siScale: this.store.lengthUnitScale } : null;
+    if (!this.statesUnits(edited)) {
+      return unitType === 'LENGTHUNIT' && this.projects.length < 2 && !edited && store.lengthUnitSource === 'declared' && store.lengthUnitScale !== undefined
+        ? { siScale: store.lengthUnitScale } : null;
     }
-    const units = this.edited
-      ? readCurrentProjectUnits(this.store, this.view ?? undefined, project, new Set([unitType, 'LENGTHUNIT'].slice(0, LENGTH_POWER[unitType] ? 2 : 1))).value
-      : this.unitsOf(project);
+    const current = (...types: string[]): ProjectUnits | null => readCurrentProjectUnits(store, view ?? undefined, project, new Set(types)).value;
+    let units = edited ? current(unitType) : this.unitsOf(project);
+    // The length unit stands in only where the file leaves this one out. It may be unreadable, which is no reason to
+    // refuse areas that have a unit of their own.
+    if (edited && LENGTH_POWER[unitType] && units?.isOmitted(unitType)) units = current(unitType, 'LENGTHUNIT');
     if (!units) return null;
     const siScale = projectUnitSiScale(units, unitType);
     return Number.isFinite(siScale) ? { ...units.resolvedForUnitType(unitType), siScale } : null;
   }
 
+  /**
+   * Whether there are records of units to read. Without them, only units that were stated for the model count, as a shared
+   * one has them. They say nothing about an edit, nor about which of several projects they are of.
+   */
+  private statesUnits(edited: boolean): boolean {
+    return Boolean(this.store.source?.length)
+      || (this.projects.length < 2 && !edited && declaredProjectUnits(this.store.entityIndex) !== undefined);
+  }
+
   private unitsOf(project: number | undefined): ProjectUnits | null {
-    if (!this.store.source?.length) return null;
     let units = this.declared.get(project);
     if (!units) this.declared.set(project, units = extractProjectUnits(this.store.source, this.store.entityIndex, project));
     return units;
@@ -132,10 +166,8 @@ export class Ifc5ProjectUnits {
     });
   }
 
-  private projectsEdited(view: MutablePropertyView): boolean {
-    // @raw-entity-enumeration-ok asks which projects the source has, to notice those the session added or deleted
-    const saved = this.store.entityIndex.byType.get('IFCPROJECT') ?? [];
-    return saved.length !== this.projects.length || saved.some((id) => !this.projects.includes(id)
+  private editsProjects(view: MutablePropertyView): boolean {
+    return this.opened.length !== this.projects.length || this.opened.some((id) => !this.projects.includes(id)
       || view.getPositionalMutationsForEntity?.(id)?.has(8)
       || view.getAttributeMutationsForEntity?.(id).some(({ name }) => name === 'UnitsInContext'));
   }

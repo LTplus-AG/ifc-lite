@@ -16,7 +16,7 @@
  *   ifc-lite ask model.ifc "tallest storey" --explain
  */
 
-import { createHeadlessContext } from '../loader.js';
+import { createReadOnlyContext } from '../loader.js';
 import { printJson, fatal, hasFlag } from '../output.js';
 import { formatErrorMessage } from './cli-bim-types.js';
 import { RECIPES, findMatchingRecipe } from './ask-recipes.js';
@@ -67,7 +67,7 @@ export async function askCommand(args: string[]): Promise<void> {
   }
 
   const { recipe, match } = found;
-  const { bim, store } = await createHeadlessContext(filePath);
+  const { bim, store } = await createReadOnlyContext(filePath);
 
   if (explain) {
     process.stderr.write(`Recipe: ${recipe.name}\n`);

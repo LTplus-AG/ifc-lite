@@ -132,6 +132,13 @@ export async function finalizeFederatedResult(
   startTime: number,
   options: FederatedParseOptions
 ): Promise<FederatedIfcxParseResult> {
+  // Snapshot the enabled layers that produced these tables (weakest first)
+  // BEFORE any `await`, so concurrent `addIfcxOverlay` calls or later toggles
+  // cannot drift `buildIfcxDataStore` from this result's tables (#15115).
+  const composedLayers = [...layerStack.getEnabledLayers()]
+    .reverse()
+    .map(({ buffer, name }) => ({ buffer, name }));
+
   // Convert composed nodes to standard ComposedNode format for extractors
   const composed = new Map<string, ComposedNode>();
   for (const [path, node] of compositionResult.composed) {
@@ -149,13 +156,6 @@ export async function finalizeFederatedResult(
     }
   }
   if (options.retainOpinions) attributeOpinions ??= new Map();
-
-  // Snapshot the enabled layers that produced these tables (weakest first) so
-  // `buildIfcxDataStore` stays aligned with this result even if `layerStack` is
-  // toggled later without recomposing (#15115).
-  const composedLayers = [...layerStack.getEnabledLayers()]
-    .reverse()
-    .map(({ buffer, name }) => ({ buffer, name }));
 
   const result: FederatedIfcxParseResult = {
     ...core,

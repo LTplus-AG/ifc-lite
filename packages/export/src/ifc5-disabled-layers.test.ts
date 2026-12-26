@@ -473,4 +473,31 @@ describe('IFCX export with disabled federated layers (#15115)', () => {
     expect(Object.hasOwn(deltaWall, 'bsi::ifc::prop::FireRating')).toBe(false);
     expect(deltaWall['bsi::ifc::prop::Tag']).toBe('W-BASE');
   });
+
+  it('concurrent addIfcxOverlay calls keep each result aligned with the layers it actually composed', async () => {
+    const baseText = fullModelLayer({ 'bsi::ifc::prop::Tag': 'W-BASE', 'bsi::ifc::prop::Description': 'D0' });
+    const oneText = overlayLayer(guid(20), { 'bsi::ifc::prop::Tag': 'W-ONE', 'bsi::ifc::prop::Description': 'D1' });
+    const twoText = overlayLayer(guid(20), { 'bsi::ifc::prop::Tag': 'W-TWO', 'bsi::ifc::prop::Description': 'D2' });
+    const baseBuf = bytesOf(baseText);
+    const parsed = await parseFederatedIfcx([{ name: 'base.ifcx', buffer: baseBuf }]);
+
+    const [first, second] = await Promise.all([
+      addIfcxOverlay(parsed, bytesOf(oneText), 'one.ifcx'),
+      addIfcxOverlay(parsed, bytesOf(twoText), 'two.ifcx'),
+    ]);
+
+    const firstStore = buildIfcxDataStore(first, baseBuf);
+    const firstWallId = findByGuid(firstStore, guid(20))!;
+    expect(firstStore.entities.getDescription(firstWallId)).toBe('D1');
+    const firstFull = new Ifc5Exporter(firstStore).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const firstWall = nodeByPath(firstFull, guid(20))?.attributes ?? {};
+    expect(firstWall['bsi::ifc::prop::Description']).toBe('D1');
+    expect(firstWall['bsi::ifc::prop::Tag']).toBe('W-ONE');
+
+    const secondStore = buildIfcxDataStore(second, baseBuf);
+    const secondFull = new Ifc5Exporter(secondStore).export({ includeGeometry: false, onlyKnownProperties: false }).content;
+    const secondWall = nodeByPath(secondFull, guid(20))?.attributes ?? {};
+    expect(secondWall['bsi::ifc::prop::Description']).toBe('D2');
+    expect(secondWall['bsi::ifc::prop::Tag']).toBe('W-TWO');
+  });
 });

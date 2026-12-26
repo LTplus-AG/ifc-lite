@@ -62,6 +62,21 @@ describe('buildIfcxDataStore federated enabled layers (#15115)', () => {
     expect(attachedNames(buildIfcxDataStore(recomposed, baseBuf))).toEqual(['base.ifcx', 'third.ifcx']);
   });
 
+  it('snapshots composed layers before awaiting finalizeIfcx when two addIfcxOverlay calls overlap', async () => {
+    const baseBuf = bytesOf(makeFile('wall-1', 'W-BASE'));
+    const over1Buf = bytesOf(makeFile('wall-1', 'W-ONE'));
+    const over2Buf = bytesOf(makeFile('wall-1', 'W-TWO'));
+    const parsed = await parseFederatedIfcx([{ name: 'base.ifcx', buffer: baseBuf }]);
+
+    const [first, second] = await Promise.all([
+      addIfcxOverlay(parsed, over1Buf, 'over1.ifcx'),
+      addIfcxOverlay(parsed, over2Buf, 'over2.ifcx'),
+    ]);
+
+    expect(attachedNames(buildIfcxDataStore(first, baseBuf))).toEqual(['base.ifcx', 'over1.ifcx']);
+    expect(attachedNames(buildIfcxDataStore(second, baseBuf))).toEqual(['base.ifcx', 'over1.ifcx', 'over2.ifcx']);
+  });
+
   it('attaches only enabled layers in weakest-first order for recomposed LayerStack inputs', async () => {
     const baseBuf = bytesOf(makeFile('wall-1', 'W-BASE'));
     const overBuf = bytesOf(makeFile('wall-1', 'W-OVER'));

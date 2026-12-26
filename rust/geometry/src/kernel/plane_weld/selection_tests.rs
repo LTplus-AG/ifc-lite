@@ -355,3 +355,22 @@ fn issue_14203_overflowed_offset_cannot_displace_a_finite_plane() {
         assert_eq!(d, STEP);
     }
 }
+
+/// #15111: the guard relies on these being all exact contacts, in face order.
+#[test]
+fn the_search_notes_every_exact_contact_in_order_15111() {
+    let host = crate::kernel::arrangement::box_mesh([0., 0., 0.], [4., 4., 1.]);
+    let mut band = NearBand::default();
+    band.observe_tris(&host);
+    let faces: Vec<_> = host.iter().filter_map(|t| Face::new(*t, &band)).collect();
+    let g = 1. / 65_536.;
+    for (point, planes) in [
+        ([1., 1., 0.5], 0), ([1., 1., 1.], 1), ([9., 0., 1.], 2), ([0., 4., 1.], 3), ([4., 1., 1. + g], 1), ([-0., 9., 9.], 1),
+    ] {
+        let mut on = Vec::new();
+        select_noting_contacts(point, &faces, &band, &HashSet::new(), Some(&mut on));
+        let asked: Vec<_> = (0..faces.len()).filter(|&i| faces[i].raw_offset(&point) == 0.0).collect();
+        assert_eq!(on, asked, "{point:?}");
+        assert_eq!(on.len(), 2 * planes, "{point:?}: two triangles a side");
+    }
+}

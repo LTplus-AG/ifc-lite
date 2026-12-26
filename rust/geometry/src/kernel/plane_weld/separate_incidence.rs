@@ -301,21 +301,28 @@ impl<'a> Guard<'a> {
 
 
 impl Guard<'_> {
-    /// `selected` is the face `selection::select` returned from this guard's
-    /// own `faces`, so it is identified by address, not by comparing triangles.
-    pub(super) fn retains(&mut self, original: [f64; 3], target: [f64; 3], selected: &Face, cutter: Option<&super::finite::CutterEdges>) -> Result<bool, work::Exhausted> {
-        let mut face_index = None;
-        let mut on = Vec::new();
-        for (i, face) in self.faces.iter().enumerate() {
-            work::spend(1)?;
-            if face_index.is_none() && std::ptr::eq(face, selected) { face_index = Some(i); }
-            if face.raw_offset(&original) == 0.0 { on.push(i); }
-        }
-        let index = face_index.expect("selected nondegenerate host face is present");
-        if self.refuses(&target, index, &on)? { return Ok(false); }
+    /// `selected` is the face the selection returned from this guard's own
+    /// `faces`, so it is identified by address, not by comparing triangles.
+    /// `on` lists the faces `original` is exactly on, as the selection noted
+    /// them. Without it every host face is asked again, and charged for.
+    pub(super) fn retains(&mut self, original: [f64; 3], target: [f64; 3], selected: &Face, on: Option<&[usize]>, cutter: Option<&super::finite::CutterEdges>) -> Result<bool, work::Exhausted> {
+        let index = (std::ptr::from_ref(selected).addr() - self.faces.as_ptr().addr()) / size_of::<Face>();
+        debug_assert!(std::ptr::eq(&self.faces[index], selected));
+        let mut found = Vec::new();
+        let on = match on {
+            Some(on) => on,
+            None => {
+                for (i, face) in self.faces.iter().enumerate() {
+                    work::spend(1)?;
+                    if face.raw_offset(&original) == 0.0 { found.push(i); }
+                }
+                &found
+            }
+        };
+        if self.refuses(&target, index, on)? { return Ok(false); }
         if let Some(edges) = cutter {
             if !on.is_empty() && edges.closed_edge_incidence()
-                && self.refuses_finite(&original, &target, index, &on, edges)?
+                && self.refuses_finite(&original, &target, index, on, edges)?
                 && self.closed_edge_incidence()? { return Ok(false); }
         }
         Ok(true)

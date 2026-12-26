@@ -14,6 +14,8 @@ export interface QuantityMemberDeleteState {
   quantName: string;
   baseQsets: QuantitySet[];
   entityQsets?: Map<string, QuantitySet>;
+  /** Whether the session wrote this quantity as an edit: how a quantity added to a set of the file is held. */
+  addedInSession(): boolean;
   setMutation(key: string, mutation: QuantityMutation): void;
   deleteMutation(key: string): void;
   deleteEntityQsets(): void;
@@ -30,7 +32,7 @@ export function deleteQuantityMember(state: QuantityMemberDeleteState): Mutation
   );
   const newQset = entityQsets?.get(qsetName);
   const existsInNew = newQset?.quantities.some(quantity => quantity.name === quantName) ?? false;
-  if (!existsInBase && !existsInNew) return null;
+  if (!existsInBase && !existsInNew && !state.addedInSession()) return null;
 
   if (existsInBase) state.setMutation(state.key(), { operation: 'DELETE' });
   else state.deleteMutation(state.key());
@@ -96,13 +98,18 @@ export function deleteQuantityOverlay(
 ): Mutation | null {
   ctx.refuseParameterValues(entityId, qsetName, 'delete from');
   const before = ctx.captureSetOverlay('quantity', entityId, qsetName);
+  const baseQsets = ctx.getBaseQuantitiesForEntity(entityId);
   const deleted = deleteQuantityMember({
     modelId: ctx.modelId,
     entityId,
     qsetName,
     quantName,
-    baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
+    baseQsets,
     entityQsets: ctx.newQsets.get(entityId),
+    // Only while a set of the file is still attached: a detached or deleted one holds nothing to remove.
+    addedInSession: () => !ctx.deletedQsets.has(`${entityId}:${qsetName}`)
+      && baseQsets.some(qset => qset.name === qsetName)
+      && ctx.quantityMutations.get(overlayRowKey(entityId, qsetName, quantName))?.operation === 'SET',
     setMutation: (key, mutation) => ctx.setQuantityMutation(entityId, key, mutation, [qsetName, quantName]),
     deleteMutation: key => {
       if (markDeleted) ctx.setQuantityMutation(entityId, key, { operation: 'DELETE' }, [qsetName, quantName]);

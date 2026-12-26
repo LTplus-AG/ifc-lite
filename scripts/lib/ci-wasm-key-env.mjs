@@ -9,7 +9,7 @@
 
 /**
  * Env the build reads. build-wasm.sh switches bundles and features on the
- * first five names; cargo, rustc, wasm-pack and the `cc` crate (in
+ * first six names; cargo, rustc, wasm-pack and the `cc` crate (in
  * Cargo.lock) read the rest. HOME, CARGO_HOME, RUSTUP_HOME, GITHUB_WORKSPACE
  * and the target-dir vars are here because rustc embeds source and OUT_DIR
  * paths under them in panic locations, so they change the bytes even when
@@ -24,7 +24,7 @@
  * it can carry tokens, and Cargo.lock's checksums already pin what it serves.
  */
 export const KEY_ENV_NAMES = [
-  'DEBUG_GEOMETRY', 'BUILD_CORE', 'BUILD_THREADED', 'BUILD_RETAINED',
+  'DEBUG_GEOMETRY', 'BUILD_CORE', 'BUILD_THREADED', 'BUILD_RETAINED', 'BUILD_RETAINED_ONLY',
   'RUSTFLAGS', 'RUSTDOCFLAGS', 'RUSTC', 'RUSTUP_TOOLCHAIN', 'CARGO_INCREMENTAL',
   'CC', 'CXX', 'AR', 'CFLAGS', 'CXXFLAGS', 'CRATE_CC_NO_DEFAULTS',
   'TARGET_CC', 'TARGET_CXX', 'TARGET_AR', 'TARGET_CFLAGS', 'TARGET_CXXFLAGS',

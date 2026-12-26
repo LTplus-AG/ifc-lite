@@ -1047,7 +1047,7 @@ describe('#15103 shared room storey sync', () => {
       assert.ok(circlePath);
       for (const invalid of [
         [], [point1, point2], [firstParameter, secondParameter], [point1, point2, firstParameter],
-        [{ 'ifc-lite::entityPath': circlePath }], [['IFCLABEL', 'wrong type']],
+        [{ 'ifc-lite::entityPath': circlePath }], [['IFCLABEL', 'wrong type']], '[object Object]',
       ]) {
         const numRejected: number = rejected.length;
         collab.setAttribute(session.doc, curvePath, 'bsi::ifc::prop::Trim2', invalid);

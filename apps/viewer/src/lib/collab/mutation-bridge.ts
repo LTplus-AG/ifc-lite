@@ -30,7 +30,7 @@ import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { attributeNamesForStore, referenceAttributeSlotsForStore, referenceOnlyAttributeSlotsForStore, roomAttributeEntityType } from './schema-attribute-names';
-import { decodeRoomSlotValue, placementVectorAttribute } from './entity-reference-wire';
+import { decodeRoomSlotValue, isCurveTrimAttribute, placementVectorAttribute } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 
@@ -187,11 +187,12 @@ export function applyRemoteAttribute(
   const entityType = roomAttributeEntityType(store, view, entityId);
   const index = attributeNamesForStore(store, entityType).indexOf(plainName);
   // Source-only mixed SELECTs need positional writes for structured values.
-  // Scalar text keeps the named path so STEP still quotes it.
+  // Scalar text keeps the named path except for curve trims, which require a list.
   const placementVector = plainName === placementVectorAttribute(entityType);
   const referenceOnly = Boolean(referenceOnlyAttributeSlotsForStore(store, entityType)[index]);
-  const sourceMixed = existingSlot < 0 && !referenceOnly && value !== null && typeof value === 'object'
-    && referenceAttributeSlotsForStore(store, entityType)[index] === true;
+  const sourceMixed = existingSlot < 0 && !referenceOnly
+    && referenceAttributeSlotsForStore(store, entityType)[index] === true
+    && ((value !== null && typeof value === 'object') || isCurveTrimAttribute(entityType, plainName));
   if (index >= 0 && (existingSlot >= 0 || referenceOnly || placementVector || sourceMixed)) {
     const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
     const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);

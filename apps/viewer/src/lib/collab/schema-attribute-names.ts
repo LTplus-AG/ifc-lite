@@ -36,8 +36,8 @@ export const attributeNamesForStore = perClass((store, type): readonly string[] 
 
 /** Placement and geometry helpers can have a source record without a packed entity row. */
 export function roomAttributeEntityType(store: IfcDataStore, view: MutablePropertyView, id: number): string {
+  // @raw-entity-enumeration-ok point lookup of the existing file record type, without reading its values
   return view.getEntityTypeMutation(id)?.newType ?? view.getNewEntityType(id) ?? resolvedTypeName(store.entities, id)
-    // @raw-entity-enumeration-ok point lookup of the existing file record type, without reading its values
     ?? store.entityIndex?.byId?.get(id)?.type ?? store.deferredEntityIndex?.get(id)?.type
     ?? store.getEntity?.(id)?.type ?? 'Unknown';
 }

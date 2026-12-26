@@ -302,6 +302,10 @@ function hasDefinedValueTuple(value: IfcAttributeValue): boolean {
     && /^IFC[A-Z][A-Z0-9_]*$/i.test(value[0])) || value.some(hasDefinedValueTuple));
 }
 
+export function isCurveTrimAttribute(type: string, name: string | undefined): boolean {
+  return type.toUpperCase() === 'IFCTRIMMEDCURVE' && (name === 'Trim1' || name === 'Trim2');
+}
+
 function trimValues(value: IfcAttributeValue, referenceType: (id: number) => string): IfcAttributeValue[] | undefined {
   if (!Array.isArray(value) || value.length === 0 || value.length > 2) return undefined;
   const result: IfcAttributeValue[] = [];
@@ -352,7 +356,7 @@ export function decodeRoomSlotValue(
     return { ok: false, reason: 'expected IFC references in this room attribute' };
   }
   if (sourceMixedReferenceType) {
-    if (type.toUpperCase() === 'IFCTRIMMEDCURVE' && (name === 'Trim1' || name === 'Trim2')) {
+    if (isCurveTrimAttribute(type, name)) {
       const trims = trimValues(candidate, sourceMixedReferenceType);
       return trims ? { ok: true, value: trims } : { ok: false, reason: 'invalid IFC curve trim' };
     }

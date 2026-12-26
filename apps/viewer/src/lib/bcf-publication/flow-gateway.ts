@@ -14,14 +14,24 @@
 import type { BcfWriteGateway, BcfWriteIntent } from '@ifc-lite/flow-nodes';
 import { BcfApiError } from '@ifc-lite/bcf-api';
 import { digestStrings } from '../bcf-drafts/draft-footer.js';
-import { boundOutboxMessage, isValidOutboxGuid } from './outbox-codec.js';
+import { flowRefusal } from '../flow/flow-refusals.js';
+import { refusal, RefusalError, type Refusal } from '../refusal.js';
+import { startupRefusal } from '../startup-refusals.js';
+import { boundOutboxMessage, isValidOutboxGuid, MAX_OUTBOX_GUID } from './outbox-codec.js';
 import { classifyWriteError } from './outbox-dispatch.js';
 import { entryDigest, normalizeServerUrl } from './outbox-plan.js';
 import { markDone, markFailed, markUncertain, replaceEntry } from './outbox-state.js';
 import { inFlightEntries, mutatePublication } from './outbox-store.js';
-import type { BcfPublication, OutboxEntry, PublicationTarget } from './outbox-types.js';
+import type { BcfPublication, OutboxEntry, OutboxFailure, PublicationTarget } from './outbox-types.js';
 
 const UNRESOLVED = new Set<OutboxEntry['state']>(['queued', 'sending', 'uncertain', 'blocked']);
+const SETTLEMENT_ENUMS = ['done', 'failed', 'uncertain', 'response'] as const;
+const FALLBACK_UNCERTAIN_CODES: readonly OutboxFailure['code'][] = [
+  'no-response', 'interrupted', 'rejected', 'auth', 'permission', 'vocabulary', 'discarded', 'server-error',
+];
+const FALLBACK_FAILED_CODES: readonly OutboxFailure['code'][] = [
+  'rejected', 'auth', 'permission', 'vocabulary', 'no-response', 'server-error', 'discarded', 'interrupted',
+];
 const INTENT_KEYS = ['nodeType', 'operation', 'baseUrl', 'version', 'projectId', 'topicGuid', 'payload'];
 const TOPIC_KEYS = ['title', 'topic_type', 'topic_status', 'priority', 'labels', 'assigned_to', 'stage', 'description', 'due_date'];
 const COMMENT_KEYS = ['comment', 'viewpoint_guid', 'reply_to_comment_guid'];
@@ -30,8 +40,8 @@ const PAYLOAD_KEYS = new Set([...TOPIC_KEYS, ...COMMENT_KEYS]);
 const JOURNAL_KEYS = new Set([...SCHEMA_KEYS, 'id', 'origin', 'target', 'createdAt', 'updatedAt', 'entries',
   'batchId', 'batchName', 'imported', 'serverUrl', 'projectName', 'userId', 'remoteTopicGuid', 'dependsOn',
   'subject', 'digest', 'state', 'attempts', 'queuedAt', 'sentAt', 'receipt', 'failure', 'blocked', 'check',
-  'force', 'baseline', 'fields', 'withheld', 'topicTypeFrom', 'remoteGuid', 'at', 'evidence', 'topicActions', 'code', 'message', 'status',
-  'result', 'candidates', 'note', 'guid', 'author', 'date']);
+  'force', 'baseline', 'fields', 'withheld', 'topicTypeFrom', 'remoteGuid', 'at', 'evidence', 'topicActions', 'code', 'cause', 'message', 'status',
+  'result', 'candidates', 'note', 'noteCode', 'guid', 'author', 'date']);
 
 /** These candidates are built from the closed outbox schema, never arbitrary server DTOs. */
 function assertJournalValues(value: BcfPublication | string, secrets: readonly string[]): void {
@@ -43,7 +53,7 @@ function assertJournalValues(value: BcfPublication | string, secrets: readonly s
     const item = frame.value;
     const scalar = typeof item === 'string' ? item : item === null || typeof item !== 'object' ? JSON.stringify(item) : undefined;
     if (scalar !== undefined && representations.some(secret => scalar.includes(secret))) {
-      throw new BcfWriteRefusedError('BCF publication refused: generated journal metadata contains a credential.');
+      throw new BcfWriteRefusedError(flowRefusal('bcf.journalCredential'));
     }
     if (item && typeof item === 'object') {
       const scope = frame.payload ? frame.rootPayload ? 2 : 4 : 1;
@@ -66,28 +76,128 @@ function safeEntryId(secrets: readonly string[]): string {
     const id = crypto.randomUUID();
     if (secrets.every(secret => !id.includes(secret) && !id.includes(JSON.stringify(secret).slice(1, -1)))) return id;
   }
-  throw new BcfWriteRefusedError('BCF publication refused: no credential-free journal identifier was available.');
+  throw new BcfWriteRefusedError(flowRefusal('bcf.noSafeEntryId'));
 }
 
 export function flowPublicationId(target: Pick<PublicationTarget, 'serverUrl' | 'projectId'>): string {
   return `flow-${digestStrings([`s:${normalizeServerUrl(target.serverUrl)}`, `p:${target.projectId}`])}`;
 }
 
-export class BcfWriteRefusedError extends Error {
-  constructor(message: string) {
-    super(message);
+export class BcfWriteRefusedError extends RefusalError {
+  constructor(refused: Refusal) {
+    super(refused);
     this.name = 'BcfWriteRefusedError';
   }
 }
 
+type ReceiptProblem = 'receipt-id' | 'receipt-credential';
+
+class ReceiptProblemError extends Error {
+  readonly bcfReceiptProblem: ReceiptProblem;
+  constructor(problem: ReceiptProblem) {
+    super(startupRefusal(problem === 'receipt-id' ? 'bcf.receiptId' : 'bcf.receiptCredential').reason);
+    this.name = 'ReceiptProblemError';
+    this.bcfReceiptProblem = problem;
+  }
+}
+
+class JournalUnrecordedError extends RefusalError {
+  constructor() {
+    super(startupRefusal('bcf.journalUnrecorded'));
+    this.name = 'JournalUnrecordedError';
+  }
+}
+
+function readReceiptProblem(error: unknown): ReceiptProblem | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const value: unknown = Reflect.get(error, 'bcfReceiptProblem');
+  return value === 'receipt-id' || value === 'receipt-credential' ? value : undefined;
+}
+
+const bcfDraftsDialogRefusal = (): Refusal => refusal('bcfDrafts.dialog.title');
+
+function secretRepresentations(secrets: readonly string[]): string[] {
+  return [...new Set(secrets.flatMap(secret => [secret, JSON.stringify(secret).slice(1, -1)]))];
+}
+
+function scrubText(text: string, representations: readonly string[]): { text: string; redacted: boolean } {
+  const marker = representations.some(secret => '[redacted]'.includes(secret)) ? '***' : '[redacted]';
+  let out = text;
+  let redacted = false;
+  for (const secret of representations) {
+    if (out.includes(secret)) {
+      out = out.split(secret).join(marker);
+      redacted = true;
+    }
+  }
+  return { text: out, redacted };
+}
+
+function safeTimestamp(candidate: string, fallback: string, representations: readonly string[]): string {
+  return representations.some(secret => candidate.includes(secret)) ? fallback : candidate;
+}
+
+function refusalHasSecret(refused: Refusal, representations: readonly string[]): boolean {
+  if (representations.some(secret => refused.reason.includes(secret))) return true;
+  const msg = refused.message;
+  if (!msg) return false;
+  if (representations.some(secret => msg.labelKey.includes(secret))) return true;
+  if (!msg.params) return false;
+  for (const [key, val] of Object.entries(msg.params)) {
+    if (representations.some(secret => key.includes(secret))) return true;
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+      const text = String(val);
+      if (representations.some(secret => text.includes(secret))) return true;
+    } else if (val && typeof val === 'object' && 'reason' in val && typeof val.reason === 'string') {
+      if (refusalHasSecret(val as Refusal, representations)) return true;
+    }
+  }
+  return false;
+}
+
+/** Build a codec-safe, credential-free OutboxFailure; substitute/drop colliding metadata rather than failing settlement. */
+function safeOutboxFailure(
+  at: string,
+  state: 'failed' | 'uncertain',
+  code: OutboxFailure['code'],
+  status: number | undefined,
+  cause: OutboxFailure['cause'],
+  subject: string | undefined,
+  message: string,
+  representations: readonly string[],
+): OutboxFailure {
+  const hasSecret = (text: string) => representations.some(secret => text.includes(secret));
+  const fallbacks = state === 'failed' ? FALLBACK_FAILED_CODES : FALLBACK_UNCERTAIN_CODES;
+  const safeCode = hasSecret(code) ? (fallbacks.find(item => !hasSecret(item)) ?? code) : code;
+  const scrubbedMessage = boundOutboxMessage(scrubText(message, representations).text);
+  const safeMessage = hasSecret(scrubbedMessage) ? '' : scrubbedMessage;
+  const rawSubject = subject === undefined ? undefined : scrubText(subject, representations).text.slice(0, MAX_OUTBOX_GUID);
+  const safeSubject = rawSubject && rawSubject.trim().length > 0 && !hasSecret(rawSubject) ? rawSubject : undefined;
+  const safeCause = cause && !hasSecret(cause) ? cause : undefined;
+  const safeStatus = status !== undefined && !hasSecret(String(status)) ? status : undefined;
+  return {
+    code: safeCode,
+    message: safeMessage,
+    at,
+    ...(safeCause ? { cause: safeCause } : {}),
+    ...(safeSubject ? { subject: safeSubject } : {}),
+    ...(safeStatus !== undefined ? { status: safeStatus } : {}),
+  };
+}
+
 function host(url: string): string {
   try { return new URL(url).host; }
-  catch (error) { console.warn('[BCF outbox] Flow base URL is not absolute', error); return url; }
+  catch { return url; }
+}
+
+function safeOrigin(url: string): string {
+  try { return new URL(url).origin; }
+  catch { /* swallow-ok: non-absolute serverUrl falls back to empty origin */ return ''; }
 }
 
 /** Fixed schema names are protocol, but credential values and unknown fields cannot be journalled. */
 function admitIntent(intent: BcfWriteIntent, secrets: readonly string[]): void {
-  const refuse = (): never => { throw new BcfWriteRefusedError('BCF publication refused: invalid intent; credentials must not enter durable state.'); };
+  const refuse = (): never => { throw new BcfWriteRefusedError(flowRefusal('bcf.invalidIntent')); };
   const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
   if (!intent || typeof intent !== 'object' || Object.keys(intent).some(key => !INTENT_KEYS.includes(key))
     || !isText(intent.baseUrl) || !isText(intent.version) || !isText(intent.projectId)
@@ -128,61 +238,110 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
     async write<T extends { guid: string }>(intent: BcfWriteIntent, send: () => Promise<T>, secrets: readonly string[] = []): Promise<T> {
       const sensitive = secrets.filter(secret => secret.length > 0);
       admitIntent(intent, sensitive);
+      const representations = secretRepresentations(sensitive);
+      if (SETTLEMENT_ENUMS.some(value => representations.some(secret => value.includes(secret)))
+        || !FALLBACK_UNCERTAIN_CODES.some(code => !representations.some(secret => code.includes(secret)))
+        || !FALLBACK_FAILED_CODES.some(code => !representations.some(secret => code.includes(secret)))) {
+        throw new BcfWriteRefusedError(flowRefusal('bcf.journalCredential'));
+      }
       const target: PublicationTarget = { serverUrl: normalizeServerUrl(intent.baseUrl), projectId: intent.projectId, userId: '' };
       const id = flowPublicationId(target);
       const topicKey = intent.topicGuid ?? '';
       const payload = JSON.parse(JSON.stringify(intent.payload)) as Record<string, unknown>;
       const digest = entryDigest(target, intent.operation, topicKey, payload);
       const entryId = safeEntryId(sensitive);
-      const at = now().toISOString();
+      const claimedAt = now().toISOString();
       let unresolved: OutboxEntry | undefined;
       const claimed = await mutatePublication(id, current => {
-        const record: BcfPublication = current ?? { version: 1, id, origin: 'flow', target, createdAt: at, updatedAt: at, entries: [] };
+        const record: BcfPublication = current ?? { version: 1, id, origin: 'flow', target, createdAt: claimedAt, updatedAt: claimedAt, entries: [] };
         unresolved = record.entries.find(entry => entry.digest === digest && UNRESOLVED.has(entry.state));
         if (unresolved) return null;
         const entry: OutboxEntry = { id: entryId, operation: intent.operation, topicGuid: '', ...(intent.topicGuid ? { remoteTopicGuid: intent.topicGuid } : {}),
-          payload, digest, state: 'sending', attempts: 1, queuedAt: at, sentAt: at };
-        const next = { ...record, updatedAt: at, entries: [...record.entries, entry] };
+          payload, digest, state: 'sending', attempts: 1, queuedAt: claimedAt, sentAt: claimedAt };
+        const next = { ...record, updatedAt: claimedAt, entries: [...record.entries, entry] };
         assertJournalValues(next, sensitive);
         return next;
       });
       if (unresolved) {
-        throw new BcfWriteRefusedError(`${intent.nodeType}: an identical earlier write to ${host(intent.baseUrl)} has an unknown outcome. Open BCF → Drafts & publication and check the server before running this node again.`);
+        throw new BcfWriteRefusedError(flowRefusal('bcf.unresolved', {
+          node: intent.nodeType,
+          host: host(intent.baseUrl),
+          dialog: bcfDraftsDialogRefusal(),
+        }));
       }
       if (!claimed?.entries.some(entry => entry.id === entryId)) {
-        throw new BcfWriteRefusedError(`${intent.nodeType}: the write intent could not be recorded in browser storage, so nothing was sent.`);
+        throw new BcfWriteRefusedError(flowRefusal('bcf.storageRefused', { node: intent.nodeType }));
       }
       inFlightEntries.add(entryId);
       try {
         const result = await send();
-        if (!result || typeof result !== 'object') throw new Error('BCF server receipt has no valid identifier.');
-        const representations = sensitive.flatMap(secret => [...new Set([secret, JSON.stringify(secret).slice(1, -1)])]);
+        if (!result || typeof result !== 'object') throw new ReceiptProblemError('receipt-id');
         for (const field of ['guid', 'topic_guid', 'viewpoint_guid', 'reply_to_comment_guid']) {
           const value: unknown = Reflect.get(result, field);
           if (field !== 'guid' && (value === undefined || value === null)) continue;
-          if (!isValidOutboxGuid(value)) throw new Error('BCF server receipt has no valid identifier.');
-          if (representations.some(secret => value.includes(secret))) throw new Error('BCF server receipt contains a credential.');
+          if (!isValidOutboxGuid(value)) throw new ReceiptProblemError('receipt-id');
+          if (representations.some(secret => value.includes(secret))) throw new ReceiptProblemError('receipt-credential');
         }
-        await settle(id, entryId, entry => markDone(entry, { remoteGuid: result.guid, at: now().toISOString(), evidence: 'response' }), sensitive);
+        const doneAt = safeTimestamp(now().toISOString(), claimedAt, representations);
+        await settle(id, entryId, doneAt, entry => markDone(entry, { remoteGuid: result.guid, at: doneAt, evidence: 'response' }), sensitive);
         return result;
       } catch (error) {
-        const classified = classifyWriteError(error, now().toISOString());
-        for (const secret of sensitive) {
-          for (const representation of new Set([secret, JSON.stringify(secret).slice(1, -1)])) {
-            classified.failure.message = classified.failure.message.split(representation).join('[redacted]');
-          }
+        const settledAt = safeTimestamp(now().toISOString(), claimedAt, representations);
+        const receiptProblem = readReceiptProblem(error);
+        const journalUnrecorded = error instanceof JournalUnrecordedError;
+        const classified = classifyWriteError(error, settledAt);
+        const { redacted } = scrubText(classified.failure.message, representations);
+        const safeHost = scrubText(host(intent.baseUrl), representations).text.slice(0, MAX_OUTBOX_GUID);
+        let detailRefusal: Refusal;
+        let storedCause: OutboxFailure['cause'];
+        let storedSubject: string | undefined;
+        if (receiptProblem) {
+          detailRefusal = startupRefusal(receiptProblem === 'receipt-id' ? 'bcf.receiptId' : 'bcf.receiptCredential');
+          storedCause = receiptProblem;
+        } else if (journalUnrecorded) {
+          detailRefusal = startupRefusal('bcf.journalUnrecorded');
+          storedCause = 'journal-unrecorded';
+        } else if (classified.failure.status !== undefined) {
+          detailRefusal = startupRefusal(redacted ? 'bcf.serverStatusRedacted' : 'bcf.serverStatus', { host: safeHost, status: classified.failure.status });
+          storedCause = 'server-status';
+          storedSubject = safeHost;
+        } else if (classified.state === 'failed' && classified.failure.code === 'permission') {
+          detailRefusal = startupRefusal('bcf.serverDenied', { host: safeHost });
+          storedCause = 'server-denied';
+          storedSubject = safeHost;
+        } else {
+          detailRefusal = startupRefusal('bcf.serverUnreachable', { host: safeHost });
+          storedCause = 'server-unreachable';
+          storedSubject = safeHost;
         }
-        classified.failure.message = boundOutboxMessage(classified.failure.message);
-        await settle(id, entryId, entry => classified.state === 'failed' ? markFailed(entry, classified.failure) : markUncertain(entry, classified.failure), sensitive);
+        const failure = safeOutboxFailure(
+          settledAt,
+          classified.state,
+          receiptProblem || journalUnrecorded ? 'no-response' : classified.failure.code,
+          receiptProblem || journalUnrecorded ? undefined : classified.failure.status,
+          storedCause,
+          storedSubject,
+          detailRefusal.reason,
+          representations,
+        );
+        const detailCollides = refusalHasSecret(detailRefusal, representations);
+        const safeDetailRefusal: Refusal = detailCollides ? { reason: failure.message } : detailRefusal;
+        await settle(id, entryId, settledAt, entry => classified.state === 'failed' ? markFailed(entry, failure) : markUncertain(entry, failure), sensitive);
         if (classified.state === 'failed') {
-          if (sensitive.length === 0) throw error;
-          // Remote detail and causes can echo literal/Player tokens unknown to
-          // the host's secret map. Return only the already redacted diagnostic.
-          throw error instanceof BcfApiError
-            ? new BcfApiError(classified.failure.message, { status: error.status, url: target.serverUrl })
-            : new Error(classified.failure.message);
+          if (classified.failure.status !== undefined) {
+            const apiError = new BcfApiError(failure.message, { status: classified.failure.status, url: safeOrigin(target.serverUrl) });
+            Object.assign(apiError, { refusal: safeDetailRefusal });
+            throw apiError;
+          }
+          throw new RefusalError(safeDetailRefusal);
         }
-        throw new Error(`${intent.nodeType}: outcome unknown — the server may have applied this ${intent.operation} (${classified.failure.message}). It is recorded in BCF → Drafts & publication; check the server there before running this node again.`);
+        if (journalUnrecorded) throw error;
+        const key = intent.operation === 'createComment' ? 'bcf.outcomeUnknown.createComment' : 'bcf.outcomeUnknown.createTopic';
+        throw new RefusalError(flowRefusal(key, {
+          node: intent.nodeType,
+          detail: detailCollides ? failure.message : detailRefusal,
+          dialog: bcfDraftsDialogRefusal(),
+        }));
       } finally {
         inFlightEntries.delete(entryId);
       }
@@ -191,15 +350,13 @@ export function createViewerBcfWriteGateway(now: () => Date = () => new Date()):
 }
 
 /** Record the attempt's own answer; if storage refuses, the entry stays `sending` and becomes `uncertain` on reload. */
-async function settle(id: string, entryId: string, apply: (entry: OutboxEntry) => OutboxEntry, secrets: readonly string[]): Promise<void> {
+async function settle(id: string, entryId: string, updatedAt: string, apply: (entry: OutboxEntry) => OutboxEntry, secrets: readonly string[]): Promise<void> {
   const saved = await mutatePublication(id, current => {
     const entry = current?.entries.find(item => item.id === entryId);
     if (!current || entry?.state !== 'sending') return null;
-    const next = replaceEntry(current, apply(entry), new Date().toISOString());
+    const next = replaceEntry(current, apply(entry), updatedAt);
     try { assertJournalValues(next, secrets); }
-    catch {
-      throw new Error('BCF write outcome unknown — the server may have applied the write, but its answer could not be safely recorded. Check the server before sending again.');
-    }
+    catch { throw new JournalUnrecordedError(); }
     return next;
   });
   if (!saved) console.warn('[BCF outbox] Flow write receipt could not be saved; the entry will be treated as uncertain');

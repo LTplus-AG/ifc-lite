@@ -137,6 +137,14 @@ const workflowRefusals = {
   'review.digest-mismatch': [],
   'review.not-owner': [],
   'review.conflict': [],
+  'bcf.journalCredential': [],
+  'bcf.noSafeEntryId': [],
+  'bcf.invalidIntent': [],
+  'bcf.unresolved': ['dialog', 'host', 'node'],
+  'bcf.storageRefused': ['node'],
+  'bcf.outcomeUnknown.createTopic': ['detail', 'dialog', 'node'],
+  'bcf.outcomeUnknown.createComment': ['detail', 'dialog', 'node'],
+  'bcf.partialBatch': ['count', 'guids', 'reason'],
 } as const satisfies Record<keyof typeof workflowRefusalsEn extends `workflowRefusal.${infer Tail}` ? Tail : never, readonly string[]>;
 
 const readingRefusals = {

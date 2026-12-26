@@ -86,7 +86,7 @@ const THROWN_RE = new RegExp(`^apps/viewer/src/(${[
   'lib/flow/(?!persistence\\.|startup-preference\\.|publish-provenance\\.)', 'components/viewer/flow/', 'lib/document/(document-file|build-report-document)\\.', 'lib/search/selector-',
   'components/viewer/(csv-import-refusal|import-csv-draft)\\.', 'components/viewer/charts/ChartCard\\.', 'lib/charts/source-filter\\.', 'lib/scripts/import-script',
   // Terrain replacement, zone emission, comparison and BCF review (#14777)
-  'lib/site-context/terrain-replacement(-geometry)?\\.', 'lib/zones/emit-spatial-zones\\.', 'lib/compare/(gpu-mesh-evidence|savedComparisons)\\.', 'lib/bcf-publication/review-candidate\\.',
+  'lib/site-context/terrain-replacement(-geometry)?\\.', 'lib/zones/emit-spatial-zones\\.', 'lib/compare/(gpu-mesh-evidence|savedComparisons)\\.', 'lib/bcf-publication/(review-candidate|flow-gateway)\\.',
   // Opening files (#14777)
   'hooks/ingest/(unsupportedFormat|usePreparedModelFileRoute)\\.', 'lib/file-opening-text\\.', 'services/gltf-bundle\\.',
 ].join('|')})`);

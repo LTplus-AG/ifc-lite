@@ -160,8 +160,14 @@ export const bcfNodes: FlowNodeDef[] = [
         } catch (err) {
           // Name what already exists on the server, so a rerun does not duplicate it blindly.
           if (topics.length === 0) throw err;
-          const done = topics.map((t) => t.guid).join(', ');
-          throw new Error(`bcf.createTopic: failed after creating ${topics.length} topic(s) [${done}]: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+          const guids = topics.map((t) => t.guid);
+          const done = guids.join(', ');
+          const wrapped = new Error(
+            `bcf.createTopic: failed after creating ${topics.length} topic(s) [${done}]: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err },
+          );
+          Object.assign(wrapped, { bcfPartialBatch: { count: topics.length, guids } });
+          throw wrapped;
         }
       }
       ctx.log('info', `created ${topics.length} topic(s)`);

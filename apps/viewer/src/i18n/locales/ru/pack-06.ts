@@ -175,6 +175,7 @@ export const pack06Ru = {
   "bcfDrafts.entry.discard": "Оставить версию сервера",
   "bcfDrafts.entry.check": "Проверить сервер",
   "bcfDrafts.entry.connectFirst": "Для проверки подключитесь к {server} с учётной записью, с которой это было опубликовано.",
+  "bcfDrafts.entry.connectFirstNoHost": "Для проверки подключитесь к серверу BCF с учётной записью, с которой это было опубликовано.",
   "bcfDrafts.entry.sendAgain": "Отправить повторно (след не найден)",
   "bcfDrafts.entry.releaseFlow": "Разрешить повторный запуск узла сценария",
   "bcfDrafts.entry.thisIsOurs": "Это наше",

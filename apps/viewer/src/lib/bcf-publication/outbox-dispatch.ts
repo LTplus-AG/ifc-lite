@@ -21,6 +21,8 @@ import type { BcfApiClient, BcfRequestOptions, BcfTopicDto } from '@ifc-lite/bcf
 import { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
 import { boundOutboxMessage, isValidOutboxGuid } from './outbox-codec.js';
 import { ownFailure } from './outbox-text.js';
+import { RefusalError } from '../refusal.js';
+import { startupRefusal } from '../startup-refusals.js';
 export { classifyWriteError } from '@ifc-lite/flow-nodes/bcf-publication';
 import { confirmedOwnedFields, normalizeServerUrl, sameOwnedFields } from './outbox-plan.js';
 import { preflightPublication, type PreflightReport } from './outbox-preflight.js';
@@ -77,7 +79,7 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
   const { client } = connection;
   const projectId = record.target.projectId;
   const receipt = (remoteGuid: string, topicActions?: string[] | null): OutboxReceipt => {
-    if (!isValidOutboxGuid(remoteGuid)) throw new Error('BCF server receipt has no valid identifier.');
+    if (!isValidOutboxGuid(remoteGuid)) throw new RefusalError(startupRefusal('bcf.receiptId'));
     return { remoteGuid, at, evidence: 'response', ...(Array.isArray(topicActions) ? { topicActions: [...topicActions] } : {}) };
   };
   const { payload } = entry;

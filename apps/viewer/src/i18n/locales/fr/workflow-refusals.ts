@@ -139,4 +139,17 @@ export const workflowRefusalsFr = {
   'workflowRefusal.review.digest-mismatch': 'L’approbation concerne une autre proposition.',
   'workflowRefusal.review.not-owner': 'Un autre onglet ou une autre exécution utilise cette proposition, ou trop de temps s’est écoulé.',
   'workflowRefusal.review.conflict': 'La proposition changeait sans cesse pendant l’enregistrement.',
+  // Why a Flow BCF write was refused or left with an unknown outcome (#14777)
+  'workflowRefusal.bcf.journalCredential': 'Publication BCF refusée : les métadonnées générées du journal contiennent des identifiants d’accès.',
+  'workflowRefusal.bcf.noSafeEntryId': 'Publication BCF refusée : aucun identifiant de journal exempt d’identifiants d’accès n’était disponible.',
+  'workflowRefusal.bcf.invalidIntent': 'Publication BCF refusée : intention non valide ; les identifiants d’accès ne doivent pas entrer dans le stockage durable.',
+  'workflowRefusal.bcf.unresolved': '{node} : une écriture identique précédente vers {host} a un résultat inconnu. Ouvrez « {dialog} » et vérifiez le serveur avant de relancer ce nœud.',
+  'workflowRefusal.bcf.storageRefused': '{node} : l’intention d’écriture n’a pas pu être enregistrée dans le stockage du navigateur ; rien n’a été envoyé.',
+  'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node} : résultat inconnu — le serveur a peut-être déjà créé ce sujet ({detail}). L’opération est enregistrée dans « {dialog} » ; vérifiez d’abord le serveur à cet endroit avant de relancer ce nœud.',
+  'workflowRefusal.bcf.outcomeUnknown.createComment': '{node} : résultat inconnu — le serveur a peut-être déjà ajouté ce commentaire ({detail}). L’opération est enregistrée dans « {dialog} » ; vérifiez d’abord le serveur à cet endroit avant de relancer ce nœud.',
+  'workflowRefusal.bcf.partialBatch': {
+    one: 'bcf.createTopic : échec après la création de {count} sujet [{guids}] : {reason}',
+    many: 'bcf.createTopic : échec après la création de {count} sujets [{guids}] : {reason}',
+    other: 'bcf.createTopic : échec après la création de {count} sujets [{guids}] : {reason}',
+  },
 } as const;

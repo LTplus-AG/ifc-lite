@@ -29,13 +29,24 @@ export async function scanWithDuplicateReplay(
     try {
       dir = await openDirectory();
     } catch (error) {
-      console.warn('[unbounded-scan] could not open OPFS folder for duplicate replay:', error);
-      const unresolved = await hasUnresolvedDuplicates(first.blocks, read, first.joinedBlocks);
-      if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
-      return unresolved ? { ...first, unresolvedDuplicates: true } : first;
+      return keepInitialScan(first, frame, undefined, read, '[unbounded-scan] could not open OPFS folder for duplicate replay:', error);
     }
     openedDir = dir;
-    shadowedRecords = await writeShadowedRecords(dir, first.blocks, read, first.joinedBlocks);
+    let sourceReadError: unknown;
+    const checkedRead: typeof read = async (start, end) => {
+      try {
+        return await read(start, end);
+      } catch (error) {
+        sourceReadError = error;
+        throw error;
+      }
+    };
+    try {
+      shadowedRecords = await writeShadowedRecords(dir, first.blocks, checkedRead, first.joinedBlocks);
+    } catch (error) {
+      if (sourceReadError !== undefined && error === sourceReadError) throw error;
+      return keepInitialScan(first, frame, openedDir, read, '[unbounded-scan] failed to write duplicate mask; keeping initial scan:', error);
+    }
   }
   if (!shadowedRecords) {
     if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
@@ -66,4 +77,23 @@ export async function scanWithDuplicateReplay(
     throw new Error('IFC file changed during duplicate replay');
   }
   return { ...result, shadowedRecords, replayUnits: units };
+}
+
+async function keepInitialScan(
+  first: ScanCompletePayload,
+  frame: ScanFrame,
+  openedDir: OpfsDirLike | undefined,
+  read: ReturnType<typeof fileReader>,
+  reason: string,
+  error: unknown,
+): Promise<ScanCompletePayload> {
+  console.warn(reason, error);
+  try {
+    await openedDir?.removeEntry(SHADOWED_RECORDS_NAME);
+  } catch (cleanupError) {
+    console.warn('[unbounded-scan] failed to remove unused shadowed records:', cleanupError);
+  }
+  const unresolved = await hasUnresolvedDuplicates(first.blocks, read, first.joinedBlocks);
+  if (frame.lengthUnitRefused) throw new UnusableLengthUnitError();
+  return unresolved ? { ...first, unresolvedDuplicates: true } : first;
 }

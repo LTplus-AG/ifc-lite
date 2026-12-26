@@ -10,7 +10,7 @@ import { EntityBlockIndex, deserializeBlocksFromBuffer } from './entity-block-in
 import { UnusableLengthUnitError } from './length-unit-refusal.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import {
-  createBrowserOpfsHost, SHORT_LIMIT_MS, signsOfLife, UNBOUNDED_OPFS_ROOT_DIR, wrapBrowserDir,
+  createBrowserOpfsHost, SHORT_LIMIT_MS, signsOfLife, STEP_LIMIT_MS, UNBOUNDED_OPFS_ROOT_DIR, wrapBrowserDir,
   type FinalizeColdPayload,
 } from './opfs-storage-host.js';
 import { OpfsStorageController } from './opfs-storage-session.js';
@@ -131,7 +131,7 @@ describe('cold scan publication (#13165)', () => {
         });
         return true;
       });
-      t.mock.timers.tick(SHORT_LIMIT_MS);
+      for (let elapsed = 0; elapsed < SHORT_LIMIT_MS; elapsed += 5_000) t.mock.timers.tick(5_000);
       await rejected;
       assert.equal(h.commits.length, 0);
       assert.deepEqual(h.calls.slice(-2), ['terminate', 'invalidate test']);
@@ -331,7 +331,7 @@ function createNestedOpfsEnv(blockedLock?: string) {
     return mem.folder(owner);
   };
   const makeRoot = (owner: object): FileSystemDirectoryHandle => ({
-    async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+    async getDirectoryHandle(name: string, _options?: { create?: boolean }) {
       if (name !== UNBOUNDED_OPFS_ROOT_DIR) throw Object.assign(new Error(`Unexpected root ${name}`), { name: 'NotFoundError' });
       return {
         async getDirectoryHandle(folder: string, inner?: { create?: boolean }) {
@@ -740,6 +740,100 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
       ),
       { name: 'UnusableLengthUnitError' },
     );
+  });
+
+  it('falls back to initial scan with warning when writing duplicate mask fails on storage, but still rejects source read errors (#14979)', async t => {
+    const env = createNestedOpfsEnv();
+    const file = new File([
+      header,
+      "#1=IFCPROJECT('1',$,'P',$,$,$,$,$,#2);\n",
+      '#2=IFCUNITASSIGNMENT((#3));\n',
+      '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n',
+      "#20=IFCWALL('20',$,'Old',$,$,$,$,$,$);\n",
+      "#20=IFCWALL('20',$,'New',$,$,$,$,$,$);\n",
+      'ENDSEC;END-ISO-10303-21;',
+    ], 'write-fail.ifc');
+    const key = 'e'.repeat(64);
+    const open = makeSafariStorageClient(env);
+    t.after(() => open.client.dispose());
+    const result = await runDriverWithSafariScanner(file, env, open.client, key, async folder => {
+      const realDir = await callOpenHeldFolder(folder, env.storageFor({}));
+      return {
+        ...realDir,
+        async openSync(name: string) {
+          if (name === SHADOWED_RECORDS_NAME) {
+            const handle = await realDir.openSync(name);
+            return {
+              ...handle,
+              write() { throw new DOMException('Quota exceeded', 'QuotaExceededError'); },
+            };
+          }
+          return realDir.openSync(name);
+        },
+      };
+    });
+    assert.equal(result.unresolvedDuplicates, true, 'storage write failure surfaces unresolvedDuplicates warning');
+    assert.equal(result.shadowedRecords, undefined);
+    const heldDir = await callOpenHeldFolder(`m_${key}`, env.storageFor({}));
+    assert.equal(await heldDir.readFile?.(SHADOWED_RECORDS_NAME), null, 'partial shadowed.bin is removed on write failure');
+    open.client.dispose();
+
+    // Next fresh open misses cache so a recovered storage session resolves duplicates cleanly.
+    const nextOpen = makeSafariStorageClient(env);
+    t.after(() => nextOpen.client.dispose());
+    assert.equal((await nextOpen.client.checkWarm(key, file.size, file.lastModified)).hit, false);
+    const recovered = await runDriverWithSafariScanner(
+      file, env, nextOpen.client, key,
+      folder => callOpenHeldFolder(folder, env.storageFor({})),
+    );
+    assert.equal(recovered.unresolvedDuplicates, undefined);
+    assert.ok(recovered.shadowedRecords, 'recovered open writes shadowed.bin and replays');
+
+    // A source-file read error during writeShadowedRecords is never swallowed as a storage fallback.
+    const badFile = new File([await file.arrayBuffer()], 'vanished.ifc');
+    const origSlice = badFile.slice.bind(badFile);
+    t.mock.method(badFile, 'slice', () => {
+      const failed = origSlice(0, 0);
+      t.mock.method(failed, 'arrayBuffer', () => Promise.reject(new DOMException('File vanished', 'NotReadableError')));
+      return failed;
+    });
+    const readErrDir = await callOpenHeldFolder(`m_${key}`, env.storageFor({}));
+    await assert.rejects(
+      scanWithDuplicateReplay(
+        badFile,
+        { rtcZup: [0, 0, 0], needsShift: false, lengthScale: 0.001 },
+        async () => readErrDir,
+        async () => jsScanFile(file),
+        async () => {},
+      ),
+      /File vanished/,
+    );
+  });
+
+  it('survives a single overdue >600 s page stall when a heartbeat follows, and still fails on sustained silence (#14979)', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const h = await startScan();
+    h.send({ kind: 'scanAlive', limitMs: STEP_LIMIT_MS });
+    // One overdue >600 s jump (laptop sleep / main-thread freeze) counts as a single tick, not 600 s of worker silence.
+    t.mock.timers.tick(STEP_LIMIT_MS + 60_000);
+    h.send({ kind: 'scanAlive', limitMs: STEP_LIMIT_MS });
+    h.batch();
+    h.writes[0]!.ack();
+    h.complete();
+    const res = await h.promise;
+    assert.equal(res.totalEntities, 7);
+
+    // Sustained silence across real ticks still fails at STEP_LIMIT_MS.
+    const stalled = await startScan();
+    stalled.send({ kind: 'scanAlive', limitMs: STEP_LIMIT_MS });
+    const rejected = assert.rejects(stalled.promise, (error: unknown) => {
+      assert.deepEqual(storageFailure(error), {
+        key: 'unboundedStreaming.error.storageLost', code: 'unbounded_storage_lost',
+      });
+      return true;
+    });
+    for (let elapsed = 0; elapsed < STEP_LIMIT_MS; elapsed += 5_000) t.mock.timers.tick(5_000);
+    await rejected;
   });
 
 });

@@ -21,6 +21,9 @@ import { serializeSpatialTree } from './unbounded-spatial-tree.js';
 
 registerEnglish(unboundedStreamingEn);
 
+/** Watchdog silence is counted in ticks so a page stall or sleep counts as one tick rather than worker silence. */
+const WATCHDOG_TICK_MS = 5_000;
+
 export type { ScanCompletePayload, ScoutResult } from './unbounded-scan-protocol.js';
 
 interface ScannerPort {
@@ -110,9 +113,28 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
   let replaying = false;
   let restarting = false;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
+  let watchdogArmed = false;
+  function clearWatchdog() {
+    clearTimeout(watchdog);
+    watchdog = undefined;
+    watchdogArmed = false;
+  }
   function armWatchdog(limitMs: number, fail: (error: unknown) => void) {
     clearTimeout(watchdog);
-    watchdog = setTimeout(() => fail(new OpfsSilenceError(limitMs / 1000)), limitMs);
+    watchdogArmed = true;
+    const stepMs = Math.min(WATCHDOG_TICK_MS, Math.max(1, Math.ceil(limitMs / 2)));
+    let silentMs = 0;
+    const tick = () => {
+      if (!watchdogArmed) return;
+      silentMs += stepMs;
+      if (silentMs >= limitMs) {
+        clearWatchdog();
+        fail(new OpfsSilenceError(limitMs / 1000));
+        return;
+      }
+      watchdog = setTimeout(tick, stepMs);
+    };
+    watchdog = setTimeout(tick, stepMs);
   }
   return exchange<ScanCompletePayload>(worker, { kind: 'scanFull', file, frame, folder }, signal, (reply, resolve, fail) => {
     if (complete) throw new Error('Unexpected response after IFC scan completion');
@@ -138,7 +160,7 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
       return;
     }
     if (reply.kind === 'scanComplete') {
-      clearTimeout(watchdog);
+      clearWatchdog();
       const result = reply.result;
       // Even a window containing no entities produces a batch. Empty STEP
       // sections are valid, but a terminal message alone proves no coverage.
@@ -158,7 +180,7 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
       throw new Error('Unexpected IFC scan batch');
     }
     const { batch, bytesScanned, totalEntities } = reply;
-    if (watchdog !== undefined) armWatchdog(STEP_LIMIT_MS, fail);
+    if (watchdogArmed) armWatchdog(STEP_LIMIT_MS, fail);
     // finish() can emit a final batch at the same byte position.
     if (!Number.isSafeInteger(bytesScanned) || bytesScanned <= 0 || bytesScanned > file.size ||
         bytesScanned < scanned || !Number.isSafeInteger(totalEntities) || totalEntities < entities) {
@@ -187,7 +209,7 @@ function collectScan(options: ScanOptions, folder?: string): Promise<ScanComplet
         worker.postMessage({ kind: 'credit' });
       }
     }).catch(fail);
-  }).finally(() => clearTimeout(watchdog));
+  }).finally(() => clearWatchdog());
 }
 
 function preambleBase64(bytes: Uint8Array): string {

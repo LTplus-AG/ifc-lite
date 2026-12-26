@@ -18,6 +18,7 @@ import type { Vec3 } from './types.js';
 import { extractModelSpatialPlacement, findReferenceSpatialModel } from '@/hooks/ingest/federationAlign';
 import { buildSpatialAlignmentTransform } from '@/hooks/ingest/federationSpatialTransform';
 import type { AffineTransform3D } from '@/hooks/ingest/federationAlignAabb';
+import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
 
 export type Affine = AffineTransform3D;
 
@@ -69,7 +70,10 @@ export function sameCrsAlignment(
   const at = (positions: ArrayLike<number>, origin: readonly number[] | undefined): Vec3 =>
     [positions[0] + (origin?.[0] ?? 0), positions[1] + (origin?.[1] ?? 0), positions[2] + (origin?.[2] ?? 0)];
   const predicted = applyAffine(transform, at(snapshot.positions[index], snapshot.origins[index]));
-  const actual = at(meshes[index].positions, meshes[index].origin);
+  // `preAlignment` was captured before whole-model heading rotation was baked into the live mesh (#14913).
+  const pristine = modelRotationBaker.storedCopy(meshes[index]);
+  const unbaked = pristine && pristine.positions.length >= 3 ? pristine : meshes[index];
+  const actual = at(unbaked.positions, unbaked.origin);
   const miss = Math.hypot(predicted[0] - actual[0], predicted[1] - actual[1], predicted[2] - actual[2]);
   return miss <= VERIFY_TOLERANCE ? { transform, sourceFrame: snapshot.coordinateInfo } : null;
 }

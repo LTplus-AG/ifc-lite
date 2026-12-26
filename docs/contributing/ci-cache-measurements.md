@@ -42,7 +42,9 @@ The observed maximum falls inside the earlier range; the historical packing
 prediction did not establish an equivalent improvement on fresh CI. Source,
 runner load, caches and batch contents differ. This is not a controlled A/B
 measurement and supports no percentage saving. Refresh the weights for both
-modes when file durations drift:
+modes when file durations drift. `.github/workflows/viewer-timing-coverage.yml`
+opens an issue when under 90% of the viewer test files have a concurrency-2
+timing; it does not detect timings that are merely old:
 
 - For concurrency 2, use two or three successful full runs while their
   `viewer-file-timings-N` artifacts are available. Pass each run with

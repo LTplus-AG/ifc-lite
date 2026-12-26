@@ -18,6 +18,8 @@ import { Ifc5Exporter, exportIfcxToStep } from './ifc5-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
 import { ParquetExporter } from './parquet-exporter.js';
 import { StepExporter } from './step-exporter.js';
+import { tableFromIPC } from 'apache-arrow';
+import { readParquet } from 'parquet-wasm';
 
 const guid = (n: number) => `0OSuGGYUFyIf0LtE2900${String(n).padStart(2, '0')}`;
 const SOURCE = `ISO-10303-21;
@@ -674,7 +676,10 @@ describe('an edited property set of a view without a property reader (#14977)', 
 
     expect(await readBack(step(store, view), WALL)).toMatchObject({ 'Pset_X.C': ['c', 'IFCLABEL', undefined] });
     expect(new Ifc5Exporter(store, null, view).export({ onlyKnownProperties: false }).content).toContain('bsi::ifc::v5a::Pset_X::C');
-    expect((await new ParquetExporter(store, undefined, view).exportTable('properties')).byteLength).toBeGreaterThan(0);
+    const parquetRows = tableFromIPC(readParquet(await new ParquetExporter(store, undefined, view).exportTable('properties')).intoIPCStream())
+      .toArray().map(row => row.toJSON()) as Array<{ EntityId: number; PsetName: string; PropName: string; ValueString?: string }>;
+    const wallPsetX = parquetRows.filter(r => r.EntityId === WALL && r.PsetName === 'Pset_X');
+    expect(wallPsetX.map(r => [r.PropName, r.ValueString])).toEqual([['C', 'c']]);
 
     // Detach only ONE of the two Pset_Dup sets by GlobalId: the second remains attached, so renaming onto Pset_Dup still refuses.
     const dupView = new MutablePropertyView(null, 'm');
@@ -788,6 +793,23 @@ describe('an edited property set of a view without a property reader (#14977)', 
       'Pset_X.A': ['a', 'IFCLABEL', undefined],
       'Pset_X.B': ['b', 'IFCIDENTIFIER', undefined],
       'Pset_X.Depth': [120, 'IFCLENGTHMEASURE', 'mm'],
+    });
+
+    // 4e. Detaching the source set by GlobalId after a blind property rename cannot bypass the source-origin check.
+    const blindMoveThenDetach = new MutablePropertyView(null, 'm');
+    blindMoveThenDetach.setProperty(WALL, 'Pset_X', 'B', 'new', PropertyValueType.Label);
+    blindMoveThenDetach.renameProperty([WALL], { psetName: 'Pset_X', propName: 'B' }, { psetName: 'Pset_W', propName: 'B2' });
+    blindMoveThenDetach.deletePropertySet(WALL, 'Pset_X', { globalId: guid(23) });
+    attach(blindMoveThenDetach);
+    expect(() => step(store, blindMoveThenDetach)).toThrow(/rename of "Pset_X\.B".*type and unit/);
+
+    // 4f. Deleting a set blind, recreating it with a replacement property, and renaming that property exports cleanly (authored origin, not file origin).
+    const maskedReplaceRename = new MutablePropertyView(null, 'm');
+    maskedReplaceRename.deletePropertySet(WALL, 'Pset_X');
+    maskedReplaceRename.createPropertySet(WALL, 'Pset_X', [{ name: 'A', value: 'replacement', type: PropertyValueType.Label }]);
+    maskedReplaceRename.renameProperty([WALL], { psetName: 'Pset_X', propName: 'A' }, { psetName: 'Pset_Y', propName: 'B' });
+    expect(await readBack(step(store, maskedReplaceRename), WALL)).toMatchObject({
+      'Pset_Y.B': ['replacement', 'IFCLABEL', undefined],
     });
 
     // 5. Reader-made besidePredefined set restored before attaching the reader is NOT falsely refused.

@@ -113,7 +113,7 @@ export function refuseBlindEdits(
   for (const row of written) {
     if (row.renamedFrom || !row.blindFrom) continue;
     const [srcSet, srcProp] = row.blindFrom;
-    if (ordinary.some(set => set.name === srcSet && set.properties.some(property => property.name === srcProp))) {
+    if (base.some(set => !set.predefined && set.name === srcSet && set.properties.some(property => property.name === srcProp))) {
       refuseRename(`"${srcSet}.${srcProp}"`, 'so the type and unit it has in the file are unknown');
     }
   }

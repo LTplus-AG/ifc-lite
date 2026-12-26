@@ -253,7 +253,10 @@ export class IfcxWriter {
     const useView = mutationView && options.applyMutations !== false;
     const base = useView && properties && mutationView.hasPropertyBase?.() === false
       ? properties.getForEntity(mutationView.resolveBaseEntityId?.(entityId) ?? entityId) : undefined;
-    if (useView && properties) mutationView.refuseBlindEdits?.(entityId, base ?? (() => properties.getForEntity(mutationView.resolveBaseEntityId?.(entityId) ?? entityId)));
+    if (useView) mutationView.refuseBlindEdits?.(
+      entityId,
+      base ?? (() => properties?.getForEntity(mutationView.resolveBaseEntityId?.(entityId) ?? entityId) ?? mutationView.getBasePropertiesForEntity?.(entityId) ?? []),
+    );
     // The mutation view is the effective state; the table is the file's.
     const psets = useView ? mutationView.getForEntity(entityId, base && (() => base)) : properties?.getForEntity(entityId) ?? [];
     for (const pset of psets) {

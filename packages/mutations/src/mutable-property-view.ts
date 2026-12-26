@@ -59,7 +59,7 @@ export class MutablePropertyView extends MutableOverlayState {
   private attributeExtractor: AttributeExtractor | null = null;
   private predefinedSetNames: PredefinedSetLookup | undefined;
   private readonly detaches = new EffectiveDetaches();
-  protected override hasGlobalId(id: number): boolean { return this.createdHasGlobalId(id) ?? Boolean(this.attributeExtractor?.(id, 'GlobalId')); }
+  protected override hasGlobalId(id: number): boolean { return this.createdHasGlobalId(id) ?? Boolean(this.attributeExtractor?.(id, 'GlobalId')); } protected override defaultPredefinedSetNames(id: number): Iterable<string> { return predefinedNames(this.predefinedSetNames?.(this.resolveBaseEntityId(id), id, this)) ?? []; }
 
   constructor(private readonly baseTable: PropertyTable | null, private readonly modelId: string) {
     super();

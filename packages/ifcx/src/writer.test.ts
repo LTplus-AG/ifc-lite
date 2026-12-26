@@ -742,3 +742,29 @@ describe('IfcxWriter effective spatial edges (#5249)', () => {
     assert.deepStrictEqual(live.data[0].children, { element_2: 'ifc:IfcWall.2' });
   });
 });
+
+describe('IfcxWriter blind edits with late reader (#14977)', () => {
+  it('refuses blind renames and empty predefined-set edits even when properties table is omitted', () => {
+    const { entities, strings } = makeEntities([{ expressId: 1, typeEnum: TYPE_WALL }]);
+    const renameView = new MutablePropertyView(null, 'model');
+    renameView.setProperty(1, 'Pset_New', 'A', 'a');
+    renameView.renameProperty([1], { psetName: 'Pset_New' }, { psetName: 'Pset_File' });
+    renameView.setOnDemandExtractor(() => [{
+      name: 'Pset_File', globalId: 'g1',
+      properties: [{ name: 'Existing', value: 'orig', type: PropertyValueType.Label }],
+    }]);
+    assert.throws(
+      () => new IfcxWriter({ entities, strings, mutationView: renameView }).export(),
+      /rename of "Pset_New".*has a set "Pset_File"/,
+    );
+
+    const predefinedView = new MutablePropertyView(null, 'model');
+    predefinedView.setProperty(1, 'Lining', 'LiningDepth', 50, PropertyValueType.Real);
+    predefinedView.setOnDemandExtractor(() => []);
+    predefinedView.setPredefinedSetNames(() => ['Lining']);
+    assert.throws(
+      () => new IfcxWriter({ entities, strings, mutationView: predefinedView }).export(),
+      /edit of "Lining".*predefined property set/,
+    );
+  });
+});

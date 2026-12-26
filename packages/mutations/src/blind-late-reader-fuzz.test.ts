@@ -131,6 +131,7 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
 
   let totalRefused = 0;
   let totalMatched = 0;
+  let totalDiverged = 0;
   const failures: string[] = [];
 
   for (let seq = 0; seq < sequences; seq++) {
@@ -287,7 +288,6 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
       continue;
     }
 
-    totalMatched++;
     const blindCanon = canonical(blind);
     const lining = blindCanon.find(s => s.name === 'Lining');
     const expectedLining = {
@@ -301,17 +301,21 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
       continue;
     }
 
-    if (!refDivergedByRefusal) {
+    if (refDivergedByRefusal) {
+      totalDiverged++;
+    } else {
       const refCanon = canonical(ref);
       if (JSON.stringify(blindCanon) !== JSON.stringify(refCanon)) {
         if (failures.length < 25) {
           failures.push(`[MISMATCH] seq=${seq} trace=${trace.join(' -> ')}\n  blind=${JSON.stringify(blindCanon)}\n  ref  =${JSON.stringify(refCanon)}`);
         }
+      } else {
+        totalMatched++;
       }
     }
   }
 
-  expect(failures, `Found ${failures.length} failures (matched=${totalMatched}, refused=${totalRefused}):\n${failures.join('\n')}`).toEqual([]);
+  expect(failures, `Found ${failures.length} failures (matched=${totalMatched}, refused=${totalRefused}, diverged=${totalDiverged}):\n${failures.join('\n')}`).toEqual([]);
   expect(totalRefused).toBeGreaterThan(50);
   expect(totalMatched).toBeGreaterThan(50);
 }

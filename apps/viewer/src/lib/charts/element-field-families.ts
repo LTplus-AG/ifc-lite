@@ -90,12 +90,12 @@ export function createElementFamilyReader(
     let cached = occurrenceQsets.get(id);
     if (!cached) {
       const base = provider.getQuantitySets(id);
-      // A view built for a server-hydrated store has no quantity extractor and
-      // answers from the overlay alone, so the overlay is merged over the
+      // A view without a quantity extractor (e.g. a standalone view or streamed
+      // store) answers from the overlay alone, so the overlay is merged over the
       // provider's sets (minus the ones it deleted) rather than replacing
       // them: editing Qto_X.A must not make Qto_X.B or Qto_Y vanish
-      // (review find). A view with an extractor already includes the base, and
-      // the merge dedupes by set name.
+      // (review find). A view with an extractor (source-backed and server-parsed
+      // viewer views) already includes the base directly.
       cached = !mutationView ? base
         : mutationView.hasQuantityBase() ? mutationView.getQuantitiesForEntity(id)
           : overlayFirst(mutationView.getQuantitiesForEntity(id), base.filter((set) => !mutationView.isQuantitySetDeleted(id, set.name)));

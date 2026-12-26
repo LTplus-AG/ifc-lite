@@ -80,6 +80,7 @@ impl Execution {
             return fast;
         }
 
+        let unsplit_triangles = result.triangle_count();
         result = exact::prepare::refine_dense_host(result, ctx);
 
         let (wall_min_f32, wall_max_f32) = result.bounds();
@@ -127,7 +128,7 @@ impl Execution {
         // (`subtract_mesh_many` rejects a group whose N-ary arrangement left an
         // unrecovered constraint) — fall through to the per-opening sequential
         // loop below with its full #635 fallback / engulf / redundant-void machinery.
-        let tail = ExactTail::new(result, all_openings);
+        let tail = ExactTail::new(result, unsplit_triangles, all_openings);
         let (result, host_mutated) = tail.run(CutContext {
             execution: self, clipper: &clipper, wall_min, wall_max,
             original_host: &original_host,

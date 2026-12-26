@@ -10,6 +10,8 @@ import { streamTiles } from '../../test/streamed-tiles.js';
 import { OpfsStorageClient } from './opfs-storage-client.js';
 import { isStorageLost, storageFailure } from './opfs-storage-error.js';
 import { createBrowserOpfsHost, reportSteps, signsOfLife } from './opfs-storage-host.js';
+import type { UnboundedManifest } from './opfs-storage-session.js';
+import { SHADOWED_PAGE_BYTES, SHADOWED_RECORD_BYTES, SHADOWED_RECORDS_NAME } from './shadowed-record-file.js';
 
 const worker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
 afterEach(() => {
@@ -90,6 +92,50 @@ describe('storage worker while tiles load (#14653)', () => {
       after.client.dispose();
     }
     assert.ok(hits >= 2 && hits < crashes.length, `${hits} of ${crashes.length} were served`);
+  });
+
+  it('rejects same-size warm masks with damaged ranges or ordering across pages (#14979)', async t => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs);
+    t.after(() => first.client.dispose());
+    await indexStreamed(first.client, 1);
+    first.client.dispose();
+
+    const entries = SHADOWED_PAGE_BYTES / SHADOWED_RECORD_BYTES + 1;
+    const fileSize = entries * 2;
+    const mask = new DataView(new ArrayBuffer(entries * SHADOWED_RECORD_BYTES));
+    for (let i = 0; i < entries; i++) {
+      const end = fileSize - i * 2;
+      mask.setFloat64(i * SHADOWED_RECORD_BYTES, end - 2, true);
+      mask.setFloat64(i * SHADOWED_RECORD_BYTES + 8, end, true);
+    }
+    const manifest = JSON.parse(new TextDecoder().decode(opfs.files.get('manifest.json'))) as UnboundedManifest;
+    opfs.files.set('manifest.json', new TextEncoder().encode(JSON.stringify({
+      ...manifest, fileSize, shadowedRecordBytes: mask.byteLength,
+    })));
+    opfs.files.set(SHADOWED_RECORDS_NAME, new Uint8Array(mask.buffer));
+    const check = async () => {
+      const { client } = tab(opfs);
+      try {
+        return (await client.checkWarm(STREAMED.key, fileSize, STREAMED.lastModified)).hit;
+      } finally {
+        client.dispose();
+      }
+    };
+    assert.equal(await check(), true, 'adjacent ranges at the page boundary do not overlap');
+
+    const nextPage = SHADOWED_PAGE_BYTES;
+    mask.setFloat64(nextPage, 4, true);
+    mask.setFloat64(nextPage + 8, 6, true);
+    assert.equal(await check(), false, 'the second page starts higher than the first page ends');
+
+    mask.setFloat64(nextPage, 0, true);
+    mask.setFloat64(nextPage + 8, 3, true);
+    assert.equal(await check(), false, 'the ranges are descending but overlap across the page boundary');
+
+    mask.setFloat64(nextPage + 8, 2, true);
+    mask.setFloat64(8, fileSize + 1, true);
+    assert.equal(await check(), false, 'the first range extends past the IFC file');
   });
 
   it('leaves no old bytes behind when the tile list gets shorter', async () => {
@@ -263,6 +309,86 @@ describe('storage worker while tiles load (#14653)', () => {
     await assert.rejects(failing.beginCold(STREAMED.key), /no access/);
     assert.equal(await second.client.isInUse(STREAMED.key), false);
     await first.client.beginCold(STREAMED.key);
+  });
+
+  it('keeps a cold scan’s duplicate mask when a second cold open loses the writer lock (#14979)', async t => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs), second = tab(opfs);
+    t.after(() => { first.client.dispose(); second.client.dispose(); });
+    await first.client.beginCold(STREAMED.key);
+    const mask = Uint8Array.of(10, 20);
+    opfs.files.set('shadowed.bin', mask);
+    const refused = await second.client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    assert.equal(storageFailure(refused)?.code, 'unbounded_already_open', String(refused));
+    assert.deepEqual(opfs.files.get('shadowed.bin'), mask);
+  });
+
+  it('keeps ownership until a failed cold open has finished removing sidecars (#14979, #14916)', async t => {
+    const opfs = new MemoryOpfs();
+    const folder = opfs.folder.bind(opfs);
+    let removingMask!: () => void, finishRemoval!: () => void;
+    const started = new Promise<void>(resolve => { removingMask = resolve; });
+    const release = new Promise<void>(resolve => { finishRemoval = resolve; });
+    opfs.folder = owner => {
+      const dir = folder(owner);
+      const remove = dir.removeEntry.bind(dir);
+      return Object.assign(dir, {
+        async removeEntry(name: string) {
+          if (name === 'hlod.bin') throw new Error('cannot remove HLOD');
+          if (name === 'shadowed.bin') { removingMask(); await release; }
+          await remove(name);
+        },
+      });
+    };
+    const first = tab(opfs), second = tab(opfs);
+    t.after(() => { first.client.dispose(); second.client.dispose(); });
+    const opening = assert.rejects(first.client.beginCold(STREAMED.key), /cannot remove HLOD/);
+    try {
+      await Promise.race([started, opening.then(() => assert.fail('open ended before removing its mask'))]);
+      await setImmediate();
+      assert.equal(await second.client.isInUse(STREAMED.key), true, 'the first tab is still removing its mask');
+    } finally {
+      finishRemoval();
+      await opening;
+    }
+    assert.equal(await second.client.isInUse(STREAMED.key), false);
+  });
+
+  it('reports lost storage when another sidecar removal also failed (#14979, #14704)', async t => {
+    const opfs = new MemoryOpfs();
+    const folder = opfs.folder.bind(opfs);
+    opfs.folder = owner => {
+      const dir = folder(owner);
+      const remove = dir.removeEntry.bind(dir);
+      return Object.assign(dir, {
+        async removeEntry(name: string) {
+          if (name === 'hlod.bin') throw new Error('cannot remove HLOD');
+          if (name === 'shadowed.bin') {
+            opfs.dropped = 'normal';
+            throw Object.assign(new Error('storage was dropped'), { name: 'NotReadableError' });
+          }
+          await remove(name);
+        },
+      });
+    };
+    const { client } = tab(opfs);
+    t.after(() => client.dispose());
+    const opening = client.beginCold(STREAMED.key).catch((error: unknown) => error);
+    const result = await Promise.race([opening, settled().then(() => 'no answer')]);
+    assert.ok(isStorageLost(result), String(result));
+  });
+
+  it('invalidates a saved index before clearing its tile segments during a cold open (#14979)', async t => {
+    const opfs = new MemoryOpfs();
+    const first = tab(opfs), restart = tab(opfs), reopenTab = tab(opfs);
+    t.after(() => { restart.client.dispose(); reopenTab.client.dispose(); });
+    await indexStreamed(first.client, 3);
+    await first.client.writeCachedTile(1, tile(1), true);
+    first.client.dispose();
+    opfs.onOpen = name => { if (name === 'tiles_cache_1.bin') throw new Error('cannot open the next segment'); };
+    await assert.rejects(restart.client.beginCold(STREAMED.key), /cannot open the next segment/);
+    opfs.onOpen = undefined;
+    assert.equal((await reopen(reopenTab.client)).hit, false);
   });
 
   for (const dropped of ['normal', 'private'] as const) {

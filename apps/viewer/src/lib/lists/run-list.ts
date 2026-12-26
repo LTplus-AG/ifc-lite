@@ -23,14 +23,15 @@ import { executeList, listConditionMatcher, summariseListRows } from '@ifc-lite/
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { customGroupOfElement, evaluateFilterGroupsFederated, isTypeObjectClass, resolveCapturedEntityScope, type EvaluatorModel } from '@ifc-lite/rules';
 import { mergeResultColumns } from './merge-result-columns.js';
+import type { NamedListSetReads } from './project-unit-quantities.js';
 import { scopeModelPairs, type ListModelTagState } from './model-tag-scope.js';
 
 /** One loaded model as the list engine sees it: its provider, keyed by the store's model id. */
 export interface ModelProviderPair {
   modelId: string;
   provider: ListDataProvider;
-  /** Build set readers scoped to one run, with decoded records shared only for the current element. */
-  providerForRun?: () => ListDataProvider;
+  /** Named set reads scoped to one run, with decoded records shared only for the current element. */
+  setReadsForRun?: (provider: ListDataProvider) => NamedListSetReads | undefined;
   store: IfcDataStore;
   /** Only used by the single-model fallback when the canonical model list is empty. */
   mutationView?: MutablePropertyView;
@@ -41,6 +42,30 @@ export interface RunListOptions {
    * property edits have the same meaning as Search and Lens filters. */
   evaluatorModels?: readonly EvaluatorModel[];
   signal?: AbortSignal;
+}
+
+/**
+ * The provider with one run's named reads in front. Everything else is looked
+ * up on the provider at each call and runs on it: the filter can yield, a
+ * method replaced meanwhile must count, and a host's method may use `this`.
+ */
+function withNamedSetReads(provider: ListDataProvider, reads: NamedListSetReads): ListDataProvider {
+  // An empty target, because a proxy of a frozen provider may not return anything but its own methods.
+  return new Proxy({} as ListDataProvider, {
+    get(_target, key) {
+      if (Object.hasOwn(reads, key)) return Reflect.get(reads, key);
+      const member: unknown = Reflect.get(provider, key);
+      return typeof member === 'function' ? member.bind(provider) : member;
+    },
+  });
+}
+
+/** Only a set condition goes through the named reads: every other one would pay for the proxy at each element. */
+function conditionMatcher(provider: ListDataProvider, reads: NamedListSetReads | undefined): ReturnType<typeof listConditionMatcher> {
+  const plain = listConditionMatcher(provider);
+  if (!reads) return plain;
+  const named = listConditionMatcher(withNamedSetReads(provider, reads));
+  return (expressId, rule) => (rule.source === 'property' || rule.source === 'quantity' ? named : plain)(expressId, rule);
 }
 
 export async function runListFederated(
@@ -72,14 +97,17 @@ export async function runListFederated(
     const needsSetReaders = hasRules || definition.columns.some(column => column.source === 'property' || column.source === 'quantity');
     const matchedByModel = new Map<string, Set<number>>();
     const canonical = new Map(options.evaluatorModels?.map((model) => [model.id, model] as const));
-    const runProviders = scoped.map(pair => (needsSetReaders && !canonical.get(pair.modelId)?.mutationView
-      ? pair.providerForRun?.() ?? pair.provider : pair.provider));
+    const runProviders = scoped.map(pair => pair.provider);
+    const setReads = scoped.map(pair => {
+      const view = canonical.get(pair.modelId)?.mutationView ?? pair.mutationView;
+      return needsSetReaders && view === pair.mutationView ? pair.setReadsForRun?.(pair.provider) : undefined;
+    });
     const models: EvaluatorModel[] = scoped.map(({ modelId, store, mutationView }, i) => ({
       ...canonical.get(modelId), id: modelId, store,
       tagIds: state.modelTagAssignments.get(modelId),
       mutationView: canonical.get(modelId)?.mutationView ?? mutationView,
       // `listCondition` rules read through this model's own Lists provider (#6190).
-      listConditions: listConditionMatcher(runProviders[i]),
+      listConditions: conditionMatcher(runProviders[i], setReads[i]),
     }));
     const definedModelTagIds = new Set(state.modelTags.keys());
     if (hasRules) {
@@ -105,7 +133,7 @@ export async function runListFederated(
       expressIdsByModel: { [modelId]: (candidates.get(modelId) ?? []).filter((id) => !hasRules || matchedByModel.get(modelId)?.has(id)) },
     }, {
       // A `customGrouping` column (#8425) reads the group the rule itself would match.
-      ...runProviders[i], getCustomGroup: (expressId, ref) => customGroupOfElement(models[i], expressId, ref, { definedModelTagIds }) ?? null,
+      ...runProviders[i], ...setReads[i], getCustomGroup: (expressId, ref) => customGroupOfElement(models[i], expressId, ref, { definedModelTagIds }) ?? null,
     }, modelId, captured?.get(modelId)));
     // Include the Rules scan in the user-visible execution time below.
     scanDuration = performance.now() - start;

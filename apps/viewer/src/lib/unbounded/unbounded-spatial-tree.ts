@@ -14,6 +14,7 @@
 import {
   findStoreyByElevation,
   IfcTypeEnum,
+  IfcTypeEnumToString,
   spatialLookups,
   type SpatialHierarchy,
   type SpatialNode,
@@ -45,6 +46,17 @@ export interface UnboundedSpatialNodeRecord {
 export interface UnboundedSpatialTreeData {
   nodes: UnboundedSpatialNodeRecord[];
   truncated?: boolean;
+}
+
+export function spatialMetadata(project: SpatialNode | null | undefined): Map<number, { name: string; type: string }> {
+  const metadata = new Map<number, { name: string; type: string }>();
+  const stack = project ? [project] : [];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    metadata.set(node.expressId >>> 0, { name: node.name, type: IfcTypeEnumToString(node.type) });
+    for (const child of node.children) stack.push(child);
+  }
+  return metadata;
 }
 
 export interface UnboundedSpatialHierarchyFacade extends SpatialHierarchy {

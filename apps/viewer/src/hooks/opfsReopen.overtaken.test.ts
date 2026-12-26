@@ -157,6 +157,31 @@ for (const direction of ['undo', 'redo'] as const) {
   });
 }
 
+for (const [command, expected, act] of [
+  ['undo', 5, () => state().undoModelTranslation()],
+  ['redo', 10, () => { state().redoModelTranslation(); }],
+  ['a move', 15, () => move(5, 'other')],
+  ['a lock', 10, () => state().setModelPositionLocked('other', true)],
+] as const) {
+  it(`#14787 ${command} refuses every waiting command it overtakes, also one that only waits behind another`, async () => {
+    move(5, 'other');
+    move(5, 'other');
+    if (command === 'redo') state().undoModelTranslation();
+    const read = holdReads(MODEL), refusal = refusedAs('moved', t('modelLoad.placementChanged'));
+    // Both set whole places, so a move or a lock overtakes them like undo and redo do.
+    const first = assert.rejects(importing({ [MODEL]: { rotation: QUARTER }, other: { translation: [1, 0, 0] } }), refusal);
+    const second = assert.rejects(importing({ other: { translation: [2, 0, 0] } }), refusal);
+    act();
+    read.release();
+    await Promise.all([first, second]);
+    await pause();
+    assert.deepEqual([at('other')[0], at()[1], isStored()], [expected, 0, true]);
+    if (command !== 'redo') return;
+    state().undoModelTranslation();
+    assert.equal(at('other')[0], 5, 'and the way back is open');
+  });
+}
+
 it('#14787 undo with nothing to undo leaves the waiting turn alone', async () => {
   const read = holdReads(MODEL), turning = turn();
   state().undoModelTranslation();

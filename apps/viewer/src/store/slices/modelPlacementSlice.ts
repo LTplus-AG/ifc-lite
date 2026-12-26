@@ -112,12 +112,13 @@ function commitTurn(
     !equalRotation(placementFor(asked.modelPlacement, id).rotation, placementFor(first, id).rotation));
   let waited = false, frame = '';
   const compute = () => {
+    if (turn.refused) throw placementMovedMeanwhile();
     const state = api.getState();
     if (!waited) { waited = true; frame = placementFrameKey(state); } // asked for the first time: about to wait
     else if (placementFrameKey(state) !== frame || pendingMoveOtherThan(asked.modelPlacement.preview, state)) throw placementMovedMeanwhile();
     return next(state, waited);
   };
-  const overtaken = new AbortController(), turn: WaitingTurn = { ids: new Set(ids), replaces, overtaken };
+  const overtaken = new AbortController(), turn: WaitingTurn = { ids: new Set(ids), replaces, overtaken, refused: false };
   const signal = guard?.signal ? AbortSignal.any([guard.signal, overtaken.signal]) : overtaken.signal;
   const done = withStoredModelsInMemory(api, { modelIds: turn.ids, rewrites: turned, guard: { ...guard, signal }, check: () => { compute(); }, commit: () => {
     const state = api.getState();
@@ -135,10 +136,15 @@ interface WaitingTurn {
   /** It sets the whole place of its models, so it would wipe a move made while it waits. */
   replaces: boolean;
   overtaken: AbortController;
+  /** Overtaken, but perhaps not taken out of the queue yet. */
+  refused: boolean;
 }
 /** Refuse the waiting commands that would undo what the user did since. Call directly before that is carried out. */
 function overtake(waiting: ReadonlySet<WaitingTurn>, by: (turn: WaitingTurn) => boolean): void {
-  for (const turn of [...waiting].filter(by)) turn.overtaken.abort(placementMovedMeanwhile());
+  const turns = [...waiting].filter(by);
+  // All before the first is taken out: that lets the next one in the queue commit at once.
+  for (const turn of turns) turn.refused = true;
+  for (const turn of turns) turn.overtaken.abort(placementMovedMeanwhile());
 }
 /** Those that would wipe a move, or a lock, of one of `ids`. */
 const wipes = (ids: readonly string[]) => (turn: WaitingTurn) => turn.replaces && ids.some((id) => turn.ids.has(id));

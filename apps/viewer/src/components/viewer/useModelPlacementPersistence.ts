@@ -77,8 +77,8 @@ export function useModelPlacementPersistence(): void {
       if (place) written.current.set(id, { place, record });
     }
   }, []);
-  /** Puts models in the places saved for them. */
-  const restore = useCallback((): void => {
+  /** Puts models in the places saved for them. `inCommit`: a failure is thrown, so that the commit it is part of is taken back. */
+  const restore = useCallback((inCommit = false): void => {
     /**
      * A saved heading turns the model's shapes, and a reopened model's are still in its stored copy (#14787). They are
      * read first; until then the model stands as it was opened and its place cannot be changed. Then what is saved for
@@ -101,7 +101,7 @@ export function useModelPlacementPersistence(): void {
       };
       void Promise.resolve(withStoredModelsInMemory(useViewerStore, { modelIds: [id], rewrites: [id], commit: () => {
         if (!replaceWaiting()) return;
-        restore();
+        restore(true);
         const { models, modelPlacement } = useViewerStore.getState();
         const alone = [...models.values()].filter((model) => model.sourceContentHash === hash).length === 1;
         if (lastFrameKey.current === foundIn || !hash || !alone || modelPlacement.placements.has(id)) return;
@@ -115,7 +115,7 @@ export function useModelPlacementPersistence(): void {
         if (replaceWaiting(failed)) automatic.current.set(id, failed);
         if (error instanceof StoredModelChangeRefused && error.reason === 'closed') return;
         console.warn('[Reposition] The shapes of a model with a saved heading were not read:', error);
-        toast.error(error instanceof Error ? error.message : String(error));
+        toast.error(error instanceof StoredModelChangeRefused ? error.message : translate('notices.placement.notRestored'));
       });
     };
     /** The tab was lost the last time this place was being applied: only the user tries it again. */
@@ -163,31 +163,42 @@ export function useModelPlacementPersistence(): void {
         (heldBack ? offered : waiting).push([id, place, placement]);
         loading.current.delete(id); // looked up again when its shapes are there
       }
-      const placements = new Map([...state.modelPlacement.placements, ...restored]);
-      for (const id of revoked) placements.delete(id);
-      for (const [id, placement] of restored) { automatic.current.set(id, placement); written.current.delete(id); }
       const preview = state.modelPlacement.preview;
       // A move begun before starts from the place the model had then: applied, it would wipe the turn and the lock found here.
       const cancelPreview = preview && [...preview.modelIds, preview.source?.modelId, preview.target?.modelId]
         .some((id) => id !== undefined && (revoked.has(id) || restored.has(id)));
-      restoring.current = true;
-      try {
+      // Taken back whole when memory runs out while the shapes are turned, like every other change of a heading.
+      const apply = () => withStoredModelsInMemory(useViewerStore, { modelIds: [], rewrites: [], commit: () => {
+        const placements = new Map([...state.modelPlacement.placements, ...restored]);
+        for (const id of revoked) placements.delete(id);
         // Does not touch `realignedFrameKey` (#4936): the frame identity is
         // recomputed fresh from live `state.models` on every
         // `placementFrameKey` read (`persistence.ts`), never cached here.
         useViewerStore.setState({ modelPlacement: { ...state.modelPlacement,
           placements, preview: cancelPreview ? null : preview,
           revision: state.modelPlacement.revision + 1 }, ...(cancelPreview ? { repositionOpen: false } : {}) });
+      } });
+      restoring.current = true;
+      try { void apply(); } catch (error) {
+        const turned = [...restored].filter(([, { rotation }]) => !isZeroRotation(rotation));
+        if (inCommit || turned.length === 0) throw error;
+        // The models stand as they were opened, and what is saved for them stays saved. The others only move.
+        for (const [id] of turned) restored.set(id, asOpened('failed'));
+        void apply();
+        console.warn('[Reposition] A saved heading was not applied:', error);
+        toast.error(translate('notices.placement.notRestored'));
       } finally { restoring.current = false; }
+      for (const [id, placement] of restored) { automatic.current.set(id, placement); written.current.delete(id); }
       if (identityCompleted) save(useViewerStore.getState());
       for (const [id, place, found] of waiting) turnWhenRead(id, place, found);
       for (const entry of offered) offerTurn(...entry);
     } catch (error) {
+      if (inCommit) throw error;
       console.warn('[Reposition] Placement restore failed:', error);
       toast.error(translate('notices.placement.notRestored'));
     }
   }, [enterFrame, save]);
-  useEffect(restore, [models, anchor, restore]);
+  useEffect(() => restore(), [models, anchor, restore]);
 
   /** Keeps the headings of loading models where they belong. Whether one is to be saved, see `followLoadingPivots`. */
   const follow = useCallback((ended?: string): boolean => {

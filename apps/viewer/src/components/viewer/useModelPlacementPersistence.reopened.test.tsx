@@ -10,7 +10,7 @@
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
-import { after, afterEach, before, beforeEach, it } from 'node:test';
+import { after, afterEach, before, beforeEach, it, mock } from 'node:test';
 import { act } from 'react';
 import { getToasts } from '@/components/ui/toast-store';
 import { cancelActivity, useActivityJournal } from '@/lib/activity/activity-journal';
@@ -114,6 +114,38 @@ it('#14787 a saved move without a heading needs no read', async () => {
 });
 
 const NOTE = 'ifc-lite:placements:turning:same-source';
+
+/** Runs `run` while no copy of the shapes can be had once a heading is set, as when memory runs out in the middle of the turn. */
+async function withoutMemoryToTurn(run: () => Promise<void>): Promise<void> {
+  const copy = globalThis.structuredClone;
+  const failing = mock.method(globalThis, 'structuredClone', (value: unknown) => {
+    if (heading() !== 0) throw new RangeError('Array buffer allocation failed');
+    return copy(value);
+  });
+  try { await run(); } finally { failing.mock.restore(); }
+  assert.ok(failing.mock.calls.some(({ error }) => error instanceof RangeError), 'the turn was tried');
+}
+for (const [how, opening] of [['reopened', reopen], ['first opened', firstOpening]] as const) {
+  it(`#14787 when memory runs out while the saved heading of a ${how} model is applied, neither the model nor its place is turned`, async () => {
+    const turned = await saveHeading();
+    await open(opening);
+    const before = getToasts().length;
+    await withoutMemoryToTurn(async () => {
+      identify();
+      await settled(() => getToasts().length > before || placementFor(state().modelPlacement, MODEL).unread === 'failed');
+    });
+    assert.equal(heading(), 0, 'the place says what is drawn');
+    assert.notDeepEqual(await shapes(), turned);
+    assert.deepEqual([savedHeading(), localStorage.getItem(NOTE)], [QUARTER.angle, null], 'still saved for the next opening');
+    act(() => { state().openReposition([MODEL]); state().previewModelTranslation([5, 0, 0]); state().applyModelTranslation(); });
+    assert.deepEqual(placementFor(state().modelPlacement, MODEL).translation, [5, 0, 0], 'it can be moved');
+    assert.equal(savedHeading(), QUARTER.angle);
+    await open(opening);
+    identify();
+    await settled(() => heading() === QUARTER.angle);
+    assert.deepEqual(await shapes(), turned, 'the next opening applies it');
+  });
+}
 const heldBack = () => getToasts().find(({ message }) => message === t('modelLoad.savedPositionHeldBack', { model: 'house' }));
 /** What is left in the browser when the tab is lost while the saved heading is applied. */
 async function loseTab(): Promise<string> {

@@ -11,6 +11,7 @@ import type { EntityRef, FederatedModel } from '@/store/types';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { isMaterialDefinitionType } from '@/utils/materialDefinitionTypes';
+import { authoredText } from '@/utils/authoredText';
 import type { PropertySet } from './encodingUtils';
 import { effectiveTypeProperties, liveTypeOccurrences } from './effectiveTypeProperties';
 import { effectiveQuantitySets } from './effectiveSets';
@@ -70,9 +71,14 @@ export function useSelectedEntityData({
 
   const overlayAttr = useCallback((index: number): string | null => {
     if (!overlayEntity) return null;
-    const value = overlayEntity.attributes[index];
-    return typeof value === 'string' && value.length > 0 && value !== '$' ? value : null;
-  }, [overlayEntity]);
+    const modelId = normModelId(selectedEntity?.modelId);
+    const positional = modelId ? mutationViews.get(modelId)?.getPositionalMutationsForEntity(overlayEntity.expressId) : undefined;
+    const raw = positional?.has(index) ? positional.get(index) : overlayEntity.attributes[index];
+    const value = authoredText(raw);
+    return typeof value === 'string' && value.length > 0 && (raw !== value || value !== '$') ? value : null;
+    // Recompute when positional mutations bump mutationVersion.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlayEntity, selectedEntity?.modelId, mutationViews, mutationVersion]);
 
   const selectedClass = useMemo(() => {
     if (!selectedEntity) return null;
@@ -149,7 +155,7 @@ export function useSelectedEntityData({
   );
 
   const attributes = useMemo(() => {
-    const base = entityNode ? entityNode.allAttributes() : overlayEntity ? attributesFromOverlayEntity(overlayEntity) : [];
+    const base = overlayEntity ? attributesFromOverlayEntity(overlayEntity) : entityNode ? entityNode.allAttributes() : [];
     const modelId = normModelId(selectedEntity?.modelId);
     return mergeAttributeMutations(base, modelId ? mutationViews.get(modelId) : null, selectedEntity?.expressId, entityNode?.type ?? overlayEntity?.type);
     // Recompute when attribute mutations bump mutationVersion.

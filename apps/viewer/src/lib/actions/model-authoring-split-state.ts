@@ -31,10 +31,7 @@ export function readSplitSnapshot(store: IfcDataStore, editor: StoreEditor, id: 
   if (target.kind === 'slab' && target.chain.footprint.length > 256) throw new Error('Split preview exceeds 256 footprint vertices; no vertices are discarded');
   const storeyId = effectiveStoreyId(store, view, id);
   if (storeyId === undefined) throw new Error('Split requires a live storey');
-  // This existing reader takes the writer's environment; these are all real
-  // current fields. It reads only the effective source placement, not GUIDs.
-  const placement = readSplitPlacement({ dataStore: store, view, editor, storeyExpressId: storeyId,
-    lengthUnitScale: scale, newGlobalId: store.entities.getGlobalId(id), name: store.entities.getName(id) }, id);
+  const placement = readSplitPlacement({ dataStore: store, view, editor }, id);
   const factor = units === 'mm' ? 1000 : 1;
   const chain = Object.fromEntries(Object.entries(target.chain).map(([key, value]) => [key,
     LENGTH_FIELDS.has(key) ? scaled(value, factor) : key === 'profile' && record(value)

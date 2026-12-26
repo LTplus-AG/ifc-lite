@@ -32,6 +32,7 @@ export function effectiveListEntitySets(store: IfcDataStore, view: MutableProper
 }
 
 function textValue(value: unknown): string {
+  if (value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string') return value.literal;
   if (typeof value === 'string') {
     if (value === '$' || value === '*') return '';
     const trimmed = value.trim();

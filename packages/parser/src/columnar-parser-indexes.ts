@@ -15,6 +15,7 @@ import {
     QuantityType,
 } from '@ifc-lite/data';
 import { getAllConcreteRelationshipTypes } from './relationship-schema-slots.js';
+export { SKIP_DISPLAY_ATTRS } from './attribute-helpers.js';
 
 /**
  * Entity-by-ID lookup interface. Supports both Map<number, EntityRef> (legacy)
@@ -232,7 +233,8 @@ export function getHierarchyRelTypes(): ReadonlySet<string> {
 }
 
 // Attributes to skip in extractAllEntityAttributes (shown elsewhere or non-displayable)
-export const SKIP_DISPLAY_ATTRS = new Set(['GlobalId', 'OwnerHistory', 'ObjectPlacement', 'Representation', 'HasPropertySets', 'RepresentationMaps']);
+// Non-display attribute names live in `attribute-helpers.ts` (re-exported above) so
+// core/properties chunks can read `SKIP_DISPLAY_ATTRS` without pulling `parser-lazy`.
 
 // Property-related entity types for on-demand extraction
 export const PROPERTY_ENTITY_TYPES = new Set([

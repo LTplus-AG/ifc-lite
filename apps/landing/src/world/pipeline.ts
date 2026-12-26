@@ -252,6 +252,12 @@ export class Pipeline {
     this.present(moment);
   }
 
+  /** Whether the last picture has this still in it. */
+  holds(still: Texture): boolean {
+    const { plateA, plateB } = this.finishQuad.uniforms;
+    return plateA.value === still || plateB.value === still;
+  }
+
   /** Only what lies over the last full picture is drawn anew; everything under it is still there. */
   refresh(moment: Moment): void {
     this.present(moment);

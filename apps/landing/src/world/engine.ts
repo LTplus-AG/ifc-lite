@@ -165,16 +165,16 @@ export class Engine implements World {
     const dt = Math.min(this.gap > 120 ? 0.4 : 0.05, gap / 1000);
     const moved = this.move(now, dt);
     const { streamer, plates } = this.parts;
-    const p = this.position;
-    const goal = this.flight?.goal ?? null;
+    const [p, goal] = [this.position, this.flight?.goal ?? null];
     streamer.update(this.still ? Math.round(p) : p, this.follow.heading, goal);
     plates.aspect = this.size.width / this.size.height;
-    plates.plan(p, streamer, this.flight ? 0 : this.still ? 1 : this.settle);
+    plates.plan(p, streamer, this.flight ? 0 : this.still ? 1 : this.settle, goal);
     // Time runs on through the short wait before settling, so the water has to run on with it, or it would jump.
     const draw = moved || this.wanted || (!this.still && this.waiting(now, plates));
     this.wanted = false;
     if (draw) {
       this.draw(p, dt);
+      plates.tidy();
       // While new shaders are built the pace says nothing about how much this card can draw.
       if (moved && !isBusy(this.renderer, performance.now()) && this.governor.frame(gap, now)) this.invalidate();
     } else if ((this.parts.pipeline.life.due(performance.now()) ?? Infinity) <= 4) {

@@ -63,6 +63,11 @@ export class Streamer {
     return Boolean(slot?.ready && !slot.standIn);
   }
 
+  /** True once a level has all the files its picture is made of. What it waits for after that is the graphics card. */
+  hasFiles(k: number): boolean {
+    return Boolean(this.slots.get(wrap(k))?.layer);
+  }
+
   /** True when the level could not be loaded. It is tried again when the visitor comes by the next time. */
   isLost(k: number): boolean {
     return this.lost.has(wrap(k));

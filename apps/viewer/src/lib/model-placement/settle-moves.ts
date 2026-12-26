@@ -32,18 +32,20 @@ export function settleQueuedMoves(modelId: string): void {
   const deltas = new Map([...moves].filter(([id]) => !released.has(id)).map(([id, { delta }]) => [id, delta]));
   const scene = renderer?.getScene();
   let redraw = false;
+  // Everything that takes memory comes first: a move is added to what stands there, so one made in part could not be made
+  // again, and the stored copy would be told of a move that did not happen.
+  for (const mesh of own) if (deltas.has(mesh.expressId)) {
+    materializeCompactMesh(mesh); // its records describe the place before
+    settled.preserveMeshBuffers(mesh, false);
+  }
   // `moveShapes` tells the copy in browser storage of it (#14895).
   moveShapes(scene ?? {}, deltas, (mesh) => settled.preserveMeshBuffers(mesh, false), (beforeWrite) => {
     // Written here and not through the scene, whose batches are uploaded again
     // anyway; while a device is being recovered it must not be given work.
-    // Everything that takes memory comes first: a move is added to what stands there, so one made in part could not be made again.
-    for (const mesh of own) if (deltas.has(mesh.expressId)) {
-      materializeCompactMesh(mesh); // its records describe the place before
-      beforeWrite(mesh);
-    }
     for (const mesh of own) {
       const delta = deltas.get(mesh.expressId);
       if (!delta) continue;
+      beforeWrite(mesh);
       for (let i = 0; i < mesh.positions.length; i++) mesh.positions[i] += delta[i % 3];
       done.add(mesh.expressId);
       redraw = true;

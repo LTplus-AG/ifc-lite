@@ -46,14 +46,18 @@ function dropOrphanedSuppressedBounds(scene: SceneEntityLayer): void {
  * rebuild threw "Unable to resolve a topology-safe GPU frame". The stream's topology verdicts
  * were taken against the old placement too.
  */
-function moveBucketFrames(scene: SceneEntityLayer, modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): void {
+function stageBucketFrames(scene: SceneEntityLayer, modelIndex: number, from: readonly [number, number, number], to: readonly [number, number, number]): () => void {
   const delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]] as const;
+  const moved: { bucket: { frameOrigin?: [number, number, number] }; frame: [number, number, number] }[] = [];
   for (const bucket of scene.buckets.values()) {
     if (!bucket.frameOrigin || bucketModelIndex(bucket.key) !== modelIndex) continue;
     const [x, y, z] = bucket.frameOrigin;
-    bucket.frameOrigin = [x + delta[0], y + delta[1], z + delta[2]];
+    moved.push({ bucket, frame: [x + delta[0], y + delta[1], z + delta[2]] });
   }
-  scene.streamWork.forgetVerdicts();
+  return () => {
+    for (const { bucket, frame } of moved) bucket.frameOrigin = frame;
+    scene.streamWork.forgetVerdicts();
+  };
 }
 
 /** Apply an absolute workspace translation for `modelIndex` (#4226). */
@@ -64,13 +68,10 @@ export function setModelTranslationIn(scene: SceneEntityLayer, bridge: SceneEnti
     scene.compact?.demote({ modelIndex }); // pages cannot follow this: the model draws from buckets first
     scene.keyedInstancing.seal(scene, modelIndex); // placement sizes records from instanceData
   }
-  const previous = scene.modelTranslations.unfinishedMove(modelIndex) ?? scene.modelTranslations.get(modelIndex);
-  const changed = translateSceneModel(translationScope(scene, bridge), modelIndex, translation);
-  if (changed) {
-    moveBucketFrames(scene, modelIndex, previous, translation);
-    bridge.gpuBatches(scene).translateModelBounds(modelIndex, previous, translation);
-  }
-  scene.modelTranslations.endMove(modelIndex);
+  const changed = translateSceneModel(translationScope(scene, bridge), modelIndex, translation, (from, to) => {
+    const frames = stageBucketFrames(scene, modelIndex, from, to), boxes = bridge.gpuBatches(scene).stageModelBounds(modelIndex, from, to);
+    return () => { frames(); boxes(); };
+  });
   dropOrphanedSuppressedBounds(scene);
   if (changed) scene.bumpPickGeometryRevision();
   return changed;

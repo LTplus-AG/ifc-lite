@@ -10,6 +10,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { getViewerStoreApi, settledStoreOf, useViewerStore, type FederatedModel } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { cleanup, render } from '@/test/render';
+import { subscribeShapeMoves } from '@/lib/geometry-backing/shape-moves';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { reconcileModelRotations } from '@/components/viewer/useModelRotationSync';
 import { usePlacementMutationDrain } from '@/components/viewer/usePlacementMutationDrain';
@@ -86,7 +87,7 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
       const before = inModel();
       moveElementMesh(state(), 'ifc', 1, [10, 0, 0]);
       const full = t.mock.method(settledStoreOf(getViewerStoreApi()), 'preserveMeshBuffers', (mesh: MeshData) => {
-        if (mesh === second) throw new RangeError('Array buffer allocation failed');
+        if (mesh.positions === second.positions) throw new RangeError('Array buffer allocation failed');
       });
       assert.throws(apply, RangeError);
       cleanup();
@@ -96,6 +97,43 @@ describe('a queued move of an element whose model is about to be rebuilt (#14907
       apply();
       assert.deepEqual(inModel(), before.map((v, i) => (i % 3 === 0 ? v + 10 : v)));
       assert.equal(state().pendingElementMoves?.size ?? 0, 0);
+    });
+  }
+
+  it('#14787 the stored copy is told of a repeated shape\'s move once, also after memory ran out before it was made', (t) => {
+    const told: unknown[] = [];
+    t.after(subscribeShapeMoves({ instancesMoved: (moves) => told.push([...moves]), rewritten() {}, instancesLifted() {}, instancesRemoved() {}, movesOf: () => undefined }));
+    t.mock.method(scene, 'isInstancedEntity', (id: number) => id === 2);
+    t.mock.method(scene, 'translateInstancedEntity', (id: number) => id === 2);
+    for (const id of [1, 2]) state().setPendingMeshTranslations(new Map([[id, [10, 0, 0]]]), { modelId: 'ifc', move: [10, 0, 0] });
+    const full = t.mock.method(settledStoreOf(getViewerStoreApi()), 'preserveMeshBuffers', () => { throw new RangeError('Array buffer allocation failed'); });
+    assert.throws(() => settleQueuedMoves('ifc'), RangeError);
+    assert.deepEqual(told, []);
+    full.mock.restore();
+    settleQueuedMoves('ifc');
+    assert.deepEqual(told, [[[2, [10, 0, 0]]]]);
+  });
+
+  for (const kind of ['a move', 'a turn'] as const) {
+    it(`#14787 ${kind} of two elements the scene does not hold is made once and whole after memory ran out while the second was decoded`, () => {
+      const { meshes } = state().models.get('ifc')!.geometryResult!;
+      const other = { ...meshes[0], expressId: 2, positions: meshes[0].positions.slice(), normals: meshes[0].normals.slice() };
+      meshes.push(other);
+      useViewerStore.setState({ models: new Map([...state().models].map(([id, model]) => [id, { ...model, visible: false }])) });
+      scene = new Scene();
+      const before = inModel(), { positions } = other;
+      Object.defineProperty(other, 'positions', { configurable: true, enumerable: true, get() { throw new RangeError('Array buffer allocation failed'); } });
+      const apply = kind === 'a move'
+        ? () => { render(<Drain pending={state().pendingMeshTranslations!} />); }
+        : () => { render(<TurnDrain pending={state().pendingMeshRotations!} />); };
+      if (kind === 'a move') state().setPendingMeshTranslations(new Map([1, 2].map((id) => [id, [10, 0, 0]])));
+      else state().setPendingMeshRotations(new Map([1, 2].map((id) => [id, { angle: Math.PI, pivot: [0, 0, 0] }])));
+      assert.throws(apply, RangeError);
+      cleanup();
+      Object.defineProperty(other, 'positions', { configurable: true, enumerable: true, writable: true, value: positions });
+      assert.deepEqual(inModel(), before, 'nothing has moved');
+      apply();
+      inModel().forEach((v, i) => assert.ok(Math.abs(v - (kind === 'a move' ? before[i] + (i % 3 === 0 ? 10 : 0) : i % 3 === 1 ? before[i] : -before[i])) < 1e-5, `${inModel()}`));
     });
   }
 

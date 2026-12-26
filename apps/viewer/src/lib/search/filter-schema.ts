@@ -17,19 +17,18 @@
  * properties" expander rather than on every modal open).
  */
 
-import {
-  extractClassificationsOnDemand,
-  extractAllMaterialsOnDemand,
-  type IfcDataStore,
-} from '@ifc-lite/parser';
+import { extractClassificationsOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { isTypeObjectClass } from '@ifc-lite/rules';
 import { hasClassificationEdits } from '@/components/viewer/properties/effective-classification-systems';
+import { canonicalEffectiveType, cappedKeys, effectiveCandidateIds, effectiveStoreyOption } from './filter-schema-effective.js';
 import {
-  propertyCandidates, materialMatchCandidates, ownPropertySetsFor, ownTypeObjectPropertySetsFor,
-  ownTypeObjectQuantitySetsFor, quantitySetsFor, attributesFor, mutatedAttributeValue, isTypeObjectClass,
-} from '@ifc-lite/rules';
-import { resolveEntityPredefinedType } from '@ifc-lite/rules';
-import { canonicalEffectiveType, effectiveCandidateIds, effectiveStoreyOption } from './filter-schema-effective.js';
+  addClassifications, addMaterials, addPredefinedType, eachPropertyValue, finalizePsetQto,
+  propertySetNames, quantitySetNames, sortStrings, MAX_VALUES_PER_KEY, NAME_SAMPLE_CAP, VALUE_SAMPLE_CAP,
+} from './filter-schema-reads.js';
+import { recountNames, recountValues } from './filter-schema-counts.js';
+
+export { propValueKey } from './filter-schema-reads.js';
 
 export interface FilterSchema {
   /** [storeyName, elevationMeters | null] sorted by name. */
@@ -57,11 +56,6 @@ export interface FilterValueSchema {
   predefinedTypes: string[];
   /** `propValueKey(set, prop)` → distinct stringified values. */
   propertyValues: Map<string, string[]>;
-}
-
-/** Stable key for a (pset, property) pair in `FilterValueSchema.propertyValues`. */
-export function propValueKey(setName: string, propertyName: string): string {
-  return `${setName}\u0000${propertyName}`;
 }
 
 export interface PsetQtoSchema {
@@ -136,31 +130,20 @@ export function discoverPropertyAndQuantitySchema(
   const psetMap = new Map<string, Set<string>>();
   const qtoMap = new Map<string, Map<string, string>>();
 
-  const entityType = (entityId: number): string =>
-    view?.getEntityTypeMutation(entityId)?.newType
-    ?? view?.getNewEntity(entityId)?.type
-    ?? store.entities.getTypeName(entityId);
-
   const addPsets = (entityId: number, allowTypeObject = false) => {
-    const isType = isTypeObjectClass(entityType(entityId));
-    if (isType && !allowTypeObject) return;
-    const sets = isType
-      ? ownTypeObjectPropertySetsFor(store, entityId, view ?? undefined)
-      : ownPropertySetsFor(store, entityId, view ?? undefined);
-    for (const set of sets) {
+    for (const set of propertySetNames(store, entityId, view, allowTypeObject)) {
       let bucket = psetMap.get(set.name);
       if (!bucket) { bucket = new Set(); psetMap.set(set.name, bucket); }
-      for (const p of set.properties) bucket.add(p.name);
+      for (const p of set.members) bucket.add(p.name);
     }
   };
   const addQtos = (entityId: number, allowTypeObject = false) => {
-    const isType = isTypeObjectClass(entityType(entityId));
-    if (isType && !allowTypeObject) return;
-    const sets = isType ? ownTypeObjectQuantitySetsFor(store, entityId, view ?? undefined) : quantitySetsFor(store, entityId, view ?? undefined);
-    for (const set of sets) {
+    for (const set of quantitySetNames(store, entityId, view, allowTypeObject)) {
       let bucket = qtoMap.get(set.name);
       if (!bucket) { bucket = new Map(); qtoMap.set(set.name, bucket); }
-      for (const q of set.quantities) if (!bucket.has(q.name)) bucket.set(q.name, '');
+      // Unit isn't carried in the on-demand quantity row today - emit "" so the
+      // schema shape matches `filter.rs::FilterSchema`.
+      for (const q of set.members) if (!bucket.has(q.name)) bucket.set(q.name, '');
     }
   };
 
@@ -176,15 +159,19 @@ export function discoverPropertyAndQuantitySchema(
     return finalizePsetQto(psetMap, qtoMap);
   }
 
+  // After an edit that only its own element can show, read that element alone (#15259).
+  const recounted = view && recountNames(store, view);
+  if (recounted) return recounted;
+
   // Properties — iterate the on-demand map's element keys (already
   // narrowed to entities that declare any pset). For each, extract
   // names only; values are intentionally not collected here.
   if (store.onDemandPropertyMap) {
-    for (const entityId of effectiveCandidateIds(store, view, store.onDemandPropertyMap.keys(), 100_000)) addPsets(entityId);
+    for (const entityId of effectiveCandidateIds(store, view, store.onDemandPropertyMap.keys(), NAME_SAMPLE_CAP)) addPsets(entityId);
   }
 
   if (store.onDemandQuantityMap) {
-    for (const entityId of effectiveCandidateIds(store, view, store.onDemandQuantityMap.keys(), 100_000)) addQtos(entityId);
+    for (const entityId of effectiveCandidateIds(store, view, store.onDemandQuantityMap.keys(), NAME_SAMPLE_CAP)) addQtos(entityId);
   }
 
   // Fallback for stores without on-demand maps (e.g. server-loaded models):
@@ -195,7 +182,7 @@ export function discoverPropertyAndQuantitySchema(
     for (const { expressId } of iterateEffectiveEntityIds(store, view)) {
       if (!store.onDemandPropertyMap && store.properties) addPsets(expressId);
       if (!store.onDemandQuantityMap && store.quantities) addQtos(expressId);
-      if (++seen >= 100_000) break;
+      if (++seen >= NAME_SAMPLE_CAP) break;
     }
   }
 
@@ -249,35 +236,7 @@ function collectTypeScopedIds(
   return out;
 }
 
-/** Sort the accumulated pset/qto maps into the stable schema shape. */
-function finalizePsetQto(
-  psetMap: ReadonlyMap<string, Set<string>>,
-  qtoMap: ReadonlyMap<string, Map<string, string>>,
-): PsetQtoSchema {
-  const psets: Array<[string, string[]]> = Array.from(psetMap, ([set, props]) => [
-    set,
-    Array.from(props).sort(),
-  ]);
-  psets.sort((a, b) => a[0].localeCompare(b[0]));
-
-  const qtos: Array<[string, Array<[string, string]>]> = Array.from(qtoMap, ([set, qtys]) => [
-    set,
-    Array.from(qtys, ([name, unit]) => [name, unit] as [string, string]).sort((a, b) =>
-      a[0].localeCompare(b[0]),
-    ),
-  ]);
-  qtos.sort((a, b) => a[0].localeCompare(b[0]));
-
-  return { psets, qtos };
-}
-
 // ── Value discovery (material / classification / property values) ─────────────
-
-/** Entities scanned per dimension. Bounded so the pass stays cheap on huge
- *  models — value suggestions don't need to be exhaustive to be useful. */
-const VALUE_SAMPLE_CAP = 5000;
-/** Distinct values kept per property key / dimension. */
-const MAX_VALUES_PER_KEY = 200;
 
 /**
  * Expensive pass — samples entities that actually carry materials /
@@ -289,68 +248,31 @@ export function discoverFilterValues(
   store: IfcDataStore,
   view?: MutablePropertyView | null,
 ): FilterValueSchema {
+  const recounted = view && recountValues(store, view);
+  if (recounted) return recounted;
+
   const materials = new Set<string>();
   const systems = new Set<string>();
   const classifications = new Set<string>();
   const predefinedTypes = new Set<string>();
   const propertyValues = new Map<string, Set<string>>();
 
-  // Same candidate set the `material=` selector matcher uses (`matNamesFor`
-  // in filter-evaluate.ts): every association (extractAllMaterialsOnDemand),
-  // not just the primary one, each expanded to Name + Category
-  // (materialMatchCandidates) — so a value this dropdown offers is always
-  // one the matcher actually matches, and vice versa. An entity whose
-  // second IfcRelAssociatesMaterial carries the value would otherwise be
-  // invisible here even though `material=` already matched it (#4780 gap,
-  // one level deeper).
-  for (const id of cappedKeys(store.onDemandMaterialMap, store, view, VALUE_SAMPLE_CAP)) {
-    for (const info of extractAllMaterialsOnDemand(store, id)) {
-      for (const name of materialMatchCandidates(info)) {
-        materials.add(name);
-      }
-    }
-  }
+  for (const id of cappedKeys(store.onDemandMaterialMap, store, view, VALUE_SAMPLE_CAP)) addMaterials(store, id, materials);
 
   // PredefinedType has no on-demand map, so stride the entity column. Each read
   // re-parses the entity's attributes (bounded by VALUE_SAMPLE_CAP). (#1462)
-  for (const id of cappedKeys(undefined, store, view, VALUE_SAMPLE_CAP)) {
-    const authored = view?.getNewEntity(id)
-      ? attributesFor(store, id, view).find((a) => a.name === 'PredefinedType')?.value
-      : mutatedAttributeValue(view ?? undefined, id, 'PredefinedType');
-    const pt = typeof authored === 'string' ? authored : resolveEntityPredefinedType(store, id);
-    // USERDEFINED/NOTDEFINED carry no discriminating value - skip the noise.
-    if (pt && pt !== 'USERDEFINED' && pt !== 'NOTDEFINED') predefinedTypes.add(pt);
-  }
+  for (const id of cappedKeys(undefined, store, view, VALUE_SAMPLE_CAP)) addPredefinedType(store, id, view, predefinedTypes);
 
-  for (const id of classificationSampleIds(store, view)) {
-    for (const ref of extractClassificationsOnDemand(store, id, view ?? undefined)) {
-      if (ref.system) systems.add(ref.system);
-      if (ref.identification) classifications.add(ref.identification);
-      if (ref.name) classifications.add(ref.name);
-    }
-  }
+  for (const id of classificationSampleIds(store, view)) addClassifications(store, id, view, systems, classifications);
 
   for (const id of cappedKeys(store.onDemandPropertyMap, store, view, VALUE_SAMPLE_CAP)) {
-    const typeName = view?.getEntityTypeMutation(id)?.newType
-      ?? view?.getNewEntity(id)?.type
-      ?? store.entities.getTypeName(id);
-    if (isTypeObjectClass(typeName)) continue;
-    for (const set of ownPropertySetsFor(store, id, view ?? undefined)) {
-      for (const p of set.properties) {
-        // Suggest what a rule compares: each list / table member (#5475).
-        for (const candidate of propertyCandidates(p)) {
-          const v = candidate.trim();
-          if (!v) continue;
-          const key = propValueKey(set.name, p.name);
-          let bucket = propertyValues.get(key);
-          if (!bucket) { bucket = new Set(); propertyValues.set(key, bucket); }
-          if (bucket.size < MAX_VALUES_PER_KEY) bucket.add(v);
-        }
-      }
-    }
+    eachPropertyValue(store, id, view, (key, value) => {
+      let bucket = propertyValues.get(key);
+      if (!bucket) { bucket = new Set(); propertyValues.set(key, bucket); }
+      if (bucket.size < MAX_VALUES_PER_KEY) bucket.add(value);
+    });
   }
 
-  const sortStrings = (s: Set<string>) => Array.from(s).sort((a, b) => a.localeCompare(b));
   return {
     materials: sortStrings(materials),
     classificationSystems: sortStrings(systems),
@@ -372,7 +294,7 @@ export function discoverClassificationSystems(store: IfcDataStore, view?: Mutabl
       if (ref.system) systems.add(ref.system);
     }
   }
-  return Array.from(systems).sort((a, b) => a.localeCompare(b));
+  return sortStrings(systems);
 }
 
 /** Source map keys omit recipients newly classified by an edited/created
@@ -380,18 +302,4 @@ export function discoverClassificationSystems(store: IfcDataStore, view?: Mutabl
 function classificationSampleIds(store: IfcDataStore, view: MutablePropertyView | null | undefined): number[] {
   const domain = hasClassificationEdits(store, view) ? undefined : store.onDemandClassificationMap;
   return cappedKeys(domain, store, view, VALUE_SAMPLE_CAP);
-}
-
-/**
- * Up to `cap` live entity ids to sample. Prefers the supplied on-demand map
- * keys, then spreads the sample over the effective model when that map is
- * absent. Creations remain candidates in either case.
- */
-function cappedKeys(
-  map: ReadonlyMap<number, unknown> | undefined,
-  store: IfcDataStore,
-  view: MutablePropertyView | null | undefined,
-  cap: number,
-): number[] {
-  return effectiveCandidateIds(store, view, map && map.size > 0 ? map.keys() : undefined, cap);
 }

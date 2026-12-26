@@ -3,16 +3,21 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 import { createCollabDoc } from '../src/doc/schema.js';
 import { createEntity } from '../src/doc/entity.js';
 import { snapshotToIfcx } from '../src/snapshot/to-ifcx.js';
 import {
+  PLACEMENT_MOVE_FRAME_META,
   USD_XFORMOP,
+  clearPlacementMoveFrame,
+  getEntityPlacement,
+  getPlacementMoveFrame,
+  getPlacementPoint,
   matrixToPlacement,
   placementToMatrix,
   setEntityPlacement,
-  getEntityPlacement,
-  getPlacementPoint,
+  setPlacementMoveFrame,
   setPlacementPoint,
   type LocalPlacement,
 } from '../src/doc/placement.js';
@@ -130,5 +135,94 @@ describe('placement on the Y.Doc', () => {
     setPlacementPoint(doc, '/missing', [1, 1, 1]);
     expect(updates).toBe(0);
     expect(JSON.stringify(snapshotToIfcx(doc))).not.toContain('placementPoint');
+  });
+
+  it('tracks placementMoveFrame, never writes it to IFCX, preserves across Yjs reload, and detects ABA / copy / split writes (#14913)', () => {
+    const doc = createCollabDoc();
+    createEntity(doc, '/win-1', { ifcClass: 'IfcWindow' });
+    expect(getPlacementMoveFrame(doc, '/win-1')).toBeNull();
+    expect(setPlacementMoveFrame(doc, '/win-1', 0)).toBe(false);
+
+    // 1. Round-trip at national coordinates (exact ===) and never emitted to IFCX.
+    doc.transact(() => {
+      setEntityPlacement(doc, '/win-1', { location: [2_600_001, 1_200_000, 0] });
+      expect(setPlacementMoveFrame(doc, '/win-1', Math.PI / 4)).toBe(true);
+    });
+    const frame = getPlacementMoveFrame(doc, '/win-1');
+    expect(frame).not.toBeNull();
+    expect(frame!.location).toEqual([2_600_001, 1_200_000, 0]);
+    expect(frame!.carrierYaw).toBe(Math.PI / 4);
+    expect(JSON.stringify(snapshotToIfcx(doc))).not.toContain(PLACEMENT_MOVE_FRAME_META);
+
+    // 2. Saved and reloaded via Yjs update keeps the valid note verbatim.
+    const reloaded = createCollabDoc();
+    Y.applyUpdate(reloaded, Y.encodeStateAsUpdate(doc));
+    expect(getPlacementMoveFrame(reloaded, '/win-1')).toEqual(frame);
+
+    // 3. Rebuilt / copied into a fresh Y.Doc changes item [client, clock] -> note counts as absent.
+    const copied = createCollabDoc();
+    createEntity(copied, '/win-1', { ifcClass: 'IfcWindow' });
+    setEntityPlacement(copied, '/win-1', { location: [2_600_001, 1_200_000, 0] });
+    const copiedMeta = (copied.getMap('entities').get('/win-1') as Y.Map<unknown>).get('meta') as Y.Map<unknown>;
+    copiedMeta.set(PLACEMENT_MOVE_FRAME_META, { ...frame });
+    expect(getPlacementMoveFrame(copied, '/win-1')).toBeNull();
+
+    // 4. Plain move in a new viewer refreshes cleanly; clearing removes it cleanly.
+    doc.transact(() => {
+      setEntityPlacement(doc, '/win-1', { location: [2_600_002, 1_200_000, 0] });
+      expect(setPlacementMoveFrame(doc, '/win-1', Math.PI / 2)).toBe(true);
+    });
+    expect(getPlacementMoveFrame(doc, '/win-1')?.carrierYaw).toBe(Math.PI / 2);
+
+    // 5. Old viewer ABA overwrite: moves away then back to the EXACT noted location without updating meta -> invalidated.
+    setEntityPlacement(doc, '/win-1', { location: [2_600_009, 1_200_000, 0] });
+    setEntityPlacement(doc, '/win-1', { location: [2_600_002, 1_200_000, 0] });
+    expect(getPlacementMoveFrame(doc, '/win-1')).toBeNull();
+
+    // Re-stamp and clear.
+    setPlacementMoveFrame(doc, '/win-1', 0);
+    expect(getPlacementMoveFrame(doc, '/win-1')).not.toBeNull();
+    clearPlacementMoveFrame(doc, '/win-1');
+    expect(getPlacementMoveFrame(doc, '/win-1')).toBeNull();
+  });
+
+  it('concurrent moves from two peers always yield matching note+location or null (#14913)', () => {
+    for (const oldPeerB of [false, true]) {
+      const base = createCollabDoc();
+      createEntity(base, '/win-c', { ifcClass: 'IfcWindow' });
+      const seed = Y.encodeStateAsUpdate(base);
+      const docA = createCollabDoc();
+      const docB = createCollabDoc();
+      Y.applyUpdate(docA, seed);
+      Y.applyUpdate(docB, seed);
+
+      docA.transact(() => {
+        setEntityPlacement(docA, '/win-c', { location: [1, 0, 0] });
+        setPlacementMoveFrame(docA, '/win-c', 0);
+      });
+      docB.transact(() => {
+        setEntityPlacement(docB, '/win-c', { location: [0, 3, 0] });
+        if (!oldPeerB) setPlacementMoveFrame(docB, '/win-c', Math.PI / 2);
+      });
+
+      const updA = Y.encodeStateAsUpdate(docA);
+      const updB = Y.encodeStateAsUpdate(docB);
+      Y.applyUpdate(docA, updB);
+      Y.applyUpdate(docB, updA);
+
+      for (const merged of [docA, docB]) {
+        const loc = getEntityPlacement(merged, '/win-c')!.location;
+        const mf = getPlacementMoveFrame(merged, '/win-c');
+        if (loc[0] === 1 && loc[1] === 0) {
+          // Peer A won usd::xformop: either note matches A (yaw=0) or is null (never B's yaw).
+          expect(mf === null || mf.carrierYaw === 0).toBe(true);
+        } else {
+          // Peer B won usd::xformop: if B was old, note MUST be null; if B was new, note matches B (yaw=pi/2) or null.
+          expect(loc).toEqual([0, 3, 0]);
+          if (oldPeerB) expect(mf).toBeNull();
+          else expect(mf === null || mf.carrierYaw === Math.PI / 2).toBe(true);
+        }
+      }
+    }
   });
 });

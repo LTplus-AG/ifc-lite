@@ -12,7 +12,7 @@
  */
 
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
-import type { LocalPlacement } from '@ifc-lite/collab';
+import type { LocalPlacement, PlacementMoveFrame } from '@ifc-lite/collab';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store/index.js';
 import { getOrCreateStoreEditor, writeView } from '@/store/slices/mutationSlice.editor.js';
@@ -22,6 +22,7 @@ import { pointToNative } from '@/lib/length-unit-scale.js';
 import { asDirectionRatios, asExpressIdRef, readPlacementAttributes, resolvePlacementChain } from '@/lib/placement-core.js';
 import { resolveRotationState, rotateProductYaw } from '@/lib/placement-rotate.js';
 import '@/lib/placement-edit.boot';
+import { rotateYupXZ } from './placement-move-frame.js';
 import { placementChange, yawOf } from './placement-sweep.js';
 import type { RoomSymbolicSource } from './room-symbolic-source.js';
 import { noteOrigin } from './sent-edits.js';
@@ -49,7 +50,7 @@ function elementsAt(store: IfcDataStore, placementId: number): number {
 
 /** Whether edits of this model end up in an IFC file of its own. A model rebuilt from a room, or an IFCX file, has none. */
 export function hasOwnFile(store: IfcDataStore): boolean {
-  return store.sourceKind !== 'tabular' && store.source.length > 0;
+  return store.sourceKind !== 'tabular' && (store.source?.length ?? 0) > 0;
 }
 
 /** How the element's own axes lie in its model (Y-up), as columns. They are its parent placement's. */
@@ -116,22 +117,31 @@ export function placementIntoFile(
   finally { noteOrigin(view, view.getMutations(before).map(({ id }) => id), 'theirs'); }
 }
 
-/** Own `IfcLocalPlacement` expressId of every entity in `portable.ownerIds` that the room turned. */
-export function turnedAncestorPlacements(
+/** Own `IfcLocalPlacement` expressId -> room yaw delta for every entity in `portable.ownerIds` that the room turned. */
+export function turnedAncestorYaws(
   portable: Pick<RoomSymbolicSource, 'dataStore' | 'ownerIds' | 'placements' | 'baselines'>,
   view: MutablePropertyView,
   editor: StoreEditor,
-): Set<number> {
-  const out = new Set<number>();
+): Map<number, number> {
+  const out = new Map<number, number>();
   for (const [sourceId] of portable.ownerIds) {
     const placement = portable.placements.get(sourceId);
     if (!placement) continue;
     const change = placementChange(portable.baselines.get(sourceId) ?? null, placement);
     if (!change || change.yaw === 0) continue;
     const localId = asExpressIdRef(readPlacementAttributes(portable.dataStore, view, editor, sourceId)?.[5]);
-    if (localId !== null && editor.getEntityType(localId)?.toUpperCase() === 'IFCLOCALPLACEMENT') out.add(localId);
+    if (localId !== null && editor.getEntityType(localId)?.toUpperCase() === 'IFCLOCALPLACEMENT') out.set(localId, change.yaw);
   }
   return out;
+}
+
+/** Own `IfcLocalPlacement` expressId of every entity in `portable.ownerIds` that the room turned. */
+export function turnedAncestorPlacements(
+  portable: Pick<RoomSymbolicSource, 'dataStore' | 'ownerIds' | 'placements' | 'baselines'>,
+  view: MutablePropertyView,
+  editor: StoreEditor,
+): Set<number> {
+  return new Set(turnedAncestorYaws(portable, view, editor).keys());
 }
 
 /** Whether any ancestor `IfcLocalPlacement` of `entityId` is in `targets`. */
@@ -159,18 +169,31 @@ export function placementIntoSource(
   { dataStore: store, movesAlongModel }: Pick<RoomSymbolicSource, 'dataStore' | 'movesAlongModel'>, view: MutablePropertyView, editor: StoreEditor,
   entityId: number, placement: LocalPlacement, start: LocalPlacement | undefined,
   /** The room says which point its turns go about. */ hasPoint: boolean,
-  /** Ancestor placements turned in this room, whose order relative to a child's edit is unknown. */ turnedAncestors?: ReadonlySet<number>,
+  /** Ancestor placements turned in this room, whose order relative to a child's edit is unknown without `moveFrame`. */ turnedAncestors?: ReadonlySet<number>,
+  /** Validated carrier move frame for `placement`, when present (#14913). */ moveFrame?: PlacementMoveFrame | null,
+  /** Total turned-ancestor yaw (model +Z CCW) for `entityId`, or null when tilted/cyclic (#14913). */ ancestorYaw?: number | null,
 ): boolean {
   const change = placementChange(start ?? null, placement);
   // A shared file starts at zero. An older version took the first move of a part without a mesh for the start.
   const clear = !start || (start.location.every((value) => value === 0) && yawOf(start) === 0);
   if (!change || !clear) return clear;
-  if (turnedAncestors && hasAncestorPlacement(store, view, editor, entityId, turnedAncestors)) return false;
+  let move = change.move;
+  const hasMove = move.some((value) => value !== 0);
+  if (turnedAncestors && hasAncestorPlacement(store, view, editor, entityId, turnedAncestors)) {
+    if (ancestorYaw === null) return false;
+    if (hasMove) {
+      if (!moveFrame || ancestorYaw === undefined) return false;
+      move = rotateYupXZ(move, ancestorYaw - moveFrame.carrierYaw);
+    }
+  } else if (hasMove && moveFrame && ancestorYaw !== null && ancestorYaw !== undefined && Math.abs(ancestorYaw - moveFrame.carrierYaw) > 1e-9) {
+    // Ancestor was turned when the move was recorded and later turned back (e.g. undo): rotate into current ancestor yaw.
+    move = rotateYupXZ(move, ancestorYaw - moveFrame.carrierYaw);
+  }
   // Shown turned about its middle then, by everyone. Without a shape in the room nothing is shown.
   if (change.yaw !== 0 && start && !hasPoint) return false;
   // Shared by an older version, its owner's moves are along the element's own axes and those of the others along the model's.
-  if (change.move.some((value) => value !== 0) && !movesAlongModel && ownAxes(store, view, entityId).some((axis, i) => Math.hypot(...axis.map((value, j) => value - UPRIGHT[i][j])) > 1e-9)) return false;
-  return writePlacement(store, view, editor, entityId, change.move, change.yaw) !== null;
+  if (hasMove && !movesAlongModel && ownAxes(store, view, entityId).some((axis, i) => Math.hypot(...axis.map((value, j) => value - UPRIGHT[i][j])) > 1e-9)) return false;
+  return writePlacement(store, view, editor, entityId, move, change.yaw) !== null;
 }
 /** The axes of an IFC file, Z-up, in the model's. */
 const UPRIGHT = [[1, 0, 0], [0, 0, -1], [0, 1, 0]] as const;

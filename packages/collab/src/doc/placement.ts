@@ -201,3 +201,87 @@ export function getPlacementPoint(doc: Y.Doc, path: string): [number, number, nu
   const point = meta?.get(PLACEMENT_POINT_META);
   return Array.isArray(point) && point.length === 3 && point.every((value) => Number.isFinite(value)) ? point as [number, number, number] : null;
 }
+
+/**
+ * `meta.placementMoveFrame` key — the total ancestor carrier yaw (radians,
+ * model `+Z` CCW) in effect when an entity's `usd::xformop` translation was
+ * recorded, bound to both the exact `location` and the Yjs write clock
+ * (`[client, clock]`) of `usd::xformop`. Room-only (`meta` is never emitted by
+ * `snapshotToIfcx`), so it never appears on the IFCX wire (#14913).
+ */
+export const PLACEMENT_MOVE_FRAME_META = 'placementMoveFrame';
+
+/** Carrier frame bound to one `usd::xformop` translation write. */
+export interface PlacementMoveFrame {
+  readonly location: readonly [number, number, number];
+  readonly carrierYaw: number;
+  readonly xformClock: readonly [number, number];
+}
+
+function xformClockOf(attrs: Y.Map<unknown>): [number, number] | null {
+  const item = attrs._map.get(USD_XFORMOP);
+  if (!item || item.deleted) return null;
+  return [item.id.client, item.id.clock];
+}
+
+/**
+ * Record the ancestor `carrierYaw` for the entity's current `usd::xformop`
+ * write. Must be called in the same `Y.Doc` transaction after
+ * `setEntityPlacement`. Returns false when the entity or `usd::xformop` is
+ * absent or `carrierYaw` is not finite.
+ */
+export function setPlacementMoveFrame(doc: Y.Doc, path: string, carrierYaw: number): boolean {
+  if (!Number.isFinite(carrierYaw)) return false;
+  const entity = getEntity(doc, path);
+  if (!entity) return false;
+  const attrs = entity.get(ENTITY_KEY.ATTRIBUTES) as Y.Map<unknown> | undefined;
+  const meta = entity.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  if (!attrs || !meta) return false;
+  const placement = getEntityPlacement(doc, path);
+  const clock = xformClockOf(attrs);
+  if (!placement || !clock || !placement.location.every(Number.isFinite)) return false;
+  meta.set(PLACEMENT_MOVE_FRAME_META, {
+    location: [...placement.location],
+    carrierYaw,
+    xformClock: clock,
+  });
+  return true;
+}
+
+/** Clear any stored `meta.placementMoveFrame` on `path`. */
+export function clearPlacementMoveFrame(doc: Y.Doc, path: string): void {
+  const meta = getEntity(doc, path)?.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  if (meta?.has(PLACEMENT_MOVE_FRAME_META)) meta.delete(PLACEMENT_MOVE_FRAME_META);
+}
+
+/**
+ * Read the validated carrier move frame for `path`, or `null` when absent or
+ * invalidated (e.g. an older client overwrote `usd::xformop` — including an
+ * ABA move back to the same coordinates — a concurrent write mismatched the
+ * note, or the entity was copied into a fresh `Y.Doc` with new item IDs).
+ */
+export function getPlacementMoveFrame(doc: Y.Doc, path: string): PlacementMoveFrame | null {
+  const entity = getEntity(doc, path);
+  if (!entity) return null;
+  const attrs = entity.get(ENTITY_KEY.ATTRIBUTES) as Y.Map<unknown> | undefined;
+  const meta = entity.get(ENTITY_KEY.META) as Y.Map<unknown> | undefined;
+  if (!attrs || !meta) return null;
+  const raw = meta.get(PLACEMENT_MOVE_FRAME_META) as Partial<PlacementMoveFrame> | undefined;
+  if (!raw || typeof raw.carrierYaw !== 'number' || !Number.isFinite(raw.carrierYaw)) return null;
+  if (!Array.isArray(raw.location) || raw.location.length !== 3 || !raw.location.every(Number.isFinite)) return null;
+  if (!Array.isArray(raw.xformClock) || raw.xformClock.length !== 2 || !raw.xformClock.every(Number.isFinite)) return null;
+  const placement = getEntityPlacement(doc, path);
+  const clock = xformClockOf(attrs);
+  if (!placement || !clock) return null;
+  if (
+    raw.location[0] !== placement.location[0]
+    || raw.location[1] !== placement.location[1]
+    || raw.location[2] !== placement.location[2]
+  ) return null;
+  if (raw.xformClock[0] !== clock[0] || raw.xformClock[1] !== clock[1]) return null;
+  return {
+    location: [raw.location[0], raw.location[1], raw.location[2]],
+    carrierYaw: raw.carrierYaw,
+    xformClock: [raw.xformClock[0], raw.xformClock[1]],
+  };
+}

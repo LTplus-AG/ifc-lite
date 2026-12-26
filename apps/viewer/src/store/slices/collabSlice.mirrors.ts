@@ -12,13 +12,15 @@
 
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
 import { collabNotice } from '@/lib/collab/collab-notices';
 import { pathForEntity } from '@/lib/collab/entity-paths';
+import { ancestorCarrierYawInDoc, composeMoveAtCarrierYaw, rotateYupXZ } from '@/lib/collab/placement-move-frame';
 import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
-import type { Vec3 } from '@/lib/collab/placement-point';
+import { placementPoints, type Vec3 } from '@/lib/collab/placement-point';
 import { withoutPlacement } from '@/lib/collab/unplaced-shape';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { standsAt } from '@/lib/model-placement/move-element';
@@ -29,6 +31,11 @@ import type { CollabSessionRuntime } from './collabSlice.types.js';
 import { currentPlacement, reportUnpublishedRoomEdit } from './collabSlice.createMirror.js';
 
 export { readRoomEntityPlacement, runMirrorEntityCreate } from './collabSlice.createMirror.js';
+
+function runTx(session: CollabSession, fn: () => void): void {
+  if (typeof session.transact === 'function') session.transact(fn);
+  else fn();
+}
 
 /**
  * Compose a placement edit — IFC translation `deltaIfc` + yaw `deltaYaw`
@@ -64,19 +71,47 @@ export function applyMirroredPlacementEdit(params: {
   entityId: number;
   deltaIfc: [number, number, number];
   deltaYaw: number;
+  mutationView?: MutablePropertyView;
   setNotice?: (message: string) => void;
 }): boolean {
-  const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw, setNotice } = params;
+  const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw, mutationView, setNotice } = params;
   const { doc: docApi, placement: placementApi } = apis;
   const path = pathForEntity(store, entityId);
   if (!path) {
     if (setNotice) reportUnpublishedRoomEdit(setNotice, modelId, entityId, 'placement');
     return false;
   }
+  const hasMove = deltaIfc.some((v) => v !== 0);
   const prev = placementToMoveFrom(placementApi, session, path);
   const baseline = placementApi.getPlacementBaseline(session.doc, path);
-  const next = composePlacement(prev, deltaIfc, deltaYaw);
-  const sent = rt.mirrorPlacement(docApi, session, store, entityId, next);
+  const prevFrame = placementApi.getPlacementMoveFrame?.(session.doc, path) ?? null;
+  const currentCarrierYaw = hasMove
+    ? ancestorCarrierYawInDoc(store, mutationView, session.doc, placementApi, entityId)
+    : null;
+  const movePlan = hasMove
+    ? composeMoveAtCarrierYaw(prev, baseline, prevFrame, currentCarrierYaw, deltaIfc)
+    : null;
+  const baseForTurn: LocalPlacement = movePlan ? { ...prev, location: movePlan.nextLocation } : prev;
+  const next = composePlacement(baseForTurn, [0, 0, 0], deltaYaw);
+  const own = hasOwnFile(store);
+  const missingPoint = own && deltaYaw !== 0 && !placementApi.getPlacementPoint(session.doc, path)
+    ? placementPoints({ models, mutationViews: mutationView ? new Map([[modelId, mutationView]]) : new Map() }, modelId)(entityId)
+    : null;
+  let sent = false;
+  runTx(session, () => {
+    if (missingPoint) placementApi.setPlacementPoint(session.doc, path, missingPoint);
+    sent = rt.mirrorPlacement(docApi, session, store, entityId, next);
+    if (!sent) return;
+    if (movePlan) {
+      if (movePlan.frameAction === 'set' && movePlan.carrierYaw !== undefined) {
+        placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw);
+      } else {
+        placementApi.clearPlacementMoveFrame?.(session.doc, path);
+      }
+    } else if (prevFrame) {
+      placementApi.setPlacementMoveFrame?.(session.doc, path, prevFrame.carrierYaw);
+    }
+  });
   if (!sent) {
     if (setNotice) reportUnpublishedRoomEdit(setNotice, modelId, entityId, 'placement');
     return false;
@@ -89,8 +124,15 @@ export function applyMirroredPlacementEdit(params: {
   if (hasOwnFile(store)) {
     // The own edit alone went into the file, whatever else the room holds.
     const { file } = attempt.placementsFor(store);
-    const { move, yaw } = file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 }, by = rt.rendererDeltaForPlacement(prev, next);
-    file.set(entityId, { move: [move[0] + by[0], move[1] + by[1], move[2] + by[2]], yaw: yaw + deltaYaw });
+    const prevFile = file.get(entityId) ?? { move: [0, 0, 0] as Vec3, yaw: 0, carrierYaw: 0 };
+    const carrierYawNow = currentCarrierYaw ?? prevFile.carrierYaw ?? 0;
+    const rotatedPrev = rotateYupXZ(prevFile.move, carrierYawNow - (prevFile.carrierYaw ?? 0));
+    const by: Vec3 = [deltaIfc[0], deltaIfc[2], -deltaIfc[1]];
+    file.set(entityId, {
+      move: [rotatedPrev[0] + by[0], rotatedPrev[1] + by[1], rotatedPrev[2] + by[2]],
+      yaw: prevFile.yaw + deltaYaw,
+      carrierYaw: carrierYawNow,
+    });
   }
   return true;
 }
@@ -133,16 +175,23 @@ export function applyCollabTranslateEntity(params: {
   const path = pathForEntity(store, entityId);
   if (!path) return false;
   const prev = placementToMoveFrom(placementApi, session, path);
+  const baseline = placementApi.getPlacementBaseline(session.doc, path);
+  const prevFrame = placementApi.getPlacementMoveFrame?.(session.doc, path) ?? null;
+  const currentCarrierYaw = ancestorCarrierYawInDoc(store, null, session.doc, placementApi, entityId);
+  const movePlan = composeMoveAtCarrierYaw(prev, baseline, prevFrame, currentCarrierYaw, deltaIfc);
   const next: LocalPlacement = {
-    location: [
-      prev.location[0] + deltaIfc[0],
-      prev.location[1] + deltaIfc[1],
-      prev.location[2] + deltaIfc[2],
-    ],
+    location: movePlan.nextLocation,
     axis: prev.axis,
     refDirection: prev.refDirection,
   };
-  rt.mirrorPlacement(docApi, session, store, entityId, next);
+  runTx(session, () => {
+    if (!rt.mirrorPlacement(docApi, session, store, entityId, next)) return;
+    if (movePlan.frameAction === 'set' && movePlan.carrierYaw !== undefined) {
+      placementApi.setPlacementMoveFrame?.(session.doc, path, movePlan.carrierYaw);
+    } else {
+      placementApi.clearPlacementMoveFrame?.(session.doc, path);
+    }
+  });
   reconcile(next);
   return true;
 }
@@ -161,8 +210,12 @@ export function applyCollabRotateEntity(params: {
   const path = pathForEntity(store, entityId);
   if (!path) return false;
   const prev = placementToMoveFrom(placementApi, session, path);
+  const prevFrame = placementApi.getPlacementMoveFrame?.(session.doc, path) ?? null;
   const next = composePlacement(prev, [0, 0, 0], deltaYaw);
-  rt.mirrorPlacement(docApi, session, store, entityId, next);
+  runTx(session, () => {
+    if (!rt.mirrorPlacement(docApi, session, store, entityId, next)) return;
+    if (prevFrame) placementApi.setPlacementMoveFrame?.(session.doc, path, prevFrame.carrierYaw);
+  });
   reconcile(next);
   return true;
 }

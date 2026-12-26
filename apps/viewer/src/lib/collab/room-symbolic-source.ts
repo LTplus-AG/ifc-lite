@@ -4,7 +4,7 @@
 
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { RtcFrame } from '@ifc-lite/geometry';
-import type { LocalPlacement, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
+import type { LocalPlacement, PlacementMoveFrame, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
 import type { QuantityNotes } from './room-quantity-types';
 import type { FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import { placeRoomChainSymbolic } from '@/lib/model-placement/symbolic-placement-transform';
@@ -22,6 +22,8 @@ export interface RoomSymbolicSource {
   baselines: ReadonlyMap<number, LocalPlacement>;
   /** The points turns go about before any move, in the renderer's axes. None in a room shared by an older version. */
   points?: ReadonlyMap<number, readonly [number, number, number]>;
+  /** Validated carrier move frames keyed in portable STEP id space (#14913). */
+  moveFrames?: ReadonlyMap<number, PlacementMoveFrame>;
   /** Every move is along the model's axes. Otherwise some may be along those of the element's parent placement. */
   movesAlongModel?: boolean;
   /** Canonical CRDT property groups, separate from IFCX display projections. */

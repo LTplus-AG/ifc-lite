@@ -48,8 +48,7 @@
  * whenever meshes are rebuilt, before the sweep.
  */
 
-import type { CollabSession } from '@ifc-lite/collab';
-import type { LocalPlacement } from '@ifc-lite/collab';
+import type { CollabSession, LocalPlacement, PlacementMoveFrame } from '@ifc-lite/collab';
 
 /** Renderer-frame translation below which a move is not worth pushing. */
 export const PLACEMENT_EPS = 1e-6;
@@ -107,6 +106,7 @@ export interface PlacementSweepApi {
   getEntityPlacement(doc: CollabSession['doc'], path: string): LocalPlacement | null;
   getPlacementBaseline(doc: CollabSession['doc'], path: string): LocalPlacement | null;
   getPlacementPoint(doc: CollabSession['doc'], path: string): [number, number, number] | null;
+  getPlacementMoveFrame?(doc: CollabSession['doc'], path: string): PlacementMoveFrame | null;
 }
 
 /** One entity whose rendered mesh is not where the doc says it should be. */

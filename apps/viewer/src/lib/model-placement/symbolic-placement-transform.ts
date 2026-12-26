@@ -285,13 +285,22 @@ function composeRoomOwnerTransform(
 
   let transform = IDENTITY_PLAN;
   let moveX = 0, moveY = 0, moveWorldY = 0;
-  for (const carrier of chain) {
+  for (let i = 0; i < chain.length; i++) {
+    const carrier = chain[i]!;
     if (Math.abs(carrier.delta.angle) > EPS) {
       const [px, py] = pivotOf(carrier.owner, carrier.placementId);
       transform = composePlanTransform2D(rotationTransform2D(px, py, carrier.delta.angle), transform);
     }
-    moveX += carrier.delta.x;
-    moveY += carrier.delta.y;
+    let mx = carrier.delta.x, my = carrier.delta.y;
+    const mf = source.moveFrames?.get(carrier.owner);
+    if (mf && (Math.abs(mx) > EPS || Math.abs(my) > EPS)) {
+      let ancestorsYaw = 0;
+      for (let j = i + 1; j < chain.length; j++) ancestorsYaw += chain[j]!.delta.angle;
+      const dy = ancestorsYaw - mf.carrierYaw;
+      if (Math.abs(dy) > EPS) { const c = Math.cos(dy), s = Math.sin(dy); [mx, my] = [mx * c + my * s, -mx * s + my * c]; }
+    }
+    moveX += mx;
+    moveY += my;
     moveWorldY += carrier.delta.worldY;
   }
   transform = { ...transform, tx: transform.tx + moveX, ty: transform.ty + moveY, worldY: transform.worldY + moveWorldY };

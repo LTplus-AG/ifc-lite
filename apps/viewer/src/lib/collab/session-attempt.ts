@@ -17,7 +17,7 @@
  * down on the spot.
  */
 
-import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
+import type { CollabSession, LocalPlacement, PlacementMoveFrame } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AnnotationDocApi } from './annotation-sync';
 import type { createSharedBlobStore } from './blob-store';
@@ -37,6 +37,9 @@ export interface PlacementApi {
   setPlacementBaseline: (doc: CollabDoc, path: string, p: LocalPlacement) => void;
   getPlacementPoint: (doc: CollabDoc, path: string) => [number, number, number] | null;
   setPlacementPoint: (doc: CollabDoc, path: string, point: readonly [number, number, number]) => void;
+  getPlacementMoveFrame?: (doc: CollabDoc, path: string) => PlacementMoveFrame | null;
+  setPlacementMoveFrame?: (doc: CollabDoc, path: string, carrierYaw: number) => boolean;
+  clearPlacementMoveFrame?: (doc: CollabDoc, path: string) => void;
 }
 
 /** Doc helpers captured from the lazy-loaded collab runtime. */
@@ -81,6 +84,9 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
       setPlacementBaseline: collab.setPlacementBaseline,
       getPlacementPoint: collab.getPlacementPoint,
       setPlacementPoint: collab.setPlacementPoint,
+      getPlacementMoveFrame: collab.getPlacementMoveFrame,
+      setPlacementMoveFrame: collab.setPlacementMoveFrame,
+      clearPlacementMoveFrame: collab.clearPlacementMoveFrame,
     },
     annotation: {
       annotationsMap: (doc) => collab.annotationsMap(doc),
@@ -112,6 +118,8 @@ function runCleanup(cleanup: () => void): void {
 export interface FilePlacement {
   move: [number, number, number];
   yaw: number;
+  /** Ancestor carrier yaw (radians, model +Z CCW) when `move` was recorded (#14913). */
+  carrierYaw?: number;
 }
 
 /**
@@ -148,7 +156,7 @@ export function snapshotFilePlacements(
     const map = new Map<number, FilePlacement>();
     for (const id of ids) {
       const current = entry.file.get(id);
-      if (current) map.set(id, { move: [...current.move], yaw: current.yaw });
+      if (current) map.set(id, { move: [...current.move], yaw: current.yaw, ...(current.carrierYaw !== undefined ? { carrierYaw: current.carrierYaw } : {}) });
     }
     if (map.size > 0) captured.set(roomId, map);
   }

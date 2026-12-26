@@ -11,7 +11,9 @@ import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutat
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
-import { placementIntoSource, turnedAncestorPlacements } from './placement-into-file';
+import { asExpressIdRef, readPlacementAttributes } from '@/lib/placement-core';
+import { ancestorCarrierYawInSource, topologicalPlacementOrder } from './placement-move-frame';
+import { placementIntoSource, turnedAncestorYaws } from './placement-into-file';
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
@@ -45,7 +47,8 @@ function snapshotView(
   const view = createModelMutationView(portable.dataStore, modelId);
   const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
   const editor = new StoreEditor(portable.dataStore, view);
-  const turnedAncestors = turnedAncestorPlacements(portable, view, editor);
+  const turnedYaws = turnedAncestorYaws(portable, view, editor);
+  const turnedAncestors = new Set(turnedYaws.keys());
   const attrs = [
     ['Name', (id: number) => portable.dataStore.entities.getName(id)],
     ['Description', (id: number) => portable.dataStore.entities.getDescription(id)],
@@ -104,9 +107,18 @@ function snapshotView(
     }
 
     quantities.takeRoom(sourceId, roomId, portable.structuredQuantities.get(sourceId) ?? {}, portable.quantityNotes);
-
+  }
+  // Replay placements strictly parents-before-children so writePlacement projects child moves onto turned parent axes (#14913).
+  const omittedTurned = new Set<number>();
+  for (const sourceId of topologicalPlacementOrder(portable.dataStore, view, portable.ownerIds.keys())) {
     const placement = portable.placements.get(sourceId);
-    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors)) {
+    if (!placement) continue;
+    const moveFrame = portable.moveFrames?.get(sourceId) ?? null;
+    const ancestorYaw = ancestorCarrierYawInSource(portable.dataStore, sourceId, turnedYaws, omittedTurned);
+    if (!placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors, moveFrame, ancestorYaw)) {
+      const ownPid = asExpressIdRef(readPlacementAttributes(portable.dataStore, view, editor, sourceId)?.[5]);
+      if (ownPid !== null && turnedYaws.has(ownPid)) omittedTurned.add(ownPid);
+      const roomAttributes = portable.structuredAttributes.get(sourceId) ?? {};
       const name = roomAttributes['bsi::ifc::prop::Name'] ?? portable.dataStore.entities.getName(sourceId);
       unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }

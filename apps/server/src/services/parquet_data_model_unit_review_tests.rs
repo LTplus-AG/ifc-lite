@@ -244,3 +244,128 @@ fn issue_15311_review_followup_conversion_factor_must_use_the_same_kind() {
     assert_eq!(status_at(&properties, height), "declared");
     assert_eq!(scale_at(&properties, height), Some(2.0));
 }
+
+fn plain_temperature_units(ifc: &str, name: &str, factor: f64) -> String {
+    append_records(
+        ifc,
+        &format!(
+            "#89=IFCDIMENSIONALEXPONENTS(0,0,0,0,1,0,0);\n\
+             #90=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.);\n\
+             #91=IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE({factor}),#90);\n\
+             #92=IFCCONVERSIONBASEDUNIT(#89,.THERMODYNAMICTEMPERATUREUNIT.,'{name}',#91);"
+        ),
+    )
+}
+
+#[test]
+fn issue_15311_review_final_temperature_override_needs_a_zero_point() {
+    let ifc = MIXED_UNITS_IFC.replace(
+        "IFCLENGTHMEASURE(5.),#6",
+        "IFCTHERMODYNAMICTEMPERATUREMEASURE(68.),#92",
+    );
+    let fahrenheit = plain_temperature_units(&ifc, "DEGREE FAHRENHEIT", 5.0 / 9.0);
+    let (properties, _, _) = payload_tables(&fahrenheit);
+    let row = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, row), "not_convertible");
+    assert_eq!(scale_at(&properties, row), None);
+    assert_eq!(symbol_at(&properties, row).as_deref(), Some("DEGREE FAHRENHEIT"));
+
+    let anchored = plain_temperature_units(&ifc, "mK", 0.001);
+    let (properties, _, _) = payload_tables(&anchored);
+    let row = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, row), "declared");
+    assert_eq!(scale_at(&properties, row), Some(0.001));
+
+    let nested = fahrenheit.replace("68.),#92", "68.),#94");
+    let nested = append_records(
+        &nested,
+        "#93=IFCMEASUREWITHUNIT(IFCTHERMODYNAMICTEMPERATUREMEASURE(1.),#92);\n#94=IFCCONVERSIONBASEDUNIT(#89,.THERMODYNAMICTEMPERATUREUNIT.,'K',#93);",
+    );
+    let (properties, _, _) = payload_tables(&nested);
+    let row = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, row), "unreadable");
+    assert_eq!(scale_at(&properties, row), None);
+}
+
+#[test]
+fn issue_15311_review_final_project_temperature_needs_a_zero_point() {
+    let ifc = MIXED_UNITS_IFC
+        .replace("#5,#7,#8", "#5,#7,#8,#92")
+        .replace("IFCLENGTHMEASURE(3000.),$", "IFCTHERMODYNAMICTEMPERATUREMEASURE(20.),$");
+    let ifc = plain_temperature_units(&ifc, "CELSIUS", 1.0);
+    let (properties, _, _) = payload_tables(&ifc);
+    let row = row_named(&properties, "property_name", "ProjectHeight");
+    assert_eq!(status_at(&properties, row), "not_convertible");
+    assert_eq!(scale_at(&properties, row), None);
+    assert_eq!(symbol_at(&properties, row).as_deref(), Some("CELSIUS"));
+}
+
+#[test]
+fn issue_15311_review_final_unknown_component_kind_cannot_supply_a_length_factor() {
+    let ifc = MIXED_UNITS_IFC.replace("IFCLENGTHMEASURE(5.),#6", "IFCLENGTHMEASURE(5.),#93");
+    let ifc = append_records(
+        &ifc,
+        "#90=IFCMEASUREWITHUNIT(IFCAREAMEASURE(2.),#4);\n\
+         #91=IFCCONVERSIONBASEDUNIT(*,.USERDEFINED.,'CustomArea',#90);\n\
+         #92=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(3.),#91);\n\
+         #93=IFCCONVERSIONBASEDUNIT(*,.LENGTHUNIT.,'CustomLength',#92);",
+    );
+    let (properties, _, _) = payload_tables(&ifc);
+    let row = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, row), "unreadable");
+    assert_eq!(scale_at(&properties, row), None);
+}
+
+#[test]
+fn issue_15311_review_final_missing_property_unit_slots_are_unreadable() {
+    let direct = MIXED_UNITS_IFC.replace("IFCLENGTHMEASURE(5.),#6", "IFCLENGTHMEASURE(5.)");
+    let enumeration = MIXED_UNITS_IFC.replace(
+        "IFCPROPERTYSINGLEVALUE('OwnMetreHeight',$,IFCLENGTHMEASURE(5.),#6)",
+        "IFCPROPERTYENUMERATEDVALUE('OwnMetreHeight',$,(IFCLENGTHMEASURE(5.)),#90)",
+    );
+    let missing_reference = enumeration.replace("(IFCLENGTHMEASURE(5.)),#90", "(IFCLENGTHMEASURE(5.))");
+    let missing_unit = append_records(
+        &enumeration,
+        "#90=IFCPROPERTYENUMERATION('HeightOptions',(IFCLENGTHMEASURE(5.)));",
+    );
+    let results = [direct, missing_reference, missing_unit].map(|ifc| {
+        let (properties, _, _) = payload_tables(&ifc);
+        let row = row_named(&properties, "property_name", "OwnMetreHeight");
+        (status_at(&properties, row), scale_at(&properties, row))
+    });
+    assert_eq!(
+        results,
+        [
+            ("unreadable".to_owned(), None),
+            ("unreadable".to_owned(), None),
+            ("unreadable".to_owned(), None),
+        ],
+    );
+}
+
+#[test]
+fn issue_15311_review_final_compatible_pressure_and_energy_units_keep_their_scales() {
+    let ifc = MIXED_UNITS_IFC
+        .replace("IFCLENGTHMEASURE(5.),#6", "IFCMODULUSOFELASTICITYMEASURE(5.),#90")
+        .replace("IFCLENGTHMEASURE(3000.),$", "IFCTORQUEMEASURE(3.),#91");
+    let ifc = append_records(
+        &ifc,
+        "#90=IFCSIUNIT(*,.PRESSUREUNIT.,.MEGA.,.PASCAL.);\n#91=IFCSIUNIT(*,.ENERGYUNIT.,.KILO.,.JOULE.);",
+    );
+    let (properties, _, _) = payload_tables(&ifc);
+    for (name, scale, symbol) in [("OwnMetreHeight", 1e6, "MPa"), ("ProjectHeight", 1e3, "kJ")] {
+        let row = row_named(&properties, "property_name", name);
+        assert_eq!(status_at(&properties, row), "declared", "{name}");
+        assert_eq!(scale_at(&properties, row), Some(scale), "{name}");
+        assert_eq!(symbol_at(&properties, row).as_deref(), Some(symbol), "{name}");
+    }
+}
+
+#[test]
+fn issue_15311_review_final_monetary_measure_cannot_use_a_length_unit() {
+    let ifc = MIXED_UNITS_IFC.replace("IFCLENGTHMEASURE(5.),#6", "IFCMONETARYMEASURE(5.),#3");
+    let (properties, _, _) = payload_tables(&ifc);
+    let row = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, row), "unreadable");
+    assert_eq!(scale_at(&properties, row), None);
+}

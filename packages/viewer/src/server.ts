@@ -11,8 +11,9 @@
  */
 
 import { createServer, type ServerResponse } from 'node:http';
-import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { constants, type BigIntStats } from 'node:fs';
+import { lstat, open, readFile, realpath, type FileHandle } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 import { dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getViewerHtml } from './viewer-html.js';
@@ -31,9 +32,17 @@ const MIME: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
 };
 
+interface ModelSource {
+  readonly path: string;
+  readonly dev: bigint;
+  readonly ino: bigint;
+}
+
 export interface ViewerServerOptions {
-  /** Path to IFC file to serve (null for empty mode) */
+  /** Path selected at startup. Use null for an empty viewer or an already loaded model. */
   filePath: string | null;
+  /** Original resolved path and file identity for a model loaded before viewer startup. */
+  modelSource?: ModelSource;
   /** Display name for the model */
   fileName: string;
   /** Port to listen on (0 = auto) */
@@ -99,13 +108,48 @@ async function resolveWasmDir(): Promise<string> {
   }
 }
 
+/** Compare descriptor identities on every platform, including at initial selection. */
+async function withModelFile<T>(
+  path: string, inspect: (file: FileHandle, info: BigIntStats) => Promise<T> | T,
+): Promise<T> {
+  if (!(await lstat(path)).isFile()) throw new Error('Select a regular model file.');
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const info = await file.stat({ bigint: true });
+    if (!info.isFile()) throw new Error('Select a regular model file.');
+    return await inspect(file, info);
+  } finally {
+    await file.close();
+  }
+}
+
+async function selectedModel(path: string): Promise<ModelSource> {
+  const resolved = await realpath(path);
+  return withModelFile(resolved, (_, { dev, ino }) => ({ path: resolved, dev, ino }));
+}
+
+/** Size and bytes must come from the same open file. Never reopen by name to stream. */
+async function serveModel(source: ModelSource, res: ServerResponse): Promise<void> {
+  try {
+    await withModelFile(source.path, async (file, info) => {
+      if (info.dev !== source.dev || info.ino !== source.ino) throw new Error('Model unavailable');
+      res.writeHead(200, {
+        'Content-Type': MIME['.ifc'],
+        'Content-Length': info.size.toString(),
+      });
+      if (info.size === 0n) res.end();
+      else await pipeline(file.createReadStream({ end: Number(info.size) - 1 }), res);
+    });
+  } catch {
+    // A partial response cannot be replaced with an error body.
+    if (res.headersSent || res.destroyed) res.destroy();
+    else res.writeHead(403, { 'Content-Type': 'text/plain' }).end('Model unavailable');
+  }
+}
+
 export async function startViewerServer(opts: ViewerServerOptions): Promise<ViewerServer> {
   const { filePath, fileName, port: requestedPort, createHandler } = opts;
-
-  // Validate file exists (size is re-stat'd per /model.ifc request)
-  if (filePath) {
-    await stat(filePath);
-  }
+  const model = opts.modelSource ? { ...opts.modelSource } : filePath ? await selectedModel(filePath) : null;
 
   const wasmDir = await resolveWasmDir();
 
@@ -162,19 +206,12 @@ export async function startViewerServer(opts: ViewerServerOptions): Promise<View
     }
 
     if (path === '/model.ifc' && req.method === 'GET') {
-      if (!filePath) {
+      if (!model) {
         res.writeHead(204);
         res.end();
         return;
       }
-      // Re-stat per request so Content-Length always matches the streamed body
-      // even if the file was modified/truncated since server start.
-      const { size } = await stat(filePath);
-      res.writeHead(200, {
-        'Content-Type': MIME['.ifc'],
-        'Content-Length': size.toString(),
-      });
-      createReadStream(filePath).pipe(res);
+      await serveModel(model, res);
       return;
     }
 

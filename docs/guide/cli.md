@@ -161,6 +161,8 @@ ifc-lite view model.ifc --port 3456 --no-open    # Fixed port, no auto-open
 ifc-lite view --empty --port 3456                 # Empty scene for live creation
 ```
 
+Refresh the page to see edits saved in place. If your editor replaces the file when saving, stop the viewer and run `ifc-lite view` again to open the new file.
+
 While running, type interactive commands (`colorize IfcWall red`, `isolate IfcSlab`, `view top`, `reset`) or send commands from another terminal:
 
 ```bash

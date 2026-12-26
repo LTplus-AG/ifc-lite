@@ -25,7 +25,8 @@ export function withoutVite(files: readonly string[], levels: Record<string, () 
 /** Stands in for `window` and `document`. Frames come when the test asks for them, and `frame` tells whether one was wanted. */
 export function testPage(): { canvas: HTMLCanvasElement; renderer: WebGLRenderer; frame(): boolean } {
   const page = new EventTarget();
-  const frames: FrameRequestCallback[] = [];
+  const frames = new Map<number, FrameRequestCallback>();
+  let asked = 0;
   const element = (): EventTarget => Object.assign(new EventTarget(), { style: {}, clientWidth: 900, clientHeight: 560, toggleAttribute: () => true });
   Object.assign(globalThis, {
     window: globalThis,
@@ -33,9 +34,9 @@ export function testPage(): { canvas: HTMLCanvasElement; renderer: WebGLRenderer
     innerWidth: 900, innerHeight: 560, devicePixelRatio: 1, screen: { width: 900, height: 560 },
     addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page),
     matchMedia: () => ({ matches: false }),
-    requestAnimationFrame: (next: FrameRequestCallback) => frames.push(next), cancelAnimationFrame: () => { frames.length = 0; },
+    requestAnimationFrame: (next: FrameRequestCallback) => { frames.set((asked += 1), next); return asked; }, cancelAnimationFrame: (one: number) => { frames.delete(one); },
     ResizeObserver: class { observe(): void {} disconnect(): void {} },
-    createImageBitmap: async () => ({ width: 16, height: 9 }), Image: class {}, Worker: class { postMessage(): void {} },
+    createImageBitmap: async () => ({ width: 16, height: 9, close: () => undefined }), Image: class {}, ImageBitmap: class {}, Worker: class { postMessage(): void {} },
   });
   const { renderer } = testCard();
   Object.assign(renderer.capabilities, { getMaxAnisotropy: () => 1 });
@@ -44,5 +45,11 @@ export function testPage(): { canvas: HTMLCanvasElement; renderer: WebGLRenderer
   Object.assign(renderer, {
     info: { reset: nothing }, dispose: nothing, setPixelRatio: nothing, setSize: nothing, getContext: () => gl, readRenderTargetPixelsAsync: async () => undefined,
   });
-  return { canvas: element() as HTMLCanvasElement, renderer, frame: () => frames.splice(0).map((next) => next(performance.now())).length > 0 };
+  const frame = (): boolean => {
+    const due = [...frames];
+    // One that is taken back by another one of the same frame does not come any more, as in a browser.
+    for (const [one, next] of due) if (frames.delete(one)) next(performance.now());
+    return due.length > 0;
+  };
+  return { canvas: element() as HTMLCanvasElement, renderer, frame };
 }

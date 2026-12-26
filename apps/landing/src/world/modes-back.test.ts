@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { STOPS } from './journey.js';
 import { Modes } from './modes.js';
 import { testPage } from './test-page.js';
-import { drew, driver, Engine, pass, slow } from './test/slow.js';
+import { APART, drew, driver, Engine, pass, slow } from './test/slow.js';
 
 const [GOOD, BAD] = [1, 2];
 /** The lines have one material for all levels. That of the one level without `uv` is known by its attributes. */
@@ -37,6 +37,33 @@ test('a visitor who waits at a level whose lines fail gets the photograph back, 
     assert.deepEqual(ways(), ['render', 'render'], `reduced motion: ${reducedMotion}`);
     assert.ok(card.drawn.has(STOPS[BAD].id), 'the level can be drawn, and its still stays');
     assert.deepEqual(card.early, []);
+    engine.dispose();
+    await pass(frame, 500);
+  }
+});
+
+test('it also comes back for who stops where that level is nearest and has not begun to fade in', async () => {
+  // The storey fades in late, at 2.72. Its lines are the only ones that fail.
+  APART.add(STOPS[3].id);
+  driver.fades = true;
+  for (const place of [2.52, 2.6, 2.7]) {
+    const { engine, frame, ways } = start((name, attributes) => name === 'MeshBasicMaterial' && !attributes.includes('normal'));
+    engine.setPosition(2);
+    await pass(frame, 3000);
+    engine.setMode('mesh');
+    await pass(frame, 3000);
+    engine.setPosition(place);
+    await pass(frame, 50_000);
+    assert.equal(ways()[0], 'mesh', 'they may still come');
+    await pass(frame, 40_000);
+    assert.deepEqual(ways(), ['render', 'render'], `at ${place}`);
+    engine.setMode('mesh');
+    await pass(frame, 1000, () => assert.equal(engine.state.shown, 'render', 'the lines were there and went again'));
+    assert.deepEqual(ways(), ['render', 'render'], 'chosen again it is taken back');
+    engine.setPosition(2);
+    engine.setMode('mesh');
+    await pass(frame, 3000);
+    assert.deepEqual(ways(), ['mesh', 'mesh'], 'at the stop before it the lines are there');
     engine.dispose();
     await pass(frame, 500);
   }

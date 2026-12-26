@@ -24,6 +24,19 @@ export interface WorldState {
   luminance: number;
   /** False while the nearest stop is still a plate or a stand-in for the live level. */
   ready: boolean;
+  /**
+   * What was chosen is not on screen yet at the nearest stop: its level is missing, or can only be drawn in another way,
+   * or the photograph of its neighbour still covers the drawing. It will be, though: false for a level that could not be
+   * had, until it is tried again.
+   */
+  coming: boolean;
+  /**
+   * Where the page is scrolled to, counted like `p`. The picture follows a little later, or much later where something
+   * holds it up; this is also right when no picture came. Laps the world takes back by itself do not change it.
+   */
+  scrolled: number;
+  /** On the way to a stop by itself, not by the visitor's hand. */
+  flying: boolean;
   /** Share of the first stop's files that have arrived, 0 to 1. For the opening only. */
   progress: number;
   /** The finished still has replaced the live picture. */
@@ -35,6 +48,11 @@ export interface WorldState {
    * nor where the still of a level stands in: that is a photograph. It stays, as `ink` does, where nothing new is drawn.
    */
   shown: Mode;
+  /**
+   * What the last picture was drawn of: the nearest stop, the way of drawing, and the stop whose level it had to do
+   * without, if any. Null for an empty canvas.
+   */
+  last: { stop: number; mode: Mode; lacks: number | null } | null;
   quality: Quality;
 }
 
@@ -46,8 +64,9 @@ export interface HoverPoint {
 
 export interface WorldOptions {
   /**
-   * Called once per drawn frame, before the browser paints. The object is reused: copy what you keep. The first
-   * call means there is a picture, so the poster may go; until then read `world.state.progress`.
+   * Called with every drawn frame, before the browser paints, and at once when a flight, a jump or another way of
+   * drawing begins. The object is reused: copy what you keep. The first call means there is a picture, so the poster
+   * may go; until then read `world.state.progress`.
    */
   onFrame?(state: Readonly<WorldState>): void;
   /** The element under the pointer or the last tap changed. Null when there is none. */

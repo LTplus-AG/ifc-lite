@@ -11,6 +11,7 @@ import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { deferred } from '@/test/race';
+import { waitFor } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { instancedShardSupplyToken } from '@/store/instancedShardQueue';
@@ -108,12 +109,14 @@ it('reports two failing late-model retries instead of requeuing each other forev
   restartCrsNetwork();
 
   realignLateModel('a');
-  await new Promise((done) => setTimeout(done, 10));
+  await waitFor(() => calls >= 1, 'the first late-model retry asks for its projection');
   assert.equal(calls, 1, 'fixture: first late-model retry is open');
   realignLateModel('b'); // queues while A's retry is open
   first.resolve();
-  await new Promise((done) => setTimeout(done, 40));
+  const notices = () => errors.filter((message) => message === translate('notices.federation.lateModelNotAligned')).length;
+  await waitFor(() => notices() >= 2, 'both failed retries report');
+  await new Promise((done) => setTimeout(done, 40)); // a retry queued again would ask once more by now
 
   assert.equal(calls, 2, 'each failing late-model retry runs once without requeuing the other');
-  assert.equal(errors.filter((message) => message === translate('notices.federation.lateModelNotAligned')).length, 2, 'both failed retries report the unaligned notice');
+  assert.equal(notices(), 2, 'both failed retries report the unaligned notice');
 });

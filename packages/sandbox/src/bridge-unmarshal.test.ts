@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { BimContext } from '@ifc-lite/sdk';
+import { acquireQuickJSModule } from './quickjs-module.js';
 import { createSandbox } from './sandbox.js';
 
 function stubSdk(onExport?: () => void): { sdk: BimContext; received: unknown[] } {
@@ -15,6 +16,11 @@ function stubSdk(onExport?: () => void): { sdk: BimContext; received: unknown[] 
 }
 
 describe('bounded sandbox decoding (#11600)', () => {
+  // Load shared dependencies once. Each case still creates and disposes its own runtime.
+  beforeAll(async () => {
+    await Promise.all([acquireQuickJSModule(), import('./bridge.js')]);
+  });
+
   it('reads a property once at each boundary and preserves ordinary values', async () => {
     const { sdk, received } = stubSdk();
     const sandbox = await createSandbox(sdk, { limits: { maxDumpDepth: 3 } });

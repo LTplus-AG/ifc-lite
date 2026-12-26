@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 
 const SHOWN = 10;
@@ -19,7 +20,9 @@ export function IssueList({ summary, messages }: { summary: string; messages: re
       {(all ? unique : unique.slice(0, SHOWN)).map(message => <p key={message}>{message}</p>)}
       {!all && unique.length > SHOWN && (
         <p>
-          <button type="button" className="underline" onClick={() => setAll(true)}>{t('siteContext.card.issuesMore', { count: unique.length - SHOWN })}</button>
+          <Button type="button" variant="link" className="h-auto whitespace-normal p-0 text-left text-2xs underline" onClick={() => setAll(true)}>
+            {t('siteContext.card.issuesMore', { count: unique.length - SHOWN })}
+          </Button>
         </p>
       )}
     </details>

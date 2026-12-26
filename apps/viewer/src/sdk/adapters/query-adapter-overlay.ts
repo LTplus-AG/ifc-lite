@@ -18,8 +18,37 @@
  * showed nulls (#5167).
  */
 
+import { iterateEffectiveEntities, QuantityType, type Quantity } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { EntityRef, PropertySetData, QuantitySetData } from '@ifc-lite/sdk';
+import {
+  quantityUnitNeed,
+  readFileUnits,
+  unitChoices,
+  type IfcDataStore,
+  type UnitChoices,
+} from '@ifc-lite/parser';
+import type { EntityRef, PropertySetData, QuantityData, QuantitySetData } from '@ifc-lite/sdk';
+
+const QUANTITY_IFC_TYPE: Readonly<Record<number, string>> = {
+  [QuantityType.Length]: 'IFCQUANTITYLENGTH',
+  [QuantityType.Area]: 'IFCQUANTITYAREA',
+  [QuantityType.Volume]: 'IFCQUANTITYVOLUME',
+  [QuantityType.Count]: 'IFCQUANTITYCOUNT',
+  [QuantityType.Weight]: 'IFCQUANTITYWEIGHT',
+  [QuantityType.Time]: 'IFCQUANTITYTIME',
+  [QuantityType.Number]: 'IFCQUANTITYNUMBER',
+};
+
+export function mapQuantityData(q: QuantityData): QuantityData {
+  return {
+    name: q.name,
+    type: q.type,
+    value: q.value,
+    ...(q.explicitUnit !== undefined && { explicitUnit: q.explicitUnit }),
+    ...(q.explicitUnitSiScale !== undefined && { explicitUnitSiScale: q.explicitUnitSiScale }),
+    ...(q.explicitUnitUnresolved && { explicitUnitUnresolved: q.explicitUnitUnresolved }),
+  };
+}
 
 export function overlayProperties(view: MutablePropertyView | null, ref: EntityRef): PropertySetData[] | undefined {
   if (!view) return undefined;
@@ -31,11 +60,49 @@ export function overlayProperties(view: MutablePropertyView | null, ref: EntityR
   }));
 }
 
-export function overlayQuantities(view: MutablePropertyView | null, ref: EntityRef): QuantitySetData[] | undefined {
+export function overlayQuantities(
+  store: IfcDataStore,
+  view: MutablePropertyView | null,
+  ref: EntityRef,
+): QuantitySetData[] | undefined {
   if (!view) return undefined;
   if (view.isDeleted(ref.expressId)) return [];
+  let choices: UnitChoices | undefined;
+  let projects: number[] | undefined;
+  const getChoices = (): UnitChoices => {
+    if (choices) return choices;
+    choices = unitChoices({
+      store,
+      view,
+      projectIds: () => projects ??= Array.from(iterateEffectiveEntities(store, view, ['IfcProject']), row => row.expressId),
+      idsOf: types => types.flatMap(type => Array.from(iterateEffectiveEntities(store, view, [type]), row => row.expressId)),
+      isDeleted: id => view.isDeleted(id),
+      canName: id => !view.isDeleted(id),
+    });
+    return choices;
+  };
+  const mapOverlayQuantity = (q: Quantity): QuantityData => {
+    if (q.explicitUnit !== undefined || q.explicitUnitSiScale !== undefined || q.explicitUnitUnresolved) {
+      return mapQuantityData(q);
+    }
+    if (q.unit === undefined) return { name: q.name, type: q.type, value: q.value };
+    const ifcType = QUANTITY_IFC_TYPE[q.type];
+    if (!ifcType) return { name: q.name, type: q.type, value: q.value, explicitUnitUnresolved: true };
+    const choice = getChoices().choose(q.unit, quantityUnitNeed(ifcType, store.schemaVersion));
+    if (choice.kind === 'project') return { name: q.name, type: q.type, value: q.value };
+    if (choice.kind === 'standard') {
+      return { name: q.name, type: q.type, value: q.value, explicitUnit: choice.unit.symbol, explicitUnitSiScale: choice.unit.siScale };
+    }
+    if (choice.kind === 'record') {
+      const resolved = readFileUnits(store, [choice.id], view)[0];
+      if (resolved && Number.isFinite(resolved.siScale) && resolved.siScale > 0 && resolved.siOffset === undefined) {
+        return { name: q.name, type: q.type, value: q.value, explicitUnit: resolved.symbol, explicitUnitSiScale: resolved.siScale };
+      }
+    }
+    return { name: q.name, type: q.type, value: q.value, explicitUnitUnresolved: true };
+  };
   return view.getQuantitiesForEntity(ref.expressId).map((qset) => ({
     name: qset.name,
-    quantities: qset.quantities.map((q) => ({ name: q.name, type: q.type, value: q.value })),
+    quantities: qset.quantities.map(mapOverlayQuantity),
   }));
 }

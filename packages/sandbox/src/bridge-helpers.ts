@@ -75,7 +75,14 @@ export function toRef(raw: unknown): EntityRef | null {
 }
 
 export function mapNamedProperties(
-  properties: Array<{ name: string; value: unknown; type: string | number }>,
+  properties: Array<{
+    name: string;
+    value: unknown;
+    type: string | number;
+    explicitUnit?: string;
+    explicitUnitSiScale?: number;
+    explicitUnitUnresolved?: true;
+  }>,
 ): Array<{
   name: string;
   Name: string;
@@ -84,11 +91,17 @@ export function mapNamedProperties(
   NominalValue: unknown;
   type: string | number;
   Type: string | number;
+  explicitUnit?: string;
+  explicitUnitSiScale?: number;
+  explicitUnitUnresolved?: true;
 }> {
   return properties.map((property) => ({
     name: property.name, Name: property.name,
     value: property.value, Value: property.value,
     NominalValue: property.value,
     type: property.type, Type: property.type,
+    ...(property.explicitUnit !== undefined && { explicitUnit: property.explicitUnit }),
+    ...(property.explicitUnitSiScale !== undefined && { explicitUnitSiScale: property.explicitUnitSiScale }),
+    ...(property.explicitUnitUnresolved && { explicitUnitUnresolved: property.explicitUnitUnresolved }),
   }));
 }

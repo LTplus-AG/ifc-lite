@@ -33,7 +33,7 @@ import {
 } from '@ifc-lite/parser';
 import { applyAttributeMutationsToEntityData, getMutationViewForModel, mergeAttributeMutations } from './mutation-view.js';
 import { effectiveMutationRelationships, foldMutationRelated } from './query-overlay-relations.js';
-import { overlayProperties, overlayQuantities } from './query-adapter-overlay.js';
+import { mapQuantityData, overlayProperties, overlayQuantities } from './query-adapter-overlay.js';
 import { foldRelationshipData } from './query-relationship-fold.js';
 import { isProductType } from './query-entity-filter.js';
 import { iterateEffectiveEntityIds } from '@ifc-lite/mutations';
@@ -119,17 +119,13 @@ export function createQueryAdapter(store: StoreApi): QueryBackendMethods {
     const model = getModelForRef(state, ref.modelId);
     if (!model?.ifcDataStore) return [];
 
-    const overlaid = overlayQuantities(getMutationViewForModel(store, ref.modelId), ref);
+    const overlaid = overlayQuantities(model.ifcDataStore, getMutationViewForModel(store, ref.modelId), ref);
     if (overlaid) return overlaid;
 
     const node = new EntityNode(model.ifcDataStore, ref.expressId);
     return node.quantities().map(qset => ({
       name: qset.name,
-      quantities: qset.quantities.map(q => ({
-        name: q.name,
-        type: q.type,
-        value: q.value,
-      })),
+      quantities: qset.quantities.map(mapQuantityData),
     }));
   }
 

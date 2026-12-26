@@ -36,7 +36,61 @@ if (spaces.length === 0) {
   throw new Error('no spaces')
 }
 
-// ── 1. Extract space data ───────────────────────────────────────────────
+// ── 1. Resolve target units & extract space data ────────────────────────
+type UnitDim = 'length' | 'area' | 'volume'
+type RawQuantity = BimQuantitySet['quantities'][number]
+
+const SI_FALLBACK: Record<UnitDim, { symbol: string; siScale: number }> = {
+  length: { symbol: 'm', siScale: 1 },
+  area: { symbol: 'm²', siScale: 1 },
+  volume: { symbol: 'm³', siScale: 1 },
+}
+
+const unitsByModel = new Map<string, BimSdk.ProjectUnitsData | null>()
+function getModelUnits(modelId: string): BimSdk.ProjectUnitsData | null {
+  if (!unitsByModel.has(modelId)) unitsByModel.set(modelId, bim.model.units(modelId))
+  return unitsByModel.get(modelId) ?? null
+}
+
+function resolveTargetUnit(modelId: string, dim: UnitDim): { symbol: string; siScale: number } {
+  const unit = getModelUnits(modelId)?.[dim]
+  return unit && !unit.unresolved ? { symbol: unit.symbol, siScale: unit.siScale } : SI_FALLBACK[dim]
+}
+
+const primaryModelId = spaces[0].ref.modelId
+const targetUnits: Record<UnitDim, { symbol: string; siScale: number }> = {
+  length: resolveTargetUnit(primaryModelId, 'length'),
+  area: resolveTargetUnit(primaryModelId, 'area'),
+  volume: resolveTargetUnit(primaryModelId, 'volume'),
+}
+
+function quantityDimension(q: RawQuantity): UnitDim | 'other' | null {
+  // QuantityType: Length = 0, Area = 1, Volume = 2
+  if (q.type === 0) return 'length'
+  if (q.type === 1) return 'area'
+  if (q.type === 2) return 'volume'
+  if (q.type !== undefined) return 'other'
+  return null
+}
+
+function convertQuantity(
+  modelId: string,
+  q: RawQuantity,
+  dim: UnitDim,
+): { ok: true; value: number } | { ok: false } {
+  if (q.value === null || q.explicitUnitUnresolved) return { ok: false }
+  let sourceScale: number
+  if (q.explicitUnitSiScale !== undefined) {
+    sourceScale = q.explicitUnitSiScale
+  } else {
+    const projectUnit = getModelUnits(modelId)?.[dim]
+    if (!projectUnit || projectUnit.unresolved) return { ok: false }
+    sourceScale = projectUnit.siScale
+  }
+  if (!Number.isFinite(sourceScale) || sourceScale <= 0) return { ok: false }
+  return { ok: true, value: q.value * (sourceScale / targetUnits[dim].siScale) }
+}
+
 interface SpaceData {
   entity: BimEntity
   area: number | null
@@ -53,6 +107,7 @@ const spaceData: SpaceData[] = []
 // Collect property/quantity paths for CSV export
 const spacePropPaths = new Set<string>()
 const spaceQtyPaths = new Set<string>()
+let omittedUnreadableUnits = 0
 
 for (const space of spaces) {
   const data: SpaceData = {
@@ -61,21 +116,38 @@ for (const space of spaces) {
   }
 
   // Extract quantities by their standard Qto_SpaceBaseQuantities names, in
-  // priority order. Matching any name that CONTAINS "volume" would take an
-  // exporter's localised duplicate (e.g. ArchiCADQuantities) if it came first.
+  // priority order. Check the quantity's own kind against the expected dimension
+  // (inferring only when `type` is absent) so a Count or Length named like an
+  // area is never scaled or summed as an area.
   const qsets = bim.query.quantities(space)
-  const byName = new Map<string, number>()
+  const byDimName = new Map<string, RawQuantity>()
   for (const qset of qsets) {
     for (const q of qset.quantities) {
-      if (typeof q.value === 'number' && !byName.has(q.name)) byName.set(q.name, q.value)
+      if (typeof q.value === 'number') {
+        const dim = quantityDimension(q)
+        if (dim !== 'other') {
+          const key = (dim ?? 'untyped') + ':' + q.name
+          if (!byDimName.has(key)) byDimName.set(key, q)
+        }
+      }
       if (q.value !== null && q.value !== 0) spaceQtyPaths.add(qset.name + '.' + q.name)
     }
   }
-  const pick = (names: string[]) => names.map(n => byName.get(n)).find(v => v !== undefined) ?? null
-  data.area = pick(['NetFloorArea', 'GrossFloorArea'])
-  data.volume = pick(['NetVolume', 'GrossVolume'])
-  data.perimeter = pick(['GrossPerimeter', 'NetPerimeter'])
-  data.height = pick(['Height', 'FinishCeilingHeight'])
+  const pick = (names: string[], dim: UnitDim, countUnreadable = true): number | null => {
+    for (const name of names) {
+      const raw = byDimName.get(dim + ':' + name) ?? byDimName.get('untyped:' + name)
+      if (raw === undefined) continue
+      const converted = convertQuantity(space.ref.modelId, raw, dim)
+      if (converted.ok) return converted.value
+      if (countUnreadable) omittedUnreadableUnits++
+      return null
+    }
+    return null
+  }
+  data.area = pick(['NetFloorArea', 'GrossFloorArea'], 'area')
+  data.volume = pick(['NetVolume', 'GrossVolume'], 'volume')
+  data.perimeter = pick(['GrossPerimeter', 'NetPerimeter'], 'length', false)
+  data.height = pick(['Height', 'FinishCeilingHeight'], 'length')
 
   // Extract properties
   const psets = bim.query.properties(space)
@@ -133,12 +205,18 @@ console.log('  Minor issues: ' + minor.length + '  ● orange (1-2 issues)')
 console.log('  Major issues: ' + major.length + '  ● red (3+ issues)')
 
 // ── 5. Room schedule ────────────────────────────────────────────────────
-// The values are in the project's own units, which a script cannot read (`bim`
-// has no accessor for them), so the headings do not claim metres.
+const areaHeading = 'Area (' + targetUnits.area.symbol + ')'
+const volHeading = 'Volume (' + targetUnits.volume.symbol + ')'
+const heightHeading = 'Height (' + targetUnits.length.symbol + ')'
+const areaW = Math.max(8, areaHeading.length)
+const volW = Math.max(9, volHeading.length)
+const heightW = Math.max(8, heightHeading.length)
+const divider = '-'.repeat(24) + '+' + '-'.repeat(areaW + 2) + '+' + '-'.repeat(volW + 2) + '+' + '-'.repeat(heightW + 2) + '+-------'
+
 console.log('')
-console.log('── Room Schedule (in the units of the file) ──')
-console.log('Name                    | Area     | Volume    | Height   | Status')
-console.log('------------------------+----------+-----------+----------+-------')
+console.log('── Room Schedule (' + targetUnits.area.symbol + ', ' + targetUnits.volume.symbol + ', ' + targetUnits.length.symbol + ') ──')
+console.log('Name'.padEnd(24) + '| ' + areaHeading.padEnd(areaW) + ' | ' + volHeading.padEnd(volW) + ' | ' + heightHeading.padEnd(heightW) + ' | Status')
+console.log(divider)
 
 // Sort by name
 const sorted = [...spaceData].sort((a, b) => {
@@ -152,18 +230,22 @@ let totalVolume = 0
 
 for (const s of sorted) {
   const label = s.longName ? (s.entity.Name ? s.entity.Name + ' ' + s.longName : s.longName) : (s.entity.Name || '<unnamed>')
-  const name = (label + '                        ').slice(0, 24)
-  const area = s.area !== null ? (s.area.toFixed(1) + '    ').slice(0, 8) : '-       '
-  const vol = s.volume !== null ? (s.volume.toFixed(1) + '     ').slice(0, 9) : '-        '
-  const height = s.height !== null ? (s.height.toFixed(2) + '   ').slice(0, 8) : '-       '
+  const name = label.padEnd(24).slice(0, 24)
+  const area = (s.area !== null ? s.area.toFixed(1) : '-').padEnd(areaW)
+  const vol = (s.volume !== null ? s.volume.toFixed(1) : '-').padEnd(volW)
+  const height = (s.height !== null ? s.height.toFixed(2) : '-').padEnd(heightW)
   const status = s.issues.length === 0 ? 'OK' : s.issues.length + ' issues'
   console.log(name + '| ' + area + ' | ' + vol + ' | ' + height + ' | ' + status)
   if (s.area !== null) totalArea += s.area
   if (s.volume !== null) totalVolume += s.volume
 }
 
-console.log('------------------------+----------+-----------+----------+-------')
-console.log('TOTALS                  | ' + (totalArea.toFixed(1) + '    ').slice(0, 8) + ' | ' + (totalVolume.toFixed(1) + '     ').slice(0, 9) + ' |')
+console.log(divider)
+console.log('TOTALS'.padEnd(24) + '| ' + totalArea.toFixed(1).padEnd(areaW) + ' | ' + totalVolume.toFixed(1).padEnd(volW) + ' |')
+
+if (omittedUnreadableUnits > 0) {
+  console.warn('Omitted ' + omittedUnreadableUnits + ' quantity value' + (omittedUnreadableUnits === 1 ? '' : 's') + ' with an unreadable unit.')
+}
 
 // ── 6. Category breakdown ───────────────────────────────────────────────
 const categories: Record<string, { count: number; area: number }> = {}
@@ -176,9 +258,9 @@ for (const s of spaceData) {
 
 if (Object.keys(categories).length > 1) {
   console.log('')
-  console.log('── By Category ──')
+  console.log('── By Category (' + targetUnits.area.symbol + ') ──')
   for (const [cat, data] of Object.entries(categories).sort((a, b) => b[1].area - a[1].area)) {
-    console.log('  ' + cat + ': ' + data.count + ' spaces, area ' + data.area.toFixed(1))
+    console.log('  ' + cat + ': ' + data.count + ' spaces, area ' + data.area.toFixed(1) + ' ' + targetUnits.area.symbol)
   }
 }
 

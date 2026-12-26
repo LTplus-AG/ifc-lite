@@ -30,6 +30,8 @@ export type {
 
   // Model
   ModelInfo,
+  ProjectUnitData,
+  ProjectUnitsData,
   FileAttachmentInfo,
   SchemaVersion,
 

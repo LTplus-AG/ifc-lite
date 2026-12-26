@@ -51,11 +51,25 @@ const AREA_PRIORITY = ['GrossSideArea', 'NetSideArea', 'GrossArea', 'NetArea', '
 /** Cap per type; beyond it the sums are extrapolated and labelled as such. */
 const SAMPLE_CAP = 500
 
+type UnitDim = 'length' | 'area' | 'volume'
+type QuantityKind = UnitDim | 'count' | 'weight' | 'time' | 'number' | 'other'
+type RawQuantity = BimQuantitySet['quantities'][number]
+
+function isUnitDim(kind: QuantityKind): kind is UnitDim {
+  return kind === 'length' || kind === 'area' || kind === 'volume'
+}
+
+const SI_FALLBACK: Record<UnitDim, { symbol: string; siScale: number }> = {
+  length: { symbol: 'm', siScale: 1 },
+  area: { symbol: 'm²', siScale: 1 },
+  volume: { symbol: 'm³', siScale: 1 },
+}
+
 interface TypeTakeoff {
   type: string
   count: number
   sampled: number
-  quantities: Record<string, { sum: number; count: number }>
+  quantities: Record<string, { name: string; sum: number; count: number; unit: string }>
   area: { sum: number; count: number }
   volume: { sum: number; count: number }
 }
@@ -76,9 +90,90 @@ for (const e of elements) {
   else byClass.set(e.Type, [e])
 }
 
+const unitsByModel = new Map<string, BimSdk.ProjectUnitsData | null>()
+function getModelUnits(modelId: string): BimSdk.ProjectUnitsData | null {
+  if (!unitsByModel.has(modelId)) unitsByModel.set(modelId, bim.model.units(modelId))
+  return unitsByModel.get(modelId) ?? null
+}
+
+function resolveTargetUnit(modelId: string | undefined, dim: UnitDim): { symbol: string; siScale: number } {
+  const unit = modelId !== undefined ? getModelUnits(modelId)?.[dim] : bim.model.units()?.[dim]
+  return unit && !unit.unresolved ? { symbol: unit.symbol, siScale: unit.siScale } : SI_FALLBACK[dim]
+}
+
+const primaryModelId = elements[0]?.ref.modelId
+const targetUnits: Record<UnitDim, { symbol: string; siScale: number }> = {
+  length: resolveTargetUnit(primaryModelId, 'length'),
+  area: resolveTargetUnit(primaryModelId, 'area'),
+  volume: resolveTargetUnit(primaryModelId, 'volume'),
+}
+
+function quantityKind(q: RawQuantity): QuantityKind {
+  // QuantityType: Length = 0, Area = 1, Volume = 2, Count = 3, Weight = 4, Time = 5, Number = 6.
+  // Check the IFC kind first so a name cannot override a dimension; fall back
+  // to the name only when `type` is absent.
+  if (q.type === 0) return 'length'
+  if (q.type === 1) return 'area'
+  if (q.type === 2) return 'volume'
+  if (q.type === 3) return 'count'
+  if (q.type === 4) return 'weight'
+  if (q.type === 5) return 'time'
+  if (q.type === 6) return 'number'
+  if (q.type !== undefined) return 'other'
+  const lower = q.name.toLowerCase()
+  if (lower.includes('area')) return 'area'
+  if (lower.includes('volume')) return 'volume'
+  if (lower.includes('length') || lower.includes('width') || lower.includes('height') || lower.includes('perimeter')) return 'length'
+  return 'other'
+}
+
+type ResolvedQuantity =
+  | { ok: true; bucketKey: string; label: string; value: number; unit: string }
+  | { ok: false }
+
+function resolveQuantity(modelId: string, q: RawQuantity, kind: QuantityKind): ResolvedQuantity {
+  if (q.value === null || q.explicitUnitUnresolved) return { ok: false }
+  if (isUnitDim(kind)) {
+    let sourceScale: number
+    if (q.explicitUnitSiScale !== undefined) {
+      sourceScale = q.explicitUnitSiScale
+    } else {
+      const projectUnit = getModelUnits(modelId)?.[kind]
+      if (!projectUnit || projectUnit.unresolved) return { ok: false }
+      sourceScale = projectUnit.siScale
+    }
+    if (!Number.isFinite(sourceScale) || sourceScale <= 0) return { ok: false }
+    return {
+      ok: true,
+      bucketKey: kind + ':' + q.name,
+      label: q.name,
+      value: q.value * (sourceScale / targetUnits[kind].siScale),
+      unit: targetUnits[kind].symbol,
+    }
+  }
+  if (q.explicitUnitSiScale !== undefined && (!Number.isFinite(q.explicitUnitSiScale) || q.explicitUnitSiScale <= 0)) {
+    return { ok: false }
+  }
+  // Keep each non-L/A/V kind on its own row, and never combine values whose
+  // unit differs (different explicit units, explicit vs project unit, or
+  // project-unit weights/times from different models).
+  const hasExplicit = q.explicitUnit !== undefined || q.explicitUnitSiScale !== undefined
+  const unitKey = hasExplicit
+    ? 'u:' + (q.explicitUnit ?? '') + ':' + (q.explicitUnitSiScale ?? '')
+    : (kind === 'count' || kind === 'number') ? 'd' : 'm:' + modelId
+  return {
+    ok: true,
+    bucketKey: kind + ':' + q.name + ':' + unitKey,
+    label: q.name + ' (' + kind + ')',
+    value: q.value,
+    unit: q.explicitUnit ?? '',
+  }
+}
+
 const takeoffs: TypeTakeoff[] = []
 // Collect all unique Qto set+quantity paths for CSV export columns
 const quantityColumns = new Set<string>()
+let omittedUnreadableUnits = 0
 
 for (const [type, entities] of byClass) {
   const sample = entities.length > SAMPLE_CAP ? entities.slice(0, SAMPLE_CAP) : entities
@@ -88,23 +183,42 @@ for (const [type, entities] of byClass) {
   }
 
   for (const entity of sample) {
-    const byName = new Map<string, number>()
+    // Keyed by `${dim}:${name}` for length/area/volume so unlike kinds never
+    // collide; `null` records an unreadable unit so lower-priority siblings do
+    // not silently replace it (even when the unreadable value is 0).
+    const byDimName = new Map<string, number | null>()
     for (const qset of bim.query.quantities(entity)) {
       for (const q of qset.quantities) {
-        if (q.value === null || q.value === 0) continue
+        if (q.value === null) continue
         const lower = q.name.toLowerCase()
         if (!QTY_KEYS.some(k => lower.includes(k))) continue
-        if (!takeoff.quantities[q.name]) takeoff.quantities[q.name] = { sum: 0, count: 0 }
-        takeoff.quantities[q.name].sum += q.value
-        takeoff.quantities[q.name].count++
-        if (!byName.has(q.name)) byName.set(q.name, q.value)
+        const kind = quantityKind(q)
+        const resolved = resolveQuantity(entity.ref.modelId, q, kind)
+        if (!resolved.ok) {
+          omittedUnreadableUnits++
+          if (isUnitDim(kind)) {
+            const dimSlot = kind + ':' + q.name
+            if (!byDimName.has(dimSlot)) byDimName.set(dimSlot, null)
+          }
+          continue
+        }
+        if (resolved.value === 0) continue
+        if (!takeoff.quantities[resolved.bucketKey]) {
+          takeoff.quantities[resolved.bucketKey] = { name: resolved.label, sum: 0, count: 0, unit: resolved.unit }
+        }
+        takeoff.quantities[resolved.bucketKey].sum += resolved.value
+        takeoff.quantities[resolved.bucketKey].count++
+        if (isUnitDim(kind)) {
+          const dimSlot = kind + ':' + q.name
+          if (!byDimName.has(dimSlot)) byDimName.set(dimSlot, resolved.value)
+        }
         quantityColumns.add(qset.name + '.' + q.name)
       }
     }
-    const volume = VOLUME_PRIORITY.map(n => byName.get(n)).find(v => v !== undefined)
-    if (volume !== undefined) { takeoff.volume.sum += volume; takeoff.volume.count++ }
-    const area = AREA_PRIORITY.map(n => byName.get(n)).find(v => v !== undefined)
-    if (area !== undefined) { takeoff.area.sum += area; takeoff.area.count++ }
+    const volume = VOLUME_PRIORITY.map(n => byDimName.get('volume:' + n)).find(v => v !== undefined)
+    if (volume !== undefined && volume !== null) { takeoff.volume.sum += volume; takeoff.volume.count++ }
+    const area = AREA_PRIORITY.map(n => byDimName.get('area:' + n)).find(v => v !== undefined)
+    if (area !== undefined && area !== null) { takeoff.area.sum += area; takeoff.area.count++ }
   }
 
   // Scale up if sampled -- the report says so below rather than presenting an
@@ -129,34 +243,40 @@ if (takeoffs.length === 0) {
   for (const t of takeoffs.sort((a, b) => b.count - a.count)) {
     const extrapolated = t.sampled < t.count ? '  [extrapolated from ' + t.sampled + ' of ' + t.count + ']' : ''
     console.log('── ' + t.type + ' (' + t.count + ')' + extrapolated + ' ──')
-    const qEntries = Object.entries(t.quantities).sort((a, b) => b[1].sum - a[1].sum)
+    const qEntries = Object.values(t.quantities).sort((a, b) => b.sum - a.sum)
     if (qEntries.length === 0) {
       console.log('  (no quantities defined)')
     } else {
-      for (const [name, q] of qEntries) {
+      for (const q of qEntries) {
         const avg = q.sum / q.count
-        console.log('  ' + name + ': total=' + q.sum.toFixed(2) + '  avg=' + avg.toFixed(2) + '  (from ' + q.count + ' entities)')
+        const suffix = q.unit ? ' ' + q.unit : ''
+        console.log('  ' + q.name + ': total=' + q.sum.toFixed(2) + suffix + '  avg=' + avg.toFixed(2) + suffix + '  (from ' + q.count + ' entities)')
       }
     }
     console.log('')
   }
 
   // ── Summary table ─────────────────────────────────────────────────────
-  // Values are in the model's own length unit, squared and cubed. `bim` has no
-  // project-unit accessor yet, so the column headers do not claim metres.
+  const areaHeading = 'Area (' + targetUnits.area.symbol + ')'
+  const volHeading = 'Volume (' + targetUnits.volume.symbol + ')'
+  const areaW = Math.max(10, areaHeading.length)
+  const volW = Math.max(9, volHeading.length)
   console.log('── Summary (one standard base quantity per element) ──')
-  console.log('Class                      | Count |    Area    |   Volume')
-  console.log('---------------------------+-------+------------+-----------')
+  console.log('Class'.padEnd(27) + '| Count | ' + areaHeading.padStart(areaW) + ' | ' + volHeading.padStart(volW))
+  console.log('-'.repeat(27) + '+-------+' + '-'.repeat(areaW + 2) + '+' + '-'.repeat(volW + 1))
   for (const t of takeoffs) {
-    const typeStr = (t.type + '                           ').slice(0, 27)
-    const countStr = ('     ' + t.count).slice(-5)
+    const typeStr = t.type.padEnd(27).slice(0, 27)
+    const countStr = String(t.count).padStart(5)
     const areaStr = t.area.count > 0 ? t.area.sum.toFixed(1) : '-'
     const volStr = t.volume.count > 0 ? t.volume.sum.toFixed(2) : '-'
     const mark = t.sampled < t.count ? '  *' : ''
-    console.log(typeStr + '| ' + countStr + ' | ' + ('          ' + areaStr).slice(-10) + ' | ' + ('         ' + volStr).slice(-9) + mark)
+    console.log(typeStr + '| ' + countStr + ' | ' + areaStr.padStart(areaW) + ' | ' + volStr.padStart(volW) + mark)
   }
   if (takeoffs.some(t => t.sampled < t.count)) {
     console.log('* extrapolated from the first ' + SAMPLE_CAP + ' elements of the class')
+  }
+  if (omittedUnreadableUnits > 0) {
+    console.warn('Omitted ' + omittedUnreadableUnits + ' quantity value' + (omittedUnreadableUnits === 1 ? '' : 's') + ' with an unreadable unit.')
   }
 }
 

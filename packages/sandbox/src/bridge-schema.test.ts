@@ -156,4 +156,43 @@ describe('bim.create bridge schema', () => {
       { ref: { modelId: 'm1', expressId: 10 }, name: 'Ground', Name: 'Ground' },
     ]);
   });
+
+  it('exposes bim.model.units in NAMESPACE_SCHEMAS and forwards optional modelId (#15257)', async () => {
+    const modelNamespace = NAMESPACE_SCHEMAS.find((schema) => schema.name === 'model');
+    const unitsMethod = modelNamespace?.methods.find((method) => method.name === 'units');
+    expect(unitsMethod).toBeDefined();
+
+    const received: Array<string | undefined> = [];
+    const mockSdk = {
+      model: {
+        units: (modelId?: string) => {
+          received.push(modelId);
+          return {
+            length: { symbol: 'ft', siScale: 0.3048 },
+            area: { symbol: 'ft²', siScale: 0.09290304 },
+            volume: { unresolved: true as const },
+          };
+        },
+      },
+    } as unknown as BimContext;
+
+    const sandbox = await createSandbox(mockSdk, {
+      permissions: { model: true, query: false, viewer: false, mutate: false, export: false, lens: false, files: false },
+    });
+    try {
+      const active = await sandbox.eval('bim.model.units()', { typescript: false });
+      expect(active.value).toEqual({
+        length: { symbol: 'ft', siScale: 0.3048 },
+        area: { symbol: 'ft²', siScale: 0.09290304 },
+        volume: { unresolved: true },
+      });
+      await sandbox.eval('bim.model.units("m2")', { typescript: false });
+      expect(received).toEqual([undefined, 'm2']);
+      await expect(sandbox.eval('bim.model.units("")', { typescript: false })).rejects.toThrow(
+        'modelId must be a non-empty string when provided',
+      );
+    } finally {
+      sandbox.dispose();
+    }
+  });
 });

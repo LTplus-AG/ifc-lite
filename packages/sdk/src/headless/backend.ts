@@ -42,6 +42,7 @@ import { reportStepWarnings } from './step-warnings.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import { createStructuralAdapter } from './headless-backend-structural.js';
 import { createQueryAdapter } from './backend-query.js';
+import { resolveModelProjectUnits } from './project-units-data.js';
 import { overlayFromView, type PendingOverlay } from './overlay.js';
 import { assertGeorefWritten, GeoreferencingSession } from '../georef/session.js';
 import type { GeoreferencingBackendMethods } from '../georef/types.js';
@@ -174,17 +175,10 @@ export class HeadlessBackend implements BimBackend {
     const id = this.modelId;
     return {
       list(): ModelInfo[] {
-        return [{
-          id,
-          name,
-          schema: store.schemaVersion,
-          schemaVersion: store.schemaVersion,
-          entityCount: store.entityCount,
-          fileSize: store.fileSize,
-          loadedAt: Date.now(),
-        }];
+        return [{ id, name, schema: store.schemaVersion, schemaVersion: store.schemaVersion, entityCount: store.entityCount, fileSize: store.fileSize, loadedAt: Date.now() }];
       },
       activeId() { return id; },
+      units: (modelId?: string) => (modelId !== undefined && !this.acceptsModelId(modelId) ? null : resolveModelProjectUnits(store, this.mutationView)),
       loadIfc() { /* no-op in headless */ },
     };
   }
@@ -393,5 +387,4 @@ export class HeadlessBackend implements BimBackend {
       sequences: (m) => extract(m).sequences,
     };
   }
-
 }

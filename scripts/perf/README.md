@@ -241,6 +241,22 @@ viewer. A small FZK-Haus smoke test alone cannot establish memory scaling.
 - **500 MiB+ default local STEP streaming (`perf.unbounded=0` kill switch for full-edit < 2 GiB) + unbounded stability fixes:**
   Fixed four production blockers on large real models: late renderer acquisition right before synchronous preview upload & attach (`UnboundedSessionCoordinator`) so viewport remounts during storage/scout/preview preflight do not orphan the tile layer (with cancellation guards across awaits and post-attachment detachment detection before index install), guarded async `onTilesChanged` redraw wiring from `UnboundedTileLayer` (`onProductBufferVerified`/`onDrained`) eliminating blank preview stalls, a bounded per-tile `TileBlockCache` + `FileReaderSync` eliminating redundant disk re-reads across closure rounds, and raised closure/OPFS side-data limits with shared recoverable-limit classification, recursive batch half-splitting, and HLOD preservation when all products in a tile fail. Promoted `wantsLocalStreaming` default to `>= 500 MiB` (`?perf.unbounded=0` opts out below the 2 GiB WASM limit; optional `< 2 GiB` loads fall back to standard local admission if WebGPU/OPFS prerequisites are unavailable and skip streaming during multi-model federation restoration).
 
+## Requesting Dalux version sets four at a time (#15259)
+
+**Shipped.** The history of a Dalux model reads the file list of every version set of the project, one
+request after another before. Up to four lists are now read at once per history, and they are still merged
+in the order of the sets. After the first refusal (429, 503) or dropped connection, lists already being
+read are finished and the rest is read one at a time. A list that stays refused ends the sweep, because
+an incomplete history is not shown anyway.
+
+**Lesson:** look for retries in the layers below before adding one. The source host already waits as long
+as a `Retry-After` header asks, up to 30 seconds for each request, so a second reading of that header only
+added time and mistakes. And limit the time of the whole action: with a server that refuses everything,
+180 lists that each wait 30 seconds take 90 minutes to report a failure that the first one already proves.
+
+**Not shipped:** the same for a Forma proposal import (up to four large meshes in memory at once, and no
+way to test against the service) and for the BCF server pull (already runs up to twelve requests at once).
+
 ## Rust alignment decomposition (W1-03d)
 
 Five paired FZK-Haus probes kept mesh, vertex, and triangle counts identical.
@@ -8754,6 +8770,22 @@ Lessons:
 - **Not recommended: a Node `worker_threads` wasm pool.** The browser pool is Web Worker-only
   and does not feed the GLB assembler. Staying byte-identical needs a new Rust shard/merge API,
   and that lands at ~4-6 s on Holter.
+
+## CLI export of whole models needs no TypeScript parse
+
+An unfiltered `ifc-lite export` parsed the model in TypeScript, listed all elements and started the core WASM module, and then passed the unchanged bytes to the Rust exporter. It now checks the bytes and passes them on.
+
+**Lesson:** the parse was also where a user heard about damaged records, a draft schema or a refused filter. Repeating those messages on the short path missed cases in every review round. The short path therefore takes only a model the parser would accept without a word, and gives every other model to the parser.
+
+## MCP lookups by GlobalId (#15260)
+
+Every tool call that names an element by GlobalId scanned all entities of the file. The session now keeps an index per model revision, and analysis results that were computed again for each page are kept with it.
+
+**Lesson:** a server that answers many small questions about one model pays for a scan each time, however cheap one scan is. What the index must keep is which of several elements with one GlobalId is found, and what session edits hide.
+
+## Merging layers with deleted elements (#15261)
+
+One deleted element in a layer's history turned the fast comparison of two layers off, so merge, compare and revert read every element. Deleted elements are now part of the fast path.
 
 ## Review the entry dominators before deferring more UI (#9742)
 

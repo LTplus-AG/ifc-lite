@@ -6411,6 +6411,13 @@
     "validatePropertyDataType: function",
     "writeUsdzArchive: function"
   ],
+  "@ifc-lite/export/artifact-content": [
+    "countGlbMeshes: function",
+    "countJsonldNodes: function",
+    "countObjVertices: function",
+    "countStepEntities: function",
+    "countUsdMeshes: function"
+  ],
   "@ifc-lite/export/merged-exporter": [
     "ExportProgress: interface",
     "MergeBlobExportResult: interface",
@@ -10457,6 +10464,13 @@
     "isSpareParserWorkerWarming: function",
     "prepareSpareParser: function",
     "releaseSpareParserWorker: function"
+  ],
+  "@ifc-lite/parser/step-input": [
+    "IfcInputError: class",
+    "IfcInputErrorCode: type",
+    "assertParsedEntities: function",
+    "plainStepModelBytes: function",
+    "validateStepInput: function"
   ],
   "@ifc-lite/parser/structural-glyphs": [
     "StructuralGlyph: type",

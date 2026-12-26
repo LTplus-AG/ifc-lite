@@ -154,7 +154,12 @@ function lenientCurrentTypeOwnQuantities(store: IfcDataStore, typeId: number, vi
         else related.push(set);
     }
     const known = new Set(own.map(setIdentityKey));
-    return [...own, ...related.filter((set) => !known.has(setIdentityKey(set)))];
+    return [...own, ...related.filter((set) => {
+        const key = setIdentityKey(set);
+        if (known.has(key)) return false;
+        known.add(key);
+        return true;
+    })];
 }
 
 function sourceTypeQuantities(

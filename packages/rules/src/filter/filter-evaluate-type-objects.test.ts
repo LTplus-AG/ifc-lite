@@ -542,5 +542,23 @@ describe('evaluateFilterRules — type object parity with and without mutation v
     const relTypeStore = await new IfcParser().parseColumnar(new TextEncoder().encode(relTypeQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
     relTypeStore.onDemandQuantityMap = undefined;
     assertAllThreeStates(relTypeStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_RelType', 'NetVolume', 'gt', 10)], 'AND', [200]);
+
+    // Duplicate IfcRelDefinesByProperties quantity sets sharing the same name and GlobalId drop the second set identically across all three states.
+    const dupRelTypeQto = FIXTURE
+      .replace('#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,(#210),$,$,$,.STANDARD.);',
+        '#200=IFCWALLTYPE(\'0WType000000000000001A\',$,\'WT-Std\',$,$,$,$,$,$,.STANDARD.);')
+      .replace(
+        'ENDSEC;\nEND-ISO-10303-21;',
+        '#290=IFCELEMENTQUANTITY(\'0DupQset0000000000001A\',$,\'Qto_DupRel\',$,$,(#291));\n'
+        + '#291=IFCQUANTITYLENGTH(\'Len\',$,$,3.0,$);\n'
+        + '#292=IFCRELDEFINESBYPROPERTIES(\'0RdbqDup0000000000001A\',$,$,$,(#200),#290);\n'
+        + '#293=IFCELEMENTQUANTITY(\'0DupQset0000000000001A\',$,\'Qto_DupRel\',$,$,(#294));\n'
+        + '#294=IFCQUANTITYAREA(\'Ar\',$,$,4.0,$);\n'
+        + '#295=IFCRELDEFINESBYPROPERTIES(\'0RdbqDup0000000000002A\',$,$,$,(#200),#293);\n'
+        + 'ENDSEC;\nEND-ISO-10303-21;',
+      );
+    const dupRelStore = await new IfcParser().parseColumnar(new TextEncoder().encode(dupRelTypeQto).buffer as ArrayBuffer, { disableWorkerScan: true }) as unknown as IfcDataStore;
+    assertAllThreeStates(dupRelStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_DupRel', 'Ar', 'gt', 1)], 'AND', []);
+    assertAllThreeStates(dupRelStore, [Rule.ifcType(['IfcWallType']), Rule.quantity('Qto_DupRel', 'Len', 'gt', 1)], 'AND', [200]);
   });
 });

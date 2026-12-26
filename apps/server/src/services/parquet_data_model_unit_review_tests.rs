@@ -468,6 +468,13 @@ fn issue_15311_review_project_lookup_ignores_string_decoys_and_reads_legal_trivi
         "#1=IFCPROJECT(",
         "#99=IFCWALL('Decoy00000000000000001',$,'note; #999=IFCPROJECT(',$,$,$,$,$,$);\n#1=IFCPROJECT(",
     );
+    let real_id_decoy_before = replace_required(
+        MIXED_UNITS_IFC,
+        "#1=IFCPROJECT(",
+        "#99=IFCWALL('Decoy00000000000000001',$,'note; #50=IFCPROJECT(',$,$,$,$,$,$);\n#1=IFCPROJECT(",
+    );
+    let mixed_space_only_first = replace_required(MIXED_UNITS_IFC, "#1=IFCPROJECT(", "#1=IFCPROJECT (");
+    let mixed_comment_only_first = replace_required(MIXED_UNITS_IFC, "#1=IFCPROJECT(", "#1 /* c */ = IFCPROJECT(");
     let space_before_paren = replace_required(
         &replace_required(MIXED_UNITS_IFC, "#1=IFCPROJECT(", "#1=IFCPROJECT ("),
         "#50=IFCPROJECT(",
@@ -487,6 +494,9 @@ fn issue_15311_review_project_lookup_ignores_string_decoys_and_reads_legal_trivi
     for (label, ifc) in [
         ("decoy_before", decoy_before),
         ("missing_decoy", missing_decoy),
+        ("real_id_decoy_before", real_id_decoy_before),
+        ("mixed_space_only_first", mixed_space_only_first),
+        ("mixed_comment_only_first", mixed_comment_only_first),
         ("space_before_paren", space_before_paren),
         ("comment_around_eq", comment_around_eq),
         ("duplicate_project", duplicate_project),
@@ -494,6 +504,8 @@ fn issue_15311_review_project_lookup_ignores_string_decoys_and_reads_legal_trivi
         let metadata = metadata_json(&ifc);
         assert_eq!(metadata["area_unit_status"], "declared", "{label}");
         assert_eq!(metadata["area_unit_scale"], 1.0, "{label}");
+        assert_eq!(metadata["time_unit_status"], "declared", "{label}");
+        assert_eq!(metadata["mass_unit_status"], "declared", "{label}");
         let projects = metadata["projects"].as_array().expect("projects");
         assert_eq!(projects.len(), 2, "{label}: {projects:?}");
         assert_eq!(projects[0]["project_id"], 1, "{label}");

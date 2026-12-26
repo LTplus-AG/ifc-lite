@@ -52,22 +52,72 @@ pub fn find_project_id(content: &[u8]) -> Option<u32> {
     first
 }
 
-/// Every `IFCPROJECT` an entity scan meets: the fallback of
-/// [`crate::EntityDecoder::project_ids`] when the byte search confirms none
-/// (trivia between the keyword and `(`, comments around `=`, or only string
-/// decoys). A file without the keyword at all skips the scan.
-pub(crate) fn scan_for_project_ids(content: &[u8]) -> Vec<u32> {
+/// Every `IFCPROJECT` record `(id, start_offset)` an entity scan meets, in
+/// source order: the exact STEP-lexed fallback of
+/// [`crate::EntityDecoder::project_ids`] whenever the fast byte search sees
+/// trivia, comments, duplicate ids, or string decoys.
+pub(crate) fn scan_for_project_spans(content: &[u8]) -> Vec<(u32, usize)> {
     if find_keyword(content, b"IFCPROJECT").is_none() {
         return Vec::new();
     }
     let mut scanner = crate::parser::EntityScanner::new(content);
-    let mut ids = Vec::new();
-    while let Some((id, kind, _, _)) = scanner.next_entity() {
+    let mut spans = Vec::new();
+    while let Some((id, kind, start, _)) = scanner.next_entity() {
         if crate::parser::keyword_eq(kind, "IFCPROJECT") {
-            ids.push(id);
+            spans.push((id, start));
         }
     }
-    ids
+    spans
+}
+
+/// Fast byte-search of every `IFCPROJECT` record `(id, hash_offset)` in source
+/// order. Returns `None` if ANY standalone `IFCPROJECT` token cannot be parsed
+/// as a clean record-starting `#<id>=IFCPROJECT(` (for example `IFCPROJECT (`,
+/// comments around `=`, an oversized id, or a string decoy), so the caller
+/// falls back to the STEP-lexed [`scan_for_project_spans`] instead of missing
+/// or reordering projects.
+pub(crate) fn fast_project_record_spans(content: &[u8]) -> Option<Vec<(u32, usize)>> {
+    const KEYWORD: &[u8] = b"IFCPROJECT";
+    let mut spans = Vec::new();
+    let mut from = 0usize;
+    while let Some(kw) = find_record_keyword(content, from, KEYWORD) {
+        let after = kw + KEYWORD.len();
+        let prev_ident = kw > 0 && is_step_ident(content[kw - 1]);
+        let next_ident = content.get(after).is_some_and(|&b| is_step_ident(b));
+        if prev_ident || next_ident {
+            from = kw + 1;
+            continue;
+        }
+        if content.get(after) != Some(&b'(') {
+            return None;
+        }
+        let mut i = kw;
+        while i > 0 && content[i - 1].is_ascii_whitespace() {
+            i -= 1;
+        }
+        if i == 0 || content[i - 1] != b'=' {
+            return None;
+        }
+        i -= 1;
+        while i > 0 && content[i - 1].is_ascii_whitespace() {
+            i -= 1;
+        }
+        let digits_end = i;
+        while i > 0 && content[i - 1].is_ascii_digit() {
+            i -= 1;
+        }
+        if i == 0 || content[i - 1] != b'#' || i == digits_end || !starts_a_record(content, i - 1) {
+            return None;
+        }
+        let id = parse_express_id(&content[i..digits_end])?;
+        spans.push((id, i - 1));
+        from = after + 1;
+    }
+    Some(spans)
+}
+
+fn is_step_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 /// The first `IFCPROJECT` an entity scan meets: the fallback of

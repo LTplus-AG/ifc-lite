@@ -9,9 +9,14 @@ import type { IFCDataAccessor } from '@ifc-lite/ids';
 export function scopedIdsAccessor(accessor: IFCDataAccessor, entityIds?: readonly number[]): IFCDataAccessor {
   if (entityIds === undefined) return accessor;
   const allowed = new Set(entityIds);
+  const filter = (ids: number[] | undefined) => ids?.filter(id => allowed.has(id));
   return {
     ...accessor,
     getAllEntityIds: () => accessor.getAllEntityIds().filter(id => allowed.has(id)),
     getEntitiesByType: type => accessor.getEntitiesByType(type).filter(id => allowed.has(id)),
+    ...(accessor.getEntitiesWithProperties ? { getEntitiesWithProperties: () => filter(accessor.getEntitiesWithProperties!()) } : {}),
+    ...(accessor.getEntitiesWithClassifications ? { getEntitiesWithClassifications: () => filter(accessor.getEntitiesWithClassifications!()) } : {}),
+    ...(accessor.getEntitiesWithMaterials ? { getEntitiesWithMaterials: () => filter(accessor.getEntitiesWithMaterials!()) } : {}),
+    ...(accessor.getEntitiesWithPartOf ? { getEntitiesWithPartOf: (rel, anyRel) => filter(accessor.getEntitiesWithPartOf!(rel, anyRel)) } : {}),
   };
 }

@@ -167,4 +167,14 @@ it('IDS scopes candidate scans while preserving referenced property definitions 
   assert.equal(corrected.report.summary.totalEntitiesPassed, 1, 'property definitions outside the candidate set still resolve');
   const nonexistent = await runIdsCheck({ ...input, entityIds: [999999] });
   assert.equal(nonexistent.report.summary.totalEntitiesChecked, 0);
+  const propOnlyDoc = parseIDS(`<ids xmlns="http://standards.buildingsmart.org/IDS">
+<info><title>Property-only scoped check</title></info><specifications>
+<specification name="FireRating present" ifcVersion="IFC4">
+<applicability minOccurs="0" maxOccurs="unbounded"><property><propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet><baseName><simpleValue>FireRating</simpleValue></baseName></property></applicability>
+<requirements><attribute cardinality="required"><name><simpleValue>Name</simpleValue></name></attribute></requirements>
+</specification></specifications></ids>`);
+  const scopedPropOutside = await runIdsCheck({ ...input, document: propOnlyDoc, entityIds: [999999] });
+  assert.equal(scopedPropOutside.report.summary.totalEntitiesChecked, 0, 'non-entity broadphase respects the candidate subset');
+  const scopedPropInside = await runIdsCheck({ ...input, document: propOnlyDoc, entityIds: [100] });
+  assert.equal(scopedPropInside.report.summary.totalEntitiesChecked, 1, 'non-entity broadphase includes entities inside the subset');
 });

@@ -113,6 +113,7 @@ pub(crate) const EMPTY_AABB: Aabb = ([f64::MAX; 3], [f64::MIN; 3]);
 
 /// Per-axis AABB over a triangle slice, or [`EMPTY_AABB`] when there are none.
 /// The slice case of [`tri_aabb`]; the union-of-boxes case is `bounds`.
+#[inline(never)]
 pub(crate) fn tris_aabb(tris: &[Tri]) -> Aabb {
     let (mut lo, mut hi) = EMPTY_AABB;
     for t in tris {

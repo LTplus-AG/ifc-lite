@@ -199,7 +199,8 @@ impl ClippingProcessor {
             // Validate each intermediate BEFORE it becomes the next chunk's host:
             // a non-watertight / invalid intermediate would silently corrupt every
             // subsequent subtraction. Same guard as `subtract_mesh`, per chunk.
-            let (next, closed) = match self.accept_cut(raw, OPENING) {
+            let single = changed && live.len() <= MAX_CUTTERS_PER_ARRANGEMENT;
+            let (next, closed) = match self.accept_cut(raw, OPENING, single.then_some((current, chunk))) {
                 Ok(accepted) => accepted,
                 Err(refused) => {
                     #[cfg(feature = "opening-perf-trace")]

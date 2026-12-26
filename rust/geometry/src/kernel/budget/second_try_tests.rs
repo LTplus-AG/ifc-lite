@@ -1,0 +1,54 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Second cuts share one allowance per element (#14572).
+use super::super::*;
+use super::MOST_PAIRS;
+
+fn work(exact: usize) -> Option<bool> {
+    (0..exact).for_each(|_| note_escalation());
+    Some(tripped())
+}
+
+#[test]
+fn second_cuts_of_an_element_share_one_allowance_14572() {
+    let _lock = GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let profile = TestProfile::new();
+    profile.set_cap(Some(100));
+    profile.set_element_cap(Some(10));
+    let _element = enter_element();
+    begin();
+    work(4);
+    // Cheap first cuts do not refund the second ones.
+    assert_eq!(second_try(1, || work(6)), Some(false));
+    assert_eq!(second_try(1, || work(6)), Some(true));
+    assert_eq!(second_try(1, || work(0)), None, "the allowance is used up");
+    // The element's own count is what it was, and it can go on.
+    assert_eq!((count(), element_count()), (4, 4));
+    assert!(!tripped());
+    {
+        let _nested = enter_element();
+        assert_eq!(second_try(1, || work(1)), Some(false), "a new element has its own");
+    }
+    assert_eq!(second_try(1, || work(0)), None, "and leaves the outer one as it was");
+    let mut state = ElementState::new();
+    state.with_scope(|| assert_eq!(second_try(1, || work(9)), Some(false)));
+    state.with_scope(|| assert_eq!(second_try(1, || work(1)), Some(true), "kept between polls"));
+}
+
+#[test]
+fn second_cuts_of_an_element_share_one_pair_limit_14572() {
+    {
+        let _element = enter_element();
+        assert_eq!(second_try(MOST_PAIRS + 1, || work(0)), None);
+        assert_eq!(second_try(MOST_PAIRS - 1, || work(0)), Some(false));
+        assert_eq!(second_try(1, || work(0)), Some(false));
+        assert_eq!(second_try(1, || work(0)), None);
+    }
+    // Incidence work has a limit of its own, also without a cap on exact work.
+    let _element = enter_element();
+    let spend = || incidence_work::spend(incidence_work::OP_LIMIT as usize).ok();
+    assert_eq!((0..9).filter(|_| second_try(1, spend).is_some()).count(), 8);
+    assert!(incidence_work::spend(1).is_ok());
+}

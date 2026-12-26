@@ -52,6 +52,7 @@ pub(super) fn refused() -> Arrangement {
         interner: Interner::new(),
         tris_a: Vec::new(),
         tris_b: Vec::new(),
+        owned_a: 0,
         component_b: Vec::new(),
         bands: Vec::new(),
         unrecovered: 1,

@@ -19,6 +19,11 @@ const ELEMENT_LIMIT: u64 = 8 * OP_LIMIT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Snapshot { op: u64, element: u64, active: bool, limit: u64 }
+impl Snapshot {
+    pub(super) fn in_element(&self) -> bool { self.active }
+    pub(super) fn element(&self) -> u64 { self.element }
+    pub(super) fn with_element(self, element: u64) -> Self { Self { element, ..self } }
+}
 thread_local! {
     static OP: Cell<u64> = const { Cell::new(0) };
     static ELEMENT: Cell<u64> = const { Cell::new(0) };

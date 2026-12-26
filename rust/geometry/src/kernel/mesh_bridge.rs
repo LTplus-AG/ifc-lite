@@ -20,6 +20,9 @@ use batch_oracle::validate_lenient_batch;
 mod batch_subtract;
 pub use batch_subtract::BatchSubtract;
 
+mod capped_host;
+pub(crate) use capped_host::subtract_from_capped;
+
 mod solid_boolean;
 pub use solid_boolean::{subtract_solids, union_solids, SolidBooleanFailure};
 
@@ -238,19 +241,9 @@ pub(crate) fn subtract_many_with_conformity(
     crate::csg_capture::record_many(host, cutters, opening, retain_conforming_miss);
     if super::budget::tripped() { return (BatchSubtract::Nonconforming, false, None); }
     let h = orient_outward(mesh_to_tris(host));
-    let mut comp_tris: Vec<Vec<Tri>> = Vec::with_capacity(cutters.len());
-    for m in cutters {
-        let mut c = mesh_to_tris(m);
-        if opening {
-            promote_subtract_cutter_onto_host_faces(&mut c, &h);
-        } else {
-            promote_cutter_verts_onto_host_faces(&mut c, &h);
-        }
-        if super::budget::tripped() { return (BatchSubtract::Nonconforming, false, None); }
-        comp_tris.push(orient_outward(c));
-    }
+    let Some(comp_tris) = cutters_on_host(&h, cutters, opening) else { return (BatchSubtract::Nonconforming, false, None); };
     // Budget-neutral by construction (`abutting` snapshots around its union),
-    // so no trip check is needed here: the loop above already made one.
+    // so no trip check is needed here: `cutters_on_host` already made one.
     let comp_tris = super::abutting::merge_abutting_components(comp_tris);
     let refs: Vec<&[Tri]> = comp_tris.iter().map(|c| c.as_slice()).collect();
     // Conforming batch: the fast, exact, byte-identical common path.
@@ -276,6 +269,26 @@ pub(crate) fn subtract_many_with_conformity(
     // volume; else Nonconforming, so the caller runs its full sequential path.
     let (batch, changed) = difference_all_lenient(&h, &refs);
     validate_lenient_batch(&h, &comp_tris, &batch, changed)
+}
+
+/// The `cutters` welded to the faces of the host `h` and turned outwards. `None` when
+/// that uses up the budget.
+#[inline(never)]
+fn cutters_on_host(h: &[Tri], cutters: &[&Mesh], opening: bool) -> Option<Vec<Vec<Tri>>> {
+    let mut comp_tris: Vec<Vec<Tri>> = Vec::with_capacity(cutters.len());
+    for m in cutters {
+        let mut c = mesh_to_tris(m);
+        if opening {
+            promote_subtract_cutter_onto_host_faces(&mut c, h);
+        } else {
+            promote_cutter_verts_onto_host_faces(&mut c, h);
+        }
+        if super::budget::tripped() {
+            return None;
+        }
+        comp_tris.push(orient_outward(c));
+    }
+    Some(comp_tris)
 }
 
 /// `a ∪ b` as a `Mesh`.

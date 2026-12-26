@@ -47,6 +47,7 @@ pub use self::boolean::{
     boolean, boolean_manifest, boolean_topology_hash, boolean_with_conformity, box_mesh, cube_mesh,
     difference_all, difference_all_lenient, difference_all_lenient_with_conformity, union_all,
 };
+pub(crate) use self::boolean::difference_capped;
 pub type Tri = [[f64; 3]; 3];
 
 /// Boolean operation.
@@ -67,6 +68,10 @@ pub struct Arrangement {
     pub tris_a: Vec<[Vid; 3]>,
     /// Operand B's conforming sub-triangles.
     pub tris_b: Vec<[Vid; 3]>,
+    /// How many of `tris_a` belong to the operand itself. The rest are the caps
+    /// of an open one ([`difference_capped`]): they bound the solid, but are
+    /// never part of a result.
+    owned_a: usize,
     /// Source cutter component, repeated over each original parent's children.
     component_b: Vec<usize>,
     /// Identical per(A,Bk) scatter context for construction and classification.

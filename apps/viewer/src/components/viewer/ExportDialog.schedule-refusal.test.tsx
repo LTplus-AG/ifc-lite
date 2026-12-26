@@ -13,7 +13,7 @@ import { buildIfcxDataStore, IfcParser, type IfcDataStore, type ScheduleExtracti
 import { useViewerStore } from '@/store';
 import { dismiss, getToasts } from '@/components/ui/toast-store';
 import { exportModelStep } from '@/lib/export/model-step-export';
-import { advance, click, press, render, cleanup, waitFor } from '@/test/render';
+import { click, press, render, cleanup, settle, waitFor } from '@/test/render';
 import { clearDownloads, downloadedNames } from '@/test/download-capture';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { FIXTURE_WALL_A, parseFixtureModel } from './anonymized-export/anonymized-export-fixture.test-support';
@@ -104,8 +104,14 @@ describe('export dialog with schedule changes that cannot be written', () => {
   const ifc4 = (records: string) => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\n${records}\nENDSEC;\nEND-ISO-10303-21;`).buffer as ArrayBuffer, { disableWorkerScan: true });
   const chooseIfc2x3 = async () => {
     const select = [...document.querySelectorAll('[role="combobox"]')].find((node) => node.textContent?.includes('IFC4 (current)'))!;
-    press(select, 'ArrowDown'); await advance(10);
-    click([...document.querySelectorAll('[role="option"]')].find((node) => /IFC2X3/.test(node.textContent ?? ''))!); await advance(10);
+    press(select, 'ArrowDown');
+    let option: Element | undefined;
+    await waitFor(() => {
+      option = [...document.querySelectorAll('[role="option"]')].find((node) => /IFC2X3/.test(node.textContent ?? ''));
+      return option !== undefined;
+    }, 'IFC2X3 schema option did not open');
+    click(option!);
+    await waitFor(() => select.textContent?.includes('IFC2X3') === true, 'IFC2X3 schema option did not apply');
   };
   const TIMES = `#20=IFCTASKTIME($,$,$,.WORKTIME.,'P3D','2024-01-01T08:00:00',$,$,$,$,$,$,$,$,$,$,$,$,$,$);
 #21=IFCTASK('0GUID00000000000000021',$,'Pour',$,$,'T1',$,$,$,.F.,$,#20,.CONSTRUCTION.);`;
@@ -177,9 +183,9 @@ describe('export dialog with schedule changes that cannot be written', () => {
         mutationVersion: 1,
       });
     });
-    await advance(10);
+    await settle();
+    await waitFor(() => shellText().includes(resolve('exportDialog.ifcxGeoref.epsgCode')), 'omitted georeferencing note did not appear');
     assert.ok(shellText().includes(IFCX_REASON), shellText());
-    assert.ok(shellText().includes(resolve('exportDialog.ifcxGeoref.epsgCode')), shellText());
     assert.doesNotMatch(shellText(), /Everything else is exported/, 'must not contradict omitted georeferencing');
   });
 
@@ -216,8 +222,9 @@ describe('export dialog with schedule changes that cannot be written', () => {
       georefMutations: new Map([['house.ifc', { projectedCRS: { name: 'LV95', mapUnit: 'YARD' } }]]),
       mutationVersion: 1,
     });
-    act(() => { useViewerStore.getState().setProperty('house.ifc', 11, 'Pset_X', 'Code', 'Edited'); });
     openExportDialog(render(<ExportDialog surface="ribbon" />), 'Export IFC');
+    act(() => { useViewerStore.getState().setProperty('house.ifc', 11, 'Pset_X', 'Code', 'Edited'); });
+    await settle();
     click(exportButton());
     await waitFor(() => shellText().includes(resolve('exportDialog.resultSuccessTitle')), 'the full IFCX export did not finish');
     const items = [...document.querySelectorAll('[data-export-dialog-shell] details li')].map((li) => li.textContent ?? '');
@@ -240,8 +247,9 @@ describe('export dialog with schedule changes that cannot be written', () => {
   it('counts only the element edit and warns about schedule changes in changes-only IFCX (#14804)', async () => {
     const wallId = await openWith('IFC5', schedule, false, true);
     act(() => { useViewerStore.getState().setProperty('house.ifc', wallId, 'Pset_Test', 'Code', 'Edited'); });
-    await advance(10);
-    assert.ok(shellText().includes(resolve('exportDialog.pendingChangesDescription', { count: 1, countDisplay: 1 })), shellText());
+    await settle();
+    const oneChange = resolve('exportDialog.pendingChangesDescription', { count: 1, countDisplay: 1 });
+    await waitFor(() => shellText().includes(oneChange), 'pending change count did not update');
     assert.ok(shellText().includes(IFCX_REASON), shellText());
     assert.doesNotMatch(shellText(), /Everything else is exported/);
     click(exportButton());
@@ -260,8 +268,7 @@ describe('export dialog with schedule changes that cannot be written', () => {
     const toggle = label?.parentElement?.querySelector<HTMLButtonElement>('[role="switch"]');
     assert.ok(toggle, 'Apply mutations switch renders');
     click(toggle);
-    await advance(10);
-    assert.doesNotMatch(shellText(), /Schedule changes are not exported/);
+    await waitFor(() => !/Schedule changes are not exported/.test(shellText()), 'Apply mutations toggle did not clear schedule note');
   });
 
   it('says before and after a changes JSON export (IFC4) that schedule changes are left out, without counting them (#14804)', async () => {
@@ -281,8 +288,9 @@ describe('export dialog with schedule changes that cannot be written', () => {
   it('counts only the element edit and warns about schedule changes in a changes JSON export (IFC4) (#14804)', async () => {
     await openWith('IFC4', schedule, false, true);
     act(() => { useViewerStore.getState().setProperty('house.ifc', FIXTURE_WALL_A, 'Pset_Test', 'Code', 'Edited'); });
-    await advance(10);
-    assert.ok(shellText().includes(resolve('exportDialog.pendingChangesDescription', { count: 1, countDisplay: 1 })), shellText());
+    await settle();
+    const oneChange = resolve('exportDialog.pendingChangesDescription', { count: 1, countDisplay: 1 });
+    await waitFor(() => shellText().includes(oneChange), 'pending change count did not update');
     assert.ok(shellText().includes(JSON_REASON), shellText());
     assert.doesNotMatch(shellText(), /Everything else is exported/);
     click(exportButton());

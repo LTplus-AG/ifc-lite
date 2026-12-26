@@ -89,7 +89,7 @@ export async function readStoredFlatMeshes(model: Model, options?: StoredReadOpt
   try {
     meshes = await backing.readMeshes(options);
   } catch (error) {
-    if (options?.signal?.aborted) throw options.signal.reason;
+    if (options?.signal?.aborted && error === options.signal.reason) throw error; // any other error stands: a run that ends names the model
     throw new ModelShapesUnreadableError(model, error);
   }
   const read = new Set(meshes.map((mesh) => mesh.expressId));

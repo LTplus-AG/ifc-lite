@@ -91,11 +91,11 @@ export function backOpfsAnalysis(dataStore: IfcDataStore, { analysis, geometry }
       if (!codec) throw new Error('The cached CPU geometry reader is unavailable.');
       try {
         const buffer = await readOpfsCpuFile(entry);
-        options?.signal?.throwIfAborted();
         if (!buffer) throw new Error('Missing or corrupt CPU geometry frame');
+        options?.signal?.throwIfAborted();
         return await codec.decodeOpfsCpuGeometry(buffer, geometry.meshCount, options);
       } catch (error) {
-        if (options?.signal?.aborted) throw options.signal.reason; // cancelled, not broken: the stored copy stays
+        if (options?.signal?.aborted && error === options.signal.reason) throw error; // cancelled, not broken: the stored copy stays
         if (isOutOfMemory(error)) throw error; // nor is the copy when memory ran out
         await deleteOpfsSnapshotEntry(entry.key, entry.dirName);
         throw new Error('The cached CPU geometry could not be restored. Reopen the IFC to rebuild it.', { cause: error });

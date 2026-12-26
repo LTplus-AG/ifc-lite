@@ -104,6 +104,7 @@ it('a read that is cancelled, that fails or whose model is closed changes nothin
   read.release();
   await assert.rejects(work, refusedAs('cancelled', t('modelLoad.storedCancelled', { model: 'house' })));
   assert.deepEqual(disk.deleted, [], 'the stored copy stays');
+  await assertUntouched();
   await reopen();
   await assertUntouched();
 

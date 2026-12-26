@@ -21,13 +21,14 @@ const BUILDS: Record<string, readonly (readonly [number, number])[]> = {
   '0.1 m': [[0.1, 0]], '0.2 m': [[0.2, 0]], '0.45 m': [[0.45, 0]], '1 m': [[1, 0]],
   'two layers': [[0.2, 0], [0.16, 0]], 'three layers': [[0.115, 0], [0.16, 0], [0.2, 0]], 'a membrane outside': [[0.36, 0], [0.0008, 0]],
   'a cavity': [[0.12, 0], [0.18, 0.15]], 'a cavity of 0.5 m': [[0.12, 0], [0.12, 0.5]], 'two cavities': [[0.1, 0], [0.1, 0.1], [0.1, 0.3]],
-  '1.3 m in two leaves': [[0.5, 0], [0.7, 0.1]],
+  '1.1 m in two leaves': [[0.5, 0], [0.5, 0.1]],
   'a cavity of 0.6 m': [[0.12, 0], [0.12, 0.6]],
 };
 /** How the ends of the wall are cut: how far they run in for each metre across it, or by how much each layer starts later. */
 const ENDS: Record<string, { left: number; right: number; late?: number }> = {
   square: { left: 0, right: 0 }, 'mitred left': { left: 1, right: 0 }, 'mitred right': { left: 0, right: 1 }, 'mitred both': { left: 1, right: 1 },
   'mitred to a parallelogram': { left: 1, right: -1 }, 'mitred at 60 degrees': { left: 1.732, right: 0.577 },
+  'mitred three to one': { left: 3, right: 0 }, 'mitred the other way': { left: -1, right: 0 },
   'each layer later': { left: 0, right: 0, late: 0.2 },
 };
 
@@ -42,6 +43,7 @@ const SHAPES: Record<string, P[][]> = {
   'an arrow for an end': [[[0, 0.15], [0.15, 0], [4, 0], [4, 0.3], [0.15, 0.3]]],
   'an end cut off half square and half mitred': [[[0, 0], [4, 0], [4, 0.4], [0.2, 0.4], [0, 0.2]]],
   'a recess of 2 cm': [[[0, 0], [4, 0], [4, 0.3], [2.5, 0.3], [2.5, 0.28], [1.5, 0.28], [1.5, 0.3], [0, 0.3]]],
+  'a leaf that starts 0.6 m later': [box(0, 0, 4, 0.12), box(0.6, 0.27, 4, 0.45)],
   'a layer over half of it': [box(0, 0, 4, 0.2), box(2, 0.2, 4, 0.3)],
   'a taper all along': [[[0, 0], [4, 0], [4, 0.3], [0, 0.2]]],
 };
@@ -50,6 +52,7 @@ const SHAPES: Record<string, P[][]> = {
 const DIFFERENT: Record<string, string> = {
   'a cavity of 0.6 m': 'solids more than 0.5 m apart are two walls: an opening through both is refused as split',
   'a recess of 2 cm': 'a face that moves by more than 1 cm is a step: refused across it, and as deep as the wall is beside it',
+  'a leaf that starts 0.6 m later': 'from more than 0.5 m on it is a step: beside it the opening is as deep as the wall is there',
   'a layer over half of it': 'the layer is a step: refused across its end, and as deep as the wall is beside it',
   'a taper all along': 'the opening is as deep as the wall is there, not as at the thick end',
 };
@@ -112,6 +115,37 @@ describe('an opening in an ordinary wall is as deep as before #15251', () => {
       else expect(results.flatMap(([which, { other }]) => other.map((o) => `${which}: ${o}`))).toEqual([]);
     });
   }
+
+  it('judges every wall alike in metres, millimetres and feet, mirrored and turned over', () => {
+    // Layers that begin, end and lie apart exactly on the limits, or anywhere.
+    let seed = 15251;
+    const random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+    const pick = (...values: number[]) => values[Math.floor(random() * values.length)];
+    const other: string[] = [];
+    for (let i = 0; i < 1500; i++) {
+      const length = 1 + Math.round(random() * 5000) / 1000;
+      let y = 0;
+      const rings = Array.from({ length: 1 + Math.floor(random() * 4) }, (_, k): P[] => {
+        const y0 = k ? y + pick(0, 0.001, 0.1, 0.461, 0.5, 0.501, 0.7) : 0;
+        y = y0 + pick(0.012, 0.079, 0.129, 0.3, 0.5, 0.6);
+        const [from, to] = [pick(0, 0, 0.2, 0.5, 0.501, y0, 2 * y0), pick(0, 0, 0.2, 0.5, 0.501, y0, 2 * y0)];
+        const slant = pick(0, 0, 0, 1, 1.732);
+        return [[from, y0], [length - to, y0], [length - to, y], [from + slant * (y - y0), y]];
+      }).filter(([a, b, , d]) => b[0] - Math.max(a[0], d[0]) > 0.05);
+      if (rings.length === 0) continue;
+      const from = pick(0, 0.2, 0.5, length / 2, random() * length), to = from + pick(0.1, 0.6, 0.9);
+      const ask = (kx: number, ky: number): string => {
+        const metre = Math.abs(ky), ends = [from * kx, to * kx].sort((a, b) => a - b);
+        const now = wallSectionAcross(rings.map((ring) => ring.map(([x, v]): P => [x * kx, v * ky])), ends[0], ends[1], metre);
+        return Array.isArray(now) ? now.map((v) => (v / ky).toFixed(6)).sort().join(' ') : String(now);
+      };
+      const metres = ask(1, 1);
+      for (const [kx, ky] of [[1000, 1000], [1 / 0.3048, 1 / 0.3048], [-1, 1], [1, -1]]) {
+        if (ask(kx, ky) !== metres) other.push(`${JSON.stringify(rings)}, ${from} to ${to}: ${metres}, but ${ask(kx, ky)} at ${kx}, ${ky}`);
+      }
+    }
+    expect(other).toEqual([]);
+  });
 
   it('lists no difference that is none', () => {
     expect(Object.keys(DIFFERENT).filter((name) => !(name in BUILDS || name in SHAPES))).toEqual([]);

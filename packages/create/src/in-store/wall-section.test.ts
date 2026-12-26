@@ -38,6 +38,7 @@ const TWO_MITRES: P[] = [[0, 0], [1, 0], [0.55, 0.45], [0.45, 0.45]];
 const CAVITY = [box(0, 0, 10, 0.12), box(0.2, 0.27, 10, 0.45)];
 const ARMS: P[] = [[0, 0], [10, 0], [10, 0.2], [0.2, 0.2], [0.2, 0.4], [9, 0.4], [9, 0.6], [0, 0.6]];
 const CROSSING: P[][] = [[[0, 0], [10, 0.4], [10, 0.5], [0, 0.1]], [[0, 0.4], [10, 0], [10, 0.1], [0, 0.5]], box(0, 0.9, 10, 1)];
+const PILASTER = [box(0, 0, 2.8, 0.5), box(0.95, 0.5, 1.85, 1.3)];
 const LAYERS = [box(0, 0, 10, 0.1), box(0, 0.15, 10, 0.3)];
 
 describe('wallSectionAcross (#15251)', () => {
@@ -130,6 +131,24 @@ describe('wallSectionAcross (#15251)', () => {
     ['a thick layered wall whose last layer ends 4 m before it, beyond that layer', [box(0, 0, 8, 0.4), box(0, 0.4, 8, 2.4), box(0, 2.4, 4, 2.6)], 5, 6, [0, 2.4]],
     ['an L with a 5 mm notch, across the notch', [[[0, 0], [5, 0], [5, 0.005], [5.1, 0.005], [5.1, 0], [10, 0], [10, 0.2], [0.2, 0.2], [0.2, 2], [0, 2]]], 4.6, 5.5, [0, 0.2]],
     ['an L whose face climbs in steps of 5 mm', [[[0, 0], [10, 0], ...Array.from({ length: 20 }, (_, i): P[] => [[6 - i * 0.05, 0.3 - i * 0.005], [5.95 - i * 0.05, 0.3 - i * 0.005]]).flat(), [0.2, 0.2], [0.2, 2], [0, 2]]], 5, 5.9, 'uneven'],
+    // A leaf or layer with square ends that starts late is a step, however far across the wall it lies.
+    ['a second leaf that starts 1.15 m later, before it', [box(0, 0, 10, 0.115), box(1.15, 0.595, 10, 0.7)], 0.1, 1, [0, 0.115]],
+    ['the same at the other end of the wall', [box(0, 0, 10, 0.115), box(0, 0.595, 8.85, 0.7)], 9, 9.9, [0, 0.115]],
+    ['a layer that starts 1.3 m later on a thick wall, before it', [box(0, 0, 3, 0.65), box(1.3, 0.65, 3, 0.9)], 0.1, 1.1, [0, 0.65]],
+    ['a layer that starts 1.4 m later on a thicker wall, before it', [box(0, 0, 10, 0.7), box(1.4, 0.7, 10, 1.4)], 0.1, 1.3, [0, 0.7]],
+    ['a second leaf that ends twice as early as it lies across, over its end', [box(0, 0, 3.696, 0.079), box(0, 0.461, 2.774, 0.59)], 2.477, 3.277, 'uneven'],
+    // Solids and steps that must not pass for a part of an ordinary wall.
+    ['two leaves on a common mitre of three to one, where the second begins', [[[0, 0], [5, 0], [5, 0.1], [0.3, 0.1]], [[1.2, 0.4], [5, 0.4], [5, 0.5], [1.5, 0.5]]], 0.9, 1.8, [0, 0.5]],
+    ['a pilaster in the middle of a short wall, beside it', PILASTER, 0.05, 0.9, [0, 0.5]],
+    ['a pilaster in the middle of a short wall, across its edge', PILASTER, 0.6, 1.4, 'uneven'],
+    ['a pilaster near both ends of a wall, beside it', [box(0, 0, 2, 0.5), box(0.45, 0.5, 1.55, 1.3)], 0.05, 0.4, [0, 0.5]],
+    ['a buttress with slanted sides, beside it', [box(0, 0, 3, 0.4), [[0.7, 0.4], [2.3, 0.4], [1.9, 0.8], [1.1, 0.8]]], 0.05, 0.65, [0, 0.4]],
+    ['a second leaf with a long slant that the first has not', [[[0, 0], [5.4, 0], [5, 0.4], [0, 0.4]], [[0, 0.8], [3.9, 0.8], [3.6, 0.9], [0, 0.9]]], 4.1, 4.9, [0, 0.4]],
+    ['a second leaf that starts later than a chamfer on the first would have it', [[[0, 0], [4.8, 0], [4.8, 0.012], [0.034, 0.012]], [[1.26, 0.446], [4.8, 0.446], [4.8, 0.458], [1.272, 0.458]]], 0.3, 1.1, [0, 0.012]],
+    ['a step of 22 cm in a slanted end', [[[0, 0], [5, 0], [5, 0.5], [1, 0.5], [0.3, 0.45], [0.3, 0.23], [0, 0.1]]], 0.16, 0.9, 'uneven'],
+    ['three leaves, where the one in the middle is still missing', [box(0, 0, 4, 0.1), box(0.55, 0.3, 4, 0.4), box(0, 0.7, 4, 0.8)], 0.05, 0.45, 'split'],
+    ['the same with the one in the middle a little earlier', [box(0, 0, 4, 0.1), box(0.45, 0.3, 4, 0.4), box(0, 0.7, 4, 0.8)], 0.05, 0.4, 'split'],
+    ['three leaves, clear of where the one in the middle starts', [box(0, 0, 4, 0.1), box(0.55, 0.3, 4, 0.4), box(0, 0.7, 4, 0.8)], 1, 1.9, [0, 0.8]],
     // One solid whose two arms lie in line, with or without something in the air between them.
     ['two arms of one solid with air between them', [ARMS], 3, 4, 'split'],
     ['two arms of one solid with a layer in the air between them', [ARMS, box(0.2, 0.2, 9, 0.25)], 3, 4, 'split'],

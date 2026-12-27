@@ -55,6 +55,12 @@ export function rootTextEdits(
   const slots = createdNames ?? view.getAttributeSlotNames?.(id) ?? getAttributeNamesForSchema(type, store.schemaVersion);
   const unitName = enumName(type, slots, store.schemaVersion);
   if (created) {
+    // Discard named overrides for fields the resolved target class no longer declares.
+    if (slots.length > 0) {
+      for (const field of [...edits.keys()]) {
+        if (!slots.includes(field)) edits.delete(field);
+      }
+    }
     if (unitName) edits.delete('Name');
     const original = retype ? getAttributeNamesForSchema(created.type, store.schemaVersion) : slots;
     for (const field of rootText) {
@@ -86,9 +92,9 @@ function enumValue(value: unknown): string | undefined {
 export function singleAttributeEdit(view: MutablePropertyView, id: number, field: string): string | undefined {
   const edit = view.getAttributeMutationsForEntity(id).find(change => change.name === field);
   if (!rootText.has(field)) return edit?.value;
+  const slots = view.getAttributeSlotNames?.(id);
   const positional = view.getPositionalMutationsForEntity?.(id);
   if (positional?.size) {
-    const slots = view.getAttributeSlotNames?.(id);
     const slot = slots?.indexOf(field) ?? -1;
     if (slots && slot >= 0 && positional.has(slot)) {
       const value = positional.get(slot);
@@ -99,6 +105,8 @@ export function singleAttributeEdit(view: MutablePropertyView, id: number, field
       return slotText(value) ?? '';
     }
   }
+  const created = view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity(id);
+  if (edit && created && slots?.length && !slots.includes(field)) return undefined;
   return edit?.value === '$' ? '' : edit?.value;
 }
 

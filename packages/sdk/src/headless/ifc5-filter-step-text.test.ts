@@ -37,7 +37,7 @@ END-ISO-10303-21;`;
   const applicable = fields.filter(field => names.includes(field));
   expect(applicable).toEqual(type === 'IfcWall' ? fields : ['Name', 'Description']);
 
-  function compare() {
+  function compare(expected?: Partial<Record<(typeof fields)[number], string | undefined>>) {
     const step = new StepExporter(store, view).export({ schema, applyMutations: true });
     const line = new TextDecoder().decode(step.content).split('\n').find(row => row.startsWith(`#${id}=`));
     const prefix = `#${id}=${type.toUpperCase()}(`;
@@ -66,6 +66,7 @@ END-ISO-10303-21;`;
     const attrs = attributesFor(store, id, view);
     for (const field of applicable) {
       const value = saved(field);
+      if (expected && field in expected) expect(value).toBe(expected[field]);
       if (field === 'GlobalId') {
         if (value) expect(node.path).toBe(value);
         else expect(node.path).not.toBe(original);
@@ -114,6 +115,26 @@ describe('Ifc5Exporter and live filters match saved STEP (#14993)', () => {
         compare();
       });
     }
+    it(`${label} wall routes distinct edited Name, Description and ObjectType values`, async () => {
+      const { id, names, editor, compare } = await fixture('IFC4', created);
+      const named = { Name: "Wall 'Name'", Description: 'Desc #12', ObjectType: 'Type *' };
+      for (const [field, value] of Object.entries(named)) editor.setAttribute(id, field, value);
+      compare(named);
+
+      const positional: Record<'Name' | 'Description' | 'ObjectType', [IfcAttributeValue, string]> = {
+        Name: [stepString('#12'), '#12'],
+        Description: ["'Desc'", "'Desc'"],
+        ObjectType: [stepString('$'), '$'],
+      };
+      for (const [field, [input]] of Object.entries(positional)) {
+        editor.setPositionalAttribute(id, names.indexOf(field), input);
+      }
+      compare({
+        Name: positional.Name[1],
+        Description: positional.Description[1],
+        ObjectType: positional.ObjectType[1],
+      });
+    });
   }
 
   it('uses the IFC2X3 IfcApproval layout through mixed edits and a clear', async () => {

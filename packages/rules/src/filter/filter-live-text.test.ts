@@ -78,3 +78,36 @@ for (const origin of ['created', 'file']) {
     expect(mutatedAttributeValue(view, id, 'Name')).toBe('.SECOND.');
   });
 }
+
+it('discards obsolete named overrides when a created entity is retyped (#14993)', async () => {
+  const { store, view, editor } = await fixture();
+  const orgId = editor.addEntity('IfcOrganization', [null, 'InitialOrg', 'InitialDesc', null, null]).expressId;
+  editor.setAttribute(orgId, 'Name', 'Edited');
+  expect(editor.setEntityType(orgId, 'IfcPerson')).toBe(true);
+  const personOpts = { mutationView: view, candidateExpressIds: [orgId] };
+  expect(evaluateFilterRules('model', store, [Rule.name('eq', 'Edited')], 'AND', personOpts)).toHaveLength(0);
+  const personRows = evaluateFilterRules('model', store, [Rule.ifcType(['IfcPerson'])], 'AND', personOpts);
+  expect(personRows).toHaveLength(1);
+  expect(personRows[0].name).toBe('');
+  expect(personRows[0].globalId).toBe('');
+  expect(readSubject({ kind: 'name' }, { store, expressId: orgId, mutationView: view }).values).toEqual([]);
+  expect(attributesFor(store, orgId, view).filter(attr => attr.name === 'Name')).toEqual([]);
+  expect(mutatedAttributeValue(view, orgId, 'Name')).toBeUndefined();
+
+  const wallId = editor.addEntity('IfcWall', [
+    '0GUID00000000000000021', null, 'InitialWall', 'InitialDesc', 'InitialType', null, null, null, null,
+  ]).expressId;
+  const editedGid = '0EDITED000000000000001';
+  editor.setAttribute(wallId, 'GlobalId', editedGid);
+  editor.setAttribute(wallId, 'Name', 'RetypedOrg');
+  editor.setAttribute(wallId, 'Description', 'RetypedDesc');
+  expect(editor.setEntityType(wallId, 'IfcOrganization')).toBe(true);
+  const orgOpts = { mutationView: view, candidateExpressIds: [wallId] };
+  expect(evaluateFilterRules('model', store, [Rule.globalId([editedGid])], 'AND', orgOpts)).toHaveLength(0);
+  expect(readSubject({ kind: 'globalId' }, { store, expressId: wallId, mutationView: view }).values).toEqual(['']);
+  expect(mutatedAttributeValue(view, wallId, 'GlobalId')).toBeUndefined();
+  expect(evaluateFilterRules('model', store, [Rule.name('eq', 'RetypedOrg')], 'AND', orgOpts).map(row => row.expressId)).toEqual([wallId]);
+  expect(readSubject({ kind: 'name' }, { store, expressId: wallId, mutationView: view }).values).toEqual(['RetypedOrg']);
+  expect(evaluateFilterRules('model', store, [Rule.attribute('Description', 'eq', 'RetypedDesc')], 'AND', orgOpts).map(row => row.expressId)).toEqual([wallId]);
+  expect(mutatedAttributeValue(view, wallId, 'Name')).toBe('RetypedOrg');
+});

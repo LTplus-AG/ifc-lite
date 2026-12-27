@@ -197,7 +197,11 @@ fn rectangle_samples_material(host: &Mesh, min: Point3<f64>, max: Point3<f64>) -
 // A narrow finish can sit between the parity probes. Its side face
 // intersects the interior of the authored box even when none of the probes
 // crosses the finish. Inset the box to discard contacts at its flush faces.
-fn host_face_inside_opening(host: &Mesh, min: Point3<f64>, max: Point3<f64>) -> bool {
+pub(in crate::router::voids) fn host_face_inside_opening(
+    host: &Mesh,
+    min: Point3<f64>,
+    max: Point3<f64>,
+) -> bool {
     let magnitude = min.coords.amax().max(max.coords.amax());
     let inset = crate::router::voids::flush::flush_band_at(magnitude);
     let lower = min.map(|x| x + inset);

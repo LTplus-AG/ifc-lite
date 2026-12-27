@@ -6,6 +6,9 @@
 
 use super::{mesh_position_weld::weld_impl, tjunction, Mesh};
 
+/// Longest over shortest edge, above which a triangle is a collapse leftover.
+const MAX_ASPECT: f64 = 1.0e5;
+
 impl Mesh {
     /// Remove triangle indices that reference vertices beyond the positions array.
     /// This prevents panics from malformed IFC data (e.g. Revit exports with invalid indices).
@@ -15,20 +18,31 @@ impl Mesh {
         if vertex_count == 0 {
             self.forget_plane_tags_unless(self.indices.len() < 3);
             self.indices.clear();
+            self.restored_needles.clear();
             return;
         }
         let original_len = self.indices.len();
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept = 0;
         for read in (0..original_len / 3 * 3).step_by(3) {
             let chunk = [self.indices[read], self.indices[read + 1], self.indices[read + 2]];
             if (chunk[0] as usize) < vertex_count
                 && (chunk[1] as usize) < vertex_count
                 && (chunk[2] as usize) < vertex_count {
+                if let Some(ref set) = restored_set {
+                    if set.contains(&((read / 3) as u32)) {
+                        new_restored.push((kept / 3) as u32);
+                    }
+                }
                 if kept != read { self.indices[kept..kept + 3].copy_from_slice(&chunk); }
                 kept += 3;
             }
         }
         self.forget_plane_tags_unless(kept == original_len / 3 * 3);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
     }
@@ -74,16 +88,26 @@ impl Mesh {
         }
         // #3988: compact only after a drop; bound retained capacity as before.
         let original_len = self.indices.len();
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept = 0;
         for read in (0..original_len / 3 * 3).step_by(3) {
             let tri = [self.indices[read], self.indices[read + 1], self.indices[read + 2]];
             if self.is_degenerate_triangle(tri) {
                 continue;
             }
+            if let Some(ref set) = restored_set {
+                if set.contains(&((read / 3) as u32)) {
+                    new_restored.push((kept / 3) as u32);
+                }
+            }
             if kept != read { self.indices[kept..kept + 3].copy_from_slice(&tri); }
             kept += 3;
         }
         self.forget_plane_tags_unless(kept == original_len / 3 * 3);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         self.indices.truncate(kept);
         self.indices.shrink_to(original_len);
     }
@@ -99,21 +123,27 @@ impl Mesh {
     /// is not exempt. The same exemption guards the void-output hygiene
     /// (`clean_void_output`, #7292).
     pub fn drop_degenerate_triangles_unless_closed(&mut self) {
+        self.drop_duplicate_restored_needles();
         // An incomplete trailing triangle is discarded as before (#3988).
         let candidate = !self.indices.len().is_multiple_of(3)
+            || !self.restored_needles.is_empty()
             || self
                 .indices
                 .chunks_exact(3)
                 .any(|t| self.is_degenerate_triangle([t[0], t[1], t[2]]));
         if candidate && !crate::exact_topology::strict_closed_mesh(self) {
-            self.drop_degenerate_triangles();
+            self.drop_degenerate_triangles_that_close_nothing();
         }
+        self.restored_needles.clear();
     }
 
     /// The backstop's test: an out-of-range index, a bit-identical f32 vertex
     /// pair (exact zero area), or a longest/shortest edge ratio above 1e5.
-    fn is_degenerate_triangle(&self, [ia, ib, ic]: [u32; 3]) -> bool {
-        const MAX_ASPECT: f64 = 1.0e5;
+    pub(crate) fn is_degenerate_triangle(&self, t: [u32; 3]) -> bool {
+        self.is_collapsed_or_longer_than(t, MAX_ASPECT)
+    }
+
+    fn is_collapsed_or_longer_than(&self, [ia, ib, ic]: [u32; 3], max_aspect: f64) -> bool {
         let vertex_count = self.positions.len() / 3;
         // Guard before indexing positions; invalid triangles are dropped.
         if [ia, ib, ic].iter().any(|&i| i as usize >= vertex_count) {
@@ -136,7 +166,19 @@ impl Mesh {
         let min_edge = e0.min(e1).min(e2);
         let max_edge = e0.max(e1).max(e2);
         // Catastrophic needles; bit-identical zero edges were handled above.
-        min_edge > 0.0 && max_edge / min_edge > MAX_ASPECT
+        min_edge > 0.0 && max_edge / min_edge > max_aspect
+    }
+
+    /// Whether a later cleanup may drop triangle `t` of this mesh in metres: the
+    /// aspect test above, or a height below the grid of [`Self::clean_degenerate`].
+    /// Both limits are doubled, because placing the mesh rounds its corners again.
+    pub(crate) fn a_cleanup_may_drop(&self, t: [u32; 3]) -> bool {
+        self.is_collapsed_or_longer_than(t, 0.5 * MAX_ASPECT) || self.is_below_the_grid(t)
+    }
+
+    pub(crate) fn is_below_the_grid(&self, t: [u32; 3]) -> bool {
+        let [a, b, c] = t.map(|i| tjunction::pos_of(self, i));
+        tjunction::height(a, b, c).is_none_or(|h| h < 2.0 * crate::kernel::mesh_bridge::SNAP_GRID)
     }
 
     /// Weld vertices that share a position, regardless of normal.

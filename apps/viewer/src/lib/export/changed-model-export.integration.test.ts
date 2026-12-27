@@ -135,7 +135,8 @@ describe('changed-model export (real exporters, #1534)', () => {
     const byId = new Map(files.map((f) => [f.modelId, f.warnings]));
     assert.deepStrictEqual(byId.get('a'), []);
     assert.strictEqual(byId.get('b')!.length, 1);
-    assert.match(byId.get('b')![0], /^The unit "furlong" could not be written for Pset_New\.A of IfcWall "BETA-EDITED" \(#1\)\./);
+    const [warning] = byId.get('b')!;
+    assert.match(typeof warning === 'string' ? warning : warning.reason, /^The unit "furlong" could not be written for Pset_New\.A of IfcWall "BETA-EDITED" \(#1\)\./);
   });
 
   it('bundles multiple models into a zip that round-trips to both files', async () => {

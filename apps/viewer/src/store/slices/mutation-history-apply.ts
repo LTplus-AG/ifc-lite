@@ -25,7 +25,7 @@ import { moveElementMesh } from '@/lib/model-placement/move-element';
 import { forgetReverted } from './mutation-inverse-registry.js';
 import { roomSlotFor } from '@/lib/collab/room-model-target.js';
 import { toast } from '@/components/ui/toast';
-import { mirrorHistoryStep } from './mutation-room-history.js';
+import { isUnmirroredMutation, mirrorHistoryStep } from './mutation-room-history.js';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -140,6 +140,7 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     if (meshMove) {
       const [x, y, z] = meshMove.rendererDelta;
       moveElementMesh(get(), modelId, meshMove.globalId, [-x, -y, -z]);
+      for (const extraId of meshMove.extraGlobalIds ?? []) moveElementMesh(get(), modelId, extraId, [-x, -y, -z]);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     // Undo of a create: stash the NewEntity payload so a subsequent redo
@@ -159,7 +160,7 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     // is fine for redo to re-establish.
     view.deleteEntity(mutation.entityId);
     // The local half is finished even if the room cannot follow; the replay then takes both back (#14700).
-    try { get().mirrorEntityRemove(modelId, mutation.entityId); }
+    try { if (!isUnmirroredMutation(mutation)) get().mirrorEntityRemove(modelId, mutation.entityId); }
     finally {
       // Also remove the created mesh from the scene + geometryResult (#4925).
       if (mayHaveMesh(overlay)) stashAndPruneEntityMesh(get, set, modelId, mutation.entityId);
@@ -240,6 +241,7 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     const meshMove = get().mutationMeshTranslations.get(mutation.id);
     if (meshMove) {
       moveElementMesh(get(), modelId, meshMove.globalId, meshMove.rendererDelta);
+      for (const extraId of meshMove.extraGlobalIds ?? []) moveElementMesh(get(), modelId, extraId, meshMove.rendererDelta);
     }
   } else if (mutation.type === 'CREATE_ENTITY') {
     const stashKey = `${modelId}:${mutation.entityId}`;
@@ -248,7 +250,9 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     if (view.hasNewEntity(mutation.entityId)) return;
     if (stashed) view.restoreNewEntity(stashed);
     try {
-      if (stashed && sharesReplay(get(), modelId)) mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
+      if (stashed && !isUnmirroredMutation(mutation) && sharesReplay(get(), modelId)) {
+        mirrorCreateEntityRedo(get(), modelId, stashed, get().removedMeshes.get(stashKey)?.meshes);
+      }
     } finally {
       if (stashed) syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);
       // Source-buffer entities have no stash; the editor's deleteEntity

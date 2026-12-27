@@ -207,7 +207,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           args.publish();
         }
       },
-      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, unreadStoreys, projectIds, frame }) {
+      onIndexComplete({ boundsMinYup, boundsMaxYup, oversizedIdCount, truncatedRecordCount, unreadStoreys, unresolvedDuplicates, projectIds, frame }) {
         if (!owns()) return dispose();
         const activeRenderer = session.getRenderer();
         const state = useViewerStore.getState();
@@ -230,6 +230,7 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           toast.info(resolve('notices.load.partialIndex', { oversized: oversizedIdCount, incomplete: truncatedRecordCount }));
         }
         if (unreadStoreys) toast.info(resolve('notices.load.unreadStoreys', { count: unreadStoreys }));
+        if (unresolvedDuplicates) toast.info(resolve('unboundedStreaming.warning.unresolvedDuplicates'));
         activeRenderer.requestRender();
         if (streamedStore) {
           reportMixedUnits(streamedStore, projectIds, frame).catch((error: unknown) => {

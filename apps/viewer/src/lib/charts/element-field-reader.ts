@@ -17,8 +17,11 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { getAttributeNamesForSchema, getRawNamedAttributes, normalizeIfcTypeName, resolveEffectiveEntityRecord } from '@ifc-lite/parser';
 import { PropertyValueType, RelationshipType, roundedPropertyValue, type Property, type PropertySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { findPropertyInSets } from '@ifc-lite/query';
+import { findPropertyInSets, legacyQuantitySetName } from '@ifc-lite/query';
+import { MAX_NAMED_SET_READ_NAMES } from '@ifc-lite/lists';
+import { isTypeObjectClass } from '@ifc-lite/rules';
 import { createListDataProvider } from '@/lib/lists/adapter';
+import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { createElementAttributeSchema } from './element-field-schema';
 import { createElementFamilyReader } from './element-field-families';
 import {
@@ -49,6 +52,11 @@ export type ResolvedElementFieldValue = NormalizedElementFieldValue & { unit?: s
 export interface ElementFieldReader {
   read(expressId: number, binding: ElementFieldBinding): CellValue;
   readResolved(expressId: number, binding: ElementFieldBinding): ResolvedElementFieldValue;
+  /** Call for the fields of one dataset row in order, marking its final field. */
+  readRowField(expressId: number, binding: ElementFieldBinding, last: boolean): ResolvedElementFieldValue;
+  /** Resolve and convert a live chart row in one synchronous read. */
+  readRow<T>(expressId: number, bindings: readonly ElementFieldBinding[],
+    convert: (value: ResolvedElementFieldValue, binding: ElementFieldBinding) => T): T[];
   /** The value shapes these elements expose, mergeable across chunks and models. */
   observe(expressIds: readonly number[]): ElementFieldObservations;
   /** `catalogFromObservations(observe(ids))` — one model's catalog. */
@@ -57,14 +65,48 @@ export interface ElementFieldReader {
 
 const UNSUPPORTED: ResolvedElementFieldValue = { value: null, status: 'unsupported' };
 
+function limitNamedReads<T>(read: (id: number, name: string) => T[] | undefined, names: Set<string>) {
+  if (names.size > MAX_NAMED_SET_READ_NAMES) return undefined;
+  return (id: number, name: string): T[] | undefined => {
+    if (names.size <= MAX_NAMED_SET_READ_NAMES) names.add(name);
+    return names.size <= MAX_NAMED_SET_READ_NAMES ? read(id, name) : undefined;
+  };
+}
+
 /** Cached model-local reader. Recreate it when the store or mutation revision changes. */
-export function createElementFieldReader(store: IfcDataStore, mutationView?: MutablePropertyView): ElementFieldReader {
+export function createElementFieldReader(
+  store: IfcDataStore,
+  mutationView?: MutablePropertyView,
+  fields: readonly ElementFieldBinding[] = [],
+): ElementFieldReader {
   const provider = createListDataProvider(store, '', undefined, mutationView);
   // Live quantities supply values; unchanged explicit units come from the
   // native source provider, before numeric overlays discard that metadata (#7210).
   const sourceProvider = mutationView ? createListDataProvider(store) : provider;
   const schema = createElementAttributeSchema(store);
-  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView);
+  const named = createNamedSourceSetReader(store, mutationView);
+  const propertyNames = new Set<string>();
+  const quantityNames = new Set<string>();
+  for (const field of fields) {
+    if (field.kind === 'property') propertyNames.add(field.psetName);
+    if (field.kind === 'quantity') quantityNames.add(field.qsetName);
+  }
+  const readProperties = named && limitNamedReads(
+    (id, name) => isTypeObjectClass(typeFor(id)) || (mutationView && name.startsWith('/')) ? undefined : named.propertySets?.(id, name),
+    propertyNames,
+  );
+  const quantityQueries = new Map<string, string | ((setName: string) => boolean)>();
+  const readQuantities = !mutationView && named ? limitNamedReads((id, name) => {
+    if (isTypeObjectClass(typeFor(id))) return undefined;
+    let query = quantityQueries.get(name);
+    if (query === undefined) {
+      const legacy = legacyQuantitySetName(name);
+      query = legacy === undefined ? name : (candidate: string) => candidate === name || candidate === legacy;
+      quantityQueries.set(name, query);
+    }
+    return named.quantitySets?.(id, query);
+  }, quantityNames) : undefined;
+  const families = createElementFamilyReader(provider, (id) => definingTypeId(id), sourceProvider, mutationView, readQuantities);
   const attributes = new Map<number, Map<string, unknown>>();
   const occurrenceSets = new Map<number, PropertySet[]>();
   const typeSets = new Map<number, PropertySet[]>();
@@ -161,12 +203,12 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
     return cached;
   };
 
-  const propertyFor = (id: number, psetName: string, propertyName: string): Property | undefined => {
+  const propertyFor = (id: number, psetName: string, propertyName: string, readNamed = readProperties): Property | undefined => {
     const mutation = mutationView?.getPropertyMutation(id, psetName, propertyName);
     if (mutation?.operation === 'DELETE') {
       return { name: propertyName, type: PropertyValueType.String, value: null };
     }
-    const occurrence = findPropertyInSets(setsFor(id), psetName, propertyName);
+    const occurrence = findPropertyInSets(occurrenceSets.get(id) ?? readNamed?.(id, psetName) ?? setsFor(id), psetName, propertyName);
     // A present null/empty occurrence is authoritative and suppresses type fallback.
     if (occurrence) return occurrence;
     const typeId = definingTypeId(id);
@@ -175,7 +217,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
     return findPropertyInSets(typeSetsFor(id), psetName, propertyName);
   };
 
-  const readResolved = (id: number, binding: ElementFieldBinding): ResolvedElementFieldValue => {
+  const readResolved = (id: number, binding: ElementFieldBinding, readNamed = readProperties): ResolvedElementFieldValue => {
     if (binding.kind === 'attribute') {
       const typeName = typeFor(id);
       const raw = attributeFor(id, binding.attributeName);
@@ -185,7 +227,7 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
       return { ...normalizeElementFieldValue(raw, binding.valueKind), ...(dataType ? { dataType } : {}) };
     }
     if (binding.kind !== 'property') return families.read(id, binding);
-    const property = propertyFor(id, binding.psetName, binding.propertyName);
+    const property = propertyFor(id, binding.psetName, binding.propertyName, readNamed);
     const provenance = {
       ...(property?.unit ? { unit: property.unit } : {}),
       ...(property?.unitSiScale !== undefined ? { unitSiScale: property.unitSiScale } : {}),
@@ -252,6 +294,24 @@ export function createElementFieldReader(store: IfcDataStore, mutationView?: Mut
   return {
     read: (id, binding) => readResolved(id, binding).value,
     readResolved,
+    readRowField: (id, binding, last) => {
+      named?.forElement(id);
+      try {
+        return readResolved(id, binding);
+      } finally {
+        if (last) named?.forElement();
+      }
+    },
+    readRow: (id, bindings, convert) => {
+      // Share occurrence sets inside this synchronous call. The live view can
+      // change its backing records before the next row or standalone read.
+      const sets = new Map<string, ReturnType<NonNullable<typeof readProperties>>>();
+      const readOnce = (expressId: number, name: string) => {
+        if (!sets.has(name)) sets.set(name, readProperties?.(expressId, name));
+        return sets.get(name);
+      };
+      return bindings.map(binding => convert(readResolved(id, binding, readOnce), binding));
+    },
     observe,
     discover: (expressIds) => catalogFromObservations(observe(expressIds)),
   };

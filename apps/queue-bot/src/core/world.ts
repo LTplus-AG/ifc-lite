@@ -88,8 +88,8 @@ export interface JobState extends JobLogFields {
   name: string;
   status: RunStatus;
   conclusion: JobConclusion;
-  /** Name of the first failed step, when the job failed inside a step. */
-  failedStep?: string;
+  failedStep?: string; // First failed step, excluding post-cancellation cleanup.
+  failedBeforeCancellation?: true; // Ordered steps establish a separate failure.
   /** Link to the job log, used as eject evidence. */
   url?: string;
 }
@@ -249,8 +249,7 @@ export interface BatchMemory {
   conflict: { pr: number; detail: string } | null;
   /** C-5: the action taken per failed run attempt (`<runId>#<attempt>`), so it is taken once. Optional for older memory. */
   failures?: Record<string, FailureRecord>;
-  /** Runs whose failed jobs were rerun: at most once per (batch, run). */
-  reruns?: number[];
+  reruns?: number[]; // Runs whose failed jobs were rerun.
   /** Refused rerun requests per run id; a refusal does not use the rerun up (plan-failure.ts). */
   rerunRequests?: Record<string, { refused: number; at: Millis; detail: string }>;
   /** Fail-fast jobs already read and settled non-ejecting per run attempt (`<runId>#<attempt>`), so later ticks spend log excerpts on unread ones. */
@@ -263,6 +262,7 @@ export interface FailureRecord {
   action: 'rerun' | 'decide' | 'eject' | 'breaker' | 'rebuild' | 'bisect';
   rule: string;
   decisionId?: string;
+  timeoutRunIds?: number[]; // Runs that spent their timeout retry (#15101).
   /** Sorted unique gated job names already covered by an early `decide` record (fail-fast). */
   failedJobs?: string[];
 }

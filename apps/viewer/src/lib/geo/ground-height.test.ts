@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { egm96Undulation } from '@ifc-lite/geo';
 import { resetFeaturesForTest } from '@/lib/features/index.js';
 import { stubTerrainTiles, type TerrainTiles } from '@/test/terrain-tiles';
-import { groundInModelFrame } from './cesium-placement';
+import { groundInModelFrame } from './ground-in-model-frame';
 import { queryGroundHeight } from './ground-height';
 
 let tiles: TerrainTiles | undefined;

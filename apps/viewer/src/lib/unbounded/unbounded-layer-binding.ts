@@ -23,7 +23,7 @@ import type { UnshownCounts, UnshownObjects } from './unbounded-unshown-objects.
 
 export type Point3 = readonly [number, number, number];
 export type Bounds = Pick<ScanCompletePayload, 'boundsMinYup' | 'boundsMaxYup'>;
-export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount' | 'unreadStoreys'>;
+export type Summary = Pick<ScanCompletePayload, 'totalEntities' | 'totalProducts' | 'oversizedIdCount' | 'truncatedRecordCount' | 'unreadStoreys' | 'unresolvedDuplicates'>;
 
 /** Thrown before `onAdmitted()` when local streaming prerequisites (OPFS/quota/WebGPU) are absent. */
 export class UnboundedPreAdmissionError extends RefusalError {
@@ -65,7 +65,7 @@ export async function meshPreviewTile(
   if (!scout.firstProductIds.length) return null;
   const { blocks, voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals } = scout;
   const meshers = new RecyclingMesherPool({
-    file, blocks, frame, wasmModule: null,
+    file, blocks, frame, shadowedRecords: scout.shadowedRecords, wasmModule: null,
     scout: { voidKeys, voidVals, styleKeys, styleVals, matKeys, matVals, typeKeys, typeVals },
   });
   try {
@@ -153,10 +153,15 @@ export function restoreCameraPose(renderer: Renderer, pose: CameraPoseSnapshot |
   cam.fitToBounds?.({ x: min[0], y: min[1], z: min[2] }, { x: max[0], y: max[1], z: max[2] });
 }
 
-export function uploadPreviewTile(layer: UnboundedTileLayer, buffer: ArrayBuffer): boolean {
-  if (buffer.byteLength === 0) return false;
+export function decodePreviewTile(buffer: ArrayBuffer) {
+  if (buffer.byteLength === 0) return null;
   const payload = decodeTilePayload(buffer);
-  return !!payload && payload.tileId === 0 && !!(payload.flatTriangles || payload.instanceCount) && layer.uploadTile(payload);
+  return payload?.tileId === 0 && (payload.flatTriangles || payload.instanceCount) ? payload : null;
+}
+
+export function uploadPreviewTile(layer: UnboundedTileLayer, buffer: ArrayBuffer): boolean {
+  const payload = decodePreviewTile(buffer);
+  return payload !== null && layer.uploadTile(payload);
 }
 
 /** Attach HLOD boxes, TileDemand, element bounds, probe handle, and camera-frame demand scheduling onto `layer`. */
@@ -168,7 +173,7 @@ export function bindTileLayerIndex(args: {
   tiles: ScanCompletePayload['tiles'];
   boundsMinYup: Point3;
   boundsMaxYup: Point3;
-  meshers: RecyclingMesherPool;
+  meshers: Pick<RecyclingMesherPool, 'mesh'>;
   opfs: OpfsStorageClient;
   signal: AbortSignal;
   unshown?: UnshownObjects;

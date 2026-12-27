@@ -19,7 +19,9 @@ const room = new Uint16Array(128 * 64 * 3);
 
 test('what the steel mirrors is made once per renderer, and anew after its context was lost', async () => {
   const { renderer, done, domElement } = filtering();
-  const first = await surroundingsFor(renderer, room);
+  const asked = surroundingsFor(renderer, room);
+  assert.equal(surroundingsFor(renderer, room), asked, 'the second level asked before they were there, and they were made twice');
+  const first = await asked;
   const work = done.length;
   assert.equal(await surroundingsFor(renderer, room), first, 'the second level has the same two pictures');
   assert.equal(done.length, work);

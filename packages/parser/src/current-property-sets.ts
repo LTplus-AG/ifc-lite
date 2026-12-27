@@ -4,7 +4,7 @@
 import { PropertyValueType, RelationshipType, type PropertySet } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { EntityExtractor } from './entity-extractor.js';
-import type { MetadataReadView } from './effective-metadata-record.js';
+import { hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
 import { extractPsetsFromIds, type TypePropertyInfo } from './on-demand-extractors.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 import { namesMember } from './relation-members.js';
@@ -45,7 +45,14 @@ function definitions(store: IfcDataStore, id: number, view: PropertyReadView): {
     if (++references > MAX_PROPERTY_REFERENCES) throw new RangeError('Property definition references exceed the read limit');
     return propertyReference(member);
   });
-  const own = type ? refs(record.attributes[5]) : [];
+  const ownSourceRef = type && !hasViewAttributeValue(view, id, 5, 'HasPropertySets')
+    ? getEntityRefFromStore(store, id) : undefined;
+  const own = !type ? [] : ownSourceRef && store.source.length
+    ? new EntityExtractor(store.source).referencesInList(ownSourceRef, 5).filter(target => {
+      if (++references > MAX_PROPERTY_REFERENCES) throw new RangeError('Property definition references exceed the read limit');
+      return target > 0;
+    })
+    : refs(record.attributes[5]);
   const related: number[] = [];
   for (const rel of relations(store, view, id, 'IFCRELDEFINESBYPROPERTIES', RelationshipType.DefinesByProperties)) {
     related.push(...refs(propertyRecord(store, rel, view)?.attributes[5]));
@@ -53,11 +60,12 @@ function definitions(store: IfcDataStore, id: number, view: PropertyReadView): {
   return { own, related, type };
 }
 
-/** Preserve source-only extraction; opt-in views read current raw records. */
-export function readPropertySets(store: IfcDataStore, id: number, view?: MetadataReadView, occurrenceId = id): Sets {
+/** Preserve source-only extraction; opt-in views read current raw records. With `asked`, ordinary sets
+ * whose current name it refuses may be missing: every other set is read and ordered as without it. */
+export function readPropertySets(store: IfcDataStore, id: number, view?: MetadataReadView, occurrenceId = id, asked?: (setName: string) => boolean): Sets {
   if (!view) {
     if (!store.onDemandPropertyMap || !store.source.length) return store.properties.getForEntity(id);
-    return extractPsetsFromIds(store, new EntityExtractor(store.source), store.onDemandPropertyMap.get(id) ?? []);
+    return extractPsetsFromIds(store, new EntityExtractor(store.source), store.onDemandPropertyMap.get(id) ?? [], undefined, true, asked);
   }
   const defs = definitions(store, occurrenceId, view);
   // Types carry predefined lining/panel sets through HasPropertySets or
@@ -83,10 +91,10 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
   }
   const extractor = new EntityExtractor(store.source);
   const ownIds = new Set(defs.own);
-  const result = defs.type ? extractPsetsFromIds(store, extractor, [...ownIds], view)
-    : extractPsetsFromIds(store, extractor, [...related], view);
+  const result = defs.type ? extractPsetsFromIds(store, extractor, [...ownIds], view, true, asked)
+    : extractPsetsFromIds(store, extractor, [...related], view, true, asked);
   if (defs.type) appendSetsFromSecondSource(result, ownIds, new Set(result.map(setIdentityKey)), [...related],
-    ids => extractPsetsFromIds(store, extractor, ids, view));
+    ids => extractPsetsFromIds(store, extractor, ids, view, true, asked));
   if (store.sourceKind === 'tabular' || !store.source.length) {
     // A table-backed model has no source record to resolve. Preserve its
     // saved definitions alongside raw authored sets; a current raw definition

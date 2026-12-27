@@ -16,6 +16,7 @@
 //! stays exported from [`super::oversized_ids`] (its original, still public
 //! name) so no caller-visible API changes.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -34,8 +35,32 @@ pub fn scan_report_events() -> u64 {
     EMITTED.load(Ordering::SeqCst)
 }
 
+thread_local! {
+    /// Set while [`hold_reports`] runs on this thread.
+    static HELD: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// Run `read` and return the diagnostics of this thread instead of emitting them. For a read the caller may have to
+/// repeat: it emits the ones of the accepted attempt with [`emit_report`](emit), so a load says each of them once.
+pub fn hold_reports<T>(read: impl FnOnce() -> T) -> (T, Vec<String>) {
+    /// Puts the outer state back, also when `read` panics.
+    struct Restore(Option<Vec<String>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HELD.set(self.0.take());
+        }
+    }
+    let _restore = Restore(HELD.replace(Some(Vec::new())));
+    let value = read();
+    (value, HELD.take().unwrap_or_default())
+}
+
 /// Route a diagnostic `message` to the installed sink, or stderr by default.
-pub(crate) fn emit(message: &str) {
+pub fn emit(message: &str) {
+    let held = HELD.with_borrow_mut(|held| held.as_mut().map(|held| held.push(message.to_owned())));
+    if held.is_some() {
+        return;
+    }
     EMITTED.fetch_add(1, Ordering::SeqCst);
     match REPORT_SINK.get() {
         Some(sink) => sink(&format!("[ifc-lite] {message}")),

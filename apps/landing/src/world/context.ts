@@ -20,6 +20,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import files, { folders } from 'virtual:world-files';
 import { fetchFile } from './again.js';
+import type { Turn } from './building.js';
 import type { LevelContext, Quality } from './contract.js';
 
 const available = new Set<string>(files);
@@ -44,6 +45,7 @@ export interface ContextOptions {
   renderer: WebGLRenderer;
   quality: Quality;
   signal: AbortSignal;
+  turn?: Turn;
   invalidate(): void;
   /** Called with false when a file is asked for and true when it has arrived. */
   onFile?(finished: boolean): void;
@@ -114,6 +116,7 @@ export function createContext(options: ContextOptions): LevelContext & { release
     renderer,
     quality,
     signal,
+    turn: options.turn,
     invalidate: options.invalidate,
     asset: (path) => assetUrl(path, quality),
     gltf,

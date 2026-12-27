@@ -11,7 +11,7 @@ import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutat
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
-import { placementIntoSource, turnedAncestorPlacements } from './placement-into-file';
+import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
@@ -19,6 +19,8 @@ export interface RoomStepExportSource {
   toSourceIds(ids: ReadonlySet<number> | null | undefined): Set<number> | null | undefined;
   /** Elements that stand where they were when the model was shared, because their place is not certain. */
   omittedPlacements?: readonly string[];
+  /** Unowned relative followers that stayed on a split shared placement (#15403). */
+  stayedFollowers?: readonly string[];
   /** Quantities that are not in the file as they are in the room, each with its reason. */
   omittedQuantities: readonly string[];
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
@@ -41,11 +43,15 @@ function snapshotView(
   portable: NonNullable<ReturnType<typeof roomSymbolicSource>>,
   modelId: string,
   unplaced: string[],
+  stayed: string[],
 ): { view: MutablePropertyView; quantities: RoomExportQuantities } {
   const view = createModelMutationView(portable.dataStore, modelId);
   const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
   const editor = new StoreEditor(portable.dataStore, view);
-  const turnedAncestors = turnedAncestorPlacements(portable, view, editor);
+  const turnedAncestorAffected = turnedAncestorAffectedEntities(portable, view, editor);
+  const sharedCoOwnerConflicts = conflictingSharedCoOwners(portable, view, editor);
+  const stayedIds = new Set<number>();
+  const omittedIds = new Set<number>();
   const attrs = [
     ['Name', (id: number) => portable.dataStore.entities.getName(id)],
     ['Description', (id: number) => portable.dataStore.entities.getDescription(id)],
@@ -106,10 +112,17 @@ function snapshotView(
     quantities.takeRoom(sourceId, roomId, portable.structuredQuantities.get(sourceId) ?? {}, portable.quantityNotes);
 
     const placement = portable.placements.get(sourceId);
-    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors)) {
+    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestorAffected, sharedCoOwnerConflicts, stayedIds)) {
+      omittedIds.add(sourceId);
       const name = roomAttributes['bsi::ifc::prop::Name'] ?? portable.dataStore.entities.getName(sourceId);
       unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }
+  }
+  for (const id of [...stayedIds].sort((a, b) => a - b)) {
+    if (omittedIds.has(id)) continue;
+    const roomName = portable.structuredAttributes.get(id)?.['bsi::ifc::prop::Name'];
+    const name = typeof roomName === 'string' && roomName ? roomName : portable.dataStore.entities.getName(id);
+    stayed.push(typeof name === 'string' && name ? `${name} (#${id})` : `#${id}`);
   }
   return { view, quantities };
 }
@@ -164,7 +177,8 @@ export function roomStepExportSource(
     return out;
   };
   const omittedPlacements: string[] = [];
-  const { view, quantities } = snapshotView(roomStore, portable, modelId, omittedPlacements);
+  const stayedFollowers: string[] = [];
+  const { view, quantities } = snapshotView(roomStore, portable, modelId, omittedPlacements, stayedFollowers);
   const mutations: Mutation[] = quantities.takeEdits(roomView, editsInEffect(roomView), sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
@@ -179,6 +193,7 @@ export function roomStepExportSource(
     mutationView: view.hasPendingChanges() ? view : undefined,
     toSourceIds,
     omittedPlacements,
+    stayedFollowers,
     omittedQuantities,
     resources: portable.resources,
   };

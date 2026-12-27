@@ -56,7 +56,7 @@ export async function targetLandmark(
   renderer: Renderer,
   x: number,
   y: number,
-): Promise<{ point: ScanPoint; feature: string } | null> {
+): Promise<{ point: ScanPoint; feature: string; retain(): void } | null> {
   if (refuseCaptureHeldPick(renderer)) return null;
   session.validate();
   if (renderer.hasActiveClipping())
@@ -136,9 +136,15 @@ export async function targetLandmark(
   });
   const mesh = raw[hit.meshIndex];
   const weights = hit.barycentricCoord;
-  session.retainTargetMesh(mesh, stored ? hit.meshIndex : undefined);
-  session.validate();
   return {
+    // The panel may unmount or the tool version may change during the read.
+    // Only an accepted pair can spend the session's geometry budget.
+    retain() {
+      check();
+      if (scanTargetGlobalId(id) !== guid || (stored && storedShapesDisplaced(useViewerStore.getState(), target)))
+        throw new Error('The picked surface changed. Pick again.');
+      session.retainTargetMesh(mesh, stored ? hit.meshIndex : undefined);
+    },
     point: [...point],
     feature: `${guid}:piece:${hit.meshIndex}:item:${mesh.geometryItemId ?? 'body'}:triangle:${hit.triangleIndex}:bary:${weights.w},${weights.u},${weights.v}`,
   };

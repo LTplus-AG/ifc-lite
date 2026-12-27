@@ -9,7 +9,7 @@ import { ScanValidationError } from '@/components/viewer/appearance/scan-validat
 export function appendNativeScanPair(
   pairs: readonly ScanPair[],
   pending: { point: ScanLandmark; partition: 'fit' | 'check' },
-  target: { point: ScanPoint; feature: string },
+  target: { point: ScanPoint; feature: string; retain?(): void },
 ): ScanPair[] {
   if (
     pairs.some(
@@ -32,7 +32,11 @@ export function appendNativeScanPair(
       target: target.point,
     },
   };
-  return [...pairs, row];
+  const next = [...pairs, row];
+  // Both callers have checked liveness. Retain after all refusal paths and
+  // before the caller publishes the pair. Never store the staged pick in a row.
+  target.retain?.();
+  return next;
 }
 export async function registerNativeScanSession(
   session: ScanSession,

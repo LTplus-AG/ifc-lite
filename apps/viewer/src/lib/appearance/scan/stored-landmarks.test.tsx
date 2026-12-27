@@ -8,6 +8,7 @@ import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
+import { deferred } from '@/test/race';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { seedSharedMeshedIds } from '@/lib/object-count';
@@ -17,6 +18,8 @@ import { checksumPayload, packFramedSection, PayloadPacker, unpackFramedSection 
 import * as cpu from '@/services/opfs-cache/opfs-cpu-geometry';
 import { modelAppearanceAssets } from '../model-assets';
 import { prepareScanSession } from './session';
+import { appendNativeScanPair } from '../appearance-native-scan';
+import type { ScanLandmark } from './types';
 import { targetLandmark } from './landmarks';
 
 afterEach(() => mock.restoreAll());
@@ -114,6 +117,11 @@ test('#14770 owner reads reject duplicate and out-of-range ordinals even on anot
   }
 });
 
+function coordinates(hit: Awaited<ReturnType<typeof targetLandmark>>) {
+  assert.ok(hit);
+  return { point: hit.point, feature: hit.feature };
+}
+
 test('#14770 spatial chunk order cannot rename a picked IFC piece, item, triangle or barycentrics', async () => {
   const { prepare, renderer, store } = await fixture();
   // The third piece shares a cell with the first, so storage emits A,C,B.
@@ -124,8 +132,8 @@ test('#14770 spatial chunk order cannot rename a picked IFC piece, item, triangl
   // The tagged neighbour moves from input slot 2 to emitted slot 3.
   const other: MeshData = { ...wall, expressId: 11, origin: [128, 0, 0], entityIds: new Uint32Array([11, 11, 11]) };
   const input = [pieces[0], pieces[1], other, pieces[2]];
-  const first = await targetLandmark(await prepare(input), renderer, 50, 50);
-  assert.match(first!.feature, /:piece:1:item:20:triangle:0:bary:0.5,0.25,0.25$/);
+  const first = coordinates(await targetLandmark(await prepare(input), renderer, 50, 50));
+  assert.match(first.feature, /:piece:1:item:20:triangle:0:bary:0.5,0.25,0.25$/);
   const bytes = await cpu.encodeOpfsCpuGeometry(input, coordinateInfo);
   const ranges: number[] = [];
   const file = { size: bytes.byteLength, slice(start: number, end: number) {
@@ -137,7 +145,10 @@ test('#14770 spatial chunk order cannot rename a picked IFC piece, item, triangl
     reads.push(id);
     return cpu.decodeOpfsOwner(file, 4, id);
   });
-  assert.deepEqual(await targetLandmark(session, renderer, 50, 50), first);
+  const stored = await targetLandmark(session, renderer, 50, 50);
+  assert.ok(stored);
+  assert.deepEqual(coordinates(stored), first);
+  appendNativeScanPair([], pending(0), stored);
   assert.deepEqual(reads, [10]);
   assert.ok(ranges.reduce((total, size) => total + size, 0) < file.size, 'unrelated chunk stays on disk');
   assert.deepEqual(useViewerStore.getState().models.get('target')!.geometryResult!.meshes, []);
@@ -154,13 +165,66 @@ test('#14770 spatial chunk order cannot rename a picked IFC piece, item, triangl
   assert.deepEqual(hydrated.map(m => m.expressId), input.map(m => m.expressId));
   assert.deepEqual(hydrated.map(m => m.entityIds), input.map(m => m.entityIds));
   const next = await prepareScanSession('source', 0, 'target', new AbortController().signal);
-  assert.deepEqual(await targetLandmark(next, renderer, 50, 50), first);
+  assert.deepEqual(coordinates(await targetLandmark(next, renderer, 50, 50)), first);
 });
 
 test('#14770 a stale read cannot add a scan landmark', async () => {
   const { prepare, renderer, move } = await fixture();
   const session = await prepare([], async () => { move(); return [wall]; });
   await assert.rejects(targetLandmark(session, renderer, 50, 50), /changed/);
+});
+
+function pending(index: number) {
+  const point: ScanLandmark = { kind: 'point', index, observation: `point:${index}`, point: [index, 0, 0] };
+  return { point, partition: 'fit' as const };
+}
+
+test('#14770 cancelling a pending stored pick leaves the whole retention budget available', async () => {
+  const { prepare, renderer, select } = await fixture();
+  const started = deferred();
+  const release = deferred();
+  const session = await prepare([], async expressId => {
+    if (expressId === 10) {
+      started.resolve();
+      await release.promise;
+    }
+    const positions = new Float32Array(100_001 * 3);
+    positions.set(wall.positions);
+    return [{ ...wall, expressId, positions }];
+  });
+  const controller = new AbortController();
+  const pick = targetLandmark(session, renderer, 50, 50).then(target => {
+    if (!controller.signal.aborted && target) return appendNativeScanPair([], pending(0), target);
+    return null;
+  });
+  await started.promise;
+  controller.abort();
+  release.resolve();
+  assert.equal(await pick, null);
+  select(11);
+  const accepted = await targetLandmark(session, renderer, 50, 50);
+  assert.ok(accepted);
+  const pairs = appendNativeScanPair([], pending(1), accepted);
+  assert.equal(pairs.length, 1);
+  select(10);
+  const over = await targetLandmark(session, renderer, 50, 50);
+  assert.ok(over);
+  assert.throws(() => appendNativeScanPair(pairs, pending(2), over), /totalling at most/);
+});
+
+test('#14770 duplicate, full and stale pairs never retain a staged mesh', async () => {
+  const { prepare, renderer, move } = await fixture();
+  const session = await prepare([], async () => [wall]);
+  const retain = mock.method(session, 'retainTargetMesh');
+  const target = await targetLandmark(session, renderer, 50, 50);
+  assert.ok(target);
+  const existing = appendNativeScanPair([], pending(0), { point: [0, 0, 0], feature: 'other' });
+  assert.throws(() => appendNativeScanPair(existing, pending(0), target), /duplicateLandmark/);
+  const full = Array.from({ length: 256 }, () => existing[0]);
+  assert.throws(() => appendNativeScanPair(full, pending(1), target), /pairLimit/);
+  move();
+  assert.throws(() => appendNativeScanPair([], pending(1), target), /changed/);
+  assert.equal(retain.mock.callCount(), 0);
 });
 
 for (const limit of ['vertices', 'triangles']) {
@@ -175,8 +239,14 @@ for (const limit of ['vertices', 'triangles']) {
     });
     const first = await targetLandmark(session, renderer, 50, 50);
     assert.ok(first);
-    assert.deepEqual(await targetLandmark(session, renderer, 50, 50), first);
+    const pairs = appendNativeScanPair([], pending(0), first);
+    const repeat = await targetLandmark(session, renderer, 50, 50);
+    assert.ok(repeat);
+    assert.deepEqual(coordinates(repeat), coordinates(first));
+    repeat.retain();
     select(11);
-    await assert.rejects(targetLandmark(session, renderer, 50, 50), /totalling at most/);
+    const second = await targetLandmark(session, renderer, 50, 50);
+    assert.ok(second);
+    assert.throws(() => appendNativeScanPair(pairs, pending(1), second), /totalling at most/);
   });
 }

@@ -183,6 +183,7 @@ export function compareStamp(
   if (dependencies && dependencies.definition !== undefined && dependencies.definition !== pin)
     return { stale: 'dependencies', unverified: false };
   const changed = emptyOutput || !matchesProfile(Object.keys(paramRecord(stamp.outputDigest) ?? {}), profile);
-  // An unversioned stamp, or one naming documents this reader does not resolve, is only partly checked.
-  return { stale: changed ? 'profile' : undefined, unverified: stamp.language === undefined || !verifiedDependencies(dependencies) };
+  // A stamp that lacks a member, or names documents this reader does not resolve, is only partly checked.
+  return { stale: changed ? 'profile' : undefined,
+    unverified: ['language', 'sourceHash', 'evaluator'].some(name => stamp[name] === undefined) || !verifiedDependencies(dependencies) };
 }

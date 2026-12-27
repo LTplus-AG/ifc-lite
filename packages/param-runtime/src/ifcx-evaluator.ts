@@ -2,14 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Evaluator } from '@ifc-lite/ifcx';
+import type { EvaluationFile, Evaluator } from '@ifc-lite/ifcx';
 import {
-  createEvaluatorClient, EvaluatorUnavailableError, type EvaluatorClientOptions,
+  createEvaluatorClient, EvaluatorTimeoutError, EvaluatorUnavailableError, type EvaluatorClientOptions, type FileSession,
 } from './evaluator/evaluator-client.js';
 import type { WorkerInput, WorkerResult } from './evaluator/evaluator-protocol.js';
 
 /** Create an evaluator whose module worker starts when evaluation is first requested. */
-export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evaluator & { dispose(): void } {
+export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Required<Evaluator> & { dispose(): void } {
   let client: ReturnType<typeof createEvaluatorClient> | undefined;
   let disposed = false;
   const retryAfterMs = options.retryAfterMs ?? 30_000;
@@ -21,7 +21,17 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evalu
   // worker support) cools down too.
   let constructFailure: { error: unknown; at: number } | undefined;
 
-  async function attempt(input: WorkerInput, retry: boolean): Promise<WorkerResult> {
+  const sessions = new WeakMap<EvaluationFile, FileSession>();
+  let nextFile = 1;
+  function sessionOf(source: EvaluationFile): FileSession {
+    let session = sessions.get(source);
+    if (!session) sessions.set(source, session = { id: nextFile++, source, spentMs: 0 });
+    return session;
+  }
+
+  // A new worker gets the documents again and starts the crate's own per-file limits anew. The time
+  // spent on the file counts on.
+  async function attempt(input: WorkerInput, file: FileSession, retry: boolean): Promise<WorkerResult> {
     // Also checked on retry, so a request queued at dispose() starts no new worker.
     if (disposed) throw new Error('IFCX evaluator is disposed');
     // A dead worker is replaced, except a failed start while it is cooling down.
@@ -38,8 +48,9 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evalu
     }
     const current = client;
     try {
-      return await current.evaluate(input);
+      return await current.evaluate(input, file);
     } catch (error) {
+      if (error instanceof EvaluatorTimeoutError && error.file) throw error;
       if (current.killedBy === input) {
         for (const [digest, { at }] of killers) if (!cooling(at)) killers.delete(digest);
         killers.set(input.definitionDigest, { error, at: Date.now() });
@@ -50,18 +61,27 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Evalu
       const killer = killers.get(input.definitionDigest);
       if (killer) throw killer.error;
       // Otherwise it never ran, so try once on a fresh worker.
-      if (retry) return attempt(input, false);
+      if (retry) return attempt(input, file, false);
       throw error;
     }
   }
 
   return {
-    async evaluate({ definitionJson, definitionDigest, valuesJson, profile }) {
+    async evaluate({ file, definitionDigest, nodesJson, profile, occurrence }) {
       if (disposed) throw new Error('IFCX evaluator is disposed');
-      const killer = killers.get(definitionDigest);
-      if (killer && cooling(killer.at)) throw killer.error;
-      killers.delete(definitionDigest);
-      return attempt({ definitionJson, definitionDigest, valuesJson, profile }, true);
+      try {
+        const killer = killers.get(definitionDigest);
+        if (killer && cooling(killer.at)) throw killer.error;
+        killers.delete(definitionDigest);
+        return await attempt({ definitionDigest, path: occurrence.node.path, nodesJson, profile }, sessionOf(file), true);
+      } catch (error) {
+        if (error instanceof EvaluatorTimeoutError) return { status: 'pending', message: error.message };
+        throw error;
+      }
+    },
+    release(file) {
+      const session = sessions.get(file);
+      if (session) client?.release(session.id);
     },
     dispose() {
       disposed = true;

@@ -20,10 +20,8 @@ import { useViewerStore } from '../store/index.js';
 import { instancedShardRevision, noteInstancedShardsWithdrawn } from '../store/instancedShardModels.js';
 import { forgetStoredOccurrences, instancedShardModelRemoved, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
 import {
-  clearDirectSnapshotOwner,
-  fitCameraToSnapshot,
-  registerDirectSnapshotOwner,
-  type SnapshotCameraFit,
+  clearDirectSnapshotOwner, fitCameraToSnapshot,
+  registerDirectSnapshotOwner, type SnapshotCameraFit,
 } from '../components/viewer/sceneSnapshotOwnership.js';
 import { clearSnapshotTypeIndex, installSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
@@ -45,13 +43,8 @@ import { holdStoredModel } from './ingest/storedModelUse.js';
 import { attestAdoptedShards, commitOpfsSceneSnapshot, waitRendererReady } from './sceneSnapshotLoad.js';
 import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
 import {
-  deleteOpfsSnapshotEntry,
-  isDefiniteOpfsMissSync,
-  lookupOpfsSnapshot,
-  peekOpfsMtimeCandidate,
-  readOpfsSnapshotFiles,
-  touchOpfsEntry,
-  type RetainedOpfsRead,
+  deleteOpfsSnapshotEntry, isDefiniteOpfsMissSync, lookupOpfsSnapshot, peekOpfsMtimeCandidate,
+  readOpfsSnapshotFiles, touchOpfsEntry, type RetainedOpfsRead,
 } from '../services/opfs-cache/opfs-store.js';
 import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
 import { backOpfsAnalysis, decodeOpfsSections, needsWorldView, opfsGeometryResult, seedOpfsSymbolicFlat, type OpfsSections } from './opfsReopenSections.js';

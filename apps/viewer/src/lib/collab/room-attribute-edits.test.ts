@@ -20,7 +20,7 @@ register('../../test/collab-session-race-hook.mjs', import.meta.url);
 import * as collab from '@ifc-lite/collab';
 import type { CollabSession } from '@ifc-lite/collab';
 import { PropertyValueType } from '@ifc-lite/data';
-import { StepExporter } from '@ifc-lite/export';
+import { MergedExporter, StepExporter } from '@ifc-lite/export';
 import { EntityExtractor, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { exportModelStep } from '@/lib/export/model-step-export.js';
 import { useViewerStore } from '@/store';
@@ -33,6 +33,7 @@ import { entityForPath, registerStoreSlot } from './entity-paths.js';
 import { roomSlotPath, roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute } from './mutation-bridge.js';
 import { registerRoomSymbolicSource } from './room-symbolic-source.js';
+import { mergedOmissions, roomMergeInput } from './room-merged-export.js';
 import { roomStepExportSource } from './room-step-export.js';
 import { unsentEdits } from './sent-edits.js';
 
@@ -374,10 +375,34 @@ it('uses the new relationship class for positional reference lists (#15337)', as
   assert.match(save(), /#40=IFCRELASSIGNSTOGROUP\([^;]*,\(#50\),\$,\$\);/);
 });
 
-it('refuses a numeric list in a late reference-only snapshot (#15337)', async () => {
-  const { save } = await renumberedRoom([42]);
-  assert.throws(save, /RepresentationContexts: expected IFC references/);
-});
+for (const applyMutations of [true, false]) {
+  it(`keeps source contexts after a numeric room list, applyMutations=${applyMutations} (#15337)`, async () => {
+    const { room } = await renumberedRoom([42]);
+    const modelId = 'renumbered';
+    const warning = /entity #1: attribute RepresentationContexts not written - expected IFC references/;
+    const check = (content: string | Uint8Array, warnings: readonly string[]) => {
+      const step = typeof content === 'string' ? content : new TextDecoder().decode(content);
+      assert.match(step, /#1=IFCPROJECT\([^;]*,\(#7\),#9\);/);
+      assert.doesNotMatch(step, /IFCPROJECT\([^;]*,\(#?42\),/);
+      const refused = warnings.filter(line => line.includes('RepresentationContexts'));
+      assert.equal(refused.length, applyMutations ? 1 : 0);
+      if (applyMutations) assert.match(refused[0], warning);
+    };
+
+    const single = await exportModelStep({
+      modelId, dataStore: room, scheduleState: null, options: { schema: 'IFC4', applyMutations },
+    });
+    check(single.content, single.stats.warnings);
+    assert.equal(single.shownWarnings.some(line => warning.test(typeof line === 'string' ? line : line.reason)), applyMutations);
+
+    const { input, portable } = roomMergeInput({ id: modelId, name: 'Room', store: room, applyMutations });
+    assert.ok(portable);
+    const merged = await new MergedExporter([input]).exportAsync({ schema: 'IFC4' });
+    const omissions = mergedOmissions(new Map([[modelId, portable]]));
+    check(merged.content, [...merged.stats.warnings, ...omissions]);
+    if (applyMutations) assert.ok(omissions.some(line => line.startsWith(modelId + ': entity #1: attribute RepresentationContexts')));
+  });
+}
 
 it('warns a late joiner when a refused list edit replaced an unseen edit (#15337)', async () => {
   const room = await join({ owner: true });

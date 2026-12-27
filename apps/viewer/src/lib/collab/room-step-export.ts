@@ -27,6 +27,7 @@ export interface RoomStepExportSource {
   stayedFollowers?: readonly string[];
   /** Quantities that are not in the file as they are in the room, each with its reason. */
   omittedQuantities: readonly string[];
+  attributeWarnings: readonly string[];
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
 }
 
@@ -81,7 +82,8 @@ function snapshotView(
   localNamedEdits: ReadonlySet<string>,
   stayed: string[],
   sourceIdByRoomId: ReadonlyMap<number, number>,
-): { view: MutablePropertyView; quantities: RoomExportQuantities } {
+): { view: MutablePropertyView; quantities: RoomExportQuantities; attributeWarnings: string[] } {
+  const attributeWarnings: string[] = [];
   const view = createModelMutationView(portable.dataStore, modelId);
   const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
   const editor = new StoreEditor(portable.dataStore, view);
@@ -113,7 +115,11 @@ function snapshotView(
         editor.setPositionalAttribute(sourceId, index, null);
       } else if (Array.isArray(value)) {
         const decoded = decodeRoomSlotValue(roomStore, type, index, value, undefined, portable.dataStore);
-        if (!decoded.ok) throw new Error(`#${sourceId}.${name}: ${decoded.reason}`);
+        if (!decoded.ok) {
+          // Leave the source slot untouched, as room hydration does for invalid data.
+          attributeWarnings.push(`entity #${sourceId}: attribute ${name} not written - ${decoded.reason}`);
+          continue;
+        }
         if (Array.isArray(decoded.value)) {
           // Lists such as IfcSite.RefLatitude need no room-to-file ID translation.
           const list = referenceAttributeSlotsForStore(portable.dataStore, type)[index]
@@ -196,7 +202,7 @@ function snapshotView(
     const name = typeof roomName === 'string' && roomName ? roomName : portable.dataStore.entities.getName(id);
     stayed.push(typeof name === 'string' && name ? `${name} (#${id})` : `#${id}`);
   }
-  return { view, quantities };
+  return { view, quantities, attributeWarnings };
 }
 
 /** The person's edits, without the ones undone. */
@@ -258,7 +264,7 @@ export function roomStepExportSource(
       if (sourceId !== undefined) localNamedEdits.add(`${sourceId}:${mutation.attributeName}`);
     }
   }
-  const { view, quantities } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers, sourceIdByRoomId);
+  const { view, quantities, attributeWarnings } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers, sourceIdByRoomId);
   const mutations: Mutation[] = quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
@@ -274,6 +280,7 @@ export function roomStepExportSource(
     omittedPlacements,
     stayedFollowers,
     omittedQuantities,
+    attributeWarnings,
     resources: portable.resources,
   };
 }

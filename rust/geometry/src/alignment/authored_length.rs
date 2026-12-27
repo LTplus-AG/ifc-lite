@@ -10,15 +10,16 @@ mod ellipse;
 pub(crate) use ellipse::{ellipse_arc_length, ellipse_local_sample};
 
 use super::station::{AuthoredLengths, ENDPOINT_REL_TOL};
+use super::station_map::{horizontal_length, spatial_length, AuthoredDomain};
 use crate::{Point3, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
-const MAX_LENGTH_DEPTH: u32 = 50;
-const MAX_LENGTH_NODES: usize = 10_000;
+pub(super) const MAX_LENGTH_DEPTH: u32 = 50;
+pub(super) const MAX_LENGTH_NODES: usize = 10_000;
 
 /// Minimum straight segment length in file length units. Match the placement
 /// sampler so skipped segments do not extend the authored station range.
-const MIN_LINE_SEGMENT_LENGTH: f64 = 1e-12;
+pub(super) const MIN_LINE_SEGMENT_LENGTH: f64 = 1e-12;
 
 /// Authored horizontal and 3D lengths for a sampled `AlignmentCurve`.
 /// Non-planar 3D curves populate only `arc_3d` so a tilted 3D arc never
@@ -38,9 +39,17 @@ pub(crate) fn authored_sampled_lengths(
         z_max = z_max.max(p.z);
     }
     let planar_horizontal = (z_max - z_min) <= ENDPOINT_REL_TOL * len;
+    if planar_horizontal {
+        // The 3D length is integrated over authored horizontal stations.
+        let horizontal = AuthoredDomain::mapped(curve, len, samples, horizontal_length, decoder);
+        return AuthoredLengths {
+            horizontal: Some(horizontal),
+            arc_3d: Some(AuthoredDomain::unmapped(len)),
+        };
+    }
     AuthoredLengths {
-        horizontal: planar_horizontal.then_some(len),
-        arc_3d: Some(len),
+        horizontal: None,
+        arc_3d: Some(AuthoredDomain::mapped(curve, len, samples, spatial_length, decoder)),
     }
 }
 
@@ -105,7 +114,8 @@ fn authored_curve_length_inner(
             .map(|r| std::f64::consts::TAU * r),
         IfcType::IfcEllipse => ellipse::authored_ellipse_length(curve),
         IfcType::IfcPolyline => authored_polyline_length(curve, decoder),
-        IfcType::IfcIndexedPolyCurve => authored_indexed_polycurve_length(curve, decoder),
+        IfcType::IfcIndexedPolyCurve => authored_indexed_segment_lengths(curve, decoder)
+            .map(|lengths| lengths.iter().sum()),
         _ => None,
     }
 }
@@ -179,10 +189,11 @@ fn authored_polyline_length(curve: &DecodedEntity, decoder: &mut EntityDecoder) 
     Some(total)
 }
 
-fn authored_indexed_polycurve_length(
+/// Length of each `Segments` entry, or of the whole point list without them.
+pub(super) fn authored_indexed_segment_lengths(
     curve: &DecodedEntity,
     decoder: &mut EntityDecoder,
-) -> Option<f64> {
+) -> Option<Vec<f64>> {
     let points_list = decoder
         .decode_by_id(curve.ref_at(slot::IfcIndexedPolyCurve::POINTS)?)
         .ok()?;
@@ -201,16 +212,11 @@ fn authored_indexed_polycurve_length(
         .attr(slot::IfcIndexedPolyCurve::SEGMENTS)
         .filter(|a| !a.is_null())
     else {
-        return Some(
-            all_points
-                .windows(2)
-                .map(|w| (w[1] - w[0]).norm())
-                .filter(|&l| l >= MIN_LINE_SEGMENT_LENGTH)
-                .sum(),
-        );
+        let chords = all_points.windows(2).map(|w| (w[1] - w[0]).norm());
+        return Some(vec![chords.filter(|&l| l >= MIN_LINE_SEGMENT_LENGTH).sum::<f64>()]);
     };
     let segments = segments_attr.as_list()?;
-    let mut total = 0.0;
+    let mut lengths = Vec::with_capacity(segments.len());
     for segment in segments {
         let (is_arc, Some(indices)) = crate::profiles::indexed_segment(segment) else {
             return None;
@@ -228,17 +234,19 @@ fn authored_indexed_polycurve_length(
             idx.push(zero_based);
         }
         if is_arc && idx.len() == 3 {
-            total += arc_3pt_length(all_points[idx[0]], all_points[idx[1]], all_points[idx[2]]);
+            lengths.push(arc_3pt_length(all_points[idx[0]], all_points[idx[1]], all_points[idx[2]]));
         } else {
+            let mut total = 0.0;
             for w in idx.windows(2) {
                 let len = (all_points[w[1]] - all_points[w[0]]).norm();
                 if len >= MIN_LINE_SEGMENT_LENGTH {
                     total += len;
                 }
             }
+            lengths.push(total);
         }
     }
-    Some(total)
+    Some(lengths)
 }
 
 /// Exact arc length of the 3-point circular arc `(start, mid, end)`.

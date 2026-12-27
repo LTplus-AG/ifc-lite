@@ -20,6 +20,7 @@ mod authored_length;
 mod parse;
 mod segments;
 pub(crate) mod station;
+mod station_map;
 
 use parse::{parse_horizontal, parse_vertical, t_alignment_curve};
 use segments::{h_cum_start, h_eval, h_length, v_eval, v_length, v_start, HSeg, TransitionKind, VSeg};
@@ -145,27 +146,7 @@ impl AlignmentCurve {
     /// Stations where the elevation derivative may change abruptly. Arc
     /// length integration must split here, including polyline corners.
     pub(crate) fn station_breaks(&self) -> Vec<f64> {
-        self.breaks_until(self.horizontal_length())
-    }
-
-    fn breaks_until(&self, end: f64) -> Vec<f64> {
-        let mut breaks = vec![0.0, end];
-        for seg in &self.horizontal {
-            breaks.push(h_cum_start(seg));
-            breaks.push(h_cum_start(seg) + h_length(seg));
-        }
-        for seg in &self.vertical {
-            breaks.push(v_start(seg));
-            breaks.push(v_start(seg) + v_length(seg));
-        }
-        if let Some(profile) = &self.gradient {
-            breaks.extend(profile.station_breaks().map(|s| s - profile.first_station()));
-        }
-        breaks.retain(|s| s.is_finite() && *s >= 0.0 && *s <= end);
-        breaks.sort_by(f64::total_cmp);
-        // Close knots can bound a real edge with a different heading (#15022).
-        breaks.dedup();
-        breaks
+        self.breaks_until(self.horizontal_length(), None)
     }
 
     /// Build an alignment from an `IfcPolyline` directrix.

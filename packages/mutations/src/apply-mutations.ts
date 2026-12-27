@@ -8,6 +8,8 @@
  * is a large dispatcher. Narrow callbacks handle private overlay state.
  */
 
+import { detachSet, type DetachContext } from './detached-sets.js';
+import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
@@ -362,4 +364,26 @@ export function recordRestoredCreation(history: Mutation[], mutation: Mutation, 
       entityId: entity.expressId, attributeName: entity.type });
   }
   return true;
+}
+
+/** Replay a journal inside an overlay draft, taking each prior value from that draft. */
+export function replayOverlayMutations(
+  target: MutationApplyTarget,
+  context: () => DetachContext & EntityOverlayStateRefs,
+  mutations: Mutation[],
+  ensureQuantityDeletion: Parameters<typeof applyMutationsBatch>[4],
+): void {
+  const revision = context().markOverlayChanged;
+  for (const mutation of mutations) revision(mutation.entityId);
+  applyMutationsBatch(target, mutations,
+    id => context().newEntities.has(id),
+    (id, name) => context().deletedQsets.add(`${id}:${name}`),
+    ensureQuantityDeletion,
+    // A read-only set stays visible whatever a selector names (#14584).
+    (id, kind, name, guid, record) => detachSet({ ...context(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
+    mutation => {
+      const { mutationHistory, modelId, newEntities } = context();
+      return recordRestoredCreation(mutationHistory, mutation, newEntities.peek(mutation.entityId), modelId);
+    },
+  );
 }

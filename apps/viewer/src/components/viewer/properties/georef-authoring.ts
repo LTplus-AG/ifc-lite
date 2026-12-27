@@ -112,16 +112,25 @@ export function preloadGeorefMutationRuntime(): void {
   });
 }
 
+export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+  return beginEdit(modelId, t, 'georef');
+}
+
+/** Site attributes are independent of the model's projected CRS and map conversion. */
+export function beginSiteEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+  return beginEdit(modelId, t, 'site');
+}
+
 // Placement still requires Model. Only enter on an explicit write, and keep
 // the panel the user was working in visible when Model opens its inspector.
-export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+function beginEdit(modelId: string, t: ReturnType<typeof useTranslation>['t'], target: 'georef' | 'site') {
   const state = useViewerStore.getState();
   const permission = dataMutationPermission(state, modelId);
   if (!permission.allowed) {
     toast.error(t(mutationDenialKey(permission.reason)));
     return false;
   }
-  const refused = georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore);
+  const refused = target === 'georef' ? georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore) : null;
   if (refused) {
     toast.error(shownRefusal(refused, t));
     return false;

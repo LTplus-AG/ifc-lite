@@ -24,7 +24,7 @@ import type { Vec2 } from '@/lib/snap/types';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { resizeWallMetres } from '@/store/slices/mutation-wall-resize';
 import { commandGhostId, wallGhostMesh } from '../ghost.js';
-import { commitCommand, getCommandRuntime, updateCommandGesture } from '../runtime.js';
+import { getCommandRuntime, releaseCommandDrag, updateCommandGesture } from '../runtime.js';
 import { buildStoreyWorkplane, elementStoreyId, isWorkplane } from '../workplane.js';
 import type { CommandContext, ModelingCommand, Vec3, Workplane } from '../types.js';
 
@@ -128,7 +128,6 @@ export function beginWallEndpointDrag(which: WallEnd): void {
     const runtime = getCommandRuntime();
     if (runtime.command?.id !== WALL_MOVE_ENDPOINT.id) return; // cancelled with Escape
     // A press without a drag writes nothing.
-    if ((runtime.gesture as WallEndpointGesture).moving) commitCommand();
-    if (getCommandRuntime().command?.id === WALL_MOVE_ENDPOINT.id) useViewerStore.getState().endCommand('cancel');
+    releaseCommandDrag(!!(runtime.gesture as WallEndpointGesture).moving);
   }, { once: true });
 }

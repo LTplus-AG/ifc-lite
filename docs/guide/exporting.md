@@ -381,6 +381,17 @@ entity, relationship, property, and quantity rows, including sets on created
 entities. Geometry rows still come from the supplied geometry result; use STEP
 or IFC5 export when geometry payload edits must be included.
 
+For large integer literals in `IfcNumericMeasure` properties, use `ValueString`
+for the exact digits and `ValueReal` for the nearest finite double. If the
+number overflows a double, `ValueReal` is null. Bounded properties also have a
+null `ValueReal`, even when a single bound looks like a number.
+
+When copying parsed properties into a `PropertyTableBuilder`, pass
+`structure: prop.structure` and `dataType: prop.dataType` to `add`. The table
+needs the structure to distinguish a single bound from a scalar with the same
+digits. If you call `groupPropertySetsByInstance` directly, pass the table's
+`valueReal` array after `unitId` to restore the bounded marker.
+
 ### Parquet Schema
 
 Column names are PascalCase (ara3d BIM Open Schema style); entity types are
@@ -692,6 +703,12 @@ when a view is provided (see the [Property Editing guide](mutations.md)):
 const edited = new StepExporter(dataStore, mutationView)
   .export({ schema: 'IFC4', applyMutations: true });
 ```
+
+`exportAsync(options)` yields while writing large files. It captures the edits
+after the initial preparing and entities progress callbacks. For an upload that
+must match the edits at the instant of confirmation, use
+`exportSnapshotAsync(options)`. It takes one snapshot before its first pause
+and writes in batches without progress callbacks.
 
 For quick scripts there is also `exportToStep(dataStore, options?)`, which
 returns the STEP text as a string (defaults `schema` to the source model's own
@@ -1282,12 +1299,38 @@ const restored = exportIfcxToStep(result.content);
 await saveFile('restored.ifc', restored.content);
 ```
 
+By default `onlyTreeEntities` is `true`, so IFC5 export writes elements and
+spatial tree entities only; type objects (`IfcTypeObject` subtypes) and their
+own `HasPropertySets` property and quantity sets are omitted unless
+`onlyTreeEntities: false` is set (edited or explicitly isolated types are
+reported in `result.stats.leftOutElements`).
+
+Each federated parse or overlay addition captures its enabled layers before
+reporting progress. An overlay added from a progress callback belongs to the
+new result. The earlier result keeps its own tables and layer order. With all
+layers off, the viewer can still export newly created elements to JSON and
+IFCX. CSV, energy and anonymized IFC exports require a STEP source.
+Enabling a layer in an IFCX model cannot supply those records.
+
+A store built with `parseFederatedIfcx` and `buildIfcxDataStore` keeps the
+composed layers, so export writes the strongest layer's
+root values, including a null that clears one. A Name the session clears is
+written as an empty string, so a reader does not take the old name from the
+tree, and a later export of that file keeps the empty Name. An empty legacy
+`bsi::ifc::name` stays empty on that later export, even beside a flat `Name`.
+A flat root value
+that is not text, such as a numeric `Tag` or `Name`, stays a property even
+when a legacy `bsi::ifc::name` string is also present. An empty
+`Description`, `ObjectType`, `Tag`, or `LongName` already in the file stays
+written. In a STEP file, `''` means empty text and `$` means no value.
+
 By default the file has the properties and quantities the official IFC5 schema
 has a name for. `onlyKnownProperties: false` also writes the others, with their
 set, type and unit. What IFCX cannot state is left out and named in the result,
 as described below. Lengths, areas, temperatures and other measures from a STEP file
-are written in SI units, since IFCX has no project units: 3000 mm become 3 m, and
-20 °C become 293.15 K. In a file with several projects, the properties and
+are written in SI units because IFCX has no project units. This includes measures
+on types, even when the STEP header names IFC5. For example, 3000 mm become 3 m
+and 20 °C become 293.15 K. In a file with several projects, the properties and
 quantities of an element are converted with the units of the project it belongs
 to, and units changed in the session count too. A unit that is not known is never
 taken for SI: the value is left out and named. Lists and ranges are converted

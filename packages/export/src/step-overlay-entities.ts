@@ -76,6 +76,7 @@ export interface OverlayEntitiesContext {
     onRejected?: OnRejected,
     rounded?: RoundedSlots,
     countSchema?: ExportPass['countSchema'],
+    source?: { view: MutablePropertyView | null; id: number },
   ) => string;
   /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
    *  `step-source-iteration.ts`. */
@@ -95,7 +96,7 @@ export interface OverlayEntitiesContext {
  * IfcExtrudedAreaSolid, etc.) past `includeGeometry:false` /
  * `exportPropertiesOnly()` modes.
  */
-export function writeOverlayCreatedEntities(
+export function* writeOverlayCreatedEntities(
   pass: ExportPass,
   options: StepExportOptions,
   excludeGeometry: boolean,
@@ -103,7 +104,8 @@ export function writeOverlayCreatedEntities(
   mayNameOmittedRefs: boolean,
   isOmittedFromOutput: (id: number) => boolean,
   ctx: OverlayEntitiesContext,
-): void {
+): Generator<void, void> {
+  let processed = 0;
   if (
     !ctx.mutationView
     || !applyMutations
@@ -117,6 +119,7 @@ export function writeOverlayCreatedEntities(
     : null;
   const toConvert: string[] = [];
   for (const entity of createdRowsSnapshot(pass.effective, ctx.mutationView)) {
+    if ((++processed & 127) === 0) yield;
     if (pass.skipRelationshipIds.has(entity.expressId) || pass.skipPropertySetIds.has(entity.expressId)) continue;
     // A retyped overlay entity keeps its AUTHORED type on `entity.type`
     // (the overlay typeMutation is the source of truth for the effective
@@ -203,6 +206,7 @@ export function writeOverlayCreatedEntities(
         reportRejected,
         rounded,
         pass.countSchema,
+        { view: ctx.mutationView, id: entity.expressId },
       );
     }
     refuseUnwritable(rounded);
@@ -258,6 +262,7 @@ export function writeOverlayCreatedEntities(
   for (const line of toConvert) pass.styleFlatten?.noteLine(line);
   pass.styleFlatten?.settle();
   for (const line of toConvert) {
+    if ((++processed & 127) === 0) yield;
     const converted = convertStepLineFlattening(pass.styleFlatten, line, pass.sourceSchema, pass.schema, options.guidRandom, pass.slotFill, pass.withheldRefIds, pass.ifc4Slots, pass.enums);
     if (converted !== null) pass.entities.push(converted);
   }

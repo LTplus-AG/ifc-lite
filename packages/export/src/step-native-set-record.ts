@@ -51,13 +51,17 @@ export function attributeEdit(view: MutablePropertyView, id: number, slot: numbe
   return positional?.has(slot) ? positional.get(slot) : view.getAttributeMutationsForEntity?.(id).find((edit) => edit.name === name)?.value;
 }
 
+function literalText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : undefined;
+}
+
 /** Fallback Name for a property set whose current STEP line cannot be serialized (e.g. unwritable HasProperties on a deleted/hidden set, #12585). */
 function propertySetFallbackName(ctx: PropertySetContext, id: number): string | null | undefined {
   const view = ctx.mutationView;
   const edited = view ? attributeEdit(view, id, 2, 'Name') : undefined;
-  if (edited !== undefined) return typeof edited === 'string' ? edited : null;
-  const created = view?.getNewEntity?.(id)?.attributes[2];
-  return typeof created === 'string' ? created : undefined;
+  if (edited !== undefined) return literalText(edited) ?? null;
+  return literalText(view?.getNewEntity?.(id)?.attributes[2]);
 }
 
 /** Source-line or fallback set name when `currentSetLine` cannot serialize an unwritable edit (#12585). */

@@ -8,7 +8,7 @@ use super::refused::RefusedRecords;
 use super::slots::RelSlots;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Relationship};
-use ifc_lite_core::{slot, DecodedEntity};
+use ifc_lite_core::{slot, DecodedEntity, IfcType};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -66,11 +66,11 @@ pub(super) fn extract_relationships(
     rels
 }
 
-/// For every type referenced by an `IfcRelDefinesByType`, read its
-/// `HasPropertySets` (attr 5) and emit `{rel_type:"TYPEHASPROPERTYSETS",
-/// relating_id: setId, related_id: typeId}` for each member. Types are
-/// discovered from the DefinesByType `relating_id`s (never by name suffix,
-/// which would catch IfcSurfaceStyle / the rel itself).
+/// For every type referenced by `IfcRelDefinesByType` or declared by
+/// `IfcRelDeclares`, read its `HasPropertySets` (attr 5) and emit
+/// `{rel_type:"TYPEHASPROPERTYSETS", relating_id: setId, related_id: typeId}`
+/// for each member. Types are filtered with `is_subtype_of(IfcTypeObject)`
+/// (never by name suffix, which would catch IfcSurfaceStyle / the rel itself).
 fn extract_type_property_links(
     rels: &[Relationship],
     content: &[u8],
@@ -81,8 +81,15 @@ fn extract_type_property_links(
 
     let type_ids: BTreeSet<u32> = rels
         .iter()
-        .filter(|r| r.rel_type.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE"))
-        .map(|r| r.relating_id)
+        .filter_map(|r| {
+            if r.rel_type.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
+                Some(r.relating_id)
+            } else if r.rel_type.eq_ignore_ascii_case("IFCRELDECLARES") {
+                Some(r.related_id)
+            } else {
+                None
+            }
+        })
         .collect();
 
     if type_ids.is_empty() {
@@ -97,6 +104,9 @@ fn extract_type_property_links(
                 let decoder = split.next_lookup();
                 let mut out = Vec::new();
                 if let Ok(entity) = decoder.decode_by_id(type_id) {
+                    if !entity.ifc_type.is_subtype_of(IfcType::IfcTypeObject) {
+                        return out;
+                    }
                     // IfcTypeObject.HasPropertySets is at index 5 across IFC2X3/4/4X3.
                     if let Some(set_list) = entity.get_list(slot::IfcTypeObject::HAS_PROPERTY_SETS.index()) {
                         for set_ref in set_list.iter() {

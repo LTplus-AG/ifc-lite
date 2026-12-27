@@ -282,7 +282,9 @@ export async function buildChangedArtifacts(
         scheduleLeftOut: entry.scheduleLeftOut,
       });
     } catch (err) {
-      const why = say(err instanceof Error ? refusalFrom(err) : refusal('bulkPropertyEditor.unknownError'));
+      const why = say(err instanceof Error && err.name === 'AllLayersDisabledError'
+        ? refusal('notices.export.allLayersDisabled')
+        : (err instanceof Error ? refusalFrom(err) : refusal('bulkPropertyEditor.unknownError')));
       // Another fault of the same model must not hide its refused schedule.
       const withSchedule = entry.id === scheduleTargetModelId || Boolean(entry.scheduleLeftOut);
       skip(entry.name, withSchedule && scheduleRefused ? [why, scheduleRefused] : [why]);

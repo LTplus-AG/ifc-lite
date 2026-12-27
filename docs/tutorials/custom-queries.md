@@ -294,7 +294,7 @@ const floorAreaByStorey = await query.sql(`
 
 ```typescript
 import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
-import { IfcQuery } from '@ifc-lite/query';
+import { IfcQuery, findPropertyInSets } from '@ifc-lite/query';
 
 // First, parse the IFC file to get store and buffer
 const parser = new IfcParser();
@@ -314,8 +314,8 @@ const colorMap = new Map<number, string>();
 for (const wall of walls) {
   // Extract properties on-demand from the parsed store (returns an array of psets)
   const psets = extractPropertiesOnDemand(store, wall.expressId);
-  const wallCommon = psets.find(p => p.name === 'Pset_WallCommon');
-  const fireRatingProp = wallCommon?.properties.find(p => p.name === 'FireRating');
+  // More than one Pset_WallCommon can exist. Use the first one with FireRating.
+  const fireRatingProp = findPropertyInSets(psets, 'Pset_WallCommon', 'FireRating');
   // `FireRating` is an IfcLabel, so the value is a string such as 'REI90'.
   // Reading it as a number leaves every wall at 0 and colours nothing; pull the
   // digits out instead.

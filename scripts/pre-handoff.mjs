@@ -1,10 +1,11 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { availableParallelism } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planRuns } from './lib/revert-oracle-plan-runs.mjs';
@@ -41,23 +42,66 @@ export function missingDependencies(root, dependencies = []) {
   });
 }
 
-/** Keep failures distinct from unavailable prerequisites; always finish the table. */
-export function runGates(root, commands, log = console.log) {
-  return commands.map(({ name, args, deps, needs, unavailable }) => {
+/** Bounded worker count for read-only gates; override with PRE_HANDOFF_CONCURRENCY. */
+export function defaultConcurrency(env = process.env) {
+  const raw = env.PRE_HANDOFF_CONCURRENCY;
+  if (raw === undefined || raw === '') return Math.min(availableParallelism(), 6);
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`PRE_HANDOFF_CONCURRENCY must be a positive integer, got ${JSON.stringify(raw)}`);
+  }
+  return parsed;
+}
+
+function spawnGate(root, args) {
+  return new Promise((resolveRun) => {
+    execFile(process.execPath, args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (!err) return resolveRun({ status: 0, signal: null, stdout, stderr, error: null });
+      if (typeof err.code === 'number' || err.signal) {
+        return resolveRun({ status: typeof err.code === 'number' ? err.code : null, signal: err.signal ?? null, stdout, stderr, error: null });
+      }
+      resolveRun({ status: null, signal: null, stdout, stderr, error: err });
+    });
+  });
+}
+
+async function executeGates(root, commands, { concurrency } = {}) {
+  const slots = new Array(commands.length);
+  const runnable = [];
+  for (let index = 0; index < commands.length; index += 1) {
+    const { name, args, deps, needs, unavailable } = commands[index];
     const missing = missingDependencies(root, deps);
     const reason = unavailable || (missing.length ? `missing ${missing.join(', ')}; run pnpm install`
       : needs && !existsSync(resolve(root, needs)) ? `${needs} absent; build the default viewer first` : null);
-    if (reason) {
-      log(`SKIPPED ${name}: ${reason}`);
-      return { gate: name, result: 'SKIPPED', detail: reason };
+    if (reason) slots[index] = { lines: [`SKIPPED ${name}: ${reason}`], row: { gate: name, result: 'SKIPPED', detail: reason } };
+    else runnable.push({ index, name, args });
+  }
+  const workers = Math.max(1, Math.min(concurrency ?? defaultConcurrency(), runnable.length || 1));
+  let next = 0;
+  const worker = async () => {
+    while (next < runnable.length) {
+      const { index, name, args } = runnable[next++];
+      const run = await spawnGate(root, args);
+      const lines = [`\nRUN node ${args.join(' ')}`];
+      if (run.stdout) lines.push(run.stdout.trimEnd());
+      if (run.stderr) lines.push(run.stderr.trimEnd());
+      const result = run.status === 0 && !run.error && !run.signal ? 'PASS' : 'FAIL';
+      const detail = run.error?.message ?? `exit ${run.status}${run.signal ? ` (${run.signal})` : ''}`;
+      slots[index] = { lines, row: { gate: name, result, detail } };
     }
-    log(`\nRUN node ${args.join(' ')}`);
-    const run = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-    if (run.stdout) log(run.stdout.trimEnd());
-    if (run.stderr) log(run.stderr.trimEnd());
-    const result = run.status === 0 && !run.error && !run.signal ? 'PASS' : 'FAIL';
-    return { gate: name, result, detail: run.error?.message ?? `exit ${run.status}${run.signal ? ` (${run.signal})` : ''}` };
-  });
+  };
+  if (runnable.length > 0) await Promise.all(Array.from({ length: workers }, worker));
+  return slots;
+}
+
+function flushSlots(slots, log = console.log) {
+  for (const slot of slots) for (const line of slot.lines) log(line);
+  return slots.map((slot) => slot.row);
+}
+
+/** Keep failures distinct from unavailable prerequisites; always finish the table. */
+export async function runGates(root, commands, log = console.log, options = {}) {
+  return flushSlots(await executeGates(root, commands, options), log);
 }
 
 /** Workspace packages a test dir loads (transitively) whose build output is absent. */
@@ -266,7 +310,7 @@ export function resolveFetchedBase(root, ref, git = nonInteractiveGit(root)) {
   return mergeBase ? { tip, mergeBase, stale } : null;
 }
 
-export function main(argv = process.argv.slice(2), root = fileURLToPath(new URL('..', import.meta.url)), commands = gateCommands,
+export async function main(argv = process.argv.slice(2), root = fileURLToPath(new URL('..', import.meta.url)), commands = gateCommands,
   git = nonInteractiveGit(root)) {
   let ref = 'origin/main';
   if (argv.length) {
@@ -288,7 +332,30 @@ export function main(argv = process.argv.slice(2), root = fileURLToPath(new URL(
     try { oracles = discoverOracles(root, base); }
     catch (error) { discoveryError = error.message; }
   }
-  const results = runGates(root, commands(base, tip).map((gate) => (baseMissing && gate.args.includes(base) ? { ...gate, unavailable: baseMissing } : gate)));
+  // The two PR-only CI gates agents kept failing late, invoked exactly as test.yml does.
+  const production = baseMissing ? [] : classifyDiff(parseNameStatus(execFileSync('git',
+    ['diff', '--name-status', `${base}...HEAD`], { cwd: root, encoding: 'utf8' }))).production;
+  let mirror, mirrorError = null;
+  try {
+    mirror = ciMirrorGates({
+      base, baseMissing, paths: diff, production, oracleArgs: oracleArgs(oracles),
+      workflowText: readFileSync(resolve(root, '.github/workflows/test.yml'), 'utf8'),
+      // The diff's own tests plus every manifest slice's --test witness.
+      prerequisites: () => [{}, ...oracles].map((oracle) => oraclePrerequisites(root, oracle, base))
+        .filter(Boolean).join('; ') || null,
+    });
+  } catch (error) { mirror = [UI_DRIFT]; mirrorError = error.message; }
+
+  // Read-only gates run concurrently; tree-mutating revert-oracle gates run strictly
+  // sequentially AFTER every read-only gate finishes.
+  const isMutatingGate = (gate) => gate.args?.[0] === 'scripts/check-test-revert-oracle.mjs';
+  const primaryGates = commands(base, tip).map((gate) => (baseMissing && gate.args.includes(base) ? { ...gate, unavailable: baseMissing } : gate));
+  const mirrorReadOnly = mirror.filter((gate) => !isMutatingGate(gate));
+  const mirrorMutating = mirror.filter(isMutatingGate);
+  const readOnlySlots = await executeGates(root, [...primaryGates, ...mirrorReadOnly]);
+  const results = flushSlots(readOnlySlots.slice(0, primaryGates.length));
+  const mirrorReadOnlySlots = readOnlySlots.slice(primaryGates.length);
+
   results.push(baseMissing ? { gate: 'oracle discovery', result: 'SKIPPED', detail: baseMissing }
     : { gate: 'oracle discovery', result: discoveryError ? 'FAIL' : 'PASS', detail: discoveryError ?? `${oracles.length} added manifests` });
   for (const oracle of oracles) {
@@ -299,25 +366,14 @@ export function main(argv = process.argv.slice(2), root = fileURLToPath(new URL(
     try { unavailable = oraclePrerequisites(root, oracle, base); }
     catch (error) { results.push({ gate: oracle.manifest, result: 'FAIL', detail: error.message }); continue; }
     const deps = oracle.test && /\.[cm]?tsx?$/.test(oracle.test) ? ['typescript'] : [];
-    results.push(...runGates(root, [{ name: oracle.manifest, deps, unavailable, args: [
+    results.push(...await runGates(root, [{ name: oracle.manifest, deps, unavailable, args: [
       'scripts/check-test-revert-oracle.mjs', '--base', base, '--ci', '--json',
       '--verify-restored', '--timeout-ms', '120000', ...oracleArgs([oracle]),
-    ] }]));
+    ] }], console.log, { concurrency: 1 }));
   }
-  // The two PR-only CI gates agents kept failing late, invoked exactly as test.yml does.
-  const production = baseMissing ? [] : classifyDiff(parseNameStatus(execFileSync('git',
-    ['diff', '--name-status', `${base}...HEAD`], { cwd: root, encoding: 'utf8' }))).production;
-  let mirror;
-  try {
-    mirror = ciMirrorGates({
-      base, baseMissing, paths: diff, production, oracleArgs: oracleArgs(oracles),
-      workflowText: readFileSync(resolve(root, '.github/workflows/test.yml'), 'utf8'),
-      // The diff's own tests plus every manifest slice's --test witness.
-      prerequisites: () => [{}, ...oracles].map((oracle) => oraclePrerequisites(root, oracle, base))
-        .filter(Boolean).join('; ') || null,
-    });
-  } catch (error) { mirror = [UI_DRIFT]; results.push({ gate: 'CI mirror', result: 'FAIL', detail: error.message }); }
-  results.push(...runGates(root, mirror));
+  if (mirrorError) results.push({ gate: 'CI mirror', result: 'FAIL', detail: mirrorError });
+  results.push(...await runGates(root, mirrorMutating, console.log, { concurrency: 1 }));
+  results.push(...flushSlots(mirrorReadOnlySlots));
   // Every diff-scoped gate above is SKIPPED without a base; that is not a passing handoff.
   if (baseMissing) results.push({ gate: 'base', result: 'FAIL', detail: baseMissing });
   // A stale base is the bug this resolution exists for; never let it pass unseen.
@@ -327,6 +383,6 @@ export function main(argv = process.argv.slice(2), root = fileURLToPath(new URL(
 }
 
 if (isMainEntry(import.meta.url)) {
-  try { process.exitCode = main(); }
+  try { process.exitCode = await main(); }
   catch (error) { console.table([{ gate: 'pre-handoff', result: 'FAIL', detail: error.message }]); process.exitCode = 1; }
 }

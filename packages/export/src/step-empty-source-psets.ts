@@ -5,6 +5,7 @@
 import { recordsInEffect, type Mutation } from '@ifc-lite/mutations';
 import { decodeIfcString } from '@ifc-lite/encoding';
 import { serializeStringSlot } from './attribute-slot-types.js';
+import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { readRelation } from './step-property-set-index.js';
 import { entityLineText, hasEmptySourceMembers, type PropertySetContext } from './step-property-set-readers.js';
@@ -19,7 +20,12 @@ const NAME = 2;
 const MEMBERS = 4;
 const DEFINITIONS = 5;
 
-interface RecordSlots { type: string; slots: string[] }
+interface RecordSlots {
+  type: string;
+  slots: string[];
+  positional?: Set<number>;
+  namedSource?: readonly string[];
+}
 export interface EmptyPropertySetDeletions {
   attachments: Map<number, Map<number | undefined, Set<number>>>;
   emptyOnly: Map<number, Set<string>>;
@@ -46,7 +52,8 @@ function stepName(slot: string | undefined): string | null {
 
 /** Replay native ownership and member-slot changes just for the owners with a
  * name-wide delete. Capture the source attachments that exist at the delete row. */
-export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mutation[]): EmptyPropertySetDeletions {
+export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mutation[]): Generator<void, EmptyPropertySetDeletions> {
+  let processed = 0;
   const result: EmptyPropertySetDeletions = { attachments: new Map(), emptyOnly: new Map() };
   if (!mutations.some(row => !row.undone && deletionName(row) !== undefined)) return result;
   const active = recordsInEffect(mutations);
@@ -59,7 +66,48 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
     if (row.type === 'CREATE_ENTITY' && made.get(row.entityId)?.creationId === row.id) pending.set(row.entityId, row.id);
   }
   const changed = new Map<number, RecordSlots>();
-  const positionalNames = new Set<number>();
+  const schema = ctx.dataStore.schemaVersion;
+  const sourceSchema = schema === 'IFC2X3' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : 'IFC4';
+  const realSlots = new Set<number>(); // Ownership slots contain references.
+
+  // A later explicit write restores just the listed empty attachments. Keep
+  // the deletion for other owners, other relationships and unlisted sets.
+  function restore(owner: number, relation: number | undefined, sets: readonly number[]): void {
+    const deleted = result.attachments.get(owner)?.get(relation);
+    if (deleted?.size) for (const set of sets) deleted.delete(set);
+  }
+
+  function updateLink(id: number, record: RecordSlots, slot: number, row: Mutation): void {
+    const positional = row.type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+    // The writer applies only the last named edit to the original token. A
+    // superseded string must not make the next reference a quoted string.
+    const context = positional ? record.slots : (record.namedSource ??= record.slots.slice());
+    const previous = context[slot];
+    if (previous === undefined) return;
+    const value = row.newValue ?? null;
+    const written = positional
+      ? serializePositionalOverride(record.type, slot, value, previous, realSlots, sourceSchema, undefined, ctx.countSchema)
+      : serializeNamedAttribute(record.type, slot, String(value), previous, realSlots, sourceSchema, undefined, ctx.countSchema);
+    if (written === null) return;
+    if (positional) (record.positional ??= new Set()).add(slot);
+    record.slots[slot] = written;
+
+    if (record.type === RELATION && slot === DEFINITIONS) {
+      // RelatingPropertyDefinition can name one set or a list of sets.
+      const sets = slotReferences(written);
+      for (const owner of slotReferences(record.slots[MEMBERS])) restore(owner, id, sets);
+    } else if (positional && Array.isArray(value)) {
+      const ids = slotReferences(written);
+      if (ids.length !== value.length) return;
+      if (record.type === RELATION) {
+        const sets = slotReferences(record.slots[DEFINITIONS]);
+        for (const owner of ids) restore(owner, id, sets);
+      } else {
+        restore(id, undefined, ids);
+      }
+    }
+  }
+
   function read(id: number): RecordSlots | undefined {
     const existing = changed.get(id);
     if (existing) return existing;
@@ -74,6 +122,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
 
   // @raw-entity-enumeration-ok seed pre-edit relationships from the source; journal rows replay authored links, edits, and deletions in order.
   for (const id of ctx.dataStore.entityIndex.byType.get(RELATION) ?? []) {
+    if ((++processed & 63) === 0) yield;
     const relation = readRelation(entityLineText(ctx, id));
     for (const owner of relation?.related ?? []) related.get(owner)?.add(id);
   }
@@ -89,6 +138,7 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
 
   const fileEmpty = new Map<number, boolean>();
   for (const row of active) {
+    if ((++processed & 63) === 0) yield;
     const id = row.entityId;
     if (row.type === 'CREATE_ENTITY' && pending.get(id) === row.id) {
       pending.delete(id);
@@ -150,20 +200,23 @@ export function emptyPropertySetDeletions(ctx: PropertySetContext, mutations: Mu
       : record.type === RELATION ? (slot === MEMBERS || slot === DEFINITIONS)
       : isTypeClass(record.type) && slot === DEFINITIONS;
     if (type === record.type && !takesSlot) continue;
+    // The writer applies positional edits after named edits. A shadowed
+    // named reference cannot restore an attachment deleted in between.
+    if (row.type === 'UPDATE_ATTRIBUTE' && record.positional?.has(slot)) continue;
     if (record.type === RELATION) {
       for (const owner of slotReferences(record.slots[MEMBERS])) related.get(owner)?.delete(id);
     }
     record.type = type;
     if (takesSlot) {
       const value = row.newValue ?? null;
-      // Named reference edits carry the STEP token. Positional edits carry its native value.
       try {
-        if (record.type === PROPERTY_SET && slot === NAME && row.type === 'UPDATE_ATTRIBUTE') {
-          // Emission writes the positional override last, even if the named edit arrived later.
-          if (!positionalNames.has(id) && typeof value === 'string') record.slots[slot] = serializeStringSlot(value);
+        if (record.type !== PROPERTY_SET) {
+          updateLink(id, record, slot, row);
+        } else if (slot === NAME && row.type === 'UPDATE_ATTRIBUTE') {
+          if (typeof value === 'string') record.slots[slot] = serializeStringSlot(value);
         } else {
           record.slots[slot] = row.type === 'UPDATE_ATTRIBUTE' && typeof value === 'string' ? value : serializeStepValue(value);
-          if (record.type === PROPERTY_SET && slot === NAME) positionalNames.add(id);
+          if (slot === NAME) (record.positional ??= new Set()).add(slot);
         }
       } catch {
         // swallow-ok: the normal mutation writer reports unreadable values at emission.

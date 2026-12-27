@@ -245,3 +245,37 @@ fn issue_7692_export_data_7_every_identifier_matches_the_ladybug_grammar() {
     }
     assert_eq!(dfjson(&ifc, &long)["identifier"].as_str().unwrap().len(), 100, "truncated, not refused");
 }
+
+// The f32 extrusion depth rounds 3.2 m up while the f64 placement stays at 3.2.
+// Two touching storeys must survive even when the lower roof rounds past the floor.
+#[test]
+fn stacked_spaces_keep_both_rooms_despite_depth_rounding() {
+    let room = [(2.0, 2.0, 4.0, 4.0, 3.2)];
+    let body = space(100, 0.0, 0.0, &room) + &space(200, 0.0, 3.2, &room);
+    let source = ifc(false, &body);
+    let (hb, h) = export_hbjson_with_stats(source.as_bytes(), &HbjsonOptions::default());
+    let (df, d) = export_dfjson_with_stats(source.as_bytes(), &DfjsonOptions::default());
+    assert_eq!([(h.rooms, h.skipped), (d.rooms, d.skipped)], [(2, 0), (2, 0)]);
+    let hb: Value = serde_json::from_str(&hb).unwrap();
+    let df: Value = serde_json::from_str(&df).unwrap();
+    assert_eq!(stories(&df).len(), 2);
+    for rooms in [hb["rooms"].as_array().unwrap().iter().collect(), room_2ds(&df)] {
+        let mut ids: Vec<_> = rooms.iter().map(|r| r["identifier"].as_str().unwrap()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["R100", "R200"]);
+    }
+}
+
+#[test]
+fn matching_footprints_need_a_majority_of_both_heights_in_common() {
+    let room = [(2.0, 2.0, 4.0, 4.0, 4.0)];
+    // Exactly half shared, a strongly overlapping copy, and an exact copy.
+    for (z, expected) in [(2.0, 2), (1.0, 1), (0.0, 1)] {
+        let body = space(100, 0.0, 0.0, &room) + &space(200, 0.0, z, &room);
+        let source = ifc(false, &body);
+        let (_, h) = export_hbjson_with_stats(source.as_bytes(), &HbjsonOptions::default());
+        let (_, d) = export_dfjson_with_stats(source.as_bytes(), &DfjsonOptions::default());
+        assert_eq!([h.rooms, d.rooms], [expected; 2], "upper floor at {z}");
+        assert_eq!([h.skipped, d.skipped], [2 - expected; 2]);
+    }
+}

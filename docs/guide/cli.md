@@ -1700,10 +1700,8 @@ const walls = bim.query().byType('IfcWall').toArray();
 console.log(`Found ${walls.length} walls`);
 
 for (const wall of walls) {
-  const props = bim.properties(wall.ref);
-  const psetCommon = props.find(p => p.name === 'Pset_WallCommon');
-  const isExternal = psetCommon?.properties.find(p => p.name === 'IsExternal');
-  console.log(`  ${wall.name}: external=${isExternal?.value ?? 'unknown'}`);
+  const isExternal = bim.property(wall.ref, 'Pset_WallCommon', 'IsExternal');
+  console.log(`  ${wall.name}: external=${isExternal ?? 'unknown'}`);
 }
 
 const storeys = bim.storeys();

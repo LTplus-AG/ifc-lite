@@ -5,7 +5,7 @@ import { usePointCloudSync, type UsePointCloudSyncParams } from './usePointCloud
 import { usePointCloudLifecycle } from './usePointCloudLifecycle.js';
 import { useModelPlacementPersistence } from './useModelPlacementPersistence.js';
 import { useModelPlacementSync } from './useModelPlacementSync.js';
-import { useModelRotationSync } from './useModelRotationSync.js';
+import { subscribeModelRotationSync } from './useModelRotationSync.js';
 import { useGaussianRendererBinding } from '@/hooks/ingest/gaussianAssets';
 
 /** Upload assets, reconcile streamed ownership, then compose placement. The order
@@ -14,10 +14,9 @@ export function useModelAssetsSync(params: UsePointCloudSyncParams & {
   modelIdToIndex?: ReadonlyMap<string, number>;
   geometry: unknown;
 }): void {
-  useModelPlacementPersistence();
   // Before the placement sync: a rotation rewrites vertices, and the offsets the
   // placement sync hands the renderer sit on top of whatever those vertices are.
-  useModelRotationSync();
+  useModelPlacementPersistence(subscribeModelRotationSync);
   usePointCloudSync(params);
   usePointCloudLifecycle(params);
   useGaussianRendererBinding(params.rendererRef, params.isInitialized); // #8566: no handle crosses renderers

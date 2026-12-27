@@ -25,9 +25,11 @@ export function positionalMutations(
     const prior = view.getPositionalMutationsForEntity(entityId)?.get(index); // undefined: never edited; null: cleared
     const from = view.getMutationCount();
     editor.setPositionalAttribute(entityId, index, value);
+    const recorded = view.getMutations(from)[0];
+    // Keep what the view recorded, including a prior named override of the same IFC slot.
+    if (recorded) return { ...recorded, modelId };
     return {
-      // The view's own record of it, so what is noted about the edit (undone, sent to a room) holds for both.
-      id: view.getMutations(from)[0]?.id ?? `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+      id: `mut_pos_${entityId}_${index}_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
       type: 'UPDATE_POSITIONAL_ATTRIBUTE',
       timestamp: Date.now(),
       modelId,

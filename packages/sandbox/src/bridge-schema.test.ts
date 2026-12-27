@@ -156,4 +156,102 @@ describe('bim.create bridge schema', () => {
       { ref: { modelId: 'm1', expressId: 10 }, name: 'Ground', Name: 'Ground' },
     ]);
   });
+
+  it('exposes bim.model.units in NAMESPACE_SCHEMAS and forwards optional modelId (#15257)', async () => {
+    const modelNamespace = NAMESPACE_SCHEMAS.find((schema) => schema.name === 'model');
+    const unitsMethod = modelNamespace?.methods.find((method) => method.name === 'units');
+    expect(unitsMethod).toBeDefined();
+
+    const received: Array<string | undefined> = [];
+    const mockSdk = {
+      model: {
+        units: (modelId?: string) => {
+          received.push(modelId);
+          return {
+            length: { symbol: 'ft', siScale: 0.3048 },
+            area: { symbol: 'ft²', siScale: 0.09290304 },
+            volume: { unresolved: true as const },
+          };
+        },
+      },
+    } as unknown as BimContext;
+
+    const sandbox = await createSandbox(mockSdk, {
+      permissions: { model: true, query: false, viewer: false, mutate: false, export: false, lens: false, files: false },
+    });
+    try {
+      const active = await sandbox.eval('bim.model.units()', { typescript: false });
+      expect(active.value).toEqual({
+        length: { symbol: 'ft', siScale: 0.3048 },
+        area: { symbol: 'ft²', siScale: 0.09290304 },
+        volume: { unresolved: true },
+      });
+      await sandbox.eval('bim.model.units("m2")', { typescript: false });
+      expect(received).toEqual([undefined, 'm2']);
+      await expect(sandbox.eval('bim.model.units("")', { typescript: false })).rejects.toThrow(
+        'modelId must be a non-empty string when provided',
+      );
+    } finally {
+      sandbox.dispose();
+    }
+  });
+
+  it('forwards bim.export.csv onWarnings and quantityColumns (including maxColumns truncation) through the real QuickJS sandbox to both script logs and host callback (#15257)', async () => {
+    const exportNs = NAMESPACE_SCHEMAS.find((ns) => ns.name === 'export');
+    const csvMethod = exportNs?.methods.find((m) => m.name === 'csv');
+    expect(csvMethod?.tsParamTypes?.[1]).toContain('quantityColumns');
+    const hostWarnings: string[] = [];
+    let receivedQtyCols: unknown;
+    const mockSdk = {
+      export: {
+        csv: (_refs: unknown, options: {
+          quantityColumns?: { nameIncludes?: string[]; maxColumns?: number; includeOpeningDimensions?: boolean };
+          onWarnings?: (warnings: readonly string[]) => void;
+        }) => {
+          receivedQtyCols = options.quantityColumns;
+          options.onWarnings?.([
+            'CSV export omitted 2 quantity values with an unreadable unit.',
+            'CSV export truncated 1 quantity column due to maxColumns (1): Qto_WallBaseQuantities.NetVolume (m³).',
+          ]);
+          return 'Name,Qto_WallBaseQuantities.GrossSideArea (m²)\nW1,';
+        },
+      },
+    } as unknown as BimContext;
+
+    const sandbox = await createSandbox(mockSdk, {
+      permissions: { export: true, query: false, viewer: false, mutate: false, model: false, lens: false, files: false },
+      onExportWarnings: (warnings) => hostWarnings.push(...warnings),
+    });
+    try {
+      const result = await sandbox.eval(`
+        bim.export.csv([{ ref: { modelId: 'm1', expressId: 1 } }], {
+          columns: ['Name'],
+          targetUnits: {
+            length: { symbol: 'm', siScale: 1 },
+            area: { symbol: 'm²', siScale: 1 },
+            volume: { symbol: 'm³', siScale: 1 },
+          },
+          quantityColumns: { nameIncludes: ['area', 'volume'], maxColumns: 1, includeOpeningDimensions: true },
+        });
+      `, { typescript: false });
+      expect(result.value).toBe('Name,Qto_WallBaseQuantities.GrossSideArea (m²)\nW1,');
+      expect(receivedQtyCols).toEqual({ nameIncludes: ['area', 'volume'], maxColumns: 1, includeOpeningDimensions: true });
+      expect(result.logs).toEqual([
+        expect.objectContaining({
+          level: 'warn',
+          args: ['CSV export omitted 2 quantity values with an unreadable unit.'],
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          args: ['CSV export truncated 1 quantity column due to maxColumns (1): Qto_WallBaseQuantities.NetVolume (m³).'],
+        }),
+      ]);
+      expect(hostWarnings).toEqual([
+        'CSV export omitted 2 quantity values with an unreadable unit.',
+        'CSV export truncated 1 quantity column due to maxColumns (1): Qto_WallBaseQuantities.NetVolume (m³).',
+      ]);
+    } finally {
+      sandbox.dispose();
+    }
+  });
 });

@@ -65,7 +65,13 @@ export async function exportModelStep(input: {
     ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule, options.schema, view)
     : exported;
   const missing = options.applyMutations === false ? undefined : portable;
-  stats = { ...stats, warnings: [...stats.warnings, ...omittedPlacementsWarning(missing?.omittedPlacements), ...stayedFollowersWarning(missing?.stayedFollowers), ...omittedQuantitiesWarning(missing?.omittedQuantities)] };
+  stats = { ...stats, warnings: [
+    ...stats.warnings,
+    ...omittedPlacementsWarning(missing?.omittedPlacements),
+    ...stayedFollowersWarning(missing?.stayedFollowers),
+    ...omittedQuantitiesWarning(missing?.omittedQuantities),
+    ...(missing?.attributeWarnings ?? []),
+  ] };
   return {
     content: spliced.content,
     scheduleRefused: spliced.scheduleRefused,

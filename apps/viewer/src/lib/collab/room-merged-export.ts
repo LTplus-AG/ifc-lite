@@ -30,13 +30,25 @@ export function roomMergeInput(options: {
       georefMutations: options.applyMutations ? options.georefMutations : undefined,
     },
     // Without the edits the file is written as it was shared, so nothing is missing in it.
-    portable: portable && !options.applyMutations ? { ...portable, omittedQuantities: [] } : portable ?? undefined,
+    portable: portable && !options.applyMutations ? { ...portable, omittedQuantities: [], attributeWarnings: [] } : portable ?? undefined,
   };
 }
 
-/** Every quantity that the models of a merged export have in their room, but not in the file. */
-export const mergedOmissions = (portableByModel: ReadonlyMap<string, RoomStepExportSource>): string[] =>
-  [...portableByModel.values()].flatMap(({ omittedQuantities }) => omittedQuantitiesWarning(omittedQuantities));
+/** Keep the two kinds of omitted edits distinct in machine-readable diagnostics. */
+export function mergedOmissionDetails(portableByModel: ReadonlyMap<string, RoomStepExportSource>) {
+  const quantities: string[] = [];
+  const attributes: string[] = [];
+  for (const [model, source] of portableByModel) {
+    quantities.push(...omittedQuantitiesWarning(source.omittedQuantities));
+    for (const warning of source.attributeWarnings) attributes.push(`${model}: ${warning}`);
+  }
+  return { omitted_quantities: quantities, omitted_attributes: attributes.length ? attributes : undefined };
+}
+
+export function mergedOmissions(portableByModel: ReadonlyMap<string, RoomStepExportSource>): string[] {
+  const details = mergedOmissionDetails(portableByModel);
+  return [...details.omitted_quantities, ...(details.omitted_attributes ?? [])];
+}
 
 export function roomMergeVisibility(
   modelIds: Iterable<string>,

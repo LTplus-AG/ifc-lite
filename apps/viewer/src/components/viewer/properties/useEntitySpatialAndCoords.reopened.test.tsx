@@ -4,14 +4,13 @@
 
 /**
  * #14770: the coordinates of an element that a reopened model keeps in its stored copy follow a heading edit.
- * The model has no shape in memory, so a turn rewrites nothing and only the placement says that it happened.
+ * The model has no shape in memory until it is turned (#14787).
  */
 
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { after, before, it } from 'node:test';
 import { act } from 'react';
-import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { cleanup, render } from '@/test/render.js';
@@ -31,21 +30,24 @@ function Coordinates() {
     ifcDataStore: null, geometryResult, models, mutationVersion: 0 });
   return <output>{entityCoordinates ? JSON.stringify(entityCoordinates.local.center) : 'none'}</output>;
 }
-const turn = (angle: number) => act(() => useViewerStore.setState({ modelPlacement: importPlacements(emptyPlacementState(),
-  new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }]])) }));
+const turn = (angle: number) => act(async () => { await useViewerStore.getState().setModelRotation([MODEL], { angle, pivot: [0, 0, 0] }); });
 
-it('#14770 the panel withdraws the coordinates of a stored element while its model is turned, and shows them again at heading 0', async () => {
+it('#14787 the panel shows where an element of a reopened model is once the model is turned, like on a first opening', async () => {
   discardInstancedShards();
-  await firstOpening([]); // instanced shapes are turned in the scene, which announces itself
-  await reopen();
   const stop = subscribeModelRotationSync();
   try {
-    const shown = () => root.textContent, inPlace = '{"x":0.5,"y":0.5,"z":0.5}';
-    const root = render(<Coordinates />);
-    assert.equal(shown(), inPlace);
-    turn(Math.PI / 2);
-    assert.equal(shown(), 'none', 'not those from before the turn');
-    turn(0);
-    assert.equal(shown(), inPlace, 'heading 0');
+    const shown: Array<string | null>[] = [];
+    await firstOpening([]); // instanced shapes are turned in the scene, which announces itself
+    for (const open of [async () => {}, reopen]) {
+      await open();
+      const root = render(<Coordinates />), seen = [root.textContent];
+      for (const angle of [Math.PI / 2, 0]) { await turn(angle); seen.push(root.textContent); }
+      shown.push(seen);
+      cleanup();
+    }
+    const [first, reopened] = shown, inPlace = '{"x":0.5,"y":0.5,"z":0.5}';
+    assert.deepEqual([first[0], first[2]], [inPlace, inPlace]);
+    assert.notEqual(first[1], inPlace, 'not those from before the turn');
+    assert.deepEqual(reopened, first);
   } finally { stop(); }
 });

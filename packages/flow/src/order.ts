@@ -6,6 +6,7 @@
 
 import type { FlowDocument } from './document.js';
 
+/** nodeIds lists one directed cycle in edge order, without repeating its start. */
 export class FlowCycleError extends Error {
   constructor(readonly nodeIds: readonly string[]) {
     super(`flow has a cycle through ${nodeIds.join(' → ')}`);
@@ -33,7 +34,25 @@ export function topologicalOrder(doc: FlowDocument): string[] {
     }
   }
   if (order.length !== doc.nodes.length) {
-    throw new FlowCycleError(doc.nodes.map((n) => n.id).filter((id) => !order.includes(id)));
+    // Every remaining node has a remaining predecessor. Following one per
+    // node walks past blocked descendants and eventually repeats a cycle.
+    const predecessor = new Map<string, string>();
+    for (const { from, to } of doc.edges) {
+      if (indegree.get(from[0])! > 0 && !predecessor.has(to[0])) {
+        predecessor.set(to[0], from[0]);
+      }
+    }
+    const path = new Map<string, number>();
+    const start = doc.nodes.find((node) => indegree.get(node.id)! > 0);
+    if (!start) throw new FlowCycleError([]);
+    let id = start.id;
+    while (!path.has(id)) {
+      path.set(id, path.size);
+      id = predecessor.get(id)!;
+    }
+    // The walk ran against the edges. Keep the repeated node first.
+    const rest = [...path.keys()].slice(path.get(id)! + 1).reverse();
+    throw new FlowCycleError([id, ...rest]);
   }
   return order;
 }

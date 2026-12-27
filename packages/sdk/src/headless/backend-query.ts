@@ -36,9 +36,10 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CreatedEntity, PendingOverlay } from './overlay.js';
 import { authoredValue } from './authored-attribute-value.js';
 import { foldRelationshipRows } from './backend-query-relationships.js';
-import { createTypePropertiesReader, quantityData } from './backend-query-type-properties.js';
+import { createTypePropertiesReader } from './backend-query-type-properties.js';
 import { iterateQueryCandidates, validatePagination } from './backend-query-fast.js';
 import { filterQueryCandidates } from './backend-query-filter.js';
+import { createEntityUnitsResolver, createStoreQuantityMapper } from './quantity-unit-mapper.js';
 // `expandTypes` used to be defined here; it now comes from `@ifc-lite/parser`,
 // shared with the other query backends (see `query-backend-maps.ts`). Re-exported
 // so this module's consumers are unaffected by where it lives.
@@ -159,12 +160,13 @@ export function createQueryAdapter(
   function quantities(ref: EntityRef): QuantitySetData[] {
     const pending = overlay();
     if (pending?.deleted.has(ref.expressId)) return [];
+    const mapQuantity = createStoreQuantityMapper(store, pending ? liveView() : null);
     const qsets = pending
       ? pending.quantitySets(ref.expressId)
       : new EntityNode(store, ref.expressId).quantities();
     return qsets.map((qset) => ({
       name: qset.name,
-      quantities: qset.quantities.map(quantityData),
+      quantities: qset.quantities.map((q) => mapQuantity(q, ref.expressId, qset.name)),
     }));
   }
 
@@ -288,6 +290,11 @@ export function createQueryAdapter(
     attributes,
     properties: (ref: EntityRef) => properties(ref),
     quantities,
+    entityUnits(ref: EntityRef) {
+      const pending = overlay();
+      if (pending?.deleted.has(ref.expressId)) return null;
+      return createEntityUnitsResolver(store, liveView())(ref.expressId);
+    },
     // Relationship-derived reads resolve through the live mutation view, so what
     // this session authored reads back before export (#9296); read-only keeps the store path.
     classifications(ref: EntityRef): ClassificationData[] {

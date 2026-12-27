@@ -71,6 +71,18 @@ export interface ModelInfo {
   loadedAt: number;
 }
 
+/** Resolved project unit for one dimension, or `{ unresolved: true }` when the file's declaration cannot be read. */
+export type ProjectUnitData =
+  | { symbol: string; siScale: number; unresolved?: false }
+  | { symbol?: undefined; siScale?: undefined; unresolved: true };
+
+/** Project length, area and volume units derived from `IfcProject.UnitsInContext`. */
+export interface ProjectUnitsData {
+  length: ProjectUnitData;
+  area: ProjectUnitData;
+  volume: ProjectUnitData;
+}
+
 export interface FileAttachmentInfo {
   name: string;
   type: string;

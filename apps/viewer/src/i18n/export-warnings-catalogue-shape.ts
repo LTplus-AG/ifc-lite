@@ -37,6 +37,16 @@ const shape = {
   'mergeConversionScale': ['ids', 'model'],
   'mergeImplicitMapUnit': ['ids', 'model'],
   'mergeScaleLeft': ['ids', 'model'],
+  'mergeFederated': ['countDisplay', 'units'],
+  'mergeSeveralProjects': ['projects'],
+  'mergeFederatedNormalize': [],
+  'mergeFederatedAngle': [],
+  'mergeUnitsNotConverted': ['countDisplay', 'units'],
+  'unit.length': [],
+  'unit.planeAngle': [],
+  'unit.area': [],
+  'unit.volume': [],
+  'unit.list': ['next', 'units'],
 } as const satisfies Record<Key, readonly string[]>;
 
 export function exportWarningMessageParameters(tail: string): readonly string[] | null {

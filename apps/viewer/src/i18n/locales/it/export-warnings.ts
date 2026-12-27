@@ -33,4 +33,22 @@ export const exportWarningsIt = {
   'exportWarning.mergeConversionScale': 'Il visualizzatore non può mostrare conversioni cartografiche di «{model}» alla loro scala nell’unità comune. Il loro Scale viene quindi scritto secondo la specifica IFC: {ids}.',
   'exportWarning.mergeImplicitMapUnit': 'L’unità di mappa di ePSet_MapConversion in «{model}» resta non indicata, perché ePSet_ProjectedCRS manca o non è stato possibile scrivere MapUnit. Il visualizzatore la legge come metri: {ids}.',
   'exportWarning.mergeScaleLeft': 'Non è stato possibile convertire la proprietà Scale di ePSet_MapConversion in «{model}». Il visualizzatore mostra quindi il modello a un’altra scala nell’unità comune: {ids}.',
+  'exportWarning.mergeFederated': {
+    one: '{countDisplay} modello ha unità diverse dal primo modello ({units}). È stato mantenuto come progetto separato, con le proprie unità.',
+    many: '{countDisplay} di modelli hanno unità diverse dal primo modello ({units}). Sono stati mantenuti come progetti separati, con le proprie unità.',
+    other: '{countDisplay} modelli hanno unità diverse dal primo modello ({units}). Sono stati mantenuti come progetti separati, con le proprie unità.',
+  },
+  'exportWarning.mergeSeveralProjects': 'Il file contiene quindi {projects} istanze di IfcProject, anche se IFC ne ammette una sola. Alcuni programmi mostrano solo il primo progetto o leggono tutti i progetti nelle sue unità.',
+  'exportWarning.mergeFederatedNormalize': 'Per scrivere un solo progetto nelle unità del primo modello, scegliere «Normalizza sul primo modello» in «Unità miste». Questa opzione converte i modelli con un’altra unità di lunghezza, se le loro unità sono leggibili. Se i valori hanno già la stessa unità, scegliere «Presumi un’unità comune».',
+  'exportWarning.mergeFederatedAngle': '«Normalizza sul primo modello» non converte gli angoli: anche così un modello con un’altra unità di angolo piano resta separato. Per unirlo in un solo progetto, esportarlo di nuovo nell’unità di angolo del primo modello.',
+  'exportWarning.mergeUnitsNotConverted': {
+    one: '{countDisplay} modello è stato unito nel progetto del primo modello anche se queste unità sono diverse: {units}. L’unione non le converte, quindi i valori vengono ora letti nelle unità del primo modello.',
+    many: '{countDisplay} di modelli sono stati uniti nel progetto del primo modello anche se queste unità sono diverse: {units}. L’unione non le converte, quindi i valori vengono ora letti nelle unità del primo modello.',
+    other: '{countDisplay} modelli sono stati uniti nel progetto del primo modello anche se queste unità sono diverse: {units}. L’unione non le converte, quindi i valori vengono ora letti nelle unità del primo modello.',
+  },
+  'exportWarning.unit.length': 'lunghezza',
+  'exportWarning.unit.planeAngle': 'angolo piano',
+  'exportWarning.unit.area': 'area',
+  'exportWarning.unit.volume': 'volume',
+  'exportWarning.unit.list': '{units}, {next}',
 } as const;

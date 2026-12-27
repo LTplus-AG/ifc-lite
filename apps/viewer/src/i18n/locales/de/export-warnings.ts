@@ -33,4 +33,20 @@ export const exportWarningsDe = {
   'exportWarning.mergeConversionScale': 'Der Viewer kann Kartenumrechnungen aus „{model}“ in der gemeinsamen Einheit nicht in ihrem eigenen Maßstab anzeigen. Der Wert Scale wird deshalb so geschrieben, wie ihn die IFC-Spezifikation versteht: {ids}.',
   'exportWarning.mergeImplicitMapUnit': 'Die Karteneinheit von ePSet_MapConversion in „{model}“ ist weiterhin nicht angegeben, weil ePSet_ProjectedCRS fehlt oder MapUnit nicht geschrieben werden konnte. Der Viewer liest sie als Meter: {ids}.',
   'exportWarning.mergeScaleLeft': 'Die Eigenschaft Scale von ePSet_MapConversion in „{model}“ konnte nicht umgerechnet werden. Der Viewer zeigt das Modell deshalb in der gemeinsamen Einheit in einem anderen Maßstab: {ids}.',
+  'exportWarning.mergeFederated': {
+    one: '{countDisplay} Modell hat andere Einheiten als das erste Modell ({units}) und blieb als eigenes Projekt mit eigenen Einheiten erhalten.',
+    other: '{countDisplay} Modelle haben andere Einheiten als das erste Modell ({units}) und blieben als eigene Projekte mit eigenen Einheiten erhalten.',
+  },
+  'exportWarning.mergeSeveralProjects': 'Die Datei enthält deshalb {projects} Instanzen von IfcProject, obwohl IFC nur eine erlaubt. Manche Programme zeigen nur das erste Projekt oder lesen alle Projekte in dessen Einheiten.',
+  'exportWarning.mergeFederatedNormalize': 'Um ein einziges Projekt in den Einheiten des ersten Modells zu schreiben, unter „Gemischte Einheiten“ die Option „Auf das erste Modell normalisieren“ wählen. Damit werden Modelle mit einer anderen Längeneinheit umgerechnet, wenn deren Einheiten lesbar sind. Wenn die Werte bereits dieselbe Einheit haben, „Gemeinsame Einheit annehmen“ wählen.',
+  'exportWarning.mergeFederatedAngle': '„Auf das erste Modell normalisieren“ rechnet keine Winkel um. Ein Modell mit einer anderen Winkeleinheit bleibt deshalb auch damit ein eigenes Projekt. Um es in ein gemeinsames Projekt zu übernehmen, muss es in der Winkeleinheit des ersten Modells neu exportiert werden.',
+  'exportWarning.mergeUnitsNotConverted': {
+    one: '{countDisplay} Modell wurde in das Projekt des ersten Modells übernommen, obwohl sich diese Einheiten unterscheiden: {units}. Beim Zusammenführen werden sie nicht umgerechnet. Die Werte werden jetzt in den Einheiten des ersten Modells gelesen.',
+    other: '{countDisplay} Modelle wurden in das Projekt des ersten Modells übernommen, obwohl sich diese Einheiten unterscheiden: {units}. Beim Zusammenführen werden sie nicht umgerechnet. Die Werte werden jetzt in den Einheiten des ersten Modells gelesen.',
+  },
+  'exportWarning.unit.length': 'Länge',
+  'exportWarning.unit.planeAngle': 'ebener Winkel',
+  'exportWarning.unit.area': 'Fläche',
+  'exportWarning.unit.volume': 'Volumen',
+  'exportWarning.unit.list': '{units}, {next}',
 } as const;

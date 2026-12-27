@@ -2019,6 +2019,10 @@
     "value": "CityJSON",
     "reason": "Canonical interoperable file format name and extension."
   },
+  "exportWarning.unit.list": {
+    "value": "{units}, {next}",
+    "reason": "Composition of two already translated unit names separated by a comma; no English word is embedded."
+  },
   "exportWarning.andAlso": {
     "value": "{line} {next}",
     "reason": "Composition of two already translated sentences separated by a space; no English sentence is embedded."

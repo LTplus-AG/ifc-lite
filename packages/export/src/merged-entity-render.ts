@@ -223,9 +223,10 @@ export function buildMergeStats(
   changedValueWarnings: readonly string[] = [],
   warningDetails: ExportWarningDetail[] = [],
 ): MergeExportResult['stats'] {
-  const warnings = [...unitWarnings.warnings(), ...normalizeWarnings, ...changedValueWarnings];
+  const unitDetails = unitWarnings.details();
+  const warnings = [...unitDetails.map(({ message }) => message), ...normalizeWarnings, ...changedValueWarnings];
   return {
     modelCount, totalEntityCount, fileSize,
-    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings, warningDetails,
+    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings, warningDetails: [...unitDetails, ...warningDetails],
   };
 }

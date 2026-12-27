@@ -23,15 +23,58 @@ use crate::program::openings::execute::Execution;
 use crate::telemetry_transaction::capture;
 use crate::Mesh;
 
+#[path = "vertical_recess.rs"]
+mod vertical_recess;
+
 /// Cut `host`, again if the first cut is open or incomplete and a second is
 /// neither.
 pub(crate) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
+    // A small turn relative to the wall can cross the world-axis
+    // threshold. Check the actual wall section before that distinction.
+    if let Some(mesh) = vertical_recess::cut(&host, ctx, execution.tessellation_quality) {
+        execution.record_host_cut_effect(
+            element_id, host.triangle_count(), mesh.triangle_count(),
+            ctx.rect_opening_count(), super::world_host_bounds(&host),
+        );
+        return mesh;
+    }
     let own_box = |op: &super::CutterKind| op.cutter().frame().is_some_and(|frame| frame.near_axis_bounds.is_some());
     if !ctx.openings.iter().any(own_box) {
         return execution.apply_void_context(host, ctx, element_id);
     }
     let before = execution.mark();
     let (first, telemetry) = capture(|| execution.apply_void_context(host.clone(), ctx, element_id));
+    // The ordinary cut may already have proved complete containment. Its
+    // empty answer is what execute() uses to mark a consumed host.
+    if first.is_empty() {
+        telemetry.commit();
+        return first;
+    }
+    if super::flat_contact::split_recess(&host, ctx) {
+        // Never retry a shallow split-wall recess as a penetrating box.
+        // If the prism fails, attempt the unextended exact cut directly.
+        if !execution.gave_up_since(before) && valid_split_cut(&host, ctx, &first) {
+            telemetry.commit();
+            return first;
+        }
+        let rejected_retry = if super::prism_cut::enabled() {
+            let trial = Execution::new(execution.tessellation_quality);
+            let (retry, effects) = capture(|| trial.cut_in_host_frame(host.clone(), ctx, element_id));
+            if !trial.failed() && !trial.gave_up_since(0)
+                && (retry.is_empty() || valid_split_cut(&host, ctx, &retry))
+            {
+                drop(execution.split_off(before));
+                execution.accept(trial);
+                effects.commit();
+                return retry;
+            }
+            Some(trial)
+        } else {
+            None
+        };
+        reject_split(execution, before, rejected_retry);
+        return host;
+    }
     if execution.gave_up_since(before) || open_without_slivers(&first) {
         let trial = Execution::new(execution.tessellation_quality);
         let (second, second_telemetry) =
@@ -47,6 +90,31 @@ pub(crate) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_
     }
     telemetry.commit();
     first
+}
+
+/// No geometry was accepted. Preserve reached failures from both attempts
+/// in order without publishing a discarded cut, consumption or route count.
+fn reject_split(execution: &Execution, before: usize, retry: Option<Execution>) {
+    let mut rejected = execution.split_off(before);
+    if let Some(trial) = retry {
+        rejected.append(trial.finish());
+    }
+    execution.restore(before, rejected.failures_only());
+    execution.record_incomplete_cut();
+}
+
+/// An overcut can be completely closed (#14853). It cannot remove more
+/// material than the cutter contains, allowing for rounding on the surface.
+fn valid_split_cut(host: &Mesh, ctx: &VoidContext, cut: &Mesh) -> bool {
+    use crate::mesh_check::{signed_volume, surface_area, Degenerate, EdgeLedger, VertexKey};
+    let [super::CutterKind::DiagonalRectangular(tool, _)] = ctx.openings.as_slice() else { return false };
+    let Some(area) = surface_area(host) else { return false };
+    let slack = area * crate::kernel::mesh_bridge::SNAP_GRID;
+    let removed = signed_volume(host).abs() - signed_volume(cut).abs();
+    !cut.is_empty() && removed >= -slack && removed <= signed_volume(tool).abs() + slack
+        && [VertexKey::BitsZeroFolded, VertexKey::GridMul(1e3)].into_iter().all(|key| {
+            EdgeLedger::build(cut, key, Degenerate::SkipTriangle).directed_closed()
+        })
 }
 
 /// Whether `mesh` has an open edge on a 1 mm grid once its triangles thinner

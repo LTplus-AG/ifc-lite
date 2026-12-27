@@ -47,7 +47,10 @@ impl Cut {
     fn baseline(fields: &[&str]) -> Self {
         assert_eq!(fields.len(), 5);
         Self {
-            error_litres: fields[0].parse().unwrap(),
+            error_litres: match fields[0] {
+                "calculated" => LITRES,
+                value => value.parse().unwrap(),
+            },
             edges: std::array::from_fn(|i| fields[i + 1].parse().unwrap()),
         }
     }
@@ -100,11 +103,13 @@ fn both_routes(test: &str, check: impl FnOnce(&str)) {
     for route in ["default", "exact"] {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args(["--exact", test, "--include-ignored", "--nocapture"])
-            .env(ROUTE, route);
+            .env(ROUTE, route)
+            .env("IFC_LITE_CUT_CACHE", "off");
         for switch in [
             "IFC_LITE_PRISM_CUT",
             "IFC_LITE_VOID_2D",
             "IFC_LITE_RECT_FAST",
+            "IFC_LITE_RECT_PARAM",
         ] {
             if route == "exact" {
                 cmd.env(switch, "0");
@@ -196,6 +201,7 @@ fn each_host_preserves_merge_base() {
         let mut base = merge_base(route);
         let mut torn = Vec::new();
         let mut turned_hosts = 0;
+        let mut calculated = 0;
         let mut failures = Vec::new();
         cases::each(|id, content, expected, limit, aligned| {
             let prior = base
@@ -203,6 +209,37 @@ fn each_host_preserves_merge_base() {
                 .expect("missing merge-base measurement");
             let (mesh, _) = fixture_host(&content, false);
             let now = Cut::measure(&mesh, expected);
+            // #14853. On opposite sides of the world-axis threshold the
+            // floor must still rise with the authored wall-relative turn.
+            if matches!(id.as_str(), "wall/0.17/0.1/FromInterface" | "wall/0.5/0.1/FromInterface"
+                | "wall/1/0.1/FromInterface" | "wall/1/0.1/ToInterfaceAtTop") {
+                let points = in_wall(&mesh, &content);
+                let z = if id.ends_with("AtTop") { 2.413 } else { 1.413 };
+                for offset in [0.23, 0.76] {
+                    let hits = section_hits(&mesh, &points, 1.0 + offset, z);
+                    assert_eq!(hits.len(), 2, "{route} {id}: {hits:?}");
+                    let floor = INTERFACE + offset * 0.1_f64.to_radians().tan();
+                    assert!((hits[1] - floor).abs() < 2e-5, "{route} {id}: {hits:?}");
+                }
+            }
+            // #14853: the short finish loses a narrow bevel, not its
+            // whole end. Probe within the 21 micrometre trim at mid-height.
+            if id == "straight/0.1/1/FromInterface" {
+                let points = in_wall(&mesh, &content);
+                let hits = wall_hits(&mesh, &points, 1.0 - 1e-5);
+                let face = INTERFACE + 1e-5 / 0.1_f64.to_radians().tan();
+                assert!((hits.last().unwrap() - face).abs() < 0.00025, "{route} {id}: {hits:?}");
+            }
+            // The rising floor exits the face before the far jamb.
+            if id == "straight/0.9/4/ToInterfaceAtTop" {
+                let points = in_wall(&mesh, &content);
+                for offset in [0.33, 0.91] {
+                    let hits = section_hits(&mesh, &points, 1.0 + offset, 2.413);
+                    let angle = 0.9_f64.to_radians();
+                    let face = OUTER - (OUTER - INTERFACE) / angle.cos() + offset * angle.tan();
+                    assert!((hits.last().unwrap() - face.min(OUTER)).abs() < 2e-5, "{route} {id}: {hits:?}");
+                }
+            }
             // Pin each repaired witness at stored precision as well as at 1 mm.
             if route == "default" && id.starts_with("wall/") && prior.edges[2] > 0 {
                 assert_eq!([now.edges[0], now.edges[2]], [0, 0], "{id}: {now:?}");
@@ -217,14 +254,18 @@ fn each_host_preserves_merge_base() {
                     torn.push(id.clone());
                 }
             }
-            let preserved = if is_exact_interface_perimeter_exception(route, &id) {
+            // A fully paired replacement needs no seam exception.
+            let preserved = if is_exact_interface_perimeter_exception(route, &id) && now.edges != [0; 4] {
                 now.error_litres.abs() <= prior.error_litres.abs() + 1e-6
                     && now.edges == [0, 5, 0, 5]
                     && has_exact_five_interface_perimeter_seam_edges(&mesh)
             } else {
                 now.preserves(&prior)
             };
+            let tilted = !aligned && !id.starts_with("mixed/");
+            calculated += usize::from(tilted);
             if !preserved
+                || (tilted && (now.error_litres.abs() > LITRES || now.edges[0] != 0 || now.edges[2] != 0))
                 || (aligned
                     && (now.error_litres.abs() > limit || now.edges[0] != 0 || now.edges[2] != 0))
             {
@@ -232,14 +273,10 @@ fn each_host_preserves_merge_base() {
             }
         });
         // #11604 counts directed edge imbalances at 1 mm on the 90 turned hosts.
-        let ceiling = match (route, cfg!(feature = "csg_manifold_gate")) {
-            ("default", _) => 0,
-            ("exact", true) => 46,
-            _ => 13,
-        };
         eprintln!("{route}: {} torn of {turned_hosts}", torn.len());
         assert_eq!(turned_hosts, 90);
-        assert!(torn.len() <= ceiling, "{route}: {} torn, ceiling {ceiling}: {torn:?}", torn.len());
+        assert_eq!(calculated, 104);
+        assert!(torn.is_empty(), "{route}: torn walls: {torn:?}");
         assert!(
             base.is_empty(),
             "unused merge-base cases: {:?}",
@@ -249,26 +286,178 @@ fn each_host_preserves_merge_base() {
     });
 }
 
-/// Desired result for independently tilted cutters. Run the command in README.md
-/// to see every open host or out-of-tolerance volume, including the review witness.
-#[test]
-#[ignore = "Independent cutter tilt is tracked by #11604"]
-fn independently_tilted_authored_cut_11604() {
-    both_routes("independently_tilted_authored_cut_11604", |route| {
-        let mut failures = Vec::new();
-        cases::each(|id, content, expected, limit, aligned| {
-            if aligned {
-                return;
+type Point = [f64; 3];
+const INTERFACE: f64 = 0.2;
+const OUTER: f64 = 0.212;
+const LITRES: f64 = 0.15;
+
+/// The numbers of the entity `#id` in `content`, less those of references.
+fn numbers(content: &str, id: u32) -> Vec<f64> {
+    let start = format!("#{id}=");
+    let at = content.find(&start).unwrap_or_else(|| panic!("no #{id}")) + start.len();
+    let record = &content[at..at + content[at..].find(';').expect("a closed record")];
+    record.split(['(', ')', ',']).filter_map(|word| word.trim().parse().ok()).collect()
+}
+
+/// The points of `mesh` in the frame of the wall that `content` places.
+fn in_wall(mesh: &Mesh, content: &str) -> Vec<Point> {
+    let (origin, along) = (numbers(content, 30), numbers(content, 31));
+    mesh.positions
+        .chunks_exact(3)
+        .map(|p| {
+            let [x, y, z]: Point = std::array::from_fn(|k| mesh.origin[k] + f64::from(p[k]) - origin[k]);
+            [x * along[0] + y * along[1], y * along[0] - x * along[1], z]
+        })
+        .collect()
+}
+
+/// The faces of `mesh` that reach into the open box from `low` to `high`, in the
+/// wall's frame.
+fn faces_inside(mesh: &Mesh, content: &str, low: Point, high: Point) -> usize {
+    let points = in_wall(mesh, content);
+    mesh.indices
+        .chunks_exact(3)
+        .filter(|t| {
+            let mut face: Vec<Point> = t.iter().map(|&i| points[i as usize]).collect();
+            for (k, bound, sign) in (0..3).flat_map(|k| [(k, low[k], 1.0), (k, high[k], -1.0)]) {
+                let depth = |p: Point| sign * (p[k] - bound);
+                face = (0..face.len())
+                    .flat_map(|i| {
+                        let (a, b) = (face[i], face[(i + 1) % face.len()]);
+                        let (da, db) = (depth(a), depth(b));
+                        let cut = (da * db < 0.0).then(|| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * da / (da - db)));
+                        (da > 0.0).then_some(a).into_iter().chain(cut)
+                    })
+                    .collect();
             }
+            !face.is_empty()
+        })
+        .count()
+}
+
+/// #14853: use the original positions for rays, never the millimetre keys.
+fn wall_hits(mesh: &Mesh, points: &[[f64; 3]], x: f64) -> Vec<f64> {
+    section_hits(mesh, points, x, 1.413)
+}
+
+fn section_hits(mesh: &Mesh, points: &[Point], x: f64, z: f64) -> Vec<f64> {
+    let side = |a: [f64; 3], b: [f64; 3]| (b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0]);
+    let mut hits = Vec::new();
+    for tri in mesh.indices.chunks_exact(3) {
+        let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| points[i as usize]);
+        let [u, v, w] = [side(b, c), side(c, a), side(a, b)];
+        if (u > 0.0 && v > 0.0 && w > 0.0) || (u < 0.0 && v < 0.0 && w < 0.0) {
+            hits.push((u * a[1] + v * b[1] + w * c[1]) / (u + v + w));
+        }
+    }
+    hits.sort_by(f64::total_cmp);
+    hits
+}
+
+/// A through-core subtraction can be closed at both precisions. The short
+/// finish ends at x=1, so these rays must still cross the whole 200 mm core.
+/// The actual zero-turn walls in the sweep expose the same core face.
+fn assert_core(id: &str, mesh: &Mesh, content: &str) {
+    let points = in_wall(mesh, content);
+    for x in [1.15, 1.4, 1.85] {
+        let hits = wall_hits(mesh, &points, x);
+        assert_eq!(hits.len(), 2, "{id} x={x}: {hits:?}");
+        assert!(hits[0].abs() < 2e-5 && (hits[1] - INTERFACE).abs() < 2e-5,
+            "{id} x={x}: {hits:?}");
+    }
+}
+
+/// #14853: the floor at the near jamb is a single surface. Further
+/// along, the inward slope must leave the thin outer finish intact.
+fn assert_retained_skin(mesh: &Mesh, content: &str, expected: f64, angle: f64) {
+    let cut = Cut::measure(mesh, expected);
+    assert!(cut.error_litres.abs() <= LITRES, "{cut:?}");
+    assert_eq!(&cut.edges[..3], &[0, 0, 0], "{cut:?}");
+    let points = in_wall(mesh, content);
+    let crossings = |x| wall_hits(mesh, &points, x);
+    let jamb = crossings(1.00015);
+    let floor_hits = jamb.iter().filter(|&&y| (y - INTERFACE).abs() < 2e-5).count();
+    assert_eq!(floor_hits, 1, "expected one recess floor: {jamb:?}");
+    // The near jamb advances along x as the cutter turns inward.
+    let inside = 1.00002 + (OUTER - INTERFACE) * angle.to_radians().sin();
+    assert_eq!(faces_inside(mesh, content, [inside, 0.20002, 1.01], [1.00034, 0.21198, 1.99]), 0);
+    for offset in [0.15, 0.4, 0.85] {
+        let hits = crossings(1.0 + offset);
+        assert_eq!(hits.len(), 4, "missing finish: {hits:?}");
+        let depth = offset * angle.to_radians().tan();
+        assert!((hits[1] - (INTERFACE - depth)).abs() < 2e-5);
+        assert!((hits[3] - OUTER).abs() < 2e-5);
+        assert!((hits[3] - hits[2] - depth).abs() < 2e-5, "{hits:?}");
+    }
+}
+
+/// #14853. Check both an exposed core and the wedge on a full-length finish.
+#[test]
+fn tilted_recess_keeps_the_core_and_finish_14853() {
+    both_routes("tilted_recess_keeps_the_core_and_finish_14853", |route| {
+        let cases = [
+            "straight/0.0005/1/FromInterface",
+            "straight/0.001/1/FromInterface",
+            "straight/0.002/1/FromInterface",
+            "straight/0.1/1/FromInterface",
+            "wall/0/0/FromInterface",
+            "wall/0.5/0/FromInterface",
+            "wall/0.5/-0.01/FromInterface",
+            "wall/0.5/-0.1/FromInterface",
+            "wall/0.5/-0.2/FromInterface",
+        ];
+        let mut seen = [false; 9];
+        cases::each(|id, content, expected, _, _| {
+            let Some(index) = cases.iter().position(|&case| case == id.as_str()) else { return };
+            seen[index] = true;
             let (mesh, _) = fixture_host(&content, false);
-            let now = Cut::measure(&mesh, expected);
-            if !(now.error_litres.abs() <= limit) || now.edges[0] != 0 || now.edges[2] != 0 {
-                failures.push(format!(
-                    "{route} {id}: {:+.6} L (allowed ±{limit}), unmatched {} exact / {} at 1 mm",
-                    now.error_litres, now.edges[0], now.edges[2]
-                ));
+            let cut = Cut::measure(&mesh, expected);
+            assert!(cut.error_litres.abs() <= LITRES, "{route} {id}: {cut:?}");
+            assert_eq!([cut.edges[0], cut.edges[2]], [0, 0], "{route} {id}: {cut:?}");
+            if id == "wall/0.5/-0.01/FromInterface" {
+                assert_retained_skin(&mesh, &content, expected, 0.01);
+                // Profile #66 is centred at x=2. Shortening it equally at
+                // both ends leaves the recess covered, with no shared corner.
+                let profile = "#66=IFCRECTANGLEPROFILEDEF(.AREA.,$,#65,4.0,";
+                let inset = content.replacen(profile, "#66=IFCRECTANGLEPROFILEDEF(.AREA.,$,#65,3.8,", 1);
+                assert_ne!(inset, content);
+                let (inset_mesh, _) = fixture_host(&inset, false);
+                assert_retained_skin(&inset_mesh, &inset, expected - 0.2 * 3.0 * 0.012, 0.01);
+            } else if matches!(id.as_str(), "wall/0.5/-0.1/FromInterface" | "wall/0.5/-0.2/FromInterface") {
+                let angle = if id == "wall/0.5/-0.1/FromInterface" { 0.1 } else { 0.2 };
+                assert_retained_skin(&mesh, &content, expected, angle);
+            } else {
+                assert_core(&id, &mesh, &content);
             }
         });
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        assert_eq!(seen, [true; 9], "{route}");
+    });
+}
+
+/// #14853: a turned opening covering both layers is a consumed host, not
+/// a rejected shallow recess. Centre the box on (2, 0.106, 1.5) in wall space.
+#[test]
+fn a_turned_opening_can_consume_both_wall_layers_14853() {
+    both_routes("a_turned_opening_can_consume_both_wall_layers_14853", |route| {
+        let source = split_wall::wall_with_finish([0.0; 2], 0.0, 2.274, Recess::FromInterface, 4.0);
+        let (sin, cos) = 0.01_f64.to_radians().sin_cos();
+        let start = source.find("#110=").unwrap();
+        let end = source.find("#124=").unwrap();
+        let mut content = source;
+        content.replace_range(start..end, &format!(
+            "#110=IFCCARTESIANPOINT(({x:?},{y:?},1.5));\n\
+             #140=IFCDIRECTION(({dx:?},{cos:?},0.));\n\
+             #141=IFCDIRECTION(({cos:?},{sin:?},0.));\n\
+             #111=IFCAXIS2PLACEMENT3D(#110,#140,#141);\n\
+             #112=IFCLOCALPLACEMENT(#33,#111);\n\
+             #120=IFCCARTESIANPOINT((0.,0.));\n\
+             #121=IFCAXIS2PLACEMENT2D(#120,$);\n\
+             #122=IFCRECTANGLEPROFILEDEF(.AREA.,$,#121,4.2,3.2);\n\
+             #123=IFCEXTRUDEDAREASOLID(#122,#11,#14,0.4);\n",
+            x = 2.0 + 0.2 * sin, y = 0.106 - 0.2 * cos, dx = -sin,
+        ));
+        let (mesh, router) = fixture_host(&content, false);
+        assert!(mesh.is_empty(), "{route}: the opening covers the entire wall");
+        assert!(router.host_consumed_by_void(100), "{route}: missing consumption record");
     });
 }

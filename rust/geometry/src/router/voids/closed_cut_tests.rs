@@ -64,3 +64,101 @@ fn a_first_cut_the_kernel_gave_up_on_is_made_again() {
         assert_eq!(execution.gave_up_since(0), bounds.is_none(), "{bounds:?}");
     }
 }
+
+/// #14853: discard rejected geometry, but keep each actual kernel failure
+/// once, both without a retry and after a second unsuccessful attempt.
+#[test]
+fn terminal_split_rejection_preserves_kernel_failures_14853() {
+    // The prism switch is cached. In each child run only this test, with
+    // both rectangular shortcuts off so the exact budget governs the cut.
+    const CHILD: &str = "IFC_LITE_SPLIT_FAILURE_14853";
+    let Ok(route) = std::env::var(CHILD) else {
+        let name = "router::voids::closed_cut::tests::terminal_split_rejection_preserves_kernel_failures_14853";
+        for prism in ["0", "1"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--nocapture"])
+                .env(CHILD, prism)
+                .env("IFC_LITE_PRISM_CUT", prism)
+                .env("IFC_LITE_RECT_FAST", "0")
+                .env("IFC_LITE_VOID_2D", "0")
+                .env_remove("IFC_LITE_CSG_BUDGET")
+                .env_remove("IFC_LITE_CSG_ELEMENT_BUDGET")
+                .output()
+                .expect("run the split-wall budget control");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed; 0 failed"),
+                "prism={prism}: {stdout}\n{}", String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        return;
+    };
+    let expected = match route.as_str() {
+        "0" => 1,
+        "1" => 2,
+        _ => panic!("unexpected prism setting: {route}"),
+    };
+    let _lock = budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let profile = budget::TestProfile::new();
+    profile.set_cap(Some(1));
+    profile.set_element_cap(Some(1));
+    budget::begin_element();
+
+    // The layers touch across y=0.05. Both extend past the two cutter
+    // lobes in Z, so the cutter bounds cannot engulf the wall. The gap
+    // between lobes prevents a single prism from taking the first cut.
+    let mut host = boxed([-1.0, -0.15, -1.5], [1.0, 0.05, 1.5]);
+    host.merge(&boxed([-1.0, 0.05, -1.5], [1.0, 0.15, 1.5]));
+    let ctx = context(Some((
+        Point3::new(-1.3, -0.15013, -1.00017),
+        Point3::new(1.3, 0.15013, 1.00017),
+    )));
+    let execution = Execution::new(TessellationQuality::default());
+    let result = cut(&execution, host.clone(), &ctx, ID);
+    assert!(budget::tripped());
+    assert!(execution.gave_up_since(0));
+    assert_eq!(result.positions, host.positions);
+    assert_eq!(result.indices, host.indices);
+
+    let router = GeometryRouter::new();
+    execution.finish().publish(&router);
+    let failures = router.take_csg_failures();
+    assert_eq!(failures[&ID].len(), expected);
+    assert!(failures[&ID].iter().all(|failure| matches!(
+        failure.reason, crate::diagnostics::BoolFailureReason::OperandTooLarge { .. }
+    )));
+    assert_eq!(router.take_host_opening_diagnostics()[&ID].csg_failure_count, expected);
+    assert!(!router.host_consumed_by_void(ID));
+}
+
+/// #14853: a 40 mm cube straddling the interface removes 0.064 L.
+/// Exercise both the ordinary dispatcher and the exact retry entry.
+#[test]
+fn split_cavity_obeys_the_quality_floor_14853() {
+    let _lock = budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut host = boxed([-1.0, -0.15, -1.0], [1.0, 0.0, 1.0]);
+    host.merge(&boxed([-1.0, 0.0, -1.0], [1.0, 0.15, 1.0]));
+    let tool = boxed([-0.02; 3], [0.02; 3]);
+    let mut frame = OpeningFrame::from_depth(Vector3::y()).unwrap();
+    frame.near_axis_bounds = Some((Point3::from([-0.02; 3]), Point3::from([0.02; 3])));
+    let opening = CutterKind::DiagonalRectangular(tool, frame);
+    let ctx = VoidContext {
+        openings: vec![opening.clone()],
+        merged_openings: vec![opening],
+        param: None,
+        bool2d: None,
+    };
+    for exact in [false, true] {
+        for (quality, expected) in [(TessellationQuality::Medium, 0.0), (TessellationQuality::High, 0.000064)] {
+            budget::begin_element();
+            let execution = Execution::new(quality);
+            let result = if exact {
+                execution.cut_in_host_frame(host.clone(), &ctx, ID)
+            } else {
+                cut(&execution, host.clone(), &ctx, ID)
+            };
+            let removed = signed_volume(&host) - signed_volume(&result);
+            assert!((removed - expected).abs() < 1e-8, "{quality:?} exact={exact}: {removed}");
+        }
+    }
+}

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
-import { getAttributeNames, getAttributeNamesAcrossSchemas, SKIP_DISPLAY_ATTRS } from '@ifc-lite/parser';
+import { getAttributeNames, getAttributeNamesForSchema, SKIP_DISPLAY_ATTRS } from '@ifc-lite/parser';
 import { authoredText } from '@/utils/authoredText';
 
 type DisplayAttribute = { name: string; value: string | number | boolean };
@@ -11,7 +11,7 @@ type DisplayAttribute = { name: string; value: string | number | boolean };
 /**
  * The entity's displayed attributes with this session's edits laid over
  * them: named attribute edits (bSDD, the attribute editor), and positional
- * literal text edits or edits of a numeric slot the list already shows, such as an IfcSite
+ * edits of scalar slots, such as an IfcSite
  * RefElevation the georeferencing check wrote (#10659). A positional edit
  * of any other value (a list, a reference) shows in the Raw STEP tab.
  */
@@ -20,17 +20,18 @@ export function mergeAttributeMutations(
   view: MutablePropertyView | null | undefined,
   expressId: number | undefined,
   typeName: string | undefined,
+  schema?: string,
 ): DisplayAttribute[] {
   if (!view || !expressId) return base;
   const merged = [...base];
-  const put = (name: string, value: string | number | boolean, addMissing: boolean) => {
+  const put = (name: string, value: string | number | boolean) => {
     const idx = merged.findIndex((a) => a.name === name);
     if (idx >= 0) merged[idx] = { name, value };
-    else if (addMissing) merged.push({ name, value });
+    else merged.push({ name, value });
   };
   const positional = view.getPositionalMutationsForEntity(expressId);
   if (positional?.size && typeName) {
-    const names = getAttributeNamesAcrossSchemas(typeName);
+    const names = getAttributeNamesForSchema(view.getEntityTypeMutation(expressId)?.newType ?? typeName, schema);
     for (const [index, value] of positional) {
       if (value === null || value === '$') {
         const slot = names[index];
@@ -40,16 +41,13 @@ export function mergeAttributeMutations(
         }
         continue;
       }
-      if (typeof value === 'object' && 'literal' in value) {
-        const slot = names[index];
-        if (slot && !SKIP_DISPLAY_ATTRS.has(slot)) put(slot, value.literal, true);
-        continue;
-      }
-      const number = typeof value === 'number' ? value : value !== null && typeof value === 'object' && 'real' in value ? value.real : undefined;
-      if (number !== undefined && names[index]) put(names[index], number, false);
+      const scalar = value !== null && typeof value === 'object' && 'real' in value ? value.real : authoredText(value);
+      if (!names[index] || SKIP_DISPLAY_ATTRS.has(names[index])) continue;
+      if (typeof scalar === 'number' || typeof scalar === 'boolean') put(names[index], scalar);
+      else if (typeof scalar === 'string' && (scalar !== value || !/^(?:#\d+|\*)$/.test(scalar))) put(names[index], scalar);
     }
   }
-  for (const ma of view.getAttributeMutationsForEntity(expressId)) put(ma.name, ma.value === '$' ? '' : ma.value, true);
+  for (const ma of view.getAttributeMutationsForEntity(expressId)) put(ma.name, ma.value === '$' ? '' : ma.value);
   return merged;
 }
 

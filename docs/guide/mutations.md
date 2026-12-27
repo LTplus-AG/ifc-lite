@@ -563,6 +563,14 @@ Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. The
 
 `@ifc-lite/parser` provides two decoders for pending edits. Use `namedMetadataValue(value, type, name, schema)` for a named string edit. It uses the declared attribute type to decode enums and numeric values. Use `positionalMetadataValue(value)` for a positional edit or a created attribute. It reads `$` as an omission, converts reference tokens to IDs and keeps explicit literal markers until the effective record unwraps them.
 
+Use `setPositionalAttribute` with an array for a LIST, SET or ARRAY. For a one-dimensional list of references, a named edit also accepts `#18` or `(#14,#18)`. This works for mixed SELECTs that admit references, including `IfcPresentationStyleAssignment.Styles`. Use the positional API for `IfcOffsetCurveByDistances.OffsetValues`, numeric or text lists, typed values and nested lists. To clear an optional list by name, pass `$` or an empty string. The writer refuses a clear on a required list and refuses `()` when the declared minimum is positive.
+
+A refused named edit produces a warning. STEP export keeps the last list it can write, including an earlier named reference or an explicit clear. For example, after a positional `['C', 'D']` and two refused text edits, `MiddleNames` still saves as `('C','D')`. Undo restores the edit order that existed before the reversed change. With no earlier edit, the file or creation payload supplies the value.
+
+In a shared room, someone who receives each edit can keep the previous list. Someone who joins later or receives several edits together may see only the refused input. In that case the export keeps the list in the source file and warns that an earlier value may be missing.
+
+`view.getAttributeMutationsForEntity(id)` returns the current named edits for display. Writers can pass `true` as the second argument to also read `earlierLists` in newest-first order. These candidates still need the file's schema to decide which are valid.
+
 Decoding a pending edit does not tell you whether export will accept it. For example, a nonnumeric edit to a REAL attribute leaves the previous value in the file. For the actual STEP record and any rejected edits, use `effectiveSourceRecord` or `effectiveCreatedRecord` from `@ifc-lite/export` and check `notWritten` (plus `unreadable` on `effectiveSourceRecord`, which is `true` when pending edits were dropped because the source argument list does not scan).
 
 To use `effectiveSourceRecord`, `effectiveCreatedRecord`, `effectiveReferencers` and `serializeStepValue` without loading geometry or WASM, import them from `@ifc-lite/export/step-records`.
@@ -1572,8 +1580,10 @@ compares hashes; it cannot check which bytes the caller hashed. A mismatch
 throws `OverlaySourceMismatchError` before changing the view. Schema and
 creation time are informational. A newer snapshot version is refused.
 
-Prepare the destination against the same parsed source, attaching its normal
-base table/extractors before restore. Restore refuses an occupied view unless `{ replace: true }` is supplied.
+Prepare the destination against the same parsed source and attach its normal
+base table and extractors. Call `destination.setAttributeSource(store)` before
+`restoreOverlay` so saved Undo and Redo can be validated against the IFC
+attribute layout. Restore refuses an occupied view unless `{ replace: true }` is supplied.
 Successful replacement advances the live mutation revision, invalidating old
 prepared edits; it never lowers the allocator below the target's watermark.
 Malformed rows and input over the default 64 MiB UTF-8 limit are refused before

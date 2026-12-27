@@ -76,6 +76,7 @@ export interface OverlayEntitiesContext {
     onRejected?: OnRejected,
     rounded?: RoundedSlots,
     countSchema?: ExportPass['countSchema'],
+    source?: { view: MutablePropertyView | null; id: number },
   ) => string;
   /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
    *  `step-source-iteration.ts`. */
@@ -205,6 +206,7 @@ export function* writeOverlayCreatedEntities(
         reportRejected,
         rounded,
         pass.countSchema,
+        { view: ctx.mutationView, id: entity.expressId },
       );
     }
     refuseUnwritable(rounded);

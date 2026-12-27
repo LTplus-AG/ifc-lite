@@ -64,6 +64,7 @@ import {
   mutationViewBaseStore,
   mutationViewIdentity,
   registerMutationViewConfigurator,
+  setConfiguredReaders,
   setMutationViewBaseStore,
   snapshotMutationViewForInspection,
 } from './mutation-view-hooks.js';
@@ -113,6 +114,7 @@ export function configureMutationView(
 
   mutationView.setAttributeExtractor((entityId: number, attrName: string) =>
     resolveBaseAttributeValue(dataStore, entityId, attrName));
+  setConfiguredReaders(mutationView);
 }
 
 registerMutationViewConfigurator(configureMutationView);

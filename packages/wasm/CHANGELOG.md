@@ -1,5 +1,33 @@
 # @ifc-lite/wasm
 
+## 19.2.0
+
+### Minor Changes
+
+- [#15423](https://github.com/LTplus-AG/ifc-lite/pull/15423) [`800e877`](https://github.com/LTplus-AG/ifc-lite/commit/800e877f74673fe00ef6ea39df9f493b1d2023ab) Thanks [@louistrue](https://github.com/louistrue)! - Long thin extrusions keep their end caps. A profile more than 10,000 times as long as it is wide lost both caps, so a 5 m foil of 0.4 mm was an open shell with two thirds of its volume in a millimetre file. The same foil in a metre file was complete, because the limit was compared in file units. The limit is gone, and a shape now gets the same triangles in millimetres, metres and feet. An extrusion so thin that mesh cleanup removes some of its faces (under about 0.015 mm) still loses them, now in every drawing path.
+  
+  In the Rust crate `ifc-lite-geometry`, the constant `math::tol::MIN_PROFILE_DIMENSION` is deprecated because nothing uses it any more. It keeps its value.
+
+### Patch Changes
+
+- [#15502](https://github.com/LTplus-AG/ifc-lite/pull/15502) [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b) Thanks [@louistrue](https://github.com/louistrue)! - The latest named or positional edit of an IFC attribute now wins in shared rooms, in the viewer, and in saved files. Undo restores the previous override in its original form, including an explicit clear ([#15337](https://github.com/LTplus-AG/ifc-lite/issues/15337)).
+  
+  Reverting an older edit in the Changes drawer preserves a newer edit to the same attribute. Properties shows scalar edits to fields that were unset in the file.
+
+- [#15362](https://github.com/LTplus-AG/ifc-lite/pull/15362) [`85a028e`](https://github.com/LTplus-AG/ifc-lite/commit/85a028e64b9b3de02d271b83259b382f7b8cfdf4) Thanks [@louistrue](https://github.com/louistrue)! - An operand that is empty because the file describes it so, such as the intersection of two solids that lie apart, no longer counts as a failed cut. An operand that comes out empty because its own calculation failed is still reported.
+
+- [#15495](https://github.com/LTplus-AG/ifc-lite/pull/15495) [`5f7b097`](https://github.com/LTplus-AG/ifc-lite/commit/5f7b0975117089fec071d41c97fbc8853e4308b8) Thanks [@louistrue](https://github.com/louistrue)! - Keep rooms on adjacent storeys in HBJSON and DFJSON when rounding puts a ceiling just above the next floor. Matching footprints still count as duplicates when the rooms share more than half of each room’s height.
+
+- [#15417](https://github.com/LTplus-AG/ifc-lite/pull/15417) [`e1effe5`](https://github.com/LTplus-AG/ifc-lite/commit/e1effe5537bf7dd8444b7da7228229317e236e9d) Thanks [@louistrue](https://github.com/louistrue)! - A thin wall that a box-shaped opening covers completely is now removed at more positions, as long as the opening lies parallel to the axes the cut works in. The wall or one of its end faces could stay when one of its sides lay exactly halfway between two points of the kernel's 15 µm grid. That is most frequent in world coordinates, the default of the server, the Python package and the C interface, from 32 to 128 m from the origin. In the viewer and the CLI it was rare. In the public test models one element disappears: wall [#5801642](https://github.com/LTplus-AG/ifc-lite/issues/5801642) in `O-S1-BWK-BIM architectural`.
+
+- [#15502](https://github.com/LTplus-AG/ifc-lite/pull/15502) [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b) Thanks [@louistrue](https://github.com/louistrue)! - Shared rooms and STEP export keep the latest writable list or explicit clear through Undo, Redo and snapshot restore. A refused edit reports a warning. Visible-only exports use the same list references as full exports.
+
+- [#15417](https://github.com/LTplus-AG/ifc-lite/pull/15417) [`e1effe5`](https://github.com/LTplus-AG/ifc-lite/commit/e1effe5537bf7dd8444b7da7228229317e236e9d) Thanks [@louistrue](https://github.com/louistrue)! - A slab or wall whose openings leave its faces split at different points along a shared edge now comes out closed in more cases. A slab with a BREP body and three round shafts had 40 open edges at low quality; the missing points are now added to the other side of each edge.
+
+- [#15502](https://github.com/LTplus-AG/ifc-lite/pull/15502) [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b) Thanks [@louistrue](https://github.com/louistrue)! - STEP export writes a named reference to a list attribute as a list, including when the element type is a mixed SELECT. It warns when a named value cannot represent the list and keeps the original slot. Use a positional array to edit text, numeric or nested lists.
+
+- [#15510](https://github.com/LTplus-AG/ifc-lite/pull/15510) [`944f264`](https://github.com/LTplus-AG/ifc-lite/commit/944f2648d8e81004197daebf0c0793d83f420ecc) Thanks [@louistrue](https://github.com/louistrue)! - Geometry now uses the declared length conversion for an IfcConversionBasedUnitWithOffset with zero offset, including when another unit refers to it. A one-yard cube measures 0.9144 metres on each side. A nonzero or unreadable offset or a context-dependent length unit now triggers the existing unusable-unit warning and stops geometry generation.
+
 ## 19.1.1
 
 ### Patch Changes

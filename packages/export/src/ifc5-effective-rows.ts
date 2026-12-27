@@ -12,7 +12,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { asMetadataReadView } from './step-overlay-property-base.js';
 import { composeIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
 import {
-  createdRawRecord, createdText, ifc5EntityRows, namedEditString, positionalEditString, schemaSlots,
+  createdRawRecord, ifc5EntityRows, namedEditString, positionalEditString, schemaSlots,
 } from './ifc5-entity-rows.js';
 
 export { ifc5EntityRows };
@@ -59,7 +59,7 @@ export function isIfcxRootText(node: ComposedNode | undefined, name: string): bo
 function rootAttributesFromCreated(names: readonly string[], attributes: readonly unknown[]): Ifc5RootAttributes {
   const pick = (attrName: string): string | undefined => {
     const idx = names.indexOf(attrName);
-    return idx < 0 ? undefined : (createdText(attributes[idx]) || undefined);
+    return idx < 0 ? undefined : (positionalEditString(attributes[idx]) || undefined);
   };
   return {
     description: pick('Description'),
@@ -101,14 +101,17 @@ function latestRootEdit(view: MutablePropertyView, id: number, name: string, typ
 function rootAttributesFromRecord(
   names: readonly string[], attributes: readonly unknown[], id: number, view?: MutablePropertyView,
 ): Ifc5RootAttributes {
+  const positional = view?.getPositionalMutationsForEntity(id);
   const pick = (attrName: string): string | undefined => {
     const idx = names.indexOf(attrName);
     if (idx < 0) return undefined;
+    // The metadata reader unwraps literal markers. Inspect the edit first
+    // so stepString('*') remains distinct from a derived slot.
+    if (positional?.has(idx)) return positionalEditString(positional.get(idx)) || undefined;
     const value = attributes[idx];
     if (typeof value !== 'string') return undefined;
     // STEP '' is present text. Only an empty session value requests a clear.
     if (value === '' && view && (view.getNewEntity(id)
-      || view.getPositionalMutationsForEntity(id)?.has(idx)
       || view.getAttributeMutationsForEntity(id).some(edit => edit.name === attrName))) return undefined;
     return value;
   };
@@ -129,8 +132,8 @@ function applyRootMutations(
 ): Ifc5RootAttributes {
   const values = { ...base };
   const slots = schemaSlots(type, schemaVersion);
-  const set = (name: string, value: unknown, decodeQuoted: boolean): void => {
-    const val = (decodeQuoted ? positionalEditString(value) : namedEditString(value)) || undefined;
+  const set = (name: string, value: unknown, byPosition: boolean): void => {
+    const val = (byPosition ? positionalEditString(value) : namedEditString(value)) || undefined;
     if (name === 'Description') values.description = val;
     else if (name === 'ObjectType') values.objectType = val;
     else if (name === 'Tag') values.tag = val;
@@ -242,11 +245,13 @@ export function createIfc5RootAttributeReader(
 
   const effective = (id: number, type: string): Ifc5RootAttributes => {
     if (!activeView) return source(id);
-    if (isStepSource && metadataView) {
+    // Unmodified creation slots still carry token provenance here. Preserve
+    // the metadata reader's name-based re-layout on a retype.
+    const created = activeView.readNewEntity ? activeView.readNewEntity(id) : activeView.getNewEntity?.(id);
+    if (isStepSource && metadataView && (!created || activeView.getEntityTypeMutation(id))) {
       const record = effectiveMetadataRecord(store, id, metadataView);
       if (record && record.names.length > 0) return rootAttributesFromRecord(record.names, record.attributes, id, activeView);
     }
-    const created = activeView.readNewEntity?.(id) ?? activeView.getNewEntity?.(id);
     if (created) {
       const record = createdRawRecord(created, activeView, id, store.schemaVersion);
       const names = record.names.length > 0 ? record.names : schemaSlots(record.type, store.schemaVersion);

@@ -51,11 +51,13 @@ import { pickPredefinedType, resolveEntityPredefinedType } from './entity-predef
 import { readMeasureSubject } from './read-measure-subject.js';
 import { cachedGet, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 import { assignedGroupNames } from './filter-group-rule.js';
+import { liveFilterFields } from './filter-root-edits.js';
+import { attributesFor } from './filter-evaluate-mutations.js';
 import { readModelFact } from './filter-model-fact.js';
 
 /** What `readSubject` needs about the element it reads. Validation passes no
  *  `mutationView` and reads the model as loaded; search and applicability
- *  pass the live view for properties, quantities, classifications and
+ *  pass the live view for attributes, properties, quantities, classifications and
  *  material assignments. */
 export interface ReadSubjectContext {
   store: IfcDataStore;
@@ -146,7 +148,9 @@ export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, 
   switch (subject.kind) {
     case 'attribute': {
       const wanted = subject.name.toLowerCase();
-      const attrs = cachedGet(sc?.attrs, expressId, () => extractAllEntityAttributes(store, expressId));
+      const attrs = ctx.mutationView
+        ? attributesFor(store, expressId, ctx.mutationView)
+        : cachedGet(sc?.attrs, expressId, () => extractAllEntityAttributes(store, expressId));
       const found = attrs.find((a) => a.name.toLowerCase() === wanted);
       return fromStrings([found === undefined ? undefined : stringifyValue(found.value)]);
     }
@@ -181,7 +185,9 @@ export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, 
       return fromStrings([...names]);
     }
     case 'name':
-      return fromStrings([store.entities.getNameOrUndefined(expressId)]);
+      return fromStrings([ctx.mutationView
+        ? liveFilterFields(store, ctx.mutationView, expressId).name
+        : store.entities.getNameOrUndefined(expressId)]);
     case 'type':
       return fromStrings([relatingTypeName(store, expressId)]);
     case 'ifcType':
@@ -193,7 +199,9 @@ export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, 
       return fromStrings([pickPredefinedType(attrs)]);
     }
     case 'globalId':
-      return fromStrings([store.entities.getGlobalId(expressId)]);
+      return fromStrings([ctx.mutationView
+        ? liveFilterFields(store, ctx.mutationView, expressId).globalId
+        : store.entities.getGlobalId(expressId)]);
     case 'storey': {
       const name = defaultStoreyName(store, expressId);
       return fromStrings([name.length > 0 ? name : undefined]);

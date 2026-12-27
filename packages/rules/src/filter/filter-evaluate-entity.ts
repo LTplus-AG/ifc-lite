@@ -25,7 +25,8 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { combineRuleResults, type Combinator, type FilterRule } from './filter-rules.js';
 import { setOpMatches, globalIdOpMatches, stringOpMatches, matchStringAnyNone, numericOpMatches } from './filter-ops.js';
 import { orderRulesByCost } from './filter-iteration-source.js';
-import { effectiveFilterFields, type EffectiveFilterFields } from './effective-filter-fields.js';
+import type { EffectiveFilterFields } from './effective-filter-fields.js';
+import { liveFilterFields } from './filter-root-edits.js';
 import { modelScopedRuleMatches, isModelScopedRule, type ModelScope } from './filter-evaluate-model-tag.js';
 
 import {
@@ -144,7 +145,7 @@ export function evaluateOneEntity(
   combinator: Combinator,
 ): EffectiveFilterFields | null {
   if (ctx.mutationView?.isDeleted(expressId)) return null;
-  const fields = effectiveFilterFields(ctx.store, ctx.mutationView, expressId);
+  const fields = liveFilterFields(ctx.store, ctx.mutationView, expressId);
   // Lazy pset/qto reads — only invoked when an ordered rule for that
   // family actually needs the data. Cheap-first ordering means cheap
   // rules check first; AND short-circuit on a cheap miss skips the

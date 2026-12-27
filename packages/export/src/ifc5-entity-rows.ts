@@ -16,12 +16,6 @@ function literalString(value: unknown): string | undefined {
     ? value.literal : undefined;
 }
 
-function text(value: unknown): string {
-  if (typeof value !== 'string' || value === '$') return '';
-  return value.startsWith("'") && value.endsWith("'")
-    ? value.slice(1, -1).replaceAll("''", "'") : value;
-}
-
 /** Decode a raw named-attribute edit value: `'$'` is the STEP unset sentinel, matching `namedMetadataValue`. */
 export function namedEditString(value: unknown): string {
   const literal = literalString(value);
@@ -29,17 +23,15 @@ export function namedEditString(value: unknown): string {
   return typeof value === 'string' && value !== '$' ? value : '';
 }
 
-/** Created-entity text: `{literal}` keeps its string, including `'$'`; a raw `'$'` token stays unset. */
-export function createdText(value: unknown): string {
-  const literal = literalString(value);
-  if (literal !== undefined) return literal;
-  return typeof value === 'string' && value !== '$' ? value : '';
-}
-
-/** Positional edit: honour `{literal}`, otherwise decode STEP-quoted tokens. */
+// Creation payloads and positional writes are inputs to serializeSlotValue,
+// not pre-quoted STEP. Apostrophes are data. Only literal markers turn bare
+// reference, enum, derived and unset tokens into text.
 export function positionalEditString(value: unknown): string {
   const literal = literalString(value);
-  return literal !== undefined ? literal : text(value);
+  if (literal !== undefined) return literal;
+  if (typeof value !== 'string') return '';
+  const token = value.trim();
+  return token === '$' || token === '*' || /^#\d+$/.test(token) || /^\.[A-Z0-9_]+\.$/i.test(token) ? '' : value;
 }
 
 export function schemaSlots(type: string, schemaVersion: string | undefined): readonly string[] {
@@ -55,7 +47,8 @@ export function createdRawRecord(
   id: number,
   schemaVersion: string | undefined,
 ): { type: string; names: readonly string[]; attributes: unknown[] } {
-  const type = view.getTypeMutations?.().get(id)?.newType ?? created.type;
+  const retype = view.getEntityTypeMutation ? view.getEntityTypeMutation(id) : view.getTypeMutations?.().get(id);
+  const type = retype?.newType ?? created.type;
   const names = schemaSlots(type, schemaVersion);
   const sourceNames = schemaSlots(created.type, schemaVersion);
   const attributes = type.toUpperCase() !== created.type.toUpperCase() && sourceNames.length > 0
@@ -63,34 +56,41 @@ export function createdRawRecord(
     : [...created.attributes];
   for (const { name, value } of view.getAttributeMutationsForEntity?.(id) ?? []) {
     const index = names.indexOf(name);
-    if (index >= 0) attributes[index] = value;
+    // Named STRING edits are quoted on save, except for the clear sentinel.
+    if (index >= 0) attributes[index] = value === '$' ? null : { literal: value };
   }
   for (const [index, value] of view.getPositionalMutationsForEntity?.(id) ?? []) attributes[index] = value;
   return { type, names, attributes };
 }
 
 function createdFields(names: readonly string[], attributes: readonly unknown[]): Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'> {
-  const field = (name: string): string => createdText(attributes[names.indexOf(name)]);
+  const field = (name: string): string => positionalEditString(attributes[names.indexOf(name)]);
   return { globalId: field('GlobalId'), name: field('Name'), description: field('Description') };
 }
 
 function editedFields(
   id: number,
   type: string,
+  schemaVersion: string,
   fields: Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'>,
   view: MutablePropertyView | null,
 ): typeof fields {
   if (!view) return fields;
+  const edits = view.getAttributeMutationsForEntity(id);
+  const positional = view.getPositionalMutationsForEntity(id);
+  if (!edits.length && !positional?.size) return fields;
   const values = { ...fields };
-  const slots = getAttributeNamesAcrossSchemas(type);
-  const set = (name: string, value: unknown, decodeQuoted: boolean): void => {
-    const val = decodeQuoted ? positionalEditString(value) : namedEditString(value);
+  const set = (name: string, value: unknown, byPosition: boolean): void => {
+    const val = byPosition ? positionalEditString(value) : namedEditString(value);
     if (name === 'GlobalId') values.globalId = val;
     if (name === 'Name') values.name = val;
     if (name === 'Description') values.description = val;
   };
-  for (const { name, value } of view.getAttributeMutationsForEntity(id)) set(name, value, false);
-  for (const [slot, value] of view.getPositionalMutationsForEntity(id) ?? []) set(slots[slot] ?? '', value, true);
+  for (const { name, value } of edits) set(name, value, false);
+  if (positional?.size) {
+    const slots = view.getAttributeSlotNames?.(id) ?? schemaSlots(type, schemaVersion);
+    for (const [slot, value] of positional) set(slots[slot] ?? '', value, true);
+  }
   return values;
 }
 
@@ -128,7 +128,7 @@ export function ifc5EntityRows(store: IfcDataStore, mutationView: MutablePropert
   for (const entity of iterateEffectiveEntities({ entityIndex: { byType: new Map(), byId } }, view, undefined, sourceIds)) {
     const row = sourceRows.get(entity.expressId);
     if (row !== undefined) {
-      const fields = editedFields(entity.expressId, entity.type, {
+      const fields = editedFields(entity.expressId, entity.type, store.schemaVersion, {
         globalId: strings.get(entities.globalId[row]) || '',
         name: strings.get(entities.name[row]) || '',
         description: strings.get(entities.description[row]) || '',

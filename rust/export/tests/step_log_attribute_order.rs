@@ -141,14 +141,32 @@ fn issue_15337_refused_scalar_keeps_the_other_spelling_and_warns_once() {
 #50=IFCEXTRUDEDAREASOLID(#1,$,#2,1.);\nENDSEC;\nEND-ISO-10303-21;\n";
     let named = |v: &str| serde_json::json!({"type":"UPDATE_ATTRIBUTE","entityId":50,"attributeName":"Depth","newValue":v});
     let slot = |v: Value| serde_json::json!({"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":50,"attributeName":"@3","newValue":v});
-    for edits in [
-        [slot(Value::from(2)), named("bad")],
-        [named("2"), slot(Value::from("bad"))],
-    ] {
+    let check = |edits: &[Value], expected: &str, refused: Option<&str>| {
         let log = MutationLog::from_json(&serde_json::json!({"mutations":edits}).to_string()).unwrap();
         let (out, stats) = export_step_with_log(file, &StepOptions::default(), &log).unwrap();
-        assert!(out.contains("#50=IFCEXTRUDEDAREASOLID(#1,$,#2,2.);"), "{out}");
-        assert_eq!(stats.warnings.iter().filter(|s| s.contains("Depth not written")).count(), 1);
+        let row = format!("#50=IFCEXTRUDEDAREASOLID(#1,$,#2,{expected});");
+        assert!(out.contains(&row), "{edits:?}: {out}");
+        let warnings: Vec<_> = stats.warnings.iter().filter(|s| s.contains("Depth not written")).collect();
+        assert_eq!(warnings.len(), usize::from(refused.is_some()), "{edits:?}: {warnings:?}");
+        if let Some(text) = refused {
+            assert!(warnings[0].contains(text), "{edits:?}: {warnings:?}");
+        }
+    };
+    for [first, second, third] in [
+        [slot(Value::from(2)), named("bad"), slot(Value::from("bad2"))],
+        [named("2"), slot(Value::from("bad")), named("bad2")],
+        [slot(Value::from(2)), slot(Value::from("bad")), named("bad2")],
+        [named("2"), named("bad"), slot(Value::from("bad2"))],
+    ] {
+        let mut edits = vec![first, second];
+        check(&edits, "2.", Some("bad"));
+        edits.push(third);
+        check(&edits, "2.", Some("bad2"));
+        for replacement in [named("3"), slot(Value::from(3))] {
+            edits.push(replacement);
+            check(&edits, "3.", None);
+            edits.pop();
+        }
     }
 }
 

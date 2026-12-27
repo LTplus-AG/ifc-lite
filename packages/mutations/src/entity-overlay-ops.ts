@@ -89,12 +89,8 @@ export function writePositionalAttributeOverlay(
   const timestamp = Date.now();
   // Each caller gets its own snapshots so the returned mutation and the journal entry never alias.
   const record = (): Mutation => ({
-    id,
-    type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-    timestamp,
-    modelId: ctx.modelId,
-    entityId,
-    attributeName: `@${index}`,
+    id, type: 'UPDATE_POSITIONAL_ATTRIBUTE', timestamp,
+    modelId: ctx.modelId, entityId, attributeName: `@${index}`,
     oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
     ...(wasCleared ? { oldValueCleared: true as const } : {}),

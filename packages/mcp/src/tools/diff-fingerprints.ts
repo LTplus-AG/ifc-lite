@@ -332,7 +332,11 @@ function buildDataInput(
     : extractPropertiesOnDemand(store, expressId)
   ).map((set) => ({
     name: set.name,
-    properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units, property, overlay ? undefined : store) })),
+    properties: set.properties.map((property) => ({
+      name: property.name,
+      // Pending edits are model-wide. Untouched properties still carry their source IDs.
+      value: scaledPropertyValue(property.value, property.dataType, units, property, store),
+    })),
   }));
 
   const quantitySets = (overlay

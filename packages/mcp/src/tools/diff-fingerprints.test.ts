@@ -264,6 +264,37 @@ describe('buildModelFingerprints on an IFC2X3 file', () => {
     expect(fingerprints.some(fingerprint => fingerprint.ref === 71)).toBe(true);
   });
 
+  it('keeps a custom unit on one wall when only another wall has a pending edit (#15499)', async () => {
+    const content = model(guid('WALA'), guid('WALB')).replace('#80=', `
+#32= IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#33= IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#31);
+#34= IFCCONVERSIONBASEDUNIT(#32,.LENGTHUNIT.,'cubit',#33);
+#81= IFCPROPERTYSET('${guid('PSTA')}',$,'Pset_X',$,(#82));
+#82= IFCPROPERTYSINGLEVALUE('Size',$,IFCREAL(4.),#34);
+#83= IFCRELDEFINESBYPROPERTIES('${guid('RELA')}',$,$,$,(#70),#81);
+#84= IFCPROPERTYSET('${guid('PSTB')}',$,'Pset_X',$,(#85));
+#85= IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('old'),$);
+#86= IFCRELDEFINESBYPROPERTIES('${guid('RELB')}',$,$,$,(#71),#84);
+#80=`);
+    await load('cubit-base', content);
+    await load('cubit-head', content);
+    const edit = mutationTools.find(tool => tool.name === 'entity_set_property');
+    if (!edit) throw new Error('entity_set_property not registered');
+    const result = await edit.handler({
+      model_id: 'cubit-head', express_id: 71, pset: 'Pset_X', name: 'Note', value: 'new',
+    }, ctx);
+    expect(result.isError).toBeUndefined();
+
+    const out = await diff({ a: 'cubit-base', b: 'cubit-head', by_content: true });
+    expect(out.contentDiff).toMatchObject({
+      pendingMutationsBySide: { base: 0, head: 1 },
+      counts: { added: 0, modified: 1, deleted: 0 },
+    });
+    await load('cubit-saved', content.replace("IFCTEXT('old')", "IFCTEXT('new')"));
+    const saved = await diff({ a: 'cubit-saved', b: 'cubit-head', by_content: true });
+    expect(saved.contentDiff?.counts).toMatchObject({ modified: 0 });
+  });
+
   it('reports a created Tag collision through model_diff (#5249)', async () => {
     await load('walls-created-tag', model(guid('OLDA'), guid('OLDB')));
     const create = mutationTools.find(tool => tool.name === 'entity_create');

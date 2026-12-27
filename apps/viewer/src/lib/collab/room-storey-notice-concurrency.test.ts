@@ -903,3 +903,35 @@ test('#14789 read-side cap bounds adversarial author floods without stalling or 
     attacker.destroy();
   }
 });
+
+test('#14789 compaction keeps the newest correction after a nonadjacent lossless fold', () => {
+  const seed = createCollabDoc();
+  const map = seed.getMap<unknown>('ifclite::storeyMoveNotices');
+  // Sequences 1 and 34 differ only in what author 1 knows of itself.
+  // All intervening buckets have distinct clocks for an unrelated peer.
+  const middle = Array.from({ length: 32 }, (_, i) => ({
+    s: i + 2, t: { '2': i + 1 }, w: { '3': 3, '4': i + 1 },
+  }));
+  map.set('\0overflow\n1', { s: 32, n: 1, b: [
+    { s: 1, t: { '1': 1 }, w: { '3': 5 } }, ...middle.slice(0, 31),
+  ] });
+  map.set('\0overflow\n2', { s: 34, n: 1, b: [
+    middle[31], { s: 34, t: { '2': 33 }, w: { '1': 1, '3': 5 }, children: [WALL] },
+  ] });
+  const peer = editor({ maxNotes: 1, initialUpdate: roomYjs.encodeStateAsUpdate(seed) });
+  try {
+    // Trigger compaction with a fresh, unrelated batch.
+    peer.move(LOWER, UPPER, ['/m0/new-a', '/m0/new-b']);
+    const notes = peer.doc.getMap<{ b: Array<{ s: number; w: Record<string, number>; children?: string[] }> }>(
+      'ifclite::storeyMoveNotices',
+    );
+    const buckets = notes.get(`\0overflow\n${peer.doc.clientID}`)?.b;
+    assert.equal(buckets?.length, 32);
+    const correction = buckets?.find(bucket => bucket.children?.includes(WALL));
+    assert.equal(correction?.s, 34);
+    assert.equal(correction?.w['3'], 5, 'a local move at clock 4 is still covered');
+  } finally {
+    peer.dispose();
+    seed.destroy();
+  }
+});

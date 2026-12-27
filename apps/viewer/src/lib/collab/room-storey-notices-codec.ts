@@ -293,7 +293,9 @@ export function compactBuckets(buckets: readonly TrimBucket[]): TrimBucket[] {
       }
     }
   }
-  // If still above cap, fold only the two oldest buckets so newer watermarks stay intact.
+  // A nonadjacent fold keeps the earlier slot but takes the later sequence.
+  // Restore age order before folding the oldest pair by position.
+  if (list.length > MAX_BUCKETS) list.sort((a, b) => a.s - b.s);
   while (list.length > MAX_BUCKETS) {
     const folded = foldBuckets(list[0], list[1]);
     list.splice(0, 2, folded);

@@ -80,11 +80,27 @@ export function enumAt(record: UnitRecord | undefined, index: number): string | 
 export const namedLengthFactor = (name: unknown): number | undefined =>
   typeof name === 'string' ? CONVERSION_BASED_UNIT_FACTORS[name.toUpperCase()] : undefined;
 
-/** The bare or typed (`IFCLENGTHMEASURE(0.3048)`) ValueComponent of a measure, or 0 when it is not a positive finite number. */
-function conversionValue(measure: UnitRecord | undefined): number {
-  let value = measure?.attributes[0];
+/** Require a complete numeric token. A reference, quoted number or missing value cannot establish a zero offset. */
+function numericValue(record: UnitRecord | undefined, index: number): number | undefined {
+  let value = record?.attributes[index];
   while (isDecodedTyped(value)) value = value[1];
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 && measure?.isNum(0) ? value : 0;
+  return typeof value === 'number' && Number.isFinite(value) && record?.isNum(index) ? value : undefined;
+}
+
+function conversionValue(measure: UnitRecord | undefined): number {
+  const value = numericValue(measure, 0);
+  return value !== undefined && value > 0 ? value : 0;
+}
+
+/** Classify before consulting even a familiar name. Only a ratio can scale geometry (#15457). */
+export function lengthConversion(unit: UnitRecord): 'ratio' | 'unsupported' | undefined {
+  if (enumAt(unit, 1) !== 'LENGTHUNIT') return undefined;
+  switch (unit.type) {
+    case 'IFCCONVERSIONBASEDUNIT': return 'ratio';
+    case 'IFCCONVERSIONBASEDUNITWITHOFFSET': return numericValue(unit, 4) === 0 ? 'ratio' : 'unsupported';
+    case 'IFCCONTEXTDEPENDENTUNIT': return 'unsupported';
+    default: return undefined;
+  }
 }
 
 /**
@@ -99,12 +115,18 @@ function componentScale(
   const isLength = unitType === 'LENGTHUNIT';
   const id = referenceAt(measure, 1);
   const unit = read(id);
-  const sameType = enumAt(unit, 1) === unitType;
   if (id !== undefined && unit?.type === 'IFCSIUNIT') {
     // An angle in a prefixed SI unit of another kind keeps its value.
-    return isLength || sameType ? siPrefixScale(enumAt(unit, 2), prefix => onUnknownPrefix(prefix, id)) : undefined;
+    return isLength || enumAt(unit, 1) === unitType
+      ? siPrefixScale(enumAt(unit, 2), prefix => onUnknownPrefix(prefix, id)) : undefined;
   }
-  if (unit?.type !== 'IFCCONVERSIONBASEDUNIT' || depth >= MAX_COMPONENT_DEPTH || !sameType) return undefined;
+  if (!unit) return undefined;
+  if (isLength) {
+    const kind = lengthConversion(unit);
+    if (kind === 'unsupported') return 0;
+    if (kind !== 'ratio') return undefined;
+  } else if (unit.type !== 'IFCCONVERSIONBASEDUNIT' || enumAt(unit, 1) !== unitType) return undefined;
+  if (depth >= MAX_COMPONENT_DEPTH) return undefined;
   const known = isLength ? namedLengthFactor(unit.attributes[2]) : undefined;
   if (known !== undefined) return known;
   const own = read(referenceAt(unit, 3));

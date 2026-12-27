@@ -15,7 +15,7 @@ import type { IfcSourceBytes } from './source-bytes.js';
 import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 import { extractProjectUnits } from './project-units.js';
 import { declaredLengthUnitScale } from './declared-length-unit.js';
-import { conversionFactorScale, enumAt, namedLengthFactor, referenceAt, unitRecordReader } from './conversion-factor-scale.js';
+import { conversionFactorScale, enumAt, lengthConversion, namedLengthFactor, referenceAt, unitRecordReader } from './conversion-factor-scale.js';
 import { declared, defaulted, unknownPrefixReason, unknownUnitMessage, unusableFactor, withoutPrefix, type ResolvedLengthUnit } from './length-unit-source.js';
 
 export { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
@@ -253,17 +253,20 @@ function resolveLengthUnitForProjectId(
       return unknownPrefix === undefined ? declared(scale) : defaulted(unknownPrefixReason(unknownPrefix));
     }
 
-    // Handle IFCCONVERSIONBASEDUNIT (imperial units)
-    if (unitType === 'IFCCONVERSIONBASEDUNIT') {
-      // IFCCONVERSIONBASEDUNIT: [0] Dimensions, [1] UnitType, [2] Name, [3] ConversionFactor
-      if (enumAt(unitEntity, 1) !== 'LENGTHUNIT') continue;
-
+    const conversion = lengthConversion(unitEntity);
+    if (conversion === 'unsupported') {
+      return { ...unusableFactor(), reason: `${unitType} #${unitRef} has no usable length ratio` };
+    }
+    if (conversion === 'ratio') {
       const known = namedLengthFactor(unitEntity.attributes[2]);
       if (known !== undefined) return declared(known);
 
       // Else its ConversionFactor (IFCMEASUREWITHUNIT: [0] ValueComponent, [1] UnitComponent)
       const factor = referenceAt(unitEntity, 3);
-      if (factor === undefined) continue;
+      if (factor === undefined) {
+        if (unitType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') return unusableFactor();
+        continue;
+      }
       const scale = conversionFactorScale(read, factor, 'LENGTHUNIT', onUnknownPrefix);
       // Parity with Rust, whose geometry refuses to mesh against an unusable factor: the unit is unknown.
       if (scale === undefined) return unusableFactor();

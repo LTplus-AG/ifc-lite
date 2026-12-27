@@ -3,10 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import {
-  getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3,
+  resolveSchemaEntityAttributeNames,
   IFC_ENTITY_NAMES, IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum,
 } from '@ifc-lite/data';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import type { IfcxExportData } from './writer.js';
 
 export interface WriterEntity {
@@ -17,38 +17,40 @@ export interface WriterEntity {
   description: string;
 }
 
-// Built on first use (the tables decode on first use too).
-let attributesByType: Map<string, readonly string[]> | undefined;
-function getAttributesByType(): Map<string, readonly string[]> {
-  if (attributesByType === undefined) {
-    const map = new Map<string, readonly string[]>();
-    for (const schema of [getEntitiesIfc4Express(), getEntitiesIfc4x3(), getEntitiesIfc2x3()]) {
-      for (const entity of schema) {
-        if (!map.has(entity.name.toUpperCase())) {
-          map.set(entity.name.toUpperCase(), entity.attributes);
-        }
-      }
-    }
-    attributesByType = map;
-  }
-  return attributesByType;
-}
-
-function textValue(value: unknown): string {
+// Creation payloads and positional edits use STEP tokens. A literal marker
+// forces text even for a token, and apostrophes in input text are data.
+function slotText(value: unknown): string {
   if (value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string') return value.literal;
-  if (typeof value !== 'string' || value === '$') return '';
-  return value.startsWith("'") && value.endsWith("'")
-    ? value.slice(1, -1).replaceAll("''", "'")
-    : value;
+  if (typeof value !== 'string') return '';
+  const token = value.trim();
+  if (token === '$' || token === '*' || /^#\d+$/.test(token) || /^\.[A-Z0-9_]+\.$/i.test(token)) return '';
+  return value;
 }
 
-function createdText(
+function applyAttributes(
+  row: WriterEntity,
   type: string,
-  attributes: readonly unknown[] | undefined,
-  name: 'GlobalId' | 'Name' | 'Description',
-): string {
-  const slot = getAttributesByType().get(type)?.indexOf(name) ?? -1;
-  return slot < 0 ? '' : textValue(attributes?.[slot]);
+  view: MutablePropertyView,
+  created: NewEntity | null | undefined,
+): void {
+  const id = row.expressId;
+  // StoreEditor binds the model's schema to the view. Older unbound views
+  // have no model layout, so keep the writer's IFC4-first default for them.
+  const slots = view.getAttributeSlotNames?.(id) ?? resolveSchemaEntityAttributeNames(type, 'IFC4');
+  const named = view.getAttributeMutationsForEntity?.(id);
+  const positional = view.getPositionalMutationsForEntity?.(id);
+  const read = (field: 'GlobalId' | 'Name' | 'Description', original: string): string => {
+    const slot = slots?.indexOf(field) ?? -1;
+    if (slot >= 0 && positional?.has(slot)) return slotText(positional.get(slot));
+    // For named STRING edits only a bare dollar clears the value.
+    const edit = named?.find(change => change.name === field);
+    if (edit && (!slots || slot >= 0)) return edit.value === '$' ? '' : edit.value;
+    if (!created) return original;
+    return slot < 0 ? '' : slotText(created.attributes[slot]);
+  };
+  row.globalId = read('GlobalId', row.globalId);
+  row.name = read('Name', row.name);
+  row.description = read('Description', row.description);
 }
 
 /** One IFCX writer domain: source rows plus the live overlay's creates, minus tombstones. */
@@ -82,6 +84,9 @@ export function writerEntities(data: IfcxExportData, applyMutations: boolean): W
     byId.set(id, { type: type ?? 'IFCUNCLASSIFIED' });
   }
 
+  // Avoid looking up layouts or allocating mutation lists for untouched rows.
+  const editedIds = view?.getAttributeOverrideEntityIds?.();
+  const edited = editedIds && new Set(editedIds);
   const result: WriterEntity[] = [];
   for (const entity of iterateEffectiveEntities({ entityIndex: { byType: new Map(), byId } }, view, undefined, sourceIds)) {
     const row = sourceRows.get(entity.expressId);
@@ -92,13 +97,17 @@ export function writerEntities(data: IfcxExportData, applyMutations: boolean): W
         ?? created?.type
         ?? (row !== undefined ? sourceClasses.get(entity.expressId) : undefined)
         ?? entity.type;
-    const globalId = row !== undefined ? strings?.get(entities.globalId[row]) ?? ''
-      : createdText(entity.type, created?.attributes, 'GlobalId');
-    const name = row !== undefined ? strings?.get(entities.name[row]) ?? ''
-      : createdText(entity.type, created?.attributes, 'Name');
-    const description = row !== undefined ? strings?.get(entities.description[row]) ?? ''
-      : createdText(entity.type, created?.attributes, 'Description');
-    result.push({ expressId: entity.expressId, typeName, globalId, name, description });
+    const output: WriterEntity = {
+      expressId: entity.expressId,
+      typeName,
+      globalId: row === undefined ? '' : strings?.get(entities.globalId[row]) ?? '',
+      name: row === undefined ? '' : strings?.get(entities.name[row]) ?? '',
+      description: row === undefined ? '' : strings?.get(entities.description[row]) ?? '',
+    };
+    if (view && (created || !edited || edited.has(entity.expressId))) {
+      applyAttributes(output, entity.type, view, created);
+    }
+    result.push(output);
   }
   return result;
 }

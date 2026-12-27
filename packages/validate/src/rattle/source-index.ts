@@ -12,7 +12,8 @@ import type { RecordRow, SourceSpan } from './protocol.js';
 import { RattleExecutionError } from './run.js';
 
 /** The verified program that decided a finding. */
-export type RattleCheck = 'integrity' | 'field-ledger' | 'shape-wr11' | 'inverse' | 'unique' | 'single-project' | 'placement';
+export type RattleCheck = 'integrity' | 'field-ledger' | 'shape-wr11' | 'inverse' | 'unique' | 'single-project' | 'placement'
+  | 'entity-where' | 'attribute-type';
 
 export interface RattleFinding extends ValidationFinding {
   check: RattleCheck;

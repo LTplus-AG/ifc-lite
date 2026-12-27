@@ -1472,10 +1472,14 @@ With `--verified`, `validate` runs the formally verified Rattle programs on the 
 | STEP syntax, instance ids and references | yes | yes |
 | Attribute count, abstract entities, mandatory and derived attributes, sign rules, `GlobalId` form | yes | with `--rattle-schema IFC2X3_TC1.exp` |
 | `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules | yes | no |
+| Entity `WHERE` rules with a compiled program (457 of 652 in IFC4, 547 of 752 in IFC4X3) | with `ifc-where` and its bundle | no |
+| Attribute types: reference targets, scalars, enumerations, `SELECT` values, aggregates | with `ifc-type` and its bundle | no |
 | `IfcSingleProjectInstance` | yes | yes |
 | `IfcLocalPlacement` chains, composed exactly | yes | yes |
 
 The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
+
+The bundles (`ifc4.wherebin`, `ifc4.where.json`, `ifc4.typebin` and their `ifc4x3` counterparts) belong in the same directory as the programs. If one is missing, the other checks still run and `attestation.checks` marks `entity-where` or `attribute-type` as `not-installed`. That does not change the exit code, so check it before relying on a valid result.
 
 Exit codes:
 

@@ -21,6 +21,7 @@ const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.u
 const CORPUS = path('../../../validate/parity/corpus/');
 const VALID = join(CORPUS, 'base-ifc4.ifc');
 const BROKEN = join(CORPUS, 'broken/wall-missing-globalid.ifc');
+const AC20 = path('../../../../apps/viewer/public/_fixtures/AC20-FZK-Haus.ifc');
 const IFC2X3 = path('../../../georef-check/fixtures/clean-ifc2x3-epset.ifc');
 const IFC2X3_EXP = path('../../../codegen/schemas/IFC2X3_TC1.exp');
 
@@ -29,7 +30,7 @@ interface Output {
   schema: string | null;
   issues: Array<{ rule: string; severity: string; source?: string; entityId?: number; attribute?: string; span?: { start: number; end: number } }>;
   express?: { status: string };
-  verified?: { status: string; valid: boolean; error?: string; fallback?: string; attestation?: RattleAttestation; findings: unknown[] };
+  verified?: { status: string; valid: boolean; error?: string; fallback?: string; attestation?: RattleAttestation; findings: Array<{ rule: string }> };
 }
 
 async function run(args: string[], deps?: Parameters<typeof validateCommand>[1]) {
@@ -48,7 +49,44 @@ async function run(args: string[], deps?: Parameters<typeof validateCommand>[1])
 
 afterEach(() => { process.exitCode = 0; });
 
-describe.skipIf(!locateRattleBinaries().available)('validate --verified with the verified programs', () => {
+const { available, binaries, bundles } = locateRattleBinaries();
+
+describe.skipIf(!binaries['ifc-where'] || !binaries['ifc-type'] || Object.keys(bundles).length < 6)('validate --verified with the rule bundles', () => {
+  it('reports all 170 AC20 failures and what it evaluated', async () => {
+    const result = await run([AC20, '--verified', '--json']);
+    expect(result.exitCode, result.stderr).toBe(1);
+    const { verified, issues } = result.json();
+    const count = (rule: string) => verified!.findings.filter(f => f.rule === rule).length;
+    expect(verified!.findings).toHaveLength(170);
+    expect({
+      required: count('not-optional'), ratio: count('IfcPositiveRatioMeasure.WR1'), wr11: count('IfcShapeModel.WR11'), wr22: count('IfcQuantityLength.WR22'),
+      boundary: count('IfcRelSpaceBoundary.CorrectPhysOrVirt'), typeName: count('IfcTypeObject.NameRequired'), change: count('IfcOwnerHistory.CorrectChangeAction'),
+    }).toEqual({ required: 5, ratio: 8, wr11: 140, wr22: 9, boundary: 5, typeName: 2, change: 1 });
+    expect(verified!.attestation).toMatchObject({ whereRulesCompiled: 457, whereApplications: 20751, whereFailures: 157, typeSlotsChecked: 90166, typeFailures: 0 });
+    expect(issues.filter(i => i.source === 'rattle')).toHaveLength(51);
+  }, 60_000);
+
+  it.each([
+    ['wall-userdefined-without-objecttype', 'IfcWall.CorrectPredefinedType', undefined],
+    ['wall-typed-by-slab-type', 'IfcWall.CorrectTypeAssigned', undefined],
+    ['wall-placement-wrong-entity', 'invalid-type', 'IfcWall.ObjectPlacement'],
+    ['select-untyped-value', 'invalid-type', 'IfcPropertySingleValue.NominalValue'],
+  ])('exits 1 for %s', async (file, rule, attribute) => {
+    const result = await run([join(CORPUS, `broken/${file}.ifc`), '--verified', '--json']);
+    expect(result.exitCode).toBe(1);
+    const issue = result.json().issues.find(i => i.source === 'rattle');
+    expect(issue).toMatchObject({ severity: 'error', rule });
+    expect(issue?.attribute).toBe(attribute);
+  }, 60_000);
+
+  it('states the rule and type totals in the text report', async () => {
+    const { stdout } = await run([VALID, '--verified']);
+    expect(stdout).toMatch(/WHERE rules: \d+ applications of 457 compiled rules, 0 failures/);
+    expect(stdout).toMatch(/Attribute types: \d+ values, 0 failures/);
+  }, 60_000);
+});
+
+describe.skipIf(!available)('validate --verified with the verified programs', () => {
   it('exits 0 with an attestation for a valid file', async () => {
     const result = await run([VALID, '--verified', '--json']);
     expect(result.exitCode, result.stderr).toBe(0);

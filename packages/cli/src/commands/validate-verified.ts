@@ -117,6 +117,12 @@ export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
   process.stdout.write(`  Verified: ${verified.status} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
   process.stdout.write(`  SHA-256: ${attestation.sourceSha256}\n`);
   process.stdout.write(`  Placements: ${placements.total} (${placements.rational} rational, ${placements.irrational} irrational, ${placements.errors} errors)\n`);
+  const { checks } = attestation;
+  process.stdout.write(`  WHERE rules: ${checks['entity-where'] === 'complete'
+    ? `${attestation.whereApplications} applications of ${attestation.whereRulesCompiled} compiled rules, ${attestation.whereFailures} failures, ${attestation.whereUnknown} unknown`
+    : checks['entity-where']}\n`);
+  process.stdout.write(`  Attribute types: ${checks['attribute-type'] === 'complete'
+    ? `${attestation.typeSlotsChecked} values, ${attestation.typeFailures} failures` : checks['attribute-type']}\n`);
   if (verified.schemaNote) process.stdout.write(`  Note: ${verified.schemaNote}\n`);
   process.stdout.write(`  Not covered: ${attestation.notCovered.join('; ')}\n`);
 }

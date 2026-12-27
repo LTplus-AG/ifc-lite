@@ -82,6 +82,8 @@ function coverage(run: RattleRun): (finding: ValidationFinding) => boolean {
     if (finding.category === 'unique_rule') return checks.unique === 'complete';
     if (rule === 'inverse-cardinality') return checks.inverse === 'complete';
     if (rule === 'IfcShapeModel.WR11') return checks['shape-wr11'] === 'complete';
+    if (rule === 'invalid-type') return checks['attribute-type'] === 'complete';
+    if (run.where?.rules.has(rule)) return !run.where.unknown.has(`${rule}|${instance}`);
     if (rule === 'IfcSingleProjectInstance.WR1') return checks['single-project'] === 'complete';
     if (LEDGER_RULES.has(rule)) return checks['field-ledger'] === 'complete';
     const row = index.rows.length && instance >= 0 ? index.record(instance) : undefined;

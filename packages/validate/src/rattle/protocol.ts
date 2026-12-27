@@ -39,6 +39,20 @@ export interface LedgerRow {
   fields: LedgerField[];
 }
 
+export interface TypeField extends SourceSpan {
+  /** The field ledger's verdict for the same field. */
+  ledger: number;
+  /** False when the value lies outside the declared type, or the field is surplus. */
+  ok: boolean;
+}
+
+export interface TypeRow {
+  id: number;
+  /** Position in the name-sorted entity table of the schema. */
+  entity: number;
+  fields: TypeField[];
+}
+
 export type RelationRow =
   | { kind: 'inverse'; rule: number; id: number; count: number; ok: boolean }
   | { kind: 'unique'; rule: number; id: number; first: number; ok: boolean }
@@ -104,6 +118,28 @@ export function* readRelations(report: Buffer): Generator<RelationRow> {
     else if (tag === 'I') yield { kind: 'inverse', rule, id, count: value, ok: ok === 1 };
     else if (tag === 'U') yield { kind: 'unique', rule, id, first: value, ok: ok === 1 };
     else unexpected('ifc-rel', tag, values);
+  }
+}
+
+/** `ifc-where`: one three-valued verdict for each rule that applies to a record. `undefined` is UNKNOWN. */
+export function* readWhereReport(report: Buffer): Generator<{ rule: number; id: number; ok: boolean | undefined }> {
+  for (const { tag, values } of lines('ifc-where', report)) {
+    const [rule, id, verdict] = values;
+    if (tag !== 'V' || values.length !== 3 || verdict < 0 || verdict > 2) unexpected('ifc-where', tag, values);
+    yield { rule, id, ok: verdict === 2 ? undefined : verdict === 1 };
+  }
+}
+
+/** `ifc-type`: the domain verdict of every supplied field. */
+export function* readTypeReport(report: Buffer): Generator<TypeRow> {
+  for (const { tag, values } of lines('ifc-type', report)) {
+    if (tag !== 'R' || values.length < 3 || values.length % 4 !== 3) unexpected('ifc-type', tag, values);
+    const fields: TypeField[] = [];
+    for (let i = 3; i < values.length; i += 4) {
+      if (values[i + 3] !== 0 && values[i + 3] !== 1) unexpected('ifc-type', tag, values);
+      fields.push({ start: values[i], end: values[i + 1], ledger: values[i + 2], ok: values[i + 3] === 1 });
+    }
+    yield { id: values[0], entity: values[1], fields };
   }
 }
 

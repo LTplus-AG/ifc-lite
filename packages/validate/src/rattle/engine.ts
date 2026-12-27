@@ -30,12 +30,21 @@ export interface CheckReports {
 export interface EngineReports extends CheckReports {
   parse: ProgramResult;
   integrity: ProgramResult;
+  /** Entity WHERE rules and attribute types. Status 1 is a refusal. */
+  where: CheckResult;
+  types: CheckResult;
   /** The summary row of `ifc-certify`, to compare with the rows below it. */
   summary?: number[];
 }
 
 /** `4` for IFC4, `3` for IFC4X3: the programs carry compiled tables for these two. */
 export type CompiledMode = '4' | '3';
+
+/** Compiled input of the optional checks. A missing one leaves its check out. */
+export interface RuleBundles {
+  where?: Uint8Array;
+  types?: Uint8Array;
+}
 
 const SUMMARY_FIELDS = 14;
 const PROJECT_FIELD = 10;
@@ -112,7 +121,17 @@ export class Engine {
     return { ledger, shapes, relations, project, placements };
   }
 
-  async collect(mode: CompiledMode | undefined, express: Uint8Array | undefined): Promise<EngineReports> {
+  /** `mode` is undefined when the programs have no compiled tables for the schema. */
+  async collect(mode: CompiledMode | undefined, express: Uint8Array | undefined, bundles: RuleBundles): Promise<EngineReports> {
+    const optional = async (name: 'ifc-where' | 'ifc-type', bundle: Uint8Array | undefined): Promise<CheckResult> =>
+      mode && (bundle ? this.attempt(name, [0, 1], bundle) : 'not-installed');
+    const [checks, where, types] = await Promise.all([
+      this.collectChecks(mode, express), optional('ifc-where', bundles.where), optional('ifc-type', bundles.types),
+    ]);
+    return { ...checks, where, types };
+  }
+
+  private async collectChecks(mode: CompiledMode | undefined, express: Uint8Array | undefined): Promise<Omit<EngineReports, 'where' | 'types'>> {
     // The compact report of `ifc-certify` for a raw schema omits passing fields, so ifc-exp provides that ledger.
     const unified = mode && !express && this.programs['ifc-certify'];
     const checks = unified ? this.attempt('ifc-certify', [0, 1, 2], `F${mode}\n`) : this.single(mode, express);

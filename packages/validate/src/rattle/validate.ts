@@ -9,15 +9,17 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { NotEvaluated, ValidationReport } from '../engine/findings.js';
 import { fileSchemaIdentifier, loadSchema, releaseFor, type SchemaRelease } from '../index.js';
+import type { SchemaRuntime } from '../runtime/schema-runtime.js';
 import { headerBoundaryReached } from '../runtime/step-reader.js';
 import {
   ledgerFindings, projectFinding, relationFindings, shapeFindings, type LedgerCounts, type RelationCounts,
 } from './findings.js';
-import { Engine, type CheckResult } from './engine.js';
+import { Engine, type CheckResult, type RuleBundles } from './engine.js';
 import { refusalFindings } from './integrity.js';
-import { locateRattleBinaries, type RattleBinaries, type RattleBinaryName } from './locate.js';
+import { bundleNames, locateRattleBinaries, type RattleBinaries, type RattleBinaryName, type RattleBundleName } from './locate.js';
 import { placementFindings, type PlacementCounts } from './placements.js';
 import { readParseReport } from './protocol.js';
+import { readWhereRules, typeFindings, whereFindings, type TypeCounts, type WhereCounts, type WhereRules } from './rules.js';
 import { RattleExecutionError, RattleUnavailableError, type ProgramResult } from './run.js';
 import { SourceIndex, type RattleCheck, type RattleFinding } from './source-index.js';
 
@@ -42,7 +44,8 @@ export interface RattleOptions {
  */
 export type RattleCheckStatus = 'complete' | 'timed-out' | 'not-installed' | 'refused' | 'unsupported';
 
-export interface RattleAttestation {
+/** The totals of `ifc-where` and `ifc-type` are zero unless their check is `complete`. */
+export interface RattleAttestation extends WhereCounts, TypeCounts {
   engine: 'rattle';
   /** SHA-256 of the exact bytes the programs read. Every span is an offset into them. */
   sourceSha256: string;
@@ -51,6 +54,8 @@ export interface RattleAttestation {
   /** SHA-256 of the `.exp` file, when the field ledger was compiled from one. */
   expressSchemaSha256?: string;
   binariesUsed: Array<{ name: RattleBinaryName; sha256: string }>;
+  /** The compiled rule and type tables given to `ifc-where` and `ifc-type`. */
+  bundlesUsed: Array<{ name: RattleBundleName; sha256: string }>;
   checks: Record<RattleCheck, RattleCheckStatus>;
   /** Rule families outside the verified engine. A valid report makes no claim about them. */
   notCovered: string[];
@@ -64,12 +69,48 @@ export interface RattleValidationReport extends ValidationReport {
 }
 
 const NOT_COVERED = [
-  'attribute value types and aggregate bounds',
-  'entity WHERE rules other than IfcShapeModel.WR11, single-attribute sign rules and the local placement rules',
   'defined-type WHERE rules other than sign rules on direct attributes',
   'global rules other than IfcSingleProjectInstance',
   'FILE_DESCRIPTION and FILE_NAME header attributes',
 ];
+
+/** What the optional checks leave open, given how they ended. */
+function openRuleFamilies({ checks }: RattleAttestation, schemaName: string, where: WhereRules | undefined): string[] {
+  const why = (check: RattleCheck) => (checks[check] === 'unsupported' ? '' : ` (${check}: ${checks[check]})`);
+  const out: string[] = [];
+  if (checks['attribute-type'] !== 'complete') out.push(`attribute value types and aggregate bounds${why('attribute-type')}`);
+  const elsewhere = 'IfcShapeModel.WR11, single-attribute sign rules and the local placement rules';
+  if (checks['entity-where'] !== 'complete' || !where) out.push(`entity WHERE rules other than ${elsewhere}${why('entity-where')}`);
+  else if (where.total > where.rules.length) {
+    out.push(`${where.total - where.rules.length} of the ${where.total} entity WHERE rules of ${schemaName}, which have no compiled program (the sign and local placement rules among them have checks of their own)`);
+  }
+  return out;
+}
+
+interface LoadedBundles extends RuleBundles {
+  rules?: WhereRules;
+  used: RattleAttestation['bundlesUsed'];
+}
+
+/** Reads the bundles of the optional checks. A check without its program or bundle is left out. */
+async function loadBundles({ binaries, bundles }: RattleBinaries, family: SchemaRelease, schema: SchemaRuntime): Promise<LoadedBundles> {
+  const names = bundleNames(family);
+  const out: LoadedBundles = { used: [] };
+  if (!names) return out;
+  const read = async (name: RattleBundleName, path: string) => {
+    const bytes = await readFile(path);
+    out.used.push({ name, sha256: sha256(bytes) });
+    return bytes;
+  };
+  const [bin, list] = names.where;
+  const binPath = bundles[bin], listPath = bundles[list], typePath = bundles[names.type];
+  if (binaries['ifc-where'] && binPath && listPath) {
+    out.rules = readWhereRules((await read(list, listPath)).toString('utf8'), schema);
+    out.where = await read(bin, binPath);
+  }
+  if (binaries['ifc-type'] && typePath) out.types = await read(names.type, typePath);
+  return out;
+}
 
 const DEFAULT_TIMEOUT_MS = 600_000;
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -98,10 +139,11 @@ async function expressBytes(family: SchemaRelease, options: RattleOptions, binar
 
 function emptyAttestation(source: Buffer, schemaFamily: SchemaRelease | null): RattleAttestation {
   return {
-    engine: 'rattle', sourceSha256: sha256(source), sourceBytes: source.length, schemaFamily, binariesUsed: [],
+    engine: 'rattle', sourceSha256: sha256(source), sourceBytes: source.length, schemaFamily, binariesUsed: [], bundlesUsed: [],
     checks: {
       integrity: 'unsupported', 'field-ledger': 'unsupported', 'shape-wr11': 'unsupported', inverse: 'unsupported',
       unique: 'unsupported', 'single-project': 'unsupported', placement: 'unsupported',
+      'entity-where': 'unsupported', 'attribute-type': 'unsupported',
     },
     notCovered: [...NOT_COVERED],
     counts: {
@@ -109,6 +151,7 @@ function emptyAttestation(source: Buffer, schemaFamily: SchemaRelease | null): R
       inverse: { rules: 0, checked: 0, violations: 0 }, unique: { rules: 0, checked: 0, unset: 0, violations: 0 },
     },
     placements: { total: 0, rational: 0, irrational: 0, errors: 0, irrationalIds: [], errorIds: [] },
+    whereRulesCompiled: 0, whereApplications: 0, whereFailures: 0, whereUnknown: 0, typeSlotsChecked: 0, typeFailures: 0,
   };
 }
 
@@ -130,6 +173,8 @@ export interface RattleRun {
   source: Buffer;
   index?: SourceIndex;
   ledger?: Buffer;
+  /** Rules `ifc-where` decided, and `rule|instance` of its UNKNOWN verdicts. */
+  where?: { rules: Set<string>; unknown: Set<string> };
 }
 
 export async function runRattle(input: Uint8Array | string, options: RattleOptions = {}): Promise<RattleRun> {
@@ -163,7 +208,9 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   // IFC2X3 has no compiled tables, so only its field ledger can be checked, from the .exp file.
   const mode = family === 'IFC4' ? '4' : family === 'IFC4X3' ? '3' : undefined;
   const engine = new Engine(located.binaries, source, timeoutMs);
-  const { parse: parsed, integrity, ledger, shapes, relations, project, placements, summary } = await engine.collect(mode, express);
+  const bundles = await loadBundles(located, family, schema);
+  const reports = await engine.collect(mode, express, bundles);
+  const { parse: parsed, integrity, ledger, shapes, relations, project, placements, summary } = reports;
 
   const parse = readParseReport(parsed.stdout);
   const index = new SourceIndex(source, parse.rows, schema);
@@ -174,7 +221,7 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   refusalFindings(index, integrity.status, parse.errorOffset, findings);
   // A defect found above explains why a program refuses the file. Any other refusal leaves the check undecided.
   const explained = findings.length > 0;
-  const settle = (check: RattleCheck, label: string, result: CheckResult): result is ProgramResult => {
+  const settle = (check: RattleCheck, label: string, result: CheckResult, excused = explained): result is ProgramResult => {
     if (!result) return false;
     if (typeof result === 'string') {
       checks[check] = result;
@@ -184,7 +231,7 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
     }
     checks[check] = result.status === 1 ? 'refused' : 'complete';
     if (result.status !== 1) return true;
-    if (!explained) notEvaluated.push({ scope: 'schema', owner: 'rattle', label, reason: `The verified program refused the file. ${REFUSAL_HINT[check] ?? ''}`.trim() });
+    if (!excused) notEvaluated.push({ scope: 'schema', owner: 'rattle', label, reason: `The verified program refused the file. ${REFUSAL_HINT[check] ?? ''}`.trim() });
     return false;
   };
 
@@ -199,6 +246,19 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   if (settle('single-project', 'IfcSingleProjectInstance.WR1', project) && project.status === 2) findings.push(projectFinding(index));
   if (settle('placement', 'local placements', placements)) attestation.placements = placementFindings(index, placements.stdout, findings, notEvaluated);
   if (summary) checkSummary(summary, attestation);
+  // The optional checks run last, because they skip what an earlier check already reported.
+  let where: RattleRun['where'];
+  if (reports.where === 'not-installed') checks['entity-where'] = 'not-installed';
+  // ifc-where refuses a file with a wrong attribute count, which the ledger has reported.
+  else if (settle('entity-where', 'entity WHERE rules', reports.where, explained || counts.wrongArity > 0) && bundles.rules) {
+    const result = whereFindings(index, bundles.rules, reports.where.stdout, findings);
+    Object.assign(attestation, result.counts);
+    where = { rules: new Set(bundles.rules.rules.map(rule => rule.name)), unknown: result.unknown };
+  }
+  if (reports.types === 'not-installed') checks['attribute-type'] = 'not-installed';
+  else if (settle('attribute-type', 'attribute value types', reports.types)) Object.assign(attestation, typeFindings(index, reports.types.stdout, findings));
+  attestation.notCovered.unshift(...openRuleFamilies(attestation, schema.name, bundles.rules));
+  attestation.bundlesUsed = bundles.used;
   if (!mode) attestation.notCovered.push(`IfcShapeModel.WR11, INVERSE cardinalities and UNIQUE rules of ${schema.name}`);
 
   for (const finding of findings) finding.schema = schema.name;
@@ -207,17 +267,18 @@ export async function runRattle(input: Uint8Array | string, options: RattleOptio
   const report: RattleValidationReport = {
     schema: schema.name, schemaIdentifiers, valid: findings.length === 0 && notEvaluated.length === 0, findings, notEvaluated, attestation,
     stats: {
-      instances: parse.rows.length, entityRuleEvaluations: counts.shapes.checked + attestation.placements.total,
+      instances: parse.rows.length, entityRuleEvaluations: (where ? attestation.whereApplications : counts.shapes.checked) + attestation.placements.total,
       typeRuleEvaluations: counts.signChecks, milliseconds: Date.now() - started,
     },
   };
   if (declared!.toUpperCase() !== schema.upperName) report.schemaNote = `FILE_SCHEMA ${declared} was validated with the ${schema.name} tables.`;
-  return { report, source, index, ledger: typeof ledger === 'object' && checks['field-ledger'] === 'complete' ? ledger.stdout : undefined };
+  return { report, source, index, where, ledger: typeof ledger === 'object' && checks['field-ledger'] === 'complete' ? ledger.stdout : undefined };
 }
 
 const REFUSAL_HINT: Partial<Record<RattleCheck, string>> = {
   'field-ledger': 'The header must hold exactly one FILE_SCHEMA label that the schema tables accept.',
   'shape-wr11': 'A representation list or map does not hold plain references.',
+  'entity-where': 'It needs a matching FILE_SCHEMA label, exact attribute counts and an intact rule bundle.',
 };
 
 /**

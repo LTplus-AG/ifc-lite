@@ -35,7 +35,7 @@ const at = (source: Buffer, finding: RattleFinding) => source.toString('latin1',
 const brief = (report: RattleValidationReport) => report.findings.map(f => `${f.rule} #${f.instance}${f.attribute ? ` ${f.attribute}` : ''}`);
 
 live('verified engine on AC20-FZK-Haus', () => {
-  it('reports the 22 field and 140 WR11 failures and every placement', async () => {
+  it('reports all 170 failures, each once, and every placement', async () => {
     const source = readFileSync(AC20);
     const comparison = await compareWithJsValidator(source);
     const report = comparison.rattle;
@@ -44,32 +44,47 @@ live('verified engine on AC20-FZK-Haus', () => {
       engine: 'rattle', schemaFamily: 'IFC4', sourceBytes: source.length,
       sourceSha256: 'ea6f04eaf92fac4d7ad0038bc3d2dfea4c094dd3f516ecc33c50bf1835ca108d',
       counts: {
-        records: 44249, fields: 90166, failedFields: 22, findings: 162, shapes: { checked: 253, violations: 140 },
+        records: 44249, fields: 90166, failedFields: 22, findings: 170, shapes: { checked: 253, violations: 140 },
         inverse: { rules: 153, checked: 119769, violations: 0 }, unique: { rules: 4, checked: 1306, violations: 0 },
       },
       placements: { total: 127, rational: 126, irrational: 1, errors: 0, irrationalIds: [502] },
+      whereRulesCompiled: 457, whereApplications: 20751, whereFailures: 157, whereUnknown: 0, typeSlotsChecked: 90166, typeFailures: 0,
+      checks: { 'entity-where': 'complete', 'attribute-type': 'complete' },
     });
+    const byRule: Record<string, number> = {};
+    for (const { rule } of report.findings) byRule[rule] = (byRule[rule] ?? 0) + 1;
+    expect(byRule).toEqual({
+      'not-optional': 5, 'IfcPositiveRatioMeasure.WR1': 8, 'IfcQuantityLength.WR22': 9, 'IfcShapeModel.WR11': 140,
+      'IfcRelSpaceBoundary.CorrectPhysOrVirt': 5, 'IfcTypeObject.NameRequired': 2, 'IfcOwnerHistory.CorrectChangeAction': 1,
+    });
+    expect(new Set(brief(report)).size).toBe(170);
+    // 149 of the 157 WHERE failures are WR11 and WR22, which other checks report with more detail.
+    expect(tally(report.findings, 'entity-where')).toBe(8);
     expect(tally(report.findings, 'field-ledger')).toBe(22);
     expect(tally(report.findings, 'shape-wr11')).toBe(140);
     expect(report.valid).toBe(false);
     expect(report.notEvaluated).toEqual([]);
     for (const finding of report.findings.filter(f => f.check === 'shape-wr11')) expect(at(source, finding)).toMatch(new RegExp(`^#${finding.instance}\\s*=`));
     expect(attestation.binariesUsed.map(b => b.name).sort()).toEqual(installed.binaries['ifc-certify']
-      ? ['ifc-certify', 'ifc-check', 'ifc-parse']
-      : ['ifc-bind', 'ifc-check', 'ifc-parse', 'ifc-place', 'ifc-project', 'ifc-rel']);
+      ? ['ifc-certify', 'ifc-check', 'ifc-parse', 'ifc-type', 'ifc-where']
+      : ['ifc-bind', 'ifc-check', 'ifc-parse', 'ifc-place', 'ifc-project', 'ifc-rel', 'ifc-type', 'ifc-where']);
+    expect(attestation.bundlesUsed.map(b => b.name).sort()).toEqual(['ifc4.typebin', 'ifc4.where.json', 'ifc4.wherebin']);
+    for (const { name, sha256 } of attestation.bundlesUsed) {
+      expect(sha256).toBe(createHash('sha256').update(readFileSync(installed.bundles[name]!)).digest('hex'));
+    }
     for (const { name, sha256 } of attestation.binariesUsed) {
       expect(sha256).toBe(createHash('sha256').update(readFileSync(installed.binaries[name]!)).digest('hex'));
     }
     expect({ onlyJs: comparison.onlyJs, onlyRattle: comparison.onlyRattle }).toEqual({ onlyJs: [], onlyRattle: [] });
-    expect(comparison).toMatchObject({ agrees: true, matched: 162 });
+    expect(comparison).toMatchObject({ agrees: true, matched: 170, outOfScope: [] });
   }, 120_000);
 });
 
-/** The installed programs without `without`, as links in a new directory. */
+/** The installed programs and bundles without `without`, as links in a new directory. */
 function installedWithout(...without: string[]): string {
   const dir = mkdtempSync(join(tmpdir(), 'rattle-subset-'));
   temporary.push(dir);
-  for (const [name, file] of Object.entries(installed.binaries)) if (!without.includes(name)) symlinkSync(file, join(dir, name));
+  for (const [name, file] of Object.entries({ ...installed.binaries, ...installed.bundles })) if (!without.includes(name)) symlinkSync(file, join(dir, name));
   return dir;
 }
 
@@ -102,7 +117,9 @@ describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-b
     expect(brief(report)).toEqual(expect.arrayContaining(['IfcRoot.UR1 #60 IfcRoot.GlobalId', 'not-optional #9000 IfcRepresentationMap.MappedRepresentation']));
     expect(report.notEvaluated).toMatchObject([{ label: 'IfcShapeModel.WR11' }]);
     const alone = await validateWithRattle(source, { binDir: installedWithout(...singleChecks) });
-    expect(alone).toMatchObject({ valid: false, findings: [], attestation: { checks: { 'field-ledger': 'refused', placement: 'refused' } } });
+    expect(alone).toMatchObject({ valid: false, attestation: { checks: { 'field-ledger': 'refused', placement: 'refused' } } });
+    // ifc-where does not depend on ifc-certify and still decides.
+    expect(brief(alone)).toEqual(installed.binaries['ifc-where'] && installed.bundles['ifc4.wherebin'] ? ['IfcRepresentationMap.ApplicableMappedRepr #9000'] : []);
     expect(alone.notEvaluated).toHaveLength(5);
   }, 60_000);
 });
@@ -177,6 +194,104 @@ live('verified engine on the crafted corpus', () => {
     expect(at(Buffer.from(source), report.findings[0])).toBe('$');
     const unknown = await validateWithRattle(source.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC99'))"));
     expect(unknown).toMatchObject({ schema: 'unsupported', valid: false, attestation: { schemaFamily: null, binariesUsed: [] } });
+  });
+});
+
+const rules = describe.skipIf(!installed.binaries['ifc-where'] || !installed.binaries['ifc-type'] || Object.keys(installed.bundles).length < 6);
+
+rules('entity WHERE rules and attribute types', () => {
+  it.each(['', 'ifc4x3/'])('finds each defect with its exact place (%s)', async (prefix) => {
+    const styled = prefix ? 'CorrectTypeAssigned' : 'CorrectStyleAssigned';
+    const cases: Array<[file: string, check: RattleFinding['check'], findings: string[], text: RegExp]> = [
+      ['wall-userdefined-without-objecttype', 'entity-where', ['IfcWall.CorrectPredefinedType #42'], /^#42=/],
+      ['wall-typed-by-slab-type', 'entity-where', ['IfcWall.CorrectTypeAssigned #42', 'IfcWall.CorrectTypeAssigned #60'], /^#42=/],
+      ['door-typed-by-wall-type', 'entity-where', [`IfcDoor.${styled} #62`], /^#62=/],
+      ['person-without-name', 'entity-where', ['IfcPerson.IdentifiablePerson #1'], /^#1=/],
+      ['wall-placement-wrong-entity', 'attribute-type', ['invalid-type #42 IfcWall.ObjectPlacement'], /^#11$/],
+      ['select-untyped-value', 'attribute-type', ['invalid-type #130 IfcPropertySingleValue.NominalValue'], /^'REI90'$/],
+      ['wall-enum-unknown-item', 'attribute-type', ['invalid-type #42 IfcWall.PredefinedType'], /^\.CURVED\.$/],
+      ['wall-name-integer', 'attribute-type', ['invalid-type #42 IfcWall.Name'], /^42$/],
+      ['typed-value-in-plain-slot', 'attribute-type', ['invalid-type #42 IfcWall.Name'], /^IFCLABEL\('Wall A'\)$/],
+      ['point-integer-coordinates', 'attribute-type', ['invalid-type #52 IfcCartesianPoint.Coordinates'], /^\(1,0,0\)$/],
+    ];
+    for (const [file, check, expected, text] of cases) {
+      const source = corpus(`${prefix}broken/${file}.ifc`);
+      const report = await validateWithRattle(source);
+      expect(brief(report), file).toEqual(expected);
+      expect(report.findings.map(f => f.check), file).toEqual(expected.map(() => check));
+      expect(at(source, report.findings[0]), file).toMatch(text);
+      expect(report.attestation, file).toMatchObject(check === 'entity-where'
+        ? { whereFailures: expected.length, typeFailures: 0 } : { whereFailures: 0, typeFailures: expected.length });
+    }
+  }, 60_000);
+
+  it('finds an integer in a plain REAL slot and too few aggregate members', async () => {
+    const base = corpus('base-ifc4.ifc').toString('utf8');
+    const report = await validateWithRattle(base.replace(/ENDSEC;\s*END-ISO/, '#9000=IFCVECTOR(#9001,1);#9001=IFCDIRECTION((1.));\nENDSEC;\nEND-ISO'));
+    expect(brief(report)).toEqual(expect.arrayContaining(['invalid-type #9000 IfcVector.Magnitude', 'invalid-type #9001 IfcDirection.DirectionRatios']));
+  });
+
+  it('reports a rule that two checks decide once', async () => {
+    for (const file of ['quantity-negative-length', 'axis-without-refdirection', 'shape-shared-by-two-products']) {
+      const report = await validateWithRattle(corpus(`broken/${file}.ifc`));
+      expect(report.attestation.whereFailures, file).toBe(report.findings.length);
+      expect(tally(report.findings, 'entity-where'), file).toBe(0);
+    }
+  });
+
+  it('says that a wrong attribute count kept the WHERE rules from running', async () => {
+    const report = await validateWithRattle(corpus('broken/wall-attribute-count.ifc'));
+    expect(brief(report)).toEqual(['attribute-count #42']);
+    expect(report.attestation).toMatchObject({ checks: { 'entity-where': 'refused', 'attribute-type': 'complete' }, whereRulesCompiled: 0 });
+    expect(report.attestation.notCovered[0]).toContain('entity-where: refused');
+  });
+
+  it('counts the entity WHERE rules without a compiled program', async () => {
+    const { attestation, valid } = await validateWithRattle(corpus('ifc4x3/base.ifc'));
+    expect(valid).toBe(true);
+    expect(attestation.whereRulesCompiled).toBe(547);
+    expect(attestation.notCovered[0]).toContain('205 of the 752 entity WHERE rules');
+  });
+
+  it.each([
+    ['programs', ['ifc-where', 'ifc-type']], ['bundles', ['ifc4.wherebin', 'ifc4.typebin']], ['rule names', ['ifc4.where.json', 'ifc4.typebin']],
+  ])('still runs every other check without the %s', async (_name, missing) => {
+    const binDir = installedWithout(...missing);
+    const base = await validateWithRattle(corpus('base-ifc4.ifc'), { binDir });
+    expect(base).toMatchObject({
+      valid: true, notEvaluated: [],
+      attestation: { checks: { 'field-ledger': 'complete', 'entity-where': 'not-installed', 'attribute-type': 'not-installed' }, bundlesUsed: [], whereRulesCompiled: 0, typeSlotsChecked: 0 },
+    });
+    expect(base.attestation.notCovered.slice(0, 2).join()).toMatch(/attribute-type: not-installed.*entity-where: not-installed/);
+    const { attestation, findings } = await validateWithRattle(readFileSync(AC20), { binDir });
+    expect(findings).toHaveLength(162);
+    expect(attestation.binariesUsed.map(b => b.name)).not.toContain('ifc-where');
+    const { agrees } = await compareWithJsValidator(corpus('broken/wall-name-integer.ifc'), { binDir });
+    expect(agrees).toBe(true);
+  }, 60_000);
+
+  it.each<[string, string, string, RegExp]>([
+    ['a WHERE report that skips verdicts', 'ifc-where', '#!/bin/sh\n/bin/cat > /dev/null\n', /gave 0 verdicts/],
+    ['a WHERE rule on a record it does not constrain', 'ifc-where', '#!/bin/sh\n/bin/cat > /dev/null\necho "V 0 42 0"\n', /does not constrain/],
+    ['a type report that skips records', 'ifc-type', '#!/bin/sh\n/bin/cat > /dev/null\n', /covers 0 of/],
+    ['a broken type table', 'ifc-type', '#!/bin/sh\n/bin/cat > /dev/null\nexit 2\n', /exit status 2/],
+    ['the rule names of another schema', 'ifc4.where.json', '{"schema":"IFC4X3_DEV_923b0514","compiled":0,"total":0,"rules":[]}', /does not match IFC4_ADD2_TC1/],
+    ['a renamed rule', 'ifc4.where.json', '{"schema":"IFC4_ADD2_TC1","compiled":1,"total":1,"rules":[{"id":0,"name":"IFCWALL.WR1","ownerClass":3}]}', /rule 0 is IFCWALL.WR1/],
+  ])('rejects %s', async (_name, file, content, message) => {
+    const binDir = installedWithout(file);
+    writeFileSync(join(binDir, file), content);
+    chmodSync(join(binDir, file), 0o755);
+    const run = validateWithRattle(corpus('base-ifc4.ifc'), { binDir });
+    await expect(run).rejects.toThrow(message);
+    await expect(run).rejects.toBeInstanceOf(RattleExecutionError);
+  });
+
+  it('leaves a WHERE check undecided when the program refuses a sound file', async () => {
+    const binDir = installedWithout('ifc-where');
+    writeFileSync(join(binDir, 'ifc-where'), '#!/bin/sh\n/bin/cat > /dev/null\nexit 1\n');
+    chmodSync(join(binDir, 'ifc-where'), 0o755);
+    const report = await validateWithRattle(corpus('base-ifc4.ifc'), { binDir });
+    expect(report).toMatchObject({ valid: false, findings: [], notEvaluated: [{ label: 'entity WHERE rules' }] });
   });
 });
 

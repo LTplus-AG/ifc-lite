@@ -41,7 +41,7 @@ import {
 } from './geometry-seed-signal';
 import { restateQuantityTypes } from './room-quantity-types';
 import { createRoomSpatialContext } from './room-spatial-context';
-import { buildStepSeedSource } from './step-seed';
+import { seedStepSlot } from './step-seed';
 import { roomUnitsOf } from './room-units';
 import { collabNotice } from './collab-notices';
 import { pathForEntity } from './entity-paths';
@@ -253,7 +253,7 @@ async function seedModel(
       if (bytes.length > 0) collab.seedFromIfcx(doc, bytes.materialize(), { slot });
       restateQuantityTypes(collab, doc, slot, store);
     } else {
-      collab.seedFromStep(doc, buildStepSeedSource(store, model.name, slot), { slot });
+      seedStepSlot(collab, doc, store, model.name, slot);
     }
   }
 

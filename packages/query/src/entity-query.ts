@@ -8,10 +8,24 @@
 
 import type { IfcStoreBase as IfcDataStore, PropertySet, PropertyValue, QuantitySet } from '@ifc-lite/data';
 import { IfcTypeEnum } from '@ifc-lite/data';
+import { getInheritanceChainAcrossSchemas, normalizeIfcTypeName } from '@ifc-lite/parser';
 import { QueryResultEntity } from './query-result-entity.js';
 import { matchesPsetFilter, matchesQsetFilter } from './property-filter.js';
 import { namedSetReaderFor } from './on-demand-set-filter.js';
 import { resolveEntityTypeName } from './resolve-type-name.js';
+
+const TYPE_OBJECT_CACHE = new Map<string, boolean>();
+const TYPE_OBJECT_CACHE_LIMIT = 2048;
+
+function isTypeObjectClass(typeName: string): boolean {
+  if (!typeName) return false;
+  let known = TYPE_OBJECT_CACHE.get(typeName);
+  if (known === undefined) {
+    known = getInheritanceChainAcrossSchemas(normalizeIfcTypeName(typeName)).includes('IfcTypeObject');
+    if (TYPE_OBJECT_CACHE.size < TYPE_OBJECT_CACHE_LIMIT) TYPE_OBJECT_CACHE.set(typeName, known);
+  }
+  return known;
+}
 
 export type ComparisonOperator = '=' | '!=' | '>' | '>=' | '<' | '<=' | 'contains' | 'startsWith';
 
@@ -276,7 +290,13 @@ export class EntityQuery {
     const qsetCache = new Map<number, QuantitySet[]>();
     const onDemand = !useTable || !findByQuantity ? namedSetReaderFor(this.store) : undefined;
 
-    let filteredIds = ids;
+    // Untyped property filters (`query.all().whereProperty(...)`) target object
+    // occurrences, not `IfcTypeObject` definitions (#15360). Queries that name
+    // a type class (`ofType(IfcWallType)`) or explicit IDs still match types.
+    const excludeTypeObjects = this.typeFilter === null && this.unmappedTypeNames.size === 0 && this.idFilter === null;
+    let filteredIds = excludeTypeObjects
+      ? ids.filter((id) => !isTypeObjectClass(resolveEntityTypeName(this.store, id)))
+      : ids;
 
     for (const filter of this.propertyFilters) {
       const matches = new Set<number>();

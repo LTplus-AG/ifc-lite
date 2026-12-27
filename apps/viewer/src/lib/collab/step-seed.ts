@@ -89,6 +89,36 @@ function buildChildrenByPath(
   return byPath;
 }
 
+const STEP_TYPE_OWN_PSETS_PREFIX = 'stepTypeOwnPsets:';
+
+/** Record that a STEP model slot was seeded with `IfcTypeObject.HasPropertySets` (#15360). */
+export function markStepTypeOwnPsetsSeeded(
+  doc: { getMap<T>(name: string): { set(key: string, value: T): unknown } },
+  slot: ModelSlotRef = LEGACY_ROOM_SLOT,
+): void {
+  doc.getMap<unknown>('meta').set(`${STEP_TYPE_OWN_PSETS_PREFIX}${slot.slotId}`, true);
+}
+
+/** True when a STEP model slot was seeded by a version that populated `IfcTypeObject.HasPropertySets`. */
+export function hasStepTypeOwnPsetsSeeded(
+  doc: { getMap<T>(name: string): { get(key: string): T | undefined } },
+  slot: ModelSlotRef = LEGACY_ROOM_SLOT,
+): boolean {
+  return doc.getMap<unknown>('meta').get(`${STEP_TYPE_OWN_PSETS_PREFIX}${slot.slotId}`) === true;
+}
+
+/** Seed a STEP model slot and record that type-object own property sets were included. */
+export function seedStepSlot<TDoc extends { getMap<T>(name: string): { set(key: string, value: T): unknown } }>(
+  collab: { seedFromStep(doc: TDoc, source: StepSeedSource, options: { slot: ModelSlotRef }): unknown },
+  doc: TDoc,
+  store: IfcDataStore,
+  fileName: string | undefined,
+  slot: ModelSlotRef,
+): void {
+  collab.seedFromStep(doc, buildStepSeedSource(store, fileName, slot), { slot });
+  markStepTypeOwnPsetsSeeded(doc, slot);
+}
+
 /**
  * Adapt a parsed STEP `IfcDataStore` into an IFCX-native collab `StepSeedSource`.
  * `slot` is the room slot the model is shared into (#4444): every path the
@@ -156,6 +186,7 @@ export function buildStepSeedSource(
       // legal names such as "__proto__" as ordinary data.
       const psets: NonNullable<StepSeedEntity['psets']> = Object.create(null);
       for (const pset of extractPropertiesOnDemand(store, expressId)) {
+        if (pset.predefined) continue;
         for (const prop of pset.properties) {
           if (prop.value === null || prop.value === undefined) continue;
           const values = psets[pset.name] ?? (psets[pset.name] = Object.create(null));

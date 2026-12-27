@@ -1,0 +1,537 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #15360 Commit 2 (L3 Must fix 2): shared rooms seeded before this change
+ * never stored `IfcTypeObject.HasPropertySets` in the Yjs doc. Exporting such
+ * a legacy room with the new reader must keep the type's own sets (and never
+ * crash on read-only predefined sets like `IfcDoorLiningProperties`), while
+ * genuine deletions in a newly seeded room still remove the set on export.
+ */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as collab from '@ifc-lite/collab';
+import { PropertyValueType } from '@ifc-lite/data';
+import { IfcParser } from '@ifc-lite/parser';
+import { StepExporter } from '@ifc-lite/export';
+import { createModelMutationView } from '@/utils/model-mutation-view.js';
+import { joiner, localIdOf, ownerShare } from '@/test/collab-room-harness.js';
+import { roomStepExportSource } from './room-step-export.js';
+
+const WALL_GUID = '0wall00000000000000000';
+const WALL_TYPE_GUID = '0wt0000000000000000001';
+const DOOR_TYPE_GUID = '0dt0000000000000000002';
+
+const STEP = [
+  'ISO-10303-21;', 'HEADER;',
+  "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+  "FILE_NAME('room-types.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+  "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+  "#1=IFCPROJECT('0proj00000000000000000',$,'Project',$,$,$,$,(#7),#9);",
+  '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
+  "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+  '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#9=IFCUNITASSIGNMENT((#8));', '#20=IFCLOCALPLACEMENT($,#6);',
+  "#25=IFCBUILDING('0bldg00000000000000000',$,'B1',$,$,#20,$,$,.ELEMENT.,$,$,$);",
+  "#30=IFCBUILDINGSTOREY('0stor00000000000000000',$,'L0',$,$,#20,$,$,.ELEMENT.,0.);",
+  "#40=IFCRELAGGREGATES('0ragg10000000000000000',$,$,$,#1,(#25));",
+  "#41=IFCRELAGGREGATES('0ragg20000000000000000',$,$,$,#25,(#30));",
+  `#50=IFCWALL('${WALL_GUID}',$,'Wall 1',$,$,#20,$,$,.SOLIDWALL.);`,
+  "#42=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rcon00000000000000000',$,$,$,(#50),#30);",
+  // Wall with two same-named sets carrying the same property with different values (and a later null value)
+  "#80=IFCPROPERTYSINGLEVALUE('SameKey',$,IFCLABEL('FirstVal'),$);",
+  "#86=IFCPROPERTYSINGLEVALUE('KeepFirst',$,IFCLABEL('Early'),$);",
+  "#81=IFCPROPERTYSET('0psetw1000000000000000',$,'Pset_WallDup',$,(#80,#86));",
+  "#82=IFCPROPERTYSINGLEVALUE('SameKey',$,IFCLABEL('SecondVal'),$);",
+  "#87=IFCPROPERTYSINGLEVALUE('KeepFirst',$,$,$);",
+  "#83=IFCPROPERTYSET('0psetw2000000000000000',$,'Pset_WallDup',$,(#82,#87));",
+  "#84=IFCRELDEFINESBYPROPERTIES('0rdbpw1000000000000000',$,$,$,(#50),#81);",
+  "#85=IFCRELDEFINESBYPROPERTIES('0rdbpw2000000000000000',$,$,$,(#50),#83);",
+  // Wall with a set mixing a populated + null property and a set with only a null property
+  "#90=IFCPROPERTYSINGLEVALUE('Present',$,IFCLABEL('x'),$);",
+  "#91=IFCPROPERTYSINGLEVALUE('EmptyVal',$,$,$);",
+  "#92=IFCPROPERTYSET('0psetw3000000000000000',$,'Pset_WallPartialNull',$,(#90,#91));",
+  "#93=IFCRELDEFINESBYPROPERTIES('0rdbpw3000000000000000',$,$,$,(#50),#92);",
+  "#94=IFCPROPERTYSINGLEVALUE('OnlyEmpty',$,$,$);",
+  "#95=IFCPROPERTYSET('0psetw4000000000000000',$,'Pset_WallAllNull',$,(#94));",
+  "#96=IFCRELDEFINESBYPROPERTIES('0rdbpw4000000000000000',$,$,$,(#50),#95);",
+  // WallType with own HasPropertySets (#61: two props + >2^53 integer) AND related IfcRelDefinesByProperties (#63)
+  "#60=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCREAL(0.24),$);",
+  "#71=IFCPROPERTYSINGLEVALUE('Reference',$,IFCLABEL('WT-1'),$);",
+  "#102=IFCPROPERTYSINGLEVALUE('BigId',$,IFCINTEGER(9007199254740993),$);",
+  "#61=IFCPROPERTYSET('0pset10000000000000000',$,'Pset_WallTypeOwn',$,(#60,#71,#102));",
+  "#62=IFCPROPERTYSINGLEVALUE('AcousticRating',$,IFCLABEL('Rw52'),$);",
+  "#63=IFCPROPERTYSET('0pset20000000000000000',$,'Pset_WallTypeRel',$,(#62));",
+  // Same-named own (#73: PropA + SameKey) and related (#75: PropB + SameKey) sets with distinct GlobalIds (L3 b/c + duplicate-prop)
+  "#72=IFCPROPERTYSINGLEVALUE('PropA',$,IFCLABEL('FromOwn'),$);",
+  "#77=IFCPROPERTYSINGLEVALUE('SameKey',$,IFCLABEL('FromOwn'),$);",
+  "#73=IFCPROPERTYSET('0psets1000000000000000',$,'Pset_SharedName',$,(#72,#77));",
+  "#74=IFCPROPERTYSINGLEVALUE('PropB',$,IFCLABEL('FromRel'),$);",
+  "#78=IFCPROPERTYSINGLEVALUE('SameKey',$,IFCLABEL('FromRel'),$);",
+  "#75=IFCPROPERTYSET('0psets2000000000000000',$,'Pset_SharedName',$,(#74,#78));",
+  `#64=IFCWALLTYPE('${WALL_TYPE_GUID}',$,'Wall Type A',$,$,(#61,#73),$,$,$,.SOLIDWALL.);`,
+  "#65=IFCRELDEFINESBYPROPERTIES('0rdbp10000000000000000',$,$,$,(#64),#63);",
+  "#76=IFCRELDEFINESBYPROPERTIES('0rdbp20000000000000000',$,$,$,(#64),#75);",
+  "#66=IFCRELDEFINESBYTYPE('0rdbt10000000000000000',$,$,$,(#50),#64);",
+  // DoorType with own HasPropertySets (#68 ordinary named 'Lining' beside #69 predefined 'Lining', #99 partial-null, #101 all-null)
+  "#67=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);",
+  "#68=IFCPROPERTYSET('0pset30000000000000000',$,'Lining',$,(#67));",
+  "#69=IFCDOORLININGPROPERTIES('0linin0000000000000000',$,'Lining',$,0.05,0.12,$,$,$,$,$,$,$,$,$,$);",
+  "#97=IFCPROPERTYSINGLEVALUE('Present',$,IFCLABEL('x'),$);",
+  "#98=IFCPROPERTYSINGLEVALUE('EmptyVal',$,$,$);",
+  "#99=IFCPROPERTYSET('0psetd1000000000000000',$,'Pset_DoorPartialNull',$,(#97,#98));",
+  "#100=IFCPROPERTYSINGLEVALUE('OnlyEmpty',$,$,$);",
+  "#101=IFCPROPERTYSET('0psetd2000000000000000',$,'Pset_DoorAllNull',$,(#100));",
+  `#70=IFCDOORTYPE('${DOOR_TYPE_GUID}',$,'Door Type A',$,$,(#68,#69,#99,#101),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);`,
+  'ENDSEC;', 'END-ISO-10303-21;',
+].join('\n');
+
+async function shareRoom() {
+  const bytes = new TextEncoder().encode(STEP);
+  const store = await new IfcParser().parseColumnar(bytes.slice().buffer, { disableWorkerScan: true });
+  const doc = collab.createCollabDoc();
+  const blobs = new collab.MemoryBlobStore();
+  const slot = collab.modelSlotRef('m0');
+  const shared = await ownerShare(doc, blobs, [{
+    modelId: 'types', name: 'room-types.ifc', store, isIfcx: false, meshes: [], idOffset: 0,
+    schemaVersion: 'IFC4', fileName: 'room-types.ifc', portableStepSource: bytes,
+  }], new Map([['types', slot]]));
+  assert.deepEqual(shared.outcome, { phase: 'ready', failure: null });
+  return { doc, blobs, slot };
+}
+
+async function exportStepFromRoom(
+  doc: ReturnType<typeof collab.createCollabDoc>,
+  blobs: collab.MemoryBlobStore,
+  id: string,
+  editRoomView?: (
+    roomView: ReturnType<typeof createModelMutationView>,
+    roomIdForGuid: (guid: string) => number,
+  ) => void,
+) {
+  const guest = joiner(doc, blobs, id);
+  try {
+    await guest.reconstructor.reconstruct();
+    const model = guest.store.state().models.values().next().value;
+    assert.ok(model?.ifcDataStore);
+    const roomStore = model.ifcDataStore;
+    const slot = collab.modelSlotRef('m0');
+    const roomIdForGuid = (guid: string): number => localIdOf(model, `${slot.pathPrefix}/${guid}`);
+    const roomView = editRoomView ? createModelMutationView(roomStore, model.id) : undefined;
+    if (roomView && editRoomView) editRoomView(roomView, roomIdForGuid);
+    const portable = roomStepExportSource(roomStore, roomView, model.id);
+    assert.ok(portable);
+    const output = await new StepExporter(portable.dataStore, portable.mutationView).exportAsync({
+      schema: 'IFC4', applyMutations: true, includeGeometry: true,
+    });
+    const text = typeof output.content === 'string' ? output.content : new TextDecoder().decode(output.content);
+    const reparsed = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const psetsForGuid = (guid: string) => {
+      for (let i = 0; i < reparsed.entities.count; i++) {
+        const eid = reparsed.entities.expressId[i];
+        if (reparsed.entities.getGlobalId(eid) === guid) return reparsed.getProperties(eid);
+      }
+      return [];
+    };
+    const psetNamesForGuid = (guid: string) => psetsForGuid(guid).map((s) => s.name);
+    const hasPendingChanges = Boolean(portable.mutationView?.hasPendingChanges());
+    const omittedProperties = portable.omittedProperties ?? [];
+    const viewPsetsForSource = (sourceId: number) =>
+      portable.mutationView?.getForEntity(sourceId) ?? portable.dataStore.getProperties(sourceId);
+    return { text, hasPendingChanges, omittedProperties, psetsForGuid, psetNamesForGuid, viewPsetsForSource };
+  } finally {
+    guest.reconstructor.teardown();
+  }
+}
+
+describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySets and applies new deletions', () => {
+  it('legacy room seeded without type HasPropertySets preserves own sets on absence, partial edit (a), same-named related set (b), and related removal (c)', async () => {
+    const { doc, blobs, slot } = await shareRoom();
+    const wallTypePath = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;
+    const doorTypePath = `${slot.pathPrefix}/${DOOR_TYPE_GUID}`;
+
+    // Simulate a room seeded by an older viewer before #15360: no marker, type HasPropertySets never seeded
+    // (Pset_WallTypeOwn absent; Pset_SharedName holds only related PropB + SameKey; DoorType own Lining & partial-null absent).
+    doc.getMap<unknown>('meta').delete(`stepTypeOwnPsets:${slot.slotId}`);
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_WallTypeOwn', 'ThermalTransmittance'), true);
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_WallTypeOwn', 'Reference'), true);
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_WallTypeOwn', 'BigId'), true);
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_SharedName', 'PropA'), true);
+    assert.equal(collab.deletePropertyValue(doc, doorTypePath, 'Lining', 'FireRating'), true);
+    assert.equal(collab.deletePropertyValue(doc, doorTypePath, 'Pset_DoorPartialNull', 'Present'), true);
+
+    // (b) No edit: unseeded own sets AND same-named own/related sets (including differing SameKey values) survive with zero pending changes
+    const baseline = await exportStepFromRoom(doc, blobs, 'legacy-b');
+    assert.equal(baseline.hasPendingChanges, false);
+    assert.deepEqual(baseline.omittedProperties, []);
+    assert.deepEqual(baseline.psetNamesForGuid(WALL_TYPE_GUID), ['Pset_WallTypeOwn', 'Pset_SharedName', 'Pset_WallTypeRel', 'Pset_SharedName']);
+    assert.deepEqual(baseline.psetNamesForGuid(DOOR_TYPE_GUID), ['Lining', 'Lining', 'Pset_DoorPartialNull', 'Pset_DoorAllNull']);
+    assert.match(baseline.text, /IFCINTEGER\(9007199254740993\)/);
+    const sharedPropsB = baseline.psetsForGuid(WALL_TYPE_GUID)
+      .filter((s) => s.name === 'Pset_SharedName')
+      .flatMap((s) => s.properties.map((p) => [p.name, p.value]));
+    assert.deepEqual(sharedPropsB, [
+      ['PropA', 'FromOwn'],
+      ['SameKey', 'FromOwn'],
+      ['PropB', 'FromRel'],
+      ['SameKey', 'FromRel'],
+    ]);
+
+    // Guest deleting Pset_SharedName through the live guest mutation view must NOT mask unseeded #73 on replay, and reports the skipped delete
+    const replayProtected = await exportStepFromRoom(doc, blobs, 'legacy-replay-delete', (roomView, roomIdForGuid) => {
+      roomView.deletePropertySet(roomIdForGuid(WALL_TYPE_GUID), 'Pset_SharedName');
+    });
+    const sharedPropsReplay = replayProtected.psetsForGuid(WALL_TYPE_GUID)
+      .filter((s) => s.name === 'Pset_SharedName')
+      .flatMap((s) => s.properties.map((p) => [p.name, p.value]));
+    assert.ok(sharedPropsReplay.some(([name, value]) => name === 'PropA' && value === 'FromOwn'));
+    assert.ok(sharedPropsReplay.some(([name, value]) => name === 'SameKey' && value === 'FromOwn'));
+    assert.ok(replayProtected.omittedProperties.some((msg) => msg.includes('Pset_SharedName') && msg.includes('older version')));
+
+    // Adding a temporary property then deleting it in a legacy protected set must cancel the add so Temp does NOT leak into STEP
+    const addThenDeleteTemp = await exportStepFromRoom(doc, blobs, 'legacy-add-del-temp', (roomView, roomIdForGuid) => {
+      const id = roomIdForGuid(WALL_TYPE_GUID);
+      roomView.setProperty(id, 'Pset_WallTypeOwn', 'Temp', 1, PropertyValueType.Integer);
+      roomView.deleteProperty(id, 'Pset_WallTypeOwn', 'Temp');
+    });
+    const ownAfterTemp = addThenDeleteTemp.psetsForGuid(WALL_TYPE_GUID).find((s) => s.name === 'Pset_WallTypeOwn')!;
+    assert.ok(!ownAfterTemp.properties.some((p) => p.name === 'Temp'));
+    assert.deepEqual(addThenDeleteTemp.omittedProperties, []);
+
+    // Editing an existing unseeded property then deleting it cancels the edit (keeps 0.24, not 0.18) and reports the skipped delete
+    const editThenDeleteExisting = await exportStepFromRoom(doc, blobs, 'legacy-edit-del-existing', (roomView, roomIdForGuid) => {
+      const id = roomIdForGuid(WALL_TYPE_GUID);
+      roomView.setProperty(id, 'Pset_WallTypeOwn', 'ThermalTransmittance', 0.18, PropertyValueType.Real);
+      roomView.deleteProperty(id, 'Pset_WallTypeOwn', 'ThermalTransmittance');
+    });
+    const ownAfterEditDel = editThenDeleteExisting.psetsForGuid(WALL_TYPE_GUID).find((s) => s.name === 'Pset_WallTypeOwn')!;
+    assert.equal(ownAfterEditDel.properties.find((p) => p.name === 'ThermalTransmittance')?.value, 0.24);
+    assert.ok(editThenDeleteExisting.omittedProperties.some((msg) => msg.includes('Pset_WallTypeOwn.ThermalTransmittance') && msg.includes('older version')));
+
+    // Adding a property then deleting the whole protected set cancels the add, keeps the original set, and reports the skipped delete
+    const addThenDeleteSet = await exportStepFromRoom(doc, blobs, 'legacy-add-del-set', (roomView, roomIdForGuid) => {
+      const id = roomIdForGuid(WALL_TYPE_GUID);
+      roomView.setProperty(id, 'Pset_WallTypeOwn', 'Temp', 1, PropertyValueType.Integer);
+      roomView.deletePropertySet(id, 'Pset_WallTypeOwn');
+    });
+    const ownAfterSetDel = addThenDeleteSet.psetsForGuid(WALL_TYPE_GUID).find((s) => s.name === 'Pset_WallTypeOwn')!;
+    assert.ok(!ownAfterSetDel.properties.some((p) => p.name === 'Temp'));
+    assert.equal(ownAfterSetDel.properties.find((p) => p.name === 'ThermalTransmittance')?.value, 0.24);
+    assert.ok(addThenDeleteSet.omittedProperties.some((msg) => msg.includes('Pset_WallTypeOwn') && msg.includes('older version')));
+
+    // Creating a protected set in an older room then deleting a member that exists in source reverts that member to source (0.24),
+    // keeps newly added siblings (New=1), and reports the skipped delete
+    const createSetThenDelExisting = await exportStepFromRoom(doc, blobs, 'legacy-create-set-del-existing', (roomView, roomIdForGuid) => {
+      const id = roomIdForGuid(WALL_TYPE_GUID);
+      roomView.createPropertySet(id, 'Pset_WallTypeOwn', [
+        { name: 'ThermalTransmittance', value: 0.5, type: PropertyValueType.Real },
+        { name: 'New', value: 1, type: PropertyValueType.Integer },
+      ]);
+      roomView.deleteProperty(id, 'Pset_WallTypeOwn', 'ThermalTransmittance');
+    });
+    const ownAfterCreateDel = createSetThenDelExisting.psetsForGuid(WALL_TYPE_GUID).find((s) => s.name === 'Pset_WallTypeOwn')!;
+    assert.equal(ownAfterCreateDel.properties.find((p) => p.name === 'ThermalTransmittance')?.value, 0.24);
+    assert.equal(ownAfterCreateDel.properties.find((p) => p.name === 'New')?.value, 1);
+    assert.ok(createSetThenDelExisting.omittedProperties.some((msg) => msg.includes('Pset_WallTypeOwn.ThermalTransmittance') && msg.includes('older version')));
+
+    // Setting ThermalTransmittance to 0.3 after that delete writes 0.3 with New=1 and clears the warning
+    const createSetDelThenSet = await exportStepFromRoom(doc, blobs, 'legacy-create-set-del-then-set', (roomView, roomIdForGuid) => {
+      const id = roomIdForGuid(WALL_TYPE_GUID);
+      roomView.createPropertySet(id, 'Pset_WallTypeOwn', [
+        { name: 'ThermalTransmittance', value: 0.5, type: PropertyValueType.Real },
+        { name: 'New', value: 1, type: PropertyValueType.Integer },
+      ]);
+      roomView.deleteProperty(id, 'Pset_WallTypeOwn', 'ThermalTransmittance');
+      roomView.setProperty(id, 'Pset_WallTypeOwn', 'ThermalTransmittance', 0.3, PropertyValueType.Real);
+    });
+    const ownAfterCreateDelSet = createSetDelThenSet.psetsForGuid(WALL_TYPE_GUID).find((s) => s.name === 'Pset_WallTypeOwn')!;
+    assert.equal(ownAfterCreateDelSet.properties.find((p) => p.name === 'ThermalTransmittance')?.value, 0.3);
+    assert.equal(ownAfterCreateDelSet.properties.find((p) => p.name === 'New')?.value, 1);
+    assert.deepEqual(createSetDelThenSet.omittedProperties, []);
+
+    // A follow-up createPropertySet adding only New=1 carries PropB's unchanged DELETE tombstone in its setOverlay;
+    // that unchanged tombstone must NOT cancel clearAfterReplay or the warning, so PropB reverts to 'FromRel' (ASTRA 1 #1)
+    const createDelThenCreateNew = await exportStepFromRoom(doc, blobs, 'legacy-create-del-then-create-new', (roomView, roomIdForGuid) => {
+      const id = roomIdForGuid(WALL_TYPE_GUID);
+      roomView.createPropertySet(id, 'Pset_SharedName', [
+        { name: 'PropB', value: 'Edited', type: PropertyValueType.Label },
+      ]);
+      roomView.deleteProperty(id, 'Pset_SharedName', 'PropB');
+      roomView.createPropertySet(id, 'Pset_SharedName', [
+        { name: 'New', value: 1, type: PropertyValueType.Integer },
+      ]);
+    });
+    const sharedViewAfterCreateDelCreate = createDelThenCreateNew.viewPsetsForSource(64)
+      .filter((s) => s.name === 'Pset_SharedName')
+      .flatMap((s) => s.properties.map((p) => [p.name, p.value]));
+    assert.ok(sharedViewAfterCreateDelCreate.some(([name, value]) => name === 'PropB' && value === 'FromRel'));
+    assert.ok(!sharedViewAfterCreateDelCreate.some(([name, value]) => name === 'PropB' && value === 'Edited'));
+    assert.ok(sharedViewAfterCreateDelCreate.some(([name, value]) => name === 'New' && value === 1));
+    const sharedAfterCreateDelCreate = createDelThenCreateNew.psetsForGuid(WALL_TYPE_GUID)
+      .filter((s) => s.name === 'Pset_SharedName')
+      .flatMap((s) => s.properties.map((p) => [p.name, p.value]));
+    assert.ok(sharedAfterCreateDelCreate.some(([name, value]) => name === 'PropB' && value === 'FromRel'));
+    assert.ok(!sharedAfterCreateDelCreate.some(([name, value]) => name === 'PropB' && value === 'Edited'));
+    assert.ok(createDelThenCreateNew.omittedProperties.some((msg) => msg.includes('Pset_SharedName.PropB') && msg.includes('older version')));
+
+    // Same unchanged-tombstone sequence on single-set Pset_WallTypeOwn verifies full STEP round-trip of New=1 alongside kept 0.24
+    const createDelThenCreateOwn = await exportStepFromRoom(doc, blobs, 'legacy-create-del-then-create-own', (roomView, roomIdForGuid) => {
+      const id = roomIdForGuid(WALL_TYPE_GUID);
+      roomView.createPropertySet(id, 'Pset_WallTypeOwn', [
+        { name: 'ThermalTransmittance', value: 0.5, type: PropertyValueType.Real },
+      ]);
+      roomView.deleteProperty(id, 'Pset_WallTypeOwn', 'ThermalTransmittance');
+      roomView.createPropertySet(id, 'Pset_WallTypeOwn', [
+        { name: 'New', value: 1, type: PropertyValueType.Integer },
+      ]);
+    });
+    const ownAfterCreateDelCreate = createDelThenCreateOwn.psetsForGuid(WALL_TYPE_GUID).find((s) => s.name === 'Pset_WallTypeOwn')!;
+    assert.equal(ownAfterCreateDelCreate.properties.find((p) => p.name === 'ThermalTransmittance')?.value, 0.24);
+    assert.equal(ownAfterCreateDelCreate.properties.find((p) => p.name === 'New')?.value, 1);
+    assert.ok(createDelThenCreateOwn.omittedProperties.some((msg) => msg.includes('Pset_WallTypeOwn.ThermalTransmittance') && msg.includes('older version')));
+
+    // Renaming a legacy protected set filters the rename pair atomically (no "Incomplete rename history" throw) and reports the skip
+    const renameLegacySet = await exportStepFromRoom(doc, blobs, 'legacy-rename-set', (roomView, roomIdForGuid) => {
+      roomView.renameProperty([roomIdForGuid(WALL_TYPE_GUID)], { psetName: 'Pset_SharedName' }, { psetName: 'Pset_Fresh' });
+    });
+    assert.ok(!renameLegacySet.psetNamesForGuid(WALL_TYPE_GUID).includes('Pset_Fresh'));
+    assert.ok(renameLegacySet.psetsForGuid(WALL_TYPE_GUID).some((s) => s.name === 'Pset_SharedName' && s.properties.some((p) => p.name === 'PropA')));
+    assert.ok(renameLegacySet.omittedProperties.some((msg) => msg.includes('Pset_SharedName -> Pset_Fresh') && msg.includes('older version')));
+
+    // (a) Owner edits only ThermalTransmittance in unseeded Pset_WallTypeOwn -> edited value wins AND untouched Reference + BigId stay
+    collab.setPropertyValue(doc, wallTypePath, 'Pset_WallTypeOwn', 'ThermalTransmittance', { type: 'IfcReal', value: 0.18 });
+    const partialEdit = await exportStepFromRoom(doc, blobs, 'legacy-a');
+    const wallOwnA = partialEdit.psetsForGuid(WALL_TYPE_GUID).find((s) => s.name === 'Pset_WallTypeOwn')!;
+    assert.deepEqual(
+      wallOwnA.properties.filter((p) => p.name !== 'BigId').map((p) => [p.name, p.value]),
+      [['ThermalTransmittance', 0.18], ['Reference', 'WT-1']],
+    );
+    assert.match(partialEdit.text, /IFCINTEGER\(9007199254740993\)/);
+
+    // (c) Guest removes related Pset_SharedName -> by-name deletion is skipped so own Pset_SharedName (PropA, SameKey) is not lost, and omission is reported
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_SharedName', 'PropB'), true);
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_SharedName', 'SameKey'), true);
+    const relatedRemoved = await exportStepFromRoom(doc, blobs, 'legacy-c');
+    const sharedPropsC = relatedRemoved.psetsForGuid(WALL_TYPE_GUID)
+      .filter((s) => s.name === 'Pset_SharedName')
+      .flatMap((s) => s.properties.map((p) => [p.name, p.value]));
+    assert.ok(sharedPropsC.some(([name, value]) => name === 'PropA' && value === 'FromOwn'));
+    assert.ok(sharedPropsC.some(([name, value]) => name === 'SameKey' && value === 'FromOwn'));
+    assert.ok(relatedRemoved.omittedProperties.some((msg) => msg.includes('Pset_SharedName') && msg.includes('older version')));
+
+    // A distinct-name related set (seeded even by older viewers) that a guest deletes in the legacy room still goes
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_WallTypeRel', 'AcousticRating'), true);
+    const second = await exportStepFromRoom(doc, blobs, 'legacy-delete-rel');
+    assert.ok(!second.psetNamesForGuid(WALL_TYPE_GUID).includes('Pset_WallTypeRel'));
+    assert.ok(second.psetNamesForGuid(WALL_TYPE_GUID).includes('Pset_WallTypeOwn'));
+  });
+
+  it('newly seeded room keeps unmodified own/predefined sets and deletes an own type set removed by a guest', async () => {
+    const { doc, blobs, slot } = await shareRoom();
+    const wallTypePath = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;
+    const doorTypePath = `${slot.pathPrefix}/${DOOR_TYPE_GUID}`;
+
+    const unmodified = await exportStepFromRoom(doc, blobs, 'new-keep');
+    assert.equal(unmodified.hasPendingChanges, false);
+    assert.deepEqual(unmodified.omittedProperties, []);
+    assert.match(unmodified.text, /IFCINTEGER\(9007199254740993\)/);
+    assert.deepEqual(unmodified.psetNamesForGuid(WALL_TYPE_GUID), ['Pset_WallTypeOwn', 'Pset_SharedName', 'Pset_WallTypeRel', 'Pset_SharedName']);
+    assert.deepEqual(unmodified.psetNamesForGuid(DOOR_TYPE_GUID), ['Lining', 'Lining', 'Pset_DoorPartialNull', 'Pset_DoorAllNull']);
+    const propsOf = (guid: string, name: string) =>
+      unmodified.psetsForGuid(guid)
+        .filter((s) => s.name === name)
+        .flatMap((s) => s.properties.map((p) => [p.name, p.value]));
+    assert.deepEqual(propsOf(WALL_GUID, 'Pset_WallDup'), [
+      ['SameKey', 'FirstVal'],
+      ['KeepFirst', 'Early'],
+      ['SameKey', 'SecondVal'],
+      ['KeepFirst', null],
+    ]);
+    assert.deepEqual(propsOf(WALL_GUID, 'Pset_WallPartialNull'), [['Present', 'x'], ['EmptyVal', null]]);
+    assert.deepEqual(propsOf(WALL_GUID, 'Pset_WallAllNull'), [['OnlyEmpty', null]]);
+    assert.deepEqual(propsOf(DOOR_TYPE_GUID, 'Pset_DoorPartialNull'), [['Present', 'x'], ['EmptyVal', null]]);
+    assert.deepEqual(propsOf(DOOR_TYPE_GUID, 'Pset_DoorAllNull'), [['OnlyEmpty', null]]);
+    assert.deepEqual(propsOf(WALL_TYPE_GUID, 'Pset_SharedName'), [
+      ['PropA', 'FromOwn'],
+      ['SameKey', 'FromOwn'],
+      ['PropB', 'FromRel'],
+      ['SameKey', 'FromRel'],
+    ]);
+
+    // Deleting an ordinary set sharing a name with a predefined set ('Lining') via live roomView replay succeeds and keeps predefined #69
+    const replayDeleteBesidePredefined = await exportStepFromRoom(doc, blobs, 'new-replay-beside-predefined', (roomView, roomIdForGuid) => {
+      roomView.deletePropertySet(roomIdForGuid(DOOR_TYPE_GUID), 'Lining');
+    });
+    const doorSetsReplay = replayDeleteBesidePredefined.psetsForGuid(DOOR_TYPE_GUID);
+    assert.equal(doorSetsReplay.filter((s) => s.name === 'Lining').length, 1);
+    assert.equal(doorSetsReplay.find((s) => s.name === 'Lining')?.predefined, true);
+
+    // Editing a duplicated same-named property (Pset_SharedName.SameKey) via setProperty, createPropertySet, or Yjs reports ambiguity instead of corrupting #73
+    const replayAmbiguousEdit = await exportStepFromRoom(doc, blobs, 'new-replay-ambiguous', (roomView, roomIdForGuid) => {
+      roomView.setProperty(roomIdForGuid(WALL_TYPE_GUID), 'Pset_SharedName', 'SameKey', 'Edited', PropertyValueType.Label);
+    });
+    assert.equal(replayAmbiguousEdit.omittedProperties.length, 1);
+    assert.match(replayAmbiguousEdit.omittedProperties[0]!, /Pset_SharedName\.SameKey/);
+    assert.deepEqual(
+      replayAmbiguousEdit.psetsForGuid(WALL_TYPE_GUID)
+        .filter((s) => s.name === 'Pset_SharedName')
+        .flatMap((s) => s.properties.map((p) => [p.name, p.value])),
+      [['PropA', 'FromOwn'], ['SameKey', 'FromOwn'], ['PropB', 'FromRel'], ['SameKey', 'FromRel']],
+    );
+
+    const replayCreateSetAmbiguous = await exportStepFromRoom(doc, blobs, 'new-replay-create-set-ambiguous', (roomView, roomIdForGuid) => {
+      roomView.createPropertySet(roomIdForGuid(WALL_TYPE_GUID), 'Pset_SharedName', [
+        { name: 'SameKey', value: 'Edited', type: PropertyValueType.Label },
+      ]);
+    });
+    assert.equal(replayCreateSetAmbiguous.omittedProperties.length, 1);
+    assert.match(replayCreateSetAmbiguous.omittedProperties[0]!, /Pset_SharedName\.SameKey/);
+    assert.deepEqual(
+      replayCreateSetAmbiguous.psetsForGuid(WALL_TYPE_GUID)
+        .filter((s) => s.name === 'Pset_SharedName')
+        .flatMap((s) => s.properties.map((p) => [p.name, p.value])),
+      [['PropA', 'FromOwn'], ['SameKey', 'FromOwn'], ['PropB', 'FromRel'], ['SameKey', 'FromRel']],
+    );
+
+    // Renaming a duplicated property (Pset_SharedName.SameKey) in a new room skips the rename pair atomically and reports ambiguity
+    const renameAmbiguousProp = await exportStepFromRoom(doc, blobs, 'new-rename-ambiguous-prop', (roomView, roomIdForGuid) => {
+      roomView.renameProperty(
+        [roomIdForGuid(WALL_TYPE_GUID)],
+        { psetName: 'Pset_SharedName', propName: 'SameKey' },
+        { psetName: 'Pset_SharedName', propName: 'SameKeyRenamed' },
+      );
+    });
+    assert.equal(renameAmbiguousProp.omittedProperties.length, 1);
+    assert.match(renameAmbiguousProp.omittedProperties[0]!, /Pset_SharedName\.SameKey -> Pset_SharedName\.SameKeyRenamed/);
+    assert.deepEqual(
+      renameAmbiguousProp.psetsForGuid(WALL_TYPE_GUID)
+        .filter((s) => s.name === 'Pset_SharedName')
+        .flatMap((s) => s.properties.map((p) => [p.name, p.value])),
+      [['PropA', 'FromOwn'], ['SameKey', 'FromOwn'], ['PropB', 'FromRel'], ['SameKey', 'FromRel']],
+    );
+
+    // Renaming an ambiguous set (Pset_SharedName -> Pset_Fresh), a unique prop inside it (PropB -> Fresh),
+    // moving a prop into it, or renaming a set sharing a name with a predefined set ('Lining') must skip + report instead of throwing (ASTRA 1 #2)
+    const renameAmbiguousSet = await exportStepFromRoom(doc, blobs, 'new-rename-ambiguous-set', (roomView, roomIdForGuid) => {
+      roomView.renameProperty([roomIdForGuid(WALL_TYPE_GUID)], { psetName: 'Pset_SharedName' }, { psetName: 'Pset_Fresh' });
+    });
+    assert.equal(renameAmbiguousSet.omittedProperties.length, 1);
+    assert.match(renameAmbiguousSet.omittedProperties[0]!, /Pset_SharedName -> Pset_Fresh/);
+    assert.ok(!renameAmbiguousSet.psetNamesForGuid(WALL_TYPE_GUID).includes('Pset_Fresh'));
+
+    const renameUniquePropInAmbiguousSet = await exportStepFromRoom(doc, blobs, 'new-rename-unique-in-ambiguous-set', (roomView, roomIdForGuid) => {
+      roomView.renameProperty(
+        [roomIdForGuid(WALL_TYPE_GUID)],
+        { psetName: 'Pset_SharedName', propName: 'PropB' },
+        { psetName: 'Pset_SharedName', propName: 'Fresh' },
+      );
+    });
+    assert.equal(renameUniquePropInAmbiguousSet.omittedProperties.length, 1);
+    assert.match(renameUniquePropInAmbiguousSet.omittedProperties[0]!, /Pset_SharedName\.PropB -> Pset_SharedName\.Fresh/);
+    assert.deepEqual(
+      renameUniquePropInAmbiguousSet.psetsForGuid(WALL_TYPE_GUID)
+        .filter((s) => s.name === 'Pset_SharedName')
+        .flatMap((s) => s.properties.map((p) => [p.name, p.value])),
+      [['PropA', 'FromOwn'], ['SameKey', 'FromOwn'], ['PropB', 'FromRel'], ['SameKey', 'FromRel']],
+    );
+
+    const renameIntoAmbiguousSet = await exportStepFromRoom(doc, blobs, 'new-rename-into-ambiguous-set', (roomView, roomIdForGuid) => {
+      roomView.renameProperty(
+        [roomIdForGuid(WALL_TYPE_GUID)],
+        { psetName: 'Pset_WallTypeRel', propName: 'AcousticRating' },
+        { psetName: 'Pset_SharedName', propName: 'AcousticRating' },
+      );
+    });
+    assert.equal(renameIntoAmbiguousSet.omittedProperties.length, 1);
+    assert.match(renameIntoAmbiguousSet.omittedProperties[0]!, /Pset_WallTypeRel\.AcousticRating -> Pset_SharedName\.AcousticRating/);
+    assert.equal(
+      renameIntoAmbiguousSet.psetsForGuid(WALL_TYPE_GUID).find((s) => s.name === 'Pset_WallTypeRel')?.properties[0]?.value,
+      'Rw52',
+    );
+
+    const renameBesidePredefinedSet = await exportStepFromRoom(doc, blobs, 'new-rename-beside-predefined', (roomView, roomIdForGuid) => {
+      roomView.renameProperty([roomIdForGuid(DOOR_TYPE_GUID)], { psetName: 'Lining' }, { psetName: 'LiningFresh' });
+    });
+    assert.equal(renameBesidePredefinedSet.omittedProperties.length, 1);
+    assert.match(renameBesidePredefinedSet.omittedProperties[0]!, /Lining -> LiningFresh/);
+    assert.equal(renameBesidePredefinedSet.psetsForGuid(DOOR_TYPE_GUID).filter((s) => s.name === 'Lining').length, 2);
+
+    // Changing SameKey and changing it back in the same session produces no false omission warning,
+    // and a follow-up createPropertySet adding only BrandNew is NOT blocked by SameKey's unchanged overlay row (ASTRA 1 #1)
+    const replayRoundtripAmbiguous = await exportStepFromRoom(doc, blobs, 'new-replay-ambiguous-roundtrip', (roomView, roomIdForGuid) => {
+      const id = roomIdForGuid(WALL_TYPE_GUID);
+      roomView.setProperty(id, 'Pset_SharedName', 'SameKey', 'Edited', PropertyValueType.Label);
+      roomView.setProperty(id, 'Pset_SharedName', 'SameKey', 'FromRel', PropertyValueType.Label);
+      roomView.createPropertySet(id, 'Pset_SharedName', [
+        { name: 'BrandNew', value: 'Fresh', type: PropertyValueType.Label },
+      ]);
+    });
+    assert.deepEqual(replayRoundtripAmbiguous.omittedProperties, []);
+    assert.ok(
+      replayRoundtripAmbiguous.viewPsetsForSource(64)
+        .filter((s) => s.name === 'Pset_SharedName')
+        .some((s) => s.properties.some((p) => p.name === 'BrandNew' && p.value === 'Fresh')),
+    );
+
+    // Same SameKey round-trip + createPropertySet on Wall #50 Pset_WallDup verifies full STEP round-trip of BrandNew
+    const replayRoundtripWallDup = await exportStepFromRoom(doc, blobs, 'new-replay-walldup-roundtrip', (roomView, roomIdForGuid) => {
+      const id = roomIdForGuid(WALL_GUID);
+      roomView.setProperty(id, 'Pset_WallDup', 'SameKey', 'Edited', PropertyValueType.Label);
+      roomView.setProperty(id, 'Pset_WallDup', 'SameKey', 'SecondVal', PropertyValueType.Label);
+      roomView.createPropertySet(id, 'Pset_WallDup', [
+        { name: 'BrandNew', value: 'Fresh', type: PropertyValueType.Label },
+      ]);
+    });
+    assert.deepEqual(replayRoundtripWallDup.omittedProperties, []);
+    assert.ok(
+      replayRoundtripWallDup.psetsForGuid(WALL_GUID)
+        .filter((s) => s.name === 'Pset_WallDup')
+        .some((s) => s.properties.some((p) => p.name === 'BrandNew' && p.value === 'Fresh')),
+    );
+
+    // Adding a brand-new property name to a duplicated set still works (not treated as ambiguous)
+    const addBrandNewToDupSet = await exportStepFromRoom(doc, blobs, 'new-add-to-dup-set', (roomView, roomIdForGuid) => {
+      roomView.setProperty(roomIdForGuid(WALL_GUID), 'Pset_WallDup', 'BrandNew', 'Fresh', PropertyValueType.Label);
+    });
+    assert.deepEqual(addBrandNewToDupSet.omittedProperties, []);
+    assert.ok(
+      addBrandNewToDupSet.psetsForGuid(WALL_GUID)
+        .filter((s) => s.name === 'Pset_WallDup')
+        .some((s) => s.properties.some((p) => p.name === 'BrandNew' && p.value === 'Fresh')),
+    );
+
+    // Room seeded before #15100 holds the rounded number 9007199254740992 for IFCINTEGER(9007199254740993):
+    // untouched export must report zero pending changes and keep 9007199254740993 in STEP
+    collab.setPropertyValue(doc, wallTypePath, 'Pset_WallTypeOwn', 'BigId', { type: 'IfcInteger', value: 9007199254740992 });
+    const pre15100BigInt = await exportStepFromRoom(doc, blobs, 'pre-15100-bigint');
+    assert.equal(pre15100BigInt.hasPendingChanges, false);
+    assert.match(pre15100BigInt.text, /IFCINTEGER\(9007199254740993\)/);
+    collab.setPropertyValue(doc, wallTypePath, 'Pset_WallTypeOwn', 'BigId', { type: 'IfcInteger', value: '9007199254740993' });
+
+    collab.setPropertyValue(doc, wallTypePath, 'Pset_SharedName', 'SameKey', { type: 'IfcLabel', value: 'Edited' });
+    const snapshotAmbiguousEdit = await exportStepFromRoom(doc, blobs, 'new-snapshot-ambiguous');
+    assert.equal(snapshotAmbiguousEdit.omittedProperties.length, 1);
+    assert.match(snapshotAmbiguousEdit.omittedProperties[0]!, /Pset_SharedName\.SameKey/);
+    assert.deepEqual(
+      snapshotAmbiguousEdit.psetsForGuid(WALL_TYPE_GUID)
+        .filter((s) => s.name === 'Pset_SharedName')
+        .flatMap((s) => s.properties.map((p) => [p.name, p.value])),
+      [['PropA', 'FromOwn'], ['SameKey', 'FromOwn'], ['PropB', 'FromRel'], ['SameKey', 'FromRel']],
+    );
+
+    // Guest genuinely deletes Pset_WallTypeOwn, ordinary 'Lining' beside predefined 'Lining', and the only seeded prop of Pset_DoorPartialNull ->
+    // all three ordinary sets are removed without throwing while predefined 'Lining' and all-null Pset_DoorAllNull stay
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_WallTypeOwn', 'ThermalTransmittance'), true);
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_WallTypeOwn', 'Reference'), true);
+    assert.equal(collab.deletePropertyValue(doc, wallTypePath, 'Pset_WallTypeOwn', 'BigId'), true);
+    assert.equal(collab.deletePropertyValue(doc, doorTypePath, 'Lining', 'FireRating'), true);
+    assert.equal(collab.deletePropertyValue(doc, doorTypePath, 'Pset_DoorPartialNull', 'Present'), true);
+    const deleted = await exportStepFromRoom(doc, blobs, 'new-delete-own');
+    assert.ok(!deleted.psetNamesForGuid(WALL_TYPE_GUID).includes('Pset_WallTypeOwn'));
+    assert.ok(deleted.psetNamesForGuid(WALL_TYPE_GUID).includes('Pset_WallTypeRel'));
+    const doorSetsAfter = deleted.psetsForGuid(DOOR_TYPE_GUID);
+    assert.deepEqual(doorSetsAfter.map((s) => s.name), ['Lining', 'Pset_DoorAllNull']);
+    assert.equal(doorSetsAfter.find((s) => s.name === 'Lining')?.predefined, true);
+  });
+});

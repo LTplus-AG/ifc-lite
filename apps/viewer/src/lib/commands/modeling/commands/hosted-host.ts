@@ -20,6 +20,7 @@
  */
 
 import { AnchorEntityReader } from '../../../../../../../packages/create/src/in-store/resolve-anchor.js';
+import { wallSectionAcross, type PlanRing, type WallSection } from '../../../../../../../packages/create/src/in-store/wall-section.js';
 import { slabExtrusionFrame } from '@/lib/slab-edit-frame';
 import { readAttributes, resolvePlacementChain } from '@/lib/placement-core';
 import { resolveSlabEditChain } from '@/lib/slab-edit';
@@ -51,6 +52,13 @@ export interface HostHit {
   readonly x: readonly [number, number];
   readonly y: readonly [number, number];
   readonly z: readonly [number, number];
+  /** The wall's plan outlines in its own frame, metres; missing when only its extent is known. */
+  readonly outlines?: readonly PlanRing[];
+}
+
+/** The wall across the stretch `[from, to]` of its length, metres, or why it has no single section there (#15251). */
+export function sectionOf(host: HostHit, from: number, to: number): WallSection {
+  return (host.outlines && wallSectionAcross(host.outlines, from, to, 1)) ?? host.y;
 }
 
 /** How far off a wall's axis a cursor may be and still pick it, beyond half its thickness. */
@@ -179,7 +187,8 @@ function readHostUncached(s: ViewerState, modelId: string, expressId: number): H
 
     footprint = chain.footprint.map(p => [p[0] - chain.placementOrigin[0], p[1] - chain.placementOrigin[1]]);
   }
-  return { expressId, hostKind: anchor.hostKind, footprint, unitScale: k, origin: frame.origin, axisX: frame.axisX, x: span(0), y: span(1), z: span(2) };
+  const outlines = anchor.hostOutlines?.map((ring): PlanRing => ring.map(([x, y]) => [x * k, y * k]));
+  return { expressId, hostKind: anchor.hostKind, footprint, outlines, unitScale: k, origin: frame.origin, axisX: frame.axisX, x: span(0), y: span(1), z: span(2) };
 }
 
 /** A storey-local point in the host's own frame: [along, across]. */

@@ -112,6 +112,48 @@ fn two_sets_in_opposite_orders_warn_about_the_affected_wall_14635() {
 }
 
 #[test]
+fn created_relations_keep_overlay_order_for_carriers_and_warnings_15532() {
+    // Wall #1 reads a then b, wall #2 reads b then a. By number both would read a then b.
+    let rows = [(103, 1, 11), (101, 1, 13), (102, 2, 13), (100, 2, 11)];
+    let mutations = rows.map(|(id, _, _)| serde_json::json!({"type": "CREATE_ENTITY", "entityId": id}));
+    let entities = rows.map(|(id, wall, set)| serde_json::json!({
+        "expressId": id, "type": "IfcRelDefinesByProperties",
+        "attributes": [format!("1AAAAAAAAAAAAAAAAAA{id}"), null, null, null, [format!("#{wall}")], format!("#{set}")]
+    }));
+    let payload = serde_json::json!({"mutations": mutations, "newEntities": entities});
+    let log = crate::MutationLog::from_json(&payload.to_string()).expect("log parses");
+    let opts = crate::StepOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let (text, stats) = crate::export_step_with_log(model("'A'", &[]).as_bytes(), &opts, &log).expect("exports");
+    let lines: Vec<_> = text.lines().filter(|line| line.contains("=IFCRELDEFINESBYPROPERTIES(")).collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines[0].starts_with("#103=") && lines[0].ends_with(",(#1,#2),#11);"), "{text}");
+    assert!(lines[1].starts_with("#101=") && lines[1].ends_with(",(#1,#2),#13);"), "{text}");
+    let swaps: Vec<_> = stats.warnings.iter().filter(|w| w.contains("changed places")).collect();
+    assert_eq!(swaps.len(), 1, "{swaps:?}");
+    assert!(swaps[0].contains("changed places on #2."), "{swaps:?}");
+}
+
+#[test]
+fn joined_relation_reports_edited_identity_and_history_15532() {
+    let source = model("'B'", &[
+        &rel(20, "#1", "#11"), &rel(21, "#2", "#11"),
+        "#90=IFCPERSON($,'p',$,$,$,$,$,$);",
+        "#91=IFCORGANIZATION($,'o',$,$,$);",
+        "#92=IFCPERSONANDORGANIZATION(#90,#91,$);",
+        "#93=IFCAPPLICATION(#91,'1','a','a');",
+        "#94=IFCOWNERHISTORY(#92,#93,$,.ADDED.,$,$,$,0);",
+        "#95=IFCOWNERHISTORY(#92,#93,$,.ADDED.,$,$,$,1);",
+    ]);
+    let edits = r##"{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"GlobalId","newValue":"1AAAAAAAAAAAAAAAAAA021"},
+        {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":21,"attributeName":"@1","newValue":"#95"}"##;
+    let (text, warnings) = export(&source, "IFC2X3", edits, "was joined");
+    assert!(!text.contains("#21=") && text.contains(",(#1,#2),#11);"), "{text}");
+    assert_eq!(warnings, [
+        r##"IFC2X3 lets only one relation name a set, so #21 was joined with another relation. Its edited GlobalId "1AAAAAAAAAAAAAAAAAA021" and OwnerHistory "#95" were not written."##
+    ]);
+}
+
+#[test]
 fn an_edited_name_of_a_relation_that_goes_is_named_14635() {
     let edit = |id: u32, name: &str, value: &str| format!(r#"{{"type":"UPDATE_ATTRIBUTE","entityId":{id},"attributeName":"{name}","newValue":"{value}"}}"#);
     let source = model("'B'", &[&rel(20, "#1", "#11"), &rel(21, "#2", "#11"), &rel(22, "#3", "#11")]);

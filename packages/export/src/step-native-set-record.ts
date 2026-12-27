@@ -51,7 +51,7 @@ export function attributeEdit(view: MutablePropertyView, id: number, slot: numbe
   return positional?.has(slot) ? positional.get(slot) : view.getAttributeMutationsForEntity?.(id).find((edit) => edit.name === name)?.value;
 }
 
-function literalText(value: unknown): string | undefined {
+export function literalText(value: unknown): string | undefined {
   if (typeof value === 'string') return value;
   return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string' ? value.literal : undefined;
 }

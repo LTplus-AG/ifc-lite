@@ -244,17 +244,19 @@ it('keeps the same-name quantity sets in multi-set relation order (#15056)', asy
         entityId: 1, psetName: 'Qto_C', propName: 'Edited', newValue: 7, quantityType: 0 },
     ] }));
     const { content } = new StepExporter(store, view).export({ schema: 'IFC4' });
-    const step = new TextDecoder().decode(content), names = new Map<string, string>(), sets = new Map<string, string>();
+    const step = new TextDecoder().decode(content), sets = new Map<string, string>();
+    const quantities = new Map<string, { name: string; value: number }>();
     const relations: string[] = [];
     for (const line of step.split('\n')) {
-      const quantity = /^(#\d+)=IFCQUANTITYLENGTH\('([^']+)'/.exec(line);
-      if (quantity) names.set(quantity[1], quantity[2]);
+      const quantity = /^(#\d+)=IFCQUANTITYLENGTH\('([^']+)',\$,\$,([^,]+),/.exec(line);
+      if (quantity) quantities.set(quantity[1], { name: quantity[2], value: Number(quantity[3]) });
       const set = /^(#\d+)=IFCELEMENTQUANTITY\(.*,(?:\((#\d+)\))\);$/.exec(line);
       if (set) sets.set(set[1], set[2]);
       const relation = /^#\d+=IFCRELDEFINESBYPROPERTIES\(.*?,\(#1\),(#\d+)\);$/.exec(line);
       if (relation) relations.push(relation[1]);
     }
-    expect(relations.map(id => names.get(sets.get(id) ?? ''))).toEqual(testCase.members);
-    expect(step).toContain("IFCQUANTITYLENGTH('Edited',$,$,7.,$)");
+    const attached = relations.map(id => quantities.get(sets.get(id) ?? ''));
+    expect(attached.map(q => q?.name)).toEqual(testCase.members);
+    expect(attached.find(q => q?.name === 'Edited')?.value).toBe(7);
   }
 });

@@ -272,8 +272,8 @@ fn settle_relations<'i>(pass: &Pass<'_, '_>, index: &'i RelationIndex) -> (Vec<&
     let shared = shared_sets(rewritten.iter().map(|(_, relation)| relation));
     let part = involved(rewritten.iter().map(|(_, relation)| relation));
     let mut settled: Vec<&IndexedRelation> = rewritten.into_iter().zip(part).filter_map(|(relation, part)| part.then_some(relation)).collect();
-    // As a reader of the output meets them: those of the file where they stand, then the created ones by number.
-    let place = |rel: u32| (pass.is_overlay_created(rel), pass.src.span(rel), rel);
+    // Both stable sorts keep created rows in RelationIndex's new_entities order, as created.rs writes them.
+    let place = |rel: u32| pass.src.span(rel).map_or(usize::MAX, |(start, _)| start);
     settled.sort_by_key(|(rel, _)| place(*rel));
     let mut named = Vec::with_capacity(settled.len());
     settled.retain(|(rel, relation)| {
@@ -314,15 +314,23 @@ fn settle_relations<'i>(pass: &Pass<'_, '_>, index: &'i RelationIndex) -> (Vec<&
     (settled, named, settlement, warnings)
 }
 
-/// `droppedRelationEditWarning`: relation `rel` is not written, and loses a Name or Description the session gave it.
+/// `droppedRelationEditWarning`: relation `rel` is not written, and loses an IfcRoot attribute the session edited.
 fn dropped_edit_warning(pass: &Pass<'_, '_>, rel: u32) -> Option<String> {
-    let lost: Vec<String> = [(slot::IfcRoot::NAME, "Name"), (slot::IfcRoot::DESCRIPTION, "Description")]
-        .into_iter()
-        .filter_map(|(slot, name)| {
-            let value = attribute_edit(pass, rel, slot.index(), name)??;
-            (!value.is_empty()).then(|| format!("{name} {}", serde_json::Value::from(value)))
-        })
-        .collect();
+    let lost: Vec<String> = [
+        (slot::IfcRoot::GLOBAL_ID.index(), "GlobalId"),
+        (slot::IfcRoot::OWNER_HISTORY.index(), "OwnerHistory"),
+        (slot::IfcRoot::NAME.index(), "Name"),
+        (slot::IfcRoot::DESCRIPTION.index(), "Description"),
+    ]
+    .into_iter()
+    .filter_map(|(slot, name)| {
+        let value = attribute_edit(pass, rel, slot, name)?.or_else(|| {
+            let (_, value) = pass.overlay.positionals(rel).iter().find(|(s, _)| *s == slot)?;
+            super::values::literal_text(value)
+        })?;
+        (!value.is_empty()).then(|| format!("{name} {}", serde_json::Value::from(value)))
+    })
+    .collect();
     let were = if lost.len() > 1 { "were" } else { "was" };
     (!lost.is_empty()).then(|| {
         format!("IFC2X3 lets only one relation name a set, so #{rel} was joined with another relation. Its edited {} {were} not written.", lost.join(" and "))

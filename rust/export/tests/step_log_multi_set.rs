@@ -71,23 +71,23 @@ fn same_name_quantities_keep_their_multi_set_relation_order_15056() {
         let definitions = case.sets.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(",");
         let source = format!("{}\n#40=IFCRELDEFINESBYPROPERTIES('1AAAAAAAAAAAAAAAAAA040',$,$,$,(#1),IFCPROPERTYSETDEFINITIONSET(({definitions})));\nENDSEC;\nEND-ISO-10303-21;\n", fixture.source.join("\n"));
         let (step, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export");
-        let names: std::collections::HashMap<_, _> = step.lines().filter_map(|line| {
+        let quantities: std::collections::HashMap<_, _> = step.lines().filter_map(|line| {
             let (id, value) = line.split_once("=IFCQUANTITYLENGTH('")?;
-            let (name, _) = value.split_once('\'')?;
-            Some((id, name))
+            let (name, rest) = value.split_once("',$,$,")?;
+            Some((id, (name, rest.split_once(',')?.0)))
         }).collect();
         let sets: std::collections::HashMap<_, _> = step.lines().filter_map(|line| {
             let (id, value) = line.split_once("=IFCELEMENTQUANTITY(")?;
             let (_, member) = value.rsplit_once(",(")?;
             Some((id, member.strip_suffix("));")?))
         }).collect();
-        let order: Vec<_> = step.lines().filter_map(|line| {
+        let attached: Vec<_> = step.lines().filter_map(|line| {
             let (_, definition) = line.split_once(",(#1),")?;
             let set = definition.strip_suffix(");")?;
-            names.get(sets.get(set)?).copied()
+            quantities.get(sets.get(set)?).copied()
         }).collect();
-        assert_eq!(order, case.members, "{step}");
-        assert!(step.contains("IFCQUANTITYLENGTH('Edited',$,$,7.,$)"));
+        assert_eq!(attached.iter().map(|q| q.0).collect::<Vec<_>>(), case.members, "{step}");
+        assert!(attached.contains(&("Edited", "7.")), "{step}");
     }
 }
 

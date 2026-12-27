@@ -1156,3 +1156,69 @@ test('offline TypeError and HTTP 503 with bearer "server-unreachable" or "server
   cleanup();
   setLocale('en');
 });
+
+// #14777: validation happens before the write gateway. Reads use the gated client directly.
+for (const [type, variant, expected, detail] of [
+  ['bcf.createTopic', 'node', 'missingTitle', 'bcf.createTopic'],
+  ['bcf.createTopic', 'row', 'missingRowTitle', '2'],
+  ['bcf.listTopics', 'baseUrl', 'required', 'baseUrl'],
+  ['bcf.createTopic', 'projectId', 'required', 'projectId'],
+  ['bcf.addComment', 'topicGuid', 'required', 'topicGuid'],
+  ['bcf.addComment', 'comment', 'required', 'comment'],
+  ['bcf.listTopics', 'invalid', 'invalidBaseUrl', 'baseUrl'],
+  ['bcf.listTopics', 'cap', 'responseLimit', 'maxBytes'],
+  ['bcf.listTopics', 'denied', 'networkDenied', 'network.fetch'],
+] as const) {
+  test(`#14777 ${type} ${variant} follows the viewer language`, async () => {
+    const hostname = 'flow-read.example.test';
+    const allowed = variant === 'denied' ? 'other.example.test' : hostname;
+    const capabilities = [`network.fetch:${allowed}`];
+    const grants = parseCapabilities(capabilities);
+    assert.ok(grants.ok);
+    let calls = 0;
+    const host: FlowHost = {
+      bim: createBimContext({ backend: new LocalBackend(useViewerStore) }),
+      grants: grants.value,
+      networkGrants: grants.value,
+      networkTransport: async () => {
+        calls++;
+        return new Response('[]', { headers: { 'content-type': 'application/json' } });
+      },
+    };
+    const params = {
+      baseUrl: variant === 'baseUrl' ? ' ' : variant === 'invalid' ? 'bad-url' : `https://${hostname}/bcf`,
+      projectId: variant === 'projectId' ? '' : 'private-project',
+      ...(type === 'bcf.addComment' ? { topicGuid: variant === 'topicGuid' ? '' : 'T', comment: '' } : {}),
+      ...(variant === 'cap' ? { maxBytes: 1 } : {}),
+    };
+    const doc: FlowDocument = {
+      ...newFlowDocument('BCF diagnostics'), capabilities,
+      nodes: variant === 'row' ? [
+        { id: 'csv', type: 'core.string', params: { value: 'title,priority\nFirst,High\n,Low\n' } },
+        { id: 'read', type: 'table.readCsv' },
+        { id: 'target', type, params },
+      ] : [{ id: 'target', type, params }],
+      edges: variant === 'row' ? [
+        { from: ['csv', 'value'], to: ['read', 'text'] },
+        { from: ['read', 'table'], to: ['target', 'rows'] },
+      ] : [],
+    };
+    const run = await runFlow(doc, {
+      host, registry: createStandardRegistry(), features: BROWSER_FEATURES,
+      onError: (entry, error) => {
+        const refused = flowRefusalFrom(error);
+        if (refused.message) rememberRunRefusal(entry, refused);
+      },
+    });
+    assert.equal(run.ok, false);
+    assert.equal(calls, variant === 'cap' ? 1 : 0);
+    const refused = nodeRefusal(run, run.reports.find(report => report.nodeId === 'target'));
+    assert.ok(refused?.message, refused?.reason);
+    assert.equal(refused.message.labelKey, `workflowRefusal.bcf.${expected}`);
+    const texts = assertAllLocalesTranslated(refused, variant);
+    for (const text of Object.values(texts)) {
+      assert.ok(text.includes(type) && text.includes(detail), text);
+      assert.doesNotMatch(text, /private-project|flow-read\.example\.test|bad-url/);
+    }
+  });
+}

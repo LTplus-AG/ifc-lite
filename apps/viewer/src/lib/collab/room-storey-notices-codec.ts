@@ -330,7 +330,9 @@ function readBucket(raw: unknown): TrimBucket | undefined {
   const record = raw as Record<string, unknown>;
   const t = readClockMap(record.t, true);
   const s = validNonNegative(record.s) ? record.s : maxClock(t);
-  const children = Array.isArray(record.children)
+  // A watermark alone cannot prove that another author edited this child.
+  // Drop invalid witnesses before folding could lend them an unrelated author.
+  const children = maxClock(t) > 0 && Array.isArray(record.children)
     ? record.children.slice(0, MAX_PARENTS).filter(validTrimmedChild)
     : [];
   return { children, s, t, w: readClockMap(record.w), x: Boolean(record.x) };

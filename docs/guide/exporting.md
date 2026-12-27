@@ -693,6 +693,12 @@ const edited = new StepExporter(dataStore, mutationView)
   .export({ schema: 'IFC4', applyMutations: true });
 ```
 
+`exportAsync(options)` yields while writing large files. It captures the edits
+after the initial preparing and entities progress callbacks. For an upload that
+must match the edits at the instant of confirmation, use
+`exportSnapshotAsync(options)`. It takes one snapshot before its first pause
+and writes in batches without progress callbacks.
+
 For quick scripts there is also `exportToStep(dataStore, options?)`, which
 returns the STEP text as a string (defaults `schema` to the source model's own
 schema, so a round-trip preserves it; pass `schema` explicitly to convert.

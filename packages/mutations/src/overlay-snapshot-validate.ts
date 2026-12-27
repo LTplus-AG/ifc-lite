@@ -207,6 +207,10 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
       for (const item of list(deleted[kind])) text(item);
     }
     for (const row of list(rows.detachedSets ?? [])) detached(row);
+    if (rows.createdEntity !== undefined) {
+      entity(rows.createdEntity);
+      if ((rows.createdEntity as { expressId: number }).expressId !== target) throw new TypeError('Mismatched forgotten entity target.');
+    }
     journal(rows.journal);
   }
   creationPositions(state, dto.nextExpressId as number);

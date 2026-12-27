@@ -160,6 +160,30 @@ pub fn compose_derived(elements: &[(String, i32)]) -> String {
     }
 }
 
+/// Derive an omitted area (`power = 2`) or volume (`power = 3`) unit from the
+/// project's length unit (#14995). Mirrors `derivedLengthPowerUnit` in
+/// `packages/parser/src/project-units-symbols.ts`.
+pub(crate) fn derived_length_power_unit(
+    symbol: &str,
+    si_scale: f64,
+    power: i32,
+    default_symbol: &str,
+) -> Option<(String, f64)> {
+    if si_scale == 1.0 && symbol == "m" {
+        return Some((default_symbol.to_string(), 1.0));
+    }
+    let scale = si_scale.powi(power);
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let sym = if symbol.is_empty() {
+        String::new()
+    } else {
+        format!("{symbol}{}", superscript(power.unsigned_abs()))
+    };
+    Some((sym, scale))
+}
+
 /// Unicode superscript for an exponent MAGNITUDE (1 renders as empty).
 ///
 /// Takes the magnitude as `u32`, which is what the caller already has from

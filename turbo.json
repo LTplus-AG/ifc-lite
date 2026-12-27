@@ -98,6 +98,7 @@
         "BUILD_CORE",
         "BUILD_THREADED",
         "BUILD_RETAINED",
+        "SKIP_WASM_PAYLOADS",
         "DEBUG_GEOMETRY",
         "IFC_LITE_REQUIRE_FRESH_WASM",
         "VITE_RETAINED_GEOMETRY",

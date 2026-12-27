@@ -113,6 +113,9 @@ importers:
       knip:
         specifier: ^6.45.1
         version: 6.56.2(@clack/prompts@1.9.0)
+      mdast-util-from-markdown:
+        specifier: ^2.0.3
+        version: 2.0.3
       oxlint:
         specifier: ^1.99.0
         version: 1.99.0

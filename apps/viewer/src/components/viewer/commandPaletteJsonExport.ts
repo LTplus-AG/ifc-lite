@@ -40,6 +40,7 @@ const TABLE_ROWS = {
 };
 
 function stepText(value: unknown): string {
+  if (value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string') return value.literal;
   if (typeof value !== 'string' || value === '$' || value === '*') return '';
   const trimmed = value.trim();
   return trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")

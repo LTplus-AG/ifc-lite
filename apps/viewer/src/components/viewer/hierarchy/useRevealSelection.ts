@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { useViewerStore, type HierarchyMode } from '@/store';
 import type { TreeNode } from './types';
 import { usePresentationLayerReveal } from './usePresentationLayerReveal';
-import { matchesRevealTarget } from './revealGlobalId';
+import { matchesRevealTarget } from './useRevealGlobalId';
 
 /** The subset of a `useVirtualizer` instance this hook needs — narrow enough
  *  to accept `storeysVirtualizer` / `modelsVirtualizer` / `virtualizer` in

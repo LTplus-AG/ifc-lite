@@ -9,7 +9,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportResultLike, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
-import { omittedPlacementsWarning } from '@/lib/collab/placement-into-file.js';
+import { omittedPlacementsWarning, stayedFollowersWarning } from '@/lib/collab/placement-into-file.js';
 import { omittedQuantitiesWarning } from '@/lib/collab/room-export-quantities.js';
 import { statsAfterSectionCut } from './section-warnings.js';
 import { stepExportSource } from './step-records.js';
@@ -65,7 +65,7 @@ export async function exportModelStep(input: {
     ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule, options.schema, view)
     : exported;
   const missing = options.applyMutations === false ? undefined : portable;
-  stats = { ...stats, warnings: [...stats.warnings, ...omittedPlacementsWarning(missing?.omittedPlacements), ...omittedQuantitiesWarning(missing?.omittedQuantities)] };
+  stats = { ...stats, warnings: [...stats.warnings, ...omittedPlacementsWarning(missing?.omittedPlacements), ...stayedFollowersWarning(missing?.stayedFollowers), ...omittedQuantitiesWarning(missing?.omittedQuantities)] };
   return {
     content: spliced.content,
     scheduleRefused: spliced.scheduleRefused,

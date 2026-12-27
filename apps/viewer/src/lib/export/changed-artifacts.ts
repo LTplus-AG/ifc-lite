@@ -37,28 +37,38 @@ export interface ExportableModel extends ChangedModelEntry {
 
 export interface ExportableModelsResult extends ChangedModelsResult { models: ExportableModel[] }
 
+// STEP operation, CRS and text records have no individual representation in IFCX.
+// The exporter decides which of them supply the georeferencing it writes (#14804).
+const IFCX_GEOREF_RECORDS = new Set([
+  ...CONVERSIONS, 'IFCRIGIDOPERATION', 'IFCPROJECTEDCRS', 'IFCGEOGRAPHICCRS', 'IFCWELLKNOWNTEXT',
+]);
+
 /** The changed models with what their files make of the georeferencing and schedule edits. */
 export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExportState): ExportableModelsResult {
   const leftOutSchedule = ifcxLeftOutSchedule(state, changed.scheduleTargetModelId);
   const models: ExportableModel[] = changed.models.map((entry) => {
     const view = state.mutationViews.get(entry.id);
-    const { edited, written, leftOut } = pendingGeoreferencing(entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), view);
-    let georefLeftOut = leftOut;
+    const store = entry.ifcDataStore;
+    let hasRawRecordEdits = false;
     let omittedGeorefRecords = 0;
-    // @raw-entity-enumeration-ok The source STEP class identifies omitted IfcMapConversionScaled records even when the entity table reports Unknown.
-    const records = entry.ifcDataStore?.entityIndex?.byId;
-    if (entry.schemaVersion === 'IFC5' && view && records) {
+    // @raw-entity-enumeration-ok Read the source STEP class even when the entity table reports Unknown.
+    const records = store?.entityIndex?.byId;
+    const deferred = store?.deferredEntityIndex;
+    if (entry.schemaVersion === 'IFC5' && view && (records || deferred)) {
       // Named and positional overrides share one entity count (#14804).
       for (const id of view.getAttributeOverrideEntityIds()) {
-        const type = records.get(id)?.type.toUpperCase();
-        if (!type || (!CONVERSIONS.includes(type) && type !== 'IFCPROJECTEDCRS')) continue;
+        const record = records?.get(id) ?? deferred?.get(id);
+        if (!record || !IFCX_GEOREF_RECORDS.has(record.type.toUpperCase())) continue;
         const changes = view.getEffectiveChanges(id);
         if (!changes.some(change => change.kind === 'attribute')) continue;
-        georefLeftOut = 'exportDialog.ifcxGeoref.recordEdits';
+        hasRawRecordEdits = true;
         // Keep the entity in the count if it also has another kind of edit.
         if (changes.every(change => change.kind === 'attribute')) omittedGeorefRecords++;
       }
     }
+    const { edited, written, leftOut: georefLeftOut } = pendingGeoreferencing(
+      entry.schemaVersion, store, state.georefMutations.get(entry.id), view, hasRawRecordEdits,
+    );
     return {
       ...entry,
       georefEdited: edited,

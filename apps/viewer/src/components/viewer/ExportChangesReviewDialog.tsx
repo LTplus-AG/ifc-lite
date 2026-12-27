@@ -135,9 +135,10 @@ export function buildReviewGroups(
     }));
     entities.sort((a, b) => a.entityId - b.entityId);
 
-    const itemizedCount = view ? view.getModifiedEntityCount() : 0;
+    // Omitted records stay visible for review but are already out of the exportable count.
+    const writableEntities = (view?.getModifiedEntityCount() ?? 0) - (entry.omittedGeorefRecords ?? 0);
     const exportableCount = exportableChangeCount(entry);
-    const unitemizedCount = Math.max(0, exportableCount - itemizedCount);
+    const unitemizedCount = Math.max(0, exportableCount - writableEntities);
 
     return { modelId: entry.id, modelName: entry.name, entities, exportableCount, unitemizedCount, georefLeftOut: entry.georefLeftOut, scheduleLeftOut: entry.scheduleLeftOut };
   });

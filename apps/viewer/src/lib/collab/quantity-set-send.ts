@@ -1,0 +1,250 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Sync touched quantity and property members from a local `MutablePropertyView`
+ * into a shared room document, with rollback entries for atomic modelling edits
+ * (#14971). Only explicitly touched member names are written or removed so
+ * concurrent peer edits, untouched own-unit quantities, and unreadable peer
+ * entries in the same set are never overwritten or deleted.
+ */
+
+import type { CollabSession, PropertyValue, QuantityDeclaration, SlotUnits } from '@ifc-lite/collab';
+import { PropertyValueType, type Property, type Quantity } from '@ifc-lite/data';
+import { validatePropertyDataType } from '@ifc-lite/export';
+import { guessQuantityType } from '@ifc-lite/ifcx';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { FileUnit, IfcDataStore } from '@ifc-lite/parser';
+import { pathForEntity } from './entity-paths.js';
+import { propertyValueTypeFor } from './property-type.js';
+import { declarationOf, withNamedUnit } from './quantity-declaration.js';
+import { roomPropertyApi } from './room-property-api.js';
+import { inUnitOfFile } from './room-units.js';
+
+type RoomDoc = CollabSession['doc'];
+interface RoomMap { get(key: string): unknown; entries(): IterableIterator<[string, unknown]> }
+
+const PROPERTY_TYPE_NAMES: Record<number, string> = {
+  [PropertyValueType.String]: 'IfcText',
+  [PropertyValueType.Real]: 'IfcReal',
+  [PropertyValueType.Integer]: 'IfcInteger',
+  [PropertyValueType.Boolean]: 'IfcBoolean',
+  [PropertyValueType.Logical]: 'IfcLogical',
+  [PropertyValueType.Label]: 'IfcLabel',
+  [PropertyValueType.Identifier]: 'IfcIdentifier',
+  [PropertyValueType.Text]: 'IfcText',
+  [PropertyValueType.Enum]: 'IfcLabel',
+  [PropertyValueType.Reference]: 'IfcLabel',
+  [PropertyValueType.List]: 'IfcText',
+};
+
+export type SavedRoomEntry =
+  | { path: string; kind: 'quantity'; set: string; name: string; value: number | undefined; declaration?: QuantityDeclaration }
+  | { path: string; kind: 'property'; set: string; name: string; value: PropertyValue | undefined };
+
+export interface SetSyncResult {
+  held: boolean;
+  names: string[];
+}
+
+/** Restore room properties and quantities recorded before an aborted transaction. */
+export function rollbackRoomEntries(doc: RoomDoc, saved: readonly SavedRoomEntry[]): void {
+  if (saved.length === 0) return;
+  const api = roomPropertyApi();
+  for (const previous of [...saved].reverse()) {
+    try {
+      if (previous.kind === 'quantity') {
+        if (previous.value === undefined) api.deleteQuantityValue(doc, previous.path, previous.set, previous.name);
+        else api.setQuantityValue(doc, previous.path, previous.set, previous.name, previous.value, previous.declaration);
+      } else if (previous.value === undefined) {
+        api.deletePropertyValue(doc, previous.path, previous.set, previous.name);
+      } else {
+        api.setPropertyValue(doc, previous.path, previous.set, previous.name, previous.value);
+      }
+    } catch (rollbackError) {
+      console.warn('[collab] could not restore shared set entry during rollback', rollbackError);
+    }
+  }
+}
+
+/**
+ * Whether the room's existing declaration agrees with `wanted`. A missing
+ * declaration (omitted by `declarationForSeed`) agrees when `wanted` is in the
+ * file's unit and `guessQuantityType` yields the same IFC quantity class.
+ */
+function sameDeclaration(
+  setName: string,
+  qtyName: string,
+  there: QuantityDeclaration | undefined,
+  wanted: QuantityDeclaration,
+): boolean {
+  if (there === undefined) {
+    return wanted.unit === undefined
+      && declarationOf({ name: qtyName, value: 0, type: guessQuantityType(qtyName, setName) }).type === wanted.type;
+  }
+  if (there.type !== wanted.type) return false;
+  if (there.unit === wanted.unit) return true;
+  if (!there.unit || !wanted.unit) return false;
+  return there.unit.symbol === wanted.unit.symbol && there.unit.siScale === wanted.unit.siScale;
+}
+
+function toScalar(value: unknown): string | number | boolean | null {
+  if (value === null) return null;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  return Array.isArray(value) ? JSON.stringify(value) : String(value);
+}
+
+function propertyAgrees(there: { value?: unknown; type?: unknown }, { value, type, dataType }: Property): boolean {
+  const scalar = toScalar(value);
+  if (there.value !== scalar || typeof there.type !== 'string') return false;
+  return dataType === undefined
+    ? there.type === (PROPERTY_TYPE_NAMES[type] ?? 'IfcLabel') || propertyValueTypeFor(there.type) === type
+    : there.type.toUpperCase() === dataType.toUpperCase();
+}
+
+function roomSubMap(doc: RoomDoc, path: string, bucket: 'psets' | 'quantities', setName: string): Map<string, unknown> {
+  const entity = doc.getMap('entities').get(path) as RoomMap | undefined;
+  const set = (entity?.get(bucket) as RoomMap | undefined)?.get(setName) as RoomMap | undefined;
+  return new Map(set?.entries() as Iterable<[string, unknown]> | undefined);
+}
+
+/**
+ * Sync only `touchedNames` of one quantity set on `entityId` into the room doc.
+ * Untouched names (concurrent edits, own-unit quantities, unreadable peer entries)
+ * are never rewritten or removed. Throws on non-finite values so the caller's
+ * transaction rolls back cleanly.
+ */
+export function mirrorQuantitySetInDoc(
+  doc: RoomDoc,
+  dataStore: IfcDataStore,
+  view: MutablePropertyView,
+  entityId: number,
+  qsetName: string,
+  touchedNames: ReadonlySet<string>,
+  units: SlotUnits | undefined,
+  namedUnits: readonly FileUnit[],
+  saved?: SavedRoomEntry[],
+): SetSyncResult {
+  const path = pathForEntity(dataStore, entityId);
+  const entities = doc.getMap('entities');
+  if (!path || !entities.has(path)) return { held: false, names: [] };
+
+  const sets = view.getQuantitiesForEntity(entityId).filter((s) => s.name === qsetName);
+  const wanted = new Map<string, Quantity>();
+  for (const set of sets) {
+    for (const q of set.quantities) {
+      if (!wanted.has(q.name)) wanted.set(q.name, q);
+    }
+  }
+
+  const shared = roomSubMap(doc, path, 'quantities', qsetName);
+  if (touchedNames.size === 0) return { held: sets.length === 0, names: [] };
+
+  const api = roomPropertyApi();
+  const names: string[] = [];
+
+  for (const name of touchedNames) {
+    const quantity = wanted.get(name);
+    if (quantity) {
+      const edit = view.getQuantityMutation(entityId, qsetName, name);
+      const normalized = withNamedUnit(quantity, namedUnits, edit?.unitSiScale);
+      const converted = inUnitOfFile(normalized, units);
+      const roomValue = converted ?? normalized.value;
+      if (!Number.isFinite(roomValue)) {
+        throw new Error(`Quantity #${entityId} ${qsetName}.${name} has a non-finite value`);
+      }
+      const declaration = converted !== null
+        ? declarationOf({ name: normalized.name, type: normalized.type, value: converted })
+        : declarationOf(normalized);
+
+      const thereValue = shared.get(name);
+      const thereDecl = typeof thereValue === 'number'
+        ? api.declaredQuantity(doc, path, qsetName, name, thereValue)
+        : undefined;
+      if (thereValue !== roomValue || !sameDeclaration(qsetName, name, thereDecl, declaration)) {
+        if (saved) {
+          const prev = typeof thereValue === 'number' ? thereValue : undefined;
+          saved.push({ path, kind: 'quantity', set: qsetName, name, value: prev, declaration: thereDecl });
+        }
+        api.setQuantityValue(doc, path, qsetName, name, roomValue, declaration);
+      }
+      names.push(name);
+    } else if (shared.has(name)) {
+      const thereValue = shared.get(name);
+      if (saved) {
+        const prev = typeof thereValue === 'number' ? thereValue : undefined;
+        const thereDecl = prev !== undefined ? api.declaredQuantity(doc, path, qsetName, name, prev) : undefined;
+        saved.push({ path, kind: 'quantity', set: qsetName, name, value: prev, declaration: thereDecl });
+      }
+      api.deleteQuantityValue(doc, path, qsetName, name);
+      names.push(name);
+    } else {
+      // Already absent in both view and room; deletion is held.
+      names.push(name);
+    }
+  }
+
+  return { held: sets.length === 0 || wanted.size > 0, names };
+}
+
+/**
+ * Sync only `touchedNames` of one property set on `entityId` into the room doc,
+ * with rollback tracking. Untouched names in the room are left as they are.
+ */
+export function mirrorPropertySetInDoc(
+  doc: RoomDoc,
+  dataStore: IfcDataStore,
+  view: MutablePropertyView,
+  entityId: number,
+  psetName: string,
+  touchedNames: ReadonlySet<string>,
+  saved?: SavedRoomEntry[],
+): SetSyncResult {
+  const path = pathForEntity(dataStore, entityId);
+  const entities = doc.getMap('entities');
+  if (!path || !entities.has(path)) return { held: false, names: [] };
+
+  const sets = view.getForEntity(entityId).filter((s) => s.name === psetName);
+  const wanted = new Map<string, Property>();
+  for (const set of sets) {
+    for (const property of set.properties) {
+      if (property.value === undefined) continue;
+      if (!wanted.has(property.name)) wanted.set(property.name, property);
+    }
+  }
+
+  const shared = roomSubMap(doc, path, 'psets', psetName);
+  if (touchedNames.size === 0) return { held: sets.length === 0, names: [] };
+
+  const api = roomPropertyApi();
+  const names: string[] = [];
+
+  for (const name of touchedNames) {
+    const own = wanted.get(name);
+    if (own) {
+      const there = shared.get(name) as PropertyValue | undefined;
+      if (!there || !propertyAgrees(there, own)) {
+        const scalar = toScalar(own.value);
+        const type = own.dataType === undefined
+          ? PROPERTY_TYPE_NAMES[own.type] ?? 'IfcLabel'
+          : validatePropertyDataType(scalar, own.dataType).dataType;
+        if (saved) {
+          saved.push({ path, kind: 'property', set: psetName, name, value: structuredClone(there) });
+        }
+        api.setPropertyValue(doc, path, psetName, name, { type, value: scalar, source: 'manual' });
+      }
+      names.push(name);
+    } else if (shared.has(name)) {
+      if (saved) {
+        saved.push({ path, kind: 'property', set: psetName, name, value: structuredClone(shared.get(name) as PropertyValue | undefined) });
+      }
+      api.deletePropertyValue(doc, path, psetName, name);
+      names.push(name);
+    } else {
+      names.push(name);
+    }
+  }
+
+  return { held: sets.length === 0 || wanted.size > 0, names };
+}

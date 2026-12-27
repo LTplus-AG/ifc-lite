@@ -13,7 +13,7 @@
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
+import { deletedRoomEntity, deletedRoomQuantityTypes, QUANTITY_TYPES_MAP } from '@/lib/collab/deleted-room-entities';
 import { collabNotice } from '@/lib/collab/collab-notices';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
@@ -182,7 +182,14 @@ export function runMirrorEntityRestore(params: {
   const { session, store, attempt, apis, rt, models, modelId, entityId } = params;
   const path = pathForEntity(store, entityId), before = path && deletedRoomEntity(session.doc, path);
   if (!path || !before) return false;
-  session.transact(() => apis.doc.createEntity(session.doc, path, { ...before, stampCreatedAt: false }));
+  const savedQtyTypes = deletedRoomQuantityTypes(session.doc, path);
+  session.transact(() => {
+    apis.doc.createEntity(session.doc, path, { ...before, stampCreatedAt: false });
+    if (savedQtyTypes.length > 0) {
+      const typeMap = session.doc.getMap(QUANTITY_TYPES_MAP);
+      for (const [key, entry] of savedQtyTypes) typeMap.set(key, structuredClone(entry));
+    }
+  });
   noteAppliedPlacement(attempt, store, rt, entityId, toGlobalIdFromModels(models, modelId, entityId),
     apis.placement.getPlacementBaseline(session.doc, path), apis.placement.getEntityPlacement(session.doc, path));
   return before.geometryRef?.geomIds?.length ? 'with-geometry' : 'without-geometry';

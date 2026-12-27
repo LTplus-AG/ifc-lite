@@ -54,6 +54,7 @@ export const pack04Fr = {
   'properties.panel.attributeEditor.editTooltip': 'Modifier l’attribut',
   'properties.panel.attributeEditor.invalidGlobalId': 'Un GlobalId comporte 22 caractères : 0-9, A-Z, a-z, _ et $.',
   'properties.panel.attributeEditor.duplicateGlobalId': 'Un autre élément de ce modèle possède déjà ce GlobalId.',
+  'properties.panel.attributeEditor.reservedDollar': '« $ » est réservé pour effacer une valeur. Laissez le champ vide pour l’effacer.',
   "automationEditor.tagPreview": "Aperçu des étiquettes par nom de fichier (nouvelles affectations)",
   "automationEditor.noMatchingTags": "Aucune étiquette correspondante",
   "automationEditor.graphStorageError": "{reason} Exportez le workflow avant de fermer cet onglet.",

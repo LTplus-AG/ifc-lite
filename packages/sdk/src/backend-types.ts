@@ -125,6 +125,7 @@ export interface ViewerBackendMethods {
 
 export interface MutateBackendMethods {
   setProperty(ref: EntityRef, psetName: string, propName: string, value: string | number | boolean, dataType?: string): void;
+  /** Set a root IFC attribute; pass `'$'` to clear an optional attribute to STEP unset (`$`). */
   setAttribute(ref: EntityRef, attrName: string, value: string): void;
   deleteProperty(ref: EntityRef, psetName: string, propName: string): void;
   batchBegin(label: string): void;

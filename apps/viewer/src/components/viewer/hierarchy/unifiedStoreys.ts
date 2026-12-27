@@ -35,7 +35,7 @@ export function storeyDisplayElevationFor(
 
 const DISPLAY_ELEVATION_AGREEMENT_M = 0.005;
 
-/** Helper to create elevation key (with 0.5m tolerance for matching). */
+/** Bucket relative elevations by the nearest half metre, independently of the display datum. */
 export function elevationKey(elevation: number): string {
   return (Math.round(elevation * 2) / 2).toFixed(2);
 }

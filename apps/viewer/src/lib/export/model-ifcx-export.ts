@@ -66,14 +66,14 @@ export async function withIfcxModelGeometry<T>(input: IfcxModelInput,
   const rendererModelIndex = modelIndices.assignedIndex(input.modelId);
   const assertAsked = askedModel(input.modelId);
   return withReleasedExportGeometry((context) => {
-    assertAsked();
+    const geometryResult = assertAsked(input.geometryResult);
     // A model the store knows always gets its own range; only the legacy single model (not in the map) keeps the
     // unscoped one, as before.
     const known = input.maxExpressId !== undefined || input.models.has(input.modelId);
     const range = known ? { modelId: input.modelId, idOffset: input.idOffset,
       maxExpressId: input.maxExpressId ?? input.models.get(input.modelId)?.maxExpressId ?? Number.MAX_SAFE_INTEGER - input.idOffset,
       rendererModelIndex } : null;
-    const collected = input.geometryResult ? withPendingExportPlacements(withInstancedMeshes(input.geometryResult, range, context), input.modelId) : input.geometryResult;
+    const collected = geometryResult ? withPendingExportPlacements(withInstancedMeshes(geometryResult, range, context), input.modelId) : geometryResult;
     return produce(collected);
   }, [input.modelId]);
 }

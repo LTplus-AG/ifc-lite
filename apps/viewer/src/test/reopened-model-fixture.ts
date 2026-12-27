@@ -46,14 +46,14 @@ import { fixtureModel, fixtureModels } from './store-fixture.js';
 
 Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256 } });
 
-const device = {
+export const device = {
   limits: { maxBufferSize: 1 << 28, maxStorageBufferBindingSize: 1 << 28 },
   createBuffer: ({ size }: GPUBufferDescriptor) => ({ size, destroy() {} }),
   createBindGroup: () => ({}),
   createCommandEncoder: () => ({ copyBufferToBuffer() {}, finish: () => ({}) }),
   queue: { writeBuffer() {}, submit() {} },
 } as unknown as GPUDevice;
-const pipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
+export const pipeline = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
 
 export const MODEL = 'house';
 const BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 9, y: 2, z: 2 } };
@@ -77,7 +77,7 @@ const shard = (occurrences: [number, number, number?][]) => encodeInstancedShard
 );
 
 /** The stand-in disk the reopen's I/O worker reads; `meta.bin` and `source.bin` wait for `metadata`. */
-export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve(), /** The generation of each stored copy a reopen asked to delete. */ deleted: [] as (string | undefined)[], /** Copies a reopen let go of, so that they may be evicted. */ released: 0 };
+export const disk = { entries: {} as Record<string, OpfsManifestEntry>, files: new Map<string, ArrayBuffer>(), metadata: Promise.resolve(), /** The generation of each stored copy a reopen asked to delete. */ deleted: [] as (string | undefined)[], /** Memory runs out in the worker on the way to this file. */ tooLarge: '', /** Copies a reopen let go of, so that they may be evicted. */ released: 0 };
 class DiskWorker {
   onmessage?: (event: { data: OpfsWorkerResponse }) => void;
   onerror?: (event: { message: string }) => void;
@@ -87,7 +87,12 @@ class DiskWorker {
     const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
     if (request.kind === 'deleteEntry') disk.deleted.push(request.expectedDirName);
     if (request.kind === 'reclaimGeneration') disk.released++;
-    if (request.kind === 'readFiles') {
+    if (request.kind === 'readFiles' && request.files.includes(disk.tooLarge)) {
+      queueMicrotask(() => { // the files before it have arrived
+        for (const name of request.files.slice(0, request.files.indexOf(disk.tooLarge))) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
+        send({ kind: 'error', id, ok: false, message: 'Array buffer allocation failed' });
+      });
+    } else if (request.kind === 'readFiles') {
       const serve = (metadata: boolean) => {
         for (const name of request.files) if ((name === 'meta.bin' || name === 'source.bin') === metadata) send({ kind: 'fileReady', id, name, buffer: disk.files.get(name)?.slice(0) ?? null });
       };
@@ -119,7 +124,7 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): vo
 }
 
 export let file: File;
-/** Open the model the first time and store its copy, as the writer lays it out. */
+/** Open the model the first time and store its copy, as the writer lays it out. Without `occurrences` it has no instanced shapes at all. */
 export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
   const text = `ISO-10303-21;
 HEADER;

@@ -33,7 +33,6 @@
     "CARGO_PROFILE_DEV_DEBUG",
     "CARGO_PROFILE_TEST_DEBUG",
     "CARGO_INCREMENTAL",
-    "RUSTC_WRAPPER",
     "SCCACHE_DIR",
     "SCCACHE_CACHE_SIZE",
     "OPENROUTER_API_KEY",
@@ -160,6 +159,7 @@
         "BUILD_RETAINED",
         "SKIP_WASM_PAYLOADS",
         "DEBUG_GEOMETRY",
+        "RUSTC_WRAPPER",
         "IFC_LITE_REQUIRE_FRESH_WASM"
       ]
     },
@@ -209,6 +209,7 @@
         "$TURBO_ROOT$/.github/actions/setup-wasm-build/**"
       ],
       "env": [
+        "RUSTC_WRAPPER",
         "IFC_LITE_REQUIRE_FRESH_WASM"
       ]
     },

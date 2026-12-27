@@ -178,6 +178,24 @@ fn a_per_file_limit_leaves_the_rest_pending() {
 /// An evaluation past its memory is pending, and the next one has the same room again.
 #[test]
 fn an_evaluation_past_its_memory_is_pending() {
+    // LIVE counts the whole process. A parallel test dropping its sample can hide
+    // this call's allocations, so measure the 1 KiB budget in a fresh process.
+    const CHILD: &str = "IFC_LITE_IFCX_MEMORY_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "an_evaluation_past_its_memory_is_pending"])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the memory test in isolation");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed; 0 failed"),
+            "expected exactly one passing memory test\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
     let mut sample = Sample::new();
     sample.call_bytes = 1 << 10;
     let mut file = sample.open();

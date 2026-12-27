@@ -1591,7 +1591,10 @@ for (const { effect, path, message } of issues) console.warn(effect, path, messa
   maps of the type. A mirrored occurrence gets its own geometry.
 - Clearance envelopes become a `Clearance` representation with one
   `IfcShapeAspect` each.
-- A missing site, building or storey is added.
+- A missing site, building or storey is added. An element that the file puts in no
+  storey goes into the first one of its building, else of the first building, and
+  `issues` names it. First is by the tree from the project down, with the children of
+  a node by name in code point order, so `10` comes before `2`.
 - Two exports of a model have the same GlobalIds, in both schemas.
 - IFC attributes come from `ifcxparam::ifc` alone, and only those that
   ifcx-param lists as settable.
@@ -1600,6 +1603,28 @@ for (const { effect, path, message } of issues) console.warn(effect, path, messa
   `IfcDistributionBoard`, a cable carrier `TEE` as `JUNCTION`. Without such a
   replacement the node is dropped when the validation service of buildingSMART
   refuses the value, and written as it is when only the documentation deprecates it.
+- Values become properties with the IFC measure of their type: inputs after
+  defaults, the outputs of a definition and other keys with `::prop::`. A value
+  whose definition names a standard property goes there when the class, the
+  predefined type and the data type allow it, and else into `IfcxParam_Values`
+  with a report. The units are SI.
+- The catalogue entry becomes `IfcxParam_Catalog` and
+  `Pset_ManufacturerTypeInformation`, and an accessory an
+  `IfcDiscreteAccessoryType` with one part at each occurrence. Classifications and
+  the pinned definition become references. Manufacturer names, GTINs and model
+  labels over 255 characters stay in `IfcxParam_Catalog` as text. The report
+  lists each field omitted from the standard manufacturer property set.
+- Ports become `IfcDistributionPort` with `IfcRelNests`, on the type too when all
+  its occurrences have the same ports. IFCX port frames point outward. For a
+  `SINK`, the exporter reverses both `Axis` and `RefDirection` after applying
+  any reflection. This keeps the height direction (local Y) aligned with the
+  connected `SOURCE` and leaves the port origin in place. `SOURCE` and
+  `SOURCEANDSINK` keep their outward directions.
+- A body in parts of several materials gets an `IfcMaterialConstituentSet`. The
+  type has the material when all its occurrences are made of the same.
+  A baked part without a `material` edge has the default of its input, and gets the
+  material node of that input when it has the same URI. Otherwise it gets none, and
+  not that of its element, and the report names it.
 - An `IfcSpace` and a node without a class are not written. What stands below
   them goes into the storey around them, at the same place.
 
@@ -1613,10 +1638,15 @@ class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
 
 - An instance is dropped when its values changed after its geometry was stored,
   and when its class is not that of its type. Its error does not stop the export.
-- Inputs come from the type edge for the class of the occurrence. For example,
-  a valve ignores inputs inherited through a `wallType` edge.
 - A stored mesh that does not match its digest, or whose indices are not
   triangles of its points, is left out, and the other meshes of the element stay.
+- Ports are left out when the record has no digest of them, as in files of
+  ifcx-param 0.4.0, when they do not match it, or when one of them is not valid.
+- A property without a definition has the IFC type of its JSON value, so a number
+  is an `IfcReal`.
+- A string that is too long for its IFC attribute, two values of one property name
+  and a value with a dimension that IFC has no measure for drop the entity that has
+  them, and no other but what depends on it.
 - A type that pins no definition is not written, and its occurrences are written
   without a type.
 - A mesh without a bake is part of the `Body`, unless its name is that of another
@@ -1631,8 +1661,8 @@ entries, ports, classifications and materials. Siblings follow child names in
 Unicode code point order. Use the list order in place of `order` and
 `catalog.articleNumber` in place of `tag`.
 
-Properties, catalogue entries, ports, materials, classifications, colours,
-georeferencing and openings are not written yet, and are reported. Unlike
+Colours, georeferencing, openings and connections between ports are not written
+yet, and are reported. Unlike
 `exportIfcxToStep`, the output does not embed the IFCX document.
 
 ## OpenUSD (.usda) Export

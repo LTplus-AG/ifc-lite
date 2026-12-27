@@ -16,7 +16,7 @@
  */
 
 import { RefusalError } from '@/lib/refusal';
-import { placedBodyExtent, readHostedFill } from '@ifc-lite/create';
+import { readHostedSlideGeometry } from '../../../../../../../packages/create/src/in-store/hosted-element-edit.js';
 import { useViewerStore } from '@/store';
 import type { ViewerState } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
@@ -27,7 +27,7 @@ import { commandGhostId } from '../ghost.js';
 import { prismGhostMesh } from '../ghost-shapes.js';
 import { getCommandRuntime, releaseCommandDrag } from '../runtime.js';
 import type { CommandContext, ModelingCommand } from '../types.js';
-import { cutRefusal, type SectionRefusal } from '../../../../../../../packages/create/src/in-store/wall-section.js';
+import { editSectionRefusal, type SectionRefusal } from '../../../../../../../packages/create/src/in-store/wall-section.js';
 import { SECTION_REASON } from '@/lib/wall-section-refusal';
 import { planeZ } from './placement-shared.js';
 import { fromHostLocal, readHost, sectionOf, toHostLocal, type HostHit } from './hosted-host.js';
@@ -45,6 +45,8 @@ export interface HostedSlideTarget {
   readonly up: readonly [number, number];
   /** The cut's extent across the host. A slide does not change it. */
   readonly across: readonly [number, number];
+  /** Filling centre across the host in metres, null for a bare opening. */
+  readonly fillY: number | null;
   /** The Offsets that keep the cut inside the host (`moveHostedFillIn`'s fit rule). */
   readonly range: readonly [number, number];
 }
@@ -64,18 +66,20 @@ export function readHostedSlide(s: ViewerState, modelId: string, expressId: numb
   const dataStore = s.models.get(modelId)?.ifcDataStore;
   const view = s.mutationViews.get(modelId) ?? null;
   if (!dataStore) return null;
-  const fill = readHostedFill(dataStore, expressId, view);
-  const host = fill ? readHost(s, modelId, fill.hostId) : null;
-  const cut = fill ? placedBodyExtent(dataStore, fill.openingId, view) : null;
-  if (!fill || !host || host.hostKind !== 'wall' || !cut) return null;
+  const geometry = readHostedSlideGeometry(dataStore, expressId, view);
+  if (!geometry) return null;
+  const { read: fill, cut } = geometry;
+  const host = readHost(s, modelId, fill.hostId);
+  if (!host || host.hostKind !== 'wall') return null;
   const k = getModelLengthUnitScale(dataStore);
+  const fillY = geometry.fillY === null ? null : geometry.fillY * k;
   const along = [cut.min[0] * k - fill.offset, cut.max[0] * k - fill.offset] as const;
   const up = [cut.min[2] * k, cut.max[2] * k] as const;
   const across = [cut.min[1] * k, cut.max[1] * k] as const;
   const lo = host.x[0] - along[0], hi = host.x[1] - along[1];
   // A cut wider than its wall has nowhere to go: it stays where it is.
   const range = lo <= hi ? [lo, hi] as const : [fill.offset, fill.offset] as const;
-  return { modelId, expressId, host, offset: fill.offset, along, up, across, range };
+  return { modelId, expressId, host, offset: fill.offset, along, up, across, fillY, range };
 }
 
 /** The Offset that puts the cut's centre at `cursor` (storey-local), clamped into the host. */
@@ -92,9 +96,9 @@ export function slideHandlePoint(target: HostedSlideTarget, offset = target.offs
 }
 
 /** Why the opening cannot go to `offset`; the rule `editHostedElementInStore` applies on commit. */
-function slideRefusal({ host, along, across, offset: start }: HostedSlideTarget, offset: number): SectionRefusal | null {
-  const at = (o: number) => cutRefusal(sectionOf(host, o + along[0], o + along[1]), across, 1);
-  return at(start) === null ? at(offset) : null;
+function slideRefusal({ host, along, across, fillY, offset: start }: HostedSlideTarget, offset: number): SectionRefusal | null {
+  const at = (o: number) => sectionOf(host, o + along[0], o + along[1]);
+  return editSectionRefusal(at(start), at(offset), across, fillY, 1);
 }
 
 /** Below this a slide is no slide (metres). */

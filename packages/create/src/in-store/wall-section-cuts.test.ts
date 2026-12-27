@@ -72,6 +72,7 @@ function wrong(rings: P[][], from: number, to: number, answer: unknown): string 
     .map((x) => ({ x, spans: rings.flatMap((ring) => cut(ring, x)) })).filter(({ spans }) => spans.length > 0);
   if (here.length === 0) return null;
   const live = hull(here.map(({ spans }) => hull(spans)));
+  if (answer === 'empty') return 'refuses a gap where a cut found material';
   if (answer === null) return 'is no answer, although there is wall';
   if (answer === 'split') {
     const parted = here.some(({ x, spans }) => gap(spans) > 0.48 || rings.some((ring) => gap(cut(ring, x)) > 0.0009));

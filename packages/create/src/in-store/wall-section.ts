@@ -25,9 +25,9 @@ export { NOISE, type PlanRing } from './wall-profile.js';
 /**
  * The wall across a stretch of its length: its extent in `y`, or why it has no
  * single one there. `uneven`: a corner, leg or step. `split`: a second part of
- * the wall in line with the stretch.
+ * the wall in line with the stretch. `empty`: between disconnected solids.
  */
-export type WallSection = readonly [number, number] | 'uneven' | 'split';
+export type WallSection = readonly [number, number] | 'uneven' | 'split' | 'empty';
 
 /** How far the wall goes on to the right of `x` without getting thinner than `least`. */
 function runTo(stretches: readonly Stretch[], x: number, least: number, tiny: number): number {
@@ -97,6 +97,9 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
   const tiny = NOISE * metre;
   const first = stretches[0]?.x[0] ?? 0, last = stretches.at(-1)?.x[1] ?? 0;
   if (to > first && from < last) {
+    // Check the requested span before extending towards a mitre or a layer.
+    // No material between two known solids is different from an unreadable outline.
+    if (from >= first && to <= last && !stretches.some(({ x }) => x[1] > from && x[0] < to)) return 'empty';
     if (profile.whole) return profile.whole;
     // Over a mitre, or where layers are still to begin, the wall is as deep as where it is whole. A wall that is a wedge never is.
     const until = from < whole - tiny && whole < last - tiny ? Math.max(to, whole) : to;
@@ -108,19 +111,36 @@ export function wallSectionAcross(rings: readonly PlanRing[], from: number, to: 
   return sectionOver(profile, from, to, metre);
 }
 
-export type SectionRefusal = 'uneven' | 'split' | 'shallow';
+export type SectionRefusal = Extract<WallSection, string> | 'shallow' | 'detached';
 
 /** Why an opening cannot go to a place in its wall. */
 export const SECTION_REFUSAL: Readonly<Record<SectionRefusal, string>> = {
+  empty: 'There is a gap in the wall here. Move the opening onto the wall.',
+  detached: 'The door or window would stand outside the wall. Place a new one there instead.',
   uneven: 'The wall has a corner, leg or step here: move the opening to a straight stretch of the wall',
   split: 'Another part of this wall lies in line with the opening: move the opening clear of it',
   shallow: 'The opening does not cut through the wall there, because the wall is thicker or curved: place a new one there instead',
 };
 
 /** Why a cut from `cut[0]` to `cut[1]` across the wall does not open this section cleanly, or null when it does. */
-export function cutRefusal(section: WallSection, cut: Interval, metre: number): SectionRefusal | null {
+function cutRefusal(section: WallSection, cut: Interval, metre: number): SectionRefusal | null {
   if (typeof section === 'string') return section;
   return cut[0] <= section[0] + NOISE * metre && cut[1] >= section[1] - NOISE * metre ? null : 'shallow';
+}
+
+/** Moves preserve the depth and lateral position of both cut and filling.
+ * An old ill-fitting cut stays editable, but never move into a known gap. */
+export function editSectionRefusal(
+  before: WallSection, after: WallSection, cut: Interval, fillY: number | null, metre: number,
+): SectionRefusal | null {
+  if (after === 'empty') return 'empty';
+  const refusal = cutRefusal(after, cut, metre);
+  if (refusal && !cutRefusal(before, cut, metre)) return refusal;
+  if (fillY !== null && typeof after !== 'string') {
+    const outside = ([lo, hi]: Interval) => fillY < lo - NOISE * metre || fillY > hi + NOISE * metre;
+    if (outside(after) && (typeof before === 'string' || !outside(before))) return 'detached';
+  }
+  return null;
 }
 
 /**

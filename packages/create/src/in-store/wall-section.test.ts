@@ -175,6 +175,7 @@ describe('wallSectionAcross (#15251)', () => {
     // The upper of two strips that cross is another one on either side.
     ['two strips that cross below a wall too far off', CROSSING, 4.5, 5.5, 'split'],
     ['two strips that cross', CROSSING.slice(0, 2), 4.5, 5.5, [0.18, 0.32]],
+    ['between two disconnected solids', [box(0, 0, 4, 0.2), box(6, 0, 10, 0.2)], 4.55, 5.45, 'empty'],
     ['nothing beside the wall', [PLAIN], 12, 13, null],
     ['no outline', [], 2, 3, null],
   ];

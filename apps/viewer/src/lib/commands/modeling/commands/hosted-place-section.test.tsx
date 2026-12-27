@@ -113,6 +113,35 @@ describe('hosted placement in a wall that is not a box (#15251)', () => {
     });
   }
 
+  it('hides the preview and refuses a slide that leaves the door beside the thinner wall', async () => {
+    await openWall([[0.3, 0], [7.41, 0], [7.41, 0.8], [4, 0.8], [4, 0.24], [0.3, 0.24]]);
+    click(5.4);
+    const door = doors()[0].expressId;
+    const target = readHostedSlide(s(), MODEL_ID, door)!;
+    const slide = { target, offset: 3.1 };
+    assert.deepEqual(HOSTED_SLIDE.validate!(slide, ctx()), { ok: false, reasonKey: 'hostedPlace.detachedFill' });
+    assert.deepEqual(HOSTED_SLIDE.ghost!(slide, ctx()), []);
+    const moved = editHostedFillIn(useViewerStore, MODEL_ID, door, { Offset: slide.offset });
+    assert.ok(!moved.ok);
+    assert.deepEqual(moved.message, { labelKey: 'hostedPlace.detachedFill' });
+    const actual = readHostedSlide(s(), MODEL_ID, door)!;
+    near(actual.offset, target.offset, 'the refused move leaves the door in place');
+    near(actual.fillY!, 0.4, 'the door remains centred in the thick section');
+  });
+
+  it('shows no door in a known gap in the wall', async () => {
+    await openWall(L);
+    move(3.1);
+    const current = gesture();
+    assert.ok(current.host);
+    const gap = { ...current, offset: 3.1, host: { ...current.host, outlines: [
+      [[0.3, 0], [2, 0], [2, 0.24], [0.3, 0.24]],
+      [[4, 0], [7.41, 0], [7.41, 0.24], [4, 0.24]],
+    ] as const } };
+    assert.deepEqual(DOOR_PLACE.validate!(gap, ctx()), { ok: false, reasonKey: 'hostedPlace.wallGap' });
+    assert.deepEqual(DOOR_PLACE.ghost!(gap, ctx()), []);
+  });
+
   it('a slide previews the opening as it will be, and says before the commit where it cannot go', async () => {
     for (const [outline, x, reasonKey] of [[L, 0.8, 'hostedPlace.unevenWall'], [STEP, 4.6, 'hostedPlace.shallowCut']] as const) {
       await openWall(outline);

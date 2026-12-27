@@ -21,7 +21,9 @@ import {
   type MutationStoreShape,
 } from '@ifc-lite/mutations';
 import type { HostAnchor } from './anchor.js';
-import { resolveHostAnchor } from './resolve-host.js';
+import { addHostedElementInStore } from './hosted-element.js';
+import { editHostedElementInStore } from './hosted-element-edit.js';
+import { placedBodyExtent, resolveHostAnchor } from './resolve-host.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
 import { addOpeningToStore } from './opening.js';
 import { addHostedDoorToStore, addHostedWindowToStore } from './hosted-fill.js';
@@ -32,8 +34,9 @@ const WALL = 1222;
 const WALL_PLACEMENT = 1235;
 const STOREY = 42;
 
-async function session() {
-  const bytes = await readFile(SAMPLE);
+async function session(rewrite?: (step: string) => string) {
+  const source = await readFile(SAMPLE);
+  const bytes = rewrite ? Buffer.from(rewrite(source.toString('latin1')), 'latin1') : source;
   const store = await new IfcParser().parseColumnar(
     bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
     { disableWorkerScan: true },
@@ -230,4 +233,49 @@ describe('schema and unit handling', () => {
       expect(view.getNewEntities()).toHaveLength(before);
     });
   }
+});
+
+describe('wall support after placing or sliding an opening (#15251)', () => {
+  const clearOpenings = (step: string) => step.replace(/^#(1328|1457)=IFCRELVOIDSELEMENT.*$/gm, '');
+  const params = { Offset: 8, Width: 0.9, Height: 2, Sill: 0 };
+  for (const depth of [0.6, 0.8]) for (const kind of ['door', 'window'] as const) {
+    it(`keeps the ${kind} in the ${depth} m section when its cut alone would fit the thin section`, async () => {
+      const { store, view, editor } = await session(step => clearOpenings(step).replace(/^#1252=.*$/m,
+        `#1252=IFCCARTESIANPOINTLIST2D(((0.,0.),(10.,0.),(10.,${depth}),(6.,${depth}),(6.,0.2),(0.,0.2),(0.,0.)));`));
+      const { expressId, openingId } = addHostedElementInStore(store, editor, WALL, { kind, params });
+      // In the opening frame +Z is host -Y, measured from the far face of the cut.
+      const footprint = () => {
+        const cut = placedBodyExtent(store, openingId, view)!;
+        const fill = placedBodyExtent(store, expressId, view)!;
+        return [cut.min[0] + 0.45, cut.max[1] - fill.max[2], cut.max[1] - fill.min[2]];
+      };
+      const expected = [8, depth / 2 - 0.025, depth / 2 + 0.025];
+      closeTo(footprint(), expected);
+      const writes = view.getMutations().length;
+      expect(() => editHostedElementInStore(store, editor, expressId, { Offset: 3 })).toThrow(/outside the wall/);
+      closeTo(footprint(), expected);
+      expect(view.getMutations()).toHaveLength(writes);
+      editHostedElementInStore(store, editor, expressId, { Offset: 7 });
+      closeTo(footprint(), [7, expected[1], expected[2]]);
+    });
+  }
+
+  it('rejects an empty span between two extrusions on add and move', async () => {
+    const { store, view, editor } = await session(step => clearOpenings(step)
+      .replace(/^#1252=.*$/m, '#1252=IFCCARTESIANPOINTLIST2D(((0.,0.),(4.,0.),(4.,0.2),(0.,0.2),(0.,0.)));')
+      .replace(/^#1261=.*$/m, `#99001=IFCCARTESIANPOINT((6.,0.,0.));
+#99002=IFCAXIS2PLACEMENT3D(#99001,#1257,#1258);
+#99003=IFCEXTRUDEDAREASOLID(#1255,#99002,#1254,3.);
+#1261=IFCSHAPEREPRESENTATION(#15,'Body','SweptSolid',(#1260,#99003));`));
+    for (const kind of ['door', 'window', 'opening'] as const) {
+      expect(() => addHostedElementInStore(store, editor, WALL, { kind, params: { ...params, Offset: 5 } })).toThrow(/gap in the wall/);
+    }
+    expect(view.getNewEntities()).toEqual([]);
+    const { openingId } = addHostedElementInStore(store, editor, WALL, { kind: 'opening', params });
+    const before = placedBodyExtent(store, openingId, view);
+    expect(() => editHostedElementInStore(store, editor, openingId, { Offset: 5 })).toThrow(/gap in the wall/);
+    expect(placedBodyExtent(store, openingId, view)).toEqual(before);
+    editHostedElementInStore(store, editor, openingId, { Offset: 3 });
+    expect(placedBodyExtent(store, openingId, view)!.min[0]).toBeCloseTo(2.55, 6);
+  });
 });

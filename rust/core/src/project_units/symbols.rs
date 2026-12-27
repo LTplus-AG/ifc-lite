@@ -33,39 +33,48 @@ pub struct SiUnitName {
 
 /// Resolve an `IfcSIUnitName` enum token to its symbol descriptor.
 pub fn si_unit_name(name: &str) -> Option<SiUnitName> {
+    si_unit_definition(name).map(|(descriptor, _)| descriptor)
+}
+
+/// The IfcUnitEnum kind implied by an IfcSIUnitName.
+pub(super) fn si_unit_kind(name: &str) -> Option<&'static str> {
+    si_unit_definition(name).map(|(_, kind)| kind)
+}
+
+fn si_unit_definition(name: &str) -> Option<(SiUnitName, &'static str)> {
     let n = name.trim().trim_matches('.').to_ascii_uppercase();
-    let d = |symbol| SiUnitName { symbol, prefix_power: 1, base_scale: 1.0 };
+    let d = |symbol, kind| (SiUnitName { symbol, prefix_power: 1, base_scale: 1.0 }, kind);
     Some(match n.as_str() {
-        "METRE" => d("m"),
-        "SQUARE_METRE" => SiUnitName { symbol: "m\u{00B2}", prefix_power: 2, base_scale: 1.0 },
-        "CUBIC_METRE" => SiUnitName { symbol: "m\u{00B3}", prefix_power: 3, base_scale: 1.0 },
-        "GRAM" => SiUnitName { symbol: "g", prefix_power: 1, base_scale: 1e-3 },
-        "SECOND" => d("s"),
-        "AMPERE" => d("A"),
-        "KELVIN" => d("K"),
-        "MOLE" => d("mol"),
-        "CANDELA" => d("cd"),
-        "RADIAN" => d("rad"),
-        "STERADIAN" => d("sr"),
-        "HERTZ" => d("Hz"),
-        "NEWTON" => d("N"),
-        "PASCAL" => d("Pa"),
-        "JOULE" => d("J"),
-        "WATT" => d("W"),
-        "COULOMB" => d("C"),
-        "VOLT" => d("V"),
-        "FARAD" => d("F"),
-        "OHM" => d("\u{03A9}"),
-        "SIEMENS" => d("S"),
-        "WEBER" => d("Wb"),
-        "TESLA" => d("T"),
-        "HENRY" => d("H"),
-        "DEGREE_CELSIUS" => d("\u{00B0}C"),
-        "LUMEN" => d("lm"),
-        "LUX" => d("lx"),
-        "BECQUEREL" => d("Bq"),
-        "GRAY" => d("Gy"),
-        "SIEVERT" => d("Sv"),
+        "METRE" => d("m", "LENGTHUNIT"),
+        "SQUARE_METRE" => (SiUnitName { symbol: "m\u{00B2}", prefix_power: 2, base_scale: 1.0 }, "AREAUNIT"),
+        "CUBIC_METRE" => (SiUnitName { symbol: "m\u{00B3}", prefix_power: 3, base_scale: 1.0 }, "VOLUMEUNIT"),
+        "GRAM" => (SiUnitName { symbol: "g", prefix_power: 1, base_scale: 1e-3 }, "MASSUNIT"),
+        "SECOND" => d("s", "TIMEUNIT"),
+        "AMPERE" => d("A", "ELECTRICCURRENTUNIT"),
+        "KELVIN" => d("K", "THERMODYNAMICTEMPERATUREUNIT"),
+        "MOLE" => d("mol", "AMOUNTOFSUBSTANCEUNIT"),
+        "CANDELA" => d("cd", "LUMINOUSINTENSITYUNIT"),
+        "RADIAN" => d("rad", "PLANEANGLEUNIT"),
+        "STERADIAN" => d("sr", "SOLIDANGLEUNIT"),
+        "HERTZ" => d("Hz", "FREQUENCYUNIT"),
+        "NEWTON" => d("N", "FORCEUNIT"),
+        "PASCAL" => d("Pa", "PRESSUREUNIT"),
+        "JOULE" => d("J", "ENERGYUNIT"),
+        "WATT" => d("W", "POWERUNIT"),
+        "COULOMB" => d("C", "ELECTRICCHARGEUNIT"),
+        "VOLT" => d("V", "ELECTRICVOLTAGEUNIT"),
+        "FARAD" => d("F", "ELECTRICCAPACITANCEUNIT"),
+        "OHM" => d("\u{03A9}", "ELECTRICRESISTANCEUNIT"),
+        "SIEMENS" => d("S", "ELECTRICCONDUCTANCEUNIT"),
+        "WEBER" => d("Wb", "MAGNETICFLUXUNIT"),
+        "TESLA" => d("T", "MAGNETICFLUXDENSITYUNIT"),
+        "HENRY" => d("H", "INDUCTANCEUNIT"),
+        "DEGREE_CELSIUS" => d("\u{00B0}C", "THERMODYNAMICTEMPERATUREUNIT"),
+        "LUMEN" => d("lm", "LUMINOUSFLUXUNIT"),
+        "LUX" => d("lx", "ILLUMINANCEUNIT"),
+        "BECQUEREL" => d("Bq", "RADIOACTIVITYUNIT"),
+        "GRAY" => d("Gy", "ABSORBEDDOSEUNIT"),
+        "SIEVERT" => d("Sv", "DOSEEQUIVALENTUNIT"),
         _ => return None,
     })
 }

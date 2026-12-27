@@ -29,9 +29,9 @@ import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-li
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
-import { roomAttributeEntityType } from './schema-attribute-names';
+import { listAttributeSlotsForStore, roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomSlotValue } from './entity-reference-wire';
-import { roomAttributeEdit } from './attribute-edit-wire';
+import { refusedReferenceListText, rememberRoomList, roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 import {
   isSameIfcClassAttribute,
@@ -187,21 +187,31 @@ export type ScalarValue = string | number | boolean | null;
 /** Apply a room edit by IFC slot where possible. A received null clears the
  * slot (#4931) rather than revealing the stale value in the last snapshot. */
 export function applyRemoteAttribute(
-  view: MutablePropertyView,
-  store: IfcDataStore,
-  entityId: number,
-  attrName: string,
-  value: unknown,
-  previous?: RemoteAttributePrevious,
+  view: MutablePropertyView, store: IfcDataStore, entityId: number,
+  attrName: string, value: unknown, previous?: RemoteAttributePrevious,
 ): string | null {
-  const { plainName, entityType, index, sourceMixed, hasSlot } = resolveRemoteAttributeSlot(
-    view, store, entityId, attrName, value,
-  );
-  if (hasSlot) {
+  view.setAttributeSource(store);
+  const slot = resolveRemoteAttributeSlot(view, store, entityId, attrName, value);
+  const { plainName, entityType, index, sourceMixed, hasSlot } = slot;
+  // A live retype can introduce a slot the original class did not have.
+  if (hasSlot || (index >= 0 && view.getEntityTypeMutation(entityId) != null)) {
+    const canonical = attrName.startsWith('bsi::ifc::prop::');
+    const refusal = canonical ? refusedReferenceListText(store, entityType, index, value) : undefined;
+    if (refusal !== undefined) {
+      view.setAttribute(entityId, plainName, refusal);
+      return null;
+    }
     const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
     const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
     if (!decoded.ok) return decoded.reason;
-    view.setPositionalAttribute(entityId, index, decoded.value);
+    if (typeof decoded.value === 'string' && listAttributeSlotsForStore(store, entityType)[index]) {
+      const edit = view.setAttribute(entityId, plainName, decoded.value);
+      rememberRoomList(view, edit, value);
+      return null;
+    }
+    const positional = roomSlotAttributeValue(store, entityType, index, decoded.value, canonical);
+    const edit = view.setPositionalAttribute(entityId, index, positional as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+    if (Array.isArray(value)) rememberRoomList(view, edit, value);
     return null;
   }
   if (attrName === 'bsi::ifc::class') return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;

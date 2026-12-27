@@ -147,6 +147,12 @@ export const workflowRefusalsRu = {
   'workflowRefusal.bcf.storageRefused': '{node}: не удалось записать намерение в хранилище браузера, поэтому ничего не было отправлено.',
   'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node}: результат неизвестен — сервер мог уже создать эту тему ({detail}). Запись сохранена в «{dialog}»; сначала проверьте сервер там, прежде чем снова запускать этот узел.',
   'workflowRefusal.bcf.outcomeUnknown.createComment': '{node}: результат неизвестен — сервер мог уже добавить этот комментарий ({detail}). Запись сохранена в «{dialog}»; сначала проверьте сервер там, прежде чем снова запускать этот узел.',
+  'workflowRefusal.bcf.missingTitle': '{node}: Укажите заголовок темы.',
+  'workflowRefusal.bcf.missingRowTitle': '{node}: Укажите заголовок в строке {row}.',
+  'workflowRefusal.bcf.required': '{node}: Заполните параметр {field}.',
+  'workflowRefusal.bcf.invalidBaseUrl': '{node}: Укажите корректный URL в baseUrl.',
+  'workflowRefusal.bcf.responseLimit': '{node}: Размер ответа превысил {limit} байт. Увеличьте maxBytes или запросите меньше тем.',
+  'workflowRefusal.bcf.networkDenied': '{node}: Сетевая политика заблокировала запрос или ответ. Проверьте HTTPS и разрешение network.fetch для этого узла.',
   'workflowRefusal.bcf.partialBatch': {
     one: 'bcf.createTopic: сбой после создания {count} темы [{guids}]: {reason}',
     few: 'bcf.createTopic: сбой после создания {count} тем [{guids}]: {reason}',

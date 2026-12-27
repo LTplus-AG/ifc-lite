@@ -416,11 +416,23 @@ it('#13360 code review round 9 finding 2 checks named override when same-slot po
   const target = editor.addEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
   const style = editor.addEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
 
+  // Under newest-edit-wins (#15337), a configured StoreEditor clears the superseded named Item override when slot 0 is overwritten.
   const item = editor.addEntity('IfcStyledItem', [null, [`#${style}`], '.0.']).expressId;
   editor.setAttribute(item, 'Item', `#${target}`);
   editor.setPositionalAttribute(item, 0, { real: Number.NaN });
   expect(() => effectiveCreatedRecord(view, item, store.schemaVersion)).toThrow();
-  expect(effectiveReferencers(store, view)(target)).toContain(item);
+  expect(effectiveReferencers(store, view)(target)).not.toContain(item);
+
+  // When both overrides coexist (layout-less view / legacy retained snapshot), fallback still checks the named override when positional fails.
+  const rawView = new MutablePropertyView(null, 'm');
+  rawView.setExpressIdWatermark(10_000);
+  const rawTarget = rawView.createEntity('IfcShapeRepresentation', ['#7', 'Body', 'SweptSolid', []]).expressId;
+  const rawStyle = rawView.createEntity('IfcSurfaceStyle', ['Red', '.BOTH.', []]).expressId;
+  const rawItem = rawView.createEntity('IfcStyledItem', [null, [`#${rawStyle}`], '.0.']).expressId;
+  rawView.setAttribute(rawItem, 'Item', `#${rawTarget}`);
+  rawView.setPositionalAttribute(rawItem, 0, { real: Number.NaN });
+  expect(() => effectiveCreatedRecord(rawView, rawItem, store.schemaVersion)).toThrow();
+  expect(effectiveReferencers(store, rawView)(rawTarget)).toContain(rawItem);
 
   // When the positional override serializes cleanly, it still shadows the named override on the same slot.
   const cleared = editor.addEntity('IfcStyledItem', [null, [`#${style}`], '.0.']).expressId;

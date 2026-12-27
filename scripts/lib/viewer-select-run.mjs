@@ -170,10 +170,7 @@ export function runSelectedTests({ root, viewer, dir: given, env, runner }) {
   const firstSeconds = firstAttemptSeconds(env);
   const notStarted = firstSeconds === 0;
   let r = { status: 124, signal: null };
-  if (notStarted) {
-    // The reporting reserve is all that is left: report, do not test.
-    console.log('::warning title=Selected viewer tests::no job time left before the reporting reserve; the tests were not started');
-  } else {
+  if (!notStarted) {
     r = spawnSync('timeout', [`--kill-after=${KILL_AFTER_S}s`, `${firstSeconds}s`, 'pnpm', 'exec', bin, ...args, ...files], {
       cwd, stdio: 'inherit', env: { ...env, NODE_OPTIONS: withTapReporter(env.NODE_OPTIONS, firstTap) },
     });
@@ -226,7 +223,14 @@ export function runSelectedTests({ root, viewer, dir: given, env, runner }) {
   writeFileSync(join(dir, 'result.json'), `${JSON.stringify({ files: files.length, exitCode, signal: r.signal ?? null, timedOut, notStarted, retry, ...v })}\n`);
   const summary = (lines) => env.GITHUB_STEP_SUMMARY && appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
   if (!v.passed) {
-    const msg = `${files.length} selected viewer test file(s) ran and at least one failed (exit ${exitCode}). The \`PR viewer selection\` status blocks queue entry; see the log above.`;
+    const selected = `${files.length} viewer test file(s) selected`;
+    const outcome = notStarted
+      ? 'Tests were not started because no job time remained before the reporting reserve.'
+      : timedOut
+        ? `The run timed out before completion (exit ${exitCode}).`
+        : `The run failed (exit ${exitCode}).`;
+    const next = timedOut ? 'Re-run all jobs or push a new commit.' : 'See the log above.';
+    const msg = `${selected}. ${outcome} The \`PR viewer selection\` status blocks queue entry. ${next}`;
     console.log(`::warning title=Selected viewer tests::${msg}`);
     for (const f of v.passedOnRetry ?? []) console.log(`::warning title=Flaky test (selected viewer tests)::${f} needed a retry`);
     summary(['', `**${msg}**`]);

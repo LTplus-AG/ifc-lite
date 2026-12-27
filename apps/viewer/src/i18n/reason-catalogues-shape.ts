@@ -146,6 +146,12 @@ const workflowRefusals = {
   'bcf.storageRefused': ['node'],
   'bcf.outcomeUnknown.createTopic': ['detail', 'dialog', 'node'],
   'bcf.outcomeUnknown.createComment': ['detail', 'dialog', 'node'],
+  'bcf.missingTitle': ['node'],
+  'bcf.missingRowTitle': ['node', 'row'],
+  'bcf.required': ['field', 'node'],
+  'bcf.invalidBaseUrl': ['node'],
+  'bcf.responseLimit': ['limit', 'node'],
+  'bcf.networkDenied': ['node'],
   'bcf.partialBatch': ['count', 'guids', 'reason'],
 } as const satisfies Record<keyof typeof workflowRefusalsEn extends `workflowRefusal.${infer Tail}` ? Tail : never, readonly string[]>;
 

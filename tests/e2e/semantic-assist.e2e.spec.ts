@@ -10,6 +10,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import type { ViewerState } from '../../apps/viewer/src/store';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
+import { interceptFromStart } from './request-interception';
 
 const STORE = '__ifc_lite_viewer_store__';
 const REVISION = 'https://example.org/ifc-lite/pilot/revision/1';
@@ -52,7 +53,8 @@ async function openPanel(page: Page, id: string) {
 
 test('linked-records assistant: spans, grants, revision pins and reviewed apply (#6920)', async ({ page }, info) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  const viewer = new ViewerBenchmarkPage(page); await viewer.setup();
+  await interceptFromStart(page);
+  const viewer = new ViewerBenchmarkPage(page); await viewer.setup({ until: 'file-input' });
   await page.waitForFunction(key => !!(globalThis as unknown as Record<string, unknown>)[key], STORE);
   const shot = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`) });
 
@@ -182,7 +184,8 @@ test('linked-records assistant: spans, grants, revision pins and reviewed apply 
 
 test('linked-records assistant: projections apply through the native service as one undo step (#6920)', async ({ page }, info) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  const viewer = new ViewerBenchmarkPage(page); await viewer.setup();
+  await interceptFromStart(page);
+  const viewer = new ViewerBenchmarkPage(page); await viewer.setup({ until: 'file-input' });
   await page.waitForFunction(key => !!(globalThis as unknown as Record<string, unknown>)[key], STORE);
   await openPanel(page, 'semantic');
   const panel = page.getByRole('region', { name: 'Linked records', exact: true });

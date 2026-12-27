@@ -423,6 +423,16 @@ In the IFClite viewer:
 6. **Undo/Redo** — Ctrl+Z / Ctrl+Shift+Z to undo/redo edits
 7. **Export** — Use **Export modified IFC…** or **Changes only (JSON delta)** from Changes. Both open the viewer's existing export flow.
 
+The viewer saves the **Update quantities of edited elements** setting with the
+edits for each asynchronous STEP export. Switching it during a save affects
+the panel and future saves. The file being written keeps the original choice.
+
+Hosts with readers that depend on external settings can use
+`MutablePropertyView.onExportSnapshot`. The asynchronous STEP writer calls
+this hook once with its detached view, before reading the edits. Bind settings
+to that view only. Ordinary inspection copies and atomic drafts do not invoke
+the hook.
+
 ### Reviewed table, bulk and IDS corrections
 
 The Data Connector (CSV import), the Bulk Property Editor and the IDS correction dialog each have **Review as changes** as their primary action. It converts the configured edit into the reviewed change batch described in [Viewer Assistant: reviewed model changes](viewer-assistant.md#reviewed-model-changes): every change names its element by GlobalId, pins its model, and states the value the model holds now (including unsaved edits) as the expected value. Nothing is written until a batch is applied in the review, which happens as one undo step with a receipt. A value edited after the table or selection was read shows as **Value changed** and is never overwritten.
@@ -552,6 +562,14 @@ Edits accumulate in the same overlay used by `setProperty` / `setAttribute`. The
 ### Reading and writing STEP edit values
 
 `@ifc-lite/parser` provides two decoders for pending edits. Use `namedMetadataValue(value, type, name, schema)` for a named string edit. It uses the declared attribute type to decode enums and numeric values. Use `positionalMetadataValue(value)` for a positional edit or a created attribute. It reads `$` as an omission, converts reference tokens to IDs and keeps explicit literal markers until the effective record unwraps them.
+
+Use `setPositionalAttribute` with an array for a LIST, SET or ARRAY. For a one-dimensional list of references, a named edit also accepts `#18` or `(#14,#18)`. This works for mixed SELECTs that admit references, including `IfcPresentationStyleAssignment.Styles`. Use the positional API for `IfcOffsetCurveByDistances.OffsetValues`, numeric or text lists, typed values and nested lists. To clear an optional list by name, pass `$` or an empty string. The writer refuses a clear on a required list and refuses `()` when the declared minimum is positive.
+
+A refused named edit produces a warning. STEP export keeps the last list it can write, including an earlier named reference or an explicit clear. For example, after a positional `['C', 'D']` and two refused text edits, `MiddleNames` still saves as `('C','D')`. Undo restores the edit order that existed before the reversed change. With no earlier edit, the file or creation payload supplies the value.
+
+In a shared room, someone who receives each edit can keep the previous list. Someone who joins later or receives several edits together may see only the refused input. In that case the export keeps the list in the source file and warns that an earlier value may be missing.
+
+`view.getAttributeMutationsForEntity(id)` returns the current named edits for display. Writers can pass `true` as the second argument to also read `earlierLists` in newest-first order. These candidates still need the file's schema to decide which are valid.
 
 Decoding a pending edit does not tell you whether export will accept it. For example, a nonnumeric edit to a REAL attribute leaves the previous value in the file. For the actual STEP record and any rejected edits, use `effectiveSourceRecord` or `effectiveCreatedRecord` from `@ifc-lite/export` and check `notWritten` (plus `unreadable` on `effectiveSourceRecord`, which is `true` when pending edits were dropped because the source argument list does not scan).
 
@@ -824,7 +842,7 @@ const hole = addHostedElementInStore(dataStore, editor, wallExpressId, {
 });
 ```
 
-The opening is placed relative to the host's own `IfcLocalPlacement` and is not contained in the storey (IFC reaches it through the element it voids). By default the cut runs through the host's body thickness plus 50 mm per face; pass `CutDepth` to override it, but never with a value thinner than the host. The door or window is placed relative to the opening, centred in the wall, and contained in the host's storey. For a slab host, pass `Position: [x, y]`, `Width` and `Depth` in the slab's local frame. Through the SDK these are `bim.store.addOpening`, `bim.store.addHostedDoor` and `bim.store.addHostedWindow` (`modelId, hostExpressId, params`). In the viewer they go through the same store action as the Model workspace's Opening, Door and Window tools: the whole graph is one undo step, and the host is re-meshed with its void. `readHostedFill(dataStore, id, mutationView)` reads an opening's (or its door's or window's) host, `Offset` along the wall and `Sill`, and `hostPlanFrame(dataStore, hostId, storeyId, mutationView)` the host wall's placement frame on its storey, both through the overlay. In the viewer, resizing a host through the Model workspace's Push / Pull handles or the inspector's Dimensions rows keeps its openings valid in the same undo step: a thicker wall (or slab) lengthens the cuts that no longer span it, and a wall height that would leave an opening above the wall is refused.
+The opening is placed relative to the host's own `IfcLocalPlacement` and is not contained in the storey (IFC reaches it through the element it voids). By default the cut runs through the host's body thickness plus 50 mm per face; pass `CutDepth` to override it, but never with a value thinner than the host. In a wall, the thickness and the middle are those at the opening, so a door in an L-shaped, T-shaped, stepped or curved wall stands in the wall and not in the middle of the box around it. An opening entirely in a gap between wall solids or on a corner, leg or step of the wall is refused, and so is one with another part of the same wall in line with it. This needs the wall's outline in plan (`hostOutlines` of the host anchor), which is read from bodies extruded vertically, without holes in the profile; for other walls, such as meshes, the box around the wall is used. Moving an opening keeps its depth: `editHostedElementInStore` refuses to move or widen it to a place where it would no longer cut through, such as a thicker part or further along a curved wall. A slide also keeps the lateral position of the door or window. If its centre would fall outside the new wall section, the preview and the edit refuse the slide even when the cut would reach both faces. Place a new door or window there instead. The door or window is placed relative to the opening, centred in the wall, and contained in the host's storey. For a slab host, pass `Position: [x, y]`, `Width` and `Depth` in the slab's local frame. Through the SDK these are `bim.store.addOpening`, `bim.store.addHostedDoor` and `bim.store.addHostedWindow` (`modelId, hostExpressId, params`). In the viewer they go through the same store action as the Model workspace's Opening, Door and Window tools: the whole graph is one undo step, and the host is re-meshed with its void. `readHostedFill(dataStore, id, mutationView)` reads an opening's (or its door's or window's) host, `Offset` along the wall and `Sill`, and `hostPlanFrame(dataStore, hostId, storeyId, mutationView)` the host wall's placement frame on its storey, both through the overlay. In the viewer, resizing a host through the Model workspace's Push / Pull handles or the inspector's Dimensions rows keeps its openings valid in the same undo step: a thicker wall (or slab) lengthens the cuts that no longer span it, and a wall height that would leave an opening above the wall is refused.
 
 `readHostedElementSize(dataStore, expressId, view)` reads a door or window's `OverallWidth` and `OverallHeight` in metres. When its optional IFC attributes are omitted, the physical Model Body supplies the dimensions. `editHostedElementInStore` changes those dimensions or the hosted `Offset` / `Sill` atomically, using the same fit and overlap validation as placement. It accepts openings for position edits and doors/windows for position or size edits, with a wall host in IFC2X3, IFC4 or IFC4X3.
 
@@ -1562,8 +1580,10 @@ compares hashes; it cannot check which bytes the caller hashed. A mismatch
 throws `OverlaySourceMismatchError` before changing the view. Schema and
 creation time are informational. A newer snapshot version is refused.
 
-Prepare the destination against the same parsed source, attaching its normal
-base table/extractors before restore. Restore refuses an occupied view unless `{ replace: true }` is supplied.
+Prepare the destination against the same parsed source and attach its normal
+base table and extractors. Call `destination.setAttributeSource(store)` before
+`restoreOverlay` so saved Undo and Redo can be validated against the IFC
+attribute layout. Restore refuses an occupied view unless `{ replace: true }` is supplied.
 Successful replacement advances the live mutation revision, invalidating old
 prepared edits; it never lowers the allocator below the target's watermark.
 Malformed rows and input over the default 64 MiB UTF-8 limit are refused before

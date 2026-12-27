@@ -155,6 +155,21 @@ export function ownTypeObjectQuantitySetsFor(
   return mutationView.getQuantitiesForEntity(expressId, (baseId) => baseOf(baseId) as QuantitySet[]);
 }
 
+// Reopened IFCX has entity columns but no STEP records. Read the same Name as
+// the dedicated rule, including explicit empty text and resolved edge labels.
+function sourceAttributeRows(store: IfcDataStore, expressId: number): AttrRows {
+  if (store.sourceKind !== 'tabular' || store.schemaVersion !== 'IFC5') {
+    return extractAllEntityAttributes(store, expressId);
+  }
+  const rows: AttrRows[number][] = [];
+  const name = store.entities.getNameOrUndefined(expressId);
+  if (name !== undefined) rows.push({ name: 'Name', value: name });
+  // The Description column also returns '' for a missing value.
+  const description = store.entities.getDescription(expressId);
+  if (description !== '') rows.push({ name: 'Description', value: description });
+  return rows;
+}
+
 /** The occurrence's root attributes, an edited one overriding its base value
  *  by name (order otherwise kept) — same merge `element-field-reader.ts`'s
  *  `attrsFor` does. */
@@ -167,7 +182,7 @@ export function attributesFor(store: IfcDataStore, expressId: number, mutationVi
         ? [{ name, value }] : [];
     });
   }
-  const base = extractAllEntityAttributes(store, expressId);
+  const base = sourceAttributeRows(store, expressId);
   const edits = mutationView?.getAttributeMutationsForEntity(expressId);
   if (!edits || edits.length === 0) return base;
   const merged = new Map<string, AttrRows[number]>();

@@ -110,6 +110,13 @@ describe('inferCapabilities — mutation patterns', () => {
     const call = r.observations.find((o) => o.call === 'bim.model.list');
     expect(call?.capabilities).toEqual(['model.read']);
   });
+
+  it('bim.model.units infers model.read with no unrecognised warning (#15257)', () => {
+    const r = inferCapabilities('const units = bim.model.units();');
+    const call = r.observations.find((o) => o.call === 'bim.model.units');
+    expect(call?.capabilities).toEqual(['model.read']);
+    expect(call?.unknown).toBe(false);
+  });
 });
 
 describe('inferCapabilities — export', () => {

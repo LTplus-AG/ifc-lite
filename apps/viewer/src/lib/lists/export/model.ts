@@ -178,7 +178,7 @@ export function neutralizeSpreadsheetFormula(s: string): string {
 
 export function buildExportModel(input: BuildModelInput, translate = resolve): ExportModel {
   const { columns, rows, grouping, sort, numericCols, columnWidths, title, generatedAt, modelUnits, unitDisplayOverrides } = input;
-  const sumColumnIds = grouping?.sumColumnIds ?? [];
+  const sumColumnIds = [...new Set(grouping?.sumColumnIds)].filter((id) => columns.some((c) => c.id === id));
   const exportCols: ExportColumn[] = columns.map((c, i) => ({
     id: c.id,
     label: c.label ?? c.propertyName,

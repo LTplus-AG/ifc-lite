@@ -7,7 +7,7 @@ import { effectiveReferencers } from '@ifc-lite/export';
 import type { StoreEditor, MutablePropertyView } from '@ifc-lite/mutations';
 import { propertyDefinitionRefsOfValue, type IfcDataStore } from '@ifc-lite/parser';
 import type { SpatialAnchor } from './anchor.js';
-import { emitLocalPlacement, productGuid } from './_emit-helpers.js';
+import { emitLocalPlacement, productGuid, stepText } from './_emit-helpers.js';
 import { refId } from './host-geometry-frame.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { signedArea, type FootprintRoofPlan } from './roof-footprint-plan.js';
@@ -141,7 +141,7 @@ export function writeRoofPlaneParts(editor: StoreEditor, anchor: MeasureAnchor, 
   const clean = (value: number) => Number(value.toPrecision(12));
   for (const [index, plane] of planes.entries()) {
     const shapeRepId = index === 0 ? body.shapeRepId : editor.addEntity('IfcShapeRepresentation',
-      [`#${context}`, 'Body', representationType, [`#${body.solidIds[index]}`]]).expressId;
+      [`#${context}`, 'Body', stepText(representationType), [`#${body.solidIds[index]}`]]).expressId;
     if (index === 0) editor.setPositionalAttribute(shapeRepId, 3, [`#${body.solidIds[index]}`]);
     const productShapeId = index === 0 ? body.productShapeId : editor.addEntity('IfcProductDefinitionShape',
       [null, null, [`#${shapeRepId}`]]).expressId;

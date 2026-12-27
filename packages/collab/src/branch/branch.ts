@@ -210,7 +210,7 @@ export function mergeBranch(
   const history = readChildHistory(branch.session.doc, key => !fork || !existedAtFork(notes, key, fork));
   // Deletions do not propagate (below), so neither does what a deleted entity had lost.
   for (const holder of history.keys()) if (!branchEntities.has(holder)) history.delete(holder);
-  const ifcx = writeSnapshot(branch.session.doc, {}, history);
+  const ifcx = writeSnapshot(branch.session.doc, {}, history, true);
   if (fork) {
     droppedDeletions = 0;
     for (const path of parentEntities.keys()) {

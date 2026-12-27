@@ -58,7 +58,7 @@ function historyRow(value: unknown): void {
   if (origin.sourceId !== undefined) id(origin.sourceId);
   text(property.name); optionalEnum(property.type); optionalText(property.unit); optionalText(property.dataType); propertyValue(property.value);
 }
-function attributeValue(value: unknown): void {
+export function validateAttributeValue(value: unknown): void {
   const pending = [value];
   while (pending.length) {
     const item = pending.pop();
@@ -73,7 +73,7 @@ function attributeValue(value: unknown): void {
     else if (!['string', 'number', 'boolean'].includes(typeof typed.value)) throw new TypeError('Invalid typed value.');
   }
 }
-function entity(value: unknown): void { const row = record(value); id(row.expressId); text(row.type); for (const item of list(row.attributes)) attributeValue(item); }
+function entity(value: unknown): void { const row = record(value); id(row.expressId); text(row.type); for (const item of list(row.attributes)) validateAttributeValue(item); }
 function sets(value: unknown, kind: 'property' | 'quantity'): void {
   const row = record(value); text(row.name); optionalText(row.globalId);
   for (const item of list(row[kind === 'property' ? 'properties' : 'quantities'])) {
@@ -82,10 +82,21 @@ function sets(value: unknown, kind: 'property' | 'quantity'): void {
     propertyValue(member.value);
   }
 }
+function validateListOrder(value: unknown) {
+  if (value === undefined) return;
+  const candidates = list(value);
+  if (candidates.length > 4) throw new TypeError('Invalid list edit count.');
+  for (const [i, item] of candidates.entries()) {
+    if (typeof item === 'string') continue;
+    if (i !== candidates.length - 1) throw new TypeError('Invalid list edit order.');
+    if (item !== null) validateAttributeValue(list(item));
+  }
+}
 function attributes(value: unknown, entityId?: number): void {
   for (const item of list(value)) {
     const row = tuple(item, 3); id(row[0]); text(row[1]);
     const edit = record(row[2]); text(edit.attribute); text(edit.value); optionalText(edit.oldValue);
+    validateListOrder(edit.earlierLists);
     if (edit.attribute !== row[1] || (entityId !== undefined && row[0] !== entityId)) throw new TypeError('Mismatched snapshot attribute target.');
   }
 }
@@ -104,6 +115,7 @@ function journal(value: unknown): void {
   const ids = new Set<string>();
   for (const item of list(value)) {
     const row = record(item); text(row.id); text(row.type); text(row.modelId); id(row.entityId);
+    validateListOrder(row.earlierLists);
     optionalText(row.psetName); optionalText(row.propName);
     if (row.setExpressId !== undefined) id(row.setExpressId);
     if (row.undone !== undefined && row.undone !== true) throw new TypeError('Invalid snapshot journal undo mark.');
@@ -182,8 +194,9 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
   text(dto.createdAt); if (!Number.isFinite(Date.parse(dto.createdAt))) throw new TypeError('Invalid snapshot creation timestamp.');
   id(dto.nextExpressId); journal(dto.journal);
   const state = record(dto.state);
+  if (state.attributeRows !== undefined && state.attributeRows !== 'effective') throw new TypeError('Invalid snapshot attribute row mode.');
   members(state.properties); members(state.quantities, undefined, true); attributes(state.attributes);
-  for (const item of list(state.positional)) { const row = tuple(item, 3); id(row[0]); id(row[1], 0); attributeValue(row[2]); }
+  for (const item of list(state.positional)) { const row = tuple(item, 3); id(row[0]); id(row[1], 0); validateAttributeValue(row[2]); }
   for (const item of list(state.retypes)) { const row = tuple(item, 2); id(row[0]); text(record(row[1]).newType); }
   const created = record(state.createdSets), deleted = record(state.deletedSets);
   for (const kind of ['property', 'quantity'] as const) {
@@ -199,7 +212,7 @@ export function validateSnapshot(value: unknown): asserts value is OverlaySnapsh
     if (forgotten.rows === null) continue;
     const rows = record(forgotten.rows), target = forgotten.expressId as number;
     members(rows.properties, target); members(rows.quantities, target, true); attributes(rows.attributes, target);
-    for (const item of list(rows.positional)) { const row = tuple(item, 2); id(row[0], 0); attributeValue(row[1]); }
+    for (const item of list(rows.positional)) { const row = tuple(item, 2); id(row[0], 0); validateAttributeValue(row[1]); }
     if (rows.retype !== null) text(record(rows.retype).newType);
     const created = record(rows.createdSets), deleted = record(rows.deletedSets);
     for (const kind of ['property', 'quantity'] as const) {

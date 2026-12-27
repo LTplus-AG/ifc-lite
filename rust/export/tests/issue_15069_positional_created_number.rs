@@ -300,7 +300,7 @@ fn non_real_xsd_slots_keep_refs_and_identifiers_alone_and_merged_15069() {
         assert!(text.contains("#12=IFCIMAGETEXTURE(.T.,.T.,'DIFFUSE',$,('a','b'),'b.png');"), "merge={merge}: {text}");
         let refused: Vec<&String> = warnings.iter().filter(|w| w.contains("not written")).collect();
         assert_eq!(refused.len(), 1, "merge={merge}: {warnings:?}");
-        assert!(refused[0].ends_with("entity #11: attribute OffsetValues not written - \"#7\" is not a number and the slot is REAL-typed"), "merge={merge}: {warnings:?}");
+        assert!(refused[0].ends_with("entity #11: attribute OffsetValues not written - \"#7\" is not a number and the slot is REAL-typed. An earlier value may be missing if the edit history is incomplete."), "merge={merge}: {warnings:?}");
     }
 
     let ifc4 = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\

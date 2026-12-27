@@ -28,6 +28,7 @@ import {
   getCachedFileNames,
   getCachedFile,
 } from './recent-files.js';
+import { streamingFileKey } from './unbounded/unbounded-warm-index.js';
 import { decideCacheHit } from '../hooks/cacheTier.js';
 import { PLACEMENT_IDENTITY_PREFIX } from './model-placement/source-identity.js';
 
@@ -247,6 +248,16 @@ describe('IndexedDB blob cache — round trip', () => {
     const verdict = (freshMtime?: number) => decideCacheHit({ sourceDecoupled: true, storedMtime: opened.lastModified, freshMtime, fullSourceHash: `${PLACEMENT_IDENTITY_PREFIX}x` }).serve;
     assert.strictEqual(verdict(file.lastModified), true);
     assert.strictEqual(verdict(opened.lastModified + 1), false, 'a file that changed still replaces its stored model');
+  });
+
+  it('#15259 a restored undated file keeps its unknown date and gets its own streamed folder', async () => {
+    const file = new File(['ISO-10303-21;'], 'undated.ifc', { lastModified: 0 });
+    await cacheFileBlobs([file]);
+    const restored = await getCachedFile(file.name);
+    assert.ok(restored);
+    assert.equal(restored.lastModified, 0);
+    assert.deepEqual(await restored.arrayBuffer(), await file.arrayBuffer());
+    assert.notEqual(await streamingFileKey(restored), await streamingFileKey(file));
   });
 
   it('answers null for a name that was never cached', async () => {

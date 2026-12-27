@@ -66,7 +66,7 @@ For embedded or remote contexts, continue using `createBimContext({ backend })` 
   group identity; `[]` removes owned membership edges. Deletion keeps members
   and their other group memberships, and refuses protected dependencies.
   The viewer publishes one Undo batch; unsupported hosts refuse explicitly.
-- `bim.export` - `csv`, `json`, `ifc` (STEP), `hbjson`, `dfjson`, `download`
+- `bim.export` - `csv`, `json`, `ifc` (STEP), `hbjson`, `dfjson`, `usdz`, `download`
 - `bim.ids` / `bim.bcf` / `bim.clash` - validation, collaboration, interference checks
 - `bim.drawing` / `bim.list` / `bim.lens` - section cuts and SVG, schedules, rule-based coloring
 - `bim.cost` - canonical IFC 5D graph and decimal-string item/value evaluation

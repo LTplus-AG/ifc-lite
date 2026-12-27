@@ -778,6 +778,49 @@ an entry for each of them. A line that is neither here nor in
 `stats.changedValues` is about the whole file, or about records counted
 together.
 
+#### Warnings in another language
+
+The lines in `stats.warnings` are English. `stats.warningDetails` says which
+warning a line is, so that an application can write it in its own language. Each
+entry has the line as `message`, a `code`, and the values in it as `params`, such as
+`{ code: 'georefMapUnit', params: { unit: 'YARD' } }`. `editsLeftOut` means that the
+georeferencing edits were not written, for the reason in `code`. In a merged export,
+`model` is the name in front of the line. A line of several sentences has the first
+as `code` and `params`, and the others in `also`, each with its own `code` and `params`.
+So far only warnings about georeferencing and map units have an entry, and in a merged
+export the notes about the schema and the georeferencing of a model that was converted to
+the first model's length unit. The warnings that merged models have different units,
+whether a model was kept as its own project or a unit such as that of mass was not
+converted, have none. Neither have the reasons why `normalizeMapGeometry` left a model as
+it is. Show the English line for the others.
+
+#### Editing the coordinate reference system in STEP
+
+For a model with an `IfcMapConversion`, a projected CRS edit in
+`georefMutations` follows the conversion's `TargetCRS`. If the target is
+missing, the exporter links the conversion to the only `IfcProjectedCRS` in
+the file or creates one if there is none.
+
+**Migrating to @ifc-lite/export 12.** A projected CRS edit can now cause
+`StepExporter.export()` to throw. Catch the error and check
+`isGeorefRefusal(error)` from `@ifc-lite/export`. Rethrow other errors.
+Before retrying, correct the target or omit the projected CRS edit.
+
+| Reason for refusal | How to proceed |
+| --- | --- |
+| The conversion targets another kind of CRS, such as `IfcGeographicCRS`. | Keep the existing CRS and submit only a position edit if that is the intended change. |
+| The conversion has no live target and the file has several projected CRSs. | Set `TargetCRS` to the intended `IfcProjectedCRS` explicitly. |
+| A positional edit clears `TargetCRS` or points it to a missing record. | Undo the positional edit or correct its reference. |
+
+In a merged export, inspect `stats.warningDetails` for `editsLeftOut` and
+the affected `model`. The corresponding codes are `georefDifferentTarget`,
+`georefAmbiguousTarget` and `georefPositionalTarget`.
+
+On an existing `IfcMapConversionScaled`, supply just the factors you want
+to change. The exporter preserves the other axes. Creating a scaled conversion
+requires finite values for all three factors. Supplying factors on an existing
+plain `IfcMapConversion` leaves its class unchanged and produces a warning.
+
 #### Save with source bytes preserved
 
 Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
@@ -1470,6 +1513,43 @@ authored once as a referenced `class Mesh` prototype under `/World/Prototypes` a
 references it with a per-occurrence transform — a file-size win that keeps every occurrence a
 distinct, queryable prim.
 
+## USDZ Export (Phone Viewing)
+
+Export a model as an uncompressed, 64-byte-aligned **USDZ** (`.usdz`) package ready for
+phone viewing: Y-up (`upAxis = "Y"`), mobile AR length units (`metersPerUnit = 0.01` in
+centimetres by default, or `1` in metres), origin centering for georeferenced models, and
+embedded PNG/JPEG surface textures (`UsdUVTexture` + `UsdPrimvarReader_float2` with OpenUSD
+bottom-left UV coordinates). Untextured IFC models reuse the Rust OpenUSD stage directly
+(preserving the spatial hierarchy and instancing prototypes); textured `.ifc`/`.ifczip`
+models export through the textured mesh pipeline, embedding decoded
+`IfcBlobTexture`/`IfcPixelTexture` images as PNG and sibling `IfcImageTexture` assets
+verbatim without spatial instancing.
+
+```bash
+# Phone-ready USDZ (Y-up, centimetres, uncompressed 64-byte-aligned archive)
+ifc-lite export model.ifc --format usdz --out model.usdz
+ifc-lite export model.ifczip --format usdz --units meters --out model-m.usdz
+```
+
+```typescript
+import { exportUsdzFromIfc, readUsdzArchive } from '@ifc-lite/export';
+
+const usdz = await exportUsdzFromIfc(bytes, {
+  units: 'centimeters', // 'centimeters' (0.01) | 'meters' (1)
+  upAxis: 'Y',          // 'Y' | 'Z'
+  centerAtOrigin: true,
+});
+await saveFile('model.usdz', usdz.bytes);
+
+// Verify archive alignment and referenced texture assets
+const { report } = readUsdzArchive(usdz.bytes);
+console.log(report.valid, report.upAxis, report.metersPerUnit);
+```
+
+Also available via the SDK (`bim.export.usdz(options)`), MCP (`export_usdz`), and the viewer's
+USD export dialog (`USDA` / `USDZ` selector). A missing texture image stops the export with an error
+that names the file. Put the IFC file and its images into one `.ifczip` to include them.
+
 ## LandXML (terrain) Export
 
 An authored IFC terrain triangulation can be exported as a LandXML 1.2 TIN surface. In the
@@ -1880,9 +1960,9 @@ Units differ as well: the Rust writer resolves only the project's length units b
 IFC name (`METRE`) and writes an edited quantity without its unit (#14673).
 
 Georeferencing edits travel in `georefMutations` (the `StepExportOptions`
-shape): an existing `IfcProjectedCRS` / `IfcMapConversion` is edited in place,
-a missing one is created. Like `StepExporter`, the writer refuses them for an
-IFC2X3 output; an IFC2X3 model's georeferencing is its `ePSet_MapConversion` /
+shape). The Rust writer follows the same [target and scale factor rules](#editing-the-coordinate-reference-system-in-step)
+as `StepExporter`. Both refuse these edits for IFC2X3 output. An IFC2X3
+model's georeferencing is its `ePSet_MapConversion` /
 `ePSet_ProjectedCRS` property sets, which are ordinary property edits.
 
 A log the TypeScript replay would throw on (an invalid class name in a retype)

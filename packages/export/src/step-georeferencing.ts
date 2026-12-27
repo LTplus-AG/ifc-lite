@@ -24,29 +24,12 @@
 
 import type { IfcDataStore, EntityExtractor } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { linkConversionToCrs, refuseUnreachableCrsEdit, targetCrsOf } from './step-georef-target.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { escapeStepString, textEdit, toStepReal } from './step-serialization.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
-import { linkConversionToCrs, refuseUnreachableCrsEdit, targetCrsOf, UNPLANNED_REFUSAL } from './step-georef-target.js';
-import { reportMapUnitUnsupported, resolveMapUnitReference } from './step-map-unit.js';
-
-/**
- * Message for the one refusal `export()` can report, shared by the returned
- * `stats.warnings` entry and the console line so the two cannot drift.
- */
-const MAP_CONVERSION_WITHOUT_CONTEXT_WARNING =
-  'Cannot create IfcMapConversion: no IfcGeometricRepresentationContext is available to reference as SourceCRS. The IfcProjectedCRS is unaffected.';
-
-/**
- * Message for the refusal `export()` reports when a map conversion is
- * requested but there is no IfcProjectedCRS to attach it to — none was
- * requested and none exists in the file — distinct from
- * {@link MAP_CONVERSION_WITHOUT_CONTEXT_WARNING}, which is worded for the
- * case where an IfcProjectedCRS exists (or was written) but no context is
- * available to reference.
- */
-const MAP_CONVERSION_WITHOUT_CRS =
-  'Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written.';
+import { resolveMapUnitReference } from './step-map-unit.js';
+import { georefRefusal, reportWarning, type WarningDetailSink } from './export-warning-details.js';
 
 /**
  * Every concrete class carrying an IfcMapConversion's attributes, in the
@@ -145,7 +128,7 @@ export function applyGeoreferencingMutations(
       // there is known to be wrong, and `$` is the only honest answer this
       // exporter can write (#3274).
       if (mapUnitRef === null) {
-        reportMapUnitUnsupported(pass.warnings, String(crs.mapUnit));
+        reportWarning(pass, 'georefMapUnit', { unit: String(crs.mapUnit) });
         attrMap.set('MapUnit', '$');
       } else {
         attrMap.set('MapUnit', `#${mapUnitRef}`);
@@ -192,13 +175,15 @@ export function applyGeoreferencingMutations(
     // FactorX/Y/Z exist only on IFC4X3's IfcMapConversionScaled. Editing them
     // on a plain IfcMapConversion would need a class change this branch does
     // not make, so it is refused rather than silently dropped.
-    // The record states the factors an edit leaves out, so a part of the three is written and the rest is kept (#14852).
+    // Only an existing scaled conversion supplies omitted factors (#14852).
     const scaled = pass.effective.byType.get('IFCMAPCONVERSIONSCALED')?.includes(entityId) === true;
-    const factors = requestedFactors(mc, pass.warnings, scaled);
-    if (factors && !scaled) reportGeorefWarning(pass.warnings, FACTORS_ON_UNSCALED_WARNING);
+    const factors = requestedFactors(mc, pass, scaled);
+    if (factors && !scaled) reportWarning(pass, 'georefFactorsOnUnscaled');
     else if (factors) {
-      // Raw values, like the six attributes above (and the Rust twin).
-      (['FactorX', 'FactorY', 'FactorZ'] as const).forEach((name, i) => { if (factors[i] !== null) attrMap.set(name, String([mc.factorX, mc.factorY, mc.factorZ][i])); });
+      const raw = [mc.factorX, mc.factorY, mc.factorZ];
+      (['FactorX', 'FactorY', 'FactorZ'] as const).forEach((name, i) => {
+        if (factors[i] !== null) attrMap.set(name, String(raw[i]));
+      });
       changed = true;
     }
     if (changed) {
@@ -226,7 +211,7 @@ export function applyGeoreferencingMutations(
     // `!== undefined`, as in the existing-CRS path: an empty MapUnit is one this exporter cannot express, and the caller is told.
     if (crs.mapUnit !== undefined) {
       const resolved = resolveMapUnitReference(String(crs.mapUnit), pass.newGeorefLines, ctx);
-      if (resolved === null) reportMapUnitUnsupported(pass.warnings, String(crs.mapUnit));
+      if (resolved === null) reportWarning(pass, 'georefMapUnit', { unit: String(crs.mapUnit) });
       else mapUnitRef = `#${resolved}`;
     }
     pass.newGeorefLines.push(`#${crsId}=IFCPROJECTEDCRS(${name},${desc},${datum},${vDatum},${proj},${zone},${mapUnitRef});`);
@@ -234,13 +219,13 @@ export function applyGeoreferencingMutations(
 
     if (existingMcIds.length) linkConversionToCrs(pass, ctx.deltaOnly, existingMcIds[0], crsId);
     else if (gm.mapConversion) createMapConversion(pass, ctx, crsId, gm.mapConversion, gm.sourceCrs);
-    else if (!gm.sourceCrs?.length) throw new Error(`${UNPLANNED_REFUSAL} no position was given for the new IfcProjectedCRS.`);
+    else if (!gm.sourceCrs?.length) throw georefRefusal('georefNoPosition');
   } else if (gm.mapConversion && !existingMcIds?.length && existingCrsIds?.length) {
     // CRS exists but no MapConversion — create just the conversion
     createMapConversion(pass, ctx, existingCrsIds[0], gm.mapConversion, gm.sourceCrs);
   } else if (gm.mapConversion && !existingMcIds?.length && !existingCrsIds?.length) {
-    if (!gm.sourceCrs?.length) throw new Error(`${UNPLANNED_REFUSAL} ${MAP_CONVERSION_WITHOUT_CRS}`);
-    reportGeorefWarning(pass.warnings, MAP_CONVERSION_WITHOUT_CRS);
+    if (!gm.sourceCrs?.length) throw georefRefusal('georefNoCrs');
+    reportWarning(pass, 'georefNoCrs');
   }
 }
 
@@ -261,18 +246,6 @@ export function declaresMapConversionScaled(fileSchema: string): boolean {
   return SCALED_FILE_SCHEMAS.has(fileSchema.trim().toUpperCase());
 }
 
-function scaledUndeclaredWarning(fileSchema: string): string {
-  return `Cannot write IfcMapConversionScaled into a file declaring FILE_SCHEMA ${fileSchema}: that schema does not declare it (only IFC4X3 / IFC4X3_ADD2 do). FactorX/FactorY/FactorZ were not written, and the IfcMapConversion was written without them.`;
-}
-
-/** A factor that is not a number, or a partial triple for a new record: IfcMapConversionScaled declares all three as mandatory. */
-const PARTIAL_FACTORS_WARNING =
-  'Cannot write IfcMapConversionScaled: FactorX, FactorY and FactorZ are all mandatory and must be finite numbers, and the triple given was not. The factors were not written.';
-
-/** Factors requested for a record that is a plain IfcMapConversion. */
-const FACTORS_ON_UNSCALED_WARNING =
-  'Cannot write FactorX/FactorY/FactorZ onto an existing IfcMapConversion: they exist only on IfcMapConversionScaled, and this edit does not change the class. The factors were not written.';
-
 type MapConversionRequest = NonNullable<NonNullable<StepExportOptions['georefMutations']>['mapConversion']>;
 
 /**
@@ -285,15 +258,16 @@ function createMapConversion(pass: ExportPass, ctx: GeorefContext, crsId: number
   const given = (v: unknown) => v !== undefined && v !== null && !Number.isNaN(Number(v));
   if (![mc.eastings, mc.northings, mc.orthogonalHeight].every(given)) {
     // An unplanned caller (the viewer) never reads warnings: it gets a thrown error, not a 0-filled or dropped position.
-    if (!sourceCrs?.length) throw new Error(`${UNPLANNED_REFUSAL} ${MAP_CONVERSION_INCOMPLETE_WARNING}`);
-    reportGeorefWarning(pass.warnings, MAP_CONVERSION_INCOMPLETE_WARNING);
+    if (!sourceCrs?.length) throw georefRefusal('georefPartialPosition');
+    reportWarning(pass, 'georefPartialPosition');
     return;
   }
   // The planner names the SourceCRS; a host that does not plan (the viewer) leaves it to the file's own contexts.
   const contextId = sourceCrs === undefined || sourceCrs.length === 0 ? findPreferredGeometricRepresentationContextId(pass.effective, ctx)
     : sourceCrs.find((id) => pass.effective.typeOf(id) === 'IFCGEOMETRICREPRESENTATIONCONTEXT') ?? null;
-  if (!contextId) return reportMapConversionRefused(pass.warnings);
-  pass.newGeorefLines.push(mapConversionLine(ctx.allocateExpressId(), contextId, crsId, mc, pass.warnings, pass.schemaToken));
+  // Emitting it anyway would leave `SourceCRS` pointing at nothing. The file cannot say it was left out, so the caller is told (#2067).
+  if (!contextId) return reportWarning(pass, 'georefNoContext');
+  pass.newGeorefLines.push(mapConversionLine(ctx.allocateExpressId(), contextId, crsId, mc, pass, pass.schemaToken));
   pass.newEntityCount++;
 }
 
@@ -305,14 +279,14 @@ function createMapConversion(pass: ExportPass, ctx: GeorefContext, crsId: number
  * factor, and filling the gap with 1.0 would be a guessed scale. A factor that
  * is not a finite number refuses all of them, in both cases.
  */
-function requestedFactors(mc: MapConversionRequest, warnings: string[], scaled: boolean): (number | null)[] | null;
-function requestedFactors(mc: MapConversionRequest, warnings: string[]): number[] | null;
-function requestedFactors(mc: MapConversionRequest, warnings: string[], scaled = false): (number | null)[] | null {
+function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink, scaled: boolean): (number | null)[] | null;
+function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink): number[] | null;
+function requestedFactors(mc: MapConversionRequest, sink: WarningDetailSink, scaled = false): (number | null)[] | null {
   const given = [mc.factorX, mc.factorY, mc.factorZ];
   // A null is a factor nobody gave (`Number(null)` is 0, a mandatory FactorX of 0).
   if (given.every((f) => f == null)) return null;
   if (given.some((f) => (f == null ? !scaled : !Number.isFinite(Number(f))))) {
-    reportGeorefWarning(warnings, PARTIAL_FACTORS_WARNING);
+    reportWarning(sink, 'georefPartialFactors');
     return null;
   }
   return given.map((f) => (f == null ? null : Number(f)));
@@ -323,7 +297,7 @@ function requestedFactors(mc: MapConversionRequest, warnings: string[], scaled =
  * three factors were requested (its first eight attributes are the
  * supertype's, FactorX/Y/Z follow).
  */
-function mapConversionLine(id: number, contextId: number, crsId: number, mc: MapConversionRequest, warnings: string[], fileSchema: string): string {
+function mapConversionLine(id: number, contextId: number, crsId: number, mc: MapConversionRequest, sink: WarningDetailSink, fileSchema: string): string {
   const eastings = toStepReal(Number(mc.eastings) || 0);
   const northings = toStepReal(Number(mc.northings) || 0);
   const height = toStepReal(Number(mc.orthogonalHeight) || 0);
@@ -332,32 +306,14 @@ function mapConversionLine(id: number, contextId: number, crsId: number, mc: Map
   const scale = mc.scale !== undefined ? toStepReal(Number(mc.scale)) : '$';
   // IfcMapConversion(SourceCRS, TargetCRS, Eastings, Northings, OrthogonalHeight, XAxisAbscissa, XAxisOrdinate, Scale)
   const head = `#${contextId},#${crsId},${eastings},${northings},${height},${abscissa},${ordinate},${scale}`;
-  let factors = requestedFactors(mc, warnings);
+  let factors = requestedFactors(mc, sink);
   if (factors && !declaresMapConversionScaled(fileSchema)) {
-    reportGeorefWarning(warnings, scaledUndeclaredWarning(fileSchema));
+    reportWarning(sink, 'georefScaledUndeclared', { schema: fileSchema });
     factors = null;
   }
   return factors
     ? `#${id}=IFCMAPCONVERSIONSCALED(${head},${factors.map(toStepReal).join(',')});`
     : `#${id}=IFCMAPCONVERSION(${head});`;
-}
-
-const MAP_CONVERSION_INCOMPLETE_WARNING = 'Cannot create IfcMapConversion from a partial edit: Eastings, Northings and OrthogonalHeight are all required.';
-
-function reportGeorefWarning(warnings: string[], message: string): void {
-  warnings.push(message);
-  console.warn(`[StepExporter] ${message}`);
-}
-
-/**
- * Record that a requested IfcMapConversion could not be written. Emitting it
- * anyway would leave `SourceCRS` pointing at nothing, so the refusal is the
- * correct output — but the file alone cannot express it, which is why it goes
- * back to the caller in `stats.warnings` as well as to the console (#2067).
- */
-function reportMapConversionRefused(warnings: string[]): void {
-  warnings.push(MAP_CONVERSION_WITHOUT_CONTEXT_WARNING);
-  console.warn(`[StepExporter] ${MAP_CONVERSION_WITHOUT_CONTEXT_WARNING}`);
 }
 
 /**

@@ -4,6 +4,7 @@
 
 /** The TargetCRS side of the georeferencing phase: which CRS a map conversion the file already has converts to. */
 
+import { georefRefusal } from './export-warning-details.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { ExportPass } from './step-exporter.js';
 import type { GeorefContext, GeorefLookupContext } from './step-georeferencing.js';
@@ -18,18 +19,6 @@ export function targetCrsOf(effective: EffectiveEntityIndex, ctx: GeorefLookupCo
   const source = ref ? ctx.entityExtractor?.extractEntity(ref)?.attributes?.[TARGET_CRS_SLOT] : undefined;
   return effective.effectiveAttributeRef(conversionId, 'TargetCRS', typeof source === 'number' ? source : undefined);
 }
-
-/** Opens every error that refuses the export over a georeferencing edit; `isGeorefRefusal` knows it by its first word. */
-export const UNPLANNED_REFUSAL = 'Georeferencing was not exported:';
-
-const CRS_BESIDE_ANOTHER_TARGET =
-  "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion targets another coordinate reference system (such as an IfcGeographicCRS), which this export cannot edit or replace. Nothing was written.";
-
-const SEVERAL_CRS_WITHOUT_TARGET =
-  "Cannot write the IfcProjectedCRS edit: the file's IfcMapConversion references no coordinate reference system that exists, and the file has several IfcProjectedCRS, so it is not known which one is meant. Nothing was written.";
-
-const TARGET_SET_BY_POSITION =
-  "Cannot write the IfcProjectedCRS edit: an edit by position in this session leaves the TargetCRS of the file's IfcMapConversion without a coordinate reference system that exists, and would win over the link this export writes. Undo that edit, or point TargetCRS at an IfcProjectedCRS. Nothing was written.";
 
 /**
  * Refuse a CRS edit that would not reach the CRS of the file's conversion:
@@ -47,9 +36,9 @@ const TARGET_SET_BY_POSITION =
  */
 export function refuseUnreachableCrsEdit(pass: ExportPass, ctx: GeorefContext, conversionId: number | undefined, targetCrsId: number | undefined, projectedCrsIds: readonly number[] | undefined): void {
   if (conversionId === undefined || (targetCrsId !== undefined && projectedCrsIds?.includes(targetCrsId))) return;
-  if (targetCrsId !== undefined && pass.effective.has(targetCrsId)) throw new Error(`${UNPLANNED_REFUSAL} ${CRS_BESIDE_ANOTHER_TARGET}`);
-  if ((projectedCrsIds?.length ?? 0) > 1) throw new Error(`${UNPLANNED_REFUSAL} ${SEVERAL_CRS_WITHOUT_TARGET}`);
-  if (ctx.mutationView?.getPositionalMutationsForEntity?.(conversionId)?.has(TARGET_CRS_SLOT)) throw new Error(`${UNPLANNED_REFUSAL} ${TARGET_SET_BY_POSITION}`);
+  if (targetCrsId !== undefined && pass.effective.has(targetCrsId)) throw georefRefusal('georefDifferentTarget');
+  if ((projectedCrsIds?.length ?? 0) > 1) throw georefRefusal('georefAmbiguousTarget');
+  if (ctx.mutationView?.getPositionalMutationsForEntity?.(conversionId)?.has(TARGET_CRS_SLOT)) throw georefRefusal('georefPositionalTarget');
 }
 
 /**

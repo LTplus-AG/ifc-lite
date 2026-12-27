@@ -295,7 +295,7 @@
   },
   {
    "name": "later_model_without_a_volume_unit",
-   "why": "An undeclared volume unit is read as cubic metres, whatever the length unit.",
+   "why": "An undeclared volume unit follows the length unit (mm³), but later holds no volume value so it still unifies.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#4"]},
    "apart": [],
@@ -303,7 +303,7 @@
   },
   {
    "name": "first_model_without_an_area_unit",
-   "why": "The same for square metres, the other way round.",
+   "why": "An undeclared area unit follows the length unit (mm²), but later holds no area value so it still unifies.",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#3", "#4"]},
    "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": [],
@@ -311,18 +311,50 @@
   },
   {
    "name": "no_area_unit_and_square_millimetres",
-   "why": "An undeclared area unit is square metres, not square millimetres.",
+   "why": "An undeclared area unit follows the length unit, so a millimetre file without one agrees with square millimetres (#14995).",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#3", "#4"]},
    "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
-   "apart": ["area"],
+   "apart": [],
    "dropped": []
   },
   {
    "name": "square_millimetres_and_no_area_unit",
-   "why": "The same, the other way round.",
+   "why": "The same, the other way round (#14995).",
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);"], "assigned": ["#1", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "no_area_unit_and_square_metres",
+   "why": "An undeclared area unit in a millimetre file is square millimetres, not square metres (#14995).",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": ["area"],
+   "dropped": []
+  },
+  {
+   "name": "square_metres_and_no_area_unit",
+   "why": "The same, the other way round (#14995).",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);"], "assigned": ["#1", "#3", "#4"]},
+   "apart": ["area"],
+   "dropped": []
+  },
+  {
+   "name": "no_volume_unit_and_cubic_millimetres",
+   "why": "An undeclared volume unit follows the length unit, so a millimetre file without one agrees with cubic millimetres (#14995).",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYVOLUME('Vol',$,$,1.,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "no_volume_unit_and_cubic_metres",
+   "why": "An undeclared volume unit in a millimetre file is cubic millimetres, not cubic metres (#14995).",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#4"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);", "#11=IFCQUANTITYVOLUME('Vol',$,$,1.,$);"], "assigned": ["#1", "#2", "#3", "#4"]},
+   "apart": ["volume"],
    "dropped": []
   },
   {
@@ -599,6 +631,30 @@
    "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);", "#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);", "#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);", "#4=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);"], "assigned": ["#1", "#2", "#3", "#4"]},
    "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "unitless_secondary_project_omitted_area_stays_si",
+   "why": "A secondary project with no declared units inherits geometry length but keeps SI m²/m³ for omitted area and volume.",
+   "first": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);"], "assigned": ["#1", "#2", "#3"]},
+   "later": {"records": ["#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1", "#2", "#3"], "secondProject": []},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "same_unreadable_length_unit_unifies",
+   "why": "Two models with the same named context-dependent length unit and omitted area/volume agree on derived area and volume.",
+   "first": {"records": ["#1=IFCCONTEXTDEPENDENTUNIT(#5,.LENGTHUNIT.,'span');", "#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);"], "assigned": ["#1"]},
+   "later": {"records": ["#1=IFCCONTEXTDEPENDENTUNIT(#5,.LENGTHUNIT.,'span');", "#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1"]},
+   "apart": [],
+   "dropped": []
+  },
+  {
+   "name": "overflowing_length_scale_area_differs_from_explicit",
+   "why": "A huge length scale whose square/cube overflows f64 is unreadable and must not compare equal to an explicit finite area/volume unit.",
+   "first": {"records": ["#1=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'HUGE',#6);", "#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E200),#7);", "#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#2=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);", "#3=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);"], "assigned": ["#1", "#2", "#3"]},
+   "later": {"records": ["#1=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'HUGE',#6);", "#5=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);", "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E200),#7);", "#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);", "#11=IFCQUANTITYAREA('Area',$,$,1.,$);", "#12=IFCQUANTITYVOLUME('Volume',$,$,1.,$);"], "assigned": ["#1"]},
+   "apart": ["area", "volume"],
    "dropped": []
   }
  ]

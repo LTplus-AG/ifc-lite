@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { IfcParser, extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { leftOutDetail } from './export-warning-details.js';
 import { isGeorefRefusal } from './step-coordinate-options.js';
 import { StepExporter, type StepExportOptions } from './step-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
@@ -60,6 +61,7 @@ describe('a map conversion onto an IfcGeographicCRS', () => {
       const error = await exported(edit, undefined, options, source).then((text) => `wrote ${/#\d+=IFCPROJECTEDCRS.*/.exec(text)?.[0]}`, (e: unknown) => e);
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toBe(REFUSAL);
+      expect(leftOutDetail('line', error)).toEqual([{ code: 'georefDifferentTarget', message: 'line', editsLeftOut: true }]);
       expect(isGeorefRefusal(error)).toBe(true);
     });
   }
@@ -102,6 +104,7 @@ describe('a map conversion onto an IfcGeographicCRS', () => {
       const error = await exported(edit, (editor) => editor.setPositionalAttribute(72, 1, target), {}, source).then((text) => text, (e: unknown) => e);
       expect(isGeorefRefusal(error)).toBe(true);
       expect((error as Error).message).toContain('an edit by position');
+      expect(leftOutDetail('line', error)).toEqual([{ code: 'georefPositionalTarget', message: 'line', editsLeftOut: true }]);
       const text = await exported(edit, (editor) => editor.setAttribute(72, 'TargetCRS', target ?? '$'), {}, source);
       expect(text).toMatch(/#72=IFCMAPCONVERSION\(#20,#69,8\.54,47\.37,/);
       // A position edit needs no CRS, and a live target set by position is edited as usual.
@@ -115,6 +118,7 @@ describe('a map conversion onto an IfcGeographicCRS', () => {
     const error = await exported({ projectedCRS: { verticalDatum: 'EPSG:5728' } }, undefined, {}, source).then(() => null, (e: unknown) => e);
     expect(isGeorefRefusal(error)).toBe(true);
     expect((error as Error).message).toContain('has several IfcProjectedCRS');
+    expect(leftOutDetail('line', error)).toEqual([{ code: 'georefAmbiguousTarget', message: 'line', editsLeftOut: true }]);
     // Which CRS it is does not matter for a position edit.
     expect(await exported({ mapConversion: { eastings: 8.55 } }, undefined, {}, source)).toMatch(/#72=IFCMAPCONVERSION\(#20,\$,8\.55,/);
   });
@@ -124,6 +128,9 @@ describe('a map conversion onto an IfcGeographicCRS', () => {
     const result = await new MergedExporter([{ id: 'a', name: 'a.ifc', dataStore: store, georefMutations: { projectedCRS: { name: 'EPSG:2056' }, mapConversion: position } }])
       .exportAsync({ schema: 'IFC4X3' });
     expect(result.stats.warnings?.some((warning) => warning.includes(REFUSAL))).toBe(true);
+    expect(result.stats.warningDetails).toContainEqual(expect.objectContaining({
+      code: 'georefDifferentTarget', model: 'a.ifc', editsLeftOut: true,
+    }));
     expect(new TextDecoder().decode(result.content)).not.toContain('EPSG:2056');
   });
 });

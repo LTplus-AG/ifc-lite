@@ -2167,3 +2167,70 @@ for (const open of ['cold', 'warm'] as const) {
     });
   });
 }
+
+it('opens the model on a cold scan and warns the user when repeated records could not be resolved (#14979)', async () => {
+  withWebGPU();
+  await withFakeGpuGlobals(async (device) => {
+    const fixture = await makeWarmFixture('unresolved-dups.ifc', 100);
+    const empty = new Uint32Array();
+    const preamble = new TextEncoder().encode("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;");
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: { getDirectory: async () => ({}), estimate: async () => ({ quota: 10 * 1024 ** 3, usage: 0 }), persist: async () => true },
+    });
+    Object.defineProperty(globalThis, 'Worker', {
+      configurable: true,
+      value: class {
+        onmessage?: (event: MessageEvent) => void;
+        postMessage(msg: { id?: number; kind?: string }) {
+          queueMicrotask(() => {
+            if (msg.kind === 'probeSyncAccessHandle') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, supported: true } }));
+            else if (msg.kind === 'checkWarm') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, hit: false } }));
+            else if (msg.kind === 'beginCold') this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true, folder: 'm_test' } }));
+            else if (msg.kind === 'scout') {
+              this.onmessage?.(new MessageEvent('message', { data: {
+                kind: 'scoutDone',
+                scout: {
+                  schema: 'IFC4', lengthScale: 1, planeAngleToRadians: 1, rtcZup: [0, 0, 0], needsShift: false,
+                  blocks: fixture.blocks, preamble, firstProductIds: empty, repMapIds: empty,
+                  voidKeys: empty, voidVals: empty, styleKeys: empty, styleVals: empty,
+                  matKeys: empty, matVals: empty, typeKeys: empty, typeVals: empty,
+                  window0BoundsMin: [0, 0, 0], window0BoundsMax: [1, 1, 1],
+                },
+              } }));
+            } else if (msg.kind === 'scanFull') {
+              this.onmessage?.(new MessageEvent('message', { data: { kind: 'scanBatch', batch: {}, bytesScanned: fixture.file.size, totalEntities: 1 } }));
+              this.onmessage?.(new MessageEvent('message', { data: {
+                kind: 'scanComplete',
+                result: {
+                  totalEntities: 1, oversizedIdCount: 0, truncatedRecordCount: 0, totalProducts: 0,
+                  stripeHashes: ['0123456789abcdef'], knownRepMapIds: empty,
+                  blocks: fixture.blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [1, 1, 1],
+                  spatialTree: { nodes: [], truncated: false }, unresolvedDuplicates: true,
+                },
+              } }));
+            } else this.onmessage?.(new MessageEvent('message', { data: { id: msg.id, ok: true } }));
+          });
+        }
+        terminate() {}
+      },
+    });
+    const { renderer } = makeStubRenderer(device);
+    markGlobalRendererConfigured(renderer);
+    setGlobalRendererRef({ current: renderer });
+    useViewerStore.getState().clearAllModels();
+    try {
+      const outcome = await loadUnboundedIfc({
+        file: fixture.file, modelId: 'unresolved-dups', signal: new AbortController().signal, isCurrent: () => true,
+        begin: () => addStreamingModel('unresolved-dups'),
+        publish: () => {}, settle: () => {}, onError: message => assert.fail(message),
+      });
+      assert.equal(outcome, 'handled');
+      await waitFor(() => useViewerStore.getState().models.get('unresolved-dups')?.metadataLoadState === 'lazy', 'index installed');
+      const notice = translate('unboundedStreaming.warning.unresolvedDuplicates');
+      assert.ok(getToasts().some(item => item.message === notice), 'user sees unresolved duplicates notice');
+    } finally {
+      useViewerStore.getState().clearAllModels();
+    }
+  });
+});

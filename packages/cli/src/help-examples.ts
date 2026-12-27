@@ -72,6 +72,7 @@ export const HELP_EXAMPLES = `
     ifc-lite git-setup --write
     ifc-lite git-diff model-v1.ifc model-v2.ifc
     ifc-lite git-diff model-v1.ifc model-v2.ifc --json
+    ifc-lite git-merge base.ifc ours.ifc theirs.ifc --out merged.ifc
     ifc-lite rekey costs.csv --lineage lineage.json --key-column GlobalId --out costs-v2.csv
     ifc-lite validate model.ifc --json
     ifc-lite validate model.ifc --express --json

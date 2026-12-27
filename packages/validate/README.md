@@ -67,6 +67,32 @@ const result = IfcWall.safeParse({
 // result.error: IfcWall.CorrectPredefinedType (USERDEFINED needs an ObjectType)
 ```
 
+## Verified engine (Node, Linux x64)
+
+`@ifc-lite/validate/rattle` runs the formally verified Rattle programs on a file. They are not part of this package: pass `binDir`, set `IFC_LITE_RATTLE_BIN`, or install the optional `@ifc-lite/verified-linux-x64`. The other entries never import this one, so browsers and Workers are unaffected.
+
+```ts
+import { readFile } from 'node:fs/promises';
+import { compareWithJsValidator, locateRattleBinaries, validateWithRattle } from '@ifc-lite/validate/rattle';
+
+const source = await readFile('model.ifc');
+const engine = locateRattleBinaries();
+if (engine.available) {
+  const report = await validateWithRattle(source);
+  console.log(report.valid, report.attestation.sourceSha256, report.attestation.notCovered);
+  const { agrees, onlyJs, onlyRattle } = await compareWithJsValidator(source);
+  console.log(agrees, onlyJs, onlyRattle);
+} else {
+  console.log(engine.reason);
+}
+```
+
+The report is a `ValidationReport` whose findings also carry the deciding `check` and a `span` of byte offsets. The programs check syntax, ids and references, the field ledger (counts, mandatory and derived attributes, sign rules, GlobalId form), `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules, `IfcSingleProjectInstance` and local placement chains. A valid report says nothing about the rule families in `attestation.notCovered`. For IFC2X3 pass `expressSchema: 'IFC2X3_TC1.exp'`; WR11, `INVERSE` and `UNIQUE` are not covered there.
+
+`ifc-certify` decides everything in one process and is used when it is installed. It gives no report at all for some files, for example when a representation map lacks its representation. The single-check programs then decide the remaining checks if they are installed too.
+
+The proofs cover each program from input bytes to report. Starting the programs, mapping rule numbers to names and naming the record behind a placement error is ordinary TypeScript. `compareWithJsValidator` tests that mapping against the generated validator.
+
 ## Regenerate
 
 ```bash

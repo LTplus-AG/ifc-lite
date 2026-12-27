@@ -16169,6 +16169,24 @@
     "IfcZShapeProfileDef: const",
     "IfcZone: const"
   ],
+  "@ifc-lite/validate/rattle": [
+    "RattleAttestation: interface",
+    "RattleBinaries: interface",
+    "RattleBinaryName: type",
+    "RattleCheck: type",
+    "RattleCheckStatus: type",
+    "RattleExecutionError: class",
+    "RattleFinding: interface",
+    "RattleHost: interface",
+    "RattleOptions: interface",
+    "RattleUnavailableError: class",
+    "RattleValidationReport: interface",
+    "SourceSpan: interface",
+    "ValidatorComparison: interface",
+    "compareWithJsValidator: function",
+    "locateRattleBinaries: function",
+    "validateWithRattle: function"
+  ],
   "@ifc-lite/validate/runtime": [
     "Aggregate: interface",
     "AttributeMeta: interface",

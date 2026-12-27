@@ -1433,6 +1433,7 @@ ifc-lite validate model.ifc
 ifc-lite validate model.ifc --json
 ifc-lite validate model.ifc --express
 ifc-lite validate model.ifc --express --json
+ifc-lite validate model.ifc --verified --rattle-bin ./rattle/bin --json
 ```
 
 Checks:
@@ -1464,17 +1465,33 @@ Without `--express`, `@ifc-lite/validate` is not imported or run, keeping the de
 
 Under `--express`, the original declared `FILE_SCHEMA` identifier is preserved in `schema` (and `express.schemaIdentifiers`), rather than replaced by a parser fallback. The `--json` output adds an `express` object carrying `status` (`valid`, `invalid`, `unsupported`, `not-evaluated`, or `error`), `valid`, `schema` (the bundled EXPRESS table name, `'unsupported'`, or `null` on runtime error), `schemaIdentifiers`, optional `schemaNote`, complete `findings` and `notEvaluated` arrays, `stats`, and optional `error`. Top-level `issues` (and human-readable text output) surface up to 50 EXPRESS findings (prioritizing `evaluation_error` findings) and up to 50 unevaluated rules plus a rollup issue when more exist, keeping text output bounded and preventing duplicate bloat while `express.findings` and `express.notEvaluated` remain complete in `--json`.
 
+With `--verified`, `validate` runs the formally verified Rattle programs on the same STEP bytes. They run on Linux x64 and are not bundled. The CLI looks in `--rattle-bin`, then `IFC_LITE_RATTLE_BIN`, then the optional `@ifc-lite/verified-linux-x64` package. If they are missing the command exits `2`; `--fallback` runs the `--express` checks instead and marks the result as not verified.
+
+| Verified check | IFC4, IFC4X3 | IFC2X3 |
+|---|---|---|
+| STEP syntax, instance ids and references | yes | yes |
+| Attribute count, abstract entities, mandatory and derived attributes, sign rules, `GlobalId` form | yes | with `--rattle-schema IFC2X3_TC1.exp` |
+| `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules | yes | no |
+| `IfcSingleProjectInstance` | yes | yes |
+| `IfcLocalPlacement` chains, composed exactly | yes | yes |
+
+The `--json` output adds a `verified` object with `status`, `findings`, `notEvaluated` and an `attestation`: the SHA-256 of the checked bytes and of each program, the state of each check, row counts, placement totals and `notCovered`, the rules this engine does not check. Rattle findings in `issues` have `source: "rattle"` and a `span` of byte offsets into the checked file. The proofs cover each program from input bytes to report. Starting the programs and naming their numbered rules is ordinary TypeScript.
+
 Exit codes:
 
 - `0` — valid (all requested checks passed; under `--express`, the schema was supported and all rules evaluated cleanly)
 - `1` — invalid (structural and/or EXPRESS findings) or CLI usage error
-- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error)
+- `2` — under `--express`, validation could not run or evaluate completely (unreadable/non-STEP/truncated/unparseable input, unsupported or missing `FILE_SCHEMA`, unevaluated rules or `evaluation_error` findings, or a runtime validator error); under `--verified`, also when the programs are missing without `--fallback`, fail, or leave a check undecided
 
 **Flags:**
 
 | Flag | Description |
 |------|-------------|
 | `--express` | Also run EXPRESS schema validation via `@ifc-lite/validate` |
+| `--verified` | Also run the formally verified Rattle engine (Linux x64) |
+| `--rattle-bin <dir>` | Directory with the verified programs |
+| `--rattle-schema <file.exp>` | EXPRESS schema for the field checks; IFC2X3 needs `IFC2X3_TC1.exp` |
+| `--fallback` | Run the `--express` checks when the verified programs are missing |
 | `--json` | Full report as JSON |
 
 ---

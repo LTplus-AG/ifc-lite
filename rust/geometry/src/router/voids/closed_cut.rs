@@ -23,21 +23,9 @@ use crate::program::openings::execute::Execution;
 use crate::telemetry_transaction::capture;
 use crate::Mesh;
 
-#[path = "vertical_recess.rs"]
-mod vertical_recess;
-
 /// Cut `host`, again if the first cut is open or incomplete and a second is
 /// neither.
-pub(crate) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
-    // A small turn relative to the wall can cross the world-axis
-    // threshold. Check the actual wall section before that distinction.
-    if let Some(mesh) = vertical_recess::cut(&host, ctx, execution.tessellation_quality) {
-        execution.record_host_cut_effect(
-            element_id, host.triangle_count(), mesh.triangle_count(),
-            ctx.rect_opening_count(), super::world_host_bounds(&host),
-        );
-        return mesh;
-    }
+pub(super) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_id: u32) -> Mesh {
     let own_box = |op: &super::CutterKind| op.cutter().frame().is_some_and(|frame| frame.near_axis_bounds.is_some());
     if !ctx.openings.iter().any(own_box) {
         return execution.apply_void_context(host, ctx, element_id);

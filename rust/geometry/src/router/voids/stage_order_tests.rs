@@ -10,6 +10,7 @@
 //! two neighbours it guards give different observable results, so swapping or
 //! dropping one turns it red:
 //!
+//! - VerticalRecess before the retryable chain on a tilted split-wall pocket;
 //! - Partition before ParamRect on the untouched core of a two-body wall;
 //! - ParamRect before Bool2d (both fixtures eligible on one host);
 //! - malformed recut before the flap clip;
@@ -390,4 +391,40 @@ fn coaxial_union_runs_before_the_batch_plan() {
     let removed = 4.0 * 0.3 * 3.0 - mesh_signed_volume(&out).abs();
     let expected = (1.6 + 0.8) * 0.3 * 1.2;
     assert!((removed - expected).abs() < 5e-3, "removed {removed}, expected {expected}");
+}
+
+/// #14853. Partition requires aligned bodies, which exclude a tilted
+/// recess. Give the next eligible stage a competing through-cut proof
+/// on the same host. Only the original pass may use the shallow floor.
+#[test]
+fn vertical_recess_precedes_the_retryable_host_stages() {
+    let mut wall = box_mesh([0.0; 3], [4.0, 0.2, 3.0]);
+    wall.merge(&box_mesh([0.0, 0.2, 0.0], [4.0, 0.3, 3.0]));
+    let mut tool = box_mesh([1.0, 0.25, 1.0], [2.0, 0.3, 2.0]);
+    // Rotate about the left outer jamb. The right jamb stands 5 mm proud.
+    let (sin, cos) = 0.005_f32.sin_cos();
+    for p in tool.positions.chunks_exact_mut(3) {
+        let (x, y) = (p[0] - 1.0, p[1] - 0.3);
+        p[0] = 1.0 + cos * x - sin * y;
+        p[1] = 0.3 + sin * x + cos * y;
+    }
+    let frame = OpeningFrame::from_depth(Vector3::new(-f64::from(sin), f64::from(cos), 0.0)).unwrap();
+    let mut ctx = context(vec![CutterKind::DiagonalRectangular(tool, frame)]);
+    let rect = |a, b, c, d| vec![Point2::new(a, b), Point2::new(c, b), Point2::new(c, d), Point2::new(a, d)];
+    ctx.bool2d = Some(bool2d_path::Bool2dCut {
+        host_profile: Profile2D::new(rect(0.0, 0.0, 4.0, 0.3)),
+        depth: 3.0,
+        dir_sign: 1.0,
+        wt: Matrix4::identity(),
+        footprints: vec![rect(1.0, 0.25, 2.0, 0.29)],
+        residual: None,
+    });
+
+    let execution = Execution::new(crate::TessellationQuality::Medium);
+    let retry = execution.apply_void_context(wall.clone(), &ctx, 100);
+    let original = GeometryRouter::new().apply_void_context(wall, &ctx, 100);
+    let removed = |m: &Mesh| 3.6 - mesh_signed_volume(m).abs();
+    assert!((removed(&retry) - 0.12).abs() < 0.0001, "the through-cut must win on re-entry");
+    // One square metre at mean depth 47.5 mm, within the jamb rotation error.
+    assert!((removed(&original) - 0.0475).abs() < 0.0001, "keep the tilted recess on the original host");
 }

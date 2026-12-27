@@ -5,6 +5,10 @@
 //! Exact analytic arc lengths for bounded curves whose geometry is
 //! chord-tessellated during sampling (#15022).
 
+mod ellipse;
+
+pub(crate) use ellipse::{ellipse_arc_length, ellipse_local_sample};
+
 use super::station::{AuthoredLengths, ENDPOINT_REL_TOL};
 use crate::{Point3, Vector3};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
@@ -43,8 +47,8 @@ pub(crate) fn authored_sampled_lengths(
 /// Exact analytic arc length of a bounded curve when every constituent
 /// segment is densely/faithfully sampled (`IfcCompositeCurve` of IFC4X3
 /// `IfcCurveSegment`s or IFC4 `IfcCompositeCurveSegment`s, `IfcTrimmedCurve`
-/// over `IfcCircle`/`IfcLine`, `IfcIndexedPolyCurve`, `IfcPolyline`,
-/// `IfcCircle`).
+/// over `IfcCircle`/`IfcEllipse`/`IfcLine`, `IfcIndexedPolyCurve`,
+/// `IfcPolyline`, `IfcCircle`, `IfcEllipse`).
 ///
 /// Returns `None` on any unsupported, sparse, malformed, or dangling segment so
 /// callers fall back to the sampled polyline length without inflating the
@@ -99,6 +103,7 @@ fn authored_curve_length_inner(
             .real_at(slot::IfcCircle::RADIUS)
             .filter(|r| r.is_finite() && *r > 0.0)
             .map(|r| std::f64::consts::TAU * r),
+        IfcType::IfcEllipse => ellipse::authored_ellipse_length(curve),
         IfcType::IfcPolyline => authored_polyline_length(curve, decoder),
         IfcType::IfcIndexedPolyCurve => authored_indexed_polycurve_length(curve, decoder),
         _ => None,
@@ -132,6 +137,7 @@ fn authored_trimmed_curve_length(
                 _ => None,
             }
         }
+        IfcType::IfcEllipse => ellipse::authored_trimmed_ellipse_length(curve, &basis, decoder),
         IfcType::IfcLine => {
             let decoded = crate::trimmed_curve::decode_trimmed_primitive(
                 curve,

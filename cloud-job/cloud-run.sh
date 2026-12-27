@@ -14,11 +14,11 @@ finish() {
   plain "$R" > "$W/clean.txt"; plain "$W/command.log" > "$W/cmd.txt"; cat "$W/clean.txt" "$W/cmd.txt" > "$W/all.txt"
   {
     grep -aE '^(STOP|CHECKS|RESULT|COMMAND|AGAIN ALONE)' "$W/clean.txt" | cut -c1-200
-    grep -aE '^RED ' "$W/clean.txt" | cut -c1-150 | head -8
+    grep -aE '^RED ' "$W/clean.txt" | cut -c1-150 | head -14
     grep -aE '^ *not ok |^ *(FAIL|×|✖) |│ .FAIL. ' "$W/all.txt" | cut -c1-170 | awk '!s[$0]++' | head -8
     grep -aE '^ *(Test Files|Tests) +[0-9]|^. (tests|pass|fail|cancelled|skipped) [0-9]+$' "$W/cmd.txt" | cut -c1-100 | tail -16
     grep -aE '^(JOB|HEAD|with patch|merged with|TOTAL|tracked changes|NOTE)' "$W/clean.txt" | cut -c1-200
-  } | head -c 1800 > "$W/summary.txt"
+  } | head -c 3600 > "$W/summary.txt"
   grep -aE -A14 '^error|^RED |^ *not ok |^ *(FAIL|×|✖) |AssertionError|^Error|error TS|^SETUP .* rc=[1-9]' "$W/all.txt" | cut -c1-260 > "$W/fail.txt"
   # Rust: first every failed test, grouped by module, then the messages.
   if [ "$MODE" = rust ]; then
@@ -71,7 +71,19 @@ if [ $MODE = rust ]; then
   export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_TEST_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=line-tables-only CARGO_PROFILE_TEST_DEBUG=line-tables-only
   run nextest-run cargo nextest run "${PK[@]}" --profile ci
   run doctests cargo test "${PK[@]}" --doc
-  note "tracked changes: $(git status --short | wc -l)"; df -h "$HOME" | tail -1 >> "$R"; exit 0
+  # EXTRA="cmd;cmd": more commands on the candidate. RED=<commit> REDCMDS="cmd;cmd": base plus tests only, same target dir.
+  cmds() { local kind=$1 list=$2 i=0 c rc t; local IFS=';'; for c in $list; do i=$((i+1)); t=$SECONDS; echo "$(date +%T) $kind-$i" >> "$W/progress"
+      bash -c "$c" > "$W/$kind-$i.log" 2>&1; rc=$?
+      note "RESULT $kind-$i exit=$rc $((SECONDS-t)) s [$c] $(grep -aE '^test result' "$W/$kind-$i.log" | awk '{p+=$4; f+=$6} END{if(NR) print "passed="p" failed="f}')"
+      grep -aE '^test .* FAILED$' "$W/$kind-$i.log" | sed -E "s/^test (.*) \.\.\. FAILED/RED $kind-$i \1/" | head -12 >> "$R"
+      [ $rc = 0 ] || grep -aE -A6 '^error|panicked at' "$W/$kind-$i.log" | cut -c1-200 | head -30 >> "$R"
+    done; }
+  [ -z "${EXTRA:-}" ] || cmds extra "$EXTRA"
+  note "tracked changes: $(git status --short | wc -l)"
+  if [ -n "${RED:-}" ]; then
+    { git cat-file -e "$RED^{commit}" 2>/dev/null || git fetch -q origin "$RED"; } && git checkout -q --detach "$RED" && note "NOTE: red commit $RED" && cmds red "$REDCMDS" || note "STOP: red commit not checked out"
+  fi
+  df -h "$HOME" | tail -1 >> "$R"; exit 0
 fi
 step install env CI=true pnpm install --frozen-lockfile --reporter=append-only || exit 1
 step engine node scripts/fetch-prebuilt-wasm.mjs || {

@@ -5,6 +5,7 @@
 import {
   extractGeoreferencingOnDemand,
   extractLengthUnitScale,
+  inferMapUnitScaleFromLabel,
   type GeoreferenceInfo,
   type IfcDataStore,
   type MapConversion,
@@ -327,12 +328,15 @@ export function getEffectiveGeoreference(
   };
 }
 
-/** Display suffix for the map unit declared by an IfcProjectedCRS. */
-export function mapUnitDisplaySuffix(unit: string | undefined): 'm' | 'mm' | 'ftUS' | 'ft' {
-  const mapUnit = unit?.toUpperCase();
-  if (!mapUnit) return 'm';
-  if (/^MILLI(?:METRE|METER)S?$/.test(mapUnit)) return 'mm';
-  if (mapUnit.includes('US') && mapUnit.includes('FOOT')) return 'ftUS';
-  if (mapUnit.includes('FOOT') || mapUnit.includes('FEET')) return 'ft';
-  return 'm';
+const UNIT_SUFFIXES: ReadonlyArray<readonly [number, string]> = [
+  [1, 'm'], [0.001, 'mm'], [0.01, 'cm'], [1000, 'km'],
+  [0.0254, 'in'], [0.3048, 'ft'], [0.9144, 'yd'], [1609.344, 'mi'], [1200 / 3937, 'ftUS'],
+];
+
+/** Display suffix for the map unit declared by an IfcProjectedCRS; a unit without a common abbreviation shows by name. */
+export function mapUnitDisplaySuffix(unit: string | undefined): string {
+  if (!unit) return 'm';
+  const metres = inferMapUnitScaleFromLabel(unit);
+  if (metres === undefined) return unit;
+  return UNIT_SUFFIXES.find(([scale]) => Math.abs(metres - scale) <= 1e-12 * scale)?.[1] ?? unit;
 }

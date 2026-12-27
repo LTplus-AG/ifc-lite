@@ -43,6 +43,7 @@ import type { FiledProcessedModelRequest, ProcessedFederationRequest } from '@/l
 import type { ProcessedFederationSlot } from '@/lib/features/runtime-config';
 import type { FederationAddModelOptions, ModelLoadOptions } from '../modelLoadOptions.js';
 import { watchLoadSupersession } from '../modelLoadCanceller.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 /** How many non-primary slots load at once unless a caller says otherwise. */
 export const DEFAULT_FEDERATION_CONCURRENCY = 2;
@@ -175,7 +176,7 @@ export async function loadProcessedFederation(
   const total = request.slots.length;
   let settled = 0;
   const progress = () => {
-    if (!ended()) useViewerStore.getState().setProgress({ phase: `Opening ${settled} of ${total} models`, percent: Math.round((settled / total) * 100) });
+    if (!ended()) useViewerStore.getState().setProgress({ ...loadPhase('openingModels', { settled, total }), percent: Math.round((settled / total) * 100) });
   };
   await primaryLoad;
   hideUntil?.();

@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "For #15252, not looking for code in a changeset lets a record example through that the changelog then links to an issue.",
+  "key": "scripts/lib/changeset-code-refs.mjs",
+  "mutation": "tests/evidence/changeset-code-refs/no-code-ranges.oracle.patch",
+  "test": "scripts/lib/changeset-code-refs.test.mjs"
+}

@@ -25,7 +25,7 @@ function nativeSetRecord(ctx: PropertySetContext, id: number, sourceSchema: IfcS
   const rounded: RoundedSlots = new Map();
   const created = ctx.mutationView?.getNewEntity?.(id);
   const original = created
-    ? `#${id}=${created.type.toUpperCase()}(${serializeEntityArgs(created.type, created.attributes, sourceSchema, rounded, ctx.countSchema)});`
+    ? `#${id}=${created.type.toUpperCase()}(${serializeEntityArgs(created.type, created.attributes, sourceSchema, rounded, ctx.countSchema, (attr, reason) => warnings.push(`entity #${id}: attribute ${attr} not written - ${reason}`))});`
     : entityLineText(ctx, id);
   if (original === null) throw new Error(`Type quantity source #${id} is unreadable`);
   // @raw-entity-enumeration-ok original source type for canonical mutation serialization; created records use their authored type above

@@ -1837,7 +1837,8 @@ export const operationContracts: readonly OperationContract[] = [
         elements_left_out: s21()
       })),
       skipped: arr(obj({ name: str(), reason: str() })),
-      schedule_spliced: bool()
+      schedule_spliced: bool(),
+      schedule_refused: s55()
     }), {"features":["export.files"],"policy":{"artifact":"native-export"}}],
   ]),
   ...group("analytics-drawing-export", "analyticsDrawingExportOperations", [

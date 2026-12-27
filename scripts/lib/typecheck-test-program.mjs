@@ -14,7 +14,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ts7Env, ts7Executable } from '../tsc7.mjs';
+import { TS7_CHECKER_ARGS, ts7Env, ts7Executable } from '../tsc7.mjs';
 
 const execFileAsync = promisify(execFile);
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -139,7 +139,7 @@ export function writeTestProgram(pkgDir) {
 export async function tsc(args) {
   try {
     cachedTs7Path ??= ts7Executable();
-    const { stdout } = await execFileAsync(cachedTs7Path, ['--checkers', '2', ...args], {
+    const { stdout } = await execFileAsync(cachedTs7Path, [...TS7_CHECKER_ARGS, ...args], {
       cwd: REPO_ROOT,
       maxBuffer: 256 * 1024 * 1024,
       env: ts7Env(),

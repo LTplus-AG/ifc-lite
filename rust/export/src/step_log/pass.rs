@@ -50,9 +50,13 @@ pub(crate) struct Pass<'s, 'a> {
     pub(crate) rewritten_lines: Vec<(u32, String)>,
     pub(crate) type_owned_names: Vec<(u32, Vec<String>)>,
     pub(crate) type_owned_ids: HashMap<u32, Vec<u32>>,
+    pub(crate) retained_empty_type_psets: HashMap<u32, HashSet<u32>>,
     /// Generated property and quantity set records, `(id, line)`, in the
     /// source schema's layout: the writer converts them like any other.
     pub(crate) generated: Vec<(u32, String)>,
+    /// Generated replacement relations placed at a source relation's position to preserve same-name set order (#15056).
+    pub(crate) anchored_generated: HashMap<u32, Vec<usize>>,
+    pub(crate) anchored_generated_set: HashSet<usize>,
     /// Records the georeferencing edits create, `(id, line)`, in allocation order.
     pub(crate) georef_lines: Vec<(u32, String)>,
     /// A created type object's repointed `HasPropertySets`, applied as a slot
@@ -96,7 +100,10 @@ impl<'s, 'a> Pass<'s, 'a> {
             rewritten_lines: Vec::new(),
             type_owned_names: Vec::new(),
             type_owned_ids: HashMap::new(),
+            retained_empty_type_psets: HashMap::new(),
             generated: Vec::new(),
+            anchored_generated: HashMap::new(),
+            anchored_generated_set: HashSet::new(),
             georef_lines: Vec::new(),
             overlay_type_owned: Vec::new(),
             created_lines: Vec::new(),
@@ -110,6 +117,12 @@ impl<'s, 'a> Pass<'s, 'a> {
             owner_history_fallback: None,
             fresh_set_global_ids: false,
         }
+    }
+
+    /// Record a generated relation's index at a source relation's anchor position (#15056).
+    pub(crate) fn anchor_generated(&mut self, anchor: u32, idx: usize) {
+        self.anchored_generated.entry(anchor).or_default().push(idx);
+        self.anchored_generated_set.insert(idx);
     }
 
     /// `allocateExpressId`, refusing once the file has spent the id space
@@ -351,7 +364,8 @@ pub(crate) fn apply_record_edits(
         out = edited;
     }
     if !positionals.is_empty() {
-        let edited = super::attrs::apply_positional(&out, &working, positionals, to, &mut delivery.rounded);
+        let (edited, rejected) = super::attrs::apply_positional(&out, &working, positionals, to, &mut delivery.rounded);
+        warnings.extend(rejected.into_iter().map(|(attr, reason)| format!("entity #{id}: attribute {attr} not written - {reason}")));
         delivery.positional = edited != out;
         out = edited;
     }

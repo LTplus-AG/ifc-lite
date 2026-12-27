@@ -17,7 +17,7 @@ import { createClashEngine, type ClashRule, type Clash } from '@ifc-lite/clash';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 import { createDataAccessor } from '@ifc-lite/ids/bridge';
 import { IDSNamespace, type IDSSupportedLocale } from '@ifc-lite/sdk';
-import { computeValidationIssues } from '../validate.js';
+import { computeValidationIssues } from '@ifc-lite/sdk/headless/delivery';
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 
 /** Reward channels this prototype knows how to compute. */

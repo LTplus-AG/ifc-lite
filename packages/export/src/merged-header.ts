@@ -40,7 +40,7 @@ export function finishMergedConversion(
 ): string[] {
   enums.forms.durations.finish(lines, Number.MAX_SAFE_INTEGER);
   enums.forms.dates.finish(lines, Number.MAX_SAFE_INTEGER);
-  return [...slots.warnings(), ...required.warnings(), ...enums.warnings(), ...applyInverseFolds(lines, claims)];
+  return [...slots.warnings(), ...required.warnings(), ...enums.legacyLossWarnings(), ...enums.warnings(), ...applyInverseFolds(lines, claims)];
 }
 
 export function mergedEnums(schema: IfcSchemaVersion): EnumReconciliation {

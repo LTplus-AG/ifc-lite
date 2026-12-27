@@ -112,8 +112,9 @@ export function usePlacementMutationDrain(params: Params): void {
     const pipeline = renderer.getPipeline();
     if (!device || !pipeline) return;
     const scene = renderer.getScene();
-    // Taken over by `settleQueuedMoves` since this render: the next one brings what is left.
-    if (kind === 'translations' && pending !== null && getViewerStoreApi().getState().pendingMeshTranslations !== pending) return;
+    // Taken over by `settleQueuedMoves` or by a new mesh since this render: the next one brings what is left.
+    const now = getViewerStoreApi().getState();
+    if (pending !== null && (kind === 'translations' ? now.pendingMeshTranslations : now.pendingMeshRotations) !== pending) return;
 
     if (pending !== null) {
       if (pending.size > 0) {

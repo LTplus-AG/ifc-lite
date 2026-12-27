@@ -32,6 +32,7 @@ import type { AttributeOpinions } from './opinions.js';
 export { IFCX_VERSION } from '@ifc-lite/data';
 
 export { detectFormat } from './detect-format.js';
+export { guessQuantityType } from './quantity-type-guess.js';
 export * from './types.js';
 export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';

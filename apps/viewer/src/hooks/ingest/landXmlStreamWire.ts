@@ -49,23 +49,39 @@ export function object(value: unknown, context: string): Record<string, unknown>
   return value as Record<string, unknown>;
 }
 
+export const LANDXML_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export function bytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
-  if (!Array.isArray(value) || value.some((byte) => typeof byte !== 'number' || !Number.isInteger(byte) || byte < 0 || byte > 255)) {
+  if (!Array.isArray(value)) {
     throw new Error('LandXML stream emitted an invalid UTF-8 payload');
   }
-  return Uint8Array.from(value);
+  const len = value.length;
+  const out = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    const byte = value[i];
+    if (typeof byte !== 'number' || !Number.isInteger(byte) || byte < 0 || byte > 255) {
+      throw new Error('LandXML stream emitted an invalid UTF-8 payload');
+    }
+    out[i] = byte;
+  }
+  return out;
 }
 
 export function payload(chunks: readonly Uint8Array[], bytesLength: number): unknown {
-  const joined = new Uint8Array(bytesLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.byteLength;
+  let joined: Uint8Array;
+  if (chunks.length === 1 && chunks[0]!.byteLength === bytesLength) {
+    joined = chunks[0]!;
+  } else {
+    joined = new Uint8Array(bytesLength);
+    let offset = 0;
+    for (const chunk of chunks) {
+      joined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
   }
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(joined)) as unknown;
+    return JSON.parse(LANDXML_UTF8_DECODER.decode(joined)) as unknown;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`LandXML stream emitted malformed JSON payload: ${message}`);

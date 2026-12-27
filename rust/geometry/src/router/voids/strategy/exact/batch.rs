@@ -51,7 +51,7 @@ impl ExactState {
                 }
                 if admissible {
                     let cutters: Vec<&Mesh> = extended.iter().map(|(_, m)| m).collect();
-                    let tri_before = result.triangle_count();
+                    let tri_before = self.triangles_before(result);
                     let outcome = if GeometryRouter::batch_cutters_match_sequential(result, all_openings, &extended) {
                         clipper.subtract_mesh_many_retaining_miss(result, &cutters)
                     } else {

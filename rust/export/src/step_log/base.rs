@@ -82,6 +82,8 @@ pub(crate) struct Quantity {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct QSet {
     pub(crate) name: String,
+    /// The record it was read from; `None` for a set of the session.
+    pub(crate) source: Option<u32>,
     pub(crate) quantities: Vec<Quantity>,
 }
 
@@ -109,10 +111,11 @@ pub(crate) struct BaseSets<'s, 'a> {
     complex: OnceCell<ComplexValues>,
 }
 
-/// One entity's live property base at one overlay revision.
+/// One entity's live property base at one overlay revision and creation position.
 #[derive(Default)]
 struct Live {
     revision: u64,
+    pending_creations: usize,
     psets: Vec<PSet>,
     predefined: Vec<PredefinedSet>,
 }
@@ -170,7 +173,9 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     }
 
     fn current(&mut self, o: &Overlay, id: u32) -> &Live {
-        if self.cache_p.get(&id).is_none_or(|hit| hit.revision != o.entity_revision) {
+        if self.cache_p.get(&id).is_none_or(|hit| {
+            hit.revision != o.entity_revision || hit.pending_creations != o.pending_creates.len()
+        }) {
             let live = self.read_live(o, id);
             self.cache_p.insert(id, live);
         }
@@ -281,7 +286,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                 quantities.push(Quantity { name: qname.to_string(), ty: quantity_type_of(&qty_type), value });
             }
         }
-        (!quantities.is_empty()).then_some(QSet { name, quantities })
+        (!quantities.is_empty()).then_some(QSet { name, source: Some(qid), quantities })
     }
 }
 

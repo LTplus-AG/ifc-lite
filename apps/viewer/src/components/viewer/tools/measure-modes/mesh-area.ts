@@ -121,6 +121,74 @@ export function meshSurfaceArea(mesh: MeshLike): number {
 export interface MeshAreaRecord extends MeshLike {
   readonly expressId: number;
   readonly occurrenceKey?: string;
+  readonly entityIds?: ArrayLike<number>;
+}
+
+function hasOtherEntityIds(mesh: Pick<MeshAreaRecord, 'expressId' | 'entityIds'>): boolean {
+  const ids = mesh.entityIds;
+  if (!ids || ids.length === 0) return false;
+  for (let i = 0; i < ids.length; i++) {
+    if (ids[i] !== mesh.expressId) return true;
+  }
+  return false;
+}
+
+function occurrenceGroupKey(occurrenceKey: string | undefined, owner: number): string {
+  return occurrenceKey ? `${occurrenceKey}#e:${owner}` : `e:${owner}`;
+}
+
+function accumulateSharedMeshAreas(
+  mesh: MeshAreaRecord,
+  groupAreas: Map<string, { expressId: number; area: number; incomplete: boolean }>,
+): void {
+  const positions = mesh.positions!;
+  const indices = mesh.indices!;
+  const entityIds = mesh.entityIds!;
+  const vertexCount = positions.length / 3;
+  const triCount = Math.floor(indices.length / 3);
+  const ensureGroup = (owner: number) => {
+    const groupKey = occurrenceGroupKey(mesh.occurrenceKey, owner);
+    let group = groupAreas.get(groupKey);
+    if (!group) {
+      group = { expressId: owner, area: 0, incomplete: false };
+      groupAreas.set(groupKey, group);
+    }
+    return group;
+  };
+  for (let i = 0; i < triCount; i++) {
+    const i0 = indices[i * 3] as number;
+    const i1 = indices[i * 3 + 1] as number;
+    const i2 = indices[i * 3 + 2] as number;
+    const o0 = isValidVertexIndex(i0, entityIds.length) ? (entityIds[i0] as number) : undefined;
+    const o1 = isValidVertexIndex(i1, entityIds.length) ? (entityIds[i1] as number) : undefined;
+    const o2 = isValidVertexIndex(i2, entityIds.length) ? (entityIds[i2] as number) : undefined;
+    if (
+      !isValidVertexIndex(i0, vertexCount)
+      || !isValidVertexIndex(i1, vertexCount)
+      || !isValidVertexIndex(i2, vertexCount)
+      || o0 === undefined
+      || o1 === undefined
+      || o2 === undefined
+      || o0 !== o1
+      || o0 !== o2
+    ) {
+      let marked = false;
+      for (const owner of [o0, o1, o2]) {
+        if (owner !== undefined) {
+          ensureGroup(owner).incomplete = true;
+          marked = true;
+        }
+      }
+      if (!marked) ensureGroup(mesh.expressId).incomplete = true;
+      continue;
+    }
+    const group = ensureGroup(o0);
+    group.area += triangleArea({
+      v0: readVertex(positions, i0),
+      v1: readVertex(positions, i1),
+      v2: readVertex(positions, i2),
+    });
+  }
 }
 
 /** One occurrence's (or, absent `occurrenceKey`, one entity's) summed mesh area. */
@@ -183,7 +251,11 @@ export function collectMeshAreas(
       // might still carry real geometry, or whose only piece never
       // triangulated at all.
       if (!mesh.positions || !mesh.indices || mesh.indices.length < 3) continue;
-      const groupKey = mesh.occurrenceKey ?? `e:${mesh.expressId}`;
+      if (hasOtherEntityIds(mesh)) {
+        accumulateSharedMeshAreas(mesh, groupAreas);
+        continue;
+      }
+      const groupKey = occurrenceGroupKey(mesh.occurrenceKey, mesh.expressId);
       let group = groupAreas.get(groupKey);
       if (!group) {
         group = { expressId: mesh.expressId, area: 0, incomplete: false };

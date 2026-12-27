@@ -9,8 +9,7 @@
  */
 
 import { extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
-import { storageForSchema } from './model-facts.js';
-import { degreesOf } from './validate.js';
+import { degreesOf, storageForSchema } from './read-helpers.js';
 import type {
   GeorefMapConversionState,
   GeorefProjectedCRSState,

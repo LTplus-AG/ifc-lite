@@ -778,6 +778,22 @@ an entry for each of them. A line that is neither here nor in
 `stats.changedValues` is about the whole file, or about records counted
 together.
 
+#### Warnings in another language
+
+The lines in `stats.warnings` are English. `stats.warningDetails` says which
+warning a line is, so that an application can write it in its own language. Each
+entry has the line as `message`, a `code`, and the values in it as `params`, such as
+`{ code: 'georefMapUnit', params: { unit: 'YARD' } }`. `editsLeftOut` means that the
+georeferencing edits were not written, for the reason in `code`. In a merged export,
+`model` is the name in front of the line. A line of several sentences has the first
+as `code` and `params`, and the others in `also`, each with its own `code` and `params`.
+So far only warnings about georeferencing and map units have an entry, and in a merged
+export the notes about the schema and the georeferencing of a model that was converted to
+the first model's length unit. The warnings that merged models have different units,
+whether a model was kept as its own project or a unit such as that of mass was not
+converted, have none. Neither have the reasons why `normalizeMapGeometry` left a model as
+it is. Show the English line for the others.
+
 #### Save with source bytes preserved
 
 Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
@@ -1267,11 +1283,22 @@ await saveFile('restored.ifc', restored.content);
 ```
 
 By default the file has the properties and quantities the official IFC5 schema
-has a name for. `onlyKnownProperties: false` writes all of them, quantities with
-their set, type and unit. Quantities from a STEP file are written in SI units,
-since IFCX has no project units: 3000 mm become 3 m, and 10 ft become 3.048 m.
-`result.stats.quantitiesLeftOut` lists each quantity that is not in the file,
-with the reason.
+has a name for. `onlyKnownProperties: false` also writes the others, with their
+set, type and unit. What IFCX cannot state is left out and named in the result,
+as described below. Lengths, areas, temperatures and other measures from a STEP file
+are written in SI units, since IFCX has no project units: 3000 mm become 3 m, and
+20 °C become 293.15 K. In a file with several projects, the properties and
+quantities of an element are converted with the units of the project it belongs
+to, and units changed in the session count too. A unit that is not known is never
+taken for SI: the value is left out and named. Lists and ranges are converted
+number by number. A value whose unit was named in an edit keeps that unit. An official name such as `Height` is used only for a value
+that is a length, or a range of lengths.
+`result.stats.quantitiesLeftOut` lists each quantity that is not in the file, and
+`result.stats.propertiesLeftOut` each property left out because of its unit or
+value, such as a table, a range that would lose a bound, or a measure whose unit
+is not known, with the reason.
+With `changesOnly`, the old value of an edited property is removed from the source where
+the file does not hold the new one under the same key.
 
 An element in one colour is written as one mesh on its own node. An element whose
 pieces have different colours or opacities gets one child mesh node per colour
@@ -1458,6 +1485,43 @@ occlude the default render. Repeated mapped geometry (façade panels, MEP fittin
 authored once as a referenced `class Mesh` prototype under `/World/Prototypes` and each occurrence
 references it with a per-occurrence transform — a file-size win that keeps every occurrence a
 distinct, queryable prim.
+
+## USDZ Export (Phone Viewing)
+
+Export a model as an uncompressed, 64-byte-aligned **USDZ** (`.usdz`) package ready for
+phone viewing: Y-up (`upAxis = "Y"`), mobile AR length units (`metersPerUnit = 0.01` in
+centimetres by default, or `1` in metres), origin centering for georeferenced models, and
+embedded PNG/JPEG surface textures (`UsdUVTexture` + `UsdPrimvarReader_float2` with OpenUSD
+bottom-left UV coordinates). Untextured IFC models reuse the Rust OpenUSD stage directly
+(preserving the spatial hierarchy and instancing prototypes); textured `.ifc`/`.ifczip`
+models export through the textured mesh pipeline, embedding decoded
+`IfcBlobTexture`/`IfcPixelTexture` images as PNG and sibling `IfcImageTexture` assets
+verbatim without spatial instancing.
+
+```bash
+# Phone-ready USDZ (Y-up, centimetres, uncompressed 64-byte-aligned archive)
+ifc-lite export model.ifc --format usdz --out model.usdz
+ifc-lite export model.ifczip --format usdz --units meters --out model-m.usdz
+```
+
+```typescript
+import { exportUsdzFromIfc, readUsdzArchive } from '@ifc-lite/export';
+
+const usdz = await exportUsdzFromIfc(bytes, {
+  units: 'centimeters', // 'centimeters' (0.01) | 'meters' (1)
+  upAxis: 'Y',          // 'Y' | 'Z'
+  centerAtOrigin: true,
+});
+await saveFile('model.usdz', usdz.bytes);
+
+// Verify archive alignment and referenced texture assets
+const { report } = readUsdzArchive(usdz.bytes);
+console.log(report.valid, report.upAxis, report.metersPerUnit);
+```
+
+Also available via the SDK (`bim.export.usdz(options)`), MCP (`export_usdz`), and the viewer's
+USD export dialog (`USDA` / `USDZ` selector). A missing texture image stops the export with an error
+that names the file. Put the IFC file and its images into one `.ifczip` to include them.
 
 ## LandXML (terrain) Export
 
@@ -1866,7 +1930,7 @@ const savedWithCreations = gp.exportStep(bytes, '', undefined, JSON.stringify(lo
 ```
 
 Units differ as well: the Rust writer resolves only the project's length units by
-IFC name (`METRE`) and writes a regenerated quantity without its unit (#14673).
+IFC name (`METRE`) and writes an edited quantity without its unit (#14673).
 
 Georeferencing edits travel in `georefMutations` (the `StepExportOptions`
 shape): an existing `IfcProjectedCRS` / `IfcMapConversion` is edited in place,
@@ -2001,6 +2065,14 @@ compression, external resources, mirrored repeat and UV sets beyond
 `TEXCOORD_0` stop import with a diagnostic rather than produce an untextured
 success. Images use the existing inventory limits (32 MiB per encoded image,
 8192 px maximum edge, 16 megapixels per image).
+
+### Editing quantity sets of an element
+
+An edited `IfcElementQuantity` of an element is written again, and each one replaces exactly one set of the file. It keeps that set's GlobalId (unless another element still uses the set), Description and MethodOfMeasurement. Quantities nobody edited stay the records of the file, with their unit, Description and Formula, and so do complex quantities with everything they hold. An edited quantity gets a new record.
+
+When an element has two sets of one name, an edit goes into the first set that has the quantity, as the session shows it; the other set stays as it is. A quantity base of your own (`setQuantityExtractor`) should therefore return the `globalId` of each set. Without it the export cannot tell sets of one name apart: it writes all of them from the values alone, with new GlobalIds.
+
+A set renamed in the session is written once, under its new name, with the edits made before and after the rename. A set that was deleted stays deleted when it is renamed.
 
 ### Editing quantity sets owned by a type
 

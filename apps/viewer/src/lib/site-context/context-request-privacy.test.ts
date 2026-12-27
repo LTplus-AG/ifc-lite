@@ -80,7 +80,7 @@ async function unchangedHosts(crs: string, verticalDatum: string | undefined, si
 
 for (const { city, crs, verticalDatum, cell: [east, north], hosts } of [
   { city: 'Berlin', crs: 'EPSG:25833', verticalDatum: 'DHHN2016', cell: [391_800, 5_819_700], hosts: ['gdi.berlin.de'] },
-  { city: 'Amsterdam', crs: 'EPSG:28992', verticalDatum: 'NAP', cell: [120_600, 487_100], hosts: ['api.3dbag.nl', 'api.pdok.nl'] },
+  { city: 'Amsterdam', crs: 'EPSG:28992', verticalDatum: 'NAP', cell: [120_600, 487_100], hosts: ['archive.3dbag.nl', 'api.pdok.nl'] },
   { city: 'Paris', crs: 'EPSG:2154', verticalDatum: 'IGN69', cell: [652_600, 6_861_700], hosts: ['data.geopf.fr'] },
   { city: 'Helsinki', crs: 'EPSG:3879', verticalDatum: 'N2000', cell: [25_497_000, 6_672_800], hosts: ['kartta.hel.fi'] },
   { city: 'London', crs: 'EPSG:27700', verticalDatum: 'ODN', cell: [531_200, 180_700], hosts: ['data.source.coop'] },

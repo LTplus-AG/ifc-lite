@@ -186,12 +186,15 @@ describe('sunTimes', () => {
     // 15° east == one hour of longitude: the sun crosses the meridian an hour
     // EARLIER in UTC, and an hour later 15° west. Sign and magnitude both pinned.
     const hour = 3_600_000;
-    expect(east15.solarNoon.getTime()).toBe(atMeridian.solarNoon.getTime() - hour);
-    expect(west15.solarNoon.getTime()).toBe(atMeridian.solarNoon.getTime() + hour);
+    // Not to the millisecond: each site uses the sun's position at its own noon,
+    // and the equation of time moves by about half a second in that hour.
+    const offBy = (a: Date, b: Date, shift: number) => Math.abs(a.getTime() - b.getTime() - shift);
+    expect(offBy(east15.solarNoon, atMeridian.solarNoon, -hour)).toBeLessThan(1000);
+    expect(offBy(west15.solarNoon, atMeridian.solarNoon, hour)).toBeLessThan(1000);
 
-    // Sunrise/sunset ride the same shift (the hour angle is longitude-independent).
-    expect(east15.sunrise!.getTime()).toBe(atMeridian.sunrise!.getTime() - hour);
-    expect(east15.sunset!.getTime()).toBe(atMeridian.sunset!.getTime() - hour);
+    // Sunrise and sunset ride the same shift.
+    expect(offBy(east15.sunrise!, atMeridian.sunrise!, -hour)).toBeLessThan(1000);
+    expect(offBy(east15.sunset!, atMeridian.sunset!, -hour)).toBeLessThan(1000);
   });
 
   // The 90°50′ sunrise zenith bakes in atmospheric refraction + the solar semi-
@@ -206,8 +209,8 @@ describe('sunTimes', () => {
     expect(hours).toBeCloseTo(12.111, 2);
   });
 
-  // At an exact pole the hour-angle formula divides by cos(lat) = 0, so the
-  // always-up decision is made from the declination alone. That comparison is
+  // At an exact pole the altitude is the declination all day, so the always-up
+  // decision depends on it alone. That comparison is
   // against MINUS the refraction allowance; using plus only differs while the
   // declination sits inside the ±0.833° band — i.e. the days around an equinox,
   // which no existing fixture visits.
@@ -226,12 +229,9 @@ describe('sunTimes', () => {
   });
 
   // solarNoon does not depend on latitude at all (it is `720 - 4*longitude -
-  // equationOfTime`), so the southern-hemisphere sunPosition tests above —
-  // which get their instants from `sunTimes(...).solarNoon` — never exercise
-  // sun-times.ts's OWN `latitude * DEG` term. Day length (sunset − sunrise)
-  // is the sun-times-local quantity that depends on latitude's sign via
-  // `tan(latRad) * tan(decRad)` in the hour-angle formula, so it is the one
-  // that actually goes red under `Math.abs(latitude)` at sun-times.ts:53.
+  // equationOfTime`). Day length (sunset − sunrise) is the quantity that
+  // depends on latitude's sign, so it is the one that goes red when sunTimes
+  // passes on `Math.abs(latitude)`.
   it('has a longer day in December than June in the southern hemisphere (season flip)', () => {
     const SYD_LAT = -33.87;
     const SYD_LON = 151.21;

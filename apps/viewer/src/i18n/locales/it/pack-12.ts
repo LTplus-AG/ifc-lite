@@ -136,6 +136,8 @@ export const pack12It = {
   "commandPalette.availability.workspace": "Apri prima lo spazio di lavoro Modello",
   "commandPalette.availability.storeyBoundary": "Non ci sono altri piani in questa direzione",
   "commandPalette.availability.copyTarget": "Seleziona elementi con un posizionamento copiabile; gli elementi ospitati richiedono il proprio elemento ospitante",
+  "commandPalette.availability.copyUnreadableLengthUnit": "L’unità di lunghezza di questo modello non può essere letta, quindi gli elementi non possono essere copiati.",
+  "commandPalette.availability.copyUnknownSharedUnits": "Le unità di questo modello condiviso non sono note, quindi gli elementi non possono essere copiati.",
   "commandPalette.availability.textSelection": "Deseleziona il testo della pagina prima di copiare gli elementi",
   "commandPalette.availability.rendererEntity": "Seleziona un elemento identificabile nel modello; un riferimento alle sole proprietà non consente di aprire le azioni sull’entità",
   "commandPalette.availability.world": "Attiva prima il contesto 3D del mondo disponibile",

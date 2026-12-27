@@ -5,6 +5,7 @@
 import { ATTR } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import { noteChild } from './child-history.js';
+import { forgetQuantitiesOf } from './quantity-types.js';
 import {
   ENTITY_KEY,
   entitiesMap,
@@ -205,6 +206,7 @@ export function deleteEntity(doc: Y.Doc, path: string): boolean {
   doc.transact(() => {
     const children = entity.get(ENTITY_KEY.CHILDREN) as Y.Map<string> | undefined;
     children?.forEach((child, role) => { noteChild(doc, path, role, child, false); });
+    forgetQuantitiesOf(doc, path, entity.get(ENTITY_KEY.QUANTITIES));
     ents.delete(path);
   });
   return true;

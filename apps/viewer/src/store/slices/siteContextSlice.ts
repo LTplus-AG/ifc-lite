@@ -24,6 +24,7 @@ import type { StateCreator } from 'zustand';
 import type { Attribution } from '@ifc-lite/geodata-ch';
 import type { ContextSnapshot, GeodeticPlacementReceipt, SiteContextIssue, SiteContextLayerKind, SiteContextProgress } from '@ifc-lite/site-context';
 import type { FootprintMassingMode } from '@/hooks/ingest/regionalContextClient';
+import type { LayerRequest } from '@/lib/site-context/request-boxes';
 import type { OwnedStreetscapePlan, StreetscapeFailure } from '@/lib/site-context/streetscape-plan';
 import type { ContextVisualStyle } from '@/lib/site-context/context-lookdev';
 import { defineSliceTeardown } from '../teardown.js';
@@ -49,12 +50,22 @@ export interface SiteContextCategoryState {
   /** The model the last attempt was for. A failed attempt leaves `anchorModelId` with the layer still in the scene. */
   requestedFor?: string;
   issues: SiteContextIssue[];
+  /** Trailing entries in `issues` from a handled empty-area attempt belonging only to `requestedFor`. */
+  requestIssueCount?: number;
   attribution: Attribution[];
 }
 
-/** The record a model's panel shows: a failed attempt belongs only to the model it was made for. */
+/** The record a model's panel shows: errors and handled empty-area notices belong only to the model they were requested for. */
 export function siteContextCategoryFor(record: SiteContextCategoryState | undefined, modelId: string): SiteContextCategoryState | undefined {
-  return record?.status === 'error' && record.requestedFor !== modelId ? undefined : record;
+  if (!record) return undefined;
+  if (record.status === 'error') return record.requestedFor !== modelId ? undefined : record;
+  if (record.requestedFor !== undefined && record.requestedFor !== modelId) {
+    if (record.status === 'idle' && !record.modelId && record.issues.length > 0) return undefined;
+    if (record.requestIssueCount) {
+      return { ...record, issues: record.issues.slice(0, Math.max(0, record.issues.length - record.requestIssueCount)) };
+    }
+  }
+  return record;
 }
 
 export interface SiteContextRequest {
@@ -91,6 +102,8 @@ export interface WorldwideAnchor {
   modelId: string;
   declaration: string;
   radius: SiteContextRadius;
+  /** What a measured layer was asked for. It moves with the model, also where the georeference stays. */
+  request?: LayerRequest;
   /** The approximate worldwide source, rather than a measured one. */
   approximate: boolean;
   /** Set when the planned source failed and this one was loaded instead. */
@@ -128,6 +141,8 @@ export interface SiteContextModelInfo {
   legacySwiss?: boolean;
   /** Retire a live-derived layer when its project's declared location changes. */
   worldwideAnchor?: WorldwideAnchor;
+  /** Panel-loaded Swiss layers: the position and area they were fetched for (see site-context-fetch.ts). */
+  fetchedArea?: string;
 }
 
 /** What the Swiss section offers to load, kept here for the same reason as `WorldwideContextChoice`. */
@@ -228,20 +243,15 @@ function cancelledRun(state: Pick<SiteContextSlice, 'siteContextCategories' | 's
   };
 }
 
+const initialSiteContextState = () => ({
+  siteContextRequest: null, swissContextChoice: SWISS_CHOICE, worldwideContextChoice: WORLDWIDE_CHOICE,
+  siteContextCategories: {}, siteContextProgress: null, siteContextAbort: null, siteContextStats: null,
+  siteContextError: null, siteContextRunModelId: null, siteContextModels: new Map<string, SiteContextModelInfo>(),
+  siteContextVisualStyle: 'architectural-clay' as const, siteStreetscapePlan: null, siteStreetscapeError: null,
+});
+
 export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], SiteContextSlice> = (set, get) => ({
-  siteContextRequest: null,
-  swissContextChoice: SWISS_CHOICE,
-  worldwideContextChoice: WORLDWIDE_CHOICE,
-  siteContextCategories: {},
-  siteContextProgress: null,
-  siteContextAbort: null,
-  siteContextStats: null,
-  siteContextError: null,
-  siteContextRunModelId: null,
-  siteContextModels: new Map(),
-  siteContextVisualStyle: 'architectural-clay',
-  siteStreetscapePlan: null,
-  siteStreetscapeError: null,
+  ...initialSiteContextState(),
 
   beginSiteContextRequest: (request, abort) => {
     get().siteContextAbort?.abort();
@@ -273,7 +283,9 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
     if (state.siteContextAbort !== run) return {};
     const current = state.siteContextCategories[kind] ?? { status: 'idle', issues: [], attribution: [] };
     // Removing the layer's old model during the run resets its record, so the owner is stated again here.
-    return { siteContextCategories: { ...state.siteContextCategories, [kind]: { ...current, requestedFor: state.siteContextRequest?.anchorModelId, ...patch } } };
+    const next: SiteContextCategoryState = { ...current, requestedFor: state.siteContextRequest?.anchorModelId, ...patch };
+    if (patch.requestIssueCount === undefined) delete next.requestIssueCount;
+    return { siteContextCategories: { ...state.siteContextCategories, [kind]: next } };
   }),
 
   finishSiteContextRequest: (run, stats, reason) => set((state) => (state.siteContextAbort !== run ? {} : {
@@ -303,7 +315,9 @@ export const createSiteContextSlice: StateCreator<SiteContextSlice, [], [], Site
 
   recordArrivedSiteContextCategory: (kind, patch) => set((state) => {
     const current = state.siteContextCategories[kind] ?? { status: 'idle', issues: [], attribution: [] };
-    return { siteContextCategories: { ...state.siteContextCategories, [kind]: { ...current, ...patch } } };
+    const next: SiteContextCategoryState = { ...current, ...patch };
+    if (patch.requestIssueCount === undefined) delete next.requestIssueCount;
+    return { siteContextCategories: { ...state.siteContextCategories, [kind]: next } };
   }),
 
   registerSiteContextModel: (modelId, info) => set((state) => {
@@ -345,21 +359,7 @@ export const siteContextTeardown = defineSliceTeardown(
     'siteStreetscapeError',
   ],
   {
-    'session-reset': () => ({
-      siteContextRequest: null,
-      swissContextChoice: SWISS_CHOICE,
-      worldwideContextChoice: WORLDWIDE_CHOICE,
-      siteContextCategories: {},
-      siteContextProgress: null,
-      siteContextAbort: null,
-      siteContextStats: null,
-      siteContextError: null,
-      siteContextRunModelId: null,
-      siteContextModels: new Map(),
-      siteContextVisualStyle: 'architectural-clay',
-      siteStreetscapePlan: null,
-      siteStreetscapeError: null,
-    }),
+    'session-reset': initialSiteContextState,
     'model-removed': (scope, state) => {
       const categories = state.siteContextCategories ?? {};
       const stale = Object.entries(categories).filter(([, c]) => c?.modelId === scope.modelId);

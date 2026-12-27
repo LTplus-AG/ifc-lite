@@ -29,26 +29,13 @@ import {
 import { chooseSharedRtcOffset, totalYupOffset } from '@ifc-lite/geometry/world-frame';
 import type { CoordinateInfo, Vec3 } from '@ifc-lite/geometry';
 import { toast } from '@/components/ui/toast';
-import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
+import { hasSettledGeometry, isMeshlessLandXml, meshBearingFrame } from '@/lib/render-frame/meshlessLandXml';
 import { useViewerStore, type FederatedModel } from '../../store/index.js';
 import type { PreAlignmentSnapshot } from '../../store/index.js';
 import { invalidateSpatialIndex } from '../../utils/loadingUtils.js';
 import { hasInstancedShards } from '../../store/instancedShardModels.js';
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
-import { isLandXmlSchema } from './landXmlSemantics.js';
 import { shiftLandXmlRenderedLines } from './landXmlSpatialLines.js';
-
-/**
- * A model whose geometry is final. A model still streaming keeps receiving
- * batches meshed against the frame it started with, so moving what it has so
- * far would split it; it is converged when its own load settles.
- */
-function hasSettledGeometry(model: FederatedModel): boolean {
-  return !model.gaussianSplat && model.geometryResult != null
-    && model.loadState !== 'pending'
-    && model.loadState !== 'streaming-geometry'
-    && model.loadState !== 'error';
-}
 
 /**
  * The pre-alignment snapshot is the model's own frame that a later re-align
@@ -133,19 +120,23 @@ let lastRefusalKey = '';
  * no origin to translate. Copy the settled mesh-bearing model's full frame
  * instead of relying on an RTC offset, because native adapters may establish
  * a frame with `originShift` alone.
+ *
+ * Returns how far each adopted model's frame moved: a recorded pivot has to
+ * follow it, like that of a model that is moved (#14889).
  */
 function adoptMeshlessLandXmlFrame(
   settled: ReadonlyArray<readonly [string, FederatedModel]>,
-): string[] {
-  const meshBearing = settled.filter(([, model]) => (model.geometryResult?.meshes.length ?? 0) > 0);
-  const frame = sharedRenderFrame(meshBearing.map(([, model]) => model));
-  if (!frame) return [];
-  const adopted: string[] = [];
+): Map<string, Vec3> {
+  const frame = meshBearingFrame(settled.map(([, model]) => model));
+  const adopted = new Map<string, Vec3>();
+  if (!frame) return adopted;
+  const to = totalYupOffset(frame);
   for (const [modelId, model] of settled) {
     const geometry = model.geometryResult;
-    if (!model.sourceSchema || !isLandXmlSchema(model.sourceSchema) || !geometry || geometry.meshes.length !== 0) continue;
+    if (!geometry || !isMeshlessLandXml(model)) continue;
+    const from = totalYupOffset(geometry.coordinateInfo);
     geometry.coordinateInfo = structuredClone(frame);
-    adopted.push(modelId);
+    adopted.set(modelId, { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z });
   }
   return adopted;
 }
@@ -167,21 +158,24 @@ export function convergeFederationRtcFrame(): void {
   const former = new Map(settled.map(([modelId, model]) => [modelId, model.geometryResult!.coordinateInfo]));
   const preDeltas = new Map<string, Vec3>();
   const nativeInfos = new Map<string, CoordinateInfo>();
+  const adopted = adoptMeshlessLandXmlFrame(settled);
   const publish = (modelId: string, model: FederatedModel, liveDelta?: Readonly<Vec3>) => useViewerStore.getState().updateModel(
     modelId,
     followFrame(
       model,
       former.get(modelId)!,
-      adoptedIds.includes(modelId),
+      adopted.has(modelId),
       liveDelta,
       preDeltas.get(modelId),
       nativeInfos.get(modelId),
     ),
   );
-  const adoptedIds = adoptMeshlessLandXmlFrame(settled), adopted = settled.filter(([modelId]) => adoptedIds.includes(modelId));
+  const reframed = new Map([...adopted].filter(([, delta]) => delta.x !== 0 || delta.y !== 0 || delta.z !== 0));
+  for (const [modelId, delta] of reframed) modelRotationBaker.rebaseFrame(modelId, delta);
+  if (reframed.size > 0) useViewerStore.getState().rebasePlacementFrame(reframed);
   const anchor = chooseSharedRtcOffset(settled.map(([, model]) => model));
   if (!anchor) {
-    for (const [modelId, model] of adopted) publish(modelId, model);
+    for (const [modelId, model] of settled) if (adopted.has(modelId)) publish(modelId, model);
     return;
   }
 
@@ -234,7 +228,7 @@ export function convergeFederationRtcFrame(): void {
   }
   if (moved.length === 0) {
     for (const [modelId, model] of settled) {
-      if (!adoptedIds.includes(modelId) && !preDeltas.has(modelId)) continue;
+      if (!adopted.has(modelId) && !preDeltas.has(modelId)) continue;
       publish(modelId, model);
     }
     return;
@@ -261,7 +255,7 @@ export function convergeFederationRtcFrame(): void {
   useViewerStore.getState().bumpGeometryContentVersion();
   for (const [modelId, model] of settled) {
     const liveMoved = moved.includes(model.geometryResult!);
-    if (!liveMoved && !adoptedIds.includes(modelId) && !preDeltas.has(modelId)) continue;
+    if (!liveMoved && !adopted.has(modelId) && !preDeltas.has(modelId)) continue;
     if (liveMoved && !model.nativeCoordinateInfo && !nativeInfos.has(modelId) && !model.preAlignment) {
       nativeInfos.set(modelId, former.get(modelId)!);
     }

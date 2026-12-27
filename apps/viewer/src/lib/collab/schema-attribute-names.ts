@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolvedTypeName } from '@ifc-lite/data';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import {
   getAttributeNamesAcrossSchemas,
   getSchemaRegistryForVersion,
@@ -32,26 +34,41 @@ export const attributeNamesForStore = perClass((store, type): readonly string[] 
   return entity?.allAttributes?.map(attribute => attribute.name) ?? getAttributeNamesAcrossSchemas(type);
 });
 
+/** Placement and geometry helpers can have a source record without a packed entity row. */
+export function roomAttributeEntityType(store: IfcDataStore, view: MutablePropertyView, id: number): string {
+  // @raw-entity-enumeration-ok point lookup of the existing file record type, without reading its values
+  return view.getEntityTypeMutation(id)?.newType ?? view.getNewEntityType(id) ?? resolvedTypeName(store.entities, id)
+    ?? store.entityIndex?.byId?.get(id)?.type ?? store.deferredEntityIndex?.get(id)?.type
+    ?? store.getEntity?.(id)?.type ?? 'Unknown';
+}
+
 const REGISTRY_VERSIONS: readonly SchemaVersionWithRegistry[] = ['IFC4X3', 'IFC4', 'IFC2X3'];
 
-function referenceType(registry: SchemaRegistry, type: string, seen = new Set<string>()): boolean {
+function referenceType(registry: SchemaRegistry, type: string, only: boolean, seen = new Set<string>()): boolean {
   if (registry.entities[type]) return true;
   if (seen.has(type)) return false;
   seen.add(type);
   const members = registry.selects[type];
-  return Boolean(members?.length) && members.some(member => referenceType(registry, member, new Set(seen)));
+  if (!members?.length) return false;
+  const isReference = (member: string) => referenceType(registry, member, only, new Set(seen));
+  return only ? members.every(isReference) : members.some(isReference);
 }
 
-function referenceSlots(registry: SchemaRegistry, type: string, names: readonly string[]): boolean[] | null {
+type ReferenceSlot = 'one' | 'list' | 'nonempty-list' | false;
+
+function referenceSlots(registry: SchemaRegistry, type: string, names: readonly string[], only: boolean): ReferenceSlot[] | null {
   // Same alias resolution as `getAttributeNamesAcrossSchemas`, so a folded
   // leaf (IfcSolidStratum → IfcGeotechnicalStratum) keeps its reference slots.
   const candidates = new Set([type.toUpperCase(), resolveEntityNameAlias(type).toUpperCase()]);
   const entity = Object.values(registry.entities).find(candidate => candidates.has(candidate.name.toUpperCase()));
   if (!entity) return null;
-  const byName = new Map(entity.allAttributes?.map(attribute => [attribute.name, attribute.type]) ?? []);
+  const byName = new Map(entity.allAttributes?.map(attribute => [attribute.name, attribute]) ?? []);
   return names.map(name => {
-    const declaredType = byName.get(name);
-    return declaredType ? referenceType(registry, declaredType) : false;
+    const attribute = byName.get(name);
+    if (!attribute || !referenceType(registry, attribute.type, only)) return false;
+    if (attribute.isArray) return 'nonempty-list';
+    if (!attribute.isList && !attribute.isSet) return 'one';
+    return (attribute.arrayBounds?.[0] ?? 0) > 0 ? 'nonempty-list' : 'list';
   });
 }
 
@@ -60,17 +77,23 @@ function referenceSlots(registry: SchemaRegistry, type: string, names: readonly 
  * as IFC4X3 `IfcSolidStratum` in an IFC4 file) takes its attribute names from every
  * bundled schema, so its reference metadata must come from the same schemas —
  * never an all-false row that would serialize `#123` as plain data. */
-export const referenceAttributeSlotsForStore = perClass((store, type): readonly boolean[] => {
+const referenceSlotsForStore = (only: boolean) => perClass((store, type): readonly ReferenceSlot[] => {
   const names = attributeNamesForStore(store, type);
   const own = store.schemaVersion === 'IFC5'
     ? null
-    : referenceSlots(getSchemaRegistryForVersion(store.schemaVersion as SchemaVersionWithRegistry), type, names);
+    : referenceSlots(getSchemaRegistryForVersion(store.schemaVersion as SchemaVersionWithRegistry), type, names, only);
   if (own) return own;
   const perRegistry = REGISTRY_VERSIONS
-    .map(version => referenceSlots(getSchemaRegistryForVersion(version), type, names))
-    .filter((slots): slots is boolean[] => slots !== null);
-  return names.map((_, index) => perRegistry.some(slots => slots[index]));
+    .map(version => referenceSlots(getSchemaRegistryForVersion(version), type, names, only))
+    .filter((slots): slots is ReferenceSlot[] => slots !== null);
+  return names.map((_, index) => {
+    const first = perRegistry.find(slots => slots[index])?.[index] ?? false;
+    return only && !perRegistry.every(slots => slots[index] === first) ? false : first;
+  });
 });
+const referenceShapesForStore = referenceSlotsForStore(false);
+export const referenceAttributeSlotsForStore = perClass((store, type) => referenceShapesForStore(store, type).map(Boolean));
+export const referenceOnlyAttributeSlotsForStore = referenceSlotsForStore(true);
 
 /** Slots that hold one number, by the EXPRESS declaration in any bundled schema. */
 export const numberAttributeSlotsForStore = perClass((store, type): readonly boolean[] => {

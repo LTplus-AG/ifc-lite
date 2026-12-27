@@ -40,9 +40,9 @@ export function SolarLocationControls({ resolved }: { resolved?: ResolvedSite | 
   const label = t('properties.locationMap.heading');
   return (
     <div className="space-y-1">
-      {ready && <div className="flex justify-between gap-2">
-        <span>{label}</span>
-        <span className="tabular-nums">{latitude.toFixed(5)}°, {longitude.toFixed(5)}°</span>
+      {ready && <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
+        <span className="min-w-0 break-words">{label}</span>
+        <span className="min-w-0 break-words wrap-anywhere tabular-nums">{latitude.toFixed(5)}°, {longitude.toFixed(5)}°</span>
       </div>}
       {world && <p className="text-muted-foreground">{t('properties.studyLocation.context')}</p>}
       {assumed && <output>{t('properties.studyLocation.assumed')}</output>}
@@ -57,15 +57,15 @@ export function SolarLocationControls({ resolved }: { resolved?: ResolvedSite | 
           }}>
             {(['latitude', 'longitude', 'north'] as const).map(field => {
               const limit = field === 'latitude' ? 90 : field === 'longitude' ? 180 : 360;
-              return <label className="flex items-center justify-between gap-2" key={field}>
-                {t(`properties.studyLocation.${field}`)}
-                <Input ref={field === 'north' ? northInput : undefined} className="h-auto w-24 rounded border bg-background p-1 text-xs shadow-none" type="number" name={field} required
+              return <label className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1" key={field}>
+                <span className="min-w-0 break-words">{t(`properties.studyLocation.${field}`)}</span>
+                <Input ref={field === 'north' ? northInput : undefined} className="h-auto w-24 max-w-full rounded border bg-background p-1 text-xs shadow-none" type="number" name={field} required
                   min={-limit} max={limit} step="any" defaultValue={{ latitude, longitude, north: modelNorth }[field]} />
               </label>;
             })}
             <Button type="submit" size="segment">{t('properties.studyLocation.apply')}</Button>
           </form>
-          {allowed && <Button type="button" variant="outline" size="segment"
+          {allowed && <Button type="button" variant="outline" size="segment" className="button-label"
             aria-pressed={map} onClick={() => setMap(isFeatureEnabled('privacy.third-party') && !map)}>{t('properties.locationMap.clickToPlacePin')}</Button>}
           {allowed && map && <LocationMap editable projectedCRS={geographic} mapConversion={origin}
             onApplyPosition={({ easting, northing }) => {

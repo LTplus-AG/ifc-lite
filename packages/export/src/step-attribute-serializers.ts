@@ -14,7 +14,7 @@ import type { NoteWhole } from './rounded-records.js';
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { getEnumTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
-import { getWholeTypedSlots, isTypedMarker, typeRegistry } from './attribute-real-slots.js';
+import { getWholeTypedSlots, isLiteralMarker, isTypedMarker, notANumberReason, typeRegistry } from './attribute-real-slots.js';
 import { serializeNamedSelectSlot, serializeQualifiedSelectSlot } from './select-qualification.js';
 import {
   toStepReal,
@@ -28,9 +28,9 @@ import type { IfcSchemaVersion } from './schema-converter.js';
 /** Told of an attribute edit that was not written, and why. The reason starts with the value. */
 export type OnRejected = (attrName: string, reason: string) => void;
 
-/** The reason for a value {@link serializeNamedAttribute} refuses. */
-export function notANumber(value: string, real: boolean): string {
-  return `${JSON.stringify(value)} is not a number and the slot ${real ? 'is REAL-typed' : 'holds numbers only'}`;
+/** The reason for a value {@link serializeNamedAttribute} or {@link serializePositionalOverride} refuses. */
+export function notANumber(value: unknown, real: boolean): string {
+  return notANumberReason(value, real);
 }
 
 /** The reason for a name the class does not have in the schema of the file (#14967). */
@@ -81,7 +81,8 @@ export function serializeNamedAttribute(
     onReason?.(selectResult.reason);
     return null;
   }
-  if (realSlots.has(index)) {
+  // A named edit cannot give a list of point records for `IfcOffsetCurveByDistances.OffsetValues` (#14967, #15069).
+  if (realSlots.has(index) || (entityType.toUpperCase() === 'IFCOFFSETCURVEBYDISTANCES' && index === 1)) {
     const trimmed = value.trim();
     if (trimmed === '') return '$';
     const numberValue = Number(trimmed);
@@ -145,11 +146,26 @@ export function serializePositionalOverride(
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
   countSchema?: IfcSchemaVersion,
-): string {
+  onRejected?: (value: unknown) => void,
+): string | null {
   const form = { note, registry: typeRegistry(schemaVersion, countSchema) };
-  if (isTypedMarker(value)) return serializeSlotValue(value, form);
+  if (isTypedMarker(value) && !isLiteralMarker(value)) return serializeSlotValue(value, form);
   const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (qualified !== null) return qualified;
   const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).has(index);
-  return serializeSlotValue(value, { ...form, real: !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken)), whole });
+  const real = !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken));
+  const number = !whole && !real && getWholeTypedSlots(entityType, schemaVersion, 'IFC4X3').has(index);
+  let rejected: { value: unknown } | undefined;
+  const token = serializeSlotValue(value, {
+    ...form,
+    real,
+    whole,
+    number,
+    reject: (bad) => { if (!rejected) rejected = { value: bad }; },
+  });
+  if (rejected) {
+    onRejected?.(rejected.value);
+    return null;
+  }
+  return token;
 }

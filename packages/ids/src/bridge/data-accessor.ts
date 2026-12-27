@@ -29,6 +29,7 @@ import type {
 import { flattenMaterials } from './materials.js';
 import { createExternalReferenceContext, resolveClassifications, type ExternalReferenceContext } from './classifications.js';
 import { resolvePartOfAncestors } from './ancestors.js';
+import { createApplicabilityBroadphase } from './applicability-index.js';
 import {
   resolveEffectivePropertySets,
   type PropertyOverride,
@@ -277,6 +278,13 @@ export function createDataAccessor(
       if (!store.entityIndex) return [];
       return Array.from(iterateEffectiveEntities(store, entityVisibility), (e) => e.expressId);
     },
+
+    ...createApplicabilityBroadphase(
+      store,
+      propertyOverlay,
+      entityVisibility,
+      () => (externalReferences ??= createExternalReferenceContext(store, entityVisibility))
+    ),
 
     getPropertyValue(
       expressId: number,

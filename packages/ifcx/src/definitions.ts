@@ -17,11 +17,16 @@
  */
 
 import { expandTypeNamesToDescendants } from '@ifc-lite/data';
-import type { ComposedNode, IfcClass } from './types.js';
+import type { ComposedNode } from './types.js';
 import { ATTR } from './types.js';
 
-const classCode = (node: ComposedNode | undefined): string | undefined =>
-  (node?.attributes.get(ATTR.CLASS) as IfcClass | undefined)?.code;
+/** Read `bsi::ifc::class.code` only when it is a string (malformed non-string values never crash `.toUpperCase()`). */
+export const ifcClassCode = (node: ComposedNode | undefined): string | undefined => {
+  const code = (node?.attributes.get(ATTR.CLASS) as { code?: unknown } | undefined)?.code;
+  return typeof code === 'string' ? code : undefined;
+};
+
+const classCode = ifcClassCode;
 
 /**
  * The edge that says "typed by" for an occurrence of `occurrenceClass`: the class name, without `Ifc`, lower-camel,

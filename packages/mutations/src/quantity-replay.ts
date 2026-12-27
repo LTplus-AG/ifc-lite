@@ -11,11 +11,12 @@ type QuantityReplayTarget = {
   getQuantitiesForEntity?(entityId: number): QuantitySet[];
   setQuantity(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit?: string | null, skipHistory?: boolean): unknown;
-  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean): unknown;
-  replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
+  deleteQuantity?(entityId: number, qsetName: string, name: string, skipHistory?: boolean, markDeleted?: boolean): unknown;
+  replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => void): void;
   /** Sets the value in the unit of a record. Throws if the file has no such unit there and the symbol would mean another size. */
   setQuantityInFileUnit?(entityId: number, qsetName: string, name: string, value: number,
     type: QuantityType, unit: RecordedUnit, skipHistory?: boolean): unknown;
+  removeQuantityMutation?(entityId: number, qsetName: string, name: string): unknown;
 };
 
 /** Replay a single quantity value edit with its recorded metadata (#6232). */
@@ -27,13 +28,33 @@ export function replayQuantityMutation(
 ): void {
   const { entityId, psetName, propName } = mutation, undo = direction === 'undo';
   const value = undo ? mutation.oldValue : mutation.newValue;
-  if (!psetName || !propName || value === undefined) return;
-  const replay = (write: () => void) => skipHistory && target.replayRecord ? target.replayRecord(mutation, direction, write) : write();
-  if (undo && value === null) {
-    // Only a deleted quantity has no old value. An early history, which names no old unit, may just not know it.
-    if (mutation.oldUnit !== undefined && target.deleteQuantity) replay(() => target.deleteQuantity?.(entityId, psetName, propName, skipHistory));
+  if (!psetName || !propName) return;
+  const replay = (write: (known?: boolean) => void, forceRecord = false) => (skipHistory || forceRecord) && target.replayRecord
+    ? target.replayRecord(mutation, direction, write) : write(false);
+  // There was no quantity before: it was new, or deleted in the session. Earlier
+  // versions recorded the second case as an update without an old value (#14666).
+  if (undo && (mutation.type === 'CREATE_QUANTITY' || value === null)) {
+    // An early history, which names no old unit, may just not know the old value: then nothing is deleted.
+    if (mutation.type !== 'CREATE_QUANTITY' && mutation.oldUnit === undefined) return;
+    // One that was not deleted before goes with its own row: a reader that came later may show one of
+    // the file, which must stay. One that was is marked as deleted again, also without a reader.
+    const wasDeleted = Boolean(mutation.oldDeleted) || (mutation.type !== 'CREATE_QUANTITY' && value === null);
+    const onlyRow = mutation.type === 'CREATE_QUANTITY' && !wasDeleted
+      && target.removeQuantityMutation !== undefined;
+    replay((known = false) => {
+      const quiet = skipHistory || known;
+      if (wasDeleted && target.deleteQuantity) {
+        target.deleteQuantity(entityId, psetName, propName, quiet, true);
+        return;
+      }
+      // `null`: neither the file nor an added set has it.
+      if (onlyRow || !target.deleteQuantity || target.deleteQuantity(entityId, psetName, propName, quiet) === null) {
+        target.removeQuantityMutation?.(entityId, psetName, propName);
+      }
+    }, true);
     return;
   }
+  if (value === undefined) return;
   const needsCurrent = undo
     ? mutation.oldQuantityType === undefined || mutation.oldUnit === undefined
     : mutation.quantityType === undefined;

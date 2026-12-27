@@ -23,6 +23,7 @@ import type { AnnotationDocApi } from './annotation-sync';
 import type { createSharedBlobStore } from './blob-store';
 import type { CollabGeomApi } from './geometry-sync';
 import type { CollabDocApi } from './mutation-bridge';
+import type { RoomTreeApi } from './room-tree-moves';
 
 type CollabModule = typeof import('@ifc-lite/collab');
 type CollabDoc = CollabSession['doc'];
@@ -47,6 +48,8 @@ export interface CollabAttemptApis {
   annotation: AnnotationDocApi;
   /** Geometry helpers, so a local create can push its mesh blob into the room. */
   geom: CollabGeomApi;
+  /** Where an element hangs in the room's tree. */
+  tree: RoomTreeApi;
 }
 
 export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
@@ -70,6 +73,7 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
       },
       PROPERTY_TYPE_NAMES: collab.PROPERTY_TYPE_NAMES,
     },
+    tree: { setChild: collab.setChild, removeChild: collab.removeChild },
     placement: {
       getEntityPlacement: collab.getEntityPlacement,
       setEntityPlacement: collab.setEntityPlacement,
@@ -167,6 +171,8 @@ export class CollabAttempt {
   readonly placementAppliedYaw = new Map<number, number>();
   /** The names of the elements (keyed by globalId) whose placement by others is not in that file. */
   readonly placementLeftOut = new Map<number, string>();
+  /** How many shapes were sent for each entity path. Uploads can end in another order: only the newest is published. */
+  private readonly shapesSent = new Map<string, number>();
   apis: CollabAttemptApis | null = null;
   private sessionRef: CollabSession | null = null;
   private retired = false;
@@ -205,6 +211,13 @@ export class CollabAttempt {
     }
     this.sessionRef = session;
     return true;
+  }
+
+  /** Note that a shape is sent for `path`. The answer tells whether a newer one was sent since. */
+  sendShape(path: string): () => boolean {
+    const number = (this.shapesSent.get(path) ?? 0) + 1;
+    this.shapesSent.set(path, number);
+    return () => this.shapesSent.get(path) !== number;
   }
 
   /** Run `cleanup` when this attempt retires — at once if it already has. */

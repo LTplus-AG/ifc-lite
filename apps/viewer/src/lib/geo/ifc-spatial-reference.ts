@@ -5,7 +5,7 @@
 /** IFC's parser-shaped georeference adapted to the format-neutral geometry contract. */
 
 import type { CoordinateInfo, ModelSpatialReference } from '@ifc-lite/geometry';
-import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { mapAxisPair, type MapConversion, type ProjectedCRS } from '@ifc-lite/parser';
 import { wellKnownCrsCode } from '@ifc-lite/geo';
 import { getEffectiveAxisScales, resolveMapUnitToMetreScale } from './geo-scale.js';
 import { effectiveMapConversionForGeometry } from './map-absolute.js';
@@ -82,6 +82,7 @@ export function spatialReferenceFromIfc(input: IfcSpatialReferenceInput): ModelS
   const scale = getEffectiveAxisScales(conversion, mapUnitScale, lengthUnitScale);
   const epsg = declaredEpsg(input.projectedCRS.name);
   const verticalEpsg = declaredVerticalEpsg(input.projectedCRS.verticalDatum);
+  const [xAxisAbscissa, xAxisOrdinate] = mapAxisPair(conversion.xAxisAbscissa, conversion.xAxisOrdinate);
   return Object.freeze({
     source: Object.freeze({
       axes: ['east', 'up', 'south'],
@@ -95,8 +96,8 @@ export function spatialReferenceFromIfc(input: IfcSpatialReferenceInput): ModelS
       eastings: conversion.eastings * mapUnitScale,
       northings: conversion.northings * mapUnitScale,
       orthogonalHeight: conversion.orthogonalHeight * mapUnitScale,
-      xAxisAbscissa: conversion.xAxisAbscissa ?? 1,
-      xAxisOrdinate: conversion.xAxisOrdinate ?? 0,
+      xAxisAbscissa,
+      xAxisOrdinate,
       scaleX: scale.x,
       scaleY: scale.y,
       scaleZ: scale.z,

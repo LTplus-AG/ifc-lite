@@ -113,11 +113,49 @@ export function decodeBcfProject(data: unknown): BCFProject | null {
   }
 }
 
+interface ImageMark { length: number; a: number; b: number }
+
+/** The length and two independent 32-bit checksums over every byte. */
+function markOf(bytes: Uint8Array): ImageMark {
+  // Whole words only on an aligned view with content: a detached buffer reads as empty and allows no view at all.
+  const words = bytes.length >= 4 && bytes.byteOffset % 4 === 0
+    ? new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >>> 2) : [];
+  let a = 0x811c9dc5;
+  let b = 0x2f0b4c47;
+  const mix = (value: number) => {
+    a ^= value;
+    a = (Math.imul((a << 13) | (a >>> 19), 0x9e3779b1) + 0x7f4a7c15) | 0;
+    b = (Math.imul(b ^ (b >>> 15), 0x85ebca6b) + value) | 0;
+  };
+  for (let i = 0; i < words.length; i++) mix(words[i]);
+  for (let i = words.length * 4; i < bytes.length; i++) mix(bytes[i]);
+  return { length: bytes.length, a, b };
+}
+
+/**
+ * The base64 of images already saved: every autosave writes the whole project,
+ * and an edit rarely touches an image. The mark is taken on each save, because
+ * nothing stops a caller from changing an image's bytes in place. An entry
+ * lives as long as its image.
+ */
+const encodedImages = new WeakMap<Uint8Array, { mark: ImageMark; base64: string }>();
+
+function encodeImage(bytes: Uint8Array): string {
+  const mark = markOf(bytes);
+  const known = encodedImages.get(bytes);
+  if (known && known.mark.length === mark.length && known.mark.a === mark.a && known.mark.b === mark.b) return known.base64;
+  const base64 = encodeBytes(bytes);
+  encodedImages.set(bytes, { mark, base64 });
+  return base64;
+}
+
 function encodeBytes(bytes: Uint8Array): string {
   const parts: string[] = [];
   // Use multiples of three so only the last chunk can need base64 padding.
   for (let i = 0; i < bytes.length; i += 12_288) {
-    parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 12_288))));
+    // Not a spread: that copies the bytes through an iterator and is several times slower.
+    const binary: string = Reflect.apply(String.fromCharCode, null, bytes.subarray(i, i + 12_288));
+    parts.push(btoa(binary));
   }
   return parts.join('');
 }
@@ -136,7 +174,7 @@ export function encodeBcfProject(value: BCFProject): BcfProjectEncoding {
       count(Array.isArray(this) ? 1 : key.length + 1);
       if (field instanceof Uint8Array) {
         count(Math.ceil(field.length / 3) * 4);
-        return encodeBytes(field);
+        return encodeImage(field);
       }
       if (text(field)) count(field.length);
       return field;

@@ -90,7 +90,7 @@ impl HalfSpacePlan {
 
         let plane = Plane::new(self.point, clip_normal);
         let processor = ClippingProcessor::new();
-        let (mut clipped, clip_eps) = processor.clip_mesh_with_eps(mesh, &plane, false)?;
+        let (mut clipped, clip_eps) = processor.clip_mesh_with_eps(mesh, &plane)?;
         // The plane clip removes the half-space but leaves the cut cross-section
         // OPEN (the BSP kernel's polygon cap was deleted with the BSP port in
         // #1024). Re-close it. `cap_clipped_section` reports whether it closed

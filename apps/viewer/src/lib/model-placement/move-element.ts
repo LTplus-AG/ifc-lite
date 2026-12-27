@@ -37,11 +37,12 @@ export function dropMovesOfClosedModels(models: ReadonlyMap<string, unknown>): v
 }
 
 /**
- * Ask when the file is read to mesh elements again. The answer forgets their moves that were waiting then: the new meshes
- * have them, and they would count twice. A move made since is not in the meshes, so it stays, also when it joined one of those.
+ * Ask when the file is read to mesh elements again. The answer forgets their moves and turns that were waiting then: the
+ * new meshes have them, and they would count twice. One made since is not in the meshes, so it stays, also when a move
+ * joined one of those.
  */
-export function movesInFile(state: () => MoveState & Pick<ViewerState, 'dropPendingElementMoves'>, modelId: string): (meshed: ReadonlySet<number>) => void {
-  const heldThen = new Set(held), queuedThen = state().pendingElementMoves;
+export function movesInFile(state: () => MoveState & Pick<ViewerState, 'dropPendingElementMoves' | 'pendingMeshRotations' | 'setPendingMeshRotations' | 'dropPendingMeshRotations'>, modelId: string): (meshed: ReadonlySet<number>) => void {
+  const heldThen = new Set(held), queuedThen = state().pendingElementMoves, turnedThen = state().pendingMeshRotations;
   return (meshed) => {
     held = held.filter((entry) => !heldThen.has(entry) || entry.modelId !== modelId || !meshed.has(entry.globalId));
     const now = state(), drawn: number[] = [], rest: { id: number; move: Move; at: Move | null }[] = [];
@@ -57,6 +58,17 @@ export function movesInFile(state: () => MoveState & Pick<ViewerState, 'dropPend
     }
     if (drawn.length > 0) now.dropPendingElementMoves(drawn);
     for (const { id, move, at } of rest) now.setPendingMeshTranslations(new Map([[id, displayedMove(now, modelId, move, at)]]), { modelId, move });
+    // Matched by `wait` (same as moves): a fresh turn queued after an earlier drain gets a new mark and stays even at the same angle (#14913).
+    const turned: number[] = [], restTurns = new Map<number, { angle: number; pivot: [number, number, number] }>();
+    for (const id of meshed) {
+      const before = turnedThen?.get(id), queued = now.pendingMeshRotations?.get(id);
+      if (!before?.wait || !queued || before.wait !== queued.wait) continue;
+      turned.push(id);
+      const remaining = queued.angle - before.angle;
+      if (Math.abs(remaining) > 1e-9) restTurns.set(id, { angle: remaining, pivot: queued.pivot });
+    }
+    if (turned.length > 0) now.dropPendingMeshRotations(turned);
+    if (restTurns.size > 0) now.setPendingMeshRotations(restTurns);
   };
 }
 

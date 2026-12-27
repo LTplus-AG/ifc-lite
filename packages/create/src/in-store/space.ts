@@ -123,6 +123,19 @@ function isPolygonParams(p: SpaceInStoreParams): p is SpacePolygonParams {
   return p.Profile === 'polygon';
 }
 
+/**
+ * SI per project area and volume unit, each on its own; an anchor made by hand states none and means SI. Null for a unit
+ * the file declares and nobody can read: a number in an unknown unit would be wrong, so the space goes without the values.
+ */
+function areaAndVolumeScales(anchor: SpatialAnchor): { area: number | null; volume: number | null } {
+  const given = anchor.readMeasureUnitScale ? undefined : anchor.getMeasureUnitScales?.();
+  const area = anchor.readMeasureUnitScale ? anchor.readMeasureUnitScale('IfcAreaMeasure') : given?.areaUnitScale ?? 1;
+  const volume = anchor.readMeasureUnitScale ? anchor.readMeasureUnitScale('IfcVolumeMeasure') : given?.volumeUnitScale ?? 1;
+  if (area === null) console.warn("[addSpaceToStore] The areas of the space were left out: the project's area unit cannot be read");
+  if (volume === null) console.warn("[addSpaceToStore] The volume of the space was left out: the project's volume unit cannot be read");
+  return { area, volume };
+}
+
 export function addSpaceToStore(
   editor: StoreEditor,
   anchor: SpatialAnchor,
@@ -158,8 +171,8 @@ export function addSpaceToStore(
 
   // Geometry coordinates must land in the file's native length unit —
   // params are metres, the file may be millimetres (a space baked into a
-  // mm model used to export 1000× too small). Quantities keep their own
-  // units below (AREAUNIT/VOLUMEUNIT are typically SI m²/m³ regardless).
+  // mm model used to export 1000× too small). Areas and volumes are
+  // converted below, by the file's own AREAUNIT and VOLUMEUNIT.
   const n = (metres: number) => toNativeLength(anchor, metres);
   const placementId = emitLocalPlacement(
     editor,
@@ -218,15 +231,18 @@ export function addSpaceToStore(
     ? polygonPerimeter(params.OuterCurve)
     : 2 * (params.Width + params.Depth);
   const grossArea = params.grossFloorArea ?? area;
-  // LENGTH quantities follow the project length unit (mm in a mm file);
-  // AREA/VOLUME have their own units which are SI m²/m³ in practice.
+  // Every quantity names no unit of its own, so it is in the project's unit for its measure (#14947).
+  const scales = areaAndVolumeScales(anchor);
+  const areas = scales.area === null ? null : { gross: grossArea / scales.area, net: (params.netFloorArea ?? area) / scales.area };
   editor.addQuantitySet(spaceId, 'Qto_SpaceBaseQuantities', [
-    { name: 'GrossFloorArea', value: grossArea, quantityType: 'AREA' },
-    { name: 'NetFloorArea', value: params.netFloorArea ?? area, quantityType: 'AREA' },
+    ...(areas ? [
+      { name: 'GrossFloorArea', value: areas.gross, quantityType: 'AREA' as const },
+      { name: 'NetFloorArea', value: areas.net, quantityType: 'AREA' as const },
+    ] : []),
     { name: 'GrossPerimeter', value: n(params.grossPerimeter ?? perimeter), quantityType: 'LENGTH' },
     { name: 'NetPerimeter', value: n(params.netPerimeter ?? perimeter), quantityType: 'LENGTH' },
     { name: 'Height', value: n(params.Height), quantityType: 'LENGTH' },
-    { name: 'GrossVolume', value: grossArea * params.Height, quantityType: 'VOLUME' },
+    ...(scales.volume !== null ? [{ name: 'GrossVolume', value: grossArea * params.Height / scales.volume, quantityType: 'VOLUME' as const }] : []),
   ]);
 
   // Pset_SpaceCommon — the standard IfcSpace pset, so the space carries real
@@ -235,8 +251,10 @@ export function addSpaceToStore(
   editor.addPropertySet(spaceId, 'Pset_SpaceCommon', [
     { name: 'Reference', value: params.Name ?? '', type: 'LABEL' },
     { name: 'IsExternal', value: PredefinedType === 'EXTERNAL', type: 'BOOLEAN' },
-    { name: 'GrossPlannedArea', value: grossArea, type: 'REAL' },
-    { name: 'NetPlannedArea', value: params.netFloorArea ?? area, type: 'REAL' },
+    ...(areas ? [
+      { name: 'GrossPlannedArea', value: areas.gross, type: 'REAL' as const },
+      { name: 'NetPlannedArea', value: areas.net, type: 'REAL' as const },
+    ] : []),
   ]);
 
   // Space boundaries — one IfcRelSpaceBoundary per bounding element. Attribute

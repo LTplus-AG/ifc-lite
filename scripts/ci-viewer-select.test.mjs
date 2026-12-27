@@ -53,22 +53,30 @@ test('files with only a concurrent timing count with it, so the selection stays 
   assert.equal(sel.estimatedSeconds, 120);
 });
 
-test('a serial timing wins over a concurrent one', (t) => {
+test('a fresh concurrent timing wins over a stale serial one, falling back to serial only when absent (#15256)', (t) => {
   const sel = select(t, {
-    names: ['x'],
-    manifest: { seconds: { 'src/x.test.ts': 10 }, concurrentSeconds: { 'src/x.test.ts': 14 } },
+    names: ['x', 'y'],
+    manifest: {
+      seconds: { 'src/x.test.ts': 4, 'src/y.test.ts': 7 },
+      concurrentSeconds: { 'src/x.test.ts': 14 },
+    },
     budget: 100,
   });
-  assert.equal(sel.estimatedSeconds, 10);
+  assert.equal(sel.estimatedSeconds, 21);
 });
 
-test('a file without any timing counts with the median of the known ones', (t) => {
-  const sel = select(t, {
-    names: ['x'],
-    manifest: { seconds: { 'src/p.test.ts': 2 }, concurrentSeconds: { 'src/q.test.ts': 6, 'src/r.test.ts': 9 } },
-    budget: 100,
-  });
-  assert.equal(sel.estimatedSeconds, 6);
+test('a file without any timing uses the 95th percentile of known timings, or 12 s when empty (#15256)', (t) => {
+  const manifest = {
+    seconds: {},
+    concurrentSeconds: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`src/t${i + 1}.test.ts`, i + 1])),
+  };
+  const sel = select(t, { names: ['x'], manifest, budget: 100 });
+  assert.equal(sel.fallbackSeconds, 19);
+  assert.equal(sel.estimatedSeconds, 19);
+
+  const empty = select(t, { names: ['x'], manifest: { seconds: {}, concurrentSeconds: {} }, budget: 100 });
+  assert.equal(empty.fallbackSeconds, 12);
+  assert.equal(empty.estimatedSeconds, 12);
 });
 
 const CHECK = 'apps/viewer/src/check.test.ts';
@@ -114,9 +122,10 @@ test('the REAL list runs with no budget left, and every check on it is fast', ()
     assert.equal(sel.ran.filter((p) => p === `apps/viewer/src/${known}.test.ts`).length, 1, known);
   }
   const { seconds, concurrentSeconds } = JSON.parse(readFileSync(join(root, 'apps/viewer/test-durations.json'), 'utf8'));
+  assert.ok(sel.fallbackSeconds >= 10, `untimed fallback ${sel.fallbackSeconds} s is too low to cover per-file tsx start-up`);
   for (const path of sel.ran) {
     const file = path.slice('apps/viewer/'.length);
-    const time = seconds[file] ?? concurrentSeconds[file];
+    const time = concurrentSeconds[file] ?? seconds[file];
     // The limit scripts/lib/viewer-select-always.mjs states.
     assert.ok(time <= 10, `${file} takes ${time} s: too slow to run on every viewer PR`);
   }

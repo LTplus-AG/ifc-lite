@@ -65,7 +65,7 @@ const C = {
   sprinkler: prop('SprinklerProtection', Bool, 'Whether has sprinkler protection'),
   sprinklerAuto: prop('SprinklerProtectionAutomatic', Bool, 'Whether sprinkler is automatic'),
   occupancyType: prop('OccupancyType', Lbl, 'Type of occupancy'),
-  grossPlanned: prop('GrossPlannedArea', Real, 'Gross planned area (m²)'),
+  grossPlanned: prop('GrossPlannedArea', Real, 'Gross planned area (in the area unit of the file)'),
 };
 
 const PSET_DEFINITIONS: PsetDefinition[] = [
@@ -153,7 +153,7 @@ const PSET_DEFINITIONS: PsetDefinition[] = [
     C.ref,
     prop('IsExternal', Bool, 'Whether the space is external'),
     C.grossPlanned,
-    prop('NetPlannedArea', Real, 'Net planned area (m²)'),
+    prop('NetPlannedArea', Real, 'Net planned area (in the area unit of the file)'),
     prop('PubliclyAccessible', Bool, 'Whether publicly accessible'),
     prop('HandicapAccessible', Bool, 'Whether accessible for handicapped'),
     prop('Category', Lbl, 'Category of space (office, circulation, etc.)'),
@@ -179,8 +179,8 @@ const PSET_DEFINITIONS: PsetDefinition[] = [
     prop('AboveGround', Bool, 'Whether storey is above ground'),
     C.sprinkler, C.sprinklerAuto,
     prop('LoadBearingCapacity', Real, 'Load bearing capacity (kN/m²)'),
-    prop('GrossAreaPlanned', Real, 'Gross planned area (m²)'),
-    prop('NetAreaPlanned', Real, 'Net planned area (m²)'),
+    prop('GrossAreaPlanned', Real, 'Gross planned area (in the area unit of the file)'),
+    prop('NetAreaPlanned', Real, 'Net planned area (in the area unit of the file)'),
   ]),
   commonPset('Pset_BuildingCommon', 'IfcBuilding', [
     prop('BuildingID', Id, 'Identifier of the building'),

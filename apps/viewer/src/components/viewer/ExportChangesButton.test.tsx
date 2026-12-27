@@ -9,6 +9,7 @@ import { act, type ComponentType } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { PropertyValueType } from '@ifc-lite/data';
+import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store/index.js';
 import type { FederatedModel } from '@/store/types.js';
 import { toast } from '@/components/ui/toast';
@@ -16,7 +17,11 @@ import { posthog } from '@/lib/analytics';
 import { downloadedNames, clearDownloads } from '@/test/download-capture';
 import { advance, waitFor } from '@/test/render';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { registerLocale, resolve, setLocale } from '@/i18n/registry';
+import { buildChangedArtifacts } from '@/lib/export/changed-artifacts';
+import { leftOutNote, skipReason } from '@/lib/export/changed-model-export';
 import { ExportChangesButton } from './ExportChangesButton.js';
+import { reportChangesExport } from './ExportChangesWarnings.js';
 import * as layoutHosts from './ViewerLayoutLazyHosts.js';
 import { FIXTURE_WALL_A, parseFixtureModel } from './anonymized-export/anonymized-export-fixture.test-support';
 
@@ -146,6 +151,185 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
       }
     } finally {
       analytics.mock.restore();
+    }
+  });
+
+  it('does not report a schedule that IFC2X3 cannot hold as exported', async () => {
+    const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
+    const source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;";
+    const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const model = { ...makeModel(), schemaVersion: 'IFC2X3' as const, ifcDataStore };
+    const view = new MutablePropertyView(null, model.id);
+    view.setAttribute(1, 'Name', 'Reviewed edit');
+    const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
+    const shown: string[] = [];
+    const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
+    try {
+      for (const [views, files, messages] of [
+        [new Map(), 0, [`error: Export failed: ${REASON}`]],
+        [new Map([[model.id, view]]), 1, [`error: ${REASON} Everything else is exported.`, 'success: Exported model-1.ifc (1 change)']],
+      ] as const) {
+        clearDownloads(); shown.length = 0;
+        useViewerStore.setState({ models: new Map([[model.id, model]]), mutationViews: new Map(views), mutationVersion: 1, scheduleData, scheduleSourceModelId: model.id });
+        const container = renderButton();
+        await act(async () => { findToolbarButton(container).click(); });
+        await act(async () => { findDialogExportButton().click(); });
+        await waitFor(() => shown.length === messages.length, 'the export never reported a result');
+        assert.deepEqual(shown, messages);
+        assert.equal(downloadedNames().length, files);
+        unmountAll();
+      }
+    } finally {
+      for (const m of toasts) m.mock.restore();
+    }
+  });
+
+  it('gives the reason for the schedule also when another model was skipped before it', async () => {
+    const REASON = 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.';
+    const NO_DATA = 'Model data is unavailable for export';
+    const parse = (schema: string, more = '') => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\n${more}ENDSEC;\nEND-ISO-10303-21;`).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const missing = { ...makeModel(), id: 'missing', name: 'missing', ifcDataStore: null };
+    const planned = { ...makeModel(), id: 'planned', name: 'planned', schemaVersion: 'IFC2X3' as const, ifcDataStore: await parse('IFC2X3') };
+    const mapped = { ...planned, ifcDataStore: await parse('IFC2X3', '#2=IFCMAPCONVERSION(#3,#4,1.,2.,0.,$,$,$);\n') };
+    const NO_GEOREF = 'Georeferencing creation and editing requires IFC4 or newer. IFC2X3 does not support IfcProjectedCRS or IfcMapConversion.';
+    const good = { ...makeModel(), id: 'good', name: 'good', ifcDataStore: await parse('IFC4') };
+    const edit = (id: string) => { const view = new MutablePropertyView(null, id); view.setAttribute(1, 'Name', 'Edit'); return [id, view] as const; };
+    const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
+    const shown: string[] = [];
+    const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
+    try {
+      for (const [models, message, georef] of [
+        [[missing, planned], `error: Export failed: ${NO_DATA} — ${REASON}`],
+        // With a refused schedule the message is an error, which stays until it is dismissed.
+        [[missing, planned, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}) — ${REASON}`],
+        [[planned, missing, good], `error: Exported 1 of 3 models — 2 skipped (${NO_DATA}) — ${REASON}`],
+        [[planned, good], `error: Exported 1 of 2 models — 1 skipped (${REASON})`],
+        [[missing, good], `info: Exported 1 of 2 models — 1 skipped (${NO_DATA})`],
+        // IFC2X3 can hold neither the schedule nor the georeferencing: both are named, also when the exporter refuses the latter.
+        [[planned], `error: Export failed: ${NO_GEOREF} ${REASON}`, { projectedCRS: { name: 'EPSG:2056' } }],
+        [[planned, good], `error: Exported 1 of 2 models — 1 skipped (${NO_GEOREF} ${REASON})`, { projectedCRS: { name: 'EPSG:2056' } }],
+        [[mapped], `error: Export failed: Not all georeferencing edits can be written to the file. ${REASON}`, { mapConversion: { factorX: 2, factorY: 2, factorZ: 2 } }],
+      ] as const) {
+        shown.length = 0;
+        useViewerStore.setState({ models: new Map(models.map((model) => [model.id, model])), mutationViews: new Map(models.filter((model) => model.id !== 'planned').map((model) => edit(model.id))), mutationVersion: 1, scheduleData, scheduleSourceModelId: 'planned',
+          georefMutations: new Map(georef ? [['planned', georef]] : []) });
+        const container = renderButton();
+        await act(async () => { findToolbarButton(container).click(); });
+        await act(async () => { findDialogExportButton().click(); });
+        await waitFor(() => shown.length > 0, 'the export never reported a result');
+        assert.deepEqual(shown, [message]);
+        unmountAll();
+      }
+    } finally {
+      for (const m of toasts) m.mock.restore();
+    }
+  });
+
+  it('keeps a refused schedule an error when the language changes during the export (#14777)', async () => {
+    registerLocale('de', (await import('@/i18n/locales/de')).default);
+    const parse = (schema: string) => new IfcParser().parseColumnar(new TextEncoder().encode(`ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0GUID00000000000000001',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;`).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const planned = { ...makeModel(), id: 'planned', name: 'planned', schemaVersion: 'IFC2X3' as const, ifcDataStore: await parse('IFC2X3') };
+    const good = { ...makeModel(), id: 'good', name: 'good', ifcDataStore: await parse('IFC4') };
+    const view = new MutablePropertyView(null, 'good');
+    view.setAttribute(1, 'Name', 'Edit');
+    const task = { expressId: 0, globalId: 'new', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    useViewerStore.setState({ models: new Map([['planned', planned], ['good', good]]), mutationViews: new Map([['good', view]]), mutationVersion: 1,
+      scheduleData: { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] }, scheduleSourceModelId: 'planned' });
+    const shown: string[] = [];
+    const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
+    try {
+      setLocale('de');
+      const { files, skipped, scheduleRefused, scheduleRefusedEnglish } = await buildChangedArtifacts(useViewerStore.getState(), {
+        resolveStepDataStore: async (id) => (id === 'good' ? good : planned).ifcDataStore,
+        exportStep: async () => { setLocale('en'); return { content: '', ext: 'ifc', mime: 'application/x-step' }; },
+        exportIfcx: async () => assert.fail('no IFC5 model'),
+      });
+      assert.deepEqual(files.map((file) => file.modelId), ['good']);
+      assert.equal(scheduleRefusedEnglish, 'Schedule changes are not exported, because a schedule cannot be written to an IFC2X3 file.');
+      assert.notEqual(scheduleRefused, scheduleRefusedEnglish);
+      assert.deepEqual(skipped, [{ name: 'planned', reason: scheduleRefused, english: scheduleRefusedEnglish, deliberate: true }]);
+      reportChangesExport(files, skipped, 1, resolve, scheduleRefused);
+      assert.equal(shown.length, 1);
+      assert.match(shown[0], /^error: /);
+    } finally {
+      setLocale('en');
+      for (const m of toasts) m.mock.restore();
+    }
+  });
+
+  it('keeps a refused schedule in both toast paths when another model fails first in the same batch (#14804)', async () => {
+    const store = await parseFixtureModel();
+    const modelA = { ...makeModel(), id: 'A', name: 'A.ifc', schemaVersion: 'IFC4' as const, ifcDataStore: null };
+    const modelB = { ...makeModel(), id: 'B', name: 'B.ifcx', schemaVersion: 'IFC5' as const, ifcDataStore: { ...store, schemaVersion: 'IFC5' as const } };
+    const modelC = { ...makeModel(), id: 'C', name: 'C.ifc', schemaVersion: 'IFC4' as const, ifcDataStore: store };
+    const edit = (id: string) => {
+      const view = new MutablePropertyView(null, id);
+      view.setAttribute(FIXTURE_WALL_A, 'Name', 'Edited');
+      return view;
+    };
+    const task = { expressId: 0, globalId: 'new-1', name: 'New', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] };
+    const scheduleData = { hasSchedule: true, workSchedules: [], sequences: [], workCalendars: [], tasks: [task] };
+    const scheduleNote = resolve('notices.export.scheduleNotInIfcx');
+    const noDataNote = resolve('anonymizedExport.dialog.modelDataUnavailableError');
+    const deps = {
+      resolveStepDataStore: async (id: string) => (id === 'C' ? store : null),
+      exportStep: async () => ({ content: 'ISO-10303-21;', ext: 'ifc' as const, mime: 'application/x-step' }),
+      exportIfcx: async () => { throw new Error('Unresolved texture'); },
+    };
+
+    const shown: string[] = [];
+    const toasts = (['success', 'info', 'error'] as const).map((kind) => mock.method(toast, kind, (text: string) => { shown.push(`${kind}: ${text}`); }));
+    try {
+      // Partial batch: A fails (no STEP data), B fails (IFCX throw + refused schedule), C succeeds.
+      useViewerStore.setState({
+        models: new Map<string, FederatedModel>([['A', modelA], ['B', modelB], ['C', modelC]]),
+        mutationViews: new Map([['A', edit('A')], ['B', edit('B')], ['C', edit('C')]]),
+        mutationVersion: 1,
+        scheduleData,
+        scheduleSourceModelId: 'B',
+      });
+      const partial = await buildChangedArtifacts(useViewerStore.getState(), deps);
+      assert.deepEqual(partial.files.map((file) => file.modelId), ['C']);
+      assert.equal(partial.scheduleRefused, scheduleNote);
+      reportChangesExport(partial.files, partial.skipped, 1, resolve, partial.scheduleRefused);
+      assert.equal(shown.length, 1);
+      assert.match(shown[0], /^error: /);
+      assert.ok(shown[0].includes(noDataNote), shown[0]);
+      assert.equal(shown[0].split(scheduleNote).length - 1, 1, shown[0]);
+
+      // Zero-file batch: A fails (no STEP data), B fails (IFCX throw + refused schedule), no C.
+      useViewerStore.setState({
+        models: new Map<string, FederatedModel>([['A', modelA], ['B', modelB]]),
+        mutationViews: new Map([['A', edit('A')], ['B', edit('B')]]),
+        mutationVersion: 2,
+        scheduleData,
+        scheduleSourceModelId: 'B',
+      });
+      const none = await buildChangedArtifacts(useViewerStore.getState(), deps);
+      assert.equal(none.files.length, 0);
+      const noneMsg = resolve('lists.resultsTable.exportFailed', { message: skipReason(none.skipped) })
+        + leftOutNote(none.files, none.skipped, none.scheduleRefused);
+      assert.ok(noneMsg.includes(noDataNote), noneMsg);
+      assert.equal(noneMsg.split(scheduleNote).length - 1, 1, noneMsg);
+
+      // Single failing B alone: skipReason already carries scheduleRefused, so leftOutNote must not duplicate it.
+      useViewerStore.setState({
+        models: new Map<string, FederatedModel>([['B', modelB]]),
+        mutationViews: new Map([['B', edit('B')]]),
+        mutationVersion: 3,
+        scheduleData,
+        scheduleSourceModelId: 'B',
+      });
+      const alone = await buildChangedArtifacts(useViewerStore.getState(), deps);
+      assert.equal(alone.files.length, 0);
+      const aloneMsg = resolve('lists.resultsTable.exportFailed', { message: skipReason(alone.skipped) })
+        + leftOutNote(alone.files, alone.skipped, alone.scheduleRefused);
+      assert.ok(aloneMsg.includes('Unresolved texture'), aloneMsg);
+      assert.equal(aloneMsg.split(scheduleNote).length - 1, 1, aloneMsg);
+    } finally {
+      for (const m of toasts) m.mock.restore();
     }
   });
 

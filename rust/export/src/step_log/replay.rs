@@ -11,24 +11,23 @@ use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
 use super::base::{pvt, Prop};
 use super::entities::is_entity_name;
-use super::wire::{LogMutation, LogNewEntity, MutationKind};
+use super::wire::{MutationKind, MutationLog};
 
 impl Overlay {
     /// `setQuantity`.
-    pub(crate) fn set_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str, value: f64, ty: u8) {
+    pub(crate) fn set_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, quantity: Quantity, names_unit: bool) {
         let in_base = base.qsets(e).iter().any(|q| q.name == set);
         let in_new = self.new_qsets.get(&e).is_some_and(|s| s.iter().any(|q| q.name == set));
-        let quantity = Quantity { name: name.to_string(), ty, value };
         if !in_base && !in_new {
-            self.put_new_qset(e, QSet { name: set.to_string(), quantities: vec![quantity] });
+            self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: vec![quantity.clone()] });
         } else if in_new {
             let qset = self.new_qsets.get_mut(&e).and_then(|s| s.iter_mut().find(|q| q.name == set)).expect("checked");
-            match qset.quantities.iter_mut().find(|q| q.name == name) {
-                Some(slot) => *slot = quantity,
-                None => qset.quantities.push(quantity),
+            match qset.quantities.iter_mut().find(|q| q.name == quantity.name) {
+                Some(slot) => *slot = quantity.clone(),
+                None => qset.quantities.push(quantity.clone()),
             }
         }
-        self.set_quant(e, set, name, QuantMut { op: Op::Set, value: Some(value), quantity_type: Some(ty) });
+        self.set_quant(e, set, &quantity.name, QuantMut { op: Op::Set, value: Some(quantity.value), quantity_type: Some(quantity.ty), names_unit });
         self.touch(e, set, true);
     }
 
@@ -41,9 +40,9 @@ impl Overlay {
             let ty = m.get("quantityType").and_then(json_number).map_or(qty::COUNT, |n| n as u8);
             quantities.push(Quantity { name, ty, value });
         }
-        self.put_new_qset(e, QSet { name: set.to_string(), quantities: quantities.clone() });
+        self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: quantities.clone() });
         for q in quantities {
-            self.set_quant(e, set, &q.name, QuantMut { op: Op::Set, value: Some(q.value), quantity_type: Some(q.ty) });
+            self.set_quant(e, set, &q.name, QuantMut { op: Op::Set, value: Some(q.value), quantity_type: Some(q.ty), names_unit: false });
         }
         self.touch(e, set, true);
     }
@@ -60,7 +59,7 @@ impl Overlay {
             .is_some_and(|q| q.quantities.iter().any(|x| x.name == name));
         if in_base || in_new {
             if in_base {
-                self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None });
+                self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
             } else {
                 self.drop_quant(e, set, name);
             }
@@ -75,8 +74,15 @@ impl Overlay {
                 self.remove_new_qset(e, set);
             }
         }
-        self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None });
+        self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
         self.touch(e, set, true);
+    }
+
+    /// Whether the log has given the set `id` a name so far.
+    fn renames(&self, id: u32) -> bool {
+        let slot = ifc_lite_core::slot::IfcElementQuantity::NAME.index();
+        self.attributes.get(&id).is_some_and(|a| a.iter().any(|(name, _)| name == "Name"))
+            || self.positional.get(&id).is_some_and(|a| a.iter().any(|(index, _)| *index == slot))
     }
 
     /// `deleteQuantitySet`, plus the replay's unconditional mask.
@@ -91,8 +97,11 @@ impl Overlay {
                 continue;
             }
             self.deleted_qsets.insert((e, set.to_string()));
+            if let Some(id) = qset.source.filter(|id| !self.renames(*id)) {
+                self.deleted_before_rename.insert((e, id));
+            }
             for q in qset.quantities {
-                self.set_quant(e, set, &q.name, QuantMut { op: Op::Delete, value: None, quantity_type: None });
+                self.set_quant(e, set, &q.name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
             }
         }
         self.deleted_qsets.insert((e, set.to_string()));
@@ -112,11 +121,10 @@ pub(crate) struct Unsupported(pub(crate) String);
 /// the replay would drop it and every record against its id, writing a file
 /// without the entity.
 pub(crate) fn replay(
-    mutations: &[LogMutation],
-    new_entities: &[LogNewEntity],
+    log: &MutationLog,
     base: &mut BaseSets<'_, '_>,
 ) -> Result<Overlay, Unsupported> {
-    if let Some(m) = mutations.iter().find(|m| m.kind == MutationKind::Unknown) {
+    if let Some(m) = log.active_mutations().find(|m| m.kind == MutationKind::Unknown) {
         // `applyMutationsBatch` warns and skips a type it does not know, so
         // the TypeScript save writes the file without that edit. A native
         // save refuses instead: the record could be an edit a newer producer
@@ -126,7 +134,7 @@ pub(crate) fn replay(
             m.entity_id
         )));
     }
-    if let Some(m) = mutations.iter().find(|m| {
+    if let Some(m) = log.active_mutations().find(|m| {
         m.property_rename == Some(true)
             || m.renamed_path.as_ref().is_some_and(|v| !v.is_null())
             || m.rename_removal.as_ref().is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)))
@@ -138,7 +146,7 @@ pub(crate) fn replay(
             m.entity_id
         )));
     }
-    if let Some(m) = mutations.iter().find(|m| {
+    if let Some(m) = log.active_mutations().find(|m| {
         m.kind == MutationKind::UpdateAttribute && m.new_value.as_ref().is_some_and(Value::is_null)
     }) {
         // `setAttribute(id, name, null)` leaves a value the TypeScript
@@ -152,20 +160,21 @@ pub(crate) fn replay(
         )));
     }
     let mut o = Overlay::default();
-    for entity in new_entities {
+    for entity in &log.new_entities {
         o.restore(entity.clone());
     }
-    if let Some(m) = mutations.iter().find(|m| m.kind == MutationKind::CreateEntity && !o.is_created(m.entity_id)) {
+    if let Some(m) = log.active_mutations().find(|m| m.kind == MutationKind::CreateEntity && !o.is_created(m.entity_id)) {
         return Err(Unsupported(format!(
             "CREATE_ENTITY #{} carries no payload in `newEntities` (MutablePropertyView.getNewEntities()); the entity and every edit recorded against it would be lost",
             m.entity_id
         )));
     }
-    let skipped_creates: HashSet<u32> =
-        mutations.iter().filter(|m| m.kind == MutationKind::CreateEntity).map(|m| m.entity_id).collect();
-    for m in mutations {
+    let creation_ids: HashSet<u32> =
+        log.active_mutations().filter(|m| m.kind == MutationKind::CreateEntity).map(|m| m.entity_id).collect();
+    o.pending_creates.clone_from(&creation_ids);
+    for m in log.active_mutations() {
         let e = m.entity_id;
-        if m.kind != MutationKind::CreateEntity && skipped_creates.contains(&e) && !o.is_created(e) {
+        if m.kind != MutationKind::CreateEntity && creation_ids.contains(&e) && !o.is_created(e) {
             continue;
         }
         let set = m.pset_name.as_deref().filter(|s| !s.is_empty());
@@ -202,7 +211,8 @@ pub(crate) fn replay(
             MutationKind::CreateQuantity | MutationKind::UpdateQuantity => match (set, name, m.new_value.as_ref()) {
                 (Some(set), Some(name), Some(value)) => {
                     let ty = m.quantity_type.map_or(qty::COUNT, |t| t as u8);
-                    o.set_quantity(base, e, set, name, js_to_number(value), ty);
+                    let quantity = Quantity { name: name.to_string(), ty, value: js_to_number(value) };
+                    o.set_quantity(base, e, set, quantity, m.unit.is_some());
                 }
                 (Some(set), _, Some(Value::Array(members))) if m.kind == MutationKind::CreateQuantity => {
                     o.create_quantity_set(e, set, members);
@@ -241,9 +251,13 @@ pub(crate) fn replay(
                 }
                 o.set_retype(e, trimmed.to_string(), m.predefined_type.clone());
             }
-            // Restored from `newEntities` before the loop; one without a
-            // payload was refused there.
-            MutationKind::CreateEntity => {}
+            MutationKind::CreateEntity => {
+                // The payload was restored for references and write order. Its
+                // relationships start affecting set ownership at this row.
+                // The property cache follows that visibility independently of
+                // the index of edited relationships, whose records are unchanged.
+                o.pending_creates.remove(&e);
+            }
             MutationKind::DeleteEntity => o.delete_entity(e),
             // Refused before the loop.
             MutationKind::Unknown => {}

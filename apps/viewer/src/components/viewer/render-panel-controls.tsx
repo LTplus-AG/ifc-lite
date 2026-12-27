@@ -82,7 +82,7 @@ export function SettingSwitch({ label, hint, checked, onChange }: {
   return (
     <label className="flex items-start gap-2 cursor-pointer" title={hint}>
       <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
-      <span className="flex flex-col">
+      <span className="flex min-w-0 flex-col">
         <span className="text-foreground">{label}</span>
         {hint && <span className="text-2xs text-muted-foreground">{hint}</span>}
       </span>

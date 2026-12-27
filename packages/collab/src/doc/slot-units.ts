@@ -25,7 +25,7 @@ const MAX_UNITS = 256;
 const MAX_SYMBOL_LENGTH = 64;
 
 /** `raw` as a unit, or `null` when it is not a usable one. */
-function readUnit(raw: unknown): SlotUnit | null {
+export function readUnit(raw: unknown): SlotUnit | null {
   if (!raw || typeof raw !== 'object') return null;
   const { symbol, siScale, siOffset } = raw as Record<string, unknown>;
   if (typeof symbol !== 'string' || symbol.trim() === '' || symbol.length > MAX_SYMBOL_LENGTH) return null;

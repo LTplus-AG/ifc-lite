@@ -165,6 +165,20 @@ function recordingSeams(capture: ReportPdfSeams['capture']): { seams: ReportPdfS
 }
 
 describe('generateReportPdf', () => {
+  it('report prints separate omission counts even if no row can be charted', async () => {
+    const charts = [
+      { id: 'partial', title: 'Partial', message: 'Saved comparison', snapshot: false, aggregation: { ...agg('partial', 3), unbucketed: 1, unmeasured: 2, unsupported: 1 } },
+      { id: 'missing', title: 'Missing', aggregation: { ...agg('missing', 0), unbucketed: 2 } },
+    ];
+    const { seams, calls } = recordingSeams(async () => new Uint8Array(4));
+    await generateReportPdf({ name: 'r', page: { size: 'A4', orientation: 'portrait' }, titleBlock: {}, snapshots: false, charts, snapshotIds: () => [] }, seams);
+    const texts = calls.filter((c) => c.op === 'text').map((c) => c.args[0]);
+    assert.ok(texts.includes('1 row not charted · 2 rows without a measure · 1 row with unsupported values'));
+    assert.ok(texts.includes('2 rows not charted'));
+    assert.ok(texts.includes('No rows could be charted.'));
+    assert.ok(!texts.includes('No data for this chart.'));
+  });
+
   it('draws every chart as a real SVG with its labels, a snapshot per chart, the bucket table, and page numbers on every page', async () => {
     const charts = ['a', 'b', 'c'].map((id) => ({ id, title: `Chart ${id}`, aggregation: agg(id, 12) }));
     const { seams, calls } = recordingSeams(async (ids) => new Uint8Array(ids.length));

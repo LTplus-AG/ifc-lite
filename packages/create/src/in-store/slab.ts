@@ -27,7 +27,7 @@ import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { assertFinitePoint3 } from '../ifc-creator-math.js';
 import { toNativeLength, toNativePoint2, toNativePoint3, type SpatialAnchor } from './anchor.js';
-import { assertPositiveFinite, ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { assertPositiveFinite, ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 
 export type SlabInStoreParams = SlabRectangleParams | SlabPolygonParams;
 
@@ -214,12 +214,12 @@ export function addSlabToStore(
   const slabAttrs: Array<unknown> = [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(ownerHistoryId),
-    params.Name ?? 'Slab',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Slab'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `#${placementId}`,
     `#${productShapeId}`,
-    params.Tag ?? null,
+    stepText(params.Tag),
     '.FLOOR.',
   ];
   const slabId = editor.addEntity('IfcSlab', slabAttrs as Parameters<StoreEditor['addEntity']>[1]).expressId;

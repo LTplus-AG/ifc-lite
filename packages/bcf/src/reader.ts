@@ -215,7 +215,7 @@ async function readTopic(
   // Parse Topic element. Attributes are captured generically (not anchored to
   // Guid being first) and pulled out with extractAttr, so a spec-legal file
   // that orders attributes differently from our own writer still parses.
-  const topicMatch = markupContent.match(/<Topic\b([^>]*)>([\s\S]*?)<\/Topic>/);
+  const topicMatch = markupContent.match(/<Topic\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/Topic>/);
   if (!topicMatch) {
     warn(`Invalid markup.bcf in ${topicFolder}: missing Topic element`);
     return null;

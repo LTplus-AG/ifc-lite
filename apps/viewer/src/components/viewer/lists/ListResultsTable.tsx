@@ -112,13 +112,13 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
   );
   const unknownUnits = useMemo(() => leavesOutNumbers(sortedRows, displayRows, columns), [sortedRows, displayRows, columns]);
 
-  // ── Grouping / aggregation derived from the definition ──
-  // Multi-criteria grouping (issue #1790): ordered group-by columns,
-  // outermost first, restricted to columns that actually exist in the result.
+  // Keep existing group columns in outermost-first order (#1790).
   const groupColumnIds = useMemo(
     () => groupingColumnIds(grouping).filter((id) => columns.some((c) => c.id === id)),
     [grouping, columns]);
-  const sumColumnIds = useMemo(() => grouping?.sumColumnIds ?? [], [grouping]);
+  const sumColumnIds = useMemo(
+    () => [...new Set(grouping?.sumColumnIds)].filter((id) => columns.some((c) => c.id === id)),
+    [grouping, columns]);
   const isGrouped = groupColumnIds.length > 0;
   const groupChips = useMemo(
     () => groupColumnIds.map((id) => {
@@ -306,8 +306,8 @@ export function ListResultsTable({ result, listName, grouping, onGroupingChange,
         />
       ) : (
         <div style={{ minWidth: totalWidth }}>
-          {/* Header */}
           <ListResultsHeaderRow
+            key={listRunDefinition(result)?.id}
             columns={columns}
             columnWidths={columnWidths}
             numericCols={numericCols}

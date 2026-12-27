@@ -59,6 +59,28 @@ function* joinedReads(blocks: readonly EntityBlock[]): Generator<{ start: number
   if (read) yield read;
 }
 
+/** A scout read can finish after duplicate replay replaced its index (#14979).
+ * Retry once on that transition only. A closed session is never ready. */
+export function readAcrossReplay<T>(store: { isIndexReady(): boolean }, read: () => Promise<T>): Promise<T> {
+  if (store.isIndexReady()) return read();
+  return read().then(
+    result => store.isIndexReady() ? read() : result,
+    (error: unknown) => {
+      if (error instanceof UnreadRecordError && store.isIndexReady()) return read();
+      throw error;
+    },
+  );
+}
+
+export async function readSingleRecord(
+  file: UnboundedFileReader, blocks: EntityBlockIndex, uid: number, signal?: AbortSignal,
+): Promise<LocatedStepRecord | null> {
+  const { records, truncated } = await fetchStepRecords(file, blocks, [uid], Infinity, signal, RECORD_LIMITS);
+  const record = records.get(uid);
+  if (!record && truncated) throw new UnreadRecordError(uid);
+  return record ?? null;
+}
+
 /** Take the ids out of the sorted `ids` that `block` can hold. */
 function takeIdsOf({ minId, maxId }: EntityBlock, ids: number[]): number[] {
   let lo = 0, hi = ids.length;
@@ -85,6 +107,7 @@ export async function fetchStepRecords(
   signal?: AbortSignal,
   limits = BATCH_LIMITS,
 ): Promise<LocatedRecordBatchResult> {
+  signal?.throwIfAborted();
   const records = new Map<number, LocatedStepRecord>();
   const remaining = new Set<number>();
   for (const v of ids) { const uid = v >>> 0; if (uid > 0) remaining.add(uid); }
@@ -104,6 +127,7 @@ export async function fetchStepRecords(
     readBytes += end - start;
     if (usedBytes >= maxBytes || readBytes > limits.readBytes) { stopAt(start); break; }
     const bytes = new Uint8Array(await file.slice(start, end).arrayBuffer());
+    signal?.throwIfAborted();
     let full = false;
     for (const [id, rec] of findStepRecordsInBlock(bytes, remaining)) {
       const recBytes = rec.body.length * 2 + 128;

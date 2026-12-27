@@ -26,8 +26,8 @@ export function produceNativeGlb(selectedModelId: string, selectedModel: { geome
   const assertAsked = askedModel(selectedModelId);
   return withReleasedExportGeometry(
     (context) => {
-      assertAsked();
-      return assembleNativeGlb(selectedModelId, selectedModel, options, checkpoint, onAssembler, context, rendererModelIndex);
+      const geometryResult = assertAsked(selectedModel.geometryResult);
+      return assembleNativeGlb(selectedModelId, { geometryResult }, options, checkpoint, onAssembler, context, rendererModelIndex);
     },
     [selectedModelId], undefined,
     // Meshed again from the file: the shapes in the browser's stored copy are not needed (#14770).

@@ -25,7 +25,7 @@ import { isStorageLost } from './opfs-storage-error.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
 import { maskFileReader } from './shadowed-record-file.js';
 import {
-  fetchAllStepRecords, fetchStepRecords, RECORD_LIMITS, UnreadRecordError, type LocatedRecordBatchResult, type LocatedStepRecord, type UnboundedFileReader,
+  fetchAllStepRecords, fetchStepRecords, readAcrossReplay, readSingleRecord, UnreadRecordError, type LocatedRecordBatchResult, type LocatedStepRecord, type UnboundedFileReader,
 } from './step-record-fetch.js';
 import type { ProductBoundsSource } from './unbounded-product-bounds.js';
 import { spatialMetadata } from './unbounded-spatial-tree.js';
@@ -77,13 +77,13 @@ export class UnboundedDataStore implements IfcDataStore {
   private readonly indexReadyPromise: Promise<void>;
   private indexReady = false;
   private ended = false;
-  private hydrationGeneration = 0;
+  private hydration = new AbortController();
   private readonly hydrated = new Map<number, HydratedEntry>();
   /** Active single-slot fallback for an entry whose retained bytes exceed `MAX_HYDRATED_BYTES`. */
   private activeOversized: { uid: number; entry: HydratedEntry } | null = null;
   private readonly unread = new Set<number>();
   private activeEntityId: number | null = null;
-  private readonly inFlight = new Map<string, Promise<HydratedEntry | null>>();
+  private readonly inFlight = new Map<number, Promise<HydratedEntry | null>>();
   private spatialMeta = spatialMetadata(undefined);
   private hydratedBytes = 0;
   private readonly hydrationListeners = new Set<(event?: HydrationChangeEvent) => void>();
@@ -160,17 +160,16 @@ export class UnboundedDataStore implements IfcDataStore {
     this.blocks = blocks;
     this.entityCount = totalEntities;
     this.parseTime = parseTimeMs;
-    const becameReady = !this.indexReady;
     this.indexReady = true;
-    if (becameReady) {
-      this.indexReadyResolve?.();
-      this.indexReadyResolve = null;
-    }
+    this.indexReadyResolve?.();
+    this.indexReadyResolve = null;
     this.clearHydrationCache();
   }
 
   clearHydrationCache(): void {
-    this.hydrationGeneration++;
+    this.hydration.abort();
+    this.hydration = new AbortController();
+    this.inFlight.clear();
     this.hydrated.clear();
     this.unread.clear();
     this.activeOversized = null;
@@ -254,30 +253,30 @@ export class UnboundedDataStore implements IfcDataStore {
 
   /** Fetch one raw STEP record by 32-bit `expressId` at any 64-bit byte offset. Rejects when a part of the file it can stand in is not read. */
   async fetchStepRecord(expressId: number): Promise<LocatedStepRecord | null> {
-    const uid = expressId >>> 0;
-    const { records, truncated } = await fetchStepRecords(this.file, this.blocks, [uid], Infinity, undefined, RECORD_LIMITS);
-    const record = records.get(uid);
-    if (!record && truncated) throw new UnreadRecordError(uid);
-    return record ?? null;
+    return readAcrossReplay(this, () => readSingleRecord(this.file, this.blocks, expressId >>> 0));
   }
 
   /** Coalesced batch fetch capped by cumulative decoded UTF-16 byte budget. */
   async fetchStepRecordsBatchBudgeted(ids: readonly number[], maxBytes = MAX_HYDRATION_BATCH_BYTES): Promise<LocatedRecordBatchResult> {
-    return fetchStepRecords(this.file, this.blocks, ids, maxBytes);
+    return readAcrossReplay(this, () => fetchStepRecords(this.file, this.blocks, ids, maxBytes));
   }
 
   /** Every record of `ids`, however many. Rejects when one could not be looked for in the whole file. */
   fetchStepRecordsBatch(ids: readonly number[]): Promise<Map<number, LocatedStepRecord>> {
-    return fetchAllStepRecords(ids, (rest) => this.fetchStepRecordsBatchBudgeted(rest));
+    return readAcrossReplay(this, () => {
+      const { file, blocks } = this;
+      return fetchAllStepRecords(ids, rest => fetchStepRecords(file, blocks, rest, MAX_HYDRATION_BATCH_BYTES));
+    });
   }
 
   async getEntityAsync(expressId: number): Promise<UnboundedEntitySummary | null> {
     const uid = expressId >>> 0;
     const cached = this.getCached(uid);
     if (cached) return cached.entity;
-    const rec = await this.fetchStepRecord(uid);
-    if (!rec) return null;
-    return decodeEntitySummary(rec, this.schemaVersion);
+    return readAcrossReplay(this, async () => {
+      const rec = await readSingleRecord(this.file, this.blocks, uid);
+      return rec ? decodeEntitySummary(rec, this.schemaVersion) : null;
+    });
   }
 
   /** The caller gets the error as well: it has no answer. */
@@ -316,8 +315,11 @@ export class UnboundedDataStore implements IfcDataStore {
   }
 
   /** Hydrate one entity + occurrence/type-inherited property & quantity sets into the bounded LRU. */
-  async hydrateEntityAsync(expressId: number): Promise<HydratedEntry | null> {
-    const uid = expressId >>> 0;
+  hydrateEntityAsync(expressId: number): Promise<HydratedEntry | null> {
+    return readAcrossReplay(this, () => this.hydrateCurrent(expressId >>> 0));
+  }
+
+  private async hydrateCurrent(uid: number): Promise<HydratedEntry | null> {
     const existing = this.hydrated.get(uid);
     if (existing) {
       this.hydrated.delete(uid);
@@ -325,29 +327,30 @@ export class UnboundedDataStore implements IfcDataStore {
       return existing;
     }
     if (this.activeOversized?.uid === uid) return this.activeOversized.entry;
-    const gen = this.hydrationGeneration;
-    const flightKey = `${gen}:${uid}`;
-    const pending = this.inFlight.get(flightKey);
+    const pending = this.inFlight.get(uid);
     if (pending) return pending;
-
-    const work = this.runHydration(uid, gen).finally(() => {
-      this.inFlight.delete(flightKey);
+    const { signal } = this.hydration;
+    const work = this.runHydration(uid, signal).catch((error: unknown) => {
+      if (signal.aborted && error === signal.reason) return null;
+      if (!signal.aborted && error instanceof UnreadRecordError) this.unread.add(uid);
+      throw error;
+    }).finally(() => {
+      if (!signal.aborted) this.inFlight.delete(uid);
     });
-    this.inFlight.set(flightKey, work);
+    this.inFlight.set(uid, work);
     return work;
   }
 
-  private async runHydration(uid: number, gen: number): Promise<HydratedEntry | null> {
-    const rec = await this.fetchStepRecord(uid).catch((error: unknown) => {
-      if (error instanceof UnreadRecordError && this.hydrationGeneration === gen) this.unread.add(uid);
-      throw error;
-    });
-    if (!rec) return null;
+  private async runHydration(uid: number, signal: AbortSignal): Promise<HydratedEntry | null> {
+    const { file, blocks } = this;
+    const rec = await readSingleRecord(file, blocks, uid, signal);
+    if (!rec || signal.aborted) return null;
     const entity = decodeEntitySummary(rec, this.schemaVersion);
 
     const { psetIds, typeIds } = this.indexReady
       ? await this.lookup(this.opfs.lookupEntityRels(uid))
       : { psetIds: [], typeIds: [] };
+    if (signal.aborted) return null;
     // Directly selected IfcTypeObject entities own HasPropertySets on attribute[5] rather than IfcRelDefinesByProperties (#13194).
     const directTypePsetIds = extractDirectTypePropertySetIds(rec, this.schemaVersion);
     const ownPsetIds = directTypePsetIds.length > 0 ? Array.from(new Set([...psetIds, ...directTypePsetIds])) : psetIds;
@@ -355,17 +358,16 @@ export class UnboundedDataStore implements IfcDataStore {
     const { propertySets, quantitySets, setsTruncated, predefinedSetsOmitted } = await hydrateEntitySets(
       ownPsetIds,
       typeIds,
-      (ids, maxBytes) => this.fetchStepRecordsBatchBudgeted(ids, maxBytes),
+      // Only the outer hydration retries after replay (#14979).
+      (ids, maxBytes) => fetchStepRecords(file, blocks, ids, maxBytes, signal),
     );
-
+    if (signal.aborted) return null;
     const approxBytes = estimateHydratedEntryBytes(entity, propertySets, quantitySets);
     const entry: HydratedEntry = {
       entity, propertySets, quantitySets, approxBytes,
       ...(setsTruncated ? { setsTruncated } : {}),
       ...(predefinedSetsOmitted ? { predefinedSetsOmitted } : {}),
     };
-
-    if (this.hydrationGeneration !== gen) return entry;
 
     if (approxBytes > MAX_HYDRATED_BYTES) {
       // Preserve an already-pinned selected oversized entity if a different background entity finishes oversized.

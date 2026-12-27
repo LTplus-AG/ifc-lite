@@ -9,7 +9,7 @@
  * to `IfcGeographicElement` / `IfcSite` in one model
  * (`resolveTerrainSelection`). While the dialog is open, every change of that
  * selection runs the real producer over the model as edited
- * (`editedModelBytes`, the same bytes the CSV export reads) as a preflight:
+ * (`editedModelBytesAsync`, the same bytes the CSV export reads) as a preflight:
  * the dialog offers Export only when the producer accepted the selection, and
  * otherwise shows the producer's own refusal reason. Export then downloads
  * the preflight's document; it does not run the producer a second time.
@@ -106,8 +106,9 @@ export function LandXmlTerrainExportDialog({
     void (async () => {
       let outcome: TerrainPreflight;
       try {
-        const { editedModelBytes } = await import('@/lib/export/edited-model-bytes');
-        const bytes = editedModelBytes(selection.store, getMutationView(selection.modelId));
+        const { editedModelBytesAsync } = await import('@/lib/export/edited-model-bytes');
+        const bytes = await editedModelBytesAsync(selection.store, getMutationView(selection.modelId));
+        if (cancelled) return;
         outcome = await runLandXmlTerrainExport(bytes, selection.productIds, createProcessor);
       } catch (error) {
         console.error('LandXML terrain preflight failed:', error);
@@ -135,8 +136,8 @@ export function LandXmlTerrainExportDialog({
       return { success: false, message: t('landXmlTerrainExport.noSelectionDescription') };
     }
     try {
-      const { editedModelBytes } = await import('@/lib/export/edited-model-bytes');
-      const bytes = editedModelBytes(ready.selection.store, getMutationView(ready.selection.modelId));
+      const { editedModelBytesAsync } = await import('@/lib/export/edited-model-bytes');
+      const bytes = await editedModelBytesAsync(ready.selection.store, getMutationView(ready.selection.modelId));
       const outcome = await runLandXmlTerrainExport(bytes, ready.selection.productIds, createProcessor, {
         linearUnit,
         decimals: Number(decimals),

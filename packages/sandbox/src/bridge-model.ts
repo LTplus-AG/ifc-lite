@@ -40,6 +40,21 @@ export function buildModelNamespace(): NamespaceSchema {
         returns: 'value',
       },
       {
+        name: 'units',
+        doc: 'Get the project length, area and volume units (symbol and SI scale, or unresolved) for a model, defaulting to the active model.',
+        args: ['dump'],
+        paramNames: ['modelId'],
+        tsParamTypes: ['string | undefined'],
+        tsReturn: 'BimSdk.ProjectUnitsData | null',
+        call: (sdk, [modelId]) => {
+          if (modelId !== undefined && (typeof modelId !== 'string' || modelId.length === 0)) {
+            throw new Error('modelId must be a non-empty string when provided');
+          }
+          return sdk.model.units(modelId);
+        },
+        returns: 'value',
+      },
+      {
         name: 'bounds',
         doc: 'Get an element’s world-space axis-aligned bounds in IFC Z-up metres, or null when unavailable.',
         args: ['dump'],

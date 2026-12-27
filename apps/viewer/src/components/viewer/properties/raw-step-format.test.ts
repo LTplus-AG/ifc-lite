@@ -5,7 +5,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import type { IfcAttributeValue } from '@ifc-lite/mutations';
+import { stepString } from '@ifc-lite/data';
+import { addWallToStore, resolveSpatialAnchor } from '@ifc-lite/create';
+import { MutablePropertyView, StoreEditor, type IfcAttributeValue } from '@ifc-lite/mutations';
+import { IfcParser } from '@ifc-lite/parser';
 
 import {
   extractRawStepTokens,
@@ -170,6 +173,46 @@ describe('serializeStepToken', () => {
   it('serializes an empty array as ()', () => {
     assert.strictEqual(serializeStepToken([]), '()');
   });
+
+  it('quotes { literal } strings rather than rendering [object Object] (#14568)', () => {
+    assert.strictEqual(serializeStepToken(stepString('#12')), "'#12'");
+    assert.strictEqual(serializeStepToken(stepString('.A.')), "'.A.'");
+    assert.strictEqual(serializeStepToken(stepString('*')), "'*'");
+    assert.strictEqual(serializeStepToken(stepString('$')), "'$'");
+    assert.strictEqual(serializeStepToken(stepString("C:\\O'Brien")), "'C:\\\\O''Brien'");
+  });
+
+  it('renders a created wall named and tagged with STEP-like tokens as quoted strings (#14568)', async () => {
+    const step = [
+      'ISO-10303-21;',
+      "HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('w.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;",
+      'DATA;',
+      "#1=IFCPROJECT('0Project0000000000000a',$,'P',$,$,$,$,(#10),#20);",
+      "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#11,$);",
+      '#11=IFCAXIS2PLACEMENT3D(#12,$,$);',
+      '#12=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#20=IFCUNITASSIGNMENT((#21));',
+      '#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      "#40=IFCLOCALPLACEMENT($,#43);#43=IFCAXIS2PLACEMENT3D(#12,$,$);",
+      "#41=IFCBUILDINGSTOREY('0Storey000000000000041',$,'L0',$,$,#40,$,$,.ELEMENT.,0.);",
+      "#45=IFCRELAGGREGATES('0RelProject00000000045',$,$,$,#1,(#41));",
+      'ENDSEC;END-ISO-10303-21;',
+    ].join('\n');
+    const bytes = bytesOf(step);
+    const store = await new IfcParser().parseColumnar(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    const view = new MutablePropertyView(store.properties, 'm');
+    const editor = new StoreEditor(store, view);
+    const wall = addWallToStore(editor, resolveSpatialAnchor(store, 41, view), {
+      Start: [0, 0, 0], End: [3, 0, 0], Height: 2.8, Thickness: 0.2,
+      Name: '#12', Description: '$', ObjectType: '*', Tag: '.A.',
+    });
+    const tokens = (view.getNewEntity(wall.wallId)!.attributes as IfcAttributeValue[]).map(serializeStepToken);
+    assert.strictEqual(tokens[2], "'#12'");
+    assert.strictEqual(tokens[3], "'$'");
+    assert.strictEqual(tokens[4], "'*'");
+    assert.strictEqual(tokens[7], "'.A.'");
+    assert.ok(!tokens.some((t) => t.includes('[object Object]')));
+  });
 });
 
 describe('isInlineEditableToken', () => {
@@ -288,6 +331,24 @@ describe('parseRawStepInput', () => {
 
   it('falls back to treating an unrecognised token as a plain string', () => {
     assert.deepStrictEqual(parseRawStepInput('hello'), { value: 'hello' });
+  });
+
+  it('preserves quoted STEP-like text as { literal } while bare tokens stay refs/enums/null (#14568)', () => {
+    assert.deepStrictEqual(parseRawStepInput("'#12'"), { value: stepString('#12') });
+    assert.deepStrictEqual(parseRawStepInput("'.A.'"), { value: stepString('.A.') });
+    assert.deepStrictEqual(parseRawStepInput("'*'"), { value: stepString('*') });
+    assert.deepStrictEqual(parseRawStepInput("'$'"), { value: stepString('$') });
+    assert.deepStrictEqual(parseRawStepInput("' #12 '"), { value: stepString(' #12 ') });
+    assert.deepStrictEqual(parseRawStepInput('#12'), { value: '#12' });
+    assert.deepStrictEqual(parseRawStepInput('.A.'), { value: '.A.' });
+    assert.deepStrictEqual(parseRawStepInput('$'), { value: null });
+    for (const token of [stepString('#12'), stepString('.A.'), stepString('*'), stepString('$')]) {
+      const rendered = serializeStepToken(token);
+      const parsed = parseRawStepInput(rendered);
+      assert.ok('value' in parsed);
+      assert.deepStrictEqual(parsed.value, token);
+      assert.strictEqual(serializeStepToken(parsed.value), rendered);
+    }
   });
 
   it('treats a bare single quote as a literal apostrophe, not an empty quoted string', () => {

@@ -5,7 +5,8 @@
 import { resolve as t } from '@/i18n/registry';
 import { captureFederationIdentity, federationIsCurrent } from '@/lib/federation/federation-identity';
 import { ShapesMovedError } from '@/lib/geometry-backing/shapes-moved';
-import { ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedModelChangesSettled } from '@/lib/geometry-backing/stored-model-residency';
 import { useViewerStore, type ViewerState } from '@/store';
 import { nextFrameOrTimeout } from '@/utils/frameWait';
 
@@ -89,9 +90,12 @@ const readableModels = (models: ViewerState['models'], only?: string) =>
  * A ModelShapesUnreadableError stands, whatever else changed, while the model it names is still there.
  */
 export async function atOneStoreyHeight<T>(
-  signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>, modelId?: string, since: ViewerState = useViewerStore.getState(),
+  signal: AbortSignal, read: (signal: AbortSignal) => Promise<T>, modelId?: string, since?: ViewerState,
 ): Promise<T> {
-  const { mutationVersion, modelPlacement: { revision }, models } = since;
+  // A turn or shift that waits for a reopened model's shapes comes first: during the run it would end it (#14787).
+  const settling = storedModelChangesSettled(modelId === undefined ? undefined : new Set([modelId]), signal);
+  try { if (settling) (await settling)(); } catch (error) { throw error instanceof ModelShapesChangedError ? new ClashRunInterruptedError('modelsChanged') : error; }
+  const { mutationVersion, modelPlacement: { revision }, models } = since ?? useViewerStore.getState();
   const readable = readableModels(models, modelId);
   // A grown id range counts as replaced: instances left out before are the model's own now.
   const replaced = (now: ViewerState) => now.models !== models && (!federationIsCurrent(readable, now.models)

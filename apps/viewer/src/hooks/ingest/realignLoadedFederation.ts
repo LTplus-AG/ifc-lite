@@ -15,6 +15,7 @@ import { liftStoreToScene } from '@/components/viewer/lift-arrivals';
 import { withModelRotationsUnbaked } from '@/components/viewer/useModelRotationSync';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { findReferenceSpatialModel } from './federationAlign.js';
+import { bringInStoredModelsToRealign } from './federationStoredModels.js';
 import { realignFederationModels } from './federationRealign.js';
 import { publishPointCloudAlignment, realignFederatedPointClouds } from './pointCloudFederationLifecycle.js';
 import { realignPointCloudsToAnchor } from './pointCloudAlignmentRealign.js';
@@ -24,6 +25,8 @@ import { chooseAlignedReference, ownPlacement, reportNotRealigned } from './real
 let latestRequest = 0;
 /** The request that has published nothing yet, or 0. */
 let openRequest = 0;
+/** Ends the wait of the request that reads shapes of a reopened model (#14787). */
+let openRead: AbortController | undefined;
 /** How many requests have published. */
 let published = 0;
 /** Models that finished loading beside another reference while a request was open. */
@@ -71,7 +74,15 @@ async function runRealignment(requiredAnchorId?: string, outcome = { aligned: fa
   }
 }
 
-async function realign(requiredAnchorId: string | undefined): Promise<boolean> {
+function realign(requiredAnchorId: string | undefined): Promise<boolean> {
+  const former = openRead;
+  openRead = undefined;
+  const latest = attempt(requiredAnchorId); // runs up to its own read
+  former?.abort(); // only now: a read both of them need goes on
+  return latest;
+}
+
+async function attempt(requiredAnchorId: string | undefined): Promise<boolean> {
   const request = ++latestRequest;
   const state = useViewerStore.getState();
   if (state.models.size === 0) { toast.info(translate('notices.federation.noModels')); return false; }
@@ -94,6 +105,21 @@ async function realign(requiredAnchorId: string | undefined): Promise<boolean> {
     const now = useViewerStore.getState();
     return now.models.has(anchorModelId) ? findReferenceSpatialModel(now)?.modelId === anchorModelId : now.anchorModelIdOverride === pin;
   };
+  const wait = new AbortController();
+  const reading = bringInStoredModelsToRealign(anchorModelId, wait.signal, () => isLatest() && stillChosen()); // no meshes to align until they are read (#14787)
+  if (reading) {
+    openRequest = request;
+    openRead = wait;
+    const unwatch = useViewerStore.subscribe((now, before) => {
+      if ((now.anchorModelIdOverride !== before.anchorModelIdOverride || now.models !== before.models) && !stillChosen()) wait.abort();
+    });
+    const read = await reading.finally(() => { unwatch(); if (openRead === wait) openRead = undefined; if (openRequest === request) openRequest = 0; });
+    if (!isLatest()) return false;
+    if (read === 'read' && stillChosen()) return realign(requiredAnchorId); // on the models as they are now
+    if (read !== 'refused') reportNotRealigned(true);
+    else if (useViewerStore.getState().anchorModelIdOverride === pin) chooseAlignedReference(); // the user knows why
+    return false;
+  }
   openRequest = request;
   state.closeReposition();
   // Keep rotations outside preAlignment; useModelRotationSync reapplies headings once.

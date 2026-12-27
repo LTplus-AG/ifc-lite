@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Database } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -100,7 +101,7 @@ export function RegistrySource({ expanded, navigationDisabled, onToggle, onBusyC
     signal.throwIfAborted();
     checkAnswer();
     const modelId = crypto.randomUUID();
-    await loadFile(new File([received.bytes], sanitizeModelFilename(received.filename), { type: 'application/x-step' }), { kind: 'primary', modelId }, {
+    await loadFile(downloadedModelFile(received.bytes, sanitizeModelFilename(received.filename), 'application/x-step'), { kind: 'primary', modelId }, {
       beforePrimaryReset: checkAnswer,
       onPrimaryReset: () => { replaced = true; },
       // The models that were open can be back and edited again, so Retry starts with the question.

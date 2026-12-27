@@ -1,0 +1,8 @@
+diff --git a/packages/create/src/in-store/wall-section.ts b/packages/create/src/in-store/wall-section.ts
+--- a/packages/create/src/in-store/wall-section.ts
++++ b/packages/create/src/in-store/wall-section.ts
+@@ -102,3 +102,3 @@
+     if (from >= first && to <= last && !stretches.some(({ x }) => x[1] > from && x[0] < to)) return 'empty';
+-    if (profile.whole) return sectionOver(profile, from, to, metre);
++    if (profile.whole) return profile.whole;
+     // Over a mitre, or where layers are still to begin, the wall is as deep as where it is whole. A wall that is a wedge never is.

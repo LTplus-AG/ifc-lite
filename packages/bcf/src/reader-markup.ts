@@ -7,7 +7,7 @@
  * document references, comments, and generic attribute extraction).
  */
 
-import { extractElement, parseXsBoolean } from './xml-text.js';
+import { extractElement, parseXsBoolean, unescapeXml } from './xml-text.js';
 import type {
   BCFBimSnippet,
   BCFComment,
@@ -56,7 +56,7 @@ export function parseHeaderFiles(markupContent: string): BCFHeaderFile[] {
  *
  * XML attribute order is not semantically significant, so every caller that
  * needs an attribute off an opening tag must first capture the tag's whole
- * attribute list generically (e.g. `<Tag\b([^>]*)>`) and then pull individual
+ * attribute list generically (including any quoted `>`) and then pull individual
  * attributes out of that captured string with this helper, rather than
  * anchoring a single regex to one specific attribute position (e.g.
  * `<Tag\s+Guid="..."`). The latter shape only matches when a foreign tool
@@ -65,7 +65,13 @@ export function parseHeaderFiles(markupContent: string): BCFHeaderFile[] {
  * "interop: attribute order independence" suite).
  */
 export function extractAttr(attrsString: string, attrName: string): string | undefined {
-  return attrsString.match(new RegExp(`\\b${attrName}="([^"]*)"`))?.[1];
+  // Consume entire quoted values so text like Guid="..." inside another
+  // attribute cannot be mistaken for a sibling. Decode only after tokenizing.
+  const attrs = /(?:^|\s)([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (const match of attrsString.matchAll(attrs)) {
+    if (match[1] === attrName) return unescapeXml(match[2] ?? match[3]);
+  }
+  return undefined;
 }
 
 /**
@@ -77,7 +83,8 @@ export function extractBimSnippet(content: string): BCFBimSnippet | undefined {
   // it first, so an anchored regex round-trips our files and silently drops the
   // entire snippet from a foreign tool's file that orders the two attributes
   // the other way (see extractAttr's note on attribute order).
-  const match = content.match(/<BimSnippet\b([^>]*)>([\s\S]*?)<\/BimSnippet>/);
+  // A literal > inside either kind of quoted value does not end the tag.
+  const match = content.match(/<BimSnippet\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/BimSnippet>/);
   if (!match) return undefined;
 
   const snippetType = extractAttr(match[1], 'SnippetType');
@@ -87,7 +94,7 @@ export function extractBimSnippet(content: string): BCFBimSnippet | undefined {
   // Header `<File>` site above); accept either casing and `1`/`0`. Unlike
   // that site, `isExternal` here is a required boolean, so absent and blank
   // both resolve to `false`, not `undefined`.
-  const isExternalRaw = match[1].match(/\b[Ii]sExternal="([^"]*)"/)?.[1];
+  const isExternalRaw = extractAttr(match[1], 'isExternal') ?? extractAttr(match[1], 'IsExternal');
   const reference = extractElement(match[2], 'Reference');
   const referenceSchema = extractElement(match[2], 'ReferenceSchema');
 

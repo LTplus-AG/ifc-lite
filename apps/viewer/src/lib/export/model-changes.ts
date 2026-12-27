@@ -170,6 +170,17 @@ function resolveScheduleTarget(state: ChangesExportState, candidates: string[]):
 }
 
 /**
+ * Single-file STEP must append generated tasks to the same model as Export
+ * modified IFC (#14804). Resolve only for this export. An edited schedule
+ * replaces records, so never infer a new owner for it in a federation.
+ */
+export function singleStepScheduleSource(state: ChangesExportState): string | null {
+  if (state.scheduleSourceModelId !== null || state.models.size <= 1
+    || state.scheduleIsEdited || !state.scheduleData?.tasks.length) return state.scheduleSourceModelId;
+  return resolveScheduleTarget(state, candidateModelIds(state));
+}
+
+/**
  * Collect every loaded model with pending, exportable changes plus the resolved
  * schedule target. Pure over {@link ChangesExportState}.
  */

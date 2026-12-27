@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { IfcParser } from './ifc-parser.js';
 import { resolveEffectiveEntityRecord } from './effective-entity-record.js';
+import { effectiveMetadataRecord, type MetadataReadView } from './effective-metadata-record.js';
 
 describe('resolveEffectiveEntityRecord (#5009 review)', () => {
   const wall = {
@@ -91,5 +93,125 @@ describe('resolveEffectiveEntityRecord (#5009 review)', () => {
         expect(res.attributes, `${String(schema)}:${definedType}`).toEqual(wall.attributes);
       }
     }
+  });
+});
+
+describe('resolveEffectiveEntityRecord predefinedType parity (#14891, #14993)', () => {
+  const slab = {
+    type: 'IfcSlab',
+    attributes: ['0000000000000000000001', null, 'Slab', null, null, '#40', '#41', null, '.FLOOR.'],
+  };
+
+  it('applies a known PredefinedType on same-class and cross-class retypes', () => {
+    const sameClass = resolveEffectiveEntityRecord(slab, {
+      retype: 'IfcSlab', predefinedType: 'ROOF', named: [], positional: [],
+    }, 'IFC4');
+    expect(sameClass.type).toBe('IfcSlab');
+    expect(sameClass.attributes[8]).toBe('.ROOF.');
+
+    const dotted = resolveEffectiveEntityRecord(slab, {
+      retype: 'IfcSlab', predefinedType: '.roof.', named: [], positional: [],
+    }, 'IFC4');
+    expect(dotted.attributes[8]).toBe('.ROOF.');
+
+    const crossClass = resolveEffectiveEntityRecord(slab, {
+      retype: 'IfcRoof', predefinedType: 'FLAT_ROOF', named: [], positional: [],
+    }, 'IFC4');
+    expect(crossClass.type).toBe('IfcRoof');
+    expect(crossClass.attributes[8]).toBe('.FLAT_ROOF.');
+  });
+
+  it('clears an out-of-domain carried PredefinedType when no predefinedType override is given', () => {
+    const slabToRoof = resolveEffectiveEntityRecord(slab, {
+      retype: 'IfcRoof', predefinedType: null, named: [], positional: [],
+    }, 'IFC4');
+    expect(slabToRoof.type).toBe('IfcRoof');
+    expect(slabToRoof.attributes[8]).toBeNull();
+
+    const wallToSlab = resolveEffectiveEntityRecord(
+      { type: 'IfcWall', attributes: ['0000000000000000000002', null, 'Wall', null, null, '#40', '#41', null, '.SOLIDWALL.'] },
+      { retype: 'IfcSlab', named: [], positional: [] },
+      'IFC4',
+    );
+    expect(wallToSlab.type).toBe('IfcSlab');
+    expect(wallToSlab.attributes[8]).toBeNull();
+  });
+
+  it('falls back an unknown PredefinedType to .USERDEFINED. plus ObjectType or ElementType', () => {
+    const customSlab = resolveEffectiveEntityRecord(slab, {
+      retype: 'IfcSlab', predefinedType: 'GreenDeck', named: [], positional: [],
+    }, 'IFC4');
+    expect(customSlab.attributes[4]).toBe('GreenDeck');
+    expect(customSlab.attributes[8]).toBe('.USERDEFINED.');
+
+    const tokenLike = resolveEffectiveEntityRecord(slab, {
+      retype: 'IfcSlab', predefinedType: '#12', named: [], positional: [],
+    }, 'IFC4');
+    expect(tokenLike.attributes[4]).toBe('#12');
+    expect(tokenLike.attributes[8]).toBe('.USERDEFINED.');
+
+    const slabType = {
+      type: 'IfcSlabType',
+      attributes: ['0000000000000000000003', null, 'Type', null, null, null, null, null, null, '.FLOOR.'],
+    };
+    const customType = resolveEffectiveEntityRecord(slabType, {
+      retype: 'IfcSlabType', predefinedType: 'CustomDeckType', named: [], positional: [],
+    }, 'IFC4');
+    expect(customType.attributes[8]).toBe('CustomDeckType');
+    expect(customType.attributes[9]).toBe('.USERDEFINED.');
+  });
+
+  it('applies retype before named edits and positional edits, and leaves IFC2X3 classes without PredefinedType unchanged', () => {
+    const overridden = resolveEffectiveEntityRecord(slab, {
+      retype: 'IfcSlab',
+      predefinedType: 'Custom',
+      named: [['ObjectType', 'NamedWins'], ['PredefinedType', '.LANDING.']],
+      positional: [[8, '.BASESLAB.']],
+    }, 'IFC4');
+    expect(overridden.attributes[4]).toBe('NamedWins');
+    expect(overridden.attributes[8]).toBe('.BASESLAB.');
+
+    const ifc2x3Wall = {
+      type: 'IfcWall',
+      attributes: ['0000000000000000000004', null, 'W', null, null, '#40', '#41', null],
+    };
+    const retyped2x3 = resolveEffectiveEntityRecord(ifc2x3Wall, {
+      retype: 'IfcWall', predefinedType: 'SOLIDWALL', named: [], positional: [],
+    }, 'IFC2X3');
+    expect(retyped2x3.attributes).toHaveLength(8);
+
+    const unknownSource = resolveEffectiveEntityRecord(
+      { type: 'IfcUnknownVendorSlab', attributes: ['0000000000000000000005', null, 'U', null, null, null, null, null, '.FLOOR.'] },
+      { retype: 'IfcSlab', predefinedType: 'ROOF', named: [], positional: [] },
+      'IFC4',
+    );
+    expect(unknownSource.attributes[8]).toBe('.FLOOR.');
+  });
+
+  it('forwards predefinedType through effectiveMetadataRecord for both getEntityTypeMutation and getTypeMutations', async () => {
+    const step = `ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#10=IFCSLAB('0000000000000000000010',$,'S',$,$,$,$,$,.FLOOR.);\nENDSEC;\nEND-ISO-10303-21;\n`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const baseView = (revision: number): MetadataReadView => ({
+      isDeleted: () => false,
+      getNewEntities: () => [],
+      getNewEntity: () => null,
+      getPositionalMutationsForEntity: () => null,
+      getAttributeMutationsForEntity: () => [],
+      getMutationRevision: () => revision,
+    });
+
+    const viaPoint: MetadataReadView = {
+      ...baseView(1),
+      getEntityTypeMutation: id => id === 10 ? { newType: 'IfcSlab', predefinedType: 'ROOF' } : null,
+    };
+    expect(effectiveMetadataRecord(store, 10, viaPoint)?.attributes[8]).toBe('.ROOF.');
+
+    const viaMap: MetadataReadView = {
+      ...baseView(2),
+      getTypeMutations: () => new Map([[10, { newType: 'IfcRoof', predefinedType: null }]]),
+    };
+    const roofRecord = effectiveMetadataRecord(store, 10, viaMap);
+    expect(roofRecord?.type).toBe('IfcRoof');
+    expect(roofRecord?.attributes[8]).toBeNull();
   });
 });

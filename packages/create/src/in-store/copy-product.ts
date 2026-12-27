@@ -119,7 +119,7 @@ export interface CopyContext {
 }
 
 export function createCopyContext(store: IfcDataStore, editor: StoreEditor, options: { guidRandom?: RandomSource } = {}): CopyContext {
-  const read = createStyleEntityReader(store, editor);
+  const read = createStyleEntityReader(store, editor, 'copy');
   const view = editor.getMutationView();
   const links = (relType: string) => {
     const out = new Map<number, HostedLink[]>();
@@ -182,7 +182,7 @@ export function copyRefusal(ctx: CopyContext, sourceId: number): string | null {
  */
 export function copyProductInStore(ctx: CopyContext, sourceId: number, transform: CopyTransform = {}, options: { Name?: string; shape?: CopyShape } = {}): CopyProductResult {
   return ctx.editor.runAtomic((draft) => {
-    const inner: CopyContext = { ...ctx, editor: draft, read: createStyleEntityReader(ctx.store, draft) };
+    const inner: CopyContext = { ...ctx, editor: draft, read: createStyleEntityReader(ctx.store, draft, 'copy') };
     const attachments = readCopyAttachments(inner, carriedParts(inner, sourceId));
     const result = copyProductGraph(inner, sourceId, transform, options);
     return withUnattachedTops([result], rebindCopiedAttachments(inner, attachments, [result]).unattached)[0];

@@ -147,6 +147,12 @@ export const workflowRefusalsFr = {
   'workflowRefusal.bcf.storageRefused': '{node} : l’intention d’écriture n’a pas pu être enregistrée dans le stockage du navigateur ; rien n’a été envoyé.',
   'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node} : résultat inconnu — le serveur a peut-être déjà créé ce sujet ({detail}). L’opération est enregistrée dans « {dialog} » ; vérifiez d’abord le serveur à cet endroit avant de relancer ce nœud.',
   'workflowRefusal.bcf.outcomeUnknown.createComment': '{node} : résultat inconnu — le serveur a peut-être déjà ajouté ce commentaire ({detail}). L’opération est enregistrée dans « {dialog} » ; vérifiez d’abord le serveur à cet endroit avant de relancer ce nœud.',
+  'workflowRefusal.bcf.missingTitle': '{node} : Saisissez un titre pour le sujet.',
+  'workflowRefusal.bcf.missingRowTitle': '{node} : Saisissez un titre à la ligne {row}.',
+  'workflowRefusal.bcf.required': '{node} : Renseignez le paramètre {field}.',
+  'workflowRefusal.bcf.invalidBaseUrl': '{node} : Saisissez une URL valide pour baseUrl.',
+  'workflowRefusal.bcf.responseLimit': '{node} : La réponse a dépassé {limit} octets. Augmentez maxBytes ou demandez moins de sujets.',
+  'workflowRefusal.bcf.networkDenied': '{node} : La politique réseau a bloqué la requête ou la réponse. Vérifiez HTTPS et l’autorisation network.fetch pour cet hôte.',
   'workflowRefusal.bcf.partialBatch': {
     one: 'bcf.createTopic : échec après la création de {count} sujet [{guids}] : {reason}',
     many: 'bcf.createTopic : échec après la création de {count} sujets [{guids}] : {reason}',

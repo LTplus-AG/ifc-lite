@@ -407,6 +407,33 @@ describe('runRuleSet — compare (#5138, plan §4.7)', () => {
     assert.match(row!.requirementResults[0].actualValue ?? '', /10.*12/);
   });
 
+  it.each([
+    { start: '2025-02-29', end: '2025-03-01', valid: false },
+    { start: '2025-05-01', end: '2025-04-31T00:00Z', valid: false },
+    { start: '2024-02-29T00:15:00+02:00', end: '2024-02-28T22:15:00Z', valid: true },
+  ])('compare.date checks calendar days before offsets: $start vs $end', async ({ start, end, valid }) => {
+    const store = await parse(`
+#800= IFCWALL('0Wall0000000000000000800',$,'Wall',$,$,#40,$,'tag',$);
+#810= IFCPROPERTYSINGLEVALUE('Start',$,IFCLABEL('${start}'),$);
+#811= IFCPROPERTYSINGLEVALUE('End',$,IFCLABEL('${end}'),$);
+#812= IFCPROPERTYSET('0Pset000000000000000812',$,'Pset_Dates',$,(#810,#811));
+#813= IFCRELDEFINESBYPROPERTIES('0Rel0000000000000813A',$,$,$,(#800),#812);
+`);
+    const rule: InformationRule = {
+      id: 'r1', name: 'same instant',
+      applicability: { groups: [{ rules: [Rule.ifcType(['IfcWall'])], combinator: 'AND' }], authoredAs: 'chips' },
+      requirement: {
+        kind: 'compare', op: 'eq', valueType: 'date',
+        left: { kind: 'property', setName: 'Pset_Dates', propertyName: 'Start' },
+        right: { kind: 'property', setName: 'Pset_Dates', propertyName: 'End' },
+      },
+    };
+    const report = await run({ m1: store }, { version: 1, name: 'test', rules: [rule] });
+    const [row] = report.specificationResults[0].entityResults;
+    assert.equal(row.passed, valid);
+    assert.equal(row.requirementResults[0].failureReason, valid ? undefined : 'notDate');
+  });
+
   it('compare.date.notDate: a non-ISO date fails notDate; a valid ISO pair passes', async () => {
     const body = `
 #800= IFCWALL('0Wall0000000000000000800',$,'Wall Bad Date',$,$,#40,$,'tag',$);

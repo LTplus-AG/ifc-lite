@@ -49,6 +49,16 @@ it("writes to a shared model in its file's units, derives omitted volume from le
   }
 });
 
+it('derives square feet without replacing explicit cubic yards in a shared model (#14995)', () => {
+  const cubicYard = { symbol: 'yd³', siScale: 0.764554857984 };
+  const store = rebuilt(new Uint8Array(0), new Map([['LENGTHUNIT', foot], ['VOLUMEUNIT', cubicYard]]));
+  expect(projectMeasureScales(store)).toEqual({
+    areaUnitScale: 0.09290304,
+    volumeUnitScale: cubicYard.siScale,
+    planeAngleUnitScale: 1,
+  });
+});
+
 it('refuses to write measures to a shared model whose units are not known at all (#14923)', () => {
   for (const source of [new Uint8Array(1), new Uint8Array(0)]) {
     expect(() => projectMeasureScales(rebuilt(source, new Map()))).toThrow(/units are not known/);

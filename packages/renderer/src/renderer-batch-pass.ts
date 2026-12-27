@@ -7,7 +7,7 @@
  * and draw issuance extracted from `Renderer.renderFrame` (`renderer-layer-frame.ts`).
  */
 
-import { canFilterOnGpu, batchEntities, type BatchVisibilityCache } from './batch-visibility.js';
+import { canFilterOnGpu, batchEntities, type BatchVisibilityCache, type PartlyVisibleBatch } from './batch-visibility.js';
 import type { Camera } from './camera.js';
 import { packClipBox } from './clip-box.js';
 import { projectedAabbRadiusPx, type CullCameraState } from './contribution-cull.js';
@@ -27,7 +27,7 @@ import {
 } from './mesh-rte-uniforms.js';
 import { stageMeshUniforms } from './mesh-uniform-arena.js';
 import type { OpaqueDrawMode } from './opaque-draw-variants.js';
-import { shouldRouteBatchTransparent, type RGBAOverrideMap } from './overlay-routing.js';
+import { OPAQUE_ALPHA_CUTOFF, PromotionCache, shouldRouteBatchTransparent, type RGBAOverrideMap } from './overlay-routing.js';
 import { PartialBatchRequests, type PartialBatchRequest } from './partial-batch-requests.js';
 import type { RenderPipeline } from './pipeline.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
@@ -178,22 +178,28 @@ export function classifyFrameBatches(input: ClassifyFrameBatchesInput): Classify
   let contributionCulled = 0;
   let notResident = 0;
 
+  const promotions = PromotionCache.forFrame(input.xray, input.colorOverrides);
   const partialRequests = new PartialBatchRequests(
     input.colorOverrides,
     input.xray,
     (b) => input.scene.canPartitionBatch(b),
     input.xray.fades,
+    promotions,
   );
-  const route = (b: BatchedMesh, part: AlphaBatchLike | null): void => {
+  const route = (b: BatchedMesh, part: PartlyVisibleBatch | null): void => {
     if (part) filtered.set(b, part);
     const drawn = part ?? b;
-    (shouldRouteBatchTransparent(input.alphaForBatch(drawn, b.color[3]), batchEntities(drawn), input.colorOverrides, input.xray.fades)
+    const alpha = input.alphaForBatch(drawn, b.color[3]);
+    const ids = batchEntities(drawn);
+    // A restored batch or stand-in may have different ids from the split candidate.
+    const known = alpha < OPAQUE_ALPHA_CUTOFF ? promotions?.get(part?.visibleIds ?? ids, drawn.entryRevision) : undefined;
+    (shouldRouteBatchTransparent(alpha, ids, input.colorOverrides, input.xray.fades, known)
       ? transparentBatches
       : opaqueBatches).push(b);
   };
 
   /** `at`: how many sub-batches are drawn before the layers. */
-  const layered: { whole: BatchedMesh; part: AlphaBatchLike | null; layers: readonly EntityLayer[]; at: number }[] = [];
+  const layered: { whole: BatchedMesh; part: PartlyVisibleBatch | null; layers: readonly EntityLayer[]; at: number }[] = [];
   for (const batch of input.loopBatches) {
     if (batch.bounds) {
       if (!isRteAabbVisible(input.frustum, batch.bounds, input.rteCullCamera)) { frustumCulled++; continue; }
@@ -212,7 +218,7 @@ export function classifyFrameBatches(input: ClassifyFrameBatchesInput): Classify
     if (vis === 'none') continue;
     const part = vis === 'all' ? null : vis;
     const alpha = input.alphaForBatch(part ?? batch, batch.color[3]);
-    const nativelyTransparent = alpha < 0.99;
+    const nativelyTransparent = alpha < OPAQUE_ALPHA_CUTOFF;
 
     // Split before residency check: subsets never read the parent batch's own GPU buffers (#9136).
     const split = pushSplit(partialRequests, input.scene, batch, nativelyTransparent, part?.visibleIds ?? null);

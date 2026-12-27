@@ -5,7 +5,7 @@
 /** Draws the relief from straight above into a texture of heights, so water can mirror the hills round it. */
 import { Color, DoubleSide, HalfFloatType, Mesh, NearestFilter, LinearFilter, type Object3D, OrthographicCamera, RedFormat, Scene, ShaderMaterial, type Texture, type WebGLRenderer, WebGLRenderTarget } from 'three';
 import { yieldForPaint } from '@ifc-lite/data/yield';
-import { build } from '../../building.js';
+import { build, type Turn } from '../../building.js';
 
 export interface Heights {
   texture: Texture;
@@ -20,7 +20,7 @@ let painter: ShaderMaterial | null = null;
  * One piece of land is drawn at a time and the page goes on in between: its first draw also takes a mesh to the graphics card.
  * After `signal` nothing more is drawn; the renderer may be gone by then.
  */
-export async function drawHeights(renderer: WebGLRenderer, root: Object3D, land: readonly Mesh[], reach: number, size: number, signal: AbortSignal): Promise<Heights> {
+export async function drawHeights(renderer: WebGLRenderer, root: Object3D, land: readonly Mesh[], reach: number, size: number, signal: AbortSignal, turn: Turn = { rank: () => 0, signal }): Promise<Heights> {
   signal.throwIfAborted();
   const material = painter ??= new ShaderMaterial({
     name: 'heights',
@@ -46,7 +46,7 @@ export async function drawHeights(renderer: WebGLRenderer, root: Object3D, land:
     scene.add(copy);
   }
   try {
-    await build(renderer, scene, camera, target);
+    await build(renderer, scene, camera, target, turn);
     signal.throwIfAborted();
     const pieces = [...scene.children];
     for (const [i, piece] of pieces.entries()) {

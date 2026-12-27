@@ -693,6 +693,12 @@ const edited = new StepExporter(dataStore, mutationView)
   .export({ schema: 'IFC4', applyMutations: true });
 ```
 
+`exportAsync(options)` yields while writing large files. It captures the edits
+after the initial preparing and entities progress callbacks. For an upload that
+must match the edits at the instant of confirmation, use
+`exportSnapshotAsync(options)`. It takes one snapshot before its first pause
+and writes in batches without progress callbacks.
+
 For quick scripts there is also `exportToStep(dataStore, options?)`, which
 returns the STEP text as a string (defaults `schema` to the source model's own
 schema, so a round-trip preserves it; pass `schema` explicitly to convert.
@@ -777,6 +783,22 @@ with a unit that was not written: the line can name only the first few, and has
 an entry for each of them. A line that is neither here nor in
 `stats.changedValues` is about the whole file, or about records counted
 together.
+
+#### Warnings in another language
+
+The lines in `stats.warnings` are English. `stats.warningDetails` says which
+warning a line is, so that an application can write it in its own language. Each
+entry has the line as `message`, a `code`, and the values in it as `params`, such as
+`{ code: 'georefMapUnit', params: { unit: 'YARD' } }`. `editsLeftOut` means that the
+georeferencing edits were not written, for the reason in `code`. In a merged export,
+`model` is the name in front of the line. A line of several sentences has the first
+as `code` and `params`, and the others in `also`, each with its own `code` and `params`.
+So far only warnings about georeferencing and map units have an entry, and in a merged
+export the notes about the schema and the georeferencing of a model that was converted to
+the first model's length unit. The warnings that merged models have different units,
+whether a model was kept as its own project or a unit such as that of mass was not
+converted, have none. Neither have the reasons why `normalizeMapGeometry` left a model as
+it is. Show the English line for the others.
 
 #### Save with source bytes preserved
 
@@ -1266,12 +1288,38 @@ const restored = exportIfcxToStep(result.content);
 await saveFile('restored.ifc', restored.content);
 ```
 
+By default `onlyTreeEntities` is `true`, so IFC5 export writes elements and
+spatial tree entities only; type objects (`IfcTypeObject` subtypes) and their
+own `HasPropertySets` property and quantity sets are omitted unless
+`onlyTreeEntities: false` is set (edited or explicitly isolated types are
+reported in `result.stats.leftOutElements`).
+
+Each federated parse or overlay addition captures its enabled layers before
+reporting progress. An overlay added from a progress callback belongs to the
+new result. The earlier result keeps its own tables and layer order. With all
+layers off, the viewer can still export newly created elements to JSON and
+IFCX. CSV, energy and anonymized IFC exports require a STEP source.
+Enabling a layer in an IFCX model cannot supply those records.
+
+A store built with `parseFederatedIfcx` and `buildIfcxDataStore` keeps the
+composed layers, so export writes the strongest layer's
+root values, including a null that clears one. A Name the session clears is
+written as an empty string, so a reader does not take the old name from the
+tree, and a later export of that file keeps the empty Name. An empty legacy
+`bsi::ifc::name` stays empty on that later export, even beside a flat `Name`.
+A flat root value
+that is not text, such as a numeric `Tag` or `Name`, stays a property even
+when a legacy `bsi::ifc::name` string is also present. An empty
+`Description`, `ObjectType`, `Tag`, or `LongName` already in the file stays
+written. In a STEP file, `''` means empty text and `$` means no value.
+
 By default the file has the properties and quantities the official IFC5 schema
 has a name for. `onlyKnownProperties: false` also writes the others, with their
 set, type and unit. What IFCX cannot state is left out and named in the result,
 as described below. Lengths, areas, temperatures and other measures from a STEP file
-are written in SI units, since IFCX has no project units: 3000 mm become 3 m, and
-20 °C become 293.15 K. In a file with several projects, the properties and
+are written in SI units because IFCX has no project units. This includes measures
+on types, even when the STEP header names IFC5. For example, 3000 mm become 3 m
+and 20 °C become 293.15 K. In a file with several projects, the properties and
 quantities of an element are converted with the units of the project it belongs
 to, and units changed in the session count too. A unit that is not known is never
 taken for SI: the value is left out and named. Lists and ranges are converted
@@ -1469,6 +1517,43 @@ occlude the default render. Repeated mapped geometry (façade panels, MEP fittin
 authored once as a referenced `class Mesh` prototype under `/World/Prototypes` and each occurrence
 references it with a per-occurrence transform — a file-size win that keeps every occurrence a
 distinct, queryable prim.
+
+## USDZ Export (Phone Viewing)
+
+Export a model as an uncompressed, 64-byte-aligned **USDZ** (`.usdz`) package ready for
+phone viewing: Y-up (`upAxis = "Y"`), mobile AR length units (`metersPerUnit = 0.01` in
+centimetres by default, or `1` in metres), origin centering for georeferenced models, and
+embedded PNG/JPEG surface textures (`UsdUVTexture` + `UsdPrimvarReader_float2` with OpenUSD
+bottom-left UV coordinates). Untextured IFC models reuse the Rust OpenUSD stage directly
+(preserving the spatial hierarchy and instancing prototypes); textured `.ifc`/`.ifczip`
+models export through the textured mesh pipeline, embedding decoded
+`IfcBlobTexture`/`IfcPixelTexture` images as PNG and sibling `IfcImageTexture` assets
+verbatim without spatial instancing.
+
+```bash
+# Phone-ready USDZ (Y-up, centimetres, uncompressed 64-byte-aligned archive)
+ifc-lite export model.ifc --format usdz --out model.usdz
+ifc-lite export model.ifczip --format usdz --units meters --out model-m.usdz
+```
+
+```typescript
+import { exportUsdzFromIfc, readUsdzArchive } from '@ifc-lite/export';
+
+const usdz = await exportUsdzFromIfc(bytes, {
+  units: 'centimeters', // 'centimeters' (0.01) | 'meters' (1)
+  upAxis: 'Y',          // 'Y' | 'Z'
+  centerAtOrigin: true,
+});
+await saveFile('model.usdz', usdz.bytes);
+
+// Verify archive alignment and referenced texture assets
+const { report } = readUsdzArchive(usdz.bytes);
+console.log(report.valid, report.upAxis, report.metersPerUnit);
+```
+
+Also available via the SDK (`bim.export.usdz(options)`), MCP (`export_usdz`), and the viewer's
+USD export dialog (`USDA` / `USDZ` selector). A missing texture image stops the export with an error
+that names the file. Put the IFC file and its images into one `.ifczip` to include them.
 
 ## LandXML (terrain) Export
 

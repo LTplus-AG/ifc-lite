@@ -104,7 +104,7 @@ impl ExactState {
                 // intersection, or bailed on a grazing/coplanar cutter.
                 let csg_unchanged = kept.is_none();
                 if let Some(csg_result) = kept {
-                    if cut_retains_triangles(tri_before, &csg_result) {
+                    if cut_retains_triangles(self.triangles_before(result), &csg_result) {
                         *result = csg_result;
                         self.host_mutated = true;
                         csg_succeeded = true;

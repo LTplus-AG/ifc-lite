@@ -30,7 +30,7 @@ import {
 } from '@ifc-lite/create';
 import type { ViewerState } from '../index.js';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { modelEditTarget, recordModellingEdit, type ModellingStore } from './mutation-modelling-records.js';
 
@@ -90,8 +90,7 @@ export function addHostedFillIn(
   const hierarchy = target?.dataStore.spatialHierarchy;
   const storeyId = hierarchy?.elementToStorey.get(hostExpressId);
   if (spec.kind !== 'opening' && hierarchy && storeyId !== undefined) {
-    const name = target?.view.getNewEntity(expressId)?.attributes?.[2];
-    registerAuthoredElement(hierarchy, storeyId, expressId, FILL_TYPE[spec.kind], typeof name === 'string' ? name : '');
+    registerAuthoredElement(hierarchy, storeyId, expressId, FILL_TYPE[spec.kind], authoredElementName(target?.view.getNewEntity(expressId)));
   }
 
   if (options.batchId === undefined) {

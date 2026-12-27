@@ -139,4 +139,23 @@ export const workflowRefusalsIt = {
   'workflowRefusal.review.digest-mismatch': 'L’approvazione riguarda un’altra proposta.',
   'workflowRefusal.review.not-owner': 'Un’altra scheda o un’altra esecuzione sta usando questa proposta, oppure è passato troppo tempo.',
   'workflowRefusal.review.conflict': 'La proposta continuava a cambiare durante il salvataggio.',
+  // Why a Flow BCF write was refused or left with an unknown outcome (#14777)
+  'workflowRefusal.bcf.journalCredential': 'Pubblicazione BCF rifiutata: i metadati generati del registro contengono credenziali.',
+  'workflowRefusal.bcf.noSafeEntryId': 'Pubblicazione BCF rifiutata: nessun identificatore di registro privo di credenziali disponibile.',
+  'workflowRefusal.bcf.invalidIntent': 'Pubblicazione BCF rifiutata: richiesta non valida; le credenziali non devono entrare nella memoria persistente.',
+  'workflowRefusal.bcf.unresolved': '{node}: una scrittura precedente identica verso {host} ha un esito sconosciuto. Aprire «{dialog}» e controllare il server prima di eseguire di nuovo questo nodo.',
+  'workflowRefusal.bcf.storageRefused': '{node}: non è stato possibile salvare la richiesta di scrittura nella memoria del browser, quindi non è stato inviato nulla.',
+  'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node}: esito sconosciuto — il server potrebbe aver già creato questo topic ({detail}). L’operazione è registrata in «{dialog}»; controllare lì sul server prima di eseguire di nuovo questo nodo.',
+  'workflowRefusal.bcf.outcomeUnknown.createComment': '{node}: esito sconosciuto — il server potrebbe aver già aggiunto questo commento ({detail}). L’operazione è registrata in «{dialog}»; controllare lì sul server prima di eseguire di nuovo questo nodo.',
+  'workflowRefusal.bcf.missingTitle': '{node}: Inserisci un titolo per il tema.',
+  'workflowRefusal.bcf.missingRowTitle': '{node}: Inserisci un titolo nella riga {row}.',
+  'workflowRefusal.bcf.required': '{node}: Compila il parametro {field}.',
+  'workflowRefusal.bcf.invalidBaseUrl': '{node}: Inserisci un URL valido per baseUrl.',
+  'workflowRefusal.bcf.responseLimit': '{node}: La risposta ha superato {limit} byte. Aumenta maxBytes o richiedi meno temi.',
+  'workflowRefusal.bcf.networkDenied': '{node}: I criteri di rete hanno bloccato la richiesta o la risposta. Verifica HTTPS e il permesso network.fetch per l’host.',
+  'workflowRefusal.bcf.partialBatch': {
+    one: 'bcf.createTopic: non riuscito dopo aver creato {count} topic [{guids}]: {reason}',
+    many: 'bcf.createTopic: non riuscito dopo aver creato {count} topic [{guids}]: {reason}',
+    other: 'bcf.createTopic: non riuscito dopo aver creato {count} topic [{guids}]: {reason}',
+  },
 } as const;

@@ -242,6 +242,7 @@ export const pack04De = {
   'bcfDrafts.entry.discard': 'Serverversion behalten',
   'bcfDrafts.entry.check': 'Server prüfen',
   'bcfDrafts.entry.connectFirst': 'Zum Prüfen mit {server} über das Konto verbinden, das dies veröffentlicht hat.',
+  'bcfDrafts.entry.connectFirstNoHost': 'Zum Prüfen mit dem BCF-Server über das Konto verbinden, das dies veröffentlicht hat.',
   'bcfDrafts.entry.sendAgain': 'Erneut senden (keine Spur gefunden)',
   'bcfDrafts.entry.releaseFlow': 'Erneute Ausführung des Flow-Knotens erlauben',
   'bcfDrafts.entry.thisIsOurs': 'Dies ist unser Schreibvorgang',

@@ -44,9 +44,17 @@ export function normaliseOsm(text:string) {
   // Flatten one level only. A courtyard with islands needs polygon nesting
   // that the flat ring format cannot represent without changing the footprint.
   let memberBudget = 300_000;
-  function rings(member: NonNullable<Element['members']>[number]) {
+  function rings(member: NonNullable<Element['members']>[number], group: boolean) {
     if (--memberBudget < 0) throw new Error('Oversized OSM relation');
     if (member.type === 'way') return [member];
+    // A type=building group lists separate features, not rings. Rust links its
+    // outline and part relations by reference and ignores every other role.
+    if (group && member.type === 'relation') {
+      const child = relations.get(member.ref);
+      const linked = ['outline', 'part'].includes(member.role);
+      return !linked || (child && building(child) && child.tags?.type === 'multipolygon')
+        ? [{ type: member.type, ref: member.ref, role: member.role }] : [];
+    }
     if (member.type !== 'relation' || !['', 'outer', 'inner'].includes(member.role)) return [];
     const child = relations.get(member.ref);
     if (!child?.members?.length || child.tags?.type !== 'multipolygon' ||
@@ -66,7 +74,8 @@ export function normaliseOsm(text:string) {
     }
     if (el.type === 'way') elements.push({...el,geometry:geometry(el)});
     if (el.type === 'relation') {
-      const members = el.members?.flatMap(rings).map(m=>{
+      const members = el.members?.flatMap(m => rings(m, el.tags?.type === 'building')).map(m=>{
+        if (m.type === 'relation') return m;
         const way = ways.get(m.ref);
         // Rust resolves references and compares vertical spans before consuming
         // an outer. Keep the tagged way for its dimensions and any separate storey.

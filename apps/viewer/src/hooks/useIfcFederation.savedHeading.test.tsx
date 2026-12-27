@@ -9,12 +9,13 @@
  */
 
 import '@/test/setup-dom.js';
+import '@/test/placement-locks.js';
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, it } from 'node:test';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useModelPlacementPersistence } from '@/components/viewer/useModelPlacementPersistence';
-import { useModelRotationSync } from '@/components/viewer/useModelRotationSync';
+import { subscribeModelRotationSync } from '@/components/viewer/useModelRotationSync';
 import { PlacementFiles } from '@/components/viewer/reposition/PlacementFiles';
 import { makePlacementManifest, parsePlacementManifest, type PlacementManifest, type PlacementManifestEntry } from '@/lib/model-placement/manifest';
 import { placementFrameKey } from '@/lib/model-placement/persistence';
@@ -86,8 +87,8 @@ const loadFile: Parameters<typeof useIfcFederation>[0] = async (_file, target, o
   options?.onModelRegistered?.();
   await beforeConverged?.();
 };
-/** The hooks in the order the app has them (`useModelAssetsSync`): saving hears of a change before turning does. */
-function Probe() { useModelPlacementPersistence(); useModelRotationSync(); federation = useIfcFederation(loadFile); return null; }
+/** As the app has it (`useModelAssetsSync`). */
+function Probe() { useModelPlacementPersistence(subscribeModelRotationSync); federation = useIfcFederation(loadFile); return null; }
 
 const react = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }, kept = react.IS_REACT_ACT_ENVIRONMENT;
 beforeEach(() => { localStorage.clear(); beforeConverged = undefined; mapped = undefined; meshless = false; shift = 0; });
@@ -899,7 +900,8 @@ it('#14889 nothing is written over records that cannot be read, and the user is 
   state().setModelPositionLocked('far', true);
   await wait();
   assert.equal(localStorage.getItem(key()), damaged);
-  assert.ok(getToasts().some(({ message }) => message === translate('notices.placement.notSaved')));
+  assert.ok(getToasts().some(({ message, action }) => action && message ===
+    translate('notices.placement.affected', { count: 1 }) + ' ' + translate('notices.placement.partial')));
 });
 
 for (const [name, id, end, hashLater] of [
@@ -969,7 +971,8 @@ for (const [name, damage] of [['of another version', (text: string) => text.repl
     await open('house', 'far');
     assert.equal(key(), place);
     assert.deepEqual([corners(), heading().angle, localStorage.getItem(place)], [PLAIN, 0, damaged]);
-    assert.ok(getToasts().some(({ message }) => message === translate('notices.placement.notRestored')));
+    const reason = name === 'no JSON' ? 'notices.placement.damaged' : 'notices.placement.newer';
+    assert.ok(getToasts().some(({ message, action }) => action && message.includes(translate(reason))));
   });
 }
 

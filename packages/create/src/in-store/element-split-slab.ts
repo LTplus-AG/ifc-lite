@@ -9,7 +9,7 @@ import { addRoofToStore } from './roof.js';
 import { addPlateToStore } from './plate.js';
 import { addSpaceToStore } from './space.js';
 import { reassignHostedOpeningsInStore } from './hosted-placement-edit.js';
-import { splitAnchor } from './element-split-placement.js';
+import { preserveSplitParentPlacement, readSplitPlacement, splitAnchor } from './element-split-placement.js';
 import { toNativeLength, type SpatialAnchor } from './anchor.js';
 import { computeSlabSplitGeometry } from './edit/slab-edit.js';
 import { keepsFirstPiece } from './edit/split-guid.js';
@@ -17,6 +17,7 @@ import type { Point2D } from './edit/polygon-clip.js';
 import { pointInPolygon, polygonArea } from './polygon-2d.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { setSpaceAreasInStore } from './edit/space-areas.js';
+import { withSplitProductAttributes } from './split-identity.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
 import { planSlabOpeningCarry } from './edit/slab-opening-carry.js';
 import type { SlabSplitChain } from './edit/split-target.js';
@@ -48,7 +49,7 @@ export function emitClippedProfile(editor: StoreEditor, outline: readonly Point2
 }
 
 function buildPiece(editor: StoreEditor, anchor: SpatialAnchor, env: SplitEnvironment, type: string, outline: Point2D[], thickness: number, originZ: number, hanging: boolean): { expressId: number; element: OrdinaryInStoreElement } {
-  const base = { Profile: 'polygon' as const, Position: [0, 0, originZ] as [number, number, number], OuterCurve: outline, Name: env.name, GlobalId: env.newGlobalId };
+  const base = { Profile: 'polygon' as const, Position: [0, 0, originZ] as [number, number, number], OuterCurve: outline, ...env.identity, GlobalId: env.newGlobalId };
   const params = { ...base, Thickness: thickness };
   switch (type) {
     case 'IfcSlab': {
@@ -58,13 +59,14 @@ function buildPiece(editor: StoreEditor, anchor: SpatialAnchor, env: SplitEnviro
     case 'IfcRoof': return { expressId: addRoofToStore(editor, anchor, params).roofId, element: { kind: 'roof', params } };
     case 'IfcPlate': return { expressId: addPlateToStore(editor, anchor, params).plateId, element: { kind: 'plate', params } };
     default: {
-      const params = { ...base, Height: thickness };
+      const params = { ...base, Height: thickness, ...(env.external ? { PredefinedType: 'EXTERNAL' } : {}) };
       return { expressId: addSpaceToStore(editor, anchor, params).spaceId, element: { kind: 'space', params } };
     }
   }
 }
 
 export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: SlabSplitChain, cutA: Point2D, cutB: Point2D): ElementSplitResult {
+  const parent = readSplitPlacement(env, expressId).parent;
   const ownership = editOwnershipRefusal(env.dataStore, env.view, [chain.extrudedSolidId], new Set([expressId]));
   if (ownership) throw new Error(ownership);
   const geo = computeSlabSplitGeometry(chain, cutA, cutB);
@@ -79,7 +81,9 @@ export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: 
   const moves = planSlabOpeningCarry(env, expressId, chain, cut, cutA, cutB, originZ);
   const { editor, dataStore, view } = env;
   const anchor = splitAnchor(env);
-  const added = buildPiece(editor, anchor, env, chain.elementType, cut, geo.thickness, originZ, hanging);
+  const added = withSplitProductAttributes(editor, env.source, patched =>
+    buildPiece(patched, anchor, env, chain.elementType, cut, geo.thickness, originZ, hanging));
+  preserveSplitParentPlacement(env, added.expressId, parent);
   const origin = chain.placementOrigin;
   const emitted = emitClippedProfile(editor, kept, origin, originZ - origin[2], env.lengthUnitScale, hanging);
   editor.setPositionalAttribute(chain.extrudedSolidId, 0, `#${emitted.profile}`);

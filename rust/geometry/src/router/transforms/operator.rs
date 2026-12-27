@@ -6,6 +6,7 @@
 //! `IfcMappedItem` MappingTarget operator, parsed into a 4x4.
 
 use crate::axis_projection::{operator_axis_is_replaced, operator_xz_axes};
+use crate::placement::note_axis_substitution;
 use crate::kernel::{rational, Sign};
 use crate::math::tol;
 use crate::{Point3, Result, Vector3};
@@ -59,10 +60,7 @@ pub(crate) fn parse_transformation_operator(
     // Zero and negative pass through: zero collapses the item, and a negative
     // scale is a reflection that real exporters do write (Scale = -1), which the
     // 3D matrix represents exactly.
-    let scale = match entity.real_at(slot::IfcCartesianTransformationOperator::SCALE) {
-        Some(v) if v.is_finite() => v,
-        _ => 1.0,
-    };
+    let scale = finite_scale(entity, slot::IfcCartesianTransformationOperator::SCALE, 1.0);
     let is_non_uniform = matches!(
         entity.ifc_type,
         IfcType::IfcCartesianTransformationOperator2DnonUniform
@@ -72,10 +70,10 @@ pub(crate) fn parse_transformation_operator(
     // 3DnonUniform: Scale2 at attr 5, Scale3 at attr 6.
     let (scale_y, scale_z) = match (is_non_uniform, is_2d) {
         (false, _) => (scale, scale),
-        (true, true) => (finite_scale(entity.real_at(slot::IfcCartesianTransformationOperator2DnonUniform::SCALE2), scale), scale),
+        (true, true) => (finite_scale(entity, slot::IfcCartesianTransformationOperator2DnonUniform::SCALE2, scale), scale),
         (true, false) => (
-            finite_scale(entity.real_at(slot::IfcCartesianTransformationOperator3DnonUniform::SCALE2), scale),
-            finite_scale(entity.real_at(slot::IfcCartesianTransformationOperator3DnonUniform::SCALE3), scale),
+            finite_scale(entity, slot::IfcCartesianTransformationOperator3DnonUniform::SCALE2, scale),
+            finite_scale(entity, slot::IfcCartesianTransformationOperator3DnonUniform::SCALE3, scale),
         ),
     };
 
@@ -119,6 +117,9 @@ pub(crate) fn parse_transformation_operator(
     // Axis3 falls back to +Z; a zero-or-parallel Axis1 keeps the valid Z and
     // takes a deterministic perpendicular X (mirrors build_axis2_matrix). Only
     // the truly degenerate operator reorients, and it always stays finite.
+    if operator_axis_is_replaced(bounded_direction(z_ratios), x_axis_raw) {
+        note_axis_substitution();
+    }
     let [x_axis, z_axis] = operator_xz_axes(bounded_direction(z_ratios), x_axis_raw);
     // Y = Z × X (IfcSecondProjAxis' result whenever Axis2 agrees with the
     // right-handed frame). A supplied Axis2 that DISAGREES — the
@@ -195,7 +196,12 @@ fn second_axis(
             uncertain += term.abs();
         }
     }
-    let mirror = along < -(uncertain + tol::COARSE_DIRECTION_MIN_LEN * largest);
+    let undecided = uncertain + tol::COARSE_DIRECTION_MIN_LEN * largest;
+    let mirror = along < -undecided;
+    if along <= undecided && !mirror {
+        // Axis2 names neither side, so `cross_y` stands in for it.
+        note_axis_substitution();
+    }
     if !mirror || !is_mirror_of(xz_ratios, ratios, along) {
         return *cross_y;
     }
@@ -296,13 +302,17 @@ fn pow2(k: i32) -> f64 {
     f64::from_bits(((1023 + k) as u64) << 52)
 }
 
-/// A per-axis scale attribute, falling back to `default` when absent or non-finite.
-#[inline]
-fn finite_scale(value: Option<f64>, default: f64) -> f64 {
-    match value {
-        Some(v) if v.is_finite() => v,
-        _ => default,
+/// A scale attribute, falling back to `default` when absent or non-finite. One
+/// that is there but does not read is counted: the file gives another size
+/// (#14799).
+fn finite_scale(entity: &DecodedEntity, scale: slot::Slot<slot::kind::Real>, default: f64) -> f64 {
+    if let Some(value) = entity.real_at(scale).filter(|v| v.is_finite()) {
+        return value;
     }
+    if !matches!(entity.attr(scale), None | Some(AttributeValue::Null | AttributeValue::Derived)) {
+        note_axis_substitution();
+    }
+    default
 }
 
 #[cfg(test)]

@@ -26,5 +26,6 @@ export async function produceNativeCityJson(engine: CityJsonEngine, model: StepE
     blob: new Blob([result.text], { type: sequence ? 'application/x-ndjson' : 'application/json' }),
     filename: cityJsonFilename(model.name, sequence),
     warnings: [...source.warnings, ...result.warnings],
+    shownWarnings: [...source.shownWarnings, ...result.warnings],
   };
 }

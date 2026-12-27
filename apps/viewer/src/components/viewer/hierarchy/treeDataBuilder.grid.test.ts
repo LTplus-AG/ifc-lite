@@ -67,6 +67,15 @@ test('#14108 an axis deleted this session leaves the tree', async () => {
   assert.deepEqual(names, ['A', '1', '2']);
 });
 
+test('#14108 an AxisTag authored as a literal reads as its text', async () => {
+  const store = await parseGrid();
+  const view = new MutablePropertyView(null, 'legacy');
+  view.setPositionalAttribute(AXES[0], 0, { literal: 'A' });
+  view.setPositionalAttribute(AXES[1], 0, { literal: 'B2' });
+  const names = classTree(store, EXPANDED, view).filter((r) => r.depth === 2).map((r) => r.name);
+  assert.deepEqual(names, ['A', 'B2', '1', '2']);
+});
+
 test('#14108 hiding a grid by its own id hides the axis lines it owns', async () => {
   const store = await parseGrid();
   const entry = { store, modelId: 'legacy', idOffset: 0, translation: [0, 0, 0] as [number, number, number] };

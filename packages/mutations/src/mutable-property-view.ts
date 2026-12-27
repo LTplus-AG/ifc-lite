@@ -26,7 +26,7 @@ import { attributeKey, generateMutationId, type IfcAttributeValue, type Property
 import { EffectiveDetaches, predefinedNames, withPredefined, type ListedSets, type PredefinedSetLookup } from './effective-detaches.js';
 import { changesForEntity, editedIds, writeGroupsWithoutDetaches } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
-import { applyMutationsBatch } from './apply-mutations.js';
+import { applyMutationsBatch, recordRestoredCreation } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, readPropertiesForEntity,
@@ -55,6 +55,8 @@ export class MutablePropertyView extends MutableOverlayState {
   private onDemandExtractor: PropertyExtractor | null = null; /** The same one, if it reads by name. */ private namedExtractor: NamedPropertyExtractor | null = null;
   private quantityExtractor: QuantityExtractor | null = null;
   private quantityBaseRevisions: ((view: MutablePropertyView) => Iterable<QuantityBaseRevision>) | null = null;
+  /** Bind external reader settings to an async export's private copy before its first read. */
+  onExportSnapshot?: (snapshot: MutablePropertyView) => void;
   private attributeExtractor: AttributeExtractor | null = null;
   private predefinedSetNames: PredefinedSetLookup | undefined;
   private readonly detaches = new EffectiveDetaches();
@@ -93,6 +95,7 @@ export class MutablePropertyView extends MutableOverlayState {
     snapshot.onDemandExtractor = this.onDemandExtractor; snapshot.namedExtractor = this.namedExtractor;
     snapshot.quantityExtractor = this.quantityExtractor;
     snapshot.quantityBaseRevisions = this.quantityBaseRevisions;
+    snapshot.onExportSnapshot = this.onExportSnapshot;
     snapshot.attributeExtractor = this.attributeExtractor;
     snapshot.predefinedSetNames = this.predefinedSetNames;
     snapshot.restoreOverlayState(state, this);
@@ -339,7 +342,7 @@ export class MutablePropertyView extends MutableOverlayState {
         (mutation, qsetName, quantName, retainHistory) => draft.replayQuantityDeletion(mutation, qsetName, quantName, retainHistory),
         // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
         (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
-      );
+        mutation => recordRestoredCreation(draft.mutationHistory, mutation, draft.newEntities.peek(mutation.entityId), draft.modelId));
     });
   }
   exportMutations(): string {

@@ -127,7 +127,8 @@ pub use parser::{
 pub use project_locator::{find_project_id, find_project_ids};
 pub use project_units::{
     measure::{measure_unit, MeasureUnit},
-    resolve_unit_by_ref, ProjectUnits, ResolvedUnit, UnitScales,
+    project_unit_declaration, resolve_unit_by_ref, resolve_unit_wire, ProjectUnits, ResolvedUnit,
+    UnitScales, UnitWire,
 };
 pub use schema_family::SchemaFamily;
 pub use schema_gen::{AttributeValue, DecodedEntity, GeometryCategory, IfcSchema, ProfileCategory};

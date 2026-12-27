@@ -7,7 +7,6 @@ import { readRelatedLists,readStairDimensions,liveEntityConforms,replaceElementI
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { readSplitPlacement } from '../../../../../packages/create/src/in-store/element-split-placement';
 import { effectiveStoreyId } from '@/lib/effective-storey';
-import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
 import { ensureStoreyPlacement } from '@/store/slices/storeyPlacement';
 import type { ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { nativeLengthUnitAvailable } from './model-authoring-read-target';
@@ -35,7 +34,7 @@ export function readNativeReplacementExpected(store:IfcDataStore,editor:StoreEdi
  if(!store.source.byteLength||!families.some(kind=>liveEntityConforms(store,id,kind,view)))throw new Error('Current native replacement source is unavailable or unsupported');
  const record=effectiveMetadataRecord(store,id,view),storeyId=effectiveStoreyId(store,view,id);
  if(!record||storeyId===undefined||typeof record.attributes[0]!=='string'||!uniqueSplitGuid(store,editor,record.attributes[0]))throw new Error('Current native replacement identity/storey is unavailable or ambiguous');
- const placement=readSplitPlacement({dataStore:store,editor,view,storeyExpressId:storeyId,lengthUnitScale:getModelLengthUnitScale(store),newGlobalId:record.attributes[0],name:String(record.attributes[2]??'')},id);
+ const placement=readSplitPlacement({dataStore:store,editor,view},id);
  const associations=(kind:'IfcRelDefinesByType'|'IfcRelAssociatesMaterial',subject=id)=>{
   const rows=readRelatedLists(store,kind,view).filter(row=>row.relatedIds.includes(subject));
   if(rows.length>256)throw new Error('Native replacement association population exceeds256; no memberships are omitted');
@@ -52,7 +51,7 @@ export function readNativeReplacementExpected(store:IfcDataStore,editor:StoreEdi
  if(stair){
   const flightRecord=effectiveMetadataRecord(store,stair.flightId,view),flightGuid=flightRecord?.attributes[0];
   if(!flightRecord||typeof flightGuid!=='string'||!uniqueSplitGuid(store,editor,flightGuid))throw new Error('The native removed Stair flight identity is unavailable or ambiguous');
-  const flightPlacement=readSplitPlacement({dataStore:store,editor,view,storeyExpressId:storeyId,lengthUnitScale:getModelLengthUnitScale(store),newGlobalId:flightGuid,name:String(flightRecord.attributes[2]??'')},stair.flightId);
+  const flightPlacement=readSplitPlacement({dataStore:store,editor,view},stair.flightId);
   companions.push({expressId:stair.flightId,record:flightRecord,placement:flightPlacement,types:associations('IfcRelDefinesByType',stair.flightId),materials:associations('IfcRelAssociatesMaterial',stair.flightId)});
  }
  const result={record,shape,companions,revision:view.getMutationRevision(),placement,storeyId,types:associations('IfcRelDefinesByType'),materials:associations('IfcRelAssociatesMaterial')};

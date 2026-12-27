@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { assembleStepBytes } from './step-file-assembly.js';
+import { runStepWork } from './step-work.js';
+import { assembleStepByteBatches } from './step-file-assembly.js';
 import { readStepSlots } from './step-argument-parser.js';
 import type { ExportPass } from './step-export-types.js';
 
@@ -21,7 +22,7 @@ export async function normalizeMapGeometry(pass: ExportPass, reserveId: (id: num
   try {
     await processor.init();
     await processor.ensureExtras();
-    const content = assembleStepBytes(pass.buildHeader(0), pass.entities);
+    const content = await runStepWork(assembleStepByteBatches(pass.buildHeader(0), pass.entities));
     plan = readPlan(processor.planMapConversionNormalization(content));
   } finally {
     processor.dispose();

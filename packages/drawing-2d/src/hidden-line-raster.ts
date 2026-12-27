@@ -17,9 +17,9 @@
  * the lines sampled against it agree on frame and sign by construction,
  * for cardinal and custom planes alike.
  *
- * The vertex fetch, the projected-extent walk and the barycentric test are
- * shared with the shaded colour raster via `raster-core.ts`. The per-pixel
- * loop below is NOT shared: this one maps the extent onto `width - 1` (pixel
+ * The vertex fetch and the projected-extent walk are shared with the shaded
+ * colour raster via `raster-core.ts`; the barycentric test is the one there,
+ * written out in the loop. The per-pixel loop below is NOT shared: this one maps the extent onto `width - 1` (pixel
  * CENTRES sit on the bounds edges), which is right for sampling a buffer and
  * wrong for an image whose rectangle must cover the extent exactly, so
  * `color-raster.ts` maps edge-to-edge instead.
@@ -31,8 +31,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds2D, SectionPlaneConfig } from './types.js';
 import { EPSILON } from './math.js';
 import { signedDepth, projectPointForPlane } from './projection-depth.js';
-import type { RasterVertex } from './raster-core.js';
-import { getVertex, barycentricCoords, computeProjectedBounds, MIN_PIXEL_AREA, OPAQUE_ALPHA, pixelArea2 } from './raster-core.js';
+import { getVertex, computeProjectedBounds, MIN_PIXEL_AREA, OPAQUE_ALPHA } from './raster-core.js';
 
 /** Identity of an element across federated models, as one exact double. */
 export function ownerKey(modelIndex: number | undefined, expressId: number): number {
@@ -166,108 +165,182 @@ export function createDepthRaster(b: Bounds2D, size: DepthRasterSizing): DepthRa
 
 /** Rasterize one batch of occluders into `raster`. */
 export function rasterizeOccluders(
-  raster: DepthRaster,
-  meshes: readonly MeshData[],
-  plane: SectionPlaneConfig,
-  occluderDepth: number,
-  depthBias: number,
+  raster: DepthRaster, meshes: readonly MeshData[], plane: SectionPlaneConfig, occluderDepth: number, depthBias: number,
 ): void {
-  for (const mesh of meshes) rasterizeMesh(raster, mesh, plane, occluderDepth, depthBias);
+  let pixels = new Float64Array(0); // one buffer for the whole batch, as large as its largest mesh needs
+  for (const mesh of meshes) {
+    // A translucent mesh (a glazing pane) does not hide what lies behind it:
+    // its own edges are still drawn, but it writes no depth.
+    if (mesh.color[3] < OPAQUE_ALPHA) continue;
+    const { positions, indices } = mesh;
+    // Each vertex is transformed once, not once per triangle corner. A mesh whose indices name only a few vertices of a
+    // large shared array has its corners transformed instead, so the work and the memory never exceed one per corner.
+    const vertexCount = Math.ceil(positions.length / 3);
+    const perVertex = vertexCount <= indices.length;
+    const count = perVertex ? vertexCount : indices.length;
+    if (pixels.length < count * 3) pixels = new Float64Array(count * 3);
+    if (toPixels(raster, mesh, plane, perVertex ? undefined : indices, count, occluderDepth, pixels)) {
+      rasterizeMesh(raster, mesh, pixels, count, perVertex, occluderDepth, depthBias);
+    }
+  }
+}
+
+/**
+ * Pixel x, pixel y and view depth of `count` vertices, or of the vertices `corners` names, into `out`. Returns false, with
+ * only the depths written, when no vertex is in the kept-half window: no triangle of the mesh is drawn then.
+ */
+function toPixels(
+  raster: DepthRaster, mesh: MeshData, plane: SectionPlaneConfig, corners: Uint32Array | undefined, count: number,
+  occluderDepth: number, out: Float64Array,
+): boolean {
+  const { width, height, bounds } = raster;
+  const { positions, origin } = mesh;
+  const minX = bounds.min.x, minY = bounds.min.y;
+  const boundsWidth = bounds.max.x - minX, boundsHeight = bounds.max.y - minY;
+  let reached = false;
+  for (let i = 0; i < count; i++) {
+    const viewDepth = -signedDepth(getVertex(positions, corners ? corners[i] : i, origin), plane);
+    out[i * 3 + 2] = viewDepth;
+    if (viewDepth >= 0 && viewDepth <= occluderDepth) reached = true;
+  }
+  if (!reached) return false;
+  for (let i = 0; i < count; i++) {
+    const uv = projectPointForPlane(getVertex(positions, corners ? corners[i] : i, origin), plane);
+    out[i * 3] = ((uv.x - minX) / boundsWidth) * (width - 1);
+    out[i * 3 + 1] = ((uv.y - minY) / boundsHeight) * (height - 1);
+  }
+  return true;
 }
 
 function rasterizeMesh(
-  raster: DepthRaster,
-  mesh: MeshData,
-  plane: SectionPlaneConfig,
-  occluderDepth: number,
-  depthBias: number,
+  raster: DepthRaster, mesh: MeshData, pixels: Float64Array, count: number, perVertex: boolean, occluderDepth: number, depthBias: number,
 ): void {
-  // A translucent mesh (a glazing pane) does not hide what lies behind it:
-  // its own edges are still drawn, but it writes no depth.
-  if (mesh.color[3] < OPAQUE_ALPHA) return;
-  const { positions, indices, origin } = mesh;
+  const { indices } = mesh;
   const key = ownerKey(mesh.modelIndex, mesh.expressId);
-  const triangleCount = indices.length / 3;
-
   const inWindow = (viewDepth: number) => viewDepth >= 0 && viewDepth <= occluderDepth;
 
-  for (let t = 0; t < triangleCount; t++) {
-    const v0 = getVertex(positions, indices[t * 3], origin);
-    const v1 = getVertex(positions, indices[t * 3 + 1], origin);
-    const v2 = getVertex(positions, indices[t * 3 + 2], origin);
+  for (let corner = 0; corner < indices.length; corner += 3) {
+    const i0 = perVertex ? indices[corner] : corner;
+    const i1 = perVertex ? indices[corner + 1] : corner + 1;
+    const i2 = perVertex ? indices[corner + 2] : corner + 2;
+    // A corner that names no vertex has no position, so its triangle covers nothing. Past `count` the buffer holds an
+    // earlier mesh.
+    if (!(i0 < count && i1 < count && i2 < count)) continue;
 
-    const depth0 = -signedDepth(v0, plane);
-    const depth1 = -signedDepth(v1, plane);
-    const depth2 = -signedDepth(v2, plane);
-
+    const depth0 = pixels[i0 * 3 + 2], depth1 = pixels[i1 * 3 + 2], depth2 = pixels[i2 * 3 + 2];
     // Skip triangles entirely outside the kept-half window.
-    if (!inWindow(depth0) && !inWindow(depth1) && !inWindow(depth2)) {
-      continue;
-    }
-
-    const uv0 = projectPointForPlane(v0, plane);
-    const uv1 = projectPointForPlane(v1, plane);
-    const uv2 = projectPointForPlane(v2, plane);
+    if (!inWindow(depth0) && !inWindow(depth1) && !inWindow(depth2)) continue;
 
     rasterizeTriangle(
       raster,
-      { x: uv0.x, y: uv0.y, depth: depth0 },
-      { x: uv1.x, y: uv1.y, depth: depth1 },
-      { x: uv2.x, y: uv2.y, depth: depth2 },
-      depthBias,
-      key,
+      pixels[i0 * 3], pixels[i0 * 3 + 1], depth0,
+      pixels[i1 * 3], pixels[i1 * 3 + 1], depth1,
+      pixels[i2 * 3], pixels[i2 * 3 + 1], depth2,
+      depthBias, key,
     );
   }
 }
 
+/** Largest pixel offset from a corner for which {@link rasterizeTriangle} narrows its rows. */
+const MAX_NARROWED_SPAN = 2 ** 32;
+/** Pixels each end of a narrowed row is widened by, against rounding in the column. */
+const COLUMN_SLACK = 2 ** -10;
+
+/**
+ * Write one triangle, given in pixel coordinates. The weights are those of `barycentricCoords` (raster-core.ts), operation
+ * for operation, with the terms that do not change along a row or a triangle taken out of the loop.
+ *
+ * Each row scans only the columns that can pass the test; the test itself still decides every scanned pixel. Why no
+ * passing pixel is left out: let x, y be a pixel centre's offset from corner 0, m the largest edge component, S >= |x| + |y|
+ * over the whole box, e = 2^-53 and K = m^3 * S * |invDenom|. In exact arithmetic on the rounded dot products, v and w are
+ * linear in x along a row, and u = 1 - v - w. |dot00|, |dot01|, |dot11| <= 2m^2 and |dot02|, |dot12| <= m * S, so to first order:
+ *  - the tested v and w are each within 20eK of their exact line, and the tested u within e(2 + 56K) of its own;
+ *  - `slope * x + base` as computed below is within 24eK of the line for v and w, and within e(2 + 56K) for u.
+ * A pixel that passes therefore has `slope * x + base >= -e(4 + 112K)`, and `slack` = 1e-14 * (1 + 8K) = e(90 + 720K) is
+ * over six times that. What is left is rounding in the column itself (the division, and moving by x0): with every offset
+ * at most 2^32 (so |x0| < 2^34) that is under 2^-15 pixel, and each end is widened by `COLUMN_SLACK`. Larger, infinite and
+ * NaN offsets scan the full row. A thin triangle has a large K, so its rows are simply narrowed less.
+ */
 function rasterizeTriangle(
   raster: DepthRaster,
-  p0: RasterVertex,
-  p1: RasterVertex,
-  p2: RasterVertex,
-  depthBias: number,
-  key: number,
+  x0: number, y0: number, depth0: number,
+  x1: number, y1: number, depth1: number,
+  x2: number, y2: number, depth2: number,
+  depthBias: number, key: number,
 ): void {
-  const { width, height, bounds } = raster;
-
-  const toPixelX = (x: number) => ((x - bounds.min.x) / (bounds.max.x - bounds.min.x)) * (width - 1);
-  const toPixelY = (y: number) =>
-    ((y - bounds.min.y) / (bounds.max.y - bounds.min.y)) * (height - 1);
-
-  const px0 = { x: toPixelX(p0.x), y: toPixelY(p0.y), depth: p0.depth };
-  const px1 = { x: toPixelX(p1.x), y: toPixelY(p1.y), depth: p1.depth };
-  const px2 = { x: toPixelX(p2.x), y: toPixelY(p2.y), depth: p2.depth };
+  const { width, height, depths } = raster;
+  const v0x = x1 - x0, v0y = y1 - y0, v1x = x2 - x0, v1y = y2 - y0;
 
   // A face seen edge-on has no area in the drawing and covers no pixel. The barycentric test of a zero-area triangle
   // is rounding noise at pixel coordinates in the hundreds, and wrote the depth of one of its corners into pixels along
   // it: the sill and head of a window opening hid the wall's own edge along them.
-  const cross = pixelArea2(px0, px1, px2);
+  const cross = v0x * v1y - v1x * v0y; // `pixelArea2`
   if (!(Math.abs(cross) > MIN_PIXEL_AREA)) return;
-  // The face's depth gradient over the pixel grid: depth = gx * x + gy * y + c.
-  const e1 = px1.depth - px0.depth, e2 = px2.depth - px0.depth;
-  const gx = Math.fround((e1 * (px2.y - px0.y) - e2 * (px1.y - px0.y)) / cross);
-  const gy = Math.fround((e2 * (px1.x - px0.x) - e1 * (px2.x - px0.x)) / cross);
 
-  const minX = Math.max(0, Math.floor(Math.min(px0.x, px1.x, px2.x)));
-  const maxX = Math.min(width - 1, Math.ceil(Math.max(px0.x, px1.x, px2.x)));
-  const minY = Math.max(0, Math.floor(Math.min(px0.y, px1.y, px2.y)));
-  const maxY = Math.min(height - 1, Math.ceil(Math.max(px0.y, px1.y, px2.y)));
+  const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+  const maxX = Math.min(width - 1, Math.ceil(Math.max(x0, x1, x2)));
+  const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+  const maxY = Math.min(height - 1, Math.ceil(Math.max(y0, y1, y2)));
+
+  const dot00 = v0x * v0x + v0y * v0y;
+  const dot01 = v0x * v1x + v0y * v1y;
+  const dot11 = v1x * v1x + v1y * v1y;
+  const denom = dot00 * dot11 - dot01 * dot01;
+  if (Math.abs(denom) < 1e-10) return;
+  const invDenom = 1 / denom;
+
+  // The face's depth gradient over the pixel grid: depth = gx * x + gy * y + c.
+  const e1 = depth1 - depth0, e2 = depth2 - depth0;
+  const gx = Math.fround((e1 * v1y - e2 * v0y) / cross);
+  const gy = Math.fround((e2 * v0x - e1 * v1x) / cross);
+
+  const slopeV = (dot11 * v0x - dot01 * v1x) * invDenom;
+  const slopeW = (dot00 * v1x - dot01 * v0x) * invDenom;
+  const slopeU = -slopeV - slopeW;
+  const span = Math.max(Math.abs(minX + 0.5 - x0), Math.abs(maxX + 0.5 - x0))
+    + Math.max(Math.abs(minY + 0.5 - y0), Math.abs(maxY + 0.5 - y0));
+  const edge = Math.max(Math.abs(v0x), Math.abs(v0y), Math.abs(v1x), Math.abs(v1y));
+  const slack = 1e-14 * (1 + 8 * edge * edge * edge * span * Math.abs(invDenom));
+  const narrow = span <= MAX_NARROWED_SPAN && edge <= MAX_NARROWED_SPAN;
 
   for (let py = minY; py <= maxY; py++) {
-    for (let px = minX; px <= maxX; px++) {
-      const bary = barycentricCoords(px + 0.5, py + 0.5, px0, px1, px2);
+    const y = py + 0.5 - y0;
+    const v0yy = v0y * y, v1yy = v1y * y;
+    let from = minX, to = maxX;
+    if (narrow) {
+      const baseV = (dot11 * v0yy - dot01 * v1yy) * invDenom;
+      const baseW = (dot00 * v1yy - dot01 * v0yy) * invDenom;
+      const baseU = 1 - baseV - baseW;
+      let lo = -Infinity, hi = Infinity;
+      if (slopeV > 0) lo = (-slack - baseV) / slopeV;
+      else if (slopeV < 0) hi = (-slack - baseV) / slopeV;
+      if (slopeW > 0) lo = Math.max(lo, (-slack - baseW) / slopeW);
+      else if (slopeW < 0) hi = Math.min(hi, (-slack - baseW) / slopeW);
+      if (slopeU > 0) lo = Math.max(lo, (-slack - baseU) / slopeU);
+      else if (slopeU < 0) hi = Math.min(hi, (-slack - baseU) / slopeU);
+      from = Math.max(minX, Math.ceil(lo + x0 - 0.5 - COLUMN_SLACK));
+      to = Math.min(maxX, Math.floor(hi + x0 - 0.5 + COLUMN_SLACK));
+    }
+    for (let px = from; px <= to; px++) {
+      const x = px + 0.5 - x0;
+      const dot02 = v0x * x + v0yy;
+      const dot12 = v1x * x + v1yy;
+      const v = (dot11 * dot02 - dot01 * dot12) * invDenom;
+      const w = (dot00 * dot12 - dot01 * dot02) * invDenom;
+      const u = 1 - v - w;
+      if (!(u >= 0 && v >= 0 && w >= 0)) continue;
 
-      if (bary.u >= 0 && bary.v >= 0 && bary.w >= 0) {
-        const depth = bary.u * px0.depth + bary.v * px1.depth + bary.w * px2.depth;
+      const exact = u * depth0 + v * depth1 + w * depth2;
+      // The above-cut portion of a straddling triangle is cut away by the
+      // section and must not occlude anything in the kept half.
+      if (exact < -depthBias) continue;
 
-        // The above-cut portion of a straddling triangle is cut away by the
-        // section and must not occlude anything in the kept half.
-        if (depth < -depthBias) {
-          continue;
-        }
-
-        retainDepth(raster, py * width + px, Math.fround(depth), key, gx, gy);
-      }
+      const depth = Math.fround(exact);
+      const pixel = py * width + px;
+      const first = pixel * DEPTH_SLOTS;
+      // Not nearer than any face held here: `retainDepth` would change nothing. A NaN on either side goes on to it.
+      if (depth >= depths[first + 2] && depth >= depths[first + 3] && depth >= depths[first + 1] && depth >= depths[first]) continue;
+      retainDepth(raster, pixel, depth, key, gx, gy);
     }
   }
 }

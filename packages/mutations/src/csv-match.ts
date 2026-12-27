@@ -104,7 +104,10 @@ function canonicalPropertyKey(value: PropertyValue, type: PropertyValueType): st
     case PropertyValueType.Integer:
       return String(Number(value));
     case PropertyValueType.List:
-      return Array.isArray(value) ? value.map((v) => String(v)).join(';') : String(value);
+      // Preserve member boundaries (including literal semicolons) while comparing
+      // scalar members as text across JSON arrays and semicolon-delimited cells.
+      return JSON.stringify(Array.isArray(value) ? value : [value], (_, member: unknown) =>
+        Array.isArray(member) ? member : String(member));
     default:
       return String(value);
   }

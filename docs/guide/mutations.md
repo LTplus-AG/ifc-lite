@@ -423,6 +423,16 @@ In the IFClite viewer:
 6. **Undo/Redo** — Ctrl+Z / Ctrl+Shift+Z to undo/redo edits
 7. **Export** — Use **Export modified IFC…** or **Changes only (JSON delta)** from Changes. Both open the viewer's existing export flow.
 
+The viewer saves the **Update quantities of edited elements** setting with the
+edits for each asynchronous STEP export. Switching it during a save affects
+the panel and future saves. The file being written keeps the original choice.
+
+Hosts with readers that depend on external settings can use
+`MutablePropertyView.onExportSnapshot`. The asynchronous STEP writer calls
+this hook once with its detached view, before reading the edits. Bind settings
+to that view only. Ordinary inspection copies and atomic drafts do not invoke
+the hook.
+
 ### Reviewed table, bulk and IDS corrections
 
 The Data Connector (CSV import), the Bulk Property Editor and the IDS correction dialog each have **Review as changes** as their primary action. It converts the configured edit into the reviewed change batch described in [Viewer Assistant: reviewed model changes](viewer-assistant.md#reviewed-model-changes): every change names its element by GlobalId, pins its model, and states the value the model holds now (including unsaved edits) as the expected value. Nothing is written until a batch is applied in the review, which happens as one undo step with a receipt. A value edited after the table or selection was read shows as **Value changed** and is never overwritten.
@@ -558,6 +568,8 @@ Decoding a pending edit does not tell you whether export will accept it. For exa
 To use `effectiveSourceRecord`, `effectiveCreatedRecord`, `effectiveReferencers` and `serializeStepValue` without loading geometry or WASM, import them from `@ifc-lite/export/step-records`.
 
 With no edit session, import `sourceReferencers` from `@ifc-lite/export`. Call `const referencing = sourceReferencers(store)` once, then `referencing(id)` for each entity. Each call returns a fresh array of IDs that reference the entity in the original STEP file. Use `effectiveReferencers(store, view)` to include pending edits, creations and deletions.
+
+If you know which class can hold the reference, pass its exact name, for example `sourceReferencers(store, 'IfcRelFillsElement')` or `effectiveReferencers(store, view, 'IfcRelFillsElement')`. The class comparison ignores case and excludes subclasses. It restricts the source scan to IDs with a record of that class. For duplicate IDs all records of the ID still contribute in scan order. The effective reader also checks created and overridden candidates, so check the live class of each result. Omit the class for ownership checks and when a retype could bring a source record into the class.
 
 `serializeStepValue(value, forceReal?)` from `@ifc-lite/export` or `@ifc-lite/export/step-records` writes one STEP token without looking up an attribute's schema. It recognises references, enums, omissions and derived values in strings. Use `stepString` from `@ifc-lite/data` to quote token-like text, or pass `true` for `forceReal` to write whole numbers as REAL literals.
 

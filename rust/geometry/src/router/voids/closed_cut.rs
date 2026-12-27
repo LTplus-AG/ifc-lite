@@ -5,9 +5,11 @@
 //! A second cut for a host that an opening turned by less than 1° left open,
 //! or in which the kernel gave up on an opening.
 //!
-//! Such an opening is cut as its own box (#14569). In a few two-layer walls
-//! that tears the prism cut, for a reason not found yet (#14857). The cut of
-//! the opening as its bounds, which every such opening got before #14569, can
+//! Such an opening is cut as its own box (#14569). The two-layer prism-cut
+//! coplanar tear (#14857) is resolved directly in `prism_cut`, while this
+//! second cut remains as a safety net where sliver cleanup still reopens the
+//! first cut (such as grazing slab faces or the exact route). The cut of the
+//! opening as its bounds, which every such opening got before #14569, can
 //! remove too much or too little, but where it is closed the host stays a
 //! solid. It is made only when the first cut is open once its slivers are
 //! dropped, or when the kernel gave up on part of it: the host is then closed,

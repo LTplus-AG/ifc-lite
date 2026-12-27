@@ -133,6 +133,7 @@ export const bcfDraftsEn = {
   'bcfDrafts.entry.discard': 'Keep the server version',
   'bcfDrafts.entry.check': 'Check server',
   'bcfDrafts.entry.connectFirst': 'Connect to {server} with the account that published this to check it.',
+  'bcfDrafts.entry.connectFirstNoHost': 'Connect to the BCF server with the account that published this to check it.',
   'bcfDrafts.entry.sendAgain': 'Send again (no trace found)',
   'bcfDrafts.entry.releaseFlow': 'Allow the Flow node to run again',
   'bcfDrafts.entry.thisIsOurs': 'This is ours',

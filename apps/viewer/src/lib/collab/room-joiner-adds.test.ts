@@ -1069,7 +1069,7 @@ describe('the records of the file in a room (#14903)', () => {
     assert.equal(guest.getEntitiesByType('IFCRELVOIDSELEMENT').length, 1);
   });
 
-  it('restores a rebuilt door locally when Redo follows stopCollab without another rebuild (#14903)', async () => {
+  it('restores a rebuilt door only locally when the editor becomes a viewer before Redo (#14903)', async () => {
     const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
     const result = state().addHostedFill(room.modelId, room.id(existing), specs[0]);
     assert.ok('expressId' in result, JSON.stringify(result));
@@ -1083,10 +1083,13 @@ describe('the records of the file in a room (#14903)', () => {
     state().undo(room.modelId);
     assert.equal(view.isDeleted(id), true);
     assert.equal(state().removedNewEntities.has(room.modelId + ':' + id), false);
-    state().stopCollab();
+    assert.equal(collab.hasEntity(room.doc, path), false);
+    // Leaving removes the joined model and its history. Losing edit rights keeps both.
+    useViewerStore.setState({ collabRole: 'viewer' });
     state().redo(room.modelId);
     assert.equal(state().mutationViews.get(room.modelId)!.isDeleted(id), false);
     assert.equal(entityForPath(room.store(), path), id);
+    assert.equal(collab.hasEntity(room.doc, path), false);
   });
 
   for (const first of ['door', 'reshape'] as const) {

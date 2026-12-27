@@ -192,24 +192,21 @@ pub fn build_rooms(profiles: &[ExtractedProfile], tol: f64) -> (Vec<Room>, [f64;
         rooms.push(Room::new(room_id, faces));
     }
 
-    // Drop duplicate / strongly-overlapping spaces (Revit often carries an overlapping copy).
-    // Safe: adjacent rooms are air volumes separated by wall thickness → ~0 AABB overlap;
-    // stacked storeys → ~0 Z overlap. Only true duplicates exceed the 50% fraction.
     let (rooms, dropped) = dedupe_colliding(rooms);
     skipped += dropped;
     (rooms, origin, skipped)
 }
 
 /// A room's duplicate signature: floor-polygon XY centroid + area + Z extent.
-struct Sig {
-    cx: f64,
-    cy: f64,
-    area: f64,
-    zmin: f64,
-    zmax: f64,
+pub(crate) struct RoomSignature {
+    pub(crate) cx: f64,
+    pub(crate) cy: f64,
+    pub(crate) area: f64,
+    pub(crate) zmin: f64,
+    pub(crate) zmax: f64,
 }
 
-fn room_signature(r: &Room) -> Option<Sig> {
+fn room_signature(r: &Room) -> Option<RoomSignature> {
     let floor = r.faces.iter().find(|f| f.face_type == "Floor")?;
     let b = &floor.geometry.boundary;
     if b.is_empty() {
@@ -223,24 +220,30 @@ fn room_signature(r: &Room) -> Option<Sig> {
         .iter()
         .flat_map(|f| &f.geometry.boundary)
         .fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p[2]), hi.max(p[2])));
-    Some(Sig { cx, cy, area: polygon_area(b), zmin, zmax })
+    Some(RoomSignature { cx, cy, area: polygon_area(b), zmin, zmax })
 }
 
-/// True when two rooms are near-identical copies (Revit duplicate-space artifact): same
-/// floor centroid, same area, overlapping Z. Targets duplicates precisely so genuinely
-/// distinct adjacent/nested/stacked rooms are never dropped.
-fn is_duplicate(a: &Sig, b: &Sig) -> bool {
+/// Revit can carry overlapping copies of a space. Require a matching footprint
+/// and more than half of each room's height in common. A shared floor can appear
+/// to overlap slightly because extrusion depths are f32 and placements are f64.
+fn is_duplicate(a: &RoomSignature, b: &RoomSignature) -> bool {
     (a.cx - b.cx).abs() < 0.3
         && (a.cy - b.cy).abs() < 0.3
         && a.area > 0.0
         && (a.area - b.area).abs() / a.area.max(b.area) < 0.05
-        && a.zmin < b.zmax
-        && b.zmin < a.zmax
+        && a.zmax.min(b.zmax) - a.zmin.max(b.zmin) > 0.5 * (a.zmax - a.zmin).max(b.zmax - b.zmin)
 }
 
-/// Keep the larger-area room of each duplicate pair.
 fn dedupe_colliding(rooms: Vec<Room>) -> (Vec<Room>, usize) {
-    let sigs: Vec<Option<Sig>> = rooms.iter().map(room_signature).collect();
+    dedupe_spaces(rooms, room_signature)
+}
+
+/// Keep the larger footprint of each duplicate pair, preserving input order.
+pub(crate) fn dedupe_spaces<T>(
+    rooms: Vec<T>,
+    signature: fn(&T) -> Option<RoomSignature>,
+) -> (Vec<T>, usize) {
+    let sigs: Vec<_> = rooms.iter().map(signature).collect();
     let mut order: Vec<usize> = (0..rooms.len()).collect();
     let area_of = |i: usize| sigs[i].as_ref().map_or(0.0, |s| s.area);
     // Largest first. A NaN area sorts first but is never a duplicate of anything

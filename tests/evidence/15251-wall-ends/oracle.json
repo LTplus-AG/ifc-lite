@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "#15251: Measure only the local slice at a mitre instead of the full thickness of an ordinary wall.",
+  "key": "packages/create/src/in-store/wall-section.ts",
+  "mutation": "tests/evidence/15251-wall-ends/regression.oracle.patch",
+  "test": "packages/create/src/in-store/wall-section-ordinary.test.ts"
+}

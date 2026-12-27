@@ -115,7 +115,8 @@ mod tests {
     fn anchor(origin: Option<[f64; 3]>, length_unit_scale: Option<f64>) -> (Option<EarthAnchor>, Vec<String>) {
         let site = AnchorSite { location: SiteRefLocation { latitude: 47.0, longitude: 8.0, elevation: 408.0 }, origin };
         let space = OutputSpace::new(MeshFrame::select(None, None), RhinoCoordinates::Local, 1.0);
-        let metadata = ModelMetadata { length_unit_scale, ..ModelMetadata::default() };
+        let mut metadata = ModelMetadata::default();
+        metadata.length_unit_scale = length_unit_scale;
         let mut warnings = Vec::new();
         (earth_anchor(Some(&site), None, &space, &metadata, &mut warnings), warnings)
     }

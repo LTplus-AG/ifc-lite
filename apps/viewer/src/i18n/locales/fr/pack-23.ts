@@ -72,6 +72,7 @@ export const pack23Fr = {
   'lists.panel.editConfiguration': 'Modifier la configuration',
   'lists.panel.backToLists': 'Retour aux listes',
   'lists.panel.copyName': '{name} (copie)',
+  'lists.panel.zoneGeometryChanged': 'Un déplacement a eu lieu pendant l’exécution de la liste. Relancez la liste.',
   // ListLibrary
   'lists.library.newList': 'Nouvelle liste',
   'lists.library.import': 'Importer',

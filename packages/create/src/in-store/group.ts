@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { stepText } from './_emit-helpers.js';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import { StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -108,7 +109,7 @@ export function addGroupToStore(context: GroupStoreContext, params: GroupInStore
     const GlobalId = params.GlobalId ?? newGuid(graph, undefined, guidSourceOf(context)); graph.availableGuid(GlobalId);
     const history = owner(graph, context.ownerHistoryId);
     const relationGuid = ids.length ? newGuid(graph, new Set([GlobalId]), guidSourceOf(context)) : undefined;
-    const expressId = editor.addEntity('IfcGroup', [GlobalId, history, params.Name, params.Description ?? null, params.ObjectType ?? null]).expressId;
+    const expressId = editor.addEntity('IfcGroup', [GlobalId, history, stepText(params.Name), stepText(params.Description), stepText(params.ObjectType)]).expressId;
     if (relationGuid) editor.addEntity('IfcRelAssignsToGroup', [relationGuid, history, null, null, ids.map(id => `#${id}`), null, `#${expressId}`]);
     return { expressId, GlobalId };
   });
@@ -137,7 +138,7 @@ export function updateGroupInStore(context: GroupStoreContext, expected: GroupSn
     const history = owner(graph, context.ownerHistoryId);
     const relationGuid = ids.length && keep === undefined ? newGuid(graph, undefined, guidSourceOf(context)) : undefined;
     for (const [name, index] of [['Name', 2], ['Description', 3], ['ObjectType', 4]] as const) {
-      if (patch[name] !== undefined) editor.setPositionalAttribute(current.expressId, index, patch[name]);
+      if (patch[name] !== undefined) editor.setPositionalAttribute(current.expressId, index, stepText(patch[name]));
     }
     for (const id of removed) editor.removeEntity(id);
     if (keep !== undefined) editor.setPositionalAttribute(keep, 4, ids.map(id => `#${id}`));

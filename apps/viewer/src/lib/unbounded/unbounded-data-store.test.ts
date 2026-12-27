@@ -1454,6 +1454,93 @@ describe('OpfsStorageController cold/warm lifecycle (#13165, #13194)', () => {
   });
 });
 
+it('returns the winning record when duplicate replay finishes during a scout read (#14979)', async () => {
+  const { maskScoutHead } = await import('./shadowed-record-file.js');
+  const old = "#24=IFCWALL('1123456789abcdefghijkl',$,'Old',$,$,$,$,$,$);";
+  const last = "#24=IFCSLAB('2123456789abcdefghijkl',$,'Final',$,$,$,$,$,$);";
+  const source = new File([old, '\n', last], 'repeated.ifc');
+  const index = (length: number) => {
+    const blocks = new EntityBlockIndex();
+    blocks.appendBatch(Uint32Array.of(24), Uint32Array.of(24), Uint32Array.of(0), Uint32Array.of(0), Uint32Array.of(length));
+    blocks.finalize();
+    return blocks;
+  };
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  let reads = 0;
+  const store = new UnboundedDataStore({
+    size: source.size,
+    slice(start, end) {
+      const span = source.slice(start, end);
+      reads++;
+      return { async arrayBuffer() { await gate; return span.arrayBuffer(); } };
+    },
+  }, index(old.length), {
+    lookupGuid: async () => [],
+    lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+  });
+  const raw = store.fetchStepRecord(24);
+  const summary = store.getEntityAsync(24);
+  const batch = store.fetchStepRecordsBatch([24]);
+  const budgeted = store.fetchStepRecordsBatchBudgeted([24]);
+  const hydration = store.hydrateEntityAsync(24);
+  const shared = store.hydrateEntityAsync(24);
+  assert.equal(reads, 5, 'the two hydration requests share the provisional read');
+  const mask = maskScoutHead(enc.encode(old), [{ start: 0, end: old.length }]);
+  store.updateIndex(index(source.size), 1, 0, new File([mask], 'shadowed.bin'));
+  resume();
+  const offset = old.length + 1;
+  assert.equal((await raw)?.byteOffset, offset);
+  assert.equal((await summary)?.name, 'Final');
+  assert.equal((await batch).get(24)?.byteOffset, offset);
+  assert.equal((await budgeted).records.get(24)?.byteOffset, offset);
+  assert.equal((await hydration)?.entity.name, 'Final');
+  assert.equal((await shared)?.entity.byteOffset, offset);
+  assert.equal(store.entities.getName(24), 'Final');
+  assert.equal(reads, 10, 'one bounded retry per read including one shared hydration');
+});
+
+it('retries only the outer hydration when replay interrupts a property set read (#14979)', async () => {
+  const file = new SparseVirtualFile(1024);
+  const root = file.put(0, "#9210=IFCWALLTYPE('0WallType0000000000001',$,'WallTypeA',$,$,(#9202),$,$,$,.STANDARD.);");
+  const set = file.put(256, "#9202=IFCPROPERTYSET('0PsetType0000000000001',$,'Pset_WallCommon',$,(#9200));");
+  const old = file.put(512, "#9200=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('Old'),$);");
+  const last = file.put(768, "#9200=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('REI 60'),$);");
+  const index = (final: boolean) => {
+    const blocks = new EntityBlockIndex();
+    const ids = Uint32Array.of(9210, 9202, 9200);
+    blocks.appendBatch(ids, ids, Uint32Array.of(0, 256, final ? 768 : 512), new Uint32Array(3),
+      Uint32Array.of(root, set, final ? last : old));
+    blocks.finalize();
+    return blocks;
+  };
+  let entered!: () => void, resume!: () => void;
+  const readingSet = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const reads: number[] = [];
+  const store = new UnboundedDataStore({
+    size: file.size,
+    slice(start = 0, end) {
+      const span = file.slice(start, end);
+      reads.push(start);
+      return { async arrayBuffer() {
+        if (start === 256) { entered(); await gate; }
+        return span.arrayBuffer();
+      } };
+    },
+  }, index(false), {
+    lookupGuid: async () => [],
+    lookupEntityRels: async () => ({ psetIds: [], typeIds: [] }),
+  });
+  const pending = store.hydrateEntityAsync(9210);
+  assert.equal(await Promise.race([readingSet.then(() => 'reading'), pending.then(() => 'done')]), 'reading');
+  store.updateIndex(index(true), 3, 0);
+  resume();
+  const result = await pending;
+  assert.equal(result?.propertySets[0]?.properties[0]?.value, 'REI 60');
+  assert.deepEqual(reads, [0, 256, 0, 256, 768], 'one retry of #9202, only the winning child read');
+});
+
 describe('UnboundedDataStore >50 GiB hydration, inheritance, and LRU (#13165, #13194)', () => {
   it('hydrates entities at >50 GiB offsets, filters GUID collisions, merges inherited sets + explicit units, and invalidates on updateIndex', async () => {
     const OFFSET_52G = 52 * 1024 ** 3 + 4096;

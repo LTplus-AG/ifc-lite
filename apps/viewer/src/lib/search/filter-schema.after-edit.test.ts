@@ -208,7 +208,7 @@ test('an edited element outside the sample of 5,000 joins the lists (#15259)', a
 });
 
 /** Every method of the view that writes, once or more, on the walls of {@link walls}. */
-const WRITES: Record<string, (view: MutablePropertyView) => void> = {
+const WRITES: Record<string, (view: MutablePropertyView, store: IfcDataStore) => void> = {
   setProperty: (view) => { view.setProperty(1003, 'New', 'P', 'x', PropertyValueType.String); },
   deleteProperty: (view) => { view.deleteProperty(1003, 'S', 'A'); },
   removePropertyMutation: (view) => { view.setProperty(1003, 'S', 'A', 'x', PropertyValueType.String); view.removePropertyMutation(1003, 'S', 'A'); },
@@ -245,6 +245,7 @@ const WRITES: Record<string, (view: MutablePropertyView) => void> = {
   clear: (view) => { view.deleteEntity(1003); view.clear(); },
   setPredefinedSetNames: (view) => { view.setPredefinedSetNames(() => ['S']); },
   setQuantityBaseRevisions: (view) => { view.setQuantityBaseRevisions(null); },
+  setAttributeSource: (view, store) => { view.setAttributeSource(store); },
   setAttributeExtractor: (view) => { view.setAttributeExtractor(() => 'x'); },
   setOnDemandExtractor: (view) => { view.setOnDemandExtractor(() => []); },
   setQuantityExtractor: (view) => { view.setQuantityExtractor(() => []); },
@@ -260,7 +261,7 @@ test('the lists are those of a scan after every method that writes (#15259)', as
     view.setExpressIdWatermark(100_000);
     listsOf(store, view);
     const called = mock.method(view, method as 'setProperty');
-    write(view);
+    write(view, store);
     assert.ok(called.mock.callCount() > 0, method);
     called.mock.restore();
     assert.deepEqual(listsOf(store, view), scanned(store, view), method);

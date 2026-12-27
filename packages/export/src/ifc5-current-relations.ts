@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { writtenAttributeEdits } from './effective-index-refs.js';
 import { flattenRelationshipEdges, type RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { resolveEffectiveRelationshipOverlay, type IfcDataStore } from '@ifc-lite/parser';
@@ -27,7 +28,8 @@ export function currentRelations(
   const edited = typeof view?.getNewEntities === 'function' ? resolveEffectiveRelationshipOverlay(readable, {
     createdEntities: () => (view.readNewEntities?.() ?? view.getNewEntities()).filter(({ expressId, type }) => isRecord(expressId, type)),
     mutatedEntityIds: () => [...view.getEditedEntityIds?.() ?? []].filter((id) => isRecord(id, sourceType(id))),
-    namedAttributes: (id) => view.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const),
+    namedAttributes: (id) => writtenAttributeEdits(view, id,
+      view.getEntityTypeMutation(id)?.newType ?? view.getNewEntityType?.(id) ?? sourceType(id) ?? '', dataStore.schemaVersion),
     positionalAttributes: (id) => view.getPositionalMutationsForEntity(id) ?? [],
     entityType: (id) => view.getEntityTypeMutation(id)?.newType,
     isDeleted: (id) => view.isDeleted(id),

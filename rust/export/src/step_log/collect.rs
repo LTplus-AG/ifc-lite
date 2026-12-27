@@ -111,7 +111,9 @@ fn rel_index(pass: &Pass<'_, '_>) -> RelationIndex {
 pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> Result<Collected, Unwritable> {
     let mut out = Collected::default();
     let attributes: Vec<(u32, Vec<(String, String)>)> =
-        pass.overlay.attribute_order.iter().map(|e| (*e, pass.overlay.attributes[e].clone())).collect();
+        pass.overlay.attribute_order.iter()
+            .filter_map(|id| pass.overlay.attributes.get(id).map(|edits| (*id, edits.clone())))
+            .collect();
     for (entity, edits) in &attributes {
         pass.queue_attributes(*entity, edits);
     }

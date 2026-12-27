@@ -28,7 +28,7 @@ pub(crate) fn schema_family(content: &[u8]) -> &'static str {
         .as_str()
 }
 
-fn row(upper: &str) -> Option<&'static SlotRow> {
+pub(super) fn row(upper: &str) -> Option<&'static SlotRow> {
     SLOT_ROWS.binary_search_by(|r| r.0.cmp(upper)).ok().map(|i| &SLOT_ROWS[i])
 }
 
@@ -72,13 +72,13 @@ pub(crate) fn schema_names(upper: &str, schema: &str) -> &'static [&'static str]
     }
 }
 
-fn has(mask: u64, index: usize) -> bool {
+pub(super) fn has(mask: u64, index: usize) -> bool {
     index < 64 && mask & (1 << index) != 0
 }
 
 /// The column of `schema` in `SlotMasks`; anything but IFC2X3 and IFC4X3 reads
 /// the IFC4 one, as `getSlotTypes` and `toDataSchemaVersion` do.
-fn mask_column(schema: &str) -> usize {
+pub(super) fn mask_column(schema: &str) -> usize {
     match schema {
         "IFC2X3" => 0,
         "IFC4X3" => 2,
@@ -220,6 +220,16 @@ pub(crate) fn named_attribute(
     notes: &mut Notes,
     reason: &mut Option<String>,
 ) -> Result<Option<String>, super::values::Unwritable> {
+    // Aggregate shape takes precedence over scalar and SELECT formatting (#15337).
+    if let Some(result) = super::ref_lists::named_list(upper, index, to.schema, value) {
+        return match result {
+            Ok(token) => Ok(Some(token)),
+            Err(message) => {
+                *reason = Some(format!("{message}. An earlier value may be missing if the edit history is incomplete."));
+                Ok(None)
+            }
+        };
+    }
     if is_enum_slot(upper, index, to.schema) {
         return Ok(Some(enum_token(value)));
     }
@@ -234,8 +244,7 @@ pub(crate) fn named_attribute(
         }
         super::select_named::NamedSelect::NotNumericSelect => {}
     }
-    // A named edit cannot give a list of point records for `IfcOffsetCurveByDistances.OffsetValues` (#14967, #15069).
-    if is_real_slot(upper, index, to.schema) || (upper == "IFCOFFSETCURVEBYDISTANCES" && index == 1) {
+    if is_real_slot(upper, index, to.schema) {
         let trimmed = value.trim();
         if trimmed.is_empty() {
             return Ok(Some("$".to_string()));
@@ -346,46 +355,31 @@ pub(crate) fn apply_named(
             None => rejected.push((name.clone(), reason.unwrap_or_else(|| not_a_number(value, is_real_slot(upper, index, to.schema))))),
         }
     }
-    if !changed {
-        return (text.to_string(), rejected);
-    }
+    if !changed { return (text.to_string(), rejected); }
     (frame.with_args(text, &args.join(",")), rejected)
 }
 
 /// `applyPositionalMutations`: every in-range slot is rewritten, in the order
 /// the edits were queued. Returns the text and any numeric-slot refusals.
 pub(crate) fn apply_positional(
-    text: &str,
-    upper: &str,
-    positionals: &[(usize, Value)],
-    to: WriteAs,
-    rounded: &mut Rounded,
+    text: &str, upper: &str, positionals: &[(usize, Value)], to: WriteAs, rounded: &mut Rounded,
 ) -> (String, Vec<(String, String)>) {
     let Some((frame, mut args)) = split_record(text) else { return (text.to_string(), Vec::new()) };
     let names = schema_names(upper, to.schema);
     let mut changed = false;
     let mut rejected = Vec::new();
     for (index, value) in positionals {
-        if *index >= args.len() {
-            continue;
-        }
+        if *index >= args.len() { continue; }
         let mut bad = None;
         match rounded.slot(*index, |notes| super::values::positional_override(upper, *index, value, &args[*index], to, notes, &mut bad)) {
-            Some(token) => {
-                args[*index] = token;
-                changed = true;
-            }
-            None => {
-                if let Some(val) = bad {
-                    let name = names.get(*index).map_or_else(|| index.to_string(), |n| (*n).to_string());
-                    rejected.push((name, not_a_number_value(&val, is_real_slot(upper, *index, to.schema))));
-                }
-            }
+            Some(token) => { args[*index] = token; changed = true; }
+            None => if let Some(val) = bad {
+                let name = names.get(*index).map_or_else(|| index.to_string(), |n| (*n).to_string());
+                rejected.push((name, not_a_number_value(&val, is_real_slot(upper, *index, to.schema))));
+            },
         }
     }
-    if !changed {
-        return (text.to_string(), rejected);
-    }
+    if !changed { return (text.to_string(), rejected); }
     (frame.with_args(text, &args.join(",")), rejected)
 }
 

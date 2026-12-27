@@ -6,13 +6,15 @@ import { authoredText } from '@/utils/authoredText';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { getInheritanceChainAcrossSchemas, normalizeIfcTypeName, type IfcDataStore } from '@ifc-lite/parser';
-import type { Property } from '@ifc-lite/data';
+import type { IfcAttributeValue, Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
-import { attributeNamesForStore, roomSlotAttributeValue } from './schema-attribute-names';
 import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
+import { referenceList, refusedReferenceListText, roomListSourceMembers } from './attribute-edit-wire';
+import { decodeRoomSlotValue } from './entity-reference-wire';
+import { attributeNamesForStore, listAttributeSlotsForStore, referenceAttributeSlotsForStore, roomSlotAttributeValue } from './schema-attribute-names';
 import {
   DUPLICATE_PROP_REASON,
   LEGACY_ROOM_REASON,
@@ -39,7 +41,154 @@ export interface RoomStepExportSource {
   omittedProperties?: readonly string[];
   /** Quantities that are not in the file as they are in the room, each with its reason. */
   omittedQuantities: readonly string[];
+  attributeWarnings: readonly string[];
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
+}
+
+/** The room and its portable STEP source number the same roots differently.
+ * A flat list of references is the only named list the writer accepts. */
+function sourceList(value: PropertyValue | undefined, ids: ReadonlyMap<number, number>, sourceMembers?: readonly boolean[]): PropertyValue | undefined;
+function sourceList(value: IfcAttributeValue[], ids: ReadonlyMap<number, number>, sourceMembers: readonly boolean[]): IfcAttributeValue[];
+function sourceList(value: IfcAttributeValue | undefined, ids: ReadonlyMap<number, number>, sourceMembers?: readonly boolean[]) {
+  const refs = typeof value === 'string' ? referenceList(value.trim()) : value;
+  if (!Array.isArray(refs)) return value;
+  const mapped = refs.map((item, index) => {
+    // An unseeded resource (such as a geometric context) has no room path.
+    // Its source number may coincide with an unrelated reconstructed root.
+    if (sourceMembers?.[index]) return item;
+    if (typeof item !== 'string' || !/^#\d+$/.test(item)) return item;
+    const id = ids.get(Number(item.slice(1)));
+    return id === undefined ? item : `#${id}`;
+  });
+  return typeof value === 'string' ? `(${mapped.join(',')})` : mapped;
+}
+
+function sourceEdit(mutation: Mutation, file: IfcDataStore, ids: ReadonlyMap<number, number>, view?: MutablePropertyView): Mutation {
+  const entityId = ids.get(mutation.entityId)!;
+  const edit = { ...mutation, entityId };
+  if (mutation.type !== 'UPDATE_ATTRIBUTE' && mutation.type !== 'UPDATE_POSITIONAL_ATTRIBUTE') return edit;
+  const type = view?.getEntityTypeMutation(mutation.entityId)?.newType ?? file.entities.getTypeName(entityId);
+  const name = mutation.attributeName ?? '';
+  const index = name.startsWith('@') ? Number(name.slice(1)) : attributeNamesForStore(file, type).indexOf(name);
+  if (listAttributeSlotsForStore(file, type)[index] && referenceAttributeSlotsForStore(file, type)[index]) {
+    edit.newValue = sourceList(mutation.newValue, ids, roomListSourceMembers(view, mutation));
+  }
+  return edit;
+}
+
+interface RoomSnapshot {
+  view: MutablePropertyView;
+  quantities: RoomExportQuantities;
+  attributeWarnings: string[];
+  legacyProtectedNames: Map<number, ReadonlySet<string>>;
+  originalPsetsBySource: Map<number, SourcePropertySets>;
+  snapshotWrittenProps: Map<string, Set<string>>;
+  omittedProperties: Map<string, string>;
+}
+
+function reconcileOwnerProperties(
+  portable: NonNullable<ReturnType<typeof roomSymbolicSource>>,
+  sourceId: number,
+  roomId: number,
+  propertyOwners: ReadonlySet<number>,
+  snapshot: RoomSnapshot,
+): void {
+  const { view, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties } = snapshot;
+  const originalPsets = portable.dataStore.getProperties(sourceId);
+  if (propertyOwners.has(roomId)) originalPsetsBySource.set(sourceId, originalPsets);
+  const roomPsets = portable.structuredPsets.get(sourceId) ?? {};
+  // @raw-entity-enumeration-ok point class lookup for one portable STEP source entity
+  const rawType = portable.dataStore.entityIndex.byId.get(sourceId)?.type
+    ?? portable.dataStore.entities.getTypeName(sourceId);
+  const isType = getInheritanceChainAcrossSchemas(normalizeIfcTypeName(rawType)).includes('IfcTypeObject');
+  // Predefined sets (IfcDoorLiningProperties, etc.) are read-only and cannot be
+  // deleted via deletePropertySet. Rooms seeded before #15360 never populated
+  // IfcTypeObject.HasPropertySets into the room doc (only IfcRelDefinesByProperties
+  // sets in onDemandPropertyMap). Skip set and property deletions for unseeded own
+  // sets — and for any same-named set on that type — so edits, same-named related
+  // sets, or by-name deletions never erase unseeded HasPropertySets on legacy rooms.
+  const legacyRelatedIds = isType && !portable.typeOwnPsetsSeeded
+    ? new Set(portable.dataStore.onDemandPropertyMap?.get(sourceId) ?? [])
+    : null;
+  const isLegacyUnseededOwnSet = (pset: { expressId?: number }): boolean =>
+    legacyRelatedIds !== null && (pset.expressId === undefined || !legacyRelatedIds.has(pset.expressId));
+  const legacyUnseededOwnNames = legacyRelatedIds
+    ? new Set(
+        originalPsets
+          .filter((pset) => !('predefined' in pset && pset.predefined) && isLegacyUnseededOwnSet(pset as { expressId?: number }))
+          .map((pset) => pset.name),
+      )
+    : null;
+  if (legacyUnseededOwnNames && legacyUnseededOwnNames.size > 0) {
+    legacyProtectedNames.set(sourceId, legacyUnseededOwnNames);
+  }
+  for (const pset of originalPsets) {
+    if ('predefined' in pset && pset.predefined) continue;
+    if (isLegacyUnseededOwnSet(pset as { expressId?: number })) continue;
+    // step-seed.ts skips null/undefined property values, so never delete an
+    // unseeded property or a set that carried no seeded properties.
+    if (!pset.properties.some((prop) => prop.value !== null && prop.value !== undefined)) continue;
+    const current = roomPsets[pset.name];
+    if (legacyUnseededOwnNames?.has(pset.name)) {
+      // Seeded related set sharing a name with an unseeded own set: deleting by name
+      // would mask the unseeded own set, so keep it and report if the room removed it.
+      if (!current) {
+        omitProperty(omittedProperties, sourceId, pset.name, LEGACY_ROOM_REASON);
+      } else {
+        for (const prop of pset.properties) {
+          if (prop.value === null || prop.value === undefined) continue;
+          if (!(prop.name in current)) {
+            omitProperty(omittedProperties, sourceId, pset.name, LEGACY_ROOM_REASON, prop.name);
+          }
+        }
+      }
+      continue;
+    }
+    if (!current) {
+      // The room only holds ordinary property sets; delete beside any same-named predefined set (#15360).
+      view.deletePropertySet(sourceId, pset.name, { besidePredefined: true });
+      continue;
+    }
+    for (const prop of pset.properties) {
+      if (prop.value === null || prop.value === undefined) continue;
+      if (!(prop.name in current)) {
+        if (isAmbiguousPropertyTarget(originalPsets, pset.name, prop.name)) {
+          omitProperty(omittedProperties, sourceId, pset.name, DUPLICATE_PROP_REASON, prop.name);
+          continue;
+        }
+        view.deleteProperty(sourceId, pset.name, prop.name);
+      }
+    }
+  }
+  for (const [psetName, properties] of Object.entries(roomPsets)) for (const [propName, value] of Object.entries(properties)) {
+    const original = lastSeededProperty(originalPsets, psetName, propName);
+    const scalar = value.value;
+    let declaration: ReturnType<typeof validatePropertyDataType> | undefined;
+    if (scalar === null || typeof scalar === 'string' || typeof scalar === 'number' || typeof scalar === 'boolean') {
+      try { declaration = validatePropertyDataType(scalar, value.type); }
+      catch { console.warn('Rejected room export property with an invalid IFC declaration'); continue; }
+    }
+    const current: Property = { name: propName, type: declaration?.valueType ?? propertyValueTypeFor(value.type), value: scalar, unit: value.unit, dataType: declaration?.dataType };
+    if (matchesSeededOriginal(portable.dataStore, sourceId, psetName, current, original)) continue;
+    if (isAmbiguousPropertyTarget(originalPsets, psetName, propName)) {
+      omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
+      continue;
+    }
+    view.setProperty(
+      sourceId,
+      psetName,
+      propName,
+      value.value,
+      declaration?.valueType ?? original?.type ?? current.type,
+      original?.unit ?? value.unit,
+      false,
+      declaration?.dataType,
+    );
+    const setKey = `${sourceId}:${psetName}`;
+    let written = snapshotWrittenProps.get(setKey);
+    if (!written) snapshotWrittenProps.set(setKey, written = new Set());
+    written.add(propName);
+  }
 }
 
 function snapshotView(
@@ -50,14 +199,9 @@ function snapshotView(
   localNamedEdits: ReadonlySet<string>,
   stayed: string[],
   propertyOwners: ReadonlySet<number>,
-): {
-  view: MutablePropertyView;
-  quantities: RoomExportQuantities;
-  legacyProtectedNames: Map<number, ReadonlySet<string>>;
-  originalPsetsBySource: Map<number, SourcePropertySets>;
-  snapshotWrittenProps: Map<string, Set<string>>;
-  omittedProperties: Map<string, string>;
-} {
+  sourceIdByRoomId: ReadonlyMap<number, number>,
+): RoomSnapshot {
+  const attributeWarnings: string[] = [];
   const view = createModelMutationView(portable.dataStore, modelId);
   const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
   const editor = new StoreEditor(portable.dataStore, view);
@@ -69,6 +213,9 @@ function snapshotView(
   const originalPsetsBySource = new Map<number, SourcePropertySets>();
   const snapshotWrittenProps = new Map<string, Set<string>>();
   const omittedProperties = new Map<string, string>();
+  const snapshot: RoomSnapshot = {
+    view, quantities, attributeWarnings, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
+  };
   const attrs = [
     ['Name', (id: number) => portable.dataStore.entities.getName(id)],
     ['Description', (id: number) => portable.dataStore.entities.getDescription(id)],
@@ -79,6 +226,34 @@ function snapshotView(
     const roomAttributes = portable.structuredAttributes.get(sourceId) ?? {};
     const type = portable.dataStore.entities.getTypeName(sourceId);
     const slotNames = attributeNamesForStore(portable.dataStore, type);
+    // A late join has only the current room value. Replay a string as a
+    // named edit so a refusal keeps the file's list and reports the loss.
+    for (const [key, value] of Object.entries(roomAttributes)) {
+      if (!key.startsWith('bsi::ifc::prop::')) continue;
+      const name = key.slice('bsi::ifc::prop::'.length), index = slotNames.indexOf(name);
+      if (index < 0 || localNamedEdits.has(`${sourceId}:${name}`)) continue;
+      if (!listAttributeSlotsForStore(portable.dataStore, type)[index]) continue;
+      const named = typeof value === 'string' ? value : refusedReferenceListText(portable.dataStore, type, index, value);
+      if (named !== undefined) {
+        view.setAttribute(sourceId, name, named);
+      } else if (value === null) {
+        editor.setPositionalAttribute(sourceId, index, null);
+      } else if (Array.isArray(value)) {
+        const decoded = decodeRoomSlotValue(roomStore, type, index, value, undefined, portable.dataStore);
+        if (!decoded.ok) {
+          // Leave the source slot untouched, as room hydration does for invalid data.
+          attributeWarnings.push(`entity #${sourceId}: attribute ${name} not written - ${decoded.reason}`);
+          continue;
+        }
+        if (Array.isArray(decoded.value)) {
+          // Lists such as IfcSite.RefLatitude need no room-to-file ID translation.
+          const list = referenceAttributeSlotsForStore(portable.dataStore, type)[index]
+            ? sourceList(decoded.value, sourceIdByRoomId, value.map(item => typeof item === 'string'))
+            : decoded.value;
+          editor.setPositionalAttribute(sourceId, index, list ?? null);
+        }
+      }
+    }
     for (const [name, original] of attrs) {
       // A newer local edit in `roomView` is replayed below; do not shadow it with a snapshot write.
       if (localNamedEdits.has(`${sourceId}:${name}`)) continue;
@@ -102,101 +277,7 @@ function snapshotView(
       }
     }
 
-    const originalPsets = portable.dataStore.getProperties(sourceId);
-    if (propertyOwners.has(roomId)) originalPsetsBySource.set(sourceId, originalPsets);
-    const roomPsets = portable.structuredPsets.get(sourceId) ?? {};
-    // @raw-entity-enumeration-ok point class lookup for one portable STEP source entity
-    const rawType = portable.dataStore.entityIndex.byId.get(sourceId)?.type
-      ?? portable.dataStore.entities.getTypeName(sourceId);
-    const isType = getInheritanceChainAcrossSchemas(normalizeIfcTypeName(rawType)).includes('IfcTypeObject');
-    // Predefined sets (IfcDoorLiningProperties, etc.) are read-only and cannot be
-    // deleted via deletePropertySet. Rooms seeded before #15360 never populated
-    // IfcTypeObject.HasPropertySets into the room doc (only IfcRelDefinesByProperties
-    // sets in onDemandPropertyMap). Skip set and property deletions for unseeded own
-    // sets — and for any same-named set on that type — so edits, same-named related
-    // sets, or by-name deletions never erase unseeded HasPropertySets on legacy rooms.
-    const legacyRelatedIds = isType && !portable.typeOwnPsetsSeeded
-      ? new Set(portable.dataStore.onDemandPropertyMap?.get(sourceId) ?? [])
-      : null;
-    const isLegacyUnseededOwnSet = (pset: { expressId?: number }): boolean =>
-      legacyRelatedIds !== null && (pset.expressId === undefined || !legacyRelatedIds.has(pset.expressId));
-    const legacyUnseededOwnNames = legacyRelatedIds
-      ? new Set(
-          originalPsets
-            .filter((pset) => !('predefined' in pset && pset.predefined) && isLegacyUnseededOwnSet(pset as { expressId?: number }))
-            .map((pset) => pset.name),
-        )
-      : null;
-    if (legacyUnseededOwnNames && legacyUnseededOwnNames.size > 0) {
-      legacyProtectedNames.set(sourceId, legacyUnseededOwnNames);
-    }
-    for (const pset of originalPsets) {
-      if ('predefined' in pset && pset.predefined) continue;
-      if (isLegacyUnseededOwnSet(pset as { expressId?: number })) continue;
-      // step-seed.ts skips null/undefined property values, so never delete an
-      // unseeded property or a set that carried no seeded properties.
-      if (!pset.properties.some((prop) => prop.value !== null && prop.value !== undefined)) continue;
-      const current = roomPsets[pset.name];
-      if (legacyUnseededOwnNames?.has(pset.name)) {
-        // Seeded related set sharing a name with an unseeded own set: deleting by name
-        // would mask the unseeded own set, so keep it and report if the room removed it.
-        if (!current) {
-          omitProperty(omittedProperties, sourceId, pset.name, LEGACY_ROOM_REASON);
-        } else {
-          for (const prop of pset.properties) {
-            if (prop.value === null || prop.value === undefined) continue;
-            if (!(prop.name in current)) {
-              omitProperty(omittedProperties, sourceId, pset.name, LEGACY_ROOM_REASON, prop.name);
-            }
-          }
-        }
-        continue;
-      }
-      if (!current) {
-        // The room only holds ordinary property sets; delete beside any same-named predefined set (#15360).
-        view.deletePropertySet(sourceId, pset.name, { besidePredefined: true });
-        continue;
-      }
-      for (const prop of pset.properties) {
-        if (prop.value === null || prop.value === undefined) continue;
-        if (!(prop.name in current)) {
-          if (isAmbiguousPropertyTarget(originalPsets, pset.name, prop.name)) {
-            omitProperty(omittedProperties, sourceId, pset.name, DUPLICATE_PROP_REASON, prop.name);
-            continue;
-          }
-          view.deleteProperty(sourceId, pset.name, prop.name);
-        }
-      }
-    }
-    for (const [psetName, properties] of Object.entries(roomPsets)) for (const [propName, value] of Object.entries(properties)) {
-      const original = lastSeededProperty(originalPsets, psetName, propName);
-      const scalar = value.value;
-      let declaration: ReturnType<typeof validatePropertyDataType> | undefined;
-      if (scalar === null || typeof scalar === 'string' || typeof scalar === 'number' || typeof scalar === 'boolean') {
-        try { declaration = validatePropertyDataType(scalar, value.type); }
-        catch { console.warn('Rejected room export property with an invalid IFC declaration'); continue; }
-      }
-      const current: Property = { name: propName, type: declaration?.valueType ?? propertyValueTypeFor(value.type), value: scalar, unit: value.unit, dataType: declaration?.dataType };
-      if (matchesSeededOriginal(portable.dataStore, sourceId, psetName, current, original)) continue;
-      if (isAmbiguousPropertyTarget(originalPsets, psetName, propName)) {
-        omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
-        continue;
-      }
-      view.setProperty(
-        sourceId,
-        psetName,
-        propName,
-        value.value,
-        declaration?.valueType ?? original?.type ?? current.type,
-        original?.unit ?? value.unit,
-        false,
-        declaration?.dataType,
-      );
-      const setKey = `${sourceId}:${psetName}`;
-      let written = snapshotWrittenProps.get(setKey);
-      if (!written) snapshotWrittenProps.set(setKey, written = new Set());
-      written.add(propName);
-    }
+    reconcileOwnerProperties(portable, sourceId, roomId, propertyOwners, snapshot);
 
     quantities.takeRoom(sourceId, roomId, portable.structuredQuantities.get(sourceId) ?? {}, portable.quantityNotes);
 
@@ -213,7 +294,7 @@ function snapshotView(
     const name = typeof roomName === 'string' && roomName ? roomName : portable.dataStore.entities.getName(id);
     stayed.push(typeof name === 'string' && name ? `${name} (#${id})` : `#${id}`);
   }
-  return { view, quantities, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties };
+  return snapshot;
 }
 
 /** The person's edits, without the ones undone. */
@@ -281,10 +362,11 @@ export function roomStepExportSource(
     }
   }
   const {
-    view, quantities, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
-  } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers, propertyOwners);
+    view, quantities, attributeWarnings, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
+  } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers, propertyOwners, sourceIdByRoomId);
   const { mutations, clearAfterReplay } = filterReplayedPropertyMutations({
     rawEdits: quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId),
+    sourceEdit: mutation => sourceEdit(mutation, portable.dataStore, sourceIdByRoomId, roomView),
     sourceIdByRoomId,
     modelId,
     roomView,
@@ -308,6 +390,7 @@ export function roomStepExportSource(
     stayedFollowers,
     omittedProperties: [...omittedProperties.values()],
     omittedQuantities,
+    attributeWarnings,
     resources: portable.resources,
   };
 }

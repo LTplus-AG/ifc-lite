@@ -17,6 +17,7 @@ import type { Point2D } from './edit/polygon-clip.js';
 import { pointInPolygon, polygonArea } from './polygon-2d.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 import { setSpaceAreasInStore } from './edit/space-areas.js';
+import { withSplitProductAttributes } from './split-identity.js';
 import { polygonPerimeter } from './base-quantities-measure.js';
 import { planSlabOpeningCarry } from './edit/slab-opening-carry.js';
 import type { SlabSplitChain } from './edit/split-target.js';
@@ -58,7 +59,7 @@ function buildPiece(editor: StoreEditor, anchor: SpatialAnchor, env: SplitEnviro
     case 'IfcRoof': return { expressId: addRoofToStore(editor, anchor, params).roofId, element: { kind: 'roof', params } };
     case 'IfcPlate': return { expressId: addPlateToStore(editor, anchor, params).plateId, element: { kind: 'plate', params } };
     default: {
-      const params = { ...base, Height: thickness };
+      const params = { ...base, Height: thickness, ...(env.external ? { PredefinedType: 'EXTERNAL' } : {}) };
       return { expressId: addSpaceToStore(editor, anchor, params).spaceId, element: { kind: 'space', params } };
     }
   }
@@ -80,7 +81,8 @@ export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: 
   const moves = planSlabOpeningCarry(env, expressId, chain, cut, cutA, cutB, originZ);
   const { editor, dataStore, view } = env;
   const anchor = splitAnchor(env);
-  const added = buildPiece(editor, anchor, env, chain.elementType, cut, geo.thickness, originZ, hanging);
+  const added = withSplitProductAttributes(editor, env.source, patched =>
+    buildPiece(patched, anchor, env, chain.elementType, cut, geo.thickness, originZ, hanging));
   preserveSplitParentPlacement(env, added.expressId, parent);
   const origin = chain.placementOrigin;
   const emitted = emitClippedProfile(editor, kept, origin, originZ - origin[2], env.lengthUnitScale, hanging);

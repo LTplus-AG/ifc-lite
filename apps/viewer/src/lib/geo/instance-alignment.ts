@@ -17,6 +17,7 @@ import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { InstanceExtent, InstanceFrame, InstancePointMap, Renderer, SceneContents } from '@ifc-lite/renderer/core';
 import { moveShapes } from '@/lib/geometry-backing/shape-moves';
 import { currentLevel } from '@/lib/geometry-backing/stored-placement';
+import { instancesHalfPlaced, placeInstances } from '@/lib/model-placement/instance-turns';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { peekViewerStore } from '@/store/viewerStoreHandle';
 import { localIdInParseRange } from '@/store/globalId';
@@ -101,8 +102,13 @@ export function drawInstancesAligned(
 ): void {
   const frame = model?.instanceAlignment?.frame ?? null, level = currentLevel();
   const before = level.size > 0 && model ? scene().getModelInstanceFrame?.(index) : undefined;
-  if (!model || before === undefined || before === frame) { target.setModelInstanceFrame?.(index, frame); return; }
-  withoutLifts(scene(), model, () => target.setModelInstanceFrame?.(index, frame));
+  const again = instancesHalfPlaced(index); // the scene may name this frame already, though not all shapes stand in it
+  const draw = () => placeInstances(index, () => scene()?.getModelInstanceFrame?.(index), () => {
+    if (again) target.setModelInstanceFrame?.(index, { map: frame?.map ?? ((x, y, z) => [x, y, z]) });
+    target.setModelInstanceFrame?.(index, frame);
+  });
+  if (!model || before === undefined || (before === frame && !again)) draw();
+  else withoutLifts(scene(), model, draw);
 }
 
 /** Run `apply` while the occurrences of `model` stand at their loaded heights. The lifts go back on along the axes that hold then. */

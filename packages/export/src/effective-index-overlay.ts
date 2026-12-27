@@ -18,6 +18,7 @@ import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js
 import type { EffectiveEntityIndex } from './effective-index.js';
 import {
   appendAuthoredEntityRefs,
+  writtenAttributeEdits,
   groupsFromAttributeValues,
   hasQueuedSourceMutation,
   effectiveListRefs,
@@ -127,7 +128,8 @@ export class OverlayIndex implements EffectiveEntityIndex {
       if (positional) for (const value of positional.values()) appendAuthoredEntityRefs(value, out);
     }
     if (typeof this.view.getAttributeMutationsForEntity === 'function') {
-      for (const { value } of this.view.getAttributeMutationsForEntity(id)) {
+      const type = this.effectiveType(id, entity.type);
+      for (const value of writtenAttributeEdits(this.view, id, type, this.schema).values()) {
         appendAuthoredEntityRefs(value, out);
       }
     }
@@ -165,14 +167,14 @@ export class OverlayIndex implements EffectiveEntityIndex {
         ? retypeSlots(entity.attributes, entity.type, retype.newType, this.schema)
         : entity.attributes.slice();
 
-      const named = typeof this.view.getAttributeMutationsForEntity === 'function' ? this.view.getAttributeMutationsForEntity(id) : [];
-      if (named.length > 0) {
-        const effectiveType = this.retypes.get(id)?.newType ?? entity.type;
+      if (typeof this.view.getAttributeMutationsForEntity === 'function') {
+        const effectiveType = this.effectiveType(id, entity.type);
+        const named = writtenAttributeEdits(this.view, id, effectiveType, this.schema);
         // In the schema of the model, as the writer resolves it: another slot
         // would leave `refGroupsOf` answering from the value before the edit
         // (#2637 follow-up, #14967).
         const names = schemaAttributeNames(effectiveType, this.schema);
-        for (const { name, value } of named) {
+        for (const [name, value] of named) {
           const index = names.indexOf(name);
           if (index >= 0) effective[index] = value;
         }

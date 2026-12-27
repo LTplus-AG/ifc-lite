@@ -221,6 +221,7 @@ export interface FilteredReplayResult {
 
 export function filterReplayedPropertyMutations(input: {
   rawEdits: readonly Mutation[];
+  sourceEdit: (mutation: Mutation) => Mutation;
   sourceIdByRoomId: ReadonlyMap<number, number>;
   modelId: string;
   roomView: MutablePropertyView | undefined;
@@ -354,11 +355,11 @@ export function filterReplayedPropertyMutations(input: {
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
     // Room set deletions only address ordinary sets, so keep any same-named predefined set.
+    // Keep the room owner for retype and list provenance until this final conversion.
     mutations.push({
-      ...mutation,
+      ...input.sourceEdit(mutation),
       ...(mutation.type === 'DELETE_PROPERTY_SET' ? { besidePredefined: true as const } : {}),
       modelId,
-      entityId: sourceId,
     });
   }
 

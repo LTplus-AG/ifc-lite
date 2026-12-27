@@ -27,6 +27,7 @@
  * (`@ifc-lite/parser` / `@ifc-lite/data` resolve to their `dist/`).
  */
 
+import { aggregateVectors } from './lib/step-log-aggregate-vectors.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -59,7 +60,7 @@ const OUT_REL = 'rust/export/src/generated/step_log_tables.rs';
 const src = async (rel) => import(pathToFileURL(join(ROOT, rel)).href);
 
 const { attrIndex } = await src('packages/export/src/subset-entity-reader.ts');
-const { getEnumTypedSlots, getStringTypedSlots } = await src('packages/export/src/attribute-slot-types.ts');
+const { getAggregateSlots, getOptionalListSlots, getNonemptyListSlots, getEnumTypedSlots, getRefListTypedSlots, getStringTypedSlots } = await src('packages/export/src/attribute-slot-types.ts');
 const { getRealTypedSlots, getWholeTypedSlots } = await src('packages/export/src/attribute-real-slots.ts');
 const { declaredNominalValueType, CONSTRAINED_IFC_VALUE_MEMBERS } = await src(
   'packages/export/src/declared-property-type.ts',
@@ -167,10 +168,10 @@ for (const upper of [...universe.keys()].sort()) {
     return n.length > 0 ? n : null;
   });
   const perSchema = (slots) => ['IFC2X3', 'IFC4', 'IFC4X3'].map((v) => mask(slots(type, v), type));
-  const [enums, strings, reals] = [getEnumTypedSlots, getStringTypedSlots, getRealTypedSlots].map(perSchema);
-  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && [...enums, ...strings, ...reals].every((m) => m === 0n)) continue;
+  const [enums, strings, reals, refLists, aggregates, optional, nonempty] = [getEnumTypedSlots, getStringTypedSlots, getRealTypedSlots, getRefListTypedSlots, getAggregateSlots, getOptionalListSlots, getNonemptyListSlots].map(perSchema);
+  if (names.every((n) => n === null) && registryNames.every((n) => n === null) && [...enums, ...strings, ...reals, ...refLists, ...aggregates].every((m) => m === 0n)) continue;
   rows.push(
-    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: [${enums.join(', ')}], strings: [${strings.join(', ')}], reals: [${reals.join(', ')}] }),`,
+    `    (${JSON.stringify(upper)}, [${[...names, ...registryNames].map(listIndex).join(', ')}], &SlotMasks { enums: [${enums.join(', ')}], strings: [${strings.join(', ')}], reals: [${reals.join(', ')}], ref_lists: [${refLists.join(', ')}], aggregates: [${aggregates.join(', ')}], optional_lists: [${optional.join(', ')}], nonempty_lists: [${nonempty.join(', ')}] }),`,
   );
 }
 
@@ -271,6 +272,10 @@ pub struct SlotMasks {
     pub enums: [u64; 3],
     pub strings: [u64; 3],
     pub reals: [u64; 3],
+    pub ref_lists: [u64; 3],
+    pub aggregates: [u64; 3],
+    pub optional_lists: [u64; 3],
+    pub nonempty_lists: [u64; 3],
 }
 
 /// Uppercase type, name lists (four attrIndex and three registry columns), and slot types.
@@ -376,20 +381,20 @@ ${leaves.join('\n')}
 ${dimensionalSection}
 `;
 
-const outPath = join(ROOT, OUT_REL);
-if (process.argv.includes('--check')) {
-  let current = '';
-  try {
-    current = readFileSync(outPath, 'utf8');
-  } catch {
-    current = '';
+const files = [
+  [OUT_REL, text],
+  ['rust/export/tests/fixtures/step_log_aggregates.json', aggregateVectors(registries, resolveExpressBase)],
+];
+for (const [path, contents] of files) {
+  const outPath = join(ROOT, path);
+  if (process.argv.includes('--check')) {
+    if (readFileSync(outPath, 'utf8') !== contents) {
+      console.error(`${path} is stale; run: node scripts/generate-step-log-tables.mjs`);
+      process.exit(1);
+    }
+    console.log(`${path} is up to date.`);
+  } else {
+    writeFileSync(outPath, contents);
+    console.log(`wrote ${path}`);
   }
-  if (current !== text) {
-    console.error(`${OUT_REL} is stale; run: node scripts/generate-step-log-tables.mjs`);
-    process.exit(1);
-  }
-  console.log(`${OUT_REL} is up to date (${rows.length} types, ${lists.size} name lists, ${leaves.length} IfcValue members).`);
-} else {
-  writeFileSync(outPath, text);
-  console.log(`wrote ${OUT_REL} (${rows.length} types, ${lists.size} name lists, ${leaves.length} IfcValue members)`);
 }

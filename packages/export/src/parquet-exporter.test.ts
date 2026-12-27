@@ -1017,9 +1017,30 @@ it('declares ValueInt as Int64 even for an empty bulk properties table', async (
   expect(String(table.getChild('ValueInt')?.type)).toBe('Int64');
 });
 
-it('keeps fractional IfcCountMeasure values alongside large integers', async () => {
-  const exporter = await numericPropertyExporter('IFCCOUNTMEASURE(1.5)');
-  const rows = decodeParquet(await exporter.exportTable('properties'));
-  expect(Object.fromEntries(rows.map(row => [row.PropName, row.ValueInt])))
-    .toEqual({ Positive: 3_000_000_000, Other: 1.5 });
+// #15485: IFC4 fractional counts use the Real column. The inactive Int64 slot stays zero.
+it.each(['on-demand', 'stored'])('keeps fractional IfcCountMeasure values alongside large integers in Parquet and BOS (%s)', async mode => {
+  const store = await numericPropertyStore('IFCCOUNTMEASURE(1.5)');
+  if (mode === 'stored') {
+    const builder = new PropertyTableBuilder(store.strings);
+    for (const set of store.getProperties(10)) {
+      for (const prop of set.properties) {
+        builder.add({
+          entityId: 10, psetName: set.name, psetGlobalId: set.globalId,
+          propName: prop.name, propType: prop.type, value: prop.value, dataType: prop.dataType,
+        });
+      }
+    }
+    store.properties = builder.build();
+  }
+  expect(store.properties.entityId).toHaveLength(mode === 'stored' ? 2 : 0);
+
+  for (const rows of await propertyTables(new ParquetExporter(store))) {
+    expect(rows).toHaveLength(2);
+    expect(rows.find(row => row.PropName === 'Positive')).toMatchObject({
+      PropType: 'Integer', ValueInt: 3_000_000_000n, ValueReal: null,
+    });
+    expect(rows.find(row => row.PropName === 'Other')).toMatchObject({
+      PropType: 'Real', ValueInt: 0n, ValueReal: 1.5,
+    });
+  }
 });

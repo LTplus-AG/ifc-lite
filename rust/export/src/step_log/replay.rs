@@ -19,7 +19,8 @@ use super::wire::{LogMutation, MutationKind, MutationLog};
 impl Overlay {
     /// `setQuantity`.
     pub(crate) fn set_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, quantity: Quantity, names_unit: bool) {
-        let in_base = base.qsets(e).iter().any(|q| q.name == set);
+        // A set masked by `deleteQuantitySet` is re-created, not edited in place (#14918).
+        let in_base = self.base_has_qset(base, e, set);
         let in_new = self.new_qsets.get(&e).is_some_and(|s| s.iter().any(|q| q.name == set));
         if !in_base && !in_new {
             self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: vec![quantity.clone()] });
@@ -54,7 +55,7 @@ impl Overlay {
     /// marker and the history record survive even when the member exists in
     /// neither the base nor the session.
     pub(crate) fn delete_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) {
-        let in_base = base.qsets(e).iter().any(|q| q.name == set && q.quantities.iter().any(|x| x.name == name));
+        let in_base = self.base_has_quantity(base, e, set, name);
         let in_new = self
             .new_qsets
             .get(&e)
@@ -90,11 +91,8 @@ impl Overlay {
 
     /// `deleteQuantitySet`, plus the replay's unconditional mask.
     pub(crate) fn delete_quantity_set(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) {
-        if let Some(removed) = self.remove_new_qset(e, set) {
-            for q in removed.quantities {
-                self.drop_quant(e, set, &q.name);
-            }
-        }
+        self.remove_new_qset(e, set);
+        self.drop_set_quants(e, set);
         for qset in base.qsets(e) {
             if qset.name != set {
                 continue;

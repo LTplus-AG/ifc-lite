@@ -77,8 +77,8 @@ async function readFileBuffer(dir: FileSystemDirectoryHandle, name: string): Pro
   let fh: OpfsFileHandleWithSync;
   try {
     fh = await dir.getFileHandle(name) as OpfsFileHandleWithSync;
-  } catch {
-    // swallow-ok: absent file returns null so caller treats as cache miss
+  } catch (error) {
+    if (isOutOfMemory(error)) throw error;
     return null;
   }
   if (typeof fh.createSyncAccessHandle === 'function') {
@@ -159,8 +159,8 @@ function parseValidManifest(buf: ArrayBuffer | null): OpfsManifest | null {
       dirs.add(entry.dirName);
     }
     return { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries: parsed.entries as Record<string, OpfsManifestEntry> };
-  } catch {
-    // swallow-ok: malformed JSON is treated as corrupt manifest
+  } catch (error) {
+    if (isOutOfMemory(error)) throw error;
     return null;
   }
 }
@@ -337,8 +337,8 @@ async function readSnapshot(req: Extract<OpfsWorkerRequest, { kind: 'readFiles' 
   let dir: FileSystemDirectoryHandle | null = null;
   try {
     dir = await root.getDirectoryHandle(req.dirName);
-  } catch {
-    // swallow-ok: directory missing -> emit nulls for all requested files
+  } catch (error) {
+    if (isOutOfMemory(error)) throw error;
   }
   for (const name of req.files) {
     const buf = dir ? await readFileBuffer(dir, name) : null;
@@ -394,6 +394,7 @@ self.addEventListener('message', (rawEvent: Event) => {
   const run = async () => navigator.locks.request(OPFS_CACHE_ROOT_DIR, () => processRequest(req));
   void run().catch((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
-    postReply({ id: req.id, kind: 'error', ok: false, message });
+    // Only the message crosses the worker boundary. Preserve allocation failures in error.cause.
+    postReply({ id: req.id, kind: 'error', ok: false, message: isOutOfMemory(err) ? `Out of memory: ${message}` : message });
   });
 });

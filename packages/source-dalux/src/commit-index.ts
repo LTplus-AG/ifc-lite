@@ -7,9 +7,11 @@
  * not a generic source-control API: the consumer is listRevisions. */
 
 import type { DaluxFile } from './dalux-types.js';
-import { BrowserDaluxApiClient, fetchAllPages } from './http-client.js';
+import { BrowserDaluxApiClient, DaluxHttpError, fetchAllPages } from './http-client.js';
+import { isConnectionError } from './http-errors.js';
 import { enc, nonEmptyString, unwrapDaluxEnvelope } from './mapping.js';
 import { getPinnedModels } from './version-set-browse.js';
+import { sweepWithBackoff } from './version-set-sweep.js';
 import { commitTimestamp, decodeVersionSet, type DaluxVersionSet } from './version-sets.js';
 
 /** Maximum sets whose files we will sweep. An oversized undated listing is
@@ -107,6 +109,11 @@ interface Accumulator {
   }>;
 }
 
+/** A busy server (429, 503) or a dropped connection: worth another try. Every other error stays as it is. */
+function isRefusal(error: unknown): boolean {
+  return error instanceof DaluxHttpError ? error.status === 429 || error.status === 503 : isConnectionError(error);
+}
+
 /**
  * Sweeps `projectId`'s version sets and builds the per-model histories.
  *
@@ -116,7 +123,8 @@ interface Accumulator {
  * about and skipped, exactly as `watchRevisions` already treats a bad file
  * area — and marks the index `partial` (review on #8647), because unlike
  * `truncated` (a known, bounded cut) this is a set the sweep meant to read
- * and could not.
+ * and could not. A server that stays busy or out of reach is the exception:
+ * the sweep then stops, since no reader accepts a `partial` history.
  */
 async function buildCommitIndex(client: BrowserDaluxApiClient, projectId: string): Promise<DaluxCommitIndex> {
   const sets: DaluxVersionSet[] = [];
@@ -142,21 +150,25 @@ async function buildCommitIndex(client: BrowserDaluxApiClient, projectId: string
   const swept = sets;
   const accumulators = new Map<string, Accumulator>();
 
+  const outcomes = await sweepWithBackoff(
+    swept,
+    (versionSet) => getPinnedModels(client, projectId, versionSet.versionSetId),
+    isRefusal,
+  );
+
   for (let sweepIndex = 0; sweepIndex < swept.length; sweepIndex++) {
     const versionSet = swept[sweepIndex];
-    let rows: readonly DaluxFile[];
-    try {
-      const pinned = await getPinnedModels(client, projectId, versionSet.versionSetId);
-      rows = pinned.models;
-      partial ||= pinned.partial;
-    } catch (error) {
+    const outcome = outcomes[sweepIndex];
+    if (!outcome.ok) {
       partial = true;
       client.warn('skipping a version set whose files could not be listed', {
         versionSetId: versionSet.versionSetId,
-        error: String(error),
+        error: String(outcome.error),
       });
       continue;
     }
+    const rows = outcome.value.models;
+    partial ||= outcome.value.partial;
 
     for (const file of rows) {
       // Non-null by construction: `getPinnedModels` drops a row without one,

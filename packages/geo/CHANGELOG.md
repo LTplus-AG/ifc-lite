@@ -1,5 +1,13 @@
 # @ifc-lite/geo
 
+## 0.4.1
+
+### Patch Changes
+
+- [#15299](https://github.com/LTplus-AG/ifc-lite/pull/15299) [`bf69a6c`](https://github.com/LTplus-AG/ifc-lite/commit/bf69a6c79b8318d965ac8abf3c2fbb9e0e0b52bb) Thanks [@louistrue](https://github.com/louistrue)! - Reprojecting terrain and surrounding buildings compiles each coordinate system once per transformer instead of re-reading its definition for every point.
+- Updated dependencies [[`8dc85ec`](https://github.com/LTplus-AG/ifc-lite/commit/8dc85ecc8138d5b57b471331b8762b4091e63f67), [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a), [`6b8a864`](https://github.com/LTplus-AG/ifc-lite/commit/6b8a8640ef28133cd4543821271fdb7b0ec40832), [`0411e5a`](https://github.com/LTplus-AG/ifc-lite/commit/0411e5a21c1014af70bf78f7fb9f9653e7932a2e)]:
+  - @ifc-lite/data@7.5.0
+
 ## 0.4.0
 
 ### Minor Changes

@@ -113,6 +113,13 @@ describe('ruleSetToIds — exportable rules (#5225)', () => {
     assert.deepEqual(errors, [], 'the exported IDS has no audit errors');
   });
 
+  it('exports the bounds of `Q.X:A` and of `Q:X.A` as two facets (#14841)', () => {
+    const si = (setName: string, name: string, op: 'gte' | 'lte', value: number): FilterRule => ({ ...Rule.quantity(setName, name, op, value), valueUnit: 'si' });
+    const { requirements } = parseIDS(ruleSetToIds(file(rule([si('Q', 'X:A', 'gte', 1), si('Q:X', 'A', 'lte', 5)]))).xml!).specifications[0];
+    assert.deepEqual(requirements.map(({ facet }) => facet.type === 'property' && [facet.propertySet, facet.baseName].map(name => name.type === 'simpleValue' && name.value)),
+      [['Q', 'X:A'], ['Q:X', 'A']]);
+  });
+
   it('carries the rule id and description; an SI rule exports its operand unchanged', () => {
     const result = ruleSetToIds(file(rule([{ ...Rule.quantity('Qto_WallBaseQuantities', 'Width', 'gte', 0.2), valueUnit: 'si' }], { description: 'min width' })));
     const spec = parseIDS(result.xml!).specifications[0];

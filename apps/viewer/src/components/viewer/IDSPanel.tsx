@@ -28,6 +28,7 @@ import { IDSTargetFilter } from './IDSTargetFilter';
 import { useTranslation } from '@/i18n';
 import { IDSPanelResults } from './IDSPanelResults';
 import { IDSPanelStates, idsProgressState } from './IDSPanelStates';
+import { useAssistantAction } from './assistant/AssistantAction';
 import { AnalysisPanel, AnalysisPanelChrome } from './analysis/AnalysisPanel';
 import { DefinitionLibraryToolbar } from './validation/DefinitionLibraryToolbar';
 import { takePendingIdsFile, useValidationSourceChoice } from '@/lib/validation/validation-source-choice';
@@ -51,6 +52,7 @@ interface IDSPanelProps {
 // ============================================================================
 
 export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
+  const assistant = useAssistantAction();
   const { t, locale } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -201,6 +203,7 @@ export function IDSPanel({ onClose, embedded = false }: IDSPanelProps) {
 
   return (
     <AnalysisPanel
+      assistant={assistant}
       icon={<FileText />}
       title={t('idsPanel.title')}
       embedded={embedded}

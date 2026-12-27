@@ -117,4 +117,5 @@ function clearFlatBuffersIn(scene: Scene, bridge: SceneClearFlatBridge): void {
   scene.meshQueueReadIndex = 0;
   scene.geometryReleased = false;
   scene.ephemeralStreamingMode = false;
+  scene.ephemeralConsolidate = false;
 }

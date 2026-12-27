@@ -20,6 +20,7 @@ import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, opensStepRecord, stepRecordFrame, withFrameArgs } from './step-record-frame.js';
 import { getRealTypedSlots } from './attribute-real-slots.js';
 import { retypeStepLine } from './retype.js';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -146,7 +147,7 @@ export function applySourceLineMutations(
   if (positionals && positionals.size > 0) {
     const beforePositionals = text;
     rounded ??= new Map();
-    text = applyPositionalMutations(text, positionals, workingType, sourceSchema, rounded, countSchema);
+    text = applyPositionalMutations(text, positionals, workingType, sourceSchema, onRejected, rounded, countSchema);
     positional = text !== beforePositionals;
   }
   refuseUnwritable(rounded);
@@ -330,6 +331,7 @@ function applyPositionalMutations(
   positionals: Map<number, IfcAttributeValue>,
   entityType: string,
   schemaVersion: IfcSchemaVersion,
+  onRejected: OnRejected | undefined,
   rounded: RoundedSlots,
   countSchema: IfcSchemaVersion | undefined,
 ): string {
@@ -341,11 +343,21 @@ function applyPositionalMutations(
   const args = splitTopLevelStepArguments(frameArgs(entityText, frame));
   if (args === null) return entityText;
   const realSlots = getRealTypedSlots(entityType, schemaVersion);
+  let names: readonly string[] | undefined;
   let changed = false;
   for (const [index, value] of positionals) {
     if (index < 0 || index >= args.length) continue;
-    args[index] = noteSlot(rounded, index, (note) =>
-      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema));
+    let rejected: { value: unknown } | undefined;
+    const serialized = noteSlot(rounded, index, (note) =>
+      serializePositionalOverride(entityType, index, value, args[index], realSlots, schemaVersion, note, countSchema, (bad) => { rejected = { value: bad }; }));
+    if (serialized === null) {
+      if (rejected) {
+        names ??= schemaAttributeNames(entityType, schemaVersion);
+        onRejected?.(names[index] ?? String(index), notANumber(rejected.value, realSlots.has(index)));
+      }
+      continue;
+    }
+    args[index] = serialized;
     changed = true;
   }
   if (!changed) return entityText;

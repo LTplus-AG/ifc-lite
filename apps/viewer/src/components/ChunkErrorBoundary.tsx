@@ -240,6 +240,7 @@ function ChunkErrorFallback({
       // The fallback swaps in asynchronously, so without this a screen reader
       // user gets no notification that the view they asked for is not coming.
       role="alert"
+      data-chunk-error=""
       // The Stage root scopes the `--stage-*` values the night tone reads.
       className={`flex h-full min-h-40 w-full flex-col items-center justify-center gap-2 px-4 text-center${night ? ' mcp-stage bg-stage-night' : ''}`}
     >

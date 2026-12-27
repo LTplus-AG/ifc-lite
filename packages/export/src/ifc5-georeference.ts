@@ -182,7 +182,11 @@ function resolve(
   const conversion = base?.mapConversion;
   const edits = {
     projectedCRS: differing<ProjectedCRS>(CRS_FIELDS, georefMutations?.projectedCRS, base?.projectedCRS),
-    mapConversion: differing<MapConversion>(CONVERSION_FIELDS, georefMutations?.mapConversion, conversion, [...(conversion?.unstated ?? []), ...(conversion?.zeroFactors ?? [])]),
+    mapConversion: differing<MapConversion>(CONVERSION_FIELDS, georefMutations?.mapConversion, conversion, [
+      ...(conversion?.unstated ?? []),
+      ...(conversion?.zeroFactors ?? []),
+      ...(georefMutations?.explicitMapConversion ?? []),
+    ]),
   };
   const edited = Object.keys({ ...edits.projectedCRS, ...edits.mapConversion }).length > 0;
   if (editsGeoreferenceRecords(dataStore, mutationView, source, edited || dropped || Boolean(source?.mapConversion || source?.projectedCRS))) {

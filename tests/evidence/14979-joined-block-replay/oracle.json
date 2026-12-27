@@ -1,0 +1,8 @@
+{
+  "SPDX-License-Identifier": "MPL-2.0",
+  "issue": 7955,
+  "why": "#14979: Joining blocks can hide repeats in disjoint ID ranges. The witness needs the replay module present so it can observe the stale record.",
+  "key": "apps/viewer/src/lib/unbounded/unbounded-duplicate-replay.ts",
+  "mutation": "tests/evidence/14979-joined-block-replay/regression.oracle.patch",
+  "test": "apps/viewer/src/lib/unbounded/unbounded-data-store.test.ts"
+}

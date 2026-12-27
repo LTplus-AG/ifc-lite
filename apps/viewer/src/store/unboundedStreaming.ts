@@ -62,10 +62,6 @@ export const UNBOUNDED_FEDERATION_REASON: TranslationKey = 'unboundedStreaming.f
 export const UNBOUNDED_CLASH_REFUSAL_MESSAGE =
   'This model is open in read-only streaming mode. Clash detection is unavailable for large streamed IFC models.';
 
-/** Plain-text refusal surfaced when adding a federated model while unbounded streaming is active. */
-export const UNBOUNDED_FEDERATION_REFUSAL_MESSAGE =
-  'Adding federated models is not supported while a large IFC model is open in read-only streaming mode.';
-
 /** Formats a byte count in GiB / MiB for the read-only streaming HUD badge. */
 export function formatStreamingFileSize(bytes: number | undefined): string | null {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return null;

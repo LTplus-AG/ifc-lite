@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { getEpsgAreaOfUse, lookupEpsgByCode } from '@ifc-lite/data';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { Button } from '@/components/ui/button';
@@ -17,7 +17,7 @@ import { useViewerStore } from '@/store';
 import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import type { PlacementCity } from './PlacementCities';
 import { toDialogResult, type EpsgResult } from './epsg-lookup-results';
-import { beginGeorefEdit, epsgFields } from './georef-authoring';
+import { beginGeorefEdit, epsgFields, withGeorefMutationRuntime } from './georef-authoring';
 import { startVisualPlacement } from './VisualPlacement';
 import { PlacementGlobe } from './PlacementGlobe';
 import { GroundHeightNote } from './ground-height-note';
@@ -63,6 +63,10 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyEl
   const [ground, setGround] = useState<GroundHeight>();
   const [useEstimate, setUseEstimate] = useState(true);
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof preparePlacement>>>();
+  // A placement can wait for the authoring runtime. Only the latest one of a draft that is still open may be written:
+  // Cancel, another choice and closing the draft (`prepare`'s cleanup) withdraw it. Another model remounts the draft.
+  const request = useRef(0);
+  const withdraw = useCallback(() => { request.current += 1; }, []);
   const prepare = useCallback((element: HTMLDivElement | null) => {
     if (!element) return;
     let live = true;
@@ -82,10 +86,11 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyEl
     });
     return () => {
       live = false;
+      withdraw();
       terrainRead.abort();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [choice, lengthUnitScale]);
+  }, [choice, lengthUnitScale, withdraw]);
 
   // City pins place local Z=0 at ground level. Basements may extend below it.
   // A surveyed origin always overrides the terrain estimate.
@@ -96,25 +101,30 @@ export function GeorefPlacementDraft({ choice, modelId, coordinateInfo, storeyEl
     const orthogonalHeight = height ?? (terrainHeight === null ? 0 : computeOrthogonalHeightForBaseAltitude({
       coordinateInfo, storeyElevations, projectedCRS: crs, mapConversion: conversion, lengthUnitScale, targetBaseAltitude: terrainHeight,
     }));
-    if (!Number.isFinite(orthogonalHeight) || !beginGeorefEdit(modelId, t)) return;
-    const batch = newMutationBatchId();
-    const { setGeorefFields } = useViewerStore.getState();
-    // Position first so store completion never invents an intermediate zero origin.
-    setGeorefFields(modelId, 'mapConversion', [
-      { field: 'eastings', value: easting }, { field: 'northings', value: northing },
-      { field: 'orthogonalHeight', value: orthogonalHeight }, { field: 'scale', value: conversion.scale ?? 1 },
-      { field: 'xAxisAbscissa', value: 1 }, { field: 'xAxisOrdinate', value: 0 },
-    ], batch);
-    setGeorefFields(modelId, 'projectedCRS', fields, batch);
-    onPlaced();
-    if (refine) startVisualPlacement(modelId);
+    if (!Number.isFinite(orthogonalHeight)) return;
+    withdraw();
+    const asked = request.current;
+    withGeorefMutationRuntime(modelId, t, () => {
+      if (!beginGeorefEdit(modelId, t)) return;
+      const batch = newMutationBatchId();
+      const { setGeorefFields } = useViewerStore.getState();
+      // Position first so store completion never invents an intermediate zero origin.
+      setGeorefFields(modelId, 'mapConversion', [
+        { field: 'eastings', value: easting }, { field: 'northings', value: northing },
+        { field: 'orthogonalHeight', value: orthogonalHeight }, { field: 'scale', value: conversion.scale ?? 1 },
+        { field: 'xAxisAbscissa', value: 1 }, { field: 'xAxisOrdinate', value: 0 },
+      ], batch);
+      setGeorefFields(modelId, 'projectedCRS', fields, batch);
+      onPlaced();
+      if (refine) startVisualPlacement(modelId);
+    }, { isCurrent: () => request.current === asked });
   }
 
   return (
     <div ref={prepare} className="space-y-2 pb-3 text-xs">
       <div className="flex items-center justify-between gap-2 px-3 pt-2">
         <strong>{choice.name}</strong>
-        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>{t('common.cancel')}</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => { withdraw(); onCancel(); }}>{t('common.cancel')}</Button>
       </div>
       {!preview ? (
         <output className="block px-3">{t(preview === null ? 'properties.locationMap.pickProjectionFailed' : 'properties.locationMap.resolvingCoordinates')}</output>

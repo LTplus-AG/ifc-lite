@@ -55,6 +55,12 @@ export interface SpatialAnchor {
     readonly planeAngleUnitScale: number;
   };
   /**
+   * SI per project unit of one measure, or null when the file declares a unit
+   * for it that cannot be read. Each measure is answered on its own; anchors
+   * without it use `getMeasureUnitScales`, and SI without either.
+   */
+  readMeasureUnitScale?: (measure: 'IfcAreaMeasure' | 'IfcVolumeMeasure') => number | null;
+  /**
    * Optional seeded randomness for the GlobalIds the builders emit
    * (`@ifc-lite/encoding`'s `RandomSource`: a `Math.random`-style
    * `() => number` in `[0, 1)`). Pass a seeded generator to make in-store

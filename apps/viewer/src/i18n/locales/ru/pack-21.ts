@@ -172,6 +172,7 @@ export const pack21Ru = {
   "hierarchy.panel.grouping.presentationLayersTooltip": "Слои представления",
   "hierarchy.panel.loadingPresentationLayers": "Загрузка слоёв представления…",
   "hierarchy.panel.presentationLayersError": "Не удалось загрузить слои представления",
+  "hierarchy.panel.groupingError": "Не удалось загрузить эту группировку",
   "hierarchy.panel.noPresentationLayersTitle": "Нет слоёв представления",
   "hierarchy.panel.noPresentationLayersHint": "В этой модели нет назначений слоёв представления с объектами в составе.",
   "hierarchy.panel.groupFilter.systems": "Системы",

@@ -130,13 +130,25 @@ impl Body<'_> {
         &mut self,
         schema: &str,
         seeds: &HashSet<u32>,
+        model_labels: &[String],
         stats: &mut MergedStats,
     ) -> Option<HashSet<u32>> {
         if seeds.is_empty() || crate::schema_convert::canon(schema) == "IFC5" {
             return None;
         }
         let dropped = upgrade::omitted_in_body(self.lines(), seeds, schema)?;
-        let quantities = crate::schema_quantity_number::warnings(|| self.lines(), seeds, schema);
+        let mut quantities = crate::schema_quantity_number::warnings(|| self.lines(), seeds, schema);
+        if !quantities.is_empty() {
+            for ((model, _), line) in self.rows() {
+                if let Some((id, _, _, _)) = data_scanner(line.as_bytes()).next_entity() {
+                    if let Some(warning) = quantities.get_mut(&id) {
+                        if let Some(label) = model_labels.get(model) {
+                            *warning = format!("{label}: {warning}");
+                        }
+                    }
+                }
+            }
+        }
         let mut losses = Vec::new();
         let changes: Vec<_> = self
             .rows()

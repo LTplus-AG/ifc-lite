@@ -24,6 +24,7 @@ export interface ActivityRow {
   subject?: string;
   status: ResultStatus;
   phase?: string;
+  phaseMessage?: RefusalMessage;
   progress?: { done: number; total: number };
   /** Epoch ms of the last change. */
   at: number;
@@ -48,7 +49,7 @@ function jobRow(job: ActivityJob): ActivityRow {
     at: job.finishedAt ?? job.startedAt, persistent: false,
     cancel: job.outcome === 'running' ? activityCanceller(job.id) : null,
     ...(job.subject ? { subject: job.subject } : {}),
-    ...(job.phase ? { phase: job.phase } : {}),
+    ...(job.phase ? { phase: job.phase, phaseMessage: job.phaseMessage } : {}),
     ...(job.progress ? { progress: job.progress } : {}),
     ...(job.detail ? { detail: job.detail, detailMessage: job.detailMessage } : {}),
     ...(job.outcome === 'interrupted' ? { detailKey: 'activityTray.interruptedHint' as const }

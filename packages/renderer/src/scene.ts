@@ -44,7 +44,7 @@ export type SceneInternalHostMember =
   | 'authoredGeneration' | 'authoredPreparations' | 'baseColorKey' | 'batchedMeshes' | 'bindAppearanceAccess'
   | 'boundingBoxes' | 'buckets' | 'bumpPickGeometryRevision' | 'cachedMaxBufferSize' | 'clearEpoch' | 'coldBuckets'
   | 'colorKey' | 'colorOverrides' | 'compact' | 'compactPages' | 'createBatchedMesh' | 'createTexturedMesh'
-  | 'dirtyBuckets' | 'dropPartialCacheForBatch' | 'ephemeralStreamingMode' | 'finalizeInProgress' | 'flatBoundsUnfolded' | 'fragmentPieces'
+  | 'dirtyBuckets' | 'dropPartialCacheForBatch' | 'ephemeralConsolidate' | 'ephemeralStreamingMode' | 'finalizeInProgress' | 'flatBoundsUnfolded' | 'fragmentPieces'
   | 'geometryReleased' | 'getMaxBufferSize' | 'gpuBudgetBytes' | 'hostEvictionListeners' | 'instancePool'
   | 'instanceSuppression' | 'instancedDevice' | 'instancedEntityMap' | 'instancedGhosted' | 'instancedHasTransparent'
   | 'instancedHidden' | 'instancedOverridden' | 'instancedOverrideColors' | 'instancedSelected'
@@ -146,9 +146,10 @@ export class Scene extends SceneBatchLayer {
     return this.ephemeralStreamingMode;
   }
 
-  setEphemeralStreamingMode(enabled: boolean): void {
+  setEphemeralStreamingMode(enabled: boolean, consolidate: boolean = false): void {
     if (enabled) this.compact?.demote(); // an ephemeral scene keeps no geometry to fall back on
     this.ephemeralStreamingMode = enabled;
+    this.ephemeralConsolidate = enabled && consolidate;
   }
 
   /**

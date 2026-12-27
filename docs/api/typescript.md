@@ -698,6 +698,7 @@ function collectStyleEntities(closure: Set<number>, source: Uint8Array | IfcSour
 - `Ifc5Exporter`: IFC5/IFCX JSON export
 - Schema conversion helpers: `convertEntityType`, `convertStepLine`, `needsConversion`
 - GLB helpers: `parseGLB`, `parseGLBToMeshData`, `extractGlbMapping`, `countGlbMeshes`
+- `@ifc-lite/export/artifact-content`, a small entry point that only counts what an exported file holds: `countGlbMeshes`, `countObjVertices`, `countUsdMeshes`, `countStepEntities`, `countJsonldNodes`
 - LOD generators: `generateLod0`, `generateLod1`
 
 ### glTF / GLB and CSV export

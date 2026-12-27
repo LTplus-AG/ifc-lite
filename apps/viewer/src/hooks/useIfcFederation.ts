@@ -28,6 +28,7 @@ import {
   loadFederatedIfcxFiles,
   reportFederationError,
 } from './ingest/federatedIfcxActions.js';
+import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 const refuseProcessedModel = async (): Promise<void> => { throw new Error('This federation was given no processed-model loader'); };
 
@@ -126,7 +127,7 @@ export function useIfcFederation(
       // longer exist. See PR description for the audit.)
       setLoading(true);
       if (!streamedFailureShown()) setError(null); // this add will be refused (#14726)
-      setProgress({ phase: 'Loading file', percent: 0 });
+      setProgress({ ...loadPhase('loadingFile'), percent: 0 });
 
       // THE canonical load path. loadFile acquires bytes, detects format
       // (IFC / IFCX / GLB / point cloud), produces geometry through the single
@@ -162,13 +163,13 @@ export function useIfcFederation(
         console.log('[useIfc] addModel cancelled by user');
         if (isCurrent) {
           setError(null);
-          setProgress({ phase: 'Cancelled', percent: 0 });
+          setProgress({ ...loadPhase('cancelled'), percent: 0 });
           setLoading(false);
         }
         return null;
       }
       console.error('[useIfc] addModel failed:', err);
-      const message = err instanceof Error ? err.message : 'Unknown error';
+      const message = err instanceof Error ? err.message : fileOpeningText('error.unknown');
       // The caller learns why THIS add failed even when a newer add owns the shared error state.
       options?.onError?.(message);
       if (isCurrent) {

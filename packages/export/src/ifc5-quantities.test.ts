@@ -5,9 +5,15 @@
 /** #14955: an IFCX export left out every quantity and did not say so. */
 
 import { describe, expect, it } from 'vitest';
-import { QuantityType } from '@ifc-lite/data';
+import {
+  EntityTableBuilder, PropertyTableBuilder, QuantityTableBuilder, QuantityType,
+  RelationshipGraphBuilder, StringTable, type Quantity,
+} from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { buildIfcxDataStore, extractQuantitiesOnDemand, IfcParser, parseIfcx, type IfcDataStore } from '@ifc-lite/parser';
+import {
+  EMPTY_SOURCE_BYTES, buildIfcxDataStore, buildTabularDataStore,
+  extractQuantitiesOnDemand, IfcParser, parseIfcx, type IfcDataStore,
+} from '@ifc-lite/parser';
 import { Ifc5Exporter } from './ifc5-exporter.js';
 
 const guid = (n: number): string => `0${String(n).padStart(21, '0')}`;
@@ -221,5 +227,290 @@ describe('quantities in an IFCX export (#14955)', () => {
     const node = { path: 'w', attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: '' }, 'bsi::ifc::prop::Name': 'wall', 'bsi::ifc::prop::Volume': 2.5 } };
     const store = await readIfcx(JSON.stringify({ header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' }, imports: [], schemas: {}, data: [node] }));
     for (const options of [all, known]) expect(quantities(await readIfcx(new Ifc5Exporter(store).export(options).content))).toEqual(['Qto_WallBaseQuantities.Volume = 2.5 (Volume)']);
+  });
+});
+
+function buildTabularServerStore(opts: {
+  lengthUnitScale?: number;
+  lengthUnitUnknown?: true;
+  projectIds?: number[];
+  wallQuantities: Quantity[];
+}): IfcDataStore {
+  const strings = new StringTable();
+  const projectIds = opts.projectIds ?? [1];
+  const entities = new EntityTableBuilder(projectIds.length + 1, strings);
+  const byId = new Map<number, { expressId: number; type: string; byteOffset: number; byteLength: number; lineNumber: number }>();
+  for (const pid of projectIds) {
+    entities.add(pid, 'IFCPROJECT', guid(pid), `Project ${pid}`, '', '');
+    byId.set(pid, { expressId: pid, type: 'IFCPROJECT', byteOffset: 0, byteLength: 0, lineNumber: 0 });
+  }
+  entities.add(20, 'IFCWALL', guid(20), 'wall', '', '');
+  byId.set(20, { expressId: 20, type: 'IFCWALL', byteOffset: 0, byteLength: 0, lineNumber: 0 });
+  const baseQuantities = new QuantityTableBuilder(strings).build();
+  const qsets = [{ name: 'Qto_WallBaseQuantities', globalId: '', quantities: opts.wallQuantities }];
+  const quantitiesTable = {
+    ...baseQuantities,
+    getForEntity: (id: number) => (id === 20 ? qsets : []),
+    getQuantityValue: (id: number, qsetName: string, qName: string) =>
+      id === 20 && qsetName === 'Qto_WallBaseQuantities'
+        ? (opts.wallQuantities.find((q) => q.name === qName)?.value ?? null)
+        : null,
+  };
+  return {
+    fileSize: 0,
+    schemaVersion: 'IFC4',
+    sourceKind: 'tabular',
+    ...(opts.lengthUnitScale !== undefined ? { lengthUnitScale: opts.lengthUnitScale } : {}),
+    ...(opts.lengthUnitUnknown ? { lengthUnitUnknown: true as const } : {}),
+    entityCount: projectIds.length + 1,
+    parseTime: 0,
+    source: EMPTY_SOURCE_BYTES,
+    entityIndex: {
+      byId,
+      byType: new Map([
+        ['IFCPROJECT', projectIds],
+        ['IFCWALL', [20]],
+      ]),
+    },
+    strings,
+    entities: entities.build(),
+    properties: new PropertyTableBuilder(strings).build(),
+    quantities: quantitiesTable,
+    relationships: new RelationshipGraphBuilder().build(),
+    getEntity: () => null,
+    getEntitiesByType: () => [],
+    getProperties: () => [],
+    getQuantities: (id: number) => quantitiesTable.getForEntity(id),
+  };
+}
+
+describe('tabular server-opened quantity units (#15311)', () => {
+  it('mm server store scales lengths, leaves out file areas/volumes without own units, and keeps own/entered/derived values', async () => {
+    const store = buildTabularServerStore({
+      lengthUnitScale: 0.001,
+      wallQuantities: [
+        { name: 'Height', type: QuantityType.Length, value: 3000 },
+        { name: 'NetSideArea', type: QuantityType.Area, value: 25 },
+        { name: 'GrossVolume', type: QuantityType.Volume, value: 10 },
+        { name: 'OwnArea', type: QuantityType.Area, value: 12, explicitUnit: 'm²', explicitUnitSiScale: 1 },
+        { name: 'SessionArea', type: QuantityType.Area, value: 9 },
+      ],
+    });
+    const view = new MutablePropertyView(store.properties, 'm');
+    view.setExpressIdWatermark(100);
+    view.setQuantity(20, 'Qto_WallBaseQuantities', 'EnteredArea', 8, QuantityType.Area, 'm²');
+    view.setQuantityBaseRevisions(() => [{ entityId: 20, setName: 'Qto_WallBaseQuantities', measured: ['SessionArea'] }]);
+    view.setQuantity(20, 'Qto_WallBaseQuantities', 'SessionArea', 18, QuantityType.Area);
+    const created = view.createEntity('IFCWALL', [guid(101), null, 'created-wall', null, null, null, null, null, null]);
+    view.setQuantityExtractor((id) => (
+      id === created.expressId
+        ? [{ name: 'Measured', quantities: [{ name: 'MeasuredArea', type: QuantityType.Area, value: 15 }] }]
+        : store.quantities.getForEntity(id)
+    ));
+
+    const { content, stats } = new Ifc5Exporter(store, null, view).export(all);
+    const opened = await readIfcx(content);
+    expect(quantities(opened)).toEqual([
+      'Qto_WallBaseQuantities.EnteredArea = 8 m² (Area)',
+      'Qto_WallBaseQuantities.Height = 3 m (Length)',
+      'Qto_WallBaseQuantities.OwnArea = 12 m² (Area)',
+      'Qto_WallBaseQuantities.SessionArea = 18 m² (Area)',
+    ]);
+    expect(stats.quantitiesLeftOut).toEqual([
+      { entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'NetSideArea', reason: 'unknown-unit' },
+      { entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'GrossVolume', reason: 'unknown-unit' },
+    ]);
+    expect(stats.serverLengthUnitNote).toMatch(/single values.*unit of its own.*directly/i);
+
+    // No note when no lengths were converted (e.g. only areas on a mm server store).
+    const areaOnly = buildTabularServerStore({
+      lengthUnitScale: 0.001,
+      wallQuantities: [{ name: 'NetSideArea', type: QuantityType.Area, value: 25 }],
+    });
+    expect(new Ifc5Exporter(areaOnly).export(all).stats.serverLengthUnitNote).toBeUndefined();
+
+    const createdId = Array.from(opened.entities.expressId).find((id) => opened.entities.getName(id) === 'created-wall')!;
+    expect(opened.quantities.getForEntity(createdId).flatMap(({ quantities: rows }) => rows.map((q) => `${q.name}=${q.value}${q.unit}`)).sort()).toEqual([
+      'MeasuredArea=15m²',
+    ]);
+  });
+
+  it('metre server store still writes file areas and volumes as SI and emits no server length-unit note', async () => {
+    const store = buildTabularServerStore({
+      lengthUnitScale: 1,
+      wallQuantities: [
+        { name: 'Height', type: QuantityType.Length, value: 3 },
+        { name: 'NetSideArea', type: QuantityType.Area, value: 25 },
+        { name: 'GrossVolume', type: QuantityType.Volume, value: 10 },
+      ],
+    });
+    const { content, stats } = new Ifc5Exporter(store).export(all);
+    expect(stats.quantitiesLeftOut).toEqual([]);
+    expect(stats.serverLengthUnitNote).toBeUndefined();
+    expect(quantities(await readIfcx(content))).toEqual([
+      'Qto_WallBaseQuantities.GrossVolume = 10 m³ (Volume)',
+      'Qto_WallBaseQuantities.Height = 3 m (Length)',
+      'Qto_WallBaseQuantities.NetSideArea = 25 m² (Area)',
+    ]);
+  });
+
+  it('multi-project tabular server store treats length unit as unknown instead of converting another project with the first scale', async () => {
+    const store = buildTabularServerStore({
+      lengthUnitScale: 0.001,
+      projectIds: [1, 2],
+      wallQuantities: [
+        { name: 'Height', type: QuantityType.Length, value: 3 },
+        { name: 'NetSideArea', type: QuantityType.Area, value: 25 },
+        { name: 'GrossVolume', type: QuantityType.Volume, value: 10 },
+      ],
+    });
+    const { content, stats } = new Ifc5Exporter(store).export(all);
+    expect(quantities(await readIfcx(content))).toEqual([]);
+    expect(stats.serverLengthUnitNote).toBeUndefined();
+    expect(stats.quantitiesLeftOut).toEqual([
+      { entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'Height', reason: 'unknown-unit' },
+      { entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'NetSideArea', reason: 'unknown-unit' },
+      { entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'GrossVolume', reason: 'unknown-unit' },
+    ]);
+  });
+
+  it('leaves out what either rule does not know: an unknown length unit, or whose unit it is of several projects (#15081)', () => {
+    const wallQuantities: Quantity[] = [
+      { name: 'Height', type: QuantityType.Length, value: 3 },
+      { name: 'NetSideArea', type: QuantityType.Area, value: 25 },
+      { name: 'OwnLength', type: QuantityType.Length, value: 300, explicitUnit: 'cm', explicitUnitSiScale: 0.01 },
+    ];
+    const leftOut = (store: Parameters<typeof buildTabularServerStore>[0]): string[] => {
+      const { stats } = new Ifc5Exporter(buildTabularServerStore(store)).export(all);
+      expect(stats.serverLengthUnitNote).toBeUndefined();
+      return stats.quantitiesLeftOut.map(({ quantityName, reason }) => `${quantityName}: ${reason}`);
+    };
+    const neither = ['Height: unknown-unit', 'NetSideArea: unknown-unit'];
+    expect(leftOut({ lengthUnitScale: 1, wallQuantities })).toEqual([]);
+    expect(leftOut({ lengthUnitUnknown: true, wallQuantities })).toEqual(neither);
+    expect(leftOut({ lengthUnitScale: 1, projectIds: [1, 2], wallQuantities })).toEqual(neither);
+    expect(leftOut({ lengthUnitUnknown: true, projectIds: [1, 2], wallQuantities })).toEqual(neither);
+  });
+
+  it('counts the projects of a model that has them only as rows of its table (#15081)', () => {
+    const tableOnly = (projectIds: number[]): IfcDataStore => {
+      const strings = new StringTable();
+      const entities = new EntityTableBuilder(projectIds.length + 1, strings), rows = new QuantityTableBuilder(strings);
+      for (const id of projectIds) entities.add(id, 'IFCPROJECT', guid(id), `Project ${id}`, '', '');
+      entities.add(20, 'IFCWALL', guid(20), 'wall', '', '');
+      rows.add({ entityId: 20, qsetName: 'Qto_WallBaseQuantities', quantityName: 'Height', quantityType: QuantityType.Length, value: 3000 });
+      const store = buildTabularDataStore({
+        strings, entities: entities.build(), properties: new PropertyTableBuilder(strings).build(), quantities: rows.build(),
+        relationships: new RelationshipGraphBuilder().build(),
+      }, { schemaVersion: 'IFC4', source: new ArrayBuffer(0), fileSize: 0, parseTime: 0, lengthUnitScale: 0.001, lengthUnitSource: 'declared' });
+      expect(store.entityIndex.byType.size).toBe(0);
+      return store;
+    };
+    const height = (projectIds: number[], withView: boolean, changesOnly = false): unknown => {
+      const store = tableOnly(projectIds);
+      const view = withView ? new MutablePropertyView(store.properties, 'm') : undefined;
+      view?.setQuantityExtractor((id) => store.quantities.getForEntity(id));
+      const { content, stats } = new Ifc5Exporter(store, null, view)
+        .export({ ...all, ...(changesOnly ? { changesOnly, visibleOnly: true, isolatedEntityIds: new Set([20]) } : {}) });
+      const written = Object.entries(wallAttributes(content)).filter(([key]) => key.endsWith('Height')).map(([, value]) => value);
+      return { written, leftOut: stats.quantitiesLeftOut.map(({ quantityName, reason }) => `${quantityName}: ${reason}`) };
+    };
+    // An official name is written with its set and once more by itself.
+    const inMetres = { written: [3, { type: 'IfcQuantityLength', value: 3, unit: 'm' }], leftOut: [] };
+    const unknown = { written: [], leftOut: ['Height: unknown-unit'] };
+    for (const [projectIds, expected] of [[[1], inMetres], [[1, 2], unknown]] as const) {
+      expect(height([...projectIds], false)).toEqual(expected);
+      expect(height([...projectIds], true)).toEqual(expected);
+      // Nothing was edited, so nothing is removed from the source either.
+      expect(height([...projectIds], true, true)).toEqual(expected);
+    }
+  });
+
+  it('names a weight of a server model, whose unit the server does not say (#15081)', () => {
+    const { stats } = new Ifc5Exporter(buildTabularServerStore({
+      lengthUnitScale: 1, wallQuantities: [{ name: 'NetWeight', type: QuantityType.Weight, value: 5 }],
+    })).export(all);
+    expect(stats.quantitiesLeftOut.map(({ quantityName, reason }) => `${quantityName}: ${reason}`)).toEqual(['NetWeight: unknown-unit']);
+  });
+
+  it('refused/unknown length unit leaves out file lengths, areas and volumes while keeping quantities with an own unit', async () => {
+    const store = buildTabularServerStore({
+      lengthUnitUnknown: true,
+      wallQuantities: [
+        { name: 'Height', type: QuantityType.Length, value: 3000 },
+        { name: 'NetSideArea', type: QuantityType.Area, value: 25 },
+        { name: 'GrossVolume', type: QuantityType.Volume, value: 10 },
+        { name: 'OwnLength', type: QuantityType.Length, value: 300, explicitUnit: 'cm', explicitUnitSiScale: 0.01 },
+      ],
+    });
+    const { content, stats } = new Ifc5Exporter(store).export(all);
+    expect(stats.serverLengthUnitNote).toBeUndefined();
+    expect(quantities(await readIfcx(content))).toEqual([
+      'Qto_WallBaseQuantities.OwnLength = 3 m (Length)',
+    ]);
+    expect(stats.quantitiesLeftOut).toEqual([
+      { entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'Height', reason: 'unknown-unit' },
+      { entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'NetSideArea', reason: 'unknown-unit' },
+      { entityId: 20, setName: 'Qto_WallBaseQuantities', quantityName: 'GrossVolume', reason: 'unknown-unit' },
+    ]);
+  });
+
+  it('keeps IFCX and .3dm tabular SI stores unchanged', async () => {
+    // .3dm-shaped tabular store (IFC4, sourceKind: 'tabular', lengthUnitScale: 1, declared)
+    const strings = new StringTable();
+    const entities = new EntityTableBuilder(1, strings);
+    entities.add(20, 'IFCWALL', guid(20), 'wall', '', '');
+    const qBuilder = new QuantityTableBuilder(strings);
+    qBuilder.add({ entityId: 20, qsetName: 'Qto_WallBaseQuantities', quantityName: 'Height', quantityType: QuantityType.Length, value: 3 });
+    qBuilder.add({ entityId: 20, qsetName: 'Qto_WallBaseQuantities', quantityName: 'NetSideArea', quantityType: QuantityType.Area, value: 25 });
+    qBuilder.add({ entityId: 20, qsetName: 'Qto_WallBaseQuantities', quantityName: 'GrossVolume', quantityType: QuantityType.Volume, value: 10 });
+    for (const source of [new TextEncoder().encode('3D Geometry File Format').buffer as ArrayBuffer, new ArrayBuffer(0)]) {
+      const rhinoStore = buildTabularDataStore({
+        strings,
+        entities: entities.build(),
+        properties: new PropertyTableBuilder(strings).build(),
+        quantities: qBuilder.build(),
+        relationships: new RelationshipGraphBuilder().build(),
+      }, {
+        schemaVersion: 'IFC4',
+        source,
+        fileSize: source.byteLength,
+        parseTime: 0,
+        lengthUnitScale: 1,
+        lengthUnitSource: 'declared',
+      });
+      const { content, stats } = new Ifc5Exporter(rhinoStore).export(all);
+      expect(stats.quantitiesLeftOut).toEqual([]);
+      expect(quantities(await readIfcx(content))).toEqual([
+        'Qto_WallBaseQuantities.GrossVolume = 10 m³ (Volume)',
+        'Qto_WallBaseQuantities.Height = 3 m (Length)',
+        'Qto_WallBaseQuantities.NetSideArea = 25 m² (Area)',
+      ]);
+    }
+
+    // IFCX store (IFC5, sourceKind: 'tabular', lengthUnitScale: 1, default)
+    const ifcxNode = {
+      path: 'w',
+      attributes: {
+        'bsi::ifc::class': { code: 'IfcWall', uri: '' },
+        'bsi::ifc::prop::Name': 'wall',
+        'bsi::ifc::v5a::Qto_WallBaseQuantities::Height': { type: 'IfcQuantityLength', value: 3, unit: 'm' },
+        'bsi::ifc::v5a::Qto_WallBaseQuantities::NetSideArea': { type: 'IfcQuantityArea', value: 25, unit: 'm²' },
+        'bsi::ifc::v5a::Qto_WallBaseQuantities::GrossVolume': { type: 'IfcQuantityVolume', value: 10, unit: 'm³' },
+      },
+    };
+    const ifcxStore = await readIfcx(JSON.stringify({
+      header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a', timestamp: 't' },
+      imports: [],
+      schemas: {},
+      data: [ifcxNode],
+    }));
+    const ifcxOut = new Ifc5Exporter(ifcxStore).export(all);
+    expect(ifcxOut.stats.quantitiesLeftOut).toEqual([]);
+    expect(quantities(await readIfcx(ifcxOut.content))).toEqual([
+      'Qto_WallBaseQuantities.GrossVolume = 10 m³ (Volume)',
+      'Qto_WallBaseQuantities.Height = 3 m (Length)',
+      'Qto_WallBaseQuantities.NetSideArea = 25 m² (Area)',
+    ]);
   });
 });

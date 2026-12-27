@@ -42,10 +42,20 @@ export class StubStoreEditor {
   private overlay = new Map<number, OverlayEntity>();
   private positional = new Map<number, Map<number, unknown>>();
   private nextId: number;
+  private view: StubView;
 
-  constructor(initial: OverlayEntity[]) {
+  constructor(initial: OverlayEntity[], view: StubView = new StubView()) {
     for (const e of initial) this.overlay.set(e.expressId, e);
     this.nextId = Math.max(0, ...initial.map((e) => e.expressId)) + 1;
+    this.view = view;
+  }
+
+  getMutationView(): StubView {
+    return this.view;
+  }
+
+  runAtomic<T>(fn: (draft: this) => T): T {
+    return fn(this);
   }
 
   getNewEntity(id: number): OverlayEntity | null {
@@ -84,7 +94,9 @@ export class StubView {
   private positional = new Map<number, Map<number, unknown>>();
 
   isDeleted(_id: number): boolean { return false; }
+  hasNewEntity(_id: number): boolean { return false; }
   getNewEntities(): OverlayEntity[] { return []; }
+  getEffectiveChanges(): Array<{ entityId: number }> { return []; }
   // These graph fixtures have no property sets or roof-attachment marker (#9296).
   getPropertyValue(_id: number, _pset: string, _name: string): undefined { return undefined; }
   getTypeMutations(): Map<number, { newType: string }> { return new Map(); }

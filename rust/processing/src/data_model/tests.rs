@@ -2435,6 +2435,19 @@ fn material_layer_thickness_uses_owning_project_units_5296() {
     assert!((same_unit_type.thickness.unwrap() - 0.2).abs() < 1e-9);
 }
 
+/// The second project's unit has an unknown prefix. That is not the first
+/// project's millimetre either, so its 300 stays unconverted.
+#[test]
+fn material_layer_of_a_project_with_an_unknown_unit_prefix_stays_unconverted() {
+    let ifc = MIXED_PROJECT_MATERIAL_UNITS_IFC
+        .replace("#103=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,", "#103=IFCSIUNIT(*,.LENGTHUNIT.,.BANANA.,")
+        .replace("#3=IFCSIUNIT(*,.LENGTHUNIT.,$,", "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,");
+    let dm = extract_data_model_checked(&ifc);
+    let of = |id| dm.materials.iter().find(|m| m.element_id == id).and_then(|m| m.thickness).expect("thickness");
+    assert!((of(11) - 0.0002).abs() < 1e-12, "first project: millimetres");
+    assert!((of(111) - 300.0).abs() < 1e-9, "second project: unconverted");
+}
+
 /// Issue #5475: an `IfcPropertyReferenceValue` reads as the referenced
 /// object's `Name`, else its `Identification`, else `#<id>`, the same as
 /// `resolvePropertyReferenceValue` on the browser side. The reference is

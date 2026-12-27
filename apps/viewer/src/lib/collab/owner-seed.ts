@@ -103,7 +103,7 @@ export interface CollabSeedInput {
 export type OwnerSeedRuntime = Pick<
   typeof import('@ifc-lite/collab'),
   | 'seedFromIfcx'
-  | 'seedFromStep'
+  | 'seedFromStep' | 'SEED_ORIGIN'
   | 'createModelSlot'
   | 'getModelSlot'
   | 'iterEntities'

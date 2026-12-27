@@ -107,16 +107,30 @@ export function hasStepTypeOwnPsetsSeeded(
   return doc.getMap<unknown>('meta').get(`${STEP_TYPE_OWN_PSETS_PREFIX}${slot.slotId}`) === true;
 }
 
-/** Seed a STEP model slot and record that type-object own property sets were included. */
-export function seedStepSlot<TDoc extends { getMap<T>(name: string): { set(key: string, value: T): unknown } }>(
-  collab: { seedFromStep(doc: TDoc, source: StepSeedSource, options: { slot: ModelSlotRef }): unknown },
+/**
+ * Seed a STEP model slot and record that type-object own property sets were included.
+ * Both go out as one update: a second transaction is one more relay frame per
+ * model (#4444), and a guest could see the entities without the record.
+ */
+export function seedStepSlot<TDoc extends {
+  getMap<T>(name: string): { set(key: string, value: T): unknown };
+  transact(edit: () => void, origin: unknown): unknown;
+}>(
+  collab: {
+    SEED_ORIGIN: unknown;
+    seedFromStep(doc: TDoc, source: StepSeedSource, options: { slot: ModelSlotRef }): unknown;
+  },
   doc: TDoc,
   store: IfcDataStore,
   fileName: string | undefined,
   slot: ModelSlotRef,
 ): void {
-  collab.seedFromStep(doc, buildStepSeedSource(store, fileName, slot), { slot });
-  markStepTypeOwnPsetsSeeded(doc, slot);
+  const source = buildStepSeedSource(store, fileName, slot);
+  // The outer origin wins, and undo must keep ignoring the seed.
+  doc.transact(() => {
+    collab.seedFromStep(doc, source, { slot });
+    markStepTypeOwnPsetsSeeded(doc, slot);
+  }, collab.SEED_ORIGIN);
 }
 
 /**

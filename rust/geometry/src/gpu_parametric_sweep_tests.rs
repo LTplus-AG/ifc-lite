@@ -84,3 +84,19 @@ fn cancelling_outer_triangles_and_holes_count_toward_volume_15452() {
     assert!(validated_sweep_profile(hollow.clone(), false, None).is_some());
     assert!(validated_sweep_profile(hollow, false, axis).is_none());
 }
+
+#[test]
+fn renderer_cleanup_also_checks_revolved_holes_15452() {
+    let mut profile = Profile2D {
+        outer: vec![
+            Point2::new(0.002, -110.), Point2::new(0.010, -110.),
+            Point2::new(0.010, 110.), Point2::new(0.002, 110.),
+        ],
+        holes: vec![strip(0.004, 0., 0.).outer],
+    };
+    profile.holes[0].reverse();
+    let axis = Some([0., 1., 0.]);
+    assert!(validated_sweep_profile(profile.clone(), false, axis).is_some());
+    profile.holes[0].splice(2..2, [Point2::new(0.00804, 0.), Point2::new(0.0080393, -1.)]);
+    assert!(validated_sweep_profile(profile, false, axis).is_none());
+}

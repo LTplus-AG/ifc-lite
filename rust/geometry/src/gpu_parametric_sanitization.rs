@@ -2,6 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use crate::gpu_parametric_wire::stable_wire_ring;
 use crate::profile::Profile2D;
 use nalgebra::Point2;
 
@@ -64,6 +65,12 @@ pub(super) fn sweep_change_allowed(
     kept: &Profile2D,
     axis: Option<[f32; 3]>,
 ) -> bool {
+    // pack-sweeps.ts sanitizes the rounded wire rings again. Removing one
+    // point can expose a second removable neighbour (#15452). Check even
+    // when the first removal cost zero area, before either fast return.
+    if !std::iter::once(&kept.outer).chain(&kept.holes).all(|ring| stable_wire_ring(ring)) {
+        return false;
+    }
     if raw.outer == kept.outer && raw.holes == kept.holes {
         return true;
     }

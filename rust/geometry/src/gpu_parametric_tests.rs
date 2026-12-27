@@ -533,6 +533,45 @@ fn thin_sweep_writer_falls_back_without_partial_records_15452() {
 }
 
 #[test]
+fn adjacent_sweep_points_must_survive_renderer_cleanup_15452() {
+    use crate::processors::swept::RevolvedPlan;
+    use nalgebra::{Matrix4, Point2};
+
+    // The first simultaneous pass removes the shoulder but leaves the peak.
+    // In pack-sweeps.ts the new neighbours make the peak removable too.
+    for (w, h, shoulder, y, peak, scale) in [
+        (0.004, 100., 0.0080393, -1., 0.00804, 1.),
+        (4., 100000., 8.0395, -500., 8.04, 0.001),
+    ] {
+        let ring = vec![
+            Point2::new(w, -h), Point2::new(2. * w, -h),
+            Point2::new(shoulder, y), Point2::new(peak, 0.),
+            Point2::new(2. * w, h), Point2::new(w, h),
+        ];
+        let world = Matrix4::new_scaling(scale);
+        for angle in [1.2, std::f64::consts::TAU] {
+            let (mut revolution, mut surface) = sweep_plans(angle);
+            let RevolvedPlan::Regions { regions, .. } = &mut revolution else { panic!("missing profile") };
+            regions[0].outer = ring.clone();
+            surface.regions[0].outer = ring.clone();
+
+            // Check the byte length and record count after each refusal.
+            let mut writer = GpuParametricWriter::new();
+            let (_, control) = sweep_plans(angle);
+            assert!(super::emit_surface_sweep(7, control, &world, [1.; 4], &mut writer));
+            let before = writer.checkpoint();
+            assert!(!super::emit_revolved(8, revolution, &world, [1.; 4], &mut writer));
+            assert_eq!(writer.checkpoint(), before);
+            assert!(!super::emit_surface_sweep(9, surface, &world, [1.; 4], &mut writer));
+            assert_eq!(writer.checkpoint(), before);
+            let records = parse_header_and_records(&writer.into_bytes());
+            assert_eq!(records.len(), 1);
+            assert_eq!((records[0].0, records[0].1), (IFGP_KIND_SURFACE_SWEEP, 7));
+        }
+    }
+}
+
+#[test]
 fn sweep_wire_counts_only_the_sanitized_f32_ring_13176() {
     use crate::gpu_parametric_wire::GPU_SWEEP_MAX_PTS;
     use crate::processors::swept::RevolvedPlan;

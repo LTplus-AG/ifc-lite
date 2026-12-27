@@ -6,6 +6,7 @@
 //! the plane clip. Reading the entity (and every default/refusal it carries)
 //! happens here; the mesh numerics consume the owned plan afterwards.
 
+use super::half_space_own_face::clip_off_own_faces;
 use super::halfspace_cap::cap_clipped_section;
 use crate::csg::{ClippingProcessor, Plane};
 use crate::placement::Axis2Placement;
@@ -90,6 +91,12 @@ impl HalfSpacePlan {
 
         let plane = Plane::new(self.point, clip_normal);
         let processor = ClippingProcessor::new();
+        // The clip below keeps a face on the plane even where all its material
+        // goes (#15161).
+        let clip_eps = processor.clip_eps(mesh, &plane);
+        if let Some(rest) = clip_off_own_faces(&processor, mesh, &plane, clip_eps)? {
+            return Ok(rest);
+        }
         let (mut clipped, clip_eps) = processor.clip_mesh_with_eps(mesh, &plane)?;
         // The plane clip removes the half-space but leaves the cut cross-section
         // OPEN (the BSP kernel's polygon cap was deleted with the BSP port in

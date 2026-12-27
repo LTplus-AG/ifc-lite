@@ -153,8 +153,8 @@ impl BooleanMachine {
             }
         }
         let clipped = HalfSpacePlan::new(point, normal, agreement).clip(&host)?;
-        // The bounded cut left nothing, and the plane agrees. A host that only
-        // reaches up to the plane keeps its top as a flat sheet in `clipped`.
+        // The bounded cut left nothing, and the plane agrees. A host that lies in
+        // the plane as a whole, such as an open sheet, is still there in `clipped`.
         // The kernel's grid is coarser than f32: a thin layer that is really
         // above the plane is empty there too, and only the plane clip has it.
         if covered && (clipped.is_empty() || half_space_covers_host(&host, point, normal, agreement)) {

@@ -208,7 +208,7 @@ export interface AttributeMutation {
   attribute: string;
   /** New value */
   value: string;
-  /** Previous value (for undo) */
+  /** Original value for net changes when no attribute extractor is available. */
   oldValue?: string;
 }
 

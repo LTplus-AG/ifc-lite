@@ -28,11 +28,12 @@ export function writeAttributeOverlay(
   const storedValue = snapshotAttributeValue(value);
   const key = attributeKey(entityId, attrName);
   const previous = ctx.attributeMutations.get(key);
-  const storedOldValue = snapshotAttributeValue(previous?.value ?? oldValue);
+  // Net changes compare with the file, while undo goes back just one edit.
+  const baseValue = previous ? previous.oldValue : oldValue;
   const displaced = slot === undefined ? undefined : ctx.positionalAttrMutations.get(entityId)?.get(slot);
   if (slot !== undefined && displaced !== undefined) removePositionalAttributeOverlay(ctx, entityId, slot);
   ctx.setAttributeMutation(entityId, key, {
-    attribute: attrName, value: storedValue, oldValue: storedOldValue,
+    attribute: attrName, value: storedValue, oldValue: snapshotAttributeValue(baseValue),
     ...listOrderBefore(previous, displaced, undo),
   });
   const id = generateMutationId();
@@ -43,7 +44,7 @@ export function writeAttributeOverlay(
     modelId: ctx.modelId, entityId, attributeName: attrName,
     ...copyOrder(previous),
     newValue: snapshotAttributeValue(storedValue),
-    oldValue: snapshotAttributeValue(storedOldValue ?? null),
+    oldValue: snapshotAttributeValue(previous?.value ?? oldValue ?? null),
     ...(slot !== undefined && displaced !== undefined ? { displacedAttribute: { index: slot, value: snapshotAttributeValue(displaced) } } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());

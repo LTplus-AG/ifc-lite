@@ -15,7 +15,7 @@ import {
   computeAngleToGridNorth, EntityExtractor, extractGeoreferencingOnDemand, getAttributeNamesAcrossSchemas,
   type IfcDataStore, type MapConversion,
 } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { MutablePropertyView, NewEntity } from '@ifc-lite/mutations';
 import { foreignPositionFields, getIfcLengthUnitScale, mergeMapConversion, mergeProjectedCRS, type GeorefMutationDataLike } from './effective-georef';
 import { resolveMapAxisDirection } from './map-axis-direction';
 import { asInFile, editsOfFile, MAP_CONVERSION_FIELDS, PROJECTED_CRS_FIELDS } from './pending-georef-fields';
@@ -114,13 +114,27 @@ export type SessionEdits = (Pick<MutablePropertyView, 'isDeleted'>
 export const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED'];
 export const FACTORS = ['factorX', 'factorY', 'factorZ'] as const;
 
-/** The file's record `preferred` when it is one of `types`, else its first of them. */
+/** STEP visits the source records and then the session's creations within each class. */
+function liveRecords(dataStore: IfcDataStore | null | undefined, view: SessionEdits, type: string) {
+  const records: { expressId: number; created?: NewEntity }[] = [];
+  // @raw-entity-enumeration-ok only the requested class, followed by its session records in creation order
+  for (const id of dataStore?.entityIndex?.byType.get(type) ?? []) {
+    if (!view?.isDeleted(id)) records.push({ expressId: id });
+  }
+  for (const created of view?.getNewEntitiesOfType?.(type) ?? []) {
+    if (!view?.isDeleted(created.expressId)) records.push({ expressId: created.expressId, created });
+  }
+  return records;
+}
+
+/** The live record `preferred` when it is one of `types`, else the first in STEP export order. */
 export function editedRecord(dataStore: IfcDataStore | null | undefined, view: SessionEdits, types: readonly string[], preferred?: number) {
-  // @raw-entity-enumeration-ok the record of the file that the STEP export edits in place; a deleted one is replaced by a new record
-  const ids = types.flatMap(type => dataStore?.entityIndex?.byType.get(type) ?? []).filter(candidate => !view?.isDeleted(candidate));
-  const id = ids.find(candidate => candidate === preferred) ?? ids[0];
+  const records = types.flatMap(type => liveRecords(dataStore, view, type));
+  const record = records.find(({ expressId }) => expressId === preferred) ?? records[0];
+  if (!record) return null;
+  if (record.created) return { ...record.created, created: true };
   // @raw-entity-enumeration-ok point read of the record found above
-  const ref = id === undefined ? undefined : dataStore?.entityIndex?.byId.get(id);
+  const ref = dataStore?.entityIndex?.byId.get(record.expressId);
   return ref && dataStore?.source?.length ? new EntityExtractor(dataStore.source).extractEntity(ref) : null;
 }
 
@@ -132,10 +146,12 @@ function targetCrs(view: SessionEdits, conversion: EditedRecord): number | undef
   const slot = getAttributeNamesAcrossSchemas(conversion.type).indexOf('TargetCRS');
   const positional = view?.getPositionalMutationsForEntity?.(conversion.expressId);
   const named = view?.getAttributeMutationsForEntity?.(conversion.expressId).find(({ name }) => name === 'TargetCRS');
-  const source: unknown = conversion.attributes[slot];
-  if (!positional?.has(slot) && !named) return typeof source === 'number' ? source : undefined;
-  const id = Number(/^#(\d+)$/.exec(String(positional?.has(slot) ? positional.get(slot) : named?.value).trim())?.[1]);
-  return id > 0 ? id : undefined;
+  // Parsed references are numbers. Creation payloads and later edits use STEP tokens such as "#33".
+  const source = conversion.attributes[slot];
+  if (!positional?.has(slot) && !named && !('created' in conversion)) return typeof source === 'number' ? source : undefined;
+  const value = positional?.has(slot) ? positional.get(slot) : named ? named.value : source;
+  const id = typeof value === 'string' ? Number(/^#(\d+)$/.exec(value.trim())?.[1]) : NaN;
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 }
 
 /**
@@ -146,16 +162,14 @@ function targetCrs(view: SessionEdits, conversion: EditedRecord): number | undef
  */
 function crsEditOnConversion(dataStore: IfcDataStore | null | undefined, view: SessionEdits, conversion: EditedRecord, target: number | undefined): 'edited' | 'linked' | 'refused' {
   if (!conversion) return 'edited';
-  // @raw-entity-enumeration-ok the records the STEP export chooses from; deleted ones are left out, those of the session follow
-  const crsIds = (dataStore?.entityIndex?.byType.get('IFCPROJECTEDCRS') ?? []).filter(id => !view?.isDeleted(id));
-  for (const { expressId } of view?.getNewEntitiesOfType?.('IFCPROJECTEDCRS') ?? []) crsIds.push(expressId);
+  const crs = liveRecords(dataStore, view, 'IFCPROJECTEDCRS');
   if (target !== undefined) {
-    if (crsIds.includes(target)) return 'edited';
+    if (crs.some(({ expressId }) => expressId === target)) return 'edited';
     // @raw-entity-enumeration-ok point read: whether the TargetCRS is still a record of the file or the session
     if ((dataStore?.entityIndex?.byId.has(target) && !view?.isDeleted(target)) || view?.getNewEntity?.(target)) return 'refused';
   }
   const slot = getAttributeNamesAcrossSchemas(conversion.type).indexOf('TargetCRS');
-  return crsIds.length > 1 || view?.getPositionalMutationsForEntity?.(conversion.expressId)?.has(slot) ? 'refused' : 'linked';
+  return crs.length > 1 || view?.getPositionalMutationsForEntity?.(conversion.expressId)?.has(slot) ? 'refused' : 'linked';
 }
 
 export const isScaled = (record: EditedRecord): boolean => record?.type.toUpperCase() === 'IFCMAPCONVERSIONSCALED';
@@ -182,7 +196,7 @@ function changesRecord(record: EditedRecord, edited: object | undefined): boolea
 /**
  * Whether a STEP export with these edits writes other georeferencing records than the file has. It reads the records
  * themselves: a value from property sets has none, so typing it back still writes new ones, and 0 replaces a missing
- * coordinate. `view` tells which records the session deleted.
+ * coordinate. `view` supplies records the session created and excludes those it deleted.
  */
 export function writesGeoreferencing(
   dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: SessionEdits,

@@ -65,6 +65,18 @@ describe('a CRS edit is compared with the CRS the STEP export writes it to (#146
     assert.equal(writesGeoreferencing(file, name('EPSG:21781'), view), true, 'the name of the other one');
   });
 
+  it('uses the projected CRS created in the session when the conversion targets it', async () => {
+    const file = await parse(OLD), view = new MutablePropertyView(null, 'm');
+    const editor = new StoreEditor(file, view);
+    const crs = editor.addEntity('IfcProjectedCRS', ['EPSG:2056', null, null, null, null, null, null]);
+    const link = editor.addEntity('IfcMapConversion', ['#20', `#${crs.expressId}`, 2600000, 1200000, 400, 1, 0, 0.001]);
+    assert.equal(writesGeoreferencing(file, name('EPSG:2056'), view), false, 'the created target already has this name');
+    assert.equal(writesGeoreferencing(file, name('EPSG:21781'), view), true, 'only the unrelated file record has this name');
+    editor.setPositionalAttribute(link.expressId, 1, '#34');
+    assert.equal(writesGeoreferencing(file, name('EPSG:21781'), view), false, 'the later target edit wins');
+    assert.equal(writesGeoreferencing(file, name('EPSG:2056'), view), true, 'the created target is no longer selected');
+  });
+
   it('the one an edit of TargetCRS points to, by name or by position', async () => {
     const file = await parse(OLD + NEW + conversion('#35'));
     const byName = new MutablePropertyView(null, 'm'), byPosition = new MutablePropertyView(null, 'm');
@@ -88,6 +100,9 @@ describe('a CRS edit is compared with the CRS the STEP export writes it to (#146
   // The export leaves out all georeferencing edits of a model whose CRS edit it refuses, the position too.
   const GEOGRAPHIC = "#33=IFCGEOGRAPHICCRS('EPSG:4326','WGS 84','WGS84',$,$,$);\n";
   const cases: Array<[name: string, records: string, edit: ((editor: StoreEditor) => void) | null, refused: boolean]> = [
+    ['created conversion', GEOGRAPHIC + NEW, editor => {
+      editor.addEntity('IfcMapConversion', ['#20', '#33', 2600000, 1200000, 400, 1, 0, 0.001]);
+    }, true],
     ['a geographic CRS as the target', GEOGRAPHIC + conversion('#33'), null, true],
     ['a geographic CRS as the target, beside a projected one', GEOGRAPHIC + NEW + conversion('#33'), null, true],
     ['no target and several CRS', OLD + NEW + conversion('$'), null, true],

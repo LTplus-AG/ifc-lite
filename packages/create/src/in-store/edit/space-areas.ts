@@ -2,16 +2,30 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { QuantityType, type Quantity } from '@ifc-lite/data';
-import type { StoreEditor } from '@ifc-lite/mutations';
-import { extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyValueType, QuantityType, type Property, type Quantity } from '@ifc-lite/data';
+import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
+import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
+import { propertyKey, type PropertyMutation, type StoreEditor } from '@ifc-lite/mutations';
+import { extractPropertiesOnDemand, extractQuantitiesOnDemand, propertyDefinitionRefsOfValue, type IfcDataStore } from '@ifc-lite/parser';
+import { stepText } from '../_emit-helpers.js';
+import { copiedUnits } from '../copied-quantity-unit.js';
+import { refToken } from '../copy-frame.js';
+import { deletedDefinitions } from '../deleted-definitions.js';
 import { readableMeasureScale } from '../project-measure-scales.js';
+import { sourceAssociationCandidates } from '../source-relationships.js';
+import { asRef, createStyleEntityReader, refList } from '../style-entity-reader.js';
 import { getModelLengthUnitScale } from './length-unit-scale.js';
+import { readRelationAttributes } from './placement-core.js';
 
 /** Areas in m² and perimeters in metres. */
 export interface SpaceAreas { grossArea: number; netArea: number; grossPerimeter?: number; netPerimeter?: number }
+/** One live `IfcPropertySet` named `Pset_SpaceCommon` on a room, less its planned areas. */
+export interface SavedSpaceCommonSet { readonly description: string | null; readonly memberIds: readonly number[] }
+
 const sameArea = (a: number, b: number) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
 const namesOwnUnit = (quantity: Quantity | undefined) => quantity?.explicitUnitSiScale !== undefined || quantity?.explicitUnitUnresolved === true;
+const SPACE_COMMON = 'Pset_SpaceCommon';
+const SPACE_AREA_PROPERTIES = new Set(['GrossPlannedArea', 'NetPlannedArea']);
 
 /**
  * Write a room's measured areas, in the project's units. The room builder fills
@@ -26,26 +40,39 @@ const namesOwnUnit = (quantity: Quantity | undefined) => quantity?.explicitUnitS
  * values, and a `created` one goes without, as the room builder leaves it (#14947).
  */
 export function setSpaceAreasInStore(store: IfcDataStore, editor: StoreEditor, id: number, areas: SpaceAreas, height: number, created = false): void {
-  const view = editor.getMutationView(), qto = 'Qto_SpaceBaseQuantities', common = 'Pset_SpaceCommon';
+  const view = editor.getMutationView(), qto = 'Qto_SpaceBaseQuantities', common = SPACE_COMMON;
   // A session without a quantity reader does not see the sets of the file. One without a property
-  // reader keeps the planned areas: the export would write their set with nothing but them in it.
+  // reader keeps the planned areas on an existing room: export would write its set with nothing else.
   const savedQuantities = view.hasQuantityBase() ? undefined : (base: number) => extractQuantitiesOnDemand(store, base);
+  const savedProperties = created && !view.hasPropertyBase()
+    ? (base: number) => extractPropertiesOnDemand(store, base, view, id).map(set => ({
+      name: set.name,
+      globalId: set.globalId ?? '',
+      properties: set.properties,
+    }))
+    : undefined;
   // A room can have several sets of that name; the first one with a quantity counts.
   const measured = new Map(view.getQuantitiesForEntity(id, savedQuantities).filter(set => set.name === qto).flatMap(set => set.quantities).reverse().map(quantity => [quantity.name, quantity]));
-  const planned = view.getForEntity(id).filter(set => set.name === common).flatMap(set => set.properties);
+  const planned = view.getForEntity(id, savedProperties).filter(set => set.name === common).flatMap(set => set.properties);
   const area = readableMeasureScale(store, 'IfcAreaMeasure'), volume = readableMeasureScale(store, 'IfcVolumeMeasure'), length = getModelLengthUnitScale(store);
   /** The value is in the project's unit now, so a unit of the quantity's own no longer describes it. */
   const write = (name: string, value: number, type: QuantityType) =>
     view.setQuantity(id, qto, name, value, type, namesOwnUnit(measured.get(name)) ? null : undefined);
   if (area !== null) for (const [name, quantity, si] of [['GrossPlannedArea', 'GrossFloorArea', areas.grossArea], ['NetPlannedArea', 'NetFloorArea', areas.netArea]] as const) {
     const property = planned.find(entry => entry.name === name), old = measured.get(quantity);
-    // A planned area may name a unit of its own, and so may a measured one: compare them in m².
-    const scale = property?.unit === undefined ? area : property.unitSiScale;
-    const before = old && !old.explicitUnitUnresolved ? old.value * (old.explicitUnitSiScale ?? area) : undefined;
-    if (typeof property?.value === 'number' && scale !== undefined) {
-      const now = property.value * scale;
-      // Naming no unit keeps the one the property has in the file.
-      if (!sameArea(now, si) && (created || (before !== undefined && sameArea(now, before)))) view.setProperty(id, common, name, si / scale, property.type, undefined, false, property.dataType);
+    if (created) {
+      // A newly split room always gets its own planned areas in the project's unit (#14921, #14891).
+      const dataType = property?.type === PropertyValueType.Real ? property.dataType : undefined;
+      view.setProperty(id, common, name, si / area, PropertyValueType.Real, undefined, false, dataType);
+    } else {
+      // A planned area may name a unit of its own, and so may a measured one: compare them in m².
+      const scale = property?.unit === undefined ? area : property.unitSiScale;
+      const before = old && !old.explicitUnitUnresolved ? old.value * (old.explicitUnitSiScale ?? area) : undefined;
+      if (typeof property?.value === 'number' && scale !== undefined) {
+        const now = property.value * scale;
+        // Naming no unit keeps the one the property has in the file.
+        if (!sameArea(now, si) && before !== undefined && sameArea(now, before)) view.setProperty(id, common, name, si / scale, property.type, undefined, false, property.dataType);
+      }
     }
     write(quantity, si / area, QuantityType.Area);
   } else if (created) {
@@ -61,4 +88,202 @@ export function setSpaceAreasInStore(store: IfcDataStore, editor: StoreEditor, i
   }
   if (areas.grossPerimeter !== undefined) write('GrossPerimeter', areas.grossPerimeter / length, QuantityType.Length);
   if (areas.netPerimeter !== undefined) write('NetPerimeter', areas.netPerimeter / length, QuantityType.Length);
+}
+
+/**
+ * Every live `IfcPropertySet` entity named `Pset_SpaceCommon` attached to
+ * `sourceId` (from the file or an earlier split in this session), with its
+ * non-area property member ids (excluding `GrossPlannedArea`/`NetPlannedArea`
+ * so the new room never inherits the source's area units, #14921, #14891).
+ */
+export function savedSpaceCommonSets(store: IfcDataStore, editor: StoreEditor, sourceId: number): SavedSpaceCommonSet[] {
+  const view = editor.getMutationView();
+  const readExported = createStyleEntityReader(store, editor, 'exported');
+  const isDeleted = deletedDefinitions(view, sourceId);
+  const found: SavedSpaceCommonSet[] = [];
+  const seen = new Set<number>();
+  for (const { expressId: relId } of sourceAssociationCandidates(store, view, sourceId, ['IFCRELDEFINESBYPROPERTIES'])) {
+    const attrs = readRelationAttributes(store, view, editor, relId);
+    if (!attrs || !refList(attrs[4]).includes(sourceId)) continue;
+    for (const setId of propertyDefinitionRefsOfValue(attrs[5], asRef)) {
+      if (seen.has(setId)) continue;
+      const setEntity = readExported(setId);
+      if (!setEntity || setEntity.type.toUpperCase() !== 'IFCPROPERTYSET') continue;
+      const setAttrs = setEntity.attributes;
+      if (setAttrs[2] !== SPACE_COMMON || isDeleted(setId, 'IFCPROPERTYSET', setAttrs)) continue;
+      seen.add(setId);
+      const memberIds = refList(setAttrs[4]).filter(propId => {
+        const propName = readExported(propId)?.attributes[0];
+        return typeof propName !== 'string' || !SPACE_AREA_PROPERTIES.has(propName);
+      });
+      if (memberIds.length > 0) {
+        const rawDescription = setAttrs[3];
+        const description = typeof rawDescription === 'string' ? rawDescription : null;
+        found.push({ description, memberIds });
+      }
+    }
+  }
+  // Include saved members moved into `Pset_SpaceCommon` from another set (e.g. `Pset_X`)
+  // so newly split rooms carry those structured records without depending on `Pset_X` (#14891).
+  const movedIds: number[] = [];
+  for (const [name, edit] of view.getPropertyMutationsForSet(sourceId, SPACE_COMMON)) {
+    if (SPACE_AREA_PROPERTIES.has(name) || edit.operation !== 'SET' || !edit.renamedFrom) continue;
+    if (edit.renamedFrom.psetName === SPACE_COMMON) continue;
+    const memberId = crossSetRenameMemberId(store, editor, readExported, sourceId, edit.renamedFrom);
+    if (memberId !== null && !movedIds.includes(memberId)) movedIds.push(memberId);
+  }
+  if (movedIds.length > 0) {
+    if (found.length > 0) {
+      const existing = new Set(found.flatMap(set => set.memberIds));
+      const extras = movedIds.filter(id => !existing.has(id));
+      if (extras.length > 0) {
+        found[0] = { description: found[0].description, memberIds: [...found[0].memberIds, ...extras] };
+      }
+    } else {
+      found.push({ description: null, memberIds: movedIds });
+    }
+  }
+  return found;
+}
+
+/** Find the saved property entity id for a cross-set `renamedFrom` origin on `sourceId`. */
+function crossSetRenameMemberId(
+  store: IfcDataStore,
+  editor: StoreEditor,
+  readExported: ReturnType<typeof createStyleEntityReader>,
+  sourceId: number,
+  origin: NonNullable<PropertyMutation['renamedFrom']>,
+): number | null {
+  if (origin.sourceId !== undefined && readExported(origin.sourceId)) return origin.sourceId;
+  const view = editor.getMutationView();
+  const seen = new Set<number>();
+  for (const { expressId: relId } of sourceAssociationCandidates(store, view, sourceId, ['IFCRELDEFINESBYPROPERTIES'])) {
+    const attrs = readRelationAttributes(store, view, editor, relId);
+    if (!attrs || !refList(attrs[4]).includes(sourceId)) continue;
+    for (const setId of propertyDefinitionRefsOfValue(attrs[5], asRef)) {
+      if (seen.has(setId)) continue;
+      seen.add(setId);
+      const setEntity = readExported(setId);
+      if (!setEntity || setEntity.type.toUpperCase() !== 'IFCPROPERTYSET') continue;
+      if (setEntity.attributes[2] !== origin.psetName) continue;
+      for (const propId of refList(setEntity.attributes[4])) {
+        if (readExported(propId)?.attributes[0] === origin.property.name) return propId;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Give each newly split room its own `IfcPropertySet` record listing the
+ * source's non-area `Pset_SpaceCommon` members before `cloneElementMetadata`
+ * runs (#14891). `StepExporter` then reuses every unedited member by `#id`
+ * (preserving list, enumerated, bounded, table, reference and complex
+ * properties verbatim), while `GrossPlannedArea` and `NetPlannedArea` are
+ * authored fresh in the project's area unit with no inherited unit reference.
+ */
+export function attachSavedSpaceCommon(
+  editor: StoreEditor,
+  ownerHistoryId: number | null,
+  targets: readonly number[],
+  savedCommon: readonly SavedSpaceCommonSet[],
+  guidRandom?: RandomSource,
+): void {
+  if (targets.length === 0 || savedCommon.length === 0) return;
+  const owner = ownerHistoryId === null ? null : refToken(ownerHistoryId);
+  for (const target of targets) {
+    for (const { description, memberIds } of savedCommon) {
+      const setId = editor.addEntity('IfcPropertySet', [
+        generateIfcGuid(guidRandom),
+        owner,
+        SPACE_COMMON,
+        stepText(description),
+        memberIds.map(refToken),
+      ]).expressId;
+      editor.addEntity('IfcRelDefinesByProperties', [
+        generateIfcGuid(guidRandom),
+        owner,
+        null,
+        null,
+        [refToken(target)],
+        refToken(setId),
+      ]);
+    }
+  }
+}
+
+/**
+ * Carry non-area `Pset_SpaceCommon` properties onto newly split rooms (#14891).
+ *
+ * - When `attachedSaved` is true, each target owns a fresh `IfcPropertySet`
+ *   referencing the source's saved non-area members; replay the source's
+ *   non-area session edits onto each target directly.
+ * - When `attachedSaved` is false (a room drawn in this session), copy all
+ *   non-area single-value properties from the source's overlay `Pset_SpaceCommon`.
+ * - When `external` is true (`PredefinedType = .EXTERNAL.`), `IsExternal` is
+ *   always kept `true` on the new room (matching `space.ts`).
+ */
+export function carrySpaceCommonProperties(
+  store: IfcDataStore,
+  editor: StoreEditor,
+  sourceId: number,
+  targets: readonly number[],
+  external: boolean,
+  attachedSaved: boolean,
+): void {
+  if (targets.length === 0) return;
+  const view = editor.getMutationView();
+  if (attachedSaved) {
+    const readExported = createStyleEntityReader(store, editor, 'exported');
+    const sourceEdits = view.getPropertyMutationsForSet(sourceId, SPACE_COMMON)
+      .filter(([name]) => !SPACE_AREA_PROPERTIES.has(name) && !(external && name === 'IsExternal'));
+    // Re-home cross-set `renamedFrom` provenance onto the target's attached Pset_SpaceCommon
+    // (which already lists the moved source record) so export never depends on an unshared set (#14891).
+    const rewrittenEdits: Array<readonly [string, PropertyMutation]> = sourceEdits.map(([name, edit]) => {
+      if (edit.operation === 'SET' && edit.renamedFrom && edit.renamedFrom.psetName !== SPACE_COMMON) {
+        const memberId = crossSetRenameMemberId(store, editor, readExported, sourceId, edit.renamedFrom);
+        if (memberId !== null) {
+          return [name, { ...edit, renamedFrom: { ...edit.renamedFrom, psetName: SPACE_COMMON, sourceId: memberId } }];
+        }
+        const plain: PropertyMutation = { ...edit };
+        delete plain.renamedFrom;
+        return [name, plain];
+      }
+      return [name, { ...edit }];
+    });
+    for (const target of targets) {
+      if (rewrittenEdits.length > 0) {
+        const mutation = view.createPropertySet(target, SPACE_COMMON, [], true);
+        const after = mutation.setOverlay?.after;
+        if (after?.kind !== 'property') throw new Error('Property set creation must journal its set overlay');
+        after.created = null;
+        after.entries = rewrittenEdits.map(([name, edit]) => [propertyKey(target, SPACE_COMMON, name), { ...edit }]);
+        view.restoreSetOverlay(after);
+      }
+      if (external) view.setProperty(target, SPACE_COMMON, 'IsExternal', true, PropertyValueType.Boolean);
+    }
+    return;
+  }
+
+  const sourceSets = view.getForEntity(sourceId).filter(set => set.name === SPACE_COMMON);
+  if (sourceSets.length === 0) return;
+  const seen = new Set<string>();
+  const carried: Property[] = [];
+  for (const set of sourceSets) {
+    for (const property of set.properties) {
+      if (SPACE_AREA_PROPERTIES.has(property.name) || seen.has(property.name)) continue;
+      seen.add(property.name);
+      carried.push(property);
+    }
+  }
+  const units = copiedUnits(store, view, sourceId);
+  for (const target of targets) {
+    for (const property of carried) {
+      if (property.name === 'IsExternal' && external) continue;
+      const value = unroundedPropertyValue(store, view, sourceId, SPACE_COMMON, property);
+      view.setProperty(target, SPACE_COMMON, property.name, value, property.type, units.property(property), false, property.dataType);
+    }
+    if (!seen.has('Reference')) view.deleteProperty(target, SPACE_COMMON, 'Reference');
+    if (!seen.has('IsExternal') && !external) view.deleteProperty(target, SPACE_COMMON, 'IsExternal');
+  }
 }

@@ -15,6 +15,7 @@ import type { FederatedModel } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 import { scheduleRefusal, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
+import { CONVERSIONS } from '@/lib/geo/georef-changes';
 import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import type { ExportWarning } from './shown-warning';
@@ -27,7 +28,9 @@ export interface ExportableModel extends ChangedModelEntry {
   /** The note on georeferencing edits that the model's file does not hold, or not all of (#14804). */
   georefLeftOut: TranslationKey | null;
   georefWritten: boolean; // whether that file holds any of them
-  georefEdited: boolean; // whether `changeCount` includes a georeferencing edit
+  georefEdited: boolean; // separate georeferencing contribution to changeCount
+  /** Source records counted by the view whose only edits IFCX omits. */
+  omittedGeorefRecords?: number;
   /** The note on schedule edits that this model's IFCX file does not hold (#14804). */
   scheduleLeftOut: ScheduleRefusal | null;
 }
@@ -38,11 +41,29 @@ export interface ExportableModelsResult extends ChangedModelsResult { models: Ex
 export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExportState): ExportableModelsResult {
   const leftOutSchedule = ifcxLeftOutSchedule(state, changed.scheduleTargetModelId);
   const models: ExportableModel[] = changed.models.map((entry) => {
-    const { edited, leftOut, written } = pendingGeoreferencing(entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), state.mutationViews.get(entry.id));
+    const view = state.mutationViews.get(entry.id);
+    const { edited, written, leftOut } = pendingGeoreferencing(entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), view);
+    let georefLeftOut = leftOut;
+    let omittedGeorefRecords = 0;
+    // @raw-entity-enumeration-ok The source STEP class identifies omitted IfcMapConversionScaled records even when the entity table reports Unknown.
+    const records = entry.ifcDataStore?.entityIndex?.byId;
+    if (entry.schemaVersion === 'IFC5' && view && records) {
+      // Named and positional overrides share one entity count (#14804).
+      for (const id of view.getAttributeOverrideEntityIds()) {
+        const type = records.get(id)?.type.toUpperCase();
+        if (!type || (!CONVERSIONS.includes(type) && type !== 'IFCPROJECTEDCRS')) continue;
+        const changes = view.getEffectiveChanges(id);
+        if (!changes.some(change => change.kind === 'attribute')) continue;
+        georefLeftOut = 'exportDialog.ifcxGeoref.recordEdits';
+        // Keep the entity in the count if it also has another kind of edit.
+        if (changes.every(change => change.kind === 'attribute')) omittedGeorefRecords++;
+      }
+    }
     return {
       ...entry,
       georefEdited: edited,
-      georefLeftOut: leftOut,
+      omittedGeorefRecords,
+      georefLeftOut,
       georefWritten: written,
       scheduleLeftOut: leftOutSchedule?.id === entry.id ? leftOutSchedule.refusal : null,
     };
@@ -68,7 +89,7 @@ export const collectExportableModels = (state: ChangesExportState): ExportableMo
 
 /** The pending changes of one model that its exported file holds: the badge number, summed over the models. */
 export function exportableChangeCount(entry: ExportableModel): number {
-  return entry.changeCount - (entry.georefEdited && !entry.georefWritten ? 1 : 0);
+  return entry.changeCount - (entry.omittedGeorefRecords ?? 0) - (entry.georefEdited && !entry.georefWritten ? 1 : 0);
 }
 
 // ────────────────────────────────────────────────────────────────────────────

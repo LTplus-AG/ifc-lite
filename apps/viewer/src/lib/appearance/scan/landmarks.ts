@@ -56,7 +56,7 @@ export async function targetLandmark(
   renderer: Renderer,
   x: number,
   y: number,
-): Promise<{ point: ScanPoint; feature: string; retain(): void } | null> {
+): Promise<{ point: ScanPoint; feature: string; retain(beforeRetain?: () => void): void } | null> {
   if (refuseCaptureHeldPick(renderer)) return null;
   session.validate();
   if (renderer.hasActiveClipping())
@@ -139,8 +139,15 @@ export async function targetLandmark(
   return {
     // The panel may unmount or the tool version may change during the read.
     // Only an accepted pair can spend the session's geometry budget.
-    retain() {
+    retain(beforeRetain) {
+      // Restoring a staged preview advances the renderer's pick revision.
+      // Verify the pick first, then require cleanup to succeed before charging
+      // the session. Recheck the model after cleanup, not the old draw revision.
       check();
+      if (beforeRetain) {
+        beforeRetain();
+        session.validate();
+      }
       if (scanTargetGlobalId(id) !== guid || (stored && storedShapesDisplaced(useViewerStore.getState(), target)))
         throw new Error('The picked surface changed. Pick again.');
       session.retainTargetMesh(mesh, stored ? hit.meshIndex : undefined);

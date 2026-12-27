@@ -94,11 +94,14 @@ export function writeUndrawn(
   const requested = [...ids];
   if (warnIfMerged && requested.length) {
     const modelIds = [...models.keys()];
+    const unowned = new Set(requested.filter((id) => !modelIds.some((other) => owns(other, id))));
     for (const [modelId, model] of models) {
       const list = model.geometryResult?.meshes;
       if (!list) continue;
+      const candidates = requested.filter((id) => unowned.has(id) || owns(modelId, id));
+      if (!candidates.length) continue;
       const merged = mergedIds(list, model.idOffset);
-      if (requested.some((id) => merged.has(id) && (owns(modelId, id) || !modelIds.some((other) => owns(other, id))))) {
+      if (candidates.some((id) => merged.has(id))) {
         notice(modelId, 'remesh.refused.colourMerged');
       }
     }

@@ -8,6 +8,7 @@
  * (#14985). The Rust twin is `rust/export/tests/issue_14985_select_measures.rs`.
  */
 
+import { stepString } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, IfcParser } from '@ifc-lite/parser';
 import { describe, expect, it } from 'vitest';
@@ -282,4 +283,160 @@ describe.each(['alone', 'in a merge'] as const)('named numeric edit in SELECT of
       `entity #4: attribute CurveWidth not written - ${JSON.stringify(badDesc)} is not a valid member of IfcSizeSelect`,
     ))).toBe(true);
   });
+});
+
+describe.each(['alone', 'in a merge'] as const)('positional and initial measures, exported %s (#14996)', (how) => {
+  const geometry = [
+    "#2=IFCRECTANGLEPROFILEDEF(.AREA.,'P',$,1.,2.);",
+    '#3=IFCPOLYLINE((#6,#7));',
+    '#4=IFCDIRECTION((1.,0.,0.));',
+    '#6=IFCCARTESIANPOINT((0.,0.,0.));',
+    '#7=IFCCARTESIANPOINT((0.,0.,5.));',
+    '#8=IFCAXIS2PLACEMENT3D(#6,$,$);',
+  ];
+  const solid = 'IFCFIXEDREFERENCESWEPTAREASOLID';
+
+  it('retains previous members and omits only refused initial slots', async () => {
+    let segment = 0;
+    let created = 0;
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),IFCLENGTHMEASURE(3.),#4);',
+      '#9=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCLENGTHMEASURE(1.),IFCPARAMETERVALUE(2.),#3);',
+    ], (v) => {
+      v.setPositionalAttribute(5, 3, 2);
+      v.setPositionalAttribute(5, 4, '1.5');
+      v.setPositionalAttribute(9, 2, 0.75);
+      segment = v.createEntity('IfcCurveSegment', ['.CONTINUOUS.', '#8', '4', 2.5, '#3']).expressId;
+      created = v.createEntity('IfcFixedReferenceSweptAreaSolid', [
+        '#2', null, '#3', 1.5, { typed: { type: 'IfcLengthMeasure', value: 4 } }, '#4',
+      ]).expressId;
+      v.setPositionalAttribute(created, 4, 5);
+    }, how);
+    expect(parseLineAttrs(text, 5, solid).slice(3, 5)).toEqual([['IFCPARAMETERVALUE', 0.25], ['IFCLENGTHMEASURE', 3]]);
+    expect(parseLineAttrs(text, 9, 'IFCCURVESEGMENT')[2]).toEqual(['IFCLENGTHMEASURE', 1]);
+    expect(parseLineAttrs(text, segment, 'IFCCURVESEGMENT').slice(2, 4)).toEqual([null, null]);
+    expect(parseLineAttrs(text, created, solid).slice(3, 5)).toEqual([null, ['IFCLENGTHMEASURE', 4]]);
+    const refused = warnings.filter(w => w.includes('not written'));
+    expect(refused).toHaveLength(7);
+    for (const [id, attr, value] of [
+      [5, 'StartParam', 2], [5, 'EndParam', 1.5], [9, 'SegmentStart', 0.75],
+      [segment, 'SegmentStart', 4], [segment, 'SegmentLength', 2.5],
+      [created, 'StartParam', 1.5], [created, 'EndParam', 5],
+    ] as const) {
+      const suffix = `entity #${id}: attribute ${attr} not written - "${value}" needs a member type for IfcCurveMeasureSelect`;
+      expect(refused.some(w => w.endsWith(suffix)), suffix).toBe(true);
+    }
+  });
+
+  it('refuses high in a measure-only SELECT but accepts thick as descriptive text', async () => {
+    let created = 0;
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),$,#4);',
+      '#9=IFCCURVESTYLE($,$,$,$,$);',
+    ], (v) => {
+      v.setPositionalAttribute(5, 3, 'high');
+      v.setPositionalAttribute(9, 2, 'thick');
+      created = v.createEntity('IfcCurveSegment', [
+        '.CONTINUOUS.', '#8', 'high', { typed: { type: 'IfcLengthMeasure', value: 2 } }, '#3',
+      ]).expressId;
+    }, how);
+    expect(parseLineAttrs(text, 5, solid)[3]).toEqual(['IFCPARAMETERVALUE', 0.25]);
+    expect(parseLineAttrs(text, 9, 'IFCCURVESTYLE')[2]).toEqual(['IFCDESCRIPTIVEMEASURE', 'thick']);
+    // Required SegmentStart has no previous value. Its omission must be diagnosed by name.
+    expect(parseLineAttrs(text, created, 'IFCCURVESEGMENT').slice(2, 4)).toEqual([null, ['IFCLENGTHMEASURE', 2]]);
+    const refused = warnings.filter(w => w.includes('not written'));
+    expect(refused).toHaveLength(2);
+    for (const [id, attr] of [[5, 'StartParam'], [created, 'SegmentStart']] as const) {
+      const suffix = `entity #${id}: attribute ${attr} not written - "high" is not a valid member of IfcCurveMeasureSelect`;
+      expect(refused.some(w => w.endsWith(suffix)), suffix).toBe(true);
+    }
+  });
+
+  it('checks real and literal markers without interpreting quoted text as STEP syntax', async () => {
+    let created = 0;
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      '#5=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCPARAMETERVALUE(0.25),IFCLENGTHMEASURE(3.),#3);',
+      '#9=IFCCURVESTYLE($,$,$,$,$);',
+      '#10=IFCCOLOURRGB($,1.,0.,0.);',
+      '#11=IFCSURFACESTYLERENDERING(#10,$,$,$,$,$,$,$,.NOTDEFINED.);',
+    ], (v) => {
+      v.setPositionalAttribute(5, 2, { real: 2 });
+      v.setPositionalAttribute(5, 3, stepString('high'));
+      v.setPositionalAttribute(9, 2, stepString('#10'));
+      v.setPositionalAttribute(11, 2, { real: 0.5 });
+      created = v.createEntity('IfcCurveSegment', [
+        '.CONTINUOUS.', '#8', stepString('high'), { real: 2 }, '#3',
+      ]).expressId;
+    }, how);
+    expect(parseLineAttrs(text, 5, 'IFCCURVESEGMENT').slice(2, 4)).toEqual([
+      ['IFCPARAMETERVALUE', 0.25], ['IFCLENGTHMEASURE', 3],
+    ]);
+    expect(parseLineAttrs(text, created, 'IFCCURVESEGMENT').slice(2, 4)).toEqual([null, null]);
+    expect(parseLineAttrs(text, 9, 'IFCCURVESTYLE')[2]).toEqual(['IFCDESCRIPTIVEMEASURE', '#10']);
+    expect(parseLineAttrs(text, 11, 'IFCSURFACESTYLERENDERING')[2]).toEqual(['IFCNORMALISEDRATIOMEASURE', 0.5]);
+    const refused = warnings.filter(w => w.includes('not written'));
+    expect(refused).toHaveLength(4);
+    const real = '"2" needs a member type for IfcCurveMeasureSelect';
+    const literal = '"high" is not a valid member of IfcCurveMeasureSelect';
+    for (const [id, attr, reason] of [
+      [5, 'SegmentStart', real], [5, 'SegmentLength', literal],
+      [created, 'SegmentStart', literal], [created, 'SegmentLength', real],
+    ] as const) {
+      const suffix = `entity #${id}: attribute ${attr} not written - ${reason}`;
+      expect(refused.some(w => w.endsWith(suffix)), suffix).toBe(true);
+    }
+  });
+
+  it('preserves IFC4 REAL, text, references and uniquely inferred members', async () => {
+    const { text, warnings } = await exportDoc('IFC4', [
+      ...geometry,
+      '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,$,$,#4);',
+      '#9=IFCCURVESTYLE($,$,$,$,$);',
+      '#10=IFCCOLOURRGB($,1.,0.,0.);',
+      '#11=IFCSURFACESTYLERENDERING(#10,$,$,$,$,$,$,$,.NOTDEFINED.);',
+    ], (v) => {
+      v.setPositionalAttribute(5, 3, 2);
+      v.setPositionalAttribute(5, 4, { real: 4 });
+      v.setPositionalAttribute(9, 2, 'thick');
+      v.setPositionalAttribute(11, 2, 0.5);
+      v.setPositionalAttribute(11, 6, '#10');
+    }, how);
+    expect(parseLineAttrs(text, 5, solid)[3]).toBe(2);
+    expect(text).toContain('#3,2.,4.,#4);');
+    expect(parseLineAttrs(text, 9, 'IFCCURVESTYLE')[2]).toEqual(['IFCDESCRIPTIVEMEASURE', 'thick']);
+    expect(text).toContain('IFCNORMALISEDRATIOMEASURE(0.5),$,$,$,#10,$,.NOTDEFINED.');
+    expect(warnings.filter(w => w.includes('not written'))).toEqual([]);
+  });
+});
+
+// #14996: equal numeric payloads do not make different SELECT members equivalent.
+it.each(['alone', 'in a merge'] as const)('changes the member, keeping the same numeric value, %s', async how => {
+  let added = 0;
+  const { text, warnings } = await exportDoc('IFC4X3', [
+    '#3=IFCPOLYLINE((#6,#7));',
+    '#5=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCPARAMETERVALUE(2.),IFCLENGTHMEASURE(4.),#3);',
+    '#6=IFCCARTESIANPOINT((0.,0.,0.));',
+    '#7=IFCCARTESIANPOINT((0.,0.,5.));',
+    '#8=IFCAXIS2PLACEMENT3D(#6,$,$);',
+  ], view => {
+    view.setPositionalAttribute(5, 2, { typed: { type: 'IfcLengthMeasure', value: 2 } });
+    view.setPositionalAttribute(5, 3, stepString('4'));
+    added = view.createEntity('IfcCurveSegment', [
+      '.CONTINUOUS.', '#8', { typed: { type: 'IfcLengthMeasure', value: 2 } },
+      { typed: { type: 'IfcParameterValue', value: 4 } }, '#3',
+    ]).expressId;
+    view.setPositionalAttribute(added, 2, { typed: { type: 'IfcParameterValue', value: 2 } });
+  }, how);
+  expect(parseLineAttrs(text, 5, 'IFCCURVESEGMENT').slice(2, 4)).toEqual([
+    ['IFCLENGTHMEASURE', 2], ['IFCLENGTHMEASURE', 4],
+  ]);
+  expect(parseLineAttrs(text, added, 'IFCCURVESEGMENT').slice(2, 4)).toEqual([
+    ['IFCPARAMETERVALUE', 2], ['IFCPARAMETERVALUE', 4],
+  ]);
+  const refused = warnings.filter(w => w.includes('not written'));
+  expect(refused).toHaveLength(1);
+  expect(refused[0].endsWith('entity #5: attribute SegmentLength not written - "4" is not a valid member of IfcCurveMeasureSelect')).toBe(true);
 });

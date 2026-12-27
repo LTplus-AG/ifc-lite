@@ -1,5 +1,13 @@
 # @ifc-lite/data
 
+## 7.5.1
+
+### Patch Changes
+
+- [#15430](https://github.com/LTplus-AG/ifc-lite/pull/15430) [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3) Thanks [@louistrue](https://github.com/louistrue)! - Avoid sorting compact ranges of IFC express IDs when building forward and inverse relationship graphs. A bounded typed array counts edges while preserving row order, edge order and duplicate relationship IDs.
+
+- [#15430](https://github.com/LTplus-AG/ifc-lite/pull/15430) [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3) Thanks [@louistrue](https://github.com/louistrue)! - Reduce repeated string lookups and temporary allocations when reading an entity's property and quantity sets from live or cached tables. Set instances and their members retain their original order.
+
 ## 7.5.0
 
 ### Minor Changes

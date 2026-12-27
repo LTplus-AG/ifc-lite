@@ -18,7 +18,3 @@ export {
   type PointerAim,
   type PointerModifiers,
 } from './snap-solve.js';
-
-export function hydrateSnapSolve(): Promise<void> {
-  return Promise.resolve();
-}

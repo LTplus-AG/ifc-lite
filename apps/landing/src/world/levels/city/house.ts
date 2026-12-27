@@ -22,6 +22,8 @@ export interface RisingHouse {
 export function risingHouse(solid: Material, unit: number): RisingHouse {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const box = new BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5);
+  // The files of the other houses bring none either. With them it would need a program of its own.
+  box.deleteAttribute('normal');
   const root = new Group();
   root.scale.setScalar(1 / unit);
   const boxes = storeys.map(({ elevation, eastEdge }) => {

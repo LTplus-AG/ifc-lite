@@ -1,5 +1,14 @@
 # @ifc-lite/drawing-2d
 
+## 6.3.1
+
+### Patch Changes
+
+- [#15411](https://github.com/LTplus-AG/ifc-lite/pull/15411) [`083c7b3`](https://github.com/LTplus-AG/ifc-lite/commit/083c7b353559a76c407b7fac9be86c0be4d8fa5c) Thanks [@louistrue](https://github.com/louistrue)! - Section and plan drawings with construction lines are calculated faster, so the page stops for a shorter time at each step while the section plane is dragged. The drawing is the same as before.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/geometry@12.1.1
+
 ## 6.3.0
 
 ### Minor Changes

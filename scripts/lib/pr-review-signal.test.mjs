@@ -118,6 +118,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // and the viewer suite at eight shards instead of four.
     'Provenance tests',
     'Rust tests',
+    'Rust tests (integration files)',
     // #7955: the opt-in retained legs, split out so `Rust tests` fits its cap.
     'Rust tests (retained browser)',
     'Rust tests (retained cli)',

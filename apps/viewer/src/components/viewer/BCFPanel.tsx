@@ -35,6 +35,7 @@ import { BCFTopicList } from './bcf/BCFTopicList';
 import { BCFTopicDetail } from './bcf/BCFTopicDetail';
 import { BCFCreateTopicForm } from './bcf/BCFCreateTopicForm';
 import { useBcfServerActions } from './bcf/BCFServerControl';
+import { useAssistantAction } from './assistant/AssistantAction';
 import { AnalysisPanel } from './analysis/AnalysisPanel';
 import { useBcfArchiveActions } from './bcf/useBcfArchiveActions';
 import { useTopicViewpointCapture } from './bcf/useTopicViewpointCapture';
@@ -45,6 +46,7 @@ interface BCFPanelProps {
 }
 
 export function BCFPanel({ onClose }: BCFPanelProps) {
+  const assistant = useAssistantAction();
   const { t } = useTranslation();
   const bcfOverlayVisible = useViewerStore((s) => s.bcfOverlayVisible);
   const toggleBcfOverlay = useViewerStore((s) => s.toggleBcfOverlay);
@@ -120,6 +122,7 @@ export function BCFPanel({ onClose }: BCFPanelProps) {
 
   return (
     <AnalysisPanel
+      assistant={assistant}
       icon={<MessageSquare />}
       title={t('bcf.panel.title')}
       badge={topics.length > 0 && (

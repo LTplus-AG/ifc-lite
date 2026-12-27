@@ -49,7 +49,7 @@ test('until two levels can be joined, the nearer one is in the picture', () => {
   const [five, six] = [layerWith({}), layerWith({})];
   const streamer = { layer: (k: number) => ({ 5: five, 6: six })[k] ?? null };
   for (const [p, near] of [[5.45, five], [5.55, six]] as const) {
-    const composer = new Composer(streamer, { get: () => null, view: () => null }, { shows: () => true, fails: () => false, canJoin: false });
+    const composer = new Composer(streamer, { get: () => null, view: () => null }, { shows: () => true, fails: () => false, canJoin: false, neverJoins: false });
     const { parent, child } = composer.compose(viewAt(p));
     assert.deepEqual([parent === near, child], [true, null], `p = ${p}`);
     assert.ok(composer.shown.length === 1 && composer.shown[0] === near);
@@ -60,7 +60,7 @@ test('a level is missing from the picture only where it would be seen, and looki
   const [one, two] = [layerWith({}), layerWith({})];
   const streamer = { layer: (k: number) => ({ 5: one, 6: two })[k] ?? null };
   const lacks = (failed: LevelScene, p: number): boolean => new Composer(streamer, { get: () => null, view: () => null }, {
-    shows: () => { throw new Error('this puts shaders in the line'); }, fails: (layer, mode) => layer === failed && mode === 'mesh', canJoin: true,
+    shows: () => { throw new Error('this puts shaders in the line'); }, fails: (layer, mode) => layer === failed && mode === 'mesh', canJoin: true, neverJoins: false,
   }).lacks(p, 'mesh');
   // The next level is loaded long before it opens over this one, and what is left of this one goes before the next stop.
   assert.deepEqual([4.5, 5, 5.2, 5.4, 5.8, 6, 6.5].map((p) => lacks(two, p)), [false, false, false, true, true, true, true]);
@@ -111,7 +111,7 @@ test('the still that takes the place of the photograph at rest covers no drawing
 
 test('a picture counts as a photograph where a still stands in and there is nothing else, or where it covers most of it', () => {
   const as = (p: number, levels: number[], stills: number[], mode: View['modeTo']): string => new Composer(
-    { layer: (k: number) => (levels.includes(k) ? layerWith({}) : null) }, { get: (k: number) => (stills.includes(k) ? still : null), view: () => null }).shownAs(p, mode);
+    { layer: (k: number) => (levels.includes(k) ? layerWith({}) : null) }, { get: (k: number) => (stills.includes(k) ? still : null), view: () => null }).shownAs(p, { modeFrom: mode, modeTo: mode, wipe: 1 });
   assert.deepEqual([as(5.4, [5], [5], 'mesh'), as(5.4, [6], [5], 'mesh'), as(5.6, [5], [6], 'drawing'), as(5.4, [], [5], 'render')], ['mesh', 'render', 'render', 'render']);
   assert.deepEqual([as(5.6, [], [5], 'drawing'), as(5.6, [5], [], 'drawing'), as(5.4, [6], [], 'drawing'), as(9.8, [], [9], 'mesh')], ['render', 'drawing', 'drawing', 'render']);
 });
@@ -121,10 +121,28 @@ test('the letters are for what covers more of the picture, the still or what is 
   const layers: Record<number, LevelScene> = { 1: layerWith({}), 2: layerWith({ veil: true }), 3: layerWith({}) };
   for (const canJoin of [true, false]) for (const there of [[1], [2], [3], [1, 2], [2, 3], []]) for (const mode of ['drawing', 'mesh'] as const) {
     const plates = { get: () => still, view: (_k: number, _pose: unknown, _aspect: number, alpha: number) => ({ texture: still, alpha, frame: [1, 1, 0, 0] as [number, number, number, number], feather: 0.2 }) };
-    const composer = new Composer({ layer: (k: number) => (there.includes(k) ? layers[k] : null) }, plates, { shows: () => true, fails: () => false, canJoin });
+    const composer = new Composer({ layer: (k: number) => (there.includes(k) ? layers[k] : null) }, plates, { shows: () => true, fails: () => false, canJoin, neverJoins: false });
     for (const base of [1, 2]) for (let f = 0; f < 1; f += 0.02) {
       const covered = Math.max(0, ...composer.compose({ ...viewAt(base + f), modeFrom: mode, modeTo: mode }).plates.map(({ instead }) => instead));
-      assert.equal(composer.shownAs(base + f, mode), covered >= 0.5 ? 'render' : mode, `p = ${base + f}, ${mode}, levels ${there}, ${covered} covered`);
+      assert.equal(composer.shownAs(base + f, { modeFrom: mode, modeTo: mode, wipe: 1 }), covered >= 0.5 ? 'render' : mode, `p = ${base + f}, ${mode}, levels ${there}, ${covered} covered`);
     }
+  }
+});
+
+test('what is told of a picture is what is drawn, also in the middle of a wipe', () => {
+  // The next level has not begun to fade in. It can be drawn in the new way already, but not in the one before.
+  const [five, six] = [layerWith({}), layerWith({ in: [-0.28, -0.12] })];
+  const composer = new Composer({ layer: (k: number) => ({ 5: five, 6: six })[k] ?? null }, { get: () => still, view: () => null },
+    { shows: (layer, mode) => layer === five || mode === 'drawing', fails: () => false, canJoin: true, neverJoins: false });
+  const told = (wipe: number) => composer.picture(5.7, { modeFrom: 'mesh', modeTo: 'drawing', wipe });
+  assert.deepEqual([told(0.3)?.shown, told(0.3)?.last], ['render', { stop: 6, mode: 'drawing', lacks: 6 }]);
+  assert.deepEqual([told(1)?.shown, told(1)?.last], ['drawing', { stop: 6, mode: 'drawing', lacks: null }]);
+});
+
+test('a loaded level that is left out of the picture is still to come, unless two can never be joined', () => {
+  const [five, six] = [layerWith({}), layerWith({ veil: true })];
+  for (const [canJoin, neverJoins, lacks] of [[false, false, 5], [true, false, null], [false, true, null]] as const) {
+    const composer = new Composer({ layer: (k: number) => ({ 5: five, 6: six })[k] ?? null }, { get: () => still, view: () => null }, { shows: () => true, fails: () => false, canJoin, neverJoins });
+    assert.equal(composer.picture(5.6, { modeFrom: 'mesh', modeTo: 'mesh', wipe: 1 })?.last?.lacks, lacks, `${canJoin}, ${neverJoins}`);
   }
 });

@@ -201,6 +201,7 @@ describe('refuses to merge a compound edit that overlaps the preferred view', ()
   it.each<[string, (view: View) => void, (view: View) => void]>([
     ['an attribute', view => { view.setAttribute(5, 'Name', 'x'); }, view => { view.removeAttributeMutation(5, 'Name'); }],
     ['a quantity', view => { view.setQuantity(5, 'Q', 'A', 2); }, view => { view.removeQuantityMutation(5, 'Q', 'A'); }],
+    ['a property', view => { view.setProperty(5, 'P', 'A', 2); }, view => { view.removePropertyMutation(5, 'P', 'A'); }],
   ])('and one of the preferred view that took back its own edit of %s, which the other view also edited', (_name, edit, takeBack) => {
     const [a, b] = filePair();
     edit(a);

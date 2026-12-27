@@ -48,7 +48,8 @@ const buttonVariants = cva(
         'icon-2xs': 'h-6 w-6 [&_svg]:size-3.5',
         // One option of a compact inline mode switch inside a bordered
         // `p-0.5` track (#8802 R5), paired with `variant="toggle"`.
-        segment: 'h-auto rounded px-2 py-0.5 text-2xs',
+        // In a narrow sidebar its text wraps between words, without the extra height of `button-label`.
+        segment: 'h-auto rounded px-2 py-0.5 text-2xs @max-3xs/panel:max-w-full @max-3xs/panel:whitespace-normal @max-3xs/panel:break-words',
       },
     },
     defaultVariants: {

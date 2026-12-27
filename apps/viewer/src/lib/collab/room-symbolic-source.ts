@@ -4,6 +4,7 @@
 
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { LocalPlacement, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
+import type { QuantityNotes } from './room-quantity-types';
 import type { FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 
 export interface RoomSymbolicSource {
@@ -25,6 +26,8 @@ export interface RoomSymbolicSource {
   structuredPsets: ReadonlyMap<number, Readonly<Record<string, Record<string, CollabPropertyValue>>>>;
   /** Canonical CRDT quantity groups, keyed in portable STEP id space. */
   structuredQuantities: ReadonlyMap<number, Readonly<Record<string, Record<string, number>>>>;
+  /** What the room notes for those quantities, read at the same moment. Only in `current`. */
+  quantityNotes?: QuantityNotes;
   /** Canonical CRDT root attributes, excluding IFCX display projections. */
   structuredAttributes: ReadonlyMap<number, Readonly<Record<string, unknown>>>;
   /** Original IFCZIP resources needed by relative IfcImageTexture URLs. */

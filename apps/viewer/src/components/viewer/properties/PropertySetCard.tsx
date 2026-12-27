@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { storeyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';
+import { readStoreyAttachmentDisplay } from '@/store/slices/mutationRuntimeBridge.entry';
 import { useViewerStore } from '@/store';
 /**
  * Property set display component with edit support.
@@ -23,6 +23,7 @@ import { usePersistentDisclosure } from './usePersistentDisclosure';
 import { PropertySearchHighlight } from './PropertySearchHighlight';
 import { propertyDisplayValue } from './propertyDisplayValue';
 import { cn } from '@/lib/utils';
+import { memberKey } from './memberKey';
 import { INSPECTOR_ROWS, INSPECTOR_SECTION, InspectorRow, InspectorSectionTrigger, isNumericDisplay } from './inspector-ui';
 
 export interface PropertySetCardProps {
@@ -33,7 +34,7 @@ export interface PropertySetCardProps {
   /** Whether this property set is inherited from the type entity */
   isTypeProperty?: boolean;
   typeEditScope?: PropertyEditScope;
-  /** `"PsetName:PropName"` of a row to transiently highlight + scroll to
+  /** The entity id and `memberKey` of a row to transiently highlight + scroll to
    *  (the bSDD "jump to added property" flow, issue #1107). */
   focusedPropKey?: string | null;
   /** The file's declared units, for rendering a unit suffix next to measure
@@ -58,7 +59,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
   // Row identity for the bSDD focus flow (issue #1107). The entityId is part of
   // the key so an occurrence pset and an inherited type pset of the SAME name
   // don't collide — only the card the property was actually added to matches.
-  const keyFor = (propName: string) => `${entityId ?? ''}:${pset.name}:${propName}`;
+  const keyFor = (propName: string) => `${entityId ?? ''}:${memberKey(pset.name, propName)}`;
   const containsFocused = focusedPropKey != null && pset.properties.some(p => keyFor(p.name) === focusedPropKey);
 
   // Focus and search only override the rendered state. Neither gesture changes
@@ -118,7 +119,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
           {pset.properties.map((prop: { name: string; value: unknown; isMutated?: boolean; type?: number; dataType?: string }, index: number) => {
             const display = propertyDisplayValue(prop, projectUnits, unitDisplayOverrides ?? {}, projectUnitsAvailable, locale);
             const attachment = pset.name === 'IfcLite_StoreyAttachment' && modelId && entityId !== undefined
-              ? storeyAttachmentDisplay(useViewerStore.getState(), modelId, entityId, prop.value, t, prop.name) : null;
+              ? readStoreyAttachmentDisplay(useViewerStore.getState(), modelId, entityId, prop.value, t, prop.name) : null;
             if (attachment) { display.value = attachment.text; display.full = attachment.text; }
             const { parsed, unit } = display;
             // Names render VERBATIM: the parse path already decoded them (see
@@ -168,7 +169,11 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
                 labelCell={nameCell}
                 value={display.full}
                 mono={isNumericDisplay(display.value)}
-                rowProps={{ 'data-prop-key': propKey, ...(attachment ? { title: attachment.raw } : {}) }}
+                rowProps={{
+                  'data-prop-key': `${entityId ?? ''}:${pset.name}:${prop.name}`,
+                  'data-prop-focus-key': propKey,
+                  ...(attachment ? { title: attachment.raw } : {}),
+                }}
                 className={cn(
                   'group/prop transition-colors',
                   editing && 'items-start py-0.5',

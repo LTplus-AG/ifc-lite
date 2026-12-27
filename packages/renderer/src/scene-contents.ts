@@ -121,7 +121,7 @@ export interface SceneContents {
     trace?: LoadTrace,
   ): Promise<void>;
   isFinalizeInProgress(): boolean;
-  setEphemeralStreamingMode(enabled: boolean): void;
+  setEphemeralStreamingMode(enabled: boolean, consolidate?: boolean): void;
   /** Stop the current stream's fragment pass after about `maxIndices` (a cache hit); finalize first draws the rest. */
   limitStreamingFragments(maxIndices: number): void;
   isEphemeralStreaming(): boolean;
@@ -145,7 +145,7 @@ export interface SceneContents {
   commitDirectSnapshot?(adoption: object, modelIndex?: number): boolean;
   hasDirectSnapshot?(): boolean;
   setDirectSnapshotHidden?(hidden: boolean): boolean;
-  clearDirectSnapshot?(): void;
+  clearDirectSnapshot?(keepInstanced?: boolean): void;
 
   // ─── Geometry read-back ──────────────────────────────────────────────
   getMeshes(): Mesh[];

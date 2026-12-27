@@ -4,9 +4,10 @@
 
 /**
  * Lightweight cold-boot facade for `PropertiesPanel`. Renders the exact
- * empty-selection chrome synchronously with no model/selection present, and
- * loads the full 80+ module inspector lazily as soon as a model starts loading
- * or any entity/model is selected.
+ * empty-selection chrome synchronously with no model/selection present, loads
+ * the lightweight model metadata view once a model is present, and loads the
+ * full 80+ module entity inspector + mutation authoring runtime lazily once an
+ * entity is selected.
  */
 
 import { Suspense } from 'react';
@@ -20,6 +21,10 @@ import { useLatch } from '@/lib/use-latch';
 import { useViewerStore } from '@/store';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 
+const PropertiesModelView = lazyChunk(() =>
+  import('./PropertiesModelView').then((m) => ({ default: m.PropertiesModelView })),
+);
+
 const PropertiesPanel = lazyChunk(() =>
   Promise.all([import('./PropertiesPanel'), ensureMutationAuthoringRuntime()]).then(([m]) => ({ default: m.PropertiesPanel })),
 );
@@ -28,10 +33,11 @@ const useHasRecovery = import.meta.env.DEV ? () => useProductCopies(copies => co
 const ProductEditor = import.meta.env.DEV ? lazyChunk(() =>
   import('./ProductEditor').then(m => ({ default: m.ProductEditor }))) : null;
 
-function PropertiesEmptyChrome({ multiModel }: { multiModel: boolean }) {
+/** Shown without a model, and as the stand-in while the full inspector loads. */
+function PropertiesEmptyChrome({ multiModel, loading = false }: { multiModel: boolean; loading?: boolean }) {
   const { t } = useTranslation();
   return (
-    <div className="h-full flex flex-col border-l-2 border-border bg-background">
+    <div data-panel-loading={loading ? '' : undefined} className="h-full flex flex-col border-l-2 border-border bg-background">
       <div className="p-3 border-b-2 border-border bg-card">
         <h2 className="font-bold uppercase tracking-wider text-xs text-foreground">{t('properties.panel.title')}</h2>
       </div>
@@ -48,31 +54,38 @@ function PropertiesEmptyChrome({ multiModel }: { multiModel: boolean }) {
 export function PropertiesPanelHost() {
   const modelsSize = useViewerStore((s) => s.models.size);
   const hasLegacyDataStore = useViewerStore((s) => s.ifcDataStore !== null);
-  const loading = useViewerStore((s) => s.loading);
-  const hasSelection = useViewerStore(
+  const hasModelSelection = useViewerStore((s) => s.selectedModelId !== null);
+  const hasEntitySelection = useViewerStore(
     (s) =>
       s.selectedEntityId !== null ||
       s.selectedEntity !== null ||
-      s.selectedModelId !== null ||
       s.selectedLandXmlSource !== null ||
       s.selectedEntities.length > 0 ||
       s.selectedEntitiesSet.size > 0,
   );
-  const needsFullInspector = loading || modelsSize > 0 || hasLegacyDataStore || hasSelection;
   const hasRecovery = useHasRecovery();
-  const activated = useLatch(needsFullInspector || hasRecovery);
+  const fullInspectorActive = useLatch(hasEntitySelection || hasRecovery);
+  const modelViewActive = useLatch(modelsSize > 0 || hasLegacyDataStore || hasModelSelection);
 
-  if (!activated) {
+  if (!fullInspectorActive && !modelViewActive) {
     return <PropertiesEmptyChrome multiModel={false} />;
   }
 
   return (
     <ChunkErrorBoundary label="Properties panel">
-      <Suspense fallback={<PropertiesEmptyChrome multiModel={modelsSize > 1} />}>
-        {ProductEditor ? <div className="flex h-full flex-col">
-          <ProductEditor />
-          <div className="min-h-0 flex-1"><PropertiesPanel /></div>
-        </div> : <PropertiesPanel />}
+      <Suspense fallback={<PropertiesEmptyChrome multiModel={modelsSize > 1} loading />}>
+        {fullInspectorActive ? (
+          ProductEditor ? (
+            <div className="flex h-full flex-col">
+              <ProductEditor />
+              <div className="min-h-0 flex-1"><PropertiesPanel /></div>
+            </div>
+          ) : (
+            <PropertiesPanel />
+          )
+        ) : (
+          <PropertiesModelView />
+        )}
       </Suspense>
     </ChunkErrorBoundary>
   );

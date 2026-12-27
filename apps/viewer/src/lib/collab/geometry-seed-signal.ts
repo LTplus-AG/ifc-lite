@@ -25,6 +25,7 @@
 import type { CollabSession } from '@ifc-lite/collab';
 import type { SeedGeometryReport } from './geometry-sync';
 import { TextureSharingError } from './room-texture';
+import { collabNotice } from './collab-notices';
 
 /** Key under the doc's top-level `meta` map (schema `TOP.META`). */
 export const GEOMETRY_SEED_META_KEY = 'geometrySeed';
@@ -115,25 +116,19 @@ export function seedFailureMessage(report: SeedGeometryReport | null | undefined
   const outcome = classifySeed(report);
   if (!report || outcome === 'nothing-to-seed' || outcome === 'seeded') return null;
   if (report.error instanceof TextureSharingError) {
-    return `${report.error.message} ${report.failed} surface(s) were not shared.`;
+    return collabNotice.textureSurfacesNotShared(report.error.message, report.failed);
   }
   if (outcome === 'partial') {
     const missing = report.offered - report.seeded;
     if (report.failed > 0) {
-      return `Shared, but ${report.failed} of ${report.attempted} geometry uploads failed. People joining this link will be missing some elements.`;
+      return collabNotice.seedPartialFailed(report.failed, report.attempted);
     }
-    return `Shared, but ${missing} of ${report.offered} elements could not be sent (their geometry is no longer in memory). People joining this link will be missing them.`;
+    return collabNotice.seedPartialMissing(missing, report.offered);
   }
-  if (report.abandoned) {
-    return 'Geometry upload failed: the server is refusing uploads. People joining this link will see the model structure but no 3D geometry.';
-  }
-  if (report.failed > 0) {
-    return 'Geometry upload failed. People joining this link will see the model structure but no 3D geometry.';
-  }
-  if (report.skipped.empty > 0 && report.attempted === 0) {
-    return "This model's geometry is no longer in memory, so it could not be shared. Reload the model and share again.";
-  }
-  return 'No geometry could be shared for this model. People joining this link will see the model structure but no 3D geometry.';
+  if (report.abandoned) return collabNotice.seedRefused();
+  if (report.failed > 0) return collabNotice.seedFailed();
+  if (report.skipped.empty > 0 && report.attempted === 0) return collabNotice.seedReleased();
+  return collabNotice.seedNone();
 }
 
 /** Minimal doc surface: the top-level `meta` Y.Map. Keeps yjs out of imports. */
@@ -220,10 +215,10 @@ export function missingRoomGeometryMessage(state: RoomGeometryState): string | n
     // `expected: 0` is not the "nothing to seed" assertion and must not buy
     // the silence that one does.
     if (state.marker.expected === 0 && !state.marker.interrupted) return null;
-    return 'This shared model has no 3D geometry: the sender was not able to upload it. Ask them to share the link again.';
+    return collabNotice.joinerNoUpload();
   }
   if (state.geometryRecords > 0) {
-    return 'This shared model references 3D geometry that could not be downloaded. Try reloading the link.';
+    return collabNotice.joinerNotDownloaded();
   }
   return null;
 }

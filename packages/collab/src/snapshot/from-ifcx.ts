@@ -21,6 +21,7 @@ import {
   hasEntity,
   removeChild,
   removeInherit,
+  getAttribute,
   setAttribute,
   setChild,
   setGeometryRef,
@@ -28,6 +29,7 @@ import {
   setPropertyValue,
   setQuantityValue,
 } from '../doc/entity.js';
+import { quantityTypesMap } from '../doc/quantity-types.js';
 import { childHistoryMap, noteGoneHolder } from '../doc/child-history.js';
 import { createGeometry, upsertGeometry, type GeometryType } from '../doc/geometry.js';
 import {
@@ -40,6 +42,7 @@ import { decodeNode, mergeNodes, nodesByPath, onlyLostEdges, type DecodedNode } 
 import type { ModelSlotRef } from '../doc/model-slot.js';
 import { clearOverlayTombstones, readOverlayTombstones, resurrectionBlocked, writeOverlayTombstone } from './overlay-tombstones.js';
 import { qualifyNode, writeIfcxFileMeta } from './slot-ifcx.js';
+import { isLiteralText } from './structured-attrs.js';
 import { snapshotToIfcx } from './to-ifcx.js';
 import { setClassifications, setMaterials } from './overlay-entity-attrs.js';
 
@@ -98,6 +101,7 @@ export function seedFromIfcx(doc: Y.Doc, input: IfcxInput, opts: SeedOptions = {
       // freshly seeded snapshot.
       clearOverlayTombstones(doc);
       childHistoryMap(doc).clear();
+      quantityTypesMap(doc).clear();
     }
 
     // Stash file-level metadata so we can re-emit it during snapshotting —
@@ -277,7 +281,10 @@ function overlayEntity(doc: Y.Doc, decoded: DecodedNode): void {
   const { path, inflated } = decoded;
 
   for (const [key, value] of Object.entries(inflated.attributes)) {
-    setAttribute(doc, path, key, value);
+    // The layer carries held text as plain text; saying the same text again keeps the marker
+    // while still calling setAttribute so any stale older-client plain-key edit is cleared (#14568).
+    const held = getAttribute(doc, path, key);
+    setAttribute(doc, path, key, isLiteralText(held) && held.literal === value ? held : value);
   }
   for (const key of decoded.removedAttributes) deleteAttribute(doc, path, key);
 

@@ -15,6 +15,7 @@
 
 import { WASM_SOURCE_BYTE_LIMIT, WasmSourceSizeError } from '@ifc-lite/parser';
 import { resolve as translate } from '../i18n/registry.js';
+import { fileOpeningRefusal, fileOpeningText } from './file-opening-text.js';
 import { RefusalError, shownRefusal } from './refusal.js';
 
 import { isStaleDeploymentError } from './stale-deployment.js';
@@ -45,6 +46,7 @@ export function formatLoadError(err: unknown, fileName?: string, context?: unkno
   if (err instanceof RefusalError && err.refusal.message) return shownRefusal(err.refusal);
   const kind = classifyLoadError(err, context);
   const subject = fileName ? `"${fileName}"` : 'the model';
+  const params = { subject: fileName ? `"${fileName}"` : fileOpeningRefusal('theModel') };
   switch (kind) {
     case 'wasm_engine_load':
     case 'chunk_load_failed':
@@ -52,22 +54,11 @@ export function formatLoadError(err: unknown, fileName?: string, context?: unkno
     case 'wasm_simd_unsupported':
       return translate('viewportLighting.container.loadErrorCard.wasmSimdUnsupported');
     case 'out_of_memory':
-      return (
-        `Ran out of memory while processing ${subject}. ` +
-        `Try closing other tabs, or load fewer/smaller models at once.`
-      );
+      return fileOpeningText('error.outOfMemory', params);
     case 'geometry_worker_crash':
-      return (
-        `A geometry worker stopped unexpectedly while processing ${subject}. ` +
-        `This usually means the model is too large for this device's available memory. ` +
-        `Try closing other tabs, or load fewer/smaller models at once.`
-      );
+      return fileOpeningText('error.workerCrash', params);
     case 'geometry_stream_stalled':
-      return (
-        `Processing ${subject} stalled and was stopped. ` +
-        `The model may be too large or complex for this device. ` +
-        `Try closing other tabs, or load fewer/smaller models at once.`
-      );
+      return fileOpeningText('error.stalled', params);
     case 'invalid_input':
       return translate('viewportLighting.container.loadErrorCard.invalidInput');
     case 'invalid_archive':
@@ -77,13 +68,7 @@ export function formatLoadError(err: unknown, fileName?: string, context?: unkno
         `Extract and open a single model directly, or export a smaller model and create a new archive.`
       );
     case 'file_unreadable':
-      return (
-        `Couldn't read ${subject} — the browser can no longer read the file. ` +
-        `If it is in OneDrive, Dropbox, Google Drive or iCloud, it may be an online-only ` +
-        `placeholder: make it available offline ("Always keep on this device"), or copy it ` +
-        `to a local folder, then open it again. It may also have been moved, renamed or ` +
-        `changed since you picked it — open it again from its current location.`
-      );
+      return fileOpeningText('error.unreadable', params);
     case 'wasm_runtime_crashed':
       // Two sub-cases, and the difference matters to the user: a trap taken by
       // one operation costs only that operation (the engine rebuilds itself on
@@ -92,24 +77,13 @@ export function formatLoadError(err: unknown, fileName?: string, context?: unkno
       // the reported occurrence put an internal sentence about "recreating the
       // worker process" in front of a user (#1898).
       return messageOf(err).includes(WASM_RUNTIME_UNRECOVERABLE_MARKER)
-        ? (
-          `The 3D geometry engine crashed and can't restart in this tab. ` +
-          `Please reload the page (Ctrl/Cmd+R) — your work in other tabs is unaffected. ` +
-          `If it happens again on the same model, it is likely too large for this device's memory.`
-        )
-        : (
-          `The 3D geometry engine crashed while processing ${subject} and the operation was stopped. ` +
-          `This is usually memory pressure on a large or complex model — try closing other tabs, ` +
-          `or exporting/loading a smaller selection. Reload the page if it keeps happening.`
-        );
+        ? fileOpeningText('error.engineGone')
+        : fileOpeningText('error.engineCrash', params);
     case 'cancelled':
-      return `Loading ${subject} was cancelled.`;
+      return fileOpeningText('error.cancelled', params);
     case 'network_unavailable':
-      return (
-        `Couldn't load ${subject}: the connection dropped while downloading. ` +
-        `Check your network and try again. Nothing was lost, so loading the same file again is safe.`
-      );
+      return fileOpeningText('error.network', params);
     default:
-      return `Failed to load ${subject}: ${messageOf(err)}`;
+      return fileOpeningText('error.failed', { ...params, reason: messageOf(err) });
   }
 }

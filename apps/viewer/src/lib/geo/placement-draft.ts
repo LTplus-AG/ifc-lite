@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MapConversion } from '@ifc-lite/parser';
+import { mapAxisPair, type MapConversion } from '@ifc-lite/parser';
 
 // The viewport reads the draft before the optional projection tools load.
 export interface PlacementTransform {
@@ -18,9 +18,10 @@ export function placementDraftConversion(base: MapConversion, draft: PlacementTr
   return { ...base, eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate };
 }
 
-/** The transform a draft starts from. MapConversion's cos/sin pair is optional; identity = no rotation. */
-export function placementTransformOf(conversion: MapConversion): PlacementTransform {
-  const { eastings, northings, orthogonalHeight, xAxisAbscissa = 1, xAxisOrdinate = 0 } = conversion;
+/** The transform a draft starts from. MapConversion's cos/sin pair is optional; without both, no rotation. */
+export function placementTransformOf(conversion: Pick<MapConversion, 'eastings' | 'northings' | 'orthogonalHeight' | 'xAxisAbscissa' | 'xAxisOrdinate'>): PlacementTransform {
+  const { eastings, northings, orthogonalHeight } = conversion;
+  const [xAxisAbscissa, xAxisOrdinate] = mapAxisPair(conversion.xAxisAbscissa, conversion.xAxisOrdinate);
   return { eastings, northings, orthogonalHeight, xAxisAbscissa, xAxisOrdinate };
 }
 

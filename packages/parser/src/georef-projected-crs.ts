@@ -48,9 +48,10 @@ function resolveMeasureWithUnit(
   if (String(component.attributes?.[1] ?? '').replace(/\./g, '').toUpperCase() !== 'LENGTHUNIT') return undefined;
   let componentScale = 1;
   const prefix = component.attributes?.[2];
-  if (typeof prefix === 'string' && prefix !== '$') {
-    const prefixScale = SI_PREFIX_MULTIPLIERS[prefix.replace(/\./g, '').toUpperCase()];
-    if (prefixScale !== undefined) componentScale = prefixScale;
+  if (prefix !== null && prefix !== undefined && prefix !== '$' && prefix !== '*') {
+    const prefixScale = typeof prefix === 'string' ? SI_PREFIX_MULTIPLIERS[prefix.replace(/\./g, '').toUpperCase()] : undefined;
+    if (prefixScale === undefined) return undefined; // an unknown prefix leaves the factor unstated too
+    componentScale = prefixScale;
   }
 
   return value * componentScale;

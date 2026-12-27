@@ -31,13 +31,15 @@ import { frameArgs, stepRecordFrame } from './step-record-frame.js';
  * `relations` is the same walk read the other way round, so the deleted-host
  * sweep costs nothing extra.
  */
-export function buildRelDefinesByPropertiesIndex(ctx: PropertySetContext, effective: EffectiveEntityIndex): {
+export function* buildRelDefinesByPropertiesIndex(ctx: PropertySetContext, effective: EffectiveEntityIndex): Generator<void, {
   byEntity: Map<number, Array<{ relId: number; psetId: number }>>;
   relations: Map<number, DefinedRelation>;
-} {
+}> {
+  let processed = 0;
   const byEntity = new Map<number, Array<{ relId: number; psetId: number }>>();
   const relations = new Map<number, DefinedRelation>();
   for (const relId of effective.byType.get('IFCRELDEFINESBYPROPERTIES') ?? []) {
+    if ((++processed & 63) === 0) yield;
     const edited = effective.isOverlayCreated(relId) || effective.hasSourceMutation?.(relId);
     const relation = readRelation(edited ? writtenRelationLine(ctx, relId) : entityLineText(ctx, relId));
     if (relation === null) continue;
@@ -66,7 +68,7 @@ export function writtenRelationLine(ctx: PropertySetContext, relId: number): str
 }
 
 /** What a relation's line names, or `null` when it names no set. */
-function readRelation(line: string | null): DefinedRelation | null {
+export function readRelation(line: string | null): DefinedRelation | null {
   if (line === null) return null;
   // The 5th argument is the list of related objects, the 6th nearly always one
   // set. No `(` in the class: the list must not open inside the match, or it

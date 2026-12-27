@@ -11,15 +11,18 @@
  */
 
 import { localViewerToProjected, type ModelSpatialReference } from '@ifc-lite/geometry';
-import proj4 from 'proj4';
-import { planSwissContextAtSite, SiteContextCoverageError } from '@ifc-lite/site-context';
-import { useViewerStore, type FederatedModel } from '@/store';
+import { useViewerStore, type FederatedModel, type ViewerState } from '@/store';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
-import { resolveProjectionId } from '@/lib/geo/reproject';
+import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
+import type { ModelRotation } from '@/lib/model-placement/rotation';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
+import type { Translation } from '@/lib/model-placement/translation';
 import { mapUnitAssumedMetres } from '@/lib/geo/ifc-spatial-reference';
 import { extractModelSpatialPlacement, findReferenceSpatialModel, type ModelSpatialPlacement } from '@/hooks/ingest/federationAlign';
 import { canonicalRendererPlacement } from '@/hooks/ingest/federationCanonicalReference';
 import { siteContextHeightRefusal } from '@/hooks/ingest/ifcGeorefAssumptions';
+import { ModelShapesChangedError, ModelShapesUnreadableError } from '@/lib/geometry-backing/stored-flat-meshes';
+import { storedSceneReadFor } from '@/lib/geometry-backing/stored-scene-read';
 import { modelEgid, modelFootprint } from './site-context-subject';
 
 /** Switzerland and Liechtenstein in LV95, generously: swisstopo's terrain and cadastre cover this. */
@@ -38,7 +41,7 @@ export type SiteContextAnchor =
     /** The model's own building for the buildings layer: its EGID, else its footprint in EPSG:2056. */
     subject?: { egid?: string; footprint?: Array<Array<{ x: number; y: number }>> };
   }
-  | { ok: false; reason: 'not-georeferenced' | 'unknown-crs' | 'position-unknown' | 'outside-switzerland' | 'height-datum' | 'height-unknown' | 'loading' | 'streaming' | 'stale'; detail?: string };
+  | { ok: false; reason: 'not-georeferenced' | 'unknown-crs' | 'position-unknown' | 'outside-switzerland' | 'height-datum' | 'height-unknown' | 'loading' | 'streaming' | 'stale' | 'shapes-unreadable'; detail?: string };
 
 /** The placement a model's geometry is in: the reference it was aligned to, else its own. */
 export function modelPlacement(model: FederatedModel, mutations = useViewerStore.getState().georefMutations.get(model.id)): {
@@ -62,6 +65,13 @@ function projectedCentre(model: FederatedModel, frame: ModelSpatialPlacement): r
   return localViewerToProjected(frame.spatialReference, point, totalYupOffset(frame.coordinateInfo));
 }
 
+/** Where the model stands now, in its frame's projected CRS, or null without a placement. */
+export function modelProjectedCentre(modelId: string): readonly [number, number, number] | null {
+  const model = useViewerStore.getState().models.get(modelId);
+  const frame = model && modelPlacement(model).frame;
+  return frame ? projectedCentre(model, canonicalRendererPlacement(frame)) : null;
+}
+
 type Lv95ProjectionResult =
   | { kind: 'lv95'; point: { x: number; y: number } }
   | { kind: 'outside' }
@@ -69,6 +79,17 @@ type Lv95ProjectionResult =
 
 async function projectToLv95(crs: string, e: number, n: number): Promise<Lv95ProjectionResult> {
   if (crs === 'EPSG:2056') return { kind: 'lv95', point: { x: e, y: n } };
+  let proj4: typeof import('proj4');
+  let resolveProjectionId: typeof import('@/lib/geo/reproject').resolveProjectionId;
+  try {
+    [{ default: proj4 }, { resolveProjectionId }] = await Promise.all([
+      import('proj4'),
+      import('@/lib/geo/reproject'),
+    ]);
+  } catch (error) {
+    console.warn(`[site-context] projection runtime unavailable for ${crs}:`, error);
+    return { kind: 'position-unknown' };
+  }
   const [from, to] = await Promise.all([resolveProjectionId(crs), resolveProjectionId('EPSG:2056')]);
   if (!from || !to) return { kind: 'position-unknown' };
   try {
@@ -107,12 +128,45 @@ export function siteContextPlacementReference(fallback?: ModelSpatialReference):
 
 export type ResolvedSiteContextAnchor = Extract<SiteContextAnchor, { ok: true }>;
 
+/** Narrow primitive key for `modelId`'s own displayed placement (ignores lock flags and unrelated models). */
+export function siteContextPlacementKey(
+  state: Pick<ViewerState, 'modelPlacement'>,
+  modelId: string,
+): string {
+  return JSON.stringify([
+    state.modelPlacement.realignedFrameKey,
+    displayedTranslation(state.modelPlacement, modelId),
+    placementFor(state.modelPlacement, modelId).rotation,
+  ]);
+}
+
+export interface SiteContextAnchorInputs {
+  modelId: string;
+  models: ViewerState['models'];
+  mutations: ViewerState['georefMutations'];
+  override: ViewerState['anchorModelIdOverride'];
+  hasModel: boolean;
+  workspacePlacement: {
+    frame: string | null;
+    positions: ReadonlyMap<string, Translation>;
+    rotations: ReadonlyMap<string, ModelRotation>;
+    alignment: boolean | undefined;
+  };
+  shapeRevision: number;
+  geometry: FederatedModel['geometryResult'] | undefined;
+  data: FederatedModel['ifcDataStore'] | undefined;
+  placement: string;
+}
+
 /** Immutable store inputs plus placement values, including the federation reference's mutations. */
-export function captureSiteContextAnchorInputs(modelId: string) {
+export function captureSiteContextAnchorInputs(modelId: string): SiteContextAnchorInputs {
   const state = useViewerStore.getState();
   const model = state.models.get(modelId);
   return {
     modelId, models: state.models, mutations: state.georefMutations, override: state.anchorModelIdOverride,
+    hasModel: model !== undefined,
+    workspacePlacement: placementSnapshot(state, [modelId], false),
+    shapeRevision: state.getMutationView(modelId)?.getShapeRevision() ?? 0,
     geometry: model?.geometryResult, data: model?.ifcDataStore,
     placement: JSON.stringify({ own: model ? modelPlacement(model) : null, reference: findReferenceSpatialModel() }),
   };
@@ -123,9 +177,15 @@ export function captureSiteContextAnchorInputs(modelId: string) {
  * say nothing about it, such as a finished spatial index. Those must not count: the panel would be torn down and
  * rebuilt, and a click that was under way would be lost. The placement covers the model and its reference model.
  */
-export function siteContextAnchorInputsCurrent(inputs: ReturnType<typeof captureSiteContextAnchorInputs>): boolean {
+export function siteContextAnchorInputsCurrent(inputs: SiteContextAnchorInputs): boolean {
+  const state = useViewerStore.getState();
   const now = captureSiteContextAnchorInputs(inputs.modelId);
+  const placementCurrent = inputs.hasModel
+    ? now.hasModel && placementSnapshotIsCurrent(inputs.workspacePlacement, state)
+    : !now.hasModel && inputs.workspacePlacement.frame === now.workspacePlacement.frame;
   return inputs.mutations === now.mutations && inputs.override === now.override
+    && placementCurrent
+    && inputs.shapeRevision === now.shapeRevision
     && inputs.geometry === now.geometry && inputs.data === now.data && inputs.placement === now.placement;
 }
 
@@ -164,6 +224,13 @@ function unplacedReason(model: FederatedModel): 'streaming' | 'loading' | 'not-g
 
 /** Resolve the model `modelId` as a site-context anchor. */
 export async function resolveSiteContextAnchor(modelId: string): Promise<SiteContextAnchor> {
+  const unread = storedSceneReadFor(modelId);
+  if (unread) {
+    try { await unread; } catch (error) {
+      if (error instanceof ModelShapesUnreadableError) return { ok: false, reason: 'stale' };
+      throw error;
+    }
+  }
   const inputs = captureSiteContextAnchorInputs(modelId);
   const model = inputs.models.get(modelId);
   if (!model) return { ok: false, reason: 'not-georeferenced' };
@@ -188,6 +255,15 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
   // The CRS is named, but its definition or datum grid could not be had, or the coordinates do not fit it.
   if (lv95.kind === 'position-unknown') return { ok: false, reason: 'position-unknown', detail: crs };
   const centre = lv95.point;
+  let planSwissContextAtSite: typeof import('@ifc-lite/site-context').planSwissContextAtSite;
+  let SiteContextCoverageError: typeof import('@ifc-lite/site-context').SiteContextCoverageError;
+  try {
+    ({ planSwissContextAtSite, SiteContextCoverageError } = await import('@ifc-lite/site-context'));
+  } catch (error) {
+    console.warn('[site-context] coverage planner unavailable:', error);
+    if (!siteContextAnchorInputsCurrent(inputs)) return { ok: false, reason: 'stale' };
+    return { ok: false, reason: 'position-unknown', detail: crs };
+  }
   let plan;
   try { plan = await planSwissContextAtSite(centre, 1, ['terrain']); }
   catch (error) {
@@ -205,7 +281,15 @@ export async function resolveSiteContextAnchor(modelId: string): Promise<SiteCon
   const egid = modelEgid(model.ifcDataStore);
   let footprint: Array<{ x: number; y: number }> | null = null;
   if (!egid) {
-    const ring = modelFootprint(model, rendered);
+    let ring: Array<[number, number]> | null;
+    try {
+      ring = await modelFootprint(model, rendered);
+    } catch (error) {
+      if (error instanceof ModelShapesChangedError) return { ok: false, reason: 'stale' };
+      if (error instanceof ModelShapesUnreadableError) return { ok: false, reason: 'shapes-unreadable', detail: error.message };
+      throw error;
+    }
+    if (!siteContextAnchorInputsCurrent(inputs)) return { ok: false, reason: 'stale' };
     const lv95 = ring ? await Promise.all(ring.map(([e, n]) => toLv95(crs, e, n))) : [];
     footprint = lv95.length >= 3 && lv95.every((p) => p !== null) ? lv95 as Array<{ x: number; y: number }> : null;
   }

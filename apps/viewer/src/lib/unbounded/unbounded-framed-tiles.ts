@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { OpfsStorageClient } from './opfs-storage-client.js';
+import { isStorageLost } from './opfs-storage-error.js';
 import type { UnboundedTileMeta } from './tile-codec.js';
 import type { MeasuredBounds, ProductBounds } from './unbounded-bounds-probe.js';
 import { DEFAULT_MIN_DEMAND_SSE } from './unbounded-demand-scheduler.js';
@@ -37,6 +38,14 @@ export class FramedTiles {
 /** Called with the elements of a request to frame them, and the box that is being measured. */
 export type OnFrame = (productIds: Uint32Array, signal: AbortSignal, measured: Promise<MeasuredBounds>) => void;
 
+/** The lookup of the tiles behind a zoom failed. The words of the worker stay on `cause`. */
+export class FramedLookupError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = 'FramedLookupError';
+  }
+}
+
 /** Load the tiles with framed elements before the others in the picture. `onError` hears when their tiles can't be looked up. */
 export function framedTilesFirst(
   demand: Pick<TileDemand, 'setFramed'>, tiles: readonly UnboundedTileMeta[], opfs: Pick<OpfsStorageClient, 'findTilesForProducts'>,
@@ -68,7 +77,9 @@ export function framedTilesFirst(
       if (known) framed.box = known;
       else end();
     })().catch(error => {
-      if (!overtaken() && !signal.aborted) onError(error instanceof Error ? error : new Error(String(error)));
+      if (!overtaken() && !signal.aborted) {
+        onError(error instanceof Error && isStorageLost(error) ? error : new FramedLookupError(error));
+      }
     });
   };
 }

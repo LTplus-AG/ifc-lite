@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { QuantityType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
@@ -160,6 +161,85 @@ describe('a loaded wall, resized', () => {
     const reopened = await new IfcParser().parseColumnar(new TextEncoder().encode(exportText()).buffer as ArrayBuffer, { disableWorkerScan: true });
     assert.equal(extractQuantitiesOnDemand(reopened, wallId).some((q) => q.name === WALL), false);
   });
+});
+
+describe('confirmed STEP quantities (#15445)', () => {
+  function options() {
+    let seed = 15445;
+    return { schema: 'IFC4' as const, timeStamp: '2026-01-01T00:00:00',
+      guidRandom: () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 };
+  }
+
+  // On main the revert oracle can only ask exportAsync to write the file.
+  // It must still reach the assertions about the confirmed quantities.
+  function writeConfirmed(writer: StepExporter) {
+    return writer.exportSnapshotAsync?.(options()) ?? writer.exportAsync(options());
+  }
+
+  it('keeps a disabled refresh for the write while inspection and atomic drafts follow the switch', async t => {
+    resize(wallId, 4);
+    const inspection = view().snapshotForInspection();
+    const writer = new StepExporter(dataStore(), inspection);
+    const expected = writer.export(options());
+    let clock = 0;
+    t.mock.method(performance, 'now', () => clock += 20);
+    const writing = writeConfirmed(writer);
+    const prepared = view().prepareAtomic(draft => {
+      applyEditedQuantityRefresh(true);
+      return Array.from(draft.getQuantityBaseRevisions());
+    });
+    assert.ok(prepared.result.some(row => row.entityId === wallId));
+    assert.deepEqual(Array.from(inspection.getQuantityBaseRevisions()), prepared.result);
+    const saved = await writing;
+    assert.equal(Buffer.compare(saved.content, expected.content), 0);
+    assert.deepEqual(saved.stats, expected.stats);
+  });
+
+  for (const phase of ['at the first pause', 'between quantity reads'] as const) {
+    it(`keeps the confirmed refresh setting when switched off ${phase}`, async t => {
+      const ids = [wallId];
+      if (phase === 'between quantity reads') {
+        // Cross the writer's batch boundary with distinct loaded quantity sets.
+        for (let y = 8; y < 46; y += 2) {
+          const wall = s().addWall(MODEL_ID, STOREY, { Start: [0, y, 0], End: [8, y, 0], Thickness: 0.2, Height: 3 });
+          assert.ok('expressId' in wall);
+          ids.push(wall.expressId);
+        }
+        const step = exportText();
+        s().exitModelWorkspace();
+        configureMutationView(await seedModelingSession({ step }), dataStore());
+        assert.ok(s().enterModelWorkspace());
+      }
+      applyEditedQuantityRefresh(true);
+      for (const id of ids) resize(id, 4);
+      const writer = new StepExporter(dataStore(), view());
+      const expected = writer.export(options());
+      let clock = 0;
+      t.mock.method(performance, 'now', () => clock += 20);
+      const readers = MutablePropertyView.prototype;
+      const nominate = t.mock.method(readers, 'getQuantityBaseRevisions');
+      const read = readers.getQuantitiesForEntity;
+      const before = new Set<number>(), after = new Set<number>();
+      t.mock.method(readers, 'getQuantitiesForEntity', function (this: MutablePropertyView, ...args: Parameters<typeof read>) {
+        if (this !== view() && nominate.mock.callCount() && ids.includes(args[0])) {
+          if (phase === 'between quantity reads' && !before.size) queueMicrotask(() => applyEditedQuantityRefresh(false));
+          (isEditedQuantityRefreshEnabled() ? before : after).add(args[0]);
+        }
+        return read.apply(this, args);
+      });
+      const writing = writeConfirmed(writer);
+      if (phase === 'at the first pause') {
+        assert.equal(nominate.mock.callCount(), 0);
+        applyEditedQuantityRefresh(false);
+      }
+      const saved = await writing;
+      if (phase === 'between quantity reads') assert.ok(before.size && after.size, 'the toggle split the quantity reads');
+      assert.equal(quantities(wallId).Height, 3, 'the live view follows the switch');
+      assert.equal((await fileQuantities(new TextDecoder().decode(saved.content), ids[ids.length - 1])).Height, 4);
+      assert.equal(Buffer.compare(saved.content, expected.content), 0);
+      assert.deepEqual(saved.stats, expected.stats);
+    });
+  }
 });
 
 describe('the Quantities tab', () => {

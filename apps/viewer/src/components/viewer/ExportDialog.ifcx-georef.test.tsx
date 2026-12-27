@@ -58,7 +58,7 @@ const NO_ROTATION = GEOREFERENCED.replace('400.,1.,0.,0.001', '400.,$,$,$');
 const EPSET = new URL('../../../../../packages/georef-check/fixtures/clean-ifc2x3-epset.ifc', import.meta.url);
 /** One edit as the panel makes it: with the value it showed before. */
 const editField = (entity: 'projectedCRS' | 'mapConversion', field: string, value: string | number, oldValue?: string | number): void =>
-  act(() => store().setGeorefField('A', entity, field, value, oldValue));
+  act(() => { store().setGeorefField('A', entity, field, value, oldValue); });
 const undo = (): void => act(() => { store().undo('A'); });
 const editGeoref = (): void => act(() => {
   store().setGeorefFields('A', 'projectedCRS', [{ field: 'name', value: 'EPSG:2056' }]);

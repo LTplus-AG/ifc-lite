@@ -64,3 +64,19 @@ test('moving a flight by a lap changes nothing but the lap', () => {
   b.shift(-10);
   assert.ok(Math.abs(a.step(0.4).p - 10 - b.step(0.4).p) < 1e-12);
 });
+
+test('the heading turns with the visitor, also a pixel at a time, but not with what a browser rounds away', () => {
+  const follow = new Follow(3, 13);
+  follow.went(-1e-4);
+  assert.equal(follow.heading, 1, 'turned by a rounded offset');
+  follow.went(1e-4);
+  follow.went(-4e-4);
+  assert.equal(follow.heading, 1, 'to and fro is not a way');
+  for (let step = 0; step < 4; step += 1) {
+    follow.went(-1e-4);
+    follow.went(0);
+  }
+  assert.equal(follow.heading, -1);
+  follow.went(0.01);
+  assert.equal(follow.heading, 1);
+});

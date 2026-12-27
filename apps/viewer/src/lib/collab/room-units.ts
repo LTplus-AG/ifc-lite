@@ -29,12 +29,13 @@ function unitTable(units: ProjectUnits, stated = false): SlotUnits {
 
 /**
  * A quantity's number in the unit of its file, as the room holds it: 3 m is 3000 in a millimetre file. `null` when it
- * has a unit of its own and one of the two is not known. The bare number would then pass for the file's unit.
+ * has a unit of its own and one of the two is not known: the bare number would pass for the file's unit.
  */
 export function inUnitOfFile(quantity: Quantity, units: SlotUnits | undefined): number | null {
   const { value, explicitUnitSiScale, explicitUnitUnresolved } = quantity, kind = QUANTITY_TYPE_UNIT[quantity.type];
-  if (!kind || (explicitUnitSiScale === undefined && !explicitUnitUnresolved)) return value;
-  const target = units?.[kind.unitType];
+  if (explicitUnitSiScale === undefined && !explicitUnitUnresolved) return value;
+  // A count or a plain number has no unit in the file to be converted into.
+  const target = kind && units?.[kind.unitType];
   if (explicitUnitUnresolved || !target) return null;
   const factor = explicitUnitSiScale! / target.siScale;
   // Twelve significant figures: converting must not turn 3 into 3.0000000000000004.

@@ -45,7 +45,8 @@ export interface OutboxFailure {
     | 'interrupted' | 'confirmed-absent' | 'discarded';
   message: string;
   /** Why the viewer itself refused; absent when the server or the browser did. `subject` is the field or action it names. */
-  cause?: 'payload-field' | 'topic-unknown' | 'action-denied';
+  cause?: 'payload-field' | 'topic-unknown' | 'action-denied' | 'receipt-id' | 'receipt-credential' | 'journal-unrecorded'
+    | 'server-status' | 'server-error' | 'server-answer' | 'server-unreachable' | 'no-reply' | 'remote-failure' | 'server-denied';
   subject?: string;
   status?: number;
   at: string;

@@ -7,9 +7,11 @@ import { validatePropertyDataType } from '@ifc-lite/export';
 import { useViewerStore } from '@/store';
 import { useSemanticSession } from './session';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
-import { mutationPermission } from '@/store/mutation-permission';
+import { canMutate, mutationPermission } from '@/store/mutation-permission';
 import { createQueryAdapter } from '@/sdk/adapters/query-adapter';
 import { createMutateAdapter } from '@/sdk/adapters/mutate-adapter';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
+import { trackBackendWrite } from '@/sdk/adapters/backend-write-capture';
 import { liveEntities } from './viewer';
 import { resolveResource } from './resolver';
 
@@ -35,6 +37,12 @@ export interface ProjectionPlan {
   value: string | number; previous: string | number | boolean | null | undefined; policy: ConflictPolicy; skip: boolean;
   mutationVersion: number; modelIdentity: object; targetGlobalId: string; strategy: string;
 }
+type ReadEntities = () => ReturnType<typeof liveEntities>;
+/** Reads the elements once, on first use, for a batch that resolves every resource before it writes anything. */
+export function readEntitiesOnce(): ReadEntities {
+  let live: ReturnType<typeof liveEntities> | undefined;
+  return () => live ??= liveEntities();
+}
 function previousValue(ref: EntityAddress, mapping: ProjectionMapping) {
   return createQueryAdapter(useViewerStore).properties(ref).find(pset => pset.name === mapping.pset)
     ?.properties.find(property => property.name === mapping.property)?.value;
@@ -42,12 +50,12 @@ function previousValue(ref: EntityAddress, mapping: ProjectionMapping) {
 export function previewProjection(input: {
   mappingId: string; resource: SemanticResource; product: SemanticResource; revisions: ReadonlyMap<string, string>;
   source: string; profile: string; profileVersion: string; retrievedAt?: string; scope?: string; unit?: string; policy?: ConflictPolicy;
-}): ProjectionPlan {
+}, entities: ReadEntities = liveEntities): ProjectionPlan {
   const permission = mutationPermission(useViewerStore.getState());
   if (!permission.allowed) throw new Error(`Projection denied: ${permission.reason}`);
   const mapping = PROJECTION_MAPPINGS.find(candidate => candidate.id === input.mappingId);
   if (!mapping) throw new Error('Unknown projection mapping');
-  const resolution = resolveResource(input.resource, liveEntities(), input.revisions, input.scope);
+  const resolution = resolveResource(input.resource, entities(), input.revisions, input.scope);
   if (resolution.status !== 'resolved' || input.resource.productId !== input.product.id) throw new Error('Projection requires one resolved installation and its product');
   const entity = createQueryAdapter(useViewerStore).entityData(resolution.ref);
   if (!entity || !mapping.classes.includes(entity.type)) throw new Error(`Mapping applies to ${mapping.classes.join(', ')}`);
@@ -67,10 +75,10 @@ export function previewProjection(input: {
     revision: linkedRevision ?? (typeof revisionValue === 'string' ? revisionValue : undefined),
     sourceUnit: input.unit, value, previous, policy, skip: conflict && policy === 'skip', mutationVersion: useViewerStore.getState().mutationVersion };
 }
-function assertCurrentProjection(plan: ProjectionPlan, revisions: ReadonlyMap<string, string>, scope?: string): void {
+function assertCurrentProjection(plan: ProjectionPlan, revisions: ReadonlyMap<string, string>, scope: string | undefined, entities: ReadEntities): void {
   const fresh = previewProjection({ mappingId: plan.mapping.id, resource: plan.resource, product: plan.product, revisions,
     source: plan.source, profile: plan.profile, profileVersion: plan.profileVersion, retrievedAt: plan.retrievedAt,
-    scope, unit: plan.sourceUnit, policy: plan.policy });
+    scope, unit: plan.sourceUnit, policy: plan.policy }, entities);
   if (fresh.ref.modelId !== plan.ref.modelId || fresh.ref.expressId !== plan.ref.expressId || fresh.previous !== plan.previous
     || fresh.value !== plan.value || fresh.mutationVersion !== plan.mutationVersion || fresh.modelIdentity !== plan.modelIdentity
     || fresh.targetGlobalId !== plan.targetGlobalId || fresh.revision !== plan.revision || fresh.strategy !== plan.strategy) throw new Error('Projection preview is stale; preview again');
@@ -79,8 +87,9 @@ function assertCurrentProjection(plan: ProjectionPlan, revisions: ReadonlyMap<st
 /** Validate every plan before writing; the complete reviewed batch is one native undo step. */
 export function applyProjections(plans: readonly ProjectionPlan[], revisions: ReadonlyMap<string, string>, scope?: string): void {
   const targets = new Set<string>();
+  const entities = readEntitiesOnce();
   for (const plan of plans) {
-    assertCurrentProjection(plan, revisions, scope);
+    assertCurrentProjection(plan, revisions, scope, entities);
     if (plan.skip) continue;
     const target = JSON.stringify([plan.ref.modelId, plan.ref.expressId, plan.mapping.pset, plan.mapping.property]);
     if (targets.has(target)) throw new Error('Multiple projections target the same IFC property; choose one');
@@ -89,6 +98,14 @@ export function applyProjections(plans: readonly ProjectionPlan[], revisions: Re
   const mutation = createMutateAdapter(useViewerStore); const label = 'Semantic property projection';
   mutation.batchBegin(label);
   try {
+    // A model's first write registers its view, which updates the store. Do that before edits wait for their
+    // history, up to the model whose write will be refused.
+    for (const { ref: { modelId }, skip } of plans) {
+      if (skip) continue;
+      if (!canMutate(useViewerStore.getState(), modelId)) break;
+      getOrCreateMutationView(useViewerStore, modelId);
+    }
+    trackBackendWrite(useViewerStore, () => useViewerStore.getState().editTogether(() => {
     for (const plan of plans) {
       if (plan.skip) continue;
     mutation.setProperty(plan.ref, plan.mapping.pset, plan.mapping.property, plan.value, plan.mapping.dataType);
@@ -100,6 +117,7 @@ export function applyProjections(plans: readonly ProjectionPlan[], revisions: Re
       EvidenceKind: 'Source declaration' };
     for (const [key, value] of Object.entries(provenance)) if (value !== undefined) mutation.setProperty(plan.ref, 'Pset_SemanticProjection', key, value, 'IfcText');
     }
+    }));
   } finally { mutation.batchEnd(label); }
 }
 

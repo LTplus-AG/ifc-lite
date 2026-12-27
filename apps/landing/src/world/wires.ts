@@ -20,7 +20,7 @@ import { makeTarget } from './quad.js';
 import type { LevelScene } from './scene.js';
 
 const wire = new MeshBasicMaterial({ color: 0xffffff, wireframe: true, toneMapped: false, fog: false });
-const solid = new MeshBasicMaterial({ colorWrite: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+const solid = new MeshBasicMaterial({ colorWrite: false, fog: false, side: DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 const black = new Color(0);
 
 /** Materials that move their vertices must keep their own shader, or the lines would not sit on the surface. */
@@ -57,12 +57,14 @@ export class Wires {
     const { background, fog } = scene;
     const restore: Array<() => void> = [];
     const swap = (pass: 'solid' | 'wire'): void => {
-      scene.traverseVisible((object) => {
+      // Also what is hidden: its shaders are built with the others, for when it shows.
+      scene.traverse((object) => {
         if (!(object instanceof Mesh)) return;
         const own = object.material as Material | Material[];
         if (isBackdrop(own)) {
+          const { visible } = object;
           object.visible = false;
-          restore.push(() => { object.visible = true; });
+          restore.push(() => { object.visible = visible; });
           return;
         }
         const next = (material: Material): Material => {

@@ -32,6 +32,7 @@ import type { GeometryEventRequest, GeometryKernelLoad } from './geometryEventSo
 import type { StreamingFileOocSession } from './streamingFileOoc.js';
 import type { GeometryProcessorDisposer } from './geometryHandleDisposal.js';
 import type { GeometryStreamState, GeometryStreamStateContext, StreamFacts } from './geometryStreamState.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 /**
  * Geometry stream watchdog. Delegates to the package-level helper so the
@@ -164,7 +165,7 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
         state.estimatedTotal = event.totalEstimate;
         break;
       case 'model-open':
-        setProgress({ phase: 'Processing geometry', percent: 50 });
+        setProgress({ ...loadPhase('processingGeometry'), percent: 50 });
         break;
       case 'progress':
         // Liveness heartbeat from the parallel pipeline. Receiving
@@ -219,7 +220,7 @@ export async function runGeometryStream(run: GeometryStreamRun, outcome: Geometr
 
         if (target.kind === 'primary') state.completePrimarySlot(finalCoordinateInfo);
 
-        setProgress({ phase: 'Finalizing model', percent: 100, indeterminate: true }); // 'Complete' only once metadata is accepted (#12226 review)
+        setProgress({ ...loadPhase('finalizing'), percent: 100, indeterminate: true }); // 'Complete' only once metadata is accepted (#12226 review)
         memoryAccounting.endPhase('geometry');
         memoryAccounting.recordPhase({ phase: 'geometry-complete' });
         console.log(memoryAccounting.formatSummary());

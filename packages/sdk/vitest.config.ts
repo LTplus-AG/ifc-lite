@@ -4,6 +4,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { cgroupWorkerLimit } from '../../scripts/lib/vitest-workers.mjs';
 
 // Normalised to forward slashes: on win32 `fileURLToPath` yields `C:\repo\`,
 // while the pattern tail and the ids vitest tests against both use `/`, so the
@@ -34,6 +35,7 @@ const BUILT_SIBLING = new RegExp(
 
 export default defineConfig({
   test: {
+    ...cgroupWorkerLimit(),
     reporters: [
       'default',
       ...(process.env.GITHUB_ACTIONS === 'true' ? ['github-actions'] : []),

@@ -5,9 +5,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildRegionalCoverageSummary, regionalHeightCandidates } from './regional-coverage';
+import { regionalCoverageSummary } from './regional-coverage-summary';
 
 test('the coverage list names only what the viewer can load', () => {
   const summary = buildRegionalCoverageSummary();
+  assert.deepEqual(regionalCoverageSummary(), summary, 'lightweight UI summary matches WORLDWIDE_CONTEXT_CATALOG');
   assert.deepEqual(Object.fromEntries(summary.map(entry => [entry.id, entry.layers])), {
     switzerland: ['terrain', 'buildings', 'parcel'],
     amsterdam: ['buildings'],

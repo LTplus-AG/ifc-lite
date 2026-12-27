@@ -119,6 +119,7 @@ impl GeometryRouter {
             // Per-TRIANGLE f64 planes, never shipped in a shard; they steer
             // `consolidate_coplanar` upstream of this key, not the buffers it guards.
             plane_tags: _,
+            restored_needles: _,
         } = mesh;
         use rustc_hash::FxHasher;
         let mut a = FxHasher::default();
@@ -246,6 +247,7 @@ fn meshes_equal(a: &Mesh, b: &Mesh) -> bool {
         local_to_world,
         welded_in_object_frame,
         plane_tags,
+        restored_needles,
     } = a;
     *rtc_applied == b.rtc_applied
         && *welded_in_object_frame == b.welded_in_object_frame
@@ -259,6 +261,7 @@ fn meshes_equal(a: &Mesh, b: &Mesh) -> bool {
         && f32_bits_eq(normals, &b.normals)
         && *indices == b.indices
         && *plane_tags == b.plane_tags
+        && *restored_needles == b.restored_needles
 }
 
 /// Bitwise equality of two f32 buffers. See [`meshes_equal`] for why the

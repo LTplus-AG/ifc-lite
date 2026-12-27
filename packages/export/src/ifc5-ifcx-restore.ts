@@ -357,6 +357,6 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
   return {
     content,
     stats: { nodeCount: restoredData.length, propertyCount, meshCount, fileSize: utf8ByteLength(content), skippedCount: 0, unrepresentedPropertySets: [], propertyCollisions: [], roundedIntegers, leftOutElements: [], parametricDataLeftOut: [], globalIdsLeftOut: [], groupMembersLeftOut: [], quantitiesLeftOut: [],
-      georeferencingLeftOut: georeference.leftOut },
+      georeferencingLeftOut: georeference.leftOut, propertiesLeftOut: [] },
   };
 }

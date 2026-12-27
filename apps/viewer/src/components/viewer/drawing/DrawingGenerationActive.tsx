@@ -4,7 +4,7 @@
 
 /** Lazy 2D drawing generation + extra section-cap engine. */
 
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { useIfc } from '@/hooks/useIfc';
@@ -40,14 +40,17 @@ export function DrawingGenerationActive({ mergedGeometry, computedIsolatedIds }:
   const source = mergedGeometry ?? legacyGeometryResult;
   const placedCoordinateInfo = usePlacementCoordinateInfo(source?.coordinateInfo);
   const drawingActive = panelVisible || (activeTool === 'section' && displayOptions.show3DOverlay);
-  const geometryResult = useMemo(() => (
-    source && drawingActive ? { ...placedViewGeometry(source), coordinateInfo: placedCoordinateInfo ?? source.coordinateInfo } : source
+  const place = useCallback(() => (
+    source && { ...placedViewGeometry(source), coordinateInfo: placedCoordinateInfo ?? source.coordinateInfo }
     // placement invalidates placedViewGeometry when a model moves or rotates
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [source, placement, placedCoordinateInfo, drawingActive]);
+  ), [source, placement, placedCoordinateInfo]);
+  // Placed on every move only while a drawing is shown; a cut requested without one places it when it starts (#15204).
+  const geometryResult = useMemo(() => (drawingActive ? place() : source), [drawingActive, place, source]);
+  const placeGeometry = drawingActive ? undefined : place;
 
   const { generateDrawing, isRegenerating } = useDrawingGeneration({
-    geometryResult, ifcDataStore, sectionPlane, displayOptions, typeVisibility,
+    geometryResult, placeGeometry, ifcDataStore, sectionPlane, displayOptions, typeVisibility,
     combinedHiddenIds: hiddenEntities, combinedIsolatedIds: isolatedEntities, computedIsolatedIds,
     models, panelVisible, activeTool, drawing: sourceDrawing,
     setDrawing, setDrawingStatus, setDrawingProgress, setDrawingError,

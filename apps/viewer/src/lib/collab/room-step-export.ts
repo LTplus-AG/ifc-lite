@@ -2,16 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { authoredText } from '@/utils/authoredText';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
-import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
-import type { Property, PropertyValue, Quantity } from '@ifc-lite/data';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
-import { holdsFileUnits, inUnitOfFile, quantityInRoom, roomUnitsOf } from './room-units';
+import { RoomExportQuantities } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
-import { placementIntoSource, turnedAncestorPlacements } from './placement-into-file';
+import { attributeNamesForStore, roomSlotAttributeValue } from './schema-attribute-names';
+import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
@@ -19,6 +21,10 @@ export interface RoomStepExportSource {
   toSourceIds(ids: ReadonlySet<number> | null | undefined): Set<number> | null | undefined;
   /** Elements that stand where they were when the model was shared, because their place is not certain. */
   omittedPlacements?: readonly string[];
+  /** Unowned relative followers that stayed on a split shared placement (#15403). */
+  stayedFollowers?: readonly string[];
+  /** Quantities that are not in the file as they are in the room, each with its reason. */
+  omittedQuantities: readonly string[];
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
 }
 
@@ -34,28 +40,21 @@ function propertyEqual(left: Property, right: Property): boolean {
   return valuesEqual(left.value, right.value) && (left.dataType ?? PROPERTY_TYPE_NAMES[left.type])?.toUpperCase() === (right.dataType ?? PROPERTY_TYPE_NAMES[right.type])?.toUpperCase();
 }
 
-const hasOwnUnit = ({ explicitUnit, explicitUnitUnresolved }: Quantity): boolean => Boolean(explicitUnit || explicitUnitUnresolved);
-
-/**
- * The number to write for an edit of a quantity that has a unit of its own in the file. That unit goes with the edit, and
- * the number is written in the unit of the file. The room holds it in that already, except in an older version's room,
- * where it is still in the quantity's own unit. `null`, with a warning, when that unit cannot be read.
- */
-function writtenInUnitOfFile(roomStore: IfcDataStore, original: Quantity, value: number, units: ReturnType<typeof roomUnitsOf>, place: string): number | null {
-  const written = holdsFileUnits(roomStore) ? value : inUnitOfFile({ ...original, value }, units);
-  if (written === null) console.warn(`[room export] ${place} was edited, but its unit cannot be read: left as in the file`);
-  return written;
-}
-
 function snapshotView(
   roomStore: IfcDataStore,
   portable: NonNullable<ReturnType<typeof roomSymbolicSource>>,
   modelId: string,
   unplaced: string[],
-): MutablePropertyView {
-  const view = createModelMutationView(portable.dataStore, modelId), units = roomUnitsOf(portable.dataStore);
+  localNamedEdits: ReadonlySet<string>,
+  stayed: string[],
+): { view: MutablePropertyView; quantities: RoomExportQuantities } {
+  const view = createModelMutationView(portable.dataStore, modelId);
+  const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
   const editor = new StoreEditor(portable.dataStore, view);
-  const turnedAncestors = turnedAncestorPlacements(portable, view, editor);
+  const turnedAncestorAffected = turnedAncestorAffectedEntities(portable, view, editor);
+  const sharedCoOwnerConflicts = conflictingSharedCoOwners(portable, view, editor);
+  const stayedIds = new Set<number>();
+  const omittedIds = new Set<number>();
   const attrs = [
     ['Name', (id: number) => portable.dataStore.entities.getName(id)],
     ['Description', (id: number) => portable.dataStore.entities.getDescription(id)],
@@ -64,17 +63,28 @@ function snapshotView(
   ] as const;
   for (const [sourceId, roomId] of portable.ownerIds) {
     const roomAttributes = portable.structuredAttributes.get(sourceId) ?? {};
+    const type = portable.dataStore.entities.getTypeName(sourceId);
+    const slotNames = attributeNamesForStore(portable.dataStore, type);
     for (const [name, original] of attrs) {
+      // A newer local edit in `roomView` is replayed below; do not shadow it with a snapshot write.
+      if (localNamedEdits.has(`${sourceId}:${name}`)) continue;
       const value = roomAttributes[`bsi::ifc::prop::${name}`];
       const originalValue = original(sourceId);
+      const index = slotNames.indexOf(name);
       if (value === undefined || value === null) {
         // `null` was cleared in the room. The table does not have every Description and ObjectType of the file.
         if (value === undefined && !originalValue) continue;
-        const type = portable.dataStore.entities.getTypeName(sourceId);
-        const index = getAttributeNamesAcrossSchemas(type).indexOf(name);
         if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
-      } else if (typeof value === 'string' && value !== originalValue) {
-        view.setAttribute(sourceId, name, value);
+      } else {
+        const text = authoredText(value);
+        if (typeof text !== 'string' || text === originalValue) continue;
+        // Keep ordinary strings on the named path; use positional only when a typed literal marker is required.
+        const slotValue = index >= 0 ? roomSlotAttributeValue(portable.dataStore, type, index, text, true) : text;
+        if (index >= 0 && typeof slotValue !== 'string') {
+          editor.setPositionalAttribute(sourceId, index, slotValue as Parameters<StoreEditor['setPositionalAttribute']>[2]);
+        } else {
+          view.setAttribute(sourceId, name, text);
+        }
       }
     }
 
@@ -113,45 +123,26 @@ function snapshotView(
       );
     }
 
-    const roomQsets = portable.structuredQuantities.get(sourceId) ?? {};
-    const roomQsetDisplay = new Map(roomStore.getQuantities(roomId).map(qset => [qset.name, qset]));
-    const originalQsets = portable.dataStore.getQuantities(sourceId);
-    const originalQsetsByName = new Map(originalQsets.map(qset => [qset.name, qset]));
-    const roomQsetNames = new Set(Object.keys(roomQsets));
-    for (const qset of originalQsets) {
-      // What the room was never given is not gone from it.
-      const given = qset.quantities.filter(quantity => quantityInRoom(roomStore, quantity, units) !== null);
-      if (!roomQsetNames.has(qset.name) && given.length === qset.quantities.length) view.deleteQuantitySet(sourceId, qset.name);
-      else for (const quantity of given) {
-        if (!(quantity.name in (roomQsets[qset.name] ?? {}))) view.deleteQuantity(sourceId, qset.name, quantity.name);
-      }
-    }
-    for (const [qsetName, quantities] of Object.entries(roomQsets)) for (const [quantityName, value] of Object.entries(quantities)) {
-      const original = originalQsetsByName.get(qsetName)?.quantities.find(item => item.name === quantityName);
-      const displayed = roomQsetDisplay.get(qsetName)?.quantities.find(item => item.name === quantityName);
-      const current: Quantity = { name: quantityName, type: original?.type ?? displayed?.type ?? 0, value };
-      if (original && quantityInRoom(roomStore, original, units) === value) continue;
-      const ownUnit = original !== undefined && hasOwnUnit(original);
-      const written = ownUnit ? writtenInUnitOfFile(roomStore, original, value, units, `${qsetName}.${quantityName}`) : value;
-      if (written === null) continue;
-      view.setQuantity(
-        sourceId,
-        qsetName,
-        quantityName,
-        written,
-        original?.type ?? current.type,
-        ownUnit ? null : original?.unit ?? displayed?.unit,
-      );
-    }
+    quantities.takeRoom(sourceId, roomId, portable.structuredQuantities.get(sourceId) ?? {}, portable.quantityNotes);
 
     const placement = portable.placements.get(sourceId);
-    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestors)) {
-      const name = roomAttributes['bsi::ifc::prop::Name'] ?? portable.dataStore.entities.getName(sourceId);
+    if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestorAffected, sharedCoOwnerConflicts, stayedIds)) {
+      omittedIds.add(sourceId);
+      const name = authoredText(roomAttributes['bsi::ifc::prop::Name']) ?? portable.dataStore.entities.getName(sourceId);
       unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }
   }
-  return view;
+  for (const id of [...stayedIds].sort((a, b) => a - b)) {
+    if (omittedIds.has(id)) continue;
+    const roomName = authoredText(portable.structuredAttributes.get(id)?.['bsi::ifc::prop::Name']);
+    const name = typeof roomName === 'string' && roomName ? roomName : portable.dataStore.entities.getName(id);
+    stayed.push(typeof name === 'string' && name ? `${name} (#${id})` : `#${id}`);
+  }
+  return { view, quantities };
 }
+
+/** The person's edits, without the ones undone. */
+const editsInEffect = (roomView: MutablePropertyView | undefined): Mutation[] => (roomView?.getMutations() ?? []).filter(({ undone }) => !undone);
 
 /**
  * True only while the portable source covers every root in the live room.
@@ -169,7 +160,7 @@ export function canExportRoomAsStep(
   if (portableRoomIds.size !== roomStore.entities.expressId.length) return false;
   if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId))) return false;
   if (!roomView) return true;
-  return roomView.getMutations().every(mutation => portableRoomIds.has(mutation.entityId));
+  return editsInEffect(roomView).every(mutation => portableRoomIds.has(mutation.entityId));
 }
 
 /**
@@ -200,30 +191,32 @@ export function roomStepExportSource(
     return out;
   };
   const omittedPlacements: string[] = [];
-  const view = snapshotView(roomStore, portable, modelId, omittedPlacements);
-  const units = roomUnitsOf(portable.dataStore);
-  /** An edit nobody was sent names no unit, because the room's model has none for the quantity. In the file it can have one. */
-  const inFileUnit = (mutation: Mutation): Mutation[] => {
-    const { type, entityId, psetName, propName, newValue } = mutation;
-    if ((type !== 'CREATE_QUANTITY' && type !== 'UPDATE_QUANTITY') || mutation.unit !== undefined || typeof newValue !== 'number') return [mutation];
-    const original = portable.dataStore.getQuantities(entityId).find(({ name }) => name === psetName)?.quantities.find(({ name }) => name === propName);
-    if (!original || !hasOwnUnit(original)) return [mutation];
-    const written = writtenInUnitOfFile(roomStore, original, newValue, units, `${psetName}.${propName}`);
-    return written === null ? [] : [{ ...mutation, newValue: written, unitRemoved: true }];
-  };
-  const mutations: Mutation[] = (roomView?.getMutations() ?? []).map(({ setExpressId: _roomRecord, ...mutation }) => ({
+  const stayedFollowers: string[] = [];
+  const liveEdits = editsInEffect(roomView);
+  const localNamedEdits = new Set<string>();
+  for (const mutation of liveEdits) {
+    if (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName) {
+      const sourceId = sourceIdByRoomId.get(mutation.entityId);
+      if (sourceId !== undefined) localNamedEdits.add(`${sourceId}:${mutation.attributeName}`);
+    }
+  }
+  const { view, quantities } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers);
+  const mutations: Mutation[] = quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
     ...mutation,
     modelId,
     entityId: sourceIdByRoomId.get(mutation.entityId)!,
   }));
-  view.applyMutations(mutations.flatMap(inFileUnit));
+  view.applyMutations(mutations);
+  const omittedQuantities = quantities.settle();
   return {
     dataStore: portable.dataStore,
     mutationView: view.hasPendingChanges() ? view : undefined,
     toSourceIds,
     omittedPlacements,
+    stayedFollowers,
+    omittedQuantities,
     resources: portable.resources,
   };
 }

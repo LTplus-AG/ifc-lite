@@ -257,6 +257,18 @@ describe('model_convert', () => {
     expect(reloaded.store.schemaVersion).toBe('IFC2X3');
   });
 
+  it('returns the warnings of the export: the dates of IFC2X3 tasks are missing in IFC4', async () => {
+    const source = join(tmp, 'schedule.ifc');
+    const text = model('S', 'Level 1', "#90= IFCSCHEDULETIMECONTROL('0000000000000000000TC1',$,$,$,$,$,$,$,$,$,$,$,$,345600.,$,$,$,$,.F.,$,$,$,$);\n").replace("(('IFC4'))", "(('IFC2X3'))");
+    await writeFile(source, text, 'utf-8');
+    ctx.registry.add(await loadIfcModel(source, { modelId: 's' }));
+    const res = await call('model_convert', { model_id: 's', schema: 'IFC4', file_path: join(tmp, 'schedule-4.ifc') });
+    const lost = '1 IfcScheduleTimeControl record(s) were not converted: the durations and criticality of their tasks are missing from the exported file.';
+    expectMatchesOutputSchema('model_convert', res.structuredContent);
+    expect(res.structuredContent.warnings).toContain(lost);
+    expect(res.content[0]).toMatchObject({ text: expect.stringContaining(lost) });
+  });
+
   it('says how many indexed poly curves became polylines, though nothing was lost (#12611)', async () => {
     const source = join(tmp, 'curve.ifc');
     await writeFile(source, model('C', 'Level 1', '#90= IFCCARTESIANPOINTLIST2D(((0.,0.),(1.,0.)));\n#91= IFCINDEXEDPOLYCURVE(#90,$,$);\n'), 'utf-8');

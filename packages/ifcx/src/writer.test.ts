@@ -673,6 +673,17 @@ describe('IfcxWriter effective entity set (#5249)', () => {
     const sourceOnly = parse(writer.export({ applyMutations: false }).content);
     assert.deepStrictEqual(sourceOnly.data.map((node) => node.path), [BUILT_WALL_GUID, BUILT_DOOR_GUID]);
   });
+
+  it('writes the Name of a creation that looks like a STEP token as text (#14568)', () => {
+    const { strings, table } = buildTable();
+    const view = new MutablePropertyView(null, 'model');
+    view.setExpressIdWatermark(102);
+    view.createEntity('IfcWall', ['2newWallGuid', null, { literal: '#12' }, { literal: '$' }]);
+    const file = parse(new IfcxWriter({ entities: table, strings, mutationView: view }).export().content);
+    const attributes = file.data.find((node) => node.path === '2newWallGuid')?.attributes;
+    assert.equal(attributes?.['bsi::ifc::prop::Name'], '#12');
+    assert.equal(attributes?.['bsi::ifc::prop::Description'], '$');
+  });
 });
 
 describe('IfcxWriter effective spatial edges (#5249)', () => {

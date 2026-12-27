@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { GeometryProcessor } from '@ifc-lite/geometry';
+import { IfcAPI as ExtrasIfcAPI } from '@ifc-lite/wasm/extras';
 import { exportCommand } from './export.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -32,9 +32,9 @@ afterAll(async () => {
 });
 
 describe('export --format usd', () => {
-  it('writes a valid Z-up USDA stage to --out and disposes the processor', async () => {
+  it('writes a valid Z-up USDA stage to --out and frees the extras WASM handle', async () => {
     const out = join(tmp, 'model.usda');
-    const disposeSpy = vi.spyOn(GeometryProcessor.prototype, 'dispose');
+    const freeSpy = vi.spyOn(ExtrasIfcAPI.prototype, 'free');
 
     await exportCommand([SAMPLE_IFC, '--format', 'usd', '--out', out]);
 
@@ -43,9 +43,9 @@ describe('export --format usd', () => {
     expect(usda).toMatch(/upAxis\s*=\s*"Z"/);
     expect(usda).toContain('def Xform "World"');
     expect(usda).toMatch(/def Mesh "|class Mesh "/);
-    expect(disposeSpy).toHaveBeenCalled();
+    expect(freeSpy).toHaveBeenCalled();
 
-    disposeSpy.mockRestore();
+    freeSpy.mockRestore();
   });
 
   it('ignores entity filters for the whole-model USD format (a zero-match --type must not abort)', async () => {

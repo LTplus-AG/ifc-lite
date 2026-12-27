@@ -43,6 +43,8 @@ pub(crate) struct QuantMut {
     pub(crate) op: Op,
     pub(crate) value: Option<f64>,
     pub(crate) quantity_type: Option<u8>,
+    /// The edit names a unit, so the record of the file does not say it (#14673).
+    pub(crate) names_unit: bool,
 }
 
 /// A set-level history entry: which name an entity touched, and whether the
@@ -69,10 +71,15 @@ pub(crate) struct Overlay {
     pub(crate) props: HashMap<(u32, String, String), PropMut>,
     pub(crate) new_psets: HashMap<u32, Vec<PSet>>,
     pub(crate) deleted_psets: HashSet<(u32, String)>,
+    /// Owner -> (source set, defining relation; none for a direct type attachment).
+    pub(crate) deleted_empty_pset_attachments: HashMap<u32, HashSet<(u32, Option<u32>)>>,
+    pub(crate) empty_only_pset_deletions: HashSet<(u32, String)>,
     pub(crate) quant_keys: HashMap<u32, Vec<(String, String)>>,
     pub(crate) quants: HashMap<(u32, String, String), QuantMut>,
     pub(crate) new_qsets: HashMap<u32, Vec<QSet>>,
     pub(crate) deleted_qsets: HashSet<(u32, String)>,
+    /// The quantity-set records of the file deleted before the log gave them a new name.
+    pub(crate) deleted_before_rename: HashSet<(u32, u32)>,
     /// Named attribute edits, per entity in insertion order (last value wins
     /// in place, as `Map.set` on an existing key does).
     pub(crate) attributes: HashMap<u32, Vec<(String, String)>>,
@@ -81,6 +88,8 @@ pub(crate) struct Overlay {
     pub(crate) history: Vec<Touched>,
     /// Created entities, in `newEntities` (insertion) order.
     pub(crate) new_entities: Vec<super::wire::LogNewEntity>,
+    /// Restored bodies whose creation rows have yet to take effect in replay.
+    pub(crate) pending_creates: HashSet<u32>,
     pub(crate) tombstones: HashSet<u32>,
     /// Positional edits per entity, slot order as `Map.set` leaves it.
     pub(crate) positional: HashMap<u32, Vec<(usize, Value)>>,
@@ -316,11 +325,21 @@ impl Overlay {
                 self.prop_keys.remove(&e);
             }
         }
-        for pset in base.psets(self, e) {
-            if pset.name != set {
-                continue;
-            }
-            self.deleted_psets.insert((e, set.to_string()));
+        let empty_attachments = base.empty_source_pset_attachments(self, e, set);
+        let base_sets: Vec<_> = base.psets(self, e).into_iter().filter(|pset| pset.name == set).collect();
+        let name_key = (e, set.to_string());
+        if !empty_attachments.is_empty() && base_sets.is_empty() {
+            self.empty_only_pset_deletions.insert(name_key.clone());
+        } else {
+            self.empty_only_pset_deletions.remove(&name_key);
+        }
+        if !empty_attachments.is_empty() {
+            self.deleted_empty_pset_attachments.entry(e).or_default().extend(empty_attachments);
+        }
+        if !base_sets.is_empty() {
+            self.deleted_psets.insert(name_key);
+        }
+        for pset in base_sets {
             for p in pset.properties {
                 self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
             }

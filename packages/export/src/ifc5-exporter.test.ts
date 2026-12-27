@@ -338,10 +338,13 @@ describe('Ifc5Exporter', () => {
           psetName: 'Test',
           psetGlobalId: '',
           propName,
-          value: propName === 'IsExternal' ? true : propName === 'NumberOfStoreys' ? 1 : 0.0,
-          propType: propName === 'IsExternal' ? PropertyValueType.Boolean
-            : propName === 'NumberOfStoreys' ? PropertyValueType.Integer
-            : PropertyValueType.Real,
+          // The schema says which kind of value each name stands for, and only that is written (#14990).
+          ...(propName === 'IsExternal' ? { value: true, propType: PropertyValueType.Boolean }
+            : propName === 'NumberOfStoreys' ? { value: 1, propType: PropertyValueType.Integer }
+            : propName === 'UsageType' || propName === 'TypeName' ? { value: 'x', propType: PropertyValueType.Label }
+            : propName.endsWith('Area') ? { value: 0.0, propType: PropertyValueType.Real, dataType: 'IFCAREAMEASURE', unitSymbol: 'm²' }
+            : propName.endsWith('Volume') ? { value: 0.0, propType: PropertyValueType.Real, dataType: 'IFCVOLUMEMEASURE', unitSymbol: 'm³' }
+            : { value: 0.0, propType: PropertyValueType.Real, dataType: 'IFCLENGTHMEASURE', unitSymbol: 'm' }),
         });
       }
 

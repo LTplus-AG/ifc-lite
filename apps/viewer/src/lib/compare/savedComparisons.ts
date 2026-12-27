@@ -8,12 +8,13 @@ import type { FederatedModel } from '@/store/types';
 import { buildCompareReport } from './exportReport';
 import { modelsAsCompared } from './comparedModels';
 import { reportModelScope } from '../document/report-provenance';
+import { terrainRefusalError } from '../terrain-refusals';
 
 import type { SavedComparison } from './savedComparisonSchema';
 export { isSavedComparison, comparisonSummary, type SavedComparison } from './savedComparisonSchema';
 
 export function snapshotComparison(result: CompareResult, models: ReadonlyMap<string, FederatedModel>, name: string): SavedComparison {
-  if (!models.has(result.baseModelId) || !models.has(result.headModelId)) throw new Error('Both compared models must still be loaded');
+  if (!models.has(result.baseModelId) || !models.has(result.headModelId)) throw terrainRefusalError('compare.modelsNotLoaded');
   const captured = { ...result,
     baseName: reportModelScope(result.baseName, result.baseModelId).name,
     headName: reportModelScope(result.headName, result.headModelId).name,

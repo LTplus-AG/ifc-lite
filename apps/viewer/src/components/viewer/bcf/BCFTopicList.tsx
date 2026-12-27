@@ -105,9 +105,9 @@ export function BCFTopicList({
         incomplete={[t('bcf.resultChrome.coverageUnknown')]} />}
       filters={(
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border">
-        <Filter className="h-4 w-4 text-muted-foreground" />
+        <Filter className="h-4 w-4 text-muted-foreground @max-3xs/panel:hidden" />
         <Select value={statusFilter} onValueChange={onStatusFilterChange}>
-          <SelectTrigger className="h-8 min-w-16 flex-1">
+          <SelectTrigger className="h-8 min-w-16 flex-1 @max-3xs/panel:basis-24">
             <SelectValue placeholder={t('bcf.topicList.allStatuses')} />
           </SelectTrigger>
           <SelectContent>

@@ -15,10 +15,10 @@
  */
 
 import type { ViewerState } from '@/store';
-import { requestRemesh, type RemeshCause } from './remesh-service';
+import { requestRemesh, type EditCause } from './remesh-service';
 
 type Get = () => ViewerState;
-interface Entry { modelId: string; expressIds: readonly number[]; cause: RemeshCause; afterReplay?: readonly (() => void)[]; onAfterReplayError?: (error: unknown) => void }
+interface Entry { modelId: string; expressIds: readonly number[]; cause: EditCause; afterReplay?: readonly (() => void)[]; onAfterReplayError?: (error: unknown) => void }
 
 /** Past this many remembered batches, the oldest is forgotten. */
 const MAX_ENTRIES = 1_000;
@@ -31,7 +31,7 @@ function entries(get: Get): Map<string, Entry> {
 }
 
 /** Remember that `batchId` re-shaped `expressIds` (model-local) of `modelId`. */
-export function rememberRemesh(get: Get, batchId: string, modelId: string, expressIds: readonly number[], cause: RemeshCause, afterReplay?: () => void, onAfterReplayError?: (error: unknown) => void): void {
+export function rememberRemesh(get: Get, batchId: string, modelId: string, expressIds: readonly number[], cause: EditCause, afterReplay?: () => void, onAfterReplayError?: (error: unknown) => void): void {
   const map = entries(get);
   const previous = map.get(batchId);
   map.delete(batchId);
@@ -49,7 +49,7 @@ export function rememberRemesh(get: Get, batchId: string, modelId: string, expre
  * written) re-meshes nothing.
  */
 export function remeshAfterCommit(
-  get: Get, modelId: string, batchId: string | null, expressIds: readonly number[], cause: RemeshCause,
+  get: Get, modelId: string, batchId: string | null, expressIds: readonly number[], cause: EditCause,
 ): void {
   if (batchId === null) return;
   rememberRemesh(get, batchId, modelId, expressIds, cause);

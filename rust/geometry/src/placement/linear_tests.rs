@@ -130,8 +130,9 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         );
     }
 
-    /// Same precedence on an `IfcGradientCurve` basis. The 3D distance of
-    /// 5 m reaches x = 5 / sqrt(1 + grade²); the authored frame still wins.
+    /// Same precedence on an `IfcGradientCurve` basis. `DistanceAlong` = 5 m
+    /// runs along the horizontal `BaseCurve` to `(5, 0, 50.5)`; the authored
+    /// `CartesianPosition` still wins when present.
     #[test]
     fn authored_position_wins_over_gradient_curve_elevation() {
         let gradient = AUTHORED_IFC.replace(
@@ -142,9 +143,13 @@ ENDSEC;\nEND-ISO-10303-21;\n";
 #27=IFCGRADIENTCURVE((#26),.F.,#3,$);\n\
 #4=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(5.),$,$,$,#27);",
         );
-        let station = 5.0 / (1.0_f64 + 0.1_f64 * 0.1_f64).sqrt();
-        for (content, want) in [(gradient.clone(), (10.0, 20.0, 30.0)),
-            (gradient.replace("#8=IFCLINEARPLACEMENT($,#5,#7);", "#8=IFCLINEARPLACEMENT($,#5,$);"), (station, 0.0, 50.0 + station * 0.1))] {
+        for (content, want) in [
+            (gradient.clone(), (10.0, 20.0, 30.0)),
+            (
+                gradient.replace("#8=IFCLINEARPLACEMENT($,#5,#7);", "#8=IFCLINEARPLACEMENT($,#5,$);"),
+                (5.0, 0.0, 50.5),
+            ),
+        ] {
             let mut decoder = EntityDecoder::new(&content);
             let placement = decoder.decode_by_id(8).expect("decode #8");
             let m = resolve_chain(&placement, &mut decoder).expect("resolve linear placement");
@@ -156,10 +161,10 @@ ENDSEC;\nEND-ISO-10303-21;\n";
 
     /// #5327: authored vertical chainage can begin at 1000 while the
     /// horizontal base curve begins at local station zero. Linear placement
-    /// and sectioned solids must invert the same 3D length and rebase the
-    /// same profile before placing an object without CartesianPosition.
+    /// evaluates `DistanceAlong` along the horizontal base curve and rebases
+    /// the vertical profile before placing an object without CartesianPosition.
     #[test]
-    fn gradient_linear_placement_rebases_authored_station_and_3d_length() {
+    fn gradient_linear_placement_rebases_authored_station_along_horizontal() {
         let content = AUTHORED_IFC.replace(
             "#4=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(5.),$,$,$,#3);",
             "#20=IFCCARTESIANPOINT((1000.,50.));\n#21=IFCDIRECTION((1.,0.1));\n#22=IFCAXIS2PLACEMENT2D(#20,#21);\n\
@@ -171,10 +176,8 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         let mut decoder = EntityDecoder::new(&content);
         let placement = decoder.decode_by_id(8).expect("decode placement");
         let m = resolve_chain(&placement, &mut decoder).expect("resolve placement");
-        let station = 5.0 / (1.0_f64 + 0.1_f64 * 0.1_f64).sqrt();
-        assert!((m[(0, 3)] - station).abs() < 1e-3, "horizontal station = {}", m[(0, 3)]);
-        assert!((m[(2, 3)] - (50.0 + 0.1 * station)).abs() < 1e-3,
-            "rebased elevation = {}", m[(2, 3)]);
+        assert!((m[(0, 3)] - 5.0).abs() < 1e-6, "horizontal station = {}", m[(0, 3)]);
+        assert!((m[(2, 3)] - 50.5).abs() < 1e-6, "rebased elevation = {}", m[(2, 3)]);
     }
 
     /// With no authored position (`$`), the sampler still resolves the

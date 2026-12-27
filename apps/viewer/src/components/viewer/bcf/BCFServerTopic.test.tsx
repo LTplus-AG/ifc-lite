@@ -79,13 +79,14 @@ async function load() {
       }
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       const id = guid ?? 'server-' + topics.size;
+      const bodyLabels = Array.isArray(body.labels) ? body.labels.map(String) : [];
       const stored = {
         ...body,
         guid: id,
         creation_author: config.userId,
         ...(!guid ? {
           assigned_to: body.assigned_to ?? 'triage@example.org',
-          labels: body.labels ?? ['server-default'],
+          labels: bodyLabels.includes('server-default') ? bodyLabels : [...bodyLabels, 'server-default'],
         } : {}),
       };
       topics.set(id, stored);
@@ -113,8 +114,10 @@ async function load() {
   return peer;
 }
 
-function addTopic() {
-  act(() => state().addTopic({ guid: 'local', title: 'Door', topicType: 'Query', topicStatus: 'Active',
+function addTopic(extra: { title?: string; description?: string; labels?: string[] } = {}) {
+  act(() => state().addTopic({ guid: 'local', title: extra.title ?? 'Door', topicType: 'Query', topicStatus: 'Active',
+    ...(extra.description !== undefined ? { description: extra.description } : {}),
+    ...(extra.labels !== undefined ? { labels: extra.labels } : {}),
     creationAuthor: config.userId, creationDate: new Date().toISOString(), comments: [], viewpoints: [] }));
 }
 
@@ -143,14 +146,16 @@ test('#15513 explicit edit and close keep fresh server-only fields and unchanged
   assert.equal(find(create), undefined);
 });
 
-test('#15513 lost POST receipt requires a server check and explicit match, and a title-only edit preserves server-added fields', async () => {
+test('#15513 lost POST receipt requires a server check and explicit match, and a title-only edit preserves colleague and server-added fields', async () => {
   const peer = await load();
-  addTopic();
+  addTopic({ description: 'My text', labels: ['Fire'] });
   peer.loseResponse = true;
   press(create);
   await waitFor(() => !!find('Check server') && !find('Check server')?.disabled, 'decision available');
   assert.equal(find(create)?.disabled, true);
   assert.equal((await readPublications())[0]?.entries[0]?.state, 'uncertain');
+  // A colleague edits the non-empty description on the server before reconciliation.
+  peer.topics.set('server-1', { ...peer.topics.get('server-1'), description: 'Colleague text' });
   press('Check server');
   await waitFor(() => !!find('This is ours'), 'candidate from the project');
   press('This is ours');
@@ -160,15 +165,16 @@ test('#15513 lost POST receipt requires a server check and explicit match, and a
   await waitFor(() => text().includes('Server receipt server-1'), 'updated the created topic');
   const stored = peer.topics.get('server-1');
   assert.equal(stored?.title, 'Door fixed');
+  assert.equal(stored?.description, 'Colleague text');
   assert.equal(stored?.assigned_to, 'triage@example.org');
-  assert.deepEqual(stored?.labels, ['server-default']);
+  assert.deepEqual(stored?.labels, ['Fire', 'server-default']);
   assert.equal(Object.hasOwn(stored ?? {}, 'authorization'), false);
   assert.deepEqual(peer.writes, ['POST ', 'PUT server-1']);
 });
 
-test('#15513 project permission and vocabulary prevent POST, a 403 can be retried, and a title-only edit keeps POST-added fields', async () => {
+test('#15513 project permission and vocabulary prevent POST, 403 and refused updates retry cleanly, and unchanged fields keep server defaults', async () => {
   const peer = await load();
-  addTopic();
+  addTopic({ description: 'My text', labels: ['Fire'] });
   peer.createAllowed = false;
   press(create);
   await waitFor(() => text().includes('createTopic'), 'permission explained');
@@ -195,10 +201,32 @@ test('#15513 project permission and vocabulary prevent POST, a 403 can be retrie
   ), 'title-only update confirmed');
   const stored = peer.topics.get('server-1');
   assert.equal(stored?.title, 'Door renamed');
+  assert.equal(stored?.description, 'My text');
   assert.equal(stored?.assigned_to, 'triage@example.org');
-  assert.deepEqual(stored?.labels, ['server-default']);
+  assert.deepEqual(stored?.labels, ['Fire', 'server-default']);
   assert.equal(Object.hasOwn(stored ?? {}, 'authorization'), false);
-  assert.deepEqual(peer.writes, ['POST ', 'POST ', 'PUT server-1']);
+  press(update);
+  await waitFor(() => text().includes('No topic field changes'), 'unchanged after merged update');
+  // Refused then retried update clears locally removed description while keeping server defaults.
+  act(() => state().updateTopic('local', { description: undefined, topicStatus: 'Closed' }));
+  peer.closeAllowed = false;
+  press(update);
+  await waitFor(() => text().includes('Refused'), 'update transition refused before PUT');
+  assert.equal(peer.writes.length, 3);
+  peer.closeAllowed = true;
+  press(update);
+  await waitFor(() => useBcfOutbox.getState().entries.some(
+    record => record.entries[0]?.operation === 'updateTopic'
+      && record.entries[0]?.state === 'done'
+      && record.entries[0]?.payload.topic_status === 'Closed',
+  ), 'retried update confirmed');
+  const retried = peer.topics.get('server-1');
+  assert.equal(retried?.title, 'Door renamed');
+  assert.equal(retried?.topic_status, 'Closed');
+  assert.equal(retried?.description, null);
+  assert.equal(retried?.assigned_to, 'triage@example.org');
+  assert.deepEqual(retried?.labels, ['Fire', 'server-default']);
+  assert.deepEqual(peer.writes, ['POST ', 'POST ', 'PUT server-1', 'PUT server-1']);
 });
 
 test('#15513 per-topic status refusal preserves a pending local clear across retry and changed invalid assignees stay blocked', async () => {
@@ -257,5 +285,18 @@ test('#15513 post-reload outbox attention clears an absent panel write without a
   const cleared = (await readPublications())[0]?.entries[0];
   assert.equal(cleared?.state, 'failed');
   assert.equal(cleared?.failure?.code, 'confirmed-absent');
+  assert.deepEqual(peer.writes, ['POST ']);
+});
+
+test('#15513 titles over 200 characters publish cleanly with a clipped outbox batchName', async () => {
+  const peer = await load();
+  const longTitle = 'Coordination issue ' + 'x'.repeat(230);
+  addTopic({ title: longTitle });
+  press(create);
+  await waitFor(() => text().includes('Server receipt server-1'), 'long title created');
+  assert.equal(peer.topics.get('server-1')?.title, longTitle);
+  const record = (await readPublications())[0];
+  assert.equal(record?.batchName?.length, 200);
+  assert.equal(record?.batchName?.endsWith('…'), true);
   assert.deepEqual(peer.writes, ['POST ']);
 });

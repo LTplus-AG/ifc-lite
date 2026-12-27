@@ -35,16 +35,31 @@ export class SkippedRenames {
     this.omitted = omitted;
   }
 
-  skipRename(owner: number, rename: Rename, reason?: string): boolean {
+  private overlaps(set: string, member?: string): boolean {
+    if (this.sets.has(set)) return true;
+    const missing = this.members.get(set);
+    if (!missing) return false;
+    return member === undefined ? missing.size > 0 : missing.has(member);
+  }
+
+  skipRename(owner: number, rename: Rename, reason: string | undefined, vacated: boolean): boolean {
     const { from, to, operation } = rename;
     const key = JSON.stringify([owner, operation]);
     if (this.skipped.has(key)) return true;
     const source = omissionKey(owner, from.psetName);
     const target = omissionKey(owner, to.psetName);
-    const missingMember = from.propName !== undefined && this.members.get(source)?.has(from.propName);
-    if (!reason && !this.sets.has(source) && !this.sets.has(target) && !missingMember) return false;
+    if (!reason && !this.overlaps(source, from.propName) && !this.overlaps(target, to.propName)) return false;
 
+    // Both rows describe one move. Release the old path once, before blocking
+    // the new one. Moving the last member also frees the containing set name.
     this.skipped.add(key);
+    if (from.propName === undefined || vacated) {
+      this.sets.delete(source);
+      this.members.delete(source);
+    } else {
+      const names = this.members.get(source);
+      if (names?.delete(from.propName) && !names.size) this.members.delete(source);
+    }
     const identity = JSON.stringify(['rename', owner, from.psetName, from.propName, to.psetName, to.propName]);
     this.omitted.set(identity, `#${owner} ${label(from)} -> ${label(to)} (${reason ?? DEPENDENT_EDIT})`);
     if (to.propName === undefined) {

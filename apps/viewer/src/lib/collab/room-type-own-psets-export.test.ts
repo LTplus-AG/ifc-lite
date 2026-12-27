@@ -381,11 +381,56 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
       view.renameProperty([id], { psetName: 'Pset_SharedName', propName: 'PropB' }, destination);
       view.renameProperty([id], destination, { ...destination, propName: 'Again' });
       view.setProperty(id, 'Pset_WallTypeRel', 'Again', 'Partial', PropertyValueType.Label);
+      view.setProperty(id, 'Pset_WallTypeRel', 'Moved', 'Fresh', PropertyValueType.Label);
       view.setProperty(id, 'Pset_WallTypeRel', 'AcousticRating', 'Rw54', PropertyValueType.Label);
     });
     const props = saved.psetsForGuid(WALL_TYPE_GUID).find(set => set.name === 'Pset_WallTypeRel')?.properties;
-    assert.deepEqual(props?.map(p => [p.name, p.value]), [['AcousticRating', 'Rw54']]);
+    assert.deepEqual(props?.map(p => [p.name, p.value]), [['AcousticRating', 'Rw54'], ['Moved', 'Fresh']]);
     assert.ok(saved.omittedProperties.some(message => message.includes('Again') && message.includes('skipped rename')));
+  });
+
+  it('skips a whole-set move containing a skipped member without copying it into the destination (#15360)', async () => {
+    const { doc, blobs } = await shareRoom();
+    const saved = await exportStepFromRoom(doc, blobs, 'dependent-container', (view, idOf) => {
+      const id = idOf(WALL_TYPE_GUID);
+      view.renameProperty([id], { psetName: 'Pset_SharedName', propName: 'PropB' },
+        { psetName: 'Pset_WallTypeRel', propName: 'Moved' });
+      view.renameProperty([id], { psetName: 'Pset_WallTypeRel' }, { psetName: 'T' });
+      view.setProperty(id, 'T', 'Moved', 'Partial', PropertyValueType.Label);
+    });
+    const sets = saved.psetsForGuid(WALL_TYPE_GUID);
+    assert.ok(!sets.some(set => set.name === 'T'));
+    assert.deepEqual(sets.find(set => set.name === 'Pset_WallTypeRel')?.properties.map(p => [p.name, p.value]),
+      [['AcousticRating', 'Rw52']]);
+    assert.ok(sets.some(set => set.name === 'Pset_SharedName' && set.properties.some(p => p.name === 'PropB' && p.value === 'FromRel')));
+    assert.ok(saved.omittedProperties.some(message => message.includes('Pset_WallTypeRel -> T')));
+    assert.ok(saved.omittedProperties.some(message => message.includes('T.Moved') && message.includes('skipped rename')));
+  });
+
+  it('allows a fresh member in a skipped set after moving the set or its last member away (#15360)', async () => {
+    // Two source sets collapse to one room set with one visible member.
+    const step = STEP.replace('(#72,#77)', '(#77)').replace('(#74,#78)', '(#78)');
+    const { doc, blobs } = await shareRoom(step);
+    for (const wholeSet of [true, false]) {
+      const saved = await exportStepFromRoom(doc, blobs, `released-set-${wholeSet}`, (view, idOf) => {
+        const id = idOf(WALL_TYPE_GUID);
+        view.renameProperty([id], { psetName: 'Pset_SharedName' }, { psetName: 'T' });
+        if (wholeSet) {
+          view.renameProperty([id], { psetName: 'T' }, { psetName: 'V' });
+        } else {
+          view.renameProperty([id], { psetName: 'T', propName: 'SameKey' }, { psetName: 'V', propName: 'SameKey' });
+        }
+        view.setProperty(id, 'V', 'SameKey', 'Partial', PropertyValueType.Label);
+        view.setProperty(id, 'T', 'Fresh', 'Independent', PropertyValueType.Label);
+      });
+      const sets = saved.psetsForGuid(WALL_TYPE_GUID);
+      assert.ok(!sets.some(set => set.name === 'V'));
+      assert.deepEqual(sets.filter(set => set.name === 'T').flatMap(set => set.properties.map(p => [p.name, p.value])),
+        [['Fresh', 'Independent']]);
+      assert.deepEqual(sets.filter(set => set.name === 'Pset_SharedName').flatMap(set => set.properties.map(p => p.value)),
+        ['FromOwn', 'FromRel']);
+      assert.ok(saved.omittedProperties.some(message => message.includes('V.SameKey') && message.includes('skipped rename')));
+    }
   });
 
   it('newly seeded room keeps unmodified own/predefined sets and deletes an own type set removed by a guest', async () => {

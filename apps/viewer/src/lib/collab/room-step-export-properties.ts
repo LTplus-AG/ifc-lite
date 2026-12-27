@@ -239,12 +239,15 @@ export function filterReplayedPropertyMutations(input: {
   // Pass 1: identify rename pairs that must be skipped atomically per (sourceId, operation)
   // so `applyMutations` never receives a half-pair ("Incomplete rename history").
   const skippedRenames = new Map<string, string>();
+  const vacated = new Set<string>();
   const renameKey = (sourceId: number, operation: string) => `${sourceId}:${operation}`;
   for (const mutation of rawEdits) {
     const rp = mutation.renamedPath;
     if (!rp) continue;
     const sourceId = sourceIdByRoomId.get(mutation.entityId)!;
     const key = renameKey(sourceId, rp.operation);
+    // A member move can record the write before the removal that vacates its set.
+    if (mutation.renameRemoval === 'vacated') vacated.add(key);
     if (skippedRenames.has(key)) continue;
     if (legacyProtectedNames.get(sourceId)?.has(rp.from.psetName)
       || legacyProtectedNames.get(sourceId)?.has(rp.to.psetName)) {
@@ -278,8 +281,8 @@ export function filterReplayedPropertyMutations(input: {
 
     const rename = mutation.renamedPath;
     if (rename) {
-      const reason = skippedRenames.get(renameKey(sourceId, rename.operation));
-      if (blocked.skipRename(sourceId, rename, reason)) continue;
+      const key = renameKey(sourceId, rename.operation);
+      if (blocked.skipRename(sourceId, rename, skippedRenames.get(key), vacated.has(key))) continue;
     } else if (blocked.skipEdit(sourceId, mutation)) {
       continue;
     }

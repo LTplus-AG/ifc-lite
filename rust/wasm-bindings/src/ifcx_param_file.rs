@@ -62,6 +62,11 @@ unsafe impl GlobalAlloc for CountingAllocator {
 /// the kernel bound them.
 const CALL_BYTES: usize = 384 << 20;
 
+/// The largest `nodes_json` accepted for one occurrence before parsing. Parsing JSON into
+/// `BTreeMap`/`Value` trees multiplies its byte size several times without polling the watchdog,
+/// so capping the raw input at a fraction of `CALL_BYTES` keeps the parse inside budget.
+const MAX_NODES_BYTES: usize = CALL_BYTES / 8;
+
 /// The live bytes past which nothing starts: what is left of the 4 GiB a wasm module can address is
 /// about what one call can take.
 const FULL_BYTES: usize = 3 << 30;
@@ -98,6 +103,12 @@ impl Documents {
         self.stop_at
             .set(FULL_BYTES.min(live.saturating_add(self.call_bytes)));
         self
+    }
+
+    fn available_bytes(&self) -> usize {
+        self.stop_at
+            .get()
+            .saturating_sub(LIVE.load(Ordering::Relaxed))
     }
 }
 
@@ -197,12 +208,27 @@ impl IfcxParamFile {
             return Err(Diagnostic::new("pending", stop.to_string()).pending("#".into()));
         }
         let definition = self.definition(definition_digest)?;
+        let available = self.documents.start().available_bytes();
+        if nodes_json.len() > MAX_NODES_BYTES.min(available) {
+            return Err(Diagnostic::new(
+                "pending",
+                "occurrence nodes exceed the memory limit".into(),
+            )
+            .pending("#".into()));
+        }
         let nodes = nodes(nodes_json).ok_or_else(|| {
             Diagnostic::new(
                 "evaluation-error",
                 "Expected the nodes of an occurrence".into(),
             )
         })?;
+        if self.documents.exhausted() {
+            return Err(Diagnostic::new(
+                "pending",
+                "occurrence nodes exceed the memory limit".into(),
+            )
+            .pending("#".into()));
+        }
         let composition = Composition::new(&nodes, path).map_err(composition_error)?;
         let instance = Instance {
             path,
@@ -212,7 +238,7 @@ impl IfcxParamFile {
         let mut kernel = IfcLiteKernel;
         let result = self
             .run
-            .evaluate(vec![instance], profile, self.documents.start(), &mut kernel)
+            .evaluate(vec![instance], profile, &self.documents, &mut kernel)
             .next();
         match result {
             Some((_, Ok(result))) => Ok(result),

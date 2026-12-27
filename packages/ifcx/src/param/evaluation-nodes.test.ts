@@ -84,6 +84,22 @@ it('ifcx-param#34 an attribute of another key without a canonical form is left o
   assert.deepEqual(Object.keys(attributes).filter(key => key.startsWith('acme::')), ['acme::note']);
 });
 
+it('ifcx-param#34 authored null masks stay on the node that wrote them, including leaf templates', async () => {
+  const seen = await requests(data => {
+    const type = data.find(node => node.path === BASIN_TYPE)!;
+    const occurrence = data.find(node => node.path === BASINS[0])!;
+    Object.assign(type.attributes!, { 'acme::rating': 2, 'acme::leafMask': null, 'usd::xformop': null });
+    Object.assign(occurrence.attributes!, { 'acme::rating': null, 'usd::visibility': null });
+  });
+  const nodes = JSON.parse(seen[0].nodesJson) as Record<string, Required<IfcxNode>>;
+  assert.equal(nodes[BASIN_TYPE].attributes['acme::rating'], 2);
+  assert.equal(nodes[BASIN_TYPE].attributes['acme::leafMask'], null);
+  assert.equal(Object.hasOwn(nodes[BASIN_TYPE].attributes, 'usd::xformop'), false);
+  assert.equal(nodes[BASINS[0]].attributes['acme::rating'], null);
+  assert.equal(Object.hasOwn(nodes[BASINS[0]].attributes, 'acme::leafMask'), false);
+  assert.equal(Object.hasOwn(nodes[BASINS[0]].attributes, 'usd::visibility'), false);
+});
+
 it('ifcx-param#34 supplied meshes of the project reach the evaluator', async () => {
   const mesh = '{"faceVertexIndices":[0,1,2],"points":[[0,0,0],[1,0,0],[0,1,0]]}';
   const name = `mesh:${createHash('sha256').update(mesh).digest('hex')}`;

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ComposedNode } from '../types.js';
-import { ownOpinions } from './carrier.js';
+import { ownNullMasks, ownOpinions } from './carrier.js';
 import { CarrierError, PARAM_BAKED, PARAM_DERIVED } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
 
@@ -34,9 +34,16 @@ export function evaluationNodes(occurrence: ComposedNode, scene: ReadonlyMap<str
     if (nodes.has(node.path)) continue;
     const own = ownOpinions(node);
     if (node.inherits && !own) throw new CarrierError('unverified', node.path);
-    const attributes = Object.fromEntries([...node.attributes]
-      .filter(([key]) => !key.startsWith('usd::') && !UNREAD.has(key) && (!own || own.keys.has(key)))
-      .filter(([key, value]) => key.startsWith('ifcxparam::') || hasCanonicalForm(key, value)));
+    const masks = [...ownNullMasks(node) ?? []]
+      .filter(key => !key.startsWith('usd::') && !UNREAD.has(key))
+      .filter(key => key.startsWith('ifcxparam::') || hasCanonicalForm(key, null))
+      .map((key): [string, null] => [key, null]);
+    const attributes = Object.fromEntries([
+      ...[...node.attributes]
+        .filter(([key]) => !key.startsWith('usd::') && !UNREAD.has(key) && (!own || own.keys.has(key)))
+        .filter(([key, value]) => key.startsWith('ifcxparam::') || hasCanonicalForm(key, value)),
+      ...masks,
+    ]);
     // Composition has resolved these. The authored edges can still be paths through children.
     const inherits = node.inherits ?? {};
     nodes.set(node.path, { attributes, inherits });

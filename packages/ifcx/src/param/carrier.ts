@@ -14,12 +14,15 @@ interface Opinions {
   inherits: Record<string, string>;
 }
 const own = new WeakMap<object, Opinions>();
+const ownNulls = new WeakMap<object, Set<string>>();
 const renderMasks = new WeakMap<ComposedNode, Set<string>>();
 const maskedInputs = new WeakMap<ComposedNode, Set<string>>();
 export function rememberOwn(node: object, pre: {
   attributes: Record<string, unknown>;
   inherits: Record<string, string | null>;
 }) {
+  const nulls = Object.entries(pre.attributes).filter(([, value]) => value === null).map(([key]) => key);
+  if (nulls.length) ownNulls.set(node, new Set(nulls));
   const edges = Object.entries(pre.inherits).filter((e): e is [string, string] => !!e[1]);
   if (!edges.length && !Object.hasOwn(pre.attributes, PARAM_BAKED)) return;
   own.set(node, {
@@ -30,6 +33,10 @@ export function rememberOwn(node: object, pre: {
 /** The node's own opinions before composition. A node that neither inherits nor carries a bake marker has no record. */
 export function ownOpinions(node: ComposedNode): Readonly<Opinions> | undefined {
   return own.get(node);
+}
+/** Attribute keys the node removes itself with `null`, which composition omits from `attributes`. */
+export function ownNullMasks(node: ComposedNode): ReadonlySet<string> | undefined {
+  return ownNulls.get(node);
 }
 /** Keys the node states itself. Without a record every composed attribute is its own. */
 export function ownKeys(node: ComposedNode): Pick<ReadonlySet<string>, 'has'> {
@@ -52,6 +59,8 @@ export function transferOwn(source: object, target: ComposedNode, removed?: Set<
   }
   const opinions = own.get(source);
   if (opinions) own.set(target, opinions);
+  const nulls = ownNulls.get(source);
+  if (nulls) ownNulls.set(target, nulls);
 }
 
 export const MAX_CARRIER_WORK = 65_536;

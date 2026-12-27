@@ -205,6 +205,55 @@ fn an_evaluation_past_its_memory_is_pending() {
     }
 }
 
+/// Oversized `nodes_json` is rejected before parsing, and parsed nodes count against the call
+/// memory baseline kept through evaluation.
+#[test]
+fn oversized_or_heavy_nodes_are_pending() {
+    const CHILD: &str = "IFC_LITE_IFCX_NODES_MEMORY_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "oversized_or_heavy_nodes_are_pending"])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the nodes memory test in isolation");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed; 0 failed"),
+            "expected exactly one passing nodes memory test\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        return;
+    }
+
+    let mut sample = Sample::new();
+    // Enough for definition loading and a normal basin evaluation, small enough to exercise
+    // both the pre-parse cap and post-parse accounting deterministically.
+    sample.call_bytes = 8 << 20;
+    let mut file = sample.open();
+    assert!(sample.evaluate(&mut file, BASIN).is_ok());
+
+    // Pre-parse rejection: invalid JSON past the limit returns `pending`, not `evaluation-error`.
+    let digest = sample.node(BASIN_TYPE)["attributes"]["ifcxparam::ref"]["digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let oversized = "x".repeat((8 << 20) + 1);
+    let error = serde_json::to_value(
+        file.evaluate_node(&digest, BASIN, &oversized, &[])
+            .unwrap_err(),
+    )
+    .unwrap();
+    assert_eq!(error["status"], "pending", "{error}");
+
+    // Parsed nodes stay live against the baseline taken before `nodes(nodes_json)`: a valid
+    // payload below the pre-parse byte cap whose parsed representation consumes the call budget
+    // returns `pending` instead of resetting the baseline before `evaluate`.
+    let entries: Vec<Value> = (0..300_000).map(|i| json!(i)).collect();
+    sample.node(BASIN)["attributes"]["acme::pad"] = Value::Array(entries);
+    let error = sample.evaluate(&mut file, BASIN).unwrap_err();
+    assert_eq!(error["status"], "pending", "{error}");
+}
+
 /// The nodes come from a worker message, so another shape is an error and not a panic.
 #[test]
 fn nodes_of_another_shape_are_an_error() {

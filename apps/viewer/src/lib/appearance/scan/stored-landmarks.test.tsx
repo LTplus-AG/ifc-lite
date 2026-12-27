@@ -13,7 +13,7 @@ import { nativeScanStates, type NativeScanState } from '@/lib/agent-tools/operat
 import { AppearancePreviewSession } from '../preview';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { Renderer } from '@ifc-lite/renderer';
+import { Renderer, type PickResult } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { deferred } from '@/test/race';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
@@ -90,6 +90,30 @@ for (const size of [100, 16384]) {
     const hit = await targetLandmark(session, renderer, size / 2, size / 2);
     assert.ok(hit);
     assert.match(hit.feature, /:bary:0.5,0.25,0.25$/);
+  });
+}
+
+// At 1000 px over eight metres the texel centre is 4 mm away from the pointer on each axis.
+const cpuPicks: { name: string; hit: Omit<PickResult, 'expressId'>; refused?: RegExp }[] = [
+  { name: 'accepts an unchanged surface', hit: { worldXYZ: { x: 0.25, y: 0.25, z: 0 }, cpuRay: 'complete' } },
+  { name: 'reports a surface that moved in depth', hit: { worldXYZ: { x: 0.25, y: 0.25, z: 0.001 }, cpuRay: 'complete' }, refused: /surface changed/ },
+  { name: 'does not accept the texel centre', hit: { worldXYZ: { x: 0.254, y: 0.254, z: 0 }, cpuRay: 'complete' }, refused: /surface changed/ },
+  { name: 'refuses when a nearer surface may be missing', hit: { worldXYZ: { x: 0.25, y: 0.25, z: 0 }, cpuRay: 'partial' }, refused: /cannot confirm which surface/ },
+];
+for (const { name, hit, refused } of cpuPicks) {
+  test(`#14770 CPU fallback pick at 1000 CSS pixels ${name}`, async () => {
+    const { prepare, renderer } = await fixture(1000);
+    mock.method(renderer, 'pick', async () => ({ expressId: 10, ...hit }));
+    let reads = 0;
+    const session = await prepare([], async () => { reads++; return [wall]; });
+    const picked = targetLandmark(session, renderer, 500, 500);
+    if (refused) await assert.rejects(picked, refused);
+    else {
+      const accepted = await picked;
+      assert.ok(accepted);
+      assert.match(accepted.feature, /:bary:0.5,0.25,0.25$/);
+    }
+    assert.equal(reads, hit.cpuRay === 'partial' ? 0 : 1);
   });
 }
 

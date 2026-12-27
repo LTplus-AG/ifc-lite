@@ -47,6 +47,43 @@ for (const overBudget of [false,true]) test(`#8783 annotation selection reaches 
   assert.equal((await h.manager.pick(100,100))?.expressId,800,'foreground surface occludes annotation');
 });
 
+test('#14770 a CPU pick is marked, lies on the pointer ray and says when a nearer surface may be missing', async () => {
+  const h = harness(true);
+  h.scene.addMeshData({ expressId: 800, positions: new Float32Array([-2, -2, 1, 2, -2, 1, 0, 2, 1]),
+    normals: new Float32Array(9), indices: new Uint32Array([0, 1, 2]), color: [1, 1, 1, 1] } as MeshData);
+  const hit = await h.manager.pick(103, 101);
+  assert.equal(h.readbacks(), 0, 'the CPU answered');
+  assert.equal(hit?.expressId, 800);
+  assert.equal(hit?.cpuRay, 'complete');
+  assert.ok(hit?.worldXYZ);
+  const { origin, direction } = h.camera.unprojectToRay(103, 101, 200, 200), t = (1 - origin.z) / direction.z;
+  assert.ok(Math.abs(hit.worldXYZ.x - (origin.x + t * direction.x)) < 1e-9);
+  assert.ok(Math.abs(hit.worldXYZ.y - (origin.y + t * direction.y)) < 1e-9);
+
+  const coverage = async () => (await h.manager.pick(103, 101))?.cpuRay;
+  h.manager.setPointPickProvider(() => ({ nodes: [{ expressId: 900, chunks: [] }], sizing: { sizeMode: 0, worldRadius: 0.02, pointSizePx: 4 } }));
+  assert.equal(await coverage(), 'partial', 'the raycast does not test points');
+  h.manager.setPointPickProvider(null);
+  h.scene.coldBuckets.add('on disk');
+  assert.equal(await coverage(), 'partial', 'geometry on disk is not tested');
+  h.scene.coldBuckets.clear();
+  h.scene.getReleasedInstanceModelIndices = () => [0];
+  assert.equal(await coverage(), 'partial', 'released instances are not tested');
+  h.scene.getReleasedInstanceModelIndices = () => [];
+  h.scene.getMeshes = () => [{ expressId: 801 }] as ReturnType<Scene['getMeshes']>;
+  assert.equal(await coverage(), 'partial', 'host meshes have no CPU triangles');
+  h.scene.getMeshes = () => [{ expressId: 801, hydrated: true }] as ReturnType<Scene['getMeshes']>;
+  assert.equal(await coverage(), 'complete', 'pick copies duplicate tested geometry');
+  h.scene.hasDirectSnapshot = () => true;
+  assert.equal(await coverage(), 'partial', 'a GPU-only snapshot is not tested');
+
+  const gpu = harness(false);
+  gpu.setReadback(async () => ({ expressId: 800, worldXYZ: { x: 0, y: 0, z: 1 } }));
+  const sampled = await gpu.manager.pick(103, 101);
+  assert.equal(gpu.readbacks(), 1);
+  assert.ok(sampled && !('cpuRay' in sampled), 'a texel sample is not marked');
+});
+
 for (const update of ['clear', 'replace'] as const) {
   for (const mesh of [null, { expressId: 800, modelIndex: 2, worldXYZ: { x: 0, y: 0, z: -1 } }] satisfies (PickResult | null)[]) {
     test(`#8783 annotation ${update} during GPU readback preserves ${mesh ? 'current mesh hit' : 'mesh miss'}`, async () => {

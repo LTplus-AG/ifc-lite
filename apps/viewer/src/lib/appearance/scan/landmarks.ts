@@ -84,6 +84,8 @@ export async function targetLandmark(
   const id = backing ? gpu?.expressId : visible?.expressId;
   if (id === undefined) throw new Error('Pick a visible IFC surface.');
   const ref = resolveEntityRef(id);
+  if (gpu?.cpuRay === 'partial')
+    throw new Error('The viewer cannot confirm which surface is in front here. Hide point clouds or wait until all models have finished loading, then pick again.');
   if (ref.modelId !== session.targetModelId) throw new Error('Pick a surface in the chosen IFC model.');
   let raw = target.geometryResult?.meshes.filter(mesh => mesh.expressId === id) ?? [];
   const stored = !raw.length && !!backing;
@@ -108,10 +110,11 @@ export async function targetLandmark(
   const meshes = raw.map((mesh) => placedMesh(mesh, placementFor(state.modelPlacement, ref.modelId).translation));
   const hit = new Raycaster().raycast(ray, meshes);
   // The GPU samples a texel centre. Verify depth on that ray, but keep
-  // barycentrics on the original CSS ray just like a resident pick.
+  // barycentrics on the original CSS ray just like a resident pick. When
+  // renderer.pick fell back to the CPU, its point is on the CSS ray already.
   const witness = gpu?.worldXYZ ?? visible?.point;
   let sample = hit;
-  if (gpu) {
+  if (gpu && !gpu.cpuRay) {
     // PickingManager.pickViewport uses DPR 1 and a uniform 8192 cap,
     // independently of the display buffer's device or adaptive scale.
     const scale = Math.min(1, 8192 / rect.width, 8192 / rect.height);

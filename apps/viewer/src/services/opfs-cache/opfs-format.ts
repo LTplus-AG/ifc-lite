@@ -215,7 +215,8 @@ export function unpackFramedSection<T extends { payloadBytes: number }>(
   let table: T;
   try {
     table = JSON.parse(utf8Decoder.decode(tableView)) as T;
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     // swallow-ok: corrupt header JSON falls back to cache miss / fresh parse
     return null;
   }

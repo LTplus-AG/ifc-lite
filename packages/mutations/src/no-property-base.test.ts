@@ -51,6 +51,25 @@ describe('a view without a property base', () => {
     expect(names(view)).toEqual(['A=a', 'B=b']);
   });
 
+  it('can import the same file deletion again after undo (#14977)', () => {
+    const source = new MutablePropertyView(null, 'source');
+    source.setOnDemandExtractor(FILE_SETS);
+    const original = source.deleteProperty(1, 'Pset_X', 'B')!;
+    const journal = source.exportMutations();
+    const view = new MutablePropertyView(null, 'target');
+    view.importMutations(journal);
+    const first = view.getMutations().at(-1)!;
+    expect(names(view)).toEqual(['A=a']);
+    replayPropertyMutation(view, first, 'undo', true);
+    expect(names(view)).toEqual(['A=a', 'B=b']);
+
+    view.importMutations(journal);
+    const second = view.getMutations().at(-1)!;
+    expect(new Set([original.id, first.id, second.id]).size).toBe(3);
+    expect(second).toMatchObject({ modelId: 'target', oldFromFile: true });
+    expect(names(view)).toEqual(['A=a']);
+  });
+
   it('lists the deletion of a property that only the file has', () => {
     const view = new MutablePropertyView(null, 'm');
     view.setProperty(1, 'Pset_X', 'B', 'new');

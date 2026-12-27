@@ -40,8 +40,7 @@ import {
 import {
   clearAllOverlayState, computeCreatedExpressIdBounds, deleteEntityOverlay,
   hasEntityOverlayChanges, readAttributeMutationsByEntity, readAttributeMutationsForEntity,
-  restoreEntityRecord, writeEntityTypeOverlay, writePositionalAttributeOverlay,
-  type EntityOverlayStateRefs,
+  restoreEntityRecord, writeEntityTypeOverlay, writePositionalAttributeOverlay, type EntityOverlayStateRefs,
 } from './entity-overlay-ops.js';
 import { removePositionalAttributeOverlay, writeAttributeOverlay } from './attribute-overlay-ops.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
@@ -338,14 +337,15 @@ export class MutablePropertyView extends MutableOverlayState {
     this.runAtomic(draft => { // A rejected rename leaves no earlier record applied.
       draft.replaying.id = ''; // It restores recorded sets, which undoes nothing.
       for (const mutation of mutations) draft.markOverlayChanged(mutation.entityId);
+      const localDeletion = (row: Mutation): Mutation => ({ ...row, id: generateMutationId(), modelId: draft.modelId });
       applyMutationsBatch(draft, mutations,
         entityId => draft.newEntities.has(entityId),
         (entityId, qsetName) => draft.deletedQsets.add(`${entityId}:${qsetName}`),
-        (mutation, qsetName, quantName, retainHistory) => draft.replayQuantityDeletion(mutation, qsetName, quantName, retainHistory),
+        (row, set, name, retain) => draft.replayQuantityDeletion(retain ? localDeletion(row) : row, set, name, retain),
         // A read-only set stays visible whatever a selector names; refusing it would drop the whole journal (#14584).
         (id, kind, name, guid, record) => detachSet({ ...draft.overlayContext(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
         mutation => recordRestoredCreation(draft.mutationHistory, mutation, draft.newEntities.peek(mutation.entityId), draft.modelId),
-        mutation => { if (markDeleted(draft.overlayContext(), mutation)) draft.mutationHistory.push({ ...mutation }); },
+        mutation => { if (markDeleted(draft.overlayContext(), mutation)) draft.mutationHistory.push(localDeletion(mutation)); },
       );
     });
   }

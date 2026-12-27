@@ -180,13 +180,14 @@ function collectSetLevelChanges(snapshot: EffectiveChangesSnapshot, changes: Eff
 function collectUnseenDeletes(
   changes: EffectiveChange[], entityId: number, kind: 'property' | 'quantity',
   keys: ReadonlySet<string>, visited: ReadonlySet<string>, masked: ReadonlySet<string>,
+  created: ReadonlyMap<string, PropertySet | QuantitySet> | undefined,
   mutations: ReadonlyMap<string, PropertyMutation | QuantityMutation>,
   targets?: ReadonlyMap<string, readonly [string, string]>,
 ): void {
   for (const key of keys) {
     if (visited.has(key) || mutations.get(key)?.operation !== 'DELETE') continue;
     const target = targets?.get(key);
-    if (!target || masked.has(`${entityId}:${target[0]}`)) continue;
+    if (!target || created?.has(target[0]) || masked.has(`${entityId}:${target[0]}`)) continue;
     changes.push({ entityId, kind, setName: target[0], name: target[1], deleted: true });
   }
 }
@@ -256,7 +257,7 @@ function collectPropertyChanges(
 
     if (resolvers.hasPropertyBase?.() === false) {
       collectUnseenDeletes(changes, entityId, 'property', entityPropKeys, visited, snapshot.deletedPsets,
-        snapshot.propertyMutations, snapshot.propertyTargets);
+        snapshot.newPsets.get(entityId), snapshot.propertyMutations, snapshot.propertyTargets);
     }
   }
 }
@@ -311,7 +312,7 @@ function collectQuantityChanges(
     }
     if (resolvers.hasQuantityBase?.() === false) {
       collectUnseenDeletes(changes, entityId, 'quantity', entityQtyKeys, visited, snapshot.deletedQsets,
-        snapshot.quantityMutations, snapshot.quantityTargets);
+        snapshot.newQsets.get(entityId), snapshot.quantityMutations, snapshot.quantityTargets);
     }
   }
 }

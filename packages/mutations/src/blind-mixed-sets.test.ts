@@ -18,6 +18,48 @@ function reopen(view: MutablePropertyView) {
 // Enumerate the cross product so every collision occurs with and without a reader,
 // including when the only way to find the predefined set is the name lookup.
 describe('mixed edits before properties and quantities load (#14977)', () => {
+  it('can import a quantity deletion again after undo before the reader arrives', () => {
+    const source = new MutablePropertyView(null, 'source');
+    const read = () => [{ name: 'Q', globalId: 'q', quantities: [
+      { name: 'A', value: 1, type: QuantityType.Count },
+      { name: 'B', value: 2, type: QuantityType.Count },
+    ] }];
+    source.setQuantityExtractor(read);
+    const original = source.deleteQuantity(1, 'Q', 'B')!;
+    const journal = source.exportMutations();
+    const view = new MutablePropertyView(null, 'target');
+    view.importMutations(journal);
+    const first = view.getMutations().at(-1)!;
+    view.restoreSetOverlay(first.setOverlay!.before);
+    expect(view.getEffectiveChanges()).toEqual([]);
+
+    view.importMutations(journal);
+    const second = view.getMutations().at(-1)!;
+    expect(new Set([original.id, first.id, second.id]).size).toBe(3);
+    expect(second.modelId).toBe('target');
+    view.setQuantityExtractor(read);
+    expect(view.getQuantitiesForEntity(1)[0]!.quantities.map(q => q.name)).toEqual(['A']);
+  });
+
+  it('counts an added set once when one of its members was deleted', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.createPropertySet(1, 'Pset_X', [{ name: 'A', value: 'a' }, { name: 'B', value: 'b' }]);
+    view.createQuantitySet(1, 'Q', [
+      { name: 'A', value: 1, quantityType: QuantityType.Count },
+      { name: 'B', value: 2, quantityType: QuantityType.Count },
+    ]);
+    view.deleteProperty(1, 'Pset_X', 'B');
+    view.deleteQuantity(1, 'Q', 'B');
+    const expected = [
+      { entityId: 1, kind: 'pset-added', setName: 'Pset_X' },
+      { entityId: 1, kind: 'qset-added', setName: 'Q' },
+    ];
+    for (const current of [view, reopen(view)]) {
+      expect(current.getEffectiveChanges()).toEqual(expected);
+      expect(current.getEffectiveChanges(1)).toEqual(expected);
+    }
+  });
+
   it('rejects a besidePredefined mark on a member edit during restore', () => {
     const view = new MutablePropertyView(null, 'm');
     view.setProperty(30, 'Lining', 'LiningDepth', 60);

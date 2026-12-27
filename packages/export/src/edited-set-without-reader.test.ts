@@ -973,6 +973,8 @@ describe('an edited property set of a view without a property reader (#14977)', 
     const props = ['A', 'B', 'B2', 'C', 'D1', 'Depth'] as const;
     const detaches: ReadonlyArray<readonly [string, string]> = [['Pset_X', guid(23)], ['Pset_Dup', guid(26)], ['Pset_Dup', guid(29)]];
 
+    let referenceRejections = 0;
+    let ifcxAttempts = 0;
     let stepMatched = 0;
     let stepRefused = 0;
     let ifcxMatched = 0;
@@ -985,7 +987,6 @@ describe('an edited property set of a view without a property reader (#14977)', 
       const steps = 3 + Math.floor(rand() * 4);
       const attachAt = rand() < 0.25 ? steps + 1 : 1 + Math.floor(rand() * steps);
       let attached = false;
-      let refDiverged = false;
 
       for (let s = 0; s < steps; s++) {
         if (s === attachAt && !attached) { attach(blind); attached = true; }
@@ -993,7 +994,11 @@ describe('an edited property set of a view without a property reader (#14977)', 
         const r = rand();
         const runBoth = (fn: (v: MutablePropertyView) => boolean | void) => {
           try { if (fn(blind) === false) return; } catch { return; }
-          if (!refDiverged) { try { fn(ref); } catch { refDiverged = true; } }
+          // A rejected rename is atomic. Keep replaying later edits and compare every successful export.
+          try { fn(ref); } catch (err) {
+            expect(String(err)).toMatch(/Ambiguous property set|Property (?:set )?"[^"]+" (?:already exists|not found)/);
+            referenceRejections++;
+          }
         };
         if (r < 0.30) {
           const set = pick(sets), prop = pick(props), val = rand() < 0.5 ? 'v1' : 'v2';
@@ -1031,7 +1036,7 @@ describe('an edited property set of a view without a property reader (#14977)', 
       let stepText: string | null = null;
       let stepDidRefuse = false;
       try { stepText = step(store, blind); } catch (err) { expect(String(err)).toMatch(/Cannot export/); stepRefused++; stepDidRefuse = true; }
-      if (stepText && !refDiverged) {
+      if (stepText !== null) {
         expect(await readBack(stepText, WALL)).toEqual(await readBack(step(store, ref), WALL));
         stepMatched++;
       }
@@ -1041,17 +1046,21 @@ describe('an edited property set of a view without a property reader (#14977)', 
         ? [['full', fullTable], ['empty', emptyTable], ['omitted', undefined]]
         : [['full', fullTable]];
       for (const [modeName, table] of modes) {
+        ifcxAttempts++;
         let out: Record<string, unknown> | null = null;
         let ifcxDidRefuse = false;
         try { out = ifcxProps(blind, table); } catch (err) { expect(String(err)).toMatch(/Cannot export/); ifcxRefused++; ifcxDidRefuse = true; }
         expect(ifcxDidRefuse, `seq=${seq} mode=${modeName} stepRefused=${stepDidRefuse}`).toBe(stepDidRefuse);
-        if (out && !refDiverged) {
+        if (out !== null) {
           expect(out).toEqual(ifcxProps(ref, table));
           ifcxMatched++;
         }
       }
     }
 
+    expect(referenceRejections).toBeGreaterThan(0);
+    expect(stepMatched + stepRefused).toBe(120);
+    expect(ifcxMatched + ifcxRefused).toBe(ifcxAttempts);
     expect(stepRefused).toBeGreaterThan(10);
     expect(stepMatched).toBeGreaterThan(20);
     expect(ifcxRefused).toBeGreaterThan(10);

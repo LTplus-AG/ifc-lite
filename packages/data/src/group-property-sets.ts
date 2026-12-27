@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { PropertyValueType } from './types.js';
 import type { StringTable } from './string-table.js';
 import type { PropertySet, PropertyValue } from './property-table.js';
 import { isSiUnitOf, readLiteralUnit } from './literal-unit.js';
@@ -115,17 +116,21 @@ export function groupPropertySetsByInstance(
   getValue: (idx: number) => PropertyValue,
   dataType?: Uint32Array,
   unitId?: Int32Array,
+  valueReal?: Float64Array,
 ): PropertySet[] {
   return groupSetRows(rowIndices, psetName, psetGlobalId, strings, createPropertySet, (pset, idx) => {
     const propNameStr = strings.get(propName[idx]);
     const unit = readLiteralUnit(unitId?.[idx], strings);
     const measure = dataType?.[idx] ? strings.get(dataType[idx]) : undefined;
+    const value = getValue(idx);
+    const bounded = propType[idx] === PropertyValueType.Real && typeof value === 'string' && Number.isNaN(valueReal?.[idx]);
     pset.properties.push({
       // Without a size the unit would count as one that cannot be read (#14990).
       ...(unit ? { unit, ...(isSiUnitOf(measure, unit) ? { unitSiScale: 1 } : {}) } : {}),
       name: propNameStr,
       type: propType[idx],
-      value: getValue(idx),
+      value,
+      ...(bounded ? { structure: 'bounded' as const } : {}),
       ...(measure ? { dataType: measure } : {}),
     });
   });

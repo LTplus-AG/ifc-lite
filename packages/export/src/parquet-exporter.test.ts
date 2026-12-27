@@ -940,7 +940,12 @@ describe('ParquetExporter records the frame its vertices are in (#7734)', () => 
   });
 });
 
-async function numericPropertyStore(second: string) {
+async function numericPropertyStore(second: string, ...additional: string[]) {
+  const properties = [
+    "IFCPROPERTYSINGLEVALUE('Positive',$,IFCINTEGER(3000000000),$)",
+    `IFCPROPERTYSINGLEVALUE('Other',$,${second},$)`,
+    ...additional,
+  ];
   const ifc = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -950,9 +955,8 @@ ENDSEC;
 DATA;
 #1=IFCPROJECT('0Project00000000000001',$,'Project',$,$,$,$,$,$);
 #10=IFCWALL('0Wall00000000000000010',$,'Wall',$,$,$,$,$,$);
-#20=IFCPROPERTYSINGLEVALUE('Positive',$,IFCINTEGER(3000000000),$);
-#21=IFCPROPERTYSINGLEVALUE('Other',$,${second},$);
-#22=IFCPROPERTYSET('0Pset00000000000000022',$,'Pset_Counts',$,(#20,#21));
+${properties.map((property, i) => `#${11 + i}=${property};`).join('\n')}
+#22=IFCPROPERTYSET('0Pset00000000000000022',$,'Pset_Counts',$,(${properties.map((_, i) => `#${11 + i}`).join(',')}));
 #23=IFCRELDEFINESBYPROPERTIES('0Rel000000000000000023',$,$,$,(#10),#22);
 ENDSEC;
 END-ISO-10303-21;`;
@@ -1017,21 +1021,24 @@ it('declares ValueInt as Int64 even for an empty bulk properties table', async (
   expect(String(table.getChild('ValueInt')?.type)).toBe('Int64');
 });
 
+function storeNumericProperties(store: IfcDataStore) {
+  const builder = new PropertyTableBuilder(store.strings);
+  for (const set of store.getProperties(10)) {
+    for (const prop of set.properties) {
+      builder.add({
+        entityId: 10, psetName: set.name, psetGlobalId: set.globalId,
+        propName: prop.name, propType: prop.type, value: prop.value,
+        dataType: prop.dataType, structure: prop.structure,
+      });
+    }
+  }
+  store.properties = builder.build();
+}
+
 // #15485: IFC4 fractional counts use the Real column. The inactive Int64 slot stays zero.
 it.each(['on-demand', 'stored'])('keeps fractional IfcCountMeasure values alongside large integers in Parquet and BOS (%s)', async mode => {
   const store = await numericPropertyStore('IFCCOUNTMEASURE(1.5)');
-  if (mode === 'stored') {
-    const builder = new PropertyTableBuilder(store.strings);
-    for (const set of store.getProperties(10)) {
-      for (const prop of set.properties) {
-        builder.add({
-          entityId: 10, psetName: set.name, psetGlobalId: set.globalId,
-          propName: prop.name, propType: prop.type, value: prop.value, dataType: prop.dataType,
-        });
-      }
-    }
-    store.properties = builder.build();
-  }
+  if (mode === 'stored') storeNumericProperties(store);
   expect(store.properties.entityId).toHaveLength(mode === 'stored' ? 2 : 0);
 
   for (const rows of await propertyTables(new ParquetExporter(store))) {
@@ -1041,6 +1048,65 @@ it.each(['on-demand', 'stored'])('keeps fractional IfcCountMeasure values alongs
     });
     expect(rows.find(row => row.PropName === 'Other')).toMatchObject({
       PropType: 'Real', ValueInt: 0n, ValueReal: 1.5,
+    });
+  }
+});
+
+// #15485: editing only the sibling switches even a stored table to the on-demand writer.
+it.each([
+  { mode: 'on-demand', edited: false }, { mode: 'on-demand', edited: true },
+  { mode: 'stored', edited: false }, { mode: 'stored', edited: true },
+])('distinguishes exact IfcNumericMeasure scalars from bounds in Parquet and BOS ($mode, edited=$edited)', async ({ mode, edited }) => {
+  const first = '1735689600000000000';
+  const second = '1735689600000000001';
+  const store = await numericPropertyStore(
+    'IFCNUMERICMEASURE(9007199254740993)',
+    `IFCPROPERTYSINGLEVALUE('First',$,IFCNUMERICMEASURE(${first}),$)`,
+    `IFCPROPERTYSINGLEVALUE('Second',$,IFCNUMERICMEASURE(${second}),$)`,
+    // Limit and Other have identical digits. Only Other is a measurement.
+    "IFCPROPERTYBOUNDEDVALUE('Limit',$,IFCNUMERICMEASURE(9007199254740993),$,$,$)",
+    "IFCPROPERTYBOUNDEDVALUE('Range',$,IFCNUMERICMEASURE(9),IFCNUMERICMEASURE(2),$,IFCNUMERICMEASURE(5))",
+  );
+  if (mode === 'stored') storeNumericProperties(store);
+  expect(store.properties.entityId).toHaveLength(mode === 'stored' ? 6 : 0);
+  const view = edited ? new LiveMutablePropertyView(store.properties, 'm1') : undefined;
+  view?.setProperty(10, 'Pset_Counts', 'Positive', 4, PropertyValueType.Integer);
+
+  const tables = await propertyTables(new ParquetExporter(store, undefined, view));
+  for (const [index, rows] of tables.entries()) {
+    const format = index === 0 ? 'standalone' : 'BOS';
+    expect(rows).toHaveLength(6);
+    expect(rows.find(row => row.PropName === 'Positive')).toMatchObject({
+      PropType: 'Integer', ValueInt: edited ? 4n : 3_000_000_000n, ValueReal: null,
+    });
+    expect.soft(rows.find(row => row.PropName === 'Other'), format).toMatchObject({
+      PropType: 'Real', ValueString: '9007199254740993', ValueReal: 2 ** 53, ValueInt: 0n,
+    });
+    expect.soft(rows.find(row => row.PropName === 'Limit'), format).toMatchObject({
+      PropType: 'Real', ValueString: '9007199254740993', ValueReal: null, ValueInt: 0n,
+    });
+    expect.soft(rows.find(row => row.PropName === 'Range'), format).toMatchObject({
+      PropType: 'Real', ValueString: '5 [2 – 9]', ValueReal: null, ValueInt: 0n,
+    });
+    // Adjacent integers share a Float64 value but remain distinguishable as text.
+    for (const [name, digits] of [['First', first], ['Second', second]]) {
+      expect.soft(rows.find(row => row.PropName === name), `${format} ${name}`).toMatchObject({
+        PropType: 'Real', ValueString: digits, ValueReal: Number(first), ValueInt: 0n,
+      });
+    }
+  }
+});
+
+// #15485: this exact integer is too large even for a rounded finite double.
+it.each(['on-demand', 'stored'])('preserves overflowing Real edits as text in Parquet and BOS (%s)', async mode => {
+  const store = await numericPropertyStore('IFCNUMERICMEASURE(42)');
+  if (mode === 'stored') storeNumericProperties(store);
+  const view = new LiveMutablePropertyView(store.properties, 'm1');
+  const digits = '9'.repeat(309);
+  view.setProperty(10, 'Pset_Counts', 'Other', digits, PropertyValueType.Real);
+  for (const rows of await propertyTables(new ParquetExporter(store, undefined, view))) {
+    expect.soft(rows.find(row => row.PropName === 'Other')).toMatchObject({
+      PropType: 'Real', ValueString: digits, ValueReal: null, ValueInt: 0n,
     });
   }
 });

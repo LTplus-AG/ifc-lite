@@ -28,7 +28,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { largeIntegerDigits, PropertyValueType, type QuantityType } from '@ifc-lite/data';
+import { largeIntegerDigits, PropertyValueType, roundedPropertyValue, type QuantityType } from '@ifc-lite/data';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { columnsToParquet, propertiesToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
@@ -74,7 +74,12 @@ export async function writePropertiesOnDemand(
                 propTypeCol.push(prop.type);
                 const v = prop.value;
                 valueStringCol.push(typeof v === 'string' ? v : null);
-                valueRealCol.push(prop.type === PropertyValueType.Real && typeof v === 'number' ? v : null);
+                // Match the stored double for exact IfcNumericMeasure digits. A lone
+                // bound can also look like an integer, but is still display text.
+                const real = prop.type === PropertyValueType.Real && prop.structure !== 'bounded'
+                    ? roundedPropertyValue(prop)
+                    : null;
+                valueRealCol.push(typeof real === 'number' ? real : null);
                 valueIntCol.push(prop.type === PropertyValueType.Integer
                     ? (typeof v === 'number' ? v : largeIntegerDigits(v) ?? 0)
                     : 0);

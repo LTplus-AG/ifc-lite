@@ -107,8 +107,9 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
         return si >= 0 && si < strings.count ? strings.get(si) : null;
       }
       case PropertyValueType.Real: {
-        // IfcNumericMeasure may carry exact digits alongside the rounded double.
+        // As in the live table, NaN plus display text marks a bounded Real.
         const si = valueString[idx];
+        if (Number.isNaN(valueReal[idx]) && si > 0 && si < strings.count) return strings.get(si);
         const digits = si > 0 && si < strings.count ? largeIntegerDigits(strings.get(si)) : null;
         return digits ?? valueReal[idx];
       }
@@ -168,6 +169,7 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
         (idx) => getPropertyValue(idx),
         undefined,
         unitId,
+        valueReal,
       );
     },
 

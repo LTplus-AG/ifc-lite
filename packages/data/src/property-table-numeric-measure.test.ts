@@ -33,3 +33,24 @@ it('keeps adjacent nanosecond readings distinct in IfcNumericMeasure rows across
     deepStrictEqual(rows.findByProperty(propName, '>', first), [42]);
   }
 });
+
+// #15485: the same digit string can be a measurement or a single upper bound.
+it('retains bounded displays separately from scalars across column transport', () => {
+  const strings = new StringTable();
+  const builder = new PropertyTableBuilder(strings);
+  const row = {
+    entityId: 1, psetName: 'P', psetGlobalId: '', propType: PropertyValueType.Real,
+    dataType: 'IFCNUMERICMEASURE', value: '9007199254740993',
+  };
+  builder.add({ ...row, propName: 'Reading' });
+  builder.add({ ...row, propName: 'Limit', structure: 'bounded' });
+  builder.add({ ...row, propName: 'Range', structure: 'bounded', value: '5 [2 – 9]' });
+
+  const columns = structuredClone(propertyTableToColumns(builder.build()));
+  const restored = propertyTableFromColumns(columns, StringTable.fromArray(strings.getAll()));
+  const properties = restored.getForEntity(1)[0].properties;
+  deepStrictEqual(properties.map(p => [p.name, p.value, p.structure]), [
+    ['Reading', row.value, undefined], ['Limit', row.value, 'bounded'], ['Range', '5 [2 – 9]', 'bounded'],
+  ]);
+  strictEqual(restored.getPropertyValue(1, 'P', 'Range'), '5 [2 – 9]');
+});

@@ -85,3 +85,28 @@ it('only stores exact Real digits for a declared IfcNumericMeasure, including th
     expect(rows.findByProperty('N', '=', rounded)).toEqual([1, 2, 3]);
   }
 });
+
+// #15485: the cache has no separate structure column.
+it('restores the bounded marker for digit-only and range displays alongside a scalar', () => {
+  const strings = new StringTable();
+  const builder = new PropertyTableBuilder(strings);
+  const row = {
+    entityId: 1, psetName: 'P', psetGlobalId: '', propType: PropertyValueType.Real,
+    dataType: 'IFCNUMERICMEASURE', value: '9007199254740993',
+  };
+  builder.add({ ...row, propName: 'Reading' });
+  builder.add({ ...row, propName: 'Limit', structure: 'bounded' });
+  builder.add({ ...row, propName: 'Range', structure: 'bounded', value: '5 [2 – 9]' });
+
+  const table = builder.build();
+  const writer = new BufferWriter();
+  writeStrings(writer, strings);
+  writeProperties(writer, table);
+  const reader = new BufferReader(writer.build());
+  const cached = readProperties(reader, readStrings(reader));
+  expect(cached.getPropertyValue(1, 'P', 'Range')).toBe('5 [2 – 9]');
+  const properties = cached.getForEntity(1)[0].properties;
+  expect(properties.map(p => [p.name, p.value, p.structure])).toEqual([
+    ['Reading', row.value, undefined], ['Limit', row.value, 'bounded'], ['Range', '5 [2 – 9]', 'bounded'],
+  ]);
+});

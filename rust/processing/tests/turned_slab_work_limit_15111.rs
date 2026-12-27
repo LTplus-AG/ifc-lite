@@ -6,7 +6,11 @@
 //! boxes (#15111). The slab used up its allowance of incidence work, every
 //! later cut was refused and a larger, straight box was cut in its place.
 
-use ifc_lite_processing::{process, ProcessingRequest};
+use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use ifc_lite_geometry::Mesh;
+use ifc_lite_processing::{process, ProcessingRequest, ProcessingResult};
+use ifc_lite_testkit::mesh::signed_volume;
+use std::collections::HashMap;
 use std::fmt::Write;
 
 #[path = "common/host_volume.rs"]
@@ -84,13 +88,70 @@ DATA;
     (ifc, (side * side * 400.0 - f64::from(places * places) * cavity) * 1.0e-9)
 }
 
+/// All parts of the slab as one mesh. Their edges only close together.
+fn whole_slab(result: &ProcessingResult) -> Mesh {
+    let mut parts = result.meshes.iter().filter(|m| m.express_id == SLAB).peekable();
+    let origin = parts.peek().expect("a slab").origin;
+    let mut slab = Mesh::new();
+    for part in parts {
+        assert_eq!(part.origin, origin, "parts in one frame");
+        let base = (slab.positions.len() / 3) as u32;
+        slab.positions.extend_from_slice(&part.positions);
+        slab.indices.extend(part.indices.iter().map(|i| i + base));
+    }
+    slab
+}
+
+/// The closed surfaces that enclose no material: groups of triangles that
+/// share corners, with their faces turned inwards.
+fn cavities(slab: &Mesh) -> usize {
+    fn root(parent: &mut [usize], mut k: usize) -> usize {
+        while parent[k] != k {
+            parent[k] = parent[parent[k]];
+            k = parent[k];
+        }
+        k
+    }
+    let mut corners = HashMap::new();
+    let corner = |i: &u32| {
+        let at = 3 * *i as usize;
+        let next = corners.len();
+        *corners.entry([0, 1, 2].map(|k| slab.positions[at + k].to_bits())).or_insert(next)
+    };
+    let corner: Vec<usize> = slab.indices.iter().map(corner).collect();
+    let mut parent: Vec<usize> = (0..corners.len()).collect();
+    for t in corner.chunks_exact(3) {
+        for pair in t.windows(2) {
+            let (a, b) = (root(&mut parent, pair[0]), root(&mut parent, pair[1]));
+            parent[a] = b;
+        }
+    }
+    let mut shells: HashMap<usize, Vec<u32>> = HashMap::new();
+    for (t, indices) in corner.chunks_exact(3).zip(slab.indices.chunks_exact(3)) {
+        shells.entry(root(&mut parent, t[0])).or_default().extend_from_slice(indices);
+    }
+    let volumes = shells.values().map(|indices| signed_volume(&slab.positions, indices));
+    volumes.filter(|v| *v < 0.0).count()
+}
+
 fn every_opening_is_cut(places: u32, higher: f64) {
     let (ifc, expected) = slab(places, higher);
-    let result = process(ifc.as_bytes(), &ProcessingRequest::full_pass(), &mut ());
+    check_slab(ifc.as_bytes(), places, higher, expected);
+}
+
+fn check_slab(ifc: &[u8], places: u32, higher: f64, expected: f64) {
+    let result = process(ifc, &ProcessingRequest::full_pass(), &mut ());
     let volume = host_volume::volume(&result, SLAB);
     println!("{places} x {places}, {higher} mm: {volume:.4} of {expected:.4} m3, {} failed", result.stats.total_csg_failures);
+    if let Some(diag) = &result.stats.geometry_diagnostics {
+        assert_eq!(diag.total_budget_refusals, 0, "{:?}", diag.budget_refusals);
+    }
     assert_eq!(result.stats.total_csg_failures, 0, "{places} x {places}: refused cuts");
     assert!((volume - expected).abs() < 1.0e-4 * f64::from(places * places), "{volume} m3, not {expected}");
+    let slab = whole_slab(&result);
+    let edges = EdgeLedger::build_raw(&slab.positions, &slab.indices, VertexKey::Bits, Degenerate::SkipEdge);
+    assert_eq!(edges.undirected_defects(), 0, "{places} x {places}: open edges");
+    assert_eq!(cavities(&slab), (places * places) as usize, "{places} x {places}: closed cavities");
 }
 
 #[test]
@@ -99,6 +160,36 @@ fn boxes_at_different_heights() {
 }
 
 #[test]
+fn boxes_at_different_heights_in_a_smaller_slab() {
+    every_opening_is_cut(11, 20.0);
+}
+
+#[test]
 fn boxes_at_the_same_height() {
     every_opening_is_cut(12, 0.0);
+}
+
+#[test]
+fn eight_by_eight_at_different_heights_15111() {
+    every_opening_is_cut(8, 20.0);
+}
+
+#[test]
+fn nine_by_nine_at_the_same_height_15111() {
+    every_opening_is_cut(9, 0.0);
+}
+
+/// The issue's compact input gives all 64 openings the same shape #41.
+/// Their own placements matter. The generated 8 x 8 uses separate solids.
+#[test]
+fn original_shared_shape_slab_15111() {
+    // 6 x 6 x 0.4 minus 64 unions of 0.04956 m3 each.
+    check_slab(include_bytes!("fixtures/issue_15111.ifc"), 8, 20.0, 11.22816);
+}
+
+/// The 33° equal-height case left six defective edges despite a passing
+/// volume and zero reported failures (#15111, additional case in #15461).
+#[test]
+fn equal_height_11_by_11_closes_after_rotation() {
+    every_opening_is_cut(11, 0.0);
 }

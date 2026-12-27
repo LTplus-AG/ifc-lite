@@ -3,4 +3,4 @@
 "@ifc-lite/server-bin": patch
 ---
 
-A large slab turned in plan can hold more openings made of overlapping boxes. From about 60 such openings on, the slab ran out of its work limit, and the remaining openings were cut as larger, straight boxes. A cut that does reach a work limit is now reported as such, no longer as a matter of polygon counts (#15111).
+On large slabs rotated in plan, openings made of overlapping boxes could turn into oversized straight cuts after about 60 openings. The geometry engine now handles more of these openings within its work allowance. If checking shared corners and faces exhausts that allowance, the load report identifies the affected element and says whether a single cut or the whole element reached its limit (#15111).

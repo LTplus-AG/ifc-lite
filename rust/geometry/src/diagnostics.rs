@@ -128,9 +128,9 @@ pub enum BoolFailureReason {
     KernelError(String),
     /// A polygonal-bounded half-space removed the whole host. That is most often
     /// what the file says, and the result stands. It is on record because the
-    /// kernel takes faces within a few steps of its grid for one (about 0.12 mm
-    /// in a file in metres): a boundary that ends just short of the host removes
-    /// the strip beside it too. Until #14808 this named a half-space whose cut
+    /// kernel takes faces for one that lie within the rounding of the operands: a
+    /// boundary that ends a few micrometres short of the host can remove the strip
+    /// beside it too. Until #14988 that was 0.12 mm in a file in metres. Until #14808 this named a half-space whose cut
     /// was ignored because it emptied a host near its own faces (#821).
     DifferenceEmptiedHost,
     /// A boolean operand's `IfcRepresentationItem` type has no meshing branch

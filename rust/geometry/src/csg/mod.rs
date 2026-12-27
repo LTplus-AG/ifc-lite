@@ -18,6 +18,7 @@ pub use census::{reset_csg_census, take_csg_census, CsgCensus, CsgCensusContext,
 use census::record_csg_op;
 mod consolidate;
 mod degenerate_check;
+mod finer_cut;
 mod group_cut;
 mod half;
 mod normals;
@@ -305,14 +306,6 @@ impl ClippingProcessor {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn subtract_mesh(&self, host_mesh: &Mesh, opening_mesh: &Mesh) -> GroupCut {
         self.subtract_single(host_mesh, opening_mesh, true)
-    }
-
-    /// Boolean DIFFERENCE operand: the same cut, validation, gates and failure records
-    /// as [`Self::subtract_mesh`], preserving pre-#6940 welding. The extended-opening
-    /// guard changed 21 elements in two of 121 models: 11 improved, 7 worsened, 3 unchanged.
-    /// Twenty had no openings and escaped that census. Keep operand semantics unchanged.
-    pub fn subtract_operand(&self, base_mesh: &Mesh, operand_mesh: &Mesh) -> GroupCut {
-        self.subtract_single(base_mesh, operand_mesh, false)
     }
 
     #[cfg_attr(target_arch = "wasm32", inline(never))]

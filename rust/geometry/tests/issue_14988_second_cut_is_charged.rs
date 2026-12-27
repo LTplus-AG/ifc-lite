@@ -1,0 +1,68 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Issue #14988: a cut that leaves nothing is made a second time on a finer grid.
+//! The element pays for both (#1109), also where the second one is given up.
+//!
+//! The limit is one for the whole process, so this file has a single test.
+
+use ifc_lite_geometry::kernel::arrangement::box_mesh;
+use ifc_lite_geometry::kernel::{
+    budget,
+    mesh_bridge::{subtract, tris_to_mesh},
+};
+use ifc_lite_geometry::{ClippingProcessor, GroupCut, GroupReject};
+
+#[test]
+fn the_element_pays_for_the_second_cut() {
+    // A wall in metres and a box that ends 0.1 mm before the wall's end.
+    let wall = tris_to_mesh(&box_mesh([0.0; 3], [4.0, 0.2, 3.0]));
+    let cutter = tris_to_mesh(&box_mesh([-1.0; 3], [3.9999, 1.0, 4.0]));
+
+    let first = {
+        let _element = budget::enter_element();
+        assert!(
+            subtract(&wall, &cutter).is_empty(),
+            "the first cut leaves nothing"
+        );
+        assert!(!budget::tripped(), "within the default limit");
+        budget::element_count()
+    };
+
+    let clipper = ClippingProcessor::new();
+    {
+        let _element = budget::enter_element();
+        let outcome = clipper.subtract_operand(&wall, &cutter);
+        let GroupCut::Cut(rest) = &outcome else {
+            panic!("{outcome:?}")
+        };
+        assert!(!rest.is_empty(), "the second cut leaves the strip");
+        let both = budget::element_count();
+        assert!(
+            both > first,
+            "{both} checks charged, {first} for the first cut alone"
+        );
+        assert!(!budget::tripped());
+    }
+    assert!(clipper.take_failures().is_empty());
+
+    // Enough for the first cut, and not for one check more.
+    budget::set_element_cap(Some(first + 1));
+    let _element = budget::enter_element();
+    let outcome = clipper.subtract_operand(&wall, &cutter);
+    let GroupCut::Cut(rest) = &outcome else {
+        panic!("the first cut stands: {outcome:?}")
+    };
+    assert!(rest.is_empty(), "the second cut was given up");
+    assert!(
+        clipper.take_failures().is_empty(),
+        "the first cut had nothing to record"
+    );
+    assert!(budget::tripped(), "the element has nothing left");
+    let next = clipper.subtract_operand(&wall, &cutter);
+    assert!(
+        matches!(next, GroupCut::Rejected(GroupReject::BudgetTripped)),
+        "a later cut of the element is refused: {next:?}"
+    );
+}

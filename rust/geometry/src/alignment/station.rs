@@ -25,7 +25,9 @@ use crate::math::tol;
 use crate::{Error, Result};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
-pub(crate) use super::authored_length::{authored_curve_length, authored_sampled_lengths};
+pub(crate) use super::authored_length::{
+    authored_curve_length, authored_sampled_lengths, ellipse_arc_length, ellipse_local_sample,
+};
 
 /// Relative endpoint slack (`1e-9 * length`) at the upper end of a
 /// bounded curve so IEEE-754 summation drift, `ArcLengthMap` quadrature

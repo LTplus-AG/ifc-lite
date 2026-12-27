@@ -40,11 +40,11 @@ export function generateSchemaRegistryModules(schema: ExpressSchema): SchemaRegi
   const relationships = JSON.stringify(concreteRelationshipTypes(registry));
   const moduleWith = (imports: string): string => registryModule(schema.name, encoded, relationships, imports);
   return {
-    selfContained: `${moduleWith(`const entityMapKeyVersions = new WeakMap<object, TrackedEntityMapState>();
+    selfContained: `${moduleWith(`const entityIndexes = new WeakMap<object, EntityNameIndex>();
 
 `)}
 ${SCHEMA_REGISTRY_DECODER_SOURCE}`,
-    registry: moduleWith(`import { decodeSchemaRegistry, getTrackedEntityNameMap, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
+    registry: moduleWith(`import { decodeSchemaRegistry, bundledEntityNames, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
 
 `),
     decoder: `/* This Source Code Form is subject to the terms of the Mozilla Public
@@ -60,9 +60,17 @@ ${SCHEMA_REGISTRY_DECODER_SOURCE}`,
 
 import type { AttributeMetadata, EntityMetadata, SchemaRegistry } from './schema-registry.js';
 
-const entityMapKeyVersions = new WeakMap<object, TrackedEntityMapState>();
+const entityIndexes = new WeakMap<object, EntityNameIndex>();
 
-${SCHEMA_REGISTRY_DECODER_SOURCE.replace(/^(?=interface EncodedSchemaRegistry |function decodeSchemaRegistry\(|function getTrackedEntityNameMap\()/gm, 'export ')}`,
+// Only decoded ordinary objects can use a witness. A replacement can be a
+// Proxy whose ownKeys trap hides an otherwise enumerable property.
+export function hasEnumerableEntity(entities: SchemaRegistry['entities']): boolean {
+  const first = entityIndexes.get(entities)?.keys[0];
+  if (first !== undefined && Object.prototype.propertyIsEnumerable.call(entities, first)) return true;
+  return Object.keys(entities).length !== 0;
+}
+
+${SCHEMA_REGISTRY_DECODER_SOURCE.replace(/^(?=interface EncodedSchemaRegistry |function decodeSchemaRegistry\(|function bundledEntityNames\()/gm, 'export ')}`,
   };
 }
 
@@ -201,7 +209,7 @@ function normalizeTypeName(name: string): string {
   const upper = name.toUpperCase();
   if (upper.startsWith('IFC')) {
     const entities = getSchemaRegistry().entities;
-    const tracked = getTrackedEntityNameMap(entities);
+    const tracked = bundledEntityNames(entities, upper);
     if (tracked !== undefined) {
       const hit = tracked.get(upper);
       if (hit !== undefined) return hit;

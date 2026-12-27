@@ -366,7 +366,7 @@ describe('bounded registry work across repeated edits and live mutability (#1534
     expect(() => assertNonEmptyRegistry(hidingRegistry, 'IFC4')).toThrow('zero entities');
   });
 
-  it('tracks live mutations across IFC2X3/IFC4X3 bundled maps and clones cleanly via plain copy (#15344)', () => {
+  it('clones live bundled registries directly with independent name lookups (#15344, #15446)', () => {
     for (const version of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
       const registry = getSchemaRegistryForVersion(version);
       expect(getCanonicalEntityName(registry, 'IFCWALL')).toBe('IfcWall');
@@ -378,9 +378,14 @@ describe('bounded registry work across repeated edits and live mutability (#1534
       }
       expect(getCanonicalEntityName(registry, 'IFCCUSTOMVERSION15344')).toBeUndefined();
 
-      const copy = structuredClone({ ...registry, entities: { ...registry.entities } });
+      const copy = structuredClone(registry);
       expect(copy.name).toBe(registry.name);
       expect(getCanonicalEntityName(copy, 'IFCWALL')).toBe('IfcWall');
+      expect(copy.entities.IfcWall.allAttributes).toEqual(registry.entities.IfcWall.allAttributes);
+      copy.entities.IFCWALL = copy.entities.IfcDoor;
+      delete copy.entities.IfcWall;
+      expect(getCanonicalEntityName(copy, 'ifcwall')).toBe('IFCWALL');
+      expect(getCanonicalEntityName(registry, 'ifcwall')).toBe('IfcWall');
     }
   });
 });

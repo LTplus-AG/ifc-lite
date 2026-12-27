@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { SchemaRegistry } from './generated/schema-registry-by-version.js';
-import { getTrackedEntityNameMap } from './generated/schema-registry-decoder.js';
+import { bundledEntityNames } from './generated/schema-registry-decoder.js';
 
 const indexes = new WeakMap<
   SchemaRegistry['entities'],
@@ -30,8 +30,7 @@ export function createSchemaEntityNameSnapshot(registry: SchemaRegistry): Schema
   return { registry, resolve: type => names.get(type.toUpperCase()) };
 }
 
-/** Live view for long-lived per-version caches: resolves against current
- * registry keys (O(1) on write-tracked bundled maps, full check on custom maps). */
+/** A long-lived view checks the current registry on every resolution. */
 export function createLiveSchemaEntityNameSnapshot(registry: SchemaRegistry): SchemaEntityNameSnapshot {
   return { registry, resolve: type => getCanonicalEntityName(registry, type) };
 }
@@ -54,15 +53,13 @@ function entityNameIndex(entities: SchemaRegistry['entities']): Map<string, stri
   return index.names;
 }
 
-function liveEntityNameIndex(entities: SchemaRegistry['entities']): Map<string, string> {
-  return getTrackedEntityNameMap(entities) ?? entityNameIndex(entities);
-}
-
 /** Resolve the first own registry key matching the IFC name, case-insensitively.
  * Without a snapshot, additions, deletions and key order invalidate
  * the index; replacing a definition never caches its old metadata.
  */
 export function getCanonicalEntityName(registry: SchemaRegistry, type: string, snapshot?: SchemaEntityNameSnapshot): string | undefined {
   if (snapshot?.registry === registry) return snapshot.resolve(type);
-  return liveEntityNameIndex(registry.entities).get(type.toUpperCase());
+  const { entities } = registry;
+  const upper = type.toUpperCase();
+  return (bundledEntityNames(entities, upper) ?? entityNameIndex(entities)).get(upper);
 }

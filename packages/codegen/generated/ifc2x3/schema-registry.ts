@@ -7,7 +7,7 @@
  * DO NOT EDIT - This file is auto-generated
  */
 
-import { decodeSchemaRegistry, getTrackedEntityNameMap, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
+import { decodeSchemaRegistry, bundledEntityNames, type EncodedSchemaRegistry } from './schema-registry-decoder.js';
 
 export interface EntityMetadata {
   name: string;
@@ -124,7 +124,7 @@ function normalizeTypeName(name: string): string {
   const upper = name.toUpperCase();
   if (upper.startsWith('IFC')) {
     const entities = getSchemaRegistry().entities;
-    const tracked = getTrackedEntityNameMap(entities);
+    const tracked = bundledEntityNames(entities, upper);
     if (tracked !== undefined) {
       const hit = tracked.get(upper);
       if (hit !== undefined) return hit;

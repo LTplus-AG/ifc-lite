@@ -39,7 +39,7 @@
 import { getSchemaRegistry as getSchemaRegistryIfc4, type SchemaRegistry } from './schema-registry.js';
 import { getSchemaRegistry as getSchemaRegistryIfc4x3 } from './ifc4x3/schema-registry.js';
 import { getSchemaRegistry as getSchemaRegistryIfc2x3 } from './ifc2x3/schema-registry.js';
-import { getTrackedEntityNameMap } from './schema-registry-decoder.js';
+import { hasEnumerableEntity } from './schema-registry-decoder.js';
 
 export type { SchemaRegistry };
 
@@ -91,8 +91,7 @@ export function assertNonEmptyRegistry(
   registry: SchemaRegistry,
   version: SchemaVersionWithRegistry,
 ): SchemaRegistry {
-  const tracked = getTrackedEntityNameMap(registry.entities);
-  if (tracked !== undefined ? tracked.size > 0 : Object.keys(registry.entities).length > 0) {
+  if (hasEnumerableEntity(registry.entities)) {
     return registry;
   }
   throw new Error(

@@ -3,4 +3,4 @@
 '@ifc-lite/parser': minor
 ---
 
-Avoid re-enumerating bundled schema registry keys on repeated metadata and entity-name lookups by tracking writes on decoded bundled entity maps while keeping registries fully mutable, and cache live per-schema name views across overlay revisions (#15344). Because decoded bundled `entities` maps are write-tracked proxies, passing one directly to `structuredClone` or `postMessage` throws `DataCloneError`; clone a plain copy (`{ ...registry, entities: { ...registry.entities } }`) instead.
+Reuse schema name indexes across property edits while keeping bundled registries mutable and directly cloneable with `structuredClone` and `postMessage`. Lookups continue to respect the first matching name in registry order (#15344).

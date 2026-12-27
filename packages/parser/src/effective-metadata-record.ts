@@ -87,9 +87,8 @@ const cachedSchemaNames = new Map<SchemaVersionWithRegistry, {
   snapshot: SchemaEntityNameSnapshot;
 }>();
 
-/** Reuse one live view per schema version across overlay revisions: reads
- * current `registry.entities` (O(1) on write-tracked bundled maps, full check
- * on replaced/custom maps) so key mutations and replacements are always live. */
+/** Share a live name resolver across revisions. It reads the current entity
+ * map even if a caller has replaced it since the last edit. */
 function schemaNames(schemaVersion: string | undefined): SchemaEntityNameSnapshot {
   const version: SchemaVersionWithRegistry =
     schemaVersion === 'IFC2X3' ? 'IFC2X3' : schemaVersion === 'IFC4X3' || schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';

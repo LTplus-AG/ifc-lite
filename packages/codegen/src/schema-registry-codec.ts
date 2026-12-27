@@ -266,26 +266,45 @@ interface EncodedSchemaRegistry {
   se: [number, number[]][];
 }
 
-interface TrackedEntityMapState {
-  version: number;
-  target: Record<string, EntityMetadata>;
-  names: Map<string, string> | undefined;
-  namesVersion: number;
+interface EntityNameIndex {
+  keys: string[];
+  names: Map<string, string>;
+  definitions: Map<string, unknown>;
 }
 
-function getTrackedEntityNameMap(entities: object): Map<string, string> | undefined {
-  const state = entityMapKeyVersions.get(entities);
-  if (!state) return undefined;
-  if (state.names === undefined || state.namesVersion !== state.version) {
-    const names = new Map<string, string>();
-    for (const key of Object.keys(state.target)) {
-      const upper = key.toUpperCase();
-      if (!names.has(upper)) names.set(upper, key);
-    }
-    state.names = names;
-    state.namesVersion = state.version;
+function indexEntities(entities: SchemaRegistry['entities']): EntityNameIndex {
+  const keys = Object.keys(entities);
+  const names = new Map<string, string>();
+  for (const key of keys) {
+    const upper = key.toUpperCase();
+    if (!names.has(upper)) names.set(upper, key);
   }
-  return state.names;
+  const index = { keys, names, definitions: new Map<string, unknown>() };
+  entityIndexes.set(entities, index);
+  return index;
+}
+
+// Plain objects can be cloned and sent to workers. They cannot report writes,
+// so verify key order up to the first match without allocating a new key array.
+// A delete and re-add can move a still-present name behind a case variant.
+function bundledEntityNames(entities: SchemaRegistry['entities'], upper: string): ReadonlyMap<string, string> | undefined {
+  const index = entityIndexes.get(entities);
+  if (!index || Object.getPrototypeOf(entities) !== Object.prototype) return undefined;
+  const hit = index.names.get(upper);
+  // Reject a changed definition before walking a potentially stale prefix.
+  // Reading its descriptor never evaluates a user-defined getter.
+  if (hit !== undefined) {
+    const value: unknown = Object.getOwnPropertyDescriptor(entities, hit)?.value;
+    if (!index.definitions.has(hit)) index.definitions.set(hit, value);
+    else if (index.definitions.get(hit) !== value) return indexEntities(entities).names;
+  }
+  let i = 0;
+  for (const key in entities) {
+    if (key !== index.keys[i++]) return indexEntities(entities).names;
+    if (key === hit && Object.prototype.propertyIsEnumerable.call(entities, key)) return index.names;
+  }
+  if (hit === undefined && i === index.keys.length) return index.names;
+  return indexEntities(entities).names;
 }
 
 function decodeSchemaRegistry(d: EncodedSchemaRegistry): SchemaRegistry {
@@ -337,25 +356,11 @@ function decodeSchemaRegistry(d: EncodedSchemaRegistry): SchemaRegistry {
   for (const [k, v] of d.en) enums[s[k]] = v.map((i) => s[i]);
   const selects: Record<string, string[]> = {};
   for (const [k, v] of d.se) selects[s[k]] = v.map((i) => s[i]);
-  // Track structural writes on decoded bundled entity maps in O(1) without
-  // sealing or freezing them; the backing object never escapes this function.
-  const keyState: TrackedEntityMapState = { version: 0, target: entities, names: undefined, namesVersion: -1 };
-  const trackedEntities = new Proxy(entities, {
-    set(target, prop, value, receiver) {
-      keyState.version++;
-      return Reflect.set(target, prop, value, receiver);
-    },
-    deleteProperty(target, prop) {
-      keyState.version++;
-      return Reflect.deleteProperty(target, prop);
-    },
-    defineProperty(target, prop, descriptor) {
-      keyState.version++;
-      return Reflect.defineProperty(target, prop, descriptor);
-    },
-  });
-  entityMapKeyVersions.set(trackedEntities, keyState);
-  return { name: d.n, entities: trackedEntities, types, enums, selects };
+  // Materialize the resolved rows together so repeated key walks can use
+  // the engine's shared enumeration cache for a stable shape.
+  const decoded = { ...entities };
+  indexEntities(decoded);
+  return { name: d.n, entities: decoded, types, enums, selects };
 }
 `;
 

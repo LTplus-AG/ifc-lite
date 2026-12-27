@@ -704,7 +704,8 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
   it('opens with scout units and unresolvedDuplicates warning when replay unit lookup hits read budget (#14979)', async t => {
     const key = 'c'.repeat(64);
     const bigLiteral = 'A'.repeat(4 * 1024 * 1024 + 1024);
-    const file = new File([
+    // An unrelated >4 MiB block that merely spans #20/#21/#22 is now skipped cleanly by the improved unit search.
+    const skippedOversized = new File([
       header,
       "#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#21);\n",
       '#21=IFCUNITASSIGNMENT((#22));\n',
@@ -712,6 +713,30 @@ describe('Safari handle-free duplicate replay (#14979)', () => {
       '#30=IFCCARTESIANPOINT((0.,0.,0.));\n',
       `#10=IFCTEXTLITERAL('${bigLiteral}',$,$);\n`,
       '#30=IFCCARTESIANPOINT((1.,1.,1.));\n',
+      'ENDSEC;END-ISO-10303-21;',
+    ], 'budget-skip.ifc', { lastModified: 10 });
+    const skipEnv = createNestedOpfsEnv();
+    const skipOpen = makeSafariStorageClient(skipEnv);
+    t.after(() => skipOpen.client.dispose());
+    const skipRes = await runDriverWithSafariScanner(
+      skippedOversized, skipEnv, skipOpen.client, 'e'.repeat(64),
+      folder => callOpenHeldFolder(folder, skipEnv.storageFor({})),
+      { lengthScale: 0.001 },
+    );
+    assert.equal(skipRes.unresolvedDuplicates, undefined);
+    assert.ok(skipRes.shadowedRecords);
+    assert.equal(skipRes.replayUnits?.lengthScale, 0.001);
+    skipOpen.client.dispose();
+
+    // When the unit assignment record itself sits inside a >4 MiB block (genuinely unreadable), fall back cleanly.
+    const file = new File([
+      header,
+      "#20=IFCPROJECT('0000000000000000000020',$,'MM',$,$,$,$,$,#21);\n",
+      '#30=IFCCARTESIANPOINT((0.,0.,0.));\n',
+      '#22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n',
+      '#30=IFCCARTESIANPOINT((1.,1.,1.));\n',
+      `#10=IFCTEXTLITERAL('${bigLiteral}',$,$);\n`,
+      '#21=IFCUNITASSIGNMENT((#22));\n',
       'ENDSEC;END-ISO-10303-21;',
     ], 'budget-fallback.ifc', { lastModified: 11 });
 

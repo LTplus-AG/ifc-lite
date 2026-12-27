@@ -383,6 +383,38 @@ describe.each(['alone', 'in a merge'] as const)('positional and initial measures
     }
   });
 
+  it('refuses blank text in a required measure and still clears an optional one', async () => {
+    let created = 0;
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),IFCLENGTHMEASURE(3.),#4);',
+      '#9=IFCCURVESEGMENT(.CONTINUOUS.,#8,IFCPARAMETERVALUE(2.),IFCLENGTHMEASURE(4.),#3);',
+    ], (v) => {
+      v.setPositionalAttribute(9, 2, '   ');
+      v.setPositionalAttribute(9, 3, '');
+      v.setPositionalAttribute(5, 4, '   ');
+      created = v.createEntity('IfcCurveSegment', [
+        '.CONTINUOUS.', '#8', '\t ', { typed: { type: 'IfcLengthMeasure', value: 2 } }, '#3',
+      ]).expressId;
+      v.setPositionalAttribute(created, 3, '  ');
+    }, how);
+    expect(parseLineAttrs(text, 9, 'IFCCURVESEGMENT').slice(2, 4)).toEqual([
+      ['IFCPARAMETERVALUE', 2], ['IFCLENGTHMEASURE', 4],
+    ]);
+    // A new record has no earlier value, so its refused SegmentStart is unset and reported.
+    expect(parseLineAttrs(text, created, 'IFCCURVESEGMENT').slice(2, 4)).toEqual([null, ['IFCLENGTHMEASURE', 2]]);
+    expect(parseLineAttrs(text, 5, solid).slice(3, 5)).toEqual([['IFCPARAMETERVALUE', 0.25], null]);
+    const refused = warnings.filter(w => w.includes('not written'));
+    expect(refused).toHaveLength(4);
+    for (const [id, attr, value] of [
+      [9, 'SegmentStart', '   '], [9, 'SegmentLength', ''],
+      [created, 'SegmentStart', '\t '], [created, 'SegmentLength', '  '],
+    ] as const) {
+      const suffix = `entity #${id}: attribute ${attr} not written - ${JSON.stringify(value)} is not a valid member of IfcCurveMeasureSelect`;
+      expect(refused.some(w => w.endsWith(suffix)), suffix).toBe(true);
+    }
+  });
+
   it('keeps explicit REAL markers in IfcValue while rejecting bare numbers (#14996)', async () => {
     let created = 0;
     const { text, warnings } = await exportDoc('IFC4', [

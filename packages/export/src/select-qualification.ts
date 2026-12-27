@@ -119,6 +119,11 @@ function getSelectSlots(entityType: string, registry: SchemaRegistry = ifc4Regis
   return slots;
 }
 
+function isOptionalSlot(entityType: string, index: number, registry: SchemaRegistry): boolean {
+  const entity = registry.entities[IFC_ENTITY_NAMES[entityType.toUpperCase()] ?? entityType];
+  return (entity?.allAttributes ?? entity?.attributes)?.[index]?.optional === true;
+}
+
 /**
  * A value that could stand in for a defined-type SELECT member: a bare boolean,
  * finite number, or plain string. Entity references (`#5`), null/derived
@@ -231,8 +236,12 @@ export function serializeAuthoredSelectSlot(
     return serializeNamedSelectSlot(entityType, index, String(value), form);
   }
   if (typeof value === 'string' && isQualifiableScalar(value)) {
-    const bases = getSelectDefinedLeaves(select, registry).values();
-    if (![...bases].some(b => b === 'STRING' || b === 'BINARY')) {
+    const bases = [...getSelectDefinedLeaves(select, registry).values()];
+    if (!bases.some(b => b === 'STRING' || b === 'BINARY')) {
+      // Blank text clears an optional measure. A required one has no unset form.
+      if (value.trim() === '' && bases.some(b => NUMERIC_BASES.has(b)) && !isOptionalSlot(entityType, index, registry)) {
+        return { kind: 'rejected', reason: invalidSelectMember(value, select) };
+      }
       return serializeNamedSelectSlot(entityType, index, value, form);
     }
   }

@@ -171,13 +171,19 @@ export function extractPsetsFromIds(
     const result: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> = [];
 
     for (const psetId of psetIds) {
-        if (!view) {
-            const refClass = getEntityRefFromStore(store, psetId)?.type.toUpperCase();
-            if (!refClass || (refClass !== 'IFCPROPERTYSET' && (!includePredefined || !PREDEFINED_PROPERTY_SET_CLASSES.has(refClass)))) {
+        let psetEntity: IfcEntity | null;
+        if (view) {
+            psetEntity = propertyRecord(store, psetId, view, extractor);
+        } else {
+            // Reuse the source reference for decoding after the class check (#15360).
+            const ref = getEntityRefFromStore(store, psetId);
+            if (!ref || !store.source.length) continue;
+            const refClass = ref.type.toUpperCase();
+            if (refClass !== 'IFCPROPERTYSET' && (!includePredefined || !PREDEFINED_PROPERTY_SET_CLASSES.has(refClass))) {
                 continue;
             }
+            psetEntity = extractor.extractEntity(ref);
         }
-        const psetEntity = propertyRecord(store, psetId, view, extractor);
         const psetClass = psetEntity?.type.toUpperCase();
         if (includePredefined && psetClass && PREDEFINED_PROPERTY_SET_CLASSES.has(psetClass)) {
             const predefined = extractedPredefinedSet(store, psetId, psetClass, psetEntity?.attributes);

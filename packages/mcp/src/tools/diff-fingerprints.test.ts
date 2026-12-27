@@ -40,7 +40,7 @@ import {
   scheduleModel,
   typeTagModel,
 } from '../../../cli/src/commands/diff-test-helpers.js';
-import { UNIT_SCALE_MILLIMETRE_MODEL } from '../../../cli/src/commands/diff-unit-scale-fixtures.js';
+import { UNIT_SCALE_METRE_MODEL, UNIT_SCALE_MILLIMETRE_MODEL } from '../../../cli/src/commands/diff-unit-scale-fixtures.js';
 import type { CallToolResult } from '../protocol/index.js';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
@@ -264,6 +264,37 @@ describe('buildModelFingerprints on an IFC2X3 file', () => {
     expect(fingerprints.some(fingerprint => fingerprint.ref === 71)).toBe(true);
   });
 
+  it('keeps a custom unit on one wall when only another wall has a pending edit (#15499)', async () => {
+    const content = model(guid('WALA'), guid('WALB')).replace('#80=', `
+#32= IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#33= IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.5),#31);
+#34= IFCCONVERSIONBASEDUNIT(#32,.LENGTHUNIT.,'cubit',#33);
+#81= IFCPROPERTYSET('${guid('PSTA')}',$,'Pset_X',$,(#82));
+#82= IFCPROPERTYSINGLEVALUE('Size',$,IFCREAL(4.),#34);
+#83= IFCRELDEFINESBYPROPERTIES('${guid('RELA')}',$,$,$,(#70),#81);
+#84= IFCPROPERTYSET('${guid('PSTB')}',$,'Pset_X',$,(#85));
+#85= IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('old'),$);
+#86= IFCRELDEFINESBYPROPERTIES('${guid('RELB')}',$,$,$,(#71),#84);
+#80=`);
+    await load('cubit-base', content);
+    await load('cubit-head', content);
+    const edit = mutationTools.find(tool => tool.name === 'entity_set_property');
+    if (!edit) throw new Error('entity_set_property not registered');
+    const result = await edit.handler({
+      model_id: 'cubit-head', express_id: 71, pset: 'Pset_X', name: 'Note', value: 'new',
+    }, ctx);
+    expect(result.isError).toBeUndefined();
+
+    const out = await diff({ a: 'cubit-base', b: 'cubit-head', by_content: true });
+    expect(out.contentDiff).toMatchObject({
+      pendingMutationsBySide: { base: 0, head: 1 },
+      counts: { added: 0, modified: 1, deleted: 0 },
+    });
+    await load('cubit-saved', content.replace("IFCTEXT('old')", "IFCTEXT('new')"));
+    const saved = await diff({ a: 'cubit-saved', b: 'cubit-head', by_content: true });
+    expect(saved.contentDiff?.counts).toMatchObject({ modified: 0 });
+  });
+
   it('reports a created Tag collision through model_diff (#5249)', async () => {
     await load('walls-created-tag', model(guid('OLDA'), guid('OLDB')));
     const create = mutationTools.find(tool => tool.name === 'entity_create');
@@ -313,6 +344,39 @@ describe('buildModelFingerprints on an IFC2X3 file', () => {
 });
 
 describe('fingerprint parity with the CLI copy', () => {
+  it('distinguishes equal SI magnitudes with different dimensions, including IfcReal', async () => {
+    const size = async (id: string, amount: string, unit: string) => {
+      await load(id, UNIT_SCALE_METRE_MODEL
+        .replace('#40=', '#32= IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#33= IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);\n#40=')
+        .replace("'Width',$,IFCLENGTHMEASURE(2.5),$", `'Size',$,${amount},${unit}`));
+      const wall = buildModelFingerprints(store(id)).find(f => f.key === guid('WALL'));
+      expect(wall).toBeDefined();
+      return wall?.components?.['pset:Pset_X'];
+    };
+    const length = await size('millimetres', 'IFCREAL(2000.)', '#32');
+    const area = await size('square-metres', 'IFCREAL(2.)', '#33');
+    expect(length).toBeTruthy();
+    expect(area).toBeTruthy();
+    expect(area).not.toBe(length);
+    expect(await size('metres', 'IFCREAL(2.)', '#31')).toBe(length);
+    expect(await size('project-length', 'IFCLENGTHMEASURE(2.)', '$')).toBe(length);
+    expect(await size('project-area', 'IFCAREAMEASURE(2.)', '$')).toBe(area);
+  });
+
+  it('uses the property unit for both equivalent and changed lengths', async () => {
+    const inMetres = (value: string) => UNIT_SCALE_MILLIMETRE_MODEL
+      .replace('#40=', '#32= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#40=')
+      .replace('IFCLENGTHMEASURE(2500.),$', `IFCLENGTHMEASURE(${value}),#32`);
+    await load('explicit-metres', inMetres('2.5'));
+    await load('different-width', inMetres('2500.'));
+    const wall = (id: string) => buildModelFingerprints(store(id)).find(f => f.key === guid('WALL'))?.dataHash;
+    const base = wall('unit-scale'), changed = wall('different-width');
+    expect(base).toBeTruthy();
+    expect(changed).toBeTruthy();
+    expect(changed).not.toBe(base);
+    expect(wall('explicit-metres')).toBe(base);
+  });
+
   // `packages/cli/src/commands/diff-engine.ts` + `diff-scope.ts` compute the
   // same answer for `ifc-lite diff`. A fingerprint means nothing unless both
   // producers compute it over the same entities AND hash them identically, and

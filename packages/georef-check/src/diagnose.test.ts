@@ -170,6 +170,20 @@ describe('rotation', () => {
     const report = run(facts({ trueNorth: northAt(70 + TRUE_NORTH_TOLERANCE_DEGREES + 1) }, op));
     expect(report.findings.map((f) => [f.code, f.severity])).toEqual([['TRUE_NORTH_CONTRADICTS_ROTATION', 'warning']]);
   });
+  it.each([
+    [170, 260, 20], // Grid north is at -80°, equivalent to 280°.
+    [-170, -80, 20],
+    [20, 112, 42], // Within 2° of an exact reversal.
+  ])('reports the measured gap for a %s° turn and TrueNorth at %s° from +X', (turn, north, gap) => {
+    const theta = (turn * Math.PI) / 180;
+    const angle = (north * Math.PI) / 180;
+    const [f] = run(facts(
+      { trueNorth: { x: Math.cos(angle), y: Math.sin(angle) } },
+      { xAxisAbscissa: Math.cos(theta), xAxisOrdinate: Math.sin(theta) },
+    )).findings;
+    expect([f.code, f.evidence.reversed, f.evidence.gapDegrees]).toEqual(['TRUE_NORTH_CONTRADICTS_ROTATION', true, gap]);
+    expect(f.message).toContain(`about ${gap}°`);
+  });
   it('default TrueNorth beside a real turn is only info', () => {
     const theta = (20 * Math.PI) / 180;
     const [f] = run(facts({ trueNorth: { x: 0, y: 1 } }, { xAxisAbscissa: Math.cos(theta), xAxisOrdinate: Math.sin(theta) })).findings;

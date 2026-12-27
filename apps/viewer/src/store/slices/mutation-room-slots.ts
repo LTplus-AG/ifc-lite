@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { stepString } from '@ifc-lite/data';
 import type { Mutation, MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { encodeRoomAttributeValue, normalizeStepRealAttribute, referencedExpressIds, withStepReferences } from '@/lib/collab/entity-reference-wire.js';
@@ -40,7 +41,7 @@ export function mirrorSlotStep(state: ViewerState, modelId: string, view: Mutabl
   const overrides = view.getPositionalMutationsForEntity(entityId);
   const raw = overrides?.has(index)
     ? overrides.get(index)
-    : (added ? record.attributes[index] : withStepReferences(record.attributes[index], mayRefer));
+    : (added ? record.attributes[index] : (record.attributes[index] === '$' ? stepString('$') : withStepReferences(record.attributes[index], mayRefer)));
   const value = normalizeStepRealAttribute(record.type, name, raw) ?? null;
   shareRecords(state, modelId, store, view, [entityId, ...referencedExpressIds(value, mayRefer)]);
   if (state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${name}`, encodeRoomAttributeValue(store, value, mayRefer)) === false) {

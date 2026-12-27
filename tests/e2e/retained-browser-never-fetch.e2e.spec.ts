@@ -27,7 +27,8 @@ test.describe('Retained browser executor stays opt-in', () => {
     page.on('worker', (worker) => workers.push(worker.url()));
 
     const viewer = new ViewerBenchmarkPage(page);
-    await viewer.setup();
+    await viewer.setup({ until: 'file-input' });
+    await page.waitForTimeout(5000); // also watch what the idle start screen fetches by itself
     await viewer.loadFile(join(process.cwd(), FIXTURE));
     const started = Date.now();
     while (!/Geometry streaming complete: \d+ batches, \d+ meshes/.test(viewer.getConsoleLogs().join('\n'))) {

@@ -32,7 +32,7 @@ pub(crate) fn perpendicular_x_axis(z_axis: Vector3<f64>, x_axis: Vector3<f64>) -
 
 /// `x_axis` projected onto the plane normal to `z_axis`, or `None` when nothing
 /// but numeric noise is left of it.
-fn projected_x_axis(z_axis: Vector3<f64>, x_axis: Vector3<f64>) -> Option<Vector3<f64>> {
+pub(crate) fn projected_x_axis(z_axis: Vector3<f64>, x_axis: Vector3<f64>) -> Option<Vector3<f64>> {
     let orthogonal = x_axis - z_axis * x_axis.dot(&z_axis);
     // `norm() > eps`, not `try_normalize`: a NaN norm takes the fallback.
     (orthogonal.norm() > X_PROJECTION_EPSILON).then(|| orthogonal.normalize())

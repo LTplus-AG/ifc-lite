@@ -2,16 +2,19 @@
 //! The quantity setters of the replay, and `applyMutationsBatch` itself; the
 //! property setters and the overlay state are in [`super::overlay`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::base::{qty, BaseSets, QSet, Quantity};
+use super::attrs::{attr_index, has, mask_column, named_attribute, row, schema_names};
+use super::counts::WriteAs;
+use super::values::{positional_override, Unwritable};
+use super::ref_lists::{list_value, named_list};
+use super::base::{pvt, qty, BaseSets, Prop, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
-use super::base::{pvt, Prop};
 use super::entities::is_entity_name;
-use super::wire::{MutationKind, MutationLog};
+use super::wire::{LogMutation, MutationKind, MutationLog};
 
 impl Overlay {
     /// `setQuantity`.
@@ -113,17 +116,12 @@ impl Overlay {
 #[derive(Debug)]
 pub(crate) struct Unsupported(pub(crate) String);
 
-/// `applyMutationsBatch`.
-///
 /// The log's `newEntities` are restored first, as a host following
 /// `importMutations`' documented recovery flow calls `restoreNewEntity` before
 /// replaying. A `CREATE_ENTITY` record whose payload is missing is refused:
 /// the replay would drop it and every record against its id, writing a file
 /// without the entity.
-pub(crate) fn replay(
-    log: &MutationLog,
-    base: &mut BaseSets<'_, '_>,
-) -> Result<Overlay, Unsupported> {
+fn prepare_overlay(log: &MutationLog) -> Result<(Overlay, HashSet<u32>), Unsupported> {
     if let Some(m) = log.active_mutations().find(|m| m.kind == MutationKind::Unknown) {
         // `applyMutationsBatch` warns and skips a type it does not know, so
         // the TypeScript save writes the file without that edit. A native
@@ -172,6 +170,137 @@ pub(crate) fn replay(
     let creation_ids: HashSet<u32> =
         log.active_mutations().filter(|m| m.kind == MutationKind::CreateEntity).map(|m| m.entity_id).collect();
     o.pending_creates.clone_from(&creation_ids);
+    Ok((o, creation_ids))
+}
+
+type MovedValues = BTreeMap<(u32, String), (usize, Value)>;
+
+// The writer has one entry per spelling. Keep the last writable value
+// under the newest refusal, even when both writes used the same spelling.
+// Only Ok(None) is a refusal. Err must still reach the final writer.
+struct Slot<'a> {
+    class: &'a str,
+    index: usize,
+    to: WriteAs,
+}
+
+impl Slot<'_> {
+    fn named(&self, name: &str, text: &str) -> Result<Option<String>, Unwritable> {
+        named_attribute(self.class, name, self.index, text, "$", self.to, &mut Vec::new(), &mut None)
+    }
+
+    fn positional(&self, value: &Value, current: &str) -> Result<Option<String>, Unwritable> {
+        positional_override(self.class, self.index, value, current, self.to, &mut Vec::new(), &mut None)
+    }
+
+    fn prior_value(&self, name: &str, displaced: Option<Value>, previous: Option<&str>) -> Option<Value> {
+        if let Some(value) = displaced {
+            let writable = if row(self.class).is_some_and(|r| has(r.2.aggregates[mask_column(self.to.schema)], self.index)) {
+                value.is_array() || value.is_null() || matches!(value.as_str(), Some("$" | "*"))
+            } else {
+                !matches!(self.positional(&value, "$"), Ok(None))
+            };
+            if writable { return Some(value); }
+        }
+        let text = previous?;
+        if let Some(list) = named_list(self.class, self.index, self.to.schema, text) {
+            return list.ok().map(|token| list_value(&token));
+        }
+        let token = self.named(name, text).ok()??;
+        // Keep the authored digits when rounding is deferred to export.
+        [Value::from(text), Value::from(token.as_str())].into_iter()
+            .find(|v| matches!(self.positional(v, "$"), Ok(Some(t)) if t == token))
+    }
+
+    fn prior_text(&self, name: &str, value: &Value) -> Option<String> {
+        let token = self.positional(value, "$").ok()??;
+        let text = if token == "$" { String::new() } else { json_to_js_string(value) };
+        let matches_token = |v: &str| matches!(self.named(name, v), Ok(Some(t)) if t == token);
+        if matches_token(&text) { Some(text) } else { matches_token(&token).then_some(token) }
+    }
+}
+
+fn apply_named_attribute(
+    o: &mut Overlay, base: &BaseSets<'_, '_>, m: &LogMutation,
+    final_types: &HashMap<u32, String>, earlier: &mut MovedValues,
+) {
+    let e = m.entity_id;
+    let Some(attr) = m.attribute_name.as_deref().filter(|a| !a.is_empty()) else { return };
+    let Some(value) = m.new_value.as_ref() else { return };
+    let text = json_to_js_string(value);
+    let previous = o.attributes.get(&e).and_then(|entries| entries.iter().find(|(name, _)| name == attr));
+    let class = (o.positional.contains_key(&e) || previous.is_some()).then(|| base.attribute_class(o, e)).flatten();
+    if let Some((kind, schema)) = class {
+        let current = attr_index(&kind, attr, schema);
+        let displaced = o.positional.get_mut(&e).and_then(|slots| {
+            let at = slots.iter().position(|(slot, _)| Some(*slot) == current)?;
+            Some(slots.remove(at).1)
+        });
+        if o.positional.get(&e).is_some_and(Vec::is_empty) { o.positional.remove(&e); }
+        let target = final_types.get(&e).unwrap_or(&kind);
+        let key = (e, attr.to_owned());
+        let refused = attr_index(target, attr, schema)
+            .map(|index| Slot { class: target, index, to: WriteAs::own(schema) })
+            .filter(|slot| matches!(slot.named(attr, &text), Ok(None)));
+        if let Some(slot) = refused {
+            if let Some(value) = slot.prior_value(attr, displaced, previous.map(|(_, text)| text.as_str())) {
+                // Property guards need the retained value between log rows.
+                if current == Some(slot.index) {
+                    earlier.remove(&key);
+                    o.set_positional(e, slot.index, value);
+                } else {
+                    earlier.insert(key, (slot.index, value));
+                }
+            }
+        } else {
+            earlier.remove(&key);
+        }
+    }
+    o.set_attribute(e, attr, text);
+}
+
+fn apply_positional_attribute(
+    o: &mut Overlay, base: &BaseSets<'_, '_>, e: u32, index: usize, value: &Value,
+    final_types: &HashMap<u32, String>, earlier: &mut MovedValues,
+) {
+    let prior = o.positionals(e).iter().find(|(i, _)| *i == index);
+    let class = (prior.is_some() || o.attributes.contains_key(&e)).then(|| base.attribute_class(o, e)).flatten();
+    if let Some((kind, schema)) = class {
+        let target = final_types.get(&e).unwrap_or(&kind);
+        let slot = Slot { class: target, index, to: WriteAs::own(schema) };
+        let fallback = prior.and_then(|(_, old)| {
+            let name = *schema_names(&kind, schema).get(index)?;
+            if attr_index(target, name, schema) != Some(index) || !matches!(slot.positional(value, "$"), Ok(None)) {
+                return None;
+            }
+            slot.prior_text(name, old).map(|text| (name, text))
+        });
+        if let Some(names) = o.attributes.get_mut(&e) {
+            names.retain(|(name, text)| {
+                if attr_index(&kind, name, schema) != Some(index) { return true; }
+                earlier.remove(&(e, name.clone()));
+                attr_index(target, name, schema) == Some(index)
+                    && matches!(slot.named(name, text), Ok(Some(token)) if matches!(slot.positional(value, &token), Ok(None)))
+            });
+            if names.is_empty() { o.attributes.remove(&e); }
+        }
+        if let Some((name, text)) = fallback { o.set_attribute(e, name, text); }
+    }
+    o.set_positional(e, index, value.clone());
+}
+
+/// `applyMutationsBatch`.
+pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<Overlay, Unsupported> {
+    let (mut o, creation_ids) = prepare_overlay(log)?;
+    // A displaced positional value follows the name that displaced it. Its
+    // eligibility and destination depend on the class at save time (#15337).
+    let final_types: HashMap<_, _> = log.active_mutations()
+        .filter(|m| m.kind == MutationKind::UpdateEntityType)
+        .filter_map(|m| {
+            let name = m.entity_type.as_deref().or_else(|| m.new_value.as_ref()?.as_str())?;
+            (!name.is_empty()).then(|| (m.entity_id, name.trim().to_ascii_uppercase()))
+        }).collect();
+    let mut earlier = BTreeMap::new();
     for m in log.active_mutations() {
         let e = m.entity_id;
         if m.kind != MutationKind::CreateEntity && creation_ids.contains(&e) && !o.is_created(e) {
@@ -219,11 +348,7 @@ pub(crate) fn replay(
                 }
                 _ => {}
             },
-            MutationKind::UpdateAttribute => {
-                if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
-                    o.set_attribute(e, attr, json_to_js_string(value));
-                }
-            }
+            MutationKind::UpdateAttribute => apply_named_attribute(&mut o, base, m, &final_types, &mut earlier),
             MutationKind::CreatePropertySet => {
                 if let (Some(set), Some(Value::Array(members))) = (set, m.new_value.as_ref()) {
                     o.create_property_set(base, e, set, members).map_err(Unsupported)?;
@@ -237,7 +362,7 @@ pub(crate) fn replay(
                     continue;
                 }
                 if let Some(value) = m.new_value.as_ref() {
-                    o.set_positional(e, index as usize, value.clone());
+                    apply_positional_attribute(&mut o, base, e, index as usize, value, &final_types, &mut earlier);
                 }
             }
             MutationKind::UpdateEntityType => {
@@ -261,6 +386,13 @@ pub(crate) fn replay(
             MutationKind::DeleteEntity => o.delete_entity(e),
             // Refused before the loop.
             MutationKind::Unknown => {}
+        }
+    }
+    // Keep the refused edit for its warning. A real positional edit of
+    // the destination slot takes precedence over the recovered value.
+    for ((e, _), (index, value)) in earlier {
+        if !o.tombstones.contains(&e) && !o.positional.get(&e).is_some_and(|slots| slots.iter().any(|(i, _)| *i == index)) {
+            o.set_positional(e, index, value);
         }
     }
     Ok(o)

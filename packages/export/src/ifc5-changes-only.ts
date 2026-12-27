@@ -14,6 +14,7 @@ import { getEffectiveEntityIndex } from './effective-index.js';
 import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
 import { buildIfc5EntityMaps, type Ifc5EntityMaps } from './ifc5-entity-maps.js';
 import { generateUuid, stripNodePathPrefix } from './ifc5-export-helpers.js';
+import { ifcxSourceData } from './ifc5-ifcx-compose.js';
 import { ifc5ElementIds, ifc5ElementKinds, type Ifc5ElementRef } from './ifc5-left-out.js';
 import { buildIfc5TreeScope, TREE_RELATIONS, type Ifc5TreeScope } from './ifc5-tree-scope.js';
 import type { Ifc5ExportOptions, IfcxNodeOutput } from './ifc5-types.js';
@@ -35,11 +36,9 @@ export interface IfcxSourceTree {
 }
 
 /** The tree of an IFCX source as it is written, or `null` where there is none to read. */
-export function ifcxSourceTree({ schemaVersion, source }: IfcDataStore): IfcxSourceTree | null {
-  if (schemaVersion !== 'IFC5' || !source.byteLength) return null;
-  const { data } = JSON.parse(source.decodeUtf8(0, source.byteLength)) as {
-    data: Array<{ path: string; children?: Children | null; inherits?: Children | null; attributes?: Record<string, unknown> | null }>;
-  };
+export function ifcxSourceTree(store: IfcDataStore): IfcxSourceTree | null {
+  const data = ifcxSourceData(store);
+  if (!data) return null;
   const root = generateUuid(0);
   const paths = new Set<string>();
   const merged = new Map<string, Map<string, string | null>>();

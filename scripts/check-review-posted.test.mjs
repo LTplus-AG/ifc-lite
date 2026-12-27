@@ -1442,11 +1442,8 @@ test('issueCommentsLastPage: an empty issueComments surface still probes page 1'
  * makes this test able to fail on the wiring alone, with the page-bound
  * function itself untouched.
  *
- * `--timeout-seconds` is set short (5s) so the poll loop's deadline has always
- * expired by the time the one, real, 30s `POLL_SECONDS` sleep completes --
- * `POLL_SECONDS` is a module constant with no test hook, so this exercises a
- * genuine sleep rather than a mocked one, and the test runs exactly one poll
- * tick either way.
+ * The child's clock advances at the synchronous wait. One 30s request takes
+ * it past the 5s deadline even if the probe misses the marker.
  */
 function fakeGhForLivePoll(dir) {
   mkdirSync(dir, { recursive: true });
@@ -1500,10 +1497,24 @@ function fakeGhForLivePoll(dir) {
 function runLivePoll(dir) {
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}` };
   delete env.GITHUB_OUTPUT;
+  // Preload only in the gate process. Record sleeps alongside the fake gh
+  // calls so a missing wait or an early refetch cannot silently pass.
+  const clock = join(dir, 'clock.cjs');
+  writeFileSync(clock, String.raw`
+    const { appendFileSync } = require('node:fs');
+    const { join } = require('node:path');
+    let now = Date.now();
+    Date.now = () => now;
+    Atomics.wait = (_array, _index, _value, ms) => {
+      appendFileSync(join(__dirname, 'argv.log'), 'wait ' + ms + '\n');
+      now += ms;
+      return 'timed-out';
+    };
+  `);
   return spawnSync(
     process.execPath,
-    [GATE, '--pr', '1', '--sha', SHA, '--repo', SAME_REPO, '--timeout-seconds', '5', ...ENFORCING],
-    { encoding: 'utf8', env },
+    ['--require', clock, GATE, '--pr', '1', '--sha', SHA, '--repo', SAME_REPO, '--timeout-seconds', '5', ...ENFORCING],
+    { encoding: 'utf8', env, timeout: 60_000 },
   );
 }
 
@@ -1512,6 +1523,7 @@ test('LIVE POLL WIRING: the probe pages the issueComments-only bound, not the 3-
   const { log } = fakeGhForLivePoll(dir);
 
   const r = runLivePoll(dir);
+  assert.ifError(r.error);
   const out = `${r.stdout}${r.stderr}`;
   const calls = readFileSync(log, 'utf8').trim().split('\n');
 
@@ -1525,6 +1537,10 @@ test('LIVE POLL WIRING: the probe pages the issueComments-only bound, not the 3-
 
   // With the marker found on the (correctly bounded) probe, the loop refetches
   // and the verdict is a PASS.
+  const pageOne = (path) => `api repos/${SAME_REPO}/${path}?per_page=100&page=1 --method GET`;
+  const issuePage = pageOne('issues/1/comments');
+  const payload = [issuePage, pageOne('pulls/1/reviews'), pageOne('pulls/1/comments')];
+  assert.deepEqual(calls, [...payload, 'wait 30000', issuePage, ...payload]);
   assert.equal(r.status, 0, out);
   assert.match(out, /REVIEW_POSTED/, out);
 });

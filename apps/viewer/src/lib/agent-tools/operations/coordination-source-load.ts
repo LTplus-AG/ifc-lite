@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import { coordinationSources } from '@/services/coordination-hosts';
 import { coordinationModelAdder } from '@/services/coordination-loader';
 import { loadResolvedSourcePrefs, isPrefsConfigured } from '@/lib/sources/preferences';
@@ -27,7 +28,7 @@ export const coordinationSourceLoadOperations = [sourceCoordination<SourceLoad>(
   // grant only when this request actually reaches the serialized loader.
   return enqueueSourceLoad(() => c.commitAsync(async () => {
     if (host.get(i.provider) !== provider || JSON.stringify(loadResolvedSourcePrefs(provider.manifest)) !== JSON.stringify(prefs)) throw stale('Native source provider configuration changed before load admission.');
-    const loadedId = await addModel(new File([buffer], filename), { modelId, name: filename });
+    const loadedId = await addModel(downloadedModelFile(buffer, filename), { modelId, name: filename });
     if (loadedId !== modelId) throw internal('Native federation admission or loading did not complete.');
     const state = useViewerStore.getState(), model = state.models.get(modelId);
     if (!model || model.loadState === 'error' || (model.loadState && model.loadState !== 'complete')) throw internal(model?.loadError ?? 'Native model load did not complete.');

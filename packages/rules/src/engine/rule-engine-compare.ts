@@ -25,6 +25,15 @@ import { maybeYieldChunk, finalProgress, type RuleEngineProgress } from './rule-
  *  `IfcCalendarDate` reconstruction (deferred, plan §10). */
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 
+function parseIsoDate(value: string): number {
+  if (!ISO_DATE_RE.test(value)) return Number.NaN;
+  // Date.parse rolls e.g. February 30 into March. Check the written day
+  // before applying a time-zone offset, which can legitimately change it.
+  const day = Date.parse(value.slice(0, 10));
+  if (new Date(day).getUTCDate() !== Number(value.slice(8, 10))) return Number.NaN;
+  return value.length === 10 ? day : Date.parse(value);
+}
+
 export async function checkCompare(
   requirementId: string,
   requirement: CompareRequirement,
@@ -58,12 +67,12 @@ export async function checkCompare(
       const lv = String(left.values[0]);
       const rv = String(right.values[0]);
       actual = `${lv} ⟂ ${rv}`;
-      const lOk = ISO_DATE_RE.test(lv) && Number.isFinite(Date.parse(lv));
-      const rOk = ISO_DATE_RE.test(rv) && Number.isFinite(Date.parse(rv));
-      if (!lOk || !rOk) {
+      const leftTime = parseIsoDate(lv);
+      const rightTime = parseIsoDate(rv);
+      if (!Number.isFinite(leftTime) || !Number.isFinite(rightTime)) {
         reason = 'notDate';
       } else {
-        passed = numericOpMatches(requirement.op, Date.parse(lv), Date.parse(rv));
+        passed = numericOpMatches(requirement.op, leftTime, rightTime);
         reason = passed ? undefined : 'mismatch';
       }
     } else {

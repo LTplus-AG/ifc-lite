@@ -6,21 +6,8 @@ import { RelationshipType } from '@ifc-lite/data';
 import { extractTypePropertiesOnDemand, extractTypeQuantitiesOnDemand } from '@ifc-lite/parser';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { EntityRef, QuantityData, TypePropertiesData } from '../types.js';
-
-/**
- * A quantity as `bim` returns it. Its own `Unit` rides along when it declares
- * one, also one that cannot be read: without it, a sum would take the number
- * for one in the project's unit (#14775). Unitless rows keep their shape.
- */
-export function quantityData({ name, type, value, explicitUnit, explicitUnitSiScale, explicitUnitUnresolved }: QuantityData): QuantityData {
-  return {
-    name, type, value,
-    ...(explicitUnit !== undefined && { explicitUnit }),
-    ...(explicitUnitSiScale !== undefined && { explicitUnitSiScale }),
-    ...(explicitUnitUnresolved && { explicitUnitUnresolved }),
-  };
-}
+import type { EntityRef, TypePropertiesData } from '../types.js';
+import { createStoreQuantityMapper } from './quantity-unit-mapper.js';
 
 /**
  * `typeProperties(ref)` for the headless query adapter: the property sets and
@@ -57,17 +44,21 @@ export function createTypePropertiesReader(
       })),
     };
     if (typeQuantities) {
+      const mapQuantity = createStoreQuantityMapper(store, view ?? null);
       result.quantities = typeQuantities.quantities.map((qset) => ({
         name: qset.name,
-        quantities: qset.quantities.map(quantityData),
+        quantities: qset.quantities.map((q) => mapQuantity(q, ref.expressId, qset.name)),
       }));
     }
     return result;
   }
 
+  // @raw-entity-enumeration-ok multi-project stores cannot cache type quantities across occurrences of different projects
+  const isMultiProject = (store.entityIndex?.byType.get('IFCPROJECT')?.length ?? 0) > 1;
+
   return (ref) => {
     const view = liveView();
-    const typeId = view
+    const typeId = view || isMultiProject
       ? undefined
       : store.relationships?.getRelated(ref.expressId, RelationshipType.DefinesByType, 'inverse')[0];
     if (typeId !== undefined && byType.has(typeId)) return byType.get(typeId) ?? null;

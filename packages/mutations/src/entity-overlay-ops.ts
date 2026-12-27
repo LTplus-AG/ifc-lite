@@ -3,12 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Entity-level overlay lifecycle helpers for `MutablePropertyView`:
- * positional attribute overrides, IFC class retype validation/writes,
- * forgotten-entity stash/unstash on create→delete→restore, per-entity change
- * probes, and full overlay clearing.
+ * MutablePropertyView uses these helpers for positional edits, IFC retyping,
+ * change detection, restoring deleted creations, and clearing the overlay.
  */
 
+import { copyOrder } from './list-edit-order.js';
 import type { DetachedSets } from './detached-sets.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { readEntitySnapshot } from './entity-read-barrier.js';
@@ -18,7 +17,7 @@ import type { NewEntityMap } from './new-entity-map.js';
 import type { ShapelessEdit } from './overlay-revisions.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import {
-  generateMutationId, type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
+  attributeKey, generateMutationId, type AttributeMutation, type EntityTypeMutation, type IfcAttributeValue,
   type Mutation, type NewEntity, type PropertyMutation, type PropertyValue, type QuantityMutation,
 } from './types.js';
 
@@ -70,11 +69,13 @@ export function writePositionalAttributeOverlay(
   entityId: number,
   index: number,
   value: IfcAttributeValue,
-  skipHistory: boolean,
+  skipHistory: boolean, name?: string,
 ): Mutation {
   if (!Number.isInteger(index) || index < 0) {
     throw new Error(`setPositionalAttribute: index must be a non-negative integer, got ${index}`);
   }
+  const displaced = name === undefined ? undefined : ctx.attributeMutations.get(attributeKey(entityId, name));
+  if (name !== undefined && displaced) ctx.deleteAttributeMutation(entityId, attributeKey(entityId, name));
   const entityMap = ctx.positionalAttrMutations.get(entityId) ?? new Map();
   ctx.positionalAttrMutations.set(entityId, entityMap);
   const stored = snapshotAttributeValue(value);
@@ -88,15 +89,16 @@ export function writePositionalAttributeOverlay(
   const timestamp = Date.now();
   // Each caller gets its own snapshots so the returned mutation and the journal entry never alias.
   const record = (): Mutation => ({
-    id,
-    type: 'UPDATE_POSITIONAL_ATTRIBUTE',
-    timestamp,
-    modelId: ctx.modelId,
-    entityId,
-    attributeName: `@${index}`,
+    id, type: 'UPDATE_POSITIONAL_ATTRIBUTE', timestamp,
+    modelId: ctx.modelId, entityId, attributeName: `@${index}`,
     oldValue: snapshotAttributeValue(oldValue) as PropertyValue,
     newValue: snapshotAttributeValue(stored) as PropertyValue,
     ...(wasCleared ? { oldValueCleared: true as const } : {}),
+    ...copyOrder(displaced),
+    ...(name !== undefined && displaced ? { displacedAttribute: {
+      name, value: snapshotAttributeValue(displaced.value),
+      ...(displaced.oldValue !== undefined ? { oldValue: displaced.oldValue } : {}),
+    } } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());
   return record();
@@ -355,15 +357,14 @@ export function deleteEntityOverlay(ctx: EntityOverlayStateRefs, expressId: numb
   return true;
 }
 
-/** Read current attribute overrides for one entity. */
 export function readAttributeMutationsForEntity(
   ctx: Pick<EntityOverlayStateRefs, 'attributeKeysByEntity' | 'attributeMutations'>,
-  entityId: number,
-): Array<{ name: string; value: string }> {
-  const result: Array<{ name: string; value: string }> = [];
+  entityId: number, includeEarlier = false,
+) {
+  const result: Array<{ name: string; value: string; earlierLists?: (IfcAttributeValue[] | string | null)[] }> = [];
   for (const key of ctx.attributeKeysByEntity.get(entityId) ?? []) {
     const mutation = ctx.attributeMutations.get(key);
-    if (mutation) result.push({ name: mutation.attribute, value: mutation.value });
+    if (mutation) result.push({ name: mutation.attribute, value: mutation.value, ...(includeEarlier && copyOrder(mutation)) });
   }
   return result;
 }

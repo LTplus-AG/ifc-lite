@@ -20,6 +20,7 @@ import {
   verifyFramedBuffer,
   type OpfsManifest, type OpfsManifestEntry,
 } from './opfs-format.js';
+import { isOutOfMemory } from './out-of-memory.js';
 
 type EntryFile = { name: string; buffer: ArrayBuffer };
 
@@ -86,12 +87,9 @@ async function readFileBuffer(dir: FileSystemDirectoryHandle, name: string): Pro
       sah = await fh.createSyncAccessHandle();
       const size = sah.getSize();
       const buf = new ArrayBuffer(size);
-      if (size > 0) {
-        const read = sah.read(buf, { at: 0 });
-        if (read !== size) return null;
-      }
-      return buf;
-    } catch {
+      return size > 0 && sah.read(buf, { at: 0 }) !== size ? null : buf;
+    } catch (error) {
+      if (isOutOfMemory(error)) throw error; // the file is fine
       // swallow-ok: fall through to async File.arrayBuffer() if sync handle unavailable
     } finally {
       try { sah?.close(); } catch { /* swallow-ok: handle already closed */ }
@@ -100,7 +98,8 @@ async function readFileBuffer(dir: FileSystemDirectoryHandle, name: string): Pro
   try {
     const file = await fh.getFile();
     return await file.arrayBuffer();
-  } catch {
+  } catch (error) {
+    if (isOutOfMemory(error)) throw error;
     // swallow-ok: unreadable OPFS file treated as missing/corrupt
     return null;
   }

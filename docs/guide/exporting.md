@@ -381,6 +381,17 @@ entity, relationship, property, and quantity rows, including sets on created
 entities. Geometry rows still come from the supplied geometry result; use STEP
 or IFC5 export when geometry payload edits must be included.
 
+For large integer literals in `IfcNumericMeasure` properties, use `ValueString`
+for the exact digits and `ValueReal` for the nearest finite double. If the
+number overflows a double, `ValueReal` is null. Bounded properties also have a
+null `ValueReal`, even when a single bound looks like a number.
+
+When copying parsed properties into a `PropertyTableBuilder`, pass
+`structure: prop.structure` and `dataType: prop.dataType` to `add`. The table
+needs the structure to distinguish a single bound from a scalar with the same
+digits. If you call `groupPropertySetsByInstance` directly, pass the table's
+`valueReal` array after `unitId` to restore the bounded marker.
+
 ### Parquet Schema
 
 Column names are PascalCase (ara3d BIM Open Schema style); entity types are

@@ -71,14 +71,21 @@ function hasMutablePositionalValue(positional: ReadonlyMap<number, unknown> | nu
   return false;
 }
 
+// Before resolveEffectiveEntityRecord unwraps literal markers, distinguish a
+// cleared slot from stepString('$'). Parsed strings are already text (#14669).
+export function copyPositionalValue(value: unknown): unknown {
+  return typeof value === 'string' && value.trim() === '$' ? null : value;
+}
+
 /** Read one live entity as the next export will write it (#5249). */
 export function createStyleEntityReader(
   store: IfcDataStore,
   editor: StoreEditor,
   // Copy operations need authored reference strings and typed markers intact.
-  mode: 'authored' | 'exported' = 'authored',
+  mode: 'authored' | 'exported' | 'copy' = 'authored',
 ): (id: number) => StyleEntity | null {
-  const decodePositional = mode === 'exported' ? positionalMetadataValue : (value: unknown) => value;
+  const decodePositional = mode === 'exported' ? positionalMetadataValue
+    : mode === 'copy' ? copyPositionalValue : (value: unknown) => value;
   const view = editor.getMutationView();
   const version = store.schemaVersion === 'IFC2X3' ? 'IFC2X3'
     : store.schemaVersion === 'IFC4X3' || store.schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';

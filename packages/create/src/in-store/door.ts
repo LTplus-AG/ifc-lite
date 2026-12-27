@@ -26,6 +26,7 @@ import {
   emitRectangleProfile,
   emitRelContainedInSpatialStructure,
   ifcElementHeader,
+  stepText,
 } from './_emit-helpers.js';
 
 /**
@@ -147,6 +148,6 @@ export function doorAttributeTail(
   const userDefined = operationType === 'USERDEFINED'
     ? (isKnownEnum ? params.UserDefinedOperationType ?? null : requested)
     : null;
-  tail.push(`.${params.PredefinedType ?? 'NOTDEFINED'}.`, `.${operationType}.`, userDefined);
+  tail.push(`.${params.PredefinedType ?? 'NOTDEFINED'}.`, `.${operationType}.`, stepText(userDefined));
   return tail;
 }

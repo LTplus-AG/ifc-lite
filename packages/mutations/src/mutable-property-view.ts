@@ -84,7 +84,6 @@ export class MutablePropertyView extends MutableOverlayState {
       },
     });
   }
-
   /** Copy the effective overlay and its read configuration for inspection of this revision. */
   snapshotForInspection(): MutablePropertyView { return this.detachedReadView(this.copyOverlayState()); }
 
@@ -98,12 +97,8 @@ export class MutablePropertyView extends MutableOverlayState {
     snapshot.restoreOverlayState(state, this);
     return snapshot;
   }
-
   /** Stage synchronous overlay edits and publish them together (#4243). A `trial` has to end by throwing. */
-  runAtomic<T>(edit: (draft: MutablePropertyView) => T, purpose: DraftPurpose = 'edit'): T {
-    return runSparseAtomic(this, edit, false, purpose).result;
-  }
-
+  runAtomic<T>(edit: (draft: MutablePropertyView) => T, purpose: DraftPurpose = 'edit'): T { return runSparseAtomic(this, edit, false, purpose).result; }
   /** Prepare an overlay publication without changing live IFC state (#4243). For most callers it is a `trial`. */
   prepareAtomic<T>(edit: (draft: MutablePropertyView) => T, purpose: DraftPurpose = 'trial'): { result: T; validate(): void; commit(): void; rollback(): void } {
     const original = this.copyOverlayState(), restoresBefore = overlayRestoreCount(this);
@@ -168,9 +163,7 @@ export class MutablePropertyView extends MutableOverlayState {
   /** The element's sets, edits applied. With `options.asked`, only those whose name it accepts; the others need not be decoded. */ getForEntity(entityId: number, baseProvider?: (baseId: number) => PropertySet[], options?: { asked?: (setName: string) => boolean }): OverlayPropertySet[] { return readPropertiesForEntity(this.overlayContext(), entityId, baseProvider, false, options?.asked); }
   getPropertyValue(entityId: number, psetName: string, propName: string): PropertyValue | null { return readPropertyValue(this.overlayContext(), entityId, psetName, propName) ?? null; }
   /** Check an effective rename source, including empty sets and null-valued members. */
-  propertyPathStatus(entityId: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property' {
-    return resolvePropertyPath(this.overlayContext(), entityId, path).status;
-  }
+  propertyPathStatus(entityId: number, path: PropertyPath): 'present' | 'missing-property-set' | 'missing-property' { return resolvePropertyPath(this.overlayContext(), entityId, path).status; }
   /** Rename sets or rename/move members on all selected owners as one undo operation. */
   renameProperty(entityIds: Iterable<number>, from: PropertyPath, to: PropertyPath): void { renamePropertyOnOwners(this, entityIds, from, to, draft => draft.overlayContext()); }
   private readonly replaying: Replaying = { id: null, revision: () => this.getMutationRevision(), hasPropertyBase: () => this.hasPropertyBase() };
@@ -274,9 +267,7 @@ export class MutablePropertyView extends MutableOverlayState {
   *readNewEntityKinds(type?: string): IterableIterator<{ expressId: number; type: string }> {
     for (const row of type === undefined ? this.newEntities.peekValues() : this.newEntities.peekOfType(type)) yield { expressId: row.expressId, type: row.type };
   }
-  getCreatedExpressIdBounds(): { lowest: number; highest: number } {
-    return computeCreatedExpressIdBounds(this.newEntities, this.forgottenCreatedEntities);
-  }
+  getCreatedExpressIdBounds(): { lowest: number; highest: number } { return computeCreatedExpressIdBounds(this.newEntities, this.forgottenCreatedEntities); }
   hasNewEntity(id: number): boolean { return this.newEntities.has(id); }
   getNewEntityCount(): number { return this.newEntities.size; }
   getNewEntityCreationOrder(id: number): number | null { if (!this.newEntities.has(id)) return null; const order = this.newEntities.positionOf(id); return Number.isFinite(order) ? order : null; }
@@ -313,9 +304,7 @@ export class MutablePropertyView extends MutableOverlayState {
   getMutations(since = 0): Mutation[] { return liveJournal(this.mutationHistory.slice(since), this.detachedSets); }
   getMutationCount(): number { return this.mutationHistory.length; }
   getMutationsForEntity(entityId: number): Mutation[] { return liveJournal(historyForEntity(this.mutationHistory, entityId), this.detachedSets); }
-  getPropertyMutation(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined {
-    return readPropertyMutation(this.propertyMutations, entityId, psetName, propName);
-  }
+  getPropertyMutation(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined { return readPropertyMutation(this.propertyMutations, entityId, psetName, propName); }
   hasChanges(entityId?: number): boolean {
     return entityId === undefined ? this.hasPendingChanges() : hasEntityOverlayChanges({ ...this.overlayContext(), detachedSets: this.effectiveDetaches(entityId) }, entityId);
   }

@@ -601,3 +601,15 @@ fn a_circular_profile_ending_vertical_has_a_unit_vertical_tangent() {
     let mid = alignment.evaluate(10.0 * std::f64::consts::FRAC_1_SQRT_2).tangent;
     assert!((mid - Vector3::new(1.0, 0.0, 1.0).normalize()).norm() < 1e-9, "{mid:?}");
 }
+
+// #15022: the short interior edge is above the polyline admission threshold.
+// Keep both corners, even though their stations are less than 1e-9 apart.
+#[test]
+fn distinct_polyline_knots_survive_station_breaks() {
+    let curve = AlignmentCurve::from_points(&[
+        (0., 0., 0.), (1., 0., 0.), (1., 5e-10, 0.), (2., 5e-10, 0.),
+    ]).unwrap();
+    assert_eq!(curve.station_breaks(), [0., 1., 1.0000000005, 2.0000000005]);
+    let middle = curve.evaluate(1.00000000025);
+    assert!((middle.tangent.y - 1.).abs() < 1e-12);
+}

@@ -1,0 +1,222 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Shared bounded-curve station admission and `IfcCurveMeasureSelect`
+//! (`IfcLengthMeasure` / `IfcParameterValue`) resolution for alignment and
+//! linear-placement consumers (#15022).
+//!
+//! IFC 4.3.2.0 (ISO 16739-1:2024):
+//! - `IfcBoundedCurve` (§8.9.3.10), `IfcCompositeCurve` (§8.9.3.20),
+//!   `IfcGradientCurve` (§8.9.3.34), and `IfcPolyline` (§8.9.3.51) have finite
+//!   domains `[0, L]` with identifiable start and end points. Neither
+//!   `IfcPointByDistanceExpression` (§8.9.3.48) nor
+//!   `IfcSectionedSolidHorizontal` (§8.8.3.35) defines clamping or
+//!   extrapolation past `[0, L]`.
+//! - `IfcCurveMeasureSelect` (§8.9.2.5) permits `IfcLengthMeasure` or
+//!   `IfcParameterValue`: `IfcCircle` (§8.9.3.18) is parameterised by plane
+//!   angle (`u * angle_scale * Radius`), `IfcLine` (§8.9.3.37) by
+//!   `u * Dir.Magnitude`, and curves without a uniform parameter-to-length
+//!   mapping (`IfcPolyline` §8.9.3.51, `IfcCurveSegment` §8.9.3.28 Informal
+//!   Proposition 1) are refused rather than silently misread as lengths.
+
+use super::{AlignmentCurve, AlignmentFrame};
+use crate::math::tol;
+use crate::{Error, Result};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+
+pub(crate) use super::authored_length::{authored_curve_length, authored_sampled_lengths};
+
+/// Relative endpoint slack (`1e-9 * length`) at the upper end of a
+/// bounded curve so IEEE-754 summation drift, `ArcLengthMap` quadrature
+/// inversion, and 10-digit STEP decimal serialization of an authored endpoint
+/// station are admitted without admitting genuinely out-of-range stations.
+pub(super) const ENDPOINT_REL_TOL: f64 = 1e-9;
+
+/// Exact analytic lengths retained alongside a chord-tessellated
+/// [`AlignmentCurve`] so curved endpoints stay admitted without opening a wide
+/// tolerance on polylines (#15022).
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct AuthoredLengths {
+    /// Horizontal (XY) domain length when the base curve is planar horizontal.
+    pub(crate) horizontal: Option<f64>,
+    /// 3D arc length of a sampled directrix (planar or non-planar).
+    pub(crate) arc_3d: Option<f64>,
+}
+
+pub(crate) fn range_error() -> Error {
+    Error::geometry("Distance must be within the geometric horizontal length")
+}
+
+/// Admit a station/distance against a bounded curve whose authored domain has
+/// length `domain_length` and whose internal evaluator spans `eval_length`.
+///
+/// Stations before `0.0` or past `max(domain_length, eval_length) + tol` (or
+/// non-finite) are refused with an error. Admitted stations within `[0, upper + tol]`
+/// are clamped to `eval_length` so chord-shortened tessellations of curved
+/// alignments evaluate at their exact endpoint without extrapolating.
+pub(crate) fn admit_station(station: f64, domain_length: f64, eval_length: f64) -> Result<f64> {
+    if !station.is_finite()
+        || !domain_length.is_finite()
+        || domain_length < 0.0
+        || !eval_length.is_finite()
+        || eval_length < 0.0
+    {
+        return Err(range_error());
+    }
+    let upper = domain_length.max(eval_length);
+    let tol = ENDPOINT_REL_TOL * upper;
+    if station < 0.0 || station > upper + tol {
+        return Err(range_error());
+    }
+    Ok(station.clamp(0.0, eval_length))
+}
+
+/// Bounded consumers need the authored domain as well as the sampled frame.
+/// Keep the extrapolating AlignmentCurve independent of station admission.
+pub(crate) struct StationCurve {
+    pub(crate) curve: AlignmentCurve,
+    pub(super) authored: AuthoredLengths,
+}
+
+impl From<AlignmentCurve> for StationCurve {
+    fn from(curve: AlignmentCurve) -> Self {
+        Self { curve, authored: AuthoredLengths::default() }
+    }
+}
+
+impl StationCurve {
+    pub(crate) fn parse(
+        directrix: &DecodedEntity,
+        decoder: &mut EntityDecoder,
+    ) -> Result<Option<Self>> {
+        AlignmentCurve::parse_with_policy(directrix, decoder, false)
+    }
+
+    pub(crate) fn station_breaks(&self) -> Vec<f64> {
+        self.curve.breaks_until(self.domain_length())
+    }
+
+    /// Upper bound of the curve's valid horizontal station domain: the exact
+    /// authored horizontal length for chord-tessellated planar curves when
+    /// larger than `horizontal_length()`, otherwise `horizontal_length()`.
+    pub(crate) fn domain_length(&self) -> f64 {
+        self.authored
+            .horizontal
+            .unwrap_or(0.0)
+            .max(self.curve.horizontal_length())
+    }
+
+    /// Exact authored 3D arc length when a sampled directrix was chord-tessellated.
+    pub(crate) fn authored_3d_length(&self) -> Option<f64> {
+        self.authored.arc_3d
+    }
+
+    /// Evaluate the alignment frame after verifying `station` lies within the
+    /// curve's bounded horizontal domain `[0, domain_length]`.
+    pub(crate) fn evaluate_checked(&self, station: f64) -> Result<AlignmentFrame> {
+        let end = self.domain_length();
+        let admitted = admit_station(station, end, end)?;
+        // Chords can finish just before the authored endpoint. Only XY uses
+        // the chord limit. A gradient's elevation uses the full base station.
+        let xy = admitted.min(self.curve.horizontal_length());
+        let height_at = if self.curve.gradient.is_some() { admitted } else { xy };
+        Ok(self.curve.frame_at(xy, height_at))
+    }
+}
+
+/// Resolve `IfcPointByDistanceExpression.DistanceAlong` (`IfcCurveMeasureSelect`)
+/// into a finite distance in the file's length unit, shared between
+/// `IfcLinearPlacement` and `IfcSectionedSolidHorizontal`.
+pub(crate) fn resolve_distance_along(
+    attr: Option<&AttributeValue>,
+    basis: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Result<f64> {
+    let value = attr.ok_or_else(|| {
+        Error::geometry("IfcPointByDistanceExpression.DistanceAlong is required".to_string())
+    })?;
+    let raw = value
+        .as_float()
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| {
+            Error::geometry("IfcPointByDistanceExpression.DistanceAlong is required".to_string())
+        })?;
+    match value.as_typed() {
+        Some((name, _)) if name.eq_ignore_ascii_case("IFCPARAMETERVALUE") => {
+            parameter_distance(raw, basis, decoder)
+        }
+        Some((name, _))
+            if name.eq_ignore_ascii_case("IFCLENGTHMEASURE")
+                || name.eq_ignore_ascii_case("IFCNONNEGATIVELENGTHMEASURE") =>
+        {
+            Ok(raw)
+        }
+        Some((name, _)) => Err(Error::geometry(format!(
+            "Unsupported IfcPointByDistanceExpression.DistanceAlong measure {name}"
+        ))),
+        None => Ok(raw),
+    }
+}
+
+fn parameter_distance(
+    distance_along: f64,
+    basis: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> Result<f64> {
+    let converted = match basis.ifc_type {
+        // The parameter of a circle is a plane angle in the file's
+        // PLANEANGLEUNIT (IFC 4.3.2.0 §8.9.3.18, PROC-AL-15), with domain
+        // 0 <= u <= 2*pi.
+        IfcType::IfcCircle => {
+            let radius = basis
+                .real_at(slot::IfcCircle::RADIUS)
+                .filter(|r| r.is_finite() && *r > 0.0)
+                .ok_or_else(|| Error::geometry("IfcCircle missing positive Radius".to_string()))?;
+            let mut radians = distance_along * decoder.plane_angle_to_radians();
+            // An 8-digit DEGREE factor (e.g. 0.017453293) maps 360 deg ~1.7e-7
+            // rad past TAU; snap overshoots within SURFACE_ANGLE_LIMIT_EPS so
+            // the inclusive 0 <= u <= 2*pi bound holds without loosening
+            // distance bounds elsewhere.
+            if radians > std::f64::consts::TAU
+                && radians <= std::f64::consts::TAU + tol::SURFACE_ANGLE_LIMIT_EPS
+            {
+                radians = std::f64::consts::TAU;
+            }
+            if !radians.is_finite() || !(0.0..=std::f64::consts::TAU).contains(&radians) {
+                return Err(Error::geometry(
+                    "IfcCircle IfcParameterValue must be within [0, 2*pi]".to_string(),
+                ));
+            }
+            radians * radius
+        }
+        // The parameter of a line is scaled by Dir.Magnitude (IFC 4.3.2.0 §8.9.3.37).
+        IfcType::IfcLine => {
+            let vector = decoder.decode_by_id(
+                basis
+                    .ref_at(slot::IfcLine::DIR)
+                    .ok_or_else(|| Error::geometry("IfcLine missing Dir".to_string()))?,
+            )?;
+            // `Dir`'s target type is not checked, so `.index()` keeps it tolerated.
+            let magnitude = vector
+                .real_at(slot::IfcVector::MAGNITUDE.index())
+                .filter(|m| m.is_finite() && *m > 0.0)
+                .ok_or_else(|| {
+                    Error::geometry("IfcVector missing positive Magnitude".to_string())
+                })?;
+            distance_along * magnitude
+        }
+        _ => {
+            return Err(Error::geometry(format!(
+                "IfcParameterValue station on {:?} is unsupported",
+                basis.ifc_type
+            )))
+        }
+    };
+    if !converted.is_finite() {
+        return Err(Error::geometry(
+            "IfcParameterValue station overflowed to a non-finite distance".to_string(),
+        ));
+    }
+    Ok(converted)
+}

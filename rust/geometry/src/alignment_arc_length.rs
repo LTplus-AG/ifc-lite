@@ -5,13 +5,16 @@
 //! One cumulative 3D arc-length mapping for all consumers of an alignment
 //! whose public station is measured along the sloping directrix.
 
-use crate::alignment::AlignmentCurve;
+use crate::alignment::{station::StationCurve, AlignmentCurve};
 
 /// Cumulative 3D distance sampled at profile boundaries and at most 1 m
 /// apart. Inversion maps file-supplied 3D distance to horizontal station.
 pub(crate) struct ArcLengthMap {
     stations: Vec<f64>,
     lengths: Vec<f64>,
+    /// Exact authored 3D arc length when the underlying alignment was
+    /// chord-tessellated (`>= lengths.last()`), used to admit endpoint stations.
+    domain_length: f64,
     /// The intervals near a vertical station, in sample order (see [`Warp`]).
     warps: Vec<Warp>,
 }
@@ -62,12 +65,13 @@ impl Warp {
 }
 
 impl ArcLengthMap {
-    pub(crate) fn new(alignment: &AlignmentCurve) -> Self {
-        let breaks = alignment.station_breaks();
+    pub(crate) fn new(bounded: &StationCurve) -> Self {
+        let alignment = &bounded.curve;
+        let breaks = bounded.station_breaks();
         let mut stations = vec![0.0];
         let mut lengths = vec![0.0];
         let mut warps = Vec::new();
-        let step = (alignment.horizontal_length() / 100_000.0).max(1.0);
+        let step = (bounded.domain_length() / 100_000.0).max(1.0);
         let speed = |s: f64| {
             let z = alignment.evaluate(s).tangent.z;
             1.0 / (1.0 - z * z).sqrt().max(1e-12)
@@ -101,7 +105,22 @@ impl ArcLengthMap {
                 lengths.push(lengths.last().copied().unwrap_or(0.0) + delta);
             }
         }
-        Self { stations, lengths, warps }
+        let eval_len = lengths.last().copied().unwrap_or(0.0);
+        // station_breaks includes the authored horizontal endpoint. Only a
+        // sampled 3D curve can still have a longer authored spatial domain.
+        let domain_length = bounded.authored_3d_length().unwrap_or(eval_len).max(eval_len);
+        Self { stations, lengths, domain_length, warps }
+    }
+
+    pub(crate) fn total_length(&self) -> f64 {
+        self.lengths.last().copied().unwrap_or(0.0)
+    }
+
+    pub(crate) fn horizontal_station_checked(&self, distance: f64) -> crate::Result<f64> {
+        let eval_len = self.total_length();
+        let admitted =
+            crate::alignment::station::admit_station(distance, self.domain_length, eval_len)?;
+        Ok(self.horizontal_station(admitted))
     }
 
     pub(crate) fn horizontal_station(&self, distance: f64) -> f64 {

@@ -3,20 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Property/attribute mutation bridge (plan §4.3, §7.5).
- *
- * Mirrors the viewer's local property + attribute edits into the collab CRDT
- * and replays remote peers' edits back into the local model:
- *
- *   local edit ─▶ mutationSlice ─▶ mirror* () ─▶ session.transact(setPropertyValue)
- *                                                       │  (y-websocket)
- *   peer's Y.Doc update ─▶ observeDeep (txn.local=false) ─▶ apply to MutablePropertyView
- *
- * Slot-qualified GUID paths match `seedFromStep` (#4444); inbound paths select the model.
- * (not the slice's undo-tracked actions) so remote edits don't pollute the
- * local undo stack and can't echo back to the doc. The collab runtime is
- * injected (the module the caller already lazy-loaded) so this file pulls no
- * collab code eagerly.
+ * Mirror local edits into the room and apply remote Yjs changes directly to
+ * the slot's mutation view. Skipping undo-tracked actions prevents echoes
+ * and keeps remote changes out of local undo history. The caller injects
+ * the lazy-loaded collab runtime. Paths match seedFromStep (#4444).
  */
 
 import { CARRY_KEY } from './placement-carry';

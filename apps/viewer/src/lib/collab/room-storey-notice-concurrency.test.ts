@@ -492,6 +492,41 @@ test('#14789 848/61: one overflow covers the pending set, but not subsequent edi
   }
 });
 
+for (const delivery of ['direct', 'folded']) {
+  test(`#14789 authorless overflow cannot silence a later conflict (${delivery})`, () => {
+    for (const fields of [{}, { t: {} }, { t: { invalid: 1, '42': -1 } }, { t: { '42': 0 } }]) {
+      const a = editor(), relay = editor({ maxNotes: 1 }), c = editor();
+      const malformed = createCollabDoc();
+      try {
+        a.move(LOWER, UPPER);
+        c.move(LOWER, TOP);
+        const key = 'ifclite::storeyMoveNotices';
+        const note = a.doc.getMap<unknown>(key).get(`${WALL}\n${a.doc.clientID}`);
+        assert.ok(note && typeof note === 'object' && 'c' in note && typeof note.c === 'number');
+        const bucket = { ...fields, children: [WALL], w: { [a.doc.clientID]: note.c } };
+        malformed.getMap(key).set(`\0overflow\n${malformed.clientID}`, { s: 1, n: 1, b: [bucket] });
+        if (delivery === 'direct') {
+          a.receive({ doc: malformed });
+        } else {
+          relay.receive(a);
+          relay.receive({ doc: malformed });
+          // An unrelated trim with the same w gives the folded bucket a real author.
+          relay.move(LOWER, FOURTH, ['/m0/fill1', '/m0/fill2']);
+          a.receive(relay);
+        }
+        assert.deepEqual(a.events, []);
+        a.receive(c);
+        assert.deepEqual(a.notices, [[WALL]], JSON.stringify(fields));
+      } finally {
+        a.dispose();
+        relay.dispose();
+        c.dispose();
+        malformed.destroy();
+      }
+    }
+  });
+}
+
 const oracleRuns = Math.max(1, Number(process.env.STOREY_NOTICE_RANDOM_RUNS ?? 250));
 const oracleOptions = oracleRuns > 250 ? { timeout: 360_000 } : {};
 test('#14789 random moves, syncs, offline phases, and reopens match full-history reference oracle', oracleOptions, t => {

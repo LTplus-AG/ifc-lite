@@ -242,7 +242,7 @@ function buildDataInput(
     name: set.name,
     properties: set.properties.map((property) => ({
       name: property.name,
-      value: scaledPropertyValue(property.value, property.dataType, units),
+      value: scaledPropertyValue(property.value, property.dataType, units, property, store),
     })),
   }));
 

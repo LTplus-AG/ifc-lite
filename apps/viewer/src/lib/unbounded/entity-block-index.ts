@@ -16,6 +16,9 @@
  */
 
 import { mergeNeighbours, MERGE_STEPS } from './entity-block-merge.js';
+import {
+  BLOCKS_PER_LOOKUP_GROUP, buildBlockLookupTree, searchLookupTreeByStart, type BlockLookupTree,
+} from './entity-block-tree.js';
 
 export interface EntityBlockSpan {
   start: number;
@@ -40,7 +43,6 @@ export interface SerializedEntityBlocks {
 }
 
 const TWO32 = 4294967296;
-const BLOCKS_PER_LOOKUP_GROUP = 8;
 /** Each join frees at least half of what came since the last one, so an index with room left does with fewer. */
 const MAX_TIGHT_MERGES = 24;
 
@@ -54,7 +56,7 @@ export class EntityBlockIndex {
   private byteLens: Uint32Array;
   private prefixMaxIds: Uint32Array = new Uint32Array(0);
   private disjoint = true;
-  private lookupTree?: { groupCount: number; maxIds: Uint32Array };
+  private lookupTree?: BlockLookupTree;
   private mergeStep = 0;
   private merges = 0;
   private tightMerges = 0;
@@ -219,8 +221,12 @@ export class EntityBlockIndex {
     return right;
   }
 
+  private rowStart(row: number): number {
+    return this.startLo[row]! + this.startHi[row]! * TWO32;
+  }
+
   private span(row: number): EntityBlockSpan {
-    return { start: this.startLo[row]! + this.startHi[row]! * TWO32, byteLength: this.byteLens[row]! };
+    return { start: this.rowStart(row), byteLength: this.byteLens[row]! };
   }
 
   /** Return all 64-bit byte spans that can contain `expressId` (typically 1 span). */
@@ -228,26 +234,46 @@ export class EntityBlockIndex {
     return [...this.findSpansForSortedIds(Uint32Array.of(expressId), probes)];
   }
 
-  /** Group maxima let a broad range coexist with many unrelated narrow ranges
-   * without making each lookup walk back through the whole prefix. Build only
-   * for overlapping inputs and keep the persisted format unchanged. */
-  private buildLookupTree() {
-    let groupCount = 1;
-    while (groupCount * BLOCKS_PER_LOOKUP_GROUP < this.len) groupCount *= 2;
-    const maxIds = new Uint32Array(groupCount * 2);
-    for (let i = 0; i < this.len; i++) {
-      const leaf = groupCount + Math.floor(i / BLOCKS_PER_LOOKUP_GROUP);
-      maxIds[leaf] = Math.max(maxIds[leaf]!, this.maxIds[i]!);
-    }
-    for (let i = groupCount - 1; i >= 1; i--) {
-      maxIds[i] = Math.max(maxIds[2 * i]!, maxIds[2 * i + 1]!);
-    }
-    return { groupCount, maxIds };
+  private buildLookupTree(): BlockLookupTree {
+    return buildBlockLookupTree(this.len, this.maxIds, row => this.rowStart(row));
   }
 
   /** Visit each candidate block once for a sorted batch of IDs. */
   *findSpansForSortedIds(sortedIds: Uint32Array, probes?: { remaining: number }): Iterable<EntityBlockSpan> {
     for (const row of this.rowsFor(sortedIds, probes)) yield this.span(row);
+  }
+
+  /** Visit each candidate block once for a sorted batch of IDs, charging `probes` on overlapping lookups. */
+  *findBlocksForSortedIds(sortedIds: Uint32Array, probes?: { remaining: number }): Iterable<EntityBlock> {
+    for (const row of this.rowsFor(sortedIds, probes)) {
+      yield { ...this.span(row), minId: this.minIds[row]!, maxId: this.maxIds[row]! };
+    }
+  }
+
+  /** Lazily yield candidate blocks in ascending or descending file offset order, pruning against live `getSortedIds()`. */
+  *findBlocksByStart(
+    getSortedIds: () => Uint32Array,
+    direction: 'asc' | 'desc',
+    probes?: { remaining: number },
+  ): Iterable<EntityBlock> {
+    const initialIds = getSortedIds();
+    if (!initialIds.length || !this.len) return;
+    if (this.disjoint) {
+      const matched: EntityBlock[] = [];
+      for (const row of this.rowsFor(initialIds, probes)) {
+        matched.push({ ...this.span(row), minId: this.minIds[row]!, maxId: this.maxIds[row]! });
+      }
+      matched.sort((a, b) => (direction === 'asc' ? a.start - b.start : b.start - a.start));
+      yield* matched;
+      return;
+    }
+    const tree = this.lookupTree ??= this.buildLookupTree();
+    for (const row of searchLookupTreeByStart(
+      tree, this.len, this.minIds, this.maxIds, this.prefixMaxIds,
+      r => this.rowStart(r), getSortedIds, direction, probes,
+    )) {
+      yield { ...this.span(row), minId: this.minIds[row]!, maxId: this.maxIds[row]! };
+    }
   }
 
   /** Every block that can hold one of the ids, once, in the order of the file. Nothing when it takes more than `probes` to tell. */
@@ -284,11 +310,6 @@ export class EntityBlockIndex {
     const charge = () => {
       if (probes && --probes.remaining < 0) throw new RangeError('IFC block lookup budget exceeded');
     };
-    // A single overlap makes the whole index non-disjoint. When each prefix
-    // walk fits in one group's worth of blocks, use the original candidate
-    // windows, without charging for tree traversal or unrelated neighbours.
-    // Plan before yielding so a broad window can switch the entire batch to
-    // the tree. The first ID reaching a block is the only one we need to test.
     const ends = new Int32Array(sortedIds.length);
     let narrow = true;
     for (let j = 0; j < sortedIds.length; j++) {
@@ -306,9 +327,7 @@ export class EntityBlockIndex {
         const id = sortedIds[j]!;
         for (let i = ends[j]!; i > previous && this.prefixMaxIds[i]! >= id; i--) {
           charge();
-          if (this.maxIds[i]! >= id) {
-            yield i;
-          }
+          if (this.maxIds[i]! >= id) yield i;
         }
         previous = ends[j]!;
       }
@@ -332,20 +351,15 @@ export class EntityBlockIndex {
       if (lower === sortedIds.length || sortedIds[lower]! > maxIds[node]!) continue;
       if (count > BLOCKS_PER_LOOKUP_GROUP) {
         const half = count / 2;
-        // Process higher min IDs first. Pending depth is bounded by the tree height.
         pending.push({ node: node * 2, first, count: half, start: lower });
         pending.push({ node: node * 2 + 1, first: first + half, count: half, start: lower });
         continue;
       }
       for (let i = Math.min(this.len, first + count) - 1; i >= first; i--) {
-        // The leaf visit already paid for up to eight range checks. Only
-        // probe blocks inside a requested prefix window, including misses.
         const hit = lowerBound(this.minIds[i]!, lower, sortedIds.length);
         if (hit === sortedIds.length || sortedIds[hit]! > this.prefixMaxIds[i]!) continue;
         charge();
-        if (sortedIds[hit]! <= this.maxIds[i]!) {
-          yield i;
-        }
+        if (sortedIds[hit]! <= this.maxIds[i]!) yield i;
       }
     }
   }

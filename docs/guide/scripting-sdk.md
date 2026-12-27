@@ -30,6 +30,46 @@ axis-aligned world bounds in IFC Z-up metres. The reference identifies the
 owning model and local EXPRESS ID. The method returns `null` when no
 bounds are available.
 
+`bim.model.units(modelId?)` returns the project's `length`, `area`, and `volume`
+units (`{ symbol, siScale }` or `{ unresolved: true }` when the file's
+declaration cannot be read or multiple projects in one file disagree),
+defaulting to the active model and returning `null` when no matching model is
+loaded. Per-quantity `IfcPhysicalSimpleQuantity.Unit` overrides, IFCX stated
+units, and owning-project units in multi-project files travel on each entry
+returned by `bim.query.quantities(entity)` / `bim.quantities(ref)` as
+`explicitUnit`, `explicitUnitSiScale`, and `explicitUnitUnresolved`.
+`bim.export.csv(entities, { columns, targetUnits, quantityColumns, filename })`
+requires an options object with a `columns` array of strings. Use `columns: []`
+for planned quantity columns alone. The sandbox throws an error if you omit
+the options or supply invalid columns.
+The method accepts optional host-side `targetUnits` (`length`, `area`, `volume`) and
+`quantityColumns` (`nameIncludes`, `maxColumns`, `includeOpeningDimensions`) so
+quantity columns (and door/window `OverallWidth`/`OverallHeight` fallbacks) are
+planned and converted on the host over all exported entities, readable zeros
+stay `0`, colliding unit symbols with different scales get disambiguated
+headers (for example `GrossWeight (ton, 907.18474 kg)`), and unreadable,
+mixed-unit, or `maxColumns`-truncated columns are reported without changing
+existing `bim.export.csv()` callers. In the host SDK you can pass an
+`onWarnings` callback to receive those warnings; inside the script sandbox,
+callbacks cannot cross the sandbox boundary so CSV warnings are emitted
+automatically to the script log (`warn`) and to the host's `onExportWarnings`
+callback:
+
+```ts
+const units = bim.model.units();
+if (!units || units.length.unresolved === true || units.area.unresolved === true || units.volume.unresolved === true) {
+  console.warn('Cannot export converted CSV: one or more project units could not be read.');
+} else {
+  const walls = bim.query().byType('IfcWall').toArray().map((e) => e.ref);
+  bim.export.csv(walls, {
+    columns: ['Name', 'Type', 'GlobalId'],
+    targetUnits: { length: units.length, area: units.area, volume: units.volume },
+    quantityColumns: { includeOpeningDimensions: true },
+    onWarnings: (warnings) => warnings.forEach((w) => console.warn(w)),
+  });
+}
+```
+
 On top of the namespaces, `BimContext` exposes direct helpers for the hot paths, so you rarely reach into internals: `bim.query()`, `bim.entity(ref)`, `bim.properties(ref)`, `bim.quantities(ref)`, `bim.materials(ref)`, `bim.classifications(ref)`, `bim.storeys()`, `bim.contains(ref)`, `bim.containedIn(ref)`, `bim.storey(ref)`, `bim.path(ref)`, and more.
 
 ```js

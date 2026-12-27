@@ -1214,6 +1214,19 @@ Both used to copy, freeze and measure every stored row and then trim the excess 
 
 Lesson: once #9855 holds the store's panel work behind the window, the after-load jobs most likely no longer start before interactive on a reopen. This was not traced on this build. Size a change of start order from a trace of the current main, not from a trace taken before the change it builds on landed. Uncapped floors on Pop (8-25%) cannot decide a 5-10% effect; time such changes capped.
 
+## Reopening a downloaded model (#15259)
+
+Keep the modification date unknown when a download becomes a File. Using
+the time of the download discarded the stored model on every repeat open.
+Verify the full source before displaying a stored model. The viewer load
+harness measured load completion only. Browser worker-pool and first-frame
+timings remain unverified.
+
+A matching sample alone can miss a same-length edit, and a later load can
+cancel background correction. The streamed index only has samples. Give
+each undated File its own folder so another tab can scan a fresh download
+while the original remains open.
+
 ## Cache-hit chunk decode on the workers (#9925) and lazy relationship maps (#9932, closed)
 
 **Rejected: decoding a cache hit's geometry chunks on the cache workers (#9925) makes the Holter snapshot reopen ~60 ms slower, not faster.**
@@ -7706,6 +7719,12 @@ Quantities are compared as read, not through `getEffectiveChanges()`, which leav
 
 **Lesson:** ask what a derived copy is read for before making it cheaper to build. The other callers of `materializeEffectiveIfcStore` (compare, checks) do read properties and keep it.
 
+## LCA shares after an edit (#15259)
+
+**Measured win on loaded models, CPU time of `collectShares`, no browser run.** The LCA panel read the materials and quantities of every element again when it was opened and after every edit. The shares of the file are now kept per model, weakly. While `editsCanReachMaterials` is false, only the edited elements are read again; any other edit reads its own model in full, and the other models of a federation keep theirs. An edit that can reach materials, and the first opening, cost what they did. So does a bulk edit: checking and reading a large part of the elements next to the file costs more than one full read, so above a limit (`fewEdited`) the old read is used.
+
+**Lesson:** a check that was proven for one reader does not hold for the next. This check compares quantities as shown, where a missing volume and a volume set to zero look the same; `extractMaterialVolumes` tells them apart. Reading the edited elements again closes that gap for any reader, without a longer list of conditions. What is kept is read without edits, or a pending one would outlive its undo. Measure a short path with every element edited as well: the first version lost there.
+
 ## Opt-in alignment section worker (#6603)
 
 The retained WASM axis handle and dedicated evaluator worker are opened only by
@@ -7990,6 +8009,24 @@ no proven main-byte reduction is claimed here. Accept this measured cost
 explicitly, retain the current build policy and automatic lowering, and require
 a new measurement and maintainer decision for any later increase. Source-matched
 performance acceptance and transfer-size acceptance remain separate decisions.
+
+## Saving an edited STEP file (#15259)
+
+In paired Node runs on Schependomlaan and advanced_model, yielding between
+batches sharply reduced the longest event-loop pause. Median elapsed time
+for the first save also fell in each case. Most of the work still runs on
+the same thread, so the main gain is responsiveness. Under load, IFC2X3
+record indexing still caused the longest pause in the batch rename.
+These timings predate the replay of empty property set deletions and the
+fix that captures the quantity refresh setting. We did not repeat the
+timings after those changes or measure browser download time.
+
+A rename can give an untouched building and storey separate placements.
+The edit list alone cannot tell the writer which source records it can copy.
+Keep the synchronous and asynchronous writers on the same record passes,
+give the event loop a turn between batches, and keep the snapshot and ID
+allocation local to each save. Measure the longest pause alongside total
+elapsed time to see whether batching helps.
 
 ## Section-clipped IFC export (#7711)
 
@@ -9422,6 +9459,12 @@ The exporters opt into the native finish join when they read IFC bytes.
 Paired worker-pool probes of AC20-FZK-Haus preserved the ordered mesh payload
 fingerprint and showed no measurable change in default-load time. Resolving
 finish data at export keeps that work out of the ordinary native load.
+
+## Filter option lists after an edit (#15259)
+
+Every edit made the search filter read all elements again for its name and value lists. One scan now counts how many elements give each name and value, and an edit is counted off and on for its own element (`filter-schema-counts.ts`). Counts are the size of the lists; keeping every element's reads was as fast and held many times the memory. Edits that other elements can show, full lists and equal-sorting names go to the scan. So does a view with a reader of its own, and an on-demand map changed in place starts new counts: its keys and targets are hashed at every opening.
+
+**Rejected:** reading unedited elements from the file instead of through the edit view. Once the records are kept (#15357) both cost the same. **Also rejected:** one shared pass for names and values, for a small gain.
 
 ## One boolean cut per group of identical voided hosts (#11865)
 

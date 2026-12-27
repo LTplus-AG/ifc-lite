@@ -22,6 +22,7 @@
  */
 
 import type { TranslationKey } from '@/i18n';
+import { stepString } from '@ifc-lite/data';
 import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
 import { frameArgs, stepRecordFrame } from '@ifc-lite/export';
 import type { IfcAttributeValue } from '@ifc-lite/mutations';
@@ -64,6 +65,13 @@ export function extractRawStepTokens(
   return tokens.length === 1 && tokens[0] === '' ? [] : tokens;
 }
 
+function quoteStepString(value: string): string {
+  // Backslash must double before the quote does — same order as
+  // `escapeStepString` in @ifc-lite/export — or a value containing both
+  // (e.g. `C:\O'Brien`) mis-escapes.
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
+}
+
 /**
  * Serialize an overlay attribute value to the canonical STEP token
  * form. Mirrors `serializeStepValue` in `@ifc-lite/export` for the
@@ -89,10 +97,10 @@ export function serializeStepToken(value: IfcAttributeValue): string {
     if (trimmed === '$' || trimmed === '*') return trimmed;
     if (/^#\d+$/.test(trimmed)) return trimmed;
     if (/^\.[A-Z0-9_]+\.$/i.test(trimmed)) return trimmed.toUpperCase();
-    // Backslash must double before the quote does — same order as
-    // `escapeStepString` in @ifc-lite/export — or a value containing both
-    // (e.g. `C:\O'Brien`) mis-escapes.
-    return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
+    return quoteStepString(value);
+  }
+  if (typeof value === 'object' && !Array.isArray(value) && 'literal' in value && typeof value.literal === 'string') {
+    return quoteStepString(value.literal);
   }
   if (Array.isArray(value)) {
     return `(${value.map(serializeStepToken).join(',')})`;
@@ -161,7 +169,8 @@ export function parseRawStepInput(input: string): { value: IfcAttributeValue } |
   // (1 -> 2 -> 4 per open-and-Enter round) and read an on-disk
   // `\X2\00FC\X0\` back as literal escape text instead of `ü`.
   if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
-    return { value: decodeStepStringLiteral(trimmed.slice(1, -1)) };
+    const decoded = decodeStepStringLiteral(trimmed.slice(1, -1));
+    return { value: serializeStepToken(decoded).startsWith("'") ? decoded : stepString(decoded) };
   }
 
   // Lists / typed values: refuse for now. The pen icon is hidden for

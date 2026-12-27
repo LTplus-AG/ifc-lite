@@ -99,11 +99,23 @@ export function getEffectiveAxisScales(
   const mus = mapUnitScale > 0 ? mapUnitScale : 1;
   const spec = specAxisScales(conversion, mus, lus);
   const scaleUnset = !(conversion.scale != null && Math.abs(conversion.scale - 1) > 1e-9);
-  const factorBridgesUnits = AXES.some(
-    (a) => conversion[FACTOR_KEY[a]] !== undefined && offUnity(spec[a]) <= NEAR_UNITY,
-  );
+  const factorBridgesUnits = hasUnitBridgingFactor(conversion, spec);
   if (!scaleUnset || Math.abs(mus - lus) <= 1e-9 || factorBridgesUnits) return spec;
   return { x: conversion.factorX ?? 1, y: conversion.factorY ?? 1, z: conversion.factorZ ?? 1 };
+}
+
+const hasUnitBridgingFactor = (conversion: ScaleFields, spec: AxisScales): boolean =>
+  AXES.some((a) => conversion[FACTOR_KEY[a]] !== undefined && offUnity(spec[a]) <= NEAR_UNITY);
+
+/** Whether any authored axis factor already bridges `lengthUnitScale` to `mapUnitScale` when Scale is unset. */
+export function factorsBridgeUnits(
+  conversion: ScaleFields,
+  mapUnitScale: number,
+  lengthUnitScale: number,
+): boolean {
+  const lus = lengthUnitScale > 0 ? lengthUnitScale : 1;
+  const mus = mapUnitScale > 0 ? mapUnitScale : 1;
+  return hasUnitBridgingFactor(conversion, specAxisScales({ ...conversion, scale: undefined }, mus, lus));
 }
 
 export interface ScaleUnitMismatch {

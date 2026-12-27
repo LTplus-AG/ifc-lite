@@ -342,3 +342,103 @@ it('direct store writes do not write METRE onto siteLocation or geographic CRS',
     assert.equal(pending()?.projectedCRS?.mapUnit, undefined);
   });
 });
+
+it('#14602 completion does not add Scale when ePSet_MapConversion factors already bridge the units', async () => {
+  const bridging = await parse(model({
+    schema: 'IFC4X3_ADD2', unit: 'mm',
+    georef: ePsets(
+      { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 400, XAxisAbscissa: Math.cos(Math.PI / 6), XAxisOrdinate: 0.5, FactorX: 0.001, FactorY: 0.001, FactorZ: 0.001 },
+      { Name: 'EPSG:2056', MapUnit: 'METRE' },
+    ),
+  }));
+  await withModels({ m: bridging }, async () => {
+    near(viewerPosition(bridging), HERE, 'before edit');
+    edit('projectedCRS', { verticalDatum: 'EPSG:5728' });
+    assert.equal(pending()?.mapConversion?.scale, undefined, 'factors already bridge mm to m');
+    assert.equal(pending()?.mapConversion?.factorX, 0.001);
+    assert.equal(pending()?.mapConversion?.factorY, 0.001);
+    assert.equal(pending()?.mapConversion?.factorZ, 0.001);
+    near(viewerPosition(bridging, pending()), HERE, 'viewer stays at 1x');
+    const text = await exportText('m', bridging);
+    assert.equal(rawMapConversionScale(text), '$');
+    near(ifcDefinitionPosition(text), HERE, 'by the IFC definition');
+    near(viewerPosition(await parse(text)), HERE, 'reopened');
+  });
+
+  const gridOnly = await parse(model({
+    schema: 'IFC4X3_ADD2', unit: 'mm',
+    georef: ePsets(
+      { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 400, XAxisAbscissa: Math.cos(Math.PI / 6), XAxisOrdinate: 0.5, FactorX: 0.9996, FactorY: 0.9996, FactorZ: 1 },
+      { Name: 'EPSG:2056', MapUnit: 'METRE' },
+    ),
+  }));
+  await withModels({ m: gridOnly }, async () => {
+    const expected = viewerPosition(gridOnly);
+    edit('projectedCRS', { verticalDatum: 'EPSG:5728' });
+    assert.equal(pending()?.mapConversion?.scale, 0.001, 'non-bridging grid factors still need the unit Scale');
+    near(viewerPosition(gridOnly, pending()), expected, 'viewer keeps grid factors');
+    const text = await exportText('m', gridOnly);
+    assert.equal(rawMapConversionScale(text), '0.001');
+    near(ifcDefinitionPosition(text), expected, 'by the IFC definition');
+    near(viewerPosition(await parse(text)), expected, 'reopened');
+  });
+});
+
+it('#14602 a datum edit on ePSet_MapConversion keeps file-authored Scale unchanged across a later hand MapUnit edit', async () => {
+  const authored = model({
+    schema: 'IFC4', unit: 'mm',
+    georef: ePsets(
+      { Eastings: 2600000000, Northings: 1200000000, OrthogonalHeight: 400000, Scale: 1 },
+      { Name: 'EPSG:21781' },
+    ),
+  });
+  const storeA = await parse(authored);
+  await withModels({ m: storeA }, async () => {
+    edit('projectedCRS', { verticalDatum: 'EPSG:5728' });
+    assert.equal(pending()?.mapConversion?.scale, 1);
+    assert.ok(!pending()?.implicitMapConversion?.includes('scale'), 'file-carried Scale is not viewer-computed');
+    edit('projectedCRS', { mapUnit: 'US SURVEY FOOT' });
+    assert.equal(pending()?.mapConversion?.scale, 1, 'datum edit then hand MapUnit keeps file-authored Scale');
+    useViewerStore.getState().undo('m');
+    useViewerStore.getState().undo('m');
+    assert.equal(pending(), undefined, 'undoing both steps clears pending edits');
+  });
+
+  const storeB = await parse(authored);
+  await withModels({ m: storeB }, async () => {
+    edit('projectedCRS', { mapUnit: 'US SURVEY FOOT' });
+    assert.equal(pending()?.mapConversion?.scale, 1, 'hand MapUnit first also keeps file-authored Scale');
+  });
+
+  const computed = await parse(model({
+    schema: 'IFC4', unit: 'mm',
+    georef: ePsets(
+      { Eastings: 2600000, Northings: 1200000, OrthogonalHeight: 400 },
+      { Name: 'EPSG:2056', MapUnit: 'METRE' },
+    ),
+  }));
+  await withModels({ m: computed }, async () => {
+    edit('projectedCRS', { verticalDatum: 'EPSG:5728' });
+    assert.equal(pending()?.mapConversion?.scale, 0.001);
+    assert.ok(pending()?.implicitMapConversion?.includes('scale'), 'computed bridge Scale is viewer-filled');
+    edit('projectedCRS', { mapUnit: 'US SURVEY FOOT' });
+    assert.ok(Math.abs((pending()?.mapConversion?.scale ?? 0) - 0.001 / FOOT_US) < 1e-12, 'viewer-computed bridge still follows hand MapUnit');
+  });
+});
+
+it('#14602 picking a FOOT CRS from metre project/map with Scale 0.3048 writes the spec-exact Scale 1', async () => {
+  const FOOT = { code: '2992', name: 'NAD83 / Oregon Lambert (ft)', area: '', unit: 'ft' };
+  const store = await parse(model({ unit: 'm', georef: native('m', '0.3048') }));
+  const expected = placed(2600000, 1200000, 400, 30, undefined, 0.3048);
+  await withModels({ m: store }, async () => {
+    near(viewerPosition(store), expected, 'before the pick');
+    pick(store, FOOT);
+    assert.equal(pending()?.projectedCRS?.mapUnit, 'FOOT');
+    assert.equal(pending()?.mapConversion?.scale, 1, 'spec-exact Scale for 0.3048 * (1 / 0.3048)');
+    // Written IFC4 Scale=1 preserves the exact spec size (0.3048x); viewer-side Scale=1 on mismatched
+    // units intentionally stays under the #595 Revit heuristic (same precedent as merged-georef-normalize.ts).
+    const text = await exportText('m', store);
+    assert.equal(rawMapConversionScale(text), '1.');
+    near(ifcDefinitionPosition(text), expected, 'by the IFC definition');
+  });
+});

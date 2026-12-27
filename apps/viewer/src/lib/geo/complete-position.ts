@@ -13,6 +13,7 @@ import {
   type GeoreferenceInfo, type IfcDataStore, type MapConversion, type ProjectedCRS,
 } from '@ifc-lite/parser';
 import { getIfcLengthUnitScale } from './effective-georef';
+import { factorsBridgeUnits } from './geo-scale';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
 import type { ViewerState } from '@/store';
 
@@ -54,7 +55,7 @@ export function positionCompletion(
   return missing.map((k) => ({ field: k, value: finite(projected?.[k]) ? projected[k] : 0 }));
 }
 
-export type GeorefCompletion = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number };
+export type GeorefCompletion = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number; fromFile?: true };
 
 // An ePSet with no MapUnit uses project units. State a name for units the STEP writer can reproduce.
 const PROJECT_UNITS = ['METRE', ...Object.keys(SI_PREFIX_MULTIPLIERS).map(prefix => prefix + 'METRE'), 'FOOT', 'US SURVEY FOOT'];
@@ -111,7 +112,9 @@ export function georefCompletion(
     const unit = crs.mapUnit ?? added.find(({ field }) => field === 'mapUnit')?.value;
     const fileMapMetres = file?.projectedCRS?.mapUnitResolved === false ? undefined : file?.projectedCRS?.mapUnitScale;
     const mapMetres = unit !== undefined ? inferMapUnitScaleFromLabel(String(unit)) : fileMapMetres;
-    const bridges = creates && pending?.mapConversion?.scale === undefined && mapMetres !== undefined && mapMetres > 0 && Math.abs(mapMetres - metres) > 1e-9 * Math.max(mapMetres, metres);
+    const bridges = creates && pending?.mapConversion?.scale === undefined && mapMetres !== undefined && mapMetres > 0
+      && Math.abs(mapMetres - metres) > 1e-9 * Math.max(mapMetres, metres)
+      && !factorsBridgeUnits(pending?.mapConversion ?? {}, mapMetres, metres);
     return [...added, ...position, ...(bridges ? [{ entity: 'mapConversion', field: 'scale', value: metres / mapMetres } as const] : [])];
   }
   // A MapUnit label nobody can read leaves the offsets in the project unit, so that is the unit to state.
@@ -120,15 +123,23 @@ export function georefCompletion(
   const scale = file.mapConversion?.scale;
   const fileMapMetres = file.projectedCRS?.mapUnitResolved === false ? undefined : file.projectedCRS?.mapUnitScale;
   const mapMetres = crs.mapUnit !== undefined ? inferMapUnitScaleFromLabel(crs.mapUnit) : fileMapMetres;
+  const factors = {
+    factorX: pending?.mapConversion?.factorX ?? file.mapConversion?.factorX,
+    factorY: pending?.mapConversion?.factorY ?? file.mapConversion?.factorY,
+    factorZ: pending?.mapConversion?.factorZ ?? file.mapConversion?.factorZ,
+  };
   const bridge = scale === undefined && pending?.mapConversion?.scale === undefined
-    && mapMetres !== undefined && mapMetres > 0 && Math.abs(mapMetres - metres) > 1e-9 * Math.max(mapMetres, metres);
+    && mapMetres !== undefined && mapMetres > 0 && Math.abs(mapMetres - metres) > 1e-9 * Math.max(mapMetres, metres)
+    && !factorsBridgeUnits(factors, mapMetres, metres);
   return [
     ...carried(source),
     ...(bridge ? [{ entity: 'mapConversion', field: 'scale', value: metres / mapMetres } as const] : []),
     ...position,
     ...CONVERSION_FIELDS.flatMap((field): GeorefCompletion[] => {
       const value = file.mapConversion?.[field];
-      return pending?.mapConversion?.[field] === undefined && value !== undefined ? [{ entity: 'mapConversion', field, value }] : [];
+      return pending?.mapConversion?.[field] === undefined && value !== undefined
+        ? [{ entity: 'mapConversion', field, value, fromFile: true }]
+        : [];
     }),
   ];
 }

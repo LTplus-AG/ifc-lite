@@ -255,7 +255,7 @@ it('#14848 says that the georeferencing is unknown, and offers no edit, when the
   assert.ok(button('Add Georeferencing'), 'a model known to have none can take one');
 });
 
-it('"Add coordinates" on a CRS-only millimetre model bridges millimetres to the metre map unit', async () => {
+it('#14602 "Add coordinates" on a CRS-only millimetre model bridges millimetres to the metre map unit', async () => {
   markMapWebglUnsupported('probe_no_context');
   const data = await parse(model({ unit: 'mm', georef: "#69=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#70=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,#69);" }));
   useViewerStore.setState({ ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: data }), editEnabled: true, georefMutations: new Map() });

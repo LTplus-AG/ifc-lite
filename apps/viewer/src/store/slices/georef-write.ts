@@ -34,7 +34,7 @@ export function prepareGeorefWrite(
     for (const item of items) {
       const explicit = item.entity === 'mapConversion'
         && readMapConversionOrigin(before, item.field as MapConversionField) === 'explicit';
-      write({ ...item, oldValue: prior(item), origin: explicit ? 'explicit' : 'implicit' });
+      write({ ...item, oldValue: prior(item), origin: item.fromFile ? 'preserve' : (explicit ? 'explicit' : 'implicit') });
     }
   }
   // Convert first. Otherwise a carried position could replace the newly converted values.

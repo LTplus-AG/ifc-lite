@@ -152,6 +152,8 @@ pub(super) fn aabb_engulfs<T: Scalar>(
 /// Whether `cut` kept enough of the `tri_before` triangles the host had: a
 /// non-empty result with at least `tri_before / CSG_TRIANGLE_RETENTION_DIVISOR`
 /// (and [`MIN_VALID_TRIANGLES`]) triangles. Anything smaller is a kernel blowup.
+/// `tri_before` leaves out what `refine_dense_host` added: a cut merges those
+/// triangles again, so a right cut can have far fewer of them (#15126).
 #[inline]
 pub(super) fn cut_retains_triangles(tri_before: usize, cut: &Mesh) -> bool {
     let min_tris = (tri_before / CSG_TRIANGLE_RETENTION_DIVISOR).max(MIN_VALID_TRIANGLES);
@@ -172,7 +174,9 @@ pub(super) fn cut_retains_triangles(tri_before: usize, cut: &Mesh) -> bool {
 /// cannot over-cut). This catches an approximate union reconstruction — a bridged
 /// depth band, a residual projection inflation — before it is committed and consumed
 /// as if it were an exact cut, so the cluster instead defers to the exact path.
-pub(super) fn accept_cut(result: &mut Mesh, cut: Mesh, max_removed: f64) -> bool {
+///
+/// `tri_before` is the host's count for [`cut_retains_triangles`].
+pub(super) fn accept_cut(result: &mut Mesh, cut: Mesh, tri_before: usize, max_removed: f64) -> bool {
     // Removed volume = host solid before − after. A cut that removed MORE than the
     // caller's upper bound is an over-cut → reject (defer). Both readings are summed
     // about the host's one reference point (#4632). The kernel turns the host outward
@@ -181,7 +185,7 @@ pub(super) fn accept_cut(result: &mut Mesh, cut: Mesh, max_removed: f64) -> bool
     // host of mixed winding can lose so much that the rest reads negative.
     let reference = volume_reference(result);
     let removed = signed_volume_about(result, &reference).abs() - signed_volume_about(&cut, &reference);
-    if cut_retains_triangles(result.triangle_count(), &cut) && removed <= max_removed {
+    if cut_retains_triangles(tri_before, &cut) && removed <= max_removed {
         *result = cut;
         true
     } else {

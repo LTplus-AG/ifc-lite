@@ -11,17 +11,21 @@
  * that only sits around the success return would still leak on those.
  */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { closeSync, constants, openSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GeometryProcessor, type GeometryResult, type MeshData } from '@ifc-lite/geometry';
+import { EMPTY_SOURCE_BYTES } from '@ifc-lite/parser';
 import type { Clash } from '@ifc-lite/clash';
 import type { ToolContext } from '../context.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER } from '../context.js';
 import { fullScope } from '../auth/scope.js';
 import { loadIfcModel } from '../loader.js';
 import { clashTools, displayClash } from './clash.js';
+import { withIfcBytes } from './export-source.js';
 
 const SAMPLE = `ISO-10303-21;
 HEADER;
@@ -68,13 +72,26 @@ function ctx(): ToolContext {
 /** Every test gets its own registry + freshly-loaded model, so meshModel's
  *  module-level WeakMap cache (keyed by the LoadedModel instance) never
  *  serves a stale mesh across `it()`s. */
-async function loadedModel(): Promise<{ context: ToolContext; id: string }> {
+async function loadedModel(input = 'memory') {
   const id = `clash-dispose-${modelId++}`;
-  const path = join(tmp, `${id}.ifc`);
+  const dir = await mkdtemp(join(tmp, 'source-'));
+  const path = join(dir, `${id}.ifc`);
   await writeFile(path, SAMPLE, 'utf-8');
   const context = ctx();
-  context.registry.add(await loadIfcModel(path, { modelId: id }));
-  return { context, id };
+  const linked = input === 'link' || input === 'retargeted link';
+  const entry = linked ? join(tmp, id + '-link.ifc') : path;
+  if (linked) await symlink(path, entry);
+  const loaded = await loadIfcModel(entry, { modelId: id, allowedPaths: [tmp] });
+  if (input === 'retargeted link') {
+    await unlink(entry);
+    await writeFile(entry + '.other', 'unrelated contents');
+    await symlink(entry + '.other', entry);
+  }
+  // Custom registries can supply a model without the loader's WeakMap entry.
+  const model = input === 'custom' ? { ...loaded } : loaded;
+  if (input !== 'memory') model.store.source = EMPTY_SOURCE_BYTES;
+  context.registry.add(model);
+  return { context, id, model, path, dir };
 }
 
 function clashCheck(context: ToolContext, id: string) {
@@ -126,17 +143,72 @@ describe('displayClash distance provenance', () => {
   });
 });
 
+// The file checks on load (#11534) also apply when the store has no resident bytes.
+describe.each(['export', 'clash'] as const)('%s model file re-read', (operation) => {
+  const swaps = ['symlink', 'FIFO', 'directory', 'different regular file', 'parent directory'];
+  it.for([
+    ...swaps.map(replacement => ({ input: 'disk', replacement })),
+    ...swaps.map(replacement => ({ input: 'link', replacement })),
+    { input: 'custom', replacement: 'symlink' },
+  ])(
+    'refuses a replacement $replacement before consuming bytes ($input)',
+    async ({ input, replacement }, { skip }) => {
+      if (replacement === 'FIFO' && process.platform === 'win32') skip('mkfifo requires POSIX');
+      const { context, id, model, path, dir } = await loadedModel(input);
+      if (replacement === 'parent directory') {
+        await rename(dir, dir + '.original');
+        await mkdir(dir);
+      } else {
+        await rename(path, path + '.original');
+      }
+      let release: NodeJS.Timeout | undefined;
+      if (replacement === 'symlink') {
+        await symlink(path + '.original', path);
+      } else if (replacement === 'FIFO') {
+        execFileSync('mkfifo', [path]);
+        // A regression must fail the test without stranding a blocking reader.
+        release = setTimeout(() => closeSync(openSync(path, constants.O_RDWR | constants.O_NONBLOCK)), 1000);
+      } else if (replacement === 'directory') {
+        await mkdir(path);
+      } else {
+        await writeFile(path, 'unrelated contents');
+      }
+      try {
+        const init = vi.spyOn(GeometryProcessor.prototype, 'init').mockRejectedValue(new Error('unexpected meshing'));
+        const consume = vi.fn(async () => undefined);
+        const read = operation === 'export' ? withIfcBytes(model, consume) : clashCheck(context, id);
+        await expect(read).rejects.toMatchObject({
+          code: 'PERMISSION_DENIED',
+          message: 'Cannot re-read the model. Its source is unavailable, has changed, or is not a regular file.',
+        });
+        expect(consume).not.toHaveBeenCalled();
+        expect(init).not.toHaveBeenCalled();
+      } finally {
+        clearTimeout(release);
+      }
+    },
+  );
+});
+
+const sources = ['memory', 'disk', 'link', 'retargeted link', 'custom'];
+
+it.each(sources)('exports the original bytes from %s', async (input) => {
+  const { model } = await loadedModel(input);
+  expect(await withIfcBytes(model, async bytes => new TextDecoder().decode(bytes))).toBe(SAMPLE);
+});
+
 describe('meshModel WASM disposal (#1959 P1 leak)', () => {
-  it('disposes the GeometryProcessor handle on the success path', async () => {
+  it.each(sources)('meshes the original bytes from %s and disposes the GeometryProcessor', async (source) => {
     vi.spyOn(GeometryProcessor.prototype, 'init').mockResolvedValue(undefined);
-    vi.spyOn(GeometryProcessor.prototype, 'process').mockResolvedValue({
+    const mesh = vi.spyOn(GeometryProcessor.prototype, 'process').mockResolvedValue({
       meshes: [oneTriangle],
     } as unknown as GeometryResult);
     const disposeSpy = vi.spyOn(GeometryProcessor.prototype, 'dispose').mockReturnValue(undefined);
 
-    const { context, id } = await loadedModel();
+    const { context, id } = await loadedModel(source);
     const result = await clashCheck(context, id);
 
+    expect(new TextDecoder().decode(mesh.mock.calls[0][0])).toBe(SAMPLE);
     expect(result.isError).toBeFalsy();
     expect(disposeSpy).toHaveBeenCalledTimes(1);
   });

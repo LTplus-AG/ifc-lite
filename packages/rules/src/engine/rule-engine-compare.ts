@@ -14,7 +14,8 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { CheckKind, EntityResult, FailureReasonCode } from '@ifc-lite/ids';
 import { numericOpMatches } from '../filter/filter-ops.js';
 import type { FilteredElement } from '../filter/filter-evaluate.js';
-import { readSubjectWhole } from '../filter/read-subject.js';
+import { readSubjectWholeWithCache } from '../filter/read-subject.js';
+import type { RunCache } from './run-cache.js';
 import type { CompareRequirement } from '../rule-set/rule-set.js';
 import { OP_LABEL, type ValidationOpts } from './rule-engine-requirements.js';
 import { baseRow, describeSubject } from './rule-engine-sets.js';
@@ -33,6 +34,7 @@ export async function checkCompare(
   ruleIndex: number,
   signal: AbortSignal | undefined,
   onProgress: ((p: RuleEngineProgress) => void) | undefined,
+  runCache?: RunCache,
 ): Promise<{ entityResults: EntityResult[] }> {
   const expected = `${describeSubject(requirement.left)} ${OP_LABEL[requirement.op]} ${describeSubject(requirement.right)}`;
   const facetType: CheckKind = 'compare';
@@ -43,8 +45,8 @@ export async function checkCompare(
     const store = storesById.get(el.modelId);
     if (!store) { await maybeYieldChunk(i + 1, applicable.length, ruleIndex, signal, onProgress); continue; }
     const ctx = { store, expressId: el.expressId };
-    const left = readSubjectWhole(requirement.left, ctx);
-    const right = readSubjectWhole(requirement.right, ctx);
+    const left = readSubjectWholeWithCache(requirement.left, ctx, runCache, el.ifcType);
+    const right = readSubjectWholeWithCache(requirement.right, ctx, runCache, el.ifcType);
     let passed = false;
     let reason: FailureReasonCode | undefined;
     let actual: string;

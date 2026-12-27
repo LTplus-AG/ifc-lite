@@ -117,8 +117,9 @@ export interface ModelMetadata {
   coordinate_info: CoordinateInfo;
   /**
    * Length unit scale to convert model length values to metres (e.g. `0.001`
-   * for millimetres). Absent on older servers — treat as `1` — unless
-   * `length_unit_refused` is set, in which case there is no usable scale.
+   * for millimetres). Absent on older servers or when `length_unit_refused` is
+   * set — in both cases there is no usable scale and exports treat the length
+   * unit as unknown rather than assuming `1`.
    */
   length_unit_scale?: number;
   /** Express id of the unit whose length factor is unusable (zero, negative or

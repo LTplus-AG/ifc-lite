@@ -24,6 +24,7 @@ const FILE_FETCH = `
 const BOOT = `
   import { parentPort, workerData } from 'node:worker_threads';
   ${FILE_FETCH}
+  globalThis.self = globalThis;
   globalThis.postMessage = (message, transfer) => parentPort.postMessage(message, transfer);
   const early = [];
   const queue = (data) => early.push(data);
@@ -35,8 +36,8 @@ const BOOT = `
   early.forEach(receive);`;
 
 /**
- * Replaces the global `Worker` with one that runs the real clash worker, WASM kernel included, on a
- * Node thread, until the returned function restores it. `onRequest` sees each request before it is sent.
+ * Replaces the global `Worker` with one that runs the real worker script it is given (clash, CSV export),
+ * WASM included, on a Node thread, until the returned function restores it. `onRequest` sees each request before it is sent.
  */
 export function installClashWorker(onRequest: (type: ClashWorkerRequest['type']) => void): () => void {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'Worker');

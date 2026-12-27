@@ -26,7 +26,7 @@ export interface PropertyOverlayContext {
   deletedPsets: Set<string>;
   newPsets: Map<number, Map<string, OverlayPropertySet>>;
   resolveBaseEntityId: (entityId: number) => number;
-  getBasePropertiesForEntity: (entityId: number) => PropertySet[];
+  getBasePropertiesForEntity: (entityId: number, asked?: (setName: string) => boolean) => PropertySet[];
   hasPropertyBase: () => boolean;
   refuseParameterValues: (entityId: number, name: string, action: string) => void; refusePredefinedSet: (entityId: number, psetName: string, action: string, propName?: string, preferOrdinary?: boolean) => void;
   setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation, target: readonly [string, string]) => void;
@@ -55,13 +55,13 @@ export function readPropertiesForEntity(
   ctx: PropertyOverlayContext,
   entityId: number,
   baseProvider?: (baseId: number) => PropertySet[],
-  includeEmpty = false,
+  includeEmpty = false, asked?: (setName: string) => boolean,
 ): OverlayPropertySet[] {
   const result: OverlayPropertySet[] = [];
   const seenPsets = new Set<string>();
   const basePsets = baseProvider
     ? attached(ctx.detachedSets, entityId, 'property', baseProvider(ctx.resolveBaseEntityId(entityId)), () => ctx.listedInFile(entityId))
-    : ctx.getBasePropertiesForEntity(entityId);
+    : ctx.getBasePropertiesForEntity(entityId, asked);
 
   const hiddenBySet = new Map<string, RenameHiddenIds | undefined>();
   const hiddenForSet = (name: string) => hiddenBySet.has(name) ? hiddenBySet.get(name)
@@ -99,7 +99,7 @@ export function readPropertiesForEntity(
     }
   }
 
-  return result;
+  return asked ? result.filter(set => asked(set.name)) : result;
 }
 
 function setHiddenIds(ctx: PropertyOverlayContext, entityId: number, setName: string, excludeProp?: string) {

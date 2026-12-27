@@ -12,7 +12,8 @@
  * that has no catalogue; its English is shown as it is.
  */
 
-import { resolve, resolveEnglish } from '@/i18n/registry';
+import { getLocale, resolve, resolveEnglish } from '@/i18n/registry';
+import { formatLocaleNumber } from '@/i18n/intlFormat';
 import type { TranslationKey } from '@/i18n';
 import type { TranslationParameter } from '@/i18n/types';
 
@@ -60,11 +61,25 @@ export class RefusalError extends Error {
 export const refused = ({ reason, message }: Refusal): Refused => ({ ok: false, reason, ...(message && { message }) });
 export const failedEdit = ({ reason, message }: Refusal): FailedEdit => ({ error: reason, ...(message && { message }) });
 
+const PARENTHETICAL_DETAIL_KEYS = new Set<string>([
+  'workflowRefusal.bcf.outcomeUnknown.createTopic',
+  'workflowRefusal.bcf.outcomeUnknown.createComment',
+]);
+
 /** A message in the language `t` speaks. Call it where the text is shown, and keep the message, not the result. */
 export function messageText({ labelKey, params }: RefusalMessage, t: Translate = resolve): string {
   if (!params) return t(labelKey);
-  return t(labelKey, Object.fromEntries(Object.entries(params).map(([name, value]) =>
-    [name, typeof value === 'object' ? (t === resolveEnglish ? value.reason : shownRefusal(value, t)) : value])));
+  const resolved: Record<string, TranslationParameter> = {};
+  for (const [name, value] of Object.entries(params)) {
+    resolved[name] = typeof value === 'object' ? (t === resolveEnglish ? value.reason : shownRefusal(value, t)) : value;
+  }
+  if (PARENTHETICAL_DETAIL_KEYS.has(labelKey) && typeof resolved.detail === 'string') {
+    resolved.detail = resolved.detail.replace(/\.$/, '');
+  }
+  if (typeof resolved.count === 'number' && resolved.countDisplay === undefined) {
+    resolved.countDisplay = formatLocaleNumber(t === resolveEnglish ? 'en' : getLocale(), resolved.count);
+  }
+  return t(labelKey, resolved);
 }
 
 /** `labelKey` is a sentence that quotes, as its `reason`, why something was refused. */

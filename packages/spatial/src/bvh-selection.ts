@@ -19,31 +19,107 @@ export function* selectMedian(
       yield* heapSort(indices, start, end, compare);
       return;
     }
-    const mid = start + Math.floor((end - start) / 2);
-    const first = indices[start], middle = indices[mid], last = indices[end - 1];
-    const pivot = compare(first, middle) < 0
-      ? (compare(middle, last) < 0 ? middle : compare(first, last) < 0 ? last : first)
-      : (compare(first, last) < 0 ? first : compare(middle, last) < 0 ? last : middle);
-    let lower = start, cursor = start, upper = end - 1;
-    while (cursor <= upper) {
-      const order = compare(indices[cursor], pivot);
-      work++;
-      if (order < 0) {
-        [indices[lower], indices[cursor]] = [indices[cursor], indices[lower]];
-        lower++; cursor++;
-      } else if (order > 0) {
-        [indices[cursor], indices[upper]] = [indices[upper], indices[cursor]];
-        upper--;
-      } else cursor++;
+    const length = end - start;
+    const last = end - 1;
+    if (length === 2) {
+      if (compare(indices[start], indices[last]) > 0) swap(indices, start, last);
+      return;
+    }
+
+    let lower = start, upper = end;
+    let pivot: number;
+    if (length < 128) {
+      // Order the sample once. The endpoints already belong on their
+      // respective sides, and a three-item slice is now completely sorted.
+      const mid = start + Math.floor(length / 2);
+      if (compare(indices[start], indices[mid]) > 0) swap(indices, start, mid);
+      if (compare(indices[mid], indices[last]) > 0) {
+        swap(indices, mid, last);
+        if (compare(indices[start], indices[mid]) > 0) swap(indices, start, mid);
+      }
+      if (length === 3) return;
+      pivot = indices[mid];
+      lower++;
+      upper--;
+    } else {
+      pivot = samplePivot(indices, start, end, target, compare);
+    }
+
+    // [start, lower) <= pivot, [lower, cursor) equal, [upper, end) >= pivot.
+    // Each scan consumes one unclassified item per comparison. Skip high
+    // tails in place instead of swapping them back through the left cursor.
+    work += length;
+    let cursor = lower;
+    partition: while (cursor < upper) {
+      let value = indices[cursor];
+      let order = compare(value, pivot);
       if (++checkpoint === 1024) {
         checkpoint = 0;
         yield;
       }
+      if (order > 0) {
+        const high = value;
+        do {
+          if (--upper === cursor) break partition;
+          value = indices[upper];
+          order = compare(value, pivot);
+          if (++checkpoint === 1024) {
+            checkpoint = 0;
+            yield;
+          }
+        } while (order > 0);
+        indices[upper] = high;
+        indices[cursor] = value;
+      }
+      if (order < 0) {
+        if (lower !== cursor) {
+          indices[cursor] = indices[lower];
+          indices[lower] = value;
+        }
+        lower++;
+      }
+      cursor++;
     }
     if (target < lower) end = lower;
-    else if (target > upper) start = upper + 1;
+    else if (target >= upper) start = upper;
     else return;
   }
+}
+
+/** Use a ninther on large slices. When a previous split has put the target
+ * near an edge, use the nearest of the three sample medians instead. */
+function samplePivot(
+  indices: number[], start: number, end: number, target: number,
+  compare: (a: number, b: number) => number,
+): number {
+  const length = end - start;
+  const step = Math.floor(length / 8);
+  const mid = start + Math.floor(length / 2);
+  const last = end - 1;
+  const a = medianOfThree(indices[start], indices[start + step], indices[start + 2 * step], compare);
+  const b = medianOfThree(indices[mid - step], indices[mid], indices[mid + step], compare);
+  const c = medianOfThree(indices[last - 2 * step], indices[last - step], indices[last], compare);
+  if (target - start < length / 4) {
+    const low = compare(a, b) < 0 ? a : b;
+    return compare(low, c) < 0 ? low : c;
+  }
+  if (last - target < length / 4) {
+    const high = compare(a, b) > 0 ? a : b;
+    return compare(high, c) > 0 ? high : c;
+  }
+  return medianOfThree(a, b, c, compare);
+}
+
+function medianOfThree(a: number, b: number, c: number, compare: (a: number, b: number) => number): number {
+  return compare(a, b) < 0
+    ? (compare(b, c) < 0 ? b : compare(a, c) < 0 ? c : a)
+    : (compare(a, c) < 0 ? a : compare(b, c) < 0 ? c : b);
+}
+
+function swap(indices: number[], a: number, b: number): void {
+  const tmp = indices[a];
+  indices[a] = indices[b];
+  indices[b] = tmp;
 }
 
 /** In-place O(n log n) fallback; every long sift has a scheduling checkpoint. */
@@ -61,7 +137,7 @@ function* heapSort(
         larger = left + 1;
       }
       if (compare(indices[start + root], indices[start + larger]) >= 0) return;
-      [indices[start + root], indices[start + larger]] = [indices[start + larger], indices[start + root]];
+      swap(indices, start + root, start + larger);
       root = larger;
       if (++checkpoint === 1024) {
         checkpoint = 0;
@@ -74,7 +150,7 @@ function* heapSort(
     if (++checkpoint === 1024) { checkpoint = 0; yield; }
   }
   for (let tail = length - 1; tail > 0; tail--) {
-    [indices[start], indices[start + tail]] = [indices[start + tail], indices[start]];
+    swap(indices, start, start + tail);
     yield* siftDown(0, tail);
     if (++checkpoint === 1024) { checkpoint = 0; yield; }
   }

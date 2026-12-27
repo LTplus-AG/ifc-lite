@@ -9,7 +9,7 @@ import type { ThreeDBagAreaOptions } from '../src/index.js';
 
 const { fetchThreeDBagArea, readDutchBagFootprints } = siteContext;
 const bounds: ThreeDBagAreaOptions['bounds'] = [120600, 487100, 120800, 487300];
-const item = 'https://api.3dbag.nl/collections/pand/items';
+const item = 'https://archive.3dbag.nl/v20250903/api/features/collections/pand/items';
 const first = 'NL.IMBAG.Pand.0363100012168595';
 const second = 'NL.IMBAG.Pand.0363100012168597';
 
@@ -79,7 +79,7 @@ describe('3DBAG area query', () => {
 
   it('rejects foreign, widened or repeated pagination links without requesting them', async () => {
     for (const edit of [
-      (url: string) => url.replace('api.3dbag.nl', 'example.com'),
+      (url: string) => url.replace('archive.3dbag.nl', 'example.com'),
       (url: string) => url.replace('120600', '120000'),
       (url: string) => url.replace('offset=101', 'offset=1'),
       (url: string) => url + '&limit=100',

@@ -15,6 +15,12 @@
 import type { BimBackend } from '../types.js';
 import {
   IfcCreator,
+  ags4ToIfc,
+  parseAgs4,
+  type Ags4Document,
+  type Ags4ParseOptions,
+  type Ags4ToIfcOptions,
+  type Ags4ToIfcResult,
   type ProjectParams,
   type CreateResult,
 } from '@ifc-lite/create';
@@ -52,6 +58,21 @@ export class CreateNamespace {
       Elevation: params?.StoreyElevation ?? 0,
     });
     return { creator, localExpressId };
+  }
+
+  /**
+   * Parse an AGS 4 ground investigation file into its groups, units, types, and dictionaries.
+   */
+  parseAgs4(input: Uint8Array | string, options?: Ags4ParseOptions): Ags4Document {
+    return parseAgs4(input, options);
+  }
+
+  /**
+   * Convert an AGS 4 ground investigation file (text, bytes, or parsed document)
+   * into an IFC4X3 STEP file with boreholes, strata, property sets, and CRS.
+   */
+  fromAgs4(input: Uint8Array | string | Ags4Document, options?: Ags4ToIfcOptions): Ags4ToIfcResult {
+    return ags4ToIfc(input, options);
   }
 
   /**

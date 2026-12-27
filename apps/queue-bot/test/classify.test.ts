@@ -58,8 +58,8 @@ const cases: { name: string; job: JobState; want: FailureClass; rule?: RegExp }[
     }),
     want: 'pr',
   },
-  { name: 'timed out with no step is unknown', job: job('Rust tests (feature builds)', 'timed_out'), want: 'unknown' },
-  { name: 'timed out inside a step is unknown', job: job('Rust tests (feature builds)', 'timed_out', { failedStep: 'cargo test' }), want: 'unknown' },
+  { name: 'timed out with no step retries', job: job('Rust tests (feature builds)', 'timed_out'), want: 'flake-suspect' },
+  { name: 'timed out inside a step retries', job: job('Rust tests (feature builds)', 'timed_out', { failedStep: 'cargo test' }), want: 'flake-suspect' },
   { name: 'failure with no step is unknown', job: job('Viewer tests (shard 0)', 'failure'), want: 'unknown' },
 ];
 
@@ -92,7 +92,7 @@ describe('classifyJob', () => {
     // Signatures still decide first: infra stays infra, and no step stays unknown.
     expect(classifyJob(job('X', 'failure', { failedStep: 'Run', logExcerpt: 'exit code 137' }), p).class).toBe('infra');
     expect(classifyJob(job('X', 'failure'), p).class).toBe('unknown');
-    expect(classifyJob(job('X', 'timed_out', { failedStep: 'Run' }), p).class).toBe('unknown');
+    expect(classifyJob(job('X', 'timed_out', { failedStep: 'Run' }), p).class).toBe('flake-suspect');
   });
 
   it('refuses a job that did not fail', () => {
@@ -121,7 +121,7 @@ describe('classifyJob without a log excerpt', () => {
 describe('classifyBatch', () => {
   const infra = job('A', 'failure', { failedStep: 'Set up job' });
   const real = job('B', 'failure', { failedStep: 'Run tests', logExcerpt: 'not ok 1 - mesh count' });
-  const unknown = job('C', 'timed_out');
+  const unknown = job('C', 'failure');
 
   it('any PR failure makes the batch pr', () => expect(classifyBatch([infra, unknown, real], POLICY).class).toBe('pr'));
   it('unknown beats infra', () => expect(classifyBatch([infra, unknown], POLICY).class).toBe('unknown'));

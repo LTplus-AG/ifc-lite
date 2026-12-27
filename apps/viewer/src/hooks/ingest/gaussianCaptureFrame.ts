@@ -3,6 +3,7 @@ import { totalYupOffset, type RenderFrameInfo } from '@ifc-lite/geometry/world-f
 import type { CaptureFormat } from '@/lib/analytics-capture-events';
 import { multiply4 } from './copc/copcLodCamera.js';
 import type { GaussianDecoded } from './gaussianDecoded.js';
+import { GaussianFailure } from './gaussianFailure.js';
 import { captureAxisMatrix, DEFAULT_CAPTURE_UP_AXIS, type CaptureUpAxis } from './pointCloudFrame.js';
 
 export const IDENTITY_CAPTURE_PLACEMENT: readonly number[] = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -26,7 +27,7 @@ export function gaussianCaptureFrame(placement?: readonly number[], upAxis?: Cap
   frameOffset: { x: number; y: number; z: number };
 } {
   const sourcePlacement = placement ?? IDENTITY_CAPTURE_PLACEMENT;
-  if (sourcePlacement.length !== 16 || !sourcePlacement.every(Number.isFinite)) throw new Error('A capture placement needs 16 finite matrix values.');
+  if (sourcePlacement.length !== 16 || !sourcePlacement.every(Number.isFinite)) throw new GaussianFailure('invalidPlacement');
   const axis = appliedGaussianUpAxis(placement, upAxis);
   const basis = captureAxisMatrix(axis);
   const matrix = Array.from({ length: 16 }, (_, i) => {

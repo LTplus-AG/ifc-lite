@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+diff --git a/scripts/lib/vitest-workers.mjs b/scripts/lib/vitest-workers.mjs
+--- a/scripts/lib/vitest-workers.mjs
++++ b/scripts/lib/vitest-workers.mjs
+@@ -37,7 +37,7 @@
+     const [, quota, period] = readText(posix.join(root, group, 'cpu.max'))?.match(/^(\d+) (\d+)\s*$/) ?? [];
+     if (Number(period) > 0) {
+       const cpus = Math.max(1, Math.floor(Number(quota) / Number(period)));
+-      limit = cpus;
++      limit = Math.min(limit ?? cpus, cpus);
+     }
+     group = group === '/' ? undefined : posix.dirname(group);
+   }

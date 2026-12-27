@@ -5,6 +5,10 @@
 /** Keep source property atoms only when an emitted effective container needs them. */
 import { resolveEffectiveEntityRecord, type IfcAttributeValue } from '@ifc-lite/parser';
 import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index.js';
+import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
+import { stepRecordHead } from './step-record-frame.js';
+import { forEachExpressRef } from './step-ref-scan.js';
+import type { ExportPass } from './step-export-types.js';
 import { getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
 
 const MEMBER_ATTRIBUTE = new Map([
@@ -67,4 +71,54 @@ export function retainSharedAtoms(
       for (const atomId of memberIds(ctx, effective, containerId, type)) skipIds.delete(atomId);
     }
   }
+}
+
+/** Track source members rescued by a regenerated set that visibility excludes. */
+export function retainReusedMember(pass: ExportPass, entityId: number, memberId: number): void {
+  const restored = pass.skipPropertySetIds.delete(memberId);
+  if (
+    restored && pass.sourceMembersOfWithheldSets.has(memberId) && !pass.willBeEmitted(entityId) &&
+    !pass.effective.hasSourceMutation?.(memberId)
+  ) {
+    pass.membersRetainedForOmittedOwners.add(memberId);
+  }
+}
+
+/** Keep candidate members reachable from a record the export will write. */
+export function pruneUnusedMembersForOmittedOwners(pass: ExportPass): void {
+  const candidates = pass.membersRetainedForOmittedOwners;
+  if (candidates.size === 0) return;
+  const { entities } = pass;
+  const candidateLines = new Map<number, string>();
+  const pending: number[] = [];
+  const reachable = new Set<number>();
+  const keepReferences = (line: string) => {
+    const head = stepRecordHead(line);
+    // Scan past the declaration when it can be read. Otherwise preserve
+    // references conservatively.
+    forEachExpressRef(head ? line.slice(head.open + 1) : line, id => {
+      if (candidates.has(id) && !reachable.has(id)) {
+        reachable.add(id);
+        pending.push(id);
+      }
+      return reachable.size === candidates.size;
+    });
+  };
+  for (const line of entities) {
+    const id = outputRecordId(line);
+    if (candidates.has(id)) candidateLines.set(id, line);
+    else keepReferences(line);
+    if (reachable.size === candidates.size) return;
+  }
+  for (let read = 0; read < pending.length; read++) {
+    const line = candidateLines.get(pending[read]);
+    if (line !== undefined) keepReferences(line);
+    if (reachable.size === candidates.size) return;
+  }
+  let write = 0;
+  for (const line of entities) {
+    const id = outputRecordId(line);
+    if (!candidates.has(id) || reachable.has(id)) entities[write++] = line;
+  }
+  entities.length = write;
 }

@@ -13,7 +13,7 @@
 use std::collections::HashSet;
 use std::io::{self, Write};
 
-use crate::merged::{merge_with_offsets, resolve_output_schema, MergedModel, MergedOptions, MergedStats};
+use crate::merged::{merge_with_offsets, model_warning_label, resolve_output_schema, MergedModel, MergedOptions, MergedStats};
 use crate::step_api::StepOptions;
 
 use super::finished::Finished;
@@ -40,7 +40,7 @@ pub fn export_merged_models_with_logs(
     let requests_georef = |l: &MutationLog| l.georef_mutations.as_ref().is_some_and(super::georef::requests_anything);
     for (i, model) in models.iter().enumerate() {
         let log = logs.get(i).copied().flatten();
-        let Some(log) = log.filter(|l| !l.mutations.is_empty() || !l.new_entities.is_empty()) else {
+        let Some(log) = log.filter(|l| l.active_mutations().next().is_some() || !l.new_entities.is_empty()) else {
             georef_dropped += usize::from(log.is_some_and(requests_georef));
             baked.push(None);
             continue;
@@ -53,8 +53,8 @@ pub fn export_merged_models_with_logs(
             .map_err(|e| io::Error::new(e.kind(), format!("model {i}: {e}")))?;
         // The merge reads the baked text, so only the bake can name an edit that is missing from it, or that took
         // other records with it, and a value it changed (#14817, #14870).
-        let name = if model.id.is_empty() { i.to_string() } else { format!("\"{}\"", model.id) };
-        let label = |message: &str| format!("Model {name}: {message}");
+        let prefix = model_warning_label(model, i);
+        let label = |message: &str| format!("{prefix}: {message}");
         baked_warnings.extend(bake_stats.warnings.iter().filter(|w| !bake_changed.iter().any(|c| c.message == **w)).map(|w| label(w)));
         changed.extend(bake_changed.into_iter().map(|mut c| { c.message = label(&c.message); (i, c) }));
         baked.push(Some(text.into_bytes()));

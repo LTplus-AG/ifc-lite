@@ -228,28 +228,27 @@ export function runMirrorEntityGeometry(params: {
     const meshPoint: Vec3 | null = point && [point[0] - drift[0], point[1] - drift[1], point[2] - drift[2]];
     shape = withoutPlacement(meshes, shown, yaw, meshPoint);
     start = meshPoint && [meshPoint[0] - shown[0], meshPoint[1] - shown[1], meshPoint[2] - shown[2]];
-    const queuedMove = state.pendingElementMoves?.get(globalId)?.inModel ?? [0, 0, 0];
-    const queuedYaw = state.pendingMeshRotations?.get(globalId)?.angle ?? 0;
-    placed.loc.set(entityId, [move[0] + queuedMove[0], move[1] + queuedMove[1], move[2] + queuedMove[2]]);
-    placed.yaw.set(entityId, yaw + queuedYaw);
+    placed.loc.set(entityId, move);
+    placed.yaw.set(entityId, yaw);
     attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
   }
+  const superseded = attempt.sendShape(path);
   void (async () => {
     try {
       const blobStore = await attempt.blobStore();
       const rt = getRuntime();
       if (!attempt.live || !rt) return;
       const report = await rt.seedGeometryToRoom(geom, session, blobStore, shape, () => path, {
-        replace: true,
+        replace: true, superseded,
         onReplace: () => { if (start) attempt.apis?.placement.setPlacementPoint(session.doc, path, start); },
       });
-      if (!attempt.live) return;
+      if (!attempt.live || superseded()) return;
       if (report.seeded === 0) {
         console.error('[collab] mirror resize geometry failed:', report);
         setGeometryNotice(collabNotice.updatedGeometryNotShared());
       }
     } catch (err) {
-      if (!attempt.live) return;
+      if (!attempt.live || superseded()) return;
       console.error('[collab] mirror resize geometry failed:', err);
       setGeometryNotice(collabNotice.updatedGeometryNotShared());
     }

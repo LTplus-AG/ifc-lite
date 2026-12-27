@@ -91,18 +91,18 @@ export function countExportModifications(p: CountExportModificationsParams): num
   if (p.exportScope === 'single') {
     const view = p.getMutationView(p.selectedModelId), store = p.selectedDataStore;
     let count = view?.getModifiedEntityCount() ?? 0;
-    // IFCX writes dedicated georeferencing edits below, but omits direct STEP conversion attributes (#14804).
     if (view && p.schema === 'IFC5' && store?.sourceKind === 'step') {
       for (const id of view.getAttributeOverrideEntityIds()) {
-        if (!['IfcMapConversion', 'IfcMapConversionScaled'].includes(store.entities.getTypeName(id))) continue;
+        // @raw-entity-enumeration-ok IFCX omits raw conversion edits even when the table calls the scaled STEP record Unknown (#14804).
+        const record = store.entityIndex?.byId.get(id) ?? store.deferredEntityIndex?.get(id);
+        const type = (record?.type ?? store.entities.getTypeName(id)).toUpperCase();
+        if (type !== 'IFCMAPCONVERSION' && type !== 'IFCMAPCONVERSIONSCALED') continue;
         const edits = view.getEffectiveChanges(id);
         if (edits.length && edits.every(edit => edit.kind === 'attribute')) count--;
       }
     }
     if (pendingGeoreferencing(p.schema, store, p.georefMutations.get(p.selectedModelId), view).written) count += 1;
-    if (writesScheduleChanges(p.selectedModelId, p.schema, store, { ...p, loadedModelCount: p.models.size }, view)) {
-      count += countGeneratedTasks(p.scheduleData) || 1;
-    }
+    if (writesScheduleChanges(p.selectedModelId, p.schema, store, { ...p, loadedModelCount: p.models.size }, view)) count += countGeneratedTasks(p.scheduleData) || 1;
     return count;
   }
   // Merged STEP counts included models and writable georeferencing, but splices no schedule (#10669).

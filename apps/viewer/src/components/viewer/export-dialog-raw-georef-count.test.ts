@@ -9,9 +9,9 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { OTHER, parseStep } from '@/test/agent-tools-fixture';
 import { countExportModifications, type CountExportModificationsParams } from './export-dialog-runner.js';
 
-async function fixture(schema: string) {
+async function fixture(schema: string, conversion = 'IFCMAPCONVERSION(#20,#35,2600000.,1200000.,400.,1.,0.,0.001)') {
   const source = OTHER.replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema}'))`).replace('#40=', `#35=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);
-#36=IFCMAPCONVERSION(#20,#35,2600000.,1200000.,400.,1.,0.,0.001);
+#36=${conversion};
 #40=`);
   const store = await parseStep(new TextEncoder().encode(source));
   const view = new MutablePropertyView(store.properties, 'A');
@@ -40,6 +40,14 @@ for (const schema of ['IFC4', 'IFC5', 'IFC5_DEV']) {
     assert.deepEqual(counts(), [1, 1]);
   });
 }
+
+it('excludes raw IfcMapConversionScaled Eastings from both IFCX counts (#14804)', async () => {
+  const { params, view, counts } = await fixture('IFC4X3_ADD2',
+    'IFCMAPCONVERSIONSCALED(#20,#35,2600000.,1200000.,400.,1.,0.,0.001,1.,1.,1.)');
+  view.setAttribute(36, 'Eastings', '2600500');
+  assert.equal(countExportModifications({ ...params, schema: 'IFC4X3' }), 1);
+  assert.deepEqual(counts(), [0, 0]);
+});
 
 it('counts the wall once beside a raw conversion edit and keeps both for STEP (#14804)', async () => {
   const { params, view, counts } = await fixture('IFC4');

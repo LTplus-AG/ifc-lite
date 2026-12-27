@@ -371,4 +371,3 @@ export function clip({ x, parts }: Stretch, from: number, to: number, tiny: numb
   const t = [lo, hi].map((v) => (v - x[0]) / (x[1] - x[0]));
   return { x: [lo, hi], parts: parts.map((part) => ({ at: [cross(part, t[0]), cross(part, t[1])], air: [mix(...part.air, t[0]), mix(...part.air, t[1])] })) };
 }
-

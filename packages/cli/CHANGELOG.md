@@ -1,5 +1,34 @@
 # @ifc-lite/cli
 
+## 0.58.0
+
+### Minor Changes
+
+- [#15262](https://github.com/LTplus-AG/ifc-lite/pull/15262) [`b569855`](https://github.com/LTplus-AG/ifc-lite/commit/b569855541d30a39f55bbc5f94a57f228ff8191f) Thanks [@louistrue](https://github.com/louistrue)! - Add semantic three-way Git merge driver for `.ifc` files (`ifc-lite git-merge`), aligning `base`, `ours`, and `theirs` by `GlobalId` and content, applying copy-on-write isolation for shared property/quantity sets, renumbering merged STEP IDs sequentially from 1, and running an independent post-merge verification pass before writing output (failing closed without modifying the working tree if any checked edit or reference cannot be verified). Standard Git merge-driver exit codes: `0` clean merge, `1` conflict report, `2` fatal input/schema/encoding/unit/limit refusal.
+
+- [#15333](https://github.com/LTplus-AG/ifc-lite/pull/15333) [`2f6ea40`](https://github.com/LTplus-AG/ifc-lite/commit/2f6ea40b795a413bb606a71497b477c5200bff07) Thanks [@louistrue](https://github.com/louistrue)! - Add phone-ready USDZ (`.usdz`) export across `@ifc-lite/export`, `@ifc-lite/sdk`, `@ifc-lite/cli`, `@ifc-lite/mcp`, and the viewer's USD export dialog: uncompressed 64-byte-aligned OpenUSD archives with Y-up / centimetres or metres conversion, origin centering (including instanced prototypes while excluding guide meshes), and embedded PNG/JPEG surface textures.
+
+### Patch Changes
+
+- Updated dependencies [[`e3b2404`](https://github.com/LTplus-AG/ifc-lite/commit/e3b2404639d113f366da3576e90c21ace5626cbf), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`b6d413a`](https://github.com/LTplus-AG/ifc-lite/commit/b6d413ac6a7c4222abfb74ca6b1f5813276a0f39), [`614de15`](https://github.com/LTplus-AG/ifc-lite/commit/614de15fef6580f1504ecaf301e6be14433326ef), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`6ef634e`](https://github.com/LTplus-AG/ifc-lite/commit/6ef634eae6d44c1caa7d9b2e8cef741e9223cad1), [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120), [`3cfe0c5`](https://github.com/LTplus-AG/ifc-lite/commit/3cfe0c5d96272b089541044d1886e7db72e19f72), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528), [`397d063`](https://github.com/LTplus-AG/ifc-lite/commit/397d0635aa38077159e60a9acbc0c363edc6f722), [`b73e565`](https://github.com/LTplus-AG/ifc-lite/commit/b73e565dd15273311d7926b305fb1bff6511ce42), [`5680b61`](https://github.com/LTplus-AG/ifc-lite/commit/5680b61237effa2792d59e8c5a05fa7e665b3f02), [`400d96e`](https://github.com/LTplus-AG/ifc-lite/commit/400d96e029548655b45eefcc3436763e8a4f794f), [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff), [`5d02111`](https://github.com/LTplus-AG/ifc-lite/commit/5d02111ed060c91dda248aaf4d408845c81c5283), [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94), [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94), [`73ad887`](https://github.com/LTplus-AG/ifc-lite/commit/73ad88775dfc31422df79eabbbcd5a85ace5ed0f), [`db36709`](https://github.com/LTplus-AG/ifc-lite/commit/db3670920185eef734be2366c3db340698a3f1f8), [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d), [`3f08e9b`](https://github.com/LTplus-AG/ifc-lite/commit/3f08e9b26d475aeaa7474b22b94919337e90db95), [`971a536`](https://github.com/LTplus-AG/ifc-lite/commit/971a53688aeba02cc71a1afaac49874f962b7b2d), [`262c7d8`](https://github.com/LTplus-AG/ifc-lite/commit/262c7d8ec57288d7a2058e5d63c3b7822ad31b92), [`2f6ea40`](https://github.com/LTplus-AG/ifc-lite/commit/2f6ea40b795a413bb606a71497b477c5200bff07), [`084ad84`](https://github.com/LTplus-AG/ifc-lite/commit/084ad844fcf94142d7bd1db7fb1278f5df629553)]:
+  - @ifc-lite/ifcx@6.2.1
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/mutations@6.1.0
+  - @ifc-lite/create@10.0.1
+  - @ifc-lite/export@11.1.0
+  - @ifc-lite/parser@11.8.1
+  - @ifc-lite/rules@0.10.0
+  - @ifc-lite/query@3.1.1
+  - @ifc-lite/sdk@13.3.0
+  - @ifc-lite/geometry@12.1.1
+  - @ifc-lite/flow-nodes@0.17.1
+  - @ifc-lite/wasm@19.1.1
+  - @ifc-lite/mcp@0.44.0
+  - @ifc-lite/viewer-core@0.3.6
+  - @ifc-lite/ids@5.1.1
+  - @ifc-lite/ids-authoring@0.4.7
+  - @ifc-lite/diff@0.13.19
+
 ## 0.57.0
 
 ### Minor Changes

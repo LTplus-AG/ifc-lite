@@ -13,12 +13,22 @@
  * manifest. Concurrent runs use the per-file timing artifacts. Use two or
  * three complete runs per mode and refresh either table or both. Only
  * files present at HEAD are written.
+ *
+ *   node scripts/refresh-viewer-test-durations.mjs --check-coverage [<checkout>]
+ *
+ * Reads only the checkout and exits 1 when the concurrency-2 table covers too
+ * few of its viewer test files. .github/workflows/viewer-timing-coverage.yml
+ * runs it daily on `main` and opens an issue when it fails. Do not run it on a
+ * PR, a queue batch or a push: a file without a timing still runs in exactly
+ * one shard (viewer-test-shards.mjs hashes its path), and nobody can measure a
+ * new file before CI has run it, so as a gate it failed whichever batch came
+ * after the last allowed file (13 batches on 21 and 23 December 2026).
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EMPTY_MANIFEST, MANIFEST_PATH, packManifest, parseManifest, selectShard } from './viewer-test-shards.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
@@ -213,8 +223,46 @@ function summarize(walls) {
   return `min ${s[0].toFixed(0)}s, median ${median(s).toFixed(0)}s, max ${s[s.length - 1].toFixed(0)}s`;
 }
 
+/**
+ * With the newest 200 of 1,999 files unmeasured, the slowest shard had 6% more
+ * test time and the 420 s PR selection (ci-viewer-select.mjs) held at most
+ * 615 s of tests, which its job still has room for. With 400 it held up to 796 s.
+ */
+const MIN_COVERAGE_PERCENT = 90;
+/** An empty or truncated walk must not read as full coverage. */
+const MIN_VIEWER_FILES = 1000;
+
+/** `--check-coverage`: prints the result and returns the exit code. */
+function checkCoverage(root) {
+  const viewer = join(root, VIEWER);
+  const files = readdirSync(join(viewer, 'src'), { recursive: true })
+    .map((p) => `src/${p.split('\\').join('/')}`)
+    .filter((p) => TEST_FILE.test(VIEWER + p));
+  if (files.length < MIN_VIEWER_FILES) {
+    throw new Error(`found ${files.length} viewer test files, expected at least ${MIN_VIEWER_FILES}`);
+  }
+  const { concurrentSeconds = {} } = parseManifest(readFileSync(join(viewer, 'test-durations.json'), 'utf8'));
+  const measured = files.filter((file) => Object.hasOwn(concurrentSeconds, file)).length;
+  const required = Math.ceil((files.length * MIN_COVERAGE_PERCENT) / 100);
+  console.log(`${measured}/${files.length} viewer test files have concurrency-2 timings; ${required} (${MIN_COVERAGE_PERCENT}%) wanted.`);
+  if (measured >= required) return 0;
+  console.log(
+    'No test is skipped, but the viewer shards drift out of balance and the PR selection runs longer than its budget.\n' +
+    'Refresh apps/viewer/test-durations.json from the two or three newest green queue runs (their timing artifacts last 7 days):\n' +
+    '  gh run list --workflow test.yml --status success --limit 200 --json databaseId,headBranch -q \'[.[]|select(.headBranch|startswith("queue/main/"))|.databaseId][:3][]\'\n' +
+    '  node scripts/refresh-viewer-test-durations.mjs --concurrent-run <id> --concurrent-run <id> --concurrent-run <id>',
+  );
+  return 1;
+}
+
 function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  if (argv[0] === '--check-coverage') {
+    if (argv.length > 2) throw new Error('--check-coverage takes at most one checkout path');
+    process.exitCode = checkCoverage(argv[1] ? resolve(argv[1]) : ROOT);
+    return;
+  }
+  const opts = parseArgs(argv);
   const measured = opts.runs.map((r) => measureSerialRun(opts, r));
   const concurrent = opts.concurrentRuns.map((r) => measureConcurrentRun(opts, r));
   for (const m of measured) {

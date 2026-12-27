@@ -1,5 +1,23 @@
 # @ifc-lite/server-bin
 
+## 6.0.2
+
+### Patch Changes
+
+- [#15407](https://github.com/LTplus-AG/ifc-lite/pull/15407) [`b73e565`](https://github.com/LTplus-AG/ifc-lite/commit/b73e565dd15273311d7926b305fb1bff6511ce42) Thanks [@louistrue](https://github.com/louistrue)! - `IfcLinearPlacement` on a sloping IFC 4.3 `IfcGradientCurve` now evaluates `DistanceAlong` along the horizontal `BaseCurve` instead of the 3D sloping curve length, matching IfcOpenShell (documented in Richard Brice's IFC Alignment Geometry Implementation Guide, §8.2.1) and `IfcSectionedSolidHorizontal` ([#7584](https://github.com/LTplus-AG/ifc-lite/issues/7584)). Previously, products placed at 500 m on a constant grade were shifted back by 25.0 mm at 1 % slope and 624.6 mm at 5 % slope on both straight and circular base curves. Swept-solid `StartParam`/`EndParam` bounds and `IfcSegmentedReferenceCurve` (cant) are unchanged.
+
+- [#15258](https://github.com/LTplus-AG/ifc-lite/pull/15258) [`400d96e`](https://github.com/LTplus-AG/ifc-lite/commit/400d96e029548655b45eefcc3436763e8a4f794f) Thanks [@louistrue](https://github.com/louistrue)! - A long steel member that is cut, for example square to its length, no longer loses a narrow triangle that both neighbouring faces still need, which used to leave a hole along the member. The triangle only comes back where the neighbouring faces store its corners exactly alike; where they differ by a rounding step, the hole stays as before ([#14824](https://github.com/LTplus-AG/ifc-lite/issues/14824)), and triangles lower than about 0.03 mm (twice the source cleanup grid) stay out. The final degenerate-triangle cleanup keeps any triangle whose every edge is paired, and drops a restored triangle if a later merge or placement duplicates or opens it.
+
+- [#15345](https://github.com/LTplus-AG/ifc-lite/pull/15345) [`5d02111`](https://github.com/LTplus-AG/ifc-lite/commit/5d02111ed060c91dda248aaf4d408845c81c5283) Thanks [@louistrue](https://github.com/louistrue)! - Cut pockets as drawn in a slab with many openings. The floor of pockets made of overlapping boxes could end up 1 mm too high, and a slanted pocket could get the wrong shape.
+
+- [#15310](https://github.com/LTplus-AG/ifc-lite/pull/15310) [`73ad887`](https://github.com/LTplus-AG/ifc-lite/commit/73ad88775dfc31422df79eabbbcd5a85ace5ed0f) Thanks [@louistrue](https://github.com/louistrue)! - Textures stored as pixels in the file (`IfcPixelTexture`) are no longer drawn upside down. IFC lists their rows from bottom to top, and they were read from top to bottom. PNG and JPEG textures were already right.
+
+- [#15331](https://github.com/LTplus-AG/ifc-lite/pull/15331) [`3f08e9b`](https://github.com/LTplus-AG/ifc-lite/commit/3f08e9b26d475aeaa7474b22b94919337e90db95) Thanks [@louistrue](https://github.com/louistrue)! - Openings cut through the fast prism path no longer leave doubled coplanar faces or open edges when an opening side or interior step meets a rotated wall face, a sloped roof clip plane, or a lower-edge step riser ([#14573](https://github.com/LTplus-AG/ifc-lite/issues/14573), [#14671](https://github.com/LTplus-AG/ifc-lite/issues/14671)).
+
+- [#15425](https://github.com/LTplus-AG/ifc-lite/pull/15425) [`9457f2c`](https://github.com/LTplus-AG/ifc-lite/commit/9457f2c8898921b1dffa955a15eb9b3cabafa740) Thanks [@louistrue](https://github.com/louistrue)! - The server reparses files cached before this release’s geometry fixes. Cache keys advance to `-json-v15`, `-parquet-v20` (default layout), `-parquet-v21` (shared shapes), `-parquet-optimized-v9`, `-datamodel-v19` and `-symbolic-v11`, along with their metadata and progress entries. If you open a model by hash alone, upload the original file again first.
+
+- [#15370](https://github.com/LTplus-AG/ifc-lite/pull/15370) [`262c7d8`](https://github.com/LTplus-AG/ifc-lite/commit/262c7d8ec57288d7a2058e5d63c3b7822ad31b92) Thanks [@louistrue](https://github.com/louistrue)! - A recess that ends where two bodies of a wall touch is cut to its full depth. Its floor was 1 mm too high when the wall had three or more bodies.
+
 ## 6.0.1
 
 ### Patch Changes

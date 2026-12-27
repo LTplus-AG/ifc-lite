@@ -1,5 +1,77 @@
 # @ifc-lite/viewer
 
+## 7.12.0
+
+### Minor Changes
+
+- [#15333](https://github.com/LTplus-AG/ifc-lite/pull/15333) [`2f6ea40`](https://github.com/LTplus-AG/ifc-lite/commit/2f6ea40b795a413bb606a71497b477c5200bff07) Thanks [@louistrue](https://github.com/louistrue)! - Add phone-ready USDZ (`.usdz`) export across `@ifc-lite/export`, `@ifc-lite/sdk`, `@ifc-lite/cli`, `@ifc-lite/mcp`, and the viewer's USD export dialog: uncompressed 64-byte-aligned OpenUSD archives with Y-up / centimetres or metres conversion, origin centering (including instanced prototypes while excluding guide meshes), and embedded PNG/JPEG surface textures.
+
+### Patch Changes
+
+- [#15412](https://github.com/LTplus-AG/ifc-lite/pull/15412) [`def7db0`](https://github.com/LTplus-AG/ifc-lite/commit/def7db0569b4294f1889daaacb93e4bda6bc24cf) Thanks [@louistrue](https://github.com/louistrue)! - Skip unchanged non-slot structured IFCX attributes (`usd::usdgeom::mesh`, `bsi::ifc::presentation::diffuseColor`, `bsi::ifc::material`, `usd::usdgeom::visibility`, etc.) when remote IFCX overlays or layer branch merges repeat them in IFCX-seeded collaborative rooms, avoiding false edit-refusal notices and undo/redo history invalidation while still reporting genuine edits and preserving local unsent edits.
+
+- [#15438](https://github.com/LTplus-AG/ifc-lite/pull/15438) [`e3b2404`](https://github.com/LTplus-AG/ifc-lite/commit/e3b2404639d113f366da3576e90c21ace5626cbf) Thanks [@louistrue](https://github.com/louistrue)! - Skip unchanged occurrence-spelled `bsi::ifc::class` updates on IFCX type nodes (e.g. `hello-wall.ifcx` `IfcWindow` typed as `IfcWindowType`) when no local type override exists, and guard `@ifc-lite/ifcx` class-code reads against non-string `bsi::ifc::class.code` values so malformed room snapshots never crash reconstruction with `toUpperCase is not a function`.
+
+- [#15448](https://github.com/LTplus-AG/ifc-lite/pull/15448) [`b6d413a`](https://github.com/LTplus-AG/ifc-lite/commit/b6d413ac6a7c4222abfb74ca6b1f5813276a0f39) Thanks [@louistrue](https://github.com/louistrue)! - Copy shared placement records before moving or rotating an element.
+  
+  Real IFC files frequently share a single `(0, 0, 0)` `IfcCartesianPoint`, `IfcDirection`, `IfcAxis2Placement3D`, or `IfcLocalPlacement` across many elements and spatial containers, and duplicating an element also shares `IfcDirection` records between the original and the copy. Moving or rotating one such element previously mutated the shared record in place, silently shifting or turning unrelated elements (and sometimes the site, building, and storeys) in exported IFC files while the live 3D view only moved the selected element.
+  
+  Files exported by earlier versions after moving, repositioning, or rotating elements with shared placement records may contain wrongly moved or turned elements. Comparing exported element placements against the original file (or checking whether `IfcSite`, `IfcBuilding`, or `IfcBuildingStorey` moved from their original coordinates) reveals affected exports.
+  
+  `translateProduct`, `setProductPosition`, `rotateProductYaw`, `resizeRectangleWall`, and the viewer's move, position, rotate, attached-target, and generated-room placement actions now clone any shared `IfcCartesianPoint`, `IfcDirection`, `IfcAxis2Placement3D`, or `IfcLocalPlacement` first in one undoable batch so only the edited element (and its unambiguously owned openings, fillings, and non-spatial parts) moves or rotates.
+
+- [#15416](https://github.com/LTplus-AG/ifc-lite/pull/15416) [`1c6a3c1`](https://github.com/LTplus-AG/ifc-lite/commit/1c6a3c1253575e282cab2a5f7658f784c8f698c3) Thanks [@louistrue](https://github.com/louistrue)! - Exporting a large model as CSV normally no longer freezes the page ([#15259](https://github.com/LTplus-AG/ifc-lite/issues/15259)). The export runs in a background worker, and the file is the same as before. If the worker fails, the export runs on the page once, as before.
+
+- [#15389](https://github.com/LTplus-AG/ifc-lite/pull/15389) [`6ef634e`](https://github.com/LTplus-AG/ifc-lite/commit/6ef634eae6d44c1caa7d9b2e8cef741e9223cad1) Thanks [@louistrue](https://github.com/louistrue)! - Warnings about georeferencing and map units after an export are now shown in the chosen language. So are the notes about the schema and the georeferencing of merged models that were converted to one length unit. `stats.warningDetails` of a STEP or merged export says which warning a line is, with the values in it, so that other applications can translate it too. The lines in `stats.warnings` stay English. Still in English are the warnings that merged models have different units, whether a model was kept as its own project or a unit such as that of mass was not converted, and the reason why the geometry of a model could not be moved to its map conversion, as in an upload to Cesium ion ([#14777](https://github.com/LTplus-AG/ifc-lite/issues/14777)).
+
+- [#15424](https://github.com/LTplus-AG/ifc-lite/pull/15424) [`37320f0`](https://github.com/LTplus-AG/ifc-lite/commit/37320f077311b6bfe9041dfda40d6a9d1e73e8d6) Thanks [@louistrue](https://github.com/louistrue)! - A 4D construction schedule with more than 500 visible tasks opens and scrolls faster in the Gantt panel: only the rows in view are drawn. Printing works as before. The browser's own search (Ctrl+F) finds only the tasks in view in such a schedule. Smaller schedules are drawn in full, as before.
+
+- [#15388](https://github.com/LTplus-AG/ifc-lite/pull/15388) [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120) Thanks [@louistrue](https://github.com/louistrue)! - A property or quantity filter rule without a class rule naming a type class no longer returns `IfcTypeObject` rows (including for missing-property rules like `isNotSet`, even before any element is selected), keeping results identical without a mutation view, with an untouched view, and after an unrelated edit ([#15341](https://github.com/LTplus-AG/ifc-lite/issues/15341)). A rule set that explicitly names a type class now evaluates the type object's own property and quantity sets identically across all three states, and `extractTypeEntityOwnProperties`, `extractTypePropertiesOnDemand`, and `extractTypeEntityOwnQuantities` validate `HasPropertySets` with the same checked reference reader across source and live view reads.
+  
+  In the viewer, Lens auto-colour and discovery leave `IfcTypeObject` rows out across all three states, typed Lists targeting a type class read the type object's own property and quantity sets consistently (including filtered lists), and Search schema discovery includes type-object property and quantity sets only when the filter names a type class.
+  
+  `@ifc-lite/rules` adds `isTypeObjectClass`, `ownTypeObjectPropertySetsFor`, and `ownTypeObjectQuantitySetsFor` as the shared helpers for reading a type object's own property and quantity sets.
+
+- [#15383](https://github.com/LTplus-AG/ifc-lite/pull/15383) [`397d063`](https://github.com/LTplus-AG/ifc-lite/commit/397d0635aa38077159e60a9acbc0c363edc6f722) Thanks [@louistrue](https://github.com/louistrue)! - Preserve redacted structured refusals across `sendBcfWrite` and multi-row `bcf.createTopic` failures, scrub colliding journal metadata on settlement fallback, summarize remote BCF failures safely by status and host, and localize Flow BCF write refusals and outbox failure causes across all five viewer languages.
+
+- [#15425](https://github.com/LTplus-AG/ifc-lite/pull/15425) [`9457f2c`](https://github.com/LTplus-AG/ifc-lite/commit/9457f2c8898921b1dffa955a15eb9b3cabafa740) Thanks [@louistrue](https://github.com/louistrue)! - The viewer rebuilds saved geometry and 2D symbols once when you reopen a model so you see the geometry fixes in this release. This includes tiles saved for large files.
+
+- [#15439](https://github.com/LTplus-AG/ifc-lite/pull/15439) [`1f6db80`](https://github.com/LTplus-AG/ifc-lite/commit/1f6db80583a92b8fb3d0f988c253a2551eed919d) Thanks [@louistrue](https://github.com/louistrue)! - You can keep using the viewer while it exports a large model as GLB. If the background worker fails, the viewer retries the export once on the page. Cancelling an agent export stops the worker.
+
+- [#15413](https://github.com/LTplus-AG/ifc-lite/pull/15413) [`1aed5a2`](https://github.com/LTplus-AG/ifc-lite/commit/1aed5a273be7f2cbf7ecb9fa2653fd94ade66cc3) Thanks [@louistrue](https://github.com/louistrue)! - The hierarchy by material and the material totals no longer stop the page for seconds after an edit of a property, a property set or a label. The model is written and read again only for edits that can change materials or quantities.
+
+- [#15414](https://github.com/LTplus-AG/ifc-lite/pull/15414) [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff) Thanks [@louistrue](https://github.com/louistrue)! - **Note for existing files:** If a file declares a length unit (such as millimetres) without declaring an area or volume unit, any area or volume quantities written into it by an earlier version of ifc-lite were stored in `m²` and `m³` and will now appear far too small (for example, `38.7 m²` read as `38.7 mm²`). Write those quantities again so they are saved in the derived unit.
+  
+  When an IFC file declares a length unit without declaring an area or volume unit, omitted area and volume units now follow the square and cube of the length unit everywhere (properties panel, room tags, zone volumes and write-back, drawn walls/slabs/beams/roofs, MCP, SDK, and merged-export unit checks, in both TypeScript and Rust), matching lists, `stats`, IDS, rules, and compare ([#14995](https://github.com/LTplus-AG/ifc-lite/issues/14995)).
+  
+  In copy, Duplicate, array, copy to storeys, and assistant preview, refusing an element in a file whose declared length unit cannot be read (or a shared model with unknown units) now reports the unit refusal instead of claiming the element has no placement to copy from.
+
+- [#15309](https://github.com/LTplus-AG/ifc-lite/pull/15309) [`604328b`](https://github.com/LTplus-AG/ifc-lite/commit/604328b81a09e628575471e470ab6c922bfbbe44) Thanks [@louistrue](https://github.com/louistrue)! - When a streamed IFC file repeats a record number, the finished model uses the last definition for its tiles, geometry, and property lookups. The initial preview can briefly show the first definition while the file is still being indexed. If browser storage cannot be opened or the replay unit lookup exceeds its read budget, the file still opens with a warning that earlier definitions or units may be shown.
+- Updated dependencies [[`e3b2404`](https://github.com/LTplus-AG/ifc-lite/commit/e3b2404639d113f366da3576e90c21ace5626cbf), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`b6d413a`](https://github.com/LTplus-AG/ifc-lite/commit/b6d413ac6a7c4222abfb74ca6b1f5813276a0f39), [`614de15`](https://github.com/LTplus-AG/ifc-lite/commit/614de15fef6580f1504ecaf301e6be14433326ef), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`6ef634e`](https://github.com/LTplus-AG/ifc-lite/commit/6ef634eae6d44c1caa7d9b2e8cef741e9223cad1), [`083c7b3`](https://github.com/LTplus-AG/ifc-lite/commit/083c7b353559a76c407b7fac9be86c0be4d8fa5c), [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120), [`3cfe0c5`](https://github.com/LTplus-AG/ifc-lite/commit/3cfe0c5d96272b089541044d1886e7db72e19f72), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528), [`397d063`](https://github.com/LTplus-AG/ifc-lite/commit/397d0635aa38077159e60a9acbc0c363edc6f722), [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2), [`b73e565`](https://github.com/LTplus-AG/ifc-lite/commit/b73e565dd15273311d7926b305fb1bff6511ce42), [`5680b61`](https://github.com/LTplus-AG/ifc-lite/commit/5680b61237effa2792d59e8c5a05fa7e665b3f02), [`400d96e`](https://github.com/LTplus-AG/ifc-lite/commit/400d96e029548655b45eefcc3436763e8a4f794f), [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff), [`5d02111`](https://github.com/LTplus-AG/ifc-lite/commit/5d02111ed060c91dda248aaf4d408845c81c5283), [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94), [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94), [`73ad887`](https://github.com/LTplus-AG/ifc-lite/commit/73ad88775dfc31422df79eabbbcd5a85ace5ed0f), [`db36709`](https://github.com/LTplus-AG/ifc-lite/commit/db3670920185eef734be2366c3db340698a3f1f8), [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d), [`3f08e9b`](https://github.com/LTplus-AG/ifc-lite/commit/3f08e9b26d475aeaa7474b22b94919337e90db95), [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2), [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2), [`971a536`](https://github.com/LTplus-AG/ifc-lite/commit/971a53688aeba02cc71a1afaac49874f962b7b2d), [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db), [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db), [`262c7d8`](https://github.com/LTplus-AG/ifc-lite/commit/262c7d8ec57288d7a2058e5d63c3b7822ad31b92), [`2f6ea40`](https://github.com/LTplus-AG/ifc-lite/commit/2f6ea40b795a413bb606a71497b477c5200bff07), [`084ad84`](https://github.com/LTplus-AG/ifc-lite/commit/084ad844fcf94142d7bd1db7fb1278f5df629553)]:
+  - @ifc-lite/ifcx@6.2.1
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/mutations@6.1.0
+  - @ifc-lite/create@10.0.1
+  - @ifc-lite/export@11.1.0
+  - @ifc-lite/drawing-2d@6.3.1
+  - @ifc-lite/parser@11.8.1
+  - @ifc-lite/rules@0.10.0
+  - @ifc-lite/query@3.1.1
+  - @ifc-lite/sdk@13.3.0
+  - @ifc-lite/geometry@12.1.1
+  - @ifc-lite/flow-nodes@0.17.1
+  - @ifc-lite/renderer@9.6.1
+  - @ifc-lite/wasm@19.1.1
+  - @ifc-lite/mcp@0.44.0
+  - @ifc-lite/spatial@1.16.5
+  - @ifc-lite/ids@5.1.1
+  - @ifc-lite/ids-agent@0.3.21
+  - @ifc-lite/ids-authoring@0.4.7
+  - @ifc-lite/lists@3.6.1
+  - @ifc-lite/charts@0.10.2
+  - @ifc-lite/lens@2.2.4
+  - @ifc-lite/diff@0.13.19
+
 ## 7.11.0
 
 ### Minor Changes

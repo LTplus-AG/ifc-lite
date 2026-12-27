@@ -410,3 +410,68 @@ fn issue_15311_empty_unit_columns_are_null_for_a_labels_only_file() {
     assert!(status.is_null(reference));
     assert!(!payload.is_empty());
 }
+
+/// #15311: the header and the separately fetched rows must agree, even
+/// when the same client repairs a refused project unit and uploads again.
+#[tokio::test]
+async fn issue_15311_one_project_refusal_and_repair_reach_the_wire() {
+    use crate::parity_tests::{get, post_content, test_state};
+    use axum::{body::to_bytes, http::StatusCode};
+
+    let (first, rest) = MIXED_UNITS_IFC.split_once("#50=").unwrap();
+    let (_, tail) = rest.split_once("ENDSEC;").unwrap();
+    let repaired = format!("{first}ENDSEC;{tail}");
+    let refused = repaired.replace(
+        "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+        "#3=IFCCONVERSIONBASEDUNIT(#80,.LENGTHUNIT.,'bad',#81);\n\
+         #80=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+         #81=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.),#6);",
+    );
+    let mut state = test_state("15311-refusal-repair").await;
+    state.config = std::sync::Arc::new(crate::config::Config::from_lookup(|_| None));
+    for (source, status, scale, refusal) in [
+        (refused, "unreadable", None, Some(81)),
+        (repaired, "declared", Some(0.001), None),
+    ] {
+        let response = post_content(&state, "/api/v1/parse/parquet", source.as_bytes()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let header: serde_json::Value =
+            serde_json::from_slice(response.headers()["x-ifc-metadata"].as_bytes()).unwrap();
+        let metadata = &header["metadata"];
+        let projects = metadata["projects"].as_array().expect("project units");
+        assert_eq!(projects.len(), 1);
+        assert_eq!(projects[0]["project_id"], 1);
+        assert_eq!(projects[0]["length_unit_status"], status);
+        assert_eq!(projects[0]["length_unit_scale"], serde_json::json!(scale));
+        assert_eq!(metadata["length_unit_scale"], serde_json::json!(scale));
+        assert_eq!(metadata["length_unit_refused"], serde_json::json!(refusal));
+
+        let key = header["cache_key"].as_str().unwrap();
+        let model = get(&state, &format!("/api/v1/parse/data-model/{key}")).await;
+        assert_eq!(model.status(), StatusCode::OK);
+        let bytes = to_bytes(model.into_body(), usize::MAX).await.unwrap();
+        let sections = split_sections(&bytes);
+        for (table, column, inherited, explicit) in [
+            (
+                read_section(&sections[1]),
+                "property_name",
+                "ProjectHeight",
+                "OwnMetreHeight",
+            ),
+            (
+                read_quantities(&sections[2]),
+                "quantity_name",
+                "HeightMm",
+                "OwnMetre",
+            ),
+        ] {
+            let inherited_row = row_named(&table, column, inherited);
+            assert_eq!(status_at(&table, inherited_row), status, "{inherited}");
+            assert_eq!(scale_at(&table, inherited_row), scale, "{inherited}");
+            let own = row_named(&table, column, explicit);
+            assert_eq!(status_at(&table, own), "declared", "{explicit}");
+            assert_eq!(scale_at(&table, own), Some(1.0), "{explicit}");
+            assert_eq!(symbol_at(&table, own).as_deref(), Some("m"));
+        }
+    }
+}

@@ -82,6 +82,10 @@ export function rememberPublishedEdit(mutation: Mutation, session: Session, type
   published.set(mutation, { session: tokenOf(session), ...types });
 }
 
+export function publishedInSession(mutation: Mutation, session: Session): boolean {
+  return published.get(mutation)?.session === tokenOf(session);
+}
+
 const PLACEMENT_RECORD_TYPES = new Set([
   'IFCLOCALPLACEMENT',
   'IFCAXIS2PLACEMENT2D',

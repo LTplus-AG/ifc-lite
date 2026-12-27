@@ -433,6 +433,122 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
     }
   });
 
+  it('releases a skipped set only after its final member is deleted (#15360)', async () => {
+    const { doc, blobs } = await shareRoom();
+    for (const last of [false, true]) {
+      const saved = await exportStepFromRoom(doc, blobs, `lifetime-${last}`, (view, idOf) => {
+        const id = idOf(WALL_TYPE_GUID);
+        view.renameProperty([id], { psetName: 'Pset_SharedName' }, { psetName: 'T' });
+        view.deleteProperty(id, 'T', 'PropA');
+        view.deleteProperty(id, 'T', 'PropB');
+        if (last) view.deleteProperty(id, 'T', 'SameKey');
+        view.setProperty(id, 'T', 'Fresh', 'New', PropertyValueType.Label);
+      });
+      const sets = saved.psetsForGuid(WALL_TYPE_GUID);
+      assert.equal(sets.filter(s => s.name === 'Pset_SharedName').length, 2);
+      assert.deepEqual(sets.filter(s => s.name === 'T').flatMap(s => s.properties.map(p => [p.name, p.value])),
+        last ? [['Fresh', 'New']] : []);
+      assert.equal(saved.omittedProperties.some(m => m.includes('T.Fresh')), !last);
+    }
+  });
+
+  for (const mode of ['member', 'set', 'rename']) {
+    it(`exports a ${mode} after deleting both same-named source sets (#15360)`, async () => {
+      const { doc, blobs } = await shareRoom();
+      const name = 'Pset_WallDup';
+      const saved = await exportStepFromRoom(doc, blobs, `dup-delete-${mode}`, (view, idOf) => {
+        const id = idOf(WALL_GUID);
+        view.deletePropertySet(id, name);
+        if (mode === 'member') view.setProperty(id, name, 'SameKey', 'New', PropertyValueType.Label);
+        else view.createPropertySet(id, name, [{ name: 'SameKey', value: 'New', type: PropertyValueType.Label }]);
+        if (mode === 'rename') view.renameProperty([id], { psetName: name }, { psetName: 'Fresh' });
+      });
+      const sets = saved.psetsForGuid(WALL_GUID).filter(s => s.name === name || s.name === 'Fresh');
+      assert.deepEqual(sets.map(s => [s.name, s.properties.map(p => [p.name, p.value])]),
+        [[mode === 'rename' ? 'Fresh' : name, [['SameKey', 'New']]]]);
+      assert.deepEqual(saved.omittedProperties, []);
+    });
+  }
+
+  for (const whole of [false, true]) {
+    it(`clears only a restored snapshot warning on a ${whole ? 'set' : 'member'} edit (#15360)`, async () => {
+      const { doc, blobs, slot } = await shareRoom();
+      const path = `${slot.pathPrefix}/${WALL_GUID}`;
+      for (const prop of ['SameKey', 'KeepFirst']) {
+        collab.setPropertyValue(doc, path, 'Pset_WallDup', prop, { type: 'IfcLabel', value: 'Edited' });
+      }
+      const saved = await exportStepFromRoom(doc, blobs, `restore-${whole}`, (view, idOf) => {
+        const id = idOf(WALL_GUID);
+        if (whole) view.createPropertySet(id, 'Pset_WallDup', [{ name: 'SameKey', value: 'SecondVal', type: PropertyValueType.Label }]);
+        else view.setProperty(id, 'Pset_WallDup', 'SameKey', 'SecondVal', PropertyValueType.Label);
+      });
+      assert.deepEqual(saved.psetsForGuid(WALL_GUID).filter(s => s.name === 'Pset_WallDup')
+        .flatMap(s => s.properties.filter(p => p.name === 'SameKey').map(p => p.value)), ['FirstVal', 'SecondVal']);
+      assert.equal(saved.omittedProperties.length, 1);
+      assert.match(saved.omittedProperties[0]!, /Pset_WallDup\.KeepFirst/);
+    });
+  }
+
+  it('allows a fresh write after the shared snapshot removed both source sets (#15360)', async () => {
+    const { doc, blobs, slot } = await shareRoom();
+    for (const prop of ['SameKey', 'KeepFirst']) {
+      assert.ok(collab.deletePropertyValue(doc, `${slot.pathPrefix}/${WALL_GUID}`, 'Pset_WallDup', prop));
+    }
+    const saved = await exportStepFromRoom(doc, blobs, 'snapshot-delete', (view, idOf) => {
+      view.setProperty(idOf(WALL_GUID), 'Pset_WallDup', 'SameKey', 'New', PropertyValueType.Label);
+    });
+    const sets = saved.psetsForGuid(WALL_GUID).filter(s => s.name === 'Pset_WallDup');
+    assert.deepEqual(sets.flatMap(s => s.properties.map(p => [p.name, p.value])), [['SameKey', 'New']]);
+    assert.deepEqual(saved.omittedProperties, []);
+  });
+
+  it('rechecks the surviving sets after a GlobalId detachment (#15360)', async () => {
+    for (const third of [false, true]) {
+      const step = third ? STEP.replace('#85=IFCRELDEFINESBYPROPERTIES', [
+        "#110=IFCPROPERTYSINGLEVALUE('SameKey',$,IFCLABEL('ThirdVal'),$);",
+        "#111=IFCPROPERTYSET('0psetw5000000000000000',$,'Pset_WallDup',$,(#110));",
+        "#112=IFCRELDEFINESBYPROPERTIES('0rdbpw5000000000000000',$,$,$,(#50),#111);",
+        '#85=IFCRELDEFINESBYPROPERTIES',
+      ].join('\n')) : STEP;
+      const { doc, blobs } = await shareRoom(step);
+      const saved = await exportStepFromRoom(doc, blobs, `detach-${third}`, (view, idOf) => {
+        const id = idOf(WALL_GUID);
+        // A replayed journal can select a source GlobalId absent from the collapsed room set.
+        view.applyMutations([{ id: 'detach', timestamp: 1, modelId: 'types', entityId: id,
+          type: 'DETACH_PROPERTY_SET', psetName: 'Pset_WallDup', setGlobalId: '0psetw1000000000000000' }]);
+        view.setProperty(id, 'Pset_WallDup', 'SameKey', 'New', PropertyValueType.Label);
+      });
+      const sets = saved.psetsForGuid(WALL_GUID).filter(s => s.name === 'Pset_WallDup');
+      assert.deepEqual(sets.flatMap(s => s.properties.filter(p => p.name === 'SameKey').map(p => p.value)).sort(),
+        third ? ['SecondVal', 'ThirdVal'] : ['New']);
+      assert.equal(saved.omittedProperties.length, third ? 1 : 0);
+    }
+  });
+
+  it('keeps a predefined namesake when an ordinary set is detached (#15360)', async () => {
+    const { doc, blobs } = await shareRoom();
+    const saved = await exportStepFromRoom(doc, blobs, 'detach-lining', (view, idOf) => {
+      view.applyMutations([{ id: 'detach', timestamp: 1, modelId: 'types', entityId: idOf(DOOR_TYPE_GUID),
+        type: 'DETACH_PROPERTY_SET', psetName: 'Lining', setGlobalId: '0pset30000000000000000' }]);
+    });
+    const sets = saved.psetsForGuid(DOOR_TYPE_GUID).filter(s => s.name === 'Lining');
+    assert.deepEqual(sets.map(s => s.globalId), ['0linin0000000000000000']);
+  });
+
+  it('keeps duplicates protected after a rejected legacy delete (#15360)', async () => {
+    const { doc, blobs, slot } = await shareRoom();
+    doc.getMap<unknown>('meta').delete(`stepTypeOwnPsets:${slot.slotId}`);
+    collab.deletePropertyValue(doc, `${slot.pathPrefix}/${WALL_TYPE_GUID}`, 'Pset_SharedName', 'PropA');
+    const saved = await exportStepFromRoom(doc, blobs, 'protected-delete', (view, idOf) => {
+      const id = idOf(WALL_TYPE_GUID);
+      view.deletePropertySet(id, 'Pset_SharedName');
+      view.setProperty(id, 'Pset_SharedName', 'SameKey', 'New', PropertyValueType.Label);
+    });
+    const sets = saved.psetsForGuid(WALL_TYPE_GUID).filter(s => s.name === 'Pset_SharedName');
+    assert.deepEqual(sets.flatMap(s => s.properties.filter(p => p.name === 'SameKey').map(p => p.value)), ['FromOwn', 'FromRel']);
+    assert.ok(saved.omittedProperties.some(m => m.includes('Pset_SharedName.SameKey')));
+  });
+
   it('newly seeded room keeps unmodified own/predefined sets and deletes an own type set removed by a guest', async () => {
     const { doc, blobs, slot } = await shareRoom();
     const wallTypePath = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;

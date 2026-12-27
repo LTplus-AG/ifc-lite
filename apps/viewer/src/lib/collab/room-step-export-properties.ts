@@ -107,6 +107,12 @@ function hasMultipleSetsWithName(originalPsets: SourcePropertySets, psetName: st
   return false;
 }
 
+function ambiguousRename(sets: SourcePropertySets, { from, to }: NonNullable<Mutation['renamedPath']>, touched?: string[]): boolean {
+  return [from, to].some(({ psetName, propName }) => hasMultipleSetsWithName(sets, psetName)
+    || (propName !== undefined && isAmbiguousPropertyTarget(sets, psetName, propName)))
+    || !!touched?.some(name => isAmbiguousPropertyTarget(sets, to.psetName, name));
+}
+
 function hasSourceProperty(originalPsets: SourcePropertySets, psetName: string, propName: string): boolean {
   return originalPsets.some((pset) =>
     pset.name === psetName && !('predefined' in pset && pset.predefined)
@@ -237,39 +243,24 @@ export function filterReplayedPropertyMutations(input: {
     snapshotWrittenProps, legacyProtectedNames, originalPsetsBySource, omittedProperties,
   } = input;
 
-  // Pass 1: identify rename pairs that must be skipped atomically per (sourceId, operation)
-  // so `applyMutations` never receives a half-pair ("Incomplete rename history").
-  const skippedRenames = new Map<string, string>();
+  // Either half can come first. Collect both sides before deciding whether to
+  // replay a rename against the sets still present at that point in history.
+  const creates = new Map<string, ReturnType<typeof createdSetEffect>>();
   const vacated = new Set<string>();
   const renameKey = (sourceId: number, operation: string) => `${sourceId}:${operation}`;
   for (const mutation of rawEdits) {
-    const rp = mutation.renamedPath;
-    if (!rp) continue;
-    const sourceId = sourceIdByRoomId.get(mutation.entityId)!;
-    const key = renameKey(sourceId, rp.operation);
-    // A member move can record the write before the removal that vacates its set.
+    if (!mutation.renamedPath) continue;
+    const key = renameKey(sourceIdByRoomId.get(mutation.entityId)!, mutation.renamedPath.operation);
     if (mutation.renameRemoval === 'vacated') vacated.add(key);
-    if (skippedRenames.has(key)) continue;
-    if (legacyProtectedNames.get(sourceId)?.has(rp.from.psetName)
-      || legacyProtectedNames.get(sourceId)?.has(rp.to.psetName)) {
-      skippedRenames.set(key, LEGACY_ROOM_REASON);
-      continue;
-    }
-    const originalPsets = originalPsetsBySource.get(sourceId) ?? [];
-    const fromSetAmbiguous = hasMultipleSetsWithName(originalPsets, rp.from.psetName);
-    const toSetAmbiguous = hasMultipleSetsWithName(originalPsets, rp.to.psetName);
-    const fromAmbiguous = rp.from.propName !== undefined
-      && isAmbiguousPropertyTarget(originalPsets, rp.from.psetName, rp.from.propName);
-    const toAmbiguous = rp.to.propName !== undefined
-      && isAmbiguousPropertyTarget(originalPsets, rp.to.psetName, rp.to.propName);
-    const createAmbiguous = mutation.type === 'CREATE_PROPERTY_SET' && mutation.psetName !== undefined
-      && createdSetEffect(mutation).touched.some((prop) => isAmbiguousPropertyTarget(originalPsets, mutation.psetName!, prop));
-    if (fromSetAmbiguous || toSetAmbiguous || fromAmbiguous || toAmbiguous || createAmbiguous) {
-      skippedRenames.set(key, DUPLICATE_PROP_REASON);
-    }
+    if (mutation.type === 'CREATE_PROPERTY_SET') creates.set(key, createdSetEffect(mutation));
   }
 
-  // Pass 2: filter, cancel superseded writes on skipped legacy deletes, and remap IDs.
+  // The shared snapshot may already have deleted a set before local replay.
+  const remaining = new Map<number, SourcePropertySets>();
+  for (const [owner, sets] of originalPsetsBySource) {
+    remaining.set(owner, sets.filter(set => ('predefined' in set && set.predefined)
+      || !view.isPropertySetDeleted(owner, set.name)));
+  }
   const blocked = new SkippedRenames(omittedProperties);
   const mutations: Mutation[] = [];
   const clearAfterReplay = new Map<string, { sourceId: number; psetName: string; propName: string }>();
@@ -278,12 +269,17 @@ export function filterReplayedPropertyMutations(input: {
     const roomId = mutation.entityId;
     const sourceId = sourceIdByRoomId.get(roomId)!;
     const psetName = mutation.psetName;
-    const originalPsets = originalPsetsBySource.get(sourceId) ?? [];
+    const originalPsets = remaining.get(sourceId) ?? [];
 
     const rename = mutation.renamedPath;
     if (rename) {
       const key = renameKey(sourceId, rename.operation);
-      if (blocked.skipRename(sourceId, rename, skippedRenames.get(key), vacated.has(key))) continue;
+      const created = creates.get(key);
+      const legacy = legacyProtectedNames.get(sourceId);
+      const reason = legacy?.has(rename.from.psetName) || legacy?.has(rename.to.psetName)
+        ? LEGACY_ROOM_REASON
+        : ambiguousRename(originalPsets, rename, created?.touched) ? DUPLICATE_PROP_REASON : undefined;
+      if (blocked.skipRename(sourceId, rename, reason, vacated.has(key), created?.written ?? [])) continue;
     } else if (blocked.skipEdit(sourceId, mutation)) {
       continue;
     }
@@ -319,14 +315,21 @@ export function filterReplayedPropertyMutations(input: {
       }
     }
 
+    const reportAmbiguous = (propName: string) => {
+      if (!psetName) return;
+      const original = lastSeededProperty(originalPsets, psetName, propName);
+      if (roomViewMatchesOriginal(roomView, roomId, portableDataStore, sourceId, psetName, propName, original)) {
+        omittedProperties.delete(omissionKey(sourceId, psetName, propName));
+      } else {
+        omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
+      }
+    };
+
     if (psetName && mutation.type === 'CREATE_PROPERTY_SET') {
       const { touched, written } = createdSetEffect(mutation);
       if (touched.some((propName) => isAmbiguousPropertyTarget(originalPsets, psetName, propName))) {
         for (const propName of touched) {
-          const original = lastSeededProperty(originalPsets, psetName, propName);
-          if (!roomViewMatchesOriginal(roomView, roomId, portableDataStore, sourceId, psetName, propName, original)) {
-            omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
-          }
+          reportAmbiguous(propName);
         }
         continue;
       }
@@ -340,16 +343,21 @@ export function filterReplayedPropertyMutations(input: {
       && (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY' || mutation.type === 'DELETE_PROPERTY')) {
       const propName = mutation.propName;
       if (isAmbiguousPropertyTarget(originalPsets, psetName, propName)) {
-        const original = lastSeededProperty(originalPsets, psetName, propName);
-        if (!roomViewMatchesOriginal(roomView, roomId, portableDataStore, sourceId, psetName, propName, original)) {
-          omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
-        }
+        reportAmbiguous(propName);
         continue;
       }
       if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY') {
         clearAfterReplay.delete(clearKey(sourceId, psetName, propName));
         omittedProperties.delete(omissionKey(sourceId, psetName, propName));
       }
+    }
+
+    // Only accepted removals change later ambiguity checks. A detachment
+    // selects one GlobalId. Deletion by name removes all ordinary namesakes.
+    if (psetName && (mutation.type === 'DELETE_PROPERTY_SET' || mutation.type === 'DETACH_PROPERTY_SET')) {
+      remaining.set(sourceId, originalPsets.filter(set => set.name !== psetName
+        || ('predefined' in set && set.predefined)
+        || (mutation.type === 'DETACH_PROPERTY_SET' && set.globalId !== mutation.setGlobalId)));
     }
 
     // A detachment also pins the room's own set record. In the source file that

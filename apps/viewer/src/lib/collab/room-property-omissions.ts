@@ -25,7 +25,8 @@ export function omitProperty(
 /** Follow the room history in order. A skipped rename never created its destination
  * in the file, so a later update must not implicitly materialize part of it. */
 export class SkippedRenames {
-  private readonly sets = new Set<string>();
+  // Track the members of each skipped whole-set destination until its name becomes free.
+  private readonly sets = new Map<string, Set<string>>();
   private readonly members = new Map<string, Set<string>>();
   private readonly skipped = new Set<string>();
 
@@ -42,7 +43,7 @@ export class SkippedRenames {
     return member === undefined ? missing.size > 0 : missing.has(member);
   }
 
-  skipRename(owner: number, rename: Rename, reason: string | undefined, vacated: boolean): boolean {
+  skipRename(owner: number, rename: Rename, reason: string | undefined, vacated: boolean, created: readonly string[]): boolean {
     const { from, to, operation } = rename;
     const key = JSON.stringify([owner, operation]);
     if (this.skipped.has(key)) return true;
@@ -57,14 +58,16 @@ export class SkippedRenames {
       this.sets.delete(source);
       this.members.delete(source);
     } else {
+      this.sets.get(source)?.delete(from.propName);
       const names = this.members.get(source);
       if (names?.delete(from.propName) && !names.size) this.members.delete(source);
     }
     const identity = JSON.stringify(['rename', owner, from.psetName, from.propName, to.psetName, to.propName]);
     this.omitted.set(identity, `#${owner} ${label(from)} -> ${label(to)} (${reason ?? DEPENDENT_EDIT})`);
     if (to.propName === undefined) {
-      this.sets.add(target);
+      this.sets.set(target, new Set(created));
     } else {
+      this.sets.get(target)?.add(to.propName);
       const names = this.members.get(target) ?? new Set<string>();
       names.add(to.propName);
       this.members.set(target, names);
@@ -85,9 +88,18 @@ export class SkippedRenames {
     if (propName === undefined) return false;
     if (type !== 'CREATE_PROPERTY' && type !== 'UPDATE_PROPERTY' && type !== 'DELETE_PROPERTY') return false;
     const members = this.members.get(key);
-    if (!this.sets.has(key) && !members?.has(propName)) return false;
-    if (type === 'DELETE_PROPERTY') members?.delete(propName);
-    else omitProperty(this.omitted, owner, psetName, DEPENDENT_EDIT, propName);
+    const whole = this.sets.get(key);
+    if (!whole && !members?.has(propName)) return false;
+    if (type === 'DELETE_PROPERTY') {
+      members?.delete(propName);
+      if (whole?.delete(propName) && !whole.size) {
+        this.sets.delete(key);
+        this.members.delete(key);
+      }
+    } else {
+      whole?.add(propName);
+      omitProperty(this.omitted, owner, psetName, DEPENDENT_EDIT, propName);
+    }
     return true;
   }
 }

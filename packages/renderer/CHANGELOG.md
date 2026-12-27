@@ -1,5 +1,19 @@
 # @ifc-lite/renderer
 
+## 9.6.1
+
+### Patch Changes
+
+- [#15427](https://github.com/LTplus-AG/ifc-lite/pull/15427) [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2) Thanks [@louistrue](https://github.com/louistrue)! - Reuse staging memory and upload lane-picking uniforms once per pass across all drawable batches.
+
+- [#15427](https://github.com/LTplus-AG/ifc-lite/pull/15427) [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2) Thanks [@louistrue](https://github.com/louistrue)! - Reuse colour-override routing for unchanged transparent batches and allocate promotion sets only when a batch needs separate draws.
+
+- [#15427](https://github.com/LTplus-AG/ifc-lite/pull/15427) [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2) Thanks [@louistrue](https://github.com/louistrue)! - Avoid rebuilding the list of faded instanced entities on every camera move when the X-Ray exemptions are unchanged.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528), [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db), [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/geometry@12.1.1
+  - @ifc-lite/spatial@1.16.5
+
 ## 9.6.0
 
 ### Minor Changes

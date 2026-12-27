@@ -125,7 +125,8 @@ export function createStyleEntityReader(
     const ref = created ? undefined : (
       store.entityIndex.byId.get(id) ?? store.deferredEntityIndex?.get(id)
     );
-    const retype = view.getEntityTypeMutation(id)?.newType;
+    const retypeMutation = view.getEntityTypeMutation(id);
+    const retype = retypeMutation?.newType;
     let named = view.getAttributeMutationsForEntity(id);
     const positional = view.getPositionalMutationsForEntity(id);
     const type = retype ?? created?.type ?? ref?.type;
@@ -170,6 +171,7 @@ export function createStyleEntityReader(
     if (!entity) return null;
     return resolveEffectiveEntityRecord(entity, {
       retype,
+      predefinedType: retypeMutation?.predefinedType,
       named: named
         .map(({ name, value }) => [name, namedMetadataValue(value, retype ?? entity.type, name, version)] as const),
       positional: [...(positional ?? [])]

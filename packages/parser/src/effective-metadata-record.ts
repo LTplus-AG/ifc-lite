@@ -25,7 +25,8 @@ export interface MetadataReadView extends EffectiveEntityOverlay {
   getAttributeOverrideEntityIds?(): number[];
   getEffectiveChanges?(): ReadonlyArray<{ entityId: number; kind: string }>;
   resolveBaseEntityId?(expressId: number): number;
-  getEntityTypeMutation?(expressId: number): { readonly newType: string } | null | undefined;
+  getEntityTypeMutation?(expressId: number): { readonly newType: string; readonly predefinedType?: string | null } | null | undefined;
+  getTypeMutations?(): ReadonlyMap<number, { readonly newType: string; readonly predefinedType?: string | null }>;
 }
 
 const EMPTY_TOMBSTONES: ReadonlySet<number> = new Set();
@@ -284,7 +285,10 @@ export function guardedMetadataRecord(
     type: sourceFreeMetadataType(store, expressId), attributes: [],
   }));
   if (!row) return null;
-  const retype = view ? entityTypeMutation(view, expressId) : undefined;
+  const retypeMutation = view
+    ? (view.getEntityTypeMutation ? view.getEntityTypeMutation(expressId) : view.getTypeMutations?.().get(expressId))
+    : undefined;
+  const retype = retypeMutation?.newType;
   const readValue = /^IFCREL/i.test(retype ?? row.type) ? relationshipValue : positionalMetadataValue;
   const base = created ? { ...created, attributes: created.attributes.map(readValue) } : row;
   let complete = true;
@@ -299,7 +303,12 @@ export function guardedMetadataRecord(
   const named = view?.getAttributeMutationsForEntity(expressId).map(row => [row.name, namedMetadataValue(row.value, retype ?? base.type, row.name, store.schemaVersion)] as const) ?? [];
   const positionalEdits = view?.getPositionalMutationsForEntity(expressId);
   const positional = [...(positionalEdits ?? [])].map(([index, value]) => [index, readValue(value)] as const);
-  const result = resolveEffectiveEntityRecord(base, { retype, named, positional }, store.schemaVersion, memo?.names, guard);
+  const result = resolveEffectiveEntityRecord(base, {
+    retype,
+    predefinedType: retypeMutation?.predefinedType,
+    named,
+    positional,
+  }, store.schemaVersion, memo?.names, guard);
   const normalized = { ...result, type: normalizeIfcTypeName(result.type) };
   // A row with a skipped aggregate is one caller's view, not the shared record.
   if (complete && memo) {

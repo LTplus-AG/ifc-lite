@@ -147,6 +147,12 @@ export const workflowRefusalsEn = {
   'workflowRefusal.bcf.storageRefused': '{node}: the write intent could not be recorded in browser storage, so nothing was sent.',
   'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node}: outcome unknown — the server may have applied this topic creation ({detail}). It is recorded in {dialog}; check the server there before running this node again.',
   'workflowRefusal.bcf.outcomeUnknown.createComment': '{node}: outcome unknown — the server may have applied this comment ({detail}). It is recorded in {dialog}; check the server there before running this node again.',
+  'workflowRefusal.bcf.missingTitle': '{node}: Enter a topic title.',
+  'workflowRefusal.bcf.missingRowTitle': '{node}: Enter a title in row {row}.',
+  'workflowRefusal.bcf.required': '{node}: Fill in the {field} parameter.',
+  'workflowRefusal.bcf.invalidBaseUrl': '{node}: Enter a valid URL for baseUrl.',
+  'workflowRefusal.bcf.responseLimit': '{node}: The response exceeded {limit} bytes. Increase maxBytes or request fewer topics.',
+  'workflowRefusal.bcf.networkDenied': '{node}: Network policy blocked the request or response. Check HTTPS and the network.fetch permission for the host.',
   'workflowRefusal.bcf.partialBatch': {
     one: 'bcf.createTopic: failed after creating {count} topic [{guids}]: {reason}',
     other: 'bcf.createTopic: failed after creating {count} topics [{guids}]: {reason}',

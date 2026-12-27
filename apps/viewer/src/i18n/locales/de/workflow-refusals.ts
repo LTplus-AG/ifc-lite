@@ -147,6 +147,12 @@ export const workflowRefusalsDe = {
   'workflowRefusal.bcf.storageRefused': '{node}: Der Schreibauftrag liess sich nicht im Browserspeicher sichern; es wurde nichts gesendet.',
   'workflowRefusal.bcf.outcomeUnknown.createTopic': '{node}: Ergebnis unbekannt – der Server hat dieses Thema möglicherweise bereits erstellt ({detail}). Der Vorgang ist unter „{dialog}“ vermerkt; zuerst dort auf dem Server prüfen, bevor dieser Knoten erneut ausgeführt wird.',
   'workflowRefusal.bcf.outcomeUnknown.createComment': '{node}: Ergebnis unbekannt – der Server hat diesen Kommentar möglicherweise bereits hinzugefügt ({detail}). Der Vorgang ist unter „{dialog}“ vermerkt; zuerst dort auf dem Server prüfen, bevor dieser Knoten erneut ausgeführt wird.',
+  'workflowRefusal.bcf.missingTitle': '{node}: Geben Sie einen Thementitel ein.',
+  'workflowRefusal.bcf.missingRowTitle': '{node}: Geben Sie in Zeile {row} einen Titel ein.',
+  'workflowRefusal.bcf.required': '{node}: Füllen Sie den Parameter {field} aus.',
+  'workflowRefusal.bcf.invalidBaseUrl': '{node}: Geben Sie für baseUrl eine gültige URL ein.',
+  'workflowRefusal.bcf.responseLimit': '{node}: Die Antwort überschritt {limit} Byte. Erhöhen Sie maxBytes oder fragen Sie weniger Themen ab.',
+  'workflowRefusal.bcf.networkDenied': '{node}: Die Netzwerkrichtlinie hat die Anfrage oder Antwort blockiert. Prüfen Sie HTTPS und die Berechtigung network.fetch für den Host.',
   'workflowRefusal.bcf.partialBatch': {
     one: 'bcf.createTopic: Nach dem Erstellen von {count} Thema [{guids}] fehlgeschlagen: {reason}',
     other: 'bcf.createTopic: Nach dem Erstellen von {count} Themen [{guids}] fehlgeschlagen: {reason}',

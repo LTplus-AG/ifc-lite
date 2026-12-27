@@ -406,7 +406,8 @@ for (const kind of ['IfcRelAggregates', 'IfcRelNests'] as const) {
       const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
       t.diagnostic(`UNLINK_EXPORT ${kind} ${text.split(/\r?\n/).find(line => /^#73\s*=/.test(line)) ?? 'omitted'}`);
       const saved = await parse(content);
-      assert.deepEqual(saved.getEntity(relationId)?.attributes[5], [], 'the STEP writer retains the empty relationship list');
+      assert.ok(!saved.getEntity(relationId), 'the saved file omits the empty relationship');
+      assert.ok(saved.getEntity(50), 'unlinking the wall keeps the wall in the file');
       await assertMembership(false);
     } finally {
       owner.detach();

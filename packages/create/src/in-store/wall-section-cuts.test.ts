@@ -252,6 +252,17 @@ function ask(rings: P[][], from: number, to: number, kx = 1, ky = 1): unknown {
 const same = (a: unknown, b: unknown): boolean => (Array.isArray(a) && Array.isArray(b) ? a.every((v, i) => Math.abs(v - b[i]) < 2e-5) : a === b);
 
 describe('the wall at an opening, against cuts through its outlines (#15251)', () => {
+  for (const direction of [1, -1]) {
+    it(`counts only material touching the short leg of an L (X direction ${direction})`, () => {
+      const leg: P[] = [[0, 0], [20, 0], [20, 1], [1, 1], [1, 4], [0, 4]];
+      expect(ask([leg], 0, 1, direction)).toBe('uneven');
+      expect(ask([leg, box(-10, 0, -5, 4)], 0, 1, direction)).toBe('uneven');
+      expect(ask([leg, box(-5, 0, 0, 4)], 0, 1, direction)).toEqual([0, 4]);
+      // The shallower neighbour stays a separate stretch, but still supports the leg.
+      expect(ask([leg, box(-5, 0, 0, 3.5)], 0.2, 0.8, direction)).toEqual([0, 4]);
+    });
+  }
+
   for (const [name, make] of [['ordinary walls', ordinary], ['any walls', any], ['walls on a grid', grid], ['walls on a rough mitre', mitred]] as const) {
     it(`${name}: every rule holds`, () => {
       state = SEED;

@@ -31,15 +31,18 @@ export type WallSection = readonly [number, number] | 'uneven' | 'split' | 'empt
 
 /** How far the wall goes on to the right of `x` without getting thinner than `least`. */
 function runTo(stretches: readonly Stretch[], x: number, least: number, tiny: number): number {
-  let run = 0;
+  let run = 0, reached = x;
   for (const whole of stretches) {
     const stretch = clip(whole, x, Infinity, tiny);
     if (!stretch) continue;
+    // The profile omits empty spans. A disconnected solid cannot lengthen this leg.
+    if (stretch.x[0] > reached + tiny) break;
     const [a, b] = [0, 1].map((i) => Math.max(...stretch.parts.map(({ at }) => depth(at[i]))));
     const length = stretch.x[1] - stretch.x[0];
     if (a < least) break;
     if (b < least) return run + length * ((a - least) / (a - b));
     run += length;
+    reached = stretch.x[1];
   }
   return run;
 }

@@ -83,7 +83,7 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
       <Button size="sm" disabled={!connected || busy || pending} onClick={() => void publish()}>
         {update ? t('bcf.topicPublish.update') : t('bcf.topicPublish.create')}
       </Button>
-      {message && <p role="status">{message}</p>}
+      {message && <output className="block">{message}</output>}
       {report?.preflight?.issues.map((issue, index) => (
         <p key={index} role="alert">{t(`bcfDrafts.preflight.${issue.kind}`, {
           field: issue.field ?? '', value: issue.value ?? '', type: issue.topicType ?? '',
@@ -98,7 +98,7 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
         </div>
       )}
       {entry?.receipt?.fields && record?.batchId === source.id && !sameOwnedFields(entry.receipt.fields, entry.payload)
-        && <p role="status">{t('bcf.topicPublish.changed')}</p>}
+        && <output className="block">{t('bcf.topicPublish.changed')}</output>}
     </section>
   );
 }

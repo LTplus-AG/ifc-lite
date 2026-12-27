@@ -163,6 +163,10 @@
     "value": "your@email.com",
     "reason": "bcf.shared.emailPlaceholder: Literal sample email address demonstrates email syntax; it is not a sentence or an actual recipient."
   },
+  "bcf.topicPublish.target": {
+    "value": "{project} · {server} · {user}",
+    "reason": "bcf.topicPublish.target: Joins the supplied project, server host and account with middle dots; no English prose."
+  },
   "bulkPropertyEditor.type.proxy": {
     "value": "Proxy",
     "reason": "bulkPropertyEditor.type.proxy: Proxy labels the generic IfcBuildingElementProxy type; proxy is also used as the technical Italian noun here."

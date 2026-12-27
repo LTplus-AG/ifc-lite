@@ -10,10 +10,11 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { cleanup, click, render, waitFor } from '@/test/render.js';
-import { initializeBcfOutbox, readPublications } from '@/lib/bcf-publication/outbox-store';
+import { initializeBcfOutbox, readPublications, useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { clearBcfServerConfig, saveBcfServerConfig } from '@/services/bcf-server';
 import { useViewerStore } from '@/store';
 import { BCFPanel } from '../BCFPanel.js';
+import { BCFDraftsDialog } from './BCFDraftsDialog.js';
 import { BCFServerDialog } from './BCFServerDialog.js';
 
 const realFetch = globalThis.fetch;
@@ -43,8 +44,9 @@ afterEach(async () => {
 async function load() {
   const topics = new Map<string, Record<string, unknown>>();
   topics.set('a', { guid: 'a', title: 'Wall', description: 'Review', topic_status: 'Active', topic_type: 'Query',
+    priority: 'LegacyPriority', assigned_to: 'former@example.org', labels: ['legacy-tag'],
     custom_fields: [{ id: 8, value: 'Fire' }], reference_links: ['https://example.org/spec'] });
-  const peer = { topics, createAllowed: true, editAllowed: true, closeAllowed: true, loseResponse: false, refuse: false, writes: [] as string[] };
+  const peer = { topics, createAllowed: true, editAllowed: true, closeAllowed: true, loseResponse: false, dropBeforeCommit: false, refuse: false, writes: [] as string[] };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { 'Content-Type': 'application/json' },
   });
@@ -55,7 +57,15 @@ async function load() {
     const project = { project_id: 'p', name: 'Coordination', authorization: { project_actions: peer.createAllowed ? ['createTopic'] : [] } };
     if (route === '/bcf/2.1/projects') return json([project]);
     if (route === '/bcf/2.1/projects/p') return json(project);
-    if (route === '/bcf/2.1/projects/p/extensions') return json({ topic_type: ['Query'], topic_status: ['Active', 'Closed'] });
+    if (route === '/bcf/2.1/projects/p/extensions') {
+      return json({
+        topic_type: ['Query'],
+        topic_status: ['Active', 'Closed'],
+        priority: ['High'],
+        topic_label: ['Fire'],
+        user_id_type: [config.userId, 'triage@example.org'],
+      });
+    }
     if (route.endsWith('/comments') || route.endsWith('/viewpoints')) return json([]);
     const match = /^\/bcf\/2\.1\/projects\/p\/topics(?:\/([^/]+))?$/.exec(route);
     assert.ok(match, route);
@@ -63,8 +73,21 @@ async function load() {
     if (init?.method === 'POST' || init?.method === 'PUT') {
       peer.writes.push(init.method + ' ' + (guid ?? ''));
       if (peer.refuse) return json({ message: 'denied' }, 403);
+      if (peer.dropBeforeCommit) {
+        peer.dropBeforeCommit = false;
+        throw new TypeError('connection dropped before commit');
+      }
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       const id = guid ?? 'server-' + topics.size;
-      const stored = { ...JSON.parse(String(init.body)), guid: id, creation_author: config.userId };
+      const stored = {
+        ...body,
+        guid: id,
+        creation_author: config.userId,
+        ...(!guid ? {
+          assigned_to: body.assigned_to ?? 'triage@example.org',
+          labels: body.labels ?? ['server-default'],
+        } : {}),
+      };
       topics.set(id, stored);
       if (peer.loseResponse) {
         peer.loseResponse = false;
@@ -95,7 +118,7 @@ function addTopic() {
     creationAuthor: config.userId, creationDate: new Date().toISOString(), comments: [], viewpoints: [] }));
 }
 
-test('#15513 explicit edit and close keep fresh server-only fields, while file imports stay local', async () => {
+test('#15513 explicit edit and close keep fresh server-only fields and unchanged legacy values, while file imports stay local', async () => {
   const peer = await load();
   peer.topics.set('a', { ...peer.topics.get('a'), area: 'North' });
   act(() => state().updateTopic('a', { title: 'Wall reviewed', description: undefined, topicStatus: 'Closed' }));
@@ -107,16 +130,20 @@ test('#15513 explicit edit and close keep fresh server-only fields, while file i
   assert.equal(stored?.title, 'Wall reviewed');
   assert.equal(stored?.topic_status, 'Closed');
   assert.equal(stored?.description, null);
+  assert.equal(stored?.priority, 'LegacyPriority');
+  assert.equal(stored?.assigned_to, 'former@example.org');
+  assert.deepEqual(stored?.labels, ['legacy-tag']);
   assert.equal(stored?.area, 'North');
   assert.deepEqual(stored?.custom_fields, [{ id: 8, value: 'Fire' }]);
   assert.deepEqual(stored?.reference_links, ['https://example.org/spec']);
+  assert.equal(Object.hasOwn(stored ?? {}, 'authorization'), false);
   const local = state().bcfProject;
   act(() => { state().setBcfProject(local); state().setActiveTopic('a'); });
   assert.equal(find(update), undefined);
   assert.equal(find(create), undefined);
 });
 
-test('#15513 lost POST receipt requires a server check and explicit match before editing by remote id', async () => {
+test('#15513 lost POST receipt requires a server check and explicit match, and a title-only edit preserves server-added fields', async () => {
   const peer = await load();
   addTopic();
   peer.loseResponse = true;
@@ -131,11 +158,15 @@ test('#15513 lost POST receipt requires a server check and explicit match before
   act(() => state().updateTopic('local', { title: 'Door fixed' }));
   press(update);
   await waitFor(() => text().includes('Server receipt server-1'), 'updated the created topic');
-  assert.equal(peer.topics.get('server-1')?.title, 'Door fixed');
+  const stored = peer.topics.get('server-1');
+  assert.equal(stored?.title, 'Door fixed');
+  assert.equal(stored?.assigned_to, 'triage@example.org');
+  assert.deepEqual(stored?.labels, ['server-default']);
+  assert.equal(Object.hasOwn(stored ?? {}, 'authorization'), false);
   assert.deepEqual(peer.writes, ['POST ', 'PUT server-1']);
 });
 
-test('#15513 project permission and vocabulary prevent POST, then a definite 403 can be retried', async () => {
+test('#15513 project permission and vocabulary prevent POST, a 403 can be retried, and a title-only edit keeps POST-added fields', async () => {
   const peer = await load();
   addTopic();
   peer.createAllowed = false;
@@ -157,12 +188,22 @@ test('#15513 project permission and vocabulary prevent POST, then a definite 403
   assert.equal(peer.topics.size, 2);
   press(update);
   await waitFor(() => text().includes('No topic field changes'), 'unchanged topic');
-  assert.deepEqual(peer.writes, ['POST ', 'POST ']);
+  act(() => state().updateTopic('local', { title: 'Door renamed' }));
+  press(update);
+  await waitFor(() => useBcfOutbox.getState().entries.some(
+    record => record.entries[0]?.operation === 'updateTopic' && record.entries[0]?.state === 'done',
+  ), 'title-only update confirmed');
+  const stored = peer.topics.get('server-1');
+  assert.equal(stored?.title, 'Door renamed');
+  assert.equal(stored?.assigned_to, 'triage@example.org');
+  assert.deepEqual(stored?.labels, ['server-default']);
+  assert.equal(Object.hasOwn(stored ?? {}, 'authorization'), false);
+  assert.deepEqual(peer.writes, ['POST ', 'POST ', 'PUT server-1']);
 });
 
-test('#15513 the project can allow a status that this user cannot set on this particular topic', async () => {
+test('#15513 per-topic status refusal preserves a pending local clear across retry and changed invalid assignees stay blocked', async () => {
   const peer = await load();
-  act(() => state().updateTopic('a', { topicStatus: 'Closed' }));
+  act(() => state().updateTopic('a', { topicStatus: 'Closed', description: undefined }));
   peer.closeAllowed = false;
   press(update);
   await waitFor(() => text().includes('Refused'), 'transition refused before PUT');
@@ -171,6 +212,11 @@ test('#15513 the project can allow a status that this user cannot set on this pa
   press(update);
   await waitFor(() => text().includes('Server receipt a'), 'transition allowed');
   assert.equal(peer.topics.get('a')?.topic_status, 'Closed');
+  assert.equal(peer.topics.get('a')?.description, null);
+  act(() => state().updateTopic('a', { assignedTo: 'unknown@example.org' }));
+  press(update);
+  await waitFor(() => text().includes('unknown@example.org'), 'changed invalid assignee blocked by preflight');
+  assert.deepEqual(peer.writes, ['PUT a']);
 });
 
 test('#15513 denied update, concurrent edit and account switch cannot silently overwrite the server', async () => {
@@ -188,4 +234,28 @@ test('#15513 denied update, concurrent edit and account switch cannot silently o
   await waitFor(() => text().includes('Reconnect to the original'), 'account mismatch explained');
   assert.equal(find(update)?.disabled, true);
   assert.deepEqual(peer.writes, []);
+});
+
+test('#15513 post-reload outbox attention clears an absent panel write without a dead send-again action', async () => {
+  const peer = await load();
+  addTopic();
+  peer.dropBeforeCommit = true;
+  press(create);
+  await waitFor(() => !!find('Check server') && !find('Check server')?.disabled, 'uncertain panel write');
+  cleanup();
+  await state().clearBcfProject();
+  await initializeBcfOutbox();
+  render(<BCFDraftsDialog open onOpenChange={() => undefined} />);
+  await waitFor(() => !!find('Check server') && !find('Check server')?.disabled, 'outbox attention ready');
+  assert.ok(text().includes('BCF topic Door'));
+  assert.ok(text().includes('load the project live in BCF Server'));
+  press('Check server');
+  await waitFor(() => !!find('Clear pending write (no trace found)'), 'absent write can be cleared');
+  assert.equal(find('Send again (no trace found)'), undefined);
+  press('Clear pending write (no trace found)');
+  await waitFor(() => !text().includes('Other writes waiting for a decision'), 'attention cleared');
+  const cleared = (await readPublications())[0]?.entries[0];
+  assert.equal(cleared?.state, 'failed');
+  assert.equal(cleared?.failure?.code, 'confirmed-absent');
+  assert.deepEqual(peer.writes, ['POST ']);
 });

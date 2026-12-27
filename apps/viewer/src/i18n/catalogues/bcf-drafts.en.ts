@@ -136,6 +136,7 @@ export const bcfDraftsEn = {
   'bcfDrafts.entry.connectFirstNoHost': 'Connect to the BCF server with the account that published this to check it.',
   'bcfDrafts.entry.sendAgain': 'Send again (no trace found)',
   'bcfDrafts.entry.releaseFlow': 'Allow the Flow node to run again',
+  'bcfDrafts.entry.releasePanel': 'Clear pending write (no trace found)',
   'bcfDrafts.entry.thisIsOurs': 'This is ours',
   'bcfDrafts.entry.actionNotSaved': 'This change could not be recorded in browser storage. Reload or check the server before trying again.',
   'bcfDrafts.check.committed': 'Found on the server.',
@@ -147,4 +148,6 @@ export const bcfDraftsEn = {
   'bcfDrafts.attention.title': 'Other writes waiting for a decision',
   'bcfDrafts.attention.batch': 'Batch {name} → {project} on {server}',
   'bcfDrafts.attention.flow': 'Flow writes → {project} on {server}',
+  'bcfDrafts.attention.panel': 'BCF topic {name} → {project} on {server}',
+  'bcfDrafts.attention.panelReload': 'To publish again after a reload, load the project live in BCF Server and publish from the topic details.',
 } satisfies Record<string, TranslationValue>;

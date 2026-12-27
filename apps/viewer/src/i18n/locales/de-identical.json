@@ -191,6 +191,10 @@
     "value": "your@email.com",
     "reason": "Preserved technical syntax/identifier or proper name: your@email.com. Required for exact control, schema, format, shortcut or product recognition."
   },
+  "bcf.topicPublish.target": {
+    "value": "{project} · {server} · {user}",
+    "reason": "Runtime placeholders separated by middle dots; no English prose."
+  },
   "bcfDrafts.topic.status": {
     "value": "Status",
     "reason": "Same-spelling German label or established UI term (Status); placeholders retain runtime content."

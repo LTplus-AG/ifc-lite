@@ -43,7 +43,10 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
     if (!connected || !pending) return;
     let active = true;
     void connect().then(value => { if (active) setConnection(value); })
-      .catch(() => { if (active) setFeedback({ topic, result: 'retry' }); });
+      .catch(error => {
+        console.warn('[BCF topic publish] Could not connect to BCF server', error);
+        if (active) setFeedback({ topic, result: 'retry' });
+      });
     return () => { active = false; };
   }, [connected, pending, connect, topic, config]);
 
@@ -59,7 +62,8 @@ function PublishTopic({ source, topic }: { source: PanelSource; topic: BCFTopic 
       const outcome = await publishPanelTopic(source, topic, current, signal, () =>
         isCurrent() && matches(source, loadBcfServerConfig()) && useViewerStore.getState().bcfServerSource === source);
       if (isCurrent()) setFeedback({ topic, result: outcome });
-    } catch {
+    } catch (error) {
+      console.warn('[BCF topic publish] Publication failed', error);
       if (isCurrent()) setFeedback({ topic, result: 'retry' });
     }
   });

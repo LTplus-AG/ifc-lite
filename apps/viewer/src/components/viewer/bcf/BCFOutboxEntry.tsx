@@ -39,6 +39,8 @@ export interface BCFOutboxEntryProps {
   label: string;
   /** Null when not connected to this record's server and account. */
   connection: PublicationConnection | null;
+  /** False when rendered outside a live panel destination (for example OutboxAttention after reload). */
+  allowOverwrite?: boolean;
 }
 
 function serverHostOf(url: string): string | undefined {
@@ -63,7 +65,7 @@ function entryActionRefusal(cause: unknown, serverUrl: string): Refusal {
     : startupRefusal('bcf.serverUnreachableNoHost');
 }
 
-export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEntryProps) {
+export function BCFOutboxEntry({ record, entry, label, connection, allowOverwrite = true }: BCFOutboxEntryProps) {
   const { t } = useTranslation();
   // One entry action at a time (C-2): a same-tick double press is refused
   // before it settles, checks or requeues the entry twice.
@@ -95,8 +97,10 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
       {entry.blocked === 'remote-conflict' && (
         <div className="flex flex-wrap items-center gap-1 text-2xs">
           <span>{t('bcfDrafts.entry.remoteConflict')}</span>
-          <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
-            onClick={() => void run(() => settleRemoteConflict(record.id, entry.id, 'overwrite'))}>{t('bcfDrafts.entry.overwrite')}</Button>
+          {allowOverwrite && (
+            <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
+              onClick={() => void run(() => settleRemoteConflict(record.id, entry.id, 'overwrite'))}>{t('bcfDrafts.entry.overwrite')}</Button>
+          )}
           <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
             onClick={() => void run(() => settleRemoteConflict(record.id, entry.id, 'discard'))}>{t('bcfDrafts.entry.discard')}</Button>
         </div>
@@ -120,7 +124,9 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
                 const outcome = await requeueAfterCheck(record.id, entry.id, connection);
                 if (!outcome.ok) setError(refusal('bcfDrafts.entry.actionNotSaved'));
               })}>
-              {record.origin === 'flow' ? t('bcfDrafts.entry.releaseFlow') : t('bcfDrafts.entry.sendAgain')}
+              {record.origin === 'flow' ? t('bcfDrafts.entry.releaseFlow')
+                : record.origin === 'panel' ? t('bcfDrafts.entry.releasePanel')
+                : t('bcfDrafts.entry.sendAgain')}
             </Button>
           )}
         </div>

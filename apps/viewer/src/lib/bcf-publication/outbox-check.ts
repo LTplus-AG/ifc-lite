@@ -258,8 +258,9 @@ export async function resolveWithCandidate(id: string, entryId: string, remoteGu
 }
 
 /**
- * Requeue only after a fresh check found no trace. A Flow entry is closed as
- * `confirmed-absent` instead, which releases its digest so the node may run again.
+ * Requeue only after a fresh check found no trace. Flow and panel entries are
+ * closed as `confirmed-absent` instead: Flow releases its digest, and panel
+ * topics are published from live topic details rather than a batch queue.
  */
 export async function requeueAfterCheck(id: string, entryId: string, connection: PublicationConnection, now = new Date()): Promise<CheckOutcome> {
   const checked = await checkEntry(id, entryId, connection, now);
@@ -267,8 +268,9 @@ export async function requeueAfterCheck(id: string, entryId: string, connection:
   const record = await mutatePublication(id, current => {
     const latest = current?.entries.find(item => item.id === entryId);
     if (!current || !latest || latest.check?.result !== 'absent' || !CHECKABLE.has(latest.state)) return null;
-    const next = current.origin === 'flow'
-      ? { ...latest, state: 'failed' as const, failure: ownFailure(now.toISOString(), { code: 'confirmed-absent' }) }
+    const { blocked: _blocked, ...rest } = latest;
+    const next = current.origin === 'flow' || current.origin === 'panel'
+      ? { ...rest, state: 'failed' as const, failure: ownFailure(now.toISOString(), { code: 'confirmed-absent' }) }
       : requeue(latest);
     return replaceEntry(current, next, now.toISOString());
   });

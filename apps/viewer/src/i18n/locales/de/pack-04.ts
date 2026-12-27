@@ -245,6 +245,7 @@ export const pack04De = {
   'bcfDrafts.entry.connectFirstNoHost': 'Zum Prüfen mit dem BCF-Server über das Konto verbinden, das dies veröffentlicht hat.',
   'bcfDrafts.entry.sendAgain': 'Erneut senden (keine Spur gefunden)',
   'bcfDrafts.entry.releaseFlow': 'Erneute Ausführung des Flow-Knotens erlauben',
+  'bcfDrafts.entry.releasePanel': 'Ausstehenden Schreibvorgang entfernen (keine Spur gefunden)',
   'bcfDrafts.entry.thisIsOurs': 'Dies ist unser Schreibvorgang',
   'bcfDrafts.entry.actionNotSaved': 'Diese Änderung konnte nicht im Browserspeicher festgehalten werden. Vor einem neuen Versuch neu laden oder den Server prüfen.',
   'bcfDrafts.check.committed': 'Auf dem Server gefunden.',
@@ -255,4 +256,6 @@ export const pack04De = {
   'bcfDrafts.attention.title': 'Weitere Schreibvorgänge, die auf eine Entscheidung warten',
   'bcfDrafts.attention.batch': 'Stapel {name} → {project} auf {server}',
   'bcfDrafts.attention.flow': 'Flow-Schreibvorgänge → {project} auf {server}',
+  'bcfDrafts.attention.panel': 'BCF-Thema {name} → {project} auf {server}',
+  'bcfDrafts.attention.panelReload': 'Um nach einem Neuladen erneut zu veröffentlichen, das Projekt live im BCF-Server laden und aus den Themendetails veröffentlichen.',
 } satisfies Catalogue;

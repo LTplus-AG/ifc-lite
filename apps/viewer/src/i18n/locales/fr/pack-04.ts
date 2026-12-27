@@ -227,6 +227,7 @@ export const pack04Fr = {
   'bcfDrafts.entry.connectFirstNoHost': 'Connectez-vous au serveur BCF avec le compte qui a publié cet élément pour le vérifier.',
   'bcfDrafts.entry.sendAgain': 'Renvoyer (aucune trace trouvée)',
   'bcfDrafts.entry.releaseFlow': 'Autoriser le nœud Flow à s’exécuter à nouveau',
+  'bcfDrafts.entry.releasePanel': 'Effacer l’écriture en attente (aucune trace trouvée)',
   'bcfDrafts.entry.thisIsOurs': 'C’est la nôtre',
   'bcfDrafts.entry.actionNotSaved': 'Ce changement n’a pas pu être enregistré dans le stockage du navigateur. Rechargez ou vérifiez le serveur avant de réessayer.',
   'bcfDrafts.check.committed': 'Trouvé sur le serveur.',
@@ -237,4 +238,6 @@ export const pack04Fr = {
   'bcfDrafts.attention.title': 'Autres écritures en attente d’une décision',
   'bcfDrafts.attention.batch': 'Lot {name} → {project} sur {server}',
   'bcfDrafts.attention.flow': 'Écritures Flow → {project} sur {server}',
+  'bcfDrafts.attention.panel': 'Sujet BCF {name} → {project} sur {server}',
+  'bcfDrafts.attention.panelReload': 'Pour publier à nouveau après un rechargement, chargez le projet en direct dans Serveur BCF et publiez depuis les détails du sujet.',
 } satisfies Catalogue;

@@ -230,6 +230,7 @@ export const pack06It = {
   'bcfDrafts.entry.connectFirstNoHost': 'Connettiti al server BCF con l’account che ha pubblicato questa scrittura per verificarla.',
   'bcfDrafts.entry.sendAgain': 'Invia di nuovo (nessuna traccia trovata)',
   'bcfDrafts.entry.releaseFlow': 'Consenti al nodo Flusso di essere eseguito di nuovo',
+  'bcfDrafts.entry.releasePanel': 'Rimuovi la scrittura in sospeso (nessuna traccia trovata)',
   'bcfDrafts.entry.thisIsOurs': 'È nostro',
   'bcfDrafts.entry.actionNotSaved': 'Non è stato possibile registrare questa modifica nell’archivio del browser. Ricaricare o verificare il server prima di riprovare.',
   'bcfDrafts.check.committed': 'Trovato sul server.',
@@ -244,4 +245,6 @@ export const pack06It = {
   'bcfDrafts.attention.title': 'Altre scritture in attesa di una decisione',
   'bcfDrafts.attention.batch': 'Lotto {name} → {project} su {server}',
   'bcfDrafts.attention.flow': 'Scritture di Flusso → {project} su {server}',
+  'bcfDrafts.attention.panel': 'Topic BCF {name} → {project} su {server}',
+  'bcfDrafts.attention.panelReload': 'Per pubblicare di nuovo dopo un ricaricamento, carica il progetto live in Server BCF e pubblica dai dettagli dell’argomento.',
 } satisfies Catalogue;

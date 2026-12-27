@@ -28,6 +28,28 @@ export function needsDecision(entry: OutboxEntry | undefined): boolean {
 
 export type PanelResult = 'storage' | 'decision' | 'unchanged' | 'target' | DispatchReport;
 
+const CLEARABLE_FIELDS = ['description', 'assigned_to', 'due_date', 'labels'] as const;
+type ClearableField = typeof CLEARABLE_FIELDS[number];
+type ClearableFields = Partial<Record<ClearableField, unknown>>;
+
+function hasFieldValue(source: ClearableFields | undefined, field: ClearableField): boolean {
+  const value = source?.[field];
+  return Array.isArray(value) ? value.length > 0 : value != null;
+}
+
+/**
+ * Only clear an optional field on PUT when the user removed it from the loaded
+ * topic or from the last local values sent, preserving a pending clear across
+ * failed or retried updates without erasing server-added or colleague-set fields.
+ */
+function wasLocallyRemoved(previous: OutboxEntry | undefined, originalFields: ClearableFields | undefined, field: ClearableField): boolean {
+  if (!previous) return hasFieldValue(originalFields, field);
+  if (hasFieldValue(previous.payload, field)) return true;
+  if (previous.receipt) return false;
+  const value = previous.payload[field];
+  return field === 'labels' ? Array.isArray(value) && value.length === 0 : value === null;
+}
+
 /**
  * Each click authorizes one snapshot of one topic. A subsequent edit of a
  * locally created topic uses the server-assigned GUID, never a second POST.
@@ -40,6 +62,7 @@ export async function publishPanelTopic(source: PanelSource, topic: BCFTopic, co
   const api = await loadApi();
   const id = panelRecordId(source, topic.guid);
   const original = source.topics.get(topic.guid);
+  const originalFields = original ? api.topicToApiWrite(original) : undefined;
   const fields = api.topicToApiWrite(topic);
   const entryId = crypto.randomUUID();
   const at = new Date().toISOString();
@@ -55,16 +78,18 @@ export async function publishPanelTopic(source: PanelSource, topic: BCFTopic, co
     const previous = current?.batchId === source.id ? last : undefined;
     const receipt = previous?.receipt;
     const remoteTopicGuid = original?.guid ?? receipt?.remoteGuid ?? previous?.remoteTopicGuid;
-    const baseline = receipt?.fields ?? previous?.baseline ?? (original ? api.topicToApiWrite(original) : undefined);
+    const baseline = receipt?.fields ?? previous?.baseline ?? originalFields;
     if (remoteTopicGuid && (!baseline || sameOwnedFields(fields, receipt ? previous?.payload : baseline))) {
       reason = baseline ? 'unchanged' : 'storage';
       return null;
     }
     const operation = remoteTopicGuid ? 'updateTopic' : 'createTopic';
     const payload: Record<string, unknown> = { ...fields };
-    // PUT overlays the fresh GET. Explicitly clear optional values removed in the form.
-    for (const field of ['description', 'assigned_to', 'due_date', 'labels'] as const) {
-      if (baseline?.[field] != null && fields[field] === undefined) payload[field] = field === 'labels' ? [] : null;
+    // PUT overlays the fresh GET. Explicitly clear optional values only when removed locally.
+    for (const field of CLEARABLE_FIELDS) {
+      if (hasFieldValue(baseline, field) && fields[field] === undefined && wasLocallyRemoved(previous, originalFields, field)) {
+        payload[field] = field === 'labels' ? [] : null;
+      }
     }
     const entry: OutboxEntry = {
       id: entryId, topicGuid: topic.guid, operation, payload, remoteTopicGuid,

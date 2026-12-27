@@ -59,11 +59,18 @@ function OutboxAttention({ excludeId }: { excludeId: string | null }) {
       <p className="font-medium">{t('bcfDrafts.attention.title')}</p>
       {open.map(record => (
         <div key={record.id} className="mt-1">
-          <p>{t(record.origin === 'flow' ? 'bcfDrafts.attention.flow' : 'bcfDrafts.attention.batch',
+          <p>{t(record.origin === 'flow' ? 'bcfDrafts.attention.flow'
+            : record.origin === 'panel' ? 'bcfDrafts.attention.panel'
+            : 'bcfDrafts.attention.batch',
             { name: record.batchName ?? '', server: record.target.serverUrl, project: record.target.projectName ?? record.target.projectId })}</p>
+          {record.origin === 'panel' && (
+            <p className="text-muted-foreground">{t('bcfDrafts.attention.panelReload')}</p>
+          )}
           <ul>{record.entries.filter(entry => entry.state === 'uncertain' || entry.state === 'blocked').map(entry => (
-            <BCFOutboxEntry key={entry.id} record={record} entry={entry} label={String(entry.payload.title ?? entry.payload.comment ?? entry.subject ?? entry.id)}
-              connection={connection && sameTarget(record, connection) ? connection : null} />
+            <BCFOutboxEntry key={entry.id} record={record} entry={entry}
+              label={String(entry.payload.title ?? entry.payload.comment ?? entry.subject ?? entry.id)}
+              connection={connection && sameTarget(record, connection) ? connection : null}
+              allowOverwrite={record.origin !== 'panel'} />
           ))}</ul>
         </div>
       ))}

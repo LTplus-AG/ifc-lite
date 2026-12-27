@@ -126,8 +126,10 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
     if (!entry.force && !sameOwnedFields(remote, entry.baseline)) return { block: 'remote-conflict' };
     if (typeof payload.title !== 'string') return invalidPayload('title');
     // BIMcollab PUT replaces the topic. Keep other fields (including vendor
-    // extensions) from the fresh GET, without persisting them in the outbox.
-    const write = { ...(record.origin === 'panel' ? remote : {}), ...payload, title: payload.title };
+    // extensions) from the fresh GET, without response-only `authorization` or
+    // persisting them in the outbox.
+    const { authorization: _authorization, ...remoteBody } = remote;
+    const write = { ...(record.origin === 'panel' ? remoteBody : {}), ...payload, title: payload.title };
     return { send: async options => {
       const written = await client.updateTopic(projectId, topicGuid, write, options);
       if (record.origin === 'panel' && written.guid !== topicGuid) throw new InvalidReceiptIdError();

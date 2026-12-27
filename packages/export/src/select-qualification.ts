@@ -191,6 +191,45 @@ export function serializeQualifiedSelectSlot(
   return serializeTypedMarker(member, value, form);
 }
 
+/**
+ * An unqualified number in a measure SELECT needs the same decision as a
+ * named edit (#14996). Keep a positional string's own text member when one
+ * exists, even if its content looks numeric.
+ */
+export function serializeAuthoredSelectSlot(
+  entityType: string, index: number, value: IfcAttributeValue, form: SlotForm,
+): NamedSelectResult {
+  const registry = form.registry ?? ifc4Registry();
+  const select = getSelectSlots(entityType, registry).get(index);
+  if (!select) return { kind: 'not-numeric-select' };
+  // REAL specifies a number format, not a SELECT member. A quoted literal
+  // must remain text even when it looks like a reference, number or sentinel.
+  if (value && typeof value === 'object' && 'literal' in value) {
+    const leaves = [...getSelectDefinedLeaves(select, registry)];
+    const strings = leaves.filter(([, base]) => base === 'STRING');
+    if (strings.length === 1) {
+      return { kind: 'written', token: serializeTypedMarker(strings[0][0], value.literal, form) };
+    }
+    if (!strings.length && leaves.some(([, base]) => NUMERIC_BASES.has(base))) {
+      return { kind: 'rejected', reason: invalidSelectMember(value.literal, select) };
+    }
+    return { kind: 'not-numeric-select' };
+  }
+  if (value && typeof value === 'object' && 'real' in value) value = value.real;
+  const token = serializeQualifiedSelectSlot(entityType, index, value, form);
+  if (token !== null) return { kind: 'written', token };
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return serializeNamedSelectSlot(entityType, index, String(value), form);
+  }
+  if (typeof value === 'string' && isQualifiableScalar(value)) {
+    const bases = getSelectDefinedLeaves(select, registry).values();
+    if (![...bases].some(b => b === 'STRING' || b === 'BINARY')) {
+      return serializeNamedSelectSlot(entityType, index, value, form);
+    }
+  }
+  return { kind: 'not-numeric-select' };
+}
+
 const NUMERIC_BASES = new Set(['REAL', 'NUMBER', 'INTEGER']);
 const BOOLEAN_TRUE = new Set(['.T.', 'TRUE']);
 const BOOLEAN_FALSE = new Set(['.F.', 'FALSE']);

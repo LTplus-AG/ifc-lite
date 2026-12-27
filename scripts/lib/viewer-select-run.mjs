@@ -52,6 +52,14 @@ const KILL_AFTER_S = 30;
  * for a retry. Dropped when the job is too far gone to keep it.
  */
 const FIRST_RESERVE_MS = 5 * 60_000;
+/**
+ * Floor below which the first attempt stops holding back extra retry room
+ * beyond REPORT_RESERVE_MS: covers the selector's 420 s budget plus slack so a
+ * slow checkout/setup does not starve the first attempt into a timeout that
+ * cannot be retried anyway (#15256). Always still capped by childSeconds's
+ * reporting reserve before JOB_TIMEOUT_MINUTES.
+ */
+const MIN_FIRST_ATTEMPT_MS = 8 * 60_000;
 /** The first attempt's cap when the job start or limit is unknown. */
 const FIRST_FALLBACK_S = 12 * 60;
 
@@ -74,15 +82,15 @@ export function childSeconds(env, capMs, now = Date.now()) {
 
 /**
  * Seconds the first attempt may run: what is left of the job minus
- * FIRST_RESERVE_MS while at least a minute of that remains, else whatever
- * fits before the reporting reserve (0: not started); FIRST_FALLBACK_S when
- * the job's end is unknown.
+ * FIRST_RESERVE_MS while that leaves at least MIN_FIRST_ATTEMPT_MS, else
+ * MIN_FIRST_ATTEMPT_MS clamped by the reporting reserve (0: not started);
+ * FIRST_FALLBACK_S when the job's end is unknown.
  */
 export function firstAttemptSeconds(env, now = Date.now()) {
   const end = jobEndMs(env);
   if (end === null) return FIRST_FALLBACK_S;
   const withRetryRoom = end - FIRST_RESERVE_MS - now;
-  return childSeconds(env, withRetryRoom >= 60_000 ? withRetryRoom : Infinity, now);
+  return childSeconds(env, Math.max(withRetryRoom, MIN_FIRST_ATTEMPT_MS), now);
 }
 
 /** coreutils `timeout`: 124 when it fired, 137 when --kill-after had to SIGKILL. */

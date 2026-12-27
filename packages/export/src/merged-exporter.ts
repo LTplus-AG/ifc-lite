@@ -42,13 +42,6 @@ export type {
   ExportProgress, MergeBlobExportResult, MergeExportOptions, MergeExportResult, MergeModelInput,
 } from './merged-exporter-types.js';
 
-/** Entity types forming shared infrastructure (deduplicated across models). */
-const SHARED_INFRASTRUCTURE_TYPES = new Set([
-  'IFCUNITASSIGNMENT',
-  'IFCGEOMETRICREPRESENTATIONCONTEXT',
-  'IFCGEOMETRICREPRESENTATIONSUBCONTEXT',
-]);
-
 function decodeRange(src: Uint8Array | IfcSourceBytes, start: number, end: number): string {
   return asSourceBytes(src).decodeUtf8(start, end);
 }
@@ -149,6 +142,7 @@ export class MergedExporter {
       const sourceSchema = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
       const styleFlatten = StyleFlatten.fromStore(model.dataStore, sourceSchema, schema);
       styleFlatten?.retainGrids(written);
+      const warningLabel = mergeWarningLabel(model, this.models);
 
       for (const [expressId, entityRef] of plan.order) {
         if (!written(expressId)) continue;
@@ -159,7 +153,7 @@ export class MergedExporter {
         );
         if (line !== null) {
           allEntityLines.push(line);
-          upgradePruning.note(line, sourceSchema);
+          upgradePruning.note(line, sourceSchema, warningLabel);
         } else if (enums.boundaries.leftOut(expressId + offset)) {
           upgradePruning.noteOmitted(expressId + offset);
         }
@@ -170,7 +164,7 @@ export class MergedExporter {
       isFirstModel = false;
     }
 
-    finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
+    const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
     if (onProgress) onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: allEntityLines.length, entitiesTotal: allEntityLines.length });
     const content = assembleStepBytes(header, placeObjectsForSchema(schema, allEntityLines));
 
@@ -178,7 +172,7 @@ export class MergedExporter {
       content,
       stats: buildMergeStats(
         this.models.length, allEntityLines.length, content.byteLength,
-        unitWarnings, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0, [], warningDetails,
+        unitWarnings, normalizedModelCount, normalizeWarnings, containerDrops?.count ?? 0, quantityWarnings, warningDetails,
       ),
     };
   }
@@ -292,6 +286,7 @@ export class MergedExporter {
       const sourceSchema = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
       const styleFlatten = StyleFlatten.fromStore(model.dataStore, sourceSchema, schema);
       styleFlatten?.retainGrids(written);
+      const warningLabel = mergeWarningLabel(model, this.models);
 
       let entityCount = 0;
       for (const [expressId, entityRef] of plan.order) {
@@ -303,7 +298,7 @@ export class MergedExporter {
         );
         if (line !== null) {
           allEntityLines.push(line);
-          upgradePruning.note(line, sourceSchema);
+          upgradePruning.note(line, sourceSchema, warningLabel);
         } else if (enums.boundaries.leftOut(expressId + offset)) {
           upgradePruning.noteOmitted(expressId + offset);
         }
@@ -326,7 +321,7 @@ export class MergedExporter {
       isFirstModel = false;
     }
 
-    finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
+    const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
     const changedValues = models.flatMap(({ id }) => (baked.changedValues.get(id) ?? []).map((change) => ({ ...change, finalId: change.recordId + setup.modelOffsets.get(id)! })));
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
     await yieldForPaint();
@@ -338,7 +333,7 @@ export class MergedExporter {
       normalizedModelCount,
       normalizeWarnings,
       warningDetails: baked.warningDetails,
-      changedValueWarnings: changesInFile(changedValues, allEntityLines, schema, ({ finalId }) => finalId).map(({ message }) => message),
+      changedValueWarnings: [...quantityWarnings, ...changesInFile(changedValues, allEntityLines, schema, ({ finalId }) => finalId).map(({ message }) => message)],
       droppedContainerCount: containerDrops?.count ?? 0,
       totalEntities,
     };
@@ -347,7 +342,6 @@ export class MergedExporter {
   private storeAccess(): MergeStoreAccess {
     return {
       findEntitiesByType: (ds, t) => this.findEntitiesByType(ds, t),
-      findInfrastructureEntities: ds => this.findInfrastructureEntities(ds),
       extractStepAttribute: (id, ds, idx) => this.extractStepAttribute(id, ds, idx),
       computeIncludedEntityIds: (m, o, ci, s) => this.computeIncludedEntityIds(m, o, ci, s),
     };
@@ -368,16 +362,6 @@ export class MergedExporter {
     // @raw-entity-enumeration-ok IFCMAPCONVERSION/IFCPROJECTEDCRS rescue reads the materialized merge input after overlay baking
     collectGeoreferencingEntities(included, source, { byId: completeIndex, byType: model.dataStore.entityIndex.byType }, hiddenProductIds);
     return { included, hiddenProductIds, selectedIds: isolatedIds, excludedHostedFeatureIds };
-  }
-
-  private findInfrastructureEntities(dataStore: IfcDataStore): Map<string, number[]> {
-    const result = new Map<string, number[]>();
-    for (const type of SHARED_INFRASTRUCTURE_TYPES) {
-      // @raw-entity-enumeration-ok infrastructure lookup receives a baked/reparsed merge input
-      const ids = dataStore.entityIndex.byType.get(type) ?? [];
-      if (ids.length > 0) result.set(type, [...ids]);
-    }
-    return result;
   }
 
   private findEntitiesByType(dataStore: IfcDataStore, typeUpper: string): number[] {

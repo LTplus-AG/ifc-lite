@@ -10,11 +10,17 @@
  * budgets.
  */
 
+import { Suspense } from 'react';
 import { isFeatureEnabled } from '@/lib/features';
-import { LocationMap as HostedLocationMap, type LocationMapProps } from './LocationMap';
+import { lazyChunk } from '@/lib/lazy-chunk';
+import type { LocationMapProps } from './LocationMap';
 
 export type { PickedPosition } from './LocationMap';
 
+const HostedLocationMap = lazyChunk(() => import('./LocationMap').then((m) => ({ default: m.LocationMap })));
+
 export function LocationMap(props: LocationMapProps) {
-  return isFeatureEnabled('privacy.third-party') ? <HostedLocationMap {...props} /> : null;
+  return isFeatureEnabled('privacy.third-party')
+    ? <Suspense fallback={null}><HostedLocationMap {...props} /></Suspense>
+    : null;
 }

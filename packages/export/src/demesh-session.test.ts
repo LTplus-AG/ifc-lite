@@ -64,25 +64,43 @@ ENDSEC;
 END-ISO-10303-21;`);
 
 function sessionWithMeshes(bytes: Uint8Array = source) {
-  const meshes = [10, 11].map<MeshData>(expressId => ({
-    expressId,
-    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, -1]),
-    normals: new Float32Array(9),
-    indices: new Uint32Array([0, 1, 2]),
-    color: [0.5, 0.25, 0.125, 1],
-  }));
+  const meshes: MeshData[] = [
+    {
+      expressId: 10,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, -1]),
+      normals: new Float32Array(9),
+      indices: new Uint32Array([0, 1, 2]),
+      color: [0.5, 0.25, 0.125, 1],
+    },
+    {
+      expressId: 11,
+      positions: new Float32Array([4, 0, 0, 5, 0, 0, 4, 2, -1, 4, 0, -3]),
+      normals: new Float32Array(12),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [0.125, 0.75, 0.5, 0.875],
+    },
+  ];
   const processor = new GeometryProcessor();
   vi.spyOn(processor, 'ensureExtras').mockResolvedValue(undefined);
   // Only the processor is stubbed. Deliberately distinguish the local IFC
-  // coordinates and winding from the render mesh, and vary them by level.
+  // coordinates and winding from the render mesh, distinguish elements 10 and
+  // 11 from each other, and vary coordinates by level.
   const simplify = vi.spyOn(processor, 'simplifyMeshes').mockImplementation((records, levels) => ({
     elements: records.map(render => {
       const level = levels.get(render.expressId)!;
+      if (render.expressId === 10) {
+        return {
+          expressId: 10, level, render,
+          localPositions: new Float64Array([0, 0, 0, level, 0, 0, 0, 1, 0]),
+          localIndices: new Uint32Array([0, 2, 1]),
+          trisBefore: 1, trisAfter: 1, cavitiesDropped: 0,
+        };
+      }
       return {
         expressId: render.expressId, level, render,
-        localPositions: new Float64Array([0, 0, 0, level, 0, 0, 0, 1, 0]),
-        localIndices: new Uint32Array([0, 2, 1]),
-        trisBefore: 1, trisAfter: 1, cavitiesDropped: 0,
+        localPositions: new Float64Array([10, 0, 0, 10 + level, 0, 0, 10, 3, 0, 10, 0, 4]),
+        localIndices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+        trisBefore: 2, trisAfter: 2, cavitiesDropped: 0,
       };
     }),
     skipped: [],
@@ -96,7 +114,20 @@ it('#15540 snapshots only current simplifications, isolated from callers and lat
   expect(session.getSimplifiedGeometry()).toEqual([]);
   await session.simplify([10, 11], 2);
   const first = session.getSimplifiedGeometry();
-  expect(first.map(el => el.expressId)).toEqual([10, 11]);
+  expect(first).toEqual([
+    {
+      expressId: 10,
+      positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 2, 1]),
+      color: [0.5, 0.25, 0.125, 1],
+    },
+    {
+      expressId: 11,
+      positions: new Float64Array([10, 0, 0, 12, 0, 0, 10, 3, 0, 10, 0, 4]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [0.125, 0.75, 0.5, 0.875],
+    },
+  ]);
 
   // A JS caller can write through the read-only types. None of the returned
   // objects or arrays may alias the session's live data.
@@ -105,22 +136,70 @@ it('#15540 snapshots only current simplifications, isolated from callers and lat
   Reflect.set(other[0].indices, 1, 99);
   Reflect.set(other[0].color!, 0, 0);
   Reflect.set(other[0], 'expressId', 99);
+  Reflect.set(other[1].positions, 3, 88);
+  Reflect.set(other[1].indices, 2, 88);
+  Reflect.set(other[1].color!, 1, 0);
+  Reflect.set(other[1], 'expressId', 88);
   Reflect.set(other, 'length', 0);
   const current = session.getSimplifiedGeometry();
-  expect(current.map(el => el.expressId)).toEqual([10, 11]);
-  expect(current[0].positions[3]).toBe(2);
-  expect(current[0].indices[1]).toBe(2);
-  expect(current[0].color?.[0]).toBe(0.5);
+  expect(current).toEqual([
+    {
+      expressId: 10,
+      positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 2, 1]),
+      color: [0.5, 0.25, 0.125, 1],
+    },
+    {
+      expressId: 11,
+      positions: new Float64Array([10, 0, 0, 12, 0, 0, 10, 3, 0, 10, 0, 4]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [0.125, 0.75, 0.5, 0.875],
+    },
+  ]);
   expect(simplify).toHaveBeenCalledTimes(1);
 
   await session.simplify([10]);
+  expect(session.getSimplifiedGeometry()).toEqual([
+    {
+      expressId: 10,
+      positions: new Float64Array([0, 0, 0, 3, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 2, 1]),
+      color: [0.5, 0.25, 0.125, 1],
+    },
+    {
+      expressId: 11,
+      positions: new Float64Array([10, 0, 0, 12, 0, 0, 10, 3, 0, 10, 0, 4]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [0.125, 0.75, 0.5, 0.875],
+    },
+  ]);
+
   session.reset([11]);
-  const updated = session.getSimplifiedGeometry();
-  expect(updated.map(el => el.expressId)).toEqual([10]);
-  expect(updated[0].positions[3]).toBe(3);
+  expect(session.getSimplifiedGeometry()).toEqual([
+    {
+      expressId: 10,
+      positions: new Float64Array([0, 0, 0, 3, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 2, 1]),
+      color: [0.5, 0.25, 0.125, 1],
+    },
+  ]);
+
   session.reset();
   expect(session.getSimplifiedGeometry()).toEqual([]);
-  expect(first.map(el => el.positions[3])).toEqual([2, 2]);
+  expect(first).toEqual([
+    {
+      expressId: 10,
+      positions: new Float64Array([0, 0, 0, 2, 0, 0, 0, 1, 0]),
+      indices: new Uint32Array([0, 2, 1]),
+      color: [0.5, 0.25, 0.125, 1],
+    },
+    {
+      expressId: 11,
+      positions: new Float64Array([10, 0, 0, 12, 0, 0, 10, 3, 0, 10, 0, 4]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [0.125, 0.75, 0.5, 0.875],
+    },
+  ]);
   expect(simplify).toHaveBeenCalledTimes(2);
 });
 

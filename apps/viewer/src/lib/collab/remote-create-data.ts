@@ -9,12 +9,13 @@
  */
 
 import { validatePropertyDataType } from '@ifc-lite/export';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { unitChoices, type IfcDataStore, type UnitChoices } from '@ifc-lite/parser';
+import { resolve } from '@/i18n/registry';
 import { collabNotice } from './collab-notices';
 import { entityForPath } from './entity-paths';
 import { propertyValueTypeFor } from './property-type';
 import { attemptNewElement } from './remote-write-guard';
-import type { RemoteApplyHandlers, ScalarValue } from './mutation-bridge';
+import type { RemoteApplyHandlers, RoomEntityTarget, ScalarValue } from './mutation-bridge';
 
 type MapLike = { get?(key: string): unknown; forEach?(fn: (v: unknown, k: string) => void): void; size?: number };
 type ListLike = { length?: number };
@@ -45,9 +46,53 @@ function isScalarOrNull(value: unknown): value is ScalarValue {
   return value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }
 
+// The shared file's unit records are immutable. Resolve the peer's symbol by
+// the same rules as STEP. A peer's local #id can name a different unit here.
+const choicesByFile = new WeakMap<IfcDataStore, UnitChoices>();
+function propertyUnit(store: IfcDataStore, raw: unknown, measure: string): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' || !raw.trim() || raw.trim().startsWith('#')) return null;
+  let choices = choicesByFile.get(store);
+  if (!choices) {
+    // @raw-entity-enumeration-ok only the immutable project and unit records of the shared file
+    const ids = (type: string) => store.entityIndex.byType.get(type) ?? [];
+    choices = unitChoices({
+      store, projectIds: () => ids('IFCPROJECT'), idsOf: types => types.flatMap(ids),
+      canName: () => true, isDeleted: () => false,
+    });
+    choicesByFile.set(store, choices);
+  }
+  return choices.choose(raw, { measure }).kind === 'unwritable' ? null : raw.trim();
+}
+
+/** Both a new set on an existing element and a later edit to one of its members. */
+export function applyChangedProperty(
+  handlers: RemoteApplyHandlers, hit: RoomEntityTarget, id: number, set: string, prop: string,
+  pv: { value?: ScalarValue; type?: string; unit?: unknown }, rejectedUnits: string[],
+): void {
+  const value = pv.value ?? null, dataType = pv.type ?? 'IfcLabel';
+  let declaration: ReturnType<typeof validatePropertyDataType>;
+  try { declaration = validatePropertyDataType(value, dataType); }
+  catch { console.warn('Rejected remote property with an invalid IFC declaration'); return; }
+  const unit = propertyUnit(hit.store, pv.unit, declaration.dataType);
+  if (unit === null) {
+    rejectedUnits.push(set + '.' + prop);
+    return;
+  }
+  const type = dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType);
+  handlers.onProperty(hit.modelId, id, set, prop, value, type, declaration.dataType, ...(unit === undefined ? [] : [unit]));
+}
+
 const MAX_SKIPPED_LABELS = 5;
 
-function formatSkipped(skipped: ReadonlySet<string>): string {
+// One receive may update several sets. The viewer has one notice slot.
+export function reportRejectedUnits(handlers: RemoteApplyHandlers, rejected: readonly string[]): void {
+  if (rejected.length) handlers.onRejectedWrite(resolve('notices.export.propertiesLeftOut', {
+    count: rejected.length, names: formatSkipped(rejected),
+  }));
+}
+
+function formatSkipped(skipped: Iterable<string>): string {
   const items = [...skipped];
   return items.length <= MAX_SKIPPED_LABELS
     ? items.join(', ')
@@ -74,7 +119,7 @@ export function applyCreatedEntityData(
                 skipped.add(`${psetName}.${prop}`);
                 return;
               }
-              const pv = raw as { type?: unknown; value?: unknown };
+              const pv = raw as { type?: unknown; value?: unknown; unit?: unknown };
               const rawValue = pv.value === undefined ? null : pv.value;
               const missingTypeForNonText = pv.type === undefined && rawValue !== null && typeof rawValue !== 'string';
               if ((pv.type !== undefined && typeof pv.type !== 'string') || missingTypeForNonText || !isScalarOrNull(rawValue)) {
@@ -85,6 +130,8 @@ export function applyCreatedEntityData(
               let declaration: ReturnType<typeof validatePropertyDataType>;
               try { declaration = validatePropertyDataType(rawValue, dataType); }
               catch { skipped.add(`${psetName}.${prop}`); return; }
+              const unit = propertyUnit(hit.store, pv.unit, declaration.dataType);
+              if (unit === null) { skipped.add(`${psetName}.${prop}`); return; }
               handlers.onProperty(
                 hit.modelId,
                 entityId,
@@ -92,7 +139,7 @@ export function applyCreatedEntityData(
                 prop,
                 rawValue,
                 dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType),
-                declaration.dataType,
+                declaration.dataType, unit,
               );
             });
           });

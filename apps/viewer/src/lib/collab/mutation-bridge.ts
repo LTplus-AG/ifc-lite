@@ -19,7 +19,6 @@
  * collab code eagerly.
  */
 
-import { propertyValueTypeFor } from './property-type';
 export { propertyValueTypeFor } from './property-type';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -32,7 +31,7 @@ import { remoteEntityDefinition } from './remote-entity-definition';
 import { roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomSlotValue } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
-import { applyCreatedEntityData } from './remote-create-data';
+import { applyChangedProperty, applyCreatedEntityData, reportRejectedUnits } from './remote-create-data';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 import {
   isSameIfcClassAttribute,
@@ -226,7 +225,7 @@ export function applyRemoteAttribute(
  */
 export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
   /** Apply a remote property write to the local view (no undo tracking). */
-  onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string): void;
+  onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string, unit?: string): void;
   /** Apply a remote property deletion. */
   onPropertyDelete(modelId: string, entityId: number, pset: string, prop: string): void;
   /** Apply a remote attribute write. `previous` is set on Yjs `update` events (absent on `add`). */
@@ -278,20 +277,18 @@ export function attachRemoteApply(
   resolve: RoomEntityResolver,
   unguardedHandlers: RemoteApplyHandlers,
 ): () => void {
-  const handlers = guardTombstonedWrites(unguardedHandlers); // #5187: refuse writes to local tombstones
-  // `entities` is inferred as Y.Map<unknown>; deriving the observer type from
-  // its method signature avoids importing yjs (not a direct viewer dep).
-  const applyProperty = (modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, dataType: string) => {
-    let declaration: ReturnType<typeof validatePropertyDataType>;
-    try { declaration = validatePropertyDataType(value, dataType); }
-    catch { console.warn('Rejected remote property with an invalid IFC declaration'); return; }
-    handlers.onProperty(modelId, entityId, pset, prop, value, dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType), declaration.dataType);
-  };
+  // Infer the observer type without importing yjs directly.
   const entities = session.doc.getMap('entities');
   type DeepObserver = Parameters<typeof entities.observeDeep>[0];
 
   const observer: DeepObserver = (events, txn) => {
     if (txn.local) return; // ignore our own writes (seed + outbound mirror)
+    // A receive may create elements and edit others. The viewer has one
+    // notice slot, so report their warnings together after both passes.
+    const refused: string[] = [], rejectedUnits: string[] = [];
+    const handlers = guardTombstonedWrites({
+      ...unguardedHandlers, onRejectedWrite: reason => refused.push(reason),
+    });
     for (const ev of events.length > 1 ? [...events.filter((e) => e.path.length === 0), ...events.filter((e) => e.path.length > 0)] : events) {
       const path = ev.path;
       // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
@@ -357,9 +354,9 @@ export function attachRemoteApply(
             handlers.onPropertyDelete(modelId, entityId, psetName, prop);
             continue;
           }
-          const pv = target.get(prop) as { type?: string; value?: ScalarValue } | undefined;
+          const pv = target.get(prop) as { type?: string; value?: ScalarValue; unit?: unknown } | undefined;
           if (!pv) continue;
-          applyProperty(modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
+          applyChangedProperty(handlers, hit, entityId, psetName, prop, pv, rejectedUnits);
         }
       } else if (path[1] === 'psets' && path.length === 2) {
         // A pset appearing (or vanishing) wholesale. When a remote peer writes
@@ -386,13 +383,15 @@ export function attachRemoteApply(
             | { forEach?(fn: (v: unknown, k: string) => void): void }
             | undefined;
           added?.forEach?.((v, prop) => {
-            const pv = v as { type?: string; value?: ScalarValue } | undefined;
+            const pv = v as { type?: string; value?: ScalarValue; unit?: unknown } | undefined;
             if (!pv) return;
-            applyProperty(modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
+            applyChangedProperty(handlers, hit, entityId, psetName, prop, pv, rejectedUnits);
           });
         }
       }
     }
+    reportRejectedUnits(handlers, rejectedUnits);
+    if (refused.length) unguardedHandlers.onRejectedWrite(refused.join('\n'));
   };
 
   entities.observeDeep(observer);

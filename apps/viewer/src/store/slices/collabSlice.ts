@@ -139,10 +139,10 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         const write = view && rt.createRemoteOverlayEntity(store, view, entityPath, ifcClass, attributes, rejectRemoteWrite, sourceExpressId);
         return write ? () => { write(); set((s) => ({ mutationVersion: s.mutationVersion + 1 })); } : null;
       },
-      onProperty: (modelId, entityId, pset, prop, value, type, dataType) => {
+      onProperty: (modelId, entityId, pset, prop, value, type, dataType, unit) => {
         const view = roomMutationViewFor(get(), modelId);
         if (!view) return;
-        view.setProperty(entityId, pset, prop, value, type, undefined, false, dataType);
+        view.setProperty(entityId, pset, prop, value, type, unit, false, dataType);
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },

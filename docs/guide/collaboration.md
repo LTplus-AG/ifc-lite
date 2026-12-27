@@ -115,6 +115,12 @@ person who shared the file can place them, and the tools say so.
 stripped before records are written to the room (models with `IfcAnnotation`
 still upload the full portable STEP file to room storage).
 
+When a peer sends a property with an explicit unit, the owner’s IFC export
+keeps that unit. For example, a thickness of 250 mm stays 250 mm in a metre
+project. If the unit cannot be resolved, the viewer skips the property and
+reports it. Record numbers from the sender’s file cannot identify a unit
+in another model.
+
 An existing room is not backfilled when its owner reconnects: a room shared by
 an older version — or one whose shared file records were later damaged — tells
 joiners that the person who shared the model has to share it again in a **new

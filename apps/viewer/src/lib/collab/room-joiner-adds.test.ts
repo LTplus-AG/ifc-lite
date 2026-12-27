@@ -16,7 +16,7 @@ import * as collab from '@ifc-lite/collab';
 import { QuantityType } from '@ifc-lite/data';
 import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
+import { extractPropertiesOnDemand, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { evaluateFilterGroupsFederated } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
 import { setWallTop } from '@/components/viewer/model-inspector/WallTopRow.js';
@@ -658,11 +658,96 @@ describe('the records of the file in a room (#14903)', () => {
     assert.match(refused[0], /\/m0\/first.*prop-boom/);
   });
 
+  it('keeps a peer wall’s explicit property units in the owner STEP and after reopening (#14903)', async () => {
+    const file = fileOf(), peer = await joinRoom(file);
+    const initialDoc = roomYjs.encodeStateAsUpdate(peer.doc);
+    const guid = await add(peer, WALL), path = roomPath(guid);
+    const length = (value: number, unit: string) => ({ type: 'IfcLengthMeasure', value, unit });
+    collab.setPropertyValue(peer.doc, path, 'Pset_Test', 'Thickness', length(250, 'mm'));
+    const sender = collab.createCollabDoc();
+    roomYjs.applyUpdate(sender, roomYjs.encodeStateAsUpdate(peer.doc));
+    leaveRoom();
+
+    const owner = await joinRoom(file, { owner: true, initialDoc });
+    const receive = () => roomYjs.applyUpdate(owner.doc, roomYjs.encodeStateAsUpdate(sender));
+    receive();
+    const saved = await owner.file();
+    const thickness = saved.getEntitiesByType('IFCPROPERTYSINGLEVALUE').find(p => p.attributes[0] === 'Thickness');
+    assert.deepEqual(thickness?.attributes[2], ['IFCLENGTHMEASURE', 250]);
+    const unit = saved.getEntity(Number(thickness?.attributes[3]));
+    assert.equal(unit?.type.toUpperCase(), 'IFCSIUNIT');
+    assert.deepEqual(unit?.attributes.slice(1), ['.LENGTHUNIT.', '.MILLI.', '.METRE.']);
+    const property = (model: IfcDataStore, set: string) => extractPropertiesOnDemand(model, byGuid(model, guid))
+      .find(p => p.name === set)?.properties.find(p => p.name === 'Thickness');
+    const reopened = property(saved, 'Pset_Test');
+    assert.equal(reopened?.unit, 'mm');
+    assert.equal(Number(reopened?.value) * Number(reopened?.unitSiScale), 0.25);
+    assert.equal(state().collabGeometryNotice, null);
+
+    // Yjs delivers a new set and a changed member by different event paths.
+    collab.setPropertyValue(sender, path, 'Pset_Test', 'Thickness', length(30, 'cm'));
+    collab.setPropertyValue(sender, path, 'Pset_Other', 'Thickness', length(100, 'mm'));
+    receive();
+    const updated = await owner.file();
+    assert.equal(property(updated, 'Pset_Test')?.unit, 'cm');
+    assert.equal(property(updated, 'Pset_Test')?.value, 30);
+    assert.equal(property(updated, 'Pset_Other')?.unit, 'mm');
+    collab.setPropertyValue(sender, path, 'Pset_Test', 'Thickness', length(900, '#8'));
+    collab.setPropertyValue(sender, path, 'Pset_Other', 'Thickness', length(800, '#9'));
+    receive();
+    const notice = state().collabGeometryNotice ?? '';
+    assert.match(notice, /2 properties/);
+    assert.match(notice, /Pset_Test\.Thickness/);
+    assert.match(notice, /Pset_Other\.Thickness/);
+    const retained = await owner.file();
+    assert.equal(property(retained, 'Pset_Test')?.value, 30);
+    assert.equal(property(retained, 'Pset_Test')?.unit, 'cm');
+    assert.equal(property(retained, 'Pset_Other')?.value, 100);
+    assert.equal(property(retained, 'Pset_Other')?.unit, 'mm');
+  });
+
+  it('reports refused units on a new wall and an existing property in one receive (#14903)', async () => {
+    const owner = await joinRoom(fileOf(), { owner: true });
+    const sender = collab.createCollabDoc();
+    roomYjs.applyUpdate(sender, roomYjs.encodeStateAsUpdate(owner.doc));
+    const receive = () => roomYjs.applyUpdate(owner.doc, roomYjs.encodeStateAsUpdate(sender));
+    const length = (value: number, unit: string) => ({ type: 'IfcLengthMeasure', value, unit });
+    collab.setPropertyValue(sender, roomPath(PLACED), 'Pset_Other', 'Thickness', length(100, 'mm'));
+    receive();
+
+    const guid = '0mixedwall000000000000';
+    collab.createEntity(sender, roomPath(guid), {
+      ifcClass: 'IfcWall',
+      psets: { Pset_Test: { ForeignId: length(250, '#8'), Good: { type: 'IfcLabel', value: 'kept' } } },
+      quantities: { Qto_WallBaseQuantities: { Length: 5 } },
+    });
+    collab.setPropertyValue(sender, roomPath(PLACED), 'Pset_Other', 'Thickness', length(800, '#9'));
+    const notices: string[] = [];
+    const detach = useViewerStore.subscribe((next, previous) => {
+      if (next.collabGeometryNotice && next.collabGeometryNotice !== previous.collabGeometryNotice) notices.push(next.collabGeometryNotice);
+    });
+    try { receive(); } finally { detach(); }
+    const notice = state().collabGeometryNotice ?? '';
+    assert.match(notice, /Pset_Test\.ForeignId/);
+    assert.match(notice, /Pset_Other\.Thickness/);
+    assert.match(notice, /quantities/);
+    assert.deepEqual(notices, [notice]);
+    const saved = await owner.file();
+    const properties = (id: string, set: string) => extractPropertiesOnDemand(saved, byGuid(saved, id))
+      .find(pset => pset.name === set)?.properties;
+    const thickness = properties(PLACED, 'Pset_Other')?.find(p => p.name === 'Thickness');
+    assert.equal(thickness?.value, 100);
+    assert.equal(thickness?.unit, 'mm');
+    const added = properties(guid, 'Pset_Test');
+    assert.equal(added?.find(p => p.name === 'Good')?.value, 'kept');
+    assert.equal(added?.find(p => p.name === 'ForeignId'), undefined);
+  });
+
   it('collects un-applied quantities, classifications, materials, and invalid or untyped properties on new elements into one notice', async () => {
     const store = await parseStep(fileOf());
     registerEntityPath(store, 1001, '/m0/created');
     const doc = collab.createCollabDoc(), sender = collab.createCollabDoc();
-    const applied: Array<[string, string, unknown]> = [], refused: string[] = [];
+    const applied: Array<[string, string, unknown, string | undefined]> = [], refused: string[] = [];
     const docApi: CollabDocApi = {
       hasEntity: collab.hasEntity, setPropertyValue: collab.setPropertyValue, deletePropertyValue: collab.deletePropertyValue,
       setAttribute: collab.setAttribute, deleteAttribute: collab.deleteAttribute, setEntityPlacement: collab.setEntityPlacement,
@@ -673,7 +758,7 @@ describe('the records of the file in a room (#14903)', () => {
     const detach = attachRemoteApply(docApi, fakeSession, () => ({ modelId: 'm', store }), {
       isLocallyDeleted: () => false,
       onRejectedWrite: (reason) => refused.push(reason),
-      onProperty: (_m, _id, pset, prop, val) => applied.push([pset, prop, val]),
+      onProperty: (_m, _id, pset, prop, val, _type, _dataType, unit) => applied.push([pset, prop, val, unit]),
       onPropertyDelete: () => {},
       onAttribute: () => {},
       onEntityCreate: () => () => {},
@@ -685,6 +770,9 @@ describe('the records of the file in a room (#14903)', () => {
         psets: {
           Pset_Test: {
             Good: { type: 'IfcLabel', value: 'valid' },
+            Thickness: { type: 'IfcLengthMeasure', value: 250, unit: 'mm' },
+            UnknownUnit: { type: 'IfcLengthMeasure', value: 250, unit: 'not-a-unit' },
+            ForeignId: { type: 'IfcLengthMeasure', value: 250, unit: '#8' },
             PlainText: 'bare-string' as unknown as { type: string; value: string },
             UntypedNum: { value: 42 } as unknown as { type: string; value: number },
             UntypedBool: { value: true } as unknown as { type: string; value: boolean },
@@ -700,10 +788,12 @@ describe('the records of the file in a room (#14903)', () => {
     });
     roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(sender));
     detach();
-    assert.deepEqual(applied, [['Pset_Test', 'Good', 'valid']], 'only the valid property is written; plain text never becomes empty');
+    assert.deepEqual(applied, [['Pset_Test', 'Good', 'valid', undefined], ['Pset_Test', 'Thickness', 250, 'mm']]);
+    assert.match(refused[0], /Pset_Test\.UnknownUnit/);
+    assert.match(refused[0], /Pset_Test\.ForeignId/);
     assert.equal(refused.length, 1, 'one collected notice for unknown class and all skipped items in the creating update');
     assert.ok(refused[0].includes('IfcBogusElement'), `notice names unknown class: ${refused[0]}`);
-    assert.ok(refused[0].includes('(+5)'), `notice caps long list with (+N): ${refused[0]}`);
+    assert.ok(refused[0].includes('(+7)'), `notice caps long list with (+N): ${refused[0]}`);
     // Also verify each individual category (quantities, classifications, materials, unknown class) emits a notice on its own.
     for (const [label, opts] of [
       ['IfcNotReal', { ifcClass: 'IfcNotReal' }],

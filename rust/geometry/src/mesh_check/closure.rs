@@ -21,7 +21,7 @@ const CLOSURE_GRID: VertexKey = VertexKey::GridDiv(CLOSURE_PITCH);
 /// grid itself, bit for bit. So is a scale whose pitch does not exist as a
 /// finite f64: a subnormal scale divides `1e-4` past `f64::MAX`, and an
 /// infinite pitch would put every vertex on key 0 and leave no edge to audit.
-fn closure_grid_in_units(length_unit_scale: f64) -> VertexKey {
+pub(crate) fn closure_grid_in_units(length_unit_scale: f64) -> VertexKey {
     if length_unit_scale.is_finite() && length_unit_scale > 0.0 && length_unit_scale != 1.0 {
         let pitch = CLOSURE_PITCH / length_unit_scale;
         if pitch.is_finite() {

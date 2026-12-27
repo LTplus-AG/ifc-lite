@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
+use crate::mesh_check::CLOSURE_PITCH;
 
 /// A box from the origin without its far side in x, and a box through it.
 fn tube_and_cutter() -> (Mesh, Mesh) {
@@ -40,11 +41,11 @@ fn an_open_edge_that_is_only_split_is_not_shorter_14572() {
     };
     let whole = mesh(&[[at(0.0), at(32.0), top]]);
     let split = mesh(&(0..32).map(|k| [at(f64::from(k)), at(f64::from(k) + 1.0), top]).collect::<Vec<_>>());
-    assert_eq!((open_edges(&whole).1, open_edges(&split).1), (3, 34));
-    assert!(!is_less_open(&whole, &split) && !is_less_open(&split, &whole));
+    assert_eq!((open_edges(&whole, 1.0).1, open_edges(&split, 1.0).1), (3, 34));
+    assert!(!is_less_open(&whole, &split, 1.0) && !is_less_open(&split, &whole, 1.0));
     // One that really is shorter counts.
     let long = mesh(&[[at(0.0), at(3200.0), top]]);
-    assert!(is_less_open(&whole, &long) && !is_less_open(&long, &whole));
+    assert!(is_less_open(&whole, &long, 1.0) && !is_less_open(&long, &whole, 1.0));
 }
 
 #[test]
@@ -64,4 +65,41 @@ fn a_host_with_a_triangle_that_names_no_vertex_is_not_cut_again_14572() {
     host.indices.extend([0, 1, u32::MAX]);
     assert!(clipper.recut_open_host(None, &host, &[&cutter]).is_none());
     assert_eq!(clipper.failure_count(), 0);
+}
+
+#[test]
+fn open_edge_comparison_follows_the_processor_length_unit_14572() {
+    // 1000-unit tetrahedron with a 0.04-unit apex seam: closed in millimetres
+    // (0.04 mm < 0.1 mm grid), torn across ~4.8 km in metres.
+    let seamed = crate::mesh_check::closure_tests::split_apex_tetrahedron();
+    let mut open_small = Mesh::new();
+    for p in [[0.0f32, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]] {
+        open_small.indices.push(open_small.positions.len() as u32 / 3);
+        open_small.positions.extend(p);
+        open_small.normals.extend([0.0, 0.0, 1.0]);
+    }
+
+    assert_eq!(open_edges(&seamed, 0.001), (0, 0));
+    assert!(is_less_open(&seamed, &open_small, 0.001));
+    assert!(!is_less_open(&open_small, &seamed, 0.001));
+    assert!(!is_less_open(&seamed, &open_small, 1.0));
+    assert!(is_less_open(&open_small, &seamed, 1.0));
+
+    // End-to-end through ClippingProcessor::with_unit_scale(0.001): an open
+    // 400 x 25 x 300 mm recut (~650 mm open rim) must not replace a closed mm
+    // mesh whose 0.04 mm seam lies inside the 0.1 mm closure grid.
+    let (mut mm_host, mut mm_cutter) = tube_and_cutter();
+    for c in mm_host.positions.iter_mut().chain(&mut mm_cutter.positions) {
+        *c *= 100.0;
+    }
+    let mm = ClippingProcessor::with_unit_scale(0.001);
+    assert!(mm.recut_open_host(Some(&seamed), &mm_host, &[&mm_cutter]).is_none());
+    if !cfg!(feature = "csg_topology_gate") {
+        assert!(mm.recut_open_host(None, &mm_host, &[&mm_cutter]).is_some());
+        assert!(
+            ClippingProcessor::new()
+                .recut_open_host(Some(&seamed), &mm_host, &[&mm_cutter])
+                .is_some()
+        );
+    }
 }

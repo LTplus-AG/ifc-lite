@@ -7,7 +7,7 @@
 use super::ClippingProcessor;
 use crate::diagnostics::BoolOp;
 use crate::kernel::mesh_bridge::subtract_from_capped;
-use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey, CLOSURE_PITCH};
+use crate::mesh_check::{closure_grid_in_units, Degenerate, EdgeLedger};
 use crate::Mesh;
 
 impl ClippingProcessor {
@@ -22,7 +22,7 @@ impl ClippingProcessor {
         }
         let capped = self.consolidate(subtract_from_capped(host, cutters)?);
         let usable = !capped.is_empty() && self.validate_mesh(&capped) && !self.is_refused(&capped);
-        (usable && first.is_none_or(|first| is_less_open(&capped, first))).then_some(capped)
+        (usable && first.is_none_or(|first| is_less_open(&capped, first, self.length_unit_scale))).then_some(capped)
     }
 
     /// Whether the accept gates refuse `mesh`, without a record of it: it is not
@@ -38,18 +38,25 @@ impl ClippingProcessor {
 /// Whether the open edges of `mesh` are surely shorter than those of `other`. Both
 /// ends of an edge lie up to 0.87 steps from where they were, and a part of a step is
 /// left off, so the length of each is known to 3 steps.
-fn is_less_open(mesh: &Mesh, other: &Mesh) -> bool {
-    let ((length, edges), (most, others)) = (open_edges(mesh), open_edges(other));
+fn is_less_open(mesh: &Mesh, other: &Mesh, length_unit_scale: f64) -> bool {
+    let ((length, edges), (most, others)) = (
+        open_edges(mesh, length_unit_scale),
+        open_edges(other, length_unit_scale),
+    );
     length.saturating_add(edges.saturating_add(others).saturating_mul(3)) < most
 }
 
-/// The length of all open edges, in steps of the grid they are matched on, and their
-/// number. Unlike the number, the length hardly depends on where an edge is split.
-/// The edges come in no fixed order, so whole numbers are added: their sum has none
-/// either.
-fn open_edges(mesh: &Mesh) -> (u64, u64) {
+/// The length of all open edges, in steps of the 0.1 mm closure grid measured in
+/// the processor's length unit (`length_unit_scale`), and their number. Unlike
+/// the number, the length hardly depends on where an edge is split. The edges
+/// come in no fixed order, so whole numbers are added: their sum has none either.
+fn open_edges(mesh: &Mesh, length_unit_scale: f64) -> (u64, u64) {
     let (mut length, mut edges) = (0u64, 0u64);
-    let ledger = EdgeLedger::build(mesh, VertexKey::GridDiv(CLOSURE_PITCH), Degenerate::SkipTriangle);
+    let ledger = EdgeLedger::build(
+        mesh,
+        closure_grid_in_units(length_unit_scale),
+        Degenerate::SkipTriangle,
+    );
     for (a, b, net) in ledger.unbalanced() {
         let [x, y, z] = [0, 1, 2].map(|k| b[k].abs_diff(a[k]) as f64);
         let net = net.unsigned_abs();

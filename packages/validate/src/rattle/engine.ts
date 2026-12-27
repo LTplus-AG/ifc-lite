@@ -6,10 +6,12 @@
  * Collects the raw reports for one file. `ifc-certify` decides every check in
  * one process and is preferred. The single-check programs are used when it is
  * not installed, for a caller-supplied schema, and when it gives no report:
- * it refuses a file as a whole, while they can still decide the other checks.
+ * except for WR11, it refuses a file as a whole, while they can still decide
+ * the other checks.
  */
 
 import type { RattleBinaries, RattleBinaryName } from './locate.js';
+import { WR11_REFUSAL } from './protocol.js';
 import { RattleExecutionError, RattleTimeoutError, runProgram, type ProgramResult } from './run.js';
 
 /** Why a program gave no result at all. */
@@ -33,7 +35,7 @@ export interface EngineReports extends CheckReports {
   /** Entity WHERE rules and attribute types. Status 1 is a refusal. */
   where: CheckResult;
   types: CheckResult;
-  /** The summary row of `ifc-certify`, to compare with the rows below it. */
+  /** The summary row of `ifc-certify`, to compare with the rows below it. A WR11 refusal is no violation in it. */
   summary?: number[];
 }
 
@@ -47,6 +49,8 @@ export interface RuleBundles {
 }
 
 const SUMMARY_FIELDS = 14;
+const SHAPES_FIELD = 8;
+const SHAPE_VIOLATIONS_FIELD = 9;
 const PROJECT_FIELD = 10;
 type ReportName = 'ledger' | 'shapes' | 'relations' | 'placements';
 const ROWS: Record<string, ReportName | undefined> = {
@@ -58,6 +62,7 @@ function splitCertificate({ stdout }: ProgramResult): CheckReports & { summary: 
   const bad = (line: string): never => { throw new RattleExecutionError(`ifc-certify wrote an unexpected line: ${line.slice(0, 80)}`); };
   const parts: Record<ReportName, Buffer[]> = { ledger: [], shapes: [], relations: [], placements: [] };
   let summary: number[] | undefined;
+  let wr11Refused = false;
   for (let start = 0, row = 0; start < stdout.length; row++) {
     const newline = stdout.indexOf(10, start);
     const end = newline < 0 ? stdout.length : newline + 1;
@@ -71,16 +76,26 @@ function splitCertificate({ stdout }: ProgramResult): CheckReports & { summary: 
     } else {
       const tag = String.fromCharCode(stdout[start]);
       const report = ROWS[tag];
-      if (report) parts[report].push(stdout.subarray(start, end));
+      if (tag === 'W' && text() === WR11_REFUSAL) {
+        if (wr11Refused) bad(text());
+        wr11Refused = true;
+      } else if (report) parts[report].push(stdout.subarray(start, end));
       // The project row repeats the summary.
       else if (tag !== 'J' || text() !== `J ${summary?.[PROJECT_FIELD]}`) bad(text());
     }
     start = end;
   }
   if (!summary) return bad('(no summary)');
+  if (wr11Refused) {
+    // The summary counts a refusal as one failure among no shapes, and no verdict may stand beside it.
+    if (parts.shapes.length > 0 || summary[SHAPES_FIELD] !== 0 || summary[SHAPE_VIOLATIONS_FIELD] !== 1) bad(WR11_REFUSAL);
+    summary[SHAPE_VIOLATIONS_FIELD] = 0;
+  }
   const report = (name: ReportName): ProgramResult => ({ status: 0, stdout: Buffer.concat(parts[name]) });
   return {
-    summary, ledger: report('ledger'), shapes: report('shapes'), relations: report('relations'), placements: report('placements'),
+    summary, ledger: report('ledger'), relations: report('relations'), placements: report('placements'),
+    // Status 1 is how ifc-bind refuses the same file.
+    shapes: wr11Refused ? { status: 1, stdout: Buffer.alloc(0) } : report('shapes'),
     project: { status: summary[PROJECT_FIELD], stdout: Buffer.alloc(0) },
   };
 }

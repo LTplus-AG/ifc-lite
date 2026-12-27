@@ -108,8 +108,8 @@ describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-b
     expect(strip(unified)).toEqual(strip(single));
   }, 60_000);
 
-  it('asks the single-check programs when ifc-certify refuses the whole file', async () => {
-    // WR11 cannot read this map, and ifc-certify then gives no report at all.
+  it('keeps every other verdict when WR11 refuses a map', async () => {
+    // ifc-certify answers with a WERR row. Older versions refuse the whole file, and the single-check programs then decide.
     const source = corpus('broken/duplicate-globalid.ifc').toString('utf8')
       .replace(/ENDSEC;\s*END-ISO/, '#9000=IFCREPRESENTATIONMAP(#14,$);\nENDSEC;\nEND-ISO');
     const report = await validateWithRattle(source);
@@ -117,7 +117,12 @@ describe.skipIf(!installed.binaries['ifc-certify'] || !installed.binaries['ifc-b
     expect(brief(report)).toEqual(expect.arrayContaining(['IfcRoot.UR1 #60 IfcRoot.GlobalId', 'not-optional #9000 IfcRepresentationMap.MappedRepresentation']));
     expect(report.notEvaluated).toMatchObject([{ label: 'IfcShapeModel.WR11' }]);
     const alone = await validateWithRattle(source, { binDir: installedWithout(...singleChecks) });
-    expect(alone).toMatchObject({ valid: false, attestation: { checks: { 'field-ledger': 'refused', placement: 'refused' } } });
+    expect(alone).toMatchObject({ valid: false, attestation: { checks: { 'shape-wr11': 'refused' } } });
+    if (alone.attestation.checks['field-ledger'] === 'complete') {
+      expect(strip(alone)).toEqual(strip(report));
+      return;
+    }
+    expect(alone.attestation.checks).toMatchObject({ 'field-ledger': 'refused', placement: 'refused' });
     // ifc-where does not depend on ifc-certify and still decides.
     expect(brief(alone)).toEqual(installed.binaries['ifc-where'] && installed.bundles['ifc4.wherebin'] ? ['IfcRepresentationMap.ApplicableMappedRepr #9000'] : []);
     expect(alone.notEvaluated).toHaveLength(5);
@@ -370,6 +375,52 @@ describe.skipIf(process.platform !== 'linux' || process.arch !== 'x64')('answers
     const run = validateWithRattle(source, { binDir: standIns({ 'ifc-parse': parse, ...answers }) });
     await expect(run).rejects.toThrow(message);
     await expect(run).rejects.toBeInstanceOf(RattleExecutionError);
+  });
+
+  describe('a certificate with a WR11 refusal', () => {
+    const project = "IFCPROJECT('0000000000000000000001',$,$,$,$,$,$,$,$);";
+    const file = `ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;#1=IFCREPRESENTATIONMAP($,$);#2=${project}#3=${project}ENDSEC;END-ISO-10303-21;`;
+    const rows = 'R 1 57 77 54 83\nR 2 86 96 83 139\nR 3 142 152 139 195';
+    // The complete answer of ifc-certify to this file.
+    const unset = (from: number) => Array.from({ length: 8 }, (_, i) => ` ${from + 2 * i} ${from + 2 * i + 1} 49 0`).join('');
+    const certificate = [
+      'CERTIFY 1', 'S 3 2 0 0 20 0 2 1 0 1 2 0 0 0', 'R 1 568 2 0 78 79 48 1 80 81 48 1',
+      `R 2 458 9 0 97 121 55 0${unset(122)}`, `R 3 458 9 0 153 177 55 0${unset(178)}`,
+      ...[18, 19, 77, 78, 79, 80, 81, 82, 83].flatMap(rule => [`I ${rule} 2 0 1`, `I ${rule} 3 0 1`]),
+      'I 127 1 0 1', 'I 128 1 0 1', 'U 3 2 2 1', 'U 3 3 2 0', 'WERR', 'J 2',
+    ];
+    const validate = (lines: string[]) => validateWithRattle(file, {
+      binDir: standIns({ 'ifc-parse': `/bin/cat <<'END'\n${rows}\nEND`, 'ifc-certify': `/bin/cat <<'END'\n${lines.join('\n')}\nEND\nexit 1` }),
+    });
+
+    it('leaves WR11 undecided and keeps every other finding', async () => {
+      const report = await validate(certificate);
+      expect(brief(report)).toEqual([
+        'not-optional #1 IfcRepresentationMap.MappingOrigin', 'not-optional #1 IfcRepresentationMap.MappedRepresentation',
+        'IfcRoot.UR1 #3 IfcRoot.GlobalId', 'IfcSingleProjectInstance.WR1 #3',
+      ]);
+      expect(report.valid).toBe(false);
+      expect(report.notEvaluated).toMatchObject([{ label: 'IfcShapeModel.WR11', reason: expect.stringContaining('does not hold plain references') }]);
+      expect(report.attestation).toMatchObject({
+        checks: { 'shape-wr11': 'refused', 'field-ledger': 'complete', inverse: 'complete', unique: 'complete', 'single-project': 'complete', placement: 'complete' },
+        counts: { records: 3, failedFields: 2, shapes: { checked: 0, violations: 0 }, inverse: { checked: 20 }, unique: { checked: 2, violations: 1 } },
+      });
+      // The single-check programs would answer the same, so they are not asked.
+      expect(report.attestation.binariesUsed.map(b => b.name).sort()).toEqual(['ifc-certify', 'ifc-check', 'ifc-parse']);
+    });
+
+    const change = (from: string, ...to: string[]) => certificate.flatMap(line => (line === from ? to : [line]));
+    it.each<[string, string[], RegExp]>([
+      ['a repeated refusal', change('WERR', 'WERR', 'WERR'), /unexpected line: WERR/],
+      ['a refusal beside a verdict', change('WERR', 'WERR', 'W 1 0 0 0 0'), /unexpected line: WERR/],
+      ['a refusal that the summary does not count', change(certificate[1], 'S 3 2 0 0 20 0 2 1 0 0 2 0 0 0'), /unexpected line: WERR/],
+      ['a counted refusal without its row', change('WERR'), /its summary says 3 2/],
+      ['another word with the same tag', change('WERR', 'WARN'), /unexpected line: WARN/],
+    ])('rejects %s', async (_name, lines, message) => {
+      const run = validate(lines);
+      await expect(run).rejects.toThrow(message);
+      await expect(run).rejects.toBeInstanceOf(RattleExecutionError);
+    });
   });
 
   it('a slow program leaves its own check undecided and keeps the other verdicts', async () => {

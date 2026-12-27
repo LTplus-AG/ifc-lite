@@ -102,6 +102,12 @@ export function* readLedger(report: Buffer): Generator<LedgerRow> {
   }
 }
 
+/**
+ * The row of `ifc-certify` in place of all WR11 verdicts, when WR11 cannot read a
+ * representation list or map. Every other check in the report is still decided.
+ */
+export const WR11_REFUSAL = 'WERR';
+
 /** `ifc-bind` in `W` mode: one IfcShapeModel.WR11 verdict per shape. */
 export function* readShapeReport(report: Buffer): Generator<{ id: number; counts: [number, number, number]; ok: boolean }> {
   for (const { tag, values } of lines('ifc-bind', report)) {

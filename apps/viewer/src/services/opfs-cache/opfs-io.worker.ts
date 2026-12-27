@@ -20,6 +20,7 @@ import {
   verifyFramedBuffer,
   type OpfsManifest, type OpfsManifestEntry,
 } from './opfs-format.js';
+import { isAbortError } from '../../lib/runs/abort.js';
 import { isOutOfMemory } from './out-of-memory.js';
 
 type EntryFile = { name: string; buffer: ArrayBuffer };
@@ -44,7 +45,7 @@ export type OpfsWorkerResponse =
   | { kind: 'manifestInvalidated' }
   | { id: number; kind: 'fileReady'; name: string; buffer: ArrayBuffer | null }
   | { id: number; kind: 'done'; ok: true }
-  | { id: number; kind: 'error'; ok: false; message: string };
+  | { id: number; kind: 'error'; ok: false; message: string; aborted?: boolean };
 
 interface SyncAccessHandleLike {
   getSize(): number;
@@ -78,7 +79,7 @@ async function readFileBuffer(dir: FileSystemDirectoryHandle, name: string): Pro
   try {
     fh = await dir.getFileHandle(name) as OpfsFileHandleWithSync;
   } catch (error) {
-    if (isOutOfMemory(error)) throw error;
+    if (isAbortError(error) || isOutOfMemory(error)) throw error;
     return null;
   }
   if (typeof fh.createSyncAccessHandle === 'function') {
@@ -89,7 +90,7 @@ async function readFileBuffer(dir: FileSystemDirectoryHandle, name: string): Pro
       const buf = new ArrayBuffer(size);
       return size > 0 && sah.read(buf, { at: 0 }) !== size ? null : buf;
     } catch (error) {
-      if (isOutOfMemory(error)) throw error; // the file is fine
+      if (isAbortError(error) || isOutOfMemory(error)) throw error; // the file is fine
       // swallow-ok: fall through to async File.arrayBuffer() if sync handle unavailable
     } finally {
       try { sah?.close(); } catch { /* swallow-ok: handle already closed */ }
@@ -99,7 +100,7 @@ async function readFileBuffer(dir: FileSystemDirectoryHandle, name: string): Pro
     const file = await fh.getFile();
     return await file.arrayBuffer();
   } catch (error) {
-    if (isOutOfMemory(error)) throw error;
+    if (isAbortError(error) || isOutOfMemory(error)) throw error;
     // swallow-ok: unreadable OPFS file treated as missing/corrupt
     return null;
   }
@@ -160,7 +161,7 @@ function parseValidManifest(buf: ArrayBuffer | null): OpfsManifest | null {
     }
     return { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries: parsed.entries as Record<string, OpfsManifestEntry> };
   } catch (error) {
-    if (isOutOfMemory(error)) throw error;
+    if (isAbortError(error) || isOutOfMemory(error)) throw error;
     return null;
   }
 }
@@ -338,7 +339,7 @@ async function readSnapshot(req: Extract<OpfsWorkerRequest, { kind: 'readFiles' 
   try {
     dir = await root.getDirectoryHandle(req.dirName);
   } catch (error) {
-    if (isOutOfMemory(error)) throw error;
+    if (isAbortError(error) || isOutOfMemory(error)) throw error;
   }
   for (const name of req.files) {
     const buf = dir ? await readFileBuffer(dir, name) : null;
@@ -394,7 +395,6 @@ self.addEventListener('message', (rawEvent: Event) => {
   const run = async () => navigator.locks.request(OPFS_CACHE_ROOT_DIR, () => processRequest(req));
   void run().catch((err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
-    // Only the message crosses the worker boundary. Preserve allocation failures in error.cause.
-    postReply({ id: req.id, kind: 'error', ok: false, message: isOutOfMemory(err) ? `Out of memory: ${message}` : message });
+    postReply({ id: req.id, kind: 'error', ok: false, aborted: isAbortError(err), message: isOutOfMemory(err) ? `Out of memory: ${message}` : message });
   });
 });

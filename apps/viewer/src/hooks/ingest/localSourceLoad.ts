@@ -151,6 +151,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
     }
   }
   // Try OPFS first. Replacing an open model shares the ordinary fallback's preflight decision.
+  let keepOpfsCopy = false;
   const opfsSizeEligible = (bytes: number) => bytes >= 4096 && bytes <= (isMeshOnlyCacheEnabled() ? CACHE_MESH_ONLY_MAX_SIZE : CACHE_MAX_SOURCE_SIZE);
   if (isOpfsCacheEnabled() && geometryKernel.kind === 'exact' && target.kind === 'primary' && !options?.ifcxOverlays && opfsSizeEligible(file.size)
     && typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function' && typeof Worker === 'function') {
@@ -160,6 +161,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
       const opfsOutcome = await fastReopen?.({
         file, target, modelId, fileSizeMB, options, totalStartTime, wasHidden, isResourceRetryLoad, isStale, trace,
         preflightReplacement: async () => (await localAdmission.preflight()) !== null,
+        keepStoredCopy: () => { keepOpfsCopy = true; },
         beginLoad: (skip = false) => { try { beginLoad(skip); } catch (e) { opfsBeginThrew = true; opfsBeginErr = e; throw e; } },
         setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi, revalidateServedCacheHit, watchLoadSupersession,
       });
@@ -316,7 +318,8 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   if (b.format === '3dm') { await (await import('./rhinoLoad.js')).loadRhino3dmModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, signal: metadataAbort.signal, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `rhino3dm_${code.replace(/-/g, '_')}`); } }); return; }  // awaited, never returned as a promise: the `finally` in `loadFile` aborts `metadataAbort`, which would cancel the read mid-flight.
 
   await loadWasmModel({
-    ...ctx, headBuf, mergeLayersAtLoad, streamingFileOoc, textureBitmaps, sourceKeyFingerprint, fileReadMs, opfsSizeEligible, branch,
+    ...ctx, headBuf, mergeLayersAtLoad, streamingFileOoc, textureBitmaps, sourceKeyFingerprint, fileReadMs, branch,
+    opfsSizeEligible: (bytes) => !keepOpfsCopy && opfsSizeEligible(bytes),
     source: { get buffer() { return buffer; }, set buffer(next) { buffer = next; } },
   });
 }

@@ -178,9 +178,11 @@ export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelP
   if (transientMutationDenialReason()) return;
   const state = get();
   if (replayed(state, direction).modelPlacement === state.modelPlacement) return;
-  overtake(waiting, () => true);
-  // As a change that waits for nothing: if the vertices cannot be turned, the heading stays too.
+  // Empty modelIds make this synchronous. A refused replay rolls the store and vertices
+  // back, but cannot un-abort a waiting turn, so only supersede those after success (#15335).
+  const pending = new Set(waiting);
   void withStoredModelsInMemory(api, { modelIds: [], rewrites: [], commit: () => { set((now) => replayed(now, direction)); } });
+  overtake(waiting, turn => pending.has(turn));
  };
  return {
   modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, placementStaleMeasurements: new Set<string>(),

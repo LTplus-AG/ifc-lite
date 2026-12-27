@@ -26,6 +26,7 @@ import { decodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
 import { restoreInstancedEvidence } from '../services/opfs-cache/opfs-analysis-evidence.js';
 import { setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { decodeOpfsMeta, type DecodedOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
+import { isAbortError } from '../lib/runs/abort.js';
 import { isOutOfMemory } from '../services/opfs-cache/out-of-memory.js';
 
 export type OpfsSections = DecodedOpfsMeta & { analysis: NonNullable<DecodedOpfsMeta['analysis']> };
@@ -96,7 +97,7 @@ export function backOpfsAnalysis(dataStore: IfcDataStore, { analysis, geometry }
         options?.signal?.throwIfAborted();
         return await codec.decodeOpfsCpuGeometry(buffer, geometry.meshCount, options);
       } catch (error) {
-        if (options?.signal?.aborted && error === options.signal.reason) throw error; // cancelled, not broken: the stored copy stays
+        if (isAbortError(error) || (options?.signal?.aborted && error === options.signal.reason)) throw error; // cancelled, not broken: the stored copy stays
         if (isOutOfMemory(error)) throw error; // nor is the copy when memory ran out
         await deleteOpfsSnapshotEntry(entry.key, entry.dirName);
         throw new Error('The cached CPU geometry could not be restored. Reopen the IFC to rebuild it.', { cause: error });

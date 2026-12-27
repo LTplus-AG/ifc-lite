@@ -114,6 +114,7 @@ export function getVisibleEntityIds(
 }
 
 function stepNameText(value: unknown): string {
+  if (value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string') return value.literal;
   if (typeof value !== 'string' || value === '$') return '';
   return value.length >= 2 && value.startsWith("'") && value.endsWith("'")
     ? value.slice(1, -1).replaceAll("''", "'") : value;

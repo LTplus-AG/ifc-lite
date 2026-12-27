@@ -2,15 +2,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { authoredText } from '@/utils/authoredText';
 import { createModelMutationView } from '@/utils/model-mutation-view';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
-import { getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
+import { attributeNamesForStore, roomSlotAttributeValue } from './schema-attribute-names';
 import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
 
 export interface RoomStepExportSource {
@@ -43,6 +45,7 @@ function snapshotView(
   portable: NonNullable<ReturnType<typeof roomSymbolicSource>>,
   modelId: string,
   unplaced: string[],
+  localNamedEdits: ReadonlySet<string>,
   stayed: string[],
 ): { view: MutablePropertyView; quantities: RoomExportQuantities } {
   const view = createModelMutationView(portable.dataStore, modelId);
@@ -60,17 +63,28 @@ function snapshotView(
   ] as const;
   for (const [sourceId, roomId] of portable.ownerIds) {
     const roomAttributes = portable.structuredAttributes.get(sourceId) ?? {};
+    const type = portable.dataStore.entities.getTypeName(sourceId);
+    const slotNames = attributeNamesForStore(portable.dataStore, type);
     for (const [name, original] of attrs) {
+      // A newer local edit in `roomView` is replayed below; do not shadow it with a snapshot write.
+      if (localNamedEdits.has(`${sourceId}:${name}`)) continue;
       const value = roomAttributes[`bsi::ifc::prop::${name}`];
       const originalValue = original(sourceId);
+      const index = slotNames.indexOf(name);
       if (value === undefined || value === null) {
         // `null` was cleared in the room. The table does not have every Description and ObjectType of the file.
         if (value === undefined && !originalValue) continue;
-        const type = portable.dataStore.entities.getTypeName(sourceId);
-        const index = getAttributeNamesAcrossSchemas(type).indexOf(name);
         if (index >= 0) editor.setPositionalAttribute(sourceId, index, null);
-      } else if (typeof value === 'string' && value !== originalValue) {
-        view.setAttribute(sourceId, name, value);
+      } else {
+        const text = authoredText(value);
+        if (typeof text !== 'string' || text === originalValue) continue;
+        // Keep ordinary strings on the named path; use positional only when a typed literal marker is required.
+        const slotValue = index >= 0 ? roomSlotAttributeValue(portable.dataStore, type, index, text, true) : text;
+        if (index >= 0 && typeof slotValue !== 'string') {
+          editor.setPositionalAttribute(sourceId, index, slotValue as Parameters<StoreEditor['setPositionalAttribute']>[2]);
+        } else {
+          view.setAttribute(sourceId, name, text);
+        }
       }
     }
 
@@ -114,13 +128,13 @@ function snapshotView(
     const placement = portable.placements.get(sourceId);
     if (placement && !placementIntoSource(portable, view, editor, sourceId, placement, portable.baselines.get(sourceId), portable.points?.has(sourceId) === true, turnedAncestorAffected, sharedCoOwnerConflicts, stayedIds)) {
       omittedIds.add(sourceId);
-      const name = roomAttributes['bsi::ifc::prop::Name'] ?? portable.dataStore.entities.getName(sourceId);
+      const name = authoredText(roomAttributes['bsi::ifc::prop::Name']) ?? portable.dataStore.entities.getName(sourceId);
       unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }
   }
   for (const id of [...stayedIds].sort((a, b) => a - b)) {
     if (omittedIds.has(id)) continue;
-    const roomName = portable.structuredAttributes.get(id)?.['bsi::ifc::prop::Name'];
+    const roomName = authoredText(portable.structuredAttributes.get(id)?.['bsi::ifc::prop::Name']);
     const name = typeof roomName === 'string' && roomName ? roomName : portable.dataStore.entities.getName(id);
     stayed.push(typeof name === 'string' && name ? `${name} (#${id})` : `#${id}`);
   }
@@ -178,8 +192,16 @@ export function roomStepExportSource(
   };
   const omittedPlacements: string[] = [];
   const stayedFollowers: string[] = [];
-  const { view, quantities } = snapshotView(roomStore, portable, modelId, omittedPlacements, stayedFollowers);
-  const mutations: Mutation[] = quantities.takeEdits(roomView, editsInEffect(roomView), sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
+  const liveEdits = editsInEffect(roomView);
+  const localNamedEdits = new Set<string>();
+  for (const mutation of liveEdits) {
+    if (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName) {
+      const sourceId = sourceIdByRoomId.get(mutation.entityId);
+      if (sourceId !== undefined) localNamedEdits.add(`${sourceId}:${mutation.attributeName}`);
+    }
+  }
+  const { view, quantities } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers);
+  const mutations: Mutation[] = quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
     ...mutation,

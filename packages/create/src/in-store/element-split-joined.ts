@@ -41,7 +41,7 @@ export function splitJoinedWallDraft(
     Thickness: read.wall.thickness,
     Height: read.height,
     ...(read.wall.offset === undefined ? {} : { Offset: read.wall.offset }),
-    Name: env.name,
+    ...env.identity,
     GlobalId: env.newGlobalId,
   } };
   const addedId = emitOrdinaryElement(env.editor, splitAnchor(env), element);

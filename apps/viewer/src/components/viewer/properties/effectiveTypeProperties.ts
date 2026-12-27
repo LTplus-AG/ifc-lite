@@ -7,6 +7,7 @@ import { RelationshipType } from '@ifc-lite/data';
 import { readRelatedLists } from '@ifc-lite/create';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectivePropertySets } from './effectiveSets';
+import { authoredText } from '@/utils/authoredText';
 
 /**
  * The type relationships as they are now. With an overlay over a file's own
@@ -50,8 +51,9 @@ export function effectiveTypeProperties(
   const typeId = liveTypeId ?? loaded?.typeId ?? store.relationships?.getRelated(baseId, RelationshipType.DefinesByType, 'inverse')[0];
   if (typeId === undefined) return null;
   const created = view?.getNewEntity(typeId);
-  const createdName = created?.attributes[2];
-  const result = loaded ?? { typeId, typeName: typeof createdName === 'string' && createdName !== '$' ? createdName : store.entities.getName(typeId),
+  const rawCreatedName = created?.attributes[2];
+  const createdName = authoredText(rawCreatedName);
+  const result = loaded ?? { typeId, typeName: typeof createdName === 'string' && (rawCreatedName !== createdName || createdName !== '$') ? createdName : store.entities.getName(typeId),
     properties: !store.source?.length ? store.properties?.getForEntity(typeId) ?? [] : [],
   };
   const mutations = view?.getMutationsForEntity(result.typeId) ?? [];

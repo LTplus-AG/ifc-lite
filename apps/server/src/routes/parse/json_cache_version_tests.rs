@@ -143,7 +143,7 @@ async fn issue_14048_a_response_cached_before_the_geometry_fixes_is_not_replayed
 
     // Collected, so one run names every version that is still served.
     let mut replayed = Vec::new();
-    for old in ["v9", "v10", "v11", "v12", "v13", "v14"] {
+    for old in ["v9", "v10", "v11", "v12", "v13", "v14", "v15"] {
         let state = test_state(&format!("14048-json-stale-{old}")).await;
         state
             .cache

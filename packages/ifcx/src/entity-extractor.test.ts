@@ -165,9 +165,8 @@ describe('extractEntities', () => {
     // attribute backs, indistinguishable from an authored one. Worse: it
     // pre-empts the viewer's own "Name absent" convention
     // (`getName(id) || '${typeName} #${expressId}'` in treeDataBuilder.ts),
-    // which never fires because getName() no longer returns '' here. Name
-    // must stay '' — the STEP parser's own convention for a missing Name
-    // (`columnar-parser.ts`) — like ObjectType/Description above.
+    // which relies on blank display text. Filters also need to know that
+    // the name was absent, even though an explicit empty name looks the same (#14993).
     const wall = createNode('4f9c1a3e-unnamed-wall-node-path');
     wall.attributes.set(ATTR.CLASS, ifcClass('IfcWall'));
 
@@ -177,6 +176,7 @@ describe('extractEntities', () => {
     const wallId = pathToId.get(wall.path);
     assert.ok(wallId !== undefined);
     assert.strictEqual(entities.getName(wallId), '');
+    assert.strictEqual(entities.getNameOrUndefined(wallId), undefined);
   });
 
   it('does not crash when a node carries a non-string bsi::ifc::class code', async () => {

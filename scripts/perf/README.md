@@ -1203,11 +1203,14 @@ Lesson: once #9855 holds the store's panel work behind the window, the after-loa
 
 Keep the modification date unknown when a download becomes a File. Using
 the time of the download discarded the stored model on every repeat open.
-Verifying the full source before display still beat parsing and meshing
-again on a cacheable IFC. A matching sample alone can miss a same-length
-edit, and a later load can cancel background correction. The streamed index
-only has samples. Give each undated File its own folder so another tab can
-scan a fresh download while the original remains open.
+Verify the full source before displaying a stored model. The viewer load
+harness measured load completion only. Browser worker-pool and first-frame
+timings remain unverified.
+
+A matching sample alone can miss a same-length edit, and a later load can
+cancel background correction. The streamed index only has samples. Give
+each undated File its own folder so another tab can scan a fresh download
+while the original remains open.
 
 ## Cache-hit chunk decode on the workers (#9925) and lazy relationship maps (#9932, closed)
 

@@ -202,6 +202,10 @@ export function serializeAuthoredSelectSlot(
   const registry = form.registry ?? ifc4Registry();
   const select = getSelectSlots(entityType, registry).get(index);
   if (!select) return { kind: 'not-numeric-select' };
+  if (typeof value === 'string') {
+    const reference = selectReference(value, select, registry);
+    if (reference) return reference;
+  }
   // REAL specifies a number format, not a SELECT member. A quoted literal
   // must remain text even when it looks like a reference, number or sentinel.
   if (value && typeof value === 'object' && 'literal' in value) {
@@ -254,6 +258,14 @@ export function invalidSelectMember(value: string, selectName: string): string {
 function selectHasEntityMember(selectName: string, registry: SchemaRegistry): boolean {
   return getSelectMembers(selectName, registry).some((member) =>
     Object.prototype.hasOwnProperty.call(registry.entities, member));
+}
+
+function selectReference(value: string, selectName: string, registry: SchemaRegistry): NamedSelectResult | null {
+  const trimmed = value.trim();
+  if (!/^#\d+$/.test(trimmed)) return null;
+  return selectHasEntityMember(selectName, registry)
+    ? { kind: 'written', token: trimmed.replace(/^#0+(?=\d)/, '#') }
+    : { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
 }
 
 function parseExplicitSelectToken(
@@ -335,11 +347,8 @@ export function serializeNamedSelectSlot(
   const trimmed = value.trim();
   if (trimmed === '' || trimmed === '$') return { kind: 'written', token: '$' };
   if (trimmed === '*') return { kind: 'written', token: '*' };
-  if (/^#\d+$/.test(trimmed)) {
-    return selectHasEntityMember(selectName, registry)
-      ? { kind: 'written', token: trimmed.replace(/^#0+(?=\d)/, '#') }
-      : { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
-  }
+  const reference = selectReference(value, selectName, registry);
+  if (reference) return reference;
   const explicit = parseExplicitSelectToken(selectName, value, trimmed, leaves, form);
   if (explicit !== null) return explicit;
 

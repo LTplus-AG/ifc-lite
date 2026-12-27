@@ -329,6 +329,35 @@ describe.each(['alone', 'in a merge'] as const)('positional and initial measures
     }
   });
 
+  it('rejects references in value-only SELECTs and keeps entity-bearing references (#14996)', async () => {
+    let created = 0;
+    let rendering = 0;
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      '#10=IFCCOLOURRGB($,1.,0.,0.);',
+      '#11=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),$,#4);',
+      '#12=IFCSURFACESTYLERENDERING(#10,$,$,$,$,$,$,$,.NOTDEFINED.);',
+    ], v => {
+      v.setPositionalAttribute(11, 3, '#4');
+      created = v.createEntity('IfcFixedReferenceSweptAreaSolid', ['#2', null, '#3', '#4', null, '#4']).expressId;
+      v.setPositionalAttribute(12, 2, '#10');
+      rendering = v.createEntity('IfcSurfaceStyleRendering', [
+        '#10', null, '#10', null, null, null, null, null, '.NOTDEFINED.',
+      ]).expressId;
+    }, how);
+    expect(parseLineAttrs(text, 11, solid)[3]).toEqual(['IFCPARAMETERVALUE', 0.25]);
+    expect(parseLineAttrs(text, created, solid)[3]).toBeNull();
+    for (const id of [12, rendering]) {
+      expect(text).toContain(`#${id}=IFCSURFACESTYLERENDERING(#10,$,#10,`);
+    }
+    const refused = warnings.filter(w => w.includes('not written'));
+    expect(refused).toHaveLength(2);
+    for (const id of [11, created]) {
+      const suffix = `entity #${id}: attribute StartParam not written - "#4" is not a valid member of IfcCurveMeasureSelect`;
+      expect(refused.some(w => w.endsWith(suffix)), suffix).toBe(true);
+    }
+  });
+
   it('refuses high in a measure-only SELECT but accepts thick as descriptive text', async () => {
     let created = 0;
     const { text, warnings } = await exportDoc('IFC4X3', [

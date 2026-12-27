@@ -102,25 +102,26 @@ export function serializeNamedAttribute(
   // The named API supplies a string. Only a list of references has an
   // unambiguous spelling here. Other lists need a positional array (#15337).
   if (getAggregateSlots(entityType, schemaVersion).has(index)) {
+    const refuse = (reason: string) => onReason?.(`${reason}. An earlier value may be missing if the edit history is incomplete.`);
     const points = entityType.toUpperCase() === 'IFCOFFSETCURVEBYDISTANCES' && index === 1;
     const trimmed = value.trim();
     if (trimmed === '' || trimmed === '$') {
       if (getOptionalListSlots(entityType, schemaVersion).has(index)) return '$';
-      onReason?.(`${JSON.stringify(value)} cannot clear a required list`);
+      refuse(`${JSON.stringify(value)} cannot clear a required list`);
       return null;
     }
     if (!points && getRefListTypedSlots(entityType, schemaVersion).has(index)) {
       const token = serializeRefListSlot(value);
       if (token === '()' && getNonemptyListSlots(entityType, schemaVersion).has(index)) {
-        onReason?.(`${JSON.stringify(value)} is empty and this list requires entries`);
+        refuse(`${JSON.stringify(value)} is empty and this list requires entries`);
         return null;
       }
-      if (token === null) onReason?.(invalidRefList(value));
+      if (token === null) refuse(invalidRefList(value));
       return token;
     }
     // Retain the diagnostic for refused numeric edits and OffsetValues (#15069).
-    if ((points || realSlots.has(index)) && !Number.isFinite(Number(value))) onReason?.(notANumber(value, true));
-    else onReason?.(`${JSON.stringify(value)} is not a STEP list; use a positional array`);
+    if ((points || realSlots.has(index)) && !Number.isFinite(Number(value))) refuse(notANumber(value, true));
+    else refuse(`${JSON.stringify(value)} is not a STEP list; use a positional array`);
     return null;
   }
   if (getEnumTypedSlots(entityType, schemaVersion).has(index)) return serializeEnumToken(value);

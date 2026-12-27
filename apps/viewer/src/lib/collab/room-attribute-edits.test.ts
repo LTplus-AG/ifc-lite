@@ -21,16 +21,21 @@ import * as collab from '@ifc-lite/collab';
 import type { CollabSession } from '@ifc-lite/collab';
 import { PropertyValueType } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { exportModelStep } from '@/lib/export/model-step-export.js';
 import { useViewerStore } from '@/store';
-import { modelEditTarget } from '@/store/slices/mutation-modelling-records.js';
+import { revertedMutationIds } from '@/store/slices/mutation-inverse-registry.js';
+import { modelEditTarget, recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import { joiner, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { createModelMutationView } from '@/utils/model-mutation-view.js';
 import { entityForPath, registerStoreSlot } from './entity-paths.js';
 import { roomSlotPath, roomSlotRef } from './model-slot-ref.js';
 import { roomStepExportSource } from './room-step-export.js';
+import { unsentEdits } from './sent-edits.js';
 
 const SLOT = roomSlotRef(0);
+const SITE = '0site00000000000000000';
 const WALL = '0wall00000000000000000', STOREY = '0storey000000000000000';
 const STEP = [
   'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
@@ -38,10 +43,12 @@ const STEP = [
   "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
   '#5=IFCCARTESIANPOINT((0.,0.,0.));', '#6=IFCAXIS2PLACEMENT3D(#5,$,$);',
   "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+  "#70=IFCGEOMETRICREPRESENTATIONCONTEXT('Second','Model',3,1.E-05,#6,$);",
   '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#9=IFCUNITASSIGNMENT((#8));', '#20=IFCLOCALPLACEMENT($,#6);',
   `#30=IFCBUILDINGSTOREY('${STOREY}',$,'Level 0',$,$,#20,$,$,.ELEMENT.,0.);`,
   `#50=IFCWALL('${WALL}',$,'Wall','As drawn','Type A',$,$,$,$);`,
-  "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30));",
+  `#60=IFCSITE('${SITE}',$,'Site',$,$,$,$,$,.ELEMENT.,(47,22,0),(8,33,0),$,$,$);`,
+  "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30,#60));",
   "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50),#30);",
   'ENDSEC;', 'END-ISO-10303-21;',
 ].join('\n');
@@ -124,6 +131,114 @@ async function exported(model: IfcDataStore): Promise<string> {
   const { content } = await new StepExporter(source.dataStore, source.mutationView).exportAsync({ schema: 'IFC4', applyMutations: true, includeGeometry: true });
   return typeof content === 'string' ? content : new TextDecoder().decode(content);
 }
+
+async function roomWithEditedLatitude() {
+  const room = await join({ owner: true });
+  const latitude = [46, 57, 8, 123456];
+  recordModellingCommit(useViewerStore, room.modelId, editor =>
+    editor.setPositionalAttribute(room.id(SITE), 9, latitude));
+  assert.deepEqual(attributes(room.doc, SITE)['bsi::ifc::prop::RefLatitude'], latitude);
+  return room;
+}
+
+it('keeps a positional RefLatitude list when a late joiner saves (#15337)', async () => {
+  const room = await roomWithEditedLatitude();
+  const { model } = await room.late();
+  const step = await exported(model);
+  assert.match(step, /#60=IFCSITE\([^;]*,\(46,57,8,123456\),\(8,33,0\),/);
+  const reopened = await parse(step);
+  const site = reopened.entityIndex.byId.get(60);
+  assert.ok(site);
+  const extractor = new EntityExtractor(reopened.source);
+  const siteAttributes = reopened.getEntity(60)!.attributes;
+  assert.deepEqual(siteAttributes[9], [46, 57, 8, 123456]);
+  assert.deepEqual(siteAttributes[10], [8, 33, 0]);
+  // Both integers and STEP references decode to numbers. Neither angle may contain references.
+  assert.deepEqual(extractor.referencesInList(site, 9), []);
+  assert.deepEqual(extractor.referencesInList(site, 10), []);
+});
+
+it('saves a newer local change after a peer update and preserves lists through a late join (#15337)', async () => {
+  const room = await join({ owner: true });
+  const target = modelEditTarget(state(), room.modelId)!;
+  // The compact wall table seeds the room. The portable STEP record also carries the unedited ObjectType.
+  const wallId = room.id(WALL), objectType = 'bsi::ifc::prop::ObjectType';
+  const initialType = target.dataStore.entities.getObjectType(wallId);
+  assert.equal(target.dataStore.getEntity(wallId)?.attributes[4], 'Type A');
+  assert.equal(attributes(room.doc)[objectType], initialType || undefined);
+  const project = '0proj00000000000000000';
+  assert.ok(room.edit('RepresentationContexts', '(#7,#70)', undefined, project));
+  const peer = collab.createCollabDoc();
+  roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(room.doc));
+  const description = 'bsi::ifc::prop::Description', latitude = 'bsi::ifc::prop::RefLatitude';
+  const longitude = 'bsi::ifc::prop::RefLongitude';
+  collab.setAttribute(peer, path(WALL), description, 'From peer');
+  collab.setAttribute(peer, path(SITE), latitude, [45, 12, 3]);
+  collab.setAttribute(peer, path(SITE), longitude, [9, 10, 11]);
+  roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(peer));
+
+  // Prove the live viewer actually received the earlier positional edits before replacing them.
+  assert.equal(target.view.getPositionalMutationsForEntity(wallId)?.get(3), 'From peer');
+  assert.deepEqual(target.view.getPositionalMutationsForEntity(room.id(SITE))?.get(9), [45, 12, 3]);
+  const newest = [46, 57, 8, 123456];
+  assert.ok(room.edit('Description', 'From owner', 'From peer'));
+  recordModellingCommit(useViewerStore, room.modelId, editor =>
+    editor.setPositionalAttribute(room.id(SITE), 9, newest));
+
+  async function checkSave(dataStore: IfcDataStore, modelId: string, text: string, angle: number[],
+    mutationView?: ReturnType<typeof createModelMutationView>) {
+    const { content, stats } = await exportModelStep({
+      dataStore, modelId, mutationView, scheduleState: null,
+      options: { schema: 'IFC4', applyMutations: true, includeGeometry: true },
+    });
+    assert.deepEqual(stats.warnings.filter(w => /Description|RefLatitude|RefLongitude|RepresentationContexts/.test(w)), []);
+    const saved = await parse(typeof content === 'string' ? content : new TextDecoder().decode(content));
+    assert.deepEqual(saved.getEntity(50)?.attributes.slice(2, 5), ['Wall', text, 'Type A']);
+    const site = saved.entityIndex.byId.get(60), projectRecord = saved.entityIndex.byId.get(1);
+    assert.ok(site && projectRecord);
+    assert.deepEqual(saved.getEntity(60)?.attributes[9], angle);
+    assert.deepEqual(saved.getEntity(60)?.attributes[10], [9, 10, 11]);
+    // The parser decodes both integers and references to numbers. Check the actual STEP tokens too.
+    const extractor = new EntityExtractor(saved.source);
+    assert.deepEqual(extractor.referencesInList(site, 9), []);
+    assert.deepEqual(extractor.referencesInList(site, 10), []);
+    assert.deepEqual(extractor.referencesInList(projectRecord, 7), [7, 70]);
+    for (const id of [7, 70]) assert.equal(saved.getEntity(id)?.type, 'IFCGEOMETRICREPRESENTATIONCONTEXT');
+  }
+
+  await checkSave(target.dataStore, room.modelId, 'From owner', newest, target.view);
+  roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(room.doc));
+  assert.equal(attributes(peer)[description], 'From owner');
+  assert.equal(attributes(peer)[objectType], initialType || undefined);
+  assert.deepEqual(attributes(peer, SITE)[latitude], newest);
+  assert.deepEqual(attributes(peer, SITE)[longitude], [9, 10, 11]);
+
+  // This joiner gets only the peer's current document and blobs, with no earlier edit history.
+  const guest = await late({ doc: peer, blobs: room.blobs });
+  assert.deepEqual(guest.wall(), ['Wall', 'From owner', initialType]);
+  await checkSave(guest.model, 'late', 'From owner', newest);
+
+  // Save again before publishing the guest's own edits. The snapshot still contains the owner's values.
+  const view = createModelMutationView(guest.model, 'late');
+  const guestAngle = [44, 2, 1];
+  view.setAttribute(entityForPath(guest.model, path(WALL))!, 'Description', 'From guest', 'From owner');
+  view.setPositionalAttribute(entityForPath(guest.model, path(SITE))!, 9, guestAngle);
+  await checkSave(guest.model, 'late', 'From guest', guestAngle, view);
+});
+
+it('keeps the file latitude and warns once when the room lost the earlier list (#15337)', async () => {
+  const room = await roomWithEditedLatitude();
+  assert.ok(room.edit('RefLatitude', 'x', undefined, SITE));
+  assert.equal(attributes(room.doc, SITE)['bsi::ifc::prop::RefLatitude'], 'x');
+  const { model } = await room.late();
+  const source = roomStepExportSource(model, undefined, 'late');
+  assert.ok(source);
+  const { content, stats } = new StepExporter(source.dataStore, source.mutationView).export({ schema: 'IFC4' });
+  assert.match(new TextDecoder().decode(content), /#60=IFCSITE\([^;]*,\(47,22,0\),\(8,33,0\),/);
+  const warnings = stats.warnings.filter(line => line.includes('RefLatitude not written'));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /earlier (list )?value may be missing/i);
+});
 
 describe('attributes edited in a shared room (#14822)', () => {
   it('reach everyone who builds the model afterwards, as do undo and redo', async () => {
@@ -215,4 +330,146 @@ describe('an element of the file whose delete is undone in a shared room (#14773
       useViewerStore.setState({ mirrorEntityGeometry: origGeom });
     }
   });
+});
+
+it('warns a late joiner when a refused list edit replaced an unseen edit (#15337)', async () => {
+  const room = await join({ owner: true });
+  const project = '0proj00000000000000000';
+  assert.ok(room.edit('RepresentationContexts', '$', undefined, project));
+  assert.ok(room.edit('RepresentationContexts', 'x', '$', project));
+  assert.deepEqual(attributes(room.doc, project)['bsi::ifc::prop::RepresentationContexts'], {
+    'ifc-lite::refusedReferenceList': 'x',
+  });
+  const { model } = await room.late();
+  const source = roomStepExportSource(model, undefined, 'late');
+  assert.ok(source);
+  const { content, stats } = new StepExporter(source.dataStore, source.mutationView).export({ schema: 'IFC4' });
+  assert.match(new TextDecoder().decode(content), /#1=IFCPROJECT\([^;]*,\(#7\),#9\);/);
+  const warnings = stats.warnings.filter(line => line.includes('RepresentationContexts not written'));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /earlier (list )?value may be missing/i);
+});
+
+it('keeps a named reference list when a later joiner saves (#15337)', async () => {
+  const room = await join({ owner: true });
+  const project = '0proj00000000000000000';
+  assert.ok(room.edit('RepresentationContexts', '(#7,#70)', undefined, project));
+  assert.deepEqual(attributes(room.doc, project)['bsi::ifc::prop::RepresentationContexts'], ['#7', '#70']);
+  const { model } = await room.late();
+  const step = await exported(model);
+  assert.match(step, /#1=IFCPROJECT\([^;]*,\(#7,#70\),#9\);/);
+  const reopened = await parse(step);
+  const projectRecord = reopened.entityIndex.byId.get(1);
+  assert.ok(projectRecord);
+  const contexts = new EntityExtractor(reopened.source).referencesInList(projectRecord, 7);
+  assert.deepEqual(contexts, [7, 70]);
+  for (const id of contexts) {
+    assert.equal(reopened.getEntity(id)?.type, 'IFCGEOMETRICREPRESENTATIONCONTEXT');
+  }
+});
+
+it('retains unsent guest edits across a peer change and resends only the chosen field (#15337)', async (t) => {
+  const guest = await join();
+  const { modelId, doc, blobs } = guest;
+  const owner = collab.createCollabDoc();
+  roomYjs.applyUpdate(owner, roomYjs.encodeStateAsUpdate(doc));
+  // Use the viewer session for live writes and the shared source blobs for each reconstruction.
+  state().clearMutationView(modelId);
+  const { reconstructor, notices } = joiner(doc, blobs, state().collabRoomId!, { store: { get: state } });
+  t.after(() => reconstructor.teardown());
+  await reconstructor.reconstruct();
+  const target = () => modelEditTarget(state(), modelId)!;
+  const pending = () => unsentEdits(target().view, revertedMutationIds(useViewerStore, modelId));
+  const description = 'bsi::ifc::prop::Description', latitude = 'bsi::ifc::prop::RefLatitude';
+  const shared = [46, 57, 8, 123456], draft = [44, 2, 1];
+  const live = target(); // Register the editable view before the first remote update.
+  const wall = guest.id(WALL), site = guest.id(SITE);
+  assert.ok(Number.isInteger(wall) && wall !== 50);
+  assert.ok(Number.isInteger(site) && site !== 60);
+  collab.setAttribute(owner, path(WALL), description, 'Peer first');
+  collab.setAttribute(owner, path(SITE), latitude, shared);
+  collab.setAttribute(owner, path(SITE), 'bsi::ifc::prop::RefLongitude', [9, 10, 11]);
+  roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(owner));
+  assert.equal(live.view.getPositionalMutationsForEntity(wall)?.get(3), 'Peer first');
+  assert.deepEqual(live.view.getPositionalMutationsForEntity(site)?.get(9), shared);
+  assert.deepEqual(pending(), []);
+
+  // Refuse one outgoing send. The positional draft was never offered to the room.
+  const mirror = state().mirrorAttributeEdit;
+  useViewerStore.setState({ mirrorAttributeEdit: () => false });
+  try {
+    assert.ok(guest.edit('Description', 'Guest retry', 'Peer first'));
+  } finally {
+    useViewerStore.setState({ mirrorAttributeEdit: mirror });
+  }
+  target().view.setPositionalAttribute(site, 9, draft);
+  assert.deepEqual(pending().map(m => m.newValue), ['Guest retry', draft]);
+  assert.equal(attributes(doc)[description], 'Peer first');
+  assert.deepEqual(attributes(doc, SITE)[latitude], shared);
+
+  // A different value arrives in the same slot before the guest can retry.
+  collab.setAttribute(owner, path(WALL), description, 'Peer second');
+  const earlier = roomYjs.encodeStateAsUpdate(owner);
+  roomYjs.applyUpdate(doc, earlier);
+  assert.equal(attributes(doc)[description], 'Peer second');
+  await reconstructor.reconstruct();
+  assert.notEqual(target().dataStore, live.dataStore);
+  assert.deepEqual(notices, []);
+  assert.deepEqual(pending().map(m => m.newValue), ['Guest retry', draft]);
+
+  async function check(model: IfcDataStore, text: string, angle: number[], view?: ReturnType<typeof createModelMutationView>) {
+    const { content, stats } = await exportModelStep({
+      dataStore: model, modelId: view ? modelId : 'late', mutationView: view, scheduleState: null,
+      options: { schema: 'IFC4', applyMutations: true, includeGeometry: true },
+    });
+    assert.deepEqual(stats.warnings.filter(w => /Description|RefLatitude|RefLongitude|RepresentationContexts/.test(w)), []);
+    const saved = await parse(typeof content === 'string' ? content : new TextDecoder().decode(content));
+    assert.deepEqual(saved.getEntity(50)?.attributes.slice(2, 5), ['Wall', text, 'Type A']);
+    assert.deepEqual(saved.getEntity(60)?.attributes.slice(9, 11), [angle, [9, 10, 11]]);
+    const extractor = new EntityExtractor(saved.source);
+    const row = saved.entityIndex.byId.get(60)!;
+    assert.deepEqual(extractor.referencesInList(row, 9), []);
+    assert.deepEqual(extractor.referencesInList(row, 10), []);
+    assert.deepEqual(extractor.referencesInList(saved.entityIndex.byId.get(1)!, 7), [7]);
+    assert.equal(saved.getEntity(7)?.type, 'IFCGEOMETRICREPRESENTATIONCONTEXT');
+  }
+
+  const local = () => check(target().dataStore, 'Guest retry', draft, target().view);
+  const remote = async (text: string, angle = shared) => {
+    roomYjs.applyUpdate(owner, roomYjs.encodeStateAsUpdate(doc));
+    assert.equal(attributes(owner)[description], text);
+    assert.deepEqual(attributes(owner, SITE)[latitude], angle);
+    const fresh = await late({ doc: owner, blobs });
+    assert.equal(fresh.wall()[1], text);
+    await check(fresh.model, text, angle);
+  };
+  await local();
+  await remote('Peer second');
+
+  const [retry] = pending();
+  assert.ok(retry);
+  assert.equal(retry.entityId, guest.id(WALL));
+  assert.equal(retry.attributeName, 'Description');
+  assert.equal(mirror(modelId, retry.entityId, 'Description', retry.newValue), true);
+  assert.deepEqual(pending().map(m => m.newValue), [draft]);
+  await remote('Guest retry');
+
+  // Redelivering the older state and the retry must not resurrect the stale text or expose the latitude.
+  roomYjs.applyUpdate(doc, earlier);
+  await reconstructor.reconstruct();
+  assert.deepEqual(notices, []);
+  assert.deepEqual(pending().map(m => m.newValue), [draft]);
+  await local();
+  await remote('Guest retry');
+
+  const [position] = pending();
+  assert.ok(position);
+  assert.equal(position.entityId, guest.id(SITE));
+  assert.equal(position.attributeName, '@9');
+  const prior = roomYjs.encodeStateAsUpdate(doc);
+  assert.equal(mirror(modelId, position.entityId, latitude, position.newValue), true);
+  assert.deepEqual(pending(), []);
+  await remote('Guest retry', draft);
+  roomYjs.applyUpdate(owner, prior);
+  assert.deepEqual(attributes(owner, SITE)[latitude], draft);
 });

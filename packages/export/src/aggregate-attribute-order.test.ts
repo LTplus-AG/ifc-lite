@@ -2,7 +2,7 @@
 // #15337. The Rust mutation-log writer runs these same EXPRESS-derived cases.
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 import { IfcParser, getSchemaRegistryForVersion, type IfcAttributeValue } from '@ifc-lite/parser';
 import { effectiveCreatedRecord, effectiveSourceRecord } from './effective-source-record.js';
 import { StepExporter } from './step-exporter.js';
@@ -98,4 +98,34 @@ it.each(cases)('#15337 $name in $schemas with $inputs', async ({ schemas, record
       expect(stats.warnings.filter(w => w.includes(`#50: attribute ${name} not written`))).toHaveLength(after === null ? 1 : 0);
     }
   }
+});
+
+it('keeps positional lists and clears through unrecorded edits, a snapshot and a STEP save (#15337)', async () => {
+  const data = `ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#50=IFCPERSON('p','F','G',('A','B'),('Dr'),$,$,$);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(data).buffer);
+  const view = new MutablePropertyView(null, 'person');
+  new StoreEditor(store, view);
+  const created = view.createEntity('IfcPerson', ['q', 'F', 'G', ['X'], ['Prof'], null, null, null]).expressId;
+  for (const id of [50, created]) {
+    view.setPositionalAttribute(id, 3, ['C', 'D'], true);
+    view.setPositionalAttribute(id, 4, null, true);
+    view.setAttribute(id, 'MiddleNames', 'E', undefined, true);
+    view.setAttribute(id, 'PrefixTitles', 'Sir', undefined, true);
+  }
+  const options = { sourceContentHash: 'sha256:' + '1'.repeat(64) };
+  const restored = new MutablePropertyView(null, 'person');
+  new StoreEditor(store, restored);
+  restoreOverlay(restored, snapshotOverlay(view, options), options);
+  const { content, stats } = new StepExporter(store, restored).export({ schema: 'IFC4' });
+  const saved = new TextDecoder().decode(content);
+  expect(saved).toContain("#50=IFCPERSON('p','F','G',('C','D'),$,$,$,$);");
+  expect(saved).toContain(`#${created}=IFCPERSON('q','F','G',('C','D'),$,$,$,$);`);
+  expect(stats.warnings.filter(w => w.includes('not written'))).toHaveLength(4);
 });

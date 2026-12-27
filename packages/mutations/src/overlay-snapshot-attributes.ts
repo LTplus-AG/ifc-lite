@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { listOrderBefore } from './list-edit-order.js';
 import type { OverlaySnapshot } from './cooperative-overlay-access.js';
 import { resolveAttributeNames } from './schema-attribute-names.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
@@ -48,8 +49,10 @@ function legacyRows(
       retained = true;
       continue;
     }
-    if (namedWrite.order > slotWrite.order) positional.delete(slot);
-    else remove.add(key);
+    if (namedWrite.order > slotWrite.order) {
+      Object.assign(row, listOrderBefore(undefined, positional.get(slot)));
+      positional.delete(slot);
+    } else remove.add(key);
   }
   return { remove, retained };
 }

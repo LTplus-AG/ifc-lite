@@ -102,6 +102,7 @@ function markShownAgain(
 
 /** The record whose undo or redo is being written: its writes are not compared with the journal. */
 export interface Replaying {
+  undo?: Mutation;
   id: string | null;
   readonly revision: () => number;
   attributeLayout(entityId: number): readonly string[] | undefined;
@@ -132,7 +133,8 @@ export function replayRecorded<T>(
   const revision = replaying.revision();
   let result: T;
   replaying.id = record.id;
-  try { result = write(true); } finally { replaying.id = null; }
+  if (undo) replaying.undo = before;
+  try { result = write(true); } finally { replaying.id = null; replaying.undo = undefined; }
   if (replaying.revision() === revision) return result; // refused, or nothing to do
   const history = journal(), row = known(before);
   if (!row) return result;
@@ -254,6 +256,12 @@ export function recordsInEffect(rows: Mutation[]): Mutation[] {
   const live = new Set(rows.map(row => row.undone ? undefined : pairOf(row)));
   live.delete(undefined);
   return rows.filter(row => !row.undone || live.has(pairOf(row))).map(row => {
+    // Earlier list candidates belong to snapshot Undo. Log replay rebuilds
+    // them from the active rows in order.
+    if ('earlierLists' in row) {
+      const { earlierLists: _earlier, ...edit } = row;
+      row = edit;
+    }
     if (!row.undone && !row.rows) return row;
     const { undone: _, rows: _rows, ...edit } = row; // A replay writes its own rows.
     return edit;

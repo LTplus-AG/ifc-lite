@@ -17681,7 +17681,7 @@
     "END-ISO-10303-21;"
    ],
    "warnings": [
-    "entity #5: attribute OffsetValues not written - \"#7\" is not a number and the slot is REAL-typed"
+    "entity #5: attribute OffsetValues not written - \"#7\" is not a number and the slot is REAL-typed. An earlier value may be missing if the edit history is incomplete."
    ]
   }
  ],

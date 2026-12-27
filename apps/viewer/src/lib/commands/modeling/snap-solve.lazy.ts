@@ -5,7 +5,7 @@
 /**
  * Cold-boot facade for `snap-solve.ts`: keeps wall-axis/grid snap extractors
  * (`@ifc-lite/create`, `schema-tables`, `parser-lazy`) out of `Viewport.tsx`
- * until `ensureMutationAuthoringRuntime()` hydrates modeling tools.
+ * until a modeling command needs snapping.
  */
 
 import type { SnapResult, SnapSource } from '@/lib/snap/types';
@@ -21,6 +21,8 @@ type SnapSolveMod = typeof import('./snap-solve.js');
 
 let loaded: SnapSolveMod | null = null;
 let pending: Promise<void> | null = null;
+
+export function isSnapSolveLoaded(): boolean { return loaded !== null; }
 
 export function hydrateSnapSolve(): Promise<void> {
   if (loaded) return Promise.resolve();

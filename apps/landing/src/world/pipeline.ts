@@ -108,6 +108,11 @@ export class Pipeline {
     return this.ready.has(this.mergeQuad, RANK.merge, (card) => this.mergeQuad.draw(card, this.merged));
   }
 
+  /** Whether that will never be so, because its shaders failed. */
+  get neverJoins(): boolean {
+    return this.ready.hasFailed(this.mergeQuad);
+  }
+
   private get canBloom(): boolean {
     return this.ready.has(this.bloom, RANK.bloom, (card) => this.bloom.render(card, this.layers[0]));
   }

@@ -36,12 +36,24 @@ interface PublishedEdit {
    * did not know it. */
   attributePrior?: string | null;
   /** The element of a move or a turn, its IFC-frame delta (metres) and its turn about Z (radians), which an undo
-   * publishes reversed and a redo again. */
-  placement?: { entityId: number; delta: readonly [number, number, number]; yaw: number };
+   * publishes reversed and a redo again. `applied` tracks whether the room currently holds this delta so a failed
+   * undo (or role flap) followed by redo never publishes the move twice. */
+  placement?: { entityId: number; delta: readonly [number, number, number]; yaw: number; applied?: boolean };
 }
 
 const published = new WeakMap<Mutation, PublishedEdit>();
+const movedEntities = new WeakMap<Mutation, number>();
+const unmirrored = new WeakSet<Mutation>();
 const sessionTokens = new WeakMap<Session, symbol>();
+
+/** Mark mutations whose forward commit stayed local (`mirror = false`), so undo/redo never leaks them to the room. */
+export function markUnmirrored(mutations: readonly Mutation[]): void {
+  for (const mutation of mutations) unmirrored.add(mutation);
+}
+
+export function isUnmirroredMutation(mutation: Mutation): boolean {
+  return unmirrored.has(mutation);
+}
 function tokenOf(session: Session): symbol {
   let token = sessionTokens.get(session);
   if (!token) sessionTokens.set(session, token = Symbol('collab-session'));
@@ -62,7 +74,7 @@ export function propertyBefore(view: MutablePropertyView, entityId: number, pset
 
 /** The element a recorded move moved, whose mutation is its placement point's: a peer edit of it must clear the move. */
 export function movedEntityOf(mutation: Mutation): number | undefined {
-  return published.get(mutation)?.placement?.entityId;
+  return movedEntities.get(mutation) ?? published.get(mutation)?.placement?.entityId;
 }
 
 /** Record that `mutation` was mirrored into `session`, so its undo and redo are too. */
@@ -70,14 +82,32 @@ export function rememberPublishedEdit(mutation: Mutation, session: Session, type
   published.set(mutation, { session: tokenOf(session), ...types });
 }
 
-/** Note a move the room took. It holds the element's placement, while the edits are on placement records of their own,
- * several in one batch. */
-export function noteMove(state: ViewerState, modelId: string, mutation: Mutation | null | undefined, sent: boolean | void): void {
+const PLACEMENT_RECORD_TYPES = new Set([
+  'IFCLOCALPLACEMENT',
+  'IFCAXIS2PLACEMENT2D',
+  'IFCAXIS2PLACEMENT3D',
+  'IFCCARTESIANPOINT',
+  'IFCDIRECTION',
+]);
+
+/** Note a move the room took. Marks only the successful operation's own placement mutations
+ * (positional updates and cloned placement records created by copy-on-write, never real elements
+ * or earlier unsent operations that happened to share `batchId`). */
+export function noteMove(
+  state: ViewerState, modelId: string, mutation: Mutation | null | undefined, sent: boolean | void,
+  operationMutationIds?: readonly string[],
+): void {
   const view = state.getMutationView(modelId);
   if (!sent || !mutation || !view) return;
-  const batch = state.mutationBatchTags.get(mutation.id);
-  const mates = batch === undefined ? [] : (state.undoStacks.get(modelId) ?? []).filter(({ id, type }) =>
-    type === 'UPDATE_POSITIONAL_ATTRIBUTE' && state.mutationBatchTags.get(id) === batch);
+  const opIds = operationMutationIds ? new Set(operationMutationIds) : null;
+  const batch = opIds ? undefined : state.mutationBatchTags.get(mutation.id);
+  const mates = !opIds && batch === undefined ? [] : (state.undoStacks.get(modelId) ?? []).filter((entry) => {
+    if (opIds ? !opIds.has(entry.id) : state.mutationBatchTags.get(entry.id) !== batch) return false;
+    if (entry.type === 'UPDATE_POSITIONAL_ATTRIBUTE') return true;
+    if (entry.type !== 'CREATE_ENTITY') return false;
+    const createdType = (entry.attributeName ?? view.getNewEntity(entry.entityId)?.type ?? '').toUpperCase();
+    return PLACEMENT_RECORD_TYPES.has(createdType);
+  });
   noteOrigin(view, [mutation, ...mates].map(({ id }) => id), 'sent');
 }
 
@@ -86,9 +116,12 @@ function mirrorPlacement(state: ViewerState, modelId: string, entityId: number, 
 }
 
 /** Mirror a move or a turn into the room and record it against its mutation, so its undo and redo reach the room's copy too. */
-export function publishMove(state: ViewerState, modelId: string, mutation: Mutation | null | undefined,
-  entityId: number, delta: readonly [number, number, number], yaw = 0): void {
-  noteMove(state, modelId, mutation, mirrorPlacement(state, modelId, entityId, [delta[0], delta[1], delta[2]], yaw));
+export function publishMove(
+  state: ViewerState, modelId: string, mutation: Mutation | null | undefined,
+  entityId: number, delta: readonly [number, number, number], yaw = 0, operationMutationIds?: readonly string[],
+): void {
+  const sent = mirrorPlacement(state, modelId, entityId, [delta[0], delta[1], delta[2]], yaw);
+  noteMove(state, modelId, mutation, sent, operationMutationIds);
   const session = mirroredSession(state, modelId);
   if (!session || !mutation) return;
   // History holds the committed copy of an atomic edit's mutation, so the record goes on that one, found by id from
@@ -98,8 +131,11 @@ export function publishMove(state: ViewerState, modelId: string, mutation: Mutat
   for (let index = stack.length - 1; index >= 0; index--) {
     if (stack[index].id === mutation.id) { committed = stack[index]; break; }
   }
+  // Track history invalidation separately from publication: a failed mirror (`false`) must never send an inverse on undo.
+  movedEntities.set(committed, entityId);
+  if (sent === false) return;
   // A copy of the delta: the caller's array may be reused, as a drag's per-frame one is.
-  rememberPublishedEdit(committed, session, { placement: { entityId, delta: [delta[0], delta[1], delta[2]], yaw } });
+  rememberPublishedEdit(committed, session, { placement: { entityId, delta: [delta[0], delta[1], delta[2]], yaw, applied: true } });
 }
 
 /** Send what an undo or redo step left, if it left anything; false when the room cannot be given the prior value. */
@@ -107,9 +143,12 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
   const { entityId, psetName, propName, attributeName } = mutation;
   // A move's record sits on one mutation of its batch, whatever that mutation's own type.
   if (edit.placement) {
+    const wantApplied = direction === 'redo';
+    if (edit.placement.applied === wantApplied) return true;
     const sign = direction === 'undo' ? -1 : 1, [x, y, z] = edit.placement.delta;
-    mirrorPlacement(state, modelId, edit.placement.entityId, [sign * x, sign * y, sign * z], sign * edit.placement.yaw);
-    return true;
+    const ok = mirrorPlacement(state, modelId, edit.placement.entityId, [sign * x, sign * y, sign * z], sign * edit.placement.yaw) !== false;
+    if (ok) edit.placement.applied = wantApplied;
+    return ok;
   }
   if (mutation.type === 'UPDATE_ATTRIBUTE') {
     if (!attributeName) return true;

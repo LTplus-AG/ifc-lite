@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import type { UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
 import { encodeTilePayload, type UnboundedTileMeta } from './tile-codec.js';
+import { UnshownObjects } from './unbounded-unshown-objects.js';
 import { TileDemand } from './unbounded-tile-demand.js';
 import { DEFAULT_MAX_RESIDENT_TILES } from './unbounded-demand-scheduler.js';
 
@@ -151,12 +152,147 @@ describe('streaming demand (#13165)', () => {
     assert.deepEqual(s.warnings, []);
   });
 
+  it('ignores an empty discovery result returned after the session closes (#14994)', async () => {
+    const s = setup([{ ...meta(1, 0), unplaced: true }], async () => null, 0, id => {
+      s.controller.abort();
+      return encoded(id, 0);
+    });
+    s.demand.update([0, 0, 0], 800, 0);
+    await setImmediate();
+    assert.deepEqual(s.meshed, [1]);
+    assert.deepEqual([s.saved, s.uploaded, s.warnings], [[], [], []]);
+  });
+
+  it('frames the first drawable tile after a valid empty tile, cold and cached (#14994)', async () => {
+    const tiles = [1, 2].map(id => ({ ...meta(id, 0), unplaced: true }));
+    const cached = new Map<number, ArrayBuffer>(), meshed: number[] = [];
+    for (const pass of ['cold', 'cached']) {
+      const controller = new AbortController(), first: number[] = [], warnings: Error[] = [], visible = new Set<number>();
+      const counts: unknown[] = [];
+      const demand = new TileDemand(tiles, {
+        signal: controller.signal, layer: fakeLayer(visible), unshown: new UnshownObjects(value => counts.push(value)),
+        onWarning: error => warnings.push(error), onUpload: () => {}, onFirstPlace: tile => first.push(tile.boundsMin[0]),
+        cache: {
+          readCachedTile: async id => cached.get(id) ?? null, readTileProducts: async id => Uint32Array.of(id + 200),
+          writeCachedTile: async (id, data) => { cached.set(id, data); return true; },
+        },
+        meshers: {
+          async mesh({ tileId }) {
+            meshed.push(tileId);
+            const buffer = tileId === 2 ? encoded(tileId, 1, 8000) : encodeTilePayload({
+              tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [0, 0, 0],
+              productIds: new Uint32Array(), productColors: new Uint32Array(), opaquePages: [], transparentPages: [],
+              prototypes: [], instancedGroups: [], flatTriangles: 0, instanceCount: 0,
+            });
+            return { buffer, missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+          },
+        },
+      });
+      demand.update([8000, 0, 0], 800, 0);
+      for (let i = 0; i < 30; i++) await setImmediate();
+      controller.abort();
+      assert.deepEqual(first, [8000], pass);
+      assert.deepEqual([...visible], [2], pass);
+      assert.deepEqual([warnings, counts], [[], []], pass);
+      assert.deepEqual([...cached.keys()], [1, 2], pass);
+      assert.deepEqual(meshed, [1, 2], pass);
+    }
+  });
+
+  it('reaches a drawable leaf after eight subdivisions without a preview or camera movement (#14994)', async () => {
+    const ids = Uint32Array.from({ length: 256 }, (_, i) => i + 1);
+    const x = (id: number) => id % 2 ? 0 : 20_000;
+    const controller = new AbortController(), visible = new Set<number>(), warnings: Error[] = [];
+    const sizes: number[] = [], first: number[] = [], uploaded: number[] = [];
+    const demand = new TileDemand([{ ...meta(1, 0), unplaced: true, productCount: ids.length }], {
+      signal: controller.signal, layer: fakeLayer(visible), onWarning: error => warnings.push(error),
+      onFirstPlace: bounds => first.push(bounds.boundsMin[0]),
+      onUpload: tile => { uploaded.push(tile.boundsMin[0]); controller.abort(); },
+      cache: {
+        readCachedTile: async () => null, readTileProducts: async () => ids, writeCachedTile: async () => true,
+      },
+      meshers: {
+        async mesh({ tileId, productIds }) {
+          sizes.push(productIds.length);
+          const positions = Array.from(productIds, x);
+          if (Math.max(...positions) - Math.min(...positions) > 16_384) throw new RangeError('IFC tile mesh budget exceeded');
+          return { buffer: encoded(tileId, 1, positions[0]), missingDependencies: 0,
+            missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+        },
+      },
+    });
+    demand.update([0, 0, 0], 800, 0);
+    await setImmediate();
+    controller.abort();
+    assert.deepEqual(sizes.slice(0, 9), [256, 128, 64, 32, 16, 8, 4, 2, 1]);
+    assert.deepEqual(first, [0]);
+    assert.equal(uploaded[0], 0);
+    assert.ok(visible.has(1));
+    assert.deepEqual(warnings, []);
+  });
+
+  for (const last of [1, 2]) {
+    for (const placed of ['empty', 'cached empty', 'failed', 'drawable', 'split failed', 'split drawable']) {
+      it(`frames the distant mesh only if the placed tile cannot draw (${placed}, tile ${last} last, #14994)`, async () => {
+        const split = placed.startsWith('split'), drawable = placed.endsWith('drawable');
+        const controller = new AbortController(), visible = new Set([0]), first: number[] = [], warnings: Error[] = [];
+        let release!: () => void;
+        const wait = new Promise<void>(resolve => { release = resolve; });
+        const empty = encodeTilePayload({
+          tileId: 1, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [0, 0, 0],
+          productIds: new Uint32Array(), productColors: new Uint32Array(), opaquePages: [], transparentPages: [],
+          prototypes: [], instancedGroups: [], flatTriangles: 0, instanceCount: 0,
+        });
+        const origin = { ...meta(1, 0), productCount: split ? 2 : 1 };
+        const demand = new TileDemand([origin, { ...meta(2, 0), unplaced: true }], {
+          signal: controller.signal, layer: fakeLayer(visible), onWarning: error => warnings.push(error), onUpload: () => {},
+          onFirstPlace: bounds => first.push(bounds.boundsMin[0]),
+          cache: {
+            async readCachedTile(id) {
+              if (id === last) await wait;
+              if (id === 2) return encoded(2, 1, 8000);
+              return placed === 'cached empty' ? empty : null;
+            },
+            readTileProducts: async () => split ? Uint32Array.of(201, 203) : Uint32Array.of(201),
+            writeCachedTile: async () => true,
+          },
+          meshers: {
+            async mesh({ tileId, productIds }) {
+              // Only the second child may be drawable. The first keeps the original tile id.
+              if (placed === 'failed' || (split && (!drawable || productIds.includes(201)))) {
+                throw new RangeError('IFC tile mesh budget exceeded');
+              }
+              return { buffer: drawable ? encoded(tileId, 1) : empty, missingDependencies: 0,
+                missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+            },
+          },
+        });
+        demand.update([0, 0, 0], 800, 0);
+        await setImmediate();
+        assert.deepEqual(first, [], 'wait for both outcomes');
+        release();
+        await setImmediate();
+        assert.deepEqual(first, drawable ? [] : [8000], placed);
+        assert.equal(warnings.length, split ? (drawable ? 1 : 2) : Number(placed === 'failed'), placed);
+        if (drawable) assert.deepEqual([...visible], [split ? 3 : 1]);
+        else {
+          assert.deepEqual([...visible], [0], 'keep the preview until the camera follows the mesh');
+          demand.update([8000, 0, 0], 800, 200);
+          await setImmediate();
+          assert.deepEqual([...visible], [2]);
+          assert.deepEqual(first, [8000], 'frame once');
+        }
+        controller.abort();
+      });
+    }
+  }
+
   it('finds out in idle time where tiles without a position are, and none takes a place before that', async () => {
     const n = DEFAULT_MAX_RESIDENT_TILES, far = 2000;
     // Without a position a tile has the box of the model. Tile 1 turns out to be near, tile 2 far away.
     const unplaced = (tileId: number): UnboundedTileMeta => ({ ...meta(tileId, -far), max: [far, 2, 2], unplaced: true });
     const tiles = [unplaced(1), unplaced(2), ...Array.from({ length: n }, (_, i) => meta(i + 3, 10 + i))], order: number[] = [];
-    const s = setup(tiles, async id => { order.push(id); return encoded(id, 0, id === 2 ? far : 0); });
+    const s = setup(tiles, async id => { order.push(id); return encoded(id, 1, id === 2 ? far : 0); });
     s.demand.update([0, 0, 0], 800, 0);
     for (let i = 0; i < 400; i++) await setImmediate();
     assert.deepEqual(order.slice(0, n), tiles.slice(2).map(tile => tile.tileId), 'first all tiles whose place is known');
@@ -433,7 +569,7 @@ describe('streaming demand (#13165)', () => {
             if (failing[productIds.join()]! > 0) { failing[productIds.join()]!--; throw new Error('The mesher stopped'); }
             if (productIds.reduce((sum, id) => sum + (mib.get(id) ?? 1), 0) > 32) throw new Error('RangeError: IFC tile mesh budget exceeded');
             meshed = new Map(meshed).set(tileId, [...productIds]);
-            return { buffer: encoded(tileId, 0, at.get(productIds[0]!)), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+            return { buffer: encoded(tileId, 1, at.get(productIds[0]!)), missingDependencies: 0, missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
           },
         },
         onWarning: err => warnings.push(err),

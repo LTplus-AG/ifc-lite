@@ -194,10 +194,12 @@ export function applyRemoteAttribute(
   value: unknown,
   previous?: RemoteAttributePrevious,
 ): string | null {
+  view.setAttributeSource(store);
   const { plainName, entityType, index, sourceMixed, hasSlot } = resolveRemoteAttributeSlot(
     view, store, entityId, attrName, value,
   );
-  if (hasSlot) {
+  // A live retype can introduce a slot the original class did not have.
+  if (hasSlot || (index >= 0 && view.getEntityTypeMutation(entityId) != null)) {
     const referenceType = sourceMixed ? (id: number) => roomAttributeEntityType(store, view, id) : undefined;
     const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
     if (!decoded.ok) return decoded.reason;

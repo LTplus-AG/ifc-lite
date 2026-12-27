@@ -14,6 +14,7 @@ interface OverlayAccess {
   transact<T>(edit: (draft: MutablePropertyView) => T, record: boolean): { result: T; inverse?: CompoundInverse; written: string[] };
   capture(): OverlaySnapshot;
   hasGlobalId(id: number): boolean;
+  attributeLayout(id: number, type: string | null): readonly string[] | undefined;
   rebuild(snapshot: OverlaySnapshot): OverlaySnapshot;
   /** Derive the reference candidates of these elements from their current edits. */
   reindex(ids: readonly number[]): void;

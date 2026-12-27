@@ -129,6 +129,17 @@ mod live;
 pub(crate) use live::PredefinedSet;
 
 impl<'s, 'a> BaseSets<'s, 'a> {
+    /// The working class and source schema used to match a named edit to an argument slot.
+    pub(crate) fn attribute_class(&self, overlay: &Overlay, id: u32) -> Option<(String, &'static str)> {
+        let kind = overlay.retypes.get(&id).map(|(name, _)| name.as_str())
+            .or_else(|| overlay.created(id).map(|row| row.entity_type.as_str()));
+        let upper = match kind {
+            Some(name) => name.to_ascii_uppercase(),
+            None => self.src.type_of(id)?,
+        };
+        Some((upper, self.schema))
+    }
+
     pub(crate) fn new(src: &'s Source<'a>, schema: &'static str, wanted: &HashSet<u32>) -> Self {
         let qset_ids: HashSet<u32> = src.of_type("IFCELEMENTQUANTITY").iter().copied().collect();
         let mut rels_of: HashMap<u32, Vec<u32>> = HashMap::new();

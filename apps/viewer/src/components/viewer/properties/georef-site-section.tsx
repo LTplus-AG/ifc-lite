@@ -27,7 +27,8 @@ import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';
 import { shownRefusal } from '@/lib/refusal';
 import { readSiteLocation, writeSiteLocation, type SiteLocationAttribute } from '@/lib/geo/site-location-write';
-import { withGeorefMutationRuntime } from './georef-authoring';
+import { siteWriteAllowed } from '@/lib/geo/georef-diagnosis';
+import { beginSiteEdit, withGeorefMutationRuntime } from './georef-authoring';
 import { GeorefRow } from './georef-rows';
 import { INSPECTOR_COUNT, InspectorSectionTrigger } from './inspector-ui';
 
@@ -93,7 +94,7 @@ function ensureStoreWatch(): void {
     lastObservedModels = state.models;
     lastObservedViews = state.mutationViews;
     let changed = false;
-    for (const [key, entry] of [...watchedHeld]) {
+    for (const [key, entry] of watchedHeld) {
       if (state.models.get(entry.modelId)?.ifcDataStore !== entry.store) {
         watchedHeld.delete(key);
         continue;
@@ -175,7 +176,10 @@ export default function GeorefSiteSection({ modelId, editable }: GeorefSiteSecti
       }
       const values = heldFor(readDraft(store, siteKey), live);
       for (const entry of entries) values[entry.attribute] = entry.value;
-      const outcome = writeSiteLocation(modelId, { siteId: site.siteId, ...values });
+      const input = { siteId: site.siteId, ...values };
+      // Enter Edit mode only for a write that will happen, not for a value that is held or refused.
+      if (siteWriteAllowed(store, state.mutationViews.get(modelId) ?? null, input) && !beginSiteEdit(modelId, t)) return;
+      const outcome = writeSiteLocation(modelId, input);
       if (outcome.ok) {
         updateDraft(store, modelId, siteKey, { held: {} });
         for (const field of new Set(entries.map((entry) => entry.attribute))) {

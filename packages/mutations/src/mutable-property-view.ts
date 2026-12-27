@@ -27,7 +27,7 @@ import { attributeKey, generateMutationId, type IfcAttributeValue, type Property
 import { EffectiveDetaches, predefinedNames, withPredefined, type ListedSets, type PredefinedSetLookup } from './effective-detaches.js';
 import { changesForEntity, editedIds, writeGroupsWithoutDetaches } from './effective-entity-changes.js';
 import { collectEffectiveChanges, type AttributeExtractor } from './effective-changes.js';
-import { applyMutationsBatch, recordRestoredCreation } from './apply-mutations.js';
+import { applyMutationsBatch, recordRestoredCreation, retainedDeletion } from './apply-mutations.js';
 import { MutableOverlayState } from './mutable-overlay-state.js';
 import {
   createPropertySetOverlay, deletePropertySetOverlay, pruneNewPsetMember, readPropertiesForEntity,
@@ -337,7 +337,7 @@ export class MutablePropertyView extends MutableOverlayState {
     this.runAtomic(draft => { // A rejected rename leaves no earlier record applied.
       draft.replaying.id = ''; // It restores recorded sets, which undoes nothing.
       for (const mutation of mutations) draft.markOverlayChanged(mutation.entityId);
-      const localDeletion = (row: Mutation): Mutation => ({ ...row, id: generateMutationId(), modelId: draft.modelId });
+      const localDeletion = (row: Mutation) => retainedDeletion(draft.mutationHistory, row, draft.modelId);
       applyMutationsBatch(draft, mutations,
         entityId => draft.newEntities.has(entityId),
         (entityId, qsetName) => draft.deletedQsets.add(`${entityId}:${qsetName}`),

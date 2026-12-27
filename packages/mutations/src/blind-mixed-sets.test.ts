@@ -18,8 +18,8 @@ function reopen(view: MutablePropertyView) {
 // Enumerate the cross product so every collision occurs with and without a reader,
 // including when the only way to find the predefined set is the name lookup.
 describe('mixed edits before properties and quantities load (#14977)', () => {
-  it('can import a quantity deletion again after undo before the reader arrives', () => {
-    const source = new MutablePropertyView(null, 'source');
+  it.each(['source', 'target'])('can import a quantity deletion again after undo before the reader arrives (source model %s)', modelId => {
+    const source = new MutablePropertyView(null, modelId);
     const read = () => [{ name: 'Q', globalId: 'q', quantities: [
       { name: 'A', value: 1, type: QuantityType.Count },
       { name: 'B', value: 2, type: QuantityType.Count },
@@ -35,7 +35,9 @@ describe('mixed edits before properties and quantities load (#14977)', () => {
 
     view.importMutations(journal);
     const second = view.getMutations().at(-1)!;
-    expect(new Set([original.id, first.id, second.id]).size).toBe(3);
+    expect(first.modelId).toBe('target');
+    expect(first.id === original.id).toBe(modelId === 'target');
+    expect([original.id, first.id]).not.toContain(second.id);
     expect(second.modelId).toBe('target');
     view.setQuantityExtractor(read);
     expect(view.getQuantitiesForEntity(1)[0]!.quantities.map(q => q.name)).toEqual(['A']);

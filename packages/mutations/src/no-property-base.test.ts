@@ -51,8 +51,8 @@ describe('a view without a property base', () => {
     expect(names(view)).toEqual(['A=a', 'B=b']);
   });
 
-  it('can import the same file deletion again after undo (#14977)', () => {
-    const source = new MutablePropertyView(null, 'source');
+  it.each(['source', 'target'])('can import the same file deletion again after undo (#14977) (source model %s)', modelId => {
+    const source = new MutablePropertyView(null, modelId);
     source.setOnDemandExtractor(FILE_SETS);
     const original = source.deleteProperty(1, 'Pset_X', 'B')!;
     const journal = source.exportMutations();
@@ -65,7 +65,9 @@ describe('a view without a property base', () => {
 
     view.importMutations(journal);
     const second = view.getMutations().at(-1)!;
-    expect(new Set([original.id, first.id, second.id]).size).toBe(3);
+    expect(first.modelId).toBe('target');
+    expect(first.id === original.id).toBe(modelId === 'target');
+    expect([original.id, first.id]).not.toContain(second.id);
     expect(second).toMatchObject({ modelId: 'target', oldFromFile: true });
     expect(names(view)).toEqual(['A=a']);
   });

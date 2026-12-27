@@ -16,7 +16,7 @@ import { historyRow } from './indexed-mutation-history.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation, type NewEntity } from './types.js';
+import { generateMutationId, quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation, type NewEntity } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -354,6 +354,13 @@ export function applyMutationsBatch(
         break;
     }
   }
+}
+
+/** A retained deletion keeps its local ID unless a journal row, even an undone one, already owns it. */
+export function retainedDeletion(history: Mutation[], row: Mutation, modelId: string): Mutation {
+  const local = row.modelId === modelId && typeof row.id === 'string' && row.id.length > 0;
+  const id = local && !historyRow(history, row.id) ? row.id : generateMutationId();
+  return { ...row, id, modelId };
 }
 
 /** Put a restored entity's creation at its journal position without writing the entity again. */

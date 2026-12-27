@@ -13,7 +13,7 @@ import {
   type EffectiveEntityRecord,
   type IfcDataStore,
 } from '@ifc-lite/parser';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { EntityTypeMutation, MutablePropertyView } from '@ifc-lite/mutations';
 
 interface RootFieldValues {
   globalId: string;
@@ -50,6 +50,21 @@ function positionalAttributeText(value: unknown): string {
   const trimmed = value.trim();
   if (trimmed === '$' || trimmed === '*' || /^#\d+$/.test(trimmed) || /^\.[A-Z0-9_]+\.$/i.test(trimmed)) return '';
   return value;
+}
+
+export type RetypeLookup = (id: number) => EntityTypeMutation | null | undefined;
+
+/** A null point lookup means this row was not retyped. Only older views need
+ *  a snapshot, shared by the index and both entity loops for this export. */
+export function createRetypeLookup(view: MutablePropertyView | null): {
+  get: RetypeLookup;
+  snapshot?: ReadonlyMap<number, EntityTypeMutation>;
+} {
+  if (typeof view?.getEntityTypeMutation === 'function') {
+    return { get: view.getEntityTypeMutation.bind(view) };
+  }
+  const snapshot = typeof view?.getTypeMutations === 'function' ? view.getTypeMutations() : undefined;
+  return { get: id => snapshot?.get(id), snapshot };
 }
 
 type SlotLookup = (type: string) => readonly string[];
@@ -106,12 +121,11 @@ export function effectiveSourceRootFields(
   sourceType: string,
   effectiveType: string,
   base: RootFieldValues,
-  view: MutablePropertyView | null,
+  view: MutablePropertyView,
+  retypeMutation: EntityTypeMutation | null | undefined,
   slotsOf: SlotLookup,
   schemaVersion?: string,
 ): RootFieldValues {
-  if (!view) return base;
-  const retypeMutation = view.getEntityTypeMutation?.(id) ?? view.getTypeMutations?.().get(id);
   const namedEdits = typeof view.getAttributeMutationsForEntity === 'function'
     ? view.getAttributeMutationsForEntity(id)
     : [];
@@ -170,9 +184,9 @@ export function effectiveCreatedRootRecord(
   created: { readonly expressId?: number; readonly type: string; readonly attributes: readonly unknown[] },
   expressId: number,
   view: MutablePropertyView,
+  retypeMutation: EntityTypeMutation | null | undefined,
   store: Pick<IfcDataStore, 'schemaVersion'>,
 ): { record: EffectiveEntityRecord; fields: RootFieldValues } {
-  const retypeMutation = view.getEntityTypeMutation?.(expressId) ?? view.getTypeMutations?.().get(expressId);
   const namedMutations = view.getAttributeMutationsForEntity(expressId) ?? [];
   const positionalMutations = view.getPositionalMutationsForEntity(expressId);
   const named = namedMutations.map(({ name, value }) => {

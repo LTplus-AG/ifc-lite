@@ -5,7 +5,7 @@
 import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { EffectiveEntityIndex } from './effective-index.js';
-import { effectiveCreatedRootRecord } from './effective-root-fields.js';
+import { effectiveCreatedRootRecord, type RetypeLookup } from './effective-root-fields.js';
 
 interface EntityColumns {
   ExpressId: number[];
@@ -25,13 +25,15 @@ interface EntityColumns {
 export function appendCreatedParquetEntityRows(
   columns: EntityColumns,
   store: IfcDataStore,
-  view: MutablePropertyView | null,
-  effective: EffectiveEntityIndex | null,
+  view: MutablePropertyView,
+  effective: EffectiveEntityIndex,
+  retypeOf: RetypeLookup,
 ): void {
-  if (!view || !effective) return;
   for (const created of view.readNewEntities?.() ?? view.getNewEntities()) {
     if (!effective.isOverlayCreated(created.expressId) || effective.isDeleted(created.expressId)) continue;
-    const { record, fields } = effectiveCreatedRootRecord(created, created.expressId, view, store);
+    const { record, fields } = effectiveCreatedRootRecord(
+      created, created.expressId, view, retypeOf(created.expressId), store,
+    );
     columns.ExpressId.push(created.expressId);
     columns.GlobalId.push(fields.globalId);
     columns.Name.push(fields.name);

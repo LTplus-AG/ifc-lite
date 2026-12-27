@@ -56,15 +56,13 @@ async function openModel(ifc: string): Promise<{ store: IfcDataStore; view: Muta
   return { store, view, editor };
 }
 
-/** Read a single STEP record's string fields directly from the saved STEP file. */
-function readSavedStepFields(
-  store: IfcDataStore,
-  view: MutablePropertyView,
-  id: number,
-  schema: 'IFC2X3' | 'IFC4',
-): ExpectedFields {
+function saveStep(store: IfcDataStore, view: MutablePropertyView, schema: 'IFC2X3' | 'IFC4'): string {
   const bytes = new StepExporter(store, view).export({ schema, applyMutations: true }).content;
-  const text = new TextDecoder().decode(bytes);
+  return new TextDecoder().decode(bytes);
+}
+
+/** Read a single STEP record's string fields directly from the saved STEP file. */
+function readSavedStepFields(text: string, id: number, schema: 'IFC2X3' | 'IFC4'): ExpectedFields {
   const line = text.split('\n').find((l) => l.startsWith(`#${id}=`));
   expect(line, `saved STEP must contain #${id}`).toBeDefined();
   const match = line!.match(/^#\d+=([A-Z0-9_]+)\((.*)\);$/);
@@ -101,7 +99,7 @@ async function assertParquetMatchesStep(
   id: number,
   schema: 'IFC2X3' | 'IFC4',
 ): Promise<ExpectedFields> {
-  const expected = readSavedStepFields(store, view, id, schema);
+  const expected = readSavedStepFields(saveStep(store, view, schema), id, schema);
 
   const parquetRows = decodeParquet(await new ParquetExporter(store, undefined, view).exportTable('entities'));
   const pRow = parquetRows.find((r) => Number(r.ExpressId) === id);
@@ -116,6 +114,59 @@ async function assertParquetMatchesStep(
 }
 
 describe('Parquet entity edits match saved STEP (#14993)', () => {
+  // The effective index takes one structural snapshot. Neither row loop may
+  // clone the map on a miss, even when a legacy view lacks the point getter.
+  it.each([
+    { count: 2, legacy: false },
+    { count: 24, legacy: false },
+    { count: 2, legacy: true },
+    { count: 24, legacy: true },
+  ])('bounds retype snapshots for $count file and created rows each (legacy=$legacy)', async ({ count, legacy }) => {
+    const guid = (id: number) => String(id).padStart(22, '0');
+    const walls = Array.from({ length: count }, (_, i) =>
+      `#${20 + i}=IFCWALL('${guid(20 + i)}',$,'File ${i}',$,$,$,$,$,$);`);
+    const fixture = IFC4_MODEL.replace(/#20=IFCWALL.*;/, () => walls.join('\n'))
+      .replace('#21=IFCRELCONTAINEDINSPATIALSTRUCTURE', '#100=IFCRELCONTAINEDINSPATIALSTRUCTURE');
+    const { store, view, editor } = await openModel(fixture);
+    const cases: { id: number; retyped: boolean }[] = [];
+    for (let i = 0; i < count; i++) {
+      const created = editor.addEntity('IfcWall', [guid(200 + i), null, `Created ${i}`, null, null, null, null, null, null]);
+      for (const id of [20 + i, created.expressId]) {
+        const retyped = i % 2 === 0;
+        if (retyped) editor.setEntityType(id, 'IfcSlab', { predefinedType: `Custom ${id}` });
+        cases.push({ id, retyped });
+      }
+    }
+
+    // Capture the STEP oracle before counting reads or hiding the point getter.
+    const saved = saveStep(store, view, 'IFC4');
+    const snapshots = view.getTypeMutations.bind(view);
+    let reads = 0;
+    view.getTypeMutations = () => { reads++; return snapshots(); };
+    const points = new Set<number>();
+    if (legacy) {
+      Object.defineProperty(view, 'getEntityTypeMutation', { value: undefined });
+    } else {
+      const point = view.getEntityTypeMutation.bind(view);
+      view.getEntityTypeMutation = id => { points.add(id); return point(id); };
+    }
+
+    const rows = decodeParquet(await new ParquetExporter(store, undefined, view).exportTable('entities'));
+    expect(reads).toBeLessThanOrEqual(1);
+    for (const { id, retyped } of cases) {
+      if (!legacy) expect(points.has(id)).toBe(true);
+      const expected = readSavedStepFields(saved, id, 'IFC4');
+      const row = rows.find(r => Number(r.ExpressId) === id);
+      const type = retyped ? 'IfcSlab' : 'IfcWall';
+      expect(expected.objectType).toBe(retyped ? `Custom ${id}` : '');
+      expect(saved).toContain(`#${id}=${type.toUpperCase()}(`);
+      expect(row, `Parquet row for #${id}`).toMatchObject({
+        GlobalId: expected.globalId, Name: expected.name, Description: expected.description,
+        ObjectType: expected.objectType, Type: type,
+      });
+    }
+  });
+
   it('preserves the distinction between literal text and a reference on one file row', async () => {
     const { store, view, editor } = await openModel(IFC4_MODEL);
     const slot = getAttributeNamesForSchema('IfcWall', store.schemaVersion).indexOf('Name');

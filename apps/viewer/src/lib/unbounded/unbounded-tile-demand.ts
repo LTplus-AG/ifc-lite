@@ -2,13 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { tilePoolBytes, type UnboundedTileLayer } from '@ifc-lite/renderer/unbounded';
+import { tilePoolBytes } from '@ifc-lite/renderer/unbounded';
 import { browserStorageRefusalError } from '../storage/storage-refusals.js';
 import type { OpfsStorageClient } from './opfs-storage-client.js';
 import { decodeTilePayload, type UnboundedTileMeta, type UnboundedTilePayload } from './tile-codec.js';
 import {
   DEFAULT_MAX_CONCURRENT_DEMAND, DEFAULT_MAX_RESIDENT_TILES, selectDemandTiles, type DemandLens,
 } from './unbounded-demand-scheduler.js';
+import { DemandProxies, type DemandLayer } from './unbounded-demand-proxies.js';
 import { BoundsProbe, type MeasuredBounds, type ProductBounds } from './unbounded-bounds-probe.js';
 import type { FramedTiles } from './unbounded-framed-tiles.js';
 import { MissingTiles, type DemandView } from './unbounded-missing-tiles.js';
@@ -20,21 +21,16 @@ import { awaitMemoryFreed, sameDemandView, TileStability } from './unbounded-til
 import type { UnshownObjects } from './unbounded-unshown-objects.js';
 
 type Point = readonly [number, number, number];
-type TileCache = Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
-type TileLayer = Pick<UnboundedTileLayer, 'hasTile' | 'evictTile' | 'uploadTile' | 'fitsBeside' | 'isFull' | 'memoryFreed'>;
 
 /** A split tile, or all tiles with framed elements, have this many of the places at most, a quarter, while other tiles want them. Full parts this many would not fit into the GPU memory. */
 const MAX_PARTS = DEFAULT_MAX_RESIDENT_TILES / 4;
 /** After this many tiles without a position in a row that brought nothing into view, the search waits until the camera moves. */
 const MAX_PLACED_IN_VAIN = 8;
 
-interface DemandOptions {
-  cache: TileCache;
+interface DemandOptions extends DemandLayer {
+  cache: Pick<OpfsStorageClient, 'readCachedTile' | 'writeCachedTile' | 'readTileProducts'>;
   meshers: Pick<RecyclingMesherPool, 'mesh'>;
-  layer: TileLayer;
-  signal: AbortSignal;
   unshown?: UnshownObjects;
-  onWarning: (error: Error) => void;
   onUpload: (tile: UnboundedTilePayload) => void;
   /** The scan found no position at all, and this is the first tile that has one. */
   onFirstPlace?: (tile: UnboundedTilePayload) => void;
@@ -67,6 +63,7 @@ export class TileDemand {
   private framed?: FramedTiles;
   /** Tiles that could not be read or uploaded this time, though there was room. */
   private readonly unread = new Set<number>();
+  private readonly proxies: DemandProxies;
   private readonly missing: MissingTiles;
   private readonly bounds: BoundsProbe;
   private last?: DemandView;
@@ -76,6 +73,7 @@ export class TileDemand {
 
   constructor(tiles: readonly UnboundedTileMeta[], private readonly options: DemandOptions) {
     this.places = new TilePlaces(tiles);
+    this.proxies = new DemandProxies(tiles, options);
     this.missing = new MissingTiles(options.onPartsMissing);
     this.bounds = new BoundsProbe(options.meshers, options.signal, () => this.pump());
     options.signal.addEventListener('abort', () => { clearTimeout(this.pending); this.stability.notifyRoomWaiters(); }, { once: true });
@@ -238,13 +236,14 @@ export class TileDemand {
     }
     this.missing.judge(this.last, this.places.known, this.running.size === Number(this.placing),
       tile => this.partsOf(tile).some(({ tileId }) => !this.resident.has(tileId) && !this.unread.has(tileId)));
-    // Everything the view asks for is there or on its way.
-    if (this.placing || this.placedInVain >= MAX_PLACED_IN_VAIN || this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
-    const next = this.places.next(id => !this.running.has(id) && !this.attempted.has(id));
-    if (!next) return;
-    this.placing = true;
+    if (signal.aborted || this.placing || this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
+    const next = this.placedInVain < MAX_PLACED_IN_VAIN && this.places.next(id => !this.running.has(id) && !this.attempted.has(id));
+    if (!next) {
+      if (!this.running.size && !this.bounds.running) this.proxies.settle(this.targets, this.attempted, this.unread, this.permanentFailed);
+      return;
+    }
     // Each counts once, whether it is out of view, fails or has nothing to show. One that is shown starts the count again.
-    this.placedInVain++;
+    this.placing = true; this.placedInVain++;
     this.start(next, this.place);
   }
 
@@ -283,6 +282,7 @@ export class TileDemand {
   private setPlace(tile: UnboundedTileMeta, payload: UnboundedTilePayload): void {
     const parts = this.parts.get(tile.tileId) ?? [tile];
     const first = !this.places.known.length;
+    this.proxies.sample(tile, payload);
     this.places.set(tile, parts[0]!, payload);
     this.missing.viewChanged();
     for (const part of parts) if (part !== tile) this.attempted.delete(part.tileId);
@@ -317,7 +317,9 @@ export class TileDemand {
         const beside = [...this.resident].filter(key => !spare.includes(key)), { changes } = this.sizes;
         this.stability.enterWaitingRoom(id);
         if (await awaitMemoryFreed(() => layer.memoryFreed(), signal)) continue;
-        refusedByRoom = layer.isFull() || (offscreen && beside.length > 0);
+        refusedByRoom = layer.isFull();
+        if (refusedByRoom && this.wanted(id)) this.proxies.refused(id);
+        refusedByRoom ||= offscreen && beside.length > 0;
         if (refusedByRoom) this.sizes.refuse(id, beside, changes);
         break;
       }

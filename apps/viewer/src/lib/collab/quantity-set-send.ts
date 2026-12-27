@@ -95,9 +95,16 @@ function toScalar(value: unknown): string | number | boolean | null {
   return Array.isArray(value) ? JSON.stringify(value) : String(value);
 }
 
-function propertyAgrees(there: { value?: unknown; type?: unknown }, { value, type, dataType }: Property): boolean {
+const normalizedUnit = (unit: unknown): string | undefined =>
+  typeof unit === 'string' && unit.length > 0 ? unit : undefined;
+
+function propertyAgrees(
+  there: { value?: unknown; type?: unknown; unit?: unknown },
+  { value, type, dataType, unit }: Property,
+): boolean {
   const scalar = toScalar(value);
   if (there.value !== scalar || typeof there.type !== 'string') return false;
+  if (normalizedUnit(there.unit) !== normalizedUnit(unit)) return false;
   return dataType === undefined
     ? there.type === (PROPERTY_TYPE_NAMES[type] ?? 'IfcLabel') || propertyValueTypeFor(there.type) === type
     : there.type.toUpperCase() === dataType.toUpperCase();
@@ -232,7 +239,13 @@ export function mirrorPropertySetInDoc(
         if (saved) {
           saved.push({ path, kind: 'property', set: psetName, name, value: structuredClone(there) });
         }
-        api.setPropertyValue(doc, path, psetName, name, { type, value: scalar, source: 'manual' });
+        const unit = normalizedUnit(own.unit);
+        api.setPropertyValue(doc, path, psetName, name, {
+          type,
+          value: scalar,
+          ...(unit !== undefined ? { unit } : {}),
+          source: 'manual',
+        });
       }
       names.push(name);
     } else if (shared.has(name)) {

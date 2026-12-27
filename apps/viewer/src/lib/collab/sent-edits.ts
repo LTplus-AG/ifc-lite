@@ -19,8 +19,10 @@ import { attributeNamesForStore, roomAttributeEntityType } from './schema-attrib
 export type SentPart =
   | { kind: 'property'; set: string; name: string }
   | { kind: 'property-set'; set: string }
+  | { kind: 'property-set-detach'; set: string; globalId: string; expressId?: number }
   | { kind: 'quantity'; set: string; name: string }
   | { kind: 'quantity-set'; set: string }
+  | { kind: 'quantity-set-detach'; set: string; globalId: string; expressId?: number }
   | { kind: 'attribute'; name: string }
   | { kind: 'record' };
 
@@ -52,6 +54,13 @@ function covered(parts: readonly SentPart[], mutation: Mutation, view: MutablePr
     parts.some((part) => part.kind === kind && part.set === set && part.name === name);
   const wholeSet = (): boolean => parts.some((part) => part.kind === 'property-set' && part.set === set);
   const wholeQset = (): boolean => parts.some((part) => part.kind === 'quantity-set' && part.set === set);
+  const detachedSet = (kind: 'property-set-detach' | 'quantity-set-detach'): boolean => parts.some((part) => (
+    part.kind === kind
+    && part.set === set
+    && (part.expressId !== undefined && mutation.setExpressId !== undefined
+      ? part.expressId === mutation.setExpressId
+      : mutation.setGlobalId !== undefined && part.globalId === mutation.setGlobalId)
+  ));
   switch (type) {
     case 'CREATE_ENTITY': case 'DELETE_ENTITY': return parts.some(({ kind }) => kind === 'record');
     case 'CREATE_PROPERTY': case 'UPDATE_PROPERTY': case 'DELETE_PROPERTY': return sent('property', propName) || wholeSet();
@@ -60,6 +69,7 @@ function covered(parts: readonly SentPart[], mutation: Mutation, view: MutablePr
       const members = membersOf(mutation);
       return members.length > 0 && members.every((name) => sent('property', name));
     }
+    case 'DETACH_PROPERTY_SET': return wholeSet() || detachedSet('property-set-detach');
     case 'CREATE_QUANTITY': case 'UPDATE_QUANTITY': case 'DELETE_QUANTITY': {
       if (wholeQset()) return true;
       if (propName !== undefined) return sent('quantity', propName);
@@ -71,6 +81,7 @@ function covered(parts: readonly SentPart[], mutation: Mutation, view: MutablePr
       const members = membersOf(mutation);
       return members.length > 0 && members.every((name) => sent('quantity', name));
     }
+    case 'DETACH_QUANTITY_SET': return wholeQset() || detachedSet('quantity-set-detach');
     case 'UPDATE_ATTRIBUTE': case 'UPDATE_POSITIONAL_ATTRIBUTE': {
       const own = editedAttribute(mutation, view, store);
       return parts.some((part) => part.kind === 'attribute' && plainName(part.name) === own);

@@ -45,6 +45,7 @@ export function dispatchRemoteProperty(
   value: ScalarValue,
   dataType: string,
   beforeApply?: () => void,
+  unit?: string,
 ): void {
   let declaration: ReturnType<typeof validatePropertyDataType>;
   try {
@@ -54,11 +55,13 @@ export function dispatchRemoteProperty(
     return;
   }
   beforeApply?.();
-  handlers.onProperty(
-    modelId, entityId, pset, prop, value,
-    dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType),
-    declaration.dataType,
-  );
+  const valueType = dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType);
+  const normalizedUnit = typeof unit === 'string' && unit.length > 0 ? unit : undefined;
+  if (normalizedUnit !== undefined) {
+    handlers.onProperty(modelId, entityId, pset, prop, value, valueType, declaration.dataType, normalizedUnit);
+  } else {
+    handlers.onProperty(modelId, entityId, pset, prop, value, valueType, declaration.dataType);
+  }
 }
 
 /** Forward one remote quantity entry along with its current room declaration. */
@@ -101,9 +104,9 @@ export function dispatchNewEntitySets(
   const psets = map?.get?.('psets') as IterableMap | undefined;
   psets?.forEach?.((setVal, psetName) => {
     (setVal as IterableMap | undefined)?.forEach?.((v, prop) => {
-      const pv = v as { type?: string; value?: ScalarValue } | undefined;
+      const pv = v as { type?: string; value?: ScalarValue; unit?: string } | undefined;
       if (!pv) return;
-      dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
+      dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel', undefined, pv.unit);
     });
   });
   const quantities = map?.get?.('quantities') as IterableMap | undefined;
@@ -229,8 +232,8 @@ export function dispatchSetEvent(
     const psetName = path[2];
     for (const [prop, change] of changes.keys) {
       if (change.action === 'delete') { handlers.onPropertyDelete(modelId, entityId, psetName, prop); continue; }
-      const pv = target.get(prop) as { type?: string; value?: ScalarValue } | undefined;
-      if (pv) dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel');
+      const pv = target.get(prop) as { type?: string; value?: ScalarValue; unit?: string } | undefined;
+      if (pv) dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel', undefined, pv.unit);
     }
   } else if (path[1] === 'psets' && path.length === 2) {
     for (const [psetName, change] of changes.keys) {
@@ -243,8 +246,8 @@ export function dispatchSetEvent(
         : undefined;
       const added = target.get(psetName) as { forEach?(fn: (v: unknown, k: string) => void): void } | undefined;
       added?.forEach?.((v, prop) => {
-        const pv = v as { type?: string; value?: ScalarValue } | undefined;
-        if (pv) dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel', clearOnce);
+        const pv = v as { type?: string; value?: ScalarValue; unit?: string } | undefined;
+        if (pv) dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel', clearOnce, pv.unit);
       });
     }
   } else if (path[1] === 'quantities' && path.length === 3 && typeof path[2] === 'string') {

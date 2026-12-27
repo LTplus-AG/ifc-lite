@@ -317,8 +317,8 @@ async function setupSharedRoom(
     onRejectedWrite: (reason) => livePeerRejected.push(reason),
     onEntityCreate: (target, path, ifcClass, attributes, source) =>
       createRemoteOverlayEntity(target.store, livePeerView, path, ifcClass, attributes, (r) => livePeerRejected.push(r), source),
-    onProperty: (_m, id, pset, propName, value, type, dataType) => {
-      livePeerView.setProperty(id, pset, propName, value, type, undefined, false, dataType);
+    onProperty: (_m, id, pset, propName, value, type, dataType, unit) => {
+      livePeerView.setProperty(id, pset, propName, value, type, unit === undefined ? null : unit, false, dataType);
     },
     onPropertyDelete: (_m, id, pset, propName) => { livePeerView.deleteProperty(id, pset, propName); },
     onPsetDelete: (_m, id, pset) => { livePeerView.deletePropertySet(id, pset); },
@@ -1210,6 +1210,272 @@ describe('room outline updates and unit edge cases in a shared room (#14971)', (
       assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), undefined);
       assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'Bad'), 5);
       assert.ok(room.livePeerRejected.filter((r) => r.includes('unknown IFC quantity type')).length >= 2);
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('preserves a touched property’s explicit unit across split, unit-only edit, and undo in a square-foot project', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Prop Unit' }], {
+      feet: true,
+      // Give NetPlannedArea its own explicit m² unit (#63) while the project area unit is ft².
+      rewrite: (text) => text.replace(
+        /(IFCPROPERTYSINGLEVALUE\('NetPlannedArea',\$,IFCREAL\()[^)]+(\),)\$/,
+        '$112.$2#63',
+      ),
+    });
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const liveA = entityForPath(room.livePeerStore, roomAPath)!;
+      const propOf = (store: IfcDataStore, view: MutablePropertyView | null, id: number, name: string) => {
+        const sets = view ? view.getForEntity(id) : store.properties.getForEntity(id);
+        return sets.find((s) => s.name === 'Pset_SpaceCommon')?.properties.find((p) => p.name === name);
+      };
+      assert.equal(propOf(room.ownerStore, room.ownerView, roomA, 'NetPlannedArea')?.unit, 'm²');
+      assert.equal(propOf(room.ownerStore, room.ownerView, roomA, 'NetPlannedArea')?.value, 12);
+
+      // Split 12 m² -> 7.5 m² (Room A, keeps its explicit 'm²' unit) + 4.5 m² (Room B, created in project ft²).
+      const sync = syncLayoutEdit(
+        useViewerStore, MODEL,
+        [candidateFor(1, 0, 4, roomA)],
+        [layoutFace(1, 0, 2.5), layoutFace(2, 2.5, 4)],
+        STOREY,
+      );
+      const roomB = sync.created[0]!;
+      const roomBPath = pathForEntity(room.ownerStore, roomB)!;
+      room.syncToPeer();
+
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'NetPlannedArea')?.value, 7.5);
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'NetPlannedArea')?.unit, 'm²');
+      assert.equal(round5(collab.getPropertyValue(room.peerDoc, roomBPath, 'Pset_SpaceCommon', 'NetPlannedArea')?.value as number), round5(sqft(4.5)));
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomBPath, 'Pset_SpaceCommon', 'NetPlannedArea')?.unit, undefined);
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea')?.unit, undefined);
+
+      const liveB = entityForPath(room.livePeerStore, roomBPath)!;
+      assert.equal(propOf(room.livePeerStore, room.livePeerView, liveA, 'NetPlannedArea')?.value, 7.5);
+      assert.equal(propOf(room.livePeerStore, room.livePeerView, liveA, 'NetPlannedArea')?.unit, 'm²');
+      assert.equal(round5(propOf(room.livePeerStore, room.livePeerView, liveB, 'NetPlannedArea')?.value as number), round5(sqft(4.5)));
+      assert.equal(propOf(room.livePeerStore, room.livePeerView, liveB, 'NetPlannedArea')?.unit, undefined);
+
+      const rebuilt = await room.refreshPeer();
+      const late = await room.joinFresh();
+      for (const [label, model] of [['rebuilt', rebuilt], ['late joiner', late.model]] as const) {
+        const netA = propOf(model.ifcDataStore!, null, localIdOf(model, roomAPath), 'NetPlannedArea');
+        const netB = propOf(model.ifcDataStore!, null, localIdOf(model, roomBPath), 'NetPlannedArea');
+        assert.equal(netA?.value, 7.5, `${label} Room A NetPlannedArea value`);
+        assert.equal(netA?.unit, 'm²', `${label} Room A NetPlannedArea unit`);
+        assert.equal(round5(netB?.value as number), round5(sqft(4.5)), `${label} Room B NetPlannedArea value`);
+        assert.equal(netB?.unit, undefined, `${label} Room B NetPlannedArea unit`);
+      }
+
+      // Unit-only change (same value 7.5, unit 'm²' -> 'ft²') must not be skipped by propertyAgrees, and undo restores 'm²'.
+      recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+        draft.getMutationView().setProperty(roomA, 'Pset_SpaceCommon', 'NetPlannedArea', 7.5, PropertyValueType.Real, 'ft²');
+      });
+      room.syncToPeer();
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'NetPlannedArea')?.unit, 'ft²');
+      assert.equal(propOf(room.livePeerStore, room.livePeerView, liveA, 'NetPlannedArea')?.unit, 'ft²');
+
+      useViewerStore.getState().undo(MODEL);
+      room.syncToPeer();
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'NetPlannedArea')?.unit, 'm²');
+      assert.equal(propOf(room.livePeerStore, room.livePeerView, liveA, 'NetPlannedArea')?.unit, 'm²');
+
+      // Adding an explicit unit to a previously unitless property and undoing clears the session unit on the live peer too.
+      const grossValue = propOf(room.ownerStore, room.ownerView, roomA, 'GrossPlannedArea')?.value as number;
+      recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+        draft.getMutationView().setProperty(roomA, 'Pset_SpaceCommon', 'GrossPlannedArea', grossValue, PropertyValueType.Real, 'm²');
+      });
+      room.syncToPeer();
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea')?.unit, 'm²');
+      assert.equal(propOf(room.livePeerStore, room.livePeerView, liveA, 'GrossPlannedArea')?.unit, 'm²');
+
+      useViewerStore.getState().undo(MODEL);
+      room.syncToPeer();
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea')?.unit, undefined);
+      assert.equal(propOf(room.livePeerStore, room.livePeerView, liveA, 'GrossPlannedArea')?.unit, undefined);
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('marks published DETACH_PROPERTY_SET and DETACH_QUANTITY_SET edits as sent so they do not stay in unsentEdits', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Detach Sent' }]);
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const psetGuid = room.ownerStore.getProperties(roomA).find((s) => s.name === 'Pset_SpaceCommon')?.globalId;
+      const qsetGuid = room.ownerStore.getQuantities(roomA).find((s) => s.name === 'Qto_SpaceBaseQuantities')?.globalId;
+      assert.ok(psetGuid && qsetGuid);
+
+      recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+        draft.getMutationView().deletePropertySet(roomA, 'Pset_SpaceCommon', { globalId: psetGuid });
+        draft.getMutationView().deleteQuantitySet(roomA, 'Qto_SpaceBaseQuantities', { globalId: qsetGuid });
+      });
+      room.syncToPeer();
+
+      const types = room.ownerView.getMutations().map((m) => m.type);
+      assert.ok(types.includes('DETACH_PROPERTY_SET'));
+      assert.ok(types.includes('DETACH_QUANTITY_SET'));
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea'), undefined);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), undefined);
+      assert.deepEqual(unsentEdits(room.ownerView, new Set()), [], 'published detach edits must not remain in unsentEdits');
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('scopes DETACH_PROPERTY_SET and DETACH_QUANTITY_SET to the targeted source set on same-named sets and undo', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Same-Name Detach' }], {
+      rewrite: (text) => {
+        const spaceMatch = /#(\d+)=IFCSPACE\(/i.exec(text);
+        assert.ok(spaceMatch);
+        const spaceId = spaceMatch[1];
+        const maxId = Math.max(...[...text.matchAll(/^#(\d+)=/gm)].map((m) => Number(m[1])));
+        const extra = [
+          `#${maxId + 1}=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('from-file-B'),$);`,
+          `#${maxId + 2}=IFCPROPERTYSINGLEVALUE('GrossPlannedArea',$,IFCREAL(99.),$);`,
+          `#${maxId + 3}=IFCPROPERTYSET('2BBBBBBBBBBBBBBBBBBB01',#2,'Pset_SpaceCommon',$,(#${maxId + 1},#${maxId + 2}));`,
+          `#${maxId + 4}=IFCRELDEFINESBYPROPERTIES('2BBBBBBBBBBBBBBBBBBB02',#2,$,$,(#${spaceId}),#${maxId + 3});`,
+          `#${maxId + 5}=IFCQUANTITYCOUNT('OtherQty',$,$,5.,$);`,
+          `#${maxId + 6}=IFCQUANTITYAREA('GrossFloorArea',$,$,99.,$);`,
+          `#${maxId + 7}=IFCELEMENTQUANTITY('2BBBBBBBBBBBBBBBBBBB03',#2,'Qto_SpaceBaseQuantities',$,$,(#${maxId + 5},#${maxId + 6}));`,
+          `#${maxId + 8}=IFCRELDEFINESBYPROPERTIES('2BBBBBBBBBBBBBBBBBBB04',#2,$,$,(#${spaceId}),#${maxId + 7});`,
+        ].join('\n');
+        return text.replace('ENDSEC;\nEND-ISO-10303-21;', `${extra}\nENDSEC;\nEND-ISO-10303-21;`);
+      },
+    });
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+      const psetA = room.ownerStore.getProperties(roomA).find((s) => s.name === 'Pset_SpaceCommon' && s.globalId !== '2BBBBBBBBBBBBBBBBBBB01');
+      const qsetA = room.ownerStore.getQuantities(roomA).find((s) => s.name === 'Qto_SpaceBaseQuantities' && s.globalId !== '2BBBBBBBBBBBBBBBBBBB03');
+      assert.ok(psetA?.globalId && qsetA?.globalId);
+
+      // Peer writes locally-rejected entries on set B's disjoint member names; owner does not accept them.
+      room.peerDoc.transact(() => {
+        collab.setPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Other', { type: 'IfcNotAType', value: 'x', source: 'manual' });
+        collab.setQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'OtherQty', 77, { type: null });
+      }, 'peer-bad');
+      roomYjs.applyUpdate(room.ownerDoc, roomYjs.encodeStateAsUpdate(room.peerDoc));
+
+      // Owner also has unrelated unsent local edits on set B's disjoint member names (present in setOverlay.before.entries).
+      const unsentProp = room.ownerView.setProperty(roomA, 'Pset_SpaceCommon', 'Other', 'local-unsent', PropertyValueType.Label);
+      const unsentQty = room.ownerView.setQuantity(roomA, 'Qto_SpaceBaseQuantities', 'OtherQty', 88, QuantityType.Count);
+
+      // Detach ONLY first owner set A by GlobalId via recordModellingEdit.
+      recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+        draft.getMutationView().deletePropertySet(roomA, 'Pset_SpaceCommon', { globalId: psetA.globalId });
+        draft.getMutationView().deleteQuantitySet(roomA, 'Qto_SpaceBaseQuantities', { globalId: qsetA.globalId });
+      });
+      room.syncToPeer();
+
+      // Shared keys owned by A now expose B's values (99), A-only keys are deleted, and B's disjoint peer entries remain intact.
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea')?.value, 99);
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'NetPlannedArea'), undefined);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 99);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'NetFloorArea'), undefined);
+      assert.deepEqual(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Other'), { type: 'IfcNotAType', value: 'x', source: 'manual' });
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'OtherQty'), 77);
+      assert.deepEqual(collab.declaredQuantity(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'OtherQty', 77), { type: null });
+
+      // Detaching set A marks ONLY set A's detaches sent; unrelated unsent edits on set B's disjoint members stay unsent.
+      const remainingUnsent = unsentEdits(room.ownerView, new Set()).map((m) => m.id);
+      assert.deepEqual(remainingUnsent, [unsentProp.id, unsentQty.id]);
+
+      // Undo restores set A's members (12) in Yjs without overwriting set B's disjoint peer entries.
+      useViewerStore.getState().undo(MODEL);
+      room.syncToPeer();
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea')?.value, 12);
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'NetPlannedArea')?.value, 12);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 12);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'NetFloorArea'), 12);
+      assert.deepEqual(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Other'), { type: 'IfcNotAType', value: 'x', source: 'manual' });
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'OtherQty'), 77);
+      assert.deepEqual(collab.declaredQuantity(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'OtherQty', 77), { type: null });
+
+      // Redo re-exposes B's shared keys (99) and re-deletes A-only keys while keeping set B's disjoint peer entries intact.
+      useViewerStore.getState().redo(MODEL);
+      room.syncToPeer();
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea')?.value, 99);
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'NetPlannedArea'), undefined);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 99);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'NetFloorArea'), undefined);
+      assert.deepEqual(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Other'), { type: 'IfcNotAType', value: 'x', source: 'manual' });
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'OtherQty'), 77);
+    } finally {
+      room.cleanup();
+    }
+  });
+
+  it('does not touch shared keys still owned by an earlier surviving namesake set when detaching a later set B', async () => {
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room Detach Later B' }], {
+      rewrite: (text) => {
+        const spaceMatch = /#(\d+)=IFCSPACE\(/i.exec(text);
+        assert.ok(spaceMatch);
+        const spaceId = spaceMatch[1];
+        const maxId = Math.max(...[...text.matchAll(/^#(\d+)=/gm)].map((m) => Number(m[1])));
+        const extra = [
+          `#${maxId + 1}=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('from-file-B'),$);`,
+          `#${maxId + 2}=IFCPROPERTYSINGLEVALUE('GrossPlannedArea',$,IFCREAL(99.),$);`,
+          `#${maxId + 3}=IFCPROPERTYSET('2BBBBBBBBBBBBBBBBBBB01',#2,'Pset_SpaceCommon',$,(#${maxId + 1},#${maxId + 2}));`,
+          `#${maxId + 4}=IFCRELDEFINESBYPROPERTIES('2BBBBBBBBBBBBBBBBBBB02',#2,$,$,(#${spaceId}),#${maxId + 3});`,
+          `#${maxId + 5}=IFCQUANTITYCOUNT('OtherQty',$,$,5.,$);`,
+          `#${maxId + 6}=IFCQUANTITYAREA('GrossFloorArea',$,$,99.,$);`,
+          `#${maxId + 7}=IFCELEMENTQUANTITY('2BBBBBBBBBBBBBBBBBBB03',#2,'Qto_SpaceBaseQuantities',$,$,(#${maxId + 5},#${maxId + 6}));`,
+          `#${maxId + 8}=IFCRELDEFINESBYPROPERTIES('2BBBBBBBBBBBBBBBBBBB04',#2,$,$,(#${spaceId}),#${maxId + 7});`,
+        ].join('\n');
+        return text.replace('ENDSEC;\nEND-ISO-10303-21;', `${extra}\nENDSEC;\nEND-ISO-10303-21;`);
+      },
+    });
+    try {
+      const [roomA] = room.spaceIds;
+      const roomAPath = pathForEntity(room.ownerStore, roomA)!;
+
+      // Peer writes locally-rejected entries on the shared keys owned by earlier set A.
+      room.peerDoc.transact(() => {
+        collab.setPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea', { type: 'IfcNotAType', value: 'x', source: 'manual' });
+        collab.setQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 77, { type: null });
+      }, 'peer-bad-shared');
+      roomYjs.applyUpdate(room.ownerDoc, roomYjs.encodeStateAsUpdate(room.peerDoc));
+
+      // Owner holds unsent local edits on first owner A's shared keys.
+      const unsentAProp = room.ownerView.setProperty(roomA, 'Pset_SpaceCommon', 'GrossPlannedArea', 55, PropertyValueType.Real);
+      const unsentAQty = room.ownerView.setQuantity(roomA, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 55, QuantityType.Area);
+
+      // Detach ONLY the later namesake set B by its GlobalIds.
+      recordModellingEdit(useViewerStore, MODEL, (_methods, draft) => {
+        draft.getMutationView().deletePropertySet(roomA, 'Pset_SpaceCommon', { globalId: '2BBBBBBBBBBBBBBBBBBB01' });
+        draft.getMutationView().deleteQuantitySet(roomA, 'Qto_SpaceBaseQuantities', { globalId: '2BBBBBBBBBBBBBBBBBBB03' });
+      });
+      room.syncToPeer();
+
+      // B's disjoint keys are deleted, while A's shared keys keep the peer's rejected Yjs entries AND stay unsent.
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Other'), undefined);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'OtherQty'), undefined);
+      assert.deepEqual(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea'), { type: 'IfcNotAType', value: 'x', source: 'manual' });
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 77);
+      assert.deepEqual(collab.declaredQuantity(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 77), { type: null });
+      assert.deepEqual(unsentEdits(room.ownerView, new Set()).map((m) => m.id), [unsentAProp.id, unsentAQty.id]);
+
+      // Undo restores B's disjoint keys without touching A's shared keys in Yjs or their unsent status.
+      useViewerStore.getState().undo(MODEL);
+      room.syncToPeer();
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Other')?.value, 'from-file-B');
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'OtherQty'), 5);
+      assert.deepEqual(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea'), { type: 'IfcNotAType', value: 'x', source: 'manual' });
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 77);
+      assert.deepEqual(collab.declaredQuantity(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea', 77), { type: null });
+
+      // Redo re-deletes B's disjoint keys while A's shared keys still survive untouched in Yjs and stay unsent.
+      useViewerStore.getState().redo(MODEL);
+      room.syncToPeer();
+      assert.equal(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'Other'), undefined);
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'OtherQty'), undefined);
+      assert.deepEqual(collab.getPropertyValue(room.peerDoc, roomAPath, 'Pset_SpaceCommon', 'GrossPlannedArea'), { type: 'IfcNotAType', value: 'x', source: 'manual' });
+      assert.equal(collab.getQuantityValue(room.peerDoc, roomAPath, 'Qto_SpaceBaseQuantities', 'GrossFloorArea'), 77);
+      assert.deepEqual(unsentEdits(room.ownerView, new Set()).map((m) => m.id), [unsentAProp.id, unsentAQty.id]);
     } finally {
       room.cleanup();
     }

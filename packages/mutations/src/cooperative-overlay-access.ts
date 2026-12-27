@@ -28,6 +28,9 @@ const access = new WeakMap<MutablePropertyView, OverlayAccess>();
 export function registerCooperativeOverlay(view: MutablePropertyView, capabilities: OverlayAccess): void {
   access.set(view, capabilities);
 }
+export function tryCooperativeOverlay(view: MutablePropertyView): OverlayAccess | undefined {
+  return access.get(view);
+}
 export function cooperativeOverlay(view: MutablePropertyView): OverlayAccess {
   const result = access.get(view);
   if (!result) throw new Error('Unregistered mutation view.');

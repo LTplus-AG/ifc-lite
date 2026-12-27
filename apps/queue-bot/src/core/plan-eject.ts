@@ -10,7 +10,10 @@ import type { EjectReason, JobState } from './world.js';
 
 export function failureEvidence(failed: readonly JobState[]): string {
   return failed
-    .map((j) => `${j.name}${j.conclusion === 'skipped' ? ' (skipped: did not run)' : ''}${j.failedStep ? ` (step: ${j.failedStep})` : ''}${j.url ? ` ${j.url}` : ''}`)
+    .map((j) => {
+      const outcome = j.conclusion === 'timed_out' ? ' (timed out)' : j.conclusion === 'skipped' ? ' (skipped: did not run)' : '';
+      return `${j.name}${outcome}${j.failedStep ? ` (step: ${j.failedStep})` : ''}${j.url ? ` ${j.url}` : ''}`;
+    })
     .join('; ');
 }
 

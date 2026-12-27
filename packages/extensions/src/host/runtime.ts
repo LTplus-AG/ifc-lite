@@ -375,9 +375,12 @@ export class ExtensionRuntime {
       await Promise.allSettled(pendings);
     }
     const ids = Array.from(this.active.keys());
+    const errors: unknown[] = [];
     for (const id of ids) {
-      await this.deactivate(id);
+      try { await this.deactivate(id); } catch (err) { errors.push(err); }
     }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new AggregateError(errors, `Failed to dispose ${errors.length} extensions`);
   }
 }
 

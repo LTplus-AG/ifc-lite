@@ -94,9 +94,14 @@ export function mirrorTreeMoves(
 ): () => void {
   const session = state.collabSession, api = liveCollabAttempt()?.apis?.tree;
   if (!session || !api || !roomSlotFor(state, modelId) || !state.canCollabEdit()) return () => {};
-  const entities = entitiesOf(session.doc), moves = inRoom(entities, store, treeMoves(store, view, before));
+  const entities = entitiesOf(session.doc), allMoves = treeMoves(store, view, before, { includeNew: true });
+  const moves = inRoom(entities, store, allMoves.filter(({ child }) => !view.getNewEntity(child)));
+  // Elements added during this session have no tree edge in the room, so they are skipped for edge writes,
+  // but subsequent moves (or history replays) still emit advisory storey notices (#14789).
+  const addedNoticeMoves = inRoom(entities, store, allMoves.filter(({ child, from }) => Boolean(view.getNewEntity(child))
+    && (from !== null || replay !== undefined)));
   const restored = heldByRestored(entities, store, view, before);
-  if (moves.length + restored.length === 0) return () => {};
+  if (moves.length + restored.length + addedNoticeMoves.length === 0) return () => {};
   const holders = holdersOf(entities, new Set([...moves, ...restored].map(({ child }) => child)));
   const due = moves.filter(({ child, from, to }) => {
     const held = holders.get(child) ?? [];
@@ -108,19 +113,21 @@ export function mirrorTreeMoves(
   const back = new Map(due.map(({ child, to }) => [child, to])), parents = new Set(restored.map(({ holder }) => holder));
   const outdated = restored.filter(({ holder, child }) => back.get(child) !== holder
     && (holders.get(child) ?? []).some((other) => !parents.has(other.holder)));
-  return moveEdges(session, api, due, outdated, holders, replay, sourceStoreys);
+  return moveEdges(session, api, due, addedNoticeMoves, outdated, holders, replay, sourceStoreys);
 }
 
 function moveEdges(
-  session: CollabSession, api: RoomTreeApi, moves: readonly EdgeMove[], outdated: readonly HeldEdge[],
-  holders: Holders, replay: 'undo' | 'redo' | undefined, sourceStoreys?: ReadonlySet<string>,
+  session: CollabSession, api: RoomTreeApi, moves: readonly EdgeMove[], addedNoticeMoves: readonly EdgeMove[],
+  outdated: readonly HeldEdge[], holders: Holders, replay: 'undo' | 'redo' | undefined,
+  sourceStoreys?: ReadonlySet<string>,
 ): () => void {
-  if (moves.length + outdated.length === 0) return () => {};
+  if (moves.length + addedNoticeMoves.length + outdated.length === 0) return () => {};
   const { doc } = session, entities = entitiesOf(doc), undo: Array<() => void> = [];
   const takeBack = () => session.transact(() => { for (const step of undo.splice(0).reverse()) step(); });
   try {
     session.transact(() => {
-      const takeBackNotices = roomStoreyNoticesFor(doc)?.record(moves, sourceStoreys);
+      const noticeMoves = addedNoticeMoves.length > 0 ? [...moves, ...addedNoticeMoves] : moves;
+      const takeBackNotices = noticeMoves.length > 0 ? roomStoreyNoticesFor(doc)?.record(noticeMoves, sourceStoreys) : undefined;
       if (takeBackNotices) undo.push(takeBackNotices);
       for (const { holder, name, child } of outdated) {
         undo.push(() => api.setChild(doc, holder, name, child));

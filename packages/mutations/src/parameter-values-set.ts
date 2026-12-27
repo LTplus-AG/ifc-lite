@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** The property set that shows the stored input values of a parametric IFCX object (ifcx-param IFC export mapping). */
-export const PARAMETER_VALUES_SET = 'IfcxParam_Values';
+import { PARAMETER_VALUES_SET } from '@ifc-lite/data';
+
+export { PARAMETER_VALUES_SET };
 
 /**
  * Why a write that names that set is refused, or null for any other set. Its

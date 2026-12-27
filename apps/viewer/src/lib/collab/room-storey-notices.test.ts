@@ -11,11 +11,15 @@ import { IfcTypeEnum } from '@ifc-lite/data';
 import { StepExporter } from '@ifc-lite/export';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import { commitStoreyOp } from '@/store/slices/mutation-storey.js';
 import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
 import { roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
 import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
+import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { dismiss, getToasts, toast } from '@/components/ui/toast-store';
+import { entityForPath, pathForEntity } from './entity-paths.js';
+import * as runtime from './collab-session-runtime.js';
 
 const LOWER = 30, UPPER = 31, TOP = 32, FOURTH = 33;
 const STOREYS: Record<string, string> = {
@@ -262,4 +266,102 @@ it('#14789 the notice leaves room and STEP containment of reused relationship #4
   assert.deepEqual(await stepContainment(stale.modelId, 'A'), [
     { id: 41, globalId: '0relcon000000000000000', storey: 'Level 0' },
   ]);
+});
+
+it('#14789 concurrently moving a session-added wall warns both its creator and another editor', async () => {
+  const mesher = installScriptedMesher();
+  try {
+    const host = await joinRoom(STEP, { owner: true });
+    const adapter = createStoreAdapter(useViewerStore);
+    const added = adapter.addWall(host.modelId, LOWER, {
+      Start: [0, 0, 0], End: [4, 0, 0], Thickness: 0.2, Height: 3, Name: 'Added wall',
+    });
+    const hostStore = state().models.get(host.modelId)?.ifcDataStore;
+    const hostView = state().mutationViews.get(host.modelId);
+    assert.ok(hostStore && hostView);
+    assert.ok(hostView.getNewEntity(added.expressId), 'wall stays in view.getNewEntity after addWall');
+    assert.equal(host.doc.getMap('ifclite::storeyMoveNotices').size, 0, 'adding a wall writes no move notice');
+    const wallPath = pathForEntity(hostStore, added.expressId);
+    const relEntity = hostView.getNewEntities().find(
+      entity => entity.type.toUpperCase() === 'IFCRELCONTAINEDINSPATIALSTRUCTURE',
+    );
+    assert.ok(wallPath && relEntity);
+    const relPath = pathForEntity(hostStore, relEntity.expressId);
+    assert.ok(relPath);
+    const seededRoom = { update: roomYjs.encodeStateAsUpdate(host.doc), blobs: host.blobs };
+
+    // Creator moves the session-added wall to Level 2 (must emit an advisory note without adding a tree edge).
+    recordModellingCommit(useViewerStore, host.modelId,
+      (editor, store) => reassignElementsToStoreyInStore(store, editor, [added.expressId], LOWER, TOP));
+    const topEntity = collab.getEntity(host.doc, roomPath(STOREY_GUID[TOP]));
+    assert.ok(topEntity && !Object.values(collab.entityToJSON(topEntity).children).includes(wallPath),
+      'session-added wall stays edge-free in the room tree');
+    assert.equal(host.doc.getMap('ifclite::storeyMoveNotices').size, 1, 'creator recorded an advisory note');
+    const creatorMove = roomYjs.encodeStateAsUpdate(host.doc);
+
+    // Direction 1: creator (still holding view.getNewEntity) receives a concurrent peer move to Level 1.
+    const peerDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peerDoc, seededRoom.update);
+    const peerWatcher = runtime.watchRoomStoreyNotices?.(peerDoc, {
+      isStorey: path => Object.values(STOREY_GUID).some(guid => roomPath(guid) === path),
+      notify: () => {},
+    });
+    assert.ok(peerWatcher);
+    peerDoc.transact(() => {
+      peerWatcher.record([{
+        child: wallPath, from: roomPath(STOREY_GUID[LOWER]), to: roomPath(STOREY_GUID[UPPER]),
+      }]);
+    });
+    roomYjs.applyUpdate(host.doc, roomYjs.encodeStateAsUpdate(peerDoc));
+    peerWatcher.detach();
+    peerDoc.destroy();
+    assert.ok(
+      getToasts().some(({ message }) => message === 'You and a collaborator changed the storey of “Added wall” at the same time. Check its placement.'),
+      'creator sees the named warning for the session-added wall',
+    );
+    leaveRoom();
+    for (const { id } of getToasts()) dismiss(id);
+
+    // Direction 2: a joined editor moves the same added wall via setPositionalAttribute and receives the creator move.
+    const guest = await joinRoom(STEP, { seededRoom });
+    const guestStore = state().models.get(guest.modelId)?.ifcDataStore;
+    assert.ok(guestStore);
+    const guestRel = entityForPath(guestStore, relPath);
+    const guestUpper = entityForPath(guestStore, roomPath(STOREY_GUID[UPPER]));
+    assert.ok(guestRel && guestUpper);
+    createStoreAdapter(useViewerStore).setPositionalAttribute?.(
+      { modelId: guest.modelId, expressId: guestRel }, 5, `#${guestUpper}`,
+    );
+    roomYjs.applyUpdate(guest.doc, creatorMove);
+    assert.ok(
+      getToasts().some(({ message }) => message === 'You and a collaborator changed the storey of “Added wall” at the same time. Check its placement.'),
+      'joined editor sees the named warning for the session-added wall',
+    );
+    leaveRoom();
+    for (const { id } of getToasts()) dismiss(id);
+
+    // Overflow trace through the viewer store raises the overflow toast and clears on leave.
+    const editorA = await joinRoom(STEP, { owner: true });
+    moveWall(editorA.modelId, TOP);
+    const overflowPeer = collab.createCollabDoc();
+    overflowPeer.transact(() => {
+      overflowPeer.getMap<unknown>('ifclite::storeyMoveNotices').set(`\0overflow\n${overflowPeer.clientID}`, {
+        s: 10, n: 1, b: [{ t: { [String(overflowPeer.clientID)]: 10 }, w: {} }],
+      });
+    });
+    roomYjs.applyUpdate(editorA.doc, roomYjs.encodeStateAsUpdate(overflowPeer));
+    overflowPeer.destroy();
+    assert.ok(
+      getToasts().some(({ message }) => message.includes('too many storey changes in this room to compare them all')),
+      'viewer store displays the overflow toast',
+    );
+    leaveRoom();
+    assert.ok(
+      getToasts().every(({ message }) => !message.includes('too many storey changes in this room to compare them all')),
+      'leaving the room dismisses the overflow toast',
+    );
+  } finally {
+    await settleRemesh();
+    mesher.restore();
+  }
 });

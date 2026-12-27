@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { EntityNode } from '@ifc-lite/query';
-import { expandTypes, getInheritanceChainAcrossSchemas, structuralConsistencyReport, type IfcDataStore, type StructuralSkipReason, type StructuralSkippedMember } from '@ifc-lite/parser';
-import { structuralPhysicalAxes } from '@ifc-lite/create';
+import { expandTypes, getInheritanceChainAcrossSchemas, structuralConsistencyReport, type IfcDataStore, type StructuralLine, type StructuralSkipReason, type StructuralSkippedMember } from '@ifc-lite/parser';
 import { resolvedTypeName } from '@ifc-lite/data';
 import { collectDanglingReferences } from './validate-references.js';
 
@@ -97,11 +96,24 @@ function uncheckedMember(member: StructuralSkippedMember): ValidationIssue {
 /** Cap on individually-reported dangling references and unlinked load-bearing elements; the remainder is rolled into one summary issue. */
 const ISSUE_LIST_CAP = 50;
 
+/** Whether the axis-drift rule needs the element lines. It compares each member with its element's line,
+ *  one shape read per element, so read them only when the file has a curve member and a schema the reader supports. */
+export function needsPhysicalAxes(store: IfcDataStore): boolean {
+  // @raw-entity-enumeration-ok class census of the parsed file; no attribute decoding
+  const hasCurveMember = [...(store.entityIndex?.byType.keys() ?? [])].some((type) => /^ifcstructuralcurvemember/i.test(type));
+  return hasCurveMember && store.schemaVersion !== 'IFC5';
+}
+
 /** Shared structural checks for a parsed store: required entities, storeys,
  * GlobalId uniqueness, naming, schema, quantities, reference integrity, and
  * (as warnings) physical vs structural analysis model consistency (#9668).
- * CLI validation, delivery, tests and harnesses all use these rules. */
-export function computeValidationIssues(store: IfcDataStore): ValidationIssue[] {
+ * CLI validation, delivery, tests and harnesses all use these rules.
+ * The caller passes `structuralPhysicalAxes` of `@ifc-lite/create`, so a command
+ * can leave that package unloaded while {@link needsPhysicalAxes} is false. */
+export function validationIssuesWith(
+  store: IfcDataStore,
+  readPhysicalAxes: ((store: IfcDataStore) => Map<number, StructuralLine>) | undefined,
+): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
   // 1. Check required spatial entities
@@ -250,11 +262,7 @@ export function computeValidationIssues(store: IfcDataStore): ValidationIssue[] 
   // 8. Where the physical and the structural analysis model disagree (#9668).
   // The two per-element rules are capped like dangling references; the others are listed in full.
   try {
-    // Axis drift compares each member with its element's line, one shape read per element.
-    // Read them only when the file has a curve member and a schema the reader supports.
-    // @raw-entity-enumeration-ok class census of the parsed file; no attribute decoding
-    const hasCurveMember = [...(store.entityIndex?.byType.keys() ?? [])].some((type) => /^ifcstructuralcurvemember/i.test(type));
-    const physicalAxes = hasCurveMember && store.schemaVersion !== 'IFC5' ? structuralPhysicalAxes(store) : undefined;
+    const physicalAxes = needsPhysicalAxes(store) ? readPhysicalAxes?.(store) : undefined;
     const { issues: structural, coverage } = structuralConsistencyReport(store, { physicalAxes });
     const capped = new Map([
       ['structural-unlinked-element', 'load-bearing element(s) with no structural item'],

@@ -34,9 +34,13 @@ impl MaterialUnitContext {
             let scale = if project_id == project_ids[0] {
                 default_scale
             } else {
-                ProjectUnits::resolve(decoder, project_id)
-                    .resolved_for_unit_type("LENGTHUNIT")
-                    .map_or(default_scale, |unit| unit.si_scale)
+                let units = ProjectUnits::resolve(decoder, project_id);
+                match units.resolved_for_unit_type("LENGTHUNIT") {
+                    Some(unit) => unit.si_scale,
+                    // Declared but unreadable: the first project's unit is not its unit.
+                    None if units.unit_for_measure("IfcLengthMeasure").is_none() => units.length_unit_scale(),
+                    None => default_scale,
+                }
             };
             context.project_scales.insert(project_id, scale);
         }

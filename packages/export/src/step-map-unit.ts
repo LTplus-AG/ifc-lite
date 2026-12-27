@@ -34,22 +34,6 @@ export { normalizeMapUnitName } from '@ifc-lite/parser';
 import { toStepReal } from './step-serialization.js';
 import type { GeorefContext } from './step-georeferencing.js';
 
-/**
- * Message for the refusal when a requested map unit is one this exporter
- * cannot express as an `IfcNamedUnit`. `MapUnit` is optional, so it is left
- * absent rather than filled with a unit that is not the one asked for (#3274).
- */
-function mapUnitUnsupportedWarning(unitName: string): string {
-  return `Cannot express map unit ${JSON.stringify(unitName)} as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`;
-}
-
-/** Record a map unit the exporter refused to guess at. */
-export function reportMapUnitUnsupported(warnings: string[], unitName: string): void {
-  const message = mapUnitUnsupportedWarning(unitName);
-  warnings.push(message);
-  console.warn(`[StepExporter] ${message}`);
-}
-
 export function resolveMapUnitReference(unitName: string, newGeorefLines: string[], ctx: GeorefContext): number | null {
   const normalized = normalizeMapUnitName(unitName);
   // Always a fresh unit entity, never the project's or another record's: an existing entity can be edited

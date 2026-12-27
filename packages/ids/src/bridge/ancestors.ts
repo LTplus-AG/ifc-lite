@@ -19,7 +19,7 @@ import type { PartOfRelation, ParentInfo } from '../types.js';
 // host building element through an opening — a window fills an opening
 // (`FillsElement`) that voids a wall (`VoidsElement`). Walking both edge
 // types inverse-direction reaches the opening and the wall in turn.
-const PARTOF_REL_MAP: Record<PartOfRelation, readonly RelationshipType[]> = {
+export const PARTOF_REL_MAP: Record<PartOfRelation, readonly RelationshipType[]> = {
   IfcRelAggregates: [RelationshipType.Aggregates],
   IfcRelAssignsToGroup: [RelationshipType.AssignsToGroup],
   IfcRelContainedInSpatialStructure: [RelationshipType.ContainsElements],

@@ -2,8 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isLazyEditCommand, loadEditCommand } from '@/lib/commands/modeling/lazy-edit-commands';
-import { isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
+import { isCommandRuntimeLoaded, isLazyEditCommand, loadEditCommand } from '@/lib/commands/modeling/lazy-edit-commands';
 import { getSplitWidth, splitFits } from '@/components/viewer/model/model-layout';
 
 /**
@@ -289,7 +288,9 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
     startCommand: (id) => {
       ++editCommandGeneration;
       const command = getModelingCommand(id);
-      if ((!command && isLazyEditCommand(id)) || (command && !isMutationAuthoringRuntimeLoaded())) {
+      // A registered command can still be waiting for the snap chunk. Only
+      // command launch needs it, so a failed download cannot block other edits.
+      if (command ? !isCommandRuntimeLoaded() : isLazyEditCommand(id)) {
         if (!get().session && !get().enterModelWorkspace()) return;
         get().endCommand('switch');
         const generation = ++editCommandGeneration;

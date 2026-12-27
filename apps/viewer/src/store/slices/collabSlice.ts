@@ -160,9 +160,10 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
-      onAttribute: (modelId, entityId, attrName, value) => {
+      onAttribute: (modelId, entityId, attrName, value, previous) => {
         const view = roomMutationViewFor(get(), modelId), store = roomStoreFor(get(), modelId);
         if (!view || !store) return;
+        if (rt.isUnchangedRemoteAttribute(view, store, entityId, attrName, value, previous)) return;
         const rejected = rt.applyRemoteAttribute(view, store, entityId, attrName, value);
         if (rejected) return rejectRemoteWrite(rejected);
         get().invalidateHistoryForEntity(modelId, entityId);
@@ -193,13 +194,19 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         const kind = roomAttribute(path, 'bsi::ifc::class');
         return typeof kind === 'object' && kind !== null && 'code' in kind && kind.code === 'IfcBuildingStorey';
       },
-      notify: (children) => {
+      notify: (children, details) => {
         if (!current() || get().collabSession !== session) return;
         const name = children.length === 1 ? roomAttribute(children[0], 'bsi::ifc::prop::Name') : undefined;
         const element = typeof name === 'string' && name.trim() ? name : translate('notices.edit.unnamedEntity');
-        const message = children.length === 1
-          ? translate('notices.collab.concurrentStoreyMove', { element })
-          : translate('notices.collab.concurrentStoreyMoves', { count: children.length });
+        const message = details?.more
+          ? (children.length === 0
+              ? translate('notices.collab.concurrentStoreyMovesTrimmed')
+              : children.length === 1
+                ? translate('notices.collab.concurrentStoreyMoveAndMore', { element })
+                : translate('notices.collab.concurrentStoreyMovesAndMore', { count: children.length }))
+          : (children.length === 1
+              ? translate('notices.collab.concurrentStoreyMove', { element })
+              : translate('notices.collab.concurrentStoreyMoves', { count: children.length }));
         toast.info(message, undefined, 6000, storeyNoticePrefix + message);
       },
     });
@@ -367,9 +374,11 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       setGeometryNotice: (msg) => set({ collabGeometryNotice: msg }),
       state: get(), modelId, entityId, meshes, point: rt.placementPoints(get(), modelId)(entityId), bakedPlacement,
     });
-    // A mesh made from the file is without the moves the file could not take: draw them again.
+    // A mesh made from the file is without the moves the file could not take: draw all of them again, and none twice (#14913).
     const path = rt.hasOwnFile(store) && pathForEntity(store, entityId), placement = path && attempt.apis?.placement.getEntityPlacement(session.doc, path);
-    if (placement) rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
+    if (!placement) return;
+    rt.movesInFile(get, modelId)(new Set([toGlobalIdFromModels(get().models, modelId, entityId)]));
+    rt.reconcilePlacement(attempt, get, set, modelId, store, session.doc, entityId, placement);
   },
 
   mirrorAnnotationUpsert: (annotation) => {

@@ -83,13 +83,13 @@ function openStreamWorker(file: File, signal?: AbortSignal, known?: GaussianCapt
       try { worker.postMessage(message, { transfer }); } catch (error) { fail(error instanceof Error ? error : new GaussianFailure('start')); }
     });
     request({ type: 'open', file, ...(known ? { summary: known } : {}) }, 120_000).then((reply) => {
-      if (reply.type !== 'summary') throw new Error('Gaussian decoder replied out of order.');
+      if (reply.type !== 'summary') throw new GaussianFailure('workerProtocol');
       resolve({
         summary: reply.summary,
         next: async (start, count, spent) => {
           const transfer = spent ? [...new Set(Object.values(spent).map(column => column.buffer as ArrayBuffer))] : [];
           const rows = await request({ type: 'rows', start, count, ...(spent ? { recycle: spent } : {}) }, 30_000, transfer);
-          if (rows.type !== 'rows' || rows.start !== start || rows.count !== count) throw new Error('Gaussian decoder replied out of order.');
+          if (rows.type !== 'rows' || rows.start !== start || rows.count !== count) throw new GaussianFailure('workerProtocol');
           return rows.columns;
         },
         close,

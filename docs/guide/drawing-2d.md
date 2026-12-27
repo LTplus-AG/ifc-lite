@@ -37,7 +37,8 @@ In a plan or section drawing, choose **Tag** and click a door, window or space.
 Door and window tags show the IFC `Tag` (or a `Mark` property), falling back to
 `Name`. Space tags show `Name` and, when available,
 `Qto_SpaceBaseQuantities.NetFloorArea`. The area uses the quantity's own unit,
-else the project's area unit, else m². If a declared unit cannot be read, the
+else the project's area unit, else the square of its length unit (or m² when
+no length unit is declared). If a declared unit cannot be read, the
 tag shows the name only. Labels read the current model data,
 so property edits update them. Regenerated drawings anchor tags to the element's
 cut centroid. Use **Select** to drag a tag's offset, or select it and press Delete.

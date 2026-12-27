@@ -157,7 +157,7 @@ The customisation system itself does not make network calls. The default local-f
 
    - worldwide terrain, and the ground under worldwide buildings: Mapterhorn (`tiles.mapterhorn.com`), or Microsoft Planetary Computer (`planetarycomputer.microsoft.com`, `elevationeuwest.blob.core.windows.net`) when Mapterhorn cannot be read
    - worldwide buildings: Overture Maps (`stac.overturemaps.org`, `overturemaps-us-west-2.s3.us-west-2.amazonaws.com`)
-   - Netherlands: 3DBAG (`api.3dbag.nl`)
+   - Netherlands: 3DBAG (`archive.3dbag.nl`)
    - France: IGN Géoplateforme (`data.geopf.fr`)
    - Berlin: the state's geodata service (`gdi.berlin.de`)
    - Helsinki: City of Helsinki (`kartta.hel.fi`)

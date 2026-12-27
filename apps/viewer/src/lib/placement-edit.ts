@@ -26,6 +26,8 @@ export {
   resolvePlacementChain,
   translateProduct,
   setProductPosition,
+  ensureOwnedRecord,
+  type OwnedRecordResult,
   type SourceAttrsReader,
   type PlacementChain,
   type TranslateResult,

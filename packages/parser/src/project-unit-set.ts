@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { measureUnit, measureUnitTypes } from './project-units-symbols.js';
+import { derivedLengthPowerUnit, measureUnit, measureUnitTypes } from './project-units-symbols.js';
+
+const LENGTH_POWER: Readonly<Record<string, 2 | 3>> = { AREAUNIT: 2, VOLUMEUNIT: 3 };
 
 /** A resolved display unit: the symbol to render plus the factor that converts a
  *  value in this unit to its canonical SI base (`mm` → `1e-3`, `m³/h` → `1/3600`,
@@ -55,12 +57,21 @@ export class ProjectUnits {
     return this.unitForType(m.unitType, m.defaultSymbol);
   }
 
-  /** The same for a unit-type token: the declared unit, the SI default when the file declares none, and `null` when
-   *  the unit is not known and must not be shown as SI. */
+  /** The same for a unit-type token: the declared unit, an omitted area/volume
+   *  unit derived from the length unit (#14995), the SI default for other
+   *  omitted kinds, and `null` when the unit is not known. */
   unitForType(unitType: string, defaultSymbol: string): ResolvedUnit | null {
     const declared = this.byType.get(unitType);
-    if (declared !== undefined) return declared;
-    return this.isUnreadable(unitType) ? null : { symbol: defaultSymbol, siScale: 1.0 };
+    if (declared) return declared;
+    const power = LENGTH_POWER[unitType];
+    if (declared === null && !(power !== undefined && this.notes.omitted?.has(unitType))) return null;
+    if (this.isUnreadable(unitType)) return null;
+    if (power !== undefined) {
+      const length = this.byType.get('LENGTHUNIT')
+        ?? (this.notes.omitted?.has('LENGTHUNIT') ? { symbol: 'm', siScale: 1.0 } : this.unitForType('LENGTHUNIT', 'm'));
+      return length ? derivedLengthPowerUnit(length, power, defaultSymbol) : null;
+    }
+    return { symbol: defaultSymbol, siScale: 1.0 };
   }
 
   /** A declared unit whose scale could not be resolved is `undefined` here too. */

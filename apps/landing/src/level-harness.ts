@@ -16,6 +16,7 @@ import { loadPlaceholder } from './world/placeholder.js';
 import { loadLevel, registry } from './world/registry.js';
 import type { Moment } from './world/life/types.js';
 import { poseIn } from './world/route.js';
+import { isIdle } from './world/building.js';
 import { Pipeline } from './world/pipeline.js';
 import { LevelScene } from './world/scene.js';
 
@@ -79,6 +80,8 @@ function render(): void {
   layer.aim(pose, innerWidth / innerHeight);
   layer.update({ t, time, dt: 0, pointer, mode, lap: number('lap', 0) });
   const { look } = level;
+  // It is drawn once everything it needs is there; the pipeline asks for another picture then.
+  if (![pipeline.canDraw, pipeline.shows(layer, mode)].every(Boolean)) return;
   pipeline.render({
     parent: layer,
     child: null,
@@ -96,7 +99,7 @@ function render(): void {
   const { calls, triangles } = renderer.info.render;
   note!.textContent = `${stop.id}${standIn ? ` GREYBOX: ${standIn}` : ''}  t ${t.toFixed(2)}  ${mode} ${quality}  ${calls} calls  ${(triangles / 1000).toFixed(0)} k triangles`;
   note!.hidden = query.get('note') === '0';
-  document.documentElement.dataset.ready = 'true';
+  if (isIdle(renderer)) document.documentElement.dataset.ready = 'true';
 }
 function draw(): void {
   queued ||= requestAnimationFrame(render);

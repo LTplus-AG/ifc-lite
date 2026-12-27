@@ -10,9 +10,6 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { fatal } from './output.js';
-import { ModelInputError, openOciModel } from './oci-input.js';
-
-export { ModelInputError } from './oci-input.js';
 
 export interface ModelInput {
   bytes: Uint8Array;
@@ -20,6 +17,11 @@ export interface ModelInput {
   label: string;
   /** A file-like name for the model: the path's basename, or the layer's title. */
   name: string;
+}
+
+/** True for a `ModelInputError` thrown by the lazily-loaded OCI reader. */
+export function isModelInputError(error: unknown): error is Error {
+  return error instanceof Error && error.name === 'ModelInputError';
 }
 
 /** Only a local model can alias an output. Sidecars are always local paths. */
@@ -30,10 +32,11 @@ export function localModelPath(arg: string | undefined): string | undefined {
 /**
  * Reads a model without exiting the process. A local read failure throws the
  * `readFile` error unchanged; an `oci://` failure throws
- * {@link ModelInputError} with a message ready for the user.
+ * `ModelInputError` with a message ready for the user.
  */
 export async function openModelInput(arg: string): Promise<ModelInput> {
   if (localModelPath(arg) === undefined) {
+    const { openOciModel } = await import('./oci-input.js');
     const { bytes, name } = await openOciModel(arg);
     return { bytes, label: arg, name };
   }
@@ -48,7 +51,7 @@ export async function readModelInput(arg: string): Promise<ModelInput> {
   try {
     return await openModelInput(arg);
   } catch (error) {
-    if (error instanceof ModelInputError) return fatal(error.message);
+    if (isModelInputError(error)) return fatal(error.message);
     throw error;
   }
 }

@@ -177,7 +177,11 @@ describe('an IFC4X3 file that holds IfcQuantityNumber, converted to an older sch
       const store = await parse(CONVERTED);
       const merged = new MergedExporter([{ id: 'm', name: 'm', dataStore: store }]);
       const options = { schema, projectStrategy: 'keep-first' } as const;
-      for (const { content, stats } of [new StepExporter(store).export({ schema }), merged.export(options), await merged.exportAsync(options)]) {
+      for (const [prefix, { content, stats }] of [
+        ['', new StepExporter(store).export({ schema })],
+        ['m: ', merged.export(options)],
+        ['m: ', await merged.exportAsync(options)],
+      ] as const) {
         const text = decode(content);
         expect(text).not.toContain('IFCQUANTITYNUMBER');
         expect(text).not.toMatch(/^#(?:21|22|31|32)=/m);
@@ -185,9 +189,9 @@ describe('an IFC4X3 file that holds IfcQuantityNumber, converted to an older sch
         expect(text).toMatch(/^#13=/m);
         expect(text).toMatch(/^#33=IFCWALLTYPE\('0OSuGGYUFyIf0LtE29OSuI',[^,]+,'Type',\$,\$,\$,/m);
         expect(stats.warnings).toEqual(expect.arrayContaining([
-          `Quantity 'Ratio' in 'Qto_Mixed' of #8 (${WALL}) and 1 more: 0.5 was left out, because ${schema} has no IfcQuantityNumber.`,
-          `Quantity 'Only' in 'Qto_Only' of #8 (${WALL}): 3 was left out, because ${schema} has no IfcQuantityNumber.`,
-          `Quantity 'Nested' in 'Qto_Type' of #33 (0OSuGGYUFyIf0LtE29OSuI): 7 was left out, because ${schema} has no IfcQuantityNumber.`,
+          `${prefix}Quantity 'Ratio' in 'Qto_Mixed' of #8 (${WALL}) and 1 more: 0.5 was left out, because ${schema} has no IfcQuantityNumber.`,
+          `${prefix}Quantity 'Only' in 'Qto_Only' of #8 (${WALL}): 3 was left out, because ${schema} has no IfcQuantityNumber.`,
+          `${prefix}Quantity 'Nested' in 'Qto_Type' of #33 (0OSuGGYUFyIf0LtE29OSuI): 7 was left out, because ${schema} has no IfcQuantityNumber.`,
         ]));
         expectNoDanglingReference(text);
       }
@@ -214,10 +218,90 @@ describe('an IFC4X3 file that holds IfcQuantityNumber, converted to an older sch
 
     const older = await merged.exportAsync({ schema: 'IFC4' });
     expect(decode(older.content)).not.toContain('IFCQUANTITYNUMBER');
-    expect(older.stats.warnings.filter((line) => line.includes("Quantity 'Ratio' in 'Qto_New'"))).toHaveLength(1);
+    expect(older.stats.warnings.filter((line) => line.includes("Quantity 'Ratio' in 'Qto_New'"))).toEqual([
+      `m: Quantity 'Ratio' in 'Qto_New' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+    ]);
 
     const newer = await merged.exportAsync({ schema: 'IFC4X3' });
     expect(decode(newer.content)).toContain("IFCQUANTITYNUMBER('Ratio',$,$,0.5,$)");
     expect(newer.stats.warnings.some((line) => line.includes('IfcQuantityNumber'))).toBe(false);
+  });
+
+  it('names each model with one line per left-out quantity when two models share a wall (#15066)', async () => {
+    const storeA = await parse(file('IFC4', wall('IFC4')));
+    const storeB = await parse(file('IFC4', wall('IFC4')));
+    const viewA = viewOf(storeA);
+    const viewB = viewOf(storeB);
+    viewA.setQuantity(8, 'Qto_New', 'Ratio', 0.5, QuantityType.Number);
+    viewB.setQuantity(8, 'Qto_New', 'Ratio', 0.5, QuantityType.Number);
+
+    const { stats } = await new MergedExporter([
+      { id: 'a', name: 'a', dataStore: storeA, mutationView: viewA },
+      { id: 'b', name: 'b', dataStore: storeB, mutationView: viewB },
+    ]).exportAsync({ schema: 'IFC4' });
+
+    expect(stats.warnings.filter((line) => line.includes('IfcQuantityNumber'))).toEqual([
+      `a: Quantity 'Ratio' in 'Qto_New' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+      `b: Quantity 'Ratio' in 'Qto_New' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+    ]);
+
+    // Same-named models receive qualified labels, matching other merge warnings.
+    const sameName = await new MergedExporter([
+      { id: 'a', name: 'Same', dataStore: storeA, mutationView: viewA },
+      { id: 'b', name: 'Same', dataStore: storeB, mutationView: viewB },
+    ]).exportAsync({ schema: 'IFC4' });
+
+    expect(sameName.stats.warnings.filter((line) => line.includes('IfcQuantityNumber'))).toEqual([
+      `Same (a): Quantity 'Ratio' in 'Qto_New' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+      `Same (b): Quantity 'Ratio' in 'Qto_New' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+    ]);
+  });
+
+  it('names each model and keeps one line per in-file quantity left out in sync and async merges (#15066)', async () => {
+    const withInFile = file('IFC4X3', `${wall('IFC4X3')}
+#10=IFCQUANTITYNUMBER('Ratio',$,$,0.5,$);
+#11=IFCQUANTITYNUMBER('Ratio',$,$,0.5,$);
+#12=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuL',$,'Qto_File',$,$,(#10,#11));
+#13=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuM',$,$,$,(#8),#12);`);
+    const storeA = await parse(withInFile);
+    const storeB = await parse(withInFile.replace('0OSuGGYUFyIf0LtE29OSuL', '1OSuGGYUFyIf0LtE29OSuL').replace('0OSuGGYUFyIf0LtE29OSuM', '1OSuGGYUFyIf0LtE29OSuM'));
+    const merged = new MergedExporter([
+      { id: 'a', name: 'a', dataStore: storeA },
+      { id: 'b', name: 'b', dataStore: storeB },
+    ]);
+
+    for (const { stats } of [merged.export({ schema: 'IFC4' }), await merged.exportAsync({ schema: 'IFC4' })]) {
+      expect(stats.warnings.filter((line) => line.includes('IfcQuantityNumber'))).toEqual([
+        `a: Quantity 'Ratio' in 'Qto_File' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+        `a: Quantity 'Ratio' in 'Qto_File' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+        `b: Quantity 'Ratio' in 'Qto_File' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+        `b: Quantity 'Ratio' in 'Qto_File' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+      ]);
+    }
+  });
+
+  it('uses the model id when a model name is empty or only spaces, for one and two models (#15066)', async () => {
+    const withInFile = file('IFC4X3', `${wall('IFC4X3')}
+#10=IFCQUANTITYNUMBER('Ratio',$,$,0.5,$);
+#12=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuL',$,'Qto_File',$,$,(#10));
+#13=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuM',$,$,$,(#8),#12);`);
+    const storeA = await parse(withInFile);
+    const storeB = await parse(withInFile.replace('0OSuGGYUFyIf0LtE29OSuL', '1OSuGGYUFyIf0LtE29OSuL').replace('0OSuGGYUFyIf0LtE29OSuM', '1OSuGGYUFyIf0LtE29OSuM'));
+
+    for (const blank of ['', '   ']) {
+      const single = await new MergedExporter([{ id: 'a', name: blank, dataStore: storeA }]).exportAsync({ schema: 'IFC4' });
+      expect(single.stats.warnings.filter((line) => line.includes('IfcQuantityNumber'))).toEqual([
+        `a: Quantity 'Ratio' in 'Qto_File' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+      ]);
+    }
+
+    const pair = await new MergedExporter([
+      { id: 'a', name: '', dataStore: storeA },
+      { id: 'b', name: '  ', dataStore: storeB },
+    ]).exportAsync({ schema: 'IFC4' });
+    expect(pair.stats.warnings.filter((line) => line.includes('IfcQuantityNumber'))).toEqual([
+      `a: Quantity 'Ratio' in 'Qto_File' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+      `b: Quantity 'Ratio' in 'Qto_File' of #8 (${WALL}): 0.5 was left out, because IFC4 has no IfcQuantityNumber.`,
+    ]);
   });
 });

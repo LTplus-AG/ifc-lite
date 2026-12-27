@@ -35,6 +35,7 @@ import {
 } from './ifc-creator-cost.js';
 import { emitElementQuantity, emitPropertySet } from './ifc-creator-definitions.js';
 import type { TerrainWriter } from './ifc-creator-terrain.js';
+import type { GeotechnicalWriter } from './ifc-creator-geotechnical.js';
 import {
   emitArbitraryProfile, emitCShapeProfile, emitCircleHollowProfile, emitCircleProfile,
   emitDirection, emitExtrudedAreaSolid, emitIShapeProfile, emitLShapeProfile,
@@ -128,6 +129,7 @@ export class IfcCreator {
 
   // --- Terrain & Survey (IFC4X3) ---
   terrain(): TerrainWriter { return stateOf(this).terrainWriter(); }
+  geotechnical(): GeotechnicalWriter { return stateOf(this).geotechnicalWriter(); }
 
   // --- Properties, Styling & Materials ---
   addIfcPropertySet(elementId: number, pset: PropertySetDef): number { return emitPropertySet(elementId, pset, stateOf(this).definitionContext()); }

@@ -162,7 +162,7 @@ pub use types::presentation::{
     UvAuthority,
 };
 pub use types::response::{
-    CoordinateInfo, ModelMetadata, ParseResponse, ProcessingStats,
+    CoordinateInfo, ModelMetadata, ParseResponse, ProcessingStats, ProjectUnitsMeta,
     QuickMetadataBootstrap, QuickMetadataEntitySummary, QuickMetadataPrunedEdge,
     QuickMetadataPrunedEdgeKind, QuickMetadataSpatialNode,
 };

@@ -76,7 +76,7 @@ const CONVERSION_UNIT_SYMBOLS: Readonly<Record<string, string>> = {
   'TON-METRIC': 't', TONNE: 't', FAHRENHEIT: '°F', 'DEGREE FAHRENHEIT': '°F',
 };
 
-const UNIT_RECORD_TYPES = new Set([
+export const UNIT_RECORD_TYPES: ReadonlySet<string> = new Set([
   'IFCPROJECT',
   'IFCUNITASSIGNMENT',
   'IFCSIUNIT',

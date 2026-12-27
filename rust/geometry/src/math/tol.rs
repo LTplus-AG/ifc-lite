@@ -38,9 +38,8 @@
 //! - [`PARAM_END_MARGIN`] is an absolute curve-parameter clamp, so a span
 //!   narrower than 1e-6 collapses to its start. C3 decides whether it
 //!   becomes relative to `t_max - t_min`.
-//! - [`PARTIAL_VOID_EPS`] and [`MIN_PROFILE_DIMENSION`] are 1e-3 *model
-//!   units* but are written (and were commented) as 1 mm: a micrometre in a
-//!   mm file. C3 decides whether they take `length_unit_scale`.
+//! - [`PARTIAL_VOID_EPS`] is 1e-3 *model units* but is written as 1 mm: a
+//!   micrometre in a mm file. C3 decides whether it takes `length_unit_scale`.
 //! - The `clash` crate keeps its own copies of [`F32_ULP_SCALE`] and
 //!   [`MIN_SIN_THETA`] (D21: clash does not depend on geometry). A test in
 //!   `tol_tests` reads clash's source and fails if either value moves.
@@ -318,8 +317,9 @@ pub const CHORD_TOL_M: f64 = 5.0e-4;
 /// questions).
 pub const PARTIAL_VOID_EPS: f64 = 0.001;
 
-/// Smallest profile width or height that extrudes. Unit: model units,
-/// commented as 1 mm (see the open policy questions).
+/// Formerly the profile width or height below which the aspect-ratio limit on
+/// end caps did not apply. That limit is gone (#15210). Unit: model units.
+#[deprecated(note = "no longer used: every extrusion gets its end caps, whatever its proportions")]
 pub const MIN_PROFILE_DIMENSION: f64 = 0.001;
 
 /// An extrusion direction component below this is zero (the extrusion is

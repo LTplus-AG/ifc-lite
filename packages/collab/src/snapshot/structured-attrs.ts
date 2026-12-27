@@ -37,7 +37,7 @@
  * wins).
  */
 
-import { IFCLITE_ATTR, V5A_ATTR_PREFIX, isTypedPropertyValue, parseV5aKey } from '@ifc-lite/ifcx';
+import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, isTypedPropertyValue, parseV5aKey } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import {
   GEOMETRY_KEY,
@@ -134,6 +134,14 @@ export interface FlattenOptions {
    * otherwise only the id travels.
    */
   geometryRecordFor?: (geomId: string) => Omit<GeometryRefCarrier, 'geomId'> | undefined;
+  /** Keep `{ literal }` STEP-quoting markers (internal layer merges only; file snapshots flatten to plain text). */
+  preserveLiteralText?: boolean;
+}
+
+/** Exactly `{ literal: <text> }`, as `stepString` makes it. */
+export function isLiteralText(value: unknown): value is { literal: string } {
+  return value !== null && typeof value === 'object' && Object.keys(value).length === 1
+    && typeof (value as { literal?: unknown }).literal === 'string';
 }
 
 /** Attribute key for one pset property / quantity. */
@@ -159,6 +167,13 @@ export function flattenStructuredBranches(
   options: FlattenOptions = {},
 ): Record<string, unknown> {
   const out: Record<string, unknown> = { ...json.attributes };
+  // Every IFCX file writer comes through here. `{ literal }` tells a STEP writer to quote the text (#9876);
+  // IFCX file readers take such a value only as plain text (#14568). Internal layer merges keep the marker.
+  if (!options.preserveLiteralText) {
+    for (const [key, value] of Object.entries(out)) {
+      if (key.startsWith(ATTR.PROP_PREFIX) && isLiteralText(value)) out[key] = value.literal;
+    }
+  }
 
   for (const [setName, props] of Object.entries(json.psets)) {
     for (const [propName, value] of Object.entries(props)) {

@@ -2,6 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { Property } from '@ifc-lite/data';
+import type { IfcDataStore } from './columnar-parser.js';
+import { propertyRecord, propertyReference } from './current-property-record.js';
+import { standardUnit } from './named-units.js';
+import { statedUnitType } from './unit-record-type.js';
 import type { ProjectUnits } from './project-units.js';
 import { measureUnit } from './project-units-symbols.js';
 import type { CollectedQuantity } from './quantity-collect.js';
@@ -55,24 +60,56 @@ export function roundToScale(value: number): number {
   return Number.isFinite(value) ? Math.round(value * 1e4) / 1e4 : value;
 }
 
+type PropertyUnit = Pick<Property, 'unit' | 'unitSiScale' | 'unitSiOffset'>;
+
 /**
- * {@link scaleMeasureValue} followed by {@link roundToScale} — the exact
- * transform every model-diff fingerprint adapter (CLI, viewer, MCP) applies to
- * a measure-typed `IfcPropertySingleValue` before hashing it. Shared here so
- * the three adapters cannot drift the way three independent copies would.
- * A measure whose project unit cannot be read answers {@link inUnknownUnit}.
+ * An IfcReal can be a length or an area. Read UnitType from the referenced
+ * unit when the source row is available, since a custom name can be ambiguous.
+ * Rows without a source record can still identify a standard unit by name.
+ */
+function explicitDimension(property: PropertyUnit, store?: IfcDataStore): string | undefined {
+  if (store && 'expressId' in property && typeof property.expressId === 'number') {
+    const row = propertyRecord(store, property.expressId);
+    if (row?.type.toUpperCase() === 'IFCPROPERTYSINGLEVALUE') {
+      const ref = propertyReference(row.attributes[3]);
+      if (ref !== null) return statedUnitType(propertyRecord(store, ref)) ?? undefined;
+    }
+  }
+  return property.unit ? standardUnit(property.unit)?.unitType : undefined;
+}
+
+/**
+ * Three arguments give the rounded scalar in SI. For content comparisons,
+ * pass the property and its store to retain the dimension alongside the
+ * number. A property's own Unit takes precedence over the project assignment.
  */
 export function scaledPropertyValue(
   value: unknown,
   dataType: string | undefined,
   projectUnits: ProjectUnits,
+  property?: PropertyUnit,
+  store?: IfcDataStore,
 ): unknown {
-  const measure = typeof value === 'number' && dataType ? measureUnit(dataType) : undefined;
-  if (measure?.kind === 'typed' && Number.isNaN(projectUnitSiScale(projectUnits, measure.unitType))) {
-    return inUnknownUnit(value as number, unreadUnitText(projectUnits, measure.unitType));
+  if (typeof value !== 'number') return value;
+  const measure = dataType ? measureUnit(dataType) : undefined;
+  const unitType = measure?.kind === 'typed' ? measure.unitType : undefined;
+  if (property?.unit !== undefined) {
+    const { unitSiScale, unitSiOffset = 0 } = property;
+    // A dangling STEP reference is local to this file, never a cross-file identity.
+    if (unitSiScale === undefined) return inUnknownUnit(value, '');
+    const scaled = roundToScale(value * unitSiScale + unitSiOffset);
+    const dimension = unitType ?? explicitDimension(property, store);
+    return dimension && dimension !== 'USERDEFINED'
+      ? { UnitType: dimension, value: scaled }
+      : { unit: property.unit, value: scaled };
+  }
+  if (unitType && Number.isNaN(projectUnitSiScale(projectUnits, unitType))) {
+    return inUnknownUnit(value, unreadUnitText(projectUnits, unitType));
   }
   const scaled = scaleMeasureValue(value, dataType, projectUnits);
-  return typeof scaled === 'number' ? roundToScale(scaled) : scaled;
+  if (typeof scaled !== 'number') return scaled;
+  const rounded = roundToScale(scaled);
+  return property && unitType ? { UnitType: unitType, value: rounded } : rounded;
 }
 
 /**

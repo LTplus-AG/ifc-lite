@@ -17,8 +17,8 @@
 use super::state::{Cut, CutPlane, Frame, Steps};
 use super::BooleanMachine;
 use crate::processors::boolean::{
-    boolean_operator, half_space_covers_host, host_stays_on_kept_side, BoundedPrismPlan, HalfSpacePlan,
-    SingleCutterSubtract,
+    boolean_operator, half_space_covers_host, host_stays_on_kept_side, plane_takes_all, BoundedPrismPlan,
+    HalfSpacePlan, SingleCutterSubtract,
 };
 use crate::processors::BooleanClippingProcessor;
 use crate::{BoolFailureReason, BoolOp, Mesh, Result};
@@ -29,8 +29,11 @@ impl BooleanMachine {
     pub(super) fn steps(&mut self, mut steps: Steps, recorder: &BooleanClippingProcessor,
         decoder: &mut EntityDecoder) -> Result<()> {
         if steps.retained.is_some() { return self.retained_steps(steps, recorder, decoder); }
+        if steps.stepped && !steps.mesh.is_empty() {
+            recorder.doubt();
+        }
         let Some(node) = steps.nodes.pop() else {
-            self.value = Some((steps.mesh, steps.empty_recorded));
+            self.value = Some((steps.mesh, steps.empty_explained));
             return Ok(());
         };
         if steps.mesh.is_empty() {
@@ -42,10 +45,10 @@ impl BooleanMachine {
                     return Ok(());
                 }
                 // UNION(empty, B) = B: the step runs on the second operand
-                // alone, and the emptied first operand is on record once.
+                // alone, and a lost first operand is on record once.
                 Ok(BoolOp::Union) => {
-                    recorder.record_empty_operand(BoolOp::Union, steps.empty_recorded);
-                    steps.empty_recorded = true;
+                    recorder.record_empty_operand(BoolOp::Union, steps.empty_explained);
+                    steps.empty_explained = true;
                 }
                 // Unknown or unreadable: the step records it, mesh unchanged.
                 Ok(BoolOp::Unknown) | Err(_) => {}
@@ -100,9 +103,12 @@ impl BooleanMachine {
     }
 
     /// The plane clip. Reads no source.
-    pub(super) fn half_space(&mut self, Cut { steps, host }: Cut, plan: HalfSpacePlan) -> Result<()> {
+    pub(super) fn half_space(&mut self, Cut { steps, host }: Cut, plan: HalfSpacePlan,
+        recorder: &BooleanClippingProcessor) -> Result<()> {
         let clipped = plan.clip(&host)?;
-        self.applied(steps, (clipped, false))
+        // A plane that takes all of a host read for certain leaves nothing.
+        let explained = clipped.is_empty() && steps.certain(recorder) && plane_takes_all(plan, &host);
+        self.applied(steps, (clipped, explained))
     }
 
     /// A host that never reaches the removed side loses nothing; otherwise

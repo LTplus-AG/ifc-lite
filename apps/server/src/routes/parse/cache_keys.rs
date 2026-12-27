@@ -8,7 +8,12 @@ use super::ParseQuery;
 use crate::error::ApiError;
 use crate::services::cache::DiskCache;
 use crate::services::{DataModelEntities, OpeningFilterMode, ParquetLayout};
-use ifc_lite_processing::{SymbolicDataWithProvenance, TessellationQuality};
+use ifc_lite_processing::TessellationQuality;
+
+mod symbolic;
+pub(crate) use symbolic::{
+    cache_symbolic_data, has_cached_symbolic, load_cached_symbolic, symbolic_cache_key,
+};
 
 /// Cache-key segment for a tessellation level. Empty for the default level so
 /// every pre-existing cache entry (all written at implicit `medium`) stays
@@ -43,7 +48,7 @@ pub(crate) fn cache_key_from_parts(
 ///
 /// Lives beside [`cache_key_from_parts`] because that is what it protects. The
 /// hash a client supplies is concatenated into `{hash}-{filter}{quality}` and
-/// the namespace suffix (`-parquet-v20`, `-datamodel-v19`, ...) is appended after
+/// the namespace suffix (`-parquet-v20`, `-datamodel-v20`, ...) is appended after
 /// it, so a caller-shaped string is a caller-shaped cache key. Checking the
 /// shape keeps the value to the one job it has, naming a file.
 ///
@@ -103,8 +108,9 @@ pub(crate) fn request_cache_key(data: &[u8], query: &ParseQuery, quality: Tessel
 /// v11: the changes listed in #14534: openings, cuts, extrusions, curved faces, failure counts.
 /// v12 to v15 with viewer output revisions 9 to 12: geometry changes after #14534, #14729, #15030 and #15223.
 /// Bump again on any change to what `ParseResponse` means on the wire.
+/// v16 adds project unit scales and statuses (#15311).
 pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-json-v15")
+    format!("{cache_key}-json-v16")
 }
 
 /// The flat Parquet geometry entry for a request cache key, under the LAYOUT
@@ -155,8 +161,9 @@ pub(crate) fn parquet_geometry_key(cache_key: &str, layout: ParquetLayout) -> St
 /// `v7` with the geometry fixes (#14116, #14195, #14198, ...): this is written after the geometry,
 /// so a `v6` header (old mesh counts) could otherwise replay beside new meshes. `v8` with
 /// `-parquet-v12` / `-parquet-v13`, for the same reason and for its failure counts. `v9` to `v12` with viewer output revisions 9 to 12.
+/// v13 adds project unit scales and statuses (#15311).
 pub(crate) fn parquet_metadata_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-metadata-v12")
+    format!("{cache_key}-parquet-metadata-v13")
 }
 
 /// Build the parquet geometry cache key from a file hash and opening filter,
@@ -214,7 +221,7 @@ pub(crate) fn parquet_optimized_cache_key(cache_key: &str) -> String {
 ///
 /// Holds the serialized `X-IFC-Metadata` header, `optimization_stats` included,
 /// so a replay carries the same stats the live parse reported. Distinct from
-/// the flat route's `-parquet-metadata-v12` for the same reason the bodies are.
+/// the flat route's `-parquet-metadata-v13` for the same reason the bodies are.
 /// A replay needs both entries. Raising the body key means raising this one too (see `v5`).
 ///
 /// `v2` with #4653: the header's `metadata.georeferencing` gained the
@@ -230,8 +237,9 @@ pub(crate) fn parquet_optimized_cache_key(cache_key: &str) -> String {
 /// key: a metadata miss re-parses and rewrites it.
 /// `v5` to `v10` with the geometry fixes, for the same reason as `v7` to `v12` of
 /// [`parquet_metadata_key`].
+/// v11 adds project unit scales and statuses (#15311).
 pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
-    format!("{cache_key}-parquet-optimized-metadata-v10")
+    format!("{cache_key}-parquet-optimized-metadata-v11")
 }
 
 /// Build the data-model cache key for a given file cache key.
@@ -249,8 +257,9 @@ pub(crate) fn parquet_optimized_metadata_cache_key(cache_key: &str) -> String {
 /// entries share a version and neither can answer for the other:
 /// a client that asked for the rooted table must not be handed 60 MB it asked
 /// not to download, and one that did not must not lose rows it looks up.
+/// v20 adds property and quantity unit columns (#15311).
 pub(crate) fn data_model_cache_key(cache_key: &str, entities: DataModelEntities) -> String {
-    format!("{cache_key}-datamodel{}-v19", entities.cache_infix())
+    format!("{cache_key}-datamodel{}-v20", entities.cache_infix())
 }
 
 /// Where a background fill records why it refused a data model (#7675: a
@@ -329,70 +338,4 @@ async fn has_entry(cache: &DiskCache, key: &str) -> Result<bool, ApiError> {
 /// is admitted for (see [`DiskCache::lookup`], which reads nothing).
 pub(crate) async fn stored_size(cache: &DiskCache, key: &str) -> Result<u64, ApiError> {
     Ok(cache.lookup(key).await?.map_or(0, |entry| entry.size()))
-}
-
-/// Build the symbolic-data cache key for a given file cache key.
-/// v2 requires direct fill provenance (#4459); v1 remains decodable but is
-/// not a fresh extraction for 3D routing. Geometry namespaces stay unchanged.
-/// v3 re-bases the stream by the mesh frame selection, placement-bounds
-/// fallback included (#4665). A v2 entry for a model the sampler cannot read
-/// is left unshifted, up to the whole offset away from the meshes.
-/// v4 re-bases it by the frame the SERVER's own meshes were baked in (#4706). For a model whose
-/// `IfcSite` placement is translated, a v3 entry decodes cleanly and draws the 2D symbols
-/// hundreds of metres from the geometry they annotate.
-/// v5 adds each fill's authored `style` (#12726); v4 entries lack it.
-/// v6 draws grid axes on an `IfcIndexedPolyCurve` (#14117); v5 entries lack those axes.
-/// v7 to v11 move with viewer output revisions 8 to 12. v10 also covers curved grid axes (#14579/#15050).
-///
-/// The 2D symbol stream (`IfcAnnotation` + `IfcGrid`) is cached separately
-/// from geometry so binary-transport endpoints (Parquet, optimized Parquet,
-/// cached geometry) can expose it via `GET /api/v1/parse/symbolic/{cache_key}`,
-/// mirroring how the data model is cached and fetched (issue #900). `cache_key`
-/// is the full `{hash}-{opening_filter}` key, matching the value embedded in
-/// each response's metadata header.
-pub(crate) fn symbolic_cache_key(cache_key: &str) -> String {
-    format!("{}-symbolic-v11", cache_key)
-}
-
-/// Serialize symbolic data and write it to the cache under `{cache_key}-symbolic-v11`.
-///
-/// Always stores the JSON (even when empty) so the fetch endpoint can return a
-/// definitive `200` with empty arrays rather than looping on `202`.
-pub(crate) async fn cache_symbolic_data(cache: &DiskCache, cache_key: &str, symbolic: &impl serde::Serialize) {
-    match serde_json::to_vec(symbolic) {
-        Ok(bytes) => {
-            let key = symbolic_cache_key(cache_key);
-            if let Err(e) = cache.set_bytes(&key, &bytes).await {
-                tracing::error!(error = %e, cache_key = %cache_key, "Failed to cache symbolic data");
-            } else {
-                tracing::debug!(cache_key = %key, size = bytes.len(), "Symbolic data cached");
-            }
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "Failed to serialize symbolic data for caching");
-        }
-    }
-}
-
-/// Whether symbolic data is cached for `cache_key`.
-///
-/// The optimized-Parquet route's parse is what writes the symbolic sidecar, so
-/// a replay that skips the parse must first check the sidecar is there. Without
-/// this, a body entry that outlived its symbolic entry replays forever and
-/// `GET /api/v1/parse/symbolic/{cache_key}` answers `404` for a sidecar the
-/// client was promised -- the same shape as the geometry/data-model trap in
-/// #3869.
-///
-pub(crate) async fn has_cached_symbolic(cache: &DiskCache, cache_key: &str) -> Result<bool, ApiError> {
-    has_entry(cache, &symbolic_cache_key(cache_key)).await
-}
-
-/// Load cached symbolic data for `cache_key`. `None` when the entry is
-/// absent or unusable (#7676: the replay that needs it is then a miss, rather
-/// than a replay that silently drops the model's 2D symbols).
-pub(crate) async fn load_cached_symbolic(
-    cache: &DiskCache,
-    cache_key: &str,
-) -> Result<Option<SymbolicDataWithProvenance>, ApiError> {
-    cache.read_usable_json(&symbolic_cache_key(cache_key)).await
 }

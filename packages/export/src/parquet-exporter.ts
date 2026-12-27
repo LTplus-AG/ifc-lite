@@ -7,10 +7,10 @@
 import type { EffectiveRelationshipOverlay, IfcDataStore } from '@ifc-lite/parser';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { EntityFlags, IFC_ENTITY_NAMES, exactTypeName } from '@ifc-lite/data';
+import { EntityFlags, IFC_ENTITY_NAMES, exactTypeName, PropertyValueType, readIntegerColumns } from '@ifc-lite/data';
 import { getEffectiveEntityIndex, type EffectiveEntityIndex } from './effective-index.js';
 import { parquetSourceSpatialRows, parquetSpatialRows } from './parquet-spatial-rows.js';
-import { columnsToParquet } from './columns-to-parquet.js';
+import { columnsToParquet, propertiesToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { writePropertiesOnDemand, writeQuantitiesOnDemand } from './parquet-exporter-ondemand.js';
 import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
@@ -211,17 +211,21 @@ export class ParquetExporter {
         const keep = effective ? entityId.map((id) => !effective.isDeleted(id)) : null;
         onCount?.(keep ? keep.filter(Boolean).length : entityId.length);
 
-        return this.toParquet(filterColumns({
+        return propertiesToParquet(filterColumns({
             EntityId: entityId,
             PsetName: mapTypedArray(properties.psetName, i => strings.get(i)),
             PsetGlobalId: mapTypedArray(properties.psetGlobalId, i => strings.get(i)),
             PropName: mapTypedArray(properties.propName, i => strings.get(i)),
             PropType: mapTypedArray(properties.propType, t => propertyValueTypeToString(t)),
             ValueString: mapTypedArray(properties.valueString, i => i >= 0 && i < strings.count ? strings.get(i) : null),
-            ValueReal: Array.from(properties.valueReal),
-            ValueInt: Array.from(properties.valueInt),
+            // #14585 stores wide Integer rows in the real or string column.
+            // Only the typed reader knows which of the three holds the value.
+            ValueReal: Array.from(properties.valueReal, (v, i) =>
+                properties.propType[i] === PropertyValueType.Integer ? null : v),
+            ValueInt: Array.from(properties.propType, (type, i) =>
+                type === PropertyValueType.Integer ? readIntegerColumns(properties, i, strings) : 0),
             ValueBool: mapTypedArray(properties.valueBool, v => v === 255 ? null : v === 1),
-        }, keep), new Set(['ValueReal']));
+        }, keep));
     }
 
     private async writeQuantities(): Promise<Uint8Array> {

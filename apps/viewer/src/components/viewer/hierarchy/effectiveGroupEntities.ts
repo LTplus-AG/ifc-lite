@@ -7,6 +7,7 @@ import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/m
 import type { GroupMember, IfcDataStore } from '@ifc-lite/parser';
 import { effectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations.js';
 import { entityOwnership } from '@/utils/entity-ownership';
+import { authoredText } from '@/utils/authoredText';
 import { GROUP_ENTITY_TYPES } from './groupEntityTypes.js';
 import { effectiveTreeEntityName } from './effectiveTypeEntities.js';
 import { effectiveTreeType } from './treeOverlay.js';
@@ -121,9 +122,9 @@ export function effectiveGroupName(
 ): string {
   const name = effectiveTreeEntityName(store, view, id);
   if (name !== `#${id}`) return name;
-  const objectType = view?.getPositionalMutationsForEntity(id)?.get(4)
+  const objectType = authoredText(view?.getPositionalMutationsForEntity(id)?.get(4)
     ?? view?.getAttributeMutationsForEntity(id).find(change => change.name === 'ObjectType')?.value
     ?? view?.getNewEntity(id)?.attributes[4]
-    ?? store.entities.getObjectType?.(id);
+    ?? store.entities.getObjectType?.(id));
   return typeof objectType === 'string' && objectType ? objectType : `${type} #${id}`;
 }

@@ -35,9 +35,13 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
   const id = isRecord(created) && typeof created.globalId === 'string' ? created.globalId : undefined;
   let side: SetOverlaySnapshot, read: number;
   if (kind === 'property') {
-    const validUnits = members.every(member => isRecord(member) && hasValidPropertySiUnits(member));
-    const properties = propertyRows(members, setName).map(row => ({ ...row, type: row.type ?? PropertyValueType.String }));
-    read = validUnits ? properties.length : -1;
+    // propertyRows skips malformed rows. Pair by index only when every member was read.
+    const parsed = propertyRows(members, setName);
+    const validUnits = members.every((member): member is Fields => isRecord(member) && hasValidPropertySiUnits(member));
+    const properties = validUnits && parsed.length === members.length
+      ? parsed.map((row, i) => ({ ...row, type: row.type ?? PropertyValueType.String, ...propertySiUnits(members[i]) }))
+      : [];
+    read = properties.length;
     side = { ...base, kind, entries: rows((row, name) => propertyEdit(row, name, setName)),
       created: created === null ? null : { name: setName, globalId: id ?? '', properties } };
   } else {
@@ -100,6 +104,13 @@ function propertyEdit(row: Fields, name: string, setName: string): PropertyMutat
   };
 }
 
+function propertySiUnits({ unitSiScale, unitSiOffset }: Fields) {
+  return {
+    ...(typeof unitSiScale === 'number' && { unitSiScale }),
+    ...(typeof unitSiOffset === 'number' && { unitSiOffset }),
+  };
+}
+
 const STRUCTURES: ReadonlyArray<Property['structure']> = ['enumerated', 'bounded', 'list', 'table', 'reference', 'complex'];
 
 function renameOrigin(value: unknown, setName: string): PropertyMutation['renamedFrom'] | undefined {
@@ -108,7 +119,7 @@ function renameOrigin(value: unknown, setName: string): PropertyMutation['rename
   if (sourceId !== undefined && !isId(sourceId)) return undefined;
   const [read] = propertyRows([property], setName);
   if (!read) return undefined;
-  const { values, unitSiScale, unitSiOffset } = property;
+  const { values } = property;
   if (!hasValidPropertySiUnits(property)) return undefined;
   const structure = STRUCTURES.find(known => known === property.structure);
   return {
@@ -118,8 +129,7 @@ function renameOrigin(value: unknown, setName: string): PropertyMutation['rename
       ...read,
       type: read.type ?? PropertyValueType.String,
       ...(Array.isArray(values) && values.every(item => typeof item === 'string') && { values }),
-      ...(typeof unitSiScale === 'number' && { unitSiScale }),
-      ...(typeof unitSiOffset === 'number' && { unitSiOffset }),
+      ...propertySiUnits(property),
       ...(property.dataTypeMixed === true && { dataTypeMixed: true as const }),
       ...(structure !== undefined && { structure }),
     },

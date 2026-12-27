@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it } from 'vitest';
+import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 
 const setName = 'Pset_WallCommon';
@@ -87,4 +88,26 @@ describe('ordered property journal replay (#15105)', () => {
     received.importMutations(journal);
     expect(visible(received)).toEqual([]);
   });
+});
+
+it('#15349 replays a created set carrying renamed members with SI scales and offsets', () => {
+  const source = new MutablePropertyView(null, 'model');
+  const properties = [
+    { name: 'Gap', type: PropertyValueType.Real, value: 20, unit: 'mm', unitSiScale: 0.001 },
+    { name: 'Temperature', type: PropertyValueType.Real, value: 0, unit: '°C', unitSiScale: 1, unitSiOffset: 273.15 },
+  ];
+  source.setOnDemandExtractor(() => [{ name: setName, globalId: 'a', properties }]);
+  source.renameProperty([owner], { psetName: setName }, { psetName: 'Moved' });
+  const moved = source.getMutations().find(row => row.type === 'CREATE_PROPERTY_SET')?.setOverlay?.after;
+  if (moved?.kind !== 'property' || !moved.created) throw new Error('Expected a renamed property set');
+
+  // Copy just the completed set. A paired rename would replay via renameProperty instead.
+  const copy = new MutablePropertyView(null, 'model');
+  const overlay = copy.createPropertySet(owner, 'Moved', moved.created.properties).setOverlay!;
+  overlay.after = structuredClone(moved);
+  copy.restoreSetOverlay(overlay.after);
+
+  const restored = new MutablePropertyView(null, 'model');
+  restored.importMutations(copy.exportMutations());
+  expect(restored.getForEntity(owner)).toMatchObject([{ name: 'Moved', properties }]);
 });

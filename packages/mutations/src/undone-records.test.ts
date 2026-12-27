@@ -508,7 +508,7 @@ describe('a record that is undone or redone out of order', () => {
     expectReplay(unitless, 'explicitly unitless before delete redo');
     property(unitless, delNote, 'redo');
     property(unitless, clearUnit, 'redo');
-    expect(unit(unitless)).toBeUndefined();
+    expect([unitless.getPropertyValue(WALL, PSET, 'Moved'), unit(unitless)]).toEqual(['plain', undefined]);
     expectReplay(unitless, 'explicitly unitless after delete redo');
 
     // 2. Renamed property whose file source HAS MILLIMETRE (Gap): null drops METRE back to file unit, survives delete redo too.

@@ -527,7 +527,9 @@ for (const delivery of ['direct', 'folded']) {
   });
 }
 
-const oracleRuns = Math.max(1, Number(process.env.STOREY_NOTICE_RANDOM_RUNS ?? 250));
+const oracleRuns = Number(process.env.STOREY_NOTICE_RANDOM_RUNS ?? 250);
+assert.ok(Number.isSafeInteger(oracleRuns) && oracleRuns > 0,
+  'STOREY_NOTICE_RANDOM_RUNS must be a positive safe integer');
 const oracleOptions = oracleRuns > 250 ? { timeout: 360_000 } : {};
 test('#14789 random moves, syncs, offline phases, and reopens match full-history reference oracle', oracleOptions, t => {
   const runs = oracleRuns;

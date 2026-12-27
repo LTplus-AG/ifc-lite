@@ -134,3 +134,41 @@ fn issue_15337_schema_fallback_and_list_clears() {
         }
     }
 }
+
+#[test]
+fn issue_15337_refused_scalar_keeps_the_other_spelling_and_warns_once() {
+    let file = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#50=IFCEXTRUDEDAREASOLID(#1,$,#2,1.);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let named = |v: &str| serde_json::json!({"type":"UPDATE_ATTRIBUTE","entityId":50,"attributeName":"Depth","newValue":v});
+    let slot = |v: Value| serde_json::json!({"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":50,"attributeName":"@3","newValue":v});
+    for edits in [
+        [slot(Value::from(2)), named("bad")],
+        [named("2"), slot(Value::from("bad"))],
+    ] {
+        let log = MutationLog::from_json(&serde_json::json!({"mutations":edits}).to_string()).unwrap();
+        let (out, stats) = export_step_with_log(file, &StepOptions::default(), &log).unwrap();
+        assert!(out.contains("#50=IFCEXTRUDEDAREASOLID(#1,$,#2,2.);"), "{out}");
+        assert_eq!(stats.warnings.iter().filter(|s| s.contains("Depth not written")).count(), 1);
+    }
+}
+
+#[test]
+fn issue_15337_refused_list_preserves_the_live_predefined_set_guard() {
+    let file = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#10=IFCDOORTYPE('0DoorType0000000000010',$,'Door',$,$,(#20),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,.F.,$);\n\
+#20=IFCPROPERTYSET('0Ordinary0000000000020',$,'Other',$,(#21));\n\
+#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCREAL(1.),$);\n\
+#30=IFCDOORLININGPROPERTIES('0DoorLiningGlobalId030',$,'Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$,$,$);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    for first in [
+        serde_json::json!({"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":10,"attributeName":"@5","newValue":["#30"]}),
+        serde_json::json!({"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"HasPropertySets","newValue":"#30"}),
+    ] {
+        let log = MutationLog::from_json(&serde_json::json!({"mutations":[first,
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"HasPropertySets","newValue":"bad"},
+            {"type":"UPDATE_PROPERTY","entityId":10,"psetName":"Lining","propName":"LiningDepth","newValue":4,"valueType":1}
+        ]}).to_string()).unwrap();
+        let err = export_step_with_log(file, &StepOptions::default(), &log).expect_err("the live lining is read-only");
+        assert!(err.to_string().contains("Cannot edit \"Lining\": it is a predefined property set"), "{err}");
+    }
+}

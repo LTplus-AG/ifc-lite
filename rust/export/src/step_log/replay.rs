@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::attrs::attr_index;
+use super::attrs::{attr_index, named_attribute};
+use super::counts::WriteAs;
+use super::values::positional_override;
 use super::ref_lists::{list_value, named_list};
 use super::base::{qty, BaseSets, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
@@ -172,16 +174,28 @@ fn prepare_overlay(log: &MutationLog) -> Result<(Overlay, HashSet<u32>), Unsuppo
     Ok((o, creation_ids))
 }
 
-type EarlierLists = BTreeMap<(u32, String), (usize, Value)>;
+type MovedValues = BTreeMap<(u32, String), (usize, Value)>;
+
+/// Serialization order is named then positional. A refused positional
+/// override needs the still-writable named edit under it for that pass.
+fn keep_named(target: &str, name: &str, index: usize, prior: &str, value: &Value, to: WriteAs) -> bool {
+    if attr_index(target, name, to.schema) != Some(index) {
+        return false;
+    }
+    let Ok(Some(token)) = named_attribute(target, name, index, prior, "$", to, &mut Vec::new(), &mut None) else {
+        return false;
+    };
+    matches!(positional_override(target, index, value, &token, to, &mut Vec::new(), &mut None), Ok(None))
+}
 
 /// A named edit displaces the positional edit of the same slot. Keep the
-/// last writable list if the final class will refuse the new text.
+/// last writable value if the final class will refuse the new text.
 fn apply_named_attribute(
     o: &mut Overlay,
     base: &BaseSets<'_, '_>,
     m: &LogMutation,
     final_types: &HashMap<u32, String>,
-    earlier: &mut EarlierLists,
+    earlier: &mut MovedValues,
 ) {
     let e = m.entity_id;
     if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
@@ -191,13 +205,11 @@ fn apply_named_attribute(
         let class = (o.positional.contains_key(&e) || previous.is_some())
             .then(|| base.attribute_class(o, e)).flatten();
         if let Some((kind, schema)) = class {
+            let current = attr_index(&kind, attr, schema);
             let mut displaced = None;
-            if let (Some(index), Some(slots)) = (attr_index(&kind, attr, schema), o.positional.get_mut(&e)) {
+            if let (Some(index), Some(slots)) = (current, o.positional.get_mut(&e)) {
                 if let Some(at) = slots.iter().position(|(slot, _)| *slot == index) {
-                    let (_, value) = slots.remove(at);
-                    if value.is_array() || value.is_null() || matches!(value.as_str(), Some("$" | "*")) {
-                        displaced = Some(value);
-                    }
+                    displaced = Some(slots.remove(at).1);
                 }
                 if slots.is_empty() {
                     o.positional.remove(&e);
@@ -206,13 +218,29 @@ fn apply_named_attribute(
             let target = final_types.get(&e).unwrap_or(&kind);
             let slot = attr_index(target, attr, schema);
             let key = (e, attr.to_owned());
-            if let Some(i) = slot.filter(|&i| matches!(named_list(target, i, schema, &text), Some(Err(_)))) {
-                let prior = displaced.or_else(|| {
+            // Only Ok(None) is a refusal. An unwritable value remains an
+            // error for the writer unless a later edit replaces it.
+            let refused = slot.filter(|&i| matches!(
+                named_attribute(target, attr, i, &text, "$", WriteAs::own(schema), &mut Vec::new(), &mut None),
+                Ok(None)
+            ));
+            if let Some(i) = refused {
+                let prior = displaced.filter(|v| {
+                    v.is_array() || v.is_null() || matches!(v.as_str(), Some("$" | "*"))
+                        || named_list(target, i, schema, &text).is_none()
+                }).or_else(|| {
                     let (_, value) = previous?;
                     named_list(target, i, schema, value)?.ok().map(|token| list_value(&token))
                 });
                 if let Some(value) = prior {
-                    earlier.insert(key, (i, value));
+                    // Live property guards read the overlay between log rows.
+                    // Only a retype to a different slot needs delayed placement.
+                    if current == Some(i) {
+                        earlier.remove(&key);
+                        o.set_positional(e, i, value);
+                    } else {
+                        earlier.insert(key, (i, value));
+                    }
                 }
             } else {
                 earlier.remove(&key);
@@ -228,7 +256,7 @@ pub(crate) fn replay(
     base: &mut BaseSets<'_, '_>,
 ) -> Result<Overlay, Unsupported> {
     let (mut o, creation_ids) = prepare_overlay(log)?;
-    // A displaced positional list follows the name that displaced it. Its
+    // A displaced positional value follows the name that displaced it. Its
     // eligibility and destination depend on the class at save time (#15337).
     let final_types: HashMap<_, _> = log.active_mutations()
         .filter(|m| m.kind == MutationKind::UpdateEntityType)
@@ -302,8 +330,12 @@ pub(crate) fn replay(
                     let named_class = o.attributes.contains_key(&e)
                         .then(|| base.attribute_class(&o, e)).flatten();
                     if let (Some((kind, schema)), Some(names)) = (named_class, o.attributes.get_mut(&e)) {
-                        names.retain(|(name, _)| {
-                            let keep = attr_index(&kind, name, schema) != Some(index);
+                        let target = final_types.get(&e).unwrap_or(&kind);
+                        names.retain(|(name, prior)| {
+                            if attr_index(&kind, name, schema) != Some(index) {
+                                return true;
+                            }
+                            let keep = keep_named(target, name, index, prior, value, WriteAs::own(schema));
                             if !keep {
                                 earlier.remove(&(e, name.clone()));
                             }
@@ -340,7 +372,7 @@ pub(crate) fn replay(
         }
     }
     // Keep the refused edit for its warning. A real positional edit of
-    // the destination slot takes precedence over the recovered list.
+    // the destination slot takes precedence over the recovered value.
     for ((e, _), (index, value)) in earlier {
         if !o.tombstones.contains(&e) && !o.positional.get(&e).is_some_and(|slots| slots.iter().any(|(i, _)| *i == index)) {
             o.set_positional(e, index, value);

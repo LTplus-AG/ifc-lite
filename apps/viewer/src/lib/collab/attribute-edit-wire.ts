@@ -10,6 +10,7 @@
  * diagnostics without presenting that text as the slot's new references.
  */
 
+import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { encodeRoomAttributeEdit } from './entity-reference-wire';
 import {
@@ -18,6 +19,23 @@ import {
 } from './schema-attribute-names';
 
 const PROPERTY = 'bsi::ifc::prop::';
+
+// A raw #N on the wire belongs to the original STEP file. A path that
+// decodes to the identical #N belongs to the room. Track each member by edit
+// id because the journal replaces row objects when undo marks change.
+const sourceMembers = new WeakMap<MutablePropertyView, Map<string, readonly boolean[]>>();
+
+export function rememberRoomList(view: MutablePropertyView, edit: Mutation, wire: unknown): void {
+  const items = Array.isArray(wire) ? wire : typeof wire === 'string' ? referenceList(wire.trim()) : undefined;
+  if (!items?.some(item => typeof item === 'string' && item.startsWith('#'))) return;
+  const members = sourceMembers.get(view) ?? new Map<string, readonly boolean[]>();
+  members.set(edit.id, items.map(item => typeof item === 'string'));
+  sourceMembers.set(view, members);
+}
+
+export function roomListSourceMembers(view: MutablePropertyView | undefined, row: Mutation): readonly boolean[] | undefined {
+  return view && sourceMembers.get(view)?.get(row.id);
+}
 
 export interface RoomAttributeEdit {
   key: string;

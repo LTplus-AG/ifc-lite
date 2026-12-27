@@ -4,7 +4,7 @@
 
 /** Writes of single attribute overrides, for `MutablePropertyView`. */
 
-import { resolveSchemaEntityAttributeNames } from '@ifc-lite/data';
+import { resolveAttributeNames } from './schema-attribute-names.js';
 import { copyOrder, listOrderBefore } from './list-edit-order.js';
 import { sourceEntityRef } from './source-entity-index.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
@@ -16,7 +16,7 @@ export function attributeLayout(store: MutationStoreShape | undefined, id: numbe
   if (!store) return undefined;
   const type = editedType ?? (sourceEntityRef(store, id)?.type ?? store.entities?.getTypeName?.(id));
   const schema = store.schemaVersion;
-  return type ? resolveSchemaEntityAttributeNames(type, schema === 'IFC2X3' || schema === 'IFC4' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : undefined) : undefined;
+  return type ? resolveAttributeNames(type, schema === 'IFC2X3' || schema === 'IFC4' || schema === 'IFC4X3' || schema === 'IFC5' ? schema : undefined) : undefined;
 }
 
 /** Set a named attribute override on an entity. */

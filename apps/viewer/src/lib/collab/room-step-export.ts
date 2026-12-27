@@ -7,14 +7,14 @@ import { createModelMutationView } from '@/utils/model-mutation-view';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { Property, PropertyValue } from '@ifc-lite/data';
+import type { IfcAttributeValue, Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
-import { referenceList, refusedReferenceListText } from './attribute-edit-wire';
-import { decodeRoomAttributeValue } from './entity-reference-wire';
+import { referenceList, refusedReferenceListText, roomListSourceMembers } from './attribute-edit-wire';
+import { decodeRoomSlotValue } from './entity-reference-wire';
 import { attributeNamesForStore, listAttributeSlotsForStore, referenceAttributeSlotsForStore, roomSlotAttributeValue } from './schema-attribute-names';
 
 export interface RoomStepExportSource {
@@ -44,13 +44,15 @@ function propertyEqual(left: Property, right: Property): boolean {
 
 /** The room and its portable STEP source number the same roots differently.
  * A flat list of references is the only named list the writer accepts. */
-function sourceList(value: PropertyValue | undefined, ids: ReadonlyMap<number, number>, wire?: readonly unknown[]) {
+function sourceList(value: PropertyValue | undefined, ids: ReadonlyMap<number, number>, sourceMembers?: readonly boolean[]): PropertyValue | undefined;
+function sourceList(value: IfcAttributeValue[], ids: ReadonlyMap<number, number>, sourceMembers: readonly boolean[]): IfcAttributeValue[];
+function sourceList(value: IfcAttributeValue | undefined, ids: ReadonlyMap<number, number>, sourceMembers?: readonly boolean[]) {
   const refs = typeof value === 'string' ? referenceList(value.trim()) : value;
   if (!Array.isArray(refs)) return value;
   const mapped = refs.map((item, index) => {
     // An unseeded resource (such as a geometric context) has no room path.
     // Its source number may coincide with an unrelated reconstructed root.
-    if (typeof wire?.[index] === 'string') return item;
+    if (sourceMembers?.[index]) return item;
     if (typeof item !== 'string' || !/^#\d+$/.test(item)) return item;
     const id = ids.get(Number(item.slice(1)));
     return id === undefined ? item : `#${id}`;
@@ -58,15 +60,15 @@ function sourceList(value: PropertyValue | undefined, ids: ReadonlyMap<number, n
   return typeof value === 'string' ? `(${mapped.join(',')})` : mapped;
 }
 
-function sourceEdit(mutation: Mutation, file: IfcDataStore, ids: ReadonlyMap<number, number>): Mutation {
+function sourceEdit(mutation: Mutation, file: IfcDataStore, ids: ReadonlyMap<number, number>, view?: MutablePropertyView): Mutation {
   const entityId = ids.get(mutation.entityId)!;
   const edit = { ...mutation, entityId };
   if (mutation.type !== 'UPDATE_ATTRIBUTE' && mutation.type !== 'UPDATE_POSITIONAL_ATTRIBUTE') return edit;
-  const type = file.entities.getTypeName(entityId);
+  const type = view?.getEntityTypeMutation(mutation.entityId)?.newType ?? file.entities.getTypeName(entityId);
   const name = mutation.attributeName ?? '';
   const index = name.startsWith('@') ? Number(name.slice(1)) : attributeNamesForStore(file, type).indexOf(name);
   if (listAttributeSlotsForStore(file, type)[index] && referenceAttributeSlotsForStore(file, type)[index]) {
-    edit.newValue = sourceList(mutation.newValue, ids);
+    edit.newValue = sourceList(mutation.newValue, ids, roomListSourceMembers(view, mutation));
   }
   return edit;
 }
@@ -110,12 +112,12 @@ function snapshotView(
       } else if (value === null) {
         editor.setPositionalAttribute(sourceId, index, null);
       } else if (Array.isArray(value)) {
-        const decoded = decodeRoomAttributeValue(roomStore, value);
+        const decoded = decodeRoomSlotValue(roomStore, type, index, value, undefined, portable.dataStore);
         if (!decoded.ok) throw new Error(`#${sourceId}.${name}: ${decoded.reason}`);
         if (Array.isArray(decoded.value)) {
           // Lists such as IfcSite.RefLatitude need no room-to-file ID translation.
           const list = referenceAttributeSlotsForStore(portable.dataStore, type)[index]
-            ? sourceList(decoded.value, sourceIdByRoomId, value)
+            ? sourceList(decoded.value, sourceIdByRoomId, value.map(item => typeof item === 'string'))
             : decoded.value;
           editor.setPositionalAttribute(sourceId, index, list ?? null);
         }
@@ -260,7 +262,7 @@ export function roomStepExportSource(
   const mutations: Mutation[] = quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
-    ...sourceEdit(mutation, portable.dataStore, sourceIdByRoomId),
+    ...sourceEdit(mutation, portable.dataStore, sourceIdByRoomId, roomView),
     modelId,
   }));
   view.applyMutations(mutations);

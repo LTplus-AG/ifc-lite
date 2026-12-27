@@ -16,12 +16,11 @@ import { getEntitiesIfc2x3 } from './generated/entities-ifc2x3.js';
 import { getEntitiesIfc4Express } from './entities-ifc4-express.js';
 import { getEntitiesIfc4x3 } from './generated/entities-ifc4x3.js';
 import { getIfcDataTypes } from './generated/data-types.js';
-import { ENTITY_NAME_ALIASES } from './entity-aliases.js';
 import type { IfcEntityInfo } from './types.js';
 
 type BundledSchema = Exclude<IfcStoreBase['schemaVersion'], 'IFC5'>;
 
-/** Newest first for classes without a layout in the requested registry. */
+/** Newest first. `IFC5` models follow the `IFC4X3` layout. */
 const TABLES: ReadonlyArray<readonly [BundledSchema, () => readonly IfcEntityInfo[]]> = [
   ['IFC4X3', getEntitiesIfc4x3],
   ['IFC4', getEntitiesIfc4Express],
@@ -89,16 +88,12 @@ export function schemaEntityAttributeNames(
   schema: IfcStoreBase['schemaVersion'],
   type: string,
 ): readonly string[] | undefined {
-  const names = bySchema(), upper = type.toUpperCase();
-  if (schema !== 'IFC5') return names.get(schema)?.get(upper);
-  // IFCX has no EXPRESS registry. Match the pinned parser and STEP replay:
-  // use IFC4 for known classes and add infrastructure and legacy classes.
-  return names.get('IFC4')?.get(upper) ?? names.get('IFC4X3')?.get(upper) ?? names.get('IFC2X3')?.get(upper);
+  return bySchema().get(schema === 'IFC5' ? 'IFC4X3' : schema)?.get(type.toUpperCase());
 }
 
 /**
  * Resolve `type`'s attribute names in `schema` when given and that schema
- * declares the class or its known alias, falling back to the newest bundled schema that declares
+ * declares the class, falling back to the newest bundled schema that declares
  * the class. Returns `[]` for a known 0-attribute class (e.g. `IfcVertex`) and
  * `undefined` when no bundled schema declares the class.
  */
@@ -106,13 +101,12 @@ export function resolveSchemaEntityAttributeNames(
   type: string,
   schema?: IfcStoreBase['schemaVersion'],
 ): readonly string[] | undefined {
-  const canonical = ENTITY_NAME_ALIASES[type.toUpperCase()] ?? type;
   if (schema !== undefined) {
-    const own = schemaEntityAttributeNames(schema, canonical);
+    const own = schemaEntityAttributeNames(schema, type);
     if (own !== undefined) return own;
   }
   for (const [bundled] of TABLES) {
-    const names = schemaEntityAttributeNames(bundled, canonical);
+    const names = schemaEntityAttributeNames(bundled, type);
     if (names !== undefined) return names;
   }
   return undefined;

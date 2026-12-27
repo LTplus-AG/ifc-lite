@@ -552,14 +552,20 @@ ${secondLayer}`);
   });
 
   it('#13360 R1 / #15337 recolours a named Styles list without losing the curve style', async () => {
-    const { editor, store, view, save } = await fixture('IFC4');
-    editor.setAttribute(25, 'Styles', '(#27,#28)');
+    const { editor, store, view, save } = await fixture('IFC4', `
+#40=IFCCURVESTYLE('Replacement',$,$,#30,$);
+#41=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#42));
+#42=IFCSTYLEDITEM($,(#27,#28),'Tile');`);
+    // Give Tile its own item so the named edit applies only to Brick.
+    editor.setPositionalAttribute(23, 2, ['#41']);
+    editor.setAttribute(25, 'Styles', '(#27,#40)');
     const before = save();
-    expect((await open(before)).store.getEntity(25)?.attributes[1]).toEqual([27, 28]);
+    expect((await open(before)).store.getEntity(25)?.attributes[1]).toEqual([27, 40]);
     recordCompoundMutation(view, draft => setMaterialColorInStore(new StoreEditor(store, draft), store, 20, '#0f0'));
     const edited = (await open(save())).store;
     expect(appearance(edited, 20).rgb).toEqual([0, 1, 0]);
-    expect(appearance(edited, 20).styles).toContain(28);
+    expect(appearance(edited, 20).styles).toContain(40);
+    expect(appearance(edited, 20).styles).not.toContain(28);
     expect(appearance(edited, 21).styles).toEqual([27, 28]);
     undoRecordedMutationOperations(view, 1, () => { throw new Error('Expected one compound recolour'); });
     expect(save()).toEqual(before);

@@ -8,7 +8,10 @@ import * as collab from '@ifc-lite/collab';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { Ifc5Exporter, MergedExporter, StepExporter } from '@ifc-lite/export';
-import { MutablePropertyView, restoreOverlay, snapshotOverlay, type OverlaySnapshotV1 } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay, type OverlaySnapshotV1 } from '@ifc-lite/mutations';
+import {
+  getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, resolveSchemaEntityAttributeNames, schemaEntityAttributeNames,
+} from '@ifc-lite/data';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { mergeAttributeMutations } from '@/components/viewer/properties/overlayAttributes';
 import { createElementFieldReader } from '@/lib/charts/element-field-reader';
@@ -21,6 +24,7 @@ import { useViewerStore } from '@/store';
 import { roomYjs } from '@/test/collab-room-harness';
 import { joinRoom, leaveRoom, roomPath } from '@/test/room-viewer-harness';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { applyUndoToView } from './mutation-history-apply';
 import { configureMutationView } from '@/utils/configureMutationView';
 
 const source = `ISO-10303-21;
@@ -195,6 +199,19 @@ for (const oldValue of ['$', undefined]) {
   });
 }
 
+it('keeps the public IFC5 lookup on IFC4X3 across the bundled tables (#15337)', () => {
+  const types = new Set([...getEntitiesIfc2x3(), ...getEntitiesIfc4Express(), ...getEntitiesIfc4x3()].map(row => row.name));
+  for (const type of [...types, 'IfcSolidStratum', 'IfcVoidStratum', 'IfcWaterStratum', 'IfcUnknownClass']) {
+    assert.deepEqual(schemaEntityAttributeNames('IFC5', type), schemaEntityAttributeNames('IFC4X3', type), type);
+    assert.deepEqual(resolveSchemaEntityAttributeNames(type, 'IFC5'), resolveSchemaEntityAttributeNames(type, 'IFC4X3'), type);
+  }
+  assert.equal(schemaEntityAttributeNames('IFC5', 'IfcDerivedUnit')?.[3], 'Name');
+  assert.equal(schemaEntityAttributeNames('IFC5', 'IfcProperty')?.[1], 'Specification');
+  assert.deepEqual(resolveSchemaEntityAttributeNames('IfcVertex', 'IFC5'), []);
+  assert.equal(resolveSchemaEntityAttributeNames('IfcSolidStratum', 'IFC5'), undefined);
+  assert.equal(resolveSchemaEntityAttributeNames('IfcUnknownClass', 'IFC5'), undefined);
+});
+
 it('uses the IFC4 Location slot for IfcClassification in an IFC5 room (#15337)', async () => {
   const step = source.replace('ENDSEC;\nEND-ISO', "#70=IFCCLASSIFICATION($,$,$,'Classification',$,'Old',$);\nENDSEC;\nEND-ISO");
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer, { disableWorkerScan: true });
@@ -206,6 +223,18 @@ it('uses the IFC4 Location slot for IfcClassification in an IFC5 room (#15337)',
   view.setAttribute(70, 'Location', 'New');
   assert.equal(view.getPositionalMutationsForEntity(70)?.has(5) ?? false, false, 'the named edit replaced slot 5');
   assert.equal(slot(saved(store, view), 70, 5), "'New'");
+});
+
+it('Undo of a positional edit keeps the original Changes value without an extractor (#15337)', async () => {
+  const store = await parse(), view = new MutablePropertyView(null, 'm');
+  new StoreEditor(store, view);
+  view.setAttribute(50, 'Description', 'First', 'As drawn');
+  view.setAttribute(50, 'Description', 'Second', 'First');
+  const edit = view.setPositionalAttribute(50, 3, 'Third');
+  applyUndoToView(useViewerStore.getState, useViewerStore.setState, 'm', view, edit);
+  const [change] = view.getEffectiveChanges(50);
+  assert.equal(change.previousValue, 'As drawn');
+  assert.equal(change.newValue, 'Second');
 });
 
 const snapshotSource = { sourceContentHash: 'a'.repeat(64), schema: 'IFC4' };

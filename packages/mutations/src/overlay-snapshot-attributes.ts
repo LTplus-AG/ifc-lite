@@ -60,7 +60,9 @@ function legacyRows(
 function displacedAttributeIsValid(row: Mutation, layout: AttributeNames): boolean {
   try {
     const displaced = record(row.displacedAttribute);
-    if (Object.keys(displaced).length !== 2 || !Object.hasOwn(displaced, 'value')) return false;
+    const prior = row.type === 'UPDATE_POSITIONAL_ATTRIBUTE' && Object.hasOwn(displaced, 'oldValue');
+    if (prior && typeof displaced.oldValue !== 'string') return false;
+    if (Object.keys(displaced).length !== (prior ? 3 : 2) || !Object.hasOwn(displaced, 'value')) return false;
     if (!layout || !row.attributeName) return false;
     if (row.type === 'UPDATE_ATTRIBUTE' && typeof displaced.index === 'number'
       && Number.isSafeInteger(displaced.index) && displaced.index >= 0 && layout[displaced.index] === row.attributeName) {

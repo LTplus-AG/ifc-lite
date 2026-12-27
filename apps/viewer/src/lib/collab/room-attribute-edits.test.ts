@@ -31,6 +31,8 @@ import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { createModelMutationView } from '@/utils/model-mutation-view.js';
 import { entityForPath, registerStoreSlot } from './entity-paths.js';
 import { roomSlotPath, roomSlotRef } from './model-slot-ref.js';
+import { applyRemoteAttribute } from './mutation-bridge.js';
+import { registerRoomSymbolicSource } from './room-symbolic-source.js';
 import { roomStepExportSource } from './room-step-export.js';
 import { unsentEdits } from './sent-edits.js';
 
@@ -330,6 +332,51 @@ describe('an element of the file whose delete is undone in a shared room (#14773
       useViewerStore.setState({ mirrorEntityGeometry: origGeom });
     }
   });
+});
+
+// Reconstruct the room with #7 as the wall. In the portable IFC that same
+// number denotes an unseeded geometric context, and the wall is #50.
+async function renumberedRoom(contexts?: unknown[]) {
+  const file = await parse(STEP);
+  const room = await parse(STEP.replace(/#7\b/g, '#777').replace(/#50\b/g, '#7'));
+  registerStoreSlot(room, SLOT);
+  const ids = new Map<number, number>();
+  // @raw-entity-enumeration-ok reproduce the portable source binding of every room record
+  for (const id of room.entities.expressId) ids.set(id === 7 ? 50 : id === 777 ? 7 : id, id);
+  registerRoomSymbolicSource(room, {
+    dataStore: file, source: file.source, ownerIds: ids, seededIds: new Set(ids.keys()),
+    placements: new Map(), baselines: new Map(), structuredPsets: new Map(), structuredQuantities: new Map(),
+    structuredAttributes: new Map(contexts ? [[1, { 'bsi::ifc::prop::RepresentationContexts': contexts }]] : []),
+  });
+  const view = createModelMutationView(room, 'renumbered');
+  const save = () => {
+    const source = roomStepExportSource(room, view, 'renumbered');
+    assert.ok(source);
+    return new TextDecoder().decode(new StepExporter(source.dataStore, source.mutationView).export({ schema: 'IFC4' }).content);
+  };
+  return { room, view, save };
+}
+
+it('keeps raw file references while resolving room paths in live replay (#15337)', async () => {
+  const { room, view, save } = await renumberedRoom();
+  assert.equal(entityForPath(room, path(WALL)), 7);
+  assert.equal(applyRemoteAttribute(view, room, 1, 'bsi::ifc::prop::RepresentationContexts', ['#7', '#70']), null);
+  assert.equal(applyRemoteAttribute(view, room, 40, 'bsi::ifc::prop::RelatedObjects', [{ 'ifc-lite::entityPath': path(WALL) }]), null);
+  const step = save();
+  assert.match(step, /#1=IFCPROJECT\([^;]*,\(#7,#70\),#9\);/);
+  assert.match(step, /#40=IFCRELAGGREGATES\([^;]*,#1,\(#50\)\);/);
+});
+
+it('uses the new relationship class for positional reference lists (#15337)', async () => {
+  const { view, save } = await renumberedRoom();
+  view.setEntityType(40, 'IfcRelAssignsToGroup');
+  view.setPositionalAttribute(40, 4, ['#7']);
+  assert.match(save(), /#40=IFCRELASSIGNSTOGROUP\([^;]*,\(#50\),\$,\$\);/);
+});
+
+it('refuses a numeric list in a late reference-only snapshot (#15337)', async () => {
+  const { save } = await renumberedRoom([42]);
+  assert.throws(save, /RepresentationContexts: expected IFC references/);
 });
 
 it('warns a late joiner when a refused list edit replaced an unseen edit (#15337)', async () => {

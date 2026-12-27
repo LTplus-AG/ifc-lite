@@ -31,7 +31,7 @@ import { entityForPath, pathForEntity } from './entity-paths';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { listAttributeSlotsForStore, roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomSlotValue } from './entity-reference-wire';
-import { refusedReferenceListText, roomAttributeEdit } from './attribute-edit-wire';
+import { refusedReferenceListText, rememberRoomList, roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 import {
   isSameIfcClassAttribute,
@@ -205,11 +205,13 @@ export function applyRemoteAttribute(
     const decoded = decodeRoomSlotValue(store, entityType, index, value ?? null, referenceType);
     if (!decoded.ok) return decoded.reason;
     if (typeof decoded.value === 'string' && listAttributeSlotsForStore(store, entityType)[index]) {
-      view.setAttribute(entityId, plainName, decoded.value);
+      const edit = view.setAttribute(entityId, plainName, decoded.value);
+      rememberRoomList(view, edit, value);
       return null;
     }
     const positional = roomSlotAttributeValue(store, entityType, index, decoded.value, canonical);
-    view.setPositionalAttribute(entityId, index, positional as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+    const edit = view.setPositionalAttribute(entityId, index, positional as Parameters<MutablePropertyView['setPositionalAttribute']>[2]);
+    if (Array.isArray(value)) rememberRoomList(view, edit, value);
     return null;
   }
   if (attrName === 'bsi::ifc::class') return isSameIfcClassAttribute(value, entityType) ? null : `no IFC slot for structured attribute ${plainName}`;

@@ -68,7 +68,7 @@ export interface Mutation {
   oldDataType?: string;
   oldValueCleared?: true; // The positional slot had been cleared: its `oldValue` null is a value, not "never edited".
   /** The same IFC slot's previous override, when written with the other spelling. */
-  displacedAttribute?: { name: string; value: string } | { index: number; value: IfcAttributeValue };
+  displacedAttribute?: { name: string; value: string; oldValue?: string } | { index: number; value: IfcAttributeValue };
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
   /** Previous quantity class; absent in older history entries. */ oldQuantityType?: number;

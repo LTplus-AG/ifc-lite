@@ -333,12 +333,14 @@ function trimValues(value: IfcAttributeValue, referenceType: (id: number) => str
 /** Refuse damaged or ill-shaped references before they replace valid IFC data. */
 export function decodeRoomSlotValue(
   store: IfcDataStore, type: string, index: number, value: unknown, sourceMixedReferenceType?: (id: number) => string,
+  slotStore: IfcDataStore = store,
 ):
   { ok: true; value: IfcAttributeValue } | { ok: false; reason: string } {
   const decoded = decodeRoomAttributeValue(store, value);
   if (!decoded.ok) return decoded;
-  const slot = referenceOnlyAttributeSlotsForStore(store, type)[index];
-  const name = attributeNamesForStore(store, type)[index];
+  // A portable export resolves paths in the room but validates against the file.
+  const slot = referenceOnlyAttributeSlotsForStore(slotStore, type)[index];
+  const name = attributeNamesForStore(slotStore, type)[index];
   const candidate = decoded.value;
   if (!isIfcSlotValue(candidate)) return { ok: false, reason: 'unsupported IFC attribute value' };
   const vector = placementVectorAttribute(type);

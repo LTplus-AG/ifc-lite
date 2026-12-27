@@ -133,7 +133,7 @@ function writeUndo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
       // A slot that had been cleared goes back to cleared, not to the value the file gives it.
       const displaced = mutation.displacedAttribute;
       if (displaced && 'name' in displaced) {
-        view.setAttribute(mutation.entityId, displaced.name, displaced.value, undefined, true);
+        view.setAttribute(mutation.entityId, displaced.name, displaced.value, displaced.oldValue, true);
       } else if ((mutation.oldValue === null || mutation.oldValue === undefined) && !mutation.oldValueCleared) {
         view.removePositionalMutation(mutation.entityId, index);
       } else {

@@ -99,7 +99,10 @@ export function writePositionalAttributeOverlay(
     newValue: snapshotAttributeValue(stored) as PropertyValue,
     ...(wasCleared ? { oldValueCleared: true as const } : {}),
     ...copyOrder(displaced),
-    ...(name !== undefined && displaced ? { displacedAttribute: { name, value: snapshotAttributeValue(displaced.value) } } : {}),
+    ...(name !== undefined && displaced ? { displacedAttribute: {
+      name, value: snapshotAttributeValue(displaced.value),
+      ...(displaced.oldValue !== undefined ? { oldValue: displaced.oldValue } : {}),
+    } } : {}),
   });
   if (!skipHistory) ctx.mutationHistory.push(record());
   return record();

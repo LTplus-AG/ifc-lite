@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { MutablePropertyView, type Mutation, type NewEntity } from '@ifc-lite/mutations';
 import { readStepSlots } from './step-argument-parser.js';
+import { slotReferences } from './step-reference-list-slot.js';
 import { StepExporter } from './step-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
 
@@ -186,6 +187,28 @@ describe('explicitly relisting an empty property set (#15365)', () => {
     expect(record(31)?.type).toBe('IFCPROPERTYSET');
     expect(record(42)).toBeUndefined();
     expect(record(41)).toBeUndefined();
+  });
+
+  it('restores all explicitly listed definitions on the occurrence without changing the type', async () => {
+    const record = await save('property shared through a typed definition list', view => {
+      view.deletePropertySet(10, 'P');
+      view.setPositionalAttribute(32, 5, ['#31', '#41']);
+    });
+    expect(record(32)?.slots[4]).toBe('(#10)');
+    expect(slotReferences(record(32)?.slots[5])).toEqual([31, 41]);
+    expect(record(50)?.slots[5]).toBe('(#31)');
+    expect(record(31)?.type).toBe('IFCPROPERTYSET');
+    expect(record(41)?.type).toBe('IFCPROPERTYSET');
+  });
+
+  it('serializes the last named definition against the source reference after a draft edit', async () => {
+    const record = await save('property single occurrence', view => {
+      view.deletePropertySet(10, 'P');
+      view.setAttribute(32, 'RelatingPropertyDefinition', 'draft');
+      view.setAttribute(32, 'RelatingPropertyDefinition', '#31');
+    });
+    expect(record(32)?.slots.slice(4)).toEqual(['(#10)', '#31']);
+    expect(record(31)?.type).toBe('IFCPROPERTYSET');
   });
 
   it('leaves the occurrence detached when only the type relists a shared set', async () => {

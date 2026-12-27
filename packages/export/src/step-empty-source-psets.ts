@@ -20,7 +20,12 @@ const NAME = 2;
 const MEMBERS = 4;
 const DEFINITIONS = 5;
 
-interface RecordSlots { type: string; slots: string[]; positional?: Set<number> }
+interface RecordSlots {
+  type: string;
+  slots: string[];
+  positional?: Set<number>;
+  namedSource?: readonly string[];
+}
 export interface EmptyPropertySetDeletions {
   attachments: Map<number, Map<number | undefined, Set<number>>>;
   emptyOnly: Map<number, Set<string>>;
@@ -73,10 +78,13 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
   }
 
   function updateLink(id: number, record: RecordSlots, slot: number, row: Mutation): void {
-    const previous = record.slots[slot];
+    const positional = row.type === 'UPDATE_POSITIONAL_ATTRIBUTE';
+    // The writer applies only the last named edit to the original token. A
+    // superseded string must not make the next reference a quoted string.
+    const context = positional ? record.slots : (record.namedSource ??= record.slots.slice());
+    const previous = context[slot];
     if (previous === undefined) return;
     const value = row.newValue ?? null;
-    const positional = row.type === 'UPDATE_POSITIONAL_ATTRIBUTE';
     const written = positional
       ? serializePositionalOverride(record.type, slot, value, previous, realSlots, sourceSchema, undefined, ctx.countSchema)
       : serializeNamedAttribute(record.type, slot, String(value), previous, realSlots, sourceSchema, undefined, ctx.countSchema);
@@ -84,12 +92,10 @@ export function* emptyPropertySetDeletions(ctx: PropertySetContext, mutations: M
     if (positional) (record.positional ??= new Set()).add(slot);
     record.slots[slot] = written;
 
-    // Only an explicit reference (or native list of references) relists a set.
     if (record.type === RELATION && slot === DEFINITIONS) {
-      if (/^#\d+$/.test(written.trim())) {
-        const sets = slotReferences(written);
-        for (const owner of slotReferences(record.slots[MEMBERS])) restore(owner, id, sets);
-      }
+      // RelatingPropertyDefinition can name one set or a list of sets.
+      const sets = slotReferences(written);
+      for (const owner of slotReferences(record.slots[MEMBERS])) restore(owner, id, sets);
     } else if (positional && Array.isArray(value)) {
       const ids = slotReferences(written);
       if (ids.length !== value.length) return;

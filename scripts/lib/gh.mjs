@@ -66,9 +66,14 @@ export class GhError extends Error {
  * @param {string} what     human phrase naming what is being fetched, for messages
  * @param {Function} [ErrorClass] caller's error class; defaults to GhError. Takes
  *   `(reason, message)` so a caller's own catch can keep one error type.
+ * @param {{ timeoutMs?: number }} [options] optional spawn bounds (e.g. `timeoutMs`)
  */
-export function gh(args, what, ErrorClass = GhError) {
-  const r = spawnSync('gh', args, { encoding: 'utf8', maxBuffer: MAX_BUFFER });
+export function gh(args, what, ErrorClass = GhError, options = {}) {
+  const spawnOptions = { encoding: 'utf8', maxBuffer: MAX_BUFFER };
+  if (typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0) {
+    spawnOptions.timeout = options.timeoutMs;
+  }
+  const r = spawnSync('gh', args, spawnOptions);
   if (r.error) {
     throw new ErrorClass(
       'GH_UNAVAILABLE',

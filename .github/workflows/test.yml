@@ -389,6 +389,11 @@ jobs:
           CI_PR_LANE: ${{ vars.CI_PR_LANE }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           HEAD_REF: ${{ github.head_ref }}
+          # Read live PR labels at decision time so `ci:full` added right after
+          # opening a PR does not race the stale `opened` event payload (#15343/#15362).
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/ci-pr-lane.mjs --decide
       # A fast or lean run records no tree: the push replay would otherwise skip, on
       # main, the lanes this run never executed. A `queue/**` push (a batch, full
@@ -1391,7 +1396,7 @@ jobs:
     # A changed Playwright spec may add two viewer builds and two scoped
     # browser runs (#6267); the oracle step's own timeout below is the bound
     # that applies to each case, this is the ceiling over all of them.
-    timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 90 || 45 }}
+    timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 90 || 60 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1606,7 +1611,9 @@ jobs:
         # changes both keeps the wheel builds' 85 minutes (which also covers
         # the <= ~36-minute browser path); the browser path gets 40.
         # Rust can rebuild multiple feature targets before and after the revert (#11734).
-        timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 85 || steps.browser.outputs.needed == 'true' && 40 || needs.changes.outputs.rust == 'true' && 30 || 18 }}
+        # Tests in both CSG gate features need six cold geometry builds, ~36 minutes
+        # (#15362, #15376). Rust comes before the browser path, so a PR with both gets 50.
+        timeout-minutes: ${{ needs.changes.outputs.python == 'true' && 85 || needs.changes.outputs.rust == 'true' && 50 || steps.browser.outputs.needed == 'true' && 40 || 18 }}
         env:
           # Type-only viewer changes compile the same test program as the Typecheck lane.
           NODE_OPTIONS: --max-old-space-size=8192
@@ -1681,10 +1688,48 @@ jobs:
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: normal checkouts finish in ~14 s, while stalled ones hang 6-25 min.
+      # Bound at 3 min and retry once from a clean .git so a stall does not eat the job.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1845,10 +1890,47 @@ jobs:
       - name: Record the job start for the shard retry
         if: vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on'
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: bound stalled checkouts at 3 min with one clean retry.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -2100,12 +2182,51 @@ jobs:
     steps:
       # The CI_SHARD_RETRY retry budget is what is left of timeout-minutes.
       - run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: bound stalled checkouts at 3 min with one clean retry so a
+      # checkout hang cannot consume the 20-minute job budget before tests start.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
           # HEAD is the PR merge commit; HEAD^1 is the base tip the diff is taken against.
           fetch-depth: 2
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -3247,10 +3368,47 @@ jobs:
       - name: Record the job start for the shard retry
         if: vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on'
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # #15256: bound stalled checkouts at 3 min with one clean retry.
+      - name: Checkout
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           lfs: false
           persist-credentials: false
+      - name: Clear partial checkout and auth config before retry
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
+      - name: Retry checkout
+        id: checkout_retry
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Clear checkout auth config after failed retry
+        if: always() && (steps.checkout.outcome == 'cancelled' || (steps.checkout.outcome == 'failure' && steps.checkout_retry.outcome != 'success'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${RUNNER_TEMP:-}"
+          shopt -s nullglob
+          creds=("${RUNNER_TEMP}"/git-credentials-*.config)
+          rm -rf -- .git "${creds[@]}"
+          remaining=("${RUNNER_TEMP}"/git-credentials-*.config)
+          test ! -e .git && test ! -L .git
+          test "${#remaining[@]}" -eq 0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -3556,14 +3714,16 @@ jobs:
     env:
       HAS_MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN != '' }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &rust-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: false
           persist-credentials: false
       # #8811: the full workspace test link exhausted an ubuntu-latest disk
       # before any verdict. These preinstalled SDKs are unused by this Rust
       # job; never remove software from persistent/self-hosted runners.
-      - name: Reclaim unused SDKs on the hosted Rust runner
+      - &rust-reclaim
+        name: Reclaim unused SDKs on the hosted Rust runner
         if: runner.environment == 'github-hosted' && runner.os == 'Linux'
         run: |
           df -h /
@@ -3578,16 +3738,19 @@ jobs:
       # target dir per job on the runner's rust-target volume, outside the
       # workspace that the runner wipes. A job killed mid-compile (reboot) can
       # leave truncated dep-info, so an unfinished marker discards the dir.
-      - name: Warm target dir (self-hosted Rust runner)
+      - &rust-warm-dir
+        name: Warm target dir (self-hosted Rust runner)
         if: startsWith(runner.name, 'ifclite-rust')
         run: |
           dir="/cache/rust-target/${GITHUB_JOB}"
           if [ -e "$dir/.unfinished" ]; then echo "previous job did not finish; discarding $dir"; rm -rf "$dir"; fi
           mkdir -p "$dir" && touch "$dir/.unfinished"
           echo "CARGO_TARGET_DIR=$dir" >> "$GITHUB_ENV"
-      - name: Setup Rust (pinned by rust-toolchain.toml)
+      - &rust-setup
+        name: Setup Rust (pinned by rust-toolchain.toml)
         run: rustup show
-      - name: Use lld for host links
+      - &rust-lld
+        name: Use lld for host links
         # ~200 integration-test binaries in the workspace make link time a
         # real share of `cargo test`; lld links several times faster than
         # bfd. Scoped to the x86_64 Linux host target via env, not
@@ -3621,13 +3784,15 @@ jobs:
           prefix-key: ci-rust-o1-lt
           shared-key: main
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Cache test fixtures
+      - &rust-fixtures-cache
+        name: Cache test fixtures
         id: fixtures-cache
         uses: ./.github/actions/main-cache
         with:
           path: tests/models
           key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
-      - name: Fetch fixtures
+      - &rust-fixtures-fetch
+        name: Fetch fixtures
         if: steps.fixtures-cache.outputs.cache-hit != 'true'
         # The fixtures script is pure Node (no npm deps) so we skip the
         # pnpm install dance Rust-only jobs don't need.
@@ -3637,7 +3802,8 @@ jobs:
       # gated on a cache miss, so on a cache hit nothing had ever confirmed the
       # restored tree still matches the manifest. A partial or corrupted cache
       # then made every fixture-gated test skip silently and report ok.
-      - name: Verify fixtures
+      - &rust-fixtures-verify
+        name: Verify fixtures
         run: node scripts/fixtures/fetch-fixtures.mjs --check
       # Cheap (resolve only, no compile) and it catches a failure mode that
       # otherwise stays invisible for weeks: a release bumps the manifests but
@@ -3664,6 +3830,12 @@ jobs:
         uses: taiki-e/install-action@7d7411b181173c48350233b3f42241a9ccc6aa2b # cargo-machete (snapshot pinned 2026-10)
       - name: Unused dependencies (cargo machete)
         run: cargo machete
+      - name: Note skipped Rust tests (fast PR lane)
+        if: needs.changes.outputs.lane == 'fast'
+        run: |
+          msg="Fast PR lane: clippy, cargo machete, and Cargo.lock check ran; cargo nextest, C4-0 parity, and doctests were skipped (add label ci:full for full Rust tests)."
+          echo "::notice title=Rust tests skipped (fast PR lane)::${msg}"
+          echo "> ${msg}" >> "$GITHUB_STEP_SUMMARY"
       # cargo-nextest, not `cargo test`, for the test binaries. Measured on a
       # green PR run: `cargo test --workspace` was 26 min, of which compile was
       # 5m45s and the remaining ~20 min was ~290 test binaries run ONE AFTER
@@ -3697,7 +3869,8 @@ jobs:
       # inspection in a debugger, which nobody does on a CI runner.
       # The fast PR lane (scripts/ci-pr-lane.mjs) stops after clippy and
       # machete: the test leg below is ~9 of this job's ~13 minutes.
-      - name: Install cargo-nextest
+      - &rust-nextest
+        name: Install cargo-nextest
         if: needs.changes.outputs.lane != 'fast'
         uses: taiki-e/install-action@f360235162158ca4526b07999d99c38ade05a414 # cargo-nextest (snapshot pinned 2026-10)
       - name: Rust tests
@@ -3712,18 +3885,26 @@ jobs:
           CARGO_PROFILE_TEST_OPT_LEVEL: "1"
           CARGO_PROFILE_DEV_DEBUG: line-tables-only
           CARGO_PROFILE_TEST_DEBUG: line-tables-only
+        # `rust-tests-files` runs the other half: every integration test file whose
+        # name does not start with a to h. The two patterns are each other's
+        # complement, so a new file always lands in exactly one job. Both halves
+        # select `--workspace`, so features and shared builds are those of one
+        # undivided run. `cargo test` also links the examples without running
+        # their tests; `--examples` plus the filter keeps that.
         # The report lives under the target dir, which the self-hosted lane
         # keeps across jobs and a cache can restore. Delete it first: nextest
         # writes none when the build fails, and an old one must not be uploaded.
         run: |
           rm -f "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
-          cargo nextest run --workspace --profile ci
-      - name: Collect the nextest JUnit report
+          cargo nextest run --workspace --lib --bins --examples --test '[a-h]*' --profile ci -E 'not kind(example)'
+      - &rust-junit
+        name: Collect the nextest JUnit report
         if: ${{ !cancelled() && steps.rust_tests.outcome != 'skipped' }}
         run: |
           report="${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
           if [ -f "$report" ]; then cp "$report" mergify-junit.xml; fi
-      - name: Mergify CI Upload
+      - &rust-junit-upload
+        name: Mergify CI Upload
         if: (success() || failure()) && env.HAS_MERGIFY_TOKEN == 'true' && hashFiles('mergify-junit.xml') != ''
         continue-on-error: true
         uses: ./.github/actions/mergify-upload
@@ -3737,7 +3918,8 @@ jobs:
       # it once more on its own so the difference table -- every observed
       # native/browser difference, the row that accounts for it and the
       # charter item that removes it -- lands in the job summary, pass or
-      # fail. Same profile env, so the test binary built above is reused.
+      # fail. Same profile env AND `--workspace --lib`, so the test binary built
+      # above is reused; `-p ifc-lite-wasm` selected other features and rebuilt it.
       - name: C4-0 native/browser parity report
         if: ${{ !cancelled() && steps.rust_tests.outcome != 'skipped' }}
         env:
@@ -3749,7 +3931,7 @@ jobs:
           IFC_LITE_C4_0_PARITY_REPORT: ${{ runner.temp }}/c4-0-parity.md
         run: |
           status=0
-          cargo nextest run -p ifc-lite-wasm --profile ci --no-capture \
+          cargo nextest run --workspace --lib --profile ci --no-capture \
             -E 'test(=api::gpu_meshes::batch::parity::c4_0_native_browser_parity)' || status=$?
           if [ -f "$IFC_LITE_C4_0_PARITY_REPORT" ]; then
             cat "$IFC_LITE_C4_0_PARITY_REPORT" >> "$GITHUB_STEP_SUMMARY"
@@ -3770,7 +3952,8 @@ jobs:
           CARGO_PROFILE_TEST_DEBUG: line-tables-only
         run: cargo test --workspace --doc
 
-      - name: Mark warm target dir finished
+      - &rust-warm-done
+        name: Mark warm target dir finished
         if: always() && env.CARGO_TARGET_DIR != ''
         run: rm -f "${CARGO_TARGET_DIR}/.unfinished"
 
@@ -3778,6 +3961,50 @@ jobs:
       # csg_capture, the all-features clippy) run in `rust-full` below -- OFF the PR lane,
       # ON push to main and in the merge queue, where the aggregate judges
       # them. See that job for why each exists.
+
+  # The other half of `Rust tests`, on its own runner: linking some 500 test
+  # files is most of that job's time. The test step in `rust-tests` explains the
+  # split; scripts/ci-rust-split.test.mjs pins that every test runs in exactly one half.
+  rust-tests-files:
+    name: Rust tests (integration files)
+    needs: changes
+    if: (needs.changes.outputs.rust == 'true') && needs.changes.outputs.replay != 'true' && needs.changes.outputs.lane != 'fast'
+    runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_RUST == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite-rust"]') || (((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest') }}
+    timeout-minutes: 45
+    env:
+      HAS_MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN != '' }}
+    steps:
+      - *rust-checkout
+      - *rust-reclaim
+      - *rust-warm-dir
+      - *rust-setup
+      - *rust-lld
+      - name: Cargo cache
+        if: env.CARGO_TARGET_DIR == ''
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # Read only: `rust-tests` saves it and builds every dependency this job needs.
+          prefix-key: ci-rust-o1-lt
+          shared-key: main
+          save-if: false
+      - *rust-fixtures-cache
+      - *rust-fixtures-fetch
+      - *rust-fixtures-verify
+      - *rust-nextest
+      - name: Rust tests
+        id: rust_tests
+        env:
+          IFC_LITE_REQUIRE_FIXTURES: "1"
+          CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+          CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+          CARGO_PROFILE_TEST_DEBUG: line-tables-only
+        run: |
+          rm -f "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+          cargo nextest run --workspace --test '[!a-h]*' --profile ci
+      - *rust-junit
+      - *rust-junit-upload
+      - *rust-warm-done
 
   # #7955: run the independent retained browser, CLI and Rust checks in
   # parallel. The CLI build and report share one workspace; the browser test
@@ -5057,7 +5284,7 @@ jobs:
 
   test:
     name: Build + WASM + Rust + Node
-    needs: [changes, build, build-checks, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter, native-adapter-reuse, native-adapter-verdict]
+    needs: [changes, build, build-checks, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-tests-files, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter, native-adapter-reuse, native-adapter-verdict]
     # Preserve failed/skipped dependency judgement, but retire cancelled workflows (#7247).
     # `changes` is skipped ONLY on a queue push with QUEUE_REF_CI off (its `if:`);
     # then nothing ran, and this gate is skipped rather than reporting `success`.
@@ -5176,6 +5403,7 @@ jobs:
             [viewer-tests]="${{ needs.viewer-tests.result }}"
             [viewer-e2e]="${{ needs.viewer-e2e.result }}"
             [rust-tests]="${{ needs.rust-tests.result }}"
+            [rust-tests-files]="${{ needs.rust-tests-files.result }}"
             [rust-retained]="${{ needs.rust-retained.result }}"
             [rust-full]="${{ needs.rust-full.result }}"
             [rust-semver]="${{ needs.rust-semver.result }}"
@@ -5227,6 +5455,19 @@ jobs:
               echo "::error title=native-adapter reuse::the native adapter was skipped on a batch that triggers it, and no reused run is named (reuse=${na_reuse:-unset}, reused_run=${reused_run:-unset})"
               fail=1
             fi
+          fi
+          # RUST TESTS IN TWO JOBS. `skipped` passes above, so a half that is
+          # skipped although its tests are due must fail here. The conditions are
+          # the two jobs' own `if:` lines; the fast PR lane runs only the first.
+          if [[ "${{ needs.changes.outputs.rust }}" == true && "${{ needs.changes.outputs.replay }}" != true ]]; then
+            due=(rust-tests rust-tests-files)
+            if [[ "${{ needs.changes.outputs.lane }}" == fast ]]; then due=(rust-tests); fi
+            for j in "${due[@]}"; do
+              if [[ "${results[$j]}" != success ]]; then
+                echo "::error title=Rust tests::$j is ${results[$j]:-missing}, but this run needs its tests"
+                fail=1
+              fi
+            done
           fi
           exit $fail
 

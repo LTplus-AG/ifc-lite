@@ -1,5 +1,14 @@
 # @ifc-lite/ifcx
 
+## 6.2.1
+
+### Patch Changes
+
+- [#15438](https://github.com/LTplus-AG/ifc-lite/pull/15438) [`e3b2404`](https://github.com/LTplus-AG/ifc-lite/commit/e3b2404639d113f366da3576e90c21ace5626cbf) Thanks [@louistrue](https://github.com/louistrue)! - Skip unchanged occurrence-spelled `bsi::ifc::class` updates on IFCX type nodes (e.g. `hello-wall.ifcx` `IfcWindow` typed as `IfcWindowType`) when no local type override exists, and guard `@ifc-lite/ifcx` class-code reads against non-string `bsi::ifc::class.code` values so malformed room snapshots never crash reconstruction with `toUpperCase is not a function`.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`b6d413a`](https://github.com/LTplus-AG/ifc-lite/commit/b6d413ac6a7c4222abfb74ca6b1f5813276a0f39), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/mutations@6.1.0
+
 ## 6.2.0
 
 ### Minor Changes

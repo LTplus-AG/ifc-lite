@@ -19,7 +19,6 @@ import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { hydrateMutationRuntimeBridge, isMutationRuntimeBridgeLoaded, onMutationRuntimeBridgeHydrated } from '@/store/slices/mutationRuntimeBridge.entry';
-import { hydrateSnapSolve } from '@/lib/commands/modeling/snap-solve.entry';
 import { forgetGoneElements } from './mutation-room-gone.js';
 
 type MutationModule = typeof import('./mutationSlice.js');
@@ -106,7 +105,6 @@ export function ensureMutationAuthoringRuntime(): Promise<void> {
     import('@/sdk/adapters/mutation-view'),
     import('@/lib/commands/modeling/transaction'),
     hydrateMutationRuntimeBridge(),
-    hydrateSnapSolve(),
   ]).then(
     ([mod, viewMod]) => { loadedModule = mod; loadedViewModule = viewMod; hydratePendingBindings(mod); },
     (error: unknown) => { loadingPromise = null; throw error; },

@@ -65,6 +65,7 @@ export function collabAttemptApis(collab: CollabModule): CollabAttemptApis {
       createEntity: (doc, path, options) => {
         collab.createEntity(doc, path, options);
       },
+      getEntityPlacement: collab.getEntityPlacement,
       XFORMOP_KEY: collab.USD_XFORMOP,
       placementFromXformOp: (value) => {
         const xform = value as { transform?: number[][] } | undefined;
@@ -110,6 +111,8 @@ function runCleanup(cleanup: () => void): void {
 
 /** Cumulative room placement applied to a model's own IFC file (model axes, Y-up). */
 export interface FilePlacement {
+  /** Last accepted target when a yaw-only edit skipped a subthreshold translation. */
+  reference?: [number, number, number];
   move: [number, number, number];
   yaw: number;
 }

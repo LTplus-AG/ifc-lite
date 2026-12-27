@@ -43,23 +43,23 @@ function ownAxes(store: IfcDataStore, view: MutablePropertyView, entityId: numbe
 }
 
 /** As `placementIntoFile`, for any store and the edits on it. */
-function writePlacement(
+export function writePlacement(
   store: IfcDataStore, view: MutablePropertyView, editor: StoreEditor, entityId: number, move: Readonly<Vec3>, yaw: number,
   exportingSource = false,
   stayedFollowers?: Set<number>,
 ): number[] | null {
-  const chain = resolvePlacementChain(store, view, editor, entityId);
-  if (!chain || editor.getEntityType(chain.axisPlacementId)?.toUpperCase() !== 'IFCAXIS2PLACEMENT3D') return null;
-  const splitShared = !view.getNewEntity(chain.localPlacementId) && isSharedSourcePlacement(store, chain.localPlacementId);
-  const axes = ownAxes(store, view, entityId), up = axes[2][1];
-  // The file turns an element about its parent's vertical axis, the room about the model's.
-  if (yaw !== 0 && Math.abs(Math.abs(up) - 1) > 1e-9) return null;
-  // The axes are orthonormal: projecting on them turns the move back.
-  const along = axes.map(([x, y, z]) => x * move[0] + y * move[1] + z * move[2]) as Vec3;
-  const native = pointToNative(store, along), next = chain.coordinates.map((value, i) => value + native[i]) as Vec3;
-  if (!next.every(Number.isFinite)) return null;
-  const hasMove = move.some((value) => value !== 0);
   try {
+    const chain = resolvePlacementChain(store, view, editor, entityId);
+    if (!chain || editor.getEntityType(chain.axisPlacementId)?.toUpperCase() !== 'IFCAXIS2PLACEMENT3D') return null;
+    const splitShared = !view.getNewEntity(chain.localPlacementId) && isSharedSourcePlacement(store, chain.localPlacementId);
+    const axes = ownAxes(store, view, entityId), up = axes[2][1];
+    // The file turns an element about its parent's vertical axis, the room about the model's.
+    if (yaw !== 0 && Math.abs(Math.abs(up) - 1) > 1e-9) return null;
+    // The axes are orthonormal: projecting on them turns the move back.
+    const along = axes.map(([x, y, z]) => x * move[0] + y * move[1] + z * move[2]) as Vec3;
+    const native = pointToNative(store, along), next = chain.coordinates.map((value, i) => value + native[i]) as Vec3;
+    if (!next.every(Number.isFinite)) return null;
+    const hasMove = move.some((value) => value !== 0);
     const committed = editor.runAtomic((draft) => {
       const edits = draft.getMutationView(), written: number[] = [];
       if (exportingSource || splitShared) {

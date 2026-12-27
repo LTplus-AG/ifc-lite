@@ -2,45 +2,60 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import { roomSymbolicSource } from './room-symbolic-source';
-import { portableChildren } from './source-placement-ownership';
+import { createModelMutationView } from '@/utils/model-mutation-view';
+import { writePlacement } from './placement-into-file';
+import type { Vec3 } from './placement-point';
 
 const sourceIds = new WeakMap<ReadonlyMap<number, number>, ReadonlyMap<number, number>>();
 
-/** Use the room's portable placement chain and map its products back to live ids. */
-function roomPlacementProducts(
-  store: IfcDataStore,
-  view: MutablePropertyView | null,
-  id: number,
-  walk: (graph: ReturnType<typeof placementGraph>, id: number) => Iterable<number>,
-): Iterable<number> {
-  const source = roomSymbolicSource(store);
-  if (!source) return walk(placementGraph(store, view), id);
-  let toSource = sourceIds.get(source.ownerIds);
+function originalId(ids: ReadonlyMap<number, number>, id: number): number | undefined {
+  let toSource = sourceIds.get(ids);
   if (!toSource) {
-    toSource = new Map([...source.ownerIds].map(([sourceId, roomId]) => [roomId, sourceId]));
-    sourceIds.set(source.ownerIds, toSource);
+    toSource = new Map([...ids].map(([sourceId, roomId]) => [roomId, sourceId]));
+    sourceIds.set(ids, toSource);
   }
-  const sourceId = toSource.get(id);
-  if (sourceId === undefined) return [];
-  const found: number[] = [];
-  for (const product of walk(placementGraph(source.dataStore, null), sourceId)) {
+  return toSource.get(id);
+}
+
+/** The owner already wrote into its live graph. A guest tries the same write on
+ * a detached view of the baked baseline, so both the change and any ownership
+ * split participate in admission. Null means a display-only edit. */
+export function guestChildren(
+  store: IfcDataStore, view: MutablePropertyView | null, id: number, from: Vec3, move: Vec3, writerYaw: number,
+): ReadonlySet<number> | null {
+  const source = roomSymbolicSource(store);
+  const file = source?.dataStore ?? store;
+  const root = source ? originalId(source.ownerIds, id) : id;
+  if (root === undefined || !move.every(Number.isFinite) || !Number.isFinite(writerYaw)) return null;
+  const draft = !source && view ? view.snapshotForInspection() : createModelMutationView(file, 'portable-placement');
+  const editor = new StoreEditor(file, draft);
+  // Reconstruct the accepted position before converting the actual delta to
+  // native units. Two representable endpoints can have an unwritable delta.
+  if (from.some(value => value !== 0) && !writePlacement(file, draft, editor, root, from, 0)) return null;
+  if (!writePlacement(file, draft, editor, root, move, writerYaw)) return null;
+  const children = placementGraph(file, draft).dependents([root]);
+  if (!source) return children;
+  const found = new Set<number>();
+  for (const product of children) {
     const roomId = source.ownerIds.get(product);
-    if (roomId !== undefined && !view?.isDeleted(roomId)) found.push(roomId);
+    if (roomId !== undefined && !view?.isDeleted(roomId)) found.add(roomId);
   }
   return found;
 }
 
-export function roomPlacementDependents(store: IfcDataStore, view: MutablePropertyView | null, id: number): Iterable<number> {
-  const source = roomSymbolicSource(store);
-  return roomPlacementProducts(store, view, id, (graph, root) => (source ? portableChildren(source.dataStore, root) : null) ?? graph.dependents([root]));
-}
-
 export function roomPlacementCarriers(store: IfcDataStore, view: MutablePropertyView | null, id: number): Iterable<number> {
   const source = roomSymbolicSource(store);
-  return roomPlacementProducts(store, view, id, (graph, child) => [...graph.carriers(child)]
-    .filter((carrier) => !source || (portableChildren(source.dataStore, carrier)?.has(child) ?? true)));
+  if (!source) return placementGraph(store, view).carriers(id);
+  const child = originalId(source.ownerIds, id);
+  if (child === undefined) return [];
+  const found: number[] = [];
+  for (const carrier of placementGraph(source.dataStore, null).carriers(child)) {
+    const roomId = source.ownerIds.get(carrier);
+    if (roomId !== undefined && !view?.isDeleted(roomId)) found.push(roomId);
+  }
+  return found;
 }

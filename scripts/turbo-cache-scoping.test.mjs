@@ -176,7 +176,10 @@ test('Cargo and sccache variables pass through globally without changing task ha
 
 test('test-cache cachePlan stays compatible with scoped build tasks', () => {
   const ua = `pnpm/10.8.1 npm/? node/${process.version} ${process.platform} ${process.arch}`;
-  const plan = cachePlan(ROOT, [], { npm_config_user_agent: ua, PATH: process.env.PATH ?? '' }, process);
+  // Model a plain pnpm invocation independently of flags inherited from node --test.
+  const { version, versions, platform, arch, execPath } = process;
+  const runtime = { version, versions, platform, arch, execPath, execArgv: [] };
+  const plan = cachePlan(ROOT, [], { npm_config_user_agent: ua, PATH: process.env.PATH ?? '' }, runtime);
   assert.equal(plan.eligible, true);
   for (const suite of CACHE_SUITES) {
     assert.equal(plan.config.tasks[`@ifc-lite/${suite}#test`]?.cache, true);

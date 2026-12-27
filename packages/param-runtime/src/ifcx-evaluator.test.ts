@@ -333,8 +333,11 @@ test('ifcx-param#34 the time of a file counts over its occurrences and leaves th
     const second = { ...FILE };
     assert.deepEqual(await evaluator.evaluate(other(1, second)), done);
     const hanging = evaluator.evaluate(other(9, second));
-    assert.deepEqual(await hanging, stopped);
+    const queued = evaluator.evaluate(other(3, second));
+    assert.deepEqual(await Promise.all([hanging, queued]), [stopped, stopped]);
     assert.equal(workers[0].terminated, true);
+    assert.deepEqual(await evaluator.evaluate(other(2, second)), stopped);
+    assert.equal(starts, 1, 'an exhausted file cannot start a replacement worker');
     assert.deepEqual(await evaluator.evaluate({ ...other(1, { ...FILE }), definitionDigest: 'sha256-9' }), done);
     assert.equal(starts, 2);
   } finally {

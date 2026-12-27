@@ -38,14 +38,29 @@ export class EvaluatorTimeoutError extends Error {
   }
 }
 
-/** One parse of a file, as every worker that gets its requests knows it. */
-export interface FileSession {
-  id: number;
-  source: EvaluationFile;
-  spentMs: number;
-}
-
 const positive = (ms: number) => ms > 0 ? ms : Infinity;
+
+/** One parse of a file. Its deadline survives worker replacement. */
+export class FileSession {
+  private readonly timeoutMs: number;
+  spentMs = 0;
+
+  constructor(readonly id: number, readonly source: EvaluationFile, timeoutMs = 120_000) {
+    this.timeoutMs = positive(timeoutMs);
+  }
+
+  remainingMs(): number {
+    const left = this.timeoutMs - this.spentMs;
+    if (left <= 0) throw this.stop();
+    return left;
+  }
+
+  stop(): EvaluatorTimeoutError {
+    // A timer can fire before Date.now() reflects the full elapsed interval.
+    this.spentMs = this.timeoutMs;
+    return new EvaluatorTimeoutError(`The evaluation of this file stopped after ${this.timeoutMs} ms`, true);
+  }
+}
 
 function outbound(data: unknown): EvaluatorWorkerOutbound | undefined {
   return data !== null && typeof data === 'object' ? data as EvaluatorWorkerOutbound : undefined;
@@ -77,7 +92,6 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
   });
 
   const requestTimeoutMs = positive(options.requestTimeoutMs ?? 30_000);
-  const fileTimeoutMs = positive(options.fileTimeoutMs ?? 120_000);
   // The files this worker was asked about, and whether it has answered with a result and so holds the file.
   const opened = new Map<number, boolean>();
   let started = false;
@@ -106,13 +120,12 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
     },
     evaluate(input: WorkerInput, file: FileSession): Promise<WorkerResult> {
       const run = async () => {
+        // A preceding request in this queue may have exhausted the file.
+        const left = file.remainingMs();
         if (!rpc.alive) {
           const state = started ? 'stopped before this request ran' : 'failed to start';
           throw new EvaluatorUnavailableError(`IFCX evaluator worker ${state}: ${rpc.deadReason?.message}`);
         }
-        const left = fileTimeoutMs - file.spentMs;
-        const stopped = () => new EvaluatorTimeoutError(`The evaluation of this file stopped after ${fileTimeoutMs} ms`, true);
-        if (left <= 0) throw stopped();
         // Sent again after an error reply. A worker that holds the file ignores it.
         const open = opened.get(file.id) ? undefined : file.source;
         if (open) opened.set(file.id, false);
@@ -123,7 +136,7 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
             id => ({ type: 'evaluate', id, file: file.id, open, input } satisfies EvaluatorWorkerInbound),
             {
               timeoutMs: Math.min(requestTimeoutMs, left),
-              timeoutError: () => left < requestTimeoutMs ? stopped()
+              timeoutError: () => left <= requestTimeoutMs ? file.stop()
                 : new EvaluatorTimeoutError(`The evaluation did not finish within ${requestTimeoutMs} ms`),
             },
           );
@@ -131,7 +144,7 @@ export function createEvaluatorClient(options: EvaluatorClientOptions) {
           return result;
         } finally {
           inFlight = undefined;
-          file.spentMs += Date.now() - start;
+          file.spentMs += Math.max(0, Date.now() - start);
         }
       };
       const result = queue.then(run, run);

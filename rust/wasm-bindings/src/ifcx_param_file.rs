@@ -193,6 +193,9 @@ impl IfcxParamFile {
         nodes_json: &str,
         profile: &[String],
     ) -> Result<(Evaluation, Bake), Diagnostic> {
+        if let Some(stop) = self.run.stopped() {
+            return Err(Diagnostic::new("pending", stop.to_string()).pending("#".into()));
+        }
         let definition = self.definition(definition_digest)?;
         let nodes = nodes(nodes_json).ok_or_else(|| {
             Diagnostic::new(

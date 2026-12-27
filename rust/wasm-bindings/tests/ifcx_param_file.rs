@@ -163,6 +163,16 @@ fn a_per_file_limit_leaves_the_rest_pending() {
         let message = error["message"].as_str().unwrap();
         assert!(message.contains("instances evaluated"), "{error}");
     }
+    // Once stopped, neither a missing definition nor malformed nodes should replace the stop reason.
+    let digest = sample.stamp(BASIN)["dependencies"]["definition"].clone();
+    for key in ["missing", digest.as_str().unwrap()] {
+        let Err(error) = file.evaluate_node(key, BASIN, "invalid", &[]) else {
+            panic!("a stopped file evaluated another occurrence");
+        };
+        let error = serde_json::to_value(error).unwrap();
+        assert_eq!(error["status"], "pending", "{error}");
+        assert!(error["message"].as_str().unwrap().contains("instances evaluated"));
+    }
 }
 
 /// An evaluation past its memory is pending, and the next one has the same room again.

@@ -4,7 +4,7 @@
 
 import type { EvaluationFile, Evaluator } from '@ifc-lite/ifcx';
 import {
-  createEvaluatorClient, EvaluatorTimeoutError, EvaluatorUnavailableError, type EvaluatorClientOptions, type FileSession,
+  createEvaluatorClient, EvaluatorTimeoutError, EvaluatorUnavailableError, FileSession, type EvaluatorClientOptions,
 } from './evaluator/evaluator-client.js';
 import type { WorkerInput, WorkerResult } from './evaluator/evaluator-protocol.js';
 
@@ -25,7 +25,7 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Requi
   let nextFile = 1;
   function sessionOf(source: EvaluationFile): FileSession {
     let session = sessions.get(source);
-    if (!session) sessions.set(source, session = { id: nextFile++, source, spentMs: 0 });
+    if (!session) sessions.set(source, session = new FileSession(nextFile++, source, options.fileTimeoutMs));
     return session;
   }
 
@@ -34,6 +34,10 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Requi
   async function attempt(input: WorkerInput, file: FileSession, retry: boolean): Promise<WorkerResult> {
     // Also checked on retry, so a request queued at dispose() starts no new worker.
     if (disposed) throw new Error('IFCX evaluator is disposed');
+    file.remainingMs();
+    const previous = killers.get(input.definitionDigest);
+    if (previous && cooling(previous.at)) throw previous.error;
+    killers.delete(input.definitionDigest);
     // A dead worker is replaced, except a failed start while it is cooling down.
     const diedAt = client?.diedAt;
     if (!client || (diedAt !== undefined && (client.started || !cooling(diedAt)))) {
@@ -70,9 +74,6 @@ export function createIfcxEvaluator(options: EvaluatorClientOptions = {}): Requi
     async evaluate({ file, definitionDigest, nodesJson, profile, occurrence }) {
       if (disposed) throw new Error('IFCX evaluator is disposed');
       try {
-        const killer = killers.get(definitionDigest);
-        if (killer && cooling(killer.at)) throw killer.error;
-        killers.delete(definitionDigest);
         return await attempt({ definitionDigest, path: occurrence.node.path, nodesJson, profile }, sessionOf(file), true);
       } catch (error) {
         if (error instanceof EvaluatorTimeoutError) return { status: 'pending', message: error.message };

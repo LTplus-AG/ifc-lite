@@ -17,6 +17,7 @@ import {
   __resetListParseWarningLatch,
 } from './property-table-value.js';
 
+import { largeIntegerDigits } from './large-integer.js';
 import { literalUnitId } from './literal-unit.js';
 
 export { comparePropertyValues, __resetListParseWarningLatch };
@@ -129,9 +130,16 @@ export class PropertyTableBuilder {
         case PropertyValueType.Enum:
           valueString[i] = this.strings.intern(row.value as string);
           break;
-        case PropertyValueType.Real:
+        case PropertyValueType.Real: {
+          // IfcNumericMeasure can carry exact integer digits. Keep the double
+          // as well for consumers that read the numeric column directly.
+          const digits = typeof row.value === 'string' && row.dataType?.toUpperCase() === 'IFCNUMERICMEASURE'
+            ? largeIntegerDigits(row.value)
+            : null;
+          if (digits !== null) valueString[i] = this.strings.intern(digits);
           valueReal[i] = row.value as number;
           break;
+        }
         case PropertyValueType.Integer:
           writeIntegerColumns({ valueInt, valueReal, valueString }, i, row.value, this.strings);
           break;

@@ -77,7 +77,7 @@ describe('stats.warningDetails (#14777)', () => {
     for (const { message } of stats.warningDetails ?? []) expect(stats.warnings).toContain(message);
 
     const ifc2x3 = await new MergedExporter(inputs.slice(0, 1)).exportAsync({ schema: 'IFC2X3' });
-    expect(ifc2x3.stats.warningDetails).toMatchObject([{ code: 'georefIfc2x3', editsLeftOut: true, model: 'North: wing' }]);
+    expect(ifc2x3.stats.warningDetails).toContainEqual(expect.objectContaining({ code: 'georefIfc2x3', editsLeftOut: true, model: 'North: wing' }));
   });
 
   it('a merge that converts models to one length unit says which model each advisory is about', async () => {

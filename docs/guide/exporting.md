@@ -804,7 +804,15 @@ entry has the line as `message`, a `code`, and the values in it as `params`, suc
 georeferencing edits were not written, for the reason in `code`. In a merged export,
 `model` is the name in front of the line. A line of several sentences has the first
 as `code` and `params`, and the others in `also`, each with its own `code` and `params`.
-So far only warnings about georeferencing and map units have an entry, and in a merged
+
+Most lines about a schema conversion have an entry, such as `enumOmitted`, `valuesDropped`
+or `recordUndeclared`. So have the lines about records a merge combined, such as
+`mergeStoreysMoved` or `mergeShapesDiffer`, and about records left out of the file:
+`repeatedId`, `featureWithoutHost`, `relationshipWithheld` and `styleWithheld`. `count` is
+the number the line gives. A list such as `sites`, `ids` or `storeys` has no English words
+in it. Where the English line words the list differently, that text is in `listEn`.
+
+Warnings about georeferencing and map units have an entry too, and in a merged
 export the notes about the schema and the georeferencing of a model that was converted to
 the first model's length unit. The warnings that merged models have different units,
 whether a model was kept as its own project or a unit such as that of mass was not

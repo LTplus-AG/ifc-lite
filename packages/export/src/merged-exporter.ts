@@ -13,7 +13,7 @@
 import { changesInFile } from './rounded-records.js';
 import { asSourceBytes, parseSourceHeader, type IfcDataStore, type IfcSourceBytes } from '@ifc-lite/parser';
 import { buildMergedHeader, mergedEnums } from './merged-header.js';
-import { collectReferencedEntityIds, getVisibleEntityIds, hostedFeatureExcludedWarnings } from './reference-collector.js';
+import { collectReferencedEntityIds, getVisibleEntityIds } from './reference-collector.js';
 import { collectStyleEntities } from './style-closure.js';
 import { collectGeoreferencingEntities } from './georef-closure.js';
 import { MergedUpgradePruning } from './schema-converter-unrooted-upgrade.js';
@@ -33,7 +33,7 @@ import { UnitWarnings } from './merged-unit-verdict.js';
 import { MergedGuids } from './merged-content-guids.js';
 import { fileSchemaIdentifier, validateStepTargetSchema, yieldForPaint } from '@ifc-lite/data';
 import { parseStepAttributeToken } from './merged-spatial-unify.js';
-import { buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, renderMergedEntity } from './merged-entity-render.js';
+import { buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, noteExcludedFeatures, renderMergedEntity } from './merged-entity-render.js';
 import { applyContainerDrops, buildMergeSetup, claimModelParents, planMergedContainerDrops, planMergedModel, resolveModelMode } from './merged-model-plan.js';
 import type { MergeBlobExportResult, MergeExportOptions, MergeExportResult, MergeModelInput, MergeStoreAccess, ModelVisibility } from './merged-exporter-types.js';
 import { assertStepRecordsAvailable } from './step-tabular-refusal.js';
@@ -102,7 +102,7 @@ export class MergedExporter {
     let isFirstModel = true;
     const unitWarnings = new UnitWarnings();
     let normalizedModelCount = 0;
-    const normalizeWarnings = new Set<string>(repeatedIds), warningDetails: ExportWarningDetail[] = [];
+    const normalizeWarnings = new Set(repeatedIds.map(({ message }) => message)), warningDetails: ExportWarningDetail[] = [...repeatedIds];
     const [slotFill, ifc4Slots, enums] = [new Ifc2x3SlotFill(), new Ifc4SlotCheck(), mergedEnums(schema)];
 
     for (const [modelIndex, model] of models.entries()) {
@@ -113,7 +113,7 @@ export class MergedExporter {
 
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
-      for (const w of hostedFeatureExcludedWarnings(visibility?.excludedHostedFeatureIds, model.dataStore)) normalizeWarnings.add(`${mergeWarningLabel(model, models)}: ${w}`);
+      noteExcludedFeatures(visibility?.excludedHostedFeatureIds, model, mergeWarningLabel(model, models), normalizeWarnings, warningDetails);
       const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel) unitWarnings.note(mode);
       if (mode.normalized) {
@@ -164,7 +164,7 @@ export class MergedExporter {
       isFirstModel = false;
     }
 
-    const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
+    const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings, warningDetails);
     if (onProgress) onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: allEntityLines.length, entitiesTotal: allEntityLines.length });
     const content = assembleStepBytes(header, placeObjectsForSchema(schema, allEntityLines));
 
@@ -235,7 +235,8 @@ export class MergedExporter {
     let entitiesProcessed = 0;
     const unitWarnings = new UnitWarnings();
     let normalizedModelCount = 0;
-    const normalizeWarnings = new Set<string>([...baked.warnings, ...repeatedIds]);
+    const normalizeWarnings = new Set([...baked.warnings, ...repeatedIds.map(({ message }) => message)]);
+    baked.warningDetails.push(...repeatedIds);
     const YIELD_INTERVAL = 2000;
     const [slotFill, ifc4Slots, enums] = [new Ifc2x3SlotFill(), new Ifc4SlotCheck(), mergedEnums(schema)];
 
@@ -257,7 +258,7 @@ export class MergedExporter {
 
       const completeIndex = getCompleteEntityIndex(model.dataStore);
       const visibility = this.computeIncludedEntityIds(model, options, completeIndex, source);
-      for (const w of hostedFeatureExcludedWarnings(visibility?.excludedHostedFeatureIds, model.dataStore)) normalizeWarnings.add(`${mergeWarningLabel(model, models)}: ${w}`);
+      noteExcludedFeatures(visibility?.excludedHostedFeatureIds, model, mergeWarningLabel(model, models), normalizeWarnings, baked.warningDetails);
       const mode = resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel) unitWarnings.note(mode);
       if (mode.normalized) {
@@ -321,7 +322,7 @@ export class MergedExporter {
       isFirstModel = false;
     }
 
-    const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings);
+    const quantityWarnings = finishMergedEntityLines(allEntityLines, setup, slotFill, ifc4Slots, enums, upgradePruning, sharedShapes, guidToFinalId, normalizeWarnings, baked.warningDetails);
     const changedValues = models.flatMap(({ id }) => (baked.changedValues.get(id) ?? []).map((change) => ({ ...change, finalId: change.recordId + setup.modelOffsets.get(id)! })));
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
     await yieldForPaint();

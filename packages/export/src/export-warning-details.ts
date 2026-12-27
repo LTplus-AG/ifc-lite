@@ -10,6 +10,7 @@
  */
 
 const FACTORS_NOT_WRITTEN = 'The factors were not written.';
+const WITHHELD = 'was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted).';
 
 /** The English line of each warning, by its code. */
 const TEXT = {
@@ -35,6 +36,54 @@ const TEXT = {
   mapUnitsUnknownUnit: ({ id }: { id: number }) => mapUnitsKept(id, 'the applicable length unit is missing, ambiguous, or unsupported'),
   mapUnitsOtherOperation: ({ id }: { id: number }) => mapUnitsKept(id, 'a retained coordinate operation is not an IfcMapConversion'),
   mapUnitsInvalidOperation: ({ id }: { id: number }) => mapUnitsKept(id, 'a coordinate operation has invalid offsets or scale'),
+  // Conversion to another schema: values and records it left out or wrote as something else
+  requiredIfc2x3: ({ count }: Counted) => `${count} slot(s) keep $ where IFC2X3 requires a value and the schema offers no default that claims nothing (measures, labels, references, and enums with no NOTDEFINED member); the file is not valid IFC2X3 (#4714).`,
+  requiredOwnerHistory: ({ count }: Counted) => `${count} record(s) keep $ in OwnerHistory, which IFC2X3 requires, because the export writes no IfcOwnerHistory to point them at; the file is not valid IFC2X3 (#4686).`,
+  requiredUnfilled: ({ count, schema }: Counted & { schema: string }) => `${count} slot(s) keep $ where ${schema} requires a value and the source offers none (the converter does not invent measures, labels, identifiers, references, flags or enums); the file is not valid ${schema} (${schema === 'IFC4' ? '#5202' : '#11135'}).`,
+  faceSetsConverted: ({ count, brep, surface }: Counted & { brep: number; surface: number }) => `${count} tessellated face set(s) were written without IfcTriangulatedFaceSet or IfcPolygonalFaceSet, which IFC2X3 lacks: ${brep} as IfcFacetedBrep, ${surface} as IfcFaceBasedSurfaceModel (#12565).`,
+  faceSetsClosedUnset: ({ count }: Counted) => `${count} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`,
+  faceSetsOpened: ({ count }: Counted) => `${count} closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way, and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`,
+  faceSetsSplit: ({ count }: Counted) => `${count} closed face set(s) hold faces that share no point and were written as IfcFaceBasedSurfaceModel, one IfcConnectedFaceSet per body, not as a solid: an IfcClosedShell is one connected shell (#12565).`,
+  faceSetExtras: ({ listEn }: Listed & { extras: string }) => `${listEn} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`,
+  faceSetFaces: ({ count }: Counted) => `${count} face(s) whose loop has fewer than three distinct points, or repeats one, were left out of their face set: IfcPolyLoop needs three, each once (#12565).`,
+  faceSetHoles: ({ count }: Counted) => `${count} inner loop(s) with fewer than three distinct points, or repeating one, were left out of their faces, which are written without that hole: IfcPolyLoop needs three, each once (#12565).`,
+  enumLabelOccupied: (at: Sites) => enumValues(at, 'written as .USERDEFINED. but the label slot already held a value, so the member name was not kept'),
+  enumNotDefined: (at: Sites) => enumValues(at, 'written as .NOTDEFINED.'),
+  enumOmitted: (at: Sites) => enumValues(at, 'written as $ (the attribute is optional in the target)'),
+  enumKept: (at: Sites) => enumValues(at, 'KEPT as written, so the file is not valid against its header; the target schema offers no value for it'),
+  userDefinedNoLabel: ({ count, types }: Counted & { types: string }) => `${count} record(s) say .USERDEFINED. without the label their rule needs; none is invented: ${types} (#10780).`,
+  documentListings: ({ count }: Counted) => `${count} IfcDocumentReference listing(s) past a reference's first IfcDocumentInformation were dropped: IFC4 ReferencedDocument names one document (#10846).`,
+  documentNames: ({ count }: Counted) => `${count} IfcDocumentReference Name(s) were dropped (the source breaks IFC2X3 WR1 too): IFC4 WR1 gives a reference a Name only when it has no ReferencedDocument, whose Name stands (#10846).`,
+  documentLinks: ({ count }: Counted) => `${count} IfcDocumentReference(s) identified only by Name keep it and lose their IfcDocumentInformation link (the source breaks IFC2X3 WR1): IFC4 WR1 forbids Name beside ReferencedDocument, and IfcExternalReference.WR1 needs Location, Identification or Name (#10846).`,
+  crsAsPropertySets: ({ count, sets, project }: Counted & { sets: string; project: number }) => `${count} IfcProjectedCRS/IfcMapConversion record(s) are written as the ${sets.replace(', ', ' and ')} propert${sets.includes(', ') ? 'y sets' : 'y set'} of IfcProject #${project}: IFC2X3 has neither entity (#12564).`,
+  valuesDropped: (at: Sites) => valuesNotAccepted(at, 'were dropped'),
+  valuesRequired: (at: Sites) => valuesNotAccepted(at, 'left a slot the target requires as $, so the file is not valid against its header'),
+  datesWithoutTime: ({ count, sites }: Sites) => `${count} date value(s) kept the calendar date and dropped the time and any timezone: ${sites} (#10879).`,
+  timesFilled: ({ count, sites }: Sites) => `${count} time value(s) wrote an unset minute or second as 00, a precision the IFC2X3 source does not state: ${sites} (#11199).`,
+  legacyDatesKept: ({ count }: Counted) => `${count} legacy IFC2X3 date record(s) are still referenced by unconverted slots, so the file is not valid against its header (#10879).`,
+  legacyDatesOmitted: ({ count, records }: Counted & { records: string }) => `${count} legacy IFC2X3 date record(s) were omitted because no written record references them and the target schema does not declare their type: ${records} (#11199).`,
+  workDurationSeconds: () => 'Work-control duration conversion assumed seconds because the applicable project TIMEUNIT was unresolved or conflicting (#11192).',
+  workDurationOverflow: () => 'A work-control duration or total float overflowed during project TIMEUNIT conversion and was omitted (#11192).',
+  materialProperties: ({ count, listEn }: Listed & { ids: string }) => `${count} IfcMaterialProperties record(s) were not written: IFC2X3 IfcExtendedMaterialProperties.Material must name one IfcMaterial, and theirs does not: ${listEn} (#10763).`,
+  materialPropertiesIfc5: ({ count, ids }: Counted & { ids: string }) => `${count} IfcMaterialProperties record(s) were not written because IFC5 has no EXPRESS attribute registry: ${ids} (#11132).`,
+  spaceBoundaries: ({ count, ids }: Counted & { ids: string }) => `${count} IfcRelSpaceBoundary record(s) were not written: IFC4 and IFC4X3 require RelatedBuildingElement and the source names none: ${ids}.`,
+  curvesAsPolylines: ({ count }: Counted) => `${count} IfcIndexedPolyCurve(s) were written as IfcPolyline through the same points, which IFC2X3 lacks the indexed form of (#12611).`,
+  curveExtras: ({ flags, tags }: { flags: number; tags: number }) => `${flags} SelfIntersect flag(s) and ${tags} point-list TagList(s) were dropped: IfcPolyline and IfcCartesianPoint have no slot for them (#12611).`,
+  typedProperties: ({ count }: Counted) => `${count} typed property record(s) could not be preserved because the target reference is missing or the export has run out of STEP ids (#10797).`,
+  recordUndeclared: (at: OmittedRecord) => recordOmitted(at, `the ${at.schema} schema does not declare its type`),
+  recordLostReference: (at: OmittedRecord) => recordOmitted(at, `a required ${at.schema} attribute lost a reference`),
+  // Records the export leaves out or repeats, in any schema
+  repeatedId: ({ id }: { id: number }) => `Entity #${id} appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.`,
+  featureWithoutHost: ({ feature }: { feature: string }) => `${feature} was left out of the export because its host element is not in the export.`,
+  relationshipWithheld: ({ id, type }: { id: number; type: string }) => `Relationship #${id} (${type}) ${WITHHELD} Anything else that relationship associated is no longer associated in the output.`,
+  styleWithheld: ({ id, type }: { id: number; type: string }) => `Entity #${id} (${type}) ${WITHHELD}`,
+  // What a merge of models did with records that several of them have
+  mergeStoreysMoved: ({ count, listEn }: Listed & { storeys: string }) => `${count} storey(s) were merged into a storey of the first model at another height, and their elements are now listed there: ${listEn}.`,
+  mergeShapesDiffer: ({ count, listEn }: Listed & { guids: string }) => `${count} ${count === 1 ? 'product' : 'products'} shared by GlobalId differ in shape or placement between models; the first model's was kept and the other is not used (GlobalIds: ${listEn}).`,
+  mergeKeptApart: ({ count, guids }: Counted & { guids: string }) => `${count} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guids}`,
+  mergeContainersDiffer: ({ count, listEn }: Listed & { containers: string }) => `${count} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): ${listEn}`,
+  mergeRelationLeftOut: ({ id, count }: Counted & { id: number }) => `A later model's relationship (merged id #${id}) was not written: an earlier model already wrote one for the same merged entity, and it could not take the ${count} other object(s) the later one named, so those objects lost that relationship.`,
+  mergeRelationNotExtended: ({ id, count }: Counted & { id: number }) => `Could not add ${count} object(s) to relationship #${id}, which a later model's duplicate relationship was merged into; those objects lost that relationship.`,
   // A merged model that was converted to the length unit of the first one
   mergeUncoveredSchema: ({ model, schema }: { model: string; schema: string }) => `Model "${model}" (${schema}) was normalized using the IFC4 length-attribute schema; length values on ${schema}-specific entities (e.g. alignment / linear-referencing segment lengths and radii) may not have been rescaled. Verify infrastructure geometry.`,
   mergeGeorefKept: ({ model }: { model: string }) => `Model "${model}" carries georeferencing, whose offsets normalize leaves in the CRS unit (a CRS without one is written in metres). If the model was georeferenced in its own unit, review the merged georeference.`,
@@ -55,6 +104,30 @@ function idsInModel({ ids, model }: IdsInModel): string {
 
 function mapUnitsKept(id: number, reason: string): string {
   return `Cannot normalize IfcProjectedCRS #${id} map units to metres: ${reason}. Its map units and coordinate operations were preserved.`;
+}
+
+interface Counted { count: number }
+/** `listEn` is the list of the English line. Another value holds the same list without English words, for other languages. */
+interface Listed extends Counted { listEn: string }
+/** Attributes such as `IFCWALL.PredefinedType`. An arrow stands before the attribute of the source it comes from. */
+interface Sites extends Counted { sites: string }
+interface OmittedRecord { id: number; type: string; schema: string; issue: number }
+
+function enumValues({ count, sites }: Sites, outcome: string): string {
+  return `${count} enum value(s) the target schema does not define were ${outcome}: ${sites.replaceAll('(← ', '(source ')} (#5365).`;
+}
+
+function valuesNotAccepted({ count, sites }: Sites, outcome: string): string {
+  return `${count} value(s) of a type the target slot does not accept ${outcome}: ${sites} (#10847).`;
+}
+
+function recordOmitted({ id, type, issue }: OmittedRecord, reason: string): string {
+  return `#${id} (${type}) was omitted because ${reason} (#${issue}).`;
+}
+
+/** The first entries of a list and how many more there are, without words: `a, b, … (+3)`. */
+export function shortList(named: readonly string[], more: number, separator = ', '): string {
+  return [...named, ...(more > 0 ? [`… (+${more})`] : [])].join(separator);
 }
 
 export type ExportWarningCode = keyof typeof TEXT;
@@ -84,6 +157,13 @@ export function warningDetail<C extends ExportWarningCode>(code: C, ...args: Par
   const params = (args as readonly unknown[])[0] as ExportWarningDetail['params'];
   const text = TEXT[code] as (values: ExportWarningDetail['params']) => string;
   return { message: text(params), code, ...(params && { params }) };
+}
+
+/** The line of a warning, for a list of lines; which warning it is goes to `details`. */
+export function codedLine<C extends ExportWarningCode>(details: ExportWarningDetail[], code: C, ...args: ParamsOf<C>): string {
+  const detail = warningDetail(code, ...args);
+  details.push(detail);
+  return detail.message;
 }
 
 /** One line of several sentences: `first`, then `also`. */

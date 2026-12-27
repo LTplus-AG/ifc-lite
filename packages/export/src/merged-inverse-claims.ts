@@ -20,6 +20,7 @@ import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-c
 import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { stepRecordId } from './step-record-frame.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 /**
  * One relationship attribute whose entities carry a single-valued inverse:
@@ -370,9 +371,8 @@ export function applyRelMemberStrip(
  * one), and one folded into an owner that did not reach the output as a line
  * with a partner list.
  */
-export function applyInverseFolds(lines: string[], claims: InverseClaims): string[] {
-  const lost = [...claims.unfolded].map(([rel, count]) =>
-    `A later model's relationship (merged id #${rel}) was not written: an earlier model already wrote one for the same merged entity, and it could not take the ${count} other object(s) the later one named, so those objects lost that relationship.`);
+export function applyInverseFolds(lines: string[], claims: InverseClaims, details: ExportWarningDetail[] = []): string[] {
+  const lost = [...claims.unfolded].map(([rel, count]) => codedLine(details, 'mergeRelationLeftOut', { id: rel, count }));
   if (claims.folds.size === 0) return lost;
   const pending = new Map(claims.folds);
   const maxReferenceId = Number.MAX_SAFE_INTEGER;
@@ -390,6 +390,5 @@ export function applyInverseFolds(lines: string[], claims: InverseClaims): strin
     lines[i] = next;
     pending.delete(rel);
   }
-  return [...lost, ...[...pending].map(([rel, { ids }]) =>
-    `Could not add ${ids.length} object(s) to relationship #${rel}, which a later model's duplicate relationship was merged into; those objects lost that relationship.`)];
+  return [...lost, ...[...pending].map(([rel, { ids }]) => codedLine(details, 'mergeRelationNotExtended', { id: rel, count: ids.length }))];
 }

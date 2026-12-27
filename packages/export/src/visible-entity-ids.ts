@@ -17,6 +17,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { getProductTypes, isUnconditionalRootType } from './entity-type-sets.js';
 import { propagateOpeningVisibility } from './host-feature-visibility.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
 // ---------------------------------------------------------------------------
 // Visibility classification
@@ -129,7 +130,7 @@ export function hostedFeatureExcludedWarnings(
   dataStore: IfcDataStore,
   index?: EffectiveEntityIndex,
   mutationView?: MutablePropertyView | null,
-): string[] {
+): ExportWarningDetail[] {
   if (!excludedIds || excludedIds.size === 0) return [];
   return [...excludedIds].sort((a, b) => a - b).map((id) => {
     const rawType = dataStore.entities?.getTypeName?.(id) ?? '';
@@ -147,6 +148,6 @@ export function hostedFeatureExcludedWarnings(
     const positionals = mutationView?.getPositionalMutationsForEntity?.(id);
     if (positionals?.has(2)) rawName = stepNameText(positionals.get(2));
     const label = rawName ? ` '${rawName}'` : '';
-    return `${type} #${id}${label} was left out of the export because its host element is not in the export.`;
+    return warningDetail('featureWithoutHost', { feature: `${type} #${id}${label}` });
   });
 }

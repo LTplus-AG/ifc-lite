@@ -114,6 +114,17 @@ debug = "line-tables-only"
 panic = "unwind"
 
 
+# Trim dev/test debuginfo bloat (`[profile.test]` inherits `[profile.dev]`):
+# workspace crates keep `file:line` backtraces via `line-tables-only`, while
+# third-party dependencies drop DWARF entirely (`debug = 0`), shrinking
+# `target/debug`, link time, and CI Cargo caches with zero effect on release
+# or WASM profiles.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 [profile.dev.package.bnum]
 opt-level = 3
 [profile.dev.package.num-bigint]

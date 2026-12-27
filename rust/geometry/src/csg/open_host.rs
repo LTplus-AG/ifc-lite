@@ -7,7 +7,7 @@
 use super::ClippingProcessor;
 use crate::diagnostics::BoolOp;
 use crate::kernel::mesh_bridge::subtract_from_capped;
-use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey};
+use crate::mesh_check::{Degenerate, EdgeLedger, VertexKey, CLOSURE_PITCH};
 use crate::Mesh;
 
 impl ClippingProcessor {
@@ -49,7 +49,8 @@ fn is_less_open(mesh: &Mesh, other: &Mesh) -> bool {
 /// either.
 fn open_edges(mesh: &Mesh) -> (u64, u64) {
     let (mut length, mut edges) = (0u64, 0u64);
-    for (a, b, net) in EdgeLedger::build(mesh, VertexKey::GridDiv(1e-4), Degenerate::SkipTriangle).unbalanced() {
+    let ledger = EdgeLedger::build(mesh, VertexKey::GridDiv(CLOSURE_PITCH), Degenerate::SkipTriangle);
+    for (a, b, net) in ledger.unbalanced() {
         let [x, y, z] = [0, 1, 2].map(|k| b[k].abs_diff(a[k]) as f64);
         let net = net.unsigned_abs();
         length = length.saturating_add(((x * x + y * y + z * z).sqrt() as u64).saturating_mul(net));
@@ -59,66 +60,5 @@ fn open_edges(mesh: &Mesh) -> (u64, u64) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A box from the origin without its far side in x, and a box through it.
-    fn tube_and_cutter() -> (Mesh, Mesh) {
-        let solid = |lo: [f64; 3], hi: [f64; 3], open: bool| {
-            let mut mesh = Mesh::new();
-            for t in crate::kernel::arrangement::box_mesh(lo, hi) {
-                if open && t.iter().all(|p| p[0] == hi[0]) {
-                    continue;
-                }
-                for p in t {
-                    mesh.indices.push(mesh.positions.len() as u32 / 3);
-                    mesh.positions.extend(p.map(|c| c as f32));
-                    mesh.normals.extend([0.0, 0.0, 1.0]);
-                }
-            }
-            mesh
-        };
-        (solid([0.0; 3], [4.0, 0.25, 3.0], true), solid([1.0, -0.5, 1.0], [2.0, 0.5, 2.0], false))
-    }
-
-    #[test]
-    fn an_open_edge_that_is_only_split_is_not_shorter_14572() {
-        // One triangle, and the same one with a side split into 32 parts.
-        let step = 1.0e-4;
-        let at = |k: f64| [k * step, k * step, 0.0];
-        let top = [0.0, 320.0 * step, 0.0];
-        let mesh = |tris: &[[[f64; 3]; 3]]| {
-            let mut mesh = Mesh::new();
-            for p in tris.iter().flatten() {
-                mesh.indices.push(mesh.positions.len() as u32 / 3);
-                mesh.positions.extend(p.map(|c| c as f32));
-                mesh.normals.extend([0.0, 0.0, 1.0]);
-            }
-            mesh
-        };
-        let whole = mesh(&[[at(0.0), at(32.0), top]]);
-        let split = mesh(&(0..32).map(|k| [at(f64::from(k)), at(f64::from(k) + 1.0), top]).collect::<Vec<_>>());
-        assert_eq!((open_edges(&whole).1, open_edges(&split).1), (3, 34));
-        assert!(!is_less_open(&whole, &split) && !is_less_open(&split, &whole));
-        // One that really is shorter counts.
-        let long = mesh(&[[at(0.0), at(3200.0), top]]);
-        assert!(is_less_open(&whole, &long) && !is_less_open(&long, &whole));
-    }
-
-    #[test]
-    fn a_host_with_a_triangle_that_names_no_vertex_is_not_cut_again_14572() {
-        let (mut host, cutter) = tube_and_cutter();
-        let clipper = ClippingProcessor::new();
-        let cut = clipper.recut_open_host(None, &host, &[&cutter]);
-        if cfg!(feature = "csg_topology_gate") {
-            assert!(cut.is_none(), "this gate refuses every open result");
-        } else {
-            // Seen from its plane the missing side adds nothing, so this is the whole volume.
-            let volume = crate::mesh_check::signed_volume_about(&cut.expect("a cut"), &[4.0, 0.0, 0.0]);
-            assert!((volume - 2.75).abs() < 1e-3, "{volume}");
-        }
-        host.indices.extend([0, 1, u32::MAX]);
-        assert!(clipper.recut_open_host(None, &host, &[&cutter]).is_none());
-        assert_eq!(clipper.failure_count(), 0);
-    }
-}
+#[path = "open_host_tests.rs"]
+mod tests;

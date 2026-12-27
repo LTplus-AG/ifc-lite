@@ -56,6 +56,7 @@ mod volume;
 #[cfg(test)]
 pub(crate) mod closure_tests;
 
+pub(crate) use closure::CLOSURE_PITCH;
 pub use closure::{
     closed_enough_to_emit, directed_closed, directed_closed_exact, is_watertight, strictly_paired_at,
     undirected_defect_count, ClosureVerdict,

@@ -10,7 +10,7 @@ use super::ledger::{Degenerate, EdgeLedger, VertexKey};
 use crate::mesh::Mesh;
 
 /// [`CLOSURE_GRID`]'s pitch in metres.
-const CLOSURE_PITCH: f64 = 1.0e-4;
+pub(crate) const CLOSURE_PITCH: f64 = 1.0e-4;
 
 /// The 0.1 mm grid every directed closure verdict snaps to.
 const CLOSURE_GRID: VertexKey = VertexKey::GridDiv(CLOSURE_PITCH);

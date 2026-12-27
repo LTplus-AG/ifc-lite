@@ -82,10 +82,11 @@ function referenceCounter(): () => void {
   };
 }
 
-/** Read the raw STEP list so quoted numbers and typed payloads cannot become references (#15341). */
-export function typeOwnPropertySetIds(extractor: EntityExtractor, ref: EntityRef, count = referenceCounter()): number[] {
+/** Only mutation views budget own and related references together. Source reads
+ * scan the complete raw STEP list, excluding quoted numbers and typed payloads (#15341). */
+export function typeOwnPropertySetIds(extractor: EntityExtractor, ref: EntityRef, count?: () => void): number[] {
   return extractor.referencesInList(ref, 5).filter(target => {
-    count();
+    count?.();
     return target > 0;
   });
 }

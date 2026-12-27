@@ -19,6 +19,7 @@ import {
   createSourceSetReader,
   extractPropertiesOnDemand,
   extractTypeEntityOwnProperties,
+  extractTypePropertiesOnDemand,
   type IfcStoreData,
 } from './index.js';
 import { contiguousSourceBytes } from './source-bytes.js';
@@ -96,6 +97,30 @@ describe('#15360 Seam 2: viewless on-demand readers include IfcTypeObject HasPro
     expect(store.getProperties(40).map((s) => s.name)).toEqual(['Pset_WallTypeOwn']);
     expect(store.getProperties(10)).toEqual([]);
   });
+
+  it('reads the last HasPropertySets reference beyond the view limit on every source path (#15360)', async () => {
+    // Repetition keeps the fixture small. The distinct final set detects silent truncation.
+    const store = await parse(STEP_MIXED.replace('(#31)', `(${'#31,'.repeat(262_144)}#21)`));
+    const expected = ['Pset_WallTypeOwn', 'Pset_WallCommon', 'Pset_WallTypeRel'];
+    expect(extractTypeEntityOwnProperties(store, 40).map(set => set.name)).toEqual(expected);
+    expect(extractTypePropertiesOnDemand(store, 10)?.properties.map(set => set.name)).toEqual(expected);
+    expect(store.getProperties(40).map(set => set.name)).toEqual(expected);
+    expect(extractPropertiesOnDemand(store, 40).map(set => set.name)).toEqual(expected);
+    const named = createNamedSetReader(store)?.propertySets?.(40, 'Pset_WallCommon');
+    expect(named?.map(set => set.properties[0]?.value)).toEqual(['EI60']);
+    const source = createSourceSetReader(store, 'propertySets')?.(40, 'Pset_WallCommon');
+    expect(source?.map(set => set.properties[0]?.value)).toEqual(['EI60']);
+  }, 30_000);
+
+  it('still counts own and related references together for mutation views (#15360)', async () => {
+    // #41 supplies one more related reference beyond the own list.
+    const read = async (own: number) => {
+      const store = await parse(STEP_MIXED.replace('(#31)', `(${'#31,'.repeat(own - 1)}#31)`));
+      return extractPropertiesOnDemand(store, 40, new MutablePropertyView(store.properties, 'm')).map(set => set.name);
+    };
+    await expect(read(262_143)).resolves.toEqual(['Pset_WallTypeOwn', 'Pset_WallTypeRel']);
+    await expect(read(262_144)).rejects.toThrow(new RangeError('Property definition references exceed the read limit'));
+  }, 30_000);
 
   it('reads IFC2X3 IfcDoorStyle own HasPropertySets without a view', async () => {
     const store = await parse(STEP_IFC2X3_DOOR_STYLE);

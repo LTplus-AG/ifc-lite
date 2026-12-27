@@ -386,4 +386,14 @@ impl Overlay {
             None => attrs.push((name.to_string(), value)),
         }
     }
+
+    /// Fail closed on unit-bearing quantities written into a deleted set until
+    /// #14673 implements quantity unit serialization (avoids silent project-unit scaling).
+    pub(crate) fn reject_deleted_qset_unit(&self, e: u32, set: &str, name: &str, unit: Option<&str>) -> Result<(), String> {
+        let Some(unit) = unit.map(str::trim).filter(|u| !u.is_empty()) else { return Ok(()); };
+        if self.deleted_qsets.contains(&(e, set.to_string())) {
+            return Err(format!("entity #{e}: quantity {set}.{name} written into a deleted set with unit {unit:?} is not supported until #14673"));
+        }
+        Ok(())
+    }
 }

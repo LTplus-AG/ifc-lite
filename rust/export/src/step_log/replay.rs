@@ -36,10 +36,11 @@ impl Overlay {
     }
 
     /// `createQuantitySet`.
-    pub(crate) fn create_quantity_set(&mut self, e: u32, set: &str, members: &[Value]) {
+    pub(crate) fn create_quantity_set(&mut self, e: u32, set: &str, members: &[Value]) -> Result<(), String> {
         let mut quantities = Vec::new();
         for m in members {
             let name = m.get("name").map(json_to_js_string).unwrap_or_else(|| "undefined".to_string());
+            self.reject_deleted_qset_unit(e, set, &name, m.get("unit").and_then(Value::as_str))?;
             let value = m.get("value").map(js_to_number).unwrap_or(f64::NAN);
             let ty = m.get("quantityType").and_then(json_number).map_or(qty::COUNT, |n| n as u8);
             quantities.push(Quantity { name, ty, value });
@@ -49,6 +50,7 @@ impl Overlay {
             self.set_quant(e, set, &q.name, QuantMut { op: Op::Set, value: Some(q.value), quantity_type: Some(q.ty), names_unit: false });
         }
         self.touch(e, set, true);
+        Ok(())
     }
 
     /// `deleteQuantity` plus the replay's `ensureQuantityDeletion`: the DELETE
@@ -337,12 +339,12 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
             }
             MutationKind::CreateQuantity | MutationKind::UpdateQuantity => match (set, name, m.new_value.as_ref()) {
                 (Some(set), Some(name), Some(value)) => {
+                    o.reject_deleted_qset_unit(e, set, name, m.unit.as_deref()).map_err(Unsupported)?;
                     let ty = m.quantity_type.map_or(qty::COUNT, |t| t as u8);
-                    let quantity = Quantity { name: name.to_string(), ty, value: js_to_number(value) };
-                    o.set_quantity(base, e, set, quantity, m.unit.is_some());
+                    o.set_quantity(base, e, set, Quantity { name: name.to_string(), ty, value: js_to_number(value) }, m.unit.is_some());
                 }
                 (Some(set), _, Some(Value::Array(members))) if m.kind == MutationKind::CreateQuantity => {
-                    o.create_quantity_set(e, set, members);
+                    o.create_quantity_set(e, set, members).map_err(Unsupported)?;
                 }
                 _ => {}
             },

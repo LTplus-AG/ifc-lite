@@ -441,6 +441,57 @@ test('#14789 reopening after two-hop supersede stays silent when an offline peer
   }
 });
 
+for (const evictFirst of [true, false]) {
+  const history = evictFirst ? '534/91 wall-r9' : '693/54 wall-r3';
+  test(`#14789 ${history}: a trimmed correction retires only its acknowledged child`, () => {
+    const a = editor({ maxNotes: 2 }), b = editor({ maxNotes: 2 }), c = editor({ maxNotes: 2 });
+    const x = evictFirst ? '/m0/wall-r9' : '/m0/wall-r3';
+    const sibling = '/m0/sibling';
+    try {
+      a.move(LOWER, UPPER, [x, sibling]);
+      if (evictFirst) a.move(LOWER, TOP, ['/m0/other']);
+      b.receive(a);
+      b.move(UPPER, TOP, [x]);
+      // B's replacement and the sibling's original note are both gone
+      // before A sees the update. Only x was actually superseded.
+      b.move(LOWER, FOURTH, ['/m0/fill1', '/m0/fill2']);
+      a.receive(b);
+      assert.deepEqual(a.events, []);
+      c.move(LOWER, FOURTH, [x, sibling]);
+      a.receive(c);
+      assert.deepEqual(a.notices, [[sibling]]);
+    } finally {
+      a.dispose();
+      b.dispose();
+      c.dispose();
+    }
+  });
+}
+
+test('#14789 848/61: one overflow covers the pending set, but not subsequent edits', () => {
+  const a = editor({ maxNotes: 2 }), b = editor({ maxNotes: 2 }), c = editor({ maxNotes: 2 });
+  try {
+    a.move(LOWER, UPPER, ['/m0/first']);
+    b.receive(a);
+    a.move(LOWER, TOP, ['/m0/second']);
+    b.move(LOWER, TOP, ['/m0/b1', '/m0/b2', '/m0/b3']);
+    a.receive(b);
+    assert.deepEqual(a.events, [{ children: [], details: { more: true } }]);
+    c.move(LOWER, FOURTH, ['/m0/c1', '/m0/c2', '/m0/c3']);
+    a.receive(c);
+    assert.equal(a.events.length, 1, 'the earlier warning covered both outstanding moves');
+    a.move(LOWER, TOP, ['/m0/new']);
+    c.move(LOWER, UPPER, ['/m0/new', '/m0/c4', '/m0/c5']);
+    a.receive(c);
+    assert.equal(a.events.length, 2);
+    assert.equal(a.events[1].details?.more, true);
+  } finally {
+    a.dispose();
+    b.dispose();
+    c.dispose();
+  }
+});
+
 const oracleRuns = Math.max(1, Number(process.env.STOREY_NOTICE_RANDOM_RUNS ?? 250));
 const oracleOptions = oracleRuns > 250 ? { timeout: 360_000 } : {};
 test('#14789 random moves, syncs, offline phases, and reopens match full-history reference oracle', oracleOptions, t => {

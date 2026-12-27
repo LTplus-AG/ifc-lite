@@ -715,6 +715,38 @@ returns the STEP text as a string (defaults `schema` to the source model's own
 schema, so a round-trip preserves it; pass `schema` explicitly to convert.
 Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
+#### Include simplified geometry with other edits
+
+After `session.simplify(expressIds)`, call `session.getSimplifiedGeometry()` to take a
+read-only snapshot of the current replacements. It copies the positions,
+triangle indices and colors without running simplification again. Positions
+are in each element's local IFC coordinates and file units. The snapshot is
+empty before the first successful simplification. A later `reset()` affects
+only future snapshots.
+
+Use the same model and local express IDs as the session. Start with a fully
+indexed IFC4 or IFC4X3 store and your existing mutation view. For IFC2X3,
+convert to IFC4 and reparse before applying edits. The tessellated replacement
+requires IFC4 or later.
+
+```typescript
+import { applySimplifiedGeometry, type DemeshSession, StepExporter } from '@ifc-lite/export';
+import { StoreEditor } from '@ifc-lite/mutations';
+
+function exportWithSimplifications(session: DemeshSession) {
+  const editor = new StoreEditor(dataStore, mutationView);
+  const report = applySimplifiedGeometry(dataStore, editor, session.getSimplifiedGeometry());
+  const result = new StepExporter(dataStore, mutationView).export({
+    schema: dataStore.schemaVersion, applyMutations: true,
+  });
+  return { report, result };
+}
+```
+
+This adds the replacements to the view alongside pending edits. Apply them
+once per export view and inspect `report.skipped` and `report.warnings`.
+Resetting the session does not undo edits already applied to a view.
+
 #### Whole-number properties
 
 A property such as `IfcInteger` holds whole numbers only. When an edited value

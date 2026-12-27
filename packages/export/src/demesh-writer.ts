@@ -25,6 +25,7 @@
  * path).
  */
 
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, getAttributeNamesAcrossSchemas, type IfcDataStore } from '@ifc-lite/parser';
 import { pruneReplacedSubgraphs } from './demesh-prune.js';
 import { stepReal } from './step-serialization.js';
@@ -33,14 +34,16 @@ import { stepReal } from './step-serialization.js';
 type EditorValue = unknown;
 
 /**
- * The three editor primitives this writer needs — structurally satisfied by
- * `@ifc-lite/mutations` `StoreEditor` (kept duck-typed so `@ifc-lite/export`
- * does not grow a package dependency on `@ifc-lite/mutations`).
+ * The editor primitives this writer needs — structurally satisfied by
+ * `@ifc-lite/mutations` `StoreEditor`. Optional `getMutationView` lets prune
+ * preserve replaced geometry still referenced by pending overlay entities or
+ * attribute edits.
  */
 export interface DemeshEditorLike {
   addEntity(type: string, attributes: EditorValue[]): { expressId: number };
   setPositionalAttribute(expressId: number, index: number, value: EditorValue): void;
   removeEntity(expressId: number): boolean;
+  getMutationView?(): MutablePropertyView;
 }
 
 /** One element's simplified geometry, in its object-placement frame, file units. */
@@ -90,7 +93,7 @@ export interface DemeshApplyReport {
 export function applySimplifiedGeometry(
   store: IfcDataStore,
   editor: DemeshEditorLike,
-  elements: SimplifiedElementGeometry[],
+  elements: ReadonlyArray<Readonly<SimplifiedElementGeometry>>,
   options: ApplySimplifiedGeometryOptions = {},
 ): DemeshApplyReport {
   const report: DemeshApplyReport = {

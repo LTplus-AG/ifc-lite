@@ -10,8 +10,8 @@ import { normalizeIfcTypeName, resolveAttributeNamesForSchema } from './ifc-sche
 import { CompactEntityIndex } from './compact-entity-index.js';
 import { isStepEntityAccessor } from './entity-source.js';
 import { isNativeSourceBytes } from './source-bytes.js';
-import { createSchemaEntityNameSnapshot, type SchemaEntityNameSnapshot } from './schema-entity-name.js';
-import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
+import { createLiveSchemaEntityNameSnapshot, type SchemaEntityNameSnapshot } from './schema-entity-name.js';
+import { getSchemaRegistryForVersion, type SchemaRegistry, type SchemaVersionWithRegistry } from './generated/schema-registry-by-version.js';
 import { namedMetadataValue, positionalMetadataValue } from './metadata-edit-value.js';
 
 export interface MetadataReadView extends EffectiveEntityOverlay {
@@ -83,10 +83,22 @@ const records = new WeakMap<IfcDataStore, WeakMap<MetadataReadView, EffectiveMet
 /** Release the previous query's rows when the new revision reads other entities. */
 const MAX_SOURCE_REUSE_MISSES = 256;
 
-/** One schema-name snapshot per memo: the memo already pins its answers to one
- * overlay revision, so a registry key change is seen by the next revision. */
+const cachedSchemaNames = new Map<SchemaVersionWithRegistry, {
+  registry: SchemaRegistry;
+  snapshot: SchemaEntityNameSnapshot;
+}>();
+
+/** Share a live name resolver across revisions. It reads the current entity
+ * map even if a caller has replaced it since the last edit. */
 function schemaNames(schemaVersion: string | undefined): SchemaEntityNameSnapshot {
-  return createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(schemaVersion === 'IFC2X3' ? 'IFC2X3' : schemaVersion === 'IFC4X3' || schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4'));
+  const version: SchemaVersionWithRegistry =
+    schemaVersion === 'IFC2X3' ? 'IFC2X3' : schemaVersion === 'IFC4X3' || schemaVersion === 'IFC5' ? 'IFC4X3' : 'IFC4';
+  const registry = getSchemaRegistryForVersion(version);
+  const cached = cachedSchemaNames.get(version);
+  if (cached && cached.registry === registry) return cached.snapshot;
+  const snapshot = createLiveSchemaEntityNameSnapshot(registry);
+  cachedSchemaNames.set(version, { registry, snapshot });
+  return snapshot;
 }
 
 interface MetadataSourceScope {

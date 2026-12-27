@@ -360,6 +360,8 @@ pub fn intersection(a: &Mesh, b: &Mesh) -> Mesh {
 }
 
 #[cfg(test)]
+pub(crate) use tests::opening_policy_witness_7024;
+#[cfg(test)]
 #[path = "mesh_bridge_tests.rs"]
 mod tests;
 

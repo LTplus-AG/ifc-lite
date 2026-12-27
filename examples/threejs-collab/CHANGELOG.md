@@ -1,5 +1,12 @@
 # ifc-lite-collab-3d-demo
 
+## 1.0.17
+
+### Patch Changes
+
+- Updated dependencies [[`0c09874`](https://github.com/LTplus-AG/ifc-lite/commit/0c09874571556f5fa812c5c52255af7fb21aa75e), [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3)]:
+  - @ifc-lite/collab@0.14.0
+
 ## 1.0.16
 
 ### Patch Changes

@@ -100,6 +100,8 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
   return { georefMutations };
 }
 
+import { prepareUnlinkReplay } from './mutation-room-slots.js';
+
 /** One undo or redo: the top mutation, or the whole batch it belongs to. */
 export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction): void {
   if (transientMutationDenialReason()) return;
@@ -110,10 +112,13 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
     const stack = state[stackKeys(direction).source].get(modelId) ?? [];
     const before = store && view ? treeBefore(store, view, recordsOfTop(api, stack, state.mutationBatchTags)) : null;
     const sourceStoreys = session && store && before ? storeySourcesBeforeReplay(session.doc, store, before) : undefined;
-    const mirrorMoves = store && view && before
-      ? () => { mirrorTreeMoves(get(), modelId, store, view, before, { replay: direction, sourceStoreys }); }
+    const publish = session && store && view && state.mutationBatchTags.has(stack.at(-1)?.id ?? '')
+      ? prepareUnlinkReplay(state, modelId, store, view, topStep(api, stack, state.mutationBatchTags))
       : undefined;
-    replayHistoryBatch(get, set, api, modelId, direction, false, mirrorMoves);
+    const mirrorMoves = store && view && before
+      ? () => mirrorTreeMoves(get(), modelId, store, view, before, { replay: direction, sourceStoreys })
+      : undefined;
+    replayHistoryBatch(get, set, api, modelId, direction, false, mirrorMoves, publish && (() => publish(get())));
   };
   if (session) session.transact(replay);
   else replay();
@@ -222,7 +227,7 @@ function reportFailure(direction: Direction, error: unknown, whole: boolean): vo
  * redo that failed had moved: the caller reports, so it says nothing itself. False when it stopped before its end. */
 function replayHistoryBatch(
   get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction,
-  restoring = false, afterSteps?: () => void,
+  restoring = false, afterSteps?: () => () => void, afterComplete?: () => void,
 ): boolean {
   pruneInverseMutationTargets(api);
   const { source } = stackKeys(direction);
@@ -293,11 +298,18 @@ function replayHistoryBatch(
     }
     moved.push(mutation);
   }
-  if (!failed && afterSteps) {
+  if (!failed && (afterSteps || afterComplete)) {
     // Last, before the stack commits: a parent that comes back is in the room by now, and a failure here rolls back the
     // whole step (view, records and stack) together.
-    try { afterSteps(); }
-    catch (error) { rollback(moved.splice(0).reverse(), error); }
+    let undoMoves: (() => void) | undefined;
+    try {
+      undoMoves = afterSteps?.();
+      if (complete && !restoring) afterComplete?.();
+    } catch (error) {
+      try { undoMoves?.(); }
+      catch (restoreError) { console.error('could not take back tree moves', restoreError); }
+      rollback(moved.splice(0).reverse(), error);
+    }
   }
   if (failed && !rolledBackWhole && afterSteps && !restoring) {
     // A step that failed and could only be taken back in part still left changes in the view; mirror what stayed.

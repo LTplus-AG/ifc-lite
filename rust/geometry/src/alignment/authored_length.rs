@@ -12,6 +12,10 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 const MAX_LENGTH_DEPTH: u32 = 50;
 const MAX_LENGTH_NODES: usize = 10_000;
 
+/// Minimum straight segment length in file length units. Match the placement
+/// sampler so skipped segments do not extend the authored station range.
+const MIN_LINE_SEGMENT_LENGTH: f64 = 1e-12;
+
 /// Authored horizontal and 3D lengths for a sampled `AlignmentCurve`.
 /// Non-planar 3D curves populate only `arc_3d` so a tilted 3D arc never
 /// inflates the horizontal XY station domain.
@@ -160,7 +164,7 @@ fn authored_polyline_length(curve: &DecodedEntity, decoder: &mut EntityDecoder) 
         let pt = Point3::from(decoder.point3(pid).ok()?);
         if let Some(p) = prev {
             let len = (pt - p).norm();
-            if len >= 1e-12 {
+            if len >= MIN_LINE_SEGMENT_LENGTH {
                 total += len;
             }
         }
@@ -195,7 +199,7 @@ fn authored_indexed_polycurve_length(
             all_points
                 .windows(2)
                 .map(|w| (w[1] - w[0]).norm())
-                .filter(|&l| l >= 1e-12)
+                .filter(|&l| l >= MIN_LINE_SEGMENT_LENGTH)
                 .sum(),
         );
     };
@@ -222,7 +226,7 @@ fn authored_indexed_polycurve_length(
         } else {
             for w in idx.windows(2) {
                 let len = (all_points[w[1]] - all_points[w[0]]).norm();
-                if len >= 1e-12 {
+                if len >= MIN_LINE_SEGMENT_LENGTH {
                     total += len;
                 }
             }

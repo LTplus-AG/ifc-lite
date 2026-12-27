@@ -8,7 +8,7 @@
  */
 
 import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
-import type { Property, PropertyValue } from '@ifc-lite/data';
+import { roundedPropertyValue, type Property, type PropertyValue } from '@ifc-lite/data';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -61,8 +61,9 @@ export function lastSeededProperty(
 }
 
 /**
- * True when `current` matches either the rounded `original` (for rooms seeded
- * before #15100) or the exact `unroundedPropertyValue` digits (#15100+).
+ * Older rooms stored a rounded number (#15100). The source reader may now
+ * return exact digits (#15485). Compare text edits exactly, even when two
+ * different strings would round to the same number.
  */
 export function matchesSeededOriginal(
   store: IfcDataStore,
@@ -73,6 +74,9 @@ export function matchesSeededOriginal(
 ): boolean {
   if (!original) return false;
   if (propertyEqual(current, original)) return true;
+  if (typeof original.value === 'string' && typeof current.value === 'number' && Number.isInteger(current.value)) {
+    return propertyEqual(current, { ...original, value: roundedPropertyValue(original) });
+  }
   const exactValue = unroundedPropertyValue(store, null, sourceId, psetName, original);
   return exactValue !== original.value && propertyEqual(current, { ...original, value: exactValue });
 }
@@ -107,10 +111,19 @@ function hasMultipleSetsWithName(originalPsets: SourcePropertySets, psetName: st
   return false;
 }
 
-function ambiguousRename(sets: SourcePropertySets, { from, to }: NonNullable<Mutation['renamedPath']>, touched?: string[]): boolean {
-  return [from, to].some(({ psetName, propName }) => hasMultipleSetsWithName(sets, psetName)
+function renameConflict(
+  sets: SourcePropertySets, { from, to }: NonNullable<Mutation['renamedPath']>, touched?: string[],
+): string | undefined {
+  if ([from, to].some(({ psetName, propName }) => hasMultipleSetsWithName(sets, psetName)
     || (propName !== undefined && isAmbiguousPropertyTarget(sets, psetName, propName)))
-    || !!touched?.some(name => isAmbiguousPropertyTarget(sets, to.psetName, name));
+    || touched?.some(name => isAmbiguousPropertyTarget(sets, to.psetName, name))) {
+    return DUPLICATE_PROP_REASON;
+  }
+  // A room can free an ordinary name while a read-only set still occupies it in STEP.
+  if (sets.some(set => set.name === to.psetName && 'predefined' in set && set.predefined)) {
+    return 'the destination is a read-only predefined set';
+  }
+  return undefined;
 }
 
 function hasSourceProperty(originalPsets: SourcePropertySets, psetName: string, propName: string): boolean {
@@ -278,7 +291,7 @@ export function filterReplayedPropertyMutations(input: {
       const legacy = legacyProtectedNames.get(sourceId);
       const reason = legacy?.has(rename.from.psetName) || legacy?.has(rename.to.psetName)
         ? LEGACY_ROOM_REASON
-        : ambiguousRename(originalPsets, rename, created?.touched) ? DUPLICATE_PROP_REASON : undefined;
+        : renameConflict(originalPsets, rename, created?.touched);
       if (blocked.skipRename(sourceId, rename, reason, vacated.has(key), created?.written ?? [])) continue;
     } else if (blocked.skipEdit(sourceId, mutation)) {
       continue;

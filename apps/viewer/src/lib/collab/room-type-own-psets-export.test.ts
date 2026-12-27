@@ -525,6 +525,26 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
     }
   });
 
+  for (const snapshot of [false, true]) {
+    it(`keeps a predefined rename destination after ${snapshot ? 'snapshot' : 'local'} deletion of its namesake (#15360)`, async () => {
+      const { doc, blobs, slot } = await shareRoom();
+      if (snapshot) assert.ok(collab.deletePropertyValue(doc, `${slot.pathPrefix}/${DOOR_TYPE_GUID}`, 'Lining', 'FireRating'));
+      const saved = await exportStepFromRoom(doc, blobs, `rename-lining-${snapshot}`, (view, idOf) => {
+        const id = idOf(DOOR_TYPE_GUID);
+        if (!snapshot) view.deletePropertySet(id, 'Lining');
+        view.renameProperty([id], { psetName: 'Pset_DoorPartialNull' }, { psetName: 'Lining' });
+      });
+      const sets = saved.psetsForGuid(DOOR_TYPE_GUID);
+      assert.deepEqual(sets.filter(s => s.name === 'Lining').map(s => [s.globalId, s.predefined]),
+        [['0linin0000000000000000', true]]);
+      const source = sets.find(s => s.name === 'Pset_DoorPartialNull');
+      assert.equal(source?.globalId, '0psetd1000000000000000');
+      assert.equal(source?.properties.find(p => p.name === 'Present')?.value, 'x');
+      assert.equal(saved.omittedProperties.length, 1);
+      assert.match(saved.omittedProperties[0]!, /Pset_DoorPartialNull -> Lining .*predefined/);
+    });
+  }
+
   it('keeps a predefined namesake when an ordinary set is detached (#15360)', async () => {
     const { doc, blobs } = await shareRoom();
     const saved = await exportStepFromRoom(doc, blobs, 'detach-lining', (view, idOf) => {
@@ -547,6 +567,18 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
     const sets = saved.psetsForGuid(WALL_TYPE_GUID).filter(s => s.name === 'Pset_SharedName');
     assert.deepEqual(sets.flatMap(s => s.properties.filter(p => p.name === 'SameKey').map(p => p.value)), ['FromOwn', 'FromRel']);
     assert.ok(saved.omittedProperties.some(m => m.includes('Pset_SharedName.SameKey')));
+  });
+
+  it('keeps explicit integer edits even when the digits round to the same number as the source (#15360, #15485)', async () => {
+    const { doc, blobs, slot } = await shareRoom();
+    const path = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;
+    // The file contains 9007199254740993. Only old numeric snapshots lost the last digit.
+    for (const value of ['9007199254740992', 42]) {
+      collab.setPropertyValue(doc, path, 'Pset_WallTypeOwn', 'BigId', { type: 'IfcInteger', value });
+      const saved = await exportStepFromRoom(doc, blobs, `integer-edit-${value}`);
+      assert.equal(saved.hasPendingChanges, true);
+      assert.ok(saved.text.includes(`'BigId',$,IFCINTEGER(${value})`));
+    }
   });
 
   it('newly seeded room keeps unmodified own/predefined sets and deletes an own type set removed by a guest', async () => {

@@ -811,6 +811,33 @@ whether a model was kept as its own project or a unit such as that of mass was n
 converted, have none. Neither have the reasons why `normalizeMapGeometry` left a model as
 it is. Show the English line for the others.
 
+#### Editing the coordinate reference system in STEP
+
+For a model with an `IfcMapConversion`, a projected CRS edit in
+`georefMutations` follows the conversion's `TargetCRS`. If the target is
+missing, the exporter links the conversion to the only `IfcProjectedCRS` in
+the file or creates one if there is none.
+
+**Migrating to @ifc-lite/export 12.** A projected CRS edit can now cause
+`StepExporter.export()` to throw. Catch the error and check
+`isGeorefRefusal(error)` from `@ifc-lite/export`. Rethrow other errors.
+Before retrying, correct the target or omit the projected CRS edit.
+
+| Reason for refusal | How to proceed |
+| --- | --- |
+| The conversion targets another kind of CRS, such as `IfcGeographicCRS`. | Keep the existing CRS and submit only a position edit if that is the intended change. |
+| The conversion has no live target and the file has several projected CRSs. | Set `TargetCRS` to the intended `IfcProjectedCRS` explicitly. |
+| A positional edit clears `TargetCRS` or points it to a missing record. | Undo the positional edit or correct its reference. |
+
+In a merged export, inspect `stats.warningDetails` for `editsLeftOut` and
+the affected `model`. The corresponding codes are `georefDifferentTarget`,
+`georefAmbiguousTarget` and `georefPositionalTarget`.
+
+On an existing `IfcMapConversionScaled`, supply just the factors you want
+to change. The exporter preserves the other axes. Creating a scaled conversion
+requires finite values for all three factors. Supplying factors on an existing
+plain `IfcMapConversion` leaves its class unchanged and produces a warning.
+
 #### Save with source bytes preserved
 
 Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
@@ -1976,9 +2003,9 @@ Units differ as well: the Rust writer resolves only the project's length units b
 IFC name (`METRE`) and writes an edited quantity without its unit (#14673).
 
 Georeferencing edits travel in `georefMutations` (the `StepExportOptions`
-shape): an existing `IfcProjectedCRS` / `IfcMapConversion` is edited in place,
-a missing one is created. Like `StepExporter`, the writer refuses them for an
-IFC2X3 output; an IFC2X3 model's georeferencing is its `ePSet_MapConversion` /
+shape). The Rust writer follows the same [target and scale factor rules](#editing-the-coordinate-reference-system-in-step)
+as `StepExporter`. Both refuse these edits for IFC2X3 output. An IFC2X3
+model's georeferencing is its `ePSet_MapConversion` /
 `ePSet_ProjectedCRS` property sets, which are ordinary property edits.
 
 A log the TypeScript replay would throw on (an invalid class name in a retype)

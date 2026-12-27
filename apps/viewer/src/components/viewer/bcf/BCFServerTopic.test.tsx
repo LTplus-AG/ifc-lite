@@ -9,7 +9,7 @@ import '@/test/content-backup-fixture.js';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { cleanup, click, render, waitFor } from '@/test/render.js';
+import { cleanup, click, render, type, waitFor } from '@/test/render.js';
 import { initializeBcfOutbox, readPublications, useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
 import { clearBcfServerConfig, saveBcfServerConfig } from '@/services/bcf-server';
 import { useViewerStore } from '@/store';
@@ -41,12 +41,12 @@ afterEach(async () => {
   await state().clearBcfProject();
 });
 
-async function load() {
+async function load(remote: Record<string, unknown> = {}) {
   const topics = new Map<string, Record<string, unknown>>();
   topics.set('a', { guid: 'a', title: 'Wall', description: 'Review', topic_status: 'Active', topic_type: 'Query',
     priority: 'LegacyPriority', assigned_to: 'former@example.org', labels: ['legacy-tag'],
-    custom_fields: [{ id: 8, value: 'Fire' }], reference_links: ['https://example.org/spec'] });
-  const peer = { topics, createAllowed: true, editAllowed: true, closeAllowed: true, loseResponse: false, dropBeforeCommit: false, refuse: false, writes: [] as string[] };
+    custom_fields: [{ id: 8, value: 'Fire' }], reference_links: ['https://example.org/spec'], ...remote });
+  const peer = { topics, createAllowed: true, editAllowed: true, closeAllowed: true, loseResponse: false, dropBeforeCommit: false, refuse: false, repeatPages: false, writes: [] as string[] };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { 'Content-Type': 'application/json' },
   });
@@ -96,7 +96,7 @@ async function load() {
       }
       return json(stored, guid ? 200 : 201);
     }
-    if (!guid) return json(Number(url.searchParams.get('$skip')) ? [] : [...topics.values()]);
+    if (!guid) return json(Number(url.searchParams.get('$skip')) && !peer.repeatPages ? [] : [...topics.values()]);
     return json({ ...topics.get(guid), authorization: {
       topic_actions: peer.editAllowed ? ['update'] : [],
       topic_status: peer.closeAllowed ? ['Active', 'Closed'] : ['Active'],
@@ -299,4 +299,149 @@ test('#15513 titles over 200 characters publish cleanly with a clipped outbox ba
   assert.equal(record?.batchName?.length, 200);
   assert.equal(record?.batchName?.endsWith('…'), true);
   assert.deepEqual(peer.writes, ['POST ']);
+});
+
+/** Older topics by another user with the same title, and a create that never reached the server. */
+async function createBesideNamesake(others = 1) {
+  const peer = await load();
+  peer.topics.set('older', { guid: 'older', title: 'Door', creation_author: 'colleague@example.org',
+    creation_date: '2026-01-05T08:00:00Z', topic_type: 'Query', topic_status: 'Active' });
+  for (let i = 1; i < others; i++) {
+    peer.topics.set('older-' + i, { guid: 'older-' + i, title: 'Door', creation_author: 'colleague@example.org', topic_type: 'Query', topic_status: 'Active' });
+  }
+  addTopic();
+  peer.dropBeforeCommit = true;
+  press(create);
+  await waitFor(() => !!find('Check server') && !find('Check server')?.disabled, 'uncertain create');
+  press('Check server');
+  await waitFor(() => !!find('None of these is ours') && !find('None of these is ours')?.disabled, 'matches can be ruled out');
+  return peer;
+}
+
+const pendingWrite = async () => (await readPublications()).find(record => record.origin === 'panel')?.entries[0];
+
+test('#15513 ruling out every match closes a lost create without sending, and only a new click publishes it', async () => {
+  const peer = await createBesideNamesake();
+  assert.ok(text().includes('colleague@example.org'));
+  assert.ok(text().includes('sends nothing'));
+  assert.equal(find(create)?.disabled, true);
+  // A local rename does not change what was sent, so the older topic still matches.
+  act(() => state().updateTopic('local', { title: 'Door level 2' }));
+  await waitFor(() => !!find('Check server') && !find('Check server')?.disabled, 'check after the rename');
+  press('Check server');
+  await waitFor(() => !!find('None of these is ours') && !find('None of these is ours')?.disabled, 'still ambiguous');
+  press('None of these is ours');
+  await waitFor(() => find(create)?.disabled === false, 'topic can be published again');
+  const closed = await pendingWrite();
+  assert.equal(closed?.state, 'failed');
+  assert.equal(closed?.failure?.code, 'discarded');
+  assert.equal(closed?.failure?.cause, 'matches-rejected');
+  assert.ok(text().includes('Every possible match was ruled out'));
+  assert.equal(find('This is ours'), undefined);
+  assert.equal(find('None of these is ours'), undefined);
+  assert.deepEqual(peer.writes, ['POST ']);
+  press(create);
+  await waitFor(() => text().includes('Server receipt server-2'), 'published by the new click');
+  assert.deepEqual(peer.writes, ['POST ', 'POST ']);
+  assert.equal(peer.topics.get('server-2')?.title, 'Door level 2');
+  assert.equal(peer.topics.get('older')?.title, 'Door');
+  assert.equal(peer.topics.get('older')?.creation_author, 'colleague@example.org');
+});
+
+test('#15513 a match that appears during the review keeps the write open until it was compared too', async () => {
+  const peer = await createBesideNamesake();
+  // The lost create reaches the server after the check the user is looking at.
+  peer.topics.set('late', { guid: 'late', title: 'Door', creation_author: config.userId, topic_type: 'Query', topic_status: 'Active' });
+  press('None of these is ours');
+  await waitFor(() => text().includes('The matches on the server have changed'), 'new match reported');
+  assert.equal((await pendingWrite())?.state, 'uncertain');
+  assert.equal(find(create)?.disabled, true);
+  await waitFor(() => [...document.body.querySelectorAll('button')].filter(b => b.textContent?.trim() === 'This is ours').length === 2, 'both matches listed');
+  assert.deepEqual(peer.writes, ['POST ']);
+});
+
+/** The write is still open, the reason is shown, and no button claims that every match was ruled out. */
+async function assertKeptOpen(writes: string[]) {
+  await waitFor(() => text().includes('There may be more matches than are listed here'), 'incomplete list explained');
+  assert.equal(find('None of these is ours'), undefined);
+  assert.equal(text().includes('Every possible match was ruled out'), false);
+  const entry = await pendingWrite();
+  assert.equal(entry?.state, 'uncertain');
+  assert.equal(entry?.check?.noteCode, 'list-incomplete');
+  assert.equal(find(create)?.disabled, true);
+  assert.deepEqual(writes, ['POST ']);
+}
+
+test('#15513 a lost create that arrives as match 51 keeps the write open although the 50 shown were ruled out', async () => {
+  const peer = await createBesideNamesake(50);
+  assert.equal((await pendingWrite())?.check?.candidates.length, 50);
+  peer.topics.set('late', { guid: 'late', title: 'Door', creation_author: config.userId, topic_type: 'Query', topic_status: 'Active' });
+  press('None of these is ours');
+  await assertKeptOpen(peer.writes);
+  assert.equal((await pendingWrite())?.check?.candidates.some(candidate => candidate.guid === 'late'), false);
+});
+
+test('#15513 a topic list with repeated pages keeps the write open until the list can be read completely', async () => {
+  const peer = await createBesideNamesake();
+  peer.repeatPages = true;
+  press('None of these is ours');
+  await assertKeptOpen(peer.writes);
+  peer.repeatPages = false;
+  await waitFor(() => find('Check server')?.disabled === false, 'check available');
+  press('Check server');
+  await waitFor(() => find('None of these is ours')?.disabled === false, 'complete list can be ruled out');
+  press('None of these is ours');
+  await waitFor(() => find(create)?.disabled === false, 'closed after a complete check');
+  assert.equal((await pendingWrite())?.failure?.cause, 'matches-rejected');
+  assert.deepEqual(peer.writes, ['POST ']);
+});
+
+function field(id: string): HTMLInputElement | HTMLTextAreaElement {
+  const element = document.getElementById(id);
+  assert.ok(element instanceof window.HTMLInputElement || element instanceof window.HTMLTextAreaElement, id);
+  return element;
+}
+
+/** Edit the open topic through the real form. */
+function editInForm(changes: Record<string, string>) {
+  const edit = document.body.querySelector('button[aria-label="Edit topic"]');
+  assert.ok(edit, 'Edit topic');
+  click(edit);
+  for (const [id, value] of Object.entries(changes)) type(field(id), value);
+  const form = field('title').closest('form');
+  assert.ok(form, 'edit form');
+  act(() => { form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+}
+
+test('#15513 editing only the title in the form publishes labels with commas and an untrimmed description unchanged', async () => {
+  const remote = { labels: ['Level 1, West'], description: '  Review the joint \n' };
+  const peer = await load(remote);
+  editInForm({ title: ' Wall reviewed ' });
+  const local = state().bcfProject?.topics.get('a');
+  assert.equal(local?.title, 'Wall reviewed');
+  assert.deepEqual(local?.labels, remote.labels);
+  assert.equal(local?.description, remote.description);
+  press(update);
+  await waitFor(() => text().includes('Server receipt a'), 'title-only update confirmed');
+  const stored = peer.topics.get('a');
+  assert.equal(stored?.title, 'Wall reviewed');
+  assert.deepEqual(stored?.labels, remote.labels);
+  assert.equal(stored?.description, remote.description);
+  assert.equal(stored?.priority, 'LegacyPriority');
+  assert.equal(stored?.assigned_to, 'former@example.org');
+  assert.deepEqual(peer.writes, ['PUT a']);
+});
+
+test('#15513 the form keeps an untouched title and assignee, and still trims and splits what was edited', async () => {
+  await load({ title: ' Wall ', assigned_to: ' former@example.org ', labels: ['Level 1, West'] });
+  editInForm({ description: '  Checked  ', labels: 'Fire , Urgent,' });
+  const edited = state().bcfProject?.topics.get('a');
+  assert.equal(edited?.title, ' Wall ');
+  assert.equal(edited?.assignedTo, ' former@example.org ');
+  assert.equal(edited?.description, 'Checked');
+  assert.deepEqual(edited?.labels, ['Fire', 'Urgent']);
+  editInForm({ description: ' ', labels: '' });
+  const cleared = state().bcfProject?.topics.get('a');
+  assert.equal(cleared?.description, undefined);
+  assert.equal(cleared?.labels, undefined);
 });

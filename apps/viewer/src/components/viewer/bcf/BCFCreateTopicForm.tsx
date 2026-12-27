@@ -120,18 +120,22 @@ export function BCFCreateTopicForm({
     (e: React.FormEvent) => {
       e.preventDefault();
       if (!title.trim()) return;
-      const parsedLabels = labels
-        .split(',')
-        .map((l) => l.trim())
-        .filter(Boolean);
+      // A field the user left alone goes back exactly as it came: its label may
+      // contain a comma, and trimming it would publish an edit nobody made.
+      const initialLabels = initialTopic?.labels ?? [];
+      const parsedLabels = labels === initialLabels.join(', ')
+        ? initialLabels
+        : labels.split(',').map((l) => l.trim()).filter(Boolean);
+      const kept = (value: string, initial: string | undefined) =>
+        value === initial ? value : value.trim() || undefined;
       onSubmit(
         {
-          title: title.trim(),
-          description: description.trim() || undefined,
+          title: kept(title, initialTopic?.title),
+          description: kept(description, initialTopic?.description),
           topicType: topicType || undefined,
           topicStatus: topicStatus || undefined,
           priority: priority || undefined,
-          assignedTo: assignedTo.trim() || undefined,
+          assignedTo: kept(assignedTo, initialTopic?.assignedTo),
           // Round-trip the original ISO timestamp when the date is unchanged, so
           // editing another field doesn't drop an imported topic's time/offset.
           dueDate:
@@ -143,7 +147,7 @@ export function BCFCreateTopicForm({
         { includeSnapshot: snapshotCapable && includeSnapshot },
       );
     },
-    [title, description, topicType, topicStatus, priority, assignedTo, dueDate, labels, includeSnapshot, snapshotCapable, initialDueDate, onSubmit],
+    [title, description, topicType, topicStatus, priority, assignedTo, dueDate, labels, includeSnapshot, snapshotCapable, initialDueDate, initialTopic, onSubmit],
   );
 
   return (

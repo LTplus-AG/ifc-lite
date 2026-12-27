@@ -125,12 +125,15 @@ const candidateOf = (item: BcfTopicDto | BcfCommentDto): OutboxCandidate | null 
 const candidatesOf = (items: ReadonlyArray<BcfTopicDto | BcfCommentDto>): OutboxCandidate[] =>
   items.flatMap(item => { const found = candidateOf(item); return found ? [found] : []; });
 
+/** The most candidates one check records and shows. */
+const MAX_CANDIDATES = 50;
+
 const noted = (noteCode: NonNullable<OutboxCheck['noteCode']>, fields?: Record<string, unknown>): Pick<OutboxCheck, 'note' | 'noteCode'> =>
   ({ note: checkNote(noteCode, fields).reason, noteCode });
 
 function verdict(strong: OutboxCandidate[], weak: OutboxCandidate[], at: string, noteCode?: OutboxCheck['noteCode']): OutboxCheck {
   if (strong.length === 1 && weak.length === 0) return { at, result: 'committed', candidates: strong };
-  const candidates = [...strong, ...weak].slice(0, 50);
+  const candidates = [...strong, ...weak].slice(0, MAX_CANDIDATES);
   return { at, result: candidates.length ? 'ambiguous' : 'absent', candidates, ...(noteCode ? noted(noteCode) : {}) };
 }
 
@@ -169,7 +172,10 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
     // match needs human confirmation. Do not rule one out by clock or author.
     if (record.origin === 'panel') {
       const title = String(entry.payload.title).trim();
-      return listed(safeVerdict([], topics.filter(topic => topic.title?.trim() === title), at));
+      const matches = topics.filter(topic => topic.title?.trim() === title);
+      // Matches can only be ruled out when all are shown, so say when the server may hold more.
+      const allShown = complete && matches.length <= MAX_CANDIDATES;
+      return listed(safeVerdict([], matches, at, allShown ? undefined : 'list-incomplete'));
     }
     const weak = topics.filter(topic => topic.title === entry.payload.title && author(topic.creation_author)
       && withinWindow(topic.creation_date, entry, now));
@@ -255,6 +261,37 @@ export async function resolveWithCandidate(id: string, entryId: string, remoteGu
         ...recoveredFields(latest, latest.check?.candidates.find(item => item.guid === remoteGuid)) }), now.toISOString()) : null;
   });
   return applied ? record : null;
+}
+
+export type RejectOutcome = { ok: true; closed: boolean; matchesChanged: boolean } | Extract<CheckOutcome, { ok: false }>;
+
+/**
+ * The user compared every recorded candidate of a panel write and none is
+ * theirs. A title match by someone else would otherwise hold the topic for
+ * good. The server is checked again first: a write that arrived meanwhile, or
+ * a match the user has not seen, keeps the entry open for another look. So
+ * does an incomplete list: the lost write may be a match it does not show. The
+ * entry is closed, never queued: only a new click on publish sends anything.
+ */
+export async function rejectCandidates(id: string, entryId: string, reviewed: OutboxCheck, connection: PublicationConnection,
+  now = new Date()): Promise<RejectOutcome> {
+  const checked = await checkEntry(id, entryId, connection, now);
+  if (!checked.ok) return checked;
+  const fresh = checked.record.entries.find(item => item.id === entryId);
+  if (checked.record.origin !== 'panel' || fresh?.check?.result !== 'ambiguous') return { ok: true, closed: false, matchesChanged: false };
+  if (fresh.check.noteCode === 'list-incomplete') return { ok: true, closed: false, matchesChanged: false };
+  const seen = new Set(reviewed.candidates.map(item => JSON.stringify(item)));
+  if (fresh.check.candidates.some(item => !seen.has(JSON.stringify(item)))) return { ok: true, closed: false, matchesChanged: true };
+  let applied = false;
+  const record = await mutatePublication(id, current => {
+    const latest = current?.entries.find(item => item.id === entryId);
+    applied = !!current && !!latest && CHECKABLE.has(latest.state) && latest.check?.at === checked.check.at;
+    if (!applied || !current || !latest) return null;
+    const { blocked: _blocked, check: _check, ...rest } = latest;
+    const failure = ownFailure(now.toISOString(), { code: 'discarded', cause: 'matches-rejected' });
+    return replaceEntry(current, { ...rest, state: 'failed', failure }, now.toISOString());
+  });
+  return applied && record ? { ok: true, closed: true, matchesChanged: false } : { ok: false, reason: 'storage' };
 }
 
 /**

@@ -36,6 +36,9 @@ export function resolveHostAnchor(
   hostExpressId: number,
   view?: MutablePropertyView | null,
 ): HostAnchor {
+  if (store.sharedFile) {
+    throw new Error('Openings, doors and windows cannot be placed by someone who joined a room yet. The person who shared the file can place them.');
+  }
   const reader = new AnchorEntityReader(store, view);
   const host = reader.entity(hostExpressId);
   if (!host) throw new Error(`resolveHostAnchor: host #${hostExpressId} does not exist`);

@@ -23,7 +23,7 @@ import { propertyValueTypeFor } from './property-type';
 export { propertyValueTypeFor } from './property-type';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { isInstantiable, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
@@ -32,6 +32,7 @@ import { remoteEntityDefinition } from './remote-entity-definition';
 import { roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomSlotValue } from './entity-reference-wire';
 import { roomAttributeEdit } from './attribute-edit-wire';
+import { applyCreatedEntityData } from './remote-create-data';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
 import {
   isSameIfcClassAttribute,
@@ -47,7 +48,6 @@ export {
   isUnchangedRemoteStructuredAttribute,
   type RemoteAttributePrevious,
 };
-
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
   hasEntity(doc: CollabSession['doc'], path: string): boolean;
@@ -296,16 +296,20 @@ export function attachRemoteApply(
       const path = ev.path;
       // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
       if (path.length === 0) {
-        const fill: Array<[string, () => void]> = [];
+        const fill: Array<[string, () => void, { modelId: string; store: IfcDataStore }]> = [];
+        const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
+        const skipped = new Set<string>();
         for (const [entityPath, change] of ev.changes.keys) {
           const hit = resolve(entityPath);
           if (!hit) continue;
           if (change.action === 'add' && handlers.onEntityCreate) {
             attemptNewElement(handlers, entityPath, () => {
               const definition = remoteEntityDefinition(entities.get(entityPath));
-              const write = definition && handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
+              if (!definition) { skipped.add(entityPath); return; }
+              if (!isInstantiable(definition.ifcClass)) { skipped.add(definition.ifcClass); return; }
+              const write = handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
                 definition.attributes, definition.sourceExpressId);
-              if (write) fill.push([entityPath, write]);
+              if (write) fill.push([entityPath, write, hit]);
             });
             continue;
           }
@@ -313,7 +317,10 @@ export function attachRemoteApply(
           const id = entityForPath(hit.store, entityPath);
           if (id !== null) handlers.onEntityDelete(hit.modelId, id);
         }
-        for (const [entityPath, write] of fill) attemptNewElement(handlers, entityPath, write);
+        for (const [entityPath, write, hit] of fill) {
+          attemptNewElement(handlers, entityPath, () => { write(); created.push([entityPath, hit]); });
+        }
+        applyCreatedEntityData(entities, created, handlers, skipped);
         continue;
       }
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;

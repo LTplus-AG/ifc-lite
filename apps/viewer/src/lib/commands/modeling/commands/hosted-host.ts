@@ -143,7 +143,7 @@ function outlineOf(s: ViewerState, modelId: string, host: HostHit): readonly Vec
 
 function readHostUncached(s: ViewerState, modelId: string, expressId: number): HostHit | null {
   const store = s.models.get(modelId)?.ifcDataStore;
-  if (!store) return null;
+  if (!store || store.sharedFile) return null;
   const target = readTarget(s, modelId);
   const view = target?.view ?? null;
   let anchor: ReturnType<typeof resolveHostAnchor>;

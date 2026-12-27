@@ -25,7 +25,7 @@ import { slabCutFits, shaftOutline } from './hosted-slab-fit.js';
 import { ShaftOpeningScene } from '@/components/viewer/tools/command/ShaftOpeningScene';
 import type { TranslationKey } from '@/i18n';
 import type { AuthoredElementKind } from '@/store/slices/authoringDefaultsSlice';
-import type { HostedFillKind, HostedFillSpec } from '@/store/slices/mutation-hosted-fill';
+import { hostedFillRefusal, type HostedFillKind, type HostedFillSpec } from '@/store/slices/mutation-hosted-fill';
 import { commandGhostId } from '../ghost.js';
 import { prismGhostMesh } from '../ghost-shapes.js';
 import type { CommandContext, CommandField, ModelingCommand } from '../types.js';
@@ -156,6 +156,8 @@ function makeHostedPlace(kind: HostedFillKind): ModelingCommand<HostedPlaceGestu
     doubleClick: (g) => g,
     validate(g, ctx) {
       if (!ctx.workplane || ctx.storeyId === null) return { ok: false, reasonKey: 'modelingCommand.noPlane' };
+      const refusal = hostedFillRefusal(ctx.get(), ctx.modelId);
+      if (refusal?.message) return { ok: false, reasonKey: refusal.message.labelKey };
       if (!g.host) return { ok: false, reasonKey: 'hostedPlace.noHost' };
       return fits(kind, g, ctx) ? { ok: true } : { ok: false, reasonKey: 'hostedPlace.outsideHost' };
     },

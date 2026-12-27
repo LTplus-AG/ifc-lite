@@ -179,6 +179,13 @@ export interface StoreyLevelPlanOptions {
 }
 
 export function planStoreyLevelEdit(inventory: StoreyInventory, edit: StoreyLevelEdit, options: StoreyLevelPlanOptions = {}): StoreyLevelPlan {
+  if (inventory.store?.sharedFile) {
+    return emptyPlan(edit, [{
+      code: 'dependent',
+      elementIds: [edit.storeyId],
+      message: `#${edit.storeyId} cannot be moved by a room joiner without the shared model's source file`,
+    }]);
+  }
   const deltas = storeyDeltas(inventory, edit);
   if (Array.isArray(deltas)) return emptyPlan(edit, deltas);
   if ([...deltas.values()].every((delta) => Math.abs(delta) < EPS)) return emptyPlan(edit, []);

@@ -5,6 +5,7 @@
 /** Shared hosted size/position commit (#6232). Resize the actual occurrence's
  * geometry and its cut together, preserving the source's topology and style.
  * Placement, movement and resize share one conservative fit/overlap decision. */
+import { recordSchemaOf } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { fromNativeLength, toNativeLength, type HostBounds } from './anchor.js';
@@ -86,7 +87,7 @@ export function readHostedElementSize(store: IfcDataStore, id: number, view?: Mu
  * the occurrence's Representation/placement/dimensions change, never its type
  * maps, GlobalId, metadata or relationships. Refusals leave no overlay writes. */
 export function editHostedElementInStore(store: IfcDataStore, editor: StoreEditor, id: number, patch: HostedElementEdit): HostedFillRead {
-  if (!['IFC2X3', 'IFC4', 'IFC4X3'].includes(store.schemaVersion ?? 'IFC4')) throw new Error('Hosted edits support IFC2X3, IFC4 and IFC4X3 only');
+  if (!['IFC2X3', 'IFC4', 'IFC4X3'].includes(recordSchemaOf(store) ?? 'IFC4')) throw new Error('Hosted edits support IFC2X3, IFC4 and IFC4X3 only');
   for (const [name, value] of Object.entries(patch)) {
     if (value !== undefined && (!Number.isFinite(value) || ((name === 'OverallWidth' || name === 'OverallHeight') && value <= 0))) {
       throw new Error(`${name} must be ${name.startsWith('Overall') ? 'positive and ' : ''}finite`);

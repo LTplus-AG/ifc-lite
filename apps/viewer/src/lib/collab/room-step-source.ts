@@ -14,6 +14,7 @@
 import { IfcParser, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import type { BlobStore, DeclaredQuantity, LocalPlacement, ModelSlotRef, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
 import { roomSlotPath } from './model-slot-ref';
+import { fileRecordId, isFileRecordUnchanged, isPlacementUnchanged } from './file-records';
 import { notesByEntity } from './room-quantity-types';
 import type { RoomSymbolicSource } from './room-symbolic-source';
 import { collabNotice, roomNoticeError } from './collab-notices';
@@ -54,7 +55,10 @@ async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> 
 
 export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'current' | 'quantityNotes' | keyof RoomNow>;
 
-type RoomNow = Pick<RoomSymbolicSource, 'placements' | 'baselines' | 'points' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
+type RoomNow = Pick<
+  RoomSymbolicSource,
+  'placements' | 'baselines' | 'points' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes' | 'sharedRecords' | 'changedSharedRecords' | 'otherPlacements'
+>;
 
 interface StructuredEntityState {
   attributes: Record<string, unknown>;
@@ -135,6 +139,7 @@ export function bindRoomStepSource(
     const structuredPsets = new Map<number, StructuredEntityState['psets']>();
     const structuredQuantities = new Map<number, StructuredEntityState['quantities']>();
     const structuredAttributes = new Map<number, StructuredEntityState['attributes']>();
+    const otherPlacements = new Set<number>();
     for (const [expressId, path] of paths) {
       const placement = placementForPath?.(path), baseline = baselineForPath?.(path), point = pointForPath?.(path);
       if (placement) placements.set(expressId, placement);
@@ -145,9 +150,20 @@ export function bindRoomStepSource(
         structuredPsets.set(expressId, structured.psets);
         structuredQuantities.set(expressId, structured.quantities);
         structuredAttributes.set(expressId, structured.attributes);
+        if (!isPlacementUnchanged(parsed.dataStore, slot, expressId, structured.attributes)) otherPlacements.add(expressId);
       }
     }
-    return { placements, baselines, points, structuredPsets, structuredQuantities, structuredAttributes };
+    const sharedRecords = new Map<number, number>(), changedSharedRecords = new Set<number>();
+    for (const [path, targetId] of roomPathToId) {
+      const expressId = fileRecordId(slot, path);
+      if (expressId === null) continue;
+      if (isFileRecordUnchanged(parsed.dataStore, slot, expressId, structuredForPath?.(path)?.attributes)) {
+        sharedRecords.set(expressId, targetId);
+      } else {
+        changedSharedRecords.add(expressId);
+      }
+    }
+    return { placements, baselines, points, structuredPsets, structuredQuantities, structuredAttributes, sharedRecords, changedSharedRecords, otherPlacements };
   };
   const source: RoomSymbolicSource = { ...parsed, ownerIds, movesAlongModel: slot.movesAlong === 'model', ...readRoom() };
   source.current = () => sameEntities?.() === false ? null

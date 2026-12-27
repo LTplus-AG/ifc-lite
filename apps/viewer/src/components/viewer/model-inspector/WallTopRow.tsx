@@ -15,7 +15,7 @@ import { commitElementSize } from '@/lib/element-size-commit';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
 import { fixWallTop } from '@/lib/commands/modeling/wall-top-fix';
-import { MIN_ATTACHED_HEIGHT } from '@/lib/commands/modeling/wall-top';
+import { MIN_ATTACHED_HEIGHT, storeyGlobalId } from '@/lib/commands/modeling/wall-top';
 import { useEffect, useMemo, useState } from 'react';
 import { parsePropertyValue } from '@ifc-lite/encoding';
 import { NEXT_STOREY_ABOVE, STOREY_ATTACHMENT_PSET, readStoreyInventory, readTopAttachment } from '@ifc-lite/create';
@@ -79,8 +79,8 @@ export function setWallTop(modelId: string, wallId: number, top: WallTop, onErro
     let remesh: readonly number[] = [];
     let attachTo = NEXT_STOREY_ABOVE;
     if (above) {
-      const guid = s.mutationViews.get(modelId)?.getNewEntity(above.expressId)?.attributes[0] ?? store?.entities.getGlobalId(above.expressId);
-      if (typeof guid !== 'string' || !guid) throw editRefusalError('editRefusal.storeyNoGlobalId');
+      const guid = storeyGlobalId(s, modelId, above.expressId);
+      if (!guid) throw editRefusalError('editRefusal.storeyNoGlobalId');
       attachTo = guid;
       const height = above.elevation - storeys[index].elevation - wall.start[2];
       // As the Wall tool (`resolveWallTop`): a wall that would be a sliver stays fixed-height.

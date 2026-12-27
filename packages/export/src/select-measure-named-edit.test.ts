@@ -383,6 +383,24 @@ describe.each(['alone', 'in a merge'] as const)('positional and initial measures
     }
   });
 
+  it('keeps explicit REAL markers in IfcValue while rejecting bare numbers (#14996)', async () => {
+    let created = 0;
+    const { text, warnings } = await exportDoc('IFC4', [
+      "#2=IFCPROPERTYSINGLEVALUE('Edited',$,IFCLENGTHMEASURE(12.5),$);",
+      "#3=IFCPROPERTYSINGLEVALUE('Bare',$,IFCLENGTHMEASURE(7.),$);",
+    ], v => {
+      v.setPositionalAttribute(2, 2, { real: 3 });
+      v.setPositionalAttribute(3, 2, 3);
+      created = v.createEntity('IfcPropertySingleValue', ['Created', null, { real: 3 }, null]).expressId;
+    }, how);
+    expect(text).toContain("#2=IFCPROPERTYSINGLEVALUE('Edited',$,3.,$);");
+    expect(text).toContain("#3=IFCPROPERTYSINGLEVALUE('Bare',$,IFCLENGTHMEASURE(7.),$);");
+    expect(text).toContain(`#${created}=IFCPROPERTYSINGLEVALUE('Created',$,3.,$);`);
+    expect(warnings.filter(w => w.includes('not written'))).toEqual([
+      expect.stringContaining('entity #3: attribute NominalValue not written - "3" needs a member type for IfcValue'),
+    ]);
+  });
+
   it('checks real and literal markers without interpreting quoted text as STEP syntax', async () => {
     let created = 0;
     const { text, warnings } = await exportDoc('IFC4X3', [

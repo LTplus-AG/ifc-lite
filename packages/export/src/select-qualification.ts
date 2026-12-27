@@ -219,7 +219,12 @@ export function serializeAuthoredSelectSlot(
     }
     return { kind: 'not-numeric-select' };
   }
-  if (value && typeof value === 'object' && 'real' in value) value = value.real;
+  if (value && typeof value === 'object' && 'real' in value) {
+    // IfcValue preserves explicit REAL markers in the shared step-log format
+    // (#14996, positional-typed-markers). Narrow measure SELECTs still need a member.
+    if (select === 'IfcValue') return { kind: 'not-numeric-select' };
+    value = value.real;
+  }
   const token = serializeQualifiedSelectSlot(entityType, index, value, form);
   if (token !== null) return { kind: 'written', token };
   if (typeof value === 'number' && Number.isFinite(value)) {

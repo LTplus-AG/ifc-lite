@@ -745,6 +745,9 @@ function exportWithSimplifications(session: DemeshSession) {
 
 This adds the replacements to the view alongside pending edits. Apply them
 once per export view and inspect `report.skipped` and `report.warnings`.
+An opening that a pending edit moved to another wall is kept. If its former
+wall is simplified, that shape can still contain the old cut, and
+`report.warnings` says so.
 Resetting the session does not undo edits already applied to a view.
 
 #### Whole-number properties

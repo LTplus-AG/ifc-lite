@@ -61,7 +61,8 @@ export interface ApplySimplifiedGeometryOptions {
   /**
    * Tombstone `IfcRelVoidsElement` / `IfcOpeningElement` attached to replaced
    * products (default true): opening cuts are already baked into the
-   * simplified mesh, and a stale void relationship would re-cut it.
+   * simplified mesh, and a stale void relationship would re-cut it. One that
+   * a pending edit moved to another host or opening is kept, with a warning.
    */
   stripOpenings?: boolean;
   /** Coordinate rounding, decimal places in file units (default 6). */

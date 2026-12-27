@@ -666,3 +666,98 @@ ${FOOTER}`;
     expect(dropOut).toMatch(/#400=IFCPRESENTATIONLAYERASSIGNMENT\('Layer-mixed',\$,\(#320\),\$\)/);
   });
 });
+
+// FIXTURE_SINGLE plus wall #20 with its own body and a second, unused opening #201.
+const FIXTURE_TWO_HOSTS = FIXTURE_SINGLE.replace(FOOTER, () => `#20=IFCWALL('0wall20000000000000000',$,'B',$,$,$,#300,$,$);
+#300=IFCPRODUCTDEFINITIONSHAPE($,$,(#310));
+#310=IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#320));
+#320=IFCEXTRUDEDAREASOLID(#130,#131,#132,3.);
+#201=IFCOPENINGELEMENT('0open10000000000000000',$,$,$,$,$,$,$,$);
+${FOOTER}`);
+
+describe('applySimplifiedGeometry: pending edits of void relationships', () => {
+  type Loaded = Awaited<ReturnType<typeof loadStore>>;
+
+  /** Export, reparse, and read back `#220`'s host and opening. */
+  async function reopenVoid({ store, view }: Loaded) {
+    const { content } = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const out = decode(content);
+    expect(danglingRefs(out)).toEqual([]);
+    const reopened = await new IfcParser().parseColumnar(content.slice().buffer, { disableWorkerScan: true });
+    const ref = reopened.entityIndex.byId.get(220);
+    const attributes = ref ? new EntityExtractor(reopened.source!).extractEntity(ref)?.attributes : undefined;
+    return { out, link: attributes?.slice(4, 6) };
+  }
+
+  it.each([
+    ['positional', ({ editor }: Loaded) => editor.setPositionalAttribute(220, 4, '#20')],
+    ['named', ({ view }: Loaded) => { view.setAttribute(220, 'RelatingBuildingElement', '#20'); }],
+  ])('keeps an opening moved to another wall when the former wall is simplified (%s edit)', async (_kind, move) => {
+    const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+    move(loaded);
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    expect(report.replaced).toEqual([10]);
+    expect(report.strippedOpeningCount).toBe(0);
+    expect(report.warnings).toEqual([expect.stringMatching(/#220 has a pending edit and was kept; the simplified shape of #10 /)]);
+
+    const { out, link } = await reopenVoid(loaded);
+    expect(link).toEqual([20, 200]);
+    // The opening keeps its own body; wall A's old body is still pruned.
+    expect(typesReachableFrom(out, 200)).toContain('IFCEXTRUDEDAREASOLID');
+    expect(out).toMatch(/#212=IFCEXTRUDEDAREASOLID/);
+    expect(out).not.toMatch(/#120=IFCEXTRUDEDAREASOLID/);
+    expect(typesReachableFrom(out, 10)).toContain('IFCTRIANGULATEDFACESET');
+  });
+
+  it('keeps a moved opening when only the new wall, or both walls, are simplified', async () => {
+    for (const ids of [[20], [10, 20]]) {
+      const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+      loaded.editor.setPositionalAttribute(220, 4, '#20');
+      const report = applySimplifiedGeometry(loaded.store, loaded.editor, ids.map((expressId) => ({ expressId, ...TETRA })));
+      expect(report.replaced).toEqual(ids);
+      expect(report.strippedOpeningCount).toBe(0);
+      expect(report.warnings).toHaveLength(ids.length);
+      expect(report.warnings.at(-1)).toMatch(/opening #200 still cuts the simplified shape of #20$/);
+
+      const { out, link } = await reopenVoid(loaded);
+      expect(link).toEqual([20, 200]);
+      expect(out).toMatch(/#212=IFCEXTRUDEDAREASOLID/);
+    }
+  });
+
+  it('keeps a relationship that a pending edit gave another opening', async () => {
+    const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+    loaded.editor.setPositionalAttribute(220, 5, '#201');
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    expect(report.strippedOpeningCount).toBe(0);
+    expect(report.warnings).toHaveLength(2);
+
+    const { out, link } = await reopenVoid(loaded);
+    expect(link).toEqual([10, 201]);
+    expect(out).toMatch(/#200=IFCOPENINGELEMENT/);
+  });
+
+  it('keeps an opening whose void relationship alone was deleted', async () => {
+    const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+    loaded.editor.removeEntity(220);
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    expect(report.strippedOpeningCount).toBe(0);
+
+    const { out, link } = await reopenVoid(loaded);
+    expect(link).toBeUndefined();
+    expect(out).toMatch(/#200=IFCOPENINGELEMENT/);
+    expect(out).toMatch(/#212=IFCEXTRUDEDAREASOLID/);
+  });
+
+  it('still strips an opening whose edit leaves it on the simplified wall', async () => {
+    const loaded = await loadStore(FIXTURE_TWO_HOSTS);
+    loaded.editor.setPositionalAttribute(220, 4, '#10');
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    expect(report.strippedOpeningCount).toBe(2);
+    expect(report.warnings).toEqual([]);
+
+    const { out, link } = await reopenVoid(loaded);
+    expect(link).toBeUndefined();
+    expect(out).not.toMatch(/#200=IFCOPENINGELEMENT/);
+  });
+});

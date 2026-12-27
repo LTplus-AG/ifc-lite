@@ -21,6 +21,7 @@
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import { appendAuthoredEntityRefs, retypeSlots, writtenAttributeEdits } from './effective-index-refs.js';
+import { strippableOpening } from './demesh-openings.js';
 import { collectReferencedEntityIds, collectRefsInByteRange } from './reference-collector.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { DemeshApplyReport, DemeshEditorLike } from './demesh-writer.js';
@@ -75,19 +76,18 @@ export function pruneReplacedSubgraphs(
 
   // -- Openings of replaced hosts: the rel is deleted outright (its cut is
   // baked into the new mesh); the opening element and its geometry join the
-  // candidate closure and fall to the ordinary sweep.
+  // candidate closure and fall to the ordinary sweep. A rel that a pending edit
+  // moved to another host or opening is kept with its opening.
   const deleted = new Set<number>();
   if (stripOpenings) {
     for (const [id, ref] of byId) {
       if (ref.type.toUpperCase() !== 'IFCRELVOIDSELEMENT') continue;
-      const rel = extractor.extractEntity(ref);
-      const relating = rel?.attributes?.[4];
-      const opening = rel?.attributes?.[5];
-      if (typeof relating !== 'number' || !replacedOldRep.has(relating)) continue;
+      const opening = strippableOpening(
+        view, id, extractor.extractEntity(ref)?.attributes, replacedOldRep, store.schemaVersion, report.warnings,
+      );
+      if (opening === undefined) continue;
       deleted.add(id);
-      if (typeof opening === 'number' && byId.has(opening)) {
-        roots.add(opening);
-      }
+      if (opening !== null && byId.has(opening)) roots.add(opening);
     }
   }
 

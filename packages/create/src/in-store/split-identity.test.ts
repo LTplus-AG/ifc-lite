@@ -130,6 +130,7 @@ it.each(elements)('a split $element.kind leaves a cleared Name empty on the new 
   ) as IfcxFile;
   const addedGuid = savedStore.entities.getGlobalId(addedId);
   const addedNode = ifcx.data.find(node => node.path === addedGuid);
+  expect(addedNode).toBeDefined();
   expect(addedNode?.attributes?.['bsi::ifc::prop::Name']).toBeUndefined();
 });
 
@@ -152,6 +153,7 @@ it('syncRoomLayoutInStore leaves a cleared room Name empty in both STEP and Ifcx
   ) as IfcxFile;
   const addedGuid = savedStore.entities.getGlobalId(addedId);
   const addedNode = ifcx.data.find(node => node.path === addedGuid);
+  expect(addedNode).toBeDefined();
   expect(addedNode?.attributes?.['bsi::ifc::prop::Name']).toBeUndefined();
 });
 

@@ -157,7 +157,7 @@ export function useSelectedEntityData({
   const attributes = useMemo(() => {
     const base = overlayEntity ? attributesFromOverlayEntity(overlayEntity) : entityNode ? entityNode.allAttributes() : [];
     const modelId = normModelId(selectedEntity?.modelId);
-    return mergeAttributeMutations(base, modelId ? mutationViews.get(modelId) : null, selectedEntity?.expressId, entityNode?.type ?? overlayEntity?.type);
+    return mergeAttributeMutations(base, modelId ? mutationViews.get(modelId) : null, selectedEntity?.expressId, overlayEntity?.type ?? entityNode?.type);
     // Recompute when attribute mutations bump mutationVersion.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entityNode, overlayEntity, selectedEntity, mutationViews, mutationVersion]);

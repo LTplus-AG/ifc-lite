@@ -22,6 +22,7 @@ import { cleanup, render } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { effectiveTreeEntityName } from './hierarchy/effectiveTreeEntityName.js';
 import { PropertiesPanel } from './PropertiesPanel.js';
 import { RawStepCard } from './properties/RawStepCard.js';
 
@@ -66,6 +67,38 @@ afterEach(() => {
 });
 
 describe('PropertiesPanel & RawStepCard with { literal } created attributes (#14568)', () => {
+  it('uses positional edits for created wall labels and attribute rows (#14568)', async () => {
+    const store = await parse();
+    const view = new MutablePropertyView(store.properties, 'm');
+    const { expressId } = new StoreEditor(store, view).addEntity('IfcWall', [
+      '0WallExplicit000000001', '#46', 'Initial', null, null, '#40', '#47', 'Old tag', '.STANDARD.',
+    ]);
+    view.setPositionalAttribute(expressId, 2, stepString('#12'));
+    view.setPositionalAttribute(expressId, 3, stepString('$'));
+    view.setPositionalAttribute(expressId, 7, '$');
+    useViewerStore.setState({
+      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+      ifcDataStore: store, mutationViews: new Map([['m', view]]), mutationVersion: 1,
+      activeModelId: 'm', selectedEntity: { modelId: 'm', expressId }, selectedEntityId: expressId,
+      editEnabled: true, collabRole: null,
+    });
+    const panel = render(<TooltipProvider><PropertiesPanel /></TooltipProvider>);
+    const rows = [...panel.querySelectorAll('.inspector-kv')]
+      .filter((row) => row.querySelector('[class*="group/attr"]'));
+    const rowFor = (name: string) => rows.find((row) => row.querySelector(':scope > span')?.textContent?.trim() === name);
+    assert.ok(rowFor('Name')?.textContent?.includes('#12'));
+    assert.ok(rowFor('Description')?.textContent?.includes('$'));
+    assert.equal(rowFor('Tag'), undefined);
+    cleanup();
+
+    const label = () => effectiveTreeEntityName(store, view, expressId, 'unnamed');
+    assert.equal(label(), '#12');
+    view.setPositionalAttribute(expressId, 2, stepString('$'));
+    assert.equal(label(), '$');
+    view.setPositionalAttribute(expressId, 2, '$');
+    assert.equal(label(), 'unnamed');
+  });
+
   it('shows the authored Name in the header, keeps Attributes, and quotes tokens in Raw STEP', async () => {
     const store = await parse();
     const view = new MutablePropertyView(store.properties, 'm');

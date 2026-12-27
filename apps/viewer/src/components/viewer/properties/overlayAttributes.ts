@@ -11,7 +11,7 @@ type DisplayAttribute = { name: string; value: string | number | boolean };
 /**
  * The entity's displayed attributes with this session's edits laid over
  * them: named attribute edits (bSDD, the attribute editor), and positional
- * edits of a numeric slot the list already shows, such as an IfcSite
+ * literal text edits or edits of a numeric slot the list already shows, such as an IfcSite
  * RefElevation the georeferencing check wrote (#10659). A positional edit
  * of any other value (a list, a reference) shows in the Raw STEP tab.
  */
@@ -38,6 +38,11 @@ export function mergeAttributeMutations(
           const idx = merged.findIndex((a) => a.name === slot);
           if (idx >= 0) merged.splice(idx, 1);
         }
+        continue;
+      }
+      if (typeof value === 'object' && 'literal' in value) {
+        const slot = names[index];
+        if (slot && !SKIP_DISPLAY_ATTRS.has(slot)) put(slot, value.literal, true);
         continue;
       }
       const number = typeof value === 'number' ? value : value !== null && typeof value === 'object' && 'real' in value ? value.real : undefined;

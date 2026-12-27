@@ -151,3 +151,71 @@ it('bakes a deletion of the only empty source set into a merged file (#15105)', 
   expect(end).toContain('IFCWALL(');
   expect(end).not.toContain('IFCPROPERTYSET(');
 });
+
+describe('explicitly relisting an empty property set (#15365)', () => {
+  async function save(source: string, edit: (view: MutablePropertyView) => void) {
+    const input = [...fixture.header, ...fixture.sources[source], ...fixture.footer].join('\n');
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(null, 'model');
+    view.setOnDemandExtractor((id, current = view, owner = id) => extractPropertiesOnDemand(store, id, current, owner));
+    edit(view);
+    const output = new StepExporter(store, view).export({ schema: 'IFC4' });
+    const lines = new TextDecoder().decode(output.content).split('\n');
+    return (id: number) => {
+      const line = lines.find(row => row.startsWith(`#${id}=`));
+      return line ? readStepSlots(line) : undefined;
+    };
+  }
+
+  it('restores the original type attachment even when the list is unchanged', async () => {
+    const record = await save('property single type', view => {
+      view.deletePropertySet(50, 'P');
+      view.setPositionalAttribute(50, 5, ['#31']);
+    });
+    expect(record(50)?.slots[5]).toBe('(#31)');
+    expect(record(31)?.type).toBe('IFCPROPERTYSET');
+  });
+
+  it.each(['RelatedObjects', 'RelatingPropertyDefinition'])('restores only the relationship edited through %s', async slot => {
+    const record = await save('property two empty occurrence', view => {
+      view.deletePropertySet(10, 'P');
+      if (slot === 'RelatedObjects') view.setPositionalAttribute(32, 4, ['#10']);
+      else view.setAttribute(32, 'RelatingPropertyDefinition', '#31');
+    });
+    expect(record(32)?.slots.slice(4)).toEqual(['(#10)', '#31']);
+    expect(record(31)?.type).toBe('IFCPROPERTYSET');
+    expect(record(42)).toBeUndefined();
+    expect(record(41)).toBeUndefined();
+  });
+
+  it('leaves the occurrence detached when only the type relists a shared set', async () => {
+    const record = await save('property single shared', view => {
+      view.deletePropertySet(50, 'P');
+      view.deletePropertySet(10, 'P');
+      view.setPositionalAttribute(50, 5, ['#31']);
+    });
+    expect(record(50)?.slots[5]).toBe('(#31)');
+    expect(record(31)?.type).toBe('IFCPROPERTYSET');
+    expect(record(32)).toBeUndefined();
+  });
+
+  it('honors another deletion after the explicit attachment', async () => {
+    const record = await save('property single type', view => {
+      view.deletePropertySet(50, 'P');
+      view.setPositionalAttribute(50, 5, ['#31']);
+      view.deletePropertySet(50, 'P');
+    });
+    expect(record(50)?.slots[5]).toBe('$');
+    expect(record(31)).toBeUndefined();
+  });
+
+  it('ignores a named reference shadowed by an earlier positional edit', async () => {
+    const record = await save('property single occurrence', view => {
+      view.setPositionalAttribute(32, 5, '#31');
+      view.deletePropertySet(10, 'P');
+      view.setAttribute(32, 'RelatingPropertyDefinition', '#31');
+    });
+    expect(record(32)).toBeUndefined();
+    expect(record(31)).toBeUndefined();
+  });
+});

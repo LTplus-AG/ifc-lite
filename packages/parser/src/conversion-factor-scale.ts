@@ -97,7 +97,8 @@ export function lengthConversion(unit: UnitRecord): 'ratio' | 'unsupported' | un
   if (enumAt(unit, 1) !== 'LENGTHUNIT') return undefined;
   switch (unit.type) {
     case 'IFCCONVERSIONBASEDUNIT': return 'ratio';
-    case 'IFCCONVERSIONBASEDUNITWITHOFFSET': return numericValue(unit, 4) === 0 ? 'ratio' : 'unsupported';
+    case 'IFCCONVERSIONBASEDUNITWITHOFFSET':
+      return numericValue(unit, 4) === 0 && referenceAt(unit, 3) !== undefined ? 'ratio' : 'unsupported';
     case 'IFCCONTEXTDEPENDENTUNIT': return 'unsupported';
     default: return undefined;
   }

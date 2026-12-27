@@ -63,8 +63,8 @@ fn is_unit_type(unit: &DecodedEntity, unit_type: &str) -> bool {
         .is_some_and(|kind| kind.eq_ignore_ascii_case(unit_type))
 }
 
-/// Only a ratio can scale geometry. Check this before name lookup at every
-/// level, including an offset unit named YARD (#15457).
+/// An offset length unit needs a zero offset and a factor reference before
+/// name lookup at every level, even for YARD (#15457).
 fn is_conversion(unit: &DecodedEntity, kind: &str) -> Result<bool> {
     match unit.ifc_type.as_str() {
         "IFCCONVERSIONBASEDUNIT" => Ok(is_unit_type(unit, kind)),
@@ -73,6 +73,7 @@ fn is_conversion(unit: &DecodedEntity, kind: &str) -> Result<bool> {
         {
             if unit.ifc_type.as_str() == "IFCCONVERSIONBASEDUNITWITHOFFSET"
                 && unit.real_at(slot::IfcConversionBasedUnitWithOffset::CONVERSION_OFFSET) == Some(0.0)
+                && unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR).is_some()
             {
                 return Ok(true);
             }
@@ -108,9 +109,6 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
                     return Ok(factor);
                 }
                 let Some(conversion_factor_ref) = unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR) else {
-                    if unit.ifc_type.as_str() == "IFCCONVERSIONBASEDUNITWITHOFFSET" {
-                        return Err(Error::UnusableUnitFactor { factor: unit_ref, overflowed: false });
-                    }
                     continue;
                 };
                 return conversion_factor_scale(decoder, conversion_factor_ref, "LENGTHUNIT");

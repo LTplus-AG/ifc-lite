@@ -263,10 +263,7 @@ function resolveLengthUnitForProjectId(
 
       // Else its ConversionFactor (IFCMEASUREWITHUNIT: [0] ValueComponent, [1] UnitComponent)
       const factor = referenceAt(unitEntity, 3);
-      if (factor === undefined) {
-        if (unitType === 'IFCCONVERSIONBASEDUNITWITHOFFSET') return unusableFactor();
-        continue;
-      }
+      if (factor === undefined) continue;
       const scale = conversionFactorScale(read, factor, 'LENGTHUNIT', onUnknownPrefix);
       // Parity with Rust, whose geometry refuses to mesh against an unusable factor: the unit is unknown.
       if (scale === undefined) return unusableFactor();

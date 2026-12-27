@@ -249,16 +249,16 @@ function writeRedo(get: Get, set: Set, modelId: string, view: MutablePropertyVie
     const stashed = get().removedNewEntities.get(stashKey);
     // The undo left a part that something else uses; it is there already.
     if (view.hasNewEntity(mutation.entityId)) return;
+    const store = get().models.get(modelId)?.ifcDataStore;
+    // Rebuilt hosted rows have no overlay stash. Local Redo still works after leaving the room.
+    const hosted = !stashed && store?.sharedFile && restoreHostedPath(store, mutation);
     if (stashed) view.restoreNewEntity(stashed);
+    else if (hosted) view.restoreFromTombstone(mutation.entityId);
     try {
       if (!isUnmirroredMutation(mutation) && sharesReplay(get(), modelId)) {
-        const store = get().models.get(modelId)?.ifcDataStore;
         const meshes = get().removedMeshes.get(stashKey)?.meshes;
         if (stashed) mirrorCreateEntityRedo(get(), modelId, stashed, meshes);
-        else if (store?.sharedFile && restoreHostedPath(store, mutation)) {
-          view.restoreFromTombstone(mutation.entityId);
-          mirrorSourceEntityRestore(get(), modelId, mutation.entityId, meshes ?? []);
-        }
+        else if (hosted) mirrorSourceEntityRestore(get(), modelId, mutation.entityId, meshes ?? []);
       }
     } finally {
       if (stashed) syncAuthoredTreeEntry(get(), modelId, mutation.entityId, stashed, true);

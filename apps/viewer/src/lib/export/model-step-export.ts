@@ -68,7 +68,7 @@ export async function exportModelStep(input: {
   const missing = options.applyMutations === false ? undefined : portable;
   stats = { ...stats, warnings: [
     ...stats.warnings,
-    ...hostedWarnings(input.dataStore),
+    ...(options.applyMutations === false ? [] : hostedWarnings(input.dataStore)),
     ...omittedPlacementsWarning(missing?.omittedPlacements),
     ...stayedFollowersWarning(missing?.stayedFollowers),
     ...omittedQuantitiesWarning(missing?.omittedQuantities),

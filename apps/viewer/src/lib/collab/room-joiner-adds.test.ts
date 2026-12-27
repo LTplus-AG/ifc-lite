@@ -1069,6 +1069,26 @@ describe('the records of the file in a room (#14903)', () => {
     assert.equal(guest.getEntitiesByType('IFCRELVOIDSELEMENT').length, 1);
   });
 
+  it('restores a rebuilt door locally when Redo follows stopCollab without another rebuild (#14903)', async () => {
+    const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
+    const result = state().addHostedFill(room.modelId, room.id(existing), specs[0]);
+    assert.ok('expressId' in result, JSON.stringify(result));
+    const path = pathForEntity(room.store(), result.expressId)!;
+    await settleRemesh();
+    await room.rebuilt();
+    const id = entityForPath(room.store(), path);
+    assert.ok(id !== null);
+    const view = state().mutationViews.get(room.modelId)!;
+    assert.equal(view.hasNewEntity(id), false);
+    state().undo(room.modelId);
+    assert.equal(view.isDeleted(id), true);
+    assert.equal(state().removedNewEntities.has(room.modelId + ':' + id), false);
+    state().stopCollab();
+    state().redo(room.modelId);
+    assert.equal(state().mutationViews.get(room.modelId)!.isDeleted(id), false);
+    assert.equal(entityForPath(room.store(), path), id);
+  });
+
   for (const first of ['door', 'reshape'] as const) {
     it('merges simultaneous wall edits and checks an in-place change after rejoin, first ' + first + ' (#14903)', async () => {
       const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
@@ -1273,6 +1293,14 @@ describe('the records of the file in a room (#14903)', () => {
       assert.ok(state().hiddenEntities.has(displayed(result.expressId)), 'the orphaned fill is hidden immediately');
       const owner = await room.file(warning);
       await room.rebuilt();
+      if (order === 'delete concurrently') {
+        const original = await exportModelStep({
+          modelId: room.modelId, dataStore: room.store(), options: { schema: 'IFC2X3', applyMutations: false }, scheduleState: null,
+        });
+        assert.doesNotMatch(original.stats.warnings.join('\n'), warning, 'the original file never contained the held door');
+        const file = await parseStep(typeof original.content === 'string' ? original.content : new TextDecoder().decode(original.content));
+        assert.equal(file.getEntitiesByType('IFCWALL').length, 1);
+      }
       const late = await room.person().now(warning);
       for (const model of [room.store(), await third.now(warning), late]) {
         assert.equal(entityForPath(model, path), null);

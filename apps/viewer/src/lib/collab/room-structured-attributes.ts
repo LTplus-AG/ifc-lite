@@ -38,7 +38,12 @@ const isContext = ({ type }: { type: string }): boolean => /^IFCGEOMETRICREPRESE
 function neededAttributes(type: string, names: readonly string[]): readonly string[] | null {
   if (isStorey({ type })) return ['ObjectPlacement'];
   if (type.toUpperCase() === 'IFCOWNERHISTORY') return [];
-  return names.length > 0 && names[0] !== 'GlobalId' ? names : null;
+  if (names[0] !== 'GlobalId') return names.length ? names : null;
+  // A room-authored root has a path instead of a GlobalId slot. File roots can
+  // be sparse, so require the actual host and relationship slots before use.
+  if (/^IFC(WALL(STANDARDCASE|ELEMENTEDCASE)?|OPENINGELEMENT)$/i.test(type)) return ['ObjectPlacement', 'Representation'];
+  if (/^IFCREL(VOIDSELEMENT|FILLSELEMENT|CONTAINEDINSPATIALSTRUCTURE|DEFINESBYTYPE|ASSOCIATESMATERIAL)$/i.test(type)) return names.slice(4, 6);
+  return null;
 }
 
 /**
@@ -139,8 +144,13 @@ export function hydrateStructuredEntityAttributes(
       const list = helpersByType.get(key);
       if (list) list.push(entity); else helpersByType.set(key, [entity]);
     }
+    if (fileSchema && complete && names[0] === 'GlobalId' && !isStorey({ type: base.type })) {
+      // Class checks for type/material assignments also need roots without a body.
+      records.set(expressId, { type: base.type, attributes: values });
+    }
     const needed = fileSchema ? neededAttributes(base.type, names) : null;
     if (!needed) continue;
+    records.delete(expressId);
     const lacks = needed.filter((name) => !(`${PROPERTY}${name}` in given)), refersTo = new Set<number>();
     const slots = referenceAttributeSlotsForStore(store, base.type);
     for (const name of needed) referencedExpressIds(values[names.indexOf(name)], slots[names.indexOf(name)] ?? false, refersTo);

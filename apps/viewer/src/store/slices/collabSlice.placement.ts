@@ -6,6 +6,7 @@
 
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { hostedRoomProducts } from '@/lib/collab/room-hosted';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
 import { placementPoints, turnedWithModel, type Vec3 } from '@/lib/collab/placement-point';
@@ -77,8 +78,9 @@ export function reconcilePlacement(
   const change = placementChange(baseline, placement, appliedLoc.get(appliedKey), appliedYaw.get(appliedKey));
   if (!change) return;
   const { target, targetYaw, move, yaw } = change;
+  const displayed = [globalId, ...hostedRoomProducts(store, path).map(id => toGlobalIdFromModels(get().models, modelId, id))];
   if (move.some((value) => value !== 0)) {
-    moveElementMesh(get(), modelId, globalId, move);
+    for (const id of displayed) moveElementMesh(get(), modelId, id, move);
     appliedLoc.set(appliedKey, target);
   }
   if (yaw !== 0) {
@@ -86,7 +88,7 @@ export function reconcilePlacement(
     if (c) {
       const [x, y, z] = get().pendingMeshTranslations?.get(globalId) ?? [0, 0, 0]; // drawn before the turn
       const pivot = turnPoint(attempt, get(), modelId, store, entityId, globalId, placementApi.getPlacementPoint(doc, path), target) ?? [c.x + x, c.y + y, c.z + z];
-      get().setPendingMeshRotations(new Map([[globalId, { angle: yaw, pivot }]]));
+      get().setPendingMeshRotations(new Map(displayed.map(id => [id, { angle: yaw, pivot }])));
       appliedYaw.set(appliedKey, targetYaw);
     }
   }

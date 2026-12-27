@@ -91,7 +91,7 @@ export const noticesDe = {
   'notices.edit.planeSection': 'Arbeitsebenen auf einem Schnitt sind noch nicht möglich.',
   'notices.edit.reopenForGeometry': 'Diese IFC-Datei bei eingeschaltetem Bearbeitungsmodus erneut öffnen, um bearbeitbare Geometrie zu laden.',
   'notices.edit.hostedSchema': 'Öffnungen, Türen und Fenster sind nur in Modellen mit IFC2X3, IFC4 und IFC4X3 möglich',
-  'notices.edit.hostedJoinedRoom': 'Öffnungen, Türen und Fenster können von Personen, die einem Raum beigetreten sind, noch nicht platziert werden. Die Person, die die Datei geteilt hat, kann sie platzieren.',
+  'notices.edit.hostedMissingWall': '„{name}“ bleibt im Raum, aber die Wand wurde geändert oder gelöscht. Bis die Wand wiederhergestellt ist, wird das Element ausgeblendet und nicht exportiert.',
   'notices.edit.sharedWithoutRecords': 'Diesem geteilten Modell fehlen die Datensätze seiner Datei, die für neue Bauteile auf diesem Geschoss nötig sind. Die Person, die es geteilt hat, muss es in einem neuen Raum erneut teilen, damit hier neue Bauteile hinzugefügt werden können.',
   'notices.edit.sharedFileRecordsUnusable': 'Auf diesem Geschoss können beigetretene Personen keine Bauteile hinzufügen, weil die Platzierungs- oder Kontextdatensätze der geteilten Datei nicht gelesen werden konnten oder das Limit für geteilte Räume überschreiten. Die Quelldatei muss vor dem erneuten Teilen korrigiert werden.',
   'notices.edit.placementChain': 'Die Platzierung der Entität ist keine einfache Kette IfcLocalPlacement → IfcAxis2Placement3D → IfcCartesianPoint',

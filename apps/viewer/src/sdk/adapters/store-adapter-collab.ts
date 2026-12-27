@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { wallDependency } from '@/lib/collab/room-hosted.js';
 import { stepString } from '@ifc-lite/data';
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import { StoreEditor } from '@ifc-lite/mutations';
@@ -219,8 +220,10 @@ export function ensureSourceRoomEntities(
   const publish = (): boolean => {
     const registered: number[] = [];
     try {
+      const session = store.getState().collabSession;
+      const host = dataStore.sharedFile && session ? wallDependency(session.doc.getMap('entities'), entries.map(e => e.type), encoded) : undefined;
       for (const entry of entries) {
-        store.getState().mirrorEntityCreate(modelId, entry.expressId, entry.type, entry.roomKey, null, {}, entry.sourceExpressId);
+        store.getState().mirrorEntityCreate(modelId, entry.expressId, entry.type, entry.roomKey, null, {}, entry.sourceExpressId, host);
         if (pathForEntity(dataStore, entry.expressId) !== candidates.get(entry.expressId)) {
           throw new RoomShellUnavailableError('A room entity shell was not registered');
         }

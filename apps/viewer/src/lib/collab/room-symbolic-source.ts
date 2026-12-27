@@ -7,6 +7,15 @@ import type { LocalPlacement, PropertyValue as CollabPropertyValue } from '@ifc-
 import type { QuantityNotes } from './room-quantity-types';
 import type { FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 
+export interface RoomStepAddition {
+  path: string;
+  ifcClass: string;
+  attributes: Record<string, unknown>;
+  placement?: LocalPlacement;
+  baseline?: LocalPlacement;
+  hasPoint?: boolean;
+}
+
 export interface RoomSymbolicSource {
   dataStore: IfcDataStore;
   source: IfcSourceBytes;
@@ -14,8 +23,12 @@ export interface RoomSymbolicSource {
   seededIds: ReadonlySet<number>;
   /** Portable STEP owner expressId → reconstructed room expressId. */
   ownerIds: ReadonlyMap<number, number>;
+  /** File walls deleted in the room whose hosted additions are held back. */
+  deletedHosts?: ReadonlySet<number>;
   /** The same for records without a GlobalId that the room holds as the file does (#14903). */
   sharedRecords?: ReadonlyMap<number, number>;
+  /** Complete STEP rows authored in the room. References still use room paths. */
+  additions?: ReadonlyMap<number, RoomStepAddition>;
   /** Shared file records in the room that no longer match the source file, by their id in the file (#14903). */
   changedSharedRecords?: ReadonlySet<number>;
   /** The elements that refer to another placement record in the room than in the file, by their id in the file (#14903). */

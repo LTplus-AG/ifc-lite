@@ -9,12 +9,13 @@ import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
+import { registerEntityMaps, registeredPaths, entityForPath } from './entity-paths';
+import { createRemoteOverlayEntity } from './remote-entity-create';
 import { referencedExpressIds } from './entity-reference-wire';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities } from './room-export-quantities';
-import { referenceAttributeSlotsForStore } from './schema-attribute-names';
 import { propertyValueTypeFor } from './mutation-bridge';
-import { attributeNamesForStore, roomSlotAttributeValue } from './schema-attribute-names';
+import { attributeNamesForStore, referenceAttributeSlotsForStore, roomSlotAttributeValue } from './schema-attribute-names';
 import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
 
 export interface RoomStepExportSource {
@@ -49,12 +50,46 @@ function snapshotView(
   unplaced: string[],
   localNamedEdits: ReadonlySet<string>,
   stayed: string[],
-): { view: MutablePropertyView; quantities: RoomExportQuantities } {
+  sourceIdByRoomId: Map<number, number>,
+): { view: MutablePropertyView; quantities: RoomExportQuantities } | null {
   const view = createModelMutationView(portable.dataStore, modelId);
+  for (const id of portable.deletedHosts ?? []) view.deleteEntity(id);
   const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
+  let placementGraph = portable;
+  if (portable.additions?.size) {
+    // Allocate every shell first, as on the owner. Keep the path bindings
+    // private to this export: the immutable source is cached across rebuilds.
+    const source = { ...portable.dataStore };
+    const ids = new Map<string, number>(), paths = new Map<number, string>();
+    for (const [roomId, path] of registeredPaths(roomStore)) {
+      const sourceId = sourceIdByRoomId.get(roomId);
+      if (sourceId !== undefined) { ids.set(path, sourceId); paths.set(sourceId, path); }
+    }
+    registerEntityMaps(source, paths, ids);
+    const ownerIds = new Map(portable.ownerIds);
+    const placements = new Map(portable.placements), baselines = new Map(portable.baselines);
+    const writes: Array<() => void> = [];
+    const rejected: string[] = [];
+    for (const [roomId, { path, ifcClass, attributes, placement, baseline }] of portable.additions) {
+      const write = createRemoteOverlayEntity(source, view, path, ifcClass, attributes, reason => rejected.push(reason));
+      const sourceId = entityForPath(source, path);
+      if (!write || sourceId === null) return null;
+      sourceIdByRoomId.set(roomId, sourceId);
+      ownerIds.set(sourceId, roomId);
+      if (placement) placements.set(sourceId, placement);
+      if (baseline) baselines.set(sourceId, baseline);
+      writes.push(write);
+    }
+    for (const write of writes) write();
+    if (rejected.length) return null;
+
+    // Include additions before checking ancestor turns and co-owners.
+    // The checks use pre-split entity IDs, not mutable placement IDs.
+    placementGraph = { ...portable, ownerIds, placements, baselines };
+  }
   const editor = new StoreEditor(portable.dataStore, view);
-  const turnedAncestorAffected = turnedAncestorAffectedEntities(portable, view, editor);
-  const sharedCoOwnerConflicts = conflictingSharedCoOwners(portable, view, editor);
+  const turnedAncestorAffected = turnedAncestorAffectedEntities(placementGraph, view, editor);
+  const sharedCoOwnerConflicts = conflictingSharedCoOwners(placementGraph, view, editor);
   const stayedIds = new Set<number>();
   const omittedIds = new Set<number>();
   const attrs = [
@@ -134,6 +169,13 @@ function snapshotView(
       unplaced.push(typeof name === 'string' && name ? `${name} (#${sourceId})` : `#${sourceId}`);
     }
   }
+  // A cut and its fill inherit the wall move via PlacementRelTo. Apply
+  // only each added record's own transform, after resolving the full graph.
+  for (const [roomId, { placement, baseline, hasPoint }] of portable.additions ?? []) {
+    if (!placement) continue;
+    const id = sourceIdByRoomId.get(roomId)!;
+    if (!placementIntoSource(portable, view, editor, id, placement, baseline, !!hasPoint, turnedAncestorAffected, sharedCoOwnerConflicts, stayedIds)) return null;
+  }
   for (const id of [...stayedIds].sort((a, b) => a - b)) {
     if (omittedIds.has(id)) continue;
     const roomName = authoredText(portable.structuredAttributes.get(id)?.['bsi::ifc::prop::Name']);
@@ -159,14 +201,14 @@ export function canExportRoomAsStep(
   if (!known) return false;
   const portable = known.current ? known.current() : known;
   if (!portable) return false;
-  if (portable.ownerIds.size !== portable.seededIds.size) return false;
+  if (portable.ownerIds.size + (portable.deletedHosts?.size ?? 0) !== portable.seededIds.size) return false;
   // The export starts from the file, and would write the placement that an element had there.
   if (portable.otherPlacements?.size) return false;
   // Records that the room holds as the source does are in the source. One that was changed is not covered by it.
   if (portable.changedSharedRecords?.size) return false;
   const portableRoomIds = new Set(portable.ownerIds.values());
   const sharedRoomIds = new Set(portable.sharedRecords?.values());
-  if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId) || sharedRoomIds.has(roomId))) return false;
+  if (!roomStore.entities.expressId.every(roomId => portableRoomIds.has(roomId) || sharedRoomIds.has(roomId) || portable.additions?.has(roomId))) return false;
   if (!roomView) return true;
   return editsInEffect(roomView).every(mutation => portableRoomIds.has(mutation.entityId) && !refersToRoomRecord(roomStore, mutation));
 }
@@ -215,7 +257,9 @@ export function roomStepExportSource(
       if (sourceId !== undefined) localNamedEdits.add(`${sourceId}:${mutation.attributeName}`);
     }
   }
-  const { view, quantities } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers);
+  const snapshot = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers, sourceIdByRoomId);
+  if (!snapshot) return null;
+  const { view, quantities } = snapshot;
   const mutations: Mutation[] = quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).

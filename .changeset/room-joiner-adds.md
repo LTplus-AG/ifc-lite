@@ -6,7 +6,7 @@
 "@ifc-lite/sdk": patch
 ---
 
-Someone who joined a shared room as an editor can now add walls, slabs, columns and other elements with the modelling tools, in the schema and units of the shared file and at the right place on their storey. Until now every tool refused with "no IfcGeometricRepresentationContext found". Hosted openings, doors and windows cannot be placed by someone who joined a room yet (the person who shared the file can place them, and the tool says so). A room that was shared with an older version has to be shared again for that, and the tool says so. It says the same when a record that the element would refer to is no longer whole in the room.
+Someone who joined a shared room as an editor can now add walls, slabs, columns and other elements with the modelling tools, in the schema and units of the shared file and at the right place on their storey. Until now every tool refused with "no IfcGeometricRepresentationContext found". For older rooms or missing shared records, the tools explain when the owner needs to share the file in a new room.
 
 The owner’s IFC export keeps explicit property units sent with a new element, including millimetres in a metre project. The viewer reports properties it cannot apply because of their unit.
 

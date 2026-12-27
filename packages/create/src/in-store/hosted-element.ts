@@ -128,9 +128,6 @@ export function addHostedElementInStore(
   spec: HostedElementInStoreSpec,
   options: AuthoringGuidOptions = {},
 ): HostedElementInStoreResult {
-  if (store.sharedFile) {
-    throw new Error('Openings, doors and windows cannot be placed by someone who joined a room yet. The person who shared the file can place them.');
-  }
   const schema = recordSchemaOf(store) ?? 'IFC4';
   if (!['IFC2X3', 'IFC4', 'IFC4X3'].includes(schema)) {
     throw new Error(`Hosted placement supports IFC2X3, IFC4 and IFC4X3 only; ${schema} is refused`);

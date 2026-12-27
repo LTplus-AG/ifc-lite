@@ -18,7 +18,11 @@ register('./collab-session-race-hook.mjs', import.meta.url);
 import * as collab from '@ifc-lite/collab';
 import type { CollabSession } from '@ifc-lite/collab';
 import { StepExporter } from '@ifc-lite/export';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { deleteRemoteOverlayEntity } from '@/lib/collab/remote-entity-delete.js';
+import { exportModelStep } from '@/lib/export/model-step-export.js';
+import { collabAttemptApis } from '@/lib/collab/session-attempt.js';
+import { placementIntoSource } from '@/lib/collab/placement-into-file.js';
+import { StoreEditor, MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records.js';
@@ -52,10 +56,12 @@ export function person(doc: RoomDoc, blobs: collab.BlobStore) {
   const copy: RoomDoc = collab.createCollabDoc();
   const { reconstructor, store, notices } = joiner(copy, blobs, 'person');
   return {
-    async now(): Promise<IfcDataStore> {
+    async now(warning?: RegExp): Promise<IfcDataStore> {
+      notices.length = 0;
       roomYjs.applyUpdate(copy, roomYjs.encodeStateAsUpdate(doc));
       await reconstructor.reconstruct();
-      assert.deepEqual(notices, []);
+      if (warning) assert.match(notices.join('\n'), warning);
+      else assert.deepEqual(notices, []);
       const model = [...store.get().models.values()][0]?.ifcDataStore;
       assert.ok(model);
       return model;
@@ -66,18 +72,25 @@ export function person(doc: RoomDoc, blobs: collab.BlobStore) {
 /** The owner's model on their own computer; `follow` gives it what others did in the room since. */
 function ownerModel(own: IfcDataStore, owners: RoomDoc) {
   const view = new MutablePropertyView(own.properties, 'owner'), refused: string[] = [], refuse = (reason: string) => { refused.push(reason); };
-  attachRemoteApply(collab as unknown as Parameters<typeof attachRemoteApply>[0], fakeSession(owners), () => ({ modelId: 'owner', store: own }), {
+  attachRemoteApply(collabAttemptApis(collab).doc, fakeSession(owners), () => ({ modelId: 'owner', store: own }), {
     isLocallyDeleted: () => false, onRejectedWrite: refuse,
     onProperty: (_model, id, pset, prop, value, type, dataType, unit) => { view.setProperty(id, pset, prop, value, type, unit, false, dataType); },
     onPropertyDelete: (_model, id, pset, prop) => { view.deleteProperty(id, pset, prop); },
     onAttribute: (_model, id, name, value) => { const reason = applyRemoteAttribute(view, own, id, name, value); if (reason) refuse(reason); },
+    onEntityDelete: (_model, id) => { deleteRemoteOverlayEntity(own, view, id); },
+    onPlacement: (_model, id, placement) => {
+      assert.ok(placementIntoSource({ dataStore: own, movesAlongModel: true }, view, new StoreEditor(own, view), id, placement, undefined, false));
+    },
     onEntityCreate: (target, path, ifcClass, attributes, source) => createRemoteOverlayEntity(target.store, view, path, ifcClass, attributes, refuse, source),
   });
   return {
     view,
-    follow: (doc: RoomDoc) => {
+    follow: (doc: RoomDoc, warning?: RegExp) => {
+      refused.length = 0;
       roomYjs.applyUpdate(owners, roomYjs.encodeStateAsUpdate(doc));
-      assert.deepEqual(refused, [], 'the owner takes all of it');
+      if (warning) {
+        assert.match(refused.join('\n'), warning);
+      } else assert.deepEqual(refused, [], 'the owner takes all of it');
     },
   };
 }
@@ -141,9 +154,16 @@ export async function joinRoom(file: string, { owner = false, schema = 'IFC4', s
       modelEditTarget(state(), modelId);
     },
     /** The IFC file the owner saves now. */
-    file: () => {
-      owned?.follow(doc);
+    file: async (warning?: RegExp, incoming = doc) => {
+      owned?.follow(incoming, warning);
       const view = owned?.view ?? state().mutationViews.get(modelId)!;
+      if (warning) {
+        const result = await exportModelStep({
+          modelId: 'owner', dataStore: own, mutationView: view, options: { schema, applyMutations: true }, scheduleState: null,
+        });
+        assert.match(result.stats.warnings.join('\n'), warning);
+        return parseStep(typeof result.content === 'string' ? result.content : new TextDecoder().decode(result.content));
+      }
       return parseStep(new TextDecoder().decode(new StepExporter(own, view).export({ schema, applyMutations: true }).content as Uint8Array));
     },
     /** Someone who is in the room from now on. */

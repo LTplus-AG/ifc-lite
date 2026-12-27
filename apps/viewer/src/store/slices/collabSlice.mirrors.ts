@@ -21,7 +21,8 @@ import { hasOwnFile } from '@/lib/collab/placement-into-file';
 import type { Vec3 } from '@/lib/collab/placement-point';
 import { withoutPlacement } from '@/lib/collab/unplaced-shape';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
-import { standsAt } from '@/lib/model-placement/move-element';
+import { hostedRoomProducts } from '@/lib/collab/room-hosted';
+import { moveElementMesh, standsAt } from '@/lib/model-placement/move-element';
 import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
@@ -64,6 +65,7 @@ export function applyMirroredPlacementEdit(params: {
   entityId: number;
   deltaIfc: [number, number, number];
   deltaYaw: number;
+  get?: () => ViewerState;
   setNotice?: (message: string) => void;
 }): boolean {
   const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw, setNotice } = params;
@@ -90,6 +92,11 @@ export function applyMirroredPlacementEdit(params: {
     // The own edit alone went into the file, whatever else the room holds.
     const { file } = attempt.placementsFor(store);
     const { move, yaw } = file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 }, by = rt.rendererDeltaForPlacement(prev, next);
+    if (params.get && by.some(value => value !== 0)) {
+      for (const child of hostedRoomProducts(store, path)) {
+        moveElementMesh(params.get(), modelId, toGlobalIdFromModels(models, modelId, child), by);
+      }
+    }
     file.set(entityId, { move: [move[0] + by[0], move[1] + by[1], move[2] + by[2]], yaw: yaw + deltaYaw });
   }
   return true;

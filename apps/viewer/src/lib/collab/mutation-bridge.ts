@@ -27,6 +27,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CollabSession, CreateEntityOptions, LocalPlacement } from '@ifc-lite/collab';
 import { noteDeletedRoomEntity } from './deleted-room-entities';
 import { entityForPath, pathForEntity } from './entity-paths';
+import { RoomHosts } from './room-hosted';
 import { remoteEntityDefinition } from './remote-entity-definition';
 import { roomAttributeEntityType, roomSlotAttributeValue } from './schema-attribute-names';
 import { decodeRoomSlotValue } from './entity-reference-wire';
@@ -224,6 +225,8 @@ export function applyRemoteAttribute(
  * `entityId` is an expressId in that model's id space.
  */
 export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
+  onPeerEdit?(path: string): void;
+  onHostedWarnings?(previous: string[], warnings: string[]): void;
   /** Apply a remote property write to the local view (no undo tracking). */
   onProperty(modelId: string, entityId: number, pset: string, prop: string, value: ScalarValue, type: PropertyValueType, dataType?: string, unit?: string): void;
   /** Apply a remote property deletion. */
@@ -281,47 +284,56 @@ export function attachRemoteApply(
   const entities = session.doc.getMap('entities');
   type DeepObserver = Parameters<typeof entities.observeDeep>[0];
 
+  const hosts = new RoomHosts(entities);
+  hosts.refresh();
   const observer: DeepObserver = (events, txn) => {
-    if (txn.local) return; // ignore our own writes (seed + outbound mirror)
     // A receive may create elements and edit others. The viewer has one
     // notice slot, so report their warnings together after both passes.
     const refused: string[] = [], rejectedUnits: string[] = [];
     const handlers = guardTombstonedWrites({
       ...unguardedHandlers, onRejectedWrite: reason => refused.push(reason),
     });
-    for (const ev of events.length > 1 ? [...events.filter((e) => e.path.length === 0), ...events.filter((e) => e.path.length > 0)] : events) {
-      const path = ev.path;
-      // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
-      if (path.length === 0) {
-        const fill: Array<[string, () => void, { modelId: string; store: IfcDataStore }]> = [];
-        const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
-        const skipped = new Set<string>();
-        for (const [entityPath, change] of ev.changes.keys) {
-          const hit = resolve(entityPath);
-          if (!hit) continue;
-          if (change.action === 'add' && handlers.onEntityCreate) {
-            attemptNewElement(handlers, entityPath, () => {
-              const definition = remoteEntityDefinition(entities.get(entityPath));
-              if (!definition) { skipped.add(entityPath); return; }
-              if (!isInstantiable(definition.ifcClass)) { skipped.add(definition.ifcClass); return; }
-              const write = handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
-                definition.attributes, definition.sourceExpressId);
-              if (write) fill.push([entityPath, write, hit]);
-            });
-            continue;
-          }
-          if (change.action !== 'delete' || !handlers.onEntityDelete) continue;
-          const id = entityForPath(hit.store, entityPath);
-          if (id !== null) handlers.onEntityDelete(hit.modelId, id);
+    let hosted: { previous: string[]; warnings: string[] } | undefined;
+    const root = events.find(event => !event.path.length);
+    if (root || events.some(event => event.path[1] === 'attributes' &&
+      (hosts.observes(event.path[0]) || ['bsi::ifc::prop::Representation', 'bsi::ifc::prop::ObjectPlacement', 'bsi::ifc::class'].some(key => event.changes.keys.has(key))))) {
+      const { changes, previous, warnings } = hosts.changes(root?.changes.keys ?? new Map(), txn.local, resolve);
+      const fill: Array<[string, () => void, { modelId: string; store: IfcDataStore }]> = [];
+      const created: Array<[string, { modelId: string; store: IfcDataStore }]> = [];
+      const skipped = new Set<string>();
+      for (const [entityPath, change] of changes) {
+        const hit = resolve(entityPath);
+        if (!hit) continue;
+        if (change.action === 'add' && handlers.onEntityCreate) {
+          attemptNewElement(handlers, entityPath, () => {
+            const definition = remoteEntityDefinition(entities.get(entityPath));
+            if (!definition) { skipped.add(entityPath); return; }
+            if (!isInstantiable(definition.ifcClass)) { skipped.add(definition.ifcClass); return; }
+            // A recreated wall carries its room transform, which has no STEP slot.
+            delete definition.attributes[api.XFORMOP_KEY];
+            const write = handlers.onEntityCreate?.(hit, entityPath, definition.ifcClass,
+              definition.attributes, definition.sourceExpressId);
+            if (write) fill.push([entityPath, write, hit]);
+          });
+          continue;
         }
-        for (const [entityPath, write, hit] of fill) {
-          attemptNewElement(handlers, entityPath, () => { write(); created.push([entityPath, hit]); });
-        }
-        applyCreatedEntityData(entities, created, handlers, skipped);
-        continue;
+        if (change.action !== 'delete' || !handlers.onEntityDelete) continue;
+        const id = entityForPath(hit.store, entityPath);
+        if (id !== null) handlers.onEntityDelete(hit.modelId, id);
       }
+      for (const [entityPath, write, hit] of fill) {
+        attemptNewElement(handlers, entityPath, () => { write(); created.push([entityPath, hit]); });
+      }
+      applyCreatedEntityData(entities, created, handlers, skipped);
+      hosted = { previous, warnings };
+    }
+    // Refresh held hosts even on our own transactions, without echoing our edits.
+    for (const ev of txn.local ? [] : events) {
+      const path = ev.path;
       const entityPath = typeof path[0] === 'string' ? path[0] : undefined;
       if (!entityPath) continue;
+      // A held record still has a room path even when it has no local id.
+      if (path[1] !== 'meta' && path[1] !== 'geometryRef') unguardedHandlers.onPeerEdit?.(entityPath);
       const hit = resolve(entityPath);
       if (!hit) continue;
       const { modelId, store } = hit;
@@ -332,9 +344,7 @@ export function attachRemoteApply(
       if (path[1] === 'attributes' && path.length === 2) {
         for (const [attrName, change] of ev.changes.keys) {
           if (change.action === 'delete') continue;
-          // Placement (`usd::xformop`) is a structured matrix, not a scalar
-          // attribute — route it to the dedicated placement handler so the
-          // mesh moves, and skip the generic stringifying attribute path.
+          // The placement handler moves the mesh using the structured matrix.
           if (attrName === api.XFORMOP_KEY) {
             const placement = api.placementFromXformOp(target.get(attrName));
             if (placement && handlers.onPlacement) handlers.onPlacement(modelId, entityId, placement);
@@ -359,21 +369,8 @@ export function attachRemoteApply(
           applyChangedProperty(handlers, hit, entityId, psetName, prop, pv, rejectedUnits);
         }
       } else if (path[1] === 'psets' && path.length === 2) {
-        // A pset appearing (or vanishing) wholesale. When a remote peer writes
-        // the FIRST property of a brand-new pset, Yjs reports it as a single
-        // `add` on the `psets` map itself — the nested pset map does not exist
-        // yet when the transaction is observed, so no `path.length === 3`
-        // event is ever emitted. Without this branch that first property lands
-        // in the Y.Doc but never reaches the live view until a full
-        // reconstruct.
-        //
-        // The mirror case — deleting a pset's LAST property, which cascades to
-        // removing the pset entry — reports as a single `delete` here too. By
-        // the time the event is observed the removed map is already detached
-        // — `oldValue.forEach` yields nothing, `size` is 0 and `toJSON()` is
-        // `{}` — so the property names are unrecoverable. `onPsetDelete` tells
-        // the consumer to drop the whole set for (entityId, pset) rather than
-        // trying to replay per-property deletes it has no names for.
+        // Yjs emits only the set event for its first or last member.
+        // Deleted maps are detached, so remove the entire set by name.
         for (const [psetName, change] of ev.changes.keys) {
           if (change.action === 'delete') {
             if (handlers.onPsetDelete) handlers.onPsetDelete(modelId, entityId, psetName);
@@ -391,6 +388,10 @@ export function attachRemoteApply(
       }
     }
     reportRejectedUnits(handlers, rejectedUnits);
+    if (hosted) {
+      if (refused.length || !unguardedHandlers.onHostedWarnings) refused.push(...hosted.warnings);
+      else unguardedHandlers.onHostedWarnings(hosted.previous, hosted.warnings);
+    }
     if (refused.length) unguardedHandlers.onRejectedWrite(refused.join('\n'));
   };
 

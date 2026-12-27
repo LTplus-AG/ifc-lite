@@ -65,8 +65,11 @@ const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'stale
 /** A bake that matches its stamps and was not evaluated: the normal state of a current file. */
 const isMatching = ({ status, code }: ParamDiagnostic) => status === 'unverified' && code === undefined;
 /** What concerns the stored ports only is logged: the viewer shows nothing that uses them. */
-const isNotified = ({ status, code, pointer }: ParamDiagnostic) => !pointer?.startsWith('/ports') && (
-  NOTIFIED.has(status) || ((status === 'unverified' || status === 'unresolved') && code !== undefined));
+function isNotified({ status, code, pointer }: ParamDiagnostic): boolean {
+  if (code === 'portShape' || code === 'portDigest') return false;
+  if (status === 'unverified' && code === 'unverified' && pointer === '/ports') return false;
+  return NOTIFIED.has(status) || ((status === 'unverified' || status === 'unresolved') && code !== undefined);
+}
 const LISTED = 20;
 const CANCELLED = { status: 'pending', message: 'Evaluation was cancelled' } as const;
 

@@ -62,8 +62,7 @@ function read({
     ],
   };
   const scene = readExportScene([file]);
-  // The current IFC writer separately lists the data it cannot emit yet. Check the reader diagnostics here.
-  const issues = (path: string): string[] => scene.issues.filter((issue: ExportIssue) => issue.path === path && !issue.message.startsWith('Not written: ')).map(({ message }) => message);
+  const issues = (path: string): string[] => scene.issues.filter((issue: ExportIssue) => issue.path === path).map(({ message }) => message);
   return { type: scene.types[0], element: scene.elements[0], issues, scene };
 }
 const brief = (values: ExportValue[]) => values.map(({ kind, value, names }) => [names.join(), kind, value]);

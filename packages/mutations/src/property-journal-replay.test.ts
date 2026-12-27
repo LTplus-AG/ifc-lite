@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
+import type { Mutation } from './types.js';
 
 const setName = 'Pset_WallCommon';
 const owner = 10;
@@ -90,7 +91,7 @@ describe('ordered property journal replay (#15105)', () => {
   });
 });
 
-it('#15349 replays a created set carrying renamed members with SI scales and offsets', () => {
+function copiedRename() {
   const source = new MutablePropertyView(null, 'model');
   const properties = [
     { name: 'Gap', type: PropertyValueType.Real, value: 20, unit: 'mm', unitSiScale: 0.001 },
@@ -106,8 +107,35 @@ it('#15349 replays a created set carrying renamed members with SI scales and off
   const overlay = copy.createPropertySet(owner, 'Moved', moved.created.properties).setOverlay!;
   overlay.after = structuredClone(moved);
   copy.restoreSetOverlay(overlay.after);
+  return { properties, journal: copy.exportMutations() };
+}
 
+it('#15349 replays a created set carrying renamed members with SI scales and offsets', () => {
+  const { properties, journal } = copiedRename();
   const restored = new MutablePropertyView(null, 'model');
-  restored.importMutations(copy.exportMutations());
+  restored.importMutations(journal);
   expect(restored.getForEntity(owner)).toMatchObject([{ name: 'Moved', properties }]);
+});
+
+it('#15349 renumbers a copied set without borrowing the source rows’ SI metadata', () => {
+  const { journal } = copiedRename();
+  const copy: { mutations: Mutation[] } = JSON.parse(journal);
+  const target = 70;
+  for (const mutation of copy.mutations) mutation.entityId = target;
+  const restored = new MutablePropertyView(null, 'model');
+  restored.importMutations(JSON.stringify(copy));
+  const reopened = new MutablePropertyView(null, 'model');
+  reopened.importMutations(restored.exportMutations());
+  for (const view of [restored, reopened]) {
+    expect(view.hasChanges(owner)).toBe(false);
+    expect(view.getForEntity(target).map(set => set.properties)).toEqual([[
+      { name: 'Gap', type: PropertyValueType.Real, value: 20, unit: 'mm' },
+      { name: 'Temperature', type: PropertyValueType.Real, value: 0, unit: '°C' },
+    ]]);
+    for (const name of ['Gap', 'Temperature']) {
+      const row = view.getPropertyMutation(target, 'Moved', name);
+      expect(row?.operation).toBe('SET');
+      expect(row?.renamedFrom).toBeUndefined();
+    }
+  }
 });

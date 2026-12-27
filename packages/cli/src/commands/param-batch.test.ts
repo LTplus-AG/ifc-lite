@@ -62,6 +62,21 @@ describe('ifc-lite param batch (LTplus-AG/ifcx-param#94)', () => {
     expect(readFileSync(at('valves.part2.ifcx'), 'utf8')).toBe('old');
   });
 
+  it('reports written: false and counts.written: 0 when --out is omitted', async () => {
+    given(['V-180', 'V-181']);
+    expect(await run('--json')).toBe(0);
+    const json = JSON.parse(stdout) as { counts: { written: number; refused: number }; rows: { written: boolean; problems: unknown[] }[]; parts: { file?: string }[] };
+    expect(json.counts).toEqual({ written: 0, refused: 0 });
+    expect(json.rows.every((r) => r.written === false && r.problems.length === 0)).toBe(true);
+    expect(json.parts.every((p) => p.file === undefined)).toBe(true);
+
+    stdout = '';
+    expect(await run()).toBe(0);
+    expect(stdout).toContain('2 of 2 rows of example.org/ventilation/duct-valve@');
+    expect(stdout).toContain('Nothing was written. Give --out FILE to write the products');
+    expect(stdout).not.toContain('refused:');
+  });
+
   it('refuses an unknown, empty, repeated or missing option', async () => {
     given(['A']);
     for (const [args, message] of [[['--row', 'A'], 'unknown option --row'], [['--out'], '--out needs a value'], [['--out', 'a.ifcx', '--out', 'b.ifcx'], '--out is given twice'], [['more.json'], 'there are 2']] as [string[], string][]) {

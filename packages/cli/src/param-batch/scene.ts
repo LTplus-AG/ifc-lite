@@ -63,7 +63,7 @@ export interface Scene {
   add(row: EvaluatedRow, timestamp: string, limit: number): { type: string; occurrence: string } | undefined;
   /** The file, checked: every digest in it is computed again from the stored bytes. The next row starts another
    * file of the same project, and stands beside the last one of this file. */
-  finish(timestamp: string): IfcxFile;
+  finish(timestamp: string, part: number): IfcxFile;
 }
 
 function bytes(value: unknown): number {
@@ -108,7 +108,8 @@ function extent(children: readonly IfcxParamBakedChild[]): [number, number] {
 export function createScene(definition: BatchDefinition, pack: { id: string; text: string; digest: string; properties: Readonly<Record<string, Schema>>; propertyTypes: ReadonlyMap<string, string> }, evaluator: string): Scene {
   const named = (what: string) => uuidV5(URLS, `urn:ifc-lite:param-batch:${pack.id}:${what}`);
   const documents = [definition, pack].map(({ digest, text }) => ({ digest, text, path: uuidV5(IDENTITY, `definition/${digest}`) }));
-  const emptyFile = () => ({ occurrences: Object.create(null) as Record<string, string>, bytes: 0, keys: new Set<string>(), nodes: [] as IfcxNode[], shared: new Set<string>(), points: 0 });
+  let x = 0;
+  const emptyFile = () => ({ occurrences: Object.create(null) as Record<string, string>, bytes: 0, keys: new Set<string>(), nodes: [] as IfcxNode[], shared: new Set<string>(), points: 0, startX: x });
   /** What every file of the batch starts with. */
   const root = (occurrences: Record<string, string>): IfcxNode[] => [
     {
@@ -121,13 +122,12 @@ export function createScene(definition: BatchDefinition, pack: { id: string; tex
   ];
   const schemas: Record<string, Schema> = { ...Object.fromEntries(definition.inputKeys), ...pack.properties };
   let file = emptyFile();
-  let x = 0;
 
-  function assemble(occurrences: Record<string, string>, nodes: IfcxNode[], timestamp: string): IfcxFile {
+  function assemble(occurrences: Record<string, string>, nodes: IfcxNode[], timestamp: string, part: number, startX: number): IfcxFile {
     const data = [...root(occurrences), ...nodes];
     return {
-      // Another version of a document, or other rows, is another file.
-      header: { id: named(`file:${digestOf([definition.digest, pack.digest, Object.keys(occurrences)])}`), ifcxVersion: IFCX_VERSION, dataVersion: '1.0.0', author: 'ifc-lite param batch', timestamp },
+      // Another version of a document, part, placement or row set is another file.
+      header: { id: named(`file:${digestOf([definition.digest, pack.digest, evaluator, part, Math.round(startX * 1000) / 1000, Object.keys(occurrences)])}`), ifcxVersion: IFCX_VERSION, dataVersion: '1.0.0', author: 'ifc-lite param batch', timestamp },
       imports: [],
       schemas: schemasFor(data.flatMap((node) => Object.keys(node.attributes ?? {})), schemas),
       data,
@@ -138,7 +138,7 @@ export function createScene(definition: BatchDefinition, pack: { id: string; tex
   // schema contributes its JSON member and a comma, except for the first child.
   function fits(start: number, row: string, path: string, timestamp: string, limit: number): boolean {
     if (!start) {
-      const empty = assemble({}, [], timestamp);
+      const empty = assemble({}, [], timestamp, 0, 0);
       file.bytes = bytes(empty) + 1; // trailing newline
       file.keys = new Set(Object.keys(empty.schemas));
     }
@@ -216,10 +216,10 @@ export function createScene(definition: BatchDefinition, pack: { id: string; tex
       file.occurrences[row] = path;
       return { type: typePath, occurrence: path };
     },
-    finish(timestamp) {
-      const { occurrences, nodes } = file;
+    finish(timestamp, part) {
+      const { occurrences, nodes, startX } = file;
       file = emptyFile();
-      const whole = assemble(occurrences, nodes, timestamp);
+      const whole = assemble(occurrences, nodes, timestamp, part, startX);
       const wrong = storedBakeDiagnostics([whole]);
       if (wrong.length > 0) throw new InputError(`the baked file does not match its own digests: ${wrong[0]!.path} ${wrong[0]!.message}. ${VERSIONS}`);
       return whole;

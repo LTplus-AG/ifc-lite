@@ -143,6 +143,9 @@ describe('one file or more (LTplus-AG/ifcx-param#94)', () => {
     const parsed = await parseIfcx(new TextEncoder().encode(JSON.stringify(files[1])).buffer);
     expect(parsed.meshes.map((m) => m.expressId)).toEqual([parsed.pathToId.get(report.rows[2]!.occurrence!)]);
     expect(files[0]!.header.id).not.toBe(files[1]!.header.id);
+    // Split part 2 holds only row C at its offset x, so its header.id must not collide with a standalone --rows C run at x=0.
+    const standalone = runBatch({ ...input, rows: ['C'] });
+    expect(files[1]!.header.id).not.toBe(standalone.file!.header.id);
   });
 
   it('holds a body in each file that needs it, also when an earlier file has it', () => {

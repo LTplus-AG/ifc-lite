@@ -171,7 +171,7 @@ export function runBatch(request: BatchRequest, evaluator: Evaluator, bake: Bake
       if (inPart === 0) return;
       const part = parts.length + 1;
       const points = scene.points();
-      const file = write(scene.finish(request.timestamp), part);
+      const file = write(scene.finish(request.timestamp, part), part);
       parts.push({ part, rows: inPart, points, ...(file !== undefined && { file }) });
       inPart = 0;
     };
@@ -190,10 +190,15 @@ export function runBatch(request: BatchRequest, evaluator: Evaluator, bake: Bake
       }
       if (!added) throw new InputError(`row ${row} cannot fit in an IFCX file of ${limit} bytes`);
       inPart++;
-      return { row, written: true, problems: [], notes: outcome.notes, part: parts.length + 1, ...added, triangles: children.reduce((n, child) => n + child.mesh.indices.length / 3, 0) };
+      return { row, written: false, problems: [], notes: outcome.notes, part: parts.length + 1, ...added, triangles: children.reduce((n, child) => n + child.mesh.indices.length / 3, 0) };
     });
     finish();
+    const writtenParts = new Set(parts.filter((p) => p.file !== undefined).map((p) => p.part));
+    for (const row of reported) {
+      if (row.part !== undefined && writtenParts.has(row.part)) row.written = true;
+    }
     const written = reported.filter((r) => r.written).length;
+    const refused = reported.filter((r) => r.problems.length > 0).length;
     const notes = [
       ...(cases.undecided.length > 0 ? [`The evaluator could not decide the flex cases ${cases.undecided.join(', ')}`] : []),
       ...(measured.incomplete ? ['What some properties measure could not be read, so their schemas may lack a quantity kind'] : []),
@@ -204,7 +209,7 @@ export function runBatch(request: BatchRequest, evaluator: Evaluator, bake: Bake
       definition: { id: definition.id, version: definition.version, digest: definition.digest },
       package: { id: pack.id, version: pack.version, digest: digest.digest },
       representations: definition.profile,
-      counts: { written, refused: reported.length - written },
+      counts: { written, refused },
       parts,
       notes,
       rows: reported,

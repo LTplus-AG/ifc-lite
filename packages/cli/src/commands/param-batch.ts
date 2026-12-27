@@ -68,10 +68,11 @@ function guardRetainedParts(out: string, report: string): void {
 }
 
 function summary({ counts, definition, rows, notes }: BatchReport, written: readonly string[]): string {
-  const refused = rows.filter((r) => !r.written);
+  const refused = rows.filter((r) => r.problems.length > 0);
   const warned = rows.filter((r) => r.notes.length > 0);
+  const evaluated = rows.length - counts.refused;
   return [
-    `${counts.written} of ${rows.length} rows of ${definition.id}@${definition.version} evaluated`,
+    `${evaluated} of ${rows.length} rows of ${definition.id}@${definition.version} evaluated`,
     ...refused.slice(0, LISTED).map((r) => `  ${r.row} refused: ${r.problems.map((p) => p.message).join('; ')}`),
     ...(refused.length > LISTED ? [`  and ${refused.length - LISTED} more, all in the report`] : []),
     ...warned.slice(0, LISTED).map((r) => `  ${r.row} warning: ${r.notes.map((n) => n.message).join('; ')}`),

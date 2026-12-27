@@ -21,7 +21,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { NEXT_STOREY_ABOVE, RELATIVE_BINDING, STOREY_ATTACHMENT_PSET, TOP_BINDING } from '@ifc-lite/create';
 import type { ViewerState } from '@/store';
 import { authoringDim } from '@/store/slices/authoringDefaultsSlice';
-import { modelStoreys, type WorkspaceStorey } from './workspace-storeys.js';
+import { modelStoreys, storeyRise, type WorkspaceStorey } from './workspace-storeys.js';
 
 /** Below this an attached wall would be a sliver: draw the default height instead. */
 export const MIN_ATTACHED_HEIGHT = 0.1;
@@ -49,7 +49,7 @@ export function resolveElementTop(s: State, modelId: string, storeyId: number | 
   if (index < 0) return { Height: fixed, attachTo: null, above: null };
   const above = storeys[index + 1];
   if (!above) return { Height: fixed, attachTo: NEXT_STOREY_ABOVE, above: null };
-  const height = above.elevation - storeys[index].elevation - baseZ;
+  const height = storeyRise(storeys[index], above) - baseZ;
   if (height < MIN_ATTACHED_HEIGHT) return { Height: fixed, attachTo: null, above: null };
   return { Height: height, attachTo: storeyGlobalId(s, modelId, above.expressId), above };
 }
@@ -82,7 +82,7 @@ export function beamTopAttachment(s: State, modelId: string, storeyId: number | 
   const storeys = modelStoreys(s, modelId);
   const index = storeys.findIndex((storey) => storey.expressId === storeyId);
   const above = index >= 0 ? storeys[index + 1] : undefined;
-  if (!above || !(Math.abs(above.elevation - storeys[index].elevation - topZ) <= 1e-3)) return null;
+  if (!above || !(Math.abs(storeyRise(storeys[index], above) - topZ) <= 1e-3)) return null;
   return storeyGlobalId(s, modelId, above.expressId);
 }
 

@@ -14,7 +14,7 @@ import type { ViewerState } from '@/store';
 import { authoringDim } from '@/store/slices/authoringDefaultsSlice';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { readWallMetres } from '@/store/slices/mutation-wall-resize';
-import { modelStoreys } from './workspace-storeys.js';
+import { modelStoreys, storeyRise } from './workspace-storeys.js';
 import { getModelLengthUnitScale } from '@/lib/length-unit-scale';
 import { localPlacementHop, type LiveRead } from '../../../../../../packages/create/src/in-store/copy-frame';
 import { asRef, createStyleEntityReader } from '../../../../../../packages/create/src/in-store/style-entity-reader';
@@ -69,5 +69,5 @@ export function topOfWalls(s: ViewerState, modelId: string, storeyId: number): n
   const storeys = modelStoreys(s, modelId);
   const here = storeys.findIndex((storey) => storey.expressId === storeyId);
   const above = here >= 0 ? storeys[here + 1] : undefined;
-  return above ? above.elevation - storeys[here].elevation : authoringDim(s.authoringDefaults, 'wall', 'Height');
+  return above ? storeyRise(storeys[here], above) : authoringDim(s.authoringDefaults, 'wall', 'Height');
 }

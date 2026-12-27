@@ -16,7 +16,7 @@
  */
 
 import type { Vec2 } from '@/lib/snap/types';
-import { modelStoreys } from '../workspace-storeys.js';
+import { modelStoreys, storeyRise } from '../workspace-storeys.js';
 import type { CommandContext } from '../types.js';
 import { planeZ } from './placement-shared.js';
 import { stairSettings } from './stair-railing-settings.js';
@@ -57,8 +57,8 @@ export function stairRise(ctx: Ctx): StairRise {
   const target = stairSettings().RiserTarget;
   const storeys = modelStoreys(ctx.get(), ctx.modelId);
   const here = storeys.find((s) => s.expressId === ctx.storeyId);
-  const above = here ? storeys.find((s) => s.elevation > here.elevation + 0.05) : undefined;
-  const rise = here && above ? above.elevation - here.elevation - planeZ(ctx.workplane) : null;
+  const above = here ? storeys.find((s) => storeyRise(here, s) > 0.05) : undefined;
+  const rise = here && above ? storeyRise(here, above) - planeZ(ctx.workplane) : null;
   if (rise === null || !(rise >= MIN_RISE) || !above) {
     return { rise: null, upperName: null, risers: FREE_RISERS, riser: target };
   }

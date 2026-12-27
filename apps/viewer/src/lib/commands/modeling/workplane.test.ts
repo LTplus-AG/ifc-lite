@@ -6,13 +6,14 @@
  * Storey workplane composition (charter #6232, WP2): the reposition
  * placement and a same-CRS alignment sit on top of the storey/RTC/shift frame,
  * the map inverts exactly, a ray lands on the plane, and a reprojected model
- * is refused. The real-mesh calibration lives in workplane.calibration.test.ts.
+ * is refused. The floor height comes from the storey's placement chain (#15348).
  */
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
+import { buildingPointId, placedStoreysStep, storeyId, type PlacedStorey } from './__fixtures__/placed-storeys.js';
 import type { Vec3 } from './types.js';
 import { buildStoreyWorkplane, composeStoreyWorkplane, isWorkplane } from './workplane.js';
 import type { StoreyWorkplaneFrame } from './workplane.js';
@@ -161,5 +162,93 @@ describe('storey workplane (#6232 WP2)', () => {
       modelRotationBaker.clear();
       useViewerStore.setState({ models: prevModels, modelPlacement: prevPlacement, georefMutations: prevGeoref });
     }
+  });
+});
+
+describe('storey workplane height comes from the placement chain (#15348)', () => {
+  /** Where the floor of storey `index` is drawn: the render point of its local origin. */
+  const floorOf = (index: number): Vec3 => {
+    const plane = buildStoreyWorkplane(useViewerStore.getState(), MODEL_ID, storeyId(index), 0);
+    assert.ok(isWorkplane(plane), 'refused' in plane ? plane.refused.reason : '');
+    return plane.localToRender([0, 0, 0]);
+  };
+  const open = (storeys: readonly PlacedStorey[], options?: Parameters<typeof placedStoreysStep>[1]) =>
+    seedModelingSession({ step: placedStoreysStep(storeys, options) });
+  /** The offsets the loader took off the vertices. */
+  const setOffsets = (originShiftY: number, rtcZ: number) => {
+    const s = useViewerStore.getState(), model = s.models.get(MODEL_ID)!, geometry = model.geometryResult!;
+    const coordinateInfo = { ...geometry.coordinateInfo, originShift: { x: 0, y: originShiftY, z: 0 }, wasmRtcOffset: { x: 0, y: 0, z: rtcZ } };
+    useViewerStore.setState({ models: new Map([[MODEL_ID, { ...model, geometryResult: { ...geometry, coordinateInfo } }]]) });
+  };
+
+  for (const unit of ['metre', 'millimetre'] as const) {
+    it(`draws on a storey 3 m up a building placed at 400 m, in a ${unit} file`, async () => {
+      await open([{ z: 3, elevation: 3 }], { buildingZ: 400, unit });
+      close(floorOf(0), [0, 403, 0], 'floor');
+    });
+  }
+
+  it('ignores an Elevation written above sea level when the placement is relative', async () => {
+    await open([{ z: 3, elevation: 403 }]);
+    close(floorOf(0), [0, 3, 0], 'floor');
+  });
+
+  it('takes the RTC height and the origin shift off the placement height', async () => {
+    // The shape of rvt01: Elevation 4.7, the storey placed 4.2 m above the RTC anchor.
+    await open([{ z: 4.7, elevation: 4.7 }], { buildingZ: 14.23 });
+    setOffsets(0, 14.73);
+    close(floorOf(0), [0, 4.2, 0], 'RTC only');
+    setOffsets(1.5, 14.73);
+    close(floorOf(0), [0, 2.7, 0], 'RTC and origin shift');
+  });
+
+  it('follows a placement edited in this session', async () => {
+    const view = await open([{ z: 3, elevation: 3 }], { buildingZ: 400 });
+    view.setPositionalAttribute(storeyId(0) + 3, 0, [0, 0, 4]);
+    close(floorOf(0), [0, 404, 0], 'positional edit of the point');
+    const point = view.createEntity('IfcCartesianPoint', [[0, 0, 5]]);
+    view.setAttribute(storeyId(0) + 2, 'Location', `#${point.expressId}`);
+    close(floorOf(0), [0, 405, 0], 'named edit to a new point');
+  });
+
+  it('falls back to Elevation for a storey without a placement', async () => {
+    await open([{ z: null, elevation: 3 }], { buildingZ: 400 });
+    setOffsets(1, 400);
+    close(floorOf(0), [0, 2, 0], 'Elevation net of the origin shift only, as before');
+  });
+
+  it('spreads placeholder storeys that share one placement by their Elevation', async () => {
+    await open([{ z: 0, elevation: 0 }, { z: 0, elevation: 3 }]);
+    close([floorOf(0)[1], floorOf(1)[1]], [0, 3], 'at the origin');
+    await open([{ z: 0, elevation: 0 }, { z: 0, elevation: 3 }], { buildingZ: 400 });
+    close([floorOf(0)[1], floorOf(1)[1]], [400, 403], 'over the building they share');
+    await open([{ z: 0, elevation: 400 }, { z: 0, elevation: 403 }], { buildingZ: 400 });
+    close([floorOf(0)[1], floorOf(1)[1]], [400, 403], 'Elevations that already include the building height');
+  });
+
+  it('keeps a storey with its own placement where it is drawn, next to placeholders', async () => {
+    // S2 states 9 but is placed at 6: the same difference as the placeholder S1.
+    await open([{ z: 0, elevation: 0 }, { z: 0, elevation: 3 }, { z: 6, elevation: 9 }], { buildingZ: 400 });
+    close([floorOf(0)[1], floorOf(1)[1], floorOf(2)[1]], [400, 403, 406], 'S2 is not lifted to 409');
+  });
+
+  it('moves placeholder storeys with the building they stand on', async () => {
+    const view = await open([{ z: 0, elevation: 0 }, { z: 0, elevation: 3 }], { buildingZ: 400 });
+    view.setPositionalAttribute(buildingPointId(0), 0, [0, 0, 410]);
+    close([floorOf(0)[1], floorOf(1)[1]], [410, 413], 'the building raised by 10 m');
+    view.setPositionalAttribute(storeyId(1) + 3, 0, [0, 0, 0.5]);
+    close([floorOf(0)[1], floorOf(1)[1]], [410, 413.5], 'and the placement of S1 by 0.5 m');
+    view.setPositionalAttribute(storeyId(1), 9, 3.5);
+    close([floorOf(0)[1], floorOf(1)[1]], [410, 413.5], 'its Elevation, written by the same re-level, adds nothing');
+  });
+
+  it('does not stack the ground floors of separate buildings at one height', async () => {
+    await open([{ z: 0, elevation: 0 }, { z: 0, elevation: 3, building: 1 }], { buildingZ: 400 });
+    close([floorOf(0)[1], floorOf(1)[1]], [400, 400], 'the second building states 3');
+  });
+
+  it('does not take the datum of placeholders from another building', async () => {
+    await open([{ z: 4, elevation: 104, building: 1 }, { z: 0, elevation: 3 }, { z: 0, elevation: 6 }], { buildingZ: 400 });
+    close([floorOf(0)[1], floorOf(1)[1], floorOf(2)[1]], [404, 403, 406], 'the second building states heights 100 m up');
   });
 });

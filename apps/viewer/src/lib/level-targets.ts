@@ -15,6 +15,7 @@ import { isMutationRuntimeBridgeLoaded } from '@/store/slices/mutationRuntimeBri
 import type { FederatedModel } from '@/store/types';
 import { effectiveLevelElevations } from './effective-level-elevations';
 import { effectiveScheduleGroups } from './effective-spatial-groups';
+import { placedStoreyHeights } from './geo/storey-heights';
 import { modelGeometryRefs } from './level-state';
 import { buildEntityLevelOffsets, computeStoreyOffsets, type StoreyOffsets } from './level-offsets';
 
@@ -63,8 +64,10 @@ export function levelTargetOf(
   if (last && sameInputs(last.inputs, inputs)) return last.target;
 
   const members = view?.hasPendingChanges() ? effectiveScheduleGroups(store, view, 'IfcBuildingStorey', { includeSpatialNodes: true }) : undefined;
-  const elevations = members && view ? effectiveLevelElevations(store, view, members.keys()) : undefined;
-  const storeys = computeStoreyOffsets(store, gap, elevations);
+  const elevations = members && view ? effectiveLevelElevations(store, view, members.keys()) : hierarchy?.storeyElevations ?? new Map<number, number>();
+  // The lifts move drawn elements, so they start from where the storeys are placed (#15348).
+  const heights = placedStoreyHeights(store, view, elevations);
+  const storeys = computeStoreyOffsets(store, gap, new Map([...elevations].map(([id, elevation]) => [id, heights.get(id) ?? elevation])));
   const offsets = buildEntityLevelOffsets(store, storeys, (id) => toGlobalIdFromModels(models, modelId, id), members);
   // A relationship may be authored before its mesh has arrived. The
   // renderer drops translations for absent IDs when it drains the map,

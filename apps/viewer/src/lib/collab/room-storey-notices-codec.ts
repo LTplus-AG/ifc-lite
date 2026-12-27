@@ -41,6 +41,8 @@ export interface LocalMove {
 }
 
 export interface TrimBucket {
+  /** Children whose trimmed edits saw every clock in w. Absence proves nothing. */
+  children?: readonly string[];
   /** Highest Lamport sequence of notes trimmed in this bucket (global age for folding order). */
   s: number;
   /** Highest trimmed Yjs client clock per author in this bucket. */
@@ -255,7 +257,15 @@ export function foldBuckets(a: TrimBucket, b: TrimBucket): TrimBucket {
     const min = Math.min(effectiveSeen(a, onlyA, k), effectiveSeen(b, onlyB, k));
     if (Number.isFinite(min) && min > 0) w[k] = min;
   }
-  return { s: Math.max(a.s, b.s), t: mergedT.clocks, w, x: a.x || b.x || mergedT.truncated };
+  // effectiveSeen treats an author's own bucket as infinity for overflow
+  // comparisons. That cannot prove a different editor superseded a child.
+  const children = new Set<string>();
+  for (const part of [a, b]) {
+    if (Object.keys(w).length && Object.entries(w).every(([k, c]) => (part.w[k] ?? 0) >= c)) {
+      for (const child of part.children ?? []) children.add(child);
+    }
+  }
+  return { children: [...children].slice(-MAX_PARENTS), s: Math.max(a.s, b.s), t: mergedT.clocks, w, x: a.x || b.x || mergedT.truncated };
 }
 
 export function compactBuckets(buckets: readonly TrimBucket[]): TrimBucket[] {
@@ -311,12 +321,19 @@ export function readNote(key: string, value: unknown): Note | undefined {
   return;
 }
 
+// Limit the extra path payload on both write and read. Longer paths
+// retain the original conservative overflow behaviour.
+export const validTrimmedChild = (child: unknown): child is string => typeof child === 'string' && child.length <= 512;
+
 function readBucket(raw: unknown): TrimBucket | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
   const record = raw as Record<string, unknown>;
   const t = readClockMap(record.t, true);
   const s = validNonNegative(record.s) ? record.s : maxClock(t);
-  return { s, t, w: readClockMap(record.w), x: Boolean(record.x) };
+  const children = Array.isArray(record.children)
+    ? record.children.slice(0, MAX_PARENTS).filter(validTrimmedChild)
+    : [];
+  return { children, s, t, w: readClockMap(record.w), x: Boolean(record.x) };
 }
 
 export function readOverflow(key: string, value: unknown): Overflow | undefined {
@@ -343,4 +360,20 @@ export function oldestPeer<T extends { author: string; s: number }>(items: Itera
     if (!oldest || item.s < oldest.s || (item.s === oldest.s && item.author < oldest.author)) oldest = item;
   }
   return oldest;
+}
+
+/** A later edit to the same child retires our pending move even if the
+ * edit itself was trimmed before it reached us. Merely trimming our
+ * note, or seeing our move on a different child, is insufficient. */
+export function retireSuperseded(
+  local: Map<string, LocalMove>, incoming: readonly TrimBucket[], self: string,
+): void {
+  for (const bucket of incoming) {
+    const clock = bucket.w[self];
+    if (!clock) continue;
+    for (const child of bucket.children ?? []) {
+      const move = local.get(child);
+      if (move && move.c <= clock) local.delete(child);
+    }
+  }
 }

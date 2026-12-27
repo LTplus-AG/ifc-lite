@@ -19,7 +19,9 @@ import {
   overflowKeyFor,
   readNote,
   readOverflow,
+  retireSuperseded,
   validPositive,
+  validTrimmedChild,
   type LocalMove,
   type Note,
   type ObservedPeer,
@@ -202,13 +204,13 @@ export function watchRoomStoreyNotices(doc: Doc, {
       if (!txn.local && capped) cappedOverflow = true;
     }
     if (txn.local) return;
-
     const beforeClock = (author: string) =>
       Math.max(observedBefore!.get(author)?.c ?? 0, txn.beforeState.get(Number(author)) ?? 0);
     const unseenBuckets = incomingBuckets.filter(bucket =>
       bucket.x || Object.entries(bucket.t).some(([a, clock]) => a !== selfAuthor && clock > beforeClock(a)),
     );
 
+    retireSuperseded(local, incomingBuckets, selfAuthor);
     const overlaps: string[] = [];
     for (const child of changed) {
       const move = local.get(child);
@@ -245,10 +247,10 @@ export function watchRoomStoreyNotices(doc: Doc, {
     if (cappedOverflow || unseenBuckets.length > 0) {
       const clocks = unseenBuckets.map(bucket => acknowledgedClock(bucket.w, selfAuthor, observedBefore!));
       for (const move of local.values()) {
-        const needsWarn = cappedOverflow || clocks.some(clock => move.c > clock);
-        if (needsWarn && !move.overflowWarned) { more = true; move.overflowWarned = true; }
+        if (!move.overflowWarned && (cappedOverflow || clocks.some(c => move.c > c))) { more = true; break; }
       }
     }
+    if (more) for (const move of local.values()) move.overflowWarned = true; // Applies to the entire pending set.
     if (overlaps.length > 0 || more) notify(overlaps, more ? { more: true } : undefined);
   };
   notes.observe(onNotes);
@@ -322,7 +324,7 @@ export function watchRoomStoreyNotices(doc: Doc, {
           local.set(child, { author: selfAuthor, to, r, s, c: batchClock, evictedLocally: true, overflowWarned: false });
           trimmedAny = true;
           if (s > maxTrimmedSeq) maxTrimmedSeq = s;
-          newBuckets.push({ s, t: { [selfAuthor]: batchClock }, w: seenObj, x: false });
+          newBuckets.push({ children: [child], s, t: { [selfAuthor]: batchClock }, w: seenObj, x: false });
           continue;
         }
         const stored: Record<string, unknown> = seenCount > 0 ? { to, r, s, c: batchClock, v: seenObj } : { to, r, s, c: batchClock };
@@ -345,7 +347,7 @@ export function watchRoomStoreyNotices(doc: Doc, {
           deleteKey(key);
           trimmedAny = true;
           if (note.s > maxTrimmedSeq) maxTrimmedSeq = note.s;
-          newBuckets.push({ s: note.s, t: { [note.author]: note.c }, w: note.v, x: false });
+          newBuckets.push({ children: [note.child], s: note.s, t: { [note.author]: note.c }, w: note.v, x: false });
           if (note.author === selfAuthor) {
             const held = local.get(note.child);
             if (held && held.r === note.r) local.set(note.child, { ...held, evictedLocally: true });
@@ -364,6 +366,7 @@ export function watchRoomStoreyNotices(doc: Doc, {
         for (const bucket of newBuckets) allBuckets.push(bucket);
         const compacted = compactBuckets(allBuckets).map(bucket => {
           const entry: Record<string, unknown> = { s: bucket.s, t: bucket.t, w: bucket.w };
+          if (bucket.children?.length && Object.keys(bucket.w).length) entry.children = bucket.children.filter(validTrimmedChild);
           if (bucket.x) entry.x = 1;
           return entry;
         });

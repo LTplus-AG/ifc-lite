@@ -15,6 +15,7 @@ import { createCoordinateInfo } from '../../utils/localParsingUtils.js';
 import { modelIndices } from '../../lib/model-placement/model-indices.js';
 import type { GaussianDecoded } from './gaussianDecoded.js';
 import type { GaussianCaptureFormat } from './gaussianAdmission.js';
+import { GaussianFailure } from './gaussianFailure.js';
 
 /** Store record of one capture. `handle` is the renderer-issued object itself. */
 export interface GaussianSplatModel {
@@ -106,7 +107,7 @@ export async function uploadGaussianCapture(request: GaussianUploadRequest): Pro
   const { capture, splats, signal } = request;
   if (!request.isCurrent() || signal.aborted) return null;
   if (request.currentGeneration() !== request.generation) {
-    throw new Error('The viewer renderer was reinitialised while the capture decoded.');
+    throw new GaussianFailure('rendererReinitialised');
   }
   const framed = gaussianCaptureFrame(request.placement, request.upAxis, request.frame);
   const { placement } = framed;

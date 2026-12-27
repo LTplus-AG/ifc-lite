@@ -147,6 +147,7 @@ export const pack18En = {
   'hierarchy.panel.grouping.presentationLayersTooltip': 'Presentation layers',
   'hierarchy.panel.loadingPresentationLayers': 'Loading presentation layers…',
   'hierarchy.panel.presentationLayersError': 'Unable to load presentation layers',
+  'hierarchy.panel.groupingError': 'Unable to load this grouping',
   'hierarchy.panel.noPresentationLayersTitle': 'No presentation layers',
   'hierarchy.panel.noPresentationLayersHint': 'This model has no presentation layer assignments with product members.',
   // HierarchyPanel: Groups-tab sub-filter chips

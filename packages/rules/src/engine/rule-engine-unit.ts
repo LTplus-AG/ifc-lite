@@ -58,7 +58,7 @@ export async function checkUnit(
     const el = applicable[i];
     const store = storesById.get(el.modelId);
     if (!store) { await maybeYieldChunk(i + 1, applicable.length, ruleIndex, signal, onProgress); continue; }
-    const subject = readSubjectWithCache(requirement.subject, { store, expressId: el.expressId }, runCache);
+    const subject = readSubjectWithCache(requirement.subject, { store, expressId: el.expressId }, runCache, el.ifcType);
 
     let passed = false;
     let reason: FailureReasonCode | undefined;

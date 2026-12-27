@@ -1,5 +1,19 @@
 # @ifc-lite/codegen
 
+## 1.21.6
+
+### Patch Changes
+
+- [#15183](https://github.com/LTplus-AG/ifc-lite/pull/15183) [`144e3da`](https://github.com/LTplus-AG/ifc-lite/commit/144e3da5b2460bc0389113fe80050fffa05c7ff6) Thanks [@louistrue](https://github.com/louistrue)! - Smaller engine WASM: detach the five full EXPRESS schema registries from the core WASM bundle by looking up `SchemaSlot` declaration masks in a generated 1,021-byte `KNOWN_SCHEMA_MASKS` table and checking `IfcAsymmetricIShapeProfileDef`'s schema-varying slot instead of `EntityDecoder::attribute_index`. All public APIs, schema answers, and geometry outputs are unchanged.
+
+- [#15100](https://github.com/LTplus-AG/ifc-lite/pull/15100) [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a) Thanks [@louistrue](https://github.com/louistrue)! - Build the schema registry once per generation instead of four times. The generated files and the returned code are unchanged.
+
+- [#15034](https://github.com/LTplus-AG/ifc-lite/pull/15034) [`a0029a8`](https://github.com/LTplus-AG/ifc-lite/commit/a0029a8d41e7fdfb54adc4cfc827614bbcb3cc7a) Thanks [@louistrue](https://github.com/louistrue)! - Carry the decoder of the generated schema registries once instead of once per IFC version.
+  
+  The registries of IFC2X3, IFC4 and IFC4X3 each contained the same decoder. The generator now writes it to its own file, `schema-registry-decoder.ts`, and the three registries in `@ifc-lite/parser` share one copy, which makes a bundle that holds all three about 2.3 KB smaller. The registries, the package exports and the text `generateTypeScript` returns are unchanged.
+- Updated dependencies [[`8dc85ec`](https://github.com/LTplus-AG/ifc-lite/commit/8dc85ecc8138d5b57b471331b8762b4091e63f67), [`e54311a`](https://github.com/LTplus-AG/ifc-lite/commit/e54311a4feb9927c533b359fc09626910470020e), [`43be9b6`](https://github.com/LTplus-AG/ifc-lite/commit/43be9b6ddcce68b4236f74f1e796736ca3ef6bf5), [`7204068`](https://github.com/LTplus-AG/ifc-lite/commit/720406841cea4ed3728ee479889bc15a1ebde17a), [`6b8a864`](https://github.com/LTplus-AG/ifc-lite/commit/6b8a8640ef28133cd4543821271fdb7b0ec40832), [`0411e5a`](https://github.com/LTplus-AG/ifc-lite/commit/0411e5a21c1014af70bf78f7fb9f9653e7932a2e)]:
+  - @ifc-lite/data@7.5.0
+
 ## 1.21.5
 
 ### Patch Changes

@@ -14,7 +14,7 @@ import type { SiteContextIssue } from '@ifc-lite/site-context';
 import { getLocale } from '@/i18n';
 import { featureRefusal } from '../feature-refusals';
 import { shownRefusal, type Refusal, type Translate } from '../refusal';
-import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED, FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-snapshot';
+import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED, FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-issue-codes';
 
 export interface ViewerSiteIssue extends SiteContextIssue { refusals?: readonly Refusal[] }
 

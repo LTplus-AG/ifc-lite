@@ -4,8 +4,9 @@
 
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { EntityFlags, IfcTypeEnum } from '@ifc-lite/data';
-import type { ColumnDefinition, ListDefinition } from '@ifc-lite/lists';
+import { createStore } from 'zustand/vanilla';
+import { EntityFlags, IfcTypeEnum, PropertyValueType, QuantityType } from '@ifc-lite/data';
+import type { ColumnDefinition, ListDataProvider, ListDefinition } from '@ifc-lite/lists';
 import {
   attachDataStoreAccessors, EntityExtractor, extractPropertiesOnDemand, extractQuantitiesOnDemand,
   extractTypePropertiesOnDemand, extractTypeQuantitiesOnDemand, IfcParser, type IfcDataStore,
@@ -15,9 +16,10 @@ import { createElementFieldReader } from '@/lib/charts/element-field-reader';
 import { buildElementsDataset } from '@/lib/charts/datasets/elements';
 import { createLensDataProvider } from '@/lib/lens/adapter';
 import { useViewerStore } from '@/store';
+import { registerMutationViewStoreBinding } from '@/store/mutation-view-store-binding';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { createModelMutationView } from '@/utils/model-mutation-view';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { replayPropertyMutation, type MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareListProviders } from './prepare-providers';
 import { runListFederated } from './run-list';
 
@@ -109,8 +111,8 @@ function lists(store: IfcDataStore, view?: MutablePropertyView, full = false) {
   };
   const prepared = prepareListProviders(state, {}).pairs;
   const pairs = full ? prepared.map(({ modelId, store, provider, mutationView }) => ({ modelId, store, provider, mutationView })) : prepared;
-  return (columns: ColumnDefinition[], groups: ListDefinition['groups'] = []) => runListFederated({
-    id: 'x', name: 'Wall quantities', createdAt: 0, updatedAt: 0, columns, entityTypes: [IfcTypeEnum.IfcWall], groups,
+  return (columns: ColumnDefinition[], groups: ListDefinition['groups'] = [], entityTypes = [IfcTypeEnum.IfcWall]) => runListFederated({
+    id: 'x', name: 'Wall quantities', createdAt: 0, updatedAt: 0, columns, entityTypes, groups,
   }, pairs, state);
 }
 
@@ -310,13 +312,14 @@ test('#15259 a named Lists condition still rejects an unreadable quantity unit',
   await assert.rejects(lists(store)([], groups), /cannot be checked for Wall: the unit of .* in the model cannot be read/);
 });
 
-test('#15259 a clean view still reads type-owned properties', async () => {
+test('#15259 lens excludes type objects and chart field reader matches with and without a view (#15341)', async () => {
   const store = await parse();
   const view = createModelMutationView(store, 'm');
   assert.equal(view.hasChanges(), false);
-  assert.equal(lens(store, view).getPropertyValue(82, propertySet, 'Inherited'), 'By type');
-  assert.equal(chartValue(store, property(propertySet, 'Inherited'), 82, view).value, 'By type');
+  assert.equal(lens(store, view).getPropertyValue(82, propertySet, 'Inherited'), undefined);
   assert.equal(lens(store).getPropertyValue(82, propertySet, 'Inherited'), undefined);
+  assert.equal(chartValue(store, property(propertySet, 'Inherited'), 82, view).value, 'By type');
+  assert.equal(chartValue(store, property(propertySet, 'Inherited'), 82).value, 'By type');
 });
 
 function wideQuantities(count: number, members: number): string[] {
@@ -365,10 +368,10 @@ test('#15259 unrelated quantity warnings can be skipped and a requested warning 
   assert.match(String(warning.mock.calls[0]?.arguments[0]), /outside the IEEE-754 double range/);
 });
 
-async function repeatedFieldsStore() {
+async function repeatedFieldsStore(secondValue = 'B') {
   return parse([
     "#20=IFCPROPERTYSINGLEVALUE('First',$,IFCLABEL('A'),$);",
-    "#21=IFCPROPERTYSINGLEVALUE('Second',$,IFCLABEL('B'),$);",
+    `#21=IFCPROPERTYSINGLEVALUE('Second',$,IFCLABEL('${secondValue}'),$);`,
     "#30=IFCPROPERTYSET('Set0000000000000000030',$,'Pset_Wanted',$,(#20,#21));",
     "#41=IFCRELDEFINESBYPROPERTIES('Rel0000000000000000041',$,$,$,(#10,#11),#30);",
     "#50=IFCQUANTITYLENGTH('First',$,$,7.,$);",
@@ -430,4 +433,417 @@ test('#15259 Lists share a set for several conditions and columns of each row', 
     20, 21, 50, 51, 20, 21, 50, 51,
     20, 21, 50, 51, 20, 21, 50, 51,
   ]);
+});
+
+test('#15259 named consumer reads through a live view skip unrelated property members', async (t) => {
+  const decoded = decodedEntityIds(t);
+  for (const kind of ['lens', 'list', 'chart'] as const) {
+    const store = await parse(withoutComplex);
+    const view = createModelMutationView(store, 'm');
+    view.setAttribute(wall, 'Name', 'Edited wall');
+    decoded.length = 0;
+    const value = kind === 'lens' ? lens(store, view).getPropertyValue(wall, propertySet, 'Value')
+      : kind === 'list' ? (await lists(store, view)([property()])).rows[0].values[0]
+        : chartValue(store, property(), wall, view).value;
+    assert.equal(value, 'First', kind);
+    assert.equal(decoded.includes(25), false, `${kind} decoded the unrelated property`);
+  }
+});
+
+test('#15259 named live reads match full reads across generated sets, edits and undo', { timeout: 30_000 }, async () => {
+  for (let seed = 1; seed <= 24; seed++) {
+    let random = seed;
+    const next = () => (random = (Math.imul(random, 1664525) + 1013904223) >>> 0);
+    const generated = withoutComplex.map(row => {
+      if (row.startsWith('#20=')) return row.replace("IFCLABEL('First')", `IFCLABEL('seed-${next() % 31}')`);
+      if (row.startsWith('#21=')) return row.replace("IFCLABEL('Second')", `IFCLABEL('seed-${next() % 31}')`);
+      if (row.startsWith('#42=') && next() % 2 === 0) return row.replace('(#10)', '(#11)');
+      if (row.startsWith('#44=') && next() % 3 === 0) return row.replace('(#10,#11)', '(#11)');
+      return row;
+    });
+    const store = await parse(generated);
+    const view = createModelMutationView(store, 'm');
+    const copy = view.createEntity('IfcWall', ['Wall000000000000000012']).expressId;
+    view.setEntityAlias(copy, wall);
+    if (seed % 2 === 0) view.setAttribute(33, 'Name', propertySet);
+    if (seed % 3 === 0) view.setAttribute(31, 'Name', 'Pset_Renamed');
+    if (seed % 4 === 0) view.deletePropertySet(wall, propertySet, { globalId: 'Set0000000000000000030' });
+    if (seed % 5 === 0) view.deletePropertySet(secondWall, propertySet);
+    if (seed % 7 === 0) view.createPropertySet(secondWall, 'Pset_Added', [{ name: 'Value', value: 'Added' }]);
+    const editId = [wall, secondWall, copy][next() % 3];
+    const previous = view.getForEntity(editId).find(set => set.name === propertySet)?.properties.find(member => member.name === 'Value')?.value;
+    const edit = view.setProperty(editId, propertySet, 'Value', `edit-${next() % 29}`);
+    const names = [propertySet, 'Pset_Unrelated', 'Pset_Renamed', 'Pset_Added'];
+    const columns = names.map(name => property(name));
+    const provider = lens(store, view);
+    const ids = [wall, secondWall, copy];
+    const seen = new Set<number>();
+    provider.forEachEntity(id => {
+      if (!ids.includes(id)) return;
+      seen.add(id);
+      const full = view.getForEntity(id);
+      for (const name of names) {
+        const value = full.filter(set => set.name === name).flatMap(set => set.properties).find(member => member.name === 'Value')?.value;
+        const chart = chartValue(store, property(name), id, view);
+        const expected = chartValue(store, property(name), id, view, true);
+        assert.deepEqual(chart, expected, `chart seed ${seed}, #${id}, ${name}`);
+        // Only Pset_Wanted.Value can fall back to the type in this fixture.
+        if (value !== undefined || name !== propertySet) {
+          assert.equal(provider.getPropertyValue(id, name, 'Value'), value, `lens seed ${seed}, #${id}, ${name}`);
+        }
+      }
+    });
+    assert.deepEqual(seen, new Set(ids));
+    assert.deepEqual(payload(await lists(store, view)(columns)), payload(await lists(store, view, true)(columns)), `list seed ${seed}`);
+    replayPropertyMutation(view, edit, 'undo', true);
+    const restored = view.getForEntity(editId).find(set => set.name === propertySet)?.properties.find(member => member.name === 'Value')?.value;
+    assert.equal(restored, previous, `undo seed ${seed}`);
+    provider.forEachEntity(id => {
+      if (id !== editId) return;
+      const named = provider.getPropertyValue(id, propertySet, 'Value');
+      assert.equal(named ?? null, chartValue(store, property(), id, view, true).value, `lens after undo seed ${seed}`);
+    });
+  }
+});
+
+test('#15259 the same live Lens row sees an edit before its next named field read', async () => {
+  const store = await repeatedFieldsStore();
+  const view = createModelMutationView(store, 'm');
+  const provider = lens(store, view);
+  provider.forEachEntity(id => {
+    if (id !== wall) return;
+    assert.equal(provider.getPropertyValue(id, propertySet, 'First'), 'A');
+    view.setProperty(id, propertySet, 'Second', 'Changed');
+    assert.equal(provider.getPropertyValue(id, propertySet, 'Second'), 'Changed');
+  });
+});
+
+test('#15259 live named readers distinguish the same express id in two models', async () => {
+  const models = new Map<string, ReturnType<typeof fixtureModel>>();
+  const views = new Map<string, MutablePropertyView>();
+  for (const [modelId, idOffset] of [['west', 0], ['east', 1_000_000]] as const) {
+    const store = await repeatedFieldsStore();
+    store.entities.flags[store.entities.expressId.indexOf(wall)] |= EntityFlags.HAS_GEOMETRY;
+    models.set(modelId, { ...fixtureModel(modelId, { idOffset }), ifcDataStore: store, maxExpressId: secondWall });
+    const view = createModelMutationView(store, modelId);
+    view.setProperty(wall, propertySet, 'First', modelId);
+    views.set(modelId, view);
+  }
+  const provider = createLensDataProvider(models, null, views);
+  const seen: string[] = [];
+  provider.forEachEntity((id, modelId) => {
+    if (provider.getEntityAttribute?.(id, 'Name') !== 'Wall') return;
+    assert.equal(provider.getPropertyValue(id, propertySet, 'First'), modelId);
+    seen.push(modelId);
+  });
+  assert.deepEqual(seen, ['west', 'east']);
+  const state = { ...useViewerStore.getState(), models, mutationViews: views, activeModelId: 'west' };
+  const field = { kind: 'property', psetName: propertySet, propertyName: 'First', valueKind: 'category' } as const;
+  const chart = buildElementsDataset({ kind: 'all' }, [field], state);
+  assert.deepEqual(chart.rows.map(row => row.values.at(-1)), ['west', 'east']);
+  const result = await runListFederated({
+    id: 'x', name: 'Both models', createdAt: 0, updatedAt: 0, groups: [], columns: [property(propertySet, 'First')],
+    entityTypes: [IfcTypeEnum.IfcWall], expressIdsByModel: { west: [wall], east: [wall] },
+  }, prepareListProviders(state, {}).pairs, state);
+  assert.deepEqual(result.rows.map(row => row.values[0]), ['west', 'east']);
+});
+
+test('#15259 a chunked list sees an edit or a replaced set method during its yield', { timeout: 30_000 }, async (t) => {
+  const first = 1_000;
+  const last = 21_000;
+  const store = await parse(Array.from({ length: last - first + 1 }, (_, i) => {
+    const id = first + i;
+    return `#${id}=IFCWALL('${String(id).padStart(22, '0')}',$,'Wall',$,$,$,$,$,.NOTDEFINED.);`;
+  }));
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'scheduler');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'scheduler', previous);
+    else Reflect.deleteProperty(globalThis, 'scheduler');
+  });
+  const text = 'Added after the first chunk';
+  const added = { name: propertySet, globalId: 'added', properties: [{ name: 'Value', type: PropertyValueType.String, value: text }] };
+  for (const change of ['edit', 'method', 'method of the provider itself'] as const) {
+    const view = createModelMutationView(store, 'm');
+    const state = {
+      ...useViewerStore.getState(),
+      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+      mutationViews: new Map([['m', view]]),
+    };
+    const { pairs } = prepareListProviders(state, {});
+    let yields = 0;
+    Object.defineProperty(globalThis, 'scheduler', {
+      configurable: true,
+      value: { yield: async () => {
+        if (++yields !== 1) return;
+        if (change === 'edit') view.setProperty(last, propertySet, 'Value', text);
+        else if (change === 'method') pairs[0].provider.getPropertySets = id => id === last ? [added] : [];
+        else pairs[0].provider.getTypePropertySets = function (this: ListDataProvider, id) {
+          return this === pairs[0].provider && id === last ? [added] : [];
+        };
+      } },
+    });
+    const result = await runListFederated({
+      id: 'x', name: 'Chunked list', createdAt: 0, updatedAt: 0, entityTypes: [IfcTypeEnum.IfcWall], columns: [property()],
+      groups: [{ combinator: 'AND', rules: [Rule.listCondition({
+        source: 'property', psetName: propertySet, propertyName: 'Value', operator: 'exists', value: '',
+      })] }],
+    }, pairs, state);
+    assert.ok(yields > 0);
+    // The columns have always read through a copy of the provider.
+    const value = change === 'method of the provider itself' ? null : text;
+    assert.deepEqual(result.rows.map(row => [row.entityId, ...row.values]), [[last, value]], change);
+  }
+});
+
+test('#15259 Lists honor replacement provider methods in filters and columns', async () => {
+  const store = await repeatedFieldsStore();
+  const view = createModelMutationView(store, 'm');
+  const state = {
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map([['m', view]]),
+  };
+  const [pair] = prepareListProviders(state, {}).pairs;
+  const provider = {
+    ...pair.provider,
+    getEntityName: () => 'Wrapped wall',
+    getPropertySets: () => [{
+      name: propertySet, globalId: 'wrapped', properties: [{ name: 'First', type: PropertyValueType.String, value: 'updated' }],
+    }],
+    getQuantitySets: () => [{ name: quantitySet, quantities: [{ name: 'First', type: QuantityType.Length, value: 99 }] }],
+  };
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
+    source: 'property', psetName: propertySet, propertyName: 'First', operator: 'equals', value: 'updated',
+  })] }];
+  const result = await runListFederated({
+    id: 'x', name: 'Wrapped list', createdAt: 0, updatedAt: 0, groups, entityTypes: [IfcTypeEnum.IfcWall],
+    expressIdsByModel: { m: [wall] },
+    columns: [{ id: 'name', source: 'attribute', propertyName: 'Name' }, property(propertySet, 'First'), quantity(quantitySet, 'First')],
+  }, [{ ...pair, provider }], state);
+  assert.deepEqual(result.rows.map(row => row.values), [['Wrapped wall', 'updated', 99]]);
+});
+
+test('#15259 Lists use provider methods replaced after the run started', async () => {
+  const wrapped = { name: propertySet, globalId: 'wrapped', properties: [{ name: 'Second', type: PropertyValueType.String, value: 'updated' }] };
+  const lengths = { name: quantitySet, quantities: [{ name: 'First', type: QuantityType.Length, value: 99 }] };
+  for (const live of [true, false]) {
+    const store = await repeatedFieldsStore();
+    const state = {
+      ...useViewerStore.getState(),
+      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+      mutationViews: new Map(live ? [['m', createModelMutationView(store, 'm')]] : []),
+    };
+    const run = (replace: (provider: ListDataProvider) => void, wrap = (provider: ListDataProvider) => provider) => {
+      const pairs = prepareListProviders(state, {}).pairs.map(pair => ({ ...pair, provider: wrap(pair.provider) }));
+      const result = runListFederated({
+        id: 'x', name: 'Wrapped list', createdAt: 0, updatedAt: 0, entityTypes: [IfcTypeEnum.IfcWall], expressIdsByModel: { m: [wall] },
+        groups: [{ combinator: 'AND', rules: [Rule.listCondition({
+          source: 'property', psetName: propertySet, propertyName: 'First', operator: 'equals', value: 'A',
+        })] }],
+        columns: [{ id: 'name', source: 'attribute', propertyName: 'Name' }, property(propertySet, 'Second'), quantity(quantitySet, 'First')],
+      }, pairs, state);
+      replace(pairs[0].provider);
+      return result.then(({ rows }) => rows[0].values);
+    };
+    const [name, second, length] = await run(() => {});
+    assert.deepEqual(await run(provider => { provider.getPropertySets = () => [wrapped]; }), [name, 'updated', length]);
+    assert.deepEqual(await run(provider => { provider.getPropertySetsByName = () => [wrapped]; }), [name, 'updated', length]);
+    assert.deepEqual(await run(provider => { provider.getQuantitySets = () => [lengths]; }), [name, second, 99]);
+    assert.deepEqual(await run(provider => { provider.getEntityName = () => 'Wrapped wall'; }), ['Wrapped wall', second, length]);
+    const frozen = await run(() => {}, provider => Object.freeze({ ...provider, getPropertySetsByName: undefined }));
+    assert.deepEqual(frozen, [name, second, length]);
+  }
+});
+
+test('#15259 only a set condition of a list pays for the named reads', async (t) => {
+  const store = await repeatedFieldsStore();
+  const state = {
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map(),
+  };
+  const { pairs } = prepareListProviders(state, {});
+  const { provider } = pairs[0];
+  const readName = provider.getEntityName;
+  // Going through the named reads binds a new function for every element.
+  const bound = t.mock.fn(() => readName);
+  provider.getEntityName = Object.assign((id: number) => readName.call(provider, id), { bind: bound });
+  const result = await runListFederated({
+    id: 'x', name: 'By name', createdAt: 0, updatedAt: 0, entityTypes: [IfcTypeEnum.IfcWall], columns: [property()],
+    groups: [{ combinator: 'AND', rules: [Rule.listCondition({
+      source: 'attribute', propertyName: 'Name', operator: 'exists', value: '',
+    })] }],
+  }, pairs, state);
+  assert.deepEqual(result.rows.map(row => row.entityId), [wall, secondWall]);
+  assert.equal(bound.mock.callCount(), 0);
+});
+
+test('#15259 a list of types reads the sets the types own, named and in full', async () => {
+  const columns = [property(), property(propertySet, 'Inherited'), property('Added'), quantity()];
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
+    source: 'property', psetName: propertySet, propertyName: 'Inherited', operator: 'equals', value: 'By type',
+  })] }];
+  for (const change of ['no view', 'clean view', 'edited type', 'wall made a type', 'type made a wall', 'deleted type'] as const) {
+    const store = await parse(withoutComplex);
+    const view = change === 'no view' ? undefined : createModelMutationView(store, 'm');
+    if (change === 'edited type') view?.setProperty(82, 'Added', 'Value', 'on the type', PropertyValueType.String);
+    if (change === 'wall made a type') view?.setEntityType(wall, 'IfcWallType');
+    if (change === 'type made a wall') view?.setEntityType(82, 'IfcWall');
+    if (change === 'deleted type') view?.deleteEntity(82);
+    const run = (full: boolean, scope: ListDefinition['groups']) =>
+      lists(store, view, full)(columns, scope, [IfcTypeEnum.IfcWallType, IfcTypeEnum.IfcWall]);
+    // Quantities of a type made a wall cannot be read: then with the same error.
+    const outcome = (full: boolean, scope: ListDefinition['groups']) => run(full, scope).then(payload, String);
+    for (const scope of [[], groups]) assert.deepEqual(await outcome(false, scope), await outcome(true, scope), change);
+    if (change === 'no view' || change === 'clean view') {
+      assert.deepEqual((await run(false, [])).rows.find(row => row.entityId === 82)?.values, ['Second', 'By type', null, 11], change);
+    }
+  }
+});
+
+test('#15259 an inherited condition finds nothing on a deleted parent that keeps its added sets', async () => {
+  const store = await parse([
+    "#12=IFCWALL('Wall000000000000000012',$,'Parent',$,$,$,$,$,.NOTDEFINED.);",
+    "#13=IFCRELAGGREGATES('Rel0000000000000000013',$,$,$,#12,(#10));",
+  ]);
+  const view = createModelMutationView(store, 'm');
+  view.createPropertySet(12, 'P', [{ name: 'Flag', value: 'yes' }]);
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
+    source: 'property', psetName: 'P', propertyName: 'Flag', operator: 'exists', value: '', inherit: 'aggregation',
+  })] }];
+  const matches = async (full: boolean) => (await lists(store, view, full)([], groups)).rows.map(row => row.entityId);
+  for (const full of [true, false]) assert.deepEqual(await matches(full), [wall, 12]);
+  view.deleteEntity(12);
+  for (const full of [true, false]) assert.deepEqual(await matches(full), []);
+});
+
+test('#15259 a list filter calls provider methods on the provider itself', async () => {
+  const store = await repeatedFieldsStore();
+  const state = {
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map(),
+  };
+  const flags = [{ name: 'P', globalId: 'p', properties: [{ name: 'Flag', type: PropertyValueType.String, value: 'yes' }] }];
+  const { pairs } = prepareListProviders(state, {});
+  const { provider } = pairs[0];
+  const sets = new WeakMap([[provider, flags]]);
+  provider.getTypePropertySets = function (this: ListDataProvider) { return sets.get(this) ?? []; };
+  const result = await runListFederated({
+    id: 'x', name: 'Own state', createdAt: 0, updatedAt: 0, entityTypes: [IfcTypeEnum.IfcWall], columns: [],
+    groups: [{ combinator: 'AND', rules: [Rule.listCondition({
+      source: 'property', psetName: 'P', propertyName: 'Flag', operator: 'exists', value: '',
+    })] }],
+  }, pairs, state);
+  assert.deepEqual(result.rows.map(row => row.entityId), [wall, secondWall]);
+});
+
+test('#15259 a reused Lens provider reads replacement property and quantity maps', async () => {
+  const store = await parse(withoutComplex);
+  const provider = lens(store);
+  const read = () => {
+    const values: unknown[] = [];
+    provider.forEachEntity(id => {
+      if (id !== wall) return;
+      values.push(provider.getPropertyValue(id, propertySet, 'Value'), provider.getQuantityValue(id, quantitySet, 'Length'));
+    });
+    return values;
+  };
+  assert.deepEqual(read(), ['First', 7]);
+  store.onDemandPropertyMap = new Map([[wall, [31]]]);
+  assert.deepEqual(read(), ['Second', 7]);
+  store.onDemandQuantityMap = new Map([[wall, [61]]]);
+  assert.deepEqual(read(), ['Second', 11]);
+});
+
+test('#15259 a list reads the replacement store after its live filter pass', async () => {
+  const first = await repeatedFieldsStore('stable2');
+  const current = await repeatedFieldsStore('current');
+  const view = createModelMutationView(first, 'm');
+  const stateFor = (store: IfcDataStore) => ({
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map([['m', view]]),
+  });
+  const state = stateFor(first);
+  const viewer = createStore(() => state);
+  registerMutationViewStoreBinding(viewer);
+  const { pairs } = prepareListProviders(state, {});
+  const groups: ListDefinition['groups'] = [{ combinator: 'AND', rules: [Rule.listCondition({
+    source: 'property', psetName: propertySet, propertyName: 'First', operator: 'equals', value: 'A',
+  })] }];
+  const result = runListFederated({
+    id: 'x', name: 'Live list', createdAt: 0, updatedAt: 0, groups, entityTypes: [IfcTypeEnum.IfcWall],
+    expressIdsByModel: { m: [wall] }, columns: [property(propertySet, 'Second')],
+  }, pairs, state);
+  viewer.setState(stateFor(current));
+  assert.equal(view.getForEntity(wall)[0].properties[1].value, 'current');
+  assert.deepEqual((await result).rows.map(row => row.values), [['current']]);
+});
+
+test('#15259 a live Lens alias uses the current base set map on each read', async () => {
+  const store = await parse(withoutComplex);
+  const view = createModelMutationView(store, 'm');
+  const alias = view.createEntity('IfcWall', ['Wall000000000000000012']).expressId;
+  view.setEntityAlias(alias, wall);
+  const provider = lens(store, view);
+  const values: unknown[] = [];
+  provider.forEachEntity(id => {
+    if (id !== alias) return;
+    values.push(provider.getPropertyValue(id, propertySet, 'Value'));
+    store.onDemandPropertyMap = new Map([[wall, [31]]]);
+    values.push(provider.getPropertyValue(id, propertySet, 'Value'));
+  });
+  assert.deepEqual(values, ['First', 'Second']);
+});
+
+test('#15259 source reads of a set name starting with a slash stay named', async (t) => {
+  const decoded = decodedEntityIds(t);
+  const rows = withoutComplex.map(row => row.replaceAll("'Pset_Wanted'", "'/Pset_Wanted'"));
+  for (const kind of ['lens', 'chart'] as const) {
+    const store = await parse(rows);
+    decoded.length = 0;
+    const value = kind === 'lens' ? lens(store).getPropertyValue(wall, '/Pset_Wanted', 'Value')
+      : chartValue(store, property('/Pset_Wanted')).value;
+    assert.equal(value, 'First', kind);
+    assert.equal(decoded.includes(25), false, `${kind} decoded the unrelated property`);
+  }
+});
+
+test('#15259 a live property read warns about deep STEP attributes in the set it reads', async (t) => {
+  const nested = '('.repeat(103) + "IFCLABEL('deep')" + ')'.repeat(103);
+  const store = await parse([
+    ...withoutComplex,
+    `#100=IFCPROPERTYLISTVALUE('Nested',$,${nested},$);`,
+    "#101=IFCPROPERTYSET('Set0000000000000000101',$,'Pset_Deep',$,(#100));",
+    "#102=IFCRELDEFINESBYPROPERTIES('Rel0000000000000000102',$,$,$,(#10),#101);",
+  ], true);
+  const provider = lens(store, createModelMutationView(store, 'm'));
+  const warning = t.mock.method(console, 'warn', () => {});
+  const hasDepthWarning = () => warning.mock.calls.some(call => String(call.arguments[0]).includes('Maximum parse depth exceeded'));
+  assert.equal(provider.getPropertyValue(wall, propertySet, 'Value'), 'First');
+  assert.equal(hasDepthWarning(), false);
+  provider.getPropertyValue(wall, 'Pset_Deep', 'Nested');
+  assert.equal(hasDepthWarning(), true);
+});
+
+test('#15259 a live chart reads a repeated set once in each synchronous row', async (t) => {
+  const store = await repeatedFieldsStore();
+  for (const id of [wall, secondWall]) store.entities.flags[store.entities.expressId.indexOf(id)] |= EntityFlags.HAS_GEOMETRY;
+  const view = createModelMutationView(store, 'm');
+  const state = {
+    ...useViewerStore.getState(),
+    ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: store }),
+    mutationViews: new Map([['m', view]]),
+  };
+  const getForEntity = t.mock.method(view, 'getForEntity');
+  const first = { kind: 'property', psetName: propertySet, propertyName: 'First', valueKind: 'category' } as const;
+  const dataset = buildElementsDataset({ kind: 'all' }, [
+    first,
+    { kind: 'attribute', attributeName: 'Name', valueKind: 'category' },
+    { ...first, propertyName: 'Second' },
+    first,
+  ], state);
+  assert.deepEqual(dataset.rows.map(row => row.values.slice(-3)), [['A', 'Wall', 'B'], ['A', 'Wall 2', 'B']]);
+  assert.deepEqual(getForEntity.mock.calls.map(call => call.arguments[0]), [wall, secondWall]);
 });

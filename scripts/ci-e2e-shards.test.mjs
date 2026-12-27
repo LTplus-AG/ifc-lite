@@ -319,7 +319,7 @@ function runCheckListFixture(specNames, timingsObj) {
   }
 }
 
-test('guard: real repo stays within unmeasured E2E spec limit and passes --check-list without warnings', () => {
+test('guard: real repo stays within unmeasured E2E spec limit and passes --check-list without shard-cap warnings', () => {
   const files = selectedFiles(REPO_ROOT);
   const unmeasured = files.filter((f) => !(f in TIMINGS_S));
   assert.ok(
@@ -339,7 +339,17 @@ test('guard: real repo stays within unmeasured E2E spec limit and passes --check
       { encoding: 'utf8' },
     );
     assert.equal(res.status, 0, res.stdout + res.stderr);
-    assert.doesNotMatch(res.stdout + res.stderr, /::warning::/);
+    // 1-3 unmeasured specs are allowed to emit the unmeasured-timing warning (e.g. a PR
+    // adding a new browser spec before timings are re-measured); reject any other warning
+    // such as a shard approaching the 13m cap.
+    const unexpectedWarnings = (res.stdout + res.stderr)
+      .split('\n')
+      .filter(
+        (line) =>
+          line.startsWith('::warning::') &&
+          !/^::warning::ci-e2e-shards: [1-3] selected E2E spec\(s\) have no measured timing/.test(line),
+      );
+    assert.deepEqual(unexpectedWarnings, []);
   } finally {
     rmSync(listDir, { recursive: true, force: true });
   }

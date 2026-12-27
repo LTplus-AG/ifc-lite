@@ -19,7 +19,17 @@
       "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3));\n#3=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'FOOT',#5);\n#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#6);\n#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\nENDSEC;\nEND-ISO-10303-21;\n",
       "measures": [
         { "measure": "IfcLengthMeasure", "symbol": "ft", "siScale": 0.3048 },
-        { "measure": "IfcAreaMeasure", "symbol": "m²", "siScale": 1.0 }
+        { "measure": "IfcAreaMeasure", "symbol": "ft²", "siScale": 0.09290304 },
+        { "measure": "IfcVolumeMeasure", "symbol": "ft³", "siScale": 0.028316846592 }
+      ]
+    },
+    {
+      "name": "millimetre_omitted_area_and_volume_follow_length",
+      "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3));\n#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\nENDSEC;\nEND-ISO-10303-21;\n",
+      "measures": [
+        { "measure": "IfcLengthMeasure", "symbol": "mm", "siScale": 0.001 },
+        { "measure": "IfcAreaMeasure", "symbol": "mm²", "siScale": 1e-6 },
+        { "measure": "IfcVolumeMeasure", "symbol": "mm³", "siScale": 1e-9 }
       ]
     },
     {"name": "lower_case_prefix_scales_the_unit_it_labels", "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3,#4));\n#3=IFCSIUNIT(*,.AREAUNIT.,.centi.,.SQUARE_METRE.);\n#4=IFCSIUNIT(*,.MASSUNIT.,.kilo.,.GRAM.);\nENDSEC;\nEND-ISO-10303-21;\n", "measures": [{"measure": "IfcAreaMeasure", "symbol": "cm²", "siScale": 0.0001}, {"measure": "IfcMassMeasure", "symbol": "kg", "siScale": 1.0}]},
@@ -65,7 +75,8 @@
       "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3));\n#3=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'FOOT',#5);\n#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(304.8),#99);\n#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\nENDSEC;\nEND-ISO-10303-21;\n",
       "measures": [
         { "measure": "IfcLengthMeasure", "symbol": "ft", "siScale": 0.3048 },
-        { "measure": "IfcAreaMeasure", "symbol": "m²", "siScale": 1.0 }
+        { "measure": "IfcAreaMeasure", "symbol": "ft²", "siScale": 0.09290304 },
+        { "measure": "IfcVolumeMeasure", "symbol": "ft³", "siScale": 0.028316846592 }
       ]
     },
     {"name": "length_unit_defined_through_another_conversion_unit", "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3));\n#3=IFCCONVERSIONBASEDUNIT(#9,.LENGTHUNIT.,'SURVEY_CHAIN',#4);\n#4=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(66.),#5);\n#5=IFCCONVERSIONBASEDUNIT(#9,.LENGTHUNIT.,'FOOT',#6);\n#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#30);\n#9=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#30=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\nENDSEC;\nEND-ISO-10303-21;\n", "measures": [{"measure": "IfcLengthMeasure", "symbol": "SURVEY_CHAIN", "siScale": 20.1168}]},
@@ -75,7 +86,8 @@
       "ifc": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','2026-01-01T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3));\n#3=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);\n#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(457.2),#99);\n#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\nENDSEC;\nEND-ISO-10303-21;\n",
       "measures": [
         { "measure": "IfcLengthMeasure", "symbol": null, "siScale": null },
-        { "measure": "IfcAreaMeasure", "symbol": "m²", "siScale": 1.0 }
+        { "measure": "IfcAreaMeasure", "symbol": null, "siScale": null },
+        { "measure": "IfcVolumeMeasure", "symbol": null, "siScale": null }
       ]
     },
     {

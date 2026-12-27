@@ -751,6 +751,13 @@ unavailable, so these results cannot predict its load time.
 
 Lesson: exact output parity does not require giving up asymptotic speed — remembering which reflex vertex blocked a corner lets a linked-list clipper reproduce the exact first-in-ring-order triangulation, and bounding AABB/grid pruning to finite non-overflow/non-underflow coordinates keeps NaN, huge, and subnormal inputs bit-exact without a persistent cache.
 
+## Hidden-line depth raster (`perf/drawing-cut`)
+
+**Shipped: one transform per vertex, inlined weights, rows narrowed within a proven bound, and early exit for pixels that would keep nothing.**
+Hidden-line removal in `packages/drawing-2d` was the largest part of a section cut with construction lines. `hidden-line-raster.ts` transformed every vertex again for each triangle corner and ran the barycentric test over each triangle's whole box. It now transforms a mesh's vertices once (or only the named corners, when a chunk indexes a few vertices of a large shared array), skips a mesh with no vertex in the window, and scans only the columns of a row that can pass. The exact test still decides every scanned pixel, with the same float operations in the same order, so all four buffers are identical. Two smaller exact savings came with it: `Math.hypot` only decides points within a hair of the tolerance in `cut-face-occlusion.ts`, and a triangle that needs no clipping is not copied in `outline-depth.ts`.
+
+Lesson: a narrowed scan needs its rounding bound derived, not guessed. A test with no slack fails only on needles, edge-on triangles and corners on pixel centres, which real models rarely show. What remains of a cut is spread over the WASM outlines, line clipping and garbage collection, with no single large part left.
+
 ## Swept-disk miter joints
 
 | Change | Models | Measured | Result |
@@ -891,6 +898,14 @@ Every playback step used to render every row, bar and grid line again. The memo 
 
 **Lesson:** a `memo` only pays off if everything passed in stays the same. Count renders per step in a test, because nothing else shows that a memo stopped working.
 
+## Rows of a large Gantt schedule (#15259)
+
+**Shipped: above 500 rows the task tree and the timeline draw only the rows in view, and only the dependency arrows that cross them.** Up to 500 rows every row is drawn as before: rows that are not drawn cannot be found by the browser's own search, so the limit is a product decision, not the point where the gain starts.
+
+**Rejected:** windowing only the SVG of the timeline: the table of tasks alone still ran out of memory on a very large schedule. Also a virtualizer library for this: it kept a scroll position of its own next to the one the two panes share, and a fast scroll threw a pane back.
+
+**Lesson:** all rows are equally high, so the shared position and the height of the window say which rows to draw; nothing has to be observed or measured. Keep the first, the last, the focused and the dragged row in the page, or Tab and dragging lose their place, and the widest rows, or the browser sizes the columns anew while scrolling. A panel can have a window of its own: listen for the print of that window, and draw every row before `beforeprint` returns.
+
 ## Hierarchy rows survive a loaded-tower edit (#10535, part)
 
 **Partial lever; the F5 edit target is still open.** A fiber census of one
@@ -914,6 +929,11 @@ publication than it saved. Cutting what each render does inside the panel
 leaves the subscriptions and the store's publication unchanged. Check a
 "hidden" panel experiment against a fiber census: collapsing the left panel
 keeps the hierarchy mounted and rendering, so it bounds nothing.
+
+## Hierarchy rebuilds with pending property edits (#15259)
+
+Restrict relationship resolution to edited relationship candidates before reading base values.
+Check candidates for net changes and keep source-id order so undo and member ordering survive the faster rebuild.
 
 ## Post-cut sliver bisection removed (#10511)
 
@@ -2043,6 +2063,9 @@ Wide lists and charts can spend more checking each set against many names, so
 they read each entity's sets in one pass. Selecting an element in the Properties
 panel can create a live view, whose reads keep their existing limits. Models with
 complex properties keep the full read so the walk-budget diagnostic still appears.
+After the Properties panel opens a live view, exact property reads can still skip
+unrelated sets. Charts share reads within a synchronous row. Other live reads use
+the view's current records, and live quantity reads validate the full collection.
 
 ## Raycast keeps one index across visibility changes (#9504)
 
@@ -7675,6 +7698,14 @@ approximations and refused fallback geometry, and charge failed frames to the
 model sampling budget. Per-axis output limits alone do not bound model-wide
 sampling work or diagnostic output.
 
+## Material views after an edit (#15259)
+
+The material tree and the material totals read a copy of the model with the pending edits written in: a STEP export plus a parse on the main thread, again after every edit. Most edits are properties, which neither view reads. `editsCanReachMaterials` lets those keep the store of the file; quantities, classes, types, relationships, materials, added and deleted elements still take the copy.
+
+Quantities are compared as read, not through `getEffectiveChanges()`, which leaves out an edit that keeps the number and changes the kind or unit.
+
+**Lesson:** ask what a derived copy is read for before making it cheaper to build. The other callers of `materializeEffectiveIfcStore` (compare, checks) do read properties and keep it.
+
 ## Opt-in alignment section worker (#6603)
 
 The retained WASM axis handle and dedicated evaluator worker are opened only by
@@ -9447,6 +9478,18 @@ remain release gates; native decode timing is not a substitute.
 
 The FZK-Haus `validateStepText` comparison kept identical reports after excluding elapsed time. Ten alternating warm runs showed similar timings. The change removes the temporary array used to count code points; the end-to-end measurement does not establish a speedup.
 
+## CSV export of a large model runs in a worker (#15259)
+
+**Measured win for the longest main-thread stop, in Node with the real worker script; no browser run.** The export is one synchronous wasm call, so the page stood still for all of it. It now runs in a worker that is ended after the job (`apps/viewer/src/lib/export/csv.ts`). A first export takes about as long as before. A repeated one takes longer: every new worker starts its engine and runs it unoptimised at first, while the main thread kept its warm engine and the wasm memory.
+
+**Lesson:** the worker gets a copy of an `ArrayBuffer` source, never the source. `materialize()` can return the buffer the loaded model reads from, and the fallback on the main thread needs the bytes again. The copy costs a few milliseconds. A `SharedArrayBuffer` source is not copied: posting it takes nothing away from the page, and both sides only read it. Let the worker decode the text: the page takes over a finished string faster than it decodes the bytes. Small files stay on the main thread, because the engine start costs more than their export.
+
+## GLB export in the viewer
+
+**Measured improvement in main-thread responsiveness, with higher total time and CPU use.** In Node, running the real WASM writers in a one-shot worker shortened the longest pause for both STEP re-meshing and assembly from resident meshes. The full GLB bytes matched in both paths. Starting a fresh engine each time makes repeated exports more expensive. Small jobs stay local.
+
+The mesh writer reads only part of each record. Copying the selected views into a single transferable buffer was cheaper on the large mesh case than posting every mesh with all its backing storage and appearance data. Transferring the originals would detach live geometry and break a retry. Selection, edited STEP serialization and geometry readback still run on the page. Browser timing remains unverified.
+
 ## Elements chart of an edited model (#15259)
 
 **Measured win on loaded models, CPU time of the dataset, no browser run.** With one pending edit, the Elements dataset asked for the attribute names of a class once per element and built the containment maps of the whole change list once per element. Both answers are the same for every row of one synchronous scan, so the scan now keeps the names per class and makes one storey resolver per model.
@@ -9468,3 +9511,21 @@ The viewer state has over 1,700 own keys, about 1,090 of them actions. V8 cannot
 **Rejected:** actions on a prototype. The gain is the same, but about 18 places in the viewer spread the whole state and some call an action on the copy, which type checks and then fails at run time. A `Proxy` that hides the split makes a write cheaper still, but every read of the state and every spread dearer.
 
 **Open:** with the whole layout mounted, most of what is left of one write is its subscribers' selectors, not the copy.
+
+## Model inspector updates during multi-selection (#15259)
+
+The Model inspector subscribed to the entire viewer store. Moving the pointer or setting an absolute camera rotation made it resolve every selected element and render the list again. Subscribing to selection, models, mutation views and their revision removed that work in the mounted panel. Live orbit already uses callbacks outside the store. A click that replaces the selection still has to render the new inspector.
+
+Keep the permission check live. A readable, editable selection belongs to a single model, so the selector can check that model once on each notification. A role or write lock can change without replacing the model or selected IDs. Measure notifications separately from commits to distinguish those checks from rebuilding the list.
+
+## Plan handles on a selected element (#15259)
+
+**Measured win on first entry to edit mode.** Checking whether the selection
+fills an opening built the entire source inverse, including geometry and
+properties. Scan only the requested relationship class for fills, voids and
+wall joins. The compact index can skip unrelated source bytes directly from
+its type column. Keep every record of a matching ID in scan order because
+point lookups lose earlier duplicates. Reuse the existing live override and
+creation checks, and keep the complete scan when retypes can bring other
+classes into the result. Ownership checks still need the full inverse. Measure
+with a fresh store and a selection because reopening hides this cost.

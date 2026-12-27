@@ -13,7 +13,7 @@ use super::jsval::{js_to_number, json_number, json_to_js_string};
 use super::overlay::{Op, Overlay, QuantMut};
 use super::base::{pvt, Prop};
 use super::entities::is_entity_name;
-use super::wire::{MutationKind, MutationLog};
+use super::wire::{LogMutation, MutationKind, MutationLog};
 
 impl Overlay {
     /// `setQuantity`.
@@ -115,17 +115,12 @@ impl Overlay {
 #[derive(Debug)]
 pub(crate) struct Unsupported(pub(crate) String);
 
-/// `applyMutationsBatch`.
-///
 /// The log's `newEntities` are restored first, as a host following
 /// `importMutations`' documented recovery flow calls `restoreNewEntity` before
 /// replaying. A `CREATE_ENTITY` record whose payload is missing is refused:
 /// the replay would drop it and every record against its id, writing a file
 /// without the entity.
-pub(crate) fn replay(
-    log: &MutationLog,
-    base: &mut BaseSets<'_, '_>,
-) -> Result<Overlay, Unsupported> {
+fn prepare_overlay(log: &MutationLog) -> Result<(Overlay, HashSet<u32>), Unsupported> {
     if let Some(m) = log.active_mutations().find(|m| m.kind == MutationKind::Unknown) {
         // `applyMutationsBatch` warns and skips a type it does not know, so
         // the TypeScript save writes the file without that edit. A native
@@ -174,6 +169,65 @@ pub(crate) fn replay(
     let creation_ids: HashSet<u32> =
         log.active_mutations().filter(|m| m.kind == MutationKind::CreateEntity).map(|m| m.entity_id).collect();
     o.pending_creates.clone_from(&creation_ids);
+    Ok((o, creation_ids))
+}
+
+type EarlierLists = BTreeMap<(u32, String), (usize, Value)>;
+
+/// A named edit displaces the positional edit of the same slot. Keep the
+/// last writable list if the final class will refuse the new text.
+fn apply_named_attribute(
+    o: &mut Overlay,
+    base: &BaseSets<'_, '_>,
+    m: &LogMutation,
+    final_types: &HashMap<u32, String>,
+    earlier: &mut EarlierLists,
+) {
+    let e = m.entity_id;
+    if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
+        let text = json_to_js_string(value);
+        let previous = o.attributes.get(&e)
+            .and_then(|entries| entries.iter().find(|(name, _)| name == attr));
+        let class = (o.positional.contains_key(&e) || previous.is_some())
+            .then(|| base.attribute_class(o, e)).flatten();
+        if let Some((kind, schema)) = class {
+            let mut displaced = None;
+            if let (Some(index), Some(slots)) = (attr_index(&kind, attr, schema), o.positional.get_mut(&e)) {
+                if let Some(at) = slots.iter().position(|(slot, _)| *slot == index) {
+                    let (_, value) = slots.remove(at);
+                    if value.is_array() || value.is_null() || matches!(value.as_str(), Some("$" | "*")) {
+                        displaced = Some(value);
+                    }
+                }
+                if slots.is_empty() {
+                    o.positional.remove(&e);
+                }
+            }
+            let target = final_types.get(&e).unwrap_or(&kind);
+            let slot = attr_index(target, attr, schema);
+            let key = (e, attr.to_owned());
+            if let Some(i) = slot.filter(|&i| matches!(named_list(target, i, schema, &text), Some(Err(_)))) {
+                let prior = displaced.or_else(|| {
+                    let (_, value) = previous?;
+                    named_list(target, i, schema, value)?.ok().map(|token| list_value(&token))
+                });
+                if let Some(value) = prior {
+                    earlier.insert(key, (i, value));
+                }
+            } else {
+                earlier.remove(&key);
+            }
+        }
+        o.set_attribute(e, attr, text);
+    }
+}
+
+/// `applyMutationsBatch`.
+pub(crate) fn replay(
+    log: &MutationLog,
+    base: &mut BaseSets<'_, '_>,
+) -> Result<Overlay, Unsupported> {
+    let (mut o, creation_ids) = prepare_overlay(log)?;
     // A displaced positional list follows the name that displaced it. Its
     // eligibility and destination depend on the class at save time (#15337).
     let final_types: HashMap<_, _> = log.active_mutations()
@@ -230,44 +284,7 @@ pub(crate) fn replay(
                 }
                 _ => {}
             },
-            MutationKind::UpdateAttribute => {
-                if let (Some(attr), Some(value)) = (m.attribute_name.as_deref().filter(|a| !a.is_empty()), m.new_value.as_ref()) {
-                    let text = json_to_js_string(value);
-                    let previous = o.attributes.get(&e)
-                        .and_then(|entries| entries.iter().find(|(name, _)| name == attr));
-                    let class = (o.positional.contains_key(&e) || previous.is_some())
-                        .then(|| base.attribute_class(&o, e)).flatten();
-                    if let Some((kind, schema)) = class {
-                        let mut displaced = None;
-                        if let (Some(index), Some(slots)) = (attr_index(&kind, attr, schema), o.positional.get_mut(&e)) {
-                            if let Some(at) = slots.iter().position(|(slot, _)| *slot == index) {
-                                let (_, value) = slots.remove(at);
-                                if value.is_array() || value.is_null() || matches!(value.as_str(), Some("$" | "*")) {
-                                    displaced = Some(value);
-                                }
-                            }
-                            if slots.is_empty() {
-                                o.positional.remove(&e);
-                            }
-                        }
-                        let target = final_types.get(&e).unwrap_or(&kind);
-                        let slot = attr_index(target, attr, schema);
-                        let key = (e, attr.to_owned());
-                        if let Some(i) = slot.filter(|&i| matches!(named_list(target, i, schema, &text), Some(Err(_)))) {
-                            let prior = displaced.or_else(|| {
-                                let (_, value) = previous?;
-                                named_list(target, i, schema, value)?.ok().map(|token| list_value(&token))
-                            });
-                            if let Some(value) = prior {
-                                earlier.insert(key, (i, value));
-                            }
-                        } else {
-                            earlier.remove(&key);
-                        }
-                    }
-                    o.set_attribute(e, attr, text);
-                }
-            }
+            MutationKind::UpdateAttribute => apply_named_attribute(&mut o, base, m, &final_types, &mut earlier),
             MutationKind::CreatePropertySet => {
                 if let (Some(set), Some(Value::Array(members))) = (set, m.new_value.as_ref()) {
                     o.create_property_set(base, e, set, members).map_err(Unsupported)?;

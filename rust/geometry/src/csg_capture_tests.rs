@@ -32,11 +32,8 @@ fn deserialize_defaults_welded_in_object_frame_to_false() {
         indices: vec![0],
         rtc_applied: true,
         origin: [1.0, 2.0, 3.0],
-        instance_meta: None,
-        local_bounds: None,
-        local_to_world: None,
         welded_in_object_frame: true,
-        plane_tags: None,
+        ..Default::default()
     };
     let job = CapturedCsgJob::Single { host: mesh.clone(), cutter: mesh.clone(), opening: false };
     let blob = serialize(&[job]);

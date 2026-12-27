@@ -14,7 +14,7 @@ import {
 } from '@ifc-lite/data';
 import { EntityQuery } from './entity-query.js';
 import { EntityNode } from './entity-node.js';
-import { DuckDBIntegration, type SQLResult } from './duckdb-integration.js';
+import type { DuckDBIntegration, SQLResult } from './duckdb-integration.js';
 import type { AABB } from '@ifc-lite/spatial';
 
 export class IfcQuery {
@@ -36,6 +36,7 @@ export class IfcQuery {
   
   private async ensureDuckDB(): Promise<void> {
     if (!this.duckdb) {
+      const { DuckDBIntegration } = await import('./duckdb-integration.js');
       const available = await DuckDBIntegration.isAvailable();
       if (!available) {
         throw new Error('DuckDB-WASM is not available. Install @duckdb/duckdb-wasm to use SQL queries.');

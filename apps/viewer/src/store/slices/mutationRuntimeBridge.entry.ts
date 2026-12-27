@@ -9,11 +9,23 @@
  * `ensureMutationAuthoringRuntime()`.
  */
 
-export { effectiveMetadataRecord as readEffectiveMetadataRecord } from '@ifc-lite/parser';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { readStoreyInventory } from '@ifc-lite/create';
+
+export { effectiveMetadataRecord as readEffectiveMetadataRecord, extractClassificationSystemsOnDemand as readEffectiveClassificationSystems } from '@ifc-lite/parser';
 export { effectiveMutationRelationships as readEffectiveMutationRelationships } from '@/sdk/adapters/query-overlay-relations';
 export { editsGeoreferencing as checkEditsGeoreferencing } from '@/lib/geo/georef-changes';
 export { planAuthoredResourceCleanup as runAuthoredResourceCleanupPlan } from '@ifc-lite/export';
 export { moveInModelAxes as resolveMoveInModelAxes } from '@/lib/model-placement/parent-axes';
+export { storeyAttachmentDisplay as readStoreyAttachmentDisplay } from '@/lib/actions/storey-attachment-display';
+
+export function readEffectiveStoreyInventory(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+): ReturnType<typeof readStoreyInventory> | null {
+  return readStoreyInventory(store, view);
+}
 
 export function isMutationRuntimeBridgeLoaded(): boolean {
   return true;

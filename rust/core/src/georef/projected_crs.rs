@@ -183,14 +183,11 @@ fn resolve_measure_with_unit(
     {
         return None;
     }
-    let mut component_scale = 1.0_f64;
-    if let Some(prefix) = component
-        .attr(slot::IfcSIUnit::PREFIX)
-        .filter(|a| !a.is_null())
-        .and_then(|a| a.as_enum())
-    {
-        component_scale = crate::units::get_si_prefix_multiplier(&prefix.to_ascii_uppercase());
-    }
+    let component_scale = match component.attr(slot::IfcSIUnit::PREFIX).filter(|a| !a.is_null()) {
+        // An unknown prefix leaves the factor unstated too.
+        Some(prefix) => crate::units::try_si_prefix_multiplier(&prefix.as_enum()?.to_ascii_uppercase())?,
+        None => 1.0,
+    };
 
     Some(value * component_scale)
 }

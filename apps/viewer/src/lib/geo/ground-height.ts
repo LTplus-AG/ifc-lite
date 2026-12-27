@@ -10,7 +10,7 @@
  * converts it; `groundInModelFrame` does the one geoid step an ellipsoidal model needs.
  */
 
-import { readTerrainHeight, type TerrainHeight } from '@ifc-lite/site-context';
+import type { TerrainHeight } from '@ifc-lite/site-context';
 import type { LatLon } from '@ifc-lite/geo/proj4';
 import { isFeatureEnabled } from '../features/index.js';
 import { decodeTerrainTile } from '../site-context/terrain-tile-decode';
@@ -31,6 +31,7 @@ export async function queryGroundHeight({ lat, lon }: LatLon, signal?: AbortSign
   const known = found.get(key);
   if (known) return known;
   try {
+    const { readTerrainHeight } = await import('@ifc-lite/site-context');
     const terrain = await readTerrainHeight({ lat, lon, decodeTile: decodeTerrainTile, timeoutMs: GROUND_HEIGHT_TIMEOUT_MS, ...(signal ? { signal } : {}) });
     if (!terrain) return { ok: false, reason: 'no-data' };
     const ground: GroundHeight = { ok: true, ...terrain };

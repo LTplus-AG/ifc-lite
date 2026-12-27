@@ -15,7 +15,8 @@ import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { checkEntry, requeueAfterCheck, resolveWithCandidate, settleRemoteConflict } from '@/lib/bcf-publication/outbox-check';
 import { failureRefusal, noteRefusal } from '@/lib/bcf-publication/outbox-text';
-import { shownRefusal } from '@/lib/refusal';
+import { refusal, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
+import { startupRefusal } from '@/lib/startup-refusals';
 import type { PublicationConnection } from '@/lib/bcf-publication/outbox-dispatch';
 import type { BcfPublication, OutboxEntry } from '@/lib/bcf-publication/outbox-types';
 
@@ -40,24 +41,48 @@ export interface BCFOutboxEntryProps {
   connection: PublicationConnection | null;
 }
 
+function serverHostOf(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host ? parsed.host : undefined;
+  } catch { /* swallow-ok: non-absolute serverUrl uses neutral fallback */ return undefined; }
+}
+
+/** Summarize an outbox entry action failure by status and host without surfacing raw server URLs or bodies. */
+function entryActionRefusal(cause: unknown, serverUrl: string): Refusal {
+  if (cause instanceof RefusalError) return cause.refusal;
+  const host = serverHostOf(serverUrl);
+  const status = cause instanceof Error ? Reflect.get(cause, 'status') : undefined;
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) {
+    return host
+      ? startupRefusal('bcf.serverStatus', { host, status })
+      : startupRefusal('bcf.serverStatusNoHost', { status });
+  }
+  return host
+    ? startupRefusal('bcf.serverUnreachable', { host })
+    : startupRefusal('bcf.serverUnreachableNoHost');
+}
+
 export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEntryProps) {
   const { t } = useTranslation();
   // One entry action at a time (C-2): a same-tick double press is refused
   // before it settles, checks or requeues the entry twice.
   const flight = useAsyncRun();
   const busy = flight.busy;
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Refusal | null>(null);
   const run = (work: () => Promise<unknown>) => flight.start(async () => {
     setError(null);
     try { await work(); }
     catch (cause) {
-      console.warn('[BCF outbox] Entry action failed', cause);
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const safe = entryActionRefusal(cause, record.target.serverUrl);
+      console.warn('[BCF outbox] Entry action failed:', safe.reason);
+      setError(safe);
     }
   });
   const checkable = entry.state === 'uncertain' || entry.state === 'blocked' && entry.blocked === 'imported';
   const check = entry.check;
   const note = check && noteRefusal(check);
+  const serverHost = serverHostOf(record.target.serverUrl);
   return (
     <li className="flex flex-col gap-0.5 border-b border-border/50 py-1 last:border-0">
       <div className="flex items-center gap-2">
@@ -79,11 +104,13 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
       {checkable && (
         <div className="flex flex-wrap items-center gap-1 text-2xs">
           <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy || !connection}
-            title={connection ? undefined : t('bcfDrafts.entry.connectFirst', { server: record.target.serverUrl })}
+            title={connection ? undefined : serverHost
+              ? t('bcfDrafts.entry.connectFirst', { server: serverHost })
+              : t('bcfDrafts.entry.connectFirstNoHost')}
             onClick={() => void run(async () => {
               if (!connection) return;
               const outcome = await checkEntry(record.id, entry.id, connection);
-              if (!outcome.ok) setError(t('bcfDrafts.entry.actionNotSaved'));
+              if (!outcome.ok) setError(refusal('bcfDrafts.entry.actionNotSaved'));
             })}>
             {t('bcfDrafts.entry.check')}
           </Button>
@@ -91,7 +118,7 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
             <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
               onClick={() => void run(async () => {
                 const outcome = await requeueAfterCheck(record.id, entry.id, connection);
-                if (!outcome.ok) setError(t('bcfDrafts.entry.actionNotSaved'));
+                if (!outcome.ok) setError(refusal('bcfDrafts.entry.actionNotSaved'));
               })}>
               {record.origin === 'flow' ? t('bcfDrafts.entry.releaseFlow') : t('bcfDrafts.entry.sendAgain')}
             </Button>
@@ -110,7 +137,7 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
                   <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
                     onClick={() => void run(async () => {
                       const settled = await resolveWithCandidate(record.id, entry.id, candidate.guid);
-                      if (!settled) setError(t('bcfDrafts.entry.actionNotSaved'));
+                      if (!settled) setError(refusal('bcfDrafts.entry.actionNotSaved'));
                     })}>{t('bcfDrafts.entry.thisIsOurs')}</Button>
                 </li>
               ))}
@@ -118,7 +145,7 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
           )}
         </output>
       )}
-      {error && <span role="alert" className="text-2xs text-danger">{error}</span>}
+      {error && <span role="alert" className="text-2xs text-danger">{shownRefusal(error, t)}</span>}
     </li>
   );
 }

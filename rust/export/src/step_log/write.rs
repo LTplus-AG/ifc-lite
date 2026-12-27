@@ -143,7 +143,7 @@ pub fn export_step_with_log_to_writer<W: Write>(
 
 /// Every entity id the log names, the set the base-set maps are built for.
 fn touched(log: &MutationLog) -> HashSet<u32> {
-    log.mutations.iter().map(|m| m.entity_id).collect()
+    log.active_mutations().map(|m| m.entity_id).collect()
 }
 
 /// The export's conversion checks, with its material records as it writes
@@ -151,7 +151,7 @@ fn touched(log: &MutationLog) -> HashSet<u32> {
 /// against what the pass emits.
 #[allow(clippy::too_many_arguments)]
 fn checks_for(content: &[u8], source_label: &str, target: &str, opts: &StepOptions, log: &MutationLog, src: &Source<'_>, pass: &mut super::pass::Pass<'_, '_>) -> crate::schema_enum::ConversionChecks {
-    let unchanged = log.mutations.is_empty() && log.new_entities.is_empty() && log.georef_mutations.is_none();
+    let unchanged = log.is_empty();
     let mut checks = crate::schema_enum::ConversionChecks::for_source(content, source_label, target, opts, unchanged, &|id, start| src.span(id).is_some_and(|(kept, _)| kept == start), &mut || pass.ids.allocate());
     let written = pass.mutated_lines.iter().filter_map(|(id, (line, _))| Some((*id, line.as_deref().ok()?))).chain(pass.created_lines.iter().map(|(id, l)| (*id, l.as_str())));
     let retained = |id| pass.will_be_emitted(id) && !matches!(pass.mutated_lines.get(&id), Some((Err(_), _)));
@@ -183,7 +183,7 @@ fn check_created_ids(src: &Source<'_>, log: &MutationLog) -> io::Result<()> {
     // a later delete of the created one would tombstone the source record
     // (#7682, EXPORT-STEP-26). The TypeScript writer throws the same text.
     let created = log.new_entities.iter().map(|e| e.express_id).chain(
-        log.mutations.iter().filter(|m| m.kind == super::wire::MutationKind::CreateEntity).map(|m| m.entity_id),
+        log.active_mutations().filter(|m| m.kind == super::wire::MutationKind::CreateEntity).map(|m| m.entity_id),
     );
     if let Some(id) = created.into_iter().find(|&id| src.has(id)) {
         return Err(invalid(format!(
@@ -254,7 +254,7 @@ fn emit<W: Write>(
     }
     let wanted = touched(log);
     let mut base = BaseSets::new(&src, family, &wanted);
-    let overlay = replay(&log.mutations, &log.new_entities, &mut base)
+    let overlay = replay(log, &mut base)
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);
     pass.fresh_set_global_ids = fresh_sets;

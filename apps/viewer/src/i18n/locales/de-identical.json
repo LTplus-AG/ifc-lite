@@ -2019,6 +2019,14 @@
     "value": "CityJSON",
     "reason": "Canonical interoperable file format name and extension."
   },
+  "exportWarning.andAlso": {
+    "value": "{line} {next}",
+    "reason": "Composition of two already translated sentences separated by a space; no English sentence is embedded."
+  },
+  "exportWarning.ofModel": {
+    "value": "{model}: {warning}",
+    "reason": "Composition of the model name and an already translated warning; no English sentence is embedded."
+  },
   "cityJsonExport.document": {
     "value": "CityJSON (.city.json)",
     "reason": "Canonical interoperable file format name and extension."

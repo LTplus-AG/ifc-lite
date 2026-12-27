@@ -17,6 +17,8 @@ interface Making {
   calm: boolean;
   invalidate(): void;
   onLost(stop: number): void;
+  /** The shaders every picture needs did not get ready. */
+  onStuck(error: unknown): void;
 }
 
 export class Parts {
@@ -27,11 +29,11 @@ export class Parts {
   /** What the first journey and the first drawing need, one step at a time. */
   readonly steps: Generator<void>;
 
-  constructor(renderer: WebGLRenderer, { quality, files, calm, invalidate, onLost }: Making) {
-    this.pipeline = new Pipeline(renderer, quality, invalidate, calm);
+  constructor(renderer: WebGLRenderer, { quality, files, calm, invalidate, onLost, onStuck }: Making) {
+    this.pipeline = new Pipeline(renderer, quality, invalidate, calm, onStuck);
     this.streamer = new Streamer(renderer, this.pipeline.levelTarget, files, invalidate, onLost);
     this.plates = new Plates(quality, invalidate);
-    this.composer = new Composer(this.streamer, this.plates);
+    this.composer = new Composer(this.streamer, this.plates, this.pipeline);
     this.steps = this.pipeline.prepare();
   }
 

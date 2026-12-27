@@ -13,7 +13,7 @@ import { reassignWallOpenings } from './edit/wall-opening-reassign.js';
 import { readWallJoinTarget, readWallJoinRels } from './wall-join-read.js';
 import { splitJoinedWallDraft } from './element-split-joined.js';
 import type { ElementSplitResult, SplitEnvironment } from './element-split.js';
-import { readSplitPlacement, preserveSplitPlacement, splitAnchor } from './element-split-placement.js';
+import { readSplitPlacement, preserveSplitParentPlacement, preserveSplitPlacement, splitAnchor } from './element-split-placement.js';
 
 type Vec3 = [number, number, number];
 const native = (v: number, k: number) => toNativeLength({ lengthUnitScale: k }, v);
@@ -28,6 +28,7 @@ export function splitWallDraft(env: SplitEnvironment, id: number, chain: WallEdi
   if (read && (!read.plain || read.axisRepId !== null || rels.length > 0)) {
     ({ addedId, keepLeft, element } = splitJoinedWallDraft(env, id, distance, read, rels));
   } else {
+    const parent = readSplitPlacement(env, id).parent;
     const geo = computeWallSplitGeometry(chain, distance, chain.height);
     if (!geo.ok) throw new Error(geo.reason);
     keepLeft = keepsFirstPiece(distance, chain.wallLength - distance);
@@ -41,6 +42,7 @@ export function splitWallDraft(env: SplitEnvironment, id: number, chain: WallEdi
     const cut = keepLeft ? geo.geometry.right : geo.geometry.left;
     element = { kind: 'wall', params: { ...cut, Name: env.name, GlobalId: env.newGlobalId } };
     addedId = emitOrdinaryElement(editor, splitAnchor(env), element);
+    preserveSplitParentPlacement(env, addedId, parent);
     const k = chain.lengthUnitScale;
     const length = Math.hypot(kept.End[0] - kept.Start[0], kept.End[1] - kept.Start[1]);
     if (!keepLeft) editor.setPositionalAttribute(chain.startPointId, 0, scaled(kept.Start, k));

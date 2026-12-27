@@ -24,7 +24,7 @@ import { extractImportedScene } from './imported-scene.js';
 import { buildHierarchy } from './hierarchy-builder.js';
 import { IFCX_LENGTH_UNIT_SCALE } from './units.js';
 import { withoutStatedValues } from './param/parameter-values.js';
-import { materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
+import { ifcClassCode, materialAssociations, typeAssociations, typeDefinitions } from './definitions.js';
 import {
   StringTable,
   RelationshipGraphBuilder,
@@ -265,8 +265,8 @@ function determineRelationshipType(
   parent: ComposedNode,
   child: ComposedNode
 ): RelationshipType {
-  const parentClass = (parent.attributes.get(ATTR.CLASS) as { code?: string })?.code;
-  const childClass = (child.attributes.get(ATTR.CLASS) as { code?: string })?.code;
+  const parentClass = ifcClassCode(parent);
+  const childClass = ifcClassCode(child);
 
   // Spatial containment
   if (isSpatialElement(parentClass) && !isSpatialElement(childClass)) {
@@ -304,7 +304,7 @@ function buildQuantities(
     if (expressId === undefined) continue;
 
     // Get the IFC class to use as context for qset naming
-    const ifcClass = (node.attributes.get(ATTR.CLASS) as { code?: string })?.code;
+    const ifcClass = ifcClassCode(node);
     const qsetName = ifcClass ? `Qto_${ifcClass.replace('Ifc', '')}BaseQuantities` : 'BaseQuantities';
     const attributes = withoutStatedValues(node.attributes);
     const mirrored = mirroredFlatPropertyKeys(attributes); // #5376: a flat mirror of a qualified value

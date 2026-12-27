@@ -165,6 +165,12 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
       const weak = ours.filter(topic => !author(topic.creation_author));
       return listed(safeVerdict(strong, weak, at, weak.length ? 'other-author' : undefined));
     }
+    // Ordinary panel topics carry no hidden marker. Even a unique title
+    // match needs human confirmation. Do not rule one out by clock or author.
+    if (record.origin === 'panel') {
+      const title = String(entry.payload.title).trim();
+      return listed(safeVerdict([], topics.filter(topic => topic.title?.trim() === title), at));
+    }
     const weak = topics.filter(topic => topic.title === entry.payload.title && author(topic.creation_author)
       && withinWindow(topic.creation_date, entry, now));
     return listed(safeVerdict([], weak, at, 'flow-title'));

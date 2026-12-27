@@ -43,6 +43,10 @@ export interface PublicationConnection {
 }
 
 export interface DispatchOptions {
+  /** Refuse a replacement intent staged by another tab after the user clicked. */
+  onlyEntryId?: string;
+  /** Recheck the live panel and account after async preflight and conflict reads. */
+  canSend?: () => boolean;
   signal?: AbortSignal;
   /** Per-request wall-clock limit; expiry after dispatch is an unknown outcome. */
   timeoutMs?: number;
@@ -109,12 +113,26 @@ async function prepare(connection: PublicationConnection, record: BcfPublication
       ? { refuse: ownFailure(at, { code: 'permission', cause: 'action-denied', subject: action }) } : undefined;
   if (entry.operation === 'updateTopic') {
     const remote = await client.getTopic(projectId, topicGuid, request);
+    if (record.origin === 'panel') {
+      if (remote.guid !== topicGuid) return { refuse: ownFailure(at, { code: 'rejected', cause: 'topic-unknown' }) };
+      const statuses: unknown = remote.authorization && Reflect.get(remote.authorization, 'topic_status');
+      if (typeof payload.topic_status === 'string' && payload.topic_status !== remote.topic_status
+        && Array.isArray(statuses) && !statuses.includes(payload.topic_status)) {
+        return { refuse: ownFailure(at, { code: 'permission', cause: 'action-denied', subject: payload.topic_status }) };
+      }
+    }
     const refusal = denied('update', remote.authorization?.topic_actions);
     if (refusal) return refusal;
     if (!entry.force && !sameOwnedFields(remote, entry.baseline)) return { block: 'remote-conflict' };
     if (typeof payload.title !== 'string') return invalidPayload('title');
-    const write = { ...payload, title: payload.title };
-    return { send: async options => topicReceipt(await client.updateTopic(projectId, topicGuid, write, options)) };
+    // BIMcollab PUT replaces the topic. Keep other fields (including vendor
+    // extensions) from the fresh GET, without persisting them in the outbox.
+    const write = { ...(record.origin === 'panel' ? remote : {}), ...payload, title: payload.title };
+    return { send: async options => {
+      const written = await client.updateTopic(projectId, topicGuid, write, options);
+      if (record.origin === 'panel' && written.guid !== topicGuid) throw new InvalidReceiptIdError();
+      return topicReceipt(written);
+    } };
   }
   if (entry.operation === 'createComment') {
     const refusal = denied('createComment', topic.actions);
@@ -142,10 +160,14 @@ export async function dispatchPublication(id: string, connection: PublicationCon
   const report: DispatchReport = { sent: 0, receipts: [], failed: [], uncertain: [], blocked: [], waiting: [] };
   const stored = await readPublication(id);
   if (!stored || !sameTarget(stored.record, connection)) return { ...report, stopped: 'target' };
+  if (options.onlyEntryId && !stored.record.entries.some(entry => entry.id === options.onlyEntryId)) {
+    return { ...report, stopped: 'storage' };
+  }
   report.preflight = await preflightPublication(connection.client, stored.record, request, options.now?.());
   if (!report.preflight.ok) return { ...report, stopped: 'preflight' };
 
   for (const { id: entryId } of stored.record.entries) {
+    if (options.onlyEntryId && entryId !== options.onlyEntryId) continue;
     if (options.signal?.aborted) return { ...report, stopped: 'aborted' };
     const current = await readPublication(id);
     const entry = current?.record.entries.find(item => item.id === entryId);
@@ -170,12 +192,22 @@ export async function dispatchPublication(id: string, connection: PublicationCon
       ('refuse' in prepared ? report.failed : report.blocked).push(entryId);
       continue;
     }
+    if (options.canSend && !options.canSend()) return { ...report, stopped: 'target' };
     // The intent is durable before the request leaves; a refused write means nothing is sent.
     const claimed = await mutatePublication(id, record => {
+      if (options.canSend && !options.canSend()) return null;
       const latest = record?.entries.find(item => item.id === entryId);
       return record && latest?.state === 'queued' ? replaceEntry(record, markSending(latest, at), at) : null;
     });
     if (claimed?.entries.find(item => item.id === entryId)?.state !== 'sending') return { ...report, stopped: 'storage' };
+    if (options.canSend && !options.canSend()) {
+      // Account changed during the durable claim. No request has left.
+      await mutatePublication(id, record => {
+        const latest = record?.entries.find(item => item.id === entryId);
+        return record && latest?.state === 'sending' ? replaceEntry(record, entry, now()) : null;
+      });
+      return { ...report, stopped: 'target' };
+    }
     inFlightEntries.add(entryId);
     let outcome: { apply: (latest: OutboxEntry) => OutboxEntry; receipt?: OutboxReceipt };
     try {

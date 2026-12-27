@@ -130,7 +130,7 @@ export function decodeEntry(value: unknown): OutboxEntry | null {
 }
 
 export function decodePublication(value: unknown): BcfPublication | null {
-  if (!isRecord(value) || value.version !== 1 || !isText(value.id, 200) || (value.origin !== 'draft' && value.origin !== 'flow')
+  if (!isRecord(value) || value.version !== 1 || !isText(value.id, 200) || (value.origin !== 'draft' && value.origin !== 'flow' && value.origin !== 'panel')
     || !optional(value.batchId, 200) || !optional(value.batchName, 200) || !isRecord(value.target)
     || !isText(value.target.serverUrl, 2_000) || !isText(value.target.projectId, 500) || !optional(value.target.projectName, 500)
     || !isText(value.target.userId, 500, true) || !isText(value.createdAt, 40) || !isText(value.updatedAt, 40)

@@ -116,7 +116,7 @@ export interface PublicationTarget {
 export interface BcfPublication {
   version: 1;
   id: string;
-  origin: 'draft' | 'flow';
+  origin: 'draft' | 'flow' | 'panel';
   batchId?: string;
   batchName?: string;
   target: PublicationTarget;

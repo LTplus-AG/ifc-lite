@@ -16,6 +16,7 @@ import * as collab from '@ifc-lite/collab';
 import { IfcParser } from '@ifc-lite/parser';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import { CollabAttempt, collabAttemptApis, liveCollabAttempt } from '@/lib/collab/session-attempt';
+import { asRef, entityOf } from '@/lib/compare/worldPlacementAxis';
 import { composeWorldPlacement } from '@/lib/compare/worldPlacement';
 import { exportModelStep } from '@/lib/export/model-step-export';
 import { useViewerStore, type ViewerState } from '@/store';
@@ -124,6 +125,44 @@ it('a recipient carries nested products through join, undo, and redo (#14992)', 
   }
 });
 
+// #14992: composeWorldPlacement abstains at a grid. Decode the saved STEP
+// independently of the live view and check the full placement inputs instead.
+async function checkGridFiles(joined: ReturnType<typeof model>, pending: boolean) {
+  const source = model().ifcDataStore!;
+  for (const [peer, modelId, dataStore, mutationView] of [
+    ['owner', WALL_MODEL, source, state().mutationViews.get(WALL_MODEL)],
+    ['guest', joined.id, joined.ifcDataStore!, undefined],
+  ] as const) {
+    const { content, stats } = await exportModelStep({
+      modelId, dataStore, mutationView, scheduleState: null,
+      options: { schema: 'IFC4', applyMutations: true, includeGeometry: true },
+    });
+    const label = `${peer} ${pending ? 'refused' : 'reversed'}`;
+    if (peer === 'guest') {
+      const omissions = stats.warnings.filter((w) => w.includes('old place'));
+      assert.equal(omissions.length, pending ? 1 : 0, label);
+      if (pending) assert.match(omissions[0]!, /\(#50\)/, label);
+    }
+    const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : new Uint8Array(content);
+    const saved = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+    assert.equal(entityOf(saved, 51)?.type.toUpperCase(), 'IFCGRIDPLACEMENT', label);
+    // Root, grid, both axis curves, intersection offsets, then all local chains.
+    const resources = [21, 22, 41, 51, 200, 201, 202, 204, 210, 211, 212, 213, 214];
+    for (const id of [...NAMES.keys(), 150]) {
+      const product = entityOf(saved, id);
+      assert.equal(product?.attributes[0], entityOf(source, id)?.attributes[0], label);
+      assert.equal(asRef(product?.attributes[5]), id + 1, `${label} product #${id}`);
+      if (id !== WALL) resources.push(id + 1, id + 2, id + 3);
+    }
+    for (const id of resources) {
+      const expected = entityOf(source, id), actual = entityOf(saved, id);
+      assert.ok(expected && actual, `${label} missing #${id}`);
+      assert.equal(actual.type, expected.type, label);
+      assert.deepEqual(actual.attributes, expected.attributes, `${label} placement #${id}`);
+    }
+  }
+}
+
 for (const grid of [false, true]) it(`a refused ${grid ? 'grid-bound' : 'ambiguous shared'} move affects only the target on both peers (#14992)`, async () => {
   state().stopCollab();
   await shareWall((step) => grid ? withHostedElements(1)(step).replace('#51=IFCLOCALPLACEMENT(#41,#52);',
@@ -160,6 +199,7 @@ for (const grid of [false, true]) it(`a refused ${grid ? 'grid-bound' : 'ambiguo
     assert.deepEqual(round(move(WALL) ?? []), [1, 0, 0], 'the edited wall still moves in the picture');
     assert.equal(move(SHELF), undefined, 'the other product on the same placement stays still');
     assert.equal(move(WINDOW), undefined, 'the subtree of the refused placement stays still too');
+    if (grid) await checkGridFiles([...recipient.get().models.values()][0]!, true);
     otherMoves(WALL, [-1, 0, 0]);
     await guest.reconstructor.reconstruct();
     for (const id of [WALL, SHELF, WINDOW]) {
@@ -167,7 +207,8 @@ for (const grid of [false, true]) it(`a refused ${grid ? 'grid-bound' : 'ambiguo
       const globalId = toGlobalIdFromModels(state().models, WALL_MODEL, id);
       assert.deepEqual(round(state().pendingMeshTranslations?.get(globalId) ?? [0, 0, 0]), [0, 0, 0], `owner restores ${NAMES.get(id)}`);
     }
-    if (!grid) await bothShow(new Map());
+    if (grid) await checkGridFiles([...recipient.get().models.values()][0]!, false);
+    else await bothShow(new Map());
   } finally {
     guest.reconstructor.teardown();
   }

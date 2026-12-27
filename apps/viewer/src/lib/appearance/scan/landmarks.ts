@@ -141,16 +141,21 @@ export async function targetLandmark(
     // Only an accepted pair can spend the session's geometry budget.
     retain(beforeRetain) {
       // Restoring a staged preview advances the renderer's pick revision.
-      // Verify the pick first, then require cleanup to succeed before charging
-      // the session. Recheck the model after cleanup, not the old draw revision.
+      // Verify the pick, surface identity and cumulative budget before running
+      // cleanup so a rejected pick never cancels a staged preview, then require
+      // cleanup to succeed before charging the session.
+      const storedOrdinal = stored ? hit.meshIndex : undefined;
       check();
-      if (beforeRetain) {
-        beforeRetain();
-        session.validate();
-      }
       if (scanTargetGlobalId(id) !== guid || (stored && storedShapesDisplaced(useViewerStore.getState(), target)))
         throw new Error('The picked surface changed. Pick again.');
-      session.retainTargetMesh(mesh, stored ? hit.meshIndex : undefined);
+      if (beforeRetain) {
+        session.checkRetainTargetMesh(mesh, storedOrdinal);
+        beforeRetain();
+        session.validate();
+        if (scanTargetGlobalId(id) !== guid || (stored && storedShapesDisplaced(useViewerStore.getState(), target)))
+          throw new Error('The picked surface changed. Pick again.');
+      }
+      session.retainTargetMesh(mesh, storedOrdinal);
     },
     point: [...point],
     feature: `${guid}:piece:${hit.meshIndex}:item:${mesh.geometryItemId ?? 'body'}:triangle:${hit.triangleIndex}:bary:${weights.w},${weights.u},${weights.v}`,

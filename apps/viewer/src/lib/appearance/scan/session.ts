@@ -24,6 +24,7 @@ export interface ScanSession {
   sourceFrame: ScanFrame; targetFrame: ScanFrame;
   bytes: Uint8Array; schema: 'IFC4' | 'IFC4X3'; revision: string; nextExpressId: number;
   appearanceSource: ReturnType<typeof captureAppearanceSource>;
+  checkRetainTargetMesh(mesh: MeshData, storedOrdinal?: number): void;
   retainTargetMesh(mesh: MeshData, storedOrdinal?: number): void;
   afterAppearance(): (next: ScanSession) => void;
   validate(): void;
@@ -53,18 +54,28 @@ export async function prepareScanSession(sourceModelId: string, selector: ScanSo
   // picked triangle mesh, never its compact page, neighbours or source pool.
   const stored = new Map<string, { mesh: MeshData; ordinal: number; guid: string }>();
   let retainedVertices = 0, retainedTriangles = 0;
-  const retainTargetMesh = (piece: MeshData, storedOrdinal?: number) => {
-    if (targetMeshes.has(piece)) return;
+  /** Validate deduplication, model membership and cumulative budget without charging the session.
+   * Returns `false` when the piece is already retained and requires no new budget. */
+  const checkRetain = (piece: MeshData, storedOrdinal?: number): boolean => {
+    if (targetMeshes.has(piece)) return false;
     const key = `${piece.expressId}:${storedOrdinal}`;
     if (storedOrdinal !== undefined) {
       if (!backing || target.geometryResult?.meshes.some(m => m.expressId === piece.expressId)) throw new Error('A paired IFC surface changed. Restart alignment.');
       const prior = stored.get(key);
       if (prior) {
         if (!sameLandmarkGeometry(prior.mesh, piece)) throw new Error('A paired IFC surface changed. Restart alignment.');
-        return;
+        return false;
       }
     } else if (!target.geometryResult?.meshes.includes(piece)) throw new Error('The IFC surface is no longer part of the chosen model.');
     if (retainedVertices + piece.positions.length / 3 > 200_000 || retainedTriangles + piece.indices.length / 3 > 200_000) throw new Error('Landmarks span too much target geometry. Use IFC objects totalling at most 200,000 triangles and vertices.');
+    return true;
+  };
+  const checkRetainTargetMesh = (piece: MeshData, storedOrdinal?: number): void => {
+    checkRetain(piece, storedOrdinal);
+  };
+  const retainTargetMesh = (piece: MeshData, storedOrdinal?: number) => {
+    if (!checkRetain(piece, storedOrdinal)) return;
+    const key = `${piece.expressId}:${storedOrdinal}`;
     if (storedOrdinal !== undefined) {
       stored.set(key, { ordinal: storedOrdinal, guid: scanTargetGlobalId(piece.expressId), mesh: {
         expressId: piece.expressId, geometryItemId: piece.geometryItemId, origin: piece.origin?.slice() as MeshData['origin'],
@@ -113,7 +124,7 @@ export async function prepareScanSession(sourceModelId: string, selector: ScanSo
   validate();
   if (!sourceHash || !targetHash || !frameHash) throw new Error('Secure content hashing is unavailable. Open the viewer in a secure browser context.');
   const sourceFrameKey = snapshot.frameKey(sourceHash);
-  return { sourceModelId, targetModelId, selector, source: snapshot.source, retainTargetMesh, afterAppearance() {
+  return { sourceModelId, targetModelId, selector, source: snapshot.source, checkRetainTargetMesh, retainTargetMesh, afterAppearance() {
       validate();
       const paired = [...targetMeshes].map(([piece, saved]) => ({ guid: scanTargetGlobalId(piece.expressId), ordinal: saved.ordinal, mesh: { ...piece, positions: saved.positions, indices: saved.indices, origin: saved.origin } }));
       const untouched = target.geometryResult!.meshes.map((piece, ordinal) => ({ piece, ordinal })).filter(({ piece }) => !targetMeshes.has(piece));

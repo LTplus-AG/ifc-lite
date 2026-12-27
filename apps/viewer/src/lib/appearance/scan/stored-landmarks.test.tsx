@@ -308,3 +308,79 @@ for (const limit of ['vertices', 'triangles']) {
     assert.throws(() => appendNativeScanPair(pairs, pending(1), second), /totalling at most/);
   });
 }
+
+test('#14770 tool: budget-rejected pair keeps staged preview intact while already-retained piece still deduplicates and cleans up', async t => {
+  const { prepare, renderer, select, move } = await fixture();
+  const session = await prepare([], async expressId => {
+    const positions = new Float32Array(100_001 * 3);
+    positions.set(wall.positions);
+    return [{ ...wall, expressId, positions }];
+  });
+  setGlobalRendererRef({ current: renderer });
+  t.after(() => clearGlobalRefs());
+  const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+  const order: string[] = [];
+  const realRetain = session.retainTargetMesh.bind(session);
+  const retain = mock.method(session, 'retainTargetMesh', (mesh: MeshData, storedOrdinal?: number) => {
+    order.push('retain');
+    return realRetain(mesh, storedOrdinal);
+  });
+  const cancel = mock.fn(() => {
+    order.push('cancel');
+    // Restoring the original draw geometry advances the renderer's pick revision.
+    move();
+  });
+  mock.method(renderer, 'getAppearancePreview', () => ({ begin: () => ({}), update() {}, cancel }));
+  mock.method(renderer, 'requestRender', () => {});
+
+  // First accept owner #10 (100,001 vertices) with no preview staged yet.
+  const state: NativeScanState = { session, pairs: [], pending: pending(0), version: 0 };
+  nativeScanStates({ host }).set('scan', state);
+  const pick = (version: number) => dispatchMainViewerTool(host, 'viewer_operation_execute', {
+    model_id: 'target', operation_id: 'appearance.scan.targetLandmark',
+    input: { token: 'scan', version, viewport_x: 50, viewport_y: 50 },
+  }, { canEdit: () => true, signal: new AbortController().signal });
+  const first = await pick(0);
+  assert.equal(first.isError, false, first.text);
+  assert.equal(state.pairs.length, 1);
+  assert.equal(state.version, 1);
+  assert.deepEqual(order, ['retain']);
+
+  // Stage a transfer preview, then reject distinct owner #11 (would total 200,002 > 200,000 vertices).
+  const preview = new AppearancePreviewSession(renderer);
+  const groups = [{ globalId: 10, modelIndex: 0, parts: [wall] }];
+  preview.stage(groups);
+  assert.ok(preview.isStaged);
+  const transfer: NonNullable<NativeScanState['transfer']> = {
+    renderer, owner: { kind: 'draft', id: 'staged-preview' }, stage: { groups, preview },
+    get output(): never { throw new Error('Discarding a preview must not read its output'); },
+  };
+  state.transfer = transfer;
+  state.pending = pending(1);
+  select(11);
+  const overBudget = await pick(1);
+  assert.equal(overBudget.isError, true, overBudget.text);
+  assert.match(overBudget.text, /totalling at most/);
+  assert.equal(cancel.mock.callCount(), 0, 'budget-rejected pair must leave staged preview intact');
+  assert.equal(preview.isStaged, true);
+  assert.equal(state.transfer, transfer);
+  assert.equal(state.pairs.length, 1);
+  assert.equal(state.version, 1);
+  assert.equal(retain.mock.callCount(), 1, 'budget-rejected pair must not charge retainTargetMesh');
+  assert.deepEqual(order, ['retain']);
+
+  // Re-picking the already-retained owner #10 at a distinct point on the same piece passes deduplication,
+  // runs preview cleanup before charging, and accepts the pair without double-counting its 100,001 vertices.
+  const secondPoint = { x: 0.1, y: 0.1, z: 0 };
+  mock.method(renderer, 'pick', async () => ({ expressId: 10, worldXYZ: secondPoint }));
+  mock.method(renderer.getCamera(), 'unprojectToRay', () => ({ origin: { ...secondPoint, z: 1 }, direction: { x: 0, y: 0, z: -1 } }));
+  state.pending = pending(2);
+  const deduplicated = await pick(1);
+  assert.equal(deduplicated.isError, false, deduplicated.text);
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.equal(preview.isStaged, false);
+  assert.equal(state.transfer, undefined);
+  assert.equal(state.pairs.length, 2);
+  assert.equal(state.version, 2);
+  assert.deepEqual(order, ['retain', 'cancel', 'retain']);
+});

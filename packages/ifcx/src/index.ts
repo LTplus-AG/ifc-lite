@@ -40,9 +40,7 @@ export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-const
 export { IDENTITY_NAMESPACE } from './param/generated-use.js';
 export { readExportScene } from './param/export-scene.js';
 export { parseBakedName } from './param/export-meshes.js';
-export type {
-  ExportElement, ExportIssue, ExportIssueCode, ExportMesh, ExportNode, ExportScene, ExportSpatialNode, ExportType, StatedAttributes,
-} from './param/export-scene.js';
+export type * from './param/export-scene-types.js';
 export type { Matrix } from './param/matrix.js';
 export { encodeIfcxImage, IFCX_APPEARANCE, IFCX_IMAGE, IFCX_APPEARANCE_SCHEMAS, type IfcxPixels, type IfcxEncodedImage } from './appearance-wire.js';
 export { composeIfcx, findRoots, getDescendants } from './composition.js';

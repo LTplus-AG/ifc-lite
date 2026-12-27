@@ -87,8 +87,8 @@ const STEP = [
   'ENDSEC;', 'END-ISO-10303-21;',
 ].join('\n');
 
-async function shareRoom() {
-  const bytes = new TextEncoder().encode(STEP);
+async function shareRoom(step = STEP) {
+  const bytes = new TextEncoder().encode(step);
   const store = await new IfcParser().parseColumnar(bytes.slice().buffer, { disableWorkerScan: true });
   const doc = collab.createCollabDoc();
   const blobs = new collab.MemoryBlobStore();
@@ -273,6 +273,7 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
       .flatMap((s) => s.properties.map((p) => [p.name, p.value]));
     assert.ok(sharedAfterCreateDelCreate.some(([name, value]) => name === 'PropB' && value === 'FromRel'));
     assert.ok(!sharedAfterCreateDelCreate.some(([name, value]) => name === 'PropB' && value === 'Edited'));
+    assert.deepEqual(sharedAfterCreateDelCreate.filter(([name]) => name === 'New'), [['New', 1]]);
     assert.ok(createDelThenCreateNew.omittedProperties.some((msg) => msg.includes('Pset_SharedName.PropB') && msg.includes('older version')));
 
     // Same unchanged-tombstone sequence on single-set Pset_WallTypeOwn verifies full STEP round-trip of New=1 alongside kept 0.24
@@ -325,6 +326,66 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
     const second = await exportStepFromRoom(doc, blobs, 'legacy-delete-rel');
     assert.ok(!second.psetNamesForGuid(WALL_TYPE_GUID).includes('Pset_WallTypeRel'));
     assert.ok(second.psetNamesForGuid(WALL_TYPE_GUID).includes('Pset_WallTypeOwn'));
+  });
+
+  it('keeps a warning for A / B.C when a different edit writes A.B / C (#15360)', async () => {
+    const { doc, blobs, slot } = await shareRoom(STEP.replaceAll('Pset_WallDup', 'A').replaceAll('SameKey', 'B.C'));
+    for (const snapshot of [false, true]) {
+      if (snapshot) collab.setPropertyValue(doc, `${slot.pathPrefix}/${WALL_GUID}`, 'A', 'B.C', { type: 'IfcLabel', value: 'Skipped' });
+      const saved = await exportStepFromRoom(doc, blobs, `dots-${snapshot}`, (view, idOf) => {
+        const id = idOf(WALL_GUID);
+        if (!snapshot) {
+          view.setProperty(id, 'A', 'B.C', 'Skipped', PropertyValueType.Label);
+          view.setProperty(id, 'A.B', 'C', 'Written', PropertyValueType.Label);
+        } else {
+          view.createPropertySet(id, 'A.B', [{ name: 'C', value: 'Written', type: PropertyValueType.Label }]);
+        }
+      });
+      assert.equal(saved.omittedProperties.length, 1);
+      assert.match(saved.omittedProperties[0]!, /A\.B\.C .*appears more than once/);
+      const sets = saved.psetsForGuid(WALL_GUID);
+      assert.deepEqual(sets.filter(set => set.name === 'A').flatMap(set =>
+        set.properties.filter(p => p.name === 'B.C').map(p => p.value)), ['FirstVal', 'SecondVal']);
+      assert.equal(sets.find(set => set.name === 'A.B')?.properties.find(p => p.name === 'C')?.value, 'Written');
+    }
+  });
+
+  it('skips dependent writes but preserves independent edits and explicit recreation (#15360)', async () => {
+    const { doc, blobs } = await shareRoom();
+    for (const recreate of [false, true]) {
+      const saved = await exportStepFromRoom(doc, blobs, `dependent-${recreate}`, (view, idOf) => {
+        const id = idOf(WALL_TYPE_GUID);
+        view.renameProperty([id], { psetName: 'Pset_SharedName' }, { psetName: 'T' });
+        view.setProperty(id, 'T', 'PropA', 'Partial', PropertyValueType.Label);
+        view.setProperty(id, 'U', 'C', 'Independent', PropertyValueType.Label);
+        if (recreate) {
+          view.deletePropertySet(id, 'T');
+          view.createPropertySet(id, 'T', [{ name: 'Fresh', value: 'Recreated', type: PropertyValueType.Label }]);
+        }
+      });
+      assert.ok(saved.omittedProperties.some(message => message.includes('Pset_SharedName -> T')));
+      assert.ok(saved.omittedProperties.some(message => message.includes('T.PropA') && message.includes('skipped rename')));
+      const sets = saved.psetsForGuid(WALL_TYPE_GUID);
+      assert.equal(sets.filter(set => set.name === 'Pset_SharedName').length, 2);
+      assert.equal(sets.find(set => set.name === 'U')?.properties.find(p => p.name === 'C')?.value, 'Independent');
+      assert.deepEqual(sets.filter(set => set.name === 'T').flatMap(set => set.properties.map(p => [p.name, p.value])),
+        recreate ? [['Fresh', 'Recreated']] : []);
+    }
+  });
+
+  it('tracks a skipped property rename through a second rename without suppressing siblings (#15360)', async () => {
+    const { doc, blobs } = await shareRoom();
+    const saved = await exportStepFromRoom(doc, blobs, 'dependent-member', (view, idOf) => {
+      const id = idOf(WALL_TYPE_GUID);
+      const destination = { psetName: 'Pset_WallTypeRel', propName: 'Moved' };
+      view.renameProperty([id], { psetName: 'Pset_SharedName', propName: 'PropB' }, destination);
+      view.renameProperty([id], destination, { ...destination, propName: 'Again' });
+      view.setProperty(id, 'Pset_WallTypeRel', 'Again', 'Partial', PropertyValueType.Label);
+      view.setProperty(id, 'Pset_WallTypeRel', 'AcousticRating', 'Rw54', PropertyValueType.Label);
+    });
+    const props = saved.psetsForGuid(WALL_TYPE_GUID).find(set => set.name === 'Pset_WallTypeRel')?.properties;
+    assert.deepEqual(props?.map(p => [p.name, p.value]), [['AcousticRating', 'Rw54']]);
+    assert.ok(saved.omittedProperties.some(message => message.includes('Again') && message.includes('skipped rename')));
   });
 
   it('newly seeded room keeps unmodified own/predefined sets and deletes an own type set removed by a guest', async () => {
@@ -473,6 +534,12 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
         .filter((s) => s.name === 'Pset_SharedName')
         .some((s) => s.properties.some((p) => p.name === 'BrandNew' && p.value === 'Fresh')),
     );
+
+    const written = replayRoundtripAmbiguous.psetsForGuid(WALL_TYPE_GUID)
+      .filter(set => set.name === 'Pset_SharedName')
+      .flatMap(set => set.properties);
+    assert.deepEqual(written.filter(p => p.name === 'BrandNew').map(p => p.value), ['Fresh']);
+    assert.deepEqual(written.filter(p => p.name === 'SameKey').map(p => p.value).sort(), ['FromOwn', 'FromRel']);
 
     // Same SameKey round-trip + createPropertySet on Wall #50 Pset_WallDup verifies full STEP round-trip of BrandNew
     const replayRoundtripWallDup = await exportStepFromRoom(doc, blobs, 'new-replay-walldup-roundtrip', (roomView, roomIdForGuid) => {

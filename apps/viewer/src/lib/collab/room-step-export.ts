@@ -20,10 +20,10 @@ import {
   isAmbiguousPropertyTarget,
   lastSeededProperty,
   matchesSeededOriginal,
-  omitProperty,
   omittedPropertiesWarning,
   type SourcePropertySets,
 } from './room-step-export-properties';
+import { omitProperty } from './room-property-omissions';
 
 export { omittedPropertiesWarning };
 
@@ -49,6 +49,7 @@ function snapshotView(
   unplaced: string[],
   localNamedEdits: ReadonlySet<string>,
   stayed: string[],
+  propertyOwners: ReadonlySet<number>,
 ): {
   view: MutablePropertyView;
   quantities: RoomExportQuantities;
@@ -102,7 +103,7 @@ function snapshotView(
     }
 
     const originalPsets = portable.dataStore.getProperties(sourceId);
-    originalPsetsBySource.set(sourceId, originalPsets);
+    if (propertyOwners.has(roomId)) originalPsetsBySource.set(sourceId, originalPsets);
     const roomPsets = portable.structuredPsets.get(sourceId) ?? {};
     // @raw-entity-enumeration-ok point class lookup for one portable STEP source entity
     const rawType = portable.dataStore.entityIndex.byId.get(sourceId)?.type
@@ -145,7 +146,7 @@ function snapshotView(
           for (const prop of pset.properties) {
             if (prop.value === null || prop.value === undefined) continue;
             if (!(prop.name in current)) {
-              omitProperty(omittedProperties, sourceId, `${pset.name}.${prop.name}`, LEGACY_ROOM_REASON);
+              omitProperty(omittedProperties, sourceId, pset.name, LEGACY_ROOM_REASON, prop.name);
             }
           }
         }
@@ -160,7 +161,7 @@ function snapshotView(
         if (prop.value === null || prop.value === undefined) continue;
         if (!(prop.name in current)) {
           if (isAmbiguousPropertyTarget(originalPsets, pset.name, prop.name)) {
-            omitProperty(omittedProperties, sourceId, `${pset.name}.${prop.name}`, DUPLICATE_PROP_REASON);
+            omitProperty(omittedProperties, sourceId, pset.name, DUPLICATE_PROP_REASON, prop.name);
             continue;
           }
           view.deleteProperty(sourceId, pset.name, prop.name);
@@ -178,7 +179,7 @@ function snapshotView(
       const current: Property = { name: propName, type: declaration?.valueType ?? propertyValueTypeFor(value.type), value: scalar, unit: value.unit, dataType: declaration?.dataType };
       if (matchesSeededOriginal(portable.dataStore, sourceId, psetName, current, original)) continue;
       if (isAmbiguousPropertyTarget(originalPsets, psetName, propName)) {
-        omitProperty(omittedProperties, sourceId, `${psetName}.${propName}`, DUPLICATE_PROP_REASON);
+        omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
         continue;
       }
       view.setProperty(
@@ -267,8 +268,13 @@ export function roomStepExportSource(
   const omittedPlacements: string[] = [];
   const stayedFollowers: string[] = [];
   const liveEdits = editsInEffect(roomView);
+  const propertyOwners = new Set<number>();
   const localNamedEdits = new Set<string>();
   for (const mutation of liveEdits) {
+    // Quantity edits also carry psetName, but only property replay needs the decoded source sets.
+    if (mutation.renamedPath || mutation.type.endsWith('_PROPERTY') || mutation.type.endsWith('_PROPERTY_SET')) {
+      propertyOwners.add(mutation.entityId);
+    }
     if (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName) {
       const sourceId = sourceIdByRoomId.get(mutation.entityId);
       if (sourceId !== undefined) localNamedEdits.add(`${sourceId}:${mutation.attributeName}`);
@@ -276,7 +282,7 @@ export function roomStepExportSource(
   }
   const {
     view, quantities, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties,
-  } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers);
+  } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers, propertyOwners);
   const { mutations, clearAfterReplay } = filterReplayedPropertyMutations({
     rawEdits: quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId),
     sourceIdByRoomId,

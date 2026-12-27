@@ -38,6 +38,8 @@ describe('#15360 Seam 2: headless SDK reads IfcTypeObject HasPropertySets withou
     expect(psets.map((s) => s.name)).toEqual(['Pset_WallTypeOwn']);
     expect(psets[0].properties.map((p) => [p.name, p.value])).toEqual([['ThermalTransmittance', 0.24]]);
 
+    const elements = bim.query().where('Pset_WallTypeOwn', 'ThermalTransmittance', '=', 0.24).toArray();
+    expect(elements.map(e => e.ref.expressId)).not.toContain(40);
     const matched = bim.query().byType('IfcWallType').where('Pset_WallTypeOwn', 'ThermalTransmittance', '=', 0.24).toArray();
     expect(matched.map((e) => e.ref.expressId)).toEqual([40]);
   });

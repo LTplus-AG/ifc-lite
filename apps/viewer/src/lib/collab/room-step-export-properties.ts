@@ -12,6 +12,7 @@ import type { Property, PropertyValue } from '@ifc-lite/data';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { omissionKey, omitProperty, SkippedRenames } from './room-property-omissions';
 
 export const DUPLICATE_PROP_REASON = 'the set or property name appears more than once';
 export const LEGACY_ROOM_REASON = 'the shared model is from an older version, kept as in the file';
@@ -21,15 +22,6 @@ export type SourcePropertySets = ReturnType<IfcDataStore['getProperties']>;
 /** A line for the export's result that names every property omitted from the file, or none. */
 export function omittedPropertiesWarning(omitted: readonly string[] | undefined): string[] {
   return omitted?.length ? [`${omitted.length} property value(s) of the shared model not written: ${omitted.join(', ')}`] : [];
-}
-
-export function omitProperty(
-  omitted: Map<string, string>,
-  sourceId: number,
-  target: string,
-  reason: string,
-): void {
-  omitted.set(`${sourceId}:${target}`, `#${sourceId} ${target} (${reason})`);
 }
 
 export function valuesEqual(left: PropertyValue, right: PropertyValue): boolean {
@@ -246,7 +238,7 @@ export function filterReplayedPropertyMutations(input: {
 
   // Pass 1: identify rename pairs that must be skipped atomically per (sourceId, operation)
   // so `applyMutations` never receives a half-pair ("Incomplete rename history").
-  const skippedRenames = new Map<string, { sourceId: number; label: string; reason: string }>();
+  const skippedRenames = new Map<string, string>();
   const renameKey = (sourceId: number, operation: string) => `${sourceId}:${operation}`;
   for (const mutation of rawEdits) {
     const rp = mutation.renamedPath;
@@ -254,12 +246,9 @@ export function filterReplayedPropertyMutations(input: {
     const sourceId = sourceIdByRoomId.get(mutation.entityId)!;
     const key = renameKey(sourceId, rp.operation);
     if (skippedRenames.has(key)) continue;
-    const fromLabel = rp.from.propName ? `${rp.from.psetName}.${rp.from.propName}` : rp.from.psetName;
-    const toLabel = rp.to.propName ? `${rp.to.psetName}.${rp.to.propName}` : rp.to.psetName;
-    const label = `${fromLabel} -> ${toLabel}`;
     if (legacyProtectedNames.get(sourceId)?.has(rp.from.psetName)
       || legacyProtectedNames.get(sourceId)?.has(rp.to.psetName)) {
-      skippedRenames.set(key, { sourceId, label, reason: LEGACY_ROOM_REASON });
+      skippedRenames.set(key, LEGACY_ROOM_REASON);
       continue;
     }
     const originalPsets = originalPsetsBySource.get(sourceId) ?? [];
@@ -272,11 +261,12 @@ export function filterReplayedPropertyMutations(input: {
     const createAmbiguous = mutation.type === 'CREATE_PROPERTY_SET' && mutation.psetName !== undefined
       && createdSetEffect(mutation).touched.some((prop) => isAmbiguousPropertyTarget(originalPsets, mutation.psetName!, prop));
     if (fromSetAmbiguous || toSetAmbiguous || fromAmbiguous || toAmbiguous || createAmbiguous) {
-      skippedRenames.set(key, { sourceId, label, reason: DUPLICATE_PROP_REASON });
+      skippedRenames.set(key, DUPLICATE_PROP_REASON);
     }
   }
 
   // Pass 2: filter, cancel superseded writes on skipped legacy deletes, and remap IDs.
+  const blocked = new SkippedRenames(omittedProperties);
   const mutations: Mutation[] = [];
   const clearAfterReplay = new Map<string, { sourceId: number; psetName: string; propName: string }>();
   const clearKey = (sourceId: number, psetName: string, propName: string) => `${sourceId}\0${psetName}\0${propName}`;
@@ -286,12 +276,12 @@ export function filterReplayedPropertyMutations(input: {
     const psetName = mutation.psetName;
     const originalPsets = originalPsetsBySource.get(sourceId) ?? [];
 
-    if (mutation.renamedPath) {
-      const skipped = skippedRenames.get(renameKey(sourceId, mutation.renamedPath.operation));
-      if (skipped) {
-        omitProperty(omittedProperties, skipped.sourceId, skipped.label, skipped.reason);
-        continue;
-      }
+    const rename = mutation.renamedPath;
+    if (rename) {
+      const reason = skippedRenames.get(renameKey(sourceId, rename.operation));
+      if (blocked.skipRename(sourceId, rename, reason)) continue;
+    } else if (blocked.skipEdit(sourceId, mutation)) {
+      continue;
     }
 
     if (psetName && legacyProtectedNames.get(sourceId)?.has(psetName)) {
@@ -319,7 +309,7 @@ export function filterReplayedPropertyMutations(input: {
             // Replay of the earlier CREATE_PROPERTY_SET will re-apply this member; clear it right after replay.
             clearAfterReplay.set(clearKey(sourceId, psetName, propName), { sourceId, psetName, propName });
           }
-          if (inSource) omitProperty(omittedProperties, sourceId, `${psetName}.${propName}`, LEGACY_ROOM_REASON);
+          if (inSource) omitProperty(omittedProperties, sourceId, psetName, LEGACY_ROOM_REASON, propName);
           continue;
         }
       }
@@ -331,14 +321,14 @@ export function filterReplayedPropertyMutations(input: {
         for (const propName of touched) {
           const original = lastSeededProperty(originalPsets, psetName, propName);
           if (!roomViewMatchesOriginal(roomView, roomId, portableDataStore, sourceId, psetName, propName, original)) {
-            omitProperty(omittedProperties, sourceId, `${psetName}.${propName}`, DUPLICATE_PROP_REASON);
+            omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
           }
         }
         continue;
       }
       for (const propName of written) {
         clearAfterReplay.delete(clearKey(sourceId, psetName, propName));
-        omittedProperties.delete(`${sourceId}:${psetName}.${propName}`);
+        omittedProperties.delete(omissionKey(sourceId, psetName, propName));
       }
     }
 
@@ -348,13 +338,13 @@ export function filterReplayedPropertyMutations(input: {
       if (isAmbiguousPropertyTarget(originalPsets, psetName, propName)) {
         const original = lastSeededProperty(originalPsets, psetName, propName);
         if (!roomViewMatchesOriginal(roomView, roomId, portableDataStore, sourceId, psetName, propName, original)) {
-          omitProperty(omittedProperties, sourceId, `${psetName}.${propName}`, DUPLICATE_PROP_REASON);
+          omitProperty(omittedProperties, sourceId, psetName, DUPLICATE_PROP_REASON, propName);
         }
         continue;
       }
       if (mutation.type === 'CREATE_PROPERTY' || mutation.type === 'UPDATE_PROPERTY') {
         clearAfterReplay.delete(clearKey(sourceId, psetName, propName));
-        omittedProperties.delete(`${sourceId}:${psetName}.${propName}`);
+        omittedProperties.delete(omissionKey(sourceId, psetName, propName));
       }
     }
 

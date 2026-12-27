@@ -2,12 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * #15360 Commit 2 (L3 Must fix 1): untyped `query.all().whereProperty(...)`
- * excludes `IfcTypeObject` definitions so type objects are not mixed into
- * element-level schedules/counts, while `ofType(IfcWallType)` still matches them.
- */
-
 import { describe, expect, it } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { IfcQuery } from './ifc-query.js';
@@ -28,24 +22,26 @@ const STEP = [
   "#33=IFCPROPERTYSET('0pset30000000000000000',$,'Pset_WallTypeOwn',$,(#32));",
   "#40=IFCWALLTYPE('0wt1000000000000000000',$,'Wall Type 1',$,$,(#31,#33),$,$,$,.SOLIDWALL.);",
   "#41=IFCWALLTYPE('0wt2000000000000000000',$,'Wall Type 2',$,$,(#31),$,$,$,.SOLIDWALL.);",
+  "#42=IFCWALLTYPE('0wt3000000000000000000',$,'Wall Type 3',$,$,$,$,$,$,.SOLIDWALL.);",
+  "#43=IFCRELDEFINESBYPROPERTIES('0rdbp20000000000000000',$,$,$,(#42),#31);",
   'ENDSEC;', 'END-ISO-10303-21;',
 ].join('\n');
 
-describe('#15360 Commit 2: EntityQuery.whereProperty excludes IfcTypeObject on untyped queries', () => {
-  it('excludes IfcWallType from query.all().whereProperty(...) while keeping occurrences and typed ofType(IfcWallType)', async () => {
+describe('#15360 IfcQuery retains type definitions in all-entity queries', () => {
+  it('matches both HasPropertySets and related sets alongside occurrences', async () => {
     const store = await new IfcParser().parseColumnar(new TextEncoder().encode(STEP).buffer as ArrayBuffer, { disableWorkerScan: true });
     expect(store.properties.count).toBe(0);
 
     const query = new IfcQuery(store);
 
-    // Untyped whereProperty: EI60 lives only on IfcWallType #40/#41, so untyped query returns []
-    expect(query.all().whereProperty('Pset_WallCommon', 'FireRating', '=', 'EI60').execute()).toEqual([]);
+    // #40 and #41 own their sets. #42 receives the same set by relationship.
+    expect(query.all().whereProperty('Pset_WallCommon', 'FireRating', '=', 'EI60').execute().map(e => e.expressId)).toEqual([40, 41, 42]);
 
     // Untyped whereProperty: EI30 lives on IfcWall #10, so occurrence is still returned
     expect(query.all().whereProperty('Pset_WallCommon', 'FireRating', '=', 'EI30').execute().map((e) => e.expressId)).toEqual([10]);
 
     // Typed ofType('IfcWallType') finds the type objects
-    expect(query.ofType('IfcWallType').whereProperty('Pset_WallCommon', 'FireRating', '=', 'EI60').execute().map((e) => e.expressId)).toEqual([40, 41]);
+    expect(query.ofType('IfcWallType').whereProperty('Pset_WallCommon', 'FireRating', '=', 'EI60').execute().map((e) => e.expressId)).toEqual([40, 41, 42]);
     expect(query.ofType('IfcWallType').whereProperty('Pset_WallTypeOwn', 'ThermalTransmittance', '=', 0.24).execute().map((e) => e.expressId)).toEqual([40]);
 
     // Explicit byId still matches type objects

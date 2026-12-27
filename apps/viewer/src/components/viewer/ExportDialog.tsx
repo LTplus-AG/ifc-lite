@@ -187,7 +187,10 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
 
   const scheduleSourceModelId = useMemo(() =>
     exportScope === 'single' && !changesOnly && !isIfc5 && applyMutations && storedScheduleSource === null
-      ? singleStepScheduleSource(useViewerStore.getState()) : storedScheduleSource,
+      ? singleStepScheduleSource({
+          ...useViewerStore.getState(), models, scheduleData, scheduleIsEdited, scheduleSourceModelId: storedScheduleSource,
+        })
+      : storedScheduleSource,
     [exportScope, changesOnly, isIfc5, applyMutations, storedScheduleSource, models, scheduleData, scheduleIsEdited]);
   const modifiedCount = useMemo(
     () => countExportModifications({

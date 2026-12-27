@@ -397,3 +397,20 @@ fn issue_15311_sets_declared_directly_take_their_context_units() {
         assert_eq!(scale_at(table, row), Some(0.001));
     }
 }
+
+#[test]
+fn issue_15311_ph_rejects_length_but_context_dependent_measure_keeps_it() {
+    let ifc = MIXED_UNITS_IFC
+        .replace("IFCLENGTHMEASURE(5.),#6", "IFCPHMEASURE(7.),#6")
+        .replace("IFCLENGTHMEASURE(3000.),$", "IFCCONTEXTDEPENDENTMEASURE(7.),#6");
+    let (properties, _, _) = payload_tables(&ifc);
+    let context = row_named(&properties, "property_name", "ProjectHeight");
+    assert_eq!(status_at(&properties, context), "declared");
+    assert_eq!(scale_at(&properties, context), Some(1.0));
+    assert_eq!(symbol_at(&properties, context).as_deref(), Some("m"));
+
+    let ph = row_named(&properties, "property_name", "OwnMetreHeight");
+    assert_eq!(status_at(&properties, ph), "unreadable");
+    assert_eq!(scale_at(&properties, ph), None);
+    assert_eq!(symbol_at(&properties, ph), None);
+}

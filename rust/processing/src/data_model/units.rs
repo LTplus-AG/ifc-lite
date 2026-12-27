@@ -146,7 +146,7 @@ fn quantity_unit_type(quantity_type: &str) -> Option<&'static str> {
 fn unitless_measure(data_type: &str) -> bool {
     let name = data_type.trim().to_ascii_uppercase();
     matches!(name.strip_prefix("IFC").unwrap_or(&name),
-        "RATIOMEASURE" | "POSITIVERATIOMEASURE" | "NORMALISEDRATIOMEASURE" | "COUNTMEASURE")
+        "RATIOMEASURE" | "POSITIVERATIOMEASURE" | "NORMALISEDRATIOMEASURE" | "COUNTMEASURE" | "PHMEASURE")
 }
 
 fn measure_unit_type(data_type: &str) -> Option<&'static str> {

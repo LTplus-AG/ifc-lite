@@ -1,5 +1,21 @@
 # @ifc-lite/collab
 
+## 0.14.0
+
+### Minor Changes
+
+- [#15332](https://github.com/LTplus-AG/ifc-lite/pull/15332) [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3) Thanks [@louistrue](https://github.com/louistrue)! - `snapshotToIfcx` and `flattenStructuredBranches` now return plain strings for STEP-quoted text in `bsi::ifc::prop::` attributes. For example, a name stored as `{ literal: '.A.' }` now appears as `'.A.'` in IFCX snapshots, user layers and minimal layers, so readers can display it.
+  
+  Callers that previously read `.literal` from these values should read the string directly. To retain the marker when flattening, call `flattenStructuredBranches(json, { preserveLiteralText: true })`. Internal branch layer merges still preserve the marker.
+
+### Patch Changes
+
+- [#15497](https://github.com/LTplus-AG/ifc-lite/pull/15497) [`0c09874`](https://github.com/LTplus-AG/ifc-lite/commit/0c09874571556f5fa812c5c52255af7fb21aa75e) Thanks [@louistrue](https://github.com/louistrue)! - Per-user IFCX layers now include edits to elements that another participant created, without copying that participant's other values.
+- Updated dependencies [[`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`f2c7bca`](https://github.com/LTplus-AG/ifc-lite/commit/f2c7bca37fdb616b21038160dd0531fa6b5b911e), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3), [`2723100`](https://github.com/LTplus-AG/ifc-lite/commit/2723100e8a44e2f0b9547a7fdfdf6bc35c8426f0), [`3b3372d`](https://github.com/LTplus-AG/ifc-lite/commit/3b3372d43c40c10a1571c87004eaa4bbb2d668c6), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`bf91db1`](https://github.com/LTplus-AG/ifc-lite/commit/bf91db19cf557560160ad882a48e6d87cf3128d3)]:
+  - @ifc-lite/mutations@6.2.0
+  - @ifc-lite/ifcx@6.2.2
+  - @ifc-lite/data@7.5.2
+
 ## 0.13.0
 
 ### Minor Changes

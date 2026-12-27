@@ -10,7 +10,7 @@ use super::*;
 use std::cell::Cell;
 
 thread_local! {
-    /// Test-only probe: coordinates the orienter's weld grid quantised with the
+    /// Test-only probe: coordinates the range check quantised with the
     /// inline rounding (bumped from the key closure under `cfg(test)` only).
     static INLINE_ROUNDS: Cell<u64> = const { Cell::new(0) };
 }
@@ -823,7 +823,7 @@ fn a_small_mesh_after_a_large_one_resets_a_small_vertex_table() {
     ORIENT_SCRATCH.with(|slot| *slot.borrow_mut() = Some(OrientScratch::default()));
 }
 
-/// The work, not the verdict: the orienter's weld-grid key quantises every
+/// The work, not the verdict: the orienter's range check quantises every
 /// coordinate with the inline half-away rounding, not a libm `round` call. A
 /// tetrahedron given as an indexed mesh of 4 vertices keys each vertex once,
 /// three coordinates each, and still orients to a single closed solid.
@@ -891,8 +891,8 @@ fn collapsed_and_needle_components_are_not_closed_14048() {
     assert!(v.is_single_closed_solid(), "{v:?}");
 }
 
-/// A NaN corner keys to 0 on the weld grid, so the welded topology is not the
-/// mesh's. Here the copies of one cube corner are all NaN and still weld to one
+/// A NaN corner is outside the supported coordinate range. Here all copies
+/// of one cube corner share the same NaN bits and still weld to one
 /// vertex, so the adjacency closes; the verdict must not certify a solid.
 #[test]
 fn a_non_finite_corner_proves_nothing_14048() {
@@ -970,5 +970,118 @@ fn orienter_refuses_partial_triangles_before_flipping_14122() {
         let before = mesh.indices.clone();
         assert_eq!(orient_mesh_outward_verdict(&mut mesh), OrientVerdict::INDETERMINATE);
         assert_eq!(mesh.indices, before);
+    }
+}
+
+// #15035. Displace one complete face of a triangle soup before placement,
+// then round once into Mesh storage as a placed polygonal face set would.
+fn placed_cube_15035(gap_um: f64, angle: f64, shift: [f64; 3]) -> Mesh {
+    let mut mesh = cube(&[]);
+    let (sin, cos) = angle.sin_cos();
+    for (i, point) in mesh.positions.chunks_exact_mut(3).enumerate() {
+        let x = f64::from(point[0]);
+        let y = f64::from(point[1]);
+        let z = f64::from(point[2]) - if i < 6 { gap_um / 1_000_000.0 } else { 0.0 };
+        point[0] = (shift[0] + x * cos - z * sin) as f32;
+        point[1] = (shift[1] + y) as f32;
+        point[2] = (shift[2] + x * sin + z * cos) as f32;
+    }
+    mesh
+}
+
+#[test]
+fn split_corners_face_outward_across_placements_15035() {
+    for step in -20..=20 {
+        let phase = f64::from(step) / 2_000_000.0;
+        for shift in [
+            [phase, -phase, phase],
+            [0.0319 + phase, 0.0, 0.0319 - phase],
+            [497.321 + phase, -503.117, 489.654 - phase],
+        ] {
+            for angle in [0.0, 0.65, 2.41] {
+                for gap in [2.0, 4.0, 5.0] {
+                    let mut mesh = placed_cube_15035(gap, angle, shift);
+                    let outward = mesh.indices.clone();
+                    for triangle in mesh.indices.chunks_exact_mut(3) {
+                        triangle.swap(1, 2);
+                    }
+                    let v = orient_mesh_outward_verdict(&mut mesh);
+                    assert!(v.is_single_closed_solid() && v.flipped, "{shift:?} {angle} {gap} {v:?}");
+                    assert_eq!(mesh.indices, outward);
+                    assert!(!orient_mesh_outward(&mut mesh));
+                    assert_eq!(mesh.indices, outward);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_open_seam_or_missing_face_keeps_authored_winding_15035() {
+    for step in -10..=10 {
+        let phase = f64::from(step) / 1_000_000.0;
+        for mut mesh in [
+            placed_cube_15035(6.0, 0.0, [0.0, 0.0, phase]),
+            placed_cube_15035(100.0, 0.65, [500.0, 500.0, 500.0 + phase]),
+            {
+                let mut partial = placed_cube_15035(2.0, 0.65, [phase, 0.0, phase]);
+                partial.indices.truncate(30);
+                partial
+            },
+        ] {
+            for triangle in mesh.indices.chunks_exact_mut(3) {
+                triangle.swap(1, 2);
+            }
+            let authored = mesh.indices.clone();
+            let v = orient_mesh_outward_verdict(&mut mesh);
+            assert!(!v.all_closed && !v.flipped, "{phase} {v:?}");
+            assert_eq!(mesh.indices, authored);
+        }
+    }
+}
+
+#[test]
+fn a_short_edge_on_a_sheet_does_not_veto_an_unrelated_shell_15035() {
+    for (shift, width_um) in [(0.0_f32, 3.0_f32), (0.0, 30.0), (500.0, 30.0)] {
+        let mut body = placed_cube_15035(2.0, 0.0, [f64::from(shift), 0.0, 0.0]);
+        let outward = body.indices.clone();
+        for tri in body.indices.chunks_exact_mut(3) {
+            tri.swap(1, 2);
+        }
+        let x = shift + 3.0;
+        let sheet = soup(
+            &[[x, 0.0, 0.0], [x + width_um / 1_000_000.0, 0.0, 0.0], [x, 1.0, 0.0]],
+            &[[0, 1, 2]],
+        );
+        let mut mesh = merged(&[body, sheet]);
+        let authored_sheet = mesh.indices[outward.len()..].to_vec();
+        let v = orient_mesh_outward_verdict(&mut mesh);
+        assert!(v.flipped && !v.all_closed, "{shift} {width_um} {v:?}");
+        assert_eq!(v.components, 2);
+        assert_eq!(&mesh.indices[..outward.len()], outward.as_slice());
+        assert_eq!(&mesh.indices[outward.len()..], authored_sheet.as_slice());
+    }
+}
+
+#[test]
+fn rounding_intervals_use_the_step_toward_the_other_corner_15035() {
+    for z in [300.0_f32, 500.0, 512.0] {
+        // One step can be separate roundings of the same corner. A 60 µm
+        // slit spans two steps below all three heights, even at 512 m.
+        for (gap_um, closed) in [(32.0, true), (60.0, false)] {
+            let mut mesh = placed_cube_15035(gap_um, 0.0, [0.0, 0.0, f64::from(z)]);
+            let lower = z.next_down();
+            assert_eq!(mesh.positions[2], if closed { lower } else { lower.next_down() });
+            for tri in mesh.indices.chunks_exact_mut(3) {
+                tri.swap(1, 2);
+            }
+            let authored = mesh.indices.clone();
+            let v = orient_mesh_outward_verdict(&mut mesh);
+            assert_eq!(v.is_single_closed_solid(), closed, "{z} {gap_um} {v:?}");
+            assert_eq!(v.flipped, closed);
+            if !closed {
+                assert_eq!(mesh.indices, authored);
+            }
+        }
     }
 }

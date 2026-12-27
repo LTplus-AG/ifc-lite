@@ -5,38 +5,30 @@
 use crate::Mesh;
 use rustc_hash::FxHashMap;
 
-/// Vertex weld grid scale (reciprocal of a 10 µm grid, i.e. positions are
-/// quantized to `round(v * WELD_SCALE)`): fine enough not to merge distinct
-/// mm-scale features, coarse enough to weld the (usually bit-equal) coincident
-/// flat-shaded duplicates so shared edges are found. Under-welding only splits
-/// a body into more components (each still oriented); over-welding would fuse
-/// distinct vertices and is the dangerous direction, so the grid stays fine.
+/// Reference scale for the range check and 5 µm boundary radius (#13373).
+/// Exact keys use position bits. Spatial cells only accelerate the search.
 pub(super) const WELD_SCALE: f64 = 1.0e5;
 
-/// A coordinate's weld-grid key: `(v * WELD_SCALE).round() as i64`, bit for
-/// bit, via `grid::round_i64_exact` instead of a libm `round` call per
-/// coordinate. Clears `exact` for non-finite or out-of-i64-range
-/// grid coordinates: a saturated key can merge unrelated vertices, so the welded
-/// topology says nothing about the mesh. Only the cold branch writes the flag.
+/// Retain the orienter's finite grid range contract (#14122) even when
+/// exact duplicates close the mesh without a spatial search.
 #[inline(always)]
-fn grid_key(v: f32, exact: &mut bool) -> i64 {
+fn check_grid_range(v: f32, exact: &mut bool) {
     // Test builds count the coordinates quantised without libm.
     #[cfg(test)]
     super::tests::note_inline_round();
-    crate::grid::round_i64_exact(v as f64 * WELD_SCALE, exact)
+    crate::grid::round_i64_exact(v as f64 * WELD_SCALE, exact);
 }
 
 /// Map each triangle to its three welded vertex IDs in source winding, and
-/// report whether every referenced position keyed exactly (see [`grid_key`]).
-/// The caller has checked all indices against the position buffer. The
-/// lookup borrows the index and corner buffers until winding is finalized.
-pub(super) fn triangle_vertices<'a>(
-    mesh: &'a Mesh,
+/// report whether all positions are in range (see [`check_grid_range`]).
+/// The caller has checked all indices against the position buffer.
+pub(super) fn triangle_vertices(
+    mesh: &Mesh,
     vertex_count: usize,
     vid_of: &mut FxHashMap<(i64, i64, i64), u32>,
     vpos: &mut Vec<[f64; 3]>,
-    corner: &'a mut Vec<u32>,
-) -> (impl Fn(usize) -> [u32; 3] + Copy + 'a, bool) {
+    corner: &mut Vec<u32>,
+) -> bool {
     // #3988: indexed corners repeatedly use the SAME source vertex. Reuse its
     // welded id, keeping the original first-corner insertion order. Sparse meshes
     // use corner slots instead, so scratch never exceeds the old corner budget.
@@ -64,19 +56,16 @@ pub(super) fn triangle_vertices<'a>(
         if indexed && corner[idx as usize] != u32::MAX {
             continue;
         }
-        let [x, y, z] = positions[idx as usize];
-        let key = (
-            grid_key(x, &mut exact),
-            grid_key(y, &mut exact),
-            grid_key(z, &mut exact),
-        );
-        let vid = *vid_of.entry(key).or_insert_with(|| {
+        let point = positions[idx as usize];
+        // Exact copies (including opposite signs of zero) share an ID. Keep
+        // the original position for distances, volume and containment.
+        let [x, y, z] = point.map(|v| if v == 0.0 { 0 } else { i64::from(v.to_bits()) });
+        let vid = *vid_of.entry((x, y, z)).or_insert_with(|| {
             let id = vpos.len() as u32;
-            vpos.push([
-                key.0 as f64 / WELD_SCALE,
-                key.1 as f64 / WELD_SCALE,
-                key.2 as f64 / WELD_SCALE,
-            ]);
+            for v in point {
+                check_grid_range(v, &mut exact);
+            }
+            vpos.push(point.map(f64::from));
             id
         });
         if indexed {
@@ -85,14 +74,127 @@ pub(super) fn triangle_vertices<'a>(
             corner.push(vid);
         }
     }
-    let corner = corner.as_slice();
+    exact
+}
+
+pub(super) fn triangle_lookup<'a>(
+    mesh: &'a Mesh,
+    corner: &'a [u32],
+) -> impl Fn(usize) -> [u32; 3] + Copy + 'a {
+    let indexed = mesh.positions.len() / 3 < mesh.indices.len();
     // Each lookup reads one complete triangle. Indexed meshes keep a
     // vertex-to-weld map, while soup already stores one ID per corner.
     let source = if indexed { mesh.indices.as_slice() } else { corner };
     let triangles = source.as_chunks::<3>().0;
-    let lookup = move |t: usize| {
+    move |t: usize| {
         let ids = triangles[t];
         if indexed { ids.map(|i| corner[i as usize]) } else { ids }
-    };
-    (lookup, exact)
+    }
+}
+
+const RADIUS: f64 = 0.5 / WELD_SCALE;
+// At most one representable step per axis, capped at the spacing at 512 m.
+// Beyond that a coarse placement must not turn mm-scale holes into seams.
+const MAX_STEP: f64 = f32::EPSILON as f64 * 512.0;
+const CELL: f64 = RADIUS + MAX_STEP;
+
+/// Two separately rounded f32 coordinates can each contribute half a step.
+/// Measure the Euclidean distance between their rounding intervals. In
+/// particular a large X offset never relaxes the tolerance along Y or Z.
+fn nearby(a: [f64; 3], b: [f64; 3]) -> bool {
+    let mut squared = 0.0;
+    for (x, y) in a.into_iter().zip(b) {
+        if x == y {
+            continue;
+        }
+        // The spacing changes at powers of two. At 512 m the step toward
+        // a lower neighbour is half the step toward a higher neighbour.
+        let (lo, hi) = if x < y { (x, y) } else { (y, x) };
+        let up = (f64::from((lo as f32).next_up()) - lo).min(MAX_STEP);
+        let down = (hi - f64::from((hi as f32).next_down())).min(MAX_STEP);
+        let gap = (hi - lo - 0.5 * (up + down)).max(0.0);
+        squared += gap * gap;
+    }
+    squared <= RADIUS * RADIUS
+}
+
+/// #15035. Only boundary vertices are candidates. Index representatives,
+/// never their followers, so a chain of small gaps cannot bridge a wide one.
+/// Representatives are at least RADIUS apart, bounding the population of
+/// each fixed-size cell and keeping expected work linear even for soup.
+pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -> bool {
+    let tv = triangle_lookup(mesh, &scratch.corner);
+    let ntri = mesh.indices.len() / 3;
+    let mut boundary = vec![false; scratch.vpos.len()];
+    for t in 0..ntri {
+        let [a, b, c] = tv(t);
+        for (slot, (i, j)) in [(a, b), (b, c), (c, a)].into_iter().enumerate() {
+            if i != j && !scratch.edge_tris.neighbors((i.min(j), i.max(j)), 3 * t + slot).0 {
+                boundary[i as usize] = true;
+                boundary[j as usize] = true;
+            }
+        }
+    }
+
+    let heads = &mut scratch.vid_of;
+    heads.clear();
+    let mut next = vec![u32::MAX; boundary.len()];
+    let mut remap = Vec::with_capacity(boundary.len());
+    let mut changed = false;
+    for (id, &p) in scratch.vpos.iter().enumerate() {
+        let mut target = id as u32;
+        if boundary[id] {
+            let [x, y, z] = p.map(|v| (v / CELL).floor() as i64);
+            // Check all possible cells and prefer the first source corner,
+            // independent of cell traversal order or the grid's phase.
+            for i in (x - 1)..=(x + 1) {
+                for j in (y - 1)..=(y + 1) {
+                    for k in (z - 1)..=(z + 1) {
+                        let Some(&first) = heads.get(&(i, j, k)) else { continue };
+                        let mut other = first;
+                        while other != u32::MAX {
+                            if nearby(p, scratch.vpos[other as usize]) {
+                                target = target.min(other);
+                            }
+                            other = next[other as usize];
+                        }
+                    }
+                }
+            }
+            if target == id as u32 {
+                next[id] = heads.insert((x, y, z), target).unwrap_or(u32::MAX);
+            } else {
+                changed = true;
+            }
+        }
+        remap.push(target);
+    }
+    if !changed {
+        return false;
+    }
+    // Reuse the boundary flags to veto only representatives that would
+    // erase a real edge. A short edge on an unrelated sheet must not stop
+    // a closed shell from recovering its shared corners (#15035).
+    let mut blocked = boundary;
+    blocked.fill(false);
+    for t in 0..ntri {
+        let [a, b, c] = tv(t);
+        for (i, j) in [(a, b), (b, c), (c, a)] {
+            let target = remap[i as usize];
+            if i != j && target == remap[j as usize] {
+                blocked[target as usize] = true;
+            }
+        }
+    }
+    let mut joined = false;
+    for id in &mut scratch.corner {
+        if *id != u32::MAX {
+            let target = remap[*id as usize];
+            if target != *id && !blocked[target as usize] {
+                *id = target;
+                joined = true;
+            }
+        }
+    }
+    joined
 }

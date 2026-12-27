@@ -1277,7 +1277,7 @@ The classification readers accept an optional native mutation view: `extractClas
 
 ### Canonical names in a schema registry
 
-`getCanonicalEntityName(registry, type)` resolves an exact EXPRESS entity name from one schema registry, case-insensitively. It returns `undefined` for an unknown name. Registries remain mutable: adding, deleting or reordering entity keys updates the next lookup, and case-colliding keys retain the first own-key match. Definitions are read from the current registry rather than cached metadata.
+`getCanonicalEntityName(registry, type)` resolves an exact EXPRESS entity name from one schema registry, case-insensitively. It returns `undefined` for an unknown name. Registries remain mutable: adding, deleting or reordering entity keys updates the next lookup, and case-colliding keys retain the first own-key match. Definitions are read from the current registry rather than cached metadata. Bundled registries are plain data. You can pass a registry directly to `structuredClone` or `postMessage`. A copy has independent definitions and lookups.
 
 ```ts
 import { getCanonicalEntityName, getSchemaRegistryForVersion } from '@ifc-lite/parser';

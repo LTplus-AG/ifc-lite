@@ -168,27 +168,34 @@ class ValueReader {
     return paramRecord(columns) ?? (document instanceof Error ? undefined : document?.columns);
   }
 
-  input(id: string, declaration: Record<string, unknown>, definition: EmbeddedDefinition, inputs: ValueSource['inputs'], second: string[]): void {
+  input(id: string, declaration: Record<string, unknown>, definition: EmbeddedDefinition, inputs: ValueSource['inputs'], second: string[]): string[] {
     const { type, part } = declaration;
     const slot = Object.hasOwn(paramRecord(type) ?? {}, 'slot');
     const stored = inputs.get(`ifcxparam::${slot ? 'slot' : 'value'}::${definitionKeyOf(definition.id)}::${id}`);
     const value = stored ?? defaultOf(declaration.default);
     if (value === undefined || value === null) {
       if (declaration.default !== undefined && declaration.default !== null) this.report('value', `The default of ${id} cannot be read`);
-      return;
+      return [];
     }
-    const names = second.length ? [...new Set(second.map(lastSegment))] : [id];
     if (slot || type === 'material') {
       const text = this.reference(id, slot, value);
-      if (text !== undefined) this.add(id, 'reference', text, names);
-      return;
+      if (text === undefined) return [];
+      const matched = second.filter(key => this.attribute(key) === text);
+      this.add(id, 'reference', text, matched.length ? [...new Set(matched.map(lastSegment))] : [id]);
+      return matched;
     }
     const kind = isQuantity(type) || type === 'integer' || type === 'boolean' || type === 'string' ? type
       : Object.hasOwn(paramRecord(type) ?? {}, 'enum') ? 'enum' : undefined;
     const read = kind && checked(kind, value);
-    if (!kind || read === undefined) return this.report('value', `${id} has a value or a type that the export does not know`);
-    const standard = [...standardOf(id, declaration), ...second.flatMap(key => standardOf(key, definition.properties?.[key]))];
+    if (!kind || read === undefined) {
+      this.report('value', `${id} has a value or a type that the export does not know`);
+      return [];
+    }
+    const matched = second.filter(key => this.attribute(key) === read);
+    const names = matched.length ? [...new Set(matched.map(lastSegment))] : [id];
+    const standard = [...standardOf(id, declaration), ...matched.flatMap(key => standardOf(key, definition.properties?.[key]))];
     this.add(id, kind, read, names, standard, typeof part === 'string' ? part : undefined);
+    return matched;
   }
 
   /** An output of `properties`, a property cell of a table or a key of a publisher. */
@@ -229,15 +236,21 @@ export function readValues(
     return record && scopes.includes((record.scope ?? 'type') as Scope) ? [[id, record] as const] : [];
   }).sort(([a], [b]) => (a < b ? -1 : 1));
   const known = new Set(inputs.map(([id]) => id));
-  // A property that is one input and nothing else is a second name of that input.
+  // A property that is one input and nothing else is a second name of that input,
+  // provided its stored value matches what the input resolved to.
   const second = new Map<string, string>();
   for (const key of held) {
     const { op, args } = paramRecord(expressionOf(definition.properties?.[key])) ?? {};
     if (op === 'ref' && Array.isArray(args) && args.length === 1 && known.has(args[0])) second.set(key, args[0]);
   }
-  for (const [id, declaration] of inputs) reader.input(id, declaration, definition, source.inputs, held.filter(key => second.get(key) === id));
+  const merged = new Set<string>();
+  for (const [id, declaration] of inputs) {
+    for (const key of reader.input(id, declaration, definition, source.inputs, held.filter(key => second.get(key) === id))) {
+      merged.add(key);
+    }
+  }
   const names = reader.names(definition);
-  for (const key of held) if (!second.has(key)) reader.output(key, definition, names);
+  for (const key of held) if (!merged.has(key)) reader.output(key, definition, names);
 
   const definitionKey = definitionKeyOf(definition.id);
   const foreign = stored.filter(key => {

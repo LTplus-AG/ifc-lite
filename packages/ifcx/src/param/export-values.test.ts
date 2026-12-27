@@ -118,6 +118,32 @@ it('types an output by its expression, and names an input by the output that rep
   assert.deepEqual(issues('t'), []);
 });
 
+it('still validates a ref-alias property when its stored value differs or the input is absent', () => {
+  const wrong = read({
+    inputs: { width: { type: 'length' } },
+    properties: { 'a::prop::Width': ref('width') },
+    type: { [value('width')]: 2, 'a::prop::Width': 'two' },
+  });
+  assert.deepEqual(brief(wrong.type.values), [['width', 'length', 2]]);
+  assert.deepEqual(wrong.issues('t'), ['a::prop::Width is no length']);
+
+  const diverged = read({
+    inputs: { width: { type: 'length' } },
+    properties: { 'a::prop::Width': ref('width') },
+    type: { [value('width')]: 2, 'a::prop::Width': 5 },
+  });
+  assert.deepEqual(brief(diverged.type.values), [['width', 'length', 2], ['Width', 'length', 5]]);
+  assert.deepEqual(diverged.issues('t'), []);
+
+  const absent = read({
+    inputs: { width: { type: 'length' } },
+    properties: { 'a::prop::Width': ref('width') },
+    type: { 'a::prop::Width': 'bad' },
+  });
+  assert.deepEqual(absent.type.values, []);
+  assert.deepEqual(absent.issues('t'), ['a::prop::Width is no length']);
+});
+
 it('stops a node with a dimension that has no measure, and falls back to the JSON value for an unknown operator', () => {
   const { type } = read({ inputs: { width: { type: 'length' } }, properties: { 'a::prop::Odd': { op: 'pow', args: [ref('width'), lit(5)] } }, type: { [value('width')]: 1, 'a::prop::Odd': 1 } });
   assert.match(type.fault!.message, /a::prop::Odd has a dimension without an IFC measure/);

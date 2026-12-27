@@ -5,11 +5,14 @@
 /** What the journal and its replay hold after an undo or redo that names its record, and after removals (#14640). */
 import { describe, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { applyMutationsBatch } from './apply-mutations.js';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
+import type { OverlaySnapshotV1 } from './overlay-snapshot-types.js';
 import { replayPropertyMutation } from './property-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
-import type { Mutation } from './types.js';
+import { recordsInEffect } from './settled-journal.js';
+import type { Mutation, PropertyMutation } from './types.js';
 
 const PSET = 'Pset_A', WALL = 1, { Label, Real, Integer } = PropertyValueType, { Length } = QuantityType;
 const FILE = [
@@ -579,6 +582,378 @@ describe('a record that is undone or redone out of order', () => {
       { ...base, id: 'n2', type: 'UPDATE_PROPERTY', psetName: PSET, propName: 'Note', oldValue: 'x', newValue: 'y', valueType: Label, unitRemoved: true },
     ] }));
     expect(v4.getForEntity(WALL)[0].properties.find(p => p.name === 'Note')).toMatchObject({ value: 'y', unit: undefined });
+  });
+
+  it('accepts unmarked 6.1.0 unitRemoved rows with unitChanged across replay, recordsInEffect, applyMutationsBatch, and restoreOverlay (#14989)', () => {
+    const hash = 'sha256:' + 'b'.repeat(64);
+    const options = { sourceContentHash: hash };
+    const makeLegacyRecord = (originUnit?: string): Mutation => {
+      const before: PropertyMutation = {
+        operation: 'SET',
+        renameDestination: true,
+        renamedFrom: {
+          psetName: PSET,
+          sourceId: 101,
+          property: { name: 'Gap', type: Real, value: 1, unit: 'METRE', dataType: 'IFCLENGTHMEASURE' },
+          edited: true,
+          unitChanged: true,
+        },
+        value: 1,
+        valueType: Real,
+        unit: 'METRE',
+        dataType: 'IFCLENGTHMEASURE',
+      };
+      const after: PropertyMutation = {
+        operation: 'SET',
+        renameDestination: true,
+        renamedFrom: {
+          psetName: PSET,
+          sourceId: 101,
+          property: {
+            name: 'Gap',
+            type: Real,
+            value: 5,
+            ...(originUnit !== undefined && { unit: originUnit }),
+            dataType: 'IFCLENGTHMEASURE',
+          },
+          edited: true,
+          unitChanged: true,
+        },
+        value: 5,
+        valueType: Real,
+        dataType: 'IFCLENGTHMEASURE',
+      };
+      return {
+        id: `legacy-clear-${originUnit ?? 'none'}`,
+        type: 'UPDATE_PROPERTY',
+        propertyRename: true,
+        timestamp: 4,
+        modelId: 'm',
+        entityId: WALL,
+        psetName: PSET,
+        propName: 'Moved',
+        oldValue: 1,
+        newValue: 5,
+        valueType: Real,
+        unitRemoved: true,
+        dataType: 'IFCLENGTHMEASURE',
+        oldValueType: Real,
+        oldUnit: 'METRE',
+        oldDataType: 'IFCLENGTHMEASURE',
+        rows: { before, after },
+      };
+    };
+
+    const prepareRenamed = (withSource: boolean): MutablePropertyView => {
+      const view = open();
+      view.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
+      view.setProperty(WALL, PSET, 'Moved', 1, Real, 'METRE');
+      if (!withSource) view.setOnDemandExtractor(() => []);
+      return view;
+    };
+
+    const makeLegacySnapshot = (originUnit?: string): { json: string; id: string } => {
+      const base = prepareRenamed(true);
+      const edit = base.setProperty(WALL, PSET, 'Moved', 5, Real, null);
+      const dto = JSON.parse(snapshotOverlay(base, options)) as OverlaySnapshotV1;
+      const legacy = makeLegacyRecord(originUnit);
+      const entry = dto.journal.find(row => row.id === edit.id)!;
+      delete entry.unit;
+      delete entry.unitFromFile;
+      entry.unitRemoved = true;
+      entry.rows = structuredClone(legacy.rows);
+      const stateRow = dto.state.properties.find(row => row[0] === WALL && row[1] === PSET && row[2] === 'Moved')!;
+      stateRow[3] = structuredClone(legacy.rows!.after!);
+      return { json: JSON.stringify(dto), id: edit.id };
+    };
+
+    for (const originUnit of ['METRE', undefined] as const) {
+      const legacy = makeLegacyRecord(originUnit);
+
+      // 1. recordsInEffect strips rows and preserves the unmarked legacy record without fabricating marks.
+      const effective = recordsInEffect([structuredClone(legacy)]);
+      expect(effective).toHaveLength(1);
+      expect(effective[0]).toMatchObject({ id: legacy.id, newValue: 5, unitRemoved: true, oldUnit: 'METRE' });
+      expect(effective[0].rows).toBeUndefined();
+      expect(effective[0].unit).toBeUndefined();
+      expect(effective[0].unitFromFile).toBeUndefined();
+      expect(effective[0].unitSiScale).toBeUndefined();
+      expect(effective[0].unitSiOffset).toBeUndefined();
+      expect(effective[0].unitUnscaled).toBeUndefined();
+
+      // 2. replayPropertyMutation (skipHistory: false) applies the unit removal cleanly with and without file source.
+      const replayWithSource = prepareRenamed(true);
+      replayPropertyMutation(replayWithSource, structuredClone(legacy), 'redo', false);
+      expect(replayWithSource.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved'))
+        .toMatchObject({ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+      expect(replayWithSource.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+
+      const replayWithoutSource = prepareRenamed(false);
+      replayPropertyMutation(replayWithoutSource, structuredClone(legacy), 'redo', false);
+      const clearedReplay = replayWithoutSource.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved');
+      expect(clearedReplay).toMatchObject({ value: 5, dataType: 'IFCLENGTHMEASURE' });
+      expect(clearedReplay?.unit).toBeUndefined();
+      expect(replayWithoutSource.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+
+      // 3. applyMutationsBatch accepts the legacy record (with rows) and updates live state cleanly.
+      const batchWithSource = prepareRenamed(true);
+      applyMutationsBatch(batchWithSource, [structuredClone(legacy)], () => false, () => {}, () => {});
+      expect(batchWithSource.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved'))
+        .toMatchObject({ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+      expect(batchWithSource.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+
+      const batchWithoutSource = prepareRenamed(false);
+      applyMutationsBatch(batchWithoutSource, [structuredClone(legacy)], () => false, () => {}, () => {});
+      const clearedBatch = batchWithoutSource.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved');
+      expect(clearedBatch).toMatchObject({ value: 5, dataType: 'IFCLENGTHMEASURE' });
+      expect(clearedBatch?.unit).toBeUndefined();
+      expect(batchWithoutSource.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+
+      // 4. restoreOverlay accepts a 6.1.0 snapshot carrying the legacy row, and supports undo/redo, follow-up edit, export, and snapshot reload.
+      const { json, id } = makeLegacySnapshot(originUnit);
+      const restored = open();
+      restoreOverlay(restored, json, options);
+      expect(restored.getPropertyValue(WALL, PSET, 'Moved')).toBe(5);
+      const restoredRow = restored.getPropertyMutation(WALL, PSET, 'Moved');
+      expect(restoredRow).toMatchObject({
+        operation: 'SET',
+        renamedFrom: { unitChanged: true },
+      });
+      expect(restoredRow?.unit).toBeUndefined();
+      expect(restored.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')?.unit).toBe(originUnit);
+      const restoredRecord = restored.getMutations().find(row => row.id === id)!;
+      expect(restoredRecord.unitRemoved).toBe(true);
+      expect(restoredRecord.unitFromFile).toBeUndefined();
+      // Undo and redo via replayPropertyMutation (skipHistory: true) preserve rows.before and rows.after.
+      property(restored, restoredRecord, 'undo');
+      expect(restored.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')).toMatchObject({ value: 1, unit: 'METRE' });
+      property(restored, restoredRecord, 'redo');
+      expect(restored.getPropertyValue(WALL, PSET, 'Moved')).toBe(5);
+      const redoneRow = restored.getPropertyMutation(WALL, PSET, 'Moved');
+      expect(redoneRow?.renamedFrom?.unitChanged).toBe(true);
+      expect(redoneRow?.unit).toBeUndefined();
+      expect(restored.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')?.unit).toBe(originUnit);
+      // Follow-up value-only edit on the restored legacy row stays consistent across undo/redo, export, and snapshot reload.
+      const followUp = restored.setProperty(WALL, PSET, 'Moved', 6, Real);
+      expect(restored.getPropertyValue(WALL, PSET, 'Moved')).toBe(6);
+      expect(restored.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')?.unit).toBe(originUnit);
+      if (originUnit === undefined) {
+        expect(followUp.unit).toBeUndefined();
+        expect(followUp.unitFromFile).toBe(true);
+        expect(restored.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+      } else {
+        expect(followUp.unit).toBe('METRE');
+        expect(followUp.unitUnscaled).toBe(true);
+        expect(restored.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(true);
+      }
+      property(restored, followUp, 'undo');
+      expect(restored.getPropertyValue(WALL, PSET, 'Moved')).toBe(5);
+      expect(restored.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(true);
+      expect(restored.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')?.unit).toBe(originUnit);
+      property(restored, followUp, 'redo');
+      expect(restored.getPropertyValue(WALL, PSET, 'Moved')).toBe(6);
+      expect(restored.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')?.unit).toBe(originUnit);
+      // Exporting the restored session and importing into a fresh view succeeds cleanly.
+      const reimported = open();
+      reimported.importMutations(restored.exportMutations());
+      expect(reimported.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved'))
+        .toMatchObject({ value: 6, unit: originUnit ?? 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' });
+      expect(reimported.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(originUnit !== undefined);
+      // Saving and reloading a fresh snapshot after the follow-up edit succeeds cleanly.
+      const reloaded = open();
+      restoreOverlay(reloaded, snapshotOverlay(restored, options), options);
+      expect(reloaded.getPropertyValue(WALL, PSET, 'Moved')).toBe(6);
+      expect(reloaded.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')?.unit).toBe(originUnit);
+      expect(reloaded.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(originUnit !== undefined);
+    }
+
+    // Also verify a 6.1.0 snapshot of a renamed property set (createdSets.property) restores cleanly.
+    const setSource = open();
+    setSource.renameProperty([WALL], { psetName: PSET }, { psetName: 'Pset_Moved' });
+    setSource.setProperty(WALL, 'Pset_Moved', 'Gap', 1, Real, 'METRE');
+    const setClear = setSource.setProperty(WALL, 'Pset_Moved', 'Gap', 5, Real, null);
+    const setDto = JSON.parse(snapshotOverlay(setSource, options)) as OverlaySnapshotV1;
+    const setLegacy = makeLegacyRecord('METRE');
+    const setEntry = setDto.journal.find(row => row.id === setClear.id)!;
+    delete setEntry.unit;
+    delete setEntry.unitFromFile;
+    setEntry.unitRemoved = true;
+    setEntry.rows = structuredClone(setLegacy.rows);
+    const setStateRow = setDto.state.properties.find(row => row[0] === WALL && row[1] === 'Pset_Moved' && row[2] === 'Gap')!;
+    setStateRow[3] = structuredClone(setLegacy.rows!.after!);
+    const createdSet = setDto.state.createdSets.property.find(row => row[0] === WALL && row[1].name === 'Pset_Moved')![1];
+    const createdGap = createdSet.properties.find(p => p.name === 'Gap')!;
+    createdGap.unit = 'METRE';
+    delete createdGap.unitSiScale;
+    delete createdGap.unitSiOffset;
+    const restoredSet = open();
+    restoreOverlay(restoredSet, JSON.stringify(setDto), options);
+    expect(restoredSet.getForEntity(WALL).find(s => s.name === 'Pset_Moved')?.properties.find(p => p.name === 'Gap'))
+      .toMatchObject({ value: 5, unit: 'METRE' });
+  });
+
+  it('still rejects conflicting marked or non-unitRemoved records with unitChanged across replay, recordsInEffect, applyMutationsBatch, and restoreOverlay (#14989)', () => {
+    const hash = 'sha256:' + 'c'.repeat(64);
+    const options = { sourceContentHash: hash };
+    const beforeRow: PropertyMutation = {
+      operation: 'SET',
+      renameDestination: true,
+      renamedFrom: {
+        psetName: PSET,
+        sourceId: 101,
+        property: { name: 'Gap', type: Real, value: 1, unit: 'METRE', dataType: 'IFCLENGTHMEASURE' },
+        edited: true,
+        unitChanged: true,
+      },
+      value: 1,
+      valueType: Real,
+      unit: 'METRE',
+      dataType: 'IFCLENGTHMEASURE',
+    };
+    const afterRow = (rowUnit?: string, originUnit?: string): PropertyMutation => ({
+      operation: 'SET',
+      renameDestination: true,
+      renamedFrom: {
+        psetName: PSET,
+        sourceId: 101,
+        property: {
+          name: 'Gap',
+          type: Real,
+          value: 5,
+          ...(originUnit !== undefined && { unit: originUnit }),
+          dataType: 'IFCLENGTHMEASURE',
+        },
+        edited: true,
+        unitChanged: true,
+      },
+      value: 5,
+      valueType: Real,
+      ...(rowUnit !== undefined && { unit: rowUnit }),
+      dataType: 'IFCLENGTHMEASURE',
+    });
+    const baseRecord: Mutation = {
+      id: 'bad-record',
+      type: 'UPDATE_PROPERTY',
+      propertyRename: true,
+      timestamp: 4,
+      modelId: 'm',
+      entityId: WALL,
+      psetName: PSET,
+      propName: 'Moved',
+      oldValue: 1,
+      newValue: 5,
+      valueType: Real,
+      unitRemoved: true,
+      dataType: 'IFCLENGTHMEASURE',
+      oldValueType: Real,
+      oldUnit: 'METRE',
+      oldDataType: 'IFCLENGTHMEASURE',
+      rows: { before: beforeRow, after: afterRow(undefined, 'METRE') },
+    };
+
+    const seed = open();
+    seed.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
+    seed.setProperty(WALL, PSET, 'Moved', 1, Real, 'METRE');
+    const clearEdit = seed.setProperty(WALL, PSET, 'Moved', 5, Real, null);
+    const templateDto = JSON.parse(snapshotOverlay(seed, options)) as OverlaySnapshotV1;
+
+    const snapshotWith = (mutated: Mutation): string => {
+      const dto = structuredClone(templateDto);
+      const index = dto.journal.findIndex(row => row.id === clearEdit.id);
+      dto.journal[index] = { ...structuredClone(mutated), id: clearEdit.id };
+      return JSON.stringify(dto);
+    };
+
+    const invalidCases: Array<[string, Mutation]> = [
+      ['unitFromFile: true with unit: undefined and unitChanged: true', { ...structuredClone(baseRecord), unitFromFile: true, rows: { before: beforeRow, after: afterRow(undefined, undefined) } }],
+      ['unitFromFile: true with unit: METRE and unitChanged: true', { ...structuredClone(baseRecord), unitFromFile: true, unit: 'METRE', rows: { before: beforeRow, after: afterRow(undefined, 'METRE') } }],
+      ['non-unitRemoved (omitted) with unit: undefined and unitChanged: true', (() => { const copy = structuredClone(baseRecord); delete copy.unitRemoved; return copy; })()],
+      ['non-unitRemoved (false) with unit: undefined and unitChanged: true', { ...structuredClone(baseRecord), unitRemoved: false }],
+      ['contradictory rows.after.unit with unitRemoved: true', { ...structuredClone(baseRecord), rows: { before: beforeRow, after: afterRow('METRE', 'METRE') } }],
+      ['conflicting named unit with unitRemoved: true', { ...structuredClone(baseRecord), unit: 'METRE' }],
+      ['conflicting unitUnscaled with unitRemoved: true', { ...structuredClone(baseRecord), unit: 'METRE', unitUnscaled: true }],
+      ['conflicting unitSiScale with unitRemoved: true', { ...structuredClone(baseRecord), unit: 'METRE', unitSiScale: 0.001 }],
+      ['non-SET rows.after with unitRemoved: true', { ...structuredClone(baseRecord), rows: { before: beforeRow, after: { operation: 'DELETE' } } }],
+      ['contradictory nested unit label (METRE -> FOOT) on same source with unitRemoved: true', { ...structuredClone(baseRecord), rows: { before: beforeRow, after: afterRow(undefined, 'FOOT') } }],
+      ['altered nested unitSiScale on same source with unitRemoved: true', {
+        ...structuredClone(baseRecord),
+        rows: {
+          before: {
+            ...structuredClone(beforeRow),
+            unit: 'MILLIMETRE',
+            renamedFrom: {
+              ...structuredClone(beforeRow.renamedFrom!),
+              property: { ...structuredClone(beforeRow.renamedFrom!.property), unit: 'MILLIMETRE', unitSiScale: 0.001 },
+            },
+          },
+          after: {
+            ...afterRow(undefined, 'MILLIMETRE'),
+            renamedFrom: {
+              ...afterRow(undefined, 'MILLIMETRE').renamedFrom!,
+              property: { ...afterRow(undefined, 'MILLIMETRE').renamedFrom!.property, unitSiScale: 0.01 },
+            },
+          },
+        },
+      }],
+      ['altered nested unitSiOffset on same source with unitRemoved: true', {
+        ...structuredClone(baseRecord),
+        rows: {
+          before: {
+            ...structuredClone(beforeRow),
+            unit: '°C',
+            renamedFrom: {
+              ...structuredClone(beforeRow.renamedFrom!),
+              property: { ...structuredClone(beforeRow.renamedFrom!.property), unit: '°C', unitSiScale: 1, unitSiOffset: 273.15 },
+            },
+          },
+          after: {
+            ...afterRow(undefined, '°C'),
+            renamedFrom: {
+              ...afterRow(undefined, '°C').renamedFrom!,
+              property: { ...afterRow(undefined, '°C').renamedFrom!.property, unitSiScale: 1, unitSiOffset: 270 },
+            },
+          },
+        },
+      }],
+      ['non-unitChanged before escalated to unitChanged after on same source with unitRemoved: true', {
+        ...structuredClone(baseRecord),
+        rows: {
+          before: {
+            ...structuredClone(beforeRow),
+            unit: undefined,
+            renamedFrom: { ...structuredClone(beforeRow.renamedFrom!), unitChanged: false },
+          },
+          after: afterRow(undefined, 'METRE'),
+        },
+      }],
+      ['changed nested property name with same sourceId (METRE -> FOOT) and unitRemoved: true', {
+        ...structuredClone(baseRecord),
+        rows: {
+          before: beforeRow,
+          after: {
+            ...afterRow(undefined, 'FOOT'),
+            renamedFrom: {
+              ...afterRow(undefined, 'FOOT').renamedFrom!,
+              property: { ...afterRow(undefined, 'FOOT').renamedFrom!.property, name: 'Other' },
+            },
+          },
+        },
+      }],
+    ];
+
+    for (const [label, invalid] of invalidCases) {
+      expect(() => recordsInEffect([structuredClone(invalid)]), `recordsInEffect: ${label}`).toThrow(TypeError);
+      expect(() => replayPropertyMutation(open(), structuredClone(invalid), 'redo', false), `replayPropertyMutation: ${label}`).toThrow(TypeError);
+      expect(() => applyMutationsBatch(open(), [structuredClone(invalid)], () => false, () => {}, () => {}), `applyMutationsBatch: ${label}`).toThrow(TypeError);
+      expect(() => restoreOverlay(open(), snapshotWith(invalid), options), `restoreOverlay: ${label}`).toThrow(TypeError);
+    }
+
+    // Malformed non-undefined unit (`null`) with unitRemoved: true and unitChanged: true is also rejected.
+    const nullUnitDto = structuredClone(templateDto);
+    const nullIndex = nullUnitDto.journal.findIndex(row => row.id === clearEdit.id);
+    nullUnitDto.journal[nullIndex] = { ...structuredClone(baseRecord), id: clearEdit.id };
+    Object.assign(nullUnitDto.journal[nullIndex], { unit: null });
+    expect(() => restoreOverlay(open(), JSON.stringify(nullUnitDto), options)).toThrow(TypeError);
   });
 
   it('brings back every edit that the undo of a set deletion shows again', () => {

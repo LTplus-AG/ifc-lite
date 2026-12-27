@@ -136,6 +136,7 @@ function validateMarkAgainstAfterRow(
     readonly unitRemoved?: unknown;
   },
   after: unknown,
+  before?: unknown,
 ): void {
   const afterRow = readObject(after);
   if (!afterRow || afterRow.operation !== 'SET') {
@@ -157,6 +158,30 @@ function validateMarkAgainstAfterRow(
   } else if (row.unitFromFile === true) {
     if (afterRow.unit !== undefined || !origin || origin.unitChanged === true || prop?.unit !== row.unit) {
       throw new TypeError('Property journal unitFromFile mark conflicts with rows.after.');
+    }
+  } else if (row.unitRemoved === true && row.unit === undefined) {
+    // 6.1.0 emits unmarked `{ unitRemoved: true, unit: undefined }` with `origin.unitChanged === true`
+    // when clearing a renamed property whose source is absent from `fileSets` (#14989).
+    if (afterRow.unit !== undefined) {
+      throw new TypeError('Property journal unit removal conflicts with rows.after.');
+    }
+    if (origin && origin.unitChanged === true) {
+      const beforeRow = readObject(before);
+      const beforeOrigin = beforeRow?.operation === 'SET' ? readObject(beforeRow.renamedFrom) : undefined;
+      const beforeProp = readObject(beforeOrigin?.property);
+      const sameOrigin = Boolean(
+        beforeOrigin && beforeProp && prop
+        && beforeOrigin.psetName === origin.psetName
+        && beforeOrigin.sourceId === origin.sourceId
+        && beforeProp.name === prop.name,
+      );
+      const hasAfterUnit = prop?.unit !== undefined || afterScale !== undefined || afterOffset !== undefined;
+      if (beforeOrigin && (!sameOrigin || beforeOrigin.unitChanged !== true
+        || (hasAfterUnit && (prop?.unit !== beforeProp?.unit
+          || afterScale !== beforeProp?.unitSiScale
+          || afterOffset !== beforeProp?.unitSiOffset)))) {
+        throw new TypeError('Property journal unit removal conflicts with rows.after.');
+      }
     }
   } else if (row.unitRemoved === true || typeof row.unit !== 'string') {
     if (afterRow.unit !== undefined || origin?.unitChanged === true) {
@@ -221,6 +246,6 @@ export function validatePropertyUnitMarks(row: {
     throw new TypeError('Conflicting property journal unitRemoved mark.');
   }
   if (rowsRecord) {
-    validateMarkAgainstAfterRow(row, rowsRecord.after);
+    validateMarkAgainstAfterRow(row, rowsRecord.after, rowsRecord.before);
   }
 }

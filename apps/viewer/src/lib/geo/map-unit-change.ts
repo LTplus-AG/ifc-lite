@@ -16,9 +16,14 @@ const differs = (a: number, b: number) => Math.abs(a - b) > 1e-9 * Math.max(a, b
 /** 15 significant digits: drops the last-bit noise of the division, far below a micrometre. */
 const tidy = (value: number) => Number(value.toPrecision(15));
 
-/** The Scale that draws the model as large with `to` metres per map unit as it is drawn now with `from`; factors stay as they are. */
-function scaleFor(conversion: ScaleFields, from: number, to: number, project: number): number {
-  const drawn = getEffectiveAxisScales(conversion, from, project).x / (conversion.factorX ?? 1);
+/**
+ * The Scale that draws the model as large with `to` metres per map unit as it is drawn now with `from`; factors stay as they are.
+ * `computed`: the viewer worked the present Scale out, so a 1 is exact and not the 1 of a file whose tool left it unset (#595).
+ */
+function scaleFor(conversion: ScaleFields, from: number, to: number, project: number, computed = false): number {
+  const drawn = computed
+    ? ((conversion.scale ?? 1) * from) / project
+    : getEffectiveAxisScales(conversion, from, project).x / (conversion.factorX ?? 1);
   // Drawn at its own size, up to rounding: the Scale is the exact unit ratio, also after converting there and back.
   return (Math.abs(drawn - 1) < 1e-12 ? 1 : drawn) * (project / to);
 }
@@ -60,7 +65,7 @@ export function followMapUnit(
   // By the IFC definition a missing MapUnit is the project unit, so naming one changes what the Scale has to bridge.
   const declared = was.projectedCRS?.mapUnitScale ?? project;
   const needsScale = conversion.scale === undefined && differs(project, to);
-  const scale = differs(declared, to) || differs(from, to) || needsScale ? write('scale', scaleFor(conversion, from, to, project)) : [];
+  const scale = differs(declared, to) || differs(from, to) || needsScale ? write('scale', scaleFor(conversion, from, to, project, options.scaleFilled)) : [];
   if (!options.keepPlace || !differs(from, to)) return scale;
   return [...POSITION.flatMap((field) => write(field, (conversion[field] * from) / to)), ...scale];
 }

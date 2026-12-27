@@ -214,24 +214,5 @@ export function detectScaleUnitMismatch(
   };
 }
 
-export function inferMapUnitScale(
-  mapUnit: string | undefined,
-  fallback?: number,
-): number | undefined {
-  if (!mapUnit) return fallback;
-  const normalized = mapUnit.toUpperCase();
-  if (normalized.includes('US') && (normalized.includes('SURVEY') || normalized.includes('FTUS'))) {
-    // 1200/3937 m exactly, the parser's and Rust core's one value (#7775).
-    return 1200 / 3937;
-  }
-  if (normalized.includes('FOOT') || normalized.includes('FEET')) return 0.3048;
-  if (normalized.includes('MILLI')) return 0.001;
-  if (normalized.includes('CENTI')) return 0.01;
-  if (normalized.includes('DECI')) return 0.1;
-  if (normalized.includes('KILO')) return 1000;
-  if (normalized.includes('METRE') || normalized.includes('METER')) return 1;
-  return fallback;
-}
-
 /** The IFC map-unit rule lives with the CRS engine; this is the viewer's name for it. */
 export { resolveMapUnitToMetreScale } from '@ifc-lite/geo/proj4';

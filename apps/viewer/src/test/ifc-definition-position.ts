@@ -28,7 +28,7 @@ function records(text: string): Map<string, { type: string; args: string[] }> {
   return out;
 }
 
-const PREFIX: Record<string, number> = { $: 1, '.MILLI.': 1e-3, '.CENTI.': 1e-2, '.DECI.': 1e-1, '.KILO.': 1e3 };
+const PREFIX: Record<string, number> = { $: 1, '.MILLI.': 1e-3, '.CENTI.': 1e-2, '.DECI.': 1e-1, '.KILO.': 1e3, '.DECA.': 1e1, '.HECTO.': 1e2, '.MICRO.': 1e-6 };
 const unit = (v: Point): Point => { const n = Math.hypot(...v); return [v[0] / n, v[1] / n, v[2] / n]; };
 const cross = (a: Point, b: Point): Point => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 

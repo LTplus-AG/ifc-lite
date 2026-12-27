@@ -14,7 +14,7 @@ import { extractGeoreferencingOnDemand } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { epsgFields } from '@/components/viewer/properties/georef-authoring';
 import { ifcDefinitionPosition, rawMapConversionScale } from '@/test/ifc-definition-position';
-import { ePsets, exportText, model, near, parse, placed, viewerPosition, withModels, type Metres } from '@/test/georef-roundtrip-fixture';
+import { ePsets, exportText, LOCAL, model, near, parse, placed, viewerPosition, withModels, type Metres } from '@/test/georef-roundtrip-fixture';
 import { getEffectiveGeoreference } from './effective-georef';
 
 const pending = () => useViewerStore.getState().georefMutations.get('m');
@@ -62,6 +62,7 @@ it('millimetre map to a metre CRS, Scale 1', () => staysPut(model({ unit: 'mm', 
 it('millimetre map to a US survey foot CRS, no Scale', () => staysPut(model({ unit: 'mm', georef: native('mm', '$') }), FTUS, HERE, 0.001 / FOOT_US));
 it('millimetre project, metre map, Scale 0.001 to US survey feet', () => staysPut(model({ unit: 'mm', georef: native('m', '0.001') }), FTUS, HERE, 0.001 / FOOT_US));
 it('millimetre project, metre map, no Scale to US survey feet', () => staysPut(model({ unit: 'mm', georef: native('m', '$') }), FTUS, HERE, 0.001 / FOOT_US));
+it('a Scale 1 stated by the file still reads as unset, millimetre project, metre map to US survey feet', () => staysPut(model({ unit: 'mm', georef: native('m', '1.') }), FTUS, HERE, 0.001 / FOOT_US));
 it('metre project and map to US survey feet, no Scale', () => staysPut(model({ unit: 'm', georef: native('m', '$') }), FTUS, HERE, 1 / FOOT_US));
 it('an explicit grid Scale is kept on top of the units', () => staysPut(model({ unit: 'm', georef: native('m', '0.9996') }), FTUS, null, 0.9996 / FOOT_US));
 it('no MapUnit, metre project to US survey feet', () => staysPut(model({ unit: 'm', georef: native(null, '$') }), FTUS, HERE, 1 / FOOT_US));
@@ -426,8 +427,8 @@ it('#14602 a datum edit on ePSet_MapConversion keeps file-authored Scale unchang
   });
 });
 
-it('#14602 picking a FOOT CRS from metre project/map with Scale 0.3048 writes the spec-exact Scale 1', async () => {
-  const FOOT = { code: '2992', name: 'NAD83 / Oregon Lambert (ft)', area: '', unit: 'ft' };
+const FOOT = { code: '2992', name: 'NAD83 / Oregon Lambert (ft)', area: '', unit: 'ft' };
+it('#14602 picking a FOOT CRS from metre project/map with Scale 0.3048 writes the spec-exact Scale 1, and METRE again 0.3048', async () => {
   const store = await parse(model({ unit: 'm', georef: native('m', '0.3048') }));
   const expected = placed(2600000, 1200000, 400, 30, undefined, 0.3048);
   await withModels({ m: store }, async () => {
@@ -440,5 +441,63 @@ it('#14602 picking a FOOT CRS from metre project/map with Scale 0.3048 writes th
     const text = await exportText('m', store);
     assert.equal(rawMapConversionScale(text), '1.');
     near(ifcDefinitionPosition(text), expected, 'by the IFC definition');
+
+    const backToMetres = async (when: string) => {
+      pick(store, METRE);
+      assert.equal(pending()?.mapConversion?.scale, 0.3048, `${when}: the computed 1 is no unset Scale`);
+      near(viewerPosition(store, pending()), expected, `${when}: viewer`);
+      const metres = await exportText('m', store);
+      assert.equal(rawMapConversionScale(metres), '0.3048', when);
+      near(ifcDefinitionPosition(metres), expected, `${when}: by the IFC definition`);
+      near(viewerPosition(await parse(metres)), expected, `${when}: reopened`);
+    };
+    await backToMetres('METRE again');
+    useViewerStore.getState().undo('m');
+    assert.equal(pending()?.mapConversion?.scale, 1);
+    await backToMetres('METRE after undo');
   });
 });
+
+it('#14602 a typed Scale 0.3048 also survives METRE to FOOT to METRE, picked or chosen by hand', async () => {
+  for (const back of ['picked', 'by hand'] as const) {
+    const store = await parse(model({ unit: 'm', georef: native('m', '$') }));
+    await withModels({ m: store }, async () => {
+      edit('mapConversion', { scale: 0.3048 });
+      pick(store, FOOT);
+      assert.equal(pending()?.mapConversion?.scale, 1, back);
+      if (back === 'picked') pick(store, METRE);
+      else edit('projectedCRS', { mapUnit: 'METRE' });
+      assert.equal(pending()?.mapConversion?.scale, 0.3048, back);
+      assert.equal(rawMapConversionScale(await exportText('m', store)), '0.3048', back);
+    });
+  }
+});
+
+for (const [prefix, metres] of [['DECA', 10], ['HECTO', 100], ['MICRO', 1e-6]] as const) {
+  it(`#14602 a ${prefix}METRE project keeps its property-set position through a datum edit and a METRE pick`, async () => {
+    const inUnits = (value: number) => Math.round(value / metres);
+    const store = await parse(model({ unit: 'm', georef: ePsets(
+      { Eastings: inUnits(2600000), Northings: inUnits(1200000), OrthogonalHeight: inUnits(400) }, { Name: 'EPSG:21781' }) })
+      .replace('#2=IFCSIUNIT(*,.LENGTHUNIT.,$,', `#2=IFCSIUNIT(*,.LENGTHUNIT.,.${prefix}.,`));
+    // The fixture writes its coordinates in metres; here the same numbers are in the larger or smaller unit.
+    const expected = placed(2600000, 1200000, 400, 0, [LOCAL[0] * metres, LOCAL[1] * metres, LOCAL[2] * metres]);
+    const holds = async (when: string) => {
+      near(viewerPosition(store, pending()), expected, `${when}: viewer`);
+      const text = await exportText('m', store);
+      near(ifcDefinitionPosition(text), expected, `${when}: by the IFC definition`);
+      near(viewerPosition(await parse(text)), expected, `${when}: reopened`);
+    };
+    await withModels({ m: store }, async () => {
+      near(viewerPosition(store), expected, 'as opened');
+      edit('projectedCRS', { verticalDatum: 'EPSG:5728' });
+      assert.equal(pending()?.projectedCRS?.mapUnit, `${prefix}METRE`);
+      await holds('datum edit');
+      pick(store, METRE);
+      assert.equal(pending()?.mapConversion?.eastings, 2600000);
+      assert.equal(pending()?.mapConversion?.scale, metres);
+      await holds('METRE pick');
+      useViewerStore.getState().undo('m');
+      near(viewerPosition(store, pending()), expected, 'after undo');
+    });
+  });
+}

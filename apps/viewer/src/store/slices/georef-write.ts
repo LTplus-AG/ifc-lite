@@ -33,7 +33,9 @@ export function prepareGeorefWrite(
   function fill(items: readonly GeorefCompletion[]) {
     for (const item of items) {
       const explicit = item.entity === 'mapConversion'
-        && readMapConversionOrigin(before, item.field as MapConversionField) === 'explicit';
+        && readMapConversionOrigin(before, item.field as MapConversionField) === 'explicit'
+        // A Scale of 1 also reads as "unset" (#595), so one computed from a typed Scale must stay known as computed.
+        && !(item.field === 'scale' && Math.abs(Number(item.value) - 1) <= 1e-9);
       write({ ...item, oldValue: prior(item), origin: item.fromFile ? 'preserve' : (explicit ? 'explicit' : 'implicit') });
     }
   }

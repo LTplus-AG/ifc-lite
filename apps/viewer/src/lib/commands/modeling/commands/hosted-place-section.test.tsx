@@ -115,7 +115,8 @@ describe('hosted placement in a wall that is not a box (#15251)', () => {
 
   it('hides the preview and refuses a slide that leaves the door beside the thinner wall', async () => {
     await openWall([[0.3, 0], [7.41, 0], [7.41, 0.8], [4, 0.8], [4, 0.24], [0.3, 0.24]]);
-    click(5.4);
+    click(4.6);
+    assert.equal(doors().length, 1);
     const door = doors()[0].expressId;
     const target = readHostedSlide(s(), MODEL_ID, door)!;
     const slide = { target, offset: 3.1 };

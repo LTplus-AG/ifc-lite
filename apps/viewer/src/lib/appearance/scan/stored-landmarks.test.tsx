@@ -1,0 +1,182 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import '@/test/setup-dom.js';
+import { afterEach, mock, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { IfcParser } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { Renderer } from '@ifc-lite/renderer';
+import type { MeshData } from '@ifc-lite/geometry';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { useViewerStore } from '@/store';
+import { seedSharedMeshedIds } from '@/lib/object-count';
+import { hydrateStoredModelMeshes } from '@/lib/geometry-backing/hydrate-stored-model';
+import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { checksumPayload, packFramedSection, PayloadPacker, unpackFramedSection } from '@/services/opfs-cache/opfs-format';
+import * as cpu from '@/services/opfs-cache/opfs-cpu-geometry';
+import { modelAppearanceAssets } from '../model-assets';
+import { prepareScanSession } from './session';
+import { targetLandmark } from './landmarks';
+
+afterEach(() => mock.restoreAll());
+
+const wall: MeshData = {
+  expressId: 10, geometryItemId: 20, color: [1, 1, 1, 1],
+  positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+  indices: new Uint32Array([0, 1, 2]), normals: new Float32Array(9),
+};
+const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } };
+const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
+
+async function fixture(pickSize?: number) {
+  const bytes = new TextEncoder().encode(`ISO-10303-21;HEADER;FILE_DESCRIPTION(('alignment'),'2;1');FILE_NAME('target.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
+#10=IFCWALL('0Wall00000000000000001',$,'Wall',$,$,$,$,$,.NOTDEFINED.);
+#11=IFCWALL('0Wall00000000000000002',$,'Wall',$,$,$,$,$,.NOTDEFINED.);
+ENDSEC;END-ISO-10303-21;`);
+  const store = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  const sourceMesh = { ...wall, expressId: 1, uvs: new Float32Array(6),
+    textureRef: { textureId: 1, url: 'scan.png', repeatS: false, repeatT: false } };
+  const source = { ...fixtureModel('source', { idOffset: 1_000_000 }), maxExpressId: 1, ifcDataStore: null,
+    sourceFile: new File(['source'], 'source.glb'),
+    geometryResult: { meshes: [sourceMesh], totalTriangles: 1, totalVertices: 3, coordinateInfo } };
+  const target = { ...fixtureModel('target'), maxExpressId: 11, ifcDataStore: store, schemaVersion: 'IFC4' as const };
+  mock.method(modelAppearanceAssets, 'resolveImageAsset', () => 'retained-image');
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = pickSize ? 200 : 100;
+  mock.method(canvas, 'getBoundingClientRect', () => ({ width: pickSize ?? 100, height: pickSize ?? 100 }));
+  const renderer = new Renderer(canvas);
+  const point = { x: 0.25, y: 0.25, z: 0 };
+  let id = 10, revision = 0;
+  mock.method(renderer, 'getPickGeometryRevision', () => revision);
+  mock.method(renderer, 'readbackRaycastViewKey', () => 'view');
+  mock.method(renderer, 'hasActiveClipping', () => false);
+  // An eight-metre view makes even the 8192 cap observable at 0.1 mm.
+  const witness = pickSize ? 0.25 + 4 / Math.min(8192, pickSize) : 0.25;
+  mock.method(renderer, 'pick', async () => ({ expressId: id, worldXYZ: { x: witness, y: witness, z: 0 } }));
+  mock.method(renderer, 'raycastScene', () => ({ intersection: { expressId: id, point } }));
+  mock.method(renderer.getCamera(), 'unprojectToRay', (x: number, y: number, width: number, height: number) => ({
+    origin: pickSize ? { x: 0.25 + 8 * (x / width - 0.5), y: 0.25 + 8 * (y / height - 0.5), z: 1 } : { ...point, z: 1 },
+    direction: { x: 0, y: 0, z: -1 },
+  }));
+  const prepare = (meshes: MeshData[], readOwner?: (localId: number) => Promise<MeshData[]>) => {
+    const geometryResult = { ...source.geometryResult, meshes };
+    if (readOwner) {
+      seedSharedMeshedIds(geometryResult, new Set([10, 11]));
+      setOpfsAnalysisBacking(store, { flatEvidence: [{ expressId: 10 }, { expressId: 11 }], readOwner,
+        readMeshes: async () => { throw new Error('unexpected whole-model read'); } });
+    }
+    useViewerStore.setState({ ...fixtureModels(source, { ...target, geometryResult }),
+      mutationViews: new Map([['target', new MutablePropertyView(store.properties, 'target')]]), mutationVersion: 0 });
+    return prepareScanSession('source', 0, 'target', new AbortController().signal);
+  };
+  return { prepare, renderer, store, move: () => revision++, select: (next: number) => { id = next; } };
+}
+
+for (const size of [100, 16384]) {
+  test(`#14770 verifies the GPU texel at ${size} CSS pixels and keeps pointer barycentrics`, async () => {
+    const { prepare, renderer } = await fixture(size);
+    const session = await prepare([], async () => [wall]);
+    const hit = await targetLandmark(session, renderer, size / 2, size / 2);
+    assert.ok(hit);
+    assert.match(hit.feature, /:bary:0.5,0.25,0.25$/);
+  });
+}
+
+test('#14770 scan limits and tagged surfaces do not mark a valid generation corrupt', async () => {
+  const bytes = await cpu.encodeOpfsCpuGeometry([{ ...wall, entityIds: new Uint32Array([10, 10, 10]) }], coordinateInfo);
+  const file = { size: bytes.byteLength, slice: (a: number, b: number) => ({ arrayBuffer: async () => bytes.slice(a, b) }) };
+  await assert.rejects(cpu.decodeOpfsOwner(file, 1, 10), /per-vertex ownership/);
+  const [mesh] = await cpu.decodeOpfsCpuGeometry(bytes, 1);
+  assert.deepEqual(mesh.entityIds, new Uint32Array([10, 10, 10]));
+  // Simulate a large directory without allocating the advertised table.
+  new DataView(bytes).setUint32(8, 9 * 1024 * 1024, true);
+  await assert.rejects(cpu.decodeOpfsOwner({ ...file, size: 10 * 1024 * 1024 }, 1, 10), /read limit/);
+});
+
+test('#14770 owner reads reject duplicate and out-of-range ordinals even on another owner', async () => {
+  const encoded = await cpu.encodeOpfsCpuGeometry([wall, { ...wall, expressId: 11 }], coordinateInfo);
+  const header = new DataView(encoded);
+  const magic = header.getUint32(0, true), version = header.getUint32(4, true);
+  const frame = unpackFramedSection<{ payloadBytes: number; owners: [number, number] }>(encoded, magic, version);
+  assert.ok(frame);
+  const [offset, length] = frame.table.owners;
+  const directory = new Uint32Array(encoded, frame.payloadStart + offset, length / 4);
+  for (const ordinal of [0, 2]) {
+    directory[3] = ordinal;
+    const packer = new PayloadPacker();
+    packer.place(new Uint8Array(encoded, frame.payloadStart));
+    const ownersChecksum = checksumPayload(encoded, directory.byteOffset, length);
+    const bytes = packFramedSection(magic, version, { ...frame.table, ownersChecksum }, packer);
+    const file = { size: bytes.byteLength, slice: (a: number, b: number) => ({ arrayBuffer: async () => bytes.slice(a, b) }) };
+    await assert.rejects(cpu.decodeOpfsOwner(file, 2, 10), /Cannot verify/);
+    await assert.rejects(cpu.decodeOpfsCpuGeometry(bytes, 2), /mesh order/);
+  }
+});
+
+test('#14770 spatial chunk order cannot rename a picked IFC piece, item, triangle or barycentrics', async () => {
+  const { prepare, renderer, store } = await fixture();
+  // The third piece shares a cell with the first, so storage emits A,C,B.
+  const pieces: MeshData[] = [
+    { ...wall, origin: [64, 0, 0], geometryItemId: 19 }, wall,
+    { ...wall, origin: [65, 0, 0], geometryItemId: 21 },
+  ];
+  // The tagged neighbour moves from input slot 2 to emitted slot 3.
+  const other: MeshData = { ...wall, expressId: 11, origin: [128, 0, 0], entityIds: new Uint32Array([11, 11, 11]) };
+  const input = [pieces[0], pieces[1], other, pieces[2]];
+  const first = await targetLandmark(await prepare(input), renderer, 50, 50);
+  assert.match(first!.feature, /:piece:1:item:20:triangle:0:bary:0.5,0.25,0.25$/);
+  const bytes = await cpu.encodeOpfsCpuGeometry(input, coordinateInfo);
+  const ranges: number[] = [];
+  const file = { size: bytes.byteLength, slice(start: number, end: number) {
+    ranges.push(end - start);
+    return { arrayBuffer: async () => bytes.slice(start, end) };
+  } };
+  const reads: number[] = [];
+  const session = await prepare([], async id => {
+    reads.push(id);
+    return cpu.decodeOpfsOwner(file, 4, id);
+  });
+  assert.deepEqual(await targetLandmark(session, renderer, 50, 50), first);
+  assert.deepEqual(reads, [10]);
+  assert.ok(ranges.reduce((total, size) => total + size, 0) < file.size, 'unrelated chunk stays on disk');
+  assert.deepEqual(useViewerStore.getState().models.get('target')!.geometryResult!.meshes, []);
+  // Remeshing #11 first hydrates the entire model. A new scan on the
+  // untouched wall must still name B, even after the backing is cleared.
+  setOpfsAnalysisBacking(store, {
+    flatEvidence: [{ expressId: 10 }, { expressId: 11 }],
+    readMeshes: () => cpu.decodeOpfsCpuGeometry(bytes, input.length),
+  });
+  assert.throws(session.validate, /changed/);
+  assert.equal(await hydrateStoredModelMeshes('target'), true);
+  assert.equal(getOpfsAnalysisBacking(store), undefined);
+  const hydrated = useViewerStore.getState().models.get('target')!.geometryResult!.meshes;
+  assert.deepEqual(hydrated.map(m => m.expressId), input.map(m => m.expressId));
+  assert.deepEqual(hydrated.map(m => m.entityIds), input.map(m => m.entityIds));
+  const next = await prepareScanSession('source', 0, 'target', new AbortController().signal);
+  assert.deepEqual(await targetLandmark(next, renderer, 50, 50), first);
+});
+
+test('#14770 a stale read cannot add a scan landmark', async () => {
+  const { prepare, renderer, move } = await fixture();
+  const session = await prepare([], async () => { move(); return [wall]; });
+  await assert.rejects(targetLandmark(session, renderer, 50, 50), /changed/);
+});
+
+for (const limit of ['vertices', 'triangles']) {
+  test(`#14770 stored ${limit} count once per piece and accumulate across owners`, async () => {
+    const { prepare, renderer, select } = await fixture();
+    const session = await prepare([], async expressId => {
+      const positions = new Float32Array((limit === 'vertices' ? 100_001 : 3) * 3);
+      positions.set(wall.positions);
+      const indices = new Uint32Array((limit === 'triangles' ? 100_001 : 1) * 3);
+      indices.set(wall.indices);
+      return [{ ...wall, expressId, positions, indices }];
+    });
+    const first = await targetLandmark(session, renderer, 50, 50);
+    assert.ok(first);
+    assert.deepEqual(await targetLandmark(session, renderer, 50, 50), first);
+    select(11);
+    await assert.rejects(targetLandmark(session, renderer, 50, 50), /totalling at most/);
+  });
+}

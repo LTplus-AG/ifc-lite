@@ -5,6 +5,9 @@ import { refuseCaptureHeldPick } from '@/lib/viewport-capture';
 import { Raycaster, type Renderer, type Intersection } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { resolveEntityRef, resolveGlobalId, useViewerStore } from '@/store';
+import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
+import { getOpfsAnalysisBacking, hasOpfsSharedFlatOwner } from '@/services/opfs-cache/opfs-analysis-backing';
+import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { placedMesh } from '@/lib/model-placement/placed-geometry';
 import { placementFor } from '@/lib/model-placement/state';
 import { placementFrameCoordinateInfo } from '@/lib/model-placement/persistence';
@@ -48,29 +51,55 @@ export function sourceLandmark(
 
 /** Resolve the visible owner, then query its retained raw pieces in stable order.
  * A BVH-filtered renderer meshIndex is not an original source-piece identity. */
-export function targetLandmark(
+export async function targetLandmark(
   session: ScanSession,
   renderer: Renderer,
   x: number,
   y: number,
-): { point: ScanPoint; feature: string } | null {
+): Promise<{ point: ScanPoint; feature: string } | null> {
   if (refuseCaptureHeldPick(renderer)) return null;
   session.validate();
   if (renderer.hasActiveClipping())
     throw new Error('Turn off section, terrain and box clipping before picking scan alignment landmarks.');
   const state = useViewerStore.getState();
-  const visible = renderer.raycastScene(x, y, { hiddenIds: state.hiddenEntities, isolatedIds: state.isolatedEntities });
-  if (!visible) throw new Error('Pick a visible IFC surface.');
-  const ref = resolveEntityRef(visible.intersection.expressId);
+  const target = state.models.get(session.targetModelId)!;
+  const store = target.ifcDataStore!;
+  const backing = getOpfsAnalysisBacking(store);
+  const options = { hiddenIds: state.hiddenEntities, isolatedIds: state.isolatedEntities };
+  const revision = renderer.getPickGeometryRevision();
+  const view = renderer.readbackRaycastViewKey();
+  const check = () => {
+    session.validate();
+    const now = useViewerStore.getState();
+    if (refuseCaptureHeldPick(renderer) || renderer.hasActiveClipping() || renderer.getPickGeometryRevision() !== revision ||
+        renderer.readbackRaycastViewKey() !== view || now.hiddenEntities !== options.hiddenIds ||
+        now.isolatedEntities !== options.isolatedIds || now.models.get(target.id)?.visible !== target.visible)
+      throw new Error('The picked surface changed. Pick again.');
+  };
+  // CPU scene raycasting can see through a GPU-only wall to another owner.
+  // Use the visible GPU owner on reopen, never a filtered BVH mesh ordinal.
+  const gpu = backing ? await renderer.pick(x, y, options) : null;
+  check();
+  const visible = backing ? undefined : renderer.raycastScene(x, y, options)?.intersection;
+  const id = backing ? gpu?.expressId : visible?.expressId;
+  if (id === undefined) throw new Error('Pick a visible IFC surface.');
+  const ref = resolveEntityRef(id);
   if (ref.modelId !== session.targetModelId) throw new Error('Pick a surface in the chosen IFC model.');
-  const target = state.models.get(ref.modelId)!;
-  const raw = target.geometryResult?.meshes.filter((mesh) => mesh.expressId === visible.intersection.expressId) ?? [];
-  if (
-    !raw.length ||
-    raw.some((mesh) => mesh.entityIds || (mesh.geometryClass ?? 0) === 2) ||
-    raw.reduce((n, mesh) => n + mesh.indices.length / 3, 0) > 200_000
-  )
-    throw new Error('Choose an IFC object with at most 200,000 retained concrete triangles.');
+  let raw = target.geometryResult?.meshes.filter(mesh => mesh.expressId === id) ?? [];
+  const stored = !raw.length && !!backing;
+  if (stored) {
+    if (!backing?.readOwner || storedShapesDisplaced(state, target) || hasOpfsSharedFlatOwner(store, ref.expressId) ||
+        state.getMutationView(target.id)?.isDeleted(ref.expressId)) throw new Error('The picked surface changed. Pick again.');
+    raw = await backing.readOwner(ref.expressId);
+    check();
+    if (raw.some(mesh => mesh.expressId !== ref.expressId) || target.geometryResult?.meshes.some(mesh => mesh.expressId === id))
+      throw new Error('The picked surface changed. Pick again.');
+  }
+  if (!raw.length || raw.some(mesh => mesh.entityIds || mesh.geometryClass === 2) ||
+      raw.reduce((n, mesh) => n + meshTriangleCount(mesh), 0) > 200_000 ||
+      raw.reduce((n, mesh) => n + meshVertexCount(mesh), 0) > 200_000)
+    throw new Error('Choose an IFC object with at most 200,000 concrete triangles and vertices.');
+  if (stored) raw = raw.map(mesh => ({ ...mesh, expressId: id }));
   const canvas = renderer.getCanvas(),
     rect = canvas.getBoundingClientRect();
   const ray = renderer
@@ -78,16 +107,27 @@ export function targetLandmark(
     .unprojectToRay((x * canvas.width) / rect.width, (y * canvas.height) / rect.height, canvas.width, canvas.height);
   const meshes = raw.map((mesh) => placedMesh(mesh, placementFor(state.modelPlacement, ref.modelId).translation));
   const hit = new Raycaster().raycast(ray, meshes);
-  if (
-    !hit ||
-    Math.hypot(
-      hit.point.x - visible.intersection.point.x,
-      hit.point.y - visible.intersection.point.y,
-      hit.point.z - visible.intersection.point.z,
-    ) > 1e-4
-  )
+  // The GPU samples a texel centre. Verify depth on that ray, but keep
+  // barycentrics on the original CSS ray just like a resident pick.
+  const witness = gpu?.worldXYZ ?? visible?.point;
+  let sample = hit;
+  if (gpu) {
+    // PickingManager.pickViewport uses DPR 1 and a uniform 8192 cap,
+    // independently of the display buffer's device or adaptive scale.
+    const scale = Math.min(1, 8192 / rect.width, 8192 / rect.height);
+    const width = Math.max(1, Math.round(rect.width * scale));
+    const height = Math.max(1, Math.round(rect.height * scale));
+    const texel = (css: number, extent: number, pixels: number) =>
+      Math.min(pixels - 1, Math.max(0, Math.floor(css * (pixels / extent)))) + 0.5;
+    sample = new Raycaster().raycast(renderer.getCamera().unprojectToRay(
+      texel(x, rect.width, width), texel(y, rect.height, height), width, height,
+    ), meshes);
+  }
+  if (!hit || !sample || !witness || sample.meshIndex !== hit.meshIndex ||
+      (gpu?.geometryItemId !== undefined && raw[hit.meshIndex].geometryItemId !== gpu.geometryItemId) ||
+      !(Math.hypot(sample.point.x - witness.x, sample.point.y - witness.y, sample.point.z - witness.z) <= 1e-4))
     throw new Error('The picked surface changed. Pick again.');
-  const guid = scanTargetGlobalId(visible.intersection.expressId);
+  const guid = scanTargetGlobalId(id);
   const offset = totalYupOffset(placementFrameCoordinateInfo(state));
   const point = fromRenderTranslation({
     x: hit.point.x + offset.x,
@@ -96,7 +136,7 @@ export function targetLandmark(
   });
   const mesh = raw[hit.meshIndex];
   const weights = hit.barycentricCoord;
-  session.retainTargetMesh(mesh);
+  session.retainTargetMesh(mesh, stored ? hit.meshIndex : undefined);
   session.validate();
   return {
     point: [...point],

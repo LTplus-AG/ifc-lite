@@ -17,6 +17,8 @@ export interface OpfsAnalysisBacking {
   flatEvidence: AnalysisEvidence['flat'];
   /** Secondary owners carried in colour-merged flat meshes' `entityIds`; absent on older/incomplete caches. */
   sharedFlatOwners?: Iterable<number>;
+  /** Original piece order for one local owner, without full CPU hydration. */
+  readOwner?(localId: number): Promise<MeshData[]>;
   readMeshes(options?: StoredReadOptions): Promise<MeshData[]>;
   /** The frame the stored meshes are in. */
   coordinateInfo?: CoordinateInfo;

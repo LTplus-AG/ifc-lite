@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { storedShapesDisplaced } from '@/lib/geometry-backing/stored-shapes-frame';
 import { StoreEditor } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
@@ -22,7 +24,7 @@ export interface ScanSession {
   sourceFrame: ScanFrame; targetFrame: ScanFrame;
   bytes: Uint8Array; schema: 'IFC4' | 'IFC4X3'; revision: string; nextExpressId: number;
   appearanceSource: ReturnType<typeof captureAppearanceSource>;
-  retainTargetMesh(mesh: MeshData): void;
+  retainTargetMesh(mesh: MeshData, storedOrdinal?: number): void;
   afterAppearance(): (next: ScanSession) => void;
   validate(): void;
 }
@@ -44,13 +46,33 @@ export async function prepareScanSession(sourceModelId: string, selector: ScanSo
   new StoreEditor(target.ifcDataStore, view);
   const guard = captureAppearanceSource(view), revision = appearanceRevision(targetModelId), nextExpressId = view.peekNextExpressId();
   const schema = target.schemaVersion.startsWith('IFC4X3') ? 'IFC4X3' : 'IFC4';
-  const targetMeshes = new Map<MeshData, { positions: Float32Array; indices: Uint32Array; origin?: MeshData['origin'] }>();
+  const targetMeshes = new Map<MeshData, { owner: number; item?: number; ordinal: number; positions: Float32Array; indices: Uint32Array; origin?: MeshData['origin'] }>();
+  const backing = getOpfsAnalysisBacking(target.ifcDataStore);
+  const shapeRevision = view.getShapeRevision();
+  // Decoded objects have fresh JS identities on every read. Keep only the
+  // picked triangle mesh, never its compact page, neighbours or source pool.
+  const stored = new Map<string, { mesh: MeshData; ordinal: number; guid: string }>();
   let retainedVertices = 0, retainedTriangles = 0;
-  const retainTargetMesh = (piece: MeshData) => {
+  const retainTargetMesh = (piece: MeshData, storedOrdinal?: number) => {
     if (targetMeshes.has(piece)) return;
-    if (!target.geometryResult?.meshes.includes(piece)) throw new Error('The IFC surface is no longer part of the chosen model.');
+    const key = `${piece.expressId}:${storedOrdinal}`;
+    if (storedOrdinal !== undefined) {
+      if (!backing || target.geometryResult?.meshes.some(m => m.expressId === piece.expressId)) throw new Error('A paired IFC surface changed. Restart alignment.');
+      const prior = stored.get(key);
+      if (prior) {
+        if (!sameLandmarkGeometry(prior.mesh, piece)) throw new Error('A paired IFC surface changed. Restart alignment.');
+        return;
+      }
+    } else if (!target.geometryResult?.meshes.includes(piece)) throw new Error('The IFC surface is no longer part of the chosen model.');
     if (retainedVertices + piece.positions.length / 3 > 200_000 || retainedTriangles + piece.indices.length / 3 > 200_000) throw new Error('Landmarks span too much target geometry. Use IFC objects totalling at most 200,000 triangles and vertices.');
-    targetMeshes.set(piece, { positions: piece.positions.slice(), indices: piece.indices.slice(), origin: piece.origin?.slice() as MeshData['origin'] });
+    if (storedOrdinal !== undefined) {
+      stored.set(key, { ordinal: storedOrdinal, guid: scanTargetGlobalId(piece.expressId), mesh: {
+        expressId: piece.expressId, geometryItemId: piece.geometryItemId, origin: piece.origin?.slice() as MeshData['origin'],
+        positions: piece.positions.slice(), indices: piece.indices.slice(), normals: new Float32Array(), color: [1, 1, 1, 1],
+      } });
+    } else targetMeshes.set(piece, {
+      owner: piece.expressId, item: piece.geometryItemId, ordinal: target.geometryResult!.meshes.indexOf(piece),
+      positions: piece.positions.slice(), indices: piece.indices.slice(), origin: piece.origin?.slice() as MeshData['origin'] });
     retainedVertices += piece.positions.length / 3; retainedTriangles += piece.indices.length / 3;
   };
   const validate = () => {
@@ -60,12 +82,20 @@ export async function prepareScanSession(sourceModelId: string, selector: ScanSo
     const currentSource = now.models.get(sourceModelId), currentTarget = now.models.get(targetModelId);
     if (currentSource?.sourceFile !== model.sourceFile || currentSource?.geometryResult !== model.geometryResult
       || currentTarget?.ifcDataStore !== target.ifcDataStore || currentTarget?.geometryResult !== target.geometryResult
+      || getOpfsAnalysisBacking(target.ifcDataStore!) !== backing || view.getShapeRevision() !== shapeRevision
+      || appearanceRevision(targetModelId) !== revision
       || now.mutationVersion !== initial.mutationVersion || now.modelPlacement !== placement || placementFrameKey(now) !== frame
       || now.collabRoomId || now.modelPlacement.preview) throw new Error('The scan, IFC model or coordinate frame changed. Restart alignment.');
+    if (stored.size && storedShapesDisplaced(now, currentTarget)) throw new Error('A paired IFC surface changed. Restart alignment.');
+    for (const { mesh, guid } of stored.values()) {
+      if (scanTargetGlobalId(mesh.expressId) !== guid || currentTarget.geometryResult?.meshes.some(m => m.expressId === mesh.expressId))
+        throw new Error('A paired IFC surface changed. Restart alignment.');
+    }
     snapshot.validate(currentSource);
     guard.validate(now.mutationViews.get(targetModelId));
     for (const [piece, snapshot] of targetMeshes) {
-      if (!target.geometryResult?.meshes.includes(piece) || !equal(piece.positions, snapshot.positions) || !equal(piece.indices, snapshot.indices)
+      if (target.geometryResult?.meshes[snapshot.ordinal] !== piece || piece.expressId !== snapshot.owner ||
+        piece.geometryItemId !== snapshot.item || !equal(piece.positions, snapshot.positions) || !equal(piece.indices, snapshot.indices)
         || (snapshot.origin ? !piece.origin || !equal(piece.origin, snapshot.origin) : piece.origin !== undefined)) throw new Error('A paired IFC surface changed. Restart alignment.');
     }
   };
@@ -85,7 +115,7 @@ export async function prepareScanSession(sourceModelId: string, selector: ScanSo
   const sourceFrameKey = snapshot.frameKey(sourceHash);
   return { sourceModelId, targetModelId, selector, source: snapshot.source, retainTargetMesh, afterAppearance() {
       validate();
-      const paired = [...targetMeshes].map(([piece, saved]) => ({ guid: scanTargetGlobalId(piece.expressId), ordinal: target.geometryResult!.meshes.indexOf(piece), mesh: { ...piece, positions: saved.positions, indices: saved.indices, origin: saved.origin } }));
+      const paired = [...targetMeshes].map(([piece, saved]) => ({ guid: scanTargetGlobalId(piece.expressId), ordinal: saved.ordinal, mesh: { ...piece, positions: saved.positions, indices: saved.indices, origin: saved.origin } }));
       const untouched = target.geometryResult!.meshes.map((piece, ordinal) => ({ piece, ordinal })).filter(({ piece }) => !targetMeshes.has(piece));
       return next => {
         const now = useViewerStore.getState();
@@ -95,6 +125,12 @@ export async function prepareScanSession(sourceModelId: string, selector: ScanSo
           || now.models.get(targetModelId)?.ifcDataStore !== target.ifcDataStore) throw new Error('Geometry or coordinate frames changed. Restart alignment.');
         const current = now.models.get(targetModelId)?.geometryResult?.meshes ?? [];
         if (untouched.some(({ piece, ordinal }) => current[ordinal] !== piece) || current.length !== target.geometryResult!.meshes.length) throw new Error('Unrelated IFC geometry changed. Restart alignment.');
+        if (stored.size && (getOpfsAnalysisBacking(target.ifcDataStore!) !== backing || view.getShapeRevision() !== shapeRevision))
+          throw new Error('A paired IFC surface changed. Restart alignment.');
+        for (const { mesh, ordinal, guid } of stored.values()) {
+          if (scanTargetGlobalId(mesh.expressId) !== guid) throw new Error('A paired IFC surface changed. Restart alignment.');
+          next.retainTargetMesh(mesh, ordinal);
+        }
         for (const previous of paired) {
           const match = current[previous.ordinal];
           if (!match || scanTargetGlobalId(match.expressId) !== previous.guid || !sameLandmarkGeometry(previous.mesh, match)) throw new Error('A paired IFC surface changed. Restart alignment.');

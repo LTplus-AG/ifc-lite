@@ -83,7 +83,10 @@ pub(crate) fn hash_ids(text: &str) -> Vec<u32> {
 /// not hide it. Only a record with a malformed argument has none.
 fn quoted_third(text: &str, keyword: &str) -> Option<String> {
     if let Some((ty, slots)) = super::lines::read_slots(text) {
-        let name = slots.get(2).filter(|_| ty == keyword).and_then(|slot| step_string(slot))?;
+        let name = slots
+            .get(ifc_lite_core::slot::IfcRoot::NAME.index())
+            .filter(|_| ty == keyword)
+            .and_then(|slot| step_string(slot))?;
         return decode_step_literal(name.as_bytes()).map(|name| name.into_owned());
     }
     let upper = text.to_ascii_uppercase();

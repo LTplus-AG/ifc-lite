@@ -5,6 +5,7 @@
 /** Placements of a shared room, taken into the picture and into the edits of the model it was shared from. */
 
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
+import { RelationshipType } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths';
 import { hasOwnFile, placementIntoFile } from '@/lib/collab/placement-into-file';
@@ -18,6 +19,8 @@ import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-atte
 import { displayedMove } from '@/lib/model-placement/displayed-move';
 import { moveElementMeshes, standsAt } from '@/lib/model-placement/move-element';
 import { moveInModelAxes } from '@/lib/model-placement/parent-axes';
+import { expandAffectedSet } from '@/lib/remesh/affected-set';
+import { requestRemesh, type EditCause } from '@/lib/remesh/remesh-service';
 import { resolve as translate } from '@/i18n/registry';
 import { getEntityCenter } from '@/utils/viewportUtils';
 import type { ViewerState } from '../index.js';
@@ -95,7 +98,8 @@ export function reconcilePlacement(
 
   // A meshless carrier never records a displayed yaw. Clearing its refused
   // turn can still release a translation even when the display delta is zero.
-  const fileMove = own ? reconcileFile(attempt, get, set, modelId, store, entityId, globalId, baseline, placement, doc, path) : null;
+  const fileResult = own ? reconcileFile(attempt, get, set, modelId, store, entityId, globalId, baseline, placement, doc, path) : null;
+  const fileMove = fileResult?.move ?? null;
   const last = previous && guestCarries.get(previous);
   const translated: Vec3 = last?.translated ?? previous ?? [0, 0, 0];
   // Compare against the last accepted file yaw, including subthreshold edits.
@@ -162,6 +166,42 @@ export function reconcilePlacement(
       appliedYaw.set(appliedKey, targetYaw);
     }
   }
+
+  // Re-mesh hosted fillings, assembly parts, and storey elements after queuing
+  // the immediate move/turn above so `movesInFile` drops it when fresh meshes
+  // land and peers receive updated 3D geometry and `meta.placementPoint` (#14913).
+  // Always pass `entityId` as explicit `primaryId` so `requestRemesh` refuses
+  // whole when a colour-merged host has unmerged fillings, even when extra
+  // storey/assembly dependents (`IfcRelAggregates` / `byStorey`) are included.
+  if (fileResult) {
+    const view = get().mutationViews.get(modelId) ?? null;
+    const hosted = expandAffectedSet(store, view, [entityId], 'hostsChanged');
+    const extra = structuralDependents(store, view, entityId, hosted);
+    if (extra.length > 0) {
+      void requestRemesh(get, modelId, [entityId, ...extra], fileResult.remeshCause, undefined, entityId);
+    } else if (hosted.size > 1) {
+      void requestRemesh(get, modelId, [entityId], fileResult.remeshCause, undefined, entityId);
+    }
+  }
+}
+
+function structuralDependents(
+  store: IfcDataStore,
+  view: ViewerState['mutationViews'] extends Map<string, infer V> ? V | null : never,
+  entityId: number,
+  hosted: ReadonlySet<number>,
+): number[] {
+  const tombstones = view?.getTombstones();
+  const seen = new Set<number>(hosted);
+  const extra: number[] = [];
+  const add = (id: number) => {
+    if (id === entityId || seen.has(id) || tombstones?.has(id)) return;
+    seen.add(id);
+    extra.push(id);
+  };
+  for (const id of store.spatialHierarchy?.byStorey.get(entityId) ?? []) add(id);
+  for (const id of store.relationships?.getRelated(entityId, RelationshipType.Aggregates, 'forward') ?? []) add(id);
+  return extra;
 }
 
 /** What an element is turned about here once the room's move `target` is drawn: where its own placement stands then, as in the file. */
@@ -198,7 +238,7 @@ function reconcileFile(
   attempt: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
   modelId: string, store: IfcDataStore, entityId: number, globalId: number, baseline: LocalPlacement, placement: LocalPlacement,
   doc: CollabSession['doc'], path: string,
-): Vec3 | null {
+): { move: Vec3; remeshCause: EditCause } | null {
   const { file } = attempt.placementsFor(store), { placementLeftOut } = attempt;
   const has = file.get(entityId);
   const change = placementChange(baseline, placement, has?.reference ?? has?.move, has?.yaw);
@@ -220,7 +260,7 @@ function reconcileFile(
     set({ collabGeometryNotice: translate('notices.collab.placementNotInFile', { name: names.slice(-5).join(', ') + (names.length > 5 ? ', …' : '') }) });
   }
   rememberCarry(doc, path, rendererDeltaForPlacement(baseline, placement), yawOf(placement) - yawOf(baseline), file.get(entityId));
-  return written ? step : null;
+  return written && change && step ? { move: step, remeshCause: change.yaw !== 0 ? 'turned' : 'hostsChanged' } : null;
 }
 
 /** The person who shares follows the room only once it is filled. Take what others moved until then. */

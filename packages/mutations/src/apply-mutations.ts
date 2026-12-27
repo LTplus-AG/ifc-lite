@@ -17,7 +17,7 @@ import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
 import { historyRow } from './indexed-mutation-history.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
-import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
+import { lastPropertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
 import { quantityKey, type IfcAttributeValue, type PropertyMutation, type PropertyValue, type PropertyPath, type Mutation, type NewEntity } from './types.js';
 
@@ -334,7 +334,7 @@ export function applyMutationsBatch(
           const { entityId, psetName, newValue } = mutation;
           const recorded = target.restoreSetOverlay ? recordedSetOverlay(mutation, 'property') : null;
           replaySetOverlay(target, mutation, recorded,
-            () => target.createPropertySet(entityId, psetName, propertyRows(newValue, psetName), recorded?.after.created === null));
+            () => target.createPropertySet(entityId, psetName, lastPropertyRows(newValue, psetName), recorded?.after.created === null));
         }
         break;
 

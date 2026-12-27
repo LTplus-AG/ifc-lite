@@ -176,9 +176,17 @@ export function writePropertyOverlay(
     ensureEntityPsets(ctx, entityId).set(psetName, { name: psetName, globalId: `new_${generateMutationId()}`, properties: [newProp] });
   } else if (psetExistsInNew) {
     const pset = ctx.newPsets.get(entityId)!.get(psetName)!;
-    const existingPropIndex = pset.properties.findIndex(p => p.name === propName);
-    if (existingPropIndex >= 0) pset.properties[existingPropIndex] = newProp;
-    else pset.properties.push(newProp);
+    let lastIndex = -1;
+    for (let i = pset.properties.length - 1; i >= 0; i--) {
+      if (pset.properties[i].name === propName) { lastIndex = i; break; }
+    }
+    if (lastIndex >= 0) {
+      pset.properties = pset.properties.reduce<Property[]>((acc, p, i) => {
+        if (p.name !== propName) acc.push(p);
+        else if (i === lastIndex) acc.push(newProp);
+        return acc;
+      }, []);
+    } else pset.properties.push(newProp);
   }
 
   ctx.setPropertyMutation(entityId, key, {
@@ -286,6 +294,11 @@ export function createPropertySetOverlay(
   rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']> }, besidePredefined = false,
 ): Mutation {
   if (besidePredefined) ctx.refuseParameterValues(entityId, psetName, 'replace'); else ctx.refusePredefinedSet(entityId, psetName, 'replace');
+  const seenNames = new Set<string>();
+  for (const prop of properties) {
+    if (seenNames.has(prop.name)) throw new Error(`Duplicate property names in "${psetName}" on #${entityId}`);
+    seenNames.add(prop.name);
+  }
   const preserved = properties.map(prop => {
     const prior = rename?.maskBase ? undefined : readPropertyMutation(ctx.propertyMutations, entityId, psetName, prop.name);
     return preservedRenameRemoval(prior, rename?.origins.get(prop.name), { psetName, propName: prop.name });

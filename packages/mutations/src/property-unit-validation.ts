@@ -5,6 +5,7 @@
 import type { Property, PropertySet } from '@ifc-lite/data';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { overlayRowKey } from './overlay-row-key.js';
+import { sameOverlayValue } from './overlay-value-equality.js';
 import type { PropertyOverlayContext } from './property-overlay-ops.js';
 import { memberId } from './rename-member-visibility.js';
 import { ownRows } from './stored-set-rows.js';
@@ -67,17 +68,50 @@ export function validateOverlayRowSiUnits(row: unknown): void {
   }
 }
 
+function validateCreatedSetMembers(
+  pset: PropertySet,
+  rowFor: (name: string) => PropertyMutation | undefined,
+  checkSiUnits: boolean,
+): void {
+  const renamedSet = isRenamedSet(pset);
+  const byName = new Map<string, Property[]>();
+  for (const prop of pset.properties) {
+    if (checkSiUnits) validatePropertySiUnits(prop);
+    const list = byName.get(prop.name);
+    if (list) list.push(prop);
+    else byName.set(prop.name, [prop]);
+  }
+  for (const [name, props] of byName) {
+    const row = rowFor(name);
+    if (props.length === 1) {
+      validateCreatedPropMatchesRow(props[0], row, renamedSet);
+      continue;
+    }
+    if (renamedSet || row?.renamedFrom) {
+      throw new TypeError('Renamed property set cannot contain duplicate member names.');
+    }
+    // Previously saved non-renamed sets could retain duplicate member names where either the last
+    // creation row or a subsequent pre-fix edit at index 0 settled the overlay row.
+    for (const prop of props) {
+      if (prop.unitSiScale !== undefined || prop.unitSiOffset !== undefined || memberId(prop) !== undefined) {
+        throw new TypeError('Created property set member requires a matching SET overlay row.');
+      }
+    }
+    const matchesPlain = (prop: Property) =>
+      prop.unit === row?.unit && sameOverlayValue(prop.value ?? null, row?.value ?? null);
+    if (row?.operation === 'SET' && !matchesPlain(props[0]) && !matchesPlain(props[props.length - 1])) {
+      throw new TypeError('Created property set member units conflict with its overlay row.');
+    }
+  }
+}
+
 /** Validate SI metadata and created-member consistency on a property `SetOverlaySnapshot` before restoring it (#14989). */
 export function validatePropertySetOverlay(snapshot: SetOverlaySnapshot): void {
   if (snapshot.kind !== 'property') return;
   for (const [, row] of snapshot.entries) validateOverlayRowSiUnits(row);
   if (!snapshot.created) return;
   const rows = new Map(ownRows(snapshot));
-  const renamedSet = isRenamedSet(snapshot.created);
-  for (const prop of snapshot.created.properties) {
-    validatePropertySiUnits(prop);
-    validateCreatedPropMatchesRow(prop, rows.get(prop.name) as PropertyMutation | undefined, renamedSet);
-  }
+  validateCreatedSetMembers(snapshot.created, name => rows.get(name) as PropertyMutation | undefined, true);
 }
 
 /** Verify intra-session consistency of restored created property sets and setOverlay sides without comparing against the file
@@ -95,8 +129,7 @@ export function validateRestoredCreatedSets(
   };
   for (const [id, sets] of ctx.newPsets) {
     for (const [psetName, pset] of sets) {
-      const renamedSet = isRenamedSet(pset);
-      for (const prop of pset.properties) validateCreatedPropMatchesRow(prop, ctx.propertyMutations.get(overlayRowKey(id, psetName, prop.name)), renamedSet);
+      validateCreatedSetMembers(pset, name => ctx.propertyMutations.get(overlayRowKey(id, psetName, name)), false);
     }
   }
   checkJournal(ctx.mutationHistory);
@@ -104,8 +137,7 @@ export function validateRestoredCreatedSets(
     if (stash.newPsets) {
       const rows = new Map(stash.propertyEntries);
       for (const [psetName, pset] of stash.newPsets) {
-        const renamedSet = isRenamedSet(pset);
-        for (const prop of pset.properties) validateCreatedPropMatchesRow(prop, rows.get(overlayRowKey(id, psetName, prop.name)), renamedSet);
+        validateCreatedSetMembers(pset, name => rows.get(overlayRowKey(id, psetName, name)), false);
       }
     }
     checkJournal(stash.historyEntries);

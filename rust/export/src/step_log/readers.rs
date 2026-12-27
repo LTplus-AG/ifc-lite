@@ -17,6 +17,7 @@ use std::borrow::Cow;
 use ifc_lite_core::parser::is_step_space;
 use ifc_lite_core::step_encoding::{decode_step_literal, step_string_literal_end};
 
+use crate::schema_structural_values::step_string;
 use crate::step_record_frame::{record_frame, record_head};
 use crate::step_slot::without_comments;
 
@@ -77,7 +78,14 @@ pub(crate) fn hash_ids(text: &str) -> Vec<u32> {
 /// of `keyword` that completes. Decoded, because the edit overlay names a set by
 /// its decoded text and a raw read never equals that for a name holding a quote,
 /// a backslash or a non-ASCII letter (#11462).
+///
+/// Read from the record's slots, so blanks and comments around the literal do
+/// not hide it. Only a record with a malformed argument has none.
 fn quoted_third(text: &str, keyword: &str) -> Option<String> {
+    if let Some((ty, slots)) = super::lines::read_slots(text) {
+        let name = slots.get(2).filter(|_| ty == keyword).and_then(|slot| step_string(slot))?;
+        return decode_step_literal(name.as_bytes()).map(|name| name.into_owned());
+    }
     let upper = text.to_ascii_uppercase();
     let b = text.as_bytes();
     let mut from = 0;
@@ -151,10 +159,10 @@ pub(crate) fn property_ids_in_set(line: &str) -> Vec<u32> {
     Vec::new()
 }
 
-/// `getRelatedEntities`: `/\(([^()]+)\)\s*,\s*#(\d+)\s*$/` over the record's
+/// `getRelatedEntities`: `/\(([#\d,\s]+)\)\s*,\s*#(\d+)\s*$/` over the record's
 /// argument list (its frame, #7682). The list
 /// may not open inside the match, or a set OwnerHistory is read as a related
-/// object (#5794).
+/// object (#5794). Plain references only: a `#3` in a comment names nothing (#14635).
 pub(crate) fn related_entities(line: &str) -> Vec<u32> {
     let line = uncommented(line);
     let line = line.as_ref();
@@ -163,7 +171,7 @@ pub(crate) fn related_entities(line: &str) -> Vec<u32> {
     let b = line.as_bytes();
     for (i, _) in line[..frame_close].match_indices('(') {
         let Some(close) = line[i + 1..].find(')').map(|p| i + 1 + p) else { continue };
-        if close == i + 1 || line[i + 1..close].contains('(') {
+        if close == i + 1 || !b[i + 1..close].iter().all(|&c| matches!(c, b'#' | b',' | b'0'..=b'9') || is_step_space(c)) {
             continue;
         }
         let mut j = ws(b, close + 1);

@@ -26,7 +26,6 @@
  */
 
 import { createContext, useContext, type HTMLAttributes, type ReactNode } from 'react';
-import { useAssistantAction } from '../assistant/AssistantAction';
 import { Eraser } from 'lucide-react';
 import { PanelHeader, type PanelHeaderActionSlot } from '@/components/ui/panel-header';
 import { cn } from '@/lib/utils';
@@ -47,6 +46,8 @@ interface AnalysisPanelProps {
   badge?: ReactNode;
   /** Panel-specific header actions (load, import, settings, help…), most important first. */
   actions?: readonly PanelHeaderActionSlot[];
+  /** Supplied by the host so the shared frame need not import the assistant adapters. */
+  assistant: PanelHeaderActionSlot;
   /** What those actions open (dialogs, hidden file inputs), mounted outside the header. */
   dialogs?: ReactNode;
   /** Re-run / Cancel for a finished analysis; absent for a panel that runs nothing. */
@@ -73,13 +74,12 @@ interface AnalysisPanelProps {
 }
 
 export function AnalysisPanel({
-  icon, title, badge, actions = [], dialogs, run, onClearResults, onClose, embedded = false, headerHidden = false, chromeInBody = false,
+  icon, title, badge, actions = [], assistant, dialogs, run, onClearResults, onClose, embedded = false, headerHidden = false, chromeInBody = false,
   error = null, onDismissError, progress = null, staleFor = null, className, children,
 }: AnalysisPanelProps) {
   const { t } = useTranslation();
   const hasResult = run?.hasResult ?? false;
   const stale = useAnalysisStaleness(analysisStampOf(staleFor));
-  const assistant = useAssistantAction();
   const chrome = (
     <>
       {!headerHidden && (

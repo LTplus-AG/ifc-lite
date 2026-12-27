@@ -272,6 +272,17 @@ See [privacy](./privacy.md) for what gets shared and stored.
 
 ## Storeys
 
+With multiple models loaded, **Building Storeys** groups floors by relative
+elevation rounded to the nearest half metre. The height beside a row can
+include a geographic offset. Two floors can therefore show the same height
+and name yet occupy separate rows.
+
+To isolate floors manually, expand each building in **Models**. Choose
+**Solo storey** on the first floor, then **Add to Solo** on another floor.
+**Remove from Solo** drops one floor and **Stacked** clears the floor filter.
+You can also Ctrl-click (⌘-click on Mac) multiple floors and choose
+**Solo selected storeys** on a selected row before entering Solo.
+
 In the Model workspace, the storey chip and the plan's storey picker list the
 storeys of the model you are drawing in. Each list ends with **Add storey
 above** and **Manage storeys…**. **Add storey above** adds a storey above the

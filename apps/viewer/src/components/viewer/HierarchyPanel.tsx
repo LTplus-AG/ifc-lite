@@ -124,6 +124,7 @@ export function HierarchyPanel() {
     groupingError,
     retryGrouping,
     filteredNodes: rawFilteredNodes,
+    unifiedStoreys,
     storeysNodes: rawStoreysNodes,
     modelsNodes: rawModelsNodes,
     toggleExpand,
@@ -196,6 +197,7 @@ export function HierarchyPanel() {
   } = useHierarchyActions({
     models,
     planModels,
+    unifiedStoreys,
     groupingMode,
     selectionRows,
     getNodeElements,

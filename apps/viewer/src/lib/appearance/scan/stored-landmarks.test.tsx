@@ -4,6 +4,13 @@
 import '@/test/setup-dom.js';
 import { afterEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createBimContext } from '@ifc-lite/sdk';
+import { LocalBackend } from '@/sdk/local-backend';
+import { setGlobalRendererRef, clearGlobalRefs } from '@/hooks/useBCF';
+import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
+import { dispatchMainViewerTool } from '@/lib/agent-tools/main-viewer-dispatch';
+import { nativeScanStates, type NativeScanState } from '@/lib/agent-tools/operations/appearance-native-scan-context';
+import { AppearancePreviewSession } from '../preview';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { Renderer } from '@ifc-lite/renderer';
@@ -210,6 +217,43 @@ test('#14770 cancelling a pending stored pick leaves the whole retention budget 
   const over = await targetLandmark(session, renderer, 50, 50);
   assert.ok(over);
   assert.throws(() => appendNativeScanPair(pairs, pending(2), over), /totalling at most/);
+});
+
+test('#14770 a failed tool preview cancellation leaves room for a different stored owner', async t => {
+  const { prepare, renderer, select } = await fixture();
+  const session = await prepare([], async expressId => {
+    const positions = new Float32Array(100_001 * 3);
+    positions.set(wall.positions);
+    return [{ ...wall, expressId, positions }];
+  });
+  setGlobalRendererRef({ current: renderer });
+  t.after(() => clearGlobalRefs());
+  const host = createMainViewerToolHost(useViewerStore, createBimContext({ backend: new LocalBackend(useViewerStore) }));
+  mock.method(renderer, 'getAppearancePreview', () => ({}));
+  const preview = new AppearancePreviewSession(renderer);
+  const cancel = mock.method(renderer, 'requestRender', () => { throw new Error('renderer cancellation failed'); });
+  const state: NativeScanState = {
+    session, pairs: [], pending: pending(0), version: 0,
+    transfer: {
+      renderer, owner: { kind: 'draft', id: 'failed-preview' }, stage: { groups: [], preview },
+      get output(): never { throw new Error('Discarding a preview must not read its output'); },
+    },
+  };
+  nativeScanStates({ host }).set('scan', state);
+  const pick = () => dispatchMainViewerTool(host, 'viewer_operation_execute', {
+    model_id: 'target', operation_id: 'appearance.scan.targetLandmark',
+    input: { token: 'scan', version: 0, viewport_x: 50, viewport_y: 50 },
+  }, { canEdit: () => true, signal: new AbortController().signal });
+  const refused = await pick();
+  assert.equal(refused.isError, true, refused.text);
+  assert.equal(cancel.mock.callCount(), 1, refused.text);
+  assert.equal(state.pairs.length, 0);
+  assert.equal(state.version, 0);
+  select(11);
+  const accepted = await pick();
+  assert.equal(accepted.isError, false, accepted.text);
+  assert.equal(state.pairs.length, 1);
+  assert.equal(state.version, 1);
 });
 
 test('#14770 duplicate, full and stale pairs never retain a staged mesh', async () => {

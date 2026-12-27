@@ -191,8 +191,7 @@ export const appearanceScanOperations = [
       if (!target) throw unavailable('Native target picking is currently unavailable.');
       return c.commit(() => {
         nativeScanState(c, i.token, i.version);
-        const pairs = appendNativeScanPair(state.pairs, pending, target);
-        releaseNativeScanTransfer(state);
+        const pairs = appendNativeScanPair(state.pairs, pending, target, () => releaseNativeScanTransfer(state));
         state.pairs = pairs;
         state.pending = undefined;
         state.result = undefined;

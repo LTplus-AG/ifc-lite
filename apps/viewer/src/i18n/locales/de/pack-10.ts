@@ -101,6 +101,8 @@ export const pack10De = {
   "commandPalette.availability.workspace": "Zuerst den Modell-Arbeitsbereich öffnen",
   "commandPalette.availability.storeyBoundary": "Kein weiteres Geschoss in dieser Richtung",
   "commandPalette.availability.copyTarget": "Bauteile mit kopierbarer Platzierung wählen; gehostete Bauteile benötigen ihren Wirt",
+  "commandPalette.availability.copyUnreadableLengthUnit": "Die Längeneinheit dieses Modells kann nicht gelesen werden, daher können keine Bauteile kopiert werden.",
+  "commandPalette.availability.copyUnknownSharedUnits": "Die Einheiten dieses geteilten Modells sind nicht bekannt, daher können keine Bauteile kopiert werden.",
   "commandPalette.availability.textSelection": "Textauswahl vor dem Kopieren von Bauteilen aufheben",
   "commandPalette.availability.rendererEntity": "Ein auflösbares Bauteil im Modell auswählen; eine reine Eigenschaftsreferenz öffnet keine Entitätsaktionen",
   "commandPalette.availability.world": "Zuerst den verfügbaren 3D-Weltkontext aktivieren",

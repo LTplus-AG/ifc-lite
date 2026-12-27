@@ -51,10 +51,24 @@ describe('dependency gate with cancelled jobs', () => {
     expect(result.memory.batches[0].failures?.['47829800411#1']).toMatchObject({ class: 'infra', action: 'rerun' });
   });
 
-  it.each(['failure', 'timed_out'] as const)('preserves the unknown decision with a dependency conclusion of %s', (conclusion) => {
+  it('preserves the unknown decision with an independent dependency failure', () => {
     const failed = cancelledGateRun();
-    failed.jobs.push(job('Node tests (shard 2/4)', conclusion));
+    failed.jobs.push(job('Node tests (shard 2/4)', 'failure'));
     expect(tick([failed]).memory.batches[0].failures?.['47829800411#1']).toMatchObject({ class: 'unknown', action: 'decide' });
+  });
+
+  it('#15101: counts a timeout alongside cancelled siblings as a retry, never infra', () => {
+    const failed = cancelledGateRun();
+    failed.jobs.push(job('Node tests (shard 2/4)', 'timed_out'));
+    const result = tick([failed]);
+    expect(result.actions).toContainEqual({ kind: 'rerunFailed', runId: failed.runId });
+    expect(result.memory.counters.consecutiveInfra).toBe(0);
+  });
+
+  it('#15101: an additional failed dependency prevents attributing the gate to a timeout alone', () => {
+    const failed = cancelledGateRun();
+    failed.jobs.push(job('Node tests (shard 2/4)', 'timed_out'), job('Lint', 'failure'));
+    expect(tick([failed]).actions.map((a) => a.kind)).toContain('requestDecision');
   });
 
   it('keeps the gate unknown when its log download fails', () => {

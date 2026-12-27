@@ -5,20 +5,19 @@
 /**
  * Low-level buffer attribute utilities for columnar parsing.
  *
- * Pure functions that operate on raw Uint8Array buffers to extract
- * STEP entity attributes without TextDecoder overhead.
+ * Read STEP entity attributes directly from Uint8Array buffers.
  */
 
 import type { EntityRef } from './types.js';
+import { safeUtf8Decode } from '@ifc-lite/data';
 import { decodeIfcString } from '@ifc-lite/encoding';
 import { isIndexableExpressId } from './express-id.js';
-import { opensComment, skipComment, skipGap, skipStringLiteral, skipTrivia } from './step-lexing.js';
+import { isSpaceByte, opensComment, skipComment, skipGap, skipStringLiteral, skipTrivia } from './step-lexing.js';
 import { findArgumentListOpen } from './step-record-boundary.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { getRootAttrIndices } from './columnar-parser-root-attributes.js';
 
-/** Does `ref`'s byte range contain a `/*` comment opener? Cheap linear scan,
- *  only run on a record `findQuotedAttrRange` already failed to read. */
+/** Check for a comment opener only when a declared slot missed its quote. */
 function hasCommentOpener(buffer: Uint8Array, ref: EntityRef): boolean {
     const end = ref.byteOffset + ref.byteLength - 1;
     for (let p = ref.byteOffset; p < end; p++) {
@@ -45,8 +44,15 @@ export function findQuotedAttrRange(
     const end = entityStart + entityLen;
     const open = findArgumentListOpen(buffer, entityStart, end);
     if (open < 0) return null;
-    let pos = open + 1;
+    const pos = quotedAttrStart(buffer, open + 1, end, attrIndex);
+    if (pos < 0) return null;
+    const close = skipStringLiteral(buffer, pos, end);
+    return [pos + 1, close < 0 ? end : close - 1];
+}
 
+// Return the opening quote, or -1. Keep the same comment-blind slot walk
+// for both readers: a miss with a comment triggers full record extraction.
+function quotedAttrStart(buffer: Uint8Array, pos: number, end: number, attrIndex: number): number {
     // Skip commas to reach the target attribute. A string literal is skipped
     // whole by step-lexing's `skipStringLiteral`, the one rule for where a
     // literal ends: `''` and a `\S\` PAGE operand are text, so the comma in
@@ -58,7 +64,7 @@ export function findQuotedAttrRange(
             const ch = buffer[pos];
             if (ch === 0x27 /* ' */) {
                 const next = skipStringLiteral(buffer, pos, end);
-                if (next < 0) return null;
+                if (next < 0) return -1;
                 pos = next;
                 continue;
             }
@@ -69,21 +75,9 @@ export function findQuotedAttrRange(
         }
     }
 
-    // Skip whitespace — including \n/\r: STEP records may wrap attributes
-    // across source lines, so a quoted attr can start on a new line
-    // (schependomlaan storey/covering-type names). Form feed (0x0C) and
-    // vertical tab (0x0B) are included too, kept in sync with isSpaceByte
-    // in step-lexing.ts (#3733): without them, a GlobalId/Name preceded by
-    // either byte silently fails to match here and this function returns
-    // null, the same drop shape the entity scanners had.
-    while (pos < end && (buffer[pos] === 0x20 || buffer[pos] === 0x09 || buffer[pos] === 0x0A || buffer[pos] === 0x0D || buffer[pos] === 0x0C || buffer[pos] === 0x0B)) pos++;
-
-    // Check for quoted string
-    if (pos >= end || buffer[pos] !== 0x27 /* ' */) return null;
-    // The literal ends where `skipStringLiteral` says (#7589); an
-    // unterminated one runs to the record's end, as it always has.
-    const close = skipStringLiteral(buffer, pos, end);
-    return [pos + 1, close < 0 ? end : close - 1];
+    // Wrapped records and all six STEP whitespace bytes, including FF/VT (#3733).
+    while (pos < end && isSpaceByte(buffer[pos])) pos++;
+    return pos < end && buffer[pos] === 0x27 ? pos : -1;
 }
 
 /**
@@ -260,138 +254,125 @@ export function readRefList(buffer: Uint8Array, pos: number, end: number, allowN
     return [ids, pos, pos];
 }
 
-/**
- * Batch extract schema-declared GlobalId and Name for many entities using
- * only 2 TextDecoder.decode() calls total (one for all GlobalIds, one for all Names).
- *
- * This is ~100x faster than calling extractEntity() per entity for large batches
- * because it eliminates per-entity TextDecoder overhead which is significant in Firefox.
- *
- * Returns a Map from expressId → { globalId, name }.
- */
+const MAX_PLAIN_BYTES = 128;
+
+/** One reader per column. After read(), next is -1 for a missing quote
+ * or the resume offset. plain means the returned text needs no STEP decoding. */
+class QuotedColumn {
+    next = -1;
+    plain = false;
+    private readonly codes: number[] = [];
+    private pending?: string[];
+    private head = 0;
+
+    read(buffer: Uint8Array, start: number, end: number, slot: number, row: number): string {
+        const quote = start < 0 || slot < 0 ? -1 : quotedAttrStart(buffer, start, end, slot);
+        this.next = -1;
+        this.plain = true;
+        const raw = quote < 0 ? '' : this.literal(buffer, quote, end, row);
+        if (!this.pending && (this.plain || !raw.includes('\0'))) return raw;
+
+        return this.shiftedValue(raw);
+    }
+
+    // The old columns were NUL-separated before splitting. A literal NUL
+    // (malformed STEP) shifts later values, even through absent slots.
+    private shiftedValue(raw: string): string {
+        this.plain = false;
+        const pending = (this.pending ??= []);
+        if (raw.includes('\0')) {
+            for (const part of raw.split('\0')) pending.push(part);
+        } else {
+            pending.push(raw);
+        }
+        const value = pending[this.head++];
+        if (this.head >= 2048 && this.head * 2 >= pending.length) {
+            this.pending = pending.slice(this.head);
+            this.head = 0;
+        }
+        return value;
+    }
+
+    private literal(buffer: Uint8Array, quote: number, end: number, row: number): string {
+        const start = quote + 1;
+        // Bound both scratch space and fromCharCode's argument count. Bail
+        // before any escape, so a PAGE quote operand can never look like a
+        // closing quote here (#7589). Doubled quotes also go to the lexer.
+        const limit = Math.min(end, start + MAX_PLAIN_BYTES + 1);
+        const codes = this.codes;
+        for (let pos = start; pos < limit; pos++) {
+            const b = buffer[pos];
+            if (b === 0x27) {
+                if (pos + 1 < end && buffer[pos + 1] === 0x27) break;
+                this.next = pos + 1;
+                if (codes.length !== pos - start) codes.length = pos - start;
+                return String.fromCharCode(...codes);
+            }
+            if (b === 0 || b === 0x5c || b >= 0x80) break;
+            codes[pos - start] = b;
+        }
+
+        this.plain = false;
+        const close = skipStringLiteral(buffer, quote, end);
+        this.next = close < 0 ? end : close;
+        const stop = close < 0 ? end : close - 1;
+        const raw = safeUtf8Decode(buffer, start, stop);
+        // A column-wide TextDecoder strips a BOM only at the very first
+        // slot. safeUtf8Decode strips one on each call, so restore later ones.
+        return row > 0 && stop - start >= 3 && buffer[start] === 0xef
+            && buffer[start + 1] === 0xbb && buffer[start + 2] === 0xbf ? '\uFEFF' + raw : raw;
+    }
+}
+
+/** Extract schema-declared GlobalId and Name in one pass over the records. */
 export async function batchExtractGlobalIdAndName(
     buffer: Uint8Array,
     refs: EntityRef[],
     yieldIfNeeded?: () => Promise<void>,
 ): Promise<Map<number, { globalId: string; name: string | undefined }>> {
     const result = new Map<number, { globalId: string; name: string | undefined }>();
-    if (refs.length === 0) return result;
-    const CHUNK_SIZE = 2048;
-
-    // Phase 1: Scan byte ranges for GlobalId and Name positions (no string allocation)
-    const gidRanges: Array<[number, number]> = []; // [start, end) for each entity
-    const nameRanges: Array<[number, number]> = [];
-    // `null` ($) vs `[start, start]` ('') both concatenate to zero bytes
-    // below, so capture the distinction here before it's lost (#4930).
-    const nameFound: boolean[] = [];
-    // `findQuotedAttrRange` skips a `/* … */` comment in the record head but
-    // not one between attributes, so a comment before GlobalId/Name is a false
-    // miss here — flag it for the slow-path re-parse below rather than
-    // trusting `null`.
-    const commentSuspect: boolean[] = [];
-    const validIndices: number[] = []; // indices into refs for entities with valid ranges
+    const gids = new QuotedColumn();
+    const names = new QuotedColumn();
+    const suspects: EntityRef[] = [];
 
     for (let i = 0; i < refs.length; i++) {
-        if (yieldIfNeeded && (i & (CHUNK_SIZE - 1)) === 0) {
-            await yieldIfNeeded();
-        }
+        if (yieldIfNeeded && (i & 2047) === 0) await yieldIfNeeded();
         const ref = refs[i];
         const schema = getRootAttrIndices(ref.type);
-        // Known roots keep the same 0/2 fast path. Known non-roots must not
-        // project Name as GlobalId; unknown vendor types retain the existing
-        // explicit IfcRoot-position policy used by on-demand extraction.
+        // Only unknown vendor types assume the IfcRoot layout (#7276).
         const gidIndex = schema.known ? schema.globalId : 0;
         const nameIndex = schema.known ? schema.name : 2;
-        const gidRange = gidIndex < 0 ? null : findQuotedAttrRange(buffer, ref.byteOffset, ref.byteLength, gidIndex);
-        const nameRange = nameIndex < 0 ? null : findQuotedAttrRange(buffer, ref.byteOffset, ref.byteLength, nameIndex);
+        const end = ref.byteOffset + ref.byteLength;
+        const open = gidIndex < 0 && nameIndex < 0 ? -1 : findArgumentListOpen(buffer, ref.byteOffset, end);
+        const start = open < 0 ? -1 : open + 1;
+        const globalId = gids.read(buffer, start, end, gidIndex, i);
+        // A quoted first slot contains no top-level commas. Resume just
+        // after it, still counting both delimiters on the way to Name.
+        const resume = gidIndex === 0 && nameIndex > 0 && gids.next >= 0 ? gids.next : start;
+        const raw = names.read(buffer, resume, end, nameIndex, i);
+        if (((gidIndex >= 0 && gids.next < 0) || (nameIndex >= 0 && names.next < 0))
+            && hasCommentOpener(buffer, ref)) suspects.push(ref);
 
-        gidRanges.push(gidRange ?? [0, 0]);
-        nameRanges.push(nameRange ?? [0, 0]);
-        nameFound.push(nameRange !== null);
-        commentSuspect.push(((gidIndex >= 0 && gidRange === null) || (nameIndex >= 0 && nameRange === null)) && hasCommentOpener(buffer, ref));
-        validIndices.push(i);
+        // GlobalId stays raw. Only Name un-doubles quotes before decoding
+        // directives. An explicit empty Name is distinct from $ (#4930).
+        const name = names.next < 0 ? undefined
+            : names.plain ? raw : decodeIfcString(raw.replace(/''/g, "'"));
+        result.set(ref.expressId, { globalId, name });
     }
 
-    // Phase 2: Concatenate all GlobalId bytes into one buffer, decode once
-    // Use null byte (0x00) as separator (never appears in IFC string content)
-    let totalGidBytes = 0;
-    let totalNameBytes = 0;
-    for (let i = 0; i < validIndices.length; i++) {
-        if (yieldIfNeeded && (i & (CHUNK_SIZE - 1)) === 0) {
-            await yieldIfNeeded();
+    // Comment-suspect rows still win over plain duplicates, in input order.
+    if (suspects.length) {
+        const fallback = new EntityExtractor(buffer);
+        for (const ref of suspects) {
+            const attrs = fallback.extractEntity(ref)?.attributes ?? [];
+            const schema = getRootAttrIndices(ref.type);
+            const globalId = attrs[schema.known ? schema.globalId : 0];
+            const name = attrs[schema.known ? schema.name : 2];
+            result.set(ref.expressId, {
+                globalId: typeof globalId === 'string' ? globalId : '',
+                name: typeof name === 'string' ? name : undefined,
+            });
         }
-        const [gs, ge] = gidRanges[i];
-        const [ns, ne] = nameRanges[i];
-        totalGidBytes += (ge - gs) + 1; // +1 for separator
-        totalNameBytes += (ne - ns) + 1;
     }
-
-    const gidBuf = new Uint8Array(totalGidBytes);
-    const nameBuf = new Uint8Array(totalNameBytes);
-    let gidOffset = 0;
-    let nameOffset = 0;
-
-    for (let i = 0; i < validIndices.length; i++) {
-        if (yieldIfNeeded && (i & (CHUNK_SIZE - 1)) === 0) {
-            await yieldIfNeeded();
-        }
-        const [gs, ge] = gidRanges[i];
-        const [ns, ne] = nameRanges[i];
-
-        if (ge > gs) {
-            gidBuf.set(buffer.subarray(gs, ge), gidOffset);
-            gidOffset += ge - gs;
-        }
-        gidBuf[gidOffset++] = 0; // null separator
-
-        if (ne > ns) {
-            nameBuf.set(buffer.subarray(ns, ne), nameOffset);
-            nameOffset += ne - ns;
-        }
-        nameBuf[nameOffset++] = 0;
-    }
-
-    // Phase 3: Two TextDecoder calls for ALL entities
-    const decoder = new TextDecoder();
-    const allGids = decoder.decode(gidBuf.subarray(0, gidOffset));
-    const allNames = decoder.decode(nameBuf.subarray(0, nameOffset));
-    const gids = allGids.split('\0');
-    const names = allNames.split('\0');
-
-    // Phase 4: Build result map
-    for (let i = 0; i < validIndices.length; i++) {
-        if (yieldIfNeeded && (i & (CHUNK_SIZE - 1)) === 0) {
-            await yieldIfNeeded();
-        }
-        const ref = refs[validIndices[i]];
-        const rawName = names[i] || '';
-        // Collapse STEP doubled single-quotes ('' -> ') BEFORE decoding, exactly
-        // as EntityExtractor does. The raw byte slice preserves the doubling, and
-        // decodeIfcString deliberately never touches quotes, so without this a
-        // name like `John''s Wall` would render with the literal doubled quote.
-        result.set(ref.expressId, {
-            globalId: gids[i] || '',
-            name: nameFound[i]
-                ? (rawName ? decodeIfcString(rawName.replace(/''/g, "'")) : '')
-                : undefined,
-        });
-    }
-
-    // Phase 5: re-parse the (rare) comment-blind misses with the real
-    // tokenizer instead of trusting the fast path's false "absent".
-    let fallback: EntityExtractor | undefined;
-    for (let i = 0; i < validIndices.length; i++) {
-        if (!commentSuspect[i]) continue;
-        const ref = refs[validIndices[i]];
-        const attrs = (fallback ??= new EntityExtractor(buffer)).extractEntity(ref)?.attributes ?? [];
-        const schema = getRootAttrIndices(ref.type);
-        const globalId = attrs[schema.known ? schema.globalId : 0];
-        const name = attrs[schema.known ? schema.name : 2];
-        result.set(ref.expressId, {
-            globalId: typeof globalId === 'string' ? globalId : '',
-            name: typeof name === 'string' ? name : undefined,
-        });
-    }
-
     return result;
 }

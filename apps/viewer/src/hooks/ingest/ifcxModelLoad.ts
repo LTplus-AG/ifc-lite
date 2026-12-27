@@ -18,6 +18,7 @@ import { sourceArrayBuffer } from './sourceBuffers.js';
 import { parseIfcxViewerModel } from './viewerModelIngest.js';
 import { composeIfcxViewerModel, publishIfcxLayerStack } from './federatedIfcxComposition.js';
 import type { LoadBranchContext } from './modelFinalize.js';
+import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 export interface IfcxModelLoadOptions extends LoadBranchContext {
   buffer: ArrayBuffer | SharedArrayBuffer;
@@ -32,7 +33,7 @@ export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
     buffer, file, overlays, modelId, targetKind, fileSizeMB, totalStartTime, wasHidden, trace, isStale, isCurrent,
     showLoadError, settleLoadUi, setProgress, updateModel, setGeometryResult, setIfcDataStore, finalize, describeSession,
   } = opts;
-  setProgress({ phase: 'Parsing IFCX (client-side)', percent: 10 });
+  setProgress({ ...loadPhase('ifcx'), percent: 10 });
   try {
     const source = sourceArrayBuffer(buffer, 'source.arrayBuffer');
     // A parse a newer load replaced runs on to its end; its progress must not overwrite the newer load's (#14229).
@@ -67,7 +68,7 @@ export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
     if (err instanceof Error && err.message === 'overlay-only-ifcx') {
       console.warn(`[useIfc] IFCX file "${file.name}" has no geometry - this appears to be an overlay file that adds properties to a base model.`);
       console.warn('[useIfc] To use this file, open its base IFCX file, then add this one to it.');
-      showLoadError(`"${file.name}" is an overlay file with no geometry and needs its base file. Use Open with the base IFCX file, which closes the models that are open now, then Add model with this file.`, 'ifcx_overlay_only');
+      showLoadError(fileOpeningText('ifcx.overlayOnly', { name: file.name }), 'ifcx_overlay_only');
       updateModel(modelId, { loadState: 'error', loadError: 'overlay-only-ifcx' });
       settleLoadUi();
       return;
@@ -75,7 +76,9 @@ export async function loadIfcxModel(opts: IfcxModelLoadOptions): Promise<void> {
     console.error('[useIfc] IFCX parsing failed:', err);
     const message = err instanceof Error ? err.message : String(err);
     updateModel(modelId, { loadState: 'error', loadError: message });
-    showLoadError(`${overlays ? 'Federated IFCX loading failed: ' : ''}${classifyLoadError(err) === 'invalid_input' ? formatLoadError(err) : `${overlays ? '' : 'IFCX parsing failed: '}${message}`}`, overlays ? 'ifcx_federated_load_failed' : 'ifcx_parse_failed');
+    const invalid = classifyLoadError(err) === 'invalid_input', reason = invalid ? formatLoadError(err) : message;
+    const shown = overlays ? fileOpeningText('ifcx.federatedFailed', { reason }) : invalid ? reason : fileOpeningText('error.parsing', { format: 'IFCX', reason });
+    showLoadError(shown, overlays ? 'ifcx_federated_load_failed' : 'ifcx_parse_failed');
     settleLoadUi();
     return;
   }

@@ -15,6 +15,7 @@ pub(crate) struct MeshLengths {
     pub normals: usize,
     pub indices: usize,
     pub planes: usize,
+    pub restored: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,7 @@ impl MeshLengths {
             normals: mesh.normals.len(),
             indices: mesh.indices.len(),
             planes: mesh.plane_tags.as_ref().map_or(0, Vec::len),
+            restored: mesh.restored_needles.len(),
         }
     }
 
@@ -40,7 +42,7 @@ impl MeshLengths {
     fn bytes_with_limit(self, maximum_bytes: usize) -> Result<u64, MeshAdmissionError> {
         u32::try_from(self.positions / 3).map_err(|_| MeshAdmissionError::Representation)?;
         let mut bytes = 0u64;
-        for count in [self.positions, self.normals, self.indices] {
+        for count in [self.positions, self.normals, self.indices, self.restored] {
             bytes = bytes
                 .checked_add(checked_buffer_with_limit(count, 4, maximum_bytes)?)
                 .ok_or(MeshAdmissionError::Representation)?;
@@ -63,6 +65,7 @@ pub(crate) fn resident_bytes(mesh: &Mesh) -> Result<u64, MeshAdmissionError> {
         (mesh.positions.capacity(), 4),
         (mesh.normals.capacity(), 4),
         (mesh.indices.capacity(), 4),
+        (mesh.restored_needles.capacity(), 4),
         (
             mesh.plane_tags.as_ref().map_or(0, Vec::capacity),
             std::mem::size_of::<PlaneTag>(),
@@ -121,6 +124,10 @@ fn preflight_merge_with_limit(
         .indices
         .checked_add(incoming.indices)
         .ok_or(MeshAdmissionError::Representation)?;
+    let restored = target
+        .restored
+        .checked_add(incoming.restored)
+        .ok_or(MeshAdmissionError::Representation)?;
     let offset =
         u32::try_from(target.positions / 3).map_err(|_| MeshAdmissionError::Representation)?;
     if positions / 3 > u32::MAX as usize {
@@ -131,7 +138,7 @@ fn preflight_merge_with_limit(
             .checked_add(index)
             .ok_or(MeshAdmissionError::Representation)?;
     }
-    for count in [positions, normals, indices] {
+    for count in [positions, normals, indices, restored] {
         checked_buffer_with_limit(count, 4, maximum_bytes)?;
     }
     Ok(MeshLengths {
@@ -139,6 +146,7 @@ fn preflight_merge_with_limit(
         normals,
         indices,
         planes: target.planes,
+        restored,
     })
 }
 
@@ -187,6 +195,7 @@ pub(crate) fn reserve_merge(target: &mut Mesh, incoming: &Mesh) -> Result<(), Me
     let positions = replacement(&target.positions, incoming.positions.len())?;
     let normals = replacement(&target.normals, incoming.normals.len())?;
     let indices = replacement(&target.indices, incoming.indices.len())?;
+    let restored = replacement(&target.restored_needles, incoming.restored_needles.len())?;
     if let Some(buffer) = positions {
         target.positions = buffer;
     }
@@ -195,6 +204,9 @@ pub(crate) fn reserve_merge(target: &mut Mesh, incoming: &Mesh) -> Result<(), Me
     }
     if let Some(buffer) = indices {
         target.indices = buffer;
+    }
+    if let Some(buffer) = restored {
+        target.restored_needles = buffer;
     }
     Ok(())
 }
@@ -218,6 +230,10 @@ pub(crate) fn clone_reserved(source: &Mesh) -> Result<Mesh, MeshAdmissionError> 
         .indices
         .try_reserve_exact(lengths.indices)
         .map_err(|_| MeshAdmissionError::Allocation)?;
+    target
+        .restored_needles
+        .try_reserve_exact(lengths.restored)
+        .map_err(|_| MeshAdmissionError::Allocation)?;
     let mut planes = Vec::new();
     planes
         .try_reserve_exact(lengths.planes)
@@ -225,6 +241,9 @@ pub(crate) fn clone_reserved(source: &Mesh) -> Result<Mesh, MeshAdmissionError> 
     target.positions.extend_from_slice(&source.positions);
     target.normals.extend_from_slice(&source.normals);
     target.indices.extend_from_slice(&source.indices);
+    target
+        .restored_needles
+        .extend_from_slice(&source.restored_needles);
     if let Some(tags) = &source.plane_tags {
         planes.extend_from_slice(tags);
         target.plane_tags = Some(planes);
@@ -290,6 +309,11 @@ pub(crate) fn merge_mesh(target: &mut Mesh, incoming: &Mesh) -> Result<Reservati
             target.indices.capacity(),
             target.indices.len(),
             result.indices,
+        ),
+        (
+            target.restored_needles.capacity(),
+            target.restored_needles.len(),
+            result.restored,
         ),
     ]
     .into_iter()

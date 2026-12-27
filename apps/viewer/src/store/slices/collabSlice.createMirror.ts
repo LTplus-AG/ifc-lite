@@ -22,6 +22,7 @@ import { pathForEntity, pathForGuid, registerEntityPath, unregisterEntityPath } 
 import type { Vec3 } from '@/lib/collab/placement-point';
 import type { CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
 import type { CollabSessionRuntime } from './collabSlice.types.js';
+import { collabNotice } from '@/lib/collab/collab-notices';
 
 export function reportUnpublishedRoomEdit(
   setNotice: ((message: string) => void) | undefined,
@@ -30,7 +31,7 @@ export function reportUnpublishedRoomEdit(
   kind: string,
 ): boolean {
   console.warn(`[collab] ${kind} edit on ${modelId}#${entityId} could not be published to the room`);
-  setNotice?.('An edit could not be shared with the room.');
+  setNotice?.(collabNotice.editNotShared());
   return false;
 }
 
@@ -112,22 +113,22 @@ export function runMirrorEntityCreate(params: {
   apis.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] });
   if (point) apis.placement.setPlacementPoint(session.doc, path, point);
   if (mesh && attempt.hasBlobStore()) {
-    const geom = apis.geom;
+    const geom = apis.geom, superseded = attempt.sendShape(path);
     void (async () => {
       try {
         const blobStore = await attempt.blobStore();
         const rt = getRuntime();
         if (!attempt.live || !rt) return;
-        const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path);
-        if (!attempt.live) return;
+        const report = await rt.seedGeometryToRoom(geom, session, blobStore, [mesh], () => path, { superseded });
+        if (!attempt.live || superseded()) return;
         if (report.seeded === 0) {
           console.error('[collab] mirror create geometry failed:', report);
-          setGeometryNotice('The new element could not be shared with the room.');
+          setGeometryNotice(collabNotice.newElementNotShared());
         }
       } catch (err) {
-        if (!attempt.live) return;
+        if (!attempt.live || superseded()) return;
         console.error('[collab] mirror create geometry failed:', err);
-        setGeometryNotice('The new element could not be shared with the room.');
+        setGeometryNotice(collabNotice.newElementNotShared());
       }
     })();
   }

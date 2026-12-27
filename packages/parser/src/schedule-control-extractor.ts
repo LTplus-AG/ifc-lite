@@ -13,7 +13,7 @@
 
 import type { CostEntityReader } from './cost-reader.js';
 import type { ScheduleTaskInfo, WorkScheduleInfo } from './schedule-types.js';
-import { WORK_SCHEDULE_ATTR, WORK_PLAN_ATTR, asString, asEnum } from './schedule-types.js';
+import { WORK_SCHEDULE_ATTR, WORK_PLAN_ATTR, asString, asEnum, pushUnique } from './schedule-types.js';
 import { extractWorkCalendar } from './schedule-calendar-types.js';
 import type { WorkCalendarInfo } from './schedule-calendar-types.js';
 
@@ -92,6 +92,7 @@ export function tryAssignCalendar(
   calendarByExpressId: Map<number, WorkCalendarInfo>,
   taskByExpressId: Map<number, ScheduleTaskInfo>,
   scheduleByExpressId: Map<number, WorkScheduleInfo>,
+  seenCalendars: Map<ScheduleTaskInfo | WorkScheduleInfo, Set<string>> = new Map(),
 ): boolean {
   const calendar = calendarByExpressId.get(controlId);
   if (!calendar) return false;
@@ -99,13 +100,13 @@ export function tryAssignCalendar(
     const task = taskByExpressId.get(objId);
     if (task) {
       const ids = (task.calendarGlobalIds ??= []);
-      if (!ids.includes(calendar.globalId)) ids.push(calendar.globalId);
+      pushUnique(seenCalendars, task, ids, calendar.globalId);
       continue;
     }
     const schedule = scheduleByExpressId.get(objId);
     if (schedule) {
       const ids = (schedule.calendarGlobalIds ??= []);
-      if (!ids.includes(calendar.globalId)) ids.push(calendar.globalId);
+      pushUnique(seenCalendars, schedule, ids, calendar.globalId);
     }
   }
   return true;

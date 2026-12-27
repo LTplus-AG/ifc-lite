@@ -58,7 +58,7 @@ export function overlayPropertyBase(
       }),
       ...(set.predefined ? { predefined: true as const } : {}),
     })),
-    quantities: extractQuantitiesOnDemand(source, entityId).map(set => copySetIdentity(set, {
+    quantities: extractQuantitiesOnDemand(source, entityId, view).map(set => copySetIdentity(set, {
       // Saved identities belong to the source, not a derived set of this new owner.
       name: set.name, globalId: '', quantities: set.quantities,
     })),

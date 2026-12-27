@@ -22,6 +22,11 @@
 .world .block > .sheet { grid-area: 1 / 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; padding-left: 20px; }
 .cell { line-height: 1.25; white-space: nowrap; }
 .cell.no { order: -1; display: flex; gap: 0.4em; font-size: 0.6875rem; color: var(--ifl-ink-3); }
+/* While something is still coming. The row is as high with it as without, and it gives way before the scale does. */
+.cell.no { max-width: 100%; }
+.cell.no .wait { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ifl-ink); font-weight: 600; }
+.cell.no .wait:empty { display: none; }
+.cell.no .wait::before { content: '\00b7' / ''; margin-right: 0.4em; font-weight: 400; color: var(--ifl-ink-3); }
 .cell #entity { font: 400 0.75rem var(--ifl-mono); }
 
 .world .block > .scale { grid-area: 1 / 2; justify-content: flex-end; padding-right: 14px; }
@@ -43,6 +48,7 @@
 .modes input + span { display: grid; place-items: center; height: 100%; font-size: 0.8125rem; font-weight: 600; color: var(--ifl-ink-3); }
 .modes label:active span { color: var(--ifl-ink); }
 .modes :checked + span { color: var(--ifl-ink); text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 0.35em; }
+[data-waits] .modes :checked + span { text-decoration-style: dashed; }
 .modes :focus-visible + span { outline: 2px solid var(--ifl-focus); outline-offset: 2px; }
 .world .block .links { grid-area: 2 / 1 / 3 / 4; justify-self: end; gap: 16px; padding-right: 20px; font-size: 0.8125rem; }
 .world .links a { display: flex; align-items: center; min-height: 39px; }

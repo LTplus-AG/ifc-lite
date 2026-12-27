@@ -11,7 +11,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { summarizeClashes, type Clash, type ClashElementRef, type ClashResult } from '@ifc-lite/clash';
+import { clashElementIdentity, pairKey, summarizeClashes, type Clash, type ClashElementRef, type ClashResult } from '@ifc-lite/clash';
 import {
   applyClashExclusions,
   elementPairExclusion,
@@ -263,5 +263,80 @@ describe('applyClashExclusions', () => {
     const out = applyClashExclusions(null, [typePairExclusion('IfcRail', 'IfcCourse')]);
     assert.strictEqual(out.result, null);
     assert.strictEqual(out.suppressed, 0);
+  });
+});
+
+/** The definition the indexed pass has to agree with: every rule tested against every clash. */
+function referenceOutcome(input: ClashResult, rules: readonly ClashExclusionRule[]) {
+  const counts = new Map<string, number>();
+  for (const rule of rules) counts.set(rule.id, 0);
+  const kept: Clash[] = [];
+  for (const c of input.clashes) {
+    let drop = false;
+    for (const rule of rules) {
+      const one = pairKey(rule.a, rule.b);
+      const matches = rule.kind === 'typeAny' ? c.a.tag === rule.a || c.b.tag === rule.a
+        : rule.kind === 'typePair' ? pairKey(c.a.tag, c.b.tag) === one
+          : pairKey(clashElementIdentity(c.a), clashElementIdentity(c.b)) === one;
+      if (!matches) continue;
+      counts.set(rule.id, (counts.get(rule.id) ?? 0) + 1);
+      if (rule.enabled) drop = true;
+    }
+    if (!drop) kept.push(c);
+  }
+  const suppressed = input.clashes.length - kept.length;
+  return { result: suppressed === 0 ? input : { ...input, clashes: kept, summary: summarizeClashes(kept) }, counts, suppressed };
+}
+
+/** Deterministic, so a failing case can be run again. */
+function randomSource(seed: number): (below: number) => number {
+  let state = seed;
+  return (below) => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+    return Math.floor((state / 2 ** 32) * below);
+  };
+}
+
+describe('applyClashExclusions with an index of the rules', () => {
+  it('gives the same clashes, counts and summary as testing every rule against every clash', () => {
+    // Small alphabets, so overlaps, equal classes, empty tags and repeated rules are common.
+    const tags = ['', 'IfcWall', 'IfcSlab', 'IfcBeam', '4:Ifc'];
+    const keys = ['k1', 'k2', 'k3', '@k4', 'k 5'];
+    let dropped = 0; let untouched = 0;
+    for (let seed = 1; seed <= 400; seed += 1) {
+      const next = randomSource(seed);
+      const pick = (list: readonly string[]) => list[next(list.length)]!;
+      const element = (): ClashElementRef => ({
+        ...ref(pick(['m1', 'm2']), pick(keys), pick(tags)), ref: next(3), ...(next(5) === 0 ? { keyAmbiguous: true as const } : {}),
+      });
+      const input = result(Array.from({ length: next(40) }, () => clash(element(), element())));
+      const rules: ClashExclusionRule[] = [];
+      for (let i = next(9); i > 0; i -= 1) {
+        const kind = next(5);
+        const made = kind === 0 ? typeAnyExclusion(pick(tags)) : kind === 1 ? typePairExclusion(pick(tags), pick(tags))
+          : kind === 2 ? elementPairExclusion(element(), element())
+            // The same decision again, once as its own rule and once with the same id.
+            : rules.length > 0 ? { ...rules[next(rules.length)]!, ...(kind === 3 ? { id: `again-${i}` } : {}) } : typeAnyExclusion('');
+        rules.push({ ...made, enabled: next(3) > 0 });
+      }
+      const out = applyClashExclusions(input, rules);
+      const expected = referenceOutcome(input, rules);
+      assert.deepStrictEqual(out, expected, `seed ${seed}`);
+      assert.deepStrictEqual([...out.counts], [...expected.counts], `count order, seed ${seed}`);
+      if (out.suppressed > 0) dropped += 1;
+      else { untouched += 1; assert.strictEqual(out.result, input, 'an unchanged result stays the same object'); }
+    }
+    assert.ok(dropped > 100 && untouched > 20, `both outcomes are exercised (${dropped}, ${untouched})`);
+  });
+
+  it('reads the rules once, however many clashes there are', () => {
+    const readsFor = (clashes: number) => {
+      let reads = 0;
+      const rules = [typeAnyExclusion('IfcDoor'), typePairExclusion('IfcDoor', 'IfcWall'), elementPairExclusion(beam1, rail1)]
+        .map((rule) => new Proxy(rule, { get(target, key, receiver) { reads += 1; return Reflect.get(target, key, receiver); } }));
+      applyClashExclusions(result(Array.from({ length: clashes }, () => clash(rail1, course1))), rules);
+      return reads;
+    };
+    assert.strictEqual(readsFor(500), readsFor(1));
   });
 });

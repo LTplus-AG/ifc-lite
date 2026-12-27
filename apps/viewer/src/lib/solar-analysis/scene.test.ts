@@ -235,6 +235,23 @@ test('#13853 a tagged outer supplies height but casts only one reviewed building
   } finally { scene.free(); }
 });
 
+test('Dam square: a courtyard building listed in a building group is reviewed once with its own height', () => {
+  const ring = (r: number) => [[-r,-r],[r,-r],[r,r],[-r,r],[-r,-r]].map(([lat,lon]) => ({lat:47+lat,lon:8+lon}));
+  const child = {type:'relation',id:2,tags:{type:'multipolygon',building:'commercial',height:'18.3'},members:[
+    {type:'way',ref:3,role:'outer',geometry:ring(2e-4)}, {type:'way',ref:4,role:'inner',geometry:ring(1e-4)},
+  ]};
+  for (const role of ['', 'outline', 'part']) {
+    const group = {type:'relation',id:1,tags:{type:'building',building:'yes'},members:[{type:'relation',ref:2,role}]};
+    const context = snapshot();
+    context.osm = normaliseOsm(JSON.stringify({elements:[group,child]}));
+    const scene = new StudyScene({snapshot:context,sources:[roof],options});
+    try {
+      const {view} = scene.review(context.settings);
+      assert.deepEqual(view.buildings.map(b=>[b.key,b.height]),[['relation/2',18.3]]);
+    } finally { scene.free(); }
+  }
+});
+
 test('#13853 review height changes the horizon chart while terrain rays originate at the selected roof', () => {
   const context = snapshot(false, 2000);
   const high = { ...roof, id: 2, guid: 'high', triangles: roof.triangles.map((v,i) =>

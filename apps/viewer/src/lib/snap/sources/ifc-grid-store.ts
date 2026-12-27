@@ -16,11 +16,31 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractGridAxesForStorey, type GridAxisSegment, type StoreyGridAxes } from '@ifc-lite/create';
 
-export function storeyGrids(store: IfcDataStore, view: MutablePropertyView, storeyId: number): StoreyGridAxes {
+const coldStoreyGrids = new WeakMap<IfcDataStore, Map<number, StoreyGridAxes>>();
+
+export function storeyGrids(
+  store: IfcDataStore,
+  view: MutablePropertyView | null | undefined,
+  storeyId: number,
+): StoreyGridAxes {
+  if (!view) {
+    let byStorey = coldStoreyGrids.get(store);
+    if (!byStorey) coldStoreyGrids.set(store, byStorey = new Map());
+    let grids = byStorey.get(storeyId);
+    if (!grids) {
+      grids = extractGridAxesForStorey(store, storeyId);
+      byStorey.set(storeyId, grids);
+    }
+    return grids;
+  }
   return derivedState(store, view, `grids:${storeyId}`,
     tracked => extractGridAxesForStorey(store, storeyId, tracked));
 }
 
-export function storeyGridAxes(store: IfcDataStore, view: MutablePropertyView, storeyId: number): GridAxisSegment[] {
+export function storeyGridAxes(
+  store: IfcDataStore,
+  view: MutablePropertyView | null | undefined,
+  storeyId: number,
+): GridAxisSegment[] {
   return storeyGrids(store, view, storeyId).axes;
 }

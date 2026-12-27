@@ -86,11 +86,36 @@ const MAX_FULL_COMPARES = 8;
 export class DrawGroups {
   private readonly groups: PoolGroup[] = [];
   private readonly byHash = new Map<number, number[]>();
+  /** Crowded sample-hash buckets indexed by full-hash word 0 so `join` stays O(1) per template (#15098). */
+  private readonly byFullHash = new Map<number, Map<number, number[]>>();
   private readonly memberIndex: (Map<number, number> | undefined)[] = [];
   private readonly duplicateSlotGroups = new Set<number>();
 
   get length(): number { return this.groups.length; }
   at(g: number): PoolGroup | undefined { return this.groups[g]; }
+
+  /** Index a crowded sample-hash bucket by `hashes[0]`, populating full hashes for any group still holding CPU arrays and keeping groups whose arrays were already released (`hashes` already set). */
+  private ensureFullIndex(hash: number, bucket: readonly number[]): Map<number, number[]> {
+    let index = this.byFullHash.get(hash);
+    if (index) return index;
+    index = new Map();
+    for (const g of bucket) {
+      const candidate = this.groups[g]!;
+      if (candidate.members.length === 0) continue;
+      let hashes = candidate.hashes;
+      if (!hashes) {
+        const ref = candidate.members.find((m) => m.positions.length > 0);
+        if (!ref) continue;
+        hashes = hashGeometry(ref.positions, ref.normals, ref.indices);
+        candidate.hashes = hashes;
+      }
+      const key = hashes[0];
+      const list = index.get(key);
+      if (list) list.push(g); else index.set(key, [g]);
+    }
+    this.byFullHash.set(hash, index);
+    return index;
+  }
 
   /** Add template `slot` (`count` occurrences) to the group of identical geometry, creating it if new; returns the group. */
   join(slot: number, geometry: PoolGeometry, count: number): number {
@@ -99,23 +124,32 @@ export class DrawGroups {
     let group = -1;
     const bucket = this.byHash.get(hash) ?? [];
     const crowded = bucket.length > MAX_FULL_COMPARES;
-    for (const g of bucket) {
+    const fullIndex = crowded ? this.ensureFullIndex(hash, bucket) : undefined;
+    const candidates = fullIndex
+      ? (fullIndex.get((full = hashGeometry(geometry.positions, geometry.normals, geometry.indices))[0]) ?? [])
+      : bucket;
+    for (const g of candidates) {
       const candidate = this.groups[g]!;
-      const ref = candidate.members.find((m) => m.positions.length > 0);
+      if (candidate.members.length === 0) continue;
       if (candidate.indexCount !== geometry.indexCount || candidate.floats !== geometry.positions.length) continue;
-      if (crowded && ref && !sameArray(candidate.hashes ??= hashGeometry(ref.positions, ref.normals, ref.indices), full ??= hashGeometry(geometry.positions, geometry.normals, geometry.indices))) continue;
+      const ref = candidate.members.find((m) => m.positions.length > 0);
+      if (crowded && ref && !sameArray(candidate.hashes ??= hashGeometry(ref.positions, ref.normals, ref.indices), full!)) continue;
       if (ref ? sameArray(ref.indices, geometry.indices) && sameArray(ref.positions, geometry.positions) && sameArray(ref.normals, geometry.normals)
-        : candidate.members.length > 0 && candidate.hashes && sameArray(candidate.hashes, full ??= hashGeometry(geometry.positions, geometry.normals, geometry.indices))) {
+        : candidate.hashes && sameArray(candidate.hashes, full ??= hashGeometry(geometry.positions, geometry.normals, geometry.indices))) {
         group = g;
         break;
       }
     }
     if (group < 0) {
       group = this.groups.length;
-      this.groups.push({ hashes: null, floats: geometry.positions.length, members: [], indexCount: geometry.indexCount, base: 0, capacity: 0 });
+      this.groups.push({ hashes: full ?? null, floats: geometry.positions.length, members: [], indexCount: geometry.indexCount, base: 0, capacity: 0 });
       this.memberIndex.push(new Map());
       const list = this.byHash.get(hash);
       if (list) list.push(group); else this.byHash.set(hash, [group]);
+      if (fullIndex && full) {
+        const sub = fullIndex.get(full[0]);
+        if (sub) sub.push(group); else fullIndex.set(full[0], [group]);
+      }
     }
     // One base mesh per group: a joiner draws (and is drawn) with the first member's buffers, so its own copy can go.
     const members = this.groups[group]!.members;
@@ -133,7 +167,7 @@ export class DrawGroups {
     const none = { positions: new Float32Array(), normals: new Float32Array(), indices: new Uint32Array() };
     for (const g of this.groups) {
       const known = g.members.find((m) => m.positions.length > 0);
-      if (known) g.hashes = hashGeometry(known.positions, known.normals, known.indices);
+      if (known) g.hashes ??= hashGeometry(known.positions, known.normals, known.indices);
       for (const m of g.members) Object.assign(m, none);
     }
   }
@@ -197,7 +231,7 @@ export class DrawGroups {
     return args;
   }
 
-  clear(): void { this.groups.length = 0; this.byHash.clear(); this.memberIndex.length = 0; this.duplicateSlotGroups.clear(); }
+  clear(): void { this.groups.length = 0; this.byHash.clear(); this.byFullHash.clear(); this.memberIndex.length = 0; this.duplicateSlotGroups.clear(); }
 }
 
 /** Override colours, rgba per entry; entry 0 means "the record's own colour". */

@@ -22,8 +22,8 @@ import { modelEditTarget } from './mutation-modelling-records.js';
 import { editRoofIn } from './mutation-roof.js';
 
 const PITCH = Math.PI / 6;
-const { getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue } = collab;
-const api = { getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue };
+const { getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, declaredQuantity } = collab;
+const api = { getPropertyValue, setPropertyValue, deletePropertyValue, getQuantityValue, setQuantityValue, deleteQuantityValue, declaredQuantity };
 
 it('a failed replay of a roof edit notes nothing as sent (#14866)', async (t) => {
   const initial = useViewerStore.getState(), restoreRemesh = setRequestRemesh(() => {});

@@ -108,7 +108,14 @@ export function filterByFacet(
   switch (facet.type) {
     case 'entity':
       return filterByEntityFacet(facet, accessor);
-    // Other facets don't have efficient broadphase filtering
+    case 'property':
+      return accessor.getEntitiesWithProperties?.();
+    case 'classification':
+      return accessor.getEntitiesWithClassifications?.();
+    case 'material':
+      return accessor.getEntitiesWithMaterials?.();
+    case 'partOf':
+      return accessor.getEntitiesWithPartOf?.(facet.relation, facet.anyRelation);
     default:
       return undefined;
   }

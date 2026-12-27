@@ -1095,3 +1095,67 @@ it('#12980 retains resident bounds and volume without a hash when OPFS evidence 
   assert.deepEqual(wall.aabb, liveBounds);
   assert.equal(wall.volume, 2);
 });
+
+it('#14770 secondary owner of a colour-merged OPFS flat mesh keeps its placement hash parity in Compare', async () => {
+  const { encodeOpfsMeta, decodeOpfsMeta } = await import('@/services/opfs-cache/opfs-meta-codec');
+  const stepAt = (x: number) => [
+    `#1=IFCCARTESIANPOINT((0.,0.,0.));`,
+    `#2=IFCAXIS2PLACEMENT3D(#1,$,$);`,
+    `#3=IFCLOCALPLACEMENT($,#2);`,
+    `#4=IFCCARTESIANPOINT((${x}.,0.,0.));`,
+    `#5=IFCAXIS2PLACEMENT3D(#4,$,$);`,
+    `#6=IFCLOCALPLACEMENT($,#5);`,
+    `#10=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall 10',$,$,#3,$,$,.STANDARD.);`,
+    `#11=IFCWALL('0bbbbbbbbbbbbbbbbbbbbb',$,'Wall 11',$,$,#6,$,$,.STANDARD.);`,
+  ].join('\n');
+  const store5 = await storeFromStep(stepAt(5));
+  const store9 = await storeFromStep(stepAt(9));
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 1, z: 1 } };
+  const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
+  const merged: MeshData = {
+    expressId: 10,
+    positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0, 5, 0, 0, 6, 0, 0, 5, 1, 0),
+    normals: new Float32Array(18),
+    indices: Uint32Array.of(0, 1, 2, 3, 4, 5),
+    color: [1, 1, 1, 1],
+    entityIds: Uint32Array.of(10, 10, 10, 11, 11, 11),
+  };
+  const encodeReopen = (store: Awaited<ReturnType<typeof storeFromStep>>) => {
+    const buf = encodeOpfsMeta(
+      store,
+      { totalVertices: 6, totalTriangles: 2, meshCount: 1, maxExpressId: 11, coordinateInfo },
+      { analysis: { meshes: [merged], instanced: {} } },
+    );
+    const decoded = decodeOpfsMeta(buf, store.source, () => undefined);
+    assert.ok(decoded?.analysis);
+    return decoded;
+  };
+
+  const cold5 = await buildEntityFingerprints({ modelId: 'm', store: store5, meshes: [merged], idOffset: 0 });
+  const restored5 = encodeReopen(store5);
+  const warm5 = await buildEntityFingerprints({
+    modelId: 'm',
+    store: restored5.dataStore,
+    meshes: [],
+    cachedFlatGeometry: restored5.analysis!.flat,
+    idOffset: 0,
+  });
+  const restored9 = encodeReopen(store9);
+  const warm9 = await buildEntityFingerprints({
+    modelId: 'm',
+    store: restored9.dataStore,
+    meshes: [],
+    cachedFlatGeometry: restored9.analysis!.flat,
+    idOffset: 0,
+  });
+
+  const cold11 = cold5.find((e) => e.ref.localId === 11);
+  const warm5_11 = warm5.find((e) => e.ref.localId === 11);
+  const warm9_11 = warm9.find((e) => e.ref.localId === 11);
+  assert.ok(cold11?.geometryHash !== undefined, 'freshly opened secondary owner #11 has a placement hash');
+  assert.equal(warm5_11?.geometryHash, cold11.geometryHash, 'reopened secondary owner #11 keeps exact placement hash parity');
+  assert.equal(warm5_11?.ref.meshed, cold11.ref.meshed, 'reopened secondary owner #11 keeps meshed parity');
+  assert.notEqual(warm9_11?.geometryHash, warm5_11?.geometryHash, 'moving reopened secondary owner #11 changes its placement hash');
+  assert.ok(warm9_11?.geometryHash !== undefined);
+  assert.deepEqual([...(restored5.analysis!.sharedFlatOwners ?? [])], [11], 'secondary flat owner is tracked separately from flatEvidence');
+});

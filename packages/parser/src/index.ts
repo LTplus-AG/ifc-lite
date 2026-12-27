@@ -91,6 +91,7 @@ export { ColumnarParser, type IfcDataStore, type EntityByIdIndex, extractPropert
 export { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 export { extractMaterialVolumes, type MaterialVolumeShare, type MaterialVolumeAssociation, type ElementMaterialVolumes } from './material-volumes.js';
 export type { MaterialPropertiesView } from './on-demand-extractors.js';
+export { createNamedSetReader, createSourceSetReader, type NamedSetReader } from './named-set-reader.js';
 export type { EntityTable, IfcSourceHeader, IfcStoreBase, SpatialHierarchy } from '@ifc-lite/data';
 export { parseSourceHeader } from './source-header.js';
 export { detectSchemaVersion, schemaFromIdentifier } from './schema-family.js';
@@ -138,7 +139,7 @@ export { relatingValue } from './relation-members.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
 export { inferMapUnitScaleFromLabel } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
-export { extractGeoreferencing, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
+export { extractGeoreferencing, mapAxisPair, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
 export { buildClassificationUsageTree, type ClassificationEdition, type ClassificationUsageNode } from './classification-usage-tree.js';
 

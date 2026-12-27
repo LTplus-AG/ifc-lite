@@ -23,11 +23,12 @@ export const OPFS_MANIFEST_FILE = 'manifest.json';
 
 /**
  * Bump on any incompatible change to OPFS directory or binary file layout, and
- * when a saved table would keep obsolete values. v5: a container also lists the
- * elements it aggregates directly (#14614). v4: `elementToStorey` names the
- * storey of a space nested in another space (#14643).
+ * when a saved table would keep obsolete values. v6: `cpu.bin` persists
+ * per-vertex `entityIds` for colour-merged meshes (#14770). v5: a container
+ * also lists the elements it aggregates directly (#14614). v4: `elementToStorey`
+ * names the storey of a space nested in another space (#14643).
  */
-export const OPFS_SNAPSHOT_FORMAT_VERSION = 5;
+export const OPFS_SNAPSHOT_FORMAT_VERSION = 6;
 export const OPFS_GENERATION_LOCK_PREFIX = 'ifc-lite:opfs-generation:';
 
 export const META_MAGIC = 0x4d544649; // "IFTM"

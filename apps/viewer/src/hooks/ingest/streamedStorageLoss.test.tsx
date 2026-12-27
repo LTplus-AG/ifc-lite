@@ -26,7 +26,8 @@ import type { UnboundedDataStore } from '@/lib/unbounded/unbounded-data-store.js
 import { SPATIAL_PROJECT } from '@/lib/unbounded/unbounded-spatial-tree.js';
 import { hashStripeSample } from '@/lib/unbounded/unbounded-stripe-hash.js';
 import { useViewerStore } from '@/store';
-import { UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '@/store/unboundedStreaming.js';
+import { resolve as translate } from '@/i18n/registry';
+import { UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming.js';
 import { MemoryOpfs, MemoryStorageWorker } from '@/test/memory-opfs.js';
 import { cleanup, click, render } from '@/test/render.js';
 import { useIfcFederation } from '../useIfcFederation.js';
@@ -237,7 +238,7 @@ for (const [loss, stage] of [
     const refusals: string[] = [];
     await act(async () => { assert.equal(await refuse({ onError: (message) => refusals.push(message) }), null); });
     assertRefusalTold(shown);
-    assert.deepEqual(refusals, [UNBOUNDED_FEDERATION_REFUSAL_MESSAGE], 'the caller of the add learns the reason');
+    assert.deepEqual(refusals, [translate(UNBOUNDED_FEDERATION_REASON)], 'the caller of the add learns the reason');
   });
 }
 
@@ -267,7 +268,7 @@ for (const stage of ['before the index', 'during the index', 'after the index', 
     const shown = await run(stage, () => { adding = refuse(); });
     await act(async () => { await adding; });
     const now = seen(shown);
-    assert.deepEqual([now.drawn, now.state, now.says, now.toasts], [true, 'complete', UNBOUNDED_FEDERATION_REFUSAL_MESSAGE, []], JSON.stringify(now));
+    assert.deepEqual([now.drawn, now.state, now.says, now.toasts], [true, 'complete', translate(UNBOUNDED_FEDERATION_REASON), []], JSON.stringify(now));
     assert.equal(await store().findByGlobalIdAsync(GUID), WALL);
   });
 }

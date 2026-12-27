@@ -43,6 +43,7 @@ import { createStepScanOutcome } from './stepScanOutcome.js';
 import { finalizeStreamedModel } from './streamedModelFinalize.js';
 import { captureWasmModelLoaded } from './wasmLoadTelemetry.js';
 import type { LocalLoadContext } from './localSourceLoad.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 /** What the local source phase hands the WASM path. */
 export interface WasmModelLoadContext extends LocalLoadContext {
@@ -106,7 +107,7 @@ export async function loadWasmModel(ctx: WasmModelLoadContext): Promise<void> {
   if (b.format === 'ifc' && !await localAdmission.admit(b.loadedBufferByteLength)) return;
   const shared = target.kind === 'federated' ? await sceneOffset() : { rtcOffset: undefined, announceFrame: ctx.announceFrame };
   if (!shared || isStale()) return;
-  setProgress({ phase: 'Starting geometry streaming', percent: 10 });
+  setProgress({ ...loadPhase('startingGeometry'), percent: 10 });
   let opfsCapturedScene: import('../sceneSnapshotWrite.js').CapturedScene | null = null;
   let resolvedCacheTier: string = cachePlan.tier;
   const opfsWriteEligible = !streamingFileOoc && isOpfsCacheEnabled() && geometryKernel.kind === 'exact' && target.kind === 'primary' && !textureBitmaps && !headIsZip(headBuf) && !options?.ifcxOverlays

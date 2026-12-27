@@ -32,6 +32,7 @@ import { getRenderIntervalMs } from '../../utils/localParsingUtils.js';
 import { applyColorUpdatesToMeshes } from '../meshColorUpdates.js';
 import type { EarlyGeometryScout } from './earlyScoutSlot.js';
 import type { LiveLoadFacts } from './modelFinalize.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 type BatchEvent = Extract<StreamingGeometryEvent, { type: 'batch' }>;
 
@@ -153,7 +154,7 @@ export class GeometryStreamState {
     this.markFirstVisibleGeometry();
     const { totalMeshes, estimatedTotal } = this;
     if (!final) setProgress({
-      phase: `Partial model (${totalMeshes} ${totalMeshes === 1 ? 'mesh' : 'meshes'})`,
+      ...loadPhase('partialModel', { count: totalMeshes }),
       percent: 50 + Math.min(45, (totalMeshes / Math.max(estimatedTotal / 10, totalMeshes, 1)) * 45),
     });
   }
@@ -253,7 +254,7 @@ export class GeometryStreamState {
       // completion via finalizeModel's addModel, never touching the active slot.
       this.lastRenderTime = eventReceived;
       setProgress({
-        phase: `Processing geometry (${this.totalMeshes} meshes)`,
+        ...loadPhase('processedMeshes', { count: this.totalMeshes }),
         percent: 10 + Math.min(80, (this.allMeshes.length / 1000) * 0.8),
       });
     }

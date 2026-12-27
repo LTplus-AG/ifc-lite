@@ -1,5 +1,11 @@
 # @ifc-lite/flow
 
+## 0.11.0
+
+### Minor Changes
+
+- [#15124](https://github.com/LTplus-AG/ifc-lite/pull/15124) [`51c7e9f`](https://github.com/LTplus-AG/ifc-lite/commit/51c7e9f2ec56b1acdaa722bc6c384894fed1a44e) Thanks [@louistrue](https://github.com/louistrue)! - `runFlow` takes an optional `onError(entry, error)`: it is called with each error entry of the run log that a node, a lane, a failed removal or an abort caused, and with what was thrown. A host can then word the error itself instead of reading the English message. The run result does not change.
+
 ## 0.10.1
 
 ### Patch Changes

@@ -32,6 +32,7 @@ import { mirrorStoreOverlayDelta, snapshotOverlay } from '@/sdk/adapters/store-a
 import type { ViewerState } from '../index.js';
 import { withSessionEdits } from '@/lib/effective-entity';
 import { completeEntityRemoval, mayBeDrawn } from './mutation-mesh-stash.js';
+import { markUnmirrored } from './mutation-room-history.js';
 
 // Without the storey methods (#9200): storey edits have their own history path
 // (`store-adapter-storey`), and leaving them out keeps the storey planners off
@@ -167,6 +168,7 @@ export function recordResolvedModellingCommit<T>(
   // The room can get the edits before the view has them.
   const result = noteSentTogether(run);
   const written = seen === null ? view.getMutations(cursor) : view.getMutations().filter(m => !seen!.has(m.id));
+  if (!mirror) markUnmirrored(written);
   if (overlayBefore) stashForgottenRecords(store, modelId, written, overlayBefore);
   store.getState().recordMutationBatch(modelId, written, batchId);
   return result;

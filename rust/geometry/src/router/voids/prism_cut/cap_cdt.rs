@@ -8,7 +8,7 @@
 //! CDT-admissible by splitting crossing constraints and constraints through
 //! pooled points, and the tolerance-merging 2D point pool.
 
-use super::extension::point_inside;
+use super::coplanar::CoplanarHost;
 use super::face::Seam;
 use super::frame::PrismFrame;
 use super::kit::{add, dot, scale, V2, V3};
@@ -43,11 +43,12 @@ pub(super) fn cap_cdt(
     desired: V3,
     flip: bool,
     region: impl Fn(V2) -> bool,
+    coplanar: &CoplanarHost<'_>,
     host: &[PTri],
     aabbs: &[(V3, V3)],
     caps: &mut Vec<PTri>,
 ) -> bool {
-    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, lift3, host, aabbs, caps, |q| {
+    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, &lift3, coplanar, host, aabbs, caps, &|q| {
         region(q).then_some((desired, flip))
     })
 }
@@ -65,6 +66,7 @@ pub(super) fn cap_cdt_xor(
     inject: &[(V2, V3)],
     in_lower: impl Fn(V2) -> bool,
     in_upper: impl Fn(V2) -> bool,
+    coplanar: &CoplanarHost<'_>,
     host: &[PTri],
     aabbs: &[(V3, V3)],
     caps: &mut Vec<PTri>,
@@ -73,7 +75,7 @@ pub(super) fn cap_cdt_xor(
     // Cap-plane `(u, v)` points lift at the plane depth of ring3[0] along d.
     let wdepth = dot(ring3[0], d);
     let lift3 = move |q: V2| pf.lift(q[0], q[1], wdepth);
-    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, lift3, host, aabbs, caps, move |q| {
+    cap_cdt_impl(pf, ring2, ring3, aux, seams, inject, &lift3, coplanar, host, aabbs, caps, &|q| {
         let lo = in_lower(q);
         let up = in_upper(q);
         if lo == up {
@@ -95,6 +97,7 @@ pub(super) fn cap_cdt_xor(
 /// conforming CDT; classify each sub-triangle by `classify(centroid)` (which
 /// returns the emit orientation) && host parity. `lift3` lifts the face's
 /// 2D coordinates (aux-ring vertices, seam crossings) onto the face plane.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn cap_cdt_impl(
     pf: &PrismFrame,
@@ -103,11 +106,12 @@ pub(super) fn cap_cdt_impl(
     aux: &[&[V2]],
     seams: &[Seam],
     inject: &[(V2, V3)],
-    lift3: impl Fn(V2) -> V3,
+    lift3: &dyn Fn(V2) -> V3,
+    coplanar: &CoplanarHost<'_>,
     host: &[PTri],
     aabbs: &[(V3, V3)],
     caps: &mut Vec<PTri>,
-    classify: impl Fn(V2) -> Option<(V3, bool)>,
+    classify: &dyn Fn(V2) -> Option<(V3, bool)>,
 ) -> bool {
     let snap_eps = 1.0e-9 * (1.0 + pf.corner_mag());
     let mut pool = PointPool::new(snap_eps);
@@ -193,7 +197,7 @@ pub(super) fn cap_cdt_impl(
     }
     seg_list.sort();
     seg_list.dedup();
-    resolve_crossings(&mut pool, &lift3, &mut seg_list);
+    resolve_crossings(&mut pool, lift3, &mut seg_list);
 
     let Some((pts2, idx2)) = triangulate_pslg(&pool.pts2, &seg_list) else {
         return false;
@@ -213,7 +217,7 @@ pub(super) fn cap_cdt_impl(
             add(add(pool.pts3[a], pool.pts3[b]), pool.pts3[c]),
             1.0 / 3.0,
         );
-        if point_inside(host, aabbs, c3) {
+        if coplanar.cap_point_inside(c3, desired, host, aabbs) {
             let (pa, pb, pc) = (pool.pts3[a], pool.pts3[b], pool.pts3[c]);
             emit_cap(caps, pa, pb, pc, desired, flip);
         }
@@ -227,9 +231,10 @@ pub(super) fn cap_cdt_impl(
 /// Needed because adjacent slab profiles of a rebated opening genuinely CROSS
 /// (a sill / lintel detail poking past the other slab's outline), and seam
 /// endpoints can land in the interior of a ring edge.
+#[inline(never)]
 pub(super) fn resolve_crossings(
     pool: &mut PointPool,
-    lift3: impl Fn(V2) -> V3,
+    lift3: &dyn Fn(V2) -> V3,
     segs: &mut Vec<(usize, usize)>,
 ) {
     let orig = segs.clone();

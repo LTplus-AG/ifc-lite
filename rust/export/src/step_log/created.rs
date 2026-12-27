@@ -7,7 +7,7 @@
 use ifc_lite_core::slot;
 use serde_json::Value;
 
-use super::attrs::{is_real_slot, named_attribute, no_such_attribute, not_a_number, schema_names};
+use super::attrs::{is_real_slot, named_attribute, no_such_attribute, not_a_number, not_a_number_value, schema_names};
 use crate::step_text::quoted;
 use super::lines::split_args;
 use super::pass::Pass;
@@ -56,8 +56,16 @@ fn overrides(
     }
     for (index, value) in positionals {
         if *index < args.len() {
-            if let Some(token) = rounded.slot(*index, |notes| positional_override(upper, *index, value, &args[*index], pass.write_as(), notes).map(Some)) {
-                args[*index] = token;
+            let mut bad = None;
+            let to = pass.write_as();
+            match rounded.slot(*index, |notes| positional_override(upper, *index, value, &args[*index], to, notes, &mut bad)) {
+                Some(token) => args[*index] = token,
+                None => {
+                    if let Some(val) = bad {
+                        let name = names.get(*index).map_or_else(|| index.to_string(), |n| (*n).to_string());
+                        pass.warnings.push(format!("entity #{id}: attribute {name} not written - {}", not_a_number_value(&val, is_real_slot(upper, *index, to.schema))));
+                    }
+                }
             }
         }
     }
@@ -87,7 +95,13 @@ pub(crate) fn write_created(pass: &mut Pass<'_, '_>) -> Result<(), Unwritable> {
         let upper = effective.to_uppercase();
         let record_upper = entity.entity_type.to_uppercase();
         let mut rounded = Rounded::default();
-        let mut tokens = entity.authored_slots(&record_upper, pass.write_as(), &mut rounded);
+        let mut rejected = Vec::new();
+        let mut tokens = entity.authored_slots(&record_upper, pass.write_as(), &mut rounded, &mut rejected);
+        let authored_names = schema_names(&record_upper, pass.schema);
+        for (index, val) in rejected {
+            let name = authored_names.get(index).map_or_else(|| index.to_string(), |n| (*n).to_string());
+            pass.warnings.push(format!("entity #{id}: attribute {name} not written - {}", not_a_number_value(&val, is_real_slot(&record_upper, index, pass.schema))));
+        }
         if let Some((new_type, predefined)) = &retype {
             tokens = retype_tokens(&tokens, &entity.entity_type, new_type, predefined.as_deref(), pass.schema).0;
             rounded = rounded.retyped(&record_upper, &upper, pass.schema);

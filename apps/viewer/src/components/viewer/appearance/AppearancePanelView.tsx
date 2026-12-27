@@ -60,7 +60,7 @@ export function AppearancePanelView(props: AppearancePanelViewProps) {
   if (props.intent === 'capture') return <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-3" aria-label={t('appearance.panelView.workspaceAriaLabel')}>{sourceActions}{props.capture}</div>;
   return <div className="flex h-full min-h-0 flex-col bg-background" aria-label={t('appearance.panelView.workspaceAriaLabel')} aria-busy={!!busy}>
     <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
-      <div><h2 className="text-sm font-semibold">{t('appearance.panelView.heading')}</h2><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{props.allowPdf ? t('appearance.panelView.descriptionPdf') : t('appearance.panelView.descriptionImageOnly')}</p></div>
+      <div><h2 className="text-sm font-semibold break-words wrap-anywhere hyphens-auto">{t('appearance.panelView.heading')}</h2><p className="mt-1 text-xs leading-relaxed text-muted-foreground break-words wrap-anywhere">{props.allowPdf ? t('appearance.panelView.descriptionPdf') : t('appearance.panelView.descriptionImageOnly')}</p></div>
       {sourceActions}
       <AppearanceSourceFields {...props} disabled={applying} />
       {props.pdfPassword && <AppearancePdfPassword key={props.pdfPassword.documentName} prompt={props.pdfPassword} disabled={applying} />}
@@ -76,7 +76,7 @@ export function AppearancePanelView(props: AppearancePanelViewProps) {
       <div role={props.status === 'error' || invalidFields.size ? 'alert' : 'status'} aria-live="polite"
         className={`flex max-h-24 items-start gap-2 overflow-y-auto text-xs leading-relaxed ${props.status === 'error' || invalidFields.size ? 'text-destructive' : 'text-muted-foreground'}`}>
         {busy && <Spinner size="xs" className="mt-0.5 shrink-0" />}
-        <span>{denialMessage ?? message}</span>
+        <span className="min-w-0">{denialMessage ?? message}</span>
       </div>
       {!reference && <Button type="button" variant="ghost" size="sm" className="w-full" aria-pressed={props.showingOriginal}
         disabled={!props.hasPreview || applying} onClick={() => props.onCompareChange(!props.showingOriginal)}>

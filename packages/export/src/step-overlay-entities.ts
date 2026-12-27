@@ -145,11 +145,13 @@ export function writeOverlayCreatedEntities(
     // (e.g. setEntityType(id, 'IfcColumn', 'PILASTER')).
     let argsText: string;
     let rounded: RoundedSlots = new Map();
+    const reportRejected: OnRejected = (attr, reason) =>
+      warnAboutRecords(pass, [entity.expressId], `entity #${entity.expressId}: attribute ${attr} not written - ${reason}`);
     if (typeMut) {
       // Serialize against the AUTHORED layout (`entity.type`); retypeArgTokens
       // then re-lays the tokens out by name up to the effective class.
       const srcTokens = entity.attributes.map(
-        (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entity.type, i, value, pass.sourceSchema, note, pass.countSchema)),
+        (value, i) => noteSlot(rounded, i, (note) => serializeAttributeSlot(entity.type, i, value, pass.sourceSchema, note, pass.countSchema, reportRejected)),
       );
       const { tokens } = retypeArgTokens(
         srcTokens,
@@ -161,7 +163,7 @@ export function writeOverlayCreatedEntities(
       argsText = tokens.join(',');
       rounded = retypeRoundedSlots(rounded, entity.type, effectiveType, pass.sourceSchema);
     } else {
-      argsText = serializeEntityArgs(entity.type, entity.attributes, pass.sourceSchema, rounded, pass.countSchema);
+      argsText = serializeEntityArgs(entity.type, entity.attributes, pass.sourceSchema, rounded, pass.countSchema, reportRejected);
     }
     // Edits made AFTER the create live in the overlay, never in the
     // authored payload (#2006). The source-iteration pass applies them to
@@ -198,11 +200,7 @@ export function writeOverlayCreatedEntities(
         attributeOverrides,
         positionalOverrides,
         pass.sourceSchema,
-        // Overlay-created entities report a rejected edit exactly as
-        // source-backed ones do. Without this the slot was kept and NOTHING
-        // was said - the silent discard this whole change exists to
-        // prevent, surviving in the one path that had no test.
-        (attr, reason) => warnAboutRecords(pass, [entity.expressId], `entity #${entity.expressId}: attribute ${attr} not written - ${reason}`),
+        reportRejected,
         rounded,
         pass.countSchema,
       );

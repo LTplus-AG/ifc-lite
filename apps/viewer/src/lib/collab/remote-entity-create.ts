@@ -6,6 +6,7 @@ import { ExpressIdsExhaustedError, StoreEditor, type MutablePropertyView } from 
 import { getInheritanceChainAcrossSchemas, isInstantiable, type IfcDataStore } from '@ifc-lite/parser';
 import { entityForPath, registerEntityPath, unregisterEntityPath } from './entity-paths';
 import { applyRemoteAttribute } from './mutation-bridge';
+import { collabNotice } from './collab-notices';
 export { deleteRemoteOverlayEntity } from './remote-entity-delete';
 
 /** Create the entity a peer added, without its attributes. Returns what writes those, to run once every entity of the
@@ -48,7 +49,7 @@ export function createRemoteOverlayEntity(
   try { created = new StoreEditor(store, view).addEntity(ifcClass, initial); }
   catch (error) {
     if (!(error instanceof ExpressIdsExhaustedError)) throw error;
-    onRejected?.('this model can take no more new elements in this session. Leave the room and join it again to see the latest ones.');
+    onRejected?.(collabNotice.noMoreElements());
     return null;
   }
   register(created.expressId);

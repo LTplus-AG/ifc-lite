@@ -13,16 +13,16 @@
  * totals and counted under Validation (`validation.unresolvedQuantityUnits`).
  */
 
-import { createHeadlessContext } from '../loader.js';
+import { createReadOnlyContext } from '../loader.js';
 import { printJson, hasFlag, fatal } from '../output.js';
-import { computeModelStats } from '@ifc-lite/sdk/headless';
+import { computeModelStats } from '@ifc-lite/sdk/headless/read';
 
 export async function statsCommand(args: string[]): Promise<void> {
   const filePath = args.find(a => !a.startsWith('-'));
   if (!filePath) fatal('Usage: ifc-lite stats <file.ifc> [--json]');
 
   const jsonOutput = hasFlag(args, '--json');
-  const { bim, store } = await createHeadlessContext(filePath);
+  const { bim, store } = await createReadOnlyContext(filePath);
 
   const stats = computeModelStats(bim, store);
   const {

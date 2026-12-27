@@ -115,7 +115,6 @@
 # curve_fanout_tests;` registration, so the number accounts for that too; the
 # tests themselves live in the sibling file and are exempt.
 # +26: cap the fast-path opening count (O(N^3) DoS guard) + regression test.
-     807 rust/geometry/src/rect_fast.rs
 # +1: reveal-quads comment expanded to 2 lines (dead-symbol reference fix, no code change).
 # C2-5b (#7781): geom.rs is 240 lines after frame/parity extraction; its row is removed.
 # C2-7 (#8263): voids/mod.rs is 268 lines after the void-cut stage split; its row is removed.
@@ -160,7 +159,6 @@
 # C2-5b (#7781): shared ray intersection replaces the inline body; measured 2953 -> 2939.
 # C2-8 (#8263) split it into prism_cut/ modules, each under 400 lines; the
 # facade measures 262, so the row is gone.
-     782 rust/geometry/src/triangulation.rs
 # +48: #1623 Phase 2 don't-bake — ProducedElementMeshes.instance_occurrences + threading it through produce_inner (tuple returns), and emit_sub_meshes converting empty-with-InstanceMeta placeholders into RawInstanceOccurrences.
 # +19: #1781 textured occurrence sub-meshes — emit_sub_meshes attaches UVs+texture (length-guarded) and the non-void path calls the texture-aware router entry.
 # +18: #1891 follow-on — ProducedElementMeshes.geometry_aabb (the world box from the SAME hashing pass) plus the emit-together match that keeps it index-parallel with geometry_hash at the FFI boundary.

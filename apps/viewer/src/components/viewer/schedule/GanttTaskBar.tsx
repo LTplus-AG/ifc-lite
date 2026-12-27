@@ -12,10 +12,19 @@
  * schedule with hundreds of rows doesn't re-diff every bar every frame.
  */
 
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import type { ScheduleTaskInfo } from '@ifc-lite/parser';
 import { timeToX, formatDateTime } from './schedule-utils';
 import { GANTT_ROW_HEIGHT } from './GanttTaskTree';
+
+/** Discrete playback state a bar draws; keeps ticks from re-rendering unchanged bars. */
+export type GanttTaskPhase = 'pending' | 'active' | 'done';
+
+export function taskPlaybackPhase(playbackTime: number, start: number, finish: number): GanttTaskPhase {
+  if (playbackTime > finish) return 'done';
+  if (playbackTime >= start && playbackTime <= finish) return 'active';
+  return 'pending';
+}
 
 export interface GanttTaskBarProps {
   task: ScheduleTaskInfo;
@@ -27,7 +36,7 @@ export interface GanttTaskBarProps {
   rangeStart: number;
   rangeEnd: number;
   pixelWidth: number;
-  playbackTime: number;
+  phase: GanttTaskPhase;
   isSelected: boolean;
   isDragging: boolean;
   onHover: (globalId: string | null) => void;
@@ -47,7 +56,7 @@ export const GanttTaskBar = memo(function GanttTaskBar({
   rangeStart,
   rangeEnd,
   pixelWidth,
-  playbackTime,
+  phase,
   isSelected,
   isDragging,
   onHover,
@@ -59,10 +68,12 @@ export const GanttTaskBar = memo(function GanttTaskBar({
   const barX2 = timeToX(finish, rangeStart, rangeEnd, pixelWidth);
   const barWidth = Math.max(task.isMilestone ? 0 : 2, barX2 - barX);
 
-  const isActive = playbackTime >= start && playbackTime <= finish;
-  const isDone = playbackTime > finish;
-  const isPending = !isActive && !isDone;
+  const isActive = phase === 'active';
+  const isDone = phase === 'done';
+  const isPending = phase === 'pending';
   const isCritical = task.taskTime?.isCritical ?? false;
+  const formattedStart = useMemo(() => formatDateTime(start), [start]);
+  const formattedFinish = useMemo(() => formatDateTime(finish), [finish]);
 
   if (task.isMilestone) {
     const cx = barX;
@@ -87,7 +98,7 @@ export const GanttTaskBar = memo(function GanttTaskBar({
         <title>
           {task.name || task.globalId}
           {'\n'}
-          {formatDateTime(start)}
+          {formattedStart}
         </title>
       </g>
     );
@@ -192,7 +203,7 @@ export const GanttTaskBar = memo(function GanttTaskBar({
       <title>
         {task.name || task.globalId}
         {'\n'}
-        {formatDateTime(start)} → {formatDateTime(finish)}
+        {formattedStart} → {formattedFinish}
       </title>
     </g>
   );

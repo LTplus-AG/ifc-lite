@@ -28,6 +28,7 @@ import {
   setPropertyValue,
   setQuantityValue,
 } from '../doc/entity.js';
+import { quantityTypesMap } from '../doc/quantity-types.js';
 import { childHistoryMap, noteGoneHolder } from '../doc/child-history.js';
 import { createGeometry, upsertGeometry, type GeometryType } from '../doc/geometry.js';
 import {
@@ -98,6 +99,7 @@ export function seedFromIfcx(doc: Y.Doc, input: IfcxInput, opts: SeedOptions = {
       // freshly seeded snapshot.
       clearOverlayTombstones(doc);
       childHistoryMap(doc).clear();
+      quantityTypesMap(doc).clear();
     }
 
     // Stash file-level metadata so we can re-emit it during snapshotting —

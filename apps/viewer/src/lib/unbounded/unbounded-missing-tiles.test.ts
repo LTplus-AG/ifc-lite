@@ -128,4 +128,44 @@ describe('a view with parts missing', () => {
     assert.deepEqual([[...visible], says], [[2], [false]]);
     close();
   });
+
+  it('stays on from overview to close-up when unloaded tiles share model-wide bounds, and clears when in-view data is complete', async () => {
+    const cityWide = (count: number): UnboundedTileMeta[] => Array.from({ length: count }, (_, i) => (
+      { tileId: i + 1, min: [0, 0, 0], max: [9000, 500, 21000], productCount: 1, sampleProductId: i + 1, rgba8: 0, suppressHlod: true }));
+    const overviewEye: Vec = [30_300, 24_250, 28_800];
+    const towardModel: Vec = [4500 - overviewEye[0], 250 - overviewEye[1], 10_500 - overviewEye[2]];
+    const awayFromModel: Vec = [1, 1, 1];
+    const closeupEye: Vec = [4500, 100, 10_500];
+
+    const crowded = view(cityWide(8), 4);
+    await crowded.look(towardModel, overviewEye);
+    assert.deepEqual([crowded.visible.size, crowded.says], [4, [true]], 'overview shows the notice when only four of eight model-wide tiles fit');
+    await crowded.look(AHEAD, closeupEye);
+    assert.deepEqual(crowded.says, [true], 'close-up keeps the notice while unloaded tiles can still hold geometry here');
+    await crowded.look(awayFromModel, overviewEye);
+    assert.deepEqual(crowded.says, [true, false], 'looking away outside the model bounds clears the notice');
+    crowded.close();
+
+    const roomy = view(cityWide(8), 8);
+    await roomy.look(towardModel, overviewEye);
+    await roomy.look(AHEAD, closeupEye);
+    assert.deepEqual([roomy.visible.size, roomy.says], [8, [false]], 'never warns when all model-wide tiles fit');
+    roomy.close();
+  });
+
+  it('clears in a close-up once every spatially bounded tile in view fits', async () => {
+    const shifted = tiles(4, -100, 5).map(tile => ({
+      ...tile,
+      min: [tile.min[0] + 300, tile.min[1], tile.min[2]] as Vec,
+      max: [tile.max[0] + 300, tile.max[1], tile.max[2]] as Vec,
+    }));
+    const { look, says, visible, close } = view([...tiles(4), ...shifted], 4);
+    await look(AHEAD, [155, 5, 350]);
+    assert.deepEqual([visible.size, says], [4, [true]], 'overview misses the four tiles that did not fit');
+    await look(AHEAD, [5, 5, 0]);
+    assert.deepEqual(says, [true, false], 'close-up clears once all four in-view tiles are loaded');
+    await look(AHEAD, [155, 5, 350]);
+    assert.deepEqual(says, [true, false, true], 'returning to the overview restores the notice');
+    close();
+  });
 });

@@ -14,7 +14,8 @@
 
 import type { BimBackend, BimContextOptions, EntityData, EntityRef, EntityAttributeData, PropertySetData, QuantitySetData, ClassificationData, MaterialData, TypePropertiesData, DocumentData, EntityRelationshipsData } from './types.js';
 import { ModelNamespace } from './namespaces/model.js';
-import { QueryNamespace, QueryBuilder } from './namespaces/query.js';
+import type { QueryBuilder } from './namespaces/query.js';
+import { QueryNamespace } from './namespaces/query-namespace.js';
 import { ViewerNamespace } from './namespaces/viewer.js';
 import { MutateNamespace } from './namespaces/mutate.js';
 import { StoreNamespace } from './namespaces/store.js';

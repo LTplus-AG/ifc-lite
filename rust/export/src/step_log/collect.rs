@@ -11,14 +11,15 @@ use ifc_lite_core::slot;
 
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
-use super::base::{BaseSets, PSet, QSet};
-use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceSets};
-use super::effective::{psets_for, qsets_for};
+use super::base::{BaseSets, PSet};
+use super::cow::{attribute_edit, retain_reused_source_members, ReuseByName, SharedSetDetachments};
+use super::effective::psets_for;
 use super::extract::extract_entity;
 use super::jsval::JsVal;
 use super::ledger::Kind;
 use super::live_members::{current_line, current_set_name, live_set_members, refuse_unwritable_members};
 use super::pass::Pass;
+use super::quantity_sources::{collect_quantity_sets, retain_quantity_members, QuantityCopy};
 use super::readers;
 use super::record::effective_record;
 use super::refs::{authored_refs, record_refs, Slot};
@@ -30,8 +31,8 @@ pub(crate) struct Collected {
     /// Each host's regenerated sets, with the source atoms they may reuse and
     /// the source sets they replace (#12616).
     pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
-    /// Each host's regenerated quantity sets, with the source sets they replace (#12656).
-    pub(crate) new_qsets: Vec<(u32, Vec<QSet>, SourceSets<()>)>,
+    /// Each host's regenerated quantity sets, each with the source set it replaces (#12656).
+    pub(crate) new_qsets: Vec<(u32, Vec<QuantityCopy>)>,
 }
 
 /// `isTypeClass`.
@@ -59,29 +60,50 @@ fn groups(pass: &Pass<'_, '_>, quantity: bool) -> Vec<(u32, Vec<String>)> {
 /// entity -> `(relationship, set)` pairs.
 type RelsByEntity = HashMap<u32, Vec<(u32, u32)>>;
 
-/// `buildRelDefinesByPropertiesIndex`: entity -> (rel, set) pairs, and each
-/// rel's related entities.
-fn rel_index(pass: &Pass<'_, '_>) -> (RelsByEntity, Vec<(u32, Vec<u32>)>) {
-    let mut by_entity: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
-    let mut related_by_rel = Vec::new();
+#[derive(Default)]
+struct RelationIndex {
+    by_entity: RelsByEntity,
+    related_by_rel: HashMap<u32, Vec<u32>>,
+    /// Definitions that also need to be checked before withholding a set.
+    aggregate_definitions: HashMap<u32, Vec<u32>>,
+}
+
+fn rel_index(pass: &Pass<'_, '_>) -> RelationIndex {
+    let mut index = RelationIndex::default();
     for rel in pass.of_type("IFCRELDEFINESBYPROPERTIES") {
-        let (set, related) = if pass.overlay.has_record_edits(rel) {
-            let Some(record) = effective_record(pass, rel) else { continue };
-            let (Some(related), Some(set)) = (record.named("RelatedObjects"), record.named("RelatingPropertyDefinition")) else {
-                continue;
-            };
-            (record_refs(set).first().copied(), record_refs(related))
-        } else {
-            let Some(line) = pass.src.line(rel) else { continue };
-            (readers::related_property_set(&line), readers::related_entities(&line))
+        let edited = pass.overlay.has_record_edits(rel);
+        let direct = if edited { None } else {
+            pass.src.line(rel).and_then(|line| {
+                readers::related_property_set(&line).map(|set| (set, readers::related_entities(&line)))
+            })
         };
-        let Some(set) = set else { continue };
-        for &entity in &related {
-            by_entity.entry(entity).or_default().push((rel, set));
+        let (set, related) = match direct {
+            Some((set, related)) => (Some(set), related),
+            None => {
+                let Some(record) = effective_record(pass, rel) else { continue };
+                let (Some(related), Some(definition)) = (record.named("RelatedObjects"), record.named("RelatingPropertyDefinition")) else {
+                    continue;
+                };
+                let sets = record_refs(definition);
+                let set = sets.first().copied();
+                if set.is_none() { continue; }
+                // Collection edits to a relationship with multiple definitions
+                // need to split the relationship (#14625). Here the full list
+                // is used to retain sets the relationship still names.
+                if !edited || sets.len() > 1 {
+                    index.aggregate_definitions.insert(rel, sets);
+                }
+                (set.filter(|_| edited), record_refs(related))
+            }
+        };
+        if let Some(set) = set {
+            for &entity in &related {
+                index.by_entity.entry(entity).or_default().push((rel, set));
+            }
         }
-        related_by_rel.push((rel, related));
+        index.related_by_rel.insert(rel, related);
     }
-    (by_entity, related_by_rel)
+    index
 }
 
 /// An edit of a regenerated set that the writer cannot spell is an error, as
@@ -96,69 +118,97 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
 
     let prop_groups = groups(pass, false);
     let quant_groups = groups(pass, true);
-    let (rels, related_by_rel) = rel_index(pass);
-    for (rel, related) in &related_by_rel {
+    let RelationIndex { by_entity: rels, related_by_rel, aggregate_definitions } = rel_index(pass);
+    for (&rel, related) in &related_by_rel {
         if !related.is_empty() && related.iter().all(|&id| pass.is_deleted(id)) {
-            pass.skip.insert(*rel);
+            pass.skip.insert(rel);
         }
     }
-    let related_by_rel: HashMap<u32, Vec<u32>> = related_by_rel.into_iter().collect();
     // A shared set reached by an edit is only withheld once nothing else is
     // left on it (#5794).
     let mut detachments = SharedSetDetachments::default();
 
-    for (entity, names) in prop_groups {
+    for (entity, mut names) in prop_groups {
         if pass.is_deleted(entity) {
             continue;
         }
         if !pass.is_overlay_created(entity) && pass.has_emittable_host_bytes(entity) {
             pass.ledger.nominate(entity, Kind::PropertySet);
         }
-        let mut rel_defined: HashSet<String> = HashSet::new();
-        // Each edited set name's source sets and the relations that reach them, in the order the reuse below reads them.
+        names.retain(|name| {
+            !pass.overlay.empty_only_pset_deletions.contains(&(entity, name.clone()))
+                || pass.overlay.deleted_psets.contains(&(entity, name.clone()))
+                || pass.overlay.prop_keys.get(&entity).is_some_and(|keys| keys.iter().any(|(set, _)| set == name))
+                || pass.overlay.new_psets.get(&entity).is_some_and(|sets| sets.iter().any(|set| &set.name == name))
+        });
+        let type_owner = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
+        let owned = if type_owner { type_owned_ids(pass, entity)? } else { Vec::new() };
+        let empty_deletions = pass.overlay.deleted_empty_pset_attachments.get(&entity);
+        let mut rel_defined = HashSet::new();
         let mut offers: Vec<(String, u32, Option<u32>)> = Vec::new();
-        for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
-            let name = current_set_name(pass, set);
-            let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
-            rel_defined.insert(name.clone());
-            if names.contains(&name) {
-                detachments.detach(rel, set, entity);
-                offers.push((name.clone(), set, Some(rel)));
-                pass.ledger.record_withheld(entity, Kind::PropertySet);
+        let mut empty_offers = Vec::new();
+        let mut removed_empty_owned = HashSet::new();
+        let mut detached = Vec::new();
+        let related = rels.get(&entity).into_iter().flatten().map(|&(rel, set)| (set, Some(rel)));
+        for (set, rel) in related.chain(owned.iter().copied().map(|set| (set, None))) {
+            if empty_deletions.is_some_and(|attachments| attachments.contains(&(set, rel))) {
+                detached.push((set, rel));
+                if rel.is_none() { removed_empty_owned.insert(set); }
+                continue;
+            }
+            let Some(name) = current_set_name(pass, set).filter(|n| !n.is_empty()) else { continue };
+            if rel.is_some() { rel_defined.insert(name.clone()); }
+            if !names.contains(&name) { continue; }
+            let slot = slot::IfcPropertySet::HAS_PROPERTIES.index();
+            let empty = |line: &str| readers::has_empty_source_members(line, "IFCPROPERTYSET", slot);
+            if pass.src.line(set).as_deref().is_some_and(empty)
+                && (!pass.overlay.has_record_edits(set) || current_line(pass, set).ok().flatten().as_deref().is_some_and(empty))
+            {
+                empty_offers.push((name, set, rel));
+            } else {
+                detached.push((set, rel));
+                offers.push((name, set, rel));
             }
         }
-        if pass.type_of(entity).is_some_and(|t| is_type_class(&t)) {
-            let owned = type_owned_ids(pass, entity)?;
-            let mut affected: Vec<String> = Vec::new();
-            for &set in &owned {
-                let name = current_set_name(pass, set);
-                let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
-                if !names.contains(&name) {
-                    continue;
-                }
-                offers.push((name.clone(), set, None));
-                if !affected.contains(&name) {
-                    affected.push(name);
-                }
-                detachments.withhold_type_owned(set, entity);
-            }
-            for name in &names {
-                if !rel_defined.contains(name) && !affected.contains(name) {
-                    affected.push(name.clone());
-                }
-            }
-            if !affected.is_empty() {
-                pass.type_owned_names.push((entity, affected));
-                pass.type_owned_ids.insert(entity, owned);
-                pass.rewritten.insert(entity);
-            }
-        }
-        // Each regenerated row and what it reuses come from one live source member, by id (#12585).
         let sets = base.psets(&pass.overlay, entity);
         let (base_sets, live, unwritable) = live_set_members(pass, base, entity, sets, &offers);
         let relevant: Vec<PSet> =
             psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
+        let populated: HashSet<String> = offers.iter().map(|(name, ..)| name.clone()).collect();
+        let filled: HashSet<&str> = relevant.iter().filter(|s| !s.properties.is_empty()).map(|s| s.name.as_str()).collect();
+        let mut retained_empty_owned = HashSet::new();
+        for (name, set, rel) in empty_offers {
+            if filled.contains(name.as_str()) && !populated.contains(&name) {
+                detached.push((set, rel));
+                offers.push((name, set, rel));
+            } else if rel.is_none() {
+                retained_empty_owned.insert(set);
+            }
+        }
+        for (set, rel) in detached {
+            if let Some(rel) = rel {
+                detachments.detach(rel, set, entity);
+                pass.ledger.record_withheld(entity, Kind::PropertySet);
+            } else {
+                detachments.withhold_type_owned(set, entity);
+            }
+        }
+        if type_owner {
+            let mut affected = Vec::new();
+            for (name, _, rel) in &offers {
+                if rel.is_none() && !affected.contains(name) { affected.push(name.clone()); }
+            }
+            for name in &names {
+                if !rel_defined.contains(name) && !affected.contains(name) { affected.push(name.clone()); }
+            }
+            if !affected.is_empty() || !removed_empty_owned.is_empty() {
+                pass.type_owned_names.push((entity, affected));
+                pass.type_owned_ids.insert(entity, owned.into_iter().filter(|id| !removed_empty_owned.contains(id)).collect());
+                pass.retained_empty_type_psets.insert(entity, retained_empty_owned);
+                pass.rewritten.insert(entity);
+            }
+        }
         refuse_unwritable_members(pass, entity, &regenerated, unwritable)?;
         let mut reuse = ReuseByName::default();
         for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
@@ -176,32 +226,15 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
         if !pass.is_overlay_created(entity) && pass.has_emittable_host_bytes(entity) {
             pass.ledger.nominate(entity, Kind::QuantitySet);
         }
-        let relevant: Vec<QSet> =
-            qsets_for(&pass.overlay, base, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
-        let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
-        let mut replaces = SourceSets::<()>::default();
-        // TypeScript refuses an active edit that reaches a type object's
-        // related quantity set, so no GlobalId is kept for one here either.
-        let keeps_global_ids = !pass.type_of(entity).is_some_and(|t| is_type_class(&t));
-        for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
-            let Some(name) = pass.src.line(set).and_then(|l| readers::element_quantity_name(&l)) else { continue };
-            let deleted = pass.overlay.deleted_qsets.contains(&(entity, name.clone()));
-            let replaced = regenerated.contains(&name);
-            if !name.is_empty() && (replaced || deleted) {
-                detachments.detach(rel, set, entity);
-                if replaced && keeps_global_ids {
-                    let _ = replaces.note(&name, set, Some(rel));
-                }
-                pass.ledger.record_withheld(entity, Kind::QuantitySet);
-            }
-        }
-        if !relevant.is_empty() {
-            out.new_qsets.push((entity, relevant, replaces));
+        let copies = collect_quantity_sets(pass, base, entity, names, rels.get(&entity).map_or(&[], Vec::as_slice), &mut detachments)?;
+        if !copies.is_empty() {
+            out.new_qsets.push((entity, copies));
         }
     }
 
-    detachments.settle(pass, &related_by_rel, &rels)?;
+    detachments.settle(pass, &related_by_rel, &rels, &aggregate_definitions)?;
     retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
+    retain_quantity_members(pass, &out.new_qsets);
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {

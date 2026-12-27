@@ -31,7 +31,8 @@ import { streamingFileKey } from '@/lib/unbounded/unbounded-warm-index.js';
 import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
 import { resolveEntityRef, useViewerStore } from '@/store';
 import { fromGlobalIdFromModels } from '@/store/globalId.js';
-import { UNBOUNDED_FEDERATION_REFUSAL_MESSAGE } from '@/store/unboundedStreaming.js';
+import { resolve as translate } from '@/i18n/registry';
+import { UNBOUNDED_FEDERATION_REASON } from '@/store/unboundedStreaming.js';
 import { runLandXmlWorker } from '@/test/landxml-worker.js';
 import { deferred } from '@/test/race.js';
 import { cleanup, click, render, settle } from '@/test/render.js';
@@ -289,8 +290,8 @@ function add(file: File): { ended: Promise<void>; refused: string[] } {
 
 function assertAlone(refused: string[]): void {
   assert.deepEqual([...state().models.keys()], ['harbour']);
-  assert.deepEqual(refused, [UNBOUNDED_FEDERATION_REFUSAL_MESSAGE]);
-  assert.equal(state().error, UNBOUNDED_FEDERATION_REFUSAL_MESSAGE);
+  assert.deepEqual(refused, [translate(UNBOUNDED_FEDERATION_REASON)]);
+  assert.equal(state().error, translate(UNBOUNDED_FEDERATION_REASON));
   assert.equal(state().loading, false);
   assert.equal(federationRegistry.hasModel('added'), false);
   assert.deepEqual(resolveEntityRef(WALL), { modelId: 'harbour', expressId: WALL });

@@ -21,6 +21,7 @@
 
 import type * as Y from 'yjs';
 import { createEntity, setPropertyValue, setQuantityValue } from '../doc/entity.js';
+import type { QuantityDeclaration } from '../doc/quantity-types.js';
 import { SEED_ORIGIN, assertSchemaInvariants, metaMap } from '../doc/schema.js';
 import type { PropertyValue } from '../doc/schema.js';
 import { legacyModelSlot, slotPath, type ModelSlotRef } from '../doc/model-slot.js';
@@ -68,7 +69,13 @@ export interface StepSeedEntity {
   psets?: Record<string, Record<string, PropertyValue>>;
   /** Quantity sets: qsetName → quantityName → numeric value. */
   quantities?: Record<string, Record<string, number>>;
+  /** What a quantity measures, where its name and the unit of the file do not say it. The same keys as `quantities`. */
+  quantityTypes?: Record<string, Record<string, QuantityDeclaration | undefined>>;
 }
+
+/** The names come from a file, and one like `constructor` is found on every object. */
+const own = <T>(record: Readonly<Record<string, T>> | undefined, name: string): T | undefined =>
+  record && Object.hasOwn(record, name) ? record[name] : undefined;
 
 /** Minimal model view the seeder consumes (the viewer adapts its store to this). */
 export interface StepSeedSource {
@@ -171,8 +178,9 @@ export function seedFromStep(
       }
       if (ent.quantities) {
         for (const [qsetName, quantities] of Object.entries(ent.quantities)) {
+          const types = own(ent.quantityTypes, qsetName);
           for (const [quantityName, value] of Object.entries(quantities)) {
-            setQuantityValue(doc, path, qsetName, quantityName, value);
+            setQuantityValue(doc, path, qsetName, quantityName, value, own(types, quantityName));
           }
         }
       }

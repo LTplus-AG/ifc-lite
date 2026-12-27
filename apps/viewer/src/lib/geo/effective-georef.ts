@@ -23,6 +23,8 @@ export {
 export interface GeorefMutationDataLike {
   projectedCRS?: Partial<ProjectedCRS>;
   mapConversion?: Partial<MapConversion>;
+  explicitMapConversion?: readonly (keyof MapConversion)[];
+  implicitMapConversion?: readonly (keyof MapConversion)[];
 }
 
 export interface EffectiveGeoreference extends GeoreferenceInfo {
@@ -197,22 +199,46 @@ const POSITION = ['eastings', 'northings', 'orthogonalHeight'] as const;
 
 /**
  * The coordinates that nobody stated, which the merge shows as 0 (#14805). An edit that says what is shown anyway, as
- * an undo leaves it behind, states none. `foreign`: the original is in degrees of another reference system.
+ * an undo leaves it behind, states none unless explicitly supplied (#15192). `foreign`: the original is in degrees of
+ * another reference system.
  */
-function unstatedPosition(original: MapConversion | undefined, mutations: Partial<MapConversion> | undefined, foreign: readonly string[] = []): NonNullable<MapConversion['unstated']> {
+function unstatedPosition(
+  original: MapConversion | undefined,
+  mutations: Partial<MapConversion> | undefined,
+  foreign: readonly string[] = [],
+  explicit: readonly (keyof MapConversion)[] = [],
+  implicit: readonly (keyof MapConversion)[] = [],
+): NonNullable<MapConversion['unstated']> {
   return POSITION.filter((field) => {
+    if (implicit.includes(field) && (foreign.includes(field) || original?.unstated?.includes(field) === true)) return true;
     const value = mutations?.[field] ?? original?.[field];
     if (typeof value !== 'number' || !Number.isFinite(value)) return true;
+    if (explicit.includes(field) && mutations?.[field] !== undefined) return false;
     return value === original?.[field] && (foreign.includes(field) || original.unstated?.includes(field) === true);
   });
+}
+
+/** Coordinates of `original` that belong to a geographic/site source and lose meaning when renamed to another CRS. */
+export function foreignPositionFields(
+  original: Pick<GeoreferenceInfo, 'source' | 'projectedCRS' | 'mapConversion'> | null | undefined,
+  projectedCRS: Pick<ProjectedCRS, 'name'> | undefined,
+): readonly string[] {
+  if (!original || projectedCRS?.name === original.projectedCRS?.name) return [];
+  if (original.source === 'siteLocation' || (original.projectedCRS?.kind === 'geographic' && original.mapConversion?.orthogonalHeight)) {
+    return POSITION;
+  }
+  return original.projectedCRS?.kind === 'geographic' ? POSITION.slice(0, 2) : [];
 }
 
 export function mergeMapConversion(
   original: MapConversion | undefined,
   mutations: Partial<MapConversion> | undefined,
+  explicit?: readonly (keyof MapConversion)[],
+  implicit?: readonly (keyof MapConversion)[],
+  foreign: readonly string[] = [],
 ): MapConversion | undefined {
   if (!original && !mutations) return undefined;
-  const unstated = unstatedPosition(original, mutations);
+  const unstated = unstatedPosition(original, mutations, foreign, explicit, implicit);
   const zeroFactors = original?.zeroFactors?.filter((field) => (mutations?.[field] ?? 1) === 1); // shown as 1
   return {
     id: original?.id ?? 0,
@@ -279,16 +305,15 @@ export function getEffectiveGeoreference(
       lengthUnitScale,
     );
   }
-  const mapConversion = mergeMapConversion(original?.mapConversion, mutations?.mapConversion);
-
   // Another name does not move the point: until they are edited, the degrees are no position in the new system, and nor
   // is a height in the unit of the old one, unless it is 0.
-  const degrees = original?.source === 'siteLocation' || (original?.projectedCRS?.kind === 'geographic' && original.mapConversion?.orthogonalHeight)
-    ? POSITION : original?.projectedCRS?.kind === 'geographic' ? POSITION.slice(0, 2) : [];
-  if (mapConversion && degrees.length && projectedCRS?.name !== original?.projectedCRS?.name) {
-    const unstated = unstatedPosition(original?.mapConversion, mutations?.mapConversion, degrees);
-    if (unstated.length) mapConversion.unstated = unstated;
-  }
+  const mapConversion = mergeMapConversion(
+    original?.mapConversion,
+    mutations?.mapConversion,
+    mutations?.explicitMapConversion,
+    mutations?.implicitMapConversion,
+    foreignPositionFields(original, projectedCRS),
+  );
 
   if (!projectedCRS && !mapConversion) return null;
   return {

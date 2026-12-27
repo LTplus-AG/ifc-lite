@@ -18,6 +18,7 @@ export function usePlanGridAxes(): readonly GridAxisSegment[] {
   const modelId = session?.modelId ?? null;
   const storeyId = session?.storeyId ?? null;
   const models = useViewerStore((s) => s.models);
+  const mutationView = useViewerStore((s) => (modelId === null ? undefined : s.mutationViews.get(modelId)));
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
   const visible = useViewerStore((s) => s.typeVisibility.ifcGrid);
@@ -26,10 +27,9 @@ export function usePlanGridAxes(): readonly GridAxisSegment[] {
     void mutationVersion;
     if (!grid || modelId === null || storeyId === null) return [];
     const model = models.get(modelId);
-    const view = useViewerStore.getState().mutationViews.get(modelId);
-    if (!model?.ifcDataStore || !view || !model.visible) return [];
-    const hidden = gridLineHidden(model.ifcDataStore, view,
+    if (!model?.ifcDataStore || !model.visible) return [];
+    const hidden = gridLineHidden(model.ifcDataStore, mutationView,
       (id) => hiddenEntities.has(toGlobalIdFromModels(models, modelId, id)));
-    return storeyGridAxes(model.ifcDataStore, view, storeyId).filter((axis) => !hidden(axis.axisId));
-  }, [modelId, storeyId, models, mutationVersion, hiddenEntities, grid]);
+    return storeyGridAxes(model.ifcDataStore, mutationView, storeyId).filter((axis) => !hidden(axis.axisId));
+  }, [modelId, storeyId, models, mutationView, mutationVersion, hiddenEntities, grid]);
 }

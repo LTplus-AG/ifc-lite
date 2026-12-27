@@ -92,10 +92,10 @@ export function Setup() {
   if (!participants.length) return <p>{t('solarAnalysis.noModel')}</p>;
   return <>
     {busy && <Review/>}
-    <div hidden={busy}><div className="flex flex-col gap-3">
-    <strong>{t('solarAnalysis.site')}</strong>
+    <div hidden={busy}><div className="flex min-w-0 flex-col gap-3">
+    <strong className="break-words wrap-anywhere hyphens-auto">{t('solarAnalysis.site')}</strong>
     <SolarLocationControls resolved={site}/>
-    {site && <p>{site.zone} · {((Math.atan2(site.north[0],-site.north[2])*180/Math.PI+360)%360).toFixed(1)}°</p>}
+    {site && <p className="break-words wrap-anywhere">{site.zone} · {((Math.atan2(site.north[0],-site.north[2])*180/Math.PI+360)%360).toFixed(1)}°</p>}
     {site?.assumed && <label><Checkbox checked={confirmed===site} onCheckedChange={on=>confirm(on ? site : null)}/> {t('solarAnalysis.confirm')}</label>}
     <fieldset className="min-w-0 space-y-2 border-t pt-2">
       <legend>{t('solarAnalysis.models')}</legend>

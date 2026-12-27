@@ -26,6 +26,7 @@ import { notifyPrimaryLoadReset } from './earlyScoutSlot.js';
 import { clearLandXmlRefusalPrompts } from './landXmlRefusalPrompts.js';
 import type { pendingPrimarySession } from './pendingPrimarySession.js';
 import { captureReplacedScene, type ReplacedScene } from './primaryReplacement.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 /** The load's session state the initializer moves forward; the hook owns the bindings. */
 export interface LoadSessionState {
@@ -109,7 +110,7 @@ export function createModelInitializer(ctx: ModelInitializerContext) {
     // #5175: a fresh load attempt (including the retry a refusal prompt
     // triggers) always supersedes whatever refusal prompted it.
     clearLandXmlRefusalPrompts();
-    setProgress({ phase: 'Loading file', percent: 0 });
+    setProgress({ ...loadPhase('loadingFile'), percent: 0 });
 
     // Primary creates its placeholder; federation registers atomically at finalize
     // so existing active-model/UI slots and collapsed defaults remain untouched.

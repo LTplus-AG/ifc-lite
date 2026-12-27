@@ -877,22 +877,29 @@ test('#14789 rooms saved by older versions open cleanly and trim legacy notes fi
   }
 });
 
-test('#14789 read-side cap bounds adversarial author floods without stalling or dropping warnings', () => {
+test('#14789 read-side cap bounds adversarial author floods without stalling or dropping warnings', t => {
   const receiver = editor({ maxNotes: 8 });
   const attacker = createCollabDoc();
   try {
     receiver.move(LOWER, TOP, [WALL]);
     const bigSeen = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [String(10_000 + i), 1]));
+    const incoming = attacker.getMap<unknown>('ifclite::storeyMoveNotices');
     attacker.transact(() => {
-      const map = attacker.getMap<unknown>('ifclite::storeyMoveNotices');
       for (let i = 1; i <= 2_000; i += 1) {
-        map.set(`${WALL}\n${i}`, { to: UPPER, r: 1, s: i, p: bigSeen });
+        incoming.set(`${WALL}\n${i}`, { to: UPPER, r: 1, s: i, p: bigSeen });
       }
+    });
+    const notes = receiver.doc.getMap<unknown>('ifclite::storeyMoveNotices');
+    const get = notes.get.bind(notes);
+    let reads = 0;
+    t.mock.method(notes, 'get', (key: string) => {
+      if (incoming.has(key)) reads += 1;
+      return get(key);
     });
     const started = performance.now();
     roomYjs.applyUpdate(receiver.doc, roomYjs.encodeStateAsUpdate(attacker));
-    const elapsedMs = performance.now() - started;
-    assert.ok(elapsedMs < 2_000, `bounded read work finished quickly (${elapsedMs.toFixed(1)} ms)`);
+    t.diagnostic(`flood encode and apply: ${(performance.now() - started).toFixed(1)} ms, ${reads} reads`);
+    assert.ok(reads > 0 && reads <= 256, `limit 8 permits at most 256 incoming reads, got ${reads}`);
     assert.ok(receiver.events.length === 1, 'receiver still emits one warning under flood');
     assert.ok(
       receiver.events[0].children.includes(WALL) || receiver.events[0].details?.more === true,
@@ -901,6 +908,31 @@ test('#14789 read-side cap bounds adversarial author floods without stalling or 
   } finally {
     receiver.dispose();
     attacker.destroy();
+  }
+});
+
+test('#14789 exceeding the read budget warns even without a named conflict', () => {
+  const receiver = editor({ maxNotes: 8 });
+  const peer = createCollabDoc();
+  try {
+    receiver.move(LOWER, TOP);
+    const notes = peer.getMap<unknown>('ifclite::storeyMoveNotices');
+    // Invalid values consume reads without filling the smaller 64-note index.
+    // Neither the first 256 keys nor the next valid note concerns the local wall.
+    peer.transact(() => {
+      for (let i = 0; i < 256; i += 1) notes.set(`/m0/unrelated-${i}\n1`, null);
+    });
+    receiver.receive({ doc: peer });
+    assert.deepEqual(receiver.events, [], 'exactly 256 keys fit the budget');
+    peer.transact(() => {
+      for (let i = 256; i < 512; i += 1) notes.set(`/m0/unrelated-${i}\n1`, null);
+      notes.set('/m0/unrelated-512\n1', { to: UPPER, r: 1, s: 1 });
+    });
+    receiver.receive({ doc: peer });
+    assert.deepEqual(receiver.events, [{ children: [], details: { more: true } }]);
+  } finally {
+    receiver.dispose();
+    peer.destroy();
   }
 });
 

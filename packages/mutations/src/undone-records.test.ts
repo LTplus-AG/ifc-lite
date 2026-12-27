@@ -224,6 +224,24 @@ it('reads the file once before and once after a write, however many edits there 
   expect(count(60)).toBe(count(6));
 });
 
+it('#15349 restores a renamed set after removing a member override', () => {
+  const view = open(), options = { sourceContentHash: 'a'.repeat(64) };
+  const moved = 'Pset_Moved';
+  view.renameProperty([WALL], { psetName: PSET }, { psetName: moved });
+  expect(view.getPropertyValue(WALL, moved, 'Gap')).toBe(20);
+  view.removePropertyMutation(WALL, moved, 'Gap');
+
+  const restored = open();
+  restoreOverlay(restored, snapshotOverlay(view, options), options);
+  for (const session of [view, restored]) {
+    expect(session.getPropertyMutation(WALL, moved, 'Gap')).toBeUndefined();
+    expect(session.getPropertyValue(WALL, moved, 'Gap')).toBeNull();
+    expect(session.getForEntity(WALL)).toMatchObject([{
+      name: moved, properties: [{ name: 'Note', value: 'good' }, { name: 'Range', values: ['1', '9'] }],
+    }]);
+  }
+});
+
 it('refuses a saved session whose undo fields are of the wrong kind', () => {
   const options = { sourceContentHash: 'a'.repeat(64) }, view = open();
   view.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
@@ -326,6 +344,38 @@ describe('a record that is undone or redone out of order', () => {
     property(view, second, 'redo');
     expect(view.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')).toMatchObject({ value: 5, dataType: 'IFCREAL', unit: 'MILLIMETRE' });
     expectReplay(view);
+  });
+
+  it('#15349 restores the inherited file-unit write when the later unit change is undone', () => {
+    const view = open();
+    view.renameProperty([WALL], { psetName: PSET, propName: 'Gap' }, { psetName: PSET, propName: 'Moved' });
+    const deletion = view.deleteProperty(WALL, PSET, 'Moved')!;
+    property(view, deletion, 'undo');
+    const edit = view.setProperty(WALL, PSET, 'Moved', 5, Real);
+    // A host replays the exported record by id, without local overlay snapshots.
+    const earlier = journal(view).find(row => row.id === edit.id)!;
+    expect(earlier).toMatchObject({ unitFromFile: true, unit: 'MILLIMETRE' });
+    expect(earlier.rows).toBeUndefined();
+    property(view, edit, 'undo');
+    property(view, deletion, 'redo');
+    expect(view.getPropertyValue(WALL, PSET, 'Moved')).toBeNull();
+    property(view, earlier, 'redo');
+    const later = view.setProperty(WALL, PSET, 'Moved', 8, Real, 'CENTIMETRE');
+    property(view, earlier, 'undo');
+    property(view, later, 'redo');
+    expect(view.getPropertyValue(WALL, PSET, 'Moved')).toBe(8);
+    property(view, later, 'undo');
+
+    const records = journal(view);
+    expect(records.filter(row => row.id === edit.id)).toEqual([earlier]);
+    expect(records.some(row => row.id === later.id)).toBe(false);
+    const imported = open();
+    imported.importMutations(view.exportMutations());
+    for (const session of [view, imported]) {
+      const moved = session.getForEntity(WALL)[0].properties.filter(p => p.name === 'Moved');
+      expect(moved).toMatchObject([{ value: 5, unit: 'MILLIMETRE', dataType: 'IFCLENGTHMEASURE' }]);
+      expect(session.getPropertyMutation(WALL, PSET, 'Moved')?.renamedFrom?.unitChanged).toBe(false);
+    }
   });
 
   it('redoing an older edit of a renamed property after a deletion keeps the file unit in exported journals (#14989)', () => {
@@ -445,7 +495,7 @@ describe('a record that is undone or redone out of order', () => {
   });
 
   it('keeps explicitly unitless edits unitless and restores file units when unitRemoved drops an edited unit (#14989)', () => {
-    // 1. Renamed property whose file source has NO unit (Note): edit to METRE then explicitly null -> unitless, no unitFromFile.
+    // 1. Renamed property whose file source has NO unit (Note): edit to METRE then explicitly null -> unitless, inherits absent file unit.
     const unitless = open();
     unitless.renameProperty([WALL], { psetName: PSET, propName: 'Note' }, { psetName: PSET, propName: 'Moved' });
     const delNote = unitless.deleteProperty(WALL, PSET, 'Moved')!;
@@ -454,7 +504,7 @@ describe('a record that is undone or redone out of order', () => {
     const clearUnit = unitless.setProperty(WALL, PSET, 'Moved', 'plain', Label, null);
     expect(clearUnit.unitRemoved).toBe(true);
     expect(clearUnit.unit).toBeUndefined();
-    expect(clearUnit.unitFromFile).toBeUndefined();
+    expect(clearUnit.unitFromFile).toBe(true);
     expectReplay(unitless, 'explicitly unitless before delete redo');
     property(unitless, delNote, 'redo');
     property(unitless, clearUnit, 'redo');

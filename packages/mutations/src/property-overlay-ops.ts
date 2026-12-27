@@ -191,9 +191,15 @@ export function writePropertyOverlay(
     dataType,
   }, [psetName, propName]);
 
-  // A renamed property edit without a named unit takes the file's unit from `renamedFrom`; record it so an exported
-  // journal keeps that unit even if an earlier deletion is redone before this edit (#14989).
-  const fileUnit = unit === undefined && renamedFrom && !renamedFrom.unitChanged ? renamedFrom.property.unit : undefined;
+  // A renamed property edit without a named unit inherits the file's unit (or its absence, e.g. project unit)
+  // from `renamedFrom`; a named-unit edit records its kept SI scale/offset or `unitUnscaled` so replay never guesses (#14989).
+  const inheritedFileUnit = unit === undefined && renamedFrom !== undefined && !renamedFrom.unitChanged;
+  const fileUnit = inheritedFileUnit ? renamedFrom?.property.unit : undefined;
+  const namedScale = unit !== undefined && !renameDestination && renamedFrom !== undefined
+    ? (renamedFrom.property.unitSiScale !== undefined
+      ? { unitSiScale: renamedFrom.property.unitSiScale, ...(renamedFrom.property.unitSiOffset !== undefined && { unitSiOffset: renamedFrom.property.unitSiOffset }) }
+      : { unitUnscaled: true as const })
+    : {};
 
   const mutation: Mutation = {
     id: generateMutationId(),
@@ -207,13 +213,27 @@ export function writePropertyOverlay(
     oldValue: old?.value ?? null,
     newValue: value,
     valueType,
-    ...(unit !== undefined ? { unit } : fileUnit !== undefined ? { unit: fileUnit, unitFromFile: true as const } : {}), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
+    ...(unit !== undefined ? { unit, ...namedScale } : inheritedFileUnit ? { ...(fileUnit !== undefined && { unit: fileUnit }), unitFromFile: true as const } : {}), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
     ...(dataType !== undefined ? { dataType } : {}),
     ...(old && propertyHistoryBefore(old, !prior && !psetExistsInNew)),
   };
 
   if (!skipHistory) ctx.pushHistory(mutation);
   return mutation;
+}
+
+/** Keep the created set in sync with its member rows. Return whether the set was authored here. */
+export function removeCreatedProperty(
+  sets: PropertyOverlayContext['newPsets'], entityId: number, psetName: string, propName: string,
+): boolean {
+  const owner = sets.get(entityId), set = owner?.get(psetName);
+  if (!owner || !set) return false;
+  set.properties = set.properties.filter(p => p.name !== propName);
+  if (!set.properties.length) {
+    owner.delete(psetName);
+    if (!owner.size) sets.delete(entityId);
+  }
+  return true;
 }
 
 /** Delete a single property from base (via DELETE marker) or in-session newPsets. */
@@ -244,19 +264,12 @@ export function removePropertyOverlay(
   if (next) ctx.setPropertyMutation(entityId, key, next, [psetName, propName]);
   else ctx.deletePropertyMutation(entityId, key);
 
-  const entityPsets = ctx.newPsets.get(entityId), newPset = entityPsets?.get(psetName);
-  if (entityPsets && newPset) {
-    newPset.properties = newPset.properties.filter(p => p.name !== propName);
-    if (newPset.properties.length === 0) {
-      entityPsets.delete(psetName);
-      if (entityPsets.size === 0) ctx.newPsets.delete(entityId);
-    }
-  }
+  const hadCreatedSet = removeCreatedProperty(ctx.newPsets, entityId, psetName, propName);
 
   const mutation: Mutation = {
     id: generateMutationId(), type: 'DELETE_PROPERTY', ...removal, timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName, propName,
     oldValue, newValue: null, valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
-    ...deletedPropertyBefore(prior, newPset !== undefined), ...(!skipHistory && rowsOfEdit(prior, next)),
+    ...deletedPropertyBefore(prior, hadCreatedSet), ...(!skipHistory && rowsOfEdit(prior, next)),
   };
 
   if (!skipHistory) ctx.pushHistory(mutation);

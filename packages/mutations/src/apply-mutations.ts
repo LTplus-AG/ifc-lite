@@ -10,7 +10,7 @@
 
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
-import { replayedPropertyUnit } from './property-replay.js';
+import { replayedPropertyUnit, shouldReplayRenamedOverlay, validatePropertyUnitMarks } from './property-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
 import { historyRow } from './indexed-mutation-history.js';
@@ -37,6 +37,7 @@ export interface MutationApplyTarget extends SetReplayTarget {
   ): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string): unknown;
   getPropertyMutation?(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined;
+  replayFileUnitProperty?(mutation: Mutation, skipHistory?: boolean): boolean;
   deletePropertySet(entityId: number, psetName: string, options?: { besidePredefined: true }): unknown;
   deleteQuantitySet(entityId: number, qsetName: string): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
@@ -101,6 +102,7 @@ export function applyMutationsBatch(
   // A legacy two-argument delete method silently ignores extra arguments.
   // Validate the whole batch before dispatching any destructive operations.
   for (const row of mutations) {
+    validatePropertyUnitMarks(row);
     if (row.type === 'DETACH_PROPERTY_SET' || row.type === 'DETACH_QUANTITY_SET') {
       if (row.setExpressId !== undefined && (!Number.isSafeInteger(row.setExpressId) || row.setExpressId <= 0)) {
         throw new TypeError('Invalid detached set EXPRESS ID.');
@@ -170,6 +172,10 @@ export function applyMutationsBatch(
       case 'CREATE_PROPERTY':
       case 'UPDATE_PROPERTY':
         if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
+          if (shouldReplayRenamedOverlay(target.getPropertyMutation?.(mutation.entityId, mutation.psetName, mutation.propName), mutation)
+            && target.replayFileUnitProperty?.(mutation, false)) {
+            break;
+          }
           const unit = replayedPropertyUnit(target, mutation);
           if (mutation.dataType !== undefined || unit !== undefined) {
             target.setProperty(

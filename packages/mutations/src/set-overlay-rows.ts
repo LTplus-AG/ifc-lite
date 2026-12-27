@@ -10,6 +10,7 @@
  */
 
 import { PropertyValueType, type Property } from '@ifc-lite/data';
+import { hasValidPropertySiUnits } from './property-replay.js';
 import { propertyRows, quantityRows } from './set-history-rows.js';
 import type { PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 
@@ -34,8 +35,9 @@ export function readSetOverlay(value: unknown, kind: Kind, setName: string | und
   const id = isRecord(created) && typeof created.globalId === 'string' ? created.globalId : undefined;
   let side: SetOverlaySnapshot, read: number;
   if (kind === 'property') {
+    const validUnits = members.every(member => isRecord(member) && hasValidPropertySiUnits(member));
     const properties = propertyRows(members, setName).map(row => ({ ...row, type: row.type ?? PropertyValueType.String }));
-    read = properties.length;
+    read = validUnits ? properties.length : -1;
     side = { ...base, kind, entries: rows((row, name) => propertyEdit(row, name, setName)),
       created: created === null ? null : { name: setName, globalId: id ?? '', properties } };
   } else {
@@ -107,6 +109,7 @@ function renameOrigin(value: unknown, setName: string): PropertyMutation['rename
   const [read] = propertyRows([property], setName);
   if (!read) return undefined;
   const { values, unitSiScale, unitSiOffset } = property;
+  if (!hasValidPropertySiUnits(property)) return undefined;
   const structure = STRUCTURES.find(known => known === property.structure);
   return {
     psetName: value.psetName,

@@ -3,10 +3,23 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { getAttributeNamesForSchema, type IfcDataStore } from '@ifc-lite/parser';
+import { schemaEntityAttributeNames } from '@ifc-lite/data';
+import { getAttributeNamesForSchema, getAttributeTypeForSchema, type IfcDataStore } from '@ifc-lite/parser';
 import { effectiveFilterFields, type EffectiveFilterFields } from './effective-filter-fields.js';
 
 const rootText = new Set(['GlobalId', 'Name', 'Description', 'ObjectType']);
+
+// Of the four fields above, only Name has a non-STRING declaration in
+// the bundled schemas. The live record keeps that enumeration as .SYMBOL.
+function enumName(type: string | undefined, slots: readonly string[], schema?: IfcDataStore['schemaVersion']): boolean {
+  // Only IfcSIUnit has this complete layout, identical in all three schemas.
+  // Test it before the registry lookup so ordinary products skip that scan.
+  // A file unit outside EntityTable and the single-attribute API may have
+  // only the bound layout, without the source class.
+  const unit = schemaEntityAttributeNames(schema ?? 'IFC4', 'IfcSIUnit');
+  if (!unit || slots.length !== unit.length || !unit.every((name, index) => slots[index] === name)) return false;
+  return getAttributeTypeForSchema(type && type !== 'Unknown' ? type : 'IfcSIUnit', 'Name', schema) === 'IfcSIUnitName';
+}
 
 // Match STEP's positional writer. A literal marker forces text. Plain
 // apostrophes belong to the string, while a bare reference is not text.
@@ -38,23 +51,34 @@ export function rootTextEdits(
   if (!created && !positional?.size) return edits;
 
   const retype = view.getEntityTypeMutation(id);
-  const slots = createdNames ?? view.getAttributeSlotNames?.(id) ?? getAttributeNamesForSchema(
-    retype?.newType ?? created?.type ?? store.entities.getExactTypeName?.(id) ?? store.entities.getTypeName(id),
-    store.schemaVersion,
-  );
+  const type = retype?.newType ?? created?.type ?? store.entities.getExactTypeName?.(id) ?? store.entities.getTypeName(id);
+  const slots = createdNames ?? view.getAttributeSlotNames?.(id) ?? getAttributeNamesForSchema(type, store.schemaVersion);
+  const unitName = enumName(type, slots, store.schemaVersion);
   if (created) {
+    if (unitName) edits.delete('Name');
     const original = retype ? getAttributeNamesForSchema(created.type, store.schemaVersion) : slots;
     for (const field of rootText) {
-      if (edits.has(field) || !slots.includes(field)) continue;
+      if (edits.has(field) || !slots.includes(field) || (field === 'Name' && unitName)) continue;
       const index = original.indexOf(field);
       if (index >= 0) edits.set(field, slotText(created.attributes[index]));
     }
   }
   for (const [index, value] of positional ?? []) {
     const name = slots[index];
-    if (name && rootText.has(name)) edits.set(name, slotText(value));
+    if (!name || !rootText.has(name)) continue;
+    if (name === 'Name' && unitName) {
+      // Created records already apply positional edits through the effective
+      // record. For a file row the raw attribute list still has the old enum.
+      if (!created) edits.set(name, enumValue(value));
+    } else {
+      edits.set(name, slotText(value));
+    }
   }
   return edits;
+}
+
+function enumValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '$' ? value : undefined;
 }
 
 // The single-value API uses undefined for "fall back to the source".
@@ -64,8 +88,16 @@ export function singleAttributeEdit(view: MutablePropertyView, id: number, field
   if (!rootText.has(field)) return edit?.value;
   const positional = view.getPositionalMutationsForEntity?.(id);
   if (positional?.size) {
-    const slot = view.getAttributeSlotNames?.(id)?.indexOf(field) ?? -1;
-    if (slot >= 0 && positional.has(slot)) return slotText(positional.get(slot)) ?? '';
+    const slots = view.getAttributeSlotNames?.(id);
+    const slot = slots?.indexOf(field) ?? -1;
+    if (slots && slot >= 0 && positional.has(slot)) {
+      const value = positional.get(slot);
+      if (field === 'Name') {
+        const type = view.getEntityTypeMutation(id)?.newType ?? view.getNewEntityType?.(id) ?? undefined;
+        if (enumName(type, slots)) return enumValue(value) ?? '';
+      }
+      return slotText(value) ?? '';
+    }
   }
   return edit?.value === '$' ? '' : edit?.value;
 }

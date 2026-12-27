@@ -8,9 +8,10 @@ import { IfcParser, getAttributeNamesForSchema } from '@ifc-lite/parser';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { evaluateFilterRules } from './filter-evaluate.js';
 import { attributesFor, mutatedAttributeValue } from './filter-evaluate-mutations.js';
+import { readSubject } from './read-subject.js';
 import { Rule } from './filter-rules.js';
 
-it('distinguishes a literal dollar, an empty string and a cleared live Name (#14993)', async () => {
+async function fixture() {
   const file = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -18,16 +19,28 @@ FILE_NAME('wall.ifc','2026-01-01T00:00:00',(''),(''),'','','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 DATA;
+#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #20=IFCWALL('0GUID00000000000000020',$,'Old','Old text',$,$,$,$,$);
 ENDSEC;
 END-ISO-10303-21;`;
   const store = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer, { disableWorkerScan: true });
   const view = new MutablePropertyView(null, 'model');
   const editor = new StoreEditor(store, view);
+  return { store, view, editor };
+}
+
+it('distinguishes a literal dollar, an empty string and a cleared live Name (#14993)', async () => {
+  const { store, view, editor } = await fixture();
   const slot = getAttributeNamesForSchema('IfcWall', store.schemaVersion).indexOf('Name');
   const names = () => attributesFor(store, 20, view).filter(a => a.name === 'Name').map(a => a.value);
   const nullNames = () => evaluateFilterRules('model', store, [Rule.attribute('Name', 'isNull', '')],
     'AND', { mutationView: view, candidateExpressIds: [20] });
+  editor.setPositionalAttribute(20, slot, stepString('.METRE.'));
+  expect(mutatedAttributeValue(view, 20, 'Name')).toBe('.METRE.');
+  expect(names()).toEqual(['.METRE.']);
+  editor.setPositionalAttribute(20, slot, '.METRE.');
+  expect(mutatedAttributeValue(view, 20, 'Name')).toBe('');
+  expect(names()).toEqual([]);
   editor.setPositionalAttribute(20, slot, stepString('$'));
   expect(mutatedAttributeValue(view, 20, 'Name')).toBe('$');
   expect(names()).toEqual(['$']);
@@ -40,3 +53,28 @@ END-ISO-10303-21;`;
   expect(mutatedAttributeValue(view, 20, 'Name')).toBe('');
   expect(store.entities.getName(20)).toBe('Old');
 });
+
+for (const origin of ['created', 'file']) {
+  it(`keeps the ${origin} IfcSIUnit Name enum through a positional edit (#14993)`, async () => {
+    const { store, view, editor } = await fixture();
+    const id = origin === 'created'
+      ? editor.addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', null, '.METRE.']).expressId : 10;
+    const options = { mutationView: view, candidateExpressIds: [id] };
+    const check = (token: string) => {
+      const rows = attributesFor(store, id, view).filter(attr => attr.name === 'Name');
+      expect(rows.map(attr => attr.value)).toEqual([token]);
+      expect(readSubject({ kind: 'attribute', name: 'Name' }, { store, expressId: id, mutationView: view }).values)
+        .toEqual([token]);
+      expect(evaluateFilterRules('model', store, [Rule.attribute('Name', 'isNull', '')], 'AND', options)).toHaveLength(0);
+      for (const rule of [Rule.attribute('Name', 'eq', token), Rule.name('eq', token)]) {
+        expect(evaluateFilterRules('model', store, [rule], 'AND', options).map(row => row.expressId)).toEqual([id]);
+      }
+    };
+    if (origin === 'created') check('.METRE.');
+    const slots = getAttributeNamesForSchema('IfcSIUnit', store.schemaVersion);
+    editor.setPositionalAttribute(id, slots.indexOf('UnitType'), '.TIMEUNIT.');
+    editor.setPositionalAttribute(id, slots.indexOf('Name'), '.SECOND.');
+    check('.SECOND.');
+    expect(mutatedAttributeValue(view, id, 'Name')).toBe('.SECOND.');
+  });
+}

@@ -89,6 +89,8 @@ export interface SubjectValue {
    * `valueUnits`; `undefined` for a value with no unit (#5225), `NaN` for one whose unit cannot be read (#14926).
    */
   valueSiScales?: ReadonlyArray<number | undefined>;
+  /** Physical dimension token aligned with `values`, when known. */
+  valueDimensions?: ReadonlyArray<string | undefined>;
   /**
    * Property subjects only: one value per matched property, a list, enumerated
    * or table value as its joined display text, where `values` holds each
@@ -96,6 +98,12 @@ export interface SubjectValue {
    * a property as ONE value, so they use these; element checks match members.
    */
   displayValues?: ReadonlyArray<string>;
+  /** Properties only: per-property unit aligned with `displayValues`. */
+  displayValueUnits?: ReadonlyArray<string | undefined>;
+  /** Properties only: per-property SI factor aligned with `displayValues`. */
+  displayValueSiScales?: ReadonlyArray<number | undefined>;
+  /** Properties only: per-property physical dimension aligned with `displayValues`. */
+  displayValueDimensions?: ReadonlyArray<string | undefined>;
 }
 
 /** `subject` read as whole values: each property once, as the set checks compare it (#5475). */
@@ -107,11 +115,14 @@ export function readSubjectWhole(subject: Subject, ctx: ReadSubjectContext): Sub
 export function readSubjectWholeWithCache(subject: Subject, ctx: ReadSubjectContext, runCache?: RunCache, knownIfcType?: string): SubjectValue {
   const read = readSubjectWithCache(subject, ctx, runCache, knownIfcType);
   if (!read.displayValues) return read;
-  // Per-member unit arrays no longer line up with one value per property; drop them.
+  // Preserve per-property unit, SI scale, and dimension arrays aligned 1:1 with `displayValues`.
   return {
     present: read.displayValues.some((v) => v.trim().length > 0),
     values: read.displayValues,
     ...(read.unit !== undefined ? { unit: read.unit } : {}),
+    ...(read.displayValueUnits !== undefined ? { valueUnits: read.displayValueUnits } : {}),
+    ...(read.displayValueSiScales !== undefined ? { valueSiScales: read.displayValueSiScales } : {}),
+    ...(read.displayValueDimensions !== undefined ? { valueDimensions: read.displayValueDimensions } : {}),
   };
 }
 

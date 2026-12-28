@@ -126,6 +126,7 @@ export const pack29De = {
   "modelLoad.storedClosed": "Es wurde nichts verschoben, weil „{model}“ inzwischen geschlossen oder erneut geöffnet wurde.",
   "modelLoad.storedUnreadable": "„{model}“ bleibt, wo es war, weil einige Formen nicht gelesen werden konnten. Falls eine Darstellungsvorschau offen ist, zuerst anwenden oder abbrechen. Sonst Datei erneut öffnen.",
   "modelLoad.storedTooLarge": "„{model}“ bleibt, wo es war, weil der Arbeitsspeicher für die Formen nicht reicht. Andere Modelle und Tabs schließen und erneut versuchen.",
+  "modelLoad.storedMovesMissing": "Andere haben Bauteile von „{model}“ verschoben oder gedreht, aber die Formen des Modells konnten nicht geladen werden. Einige dieser Änderungen fehlen in der Ansicht und in der exportierten Datei.",
   "modelLoad.placementChanged": "Es wurde nichts verschoben, weil sich die Position der Modelle inzwischen geändert hat. Bitte erneut versuchen.",
   "modelLoad.replayedMeanwhile": "Es wurde nichts verschoben, weil inzwischen „Rückgängig“ oder „Wiederholen“ verwendet wurde. Bitte erneut versuchen.",
   "modelLoad.addedModelRemoved": "„{added}“ wurde wieder geschlossen, weil es nicht in eine gemeinsame Position mit den anderen Modellen gebracht werden konnte. {reason}",

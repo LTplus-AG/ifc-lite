@@ -19,6 +19,7 @@ export const modelLoadEn = {
   'modelLoad.storedClosed': 'Nothing was moved because “{model}” was closed or opened again in the meantime.',
   'modelLoad.storedUnreadable': '“{model}” stays where it was because some of its shapes could not be read. If an appearance preview is open, apply or cancel it first. Otherwise open the file again.',
   'modelLoad.storedTooLarge': '“{model}” stays where it was because there is not enough memory for its shapes. Close other models and tabs, then try again.',
+  'modelLoad.storedMovesMissing': 'Others moved or turned elements of “{model}”, but its shapes could not be loaded. Some of these changes are missing from the view and from the file you export.',
   'modelLoad.placementChanged': 'Nothing was moved because the position of the models changed in the meantime. Please try again.',
   'modelLoad.replayedMeanwhile': 'Nothing was moved because you used Undo or Redo in the meantime. Please try again.',
   'modelLoad.addedModelRemoved': '“{added}” was closed again because it could not be brought into one position with the other models. {reason}',

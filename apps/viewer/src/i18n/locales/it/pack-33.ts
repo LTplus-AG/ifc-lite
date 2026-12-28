@@ -126,6 +126,7 @@ export const pack33It = {
   "modelLoad.storedClosed": "Non è stato spostato nulla perché nel frattempo “{model}” è stato chiuso o riaperto.",
   "modelLoad.storedUnreadable": "“{model}” resta dov’era perché alcune sue forme non sono state lette. Se è aperta un’anteprima dell’aspetto, prima applicala o annullala. Altrimenti apri di nuovo il file.",
   "modelLoad.storedTooLarge": "“{model}” resta dov’era perché la memoria non basta per le sue forme. Chiudi altri modelli e schede, poi riprova.",
+  "modelLoad.storedMovesMissing": "Altre persone hanno spostato o ruotato elementi di “{model}”, ma non è stato possibile caricarne le forme. Alcune di queste modifiche mancano nella vista e nel file esportato.",
   "modelLoad.placementChanged": "Non è stato spostato nulla perché nel frattempo la posizione dei modelli è cambiata. Riprova.",
   "modelLoad.replayedMeanwhile": "Non è stato spostato nulla perché nel frattempo hai usato Annulla o Ripeti. Riprova.",
   "modelLoad.addedModelRemoved": "“{added}” è stato richiuso perché non è stato possibile portarlo in una posizione comune con gli altri modelli. {reason}",

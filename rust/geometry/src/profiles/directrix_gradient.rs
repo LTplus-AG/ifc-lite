@@ -43,8 +43,7 @@ impl CurveMeasure {
         })
     }
 
-    /// The number as written. Directrix types other than `IfcGradientCurve`
-    /// read it as their parameter, as before the select was told apart.
+    /// The number as written, whichever of the two it is.
     pub(crate) fn value(self) -> f64 {
         match self {
             Self::Parameter(v) | Self::Length(v) => v,
@@ -77,13 +76,15 @@ impl ProfileProcessor {
                 return Ok(samples);
             }
         }
-        let points = self.get_plain_directrix_points(
-            directrix,
-            decoder,
-            start.map(CurveMeasure::value),
-            end.map(CurveMeasure::value),
-            quality,
-        )?;
+        let lengths = [start, end].iter().any(|m| matches!(m, Some(CurveMeasure::Length(_))));
+        // A gradient curve that could not be evaluated keeps its refusal below:
+        // a length along its flat base would be the wrong length.
+        let points = if lengths && directrix.ifc_type != IfcType::IfcGradientCurve {
+            self.get_length_trimmed_points(directrix, decoder, start, end, quality)?
+        } else {
+            let (start, end) = (start.map(CurveMeasure::value), end.map(CurveMeasure::value));
+            self.get_plain_directrix_points(directrix, decoder, start, end, quality)?
+        };
         Ok(DirectrixSamples { points, tangents: None })
     }
 

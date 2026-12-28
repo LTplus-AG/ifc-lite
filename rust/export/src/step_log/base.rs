@@ -62,6 +62,7 @@ pub(crate) struct Prop {
     /// `PropertyValue`: string, number, boolean, null or a list of those.
     pub(crate) value: Value,
     pub(crate) unit: Option<String>,
+    pub(crate) unit_si_scale: Option<f64>,
     pub(crate) data_type: Option<String>,
 }
 
@@ -77,6 +78,10 @@ pub(crate) struct Quantity {
     pub(crate) name: String,
     pub(crate) ty: u8,
     pub(crate) value: f64,
+    pub(crate) unit: Option<String>,
+    pub(crate) explicit_unit: Option<String>,
+    pub(crate) explicit_unit_si_scale: Option<f64>,
+    pub(crate) explicit_unit_unresolved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -240,8 +245,8 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         } else {
             self.property_value(pty, pattrs)
         };
-        let unit = explicit_unit(self, o, pty, pattrs);
-        Prop { name: name.to_string(), ty, value, unit, data_type }
+        let (unit, unit_si_scale) = super::units::explicit_property_unit(self, o, pty, pattrs, data_type.as_deref());
+        Prop { name: name.to_string(), ty, value, unit, unit_si_scale, data_type }
     }
 
     /// `parsePropertyValueWithComplex` for a non-complex property: an
@@ -294,7 +299,17 @@ impl<'s, 'a> BaseSets<'s, 'a> {
                     continue;
                 }
                 let value = raw.and_then(JsVal::as_num).unwrap_or(0.0);
-                quantities.push(Quantity { name: qname.to_string(), ty: quantity_type_of(&qty_type), value });
+                let (explicit_unit, explicit_unit_si_scale, explicit_unit_unresolved) =
+                    super::units::quantity_explicit_unit(self.src, qattrs.get(2));
+                quantities.push(Quantity {
+                    name: qname.to_string(),
+                    ty: quantity_type_of(&qty_type),
+                    value,
+                    unit: None,
+                    explicit_unit,
+                    explicit_unit_si_scale,
+                    explicit_unit_unresolved,
+                });
             }
         }
         (!quantities.is_empty()).then_some(QSet { name, source: Some(qid), quantities })
@@ -340,31 +355,6 @@ pub(crate) fn refs(v: Option<&JsVal>) -> Vec<u32> {
             })
             .collect(),
         _ => Vec::new(),
-    }
-}
-
-/// The unit symbol `resolvePropertyUnit` reports for an explicit `Unit`.
-///
-/// Only its ability to name a project LENGTH unit reaches the file (the
-/// regenerated line writes `findUnitId(symbol)` or `$`), and no SI, derived or
-/// monetary symbol normalises to a length-unit NAME. A conversion-based unit's
-/// symbol can: an uncommon name passes through `conversionUnitSymbol`
-/// unchanged. So SI and derived units report a symbol that cannot match, and
-/// conversion-based ones report the symbol of the name they have now (#15062).
-fn explicit_unit(base: &BaseSets<'_, '_>, o: &Overlay, ty: &str, attrs: &[JsVal]) -> Option<String> {
-    let slot = match ty {
-        "IFCPROPERTYBOUNDEDVALUE" => slot::IfcPropertyBoundedValue::UNIT.index(),
-        "IFCPROPERTYSINGLEVALUE" => slot::IfcPropertySingleValue::UNIT.index(),
-        "IFCPROPERTYLISTVALUE" => slot::IfcPropertyListValue::UNIT.index(),
-        _ => return None,
-    };
-    let unit_ref = attrs.get(slot)?.as_num()? as u32;
-    match base.live(o, unit_ref) {
-        Some((uty, uattrs)) if uty == "IFCCONVERSIONBASEDUNIT" => {
-            let name = uattrs.get(slot::IfcConversionBasedUnit::NAME.index()).and_then(JsVal::as_str).unwrap_or("");
-            Some(super::units::conversion_unit_symbol(name))
-        }
-        _ => Some(format!("#{unit_ref}")),
     }
 }
 

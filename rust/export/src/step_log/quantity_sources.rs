@@ -45,6 +45,10 @@ pub(crate) struct QuantityCopy {
     pub(crate) text: Option<String>,
     pub(crate) members: Vec<QuantityMember>,
     pub(crate) replaces: Option<(u32, Vec<u32>)>,
+    /// Source set id for preserving edited quantities' `Unit` (`None` when recreated over a deleted set).
+    pub(crate) source_units_set: Option<u32>,
+    /// Original file name when the source set was renamed in the session.
+    pub(crate) source_file_name: Option<String>,
     /// Source relation whose file position this replacement's relation must keep before a surviving sibling (#15056).
     pub(crate) anchor_rel: Option<u32>,
 }
@@ -251,7 +255,7 @@ fn members_of(
             .is_some_and(|n| pass.is_deleted(n as u32));
         let untouched = !unit_deleted
             && match edit_of(&row.name) {
-                Some(edit) => !edit.names_unit && ty == quantity_entity(row.ty) && value.is_some() && numeric == Some(row.value),
+                Some(edit) => edit.unit.is_none() && !edit.unit_removed && ty == quantity_entity(row.ty) && value.is_some() && numeric == Some(row.value),
                 None => value == Some(row.value) || value_of(in_file.as_ref()) == Some(row.value),
             };
         changed |= !untouched;
@@ -336,7 +340,7 @@ pub(crate) fn collect_quantity_sets(
             texts.dedup();
             let text = if texts.len() == 1 { texts.remove(0) } else { None };
             replaced.extend(unpaired);
-            copies.push(QuantityCopy { name: set.name.clone(), text, members: rows_alone(set), replaces: None, anchor_rel: None });
+            copies.push(QuantityCopy { name: set.name.clone(), text, members: rows_alone(set), replaces: None, source_units_set: None, source_file_name: None, anchor_rel: None });
             copy_sources.push(None);
             continue;
         };
@@ -359,7 +363,15 @@ pub(crate) fn collect_quantity_sets(
         replaced.insert(at);
         let members = plan.map_or_else(|| rows_alone(set), |(members, _)| members);
         let text = text_of(source.id)?;
-        copies.push(QuantityCopy { name: set.name.clone(), text, members, replaces: Some((source.id, source.rels.clone())), anchor_rel: None });
+        copies.push(QuantityCopy {
+            name: set.name.clone(),
+            text,
+            members,
+            replaces: Some((source.id, source.rels.clone())),
+            source_units_set: (!source.deleted).then_some(source.id),
+            source_file_name: (!source.deleted && source.file_name != set.name).then(|| source.file_name.clone()),
+            anchor_rel: None,
+        });
         copy_sources.push(Some(at));
     }
     for (copy, at) in copies.iter_mut().zip(copy_sources) {

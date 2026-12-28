@@ -408,7 +408,8 @@ for (const kind of ['IfcRelAggregates', 'IfcRelNests'] as const) {
       const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
       t.diagnostic(`UNLINK_EXPORT ${kind} ${text.split(/\r?\n/).find(line => /^#73\s*=/.test(line)) ?? 'omitted'}`);
       const saved = await parse(content);
-      assert.deepEqual(saved.getEntity(relationId)?.attributes[5], [], 'the STEP writer retains the empty relationship list');
+      assert.ok(!saved.getEntity(relationId), 'the saved file omits the empty relationship');
+      assert.ok(saved.getEntity(50), 'unlinking the wall keeps the wall in the file');
       await assertMembership(false);
     } finally {
       owner.detach();
@@ -428,3 +429,107 @@ it('#15350 Download IFC quotes token-looking text in a STEP helper Name slot', a
     assert.equal((await parse(saved.content)).getEntity(70)?.attributes[0], name);
   }
 });
+
+for (const refuse of [false, true]) {
+  it(refuse ? '#15350 a refused second write rolls back both storey lists'
+    : '#15350 a joined editor undoes and redoes both existing storey lists on the STEP peer', async (t) => {
+    const file = STEP.replace('ENDSEC;\nEND-ISO-10303-21;', [
+      "#42=IFCRELCONTAINEDINSPATIALSTRUCTURE('1relcon000000000000000',$,$,$,(#52),#32);",
+      "#52=IFCWALL('2wall00000000000000000',$,'C',$,$,#62,$,$,$);",
+      '#62=IFCLOCALPLACEMENT(#22,#6);', 'ENDSEC;', 'END-ISO-10303-21;',
+    ].join('\n'));
+    const lower = roomPath('0storey000000000000000'), upper = roomPath(UPPER_GUID);
+    const walls = [0, 1, 2].map(n => roomPath(n + 'wall00000000000000000'));
+    const lists = [41, 42].map(id => roomPath('ifc-lite-ref-' + id));
+    const joined = await joinRoom(file, {
+      beforeJoin(doc) {
+        for (const [i, path] of lists.entries()) {
+          collab.createEntity(doc, path, {
+            ifcClass: 'IfcRelContainedInSpatialStructure',
+            attributes: {
+              'bsi::ifc::class': { code: 'IfcRelContainedInSpatialStructure' },
+              'bsi::ifc::prop::RelatingStructure': { 'ifc-lite::entityPath': i ? upper : lower },
+              'bsi::ifc::prop::RelatedElements': (i ? walls.slice(2) : walls.slice(0, 2))
+                .map(wall => ({ 'ifc-lite::entityPath': wall })),
+            },
+          });
+        }
+      },
+    });
+    const owner = await nativePeer(joined.doc, file);
+    try {
+      lists.forEach((path, i) => registerEntityPath(owner.source, 41 + i, path));
+      const state = () => useViewerStore.getState();
+      const store = state().models.get(joined.modelId)?.ifcDataStore;
+      assert.ok(store);
+      const local = (path: string) => {
+        const id = entityForPath(store, path);
+        assert.ok(id, path);
+        return id;
+      };
+      const records = lists.map(local), ids = walls.map(local);
+      const observe = async (stage: string) => {
+        owner.sync();
+        assert.deepEqual(owner.rejected, []);
+        const view = state().mutationViews.get(joined.modelId);
+        assert.ok(view);
+        const own = treeBefore(store, view, records).relations;
+        const editor = records.map(id => {
+          const rel = own.get(id);
+          assert.ok(rel);
+          return [...rel.children].map(child => 50 + ids.indexOf(child)).sort();
+        });
+        const saved = await owner.download();
+        const peer = [41, 42].map((id, i) => {
+          const row = saved.getEntity(id);
+          assert.equal(row?.attributes[5], i ? 32 : 30);
+          const members = row?.attributes[4];
+          assert.ok(Array.isArray(members));
+          return [...members].sort();
+        });
+        const levels = [50, 51, 52].map(id => saved.spatialHierarchy?.elementToStorey.get(id));
+        t.diagnostic(JSON.stringify({ stage, editor, peer, levels }));
+        return { editor, peer, levels };
+      };
+
+      const before = await observe('before');
+      // A changes affiliation, B and C stay. No placement or relationship is created.
+      recordModellingCommit(useViewerStore, joined.modelId, editor => {
+        editor.setPositionalAttribute(records[0], 4, ['#' + ids[1]]);
+        editor.setPositionalAttribute(records[1], 4, ['#' + ids[2], '#' + ids[0]]);
+      });
+      assert.deepEqual(state().undoStacks.get(joined.modelId)?.slice(-2).map(m => m.type),
+        ['UPDATE_POSITIONAL_ATTRIBUTE', 'UPDATE_POSITIONAL_ATTRIBUTE']);
+      const moved = await observe('move');
+      if (refuse) {
+        const { mirrorAttributeEdit } = state();
+        let writes = 0;
+        useViewerStore.setState({
+          mirrorAttributeEdit: (...args) => {
+            if (args[2] === 'bsi::ifc::prop::RelatedElements' && ++writes === 2) return false;
+            return mirrorAttributeEdit(...args);
+          },
+        });
+        try { state().undo(joined.modelId); }
+        finally { useViewerStore.setState({ mirrorAttributeEdit }); }
+        assert.ok(writes >= 2);
+        assert.equal(state().canUndo(joined.modelId), true);
+        assert.equal(state().canRedo(joined.modelId), false);
+        assert.deepEqual(await observe('refusal'), moved);
+        // The whole batch must still be undoable once the room accepts writes.
+      }
+      state().undo(joined.modelId);
+      const undone = await observe('undo');
+      assert.equal(state().canRedo(joined.modelId), true);
+      state().redo(joined.modelId);
+      const redone = await observe('redo');
+      const original = { editor: [[50, 51], [52]], peer: [[50, 51], [52]], levels: [30, 30, 32] };
+      const changed = { editor: [[51], [50, 52]], peer: [[51], [50, 52]], levels: [32, 30, 32] };
+      assert.deepEqual({ before, moved, undone, redone },
+        { before: original, moved: changed, undone: original, redone: changed });
+    } finally {
+      owner.detach();
+      owner.peer.destroy();
+    }
+  });
+}

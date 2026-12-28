@@ -22,7 +22,7 @@ import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
-import { getOpfsAnalysisBacking, type OpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
+import { getOpfsAnalysisBacking, type OpfsAnalysisBacking, type StoredReadOptions } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { FederatedModel, ViewerState } from '@/store';
 import { instancedPartMissing, storedOccurrenceOwners } from '@/store/instancedShardQueue';
 import { getViewerState } from '@/store/viewerStoreHandle';
@@ -38,10 +38,12 @@ type Refusal = 'modelLoad.shapesUnreadable' | 'modelLoad.shapesDisplaced' | 'mod
 /** Shapes the model has could not be read. The message is for the user and names the model: never send it to telemetry. */
 export class ModelShapesUnreadableError extends Error {
   readonly modelId: string;
+  readonly modelName: string;
   constructor(model: Pick<Model, 'id' | 'name'>, cause?: unknown, reason: Refusal = 'modelLoad.shapesUnreadable') {
     super(t(reason, { model: model.name }), { cause });
     this.name = 'ModelShapesUnreadableError';
     this.modelId = model.id;
+    this.modelName = model.name;
   }
 }
 
@@ -87,7 +89,7 @@ function meshOwnerIds(meshes: readonly Pick<MeshData, 'expressId' | 'entityIds'>
 }
 
 /** The model's stored flat meshes, in its local ids; null when it keeps its meshes in memory. Throws rather than return a part of them. */
-export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | null> {
+export async function readStoredFlatMeshes(model: Model, options?: StoredReadOptions): Promise<MeshData[] | null> {
   const { ifcDataStore: store, geometryResult } = model;
   const backing = store ? getOpfsAnalysisBacking(store) : undefined;
   if (!backing) {
@@ -96,8 +98,9 @@ export async function readStoredFlatMeshes(model: Model): Promise<MeshData[] | n
   }
   let meshes: MeshData[];
   try {
-    meshes = await backing.readMeshes();
+    meshes = await backing.readMeshes(options);
   } catch (error) {
+    if (options?.signal?.aborted && error === options.signal.reason) throw error; // any other error stands: a run that ends names the model
     throw new ModelShapesUnreadableError(model, error);
   }
   const read = meshOwnerIds(meshes);
@@ -260,11 +263,26 @@ export function bindStoredModels(modelIds?: Iterable<string>, ignoreEdits = fals
   return bound.size ? bound : undefined;
 }
 
+function sameBoundMeshes(a: readonly MeshData[], b: readonly MeshData[] | undefined, count: number): boolean {
+  if (!b || a.length !== count || b.length !== count) return false;
+  if (a === b) return true;
+  for (let i = 0; i < count; i++) {
+    const ma = a[i], mb = b[i];
+    if (ma === mb) continue;
+    if (ma.expressId !== mb.expressId || ma.positions !== mb.positions || ma.indices !== mb.indices
+      || ma.normals !== mb.normals || ma.origin !== mb.origin || ma.ifcType !== mb.ifcType
+      || ma.modelIndex !== mb.modelIndex || ma.geometryClass !== mb.geometryClass
+      || ma.geometryVolume !== mb.geometryVolume || ma.entityIds !== mb.entityIds
+      || ma.compact !== mb.compact) return false;
+  }
+  return true;
+}
+
 /** Refuse when a bound model was closed, loaded again, partly meshed again or edited in a way that can change a shape: the operation holds shapes of both states. */
 function assertStillBound({ model, backing, meshes, count, edits }: BoundModel): void {
   const state = getViewerState(), now = findStoredOwner(state, model.id);
   const liveBacking = now?.ifcDataStore ? getOpfsAnalysisBacking(now.ifcDataStore) : undefined;
-  if (now?.ifcDataStore !== model.ifcDataStore || liveBacking !== backing || now.geometryResult?.meshes !== meshes || meshes.length !== count
+  if (now?.ifcDataStore !== model.ifcDataStore || liveBacking !== backing || !sameBoundMeshes(meshes, now.geometryResult?.meshes, count)
     || (edits && shapesEditedSince(edits, state, model.id))) throw new ModelShapesChangedError(model);
 }
 

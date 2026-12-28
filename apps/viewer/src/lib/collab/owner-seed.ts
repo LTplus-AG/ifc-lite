@@ -35,7 +35,7 @@ import { seedGeometryToRoom, type CollabGeomApi, type SeedGeometryReport } from 
 import { classifySeed, interruptedSeedMarker, markerFromReport, seedFailureMessage, writeGeometrySeedMarker } from './geometry-seed-signal';
 import { restateQuantityTypes } from './room-quantity-types';
 import { createRoomSpatialContext } from './room-spatial-context';
-import { buildStepSeedSource } from './step-seed';
+import { seedStepSlot } from './step-seed';
 import { roomUnitsOf } from './room-units';
 import { collabNotice } from './collab-notices';
 import { pathForEntity } from './entity-paths';
@@ -98,7 +98,7 @@ export interface CollabSeedInput {
 export type OwnerSeedRuntime = Pick<
   typeof import('@ifc-lite/collab'),
   | 'seedFromIfcx'
-  | 'seedFromStep'
+  | 'seedFromStep' | 'SEED_ORIGIN'
   | 'createModelSlot'
   | 'getModelSlot'
   | 'iterEntities' | 'createEntity' | 'setAttribute'
@@ -226,7 +226,7 @@ async function seedModel(
       assertPortableSourceHash(stepSourceBlobHash);
       if (!deps.isCurrent()) return { report: null, wrote: false };
     }
-    slot = session.transact(() => collab.createModelSlot(doc, ref.slotId, {
+    const made = slot = session.transact(() => collab.createModelSlot(doc, ref.slotId, {
       name: model.name,
       fileName: model.fileName,
       schemaVersion: model.schemaVersion,
@@ -248,8 +248,11 @@ async function seedModel(
       if (bytes.length > 0) collab.seedFromIfcx(doc, bytes.materialize(), { slot });
       restateQuantityTypes(collab, doc, slot, store);
     } else {
-      collab.seedFromStep(doc, buildStepSeedSource(store, model.name, slot), { slot });
-      shareFileRecords(session, collab, store, slot);
+      // One update for the whole slot, outside undo: elements, and the records that new elements refer to.
+      doc.transact(() => {
+        seedStepSlot(collab, doc, store, model.name, made);
+        shareFileRecords(session, collab, store, made);
+      }, collab.SEED_ORIGIN);
     }
   }
 

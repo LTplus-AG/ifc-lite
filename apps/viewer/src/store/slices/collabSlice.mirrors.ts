@@ -13,16 +13,17 @@
 import type { CollabSession, LocalPlacement } from '@ifc-lite/collab';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { deletedRoomEntity } from '@/lib/collab/deleted-room-entities';
+import { deletedRoomEntity, deletedRoomQuantityTypes, QUANTITY_TYPES_MAP } from '@/lib/collab/deleted-room-entities';
 import { collabNotice } from '@/lib/collab/collab-notices';
 import { pathForEntity } from '@/lib/collab/entity-paths';
-import type { BakedFilePlacement, CollabAttempt, CollabAttemptApis } from '@/lib/collab/session-attempt';
+import { filePlacementWithCarriedMove, type BakedFilePlacement, type CollabAttempt, type CollabAttemptApis } from '@/lib/collab/session-attempt';
+import { rememberPlacementPointCarrierYaws, rememberPlacementPointNative } from '@/lib/collab/placement-carry';
 import { hasOwnFile } from '@/lib/collab/placement-into-file';
-import type { Vec3 } from '@/lib/collab/placement-point';
+import { nativePlacementPoint, type Vec3 } from '@/lib/collab/placement-point';
 import { withoutPlacement } from '@/lib/collab/unplaced-shape';
 import { displayedMove } from '@/lib/model-placement/displayed-move';
-import { hostedRoomProducts } from '@/lib/collab/room-hosted';
-import { moveElementMesh, standsAt } from '@/lib/model-placement/move-element';
+import { standsAt } from '@/lib/model-placement/move-element';
+import { placementGraph } from '@/lib/model-placement/placement-dependents';
 import type { ViewerState } from '../index.js';
 import { toGlobalIdFromModels } from '../globalId.js';
 import type { FederatedModel } from '../types.js';
@@ -65,7 +66,6 @@ export function applyMirroredPlacementEdit(params: {
   entityId: number;
   deltaIfc: [number, number, number];
   deltaYaw: number;
-  get?: () => ViewerState;
   setNotice?: (message: string) => void;
 }): boolean {
   const { session, store, attempt, apis, rt, models, modelId, entityId, deltaIfc, deltaYaw, setNotice } = params;
@@ -92,11 +92,6 @@ export function applyMirroredPlacementEdit(params: {
     // The own edit alone went into the file, whatever else the room holds.
     const { file } = attempt.placementsFor(store);
     const { move, yaw } = file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 }, by = rt.rendererDeltaForPlacement(prev, next);
-    if (params.get && by.some(value => value !== 0)) {
-      for (const child of hostedRoomProducts(store, path)) {
-        moveElementMesh(params.get(), modelId, toGlobalIdFromModels(models, modelId, child), by);
-      }
-    }
     file.set(entityId, { move: [move[0] + by[0], move[1] + by[1], move[2] + by[2]], yaw: yaw + deltaYaw });
   }
   return true;
@@ -189,7 +184,14 @@ export function runMirrorEntityRestore(params: {
   const { session, store, attempt, apis, rt, models, modelId, entityId } = params;
   const path = pathForEntity(store, entityId), before = path && deletedRoomEntity(session.doc, path);
   if (!path || !before) return false;
-  session.transact(() => apis.doc.createEntity(session.doc, path, { ...before, stampCreatedAt: false }));
+  const savedQtyTypes = deletedRoomQuantityTypes(session.doc, path);
+  session.transact(() => {
+    apis.doc.createEntity(session.doc, path, { ...before, stampCreatedAt: false });
+    if (savedQtyTypes.length > 0) {
+      const typeMap = session.doc.getMap(QUANTITY_TYPES_MAP);
+      for (const [key, entry] of savedQtyTypes) typeMap.set(key, structuredClone(entry));
+    }
+  });
   noteAppliedPlacement(attempt, store, rt, entityId, toGlobalIdFromModels(models, modelId, entityId),
     apis.placement.getPlacementBaseline(session.doc, path), apis.placement.getEntityPlacement(session.doc, path));
   return before.geometryRef?.geomIds?.length ? 'with-geometry' : 'without-geometry';
@@ -201,7 +203,7 @@ export function runMirrorEntityGeometry(params: {
   geom: CollabAttemptApis['geom'];
   getRuntime: () => CollabSessionRuntime | null;
   setGeometryNotice: (message: string) => void;
-  state: Pick<ViewerState, 'models' | 'modelPlacement' | 'setPendingMeshTranslations' | 'pendingElementMoves' | 'pendingMeshRotations'>;
+  state: Pick<ViewerState, 'models' | 'modelPlacement' | 'setPendingMeshTranslations' | 'pendingElementMoves' | 'pendingMeshRotations' | 'mutationViews'>;
   modelId: string;
   entityId: number;
   meshes: readonly MeshData[];
@@ -217,7 +219,8 @@ export function runMirrorEntityGeometry(params: {
   const path = pathForEntity(store, entityId);
   if (!path) return;
   const globalId = toGlobalIdFromModels(state.models, modelId, entityId);
-  let shape = meshes, start: Vec3 | null = null;
+  let shape = meshes, start: Vec3 | null = null, nativeStart: Vec3 | null = null;
+  let bakedCarrierYaws: ReadonlyArray<readonly [number, number]> | null = null;
   if (!hasOwnFile(store)) {
     // Moves by others are not in the edits here, so the new shape, made from them, is without those moves.
     attempt.placementAppliedLoc.delete(globalId);
@@ -225,8 +228,9 @@ export function runMirrorEntityGeometry(params: {
   } else {
     // It has the moves that were in the file when it was meshed. Everyone applies all of them on top of the shape in the room (#14949).
     const placed = attempt.placementsFor(store);
-    const live = placed.file.get(entityId) ?? { move: [0, 0, 0], yaw: 0 };
-    const { move, yaw } = bakedPlacement ? bakedPlacement(attempt.roomId, entityId) : live;
+    const live = filePlacementWithCarriedMove(placed.file, entityId, placementGraph(store, state.mutationViews.get(modelId) ?? null).carriers);
+    const { move, yaw, ownMove, carrierYaws } = bakedPlacement ? bakedPlacement(attempt.roomId, entityId) : live;
+    bakedCarrierYaws = carrierYaws;
     const at = standsAt(state, modelId, globalId);
     const from: Vec3 | null = at && [at[0] - move[0], at[1] - move[1], at[2] - move[2]];
     const shown = displayedMove(state, modelId, move, from);
@@ -235,7 +239,9 @@ export function runMirrorEntityGeometry(params: {
     const meshPoint: Vec3 | null = point && [point[0] - drift[0], point[1] - drift[1], point[2] - drift[2]];
     shape = withoutPlacement(meshes, shown, yaw, meshPoint);
     start = meshPoint && [meshPoint[0] - shown[0], meshPoint[1] - shown[1], meshPoint[2] - shown[2]];
-    placed.loc.set(entityId, move);
+    const nativeAt = nativePlacementPoint(state, modelId, entityId);
+    nativeStart = nativeAt && [nativeAt[0] - live.move[0], nativeAt[1] - live.move[1], nativeAt[2] - live.move[2]];
+    placed.loc.set(entityId, ownMove);
     placed.yaw.set(entityId, yaw);
     attempt.apis?.placement.setPlacementBaseline(session.doc, path, { location: [0, 0, 0] }); // where it has none yet
   }
@@ -247,7 +253,13 @@ export function runMirrorEntityGeometry(params: {
       if (!attempt.live || !rt) return;
       const report = await rt.seedGeometryToRoom(geom, session, blobStore, shape, () => path, {
         replace: true, superseded,
-        onReplace: () => { if (start) attempt.apis?.placement.setPlacementPoint(session.doc, path, start); },
+        onReplace: () => {
+          if (start) {
+            attempt.apis?.placement.setPlacementPoint(session.doc, path, start);
+            if (bakedCarrierYaws !== null) rememberPlacementPointCarrierYaws(session.doc, path, bakedCarrierYaws);
+            if (nativeStart) rememberPlacementPointNative(session.doc, path, nativeStart);
+          }
+        },
       });
       if (!attempt.live || superseded()) return;
       if (report.seeded === 0) {

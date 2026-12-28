@@ -16,7 +16,7 @@ import * as collab from '@ifc-lite/collab';
 import { QuantityType } from '@ifc-lite/data';
 import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { extractPropertiesOnDemand, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
+import { extractPropertiesOnDemand, extractQuantitiesOnDemand, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { evaluateFilterGroupsFederated } from '@ifc-lite/rules';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId.js';
@@ -735,9 +735,12 @@ describe('the records of the file in a room (#14903)', () => {
     const notice = state().collabGeometryNotice ?? '';
     assert.match(notice, /Pset_Test\.ForeignId/);
     assert.match(notice, /Pset_Other\.Thickness/);
-    assert.match(notice, /quantities/);
+    assert.doesNotMatch(notice, /quantities/, 'quantities of a new element are taken');
     assert.deepEqual(notices, [notice]);
     const saved = await owner.file();
+    const addedLength = extractQuantitiesOnDemand(saved, byGuid(saved, guid))
+      .find(qset => qset.name === 'Qto_WallBaseQuantities')?.quantities.find(q => q.name === 'Length');
+    assert.equal(addedLength?.value, 5);
     const properties = (id: string, set: string) => extractPropertiesOnDemand(saved, byGuid(saved, id))
       .find(pset => pset.name === set)?.properties;
     const thickness = properties(PLACED, 'Pset_Other')?.find(p => p.name === 'Thickness');

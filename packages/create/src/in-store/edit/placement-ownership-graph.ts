@@ -12,7 +12,8 @@ import { getInheritanceChainAcrossSchemas, type IfcDataStore } from '@ifc-lite/p
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { readRelationAttributes } from './placement-read.js';
 import { asExpressIdRef } from './placement-reference.js';
-import { liveReferencers } from './record-ownership.js';
+import { ownershipRelations } from './record-holder-classes.js';
+import { hasSourceIndex, liveReferencers } from './record-ownership.js';
 
 const SPATIAL_TYPES = new Set([
   'IFCSITE', 'IFCBUILDING', 'IFCBUILDINGSTOREY', 'IFCSPACE', 'IFCFACILITY', 'IFCFACILITYPART', 'IFCSPATIALZONE',
@@ -54,6 +55,7 @@ export function createOwnedDescendantsLookup(
     return t;
   };
   const liveRefs = liveReferencers(dataStore, view, referencers);
+  const relationsOf = referencers || !hasSourceIndex(dataStore) ? liveRefs : ownershipRelations(dataStore, view);
   const relAttrsCache = new Map<number, readonly unknown[] | null>();
   const readRel = (relId: number): readonly unknown[] | null => {
     if (relAttrsCache.has(relId)) return relAttrsCache.get(relId)!;
@@ -74,7 +76,7 @@ export function createOwnedDescendantsLookup(
       seen.add(child);
       children.push(child);
     };
-    for (const relId of liveRefs(current)) {
+    for (const relId of relationsOf(current)) {
       const relType = typeOf(relId);
       if (relType === 'IFCRELVOIDSELEMENT' || relType === 'IFCRELFILLSELEMENT' || relType === 'IFCRELPROJECTSELEMENT') {
         const attrs = readRel(relId);

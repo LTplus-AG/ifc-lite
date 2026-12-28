@@ -108,9 +108,8 @@ thread_local! {
     static CURVE_CAPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Record that a curve's degree or control-point count tripped its bound
-/// (#4901) and was rejected rather than sampled. Call at the point of
-/// rejection, before returning the degraded (single-vertex) result.
+/// Record an over-budget curve (#4901), including a trim point search
+/// that had to leave a potentially closer part of the curve unsearched.
 pub(super) fn note_curve_capped() {
     CURVE_CAPPED.with(|c| c.set(true));
 }

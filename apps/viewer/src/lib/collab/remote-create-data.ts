@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Hydrate property sets and report un-applied extra data (`quantities`,
- * `classifications`, `materials`, invalid/untyped properties) that arrive on a
+ * Hydrate property sets and report un-applied extra data (`quantities` without a
+ * handler for them, `classifications`, `materials`, invalid/untyped properties) that arrive on a
  * newly created entity inside a single Yjs `path.length === 0` update (#14903).
  */
 
@@ -15,6 +15,7 @@ import { collabNotice } from './collab-notices';
 import { entityForPath } from './entity-paths';
 import { propertyValueTypeFor } from './property-type';
 import { attemptNewElement } from './remote-write-guard';
+import { roomSymbolicSource } from './room-symbolic-source';
 import type { RemoteApplyHandlers, RoomEntityTarget, ScalarValue } from './mutation-bridge';
 
 type MapLike = { get?(key: string): unknown; forEach?(fn: (v: unknown, k: string) => void): void; size?: number };
@@ -49,9 +50,12 @@ function isScalarOrNull(value: unknown): value is ScalarValue {
 // The shared file's unit records are immutable. Resolve the peer's symbol by
 // the same rules as STEP. A peer's local #id can name a different unit here.
 const choicesByFile = new WeakMap<IfcDataStore, UnitChoices>();
-function propertyUnit(store: IfcDataStore, raw: unknown, measure: string): string | null | undefined {
-  if (raw === undefined) return undefined;
+function propertyUnit(room: IfcDataStore, raw: unknown, measure: string): string | null | undefined {
+  if (raw === undefined || raw === '') return undefined; // the project unit
   if (typeof raw !== 'string' || !raw.trim() || raw.trim().startsWith('#')) return null;
+  // A model rebuilt from the room has no unit records of its own: those of the file in the room count.
+  const store = roomSymbolicSource(room)?.dataStore ?? room;
+  if (store.schemaVersion === 'IFC5') return raw.trim(); // no STEP file to say otherwise
   let choices = choicesByFile.get(store);
   if (!choices) {
     // @raw-entity-enumeration-ok only the immutable project and unit records of the shared file
@@ -65,10 +69,16 @@ function propertyUnit(store: IfcDataStore, raw: unknown, measure: string): strin
   return choices.choose(raw, { measure }).kind === 'unwritable' ? null : raw.trim();
 }
 
-/** Both a new set on an existing element and a later edit to one of its members. */
+/** A property as the room holds it. */
+export interface RemotePropertyValue { value?: ScalarValue; type?: string; unit?: unknown }
+
+/**
+ * Both a new set on an existing element and a later edit to one of its members.
+ * `beforeApply` runs only once the value and its unit can be taken.
+ */
 export function applyChangedProperty(
   handlers: RemoteApplyHandlers, hit: RoomEntityTarget, id: number, set: string, prop: string,
-  pv: { value?: ScalarValue; type?: string; unit?: unknown }, rejectedUnits: string[],
+  pv: RemotePropertyValue, rejectedUnits: string[], beforeApply?: () => void,
 ): void {
   const value = pv.value ?? null, dataType = pv.type ?? 'IfcLabel';
   let declaration: ReturnType<typeof validatePropertyDataType>;
@@ -79,6 +89,7 @@ export function applyChangedProperty(
     rejectedUnits.push(set + '.' + prop);
     return;
   }
+  beforeApply?.();
   const type = dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType);
   handlers.onProperty(hit.modelId, id, set, prop, value, type, declaration.dataType, ...(unit === undefined ? [] : [unit]));
 }
@@ -145,7 +156,7 @@ export function applyCreatedEntityData(
           });
         }
       }
-      if (hasNestedMapEntries(node.get('quantities'))) skipped.add('quantities');
+      if (!handlers.onQuantity && hasNestedMapEntries(node.get('quantities'))) skipped.add('quantities');
       if (hasListEntries(node.get('classifications'))) skipped.add('classifications');
       if (hasListEntries(node.get('materials'))) skipped.add('materials');
     });

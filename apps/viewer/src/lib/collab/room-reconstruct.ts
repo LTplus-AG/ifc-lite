@@ -29,6 +29,7 @@ import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeom
 import { missingRoomGeometryMessage, readGeometrySeedMarker } from './geometry-seed-signal';
 import { highestExpressId, raisedMaxExpressId } from './express-id-bounds';
 import { clearAppliedPlacements, clearPendingPlacementQueues, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
+import { savedPlacementPointProvenance } from './placement-carry';
 import { pathInRoomSlot, roomModelIdFor, roomModelNameFor } from './model-slot-ref';
 import { RoomEntityIds } from './room-entity-ids';
 import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
@@ -37,6 +38,7 @@ import { applyRoomSpatialContext, currentSpatialFacts } from './room-spatial-con
 import { applyRoomUnits } from './room-units';
 import { applyRoomQuantityTypes } from './room-quantity-types';
 import { attachRoomStepSource } from './room-step-attach';
+import { hasStepTypeOwnPsetsSeeded } from './step-seed';
 import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
 import { droppedEditsNotice } from './dropped-edits-notice';
@@ -49,12 +51,10 @@ import { snapshotForRecipient } from './room-property-snapshot';
 export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
   'snapshotToIfcx' | 'readableSnapshot' | 'withOlderAttributeEdits' | 'listModelSlots' | 'listDeclaredQuantities' | 'getEntity' | 'entityToJSON'>;
 /** The store actions and reads the reconstruct goes through (a narrow view of `ViewerState`). */
-export type RoomReconstructState = Pick<
-  ViewerState,
-  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'rebuildRoomModel'
-> &
-  Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0] &
-  Parameters<typeof clearPendingPlacementQueues>[0];
+export type RoomReconstructState = Pick<ViewerState,
+  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'rebuildRoomModel'>
+  & Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0]
+  & Parameters<typeof clearPendingPlacementQueues>[0];
 export interface RoomReconstructDeps {
   roomId: string;
   session: CollabSession;
@@ -70,10 +70,7 @@ export interface RoomReconstructDeps {
   /** One-shot user notice (the slice routes it to the toast channel). */
   notify: (message: string) => void;
   /** The live placement bookkeeping, keyed by federation GLOBAL id. */
-  applied: () => {
-    loc: Map<number, [number, number, number]> | null;
-    yaw: Map<number, number> | null;
-  };
+  applied: () => { loc: Map<number, [number, number, number]> | null; yaw: Map<number, number> | null };
   /** The slice's live reconciler — moves one entity's mesh to `placement`. */
   reconcile: (modelId: string, store: IfcDataStore, entityId: number, placement: LocalPlacement) => void;
 }
@@ -113,7 +110,6 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   const geomCache = new Map<string, MeshData>();
   const symbolicSources = new Map<string, Promise<ParsedRoomStepSource>>();
   const pendingAppearanceModels = new Set<string>();
-
   const shifted = new WeakSet<MeshData>();
   const rehome = (meshes: readonly MeshData[], idOffset: number): MeshData[] => {
     for (const m of meshes) {
@@ -168,9 +164,11 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
             placementForPath: path => sweepApi.getEntityPlacement(session.doc, path),
             baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
             pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
+            pointProvenanceForPath: path => savedPlacementPointProvenance(session.doc, path),
             structuredForPath, heldWalls: new Set([...held.values()].map(host => host.wall)),
             declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
             sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
+            typeOwnPsetsSeeded: () => hasStepTypeOwnPsetsSeeded(session.doc, slot),
           },
           live,
         });

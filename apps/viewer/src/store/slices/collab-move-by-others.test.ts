@@ -127,6 +127,18 @@ it('a turn by someone else is in the file and turns nothing else that uses the d
 
 /** A second wall with a placement of its own that uses the point, the axes and the direction of the first. */
 const twoWalls = (step: string) => step.replace('ENDSEC;\nEND-ISO', `#90=IFCWALL('${OTHER}',$,'W2',$,$,#91,#80,$,.STANDARD.);\n#91=IFCLOCALPLACEMENT(#41,#52);\nENDSEC;\nEND-ISO`);
+// Either wall would have to take an unrelated proxy with its own opening.
+// A plain pair of sharers can now be split safely (#15403).
+const ambiguousPlacement = (step: string) => twoWalls(step).replace('$,#91,#80', '$,#51,#80').replace('ENDSEC;\nEND-ISO', `
+#93=IFCOPENINGELEMENT('2cUkl32yn9qRSPvBJVyWYq',$,'Op',$,$,#94,$,$,.OPENING.);
+#94=IFCLOCALPLACEMENT(#51,#21);
+#95=IFCRELVOIDSELEMENT('3cUkl32yn9qRSPvBJVyWYr',$,$,$,#50,#93);
+#96=IFCBUILDINGELEMENTPROXY('4cUkl32yn9qRSPvBJVyWYs',$,'Pipe',$,$,#97,$,$,$);
+#97=IFCLOCALPLACEMENT(#94,#21);
+#98=IFCRELVOIDSELEMENT('5cUkl32yn9qRSPvBJVyWYs',$,$,$,#90,#93);
+ENDSEC;
+END-ISO`);
+
 
 it('a move by someone else leaves another element at the same point alone (#14949)', async () => {
   await share(1, twoWalls);
@@ -138,7 +150,7 @@ it('a move by someone else leaves another element at the same point alone (#1494
 });
 
 for (const [what, rewrite] of [
-  ['shares its placement', (step: string) => twoWalls(step).replace('$,#91,#80', '$,#51,#80')],
+  ['shares a placement with contested children', ambiguousPlacement],
   ['has no readable position', (step: string) => step.replace('#51=IFCLOCALPLACEMENT(#41,#52);', '#51=IFCLOCALPLACEMENT(#41,$);')],
 ] as const) {
   it(`an element that ${what} stays in the file and is named (#14949)`, async () => {
@@ -434,8 +446,7 @@ it('a turn of an element that has no mesh yet is shown later, and is in the file
 });
 
 it('one message names every element that is not in the file, and none that was deleted (#14949)', async () => {
-  const shared = (step: string) => twoWalls(step).replace('$,#91,#80', '$,#51,#80');
-  await share(1, shared);
+  await share(1, ambiguousPlacement);
   const peer = other();
   peer.move([1, 0, 0]); peer.move([1, 0, 0], 0, pathOf(90)); peer.send();
   assert.match(state().collabGeometryNotice ?? '', /“(W, W2|W2, W)”/);
@@ -457,7 +468,7 @@ it('one message names every element that is not in the file, and none that was d
 });
 
 it('a new shape does not take a move off the screen that is not in the file (#14949)', async () => {
-  await share(1, (step) => twoWalls(step).replace('$,#91,#80', '$,#51,#80'));
+  await share(1, ambiguousPlacement);
   const peer = other(), [mesh] = model().geometryResult!.meshes;
   peer.move([1, 0, 0]); peer.send();
   state().clearPendingMeshTranslations(); // drawn
@@ -906,7 +917,7 @@ it('a turn by someone else that arrives while an own turn is meshed counts once 
 for (const when of ['before', 'while']) it(`a move and a turn that the file cannot take, made ${when} the element is meshed, stay in the picture once (#14913)`, async () => {
   let go!: () => void;
   const worker = mesher(new Promise<void>((done) => { go = done; }));
-  await share(1, (step) => twoWalls(step).replace('$,#91,#80', '$,#51,#80'));
+  await share(1, ambiguousPlacement);
   const peer = other(), send = () => { peer.move([1, 0, 0], 0.3); peer.send(); };
   if (when === 'before') send();
   const meshed = requestRemesh(useViewerStore.getState, WALL_MODEL, [WALL], 'shape');

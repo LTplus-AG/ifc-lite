@@ -18,7 +18,8 @@ import { hostedHistory } from '@/lib/collab/room-hosted';
 import { entityForPath, pathForEntity } from '@/lib/collab/entity-paths.js';
 import { decodeRoomAttributeValue, encodeRoomAttributeValue, referencedExpressIds } from '@/lib/collab/entity-reference-wire.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore, roomAttributeEntityType } from '@/lib/collab/schema-attribute-names.js';
-import { editedAttribute, editsToCarry, noteOrigin, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
+import { describeEdit, droppedEditKey } from '@/lib/collab/dropped-edits-notice.js';
+import { droppedByRemoteSetDelete, editedAttribute, editsToCarry, noteOrigin, rememberSentMembers, wasSent, type CarriedEdit } from '@/lib/collab/sent-edits.js';
 import type { ViewerState } from '../index.js';
 import { applyUndoToView, syncTypeOverride } from './mutation-history-apply.js';
 import { fileLike } from './mutation-history-record.js';
@@ -107,12 +108,13 @@ function applyEdits(view: MutablePropertyView, edits: readonly CarriedEdit[], id
     try { view.applyMutations(next as Mutation[]); }
     catch (error) { refused(error); continue; }
     const written = view.getMutations(from);
-    group.forEach(({ mutation, origin }, index) => {
+    group.forEach(({ mutation, origin, sentNames }, index) => {
       const record = written.length === group.length ? written[index]
         : written.find((each) => sameEdit(each, next[index]!) && ![...records.values()].includes(each));
       if (!record) return;
       records.set(mutation.id, record);
       if (origin) noteOrigin(view, [record.id], origin);
+      if (sentNames) rememberSentMembers(view, record.id, sentNames);
     });
   }
   return records;
@@ -202,14 +204,6 @@ function restoreHistory(before: History, now: ViewerState, modelId: string, reco
   };
 }
 
-/** An edit as its author knows it: the element's name, and what was changed on it. */
-function describeEdit(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): string {
-  const { entityId, psetName, propName, entityType } = mutation, type = roomAttributeEntityType(store, view, entityId);
-  const what = psetName ? [psetName, propName].filter(Boolean).join('.') : editedAttribute(mutation, view, store) ?? entityType;
-  const name = store.entities.getName(entityId) || type;
-  return what ? `${name} (${what})` : name;
-}
-
 /**
  * Exchange the data of a room's model for its rebuilt data, which `install` puts in place, and keep the edits the
  * document does not hold. Names those that had to go, because their element or something they refer to is gone.
@@ -220,16 +214,27 @@ export function rebuildKeepingEdits(api: StoreApi<ViewerState>, modelId: string,
   const hosted = from?.sharedFile && session ? hostedHistory(from, session, before.undoStacks.get(modelId) ?? [], false) : [];
   const removed = new Set(from?.sharedFile && session ? hostedHistory(from, session, before.redoStacks.get(modelId) ?? [], true) : []);
   const reverted = revertedMutationIds(api, modelId);
+  const droppedBySet = old ? droppedByRemoteSetDelete(old, reverted) : [];
   const edits = old && from ? editsToCarry(old, from, reverted) : [];
   const unsentIds = new Set(edits.filter(({ origin }) => origin === undefined).map(({ mutation }) => mutation.id));
   const undone = (before.redoStacks.get(modelId) ?? []).filter(({ id }) => reverted.has(id));
   // Georeference edits stay with the model whatever its elements are numbered.
   before.clearMutationView(modelId, { keepGeoref: true });
   install();
-  const target = edits.length || undone.length || hosted.length || removed.size ? modelEditTarget(get(), modelId) : null;
-  const lost = (kept: ReadonlyMap<string, Mutation>): string[] => old && from ? [...new Set(edits
-    .filter(({ mutation }) => unsentIds.has(mutation.id) && !kept.has(mutation.id))
-    .map(({ mutation }) => describeEdit(mutation, old, from)))] : [];
+  const target = edits.length > 0 || undone.length > 0 || hosted.length > 0 || removed.size > 0
+    ? modelEditTarget(get(), modelId) : null;
+  const lost = (kept: ReadonlyMap<string, Mutation>): string[] => {
+    if (!old || !from) return [];
+    const byKey = new Map<string, string>();
+    for (const mutation of [
+      ...droppedBySet,
+      ...edits.filter(({ mutation }) => unsentIds.has(mutation.id) && !kept.has(mutation.id)).map(({ mutation }) => mutation),
+    ]) {
+      const key = droppedEditKey(modelId, mutation);
+      if (!byKey.has(key)) byKey.set(key, describeEdit(mutation, old, from));
+    }
+    return [...byKey.values()];
+  };
   if (!target || !old || !from) return lost(new Map());
   const ids = new Renumbering(from, target.dataStore, old);
   const records = createRecords(target, edits, old, ids);

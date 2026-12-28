@@ -17,7 +17,7 @@ const MAX_EFFECTIVE_METADATA_WRITES = 10000;
 /** Atomic split/copy batches share one draft editor; the budget therefore covers
  * the complete operation, including assembly parts and repeated source copies.
  * `sourceChanges` is the source's change list where the caller has it (#14881). */
-export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreEditor, source: number, targets: number[], store: IfcDataStore, sourceChanges?: readonly EffectiveChange[]): void {
+export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreEditor, source: number, targets: number[], store: IfcDataStore, sourceChanges?: readonly EffectiveChange[], existingPropertyNames?: (target: number) => ReadonlySet<string>): void {
   if (!view.hasChanges(source)) return;
   // Older structural implementations may ignore the new optional entity ID.
   const changes = (sourceChanges ?? view.getEffectiveChanges(source)).filter(row => row.entityId === source);
@@ -58,7 +58,7 @@ export function cloneEffectiveMetadata(view: MutablePropertyView, editor: StoreE
   writesByEditor.set(editor, total);
   const units = copiedUnits(store, view, source);
   for (const target of targets) {
-    const targetSets = view.getForEntity(target), existingProperties = new Set(targetSets.map(set => set.name));
+    const targetSets = view.getForEntity(target), existingProperties = new Set([...targetSets.map(set => set.name), ...(existingPropertyNames?.(target) ?? [])]);
     // The inputs of a parametric object are read-only: such a target keeps its own, whatever the source changed in a set of that name.
     const inputs = targetSets.some(set => set.globalId === PARAMETER_VALUES_SET) ? PARAMETER_VALUES_SET : undefined;
     const existingQuantities = new Set(view.getQuantitiesForEntity(target).map(set => set.name));

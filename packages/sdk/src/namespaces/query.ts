@@ -117,10 +117,7 @@ export class QueryBuilder {
 
   /** Execute and return first match or null */
   first(): EntityData | null {
-    const saved = this.descriptor.limit;
-    this.descriptor.limit = 1;
-    const result = this.toArray();
-    this.descriptor.limit = saved;
+    const result = this.backend.query.entities({ ...this.descriptor, limit: 1 });
     return result[0] ?? null;
   }
 

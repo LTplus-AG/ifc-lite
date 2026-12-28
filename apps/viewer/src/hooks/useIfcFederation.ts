@@ -16,7 +16,7 @@ import { useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '../store/index.js';
 import { realignLoadedFederation } from './ingest/realignLoadedFederation.js';
-import { convergeFederationRtcFrame } from './ingest/federationRtcRebase.js';
+import { convergeAfterAdd, endAdd, hideUntilConverged, type AddedModel } from './ingest/federationStoredModels.js';
 import { streamedFailureShown } from './ingest/loadFailureReport.js';
 import { acquireFederationLoadSlot, releaseFederationLoadSlot } from './federationLoadGate.js';
 import { watchLoadSupersession } from './modelLoadCanceller.js';
@@ -92,12 +92,11 @@ export function useIfcFederation(
     // Request order, not completion order, decides the RTC anchor of overlapping loads (#4897).
     const loadedAt = options?.loadedAt ?? Date.now();
     const addStart = performance.now();
-    // Bump the per-call ownership token first so that any error path
-    // (including the load gate) can compare against this captured value
-    // before mutating shared loading/error/progress state. It guards shared
-    // state only; the result below reports this add's own outcome.
+    // Bump the per-call ownership token first so that any error path (including the load
+    // gate) can compare against this captured value before mutating shared loading/error/
+    // progress state. It guards shared state only; the result reports this add's own outcome.
     const currentSession = ++loadSessionRef.current;
-    const thisAdd = { registered: false }; // set by loadFile when THIS load registers the model
+    const thisAdd: { model?: AddedModel } = {}; // set by loadFile when THIS load registers the model
     // Memory-aware load gate: if a previous federation load is still in
     // flight on this tab and admitting this one would exceed the device
     // memory budget, wait until headroom frees. Single-file loads never
@@ -136,7 +135,7 @@ export function useIfcFederation(
       // builds the spatial index, and registers the model via addModel. loadFile
       // awaits that finalize, so on return the model is already in the map.
       const target = { kind: 'federated', modelId, name: options?.name, visible: options?.visible, collapsed: options?.collapsed, loadedAt } as const;
-      const loadOptions: ModelLoadOptions = { siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.registered = true; } };
+      const loadOptions: ModelLoadOptions = { siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.model = hideUntilConverged(modelId); } };
       if (source.file) await loadFile(source.file, target, loadOptions);
       else await (loadProcessedModel ?? refuseProcessedModel)({ name: source.name, ...source.processedModel }, target, loadOptions);
 
@@ -144,8 +143,8 @@ export function useIfcFederation(
       // a superseded load still settled a model (#4897, `federationRtcRebase.ts`).
       // THIS load must have registered it (overlapping reloads can share an
       // explicit id), and it must still be there (a primary load clears it).
-      if (!thisAdd.registered || !useViewerStore.getState().models.has(modelId)) return null;
-      convergeFederationRtcFrame();
+      if (!thisAdd.model?.open) return null;
+      if (!await convergeAfterAdd(thisAdd.model, options?.onError)) return null;
       if (options?.failIfSuperseded && loadSessionRef.current !== currentSession) return null; // its caller cleans up (#8566)
       console.log(`[ifc-lite] Added model ${sourceName} (${fileSizeForGateMB.toFixed(1)}MB) in ${(performance.now() - addStart).toFixed(0)}ms`);
       return modelId;
@@ -180,6 +179,7 @@ export function useIfcFederation(
       }
       return null;
     } finally {
+      endAdd(thisAdd.model); // also when the load failed after registering the model
       releaseFederationLoadSlot(gateSlot);
     }
   }, [loadFile, loadProcessedModel, setLoading, setError, setProgress]);

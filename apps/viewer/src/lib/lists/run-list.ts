@@ -142,14 +142,17 @@ export async function runListFederated(
   const rows = parts.flatMap((r) => r.rows);
   const executionTime = scanDuration;
 
+  // Merge each part's execution-time quantityType/dataType/mixedDimensions
+  // onto the columns BEFORE summarising so cross-part dimension conflicts
+  // suppress incompatible totals (#1573, #15617).
+  const columns = mergeResultColumns(parts, definition.columns);
+
   // Re-derive groups/summary over the merged rows so grouping works across
   // federated models (and isn't dropped on the merge).
-  const { groups, summary } = summariseListRows(definition, rows);
-
-  // Merge each part's execution-time quantityType/dataType onto the columns
-  // (#1573 follow-up): `definition.columns` alone never carries them, which
-  // silently killed the export unit conversion.
-  const columns = mergeResultColumns(parts, definition.columns);
+  const { groups, summary } = summariseListRows(
+    columns === definition.columns ? definition : { ...definition, columns },
+    rows,
+  );
 
   const incompleteMaterials = parts.some(part => part.incompleteMaterials);
   return { columns, rows, totalCount: rows.length, executionTime, groups, summary, ...(incompleteMaterials && { incompleteMaterials }) };

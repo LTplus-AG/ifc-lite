@@ -46,6 +46,21 @@ const oldWrite = (doc: Y.Doc, value: number) => {
 };
 const oldDelete = (doc: Y.Doc) => (entitiesMap(doc).get(WALL)!.get('quantities') as Y.Map<Y.Map<number>>).delete(SET);
 
+it('keeps a concurrent sibling when the last space quantity is deleted (#14971)', () => {
+  const a = room(), path = '/m0/space', set = 'Qto_SpaceBaseQuantities';
+  createEntity(a, path, { ifcClass: 'IfcSpace' });
+  setQuantityValue(a, path, set, 'Height', 3);
+  const b = twin(a, 2);
+  expect(deleteQuantityValue(a, path, set, 'Height')).toBe(true);
+  setQuantityValue(b, path, set, 'GrossFloorArea', 7.5, AREA);
+  meet(a, b);
+  for (const doc of [a, b, twin(a, 3)]) {
+    expect(getQuantityValue(doc, path, set, 'Height')).toBeUndefined();
+    expect(getQuantityValue(doc, path, set, 'GrossFloorArea')).toBe(7.5);
+    expect(declaredQuantity(doc, path, set, 'GrossFloorArea', 7.5)).toEqual(AREA);
+  }
+});
+
 describe('what a quantity measures', () => {
   it('is read back with the number', () => {
     const doc = room();

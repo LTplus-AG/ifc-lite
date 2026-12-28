@@ -14,6 +14,7 @@ import { readWallJoinTarget, readWallJoinRels } from './wall-join-read.js';
 import { splitJoinedWallDraft } from './element-split-joined.js';
 import type { ElementSplitResult, SplitEnvironment } from './element-split.js';
 import { readSplitPlacement, preserveSplitParentPlacement, preserveSplitPlacement, splitAnchor } from './element-split-placement.js';
+import { withSplitProductAttributes } from './split-identity.js';
 
 type Vec3 = [number, number, number];
 const native = (v: number, k: number) => toNativeLength({ lengthUnitScale: k }, v);
@@ -41,7 +42,7 @@ export function splitWallDraft(env: SplitEnvironment, id: number, chain: WallEdi
     const kept = keepLeft ? geo.geometry.left : geo.geometry.right;
     const cut = keepLeft ? geo.geometry.right : geo.geometry.left;
     element = { kind: 'wall', params: { ...cut, ...env.identity, GlobalId: env.newGlobalId } };
-    addedId = emitOrdinaryElement(editor, splitAnchor(env), element);
+    addedId = withSplitProductAttributes(editor, env.source, patched => emitOrdinaryElement(patched, splitAnchor(env), element));
     preserveSplitParentPlacement(env, addedId, parent);
     const k = chain.lengthUnitScale;
     const length = Math.hypot(kept.End[0] - kept.Start[0], kept.End[1] - kept.Start[1]);
@@ -75,7 +76,7 @@ export function splitLinearDraft(env: SplitEnvironment, id: number, chain: Linea
     : { kind: chain.elementType === 'IfcBeam' ? 'beam' : 'member',
       params: { ...common, Start: newStart, End: along(newStart, chain.axisDirection, newLength), ...section } };
   const { editor, dataStore, view } = env;
-  const addedId = emitOrdinaryElement(editor, splitAnchor(env), element);
+  const addedId = withSplitProductAttributes(editor, env.source, patched => emitOrdinaryElement(patched, splitAnchor(env), element));
   preserveSplitPlacement(env, addedId, placement);
   editor.setPositionalAttribute(chain.extrudedSolidId, 3, native(keptLength, chain.lengthUnitScale));
   if (!keepFirst) editor.setPositionalAttribute(chain.startPointId, 0, scaled(keptStart, chain.lengthUnitScale));

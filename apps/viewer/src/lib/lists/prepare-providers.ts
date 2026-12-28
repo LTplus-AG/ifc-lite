@@ -11,10 +11,12 @@ import { zoneVolumeSiScale } from '../units/zone-volume-scale';
 import { readSceneTriangleCounts } from '@/hooks/useSceneTriangleCounts';
 import { modelTrianglesReady } from '../model-triangle-counts';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
+import { hasPendingSceneDrains } from '@/lib/zones/scene-drain-state';
 
 export type ListProviderState = Pick<ViewerState,
   'models' | 'ifcDataStore' | 'geometryResult' | 'zoneSets' | 'zoneAssignments' |
-  'zoneApportionment' | 'toGlobalId' | 'mutationViews'>;
+  'zoneApportionment' | 'toGlobalId' | 'mutationViews'>
+  & Partial<Pick<ViewerState, 'pendingMeshEdits' | 'pendingMeshRemovals' | 'pendingMeshTranslations' | 'pendingMeshRotations'>>;
 
 /** The provider inputs are explicit so document export does not depend on mounted panels. */
 export function prepareListProviders(state: ListProviderState, renderFrame: RenderFrameOffsets) {
@@ -30,7 +32,8 @@ export function prepareListProviders(state: ListProviderState, renderFrame: Rend
     modelUnits.set(modelId, units);
     const toGlobalId = (expressId: number) => state.toGlobalId(modelId, expressId);
     const zoneContext = {
-      zoneSets: state.zoneSets, zoneAssignments: state.zoneAssignments, apportionment: state.zoneApportionment,
+      zoneSets: state.zoneSets, zoneAssignments: state.zoneAssignments,
+      apportionment: hasPendingSceneDrains(state) ? undefined : state.zoneApportionment,
       volumeSiScale: store.source.length > 0 ? zoneVolumeSiScale(units) : 1, toGlobalId,
       getTriangleCount: (expressId: number) => {
         const counts = readSceneTriangleCounts();

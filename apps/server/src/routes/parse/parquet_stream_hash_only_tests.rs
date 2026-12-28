@@ -122,7 +122,7 @@ async fn a_hash_only_miss_answers_404_and_runs_no_parse() {
 
     // No parse ran, so nothing was written under the key the hash names.
     let key = format!("{hash}-default");
-    for suffix in ["-parquet-v20", "-parquet-v21", "-parquet-metadata-v12"] {
+    for suffix in ["-parquet-v20", "-parquet-v21", "-parquet-metadata-v13"] {
         assert!(
             matches!(
                 state.cache.get_bytes(&format!("{key}{suffix}")).await,

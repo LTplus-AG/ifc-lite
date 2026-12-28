@@ -13,12 +13,16 @@ import { retypeArgTokens } from './retype.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { serializeNamedAttribute, serializePositionalOverride } from './step-attribute-serializers.js';
 
+/** One exact STEP class, or a test for the uppercase class name. */
+type ClassScope = string | ((sourceClass: string) => boolean);
+
 /** Index lookup by id loses earlier duplicates. Keep every occurrence of a
  * matching id, in the same order as the complete scan, even across indexes. */
-function* classRecords(index: CompleteEntityIndex, type: string): Iterable<[number, ExportEntityRef]> {
+function* classRecords(index: CompleteEntityIndex, scope: ClassScope): Iterable<[number, ExportEntityRef]> {
+  const wanted = typeof scope === 'string' ? (type: string) => type === scope : scope;
   if (index instanceof CompactEntityIndex) {
     const { expressIds, typeIndices, typeStrings, byteOffsets, byteLengths } = index.getColumns();
-    const matches = typeStrings.map(name => name.toUpperCase() === type);
+    const matches = typeStrings.map(name => wanted(name.toUpperCase()));
     for (let i = 0; i < expressIds.length; i++) {
       if (!matches[typeIndices[i]]) continue;
       const id = expressIds[i];
@@ -32,54 +36,65 @@ function* classRecords(index: CompleteEntityIndex, type: string): Iterable<[numb
     }
     return;
   }
-  const ids = new Set<number>();
-  for (const [id, record] of index) if (record.type.toUpperCase() === type) ids.add(id);
+  const ids = new Set<number>(), matches = new Map<string, boolean>();
+  for (const [id, { type }] of index) {
+    let match = matches.get(type);
+    if (match === undefined) matches.set(type, match = wanted(type.toUpperCase()));
+    if (match) ids.add(id);
+  }
   for (const entry of index) if (ids.has(entry[0])) yield entry;
 }
 
 type Inverse = Map<number, number[]>;
+type ClassTest = Exclude<ClassScope, string>;
 const sourceReferences = new WeakMap<IfcDataStore, {
   source: IfcDataStore['source'];
   primary: IfcDataStore['entityIndex']['byId'];
   deferred: IfcDataStore['deferredEntityIndex'];
   size: number;
   scans: Map<string | undefined, Inverse>;
+  /** Weak: a test written inline for one call must not keep its scan for as long as the model is open. */
+  testScans: WeakMap<ClassTest, Inverse>;
 }>();
 
-function sourceInverse(store: IfcDataStore, sourceClass?: string): Inverse {
+function sourceInverse(store: IfcDataStore, sourceClass?: ClassScope): Inverse {
   const index = getCompleteEntityIndex(store);
-  const type = sourceClass?.toUpperCase();
+  const scope = typeof sourceClass === 'string' ? sourceClass.toUpperCase() : sourceClass;
   let cache = sourceReferences.get(store);
   // @raw-entity-enumeration-ok identity only, actual enumeration uses the complete index
   const primary = store.entityIndex.byId;
   if (!cache || cache.source !== store.source || cache.primary !== primary
     || cache.deferred !== store.deferredEntityIndex || cache.size !== index.size) {
-    cache = { source: store.source, primary, deferred: store.deferredEntityIndex, size: index.size, scans: new Map() };
+    cache = { source: store.source, primary, deferred: store.deferredEntityIndex, size: index.size, scans: new Map(), testScans: new WeakMap() };
     sourceReferences.set(store, cache);
   }
-  const cached = cache.scans.get(type);
+  const cached = typeof scope === 'function' ? cache.testScans.get(scope) : cache.scans.get(scope);
   if (cached) return cached;
   const inverse: Inverse = new Map();
-  for (const [id, record] of type === undefined ? index : classRecords(index, type)) {
+  for (const [id, record] of scope === undefined ? index : classRecords(index, scope)) {
     for (const ref of new Set(collectRefsInByteRange(store.source, record.byteOffset, record.byteLength))) {
       if (ref === id) continue;
       const parents = inverse.get(ref) ?? [];
       parents.push(id); inverse.set(ref, parents);
     }
   }
-  cache.scans.set(type, inverse);
+  if (typeof scope === 'function') cache.testScans.set(scope, inverse);
+  else cache.scans.set(scope, inverse);
   return inverse;
 }
 
 type Referencers = (id: number) => readonly number[];
 /** `stores.map(sourceReferencers)` passes an index and the array after the model. */
-const classOnly = (sourceClass: unknown): string | undefined => (typeof sourceClass === 'string' ? sourceClass : undefined);
+const classOnly = (sourceClass: ClassScope | undefined): ClassScope | undefined => (
+  typeof sourceClass === 'string' || typeof sourceClass === 'function' ? sourceClass : undefined);
 
-/** Source-only reverse references, for ids of one exact STEP class. */
-export function sourceReferencers(store: IfcDataStore, sourceClass: string | undefined): Referencers;
+/** Source-only reverse references, for ids of one exact STEP class or of the classes a test accepts.
+ * The test receives the uppercase class name and must always give the same answer for it: its scan is cached by the
+ * function for as long as that function lives. Pass the same function again, as a new one scans again. */
+export function sourceReferencers(store: IfcDataStore, sourceClass: string | ((sourceClass: string) => boolean) | undefined): Referencers;
 /** Source-only reverse references. This form stays last, for `bind`, `Parameters` and `map` callbacks take the last one. */
 export function sourceReferencers(store: IfcDataStore): Referencers;
-export function sourceReferencers(store: IfcDataStore, sourceClass?: string): Referencers {
+export function sourceReferencers(store: IfcDataStore, sourceClass?: ClassScope): Referencers {
   const inverse = sourceInverse(store, classOnly(sourceClass));
   return (id) => [...(inverse.get(id) ?? [])];
 }
@@ -89,14 +104,15 @@ export function sourceReferencers(store: IfcDataStore, sourceClass?: string): Re
  * overlay is applied (created records, edited source records and tombstones).
  * The immutable source inverse is cached per model; authored and edited
  * creations are read by indexed reference candidate on demand.
- * Build one lookup per synchronous planning request. The optional exact class
- * restricts only the source scan. Always check live types for overlay candidates.
- * Omit it for ownership checks or when a retype could add a source parent.
+ * Build one lookup per synchronous planning request. The optional exact class,
+ * or test for class names as in `sourceReferencers`, restricts only the source
+ * scan. Always check live types for overlay candidates. Omit it when a class it
+ * leaves out could hold the reference, or when a retype could add a source parent.
  */
-export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass: string | undefined): Referencers;
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass: string | ((sourceClass: string) => boolean) | undefined): Referencers;
 /** Every source class. This form stays last, for `bind`, `Parameters` and `map` callbacks take the last one. */
 export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView): Referencers;
-export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass?: string): Referencers {
+export function effectiveReferencers(store: IfcDataStore, view: MutablePropertyView, sourceClass?: ClassScope): Referencers {
   const scanned = classOnly(sourceClass);
   let baseline: Map<number, number[]> | undefined;
   const encoder = new TextEncoder();

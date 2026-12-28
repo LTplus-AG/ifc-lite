@@ -51,6 +51,17 @@ fn crosses_host_face(host: &Mesh, op: &CutterKind) -> bool {
     if frame.near_axis_bounds.is_none() {
         return false;
     }
+    // #14855: after declining a snapped parametric cut, the bounding box
+    // would erase the same slope again at a shallow breakout. Try the
+    // authored cutter on a single box, including a tessellated wall.
+    // closed_cut still retries with bounds if the result tears or gives up.
+    if host.indices.len() == 36
+        && super::geom::is_rectangular_box_mesh(host)
+        && crate::mesh_check::EdgeLedger::closed_shell_ranges(host)
+            .is_some_and(|ranges| ranges.len() == 1)
+    {
+        return false;
+    }
     let axes = [frame.depth, frame.cross_a, frame.cross_b];
     // Into the host's frame: `p - center` folds both origins.
     let center = Vector3::from(host.origin) - Vector3::from(cutter.origin);

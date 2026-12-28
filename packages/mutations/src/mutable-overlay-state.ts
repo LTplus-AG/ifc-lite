@@ -11,15 +11,15 @@ import { withoutEntityExposure } from './entity-read-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { OrderedOverlayMap } from './ordered-overlay-map.js';
 import { NewEntityMap } from './new-entity-map.js';
+import { earlierLists } from './list-edit-order.js';
 import { ownRows } from './stored-set-rows.js';
 import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
 import type { ExpressIdLimit } from './express-id-watermark.js';
 import { setPropertyMutations } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
-import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
-  EntityTypeMutation, Mutation, NewEntity, SetOverlaySnapshot } from './types.js';
-import { propertyKey } from './types.js';
+import { propertyKey, type IfcAttributeValue, type PropertyMutation, type QuantityMutation, type AttributeMutation, type EntityTypeMutation, type Mutation, type NewEntity, type SetOverlaySnapshot } from './types.js';
+import { validatePropertySetOverlay } from './property-replay.js';
 /** Overlay rows removed by deleteEntity and restored by restoreNewEntity for a forgotten creation. */
 export interface ForgottenEntityOverlay {
   propertyEntries: Array<[key: string, mutation: PropertyMutation]>;
@@ -65,11 +65,8 @@ export class MutableOverlayState extends OverlayRevisions {
   protected overriddenSourceIds: Set<number> = new Set();
   protected tombstones: Set<number> = new Set();
   /**
-   * Ids `createEntity` allocated and `deleteEntity` then forgot (removed from
-   * `newEntities`, per that method's "existing entities are tombstoned; new
-   * entities are simply forgotten" contract). Tracked separately so
-   * `getEffectiveChanges()` can tell these apart from ordinary source entities,
-   * which are absent from `newEntities` too. `restoreNewEntity` clears the id.
+   * `getEffectiveChanges()` uses these IDs to distinguish deleted creations from
+   * source entities. Both are absent from `newEntities`. `restoreNewEntity` removes the ID.
    */
   protected forgottenCreatedEntities: Set<number> = new Set();
   /** Rows purged when a creation is forgotten; undo-of-delete restores them
@@ -158,7 +155,6 @@ export class MutableOverlayState extends OverlayRevisions {
   protected get mutationHistory(): Mutation[] { return this.journal; }
   protected set mutationHistory(rows: Mutation[]) { this.journal = indexedHistory(rows, historyRewriteCount(this.journal) + 1); }
 
-  /** Current quantity override, including skipHistory and Undo. */
   getQuantityMutation(entityId: number, qsetName: string, quantityName: string): Readonly<QuantityMutation> | undefined {
     return this.quantityMutations.get(overlayRowKey(entityId, qsetName, quantityName));
   }
@@ -176,7 +172,9 @@ export class MutableOverlayState extends OverlayRevisions {
     }
     const created = this.newEntities.get(entityId);
     const values: unknown[] = [...(this.positionalAttrMutations.get(entityId)?.values() ?? [])];
-    for (const key of this.attributeKeysByEntity.get(entityId) ?? []) values.push(this.attributeMutations.get(key)?.value);
+    for (const key of this.attributeKeysByEntity.get(entityId) ?? []) {
+      const edit = this.attributeMutations.get(key); values.push(edit?.value, earlierLists(edit));
+    }
     const type = this.typeMutations.get(entityId)?.newType ?? created?.type ?? '';
     const attributes = overlayReferenceCandidates(values, type.toUpperCase().startsWith('IFCREL'));
     if (created) {
@@ -287,6 +285,7 @@ export class MutableOverlayState extends OverlayRevisions {
   /** Replace the set's current rows with its undo or redo snapshot (#5965). */
   restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     const copy = structuredClone(snapshot);
+    validatePropertySetOverlay(copy);
     const { entityId, setName } = copy;
     restoreDetached(this.detachedSets, copy);
     this.markOverlayChanged(entityId, copy.kind);

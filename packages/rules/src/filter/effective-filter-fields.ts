@@ -20,8 +20,10 @@ export function createdFilterRecord(
 ): EffectiveEntityRecord | null {
   const created = view?.getNewEntity(expressId);
   if (!created || !view) return null;
+  const retype = view.getEntityTypeMutation(expressId);
   return resolveEffectiveEntityRecord(created, {
-    retype: view.getEntityTypeMutation(expressId)?.newType,
+    retype: retype?.newType,
+    predefinedType: retype?.predefinedType,
     named: view.getAttributeMutationsForEntity(expressId).map(({ name, value }) => [name, value] as const),
     positional: view.getPositionalMutationsForEntity(expressId) ?? [],
   }, recordSchemaOf(store));

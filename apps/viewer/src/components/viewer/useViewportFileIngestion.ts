@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import { useCallback, useEffect, useRef } from 'react';
 import { ingestDxfFilesLazily, isDxfFileName, splitDxfFiles } from '@/hooks/ingest/dxfSniff';
 import { usePreparedModelFileRoute } from '@/hooks/ingest/usePreparedModelFileRoute';
@@ -107,7 +108,7 @@ export function useViewportFileIngestion(
             // constructor, the model name, and every toast below). Sanitize
             // once and use the sanitized value everywhere downstream.
             const safeName = sanitizeModelFilename(item.name);
-            const file = new File([item.buffer], safeName);
+            const file = downloadedModelFile(item.buffer, safeName);
             const providerTitle =
               sourceHost?.get(item.tag.provider)?.manifest.title ?? item.tag.provider;
             // Isolate per-item failures so one bad download never aborts remaining items in the batch.

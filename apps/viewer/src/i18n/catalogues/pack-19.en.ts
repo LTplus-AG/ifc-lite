@@ -335,6 +335,7 @@ export const pack19En = {
   'properties.panel.attributeEditor.editTooltip': 'Edit attribute',
   'properties.panel.attributeEditor.invalidGlobalId': 'A GlobalId is 22 characters: 0-9, A-Z, a-z, _ and $.',
   'properties.panel.attributeEditor.duplicateGlobalId': 'Another element in this model already has this GlobalId.',
+  'properties.panel.attributeEditor.reservedDollar': '"$" is reserved for clearing a value. Leave the field empty to clear it.',
   'properties.copy.valueLabel': 'Copy {name}',
   'properties.copy.valueTooltip': 'Copy {name} (Shift or hold: copy name=value)',
   'properties.copy.copied': 'Copied to clipboard',

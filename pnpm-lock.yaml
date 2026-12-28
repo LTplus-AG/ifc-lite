@@ -1492,6 +1492,9 @@ importers:
       '@ifc-lite/wasm':
         specifier: workspace:^
         version: link:../wasm
+      ifcx-param:
+        specifier: 0.5.0
+        version: 0.5.0
     devDependencies:
       '@ifc-lite/bcf-api':
         specifier: workspace:^

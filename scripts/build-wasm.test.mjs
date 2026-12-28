@@ -225,8 +225,8 @@ test('SKIP_WASM_PAYLOADS fails closed when wasm-pack is missing', (t) => {
 test('SKIP_WASM_PAYLOADS is forwarded by turbo.json and keyed by ci-wasm-key-env', async () => {
   const turbo = JSON.parse(readFileSync(join(repo, 'turbo.json'), 'utf8'));
   // @source-text-assertion-ok parsed turbo.json build env config contract
-  assert.ok(turbo.tasks.build.env.includes('SKIP_WASM_PAYLOADS'),
-    'turbo.json tasks.build.env must pass SKIP_WASM_PAYLOADS through to @ifc-lite/wasm');
+  assert.ok(turbo.tasks['@ifc-lite/wasm#build']?.env?.includes('SKIP_WASM_PAYLOADS'),
+    '@ifc-lite/wasm#build must key and forward SKIP_WASM_PAYLOADS');
   const { KEY_ENV_NAMES } = await import('./lib/ci-wasm-key-env.mjs');
   assert.ok(KEY_ENV_NAMES.includes('SKIP_WASM_PAYLOADS'),
     'ci-wasm-key-env KEY_ENV_NAMES must key SKIP_WASM_PAYLOADS');

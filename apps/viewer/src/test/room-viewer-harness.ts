@@ -29,6 +29,7 @@ import { modelEditTarget } from '@/store/slices/mutation-modelling-records.js';
 import { entityForPath, registerStoreSlot } from '@/lib/collab/entity-paths.js';
 import { roomSlotPath, roomSlotRef } from '@/lib/collab/model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply } from '@/lib/collab/mutation-bridge.js';
+import { applyRemoteQuantity } from '@/lib/collab/remote-apply-sets.js';
 import { createRemoteOverlayEntity } from '@/lib/collab/remote-entity-create.js';
 import { fakeSession, joiner, ownerShare, roomYjs, type RoomDoc } from './collab-room-harness.js';
 import { fixtureModel, fixtureModels } from './store-fixture.js';
@@ -74,8 +75,11 @@ function ownerModel(own: IfcDataStore, owners: RoomDoc) {
   const view = new MutablePropertyView(own.properties, 'owner'), refused: string[] = [], refuse = (reason: string) => { refused.push(reason); };
   attachRemoteApply(collabAttemptApis(collab).doc, fakeSession(owners), () => ({ modelId: 'owner', store: own }), {
     isLocallyDeleted: () => false, onRejectedWrite: refuse,
-    onProperty: (_model, id, pset, prop, value, type, dataType, unit) => { view.setProperty(id, pset, prop, value, type, unit, false, dataType); },
+    onProperty: (_model, id, pset, prop, value, type, dataType, unit) => { view.setProperty(id, pset, prop, value, type, unit === undefined ? null : unit, false, dataType); },
     onPropertyDelete: (_model, id, pset, prop) => { view.deleteProperty(id, pset, prop); },
+    onQuantity: (_model, id, qset, qty, value, declaration) => { const reason = applyRemoteQuantity(view, own, id, qset, qty, value, declaration); if (reason) refuse(reason); },
+    onQuantityDelete: (_model, id, qset, qty) => { view.deleteQuantity(id, qset, qty); },
+    onQsetDelete: (_model, id, qset) => { view.deleteQuantitySet(id, qset); },
     onAttribute: (_model, id, name, value) => { const reason = applyRemoteAttribute(view, own, id, name, value); if (reason) refuse(reason); },
     onEntityDelete: (_model, id) => { deleteRemoteOverlayEntity(own, view, id); },
     onPlacement: (_model, id, placement) => {
@@ -96,8 +100,10 @@ function ownerModel(own: IfcDataStore, owners: RoomDoc) {
 }
 
 /** The viewer store in a room where `file` was shared: as someone who joined, or with the file itself open, as the owner. */
-export async function joinRoom(file: string, { owner = false, schema = 'IFC4', shared = file, initialDoc, beforeJoin, changeRoom }: {
+export async function joinRoom(file: string, { owner = false, schema = 'IFC4', shared = file, initialDoc, beforeJoin, changeRoom, seededRoom }: {
   owner?: boolean; schema?: 'IFC2X3' | 'IFC4' | 'IFC4X3';
+  /** Open a seeded room in another viewer with independent local edits. */
+  seededRoom?: { update: Uint8Array; blobs: collab.BlobStore };
   /** What the room got of the file, when the owner had edited it before. */
   shared?: string;
   /** Existing room state to attach to instead of seeding a new room. */
@@ -107,15 +113,21 @@ export async function joinRoom(file: string, { owner = false, schema = 'IFC4', s
   /** Changes the room after the file was shared and before anyone joins. */
   changeRoom?: (doc: RoomDoc) => void;
 } = {}) {
+  const own = await parseStep(file), owners: RoomDoc = collab.createCollabDoc();
   // The store the viewer itself takes without a server, so that it finds what the owner uploads.
-  const blobs = await collab.createIndexedDbBlobStore();
-  const own = await parseStep(file), seeded = shared === file ? own : await parseStep(shared), owners: RoomDoc = collab.createCollabDoc();
-  if (initialDoc) roomYjs.applyUpdate(owners, initialDoc);
-  for (const store of new Set([own, seeded])) registerStoreSlot(store, SLOT);
-  await ownerShare(owners, blobs, [{
-    modelId: 'owner', name: 'walls.ifc', store: seeded, isIfcx: false, meshes: [], idOffset: 0,
-    schemaVersion: schema, fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(shared),
-  }], new Map([['owner', SLOT]]));
+  const blobs = seededRoom?.blobs ?? await collab.createIndexedDbBlobStore();
+  registerStoreSlot(own, SLOT);
+  if (seededRoom) {
+    roomYjs.applyUpdate(owners, seededRoom.update);
+  } else {
+    const seeded = shared === file ? own : await parseStep(shared);
+    if (initialDoc) roomYjs.applyUpdate(owners, initialDoc);
+    if (seeded !== own) registerStoreSlot(seeded, SLOT);
+    await ownerShare(owners, blobs, [{
+      modelId: 'owner', name: 'walls.ifc', store: seeded, isIfcx: false, meshes: [], idOffset: 0,
+      schemaVersion: schema, fileName: 'walls.ifc', portableStepSource: new TextEncoder().encode(shared),
+    }], new Map([['owner', SLOT]]));
+  }
   beforeJoin?.(owners);
   changeRoom?.(owners);
   const owned = owner ? undefined : ownerModel(own, owners);

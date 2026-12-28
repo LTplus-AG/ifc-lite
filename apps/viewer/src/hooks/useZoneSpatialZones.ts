@@ -44,6 +44,7 @@ import type { RenderFrameOffsets } from '@/components/viewer/tools/measure-modes
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { geometryVolumesSurviveAlignment } from '@/lib/compare/alignmentTrust';
 import { resolveRenderFrame } from './useRenderFrameOffsets.js';
+import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync.js';
 import { collidesByName } from './useZoneWriteBack.js';
 import {
   emitSpatialZones,
@@ -51,6 +52,11 @@ import {
   type EmitRefusal,
   type ZoneMembership,
 } from '@/lib/zones/emit-spatial-zones.js';
+import {
+  captureZoneWaitPin,
+  finalizeZoneExecution,
+  waitZoneReads,
+} from '@/lib/zones/zone-stored-meshes';
 import type { ZoneSet } from '@/lib/zones';
 
 /** What one model's emission did, named so the panel can say which model. */
@@ -158,9 +164,12 @@ function contextFor(
 }
 
 /** The set's elements, grouped by the model whose file they live in. */
-function membersByModel(zoneSet: ZoneSet): Map<string, ZoneMembership[]> {
+function membersByModel(
+  zoneSet: ZoneSet,
+  assignments = useViewerStore.getState().zoneAssignments,
+): Map<string, ZoneMembership[]> {
   const byModel = new Map<string, ZoneMembership[]>();
-  for (const [globalId, record] of useViewerStore.getState().zoneAssignments) {
+  for (const [globalId, record] of assignments) {
     const assignment = record[zoneSet.id];
     if (!assignment || assignment.touchedZoneIds.length === 0) continue;
     const ref = resolveEntityRef(globalId);
@@ -173,7 +182,10 @@ function membersByModel(zoneSet: ZoneSet): Map<string, ZoneMembership[]> {
 }
 
 /** Emit `zoneSet` into every model it reaches. */
-export function emitZoneSpatialZones(zoneSet: ZoneSet): ZoneEmitResult {
+export function emitZoneSpatialZones(
+  zoneSet: ZoneSet,
+  assignments = useViewerStore.getState().zoneAssignments,
+): ZoneEmitResult {
   const state = useViewerStore.getState();
   const permission = mutationPermission(state);
   if (!permission.allowed) return { models: [], staleRemoved: 0, blocked: permission.reason, elapsedMs: 0 };
@@ -184,7 +196,7 @@ export function emitZoneSpatialZones(zoneSet: ZoneSet): ZoneEmitResult {
   if (collidesByName(zoneSet)) return { models: [], staleRemoved: 0, blocked: 'duplicate-set-name', elapsedMs: 0 };
 
   const t0 = performance.now();
-  const byModel = membersByModel(zoneSet);
+  const byModel = membersByModel(zoneSet, assignments);
 
   // The scene-wide frame, resolved by the readouts' own rule, is only the
   // FALLBACK here: each model is written in its own frame (see `zoneEmissionFrameFor`).
@@ -290,9 +302,18 @@ export function removeZoneSpatialZones(zoneSet: ZoneSet): ZoneEmitRemoval {
   return { removed, blocked: null };
 }
 
+/** Wait for any in-flight stored-scene read, refresh assignments synchronously, and emit `IfcSpatialZone` entities. */
+export async function emitZoneSpatialZonesAsync(zoneSet: ZoneSet): Promise<ZoneEmitResult> {
+  const pin = captureZoneWaitPin(zoneSet);
+  const waited = await waitZoneReads(pin);
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireLiveSet: true, checkDisplaced: true, requireScene: true });
+  return emitZoneSpatialZones(settled.zoneSet!, settled.assignments);
+}
+
 /** React-facing handles. */
 export function useZoneSpatialZones() {
   const emit = useCallback((zoneSet: ZoneSet) => emitZoneSpatialZones(zoneSet), []);
+  const emitAsync = useCallback((zoneSet: ZoneSet) => emitZoneSpatialZonesAsync(zoneSet), []);
   const remove = useCallback((zoneSet: ZoneSet) => removeZoneSpatialZones(zoneSet), []);
-  return { emit, remove };
+  return { emit, emitAsync, remove };
 }

@@ -8,10 +8,10 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, before, test } from 'node:test';
 import { act } from 'react';
-import { MergedExporter, type MergeModelInput, type StepExportOptions } from '@ifc-lite/export';
+import { MergedExporter, StepExporter, type MergeModelInput, type StepExportOptions } from '@ifc-lite/export';
 import { ExportWarningDetails } from '@/components/viewer/ExportWarningDetails.js';
 import { resolveStepExportSource } from '@/components/viewer/step-export-source.js';
-import { registerLocale, setLocale } from '@/i18n/registry.js';
+import { registerLocale, resolve, setLocale } from '@/i18n/registry.js';
 import { parseStep } from '@/test/agent-tools-fixture';
 import { cleanup, render } from '@/test/render.js';
 import { refusalFrom, shownRefusal } from '../refusal.js';
@@ -25,7 +25,7 @@ const TAGS = ['de', 'fr', 'it', 'ru'] as const;
 before(async () => { for (const tag of TAGS) registerLocale(tag, (await import(`../../i18n/locales/${tag}.ts`)).default); });
 afterEach(() => { cleanup(); act(() => setLocale('en')); });
 
-const store = (prefix = '$', records = '') => parseStep(new TextEncoder().encode(`ISO-10303-21;
+const store = (prefix = '$', records = '', units = '') => parseStep(new TextEncoder().encode(`ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
 FILE_NAME('m.ifc','',(''),(''),'','','');
@@ -34,7 +34,7 @@ ENDSEC;
 DATA;
 #1=IFCPROJECT('0ProjectM000000000000m',$,'M',$,$,$,$,(#14),#9);
 #2=IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.);
-#9=IFCUNITASSIGNMENT((#2));
+#9=IFCUNITASSIGNMENT((#2${units}));
 #10=IFCCARTESIANPOINT((0.,0.,0.));
 #13=IFCAXIS2PLACEMENT3D(#10,$,$);
 #14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);
@@ -124,6 +124,41 @@ test('#14777 a merge into one length unit names the model and every sentence in 
   }
 });
 
+test('#14777 a merge of models with different units says so in the language of the user', async () => {
+  const mass = (prefix: string) => `#3=IFCSIUNIT(*,.MASSUNIT.,${prefix},.GRAM.);`;
+  const angle = "#4=IFCCONVERSIONBASEDUNIT(#5,.PLANEANGLEUNIT.,'DEGREE',#6);\n#5=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\n#6=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#7);"
+    + "\n#7=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n#50=IFCPROPERTYSINGLEVALUE('Slope',$,IFCPLANEANGLEMEASURE(30.),$);";
+  const first: MergeModelInput = { id: 'a', name: 'A', dataStore: await store('$', mass('.KILO.'), ',#3') };
+  const other = async (id: string, prefix: string, records: string, units: string): Promise<MergeModelInput> => ({ id, name: id, dataStore: await store(prefix, records, units) });
+  const lines = async (inputs: MergeModelInput[], unitReconciliation: 'auto' | 'normalize') => {
+    const { stats } = await new MergedExporter(inputs).exportAsync({ schema: 'IFC4', unitReconciliation });
+    const shown = exportWarnings(stats);
+    assert.deepEqual(shown.map(englishWarning), stats.warnings, 'scripts read English');
+    return () => shown.map((warning) => shownWarning(warning));
+  };
+  const grams = await lines([first, await other('b', '.MILLI.', mass('$'), ',#3')], 'normalize');
+  const millimetres = await lines([first, await other('b', '.MILLI.', mass('.KILO.'), ',#3')], 'auto');
+  const degrees = await lines([first, await other('b', '.MILLI.', mass('.KILO.'), ',#3'), await other('c', '$', `${mass('.KILO.')}\n${angle}`, ',#3,#4')], 'auto');
+
+  setLocale('de');
+  assert.deepEqual(grams(), ['1 Modell wurde in das Projekt des ersten Modells übernommen, obwohl sich diese Einheiten unterscheiden: MASSUNIT. Beim Zusammenführen werden sie nicht umgerechnet. Die Werte werden jetzt in den Einheiten des ersten Modells gelesen.']);
+  assert.match(millimetres().join(' | '), /^1 Modell hat andere Einheiten als das erste Modell \(Länge\) und .* deshalb 2 Instanzen von IfcProject[^|]*$/);
+  assert.match(degrees().join(' | '), /^2 Modelle haben andere Einheiten als das erste Modell \(Länge, ebener Winkel\) und .* deshalb 3 Instanzen von IfcProject[^|]*$/);
+
+  for (const tag of ['en', ...TAGS]) {
+    setLocale(tag);
+    const all = [...grams(), ...millimetres(), ...degrees()];
+    assert.equal(all.length, 3, tag);
+    assert.doesNotMatch(all.join(' '), /unitReconciliation|model\(s\)|exportWarning|[{}]/, tag);
+    if (tag !== 'en') assert.doesNotMatch(all.join(' '), /plane angle|length|the first model/, tag);
+    // The advice names the choices as the export dialog does.
+    for (const choice of ['exportDialog.mixedUnitsLabel', 'exportDialog.unitReconciliation.normalize', 'exportDialog.unitReconciliation.assumeShared'] as const) {
+      assert.ok(all[1].includes(resolve(choice)), `${tag}: ${choice}`);
+    }
+    assert.ok(all[2].includes(resolve('exportDialog.unitReconciliation.normalize')), tag);
+  }
+});
+
 test('#14777 an export through STEP bytes says in the language what happened to the georeferencing edits', async () => {
   const dataStore = await store();
   const model = { id: 'm', name: 'm', sourceFile: new File([], 'm.ifc'), ifcDataStore: dataStore, schemaVersion: 'IFC4' as const };
@@ -134,4 +169,46 @@ test('#14777 an export through STEP bytes says in the language what happened to 
   assert.deepEqual(await shown('IFC4', YARDS), [YARD_DE]);
   assert.deepEqual(await shown('IFC4', NO_POSITION), [`${left} Für das neue IfcProjectedCRS wurde keine Position angegeben.`]);
   assert.deepEqual(await shown('IFC2X3', YARDS), [left]);
+});
+
+test('#14777 quantity and set names are data, even when two different pairs give the same English line', async () => {
+  const dataStore = await parseStep(new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('t.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0OSuGGYUFyIf0LtE29OSuG',$,'P',$,$,$,$,$,$);
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall',$,$,$,$,$,$);
+#10=IFCQUANTITYNUMBER('X'' in ''Y',$,$,0.5,$);
+#12=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuL',$,'Z',$,$,(#10));
+#13=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuM',$,$,$,(#8),#12);
+#20=IFCQUANTITYNUMBER('X',$,$,0.5,$);
+#22=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuN',$,'Y'' in ''Z',$,$,(#20));
+#23=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuO',$,$,$,(#8),#22);
+ENDSEC;
+END-ISO-10303-21;`));
+  const name = 'Nord: Quantity X';
+  const merged = new MergedExporter([{ id: 'a', name, dataStore }]);
+  const options = { schema: 'IFC4', projectStrategy: 'keep-first' } as const;
+  for (const [prefix, { stats }] of [
+    ['', new StepExporter(dataStore).export({ schema: 'IFC4' })],
+    [name + ': ', await merged.exportAsync(options)],
+  ] as const) {
+    const lines = exportWarnings(stats).filter(w => englishWarning(w).includes('has no IfcQuantityNumber'));
+    assert.equal(lines.length, 2);
+    assert.equal(englishWarning(lines[0]), englishWarning(lines[1]));
+    assert.ok(englishWarning(lines[0]).startsWith(prefix + "Quantity 'X' in 'Y' in 'Z'"));
+    for (const tag of ['en', ...TAGS] as const) {
+      setLocale(tag);
+      const [first, second] = lines.map(line => shownWarning(line));
+      assert.notEqual(first, second, tag);
+      assert.ok(first.includes("X' in 'Y") && second.includes("Y' in 'Z"), tag);
+      for (const line of [first, second]) {
+        assert.ok(line.startsWith(tag === 'fr' && prefix ? name + ' : ' : prefix) && line.includes('0.5') && line.includes('#8'), tag);
+        assert.doesNotMatch(line, /was left out|exportWarning|\{(?:name|owner|value)\}/);
+      }
+    }
+  }
 });

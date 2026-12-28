@@ -13,6 +13,7 @@ import { AnchorEntityReader } from './resolve-anchor.js';
 import { localBodyExtent, placedBodyExtent, resolveHostAnchor } from './resolve-host.js';
 import { readHostedFill, type HostedFillRead } from './hosted-fill-read.js';
 import { validateWallOpeningBounds } from './hosted-element.js';
+import { editSectionRefusal, hostSection, SECTION_REFUSAL } from './wall-section.js';
 import { scaleHostedShape } from './hosted-shape-edit.js';
 import { moveHostedOpeningPlacement } from './hosted-placement-edit.js';
 import { placementInAncestor, refId, transformBounds, type Frame3, type Vec3 } from './host-geometry-frame.js';
@@ -39,6 +40,8 @@ interface HostedGeometry {
   readonly cut: HostBounds;
   readonly openingFrame: Frame3;
   readonly fillingFrame: Frame3 | null;
+  /** Body centre across the wall in host units, null for an unfilled opening. */
+  readonly fillY: number | null;
   readonly size: HostedElementSize | null;
 }
 
@@ -51,18 +54,20 @@ function geometry(store: IfcDataStore, reader: AnchorEntityReader, id: number, v
   const openingFrame = hostPlacement === null || openingPlacement === null ? null : placementInAncestor(reader, openingPlacement, hostPlacement);
   const cut = read ? placedBodyExtent(store, read.openingId, view) : null;
   if (!read || !cut || !openingFrame || hostPlacement === null) return null;
-  if (read.fillingId === null) return { read, cut, openingFrame, fillingFrame: null, size: null };
+  if (read.fillingId === null) return { read, cut, openingFrame, fillingFrame: null, fillY: null, size: null };
   const filling = reader.entity(read.fillingId);
   if (!filling || !['IFCDOOR', 'IFCWINDOW'].includes(filling.type.toUpperCase())) return null;
   const fillingPlacement = refId(filling.attributes[5]);
   const fillingFrame = fillingPlacement === null ? null : placementInAncestor(reader, fillingPlacement, hostPlacement);
   if (!fillingFrame) return null;
-  // Movement needs a valid placement and opening, even when the filling's
-  // optional Body is absent or outside the conservative size reader (#6571).
-  if (!withSize) return { read, cut, openingFrame, fillingFrame, size: null };
   const local = localBodyExtent(store, read.fillingId, view);
-  if (!local) return null;
-  const body = transformBounds(local, fillingFrame);
+  const body = local && transformBounds(local, fillingFrame);
+  // A filling without a readable Body can still move (#6571). Its opening
+  // centre is the only position we can check in that case.
+  const extent = body ?? cut;
+  const fillY = (extent.min[1] + extent.max[1]) / 2;
+  if (!withSize) return { read, cut, openingFrame, fillingFrame, fillY, size: null };
+  if (!body) return null;
   const scale = store.source.byteLength > 0 ? safeLengthUnitScale(store.source, store.entityIndex, 'readHostedElementSize') ?? 1 : 1;
   const dimension = (name: 'OverallWidth' | 'OverallHeight', axis: 0 | 2): number | null => {
     const index = filling.names.indexOf(name);
@@ -72,7 +77,7 @@ function geometry(store: IfcDataStore, reader: AnchorEntityReader, id: number, v
   };
   const OverallWidth = dimension('OverallWidth', 0), OverallHeight = dimension('OverallHeight', 2);
   return OverallWidth === null || OverallHeight === null ? null : {
-    read, cut, openingFrame, fillingFrame, size: { OverallWidth, OverallHeight },
+    read, cut, openingFrame, fillingFrame, fillY, size: { OverallWidth, OverallHeight },
   };
 }
 
@@ -80,6 +85,11 @@ function geometry(store: IfcDataStore, reader: AnchorEntityReader, id: number, v
  * A missing or unsupported physical shape is unreadable, never a rectangle. */
 export function readHostedElementSize(store: IfcDataStore, id: number, view?: MutablePropertyView | null): HostedElementSize | null {
   return geometry(store, new AnchorEntityReader(store, view), id, view)?.size ?? null;
+}
+
+/** The slide preview needs the same host-frame filling and cut as a move. */
+export function readHostedSlideGeometry(store: IfcDataStore, id: number, view?: MutablePropertyView | null) {
+  return geometry(store, new AnchorEntityReader(store, view), id, view, false);
 }
 
 /** Atomic params-to-commit operation. Affine resizing is centred across the
@@ -112,6 +122,12 @@ export function editHostedElementInStore(store: IfcDataStore, editor: StoreEdito
       max: [anchor[0] + (cut.max[0] - anchor[0]) * widthScale + dx, cut.max[1], cut.min[2] + (cut.max[2] - cut.min[2]) * heightScale + dz],
     };
     validateWallOpeningBounds(store, view, host, proposed, read.openingId);
+    const before = hostSection(host, cut.min[0], cut.max[0]);
+    const after = hostSection(host, proposed.min[0], proposed.max[0]);
+    if (before && after) {
+      const refusal = editSectionRefusal(before, after, [cut.min[1], cut.max[1]], current.fillY, toNativeLength(host, 1));
+      if (refusal) throw new Error(SECTION_REFUSAL[refusal]);
+    }
     if (widthScale !== 1 || heightScale !== 1) {
       scaleHostedShape(store, reader, draft, read.openingId, current.openingFrame, anchor, widthScale, heightScale);
       if (read.fillingId !== null && current.fillingFrame) {

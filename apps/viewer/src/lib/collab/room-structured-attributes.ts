@@ -4,6 +4,7 @@
 
 import type { IfcAttributeValue, SharedFileRecords } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { refusedReferenceListText } from './attribute-edit-wire.js';
 import { decodeRoomSlotValue, isCurveTrimAttribute, referencedExpressIds } from './entity-reference-wire.js';
 import { FILE_RECORDS_UNAVAILABLE } from './file-records.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from './schema-attribute-names.js';
@@ -127,6 +128,12 @@ export function hydrateStructuredEntityAttributes(
       const name = key.slice(PROPERTY.length);
       const index = names.indexOf(name);
       if (index < 0) continue;
+      // The named writer reports the refusal on save. Keep the parsed IFC value here.
+      if (refusedReferenceListText(store, base.type, index, value) !== undefined) {
+        // Without a parsed value the record is not whole, and new elements must not refer to it.
+        if (values[index] === null || values[index] === undefined) complete = false;
+        continue;
+      }
       const trimReferenceType = isCurveTrimAttribute(base.type, name) ? referenceType : undefined;
       const decoded = decodeRoomSlotValue(store, base.type, index, value, trimReferenceType);
       if (!decoded.ok) {

@@ -90,6 +90,26 @@ pub(super) fn typed_marker_in(type_name: &str, value: &Value, to: WriteAs, notes
     if !super::entities::is_entity_name(&token) {
         return Err(Unwritable(format!("Cannot write {type_name:?} as a STEP type name: it is not an IFC identifier")));
     }
+    // Indexed polycurve segments are aggregate SELECT members. Match
+    // serializeTypedMarker, including Number.isSafeInteger (#15337).
+    if let Value::Array(indices) = value {
+        let valid_length = match token.as_str() {
+            "IFCLINEINDEX" => indices.len() >= 2,
+            "IFCARCINDEX" => indices.len() == 3,
+            _ => false,
+        };
+        let invalid = || Unwritable(format!("Cannot write {token}: expected positive integer segment indices"));
+        if !valid_length {
+            return Err(invalid());
+        }
+        let mut parts = Vec::with_capacity(indices.len());
+        for index in indices {
+            let n = index.as_f64().filter(|n| n.fract() == 0.0 && *n > 0.0 && *n <= 9_007_199_254_740_991.0)
+                .ok_or_else(invalid)?;
+            parts.push(integral_token(n));
+        }
+        return Ok(format!("{token}(({}))", parts.join(",")));
+    }
     let inner = match typed_base(&token, to.whole_counts) {
         Some("REAL") => to_step_real(js_to_number(value))?,
         Some("NUMBER") => match large_integer_digits(value) {
@@ -114,6 +134,11 @@ pub(super) fn typed_marker_in(type_name: &str, value: &Value, to: WriteAs, notes
         },
     };
     Ok(format!("{token}({inner})"))
+}
+
+/// The text of a `{ literal }` marker (`stepString`): written quoted even where it reads like `#12`, `$` or `.T.`.
+pub(crate) fn literal_text(value: &Value) -> Option<&str> {
+    value.as_object()?.get("literal")?.as_str()
 }
 
 fn is_marker(value: &Value) -> bool {

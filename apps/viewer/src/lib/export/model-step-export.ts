@@ -10,8 +10,9 @@ import { prepareAppearanceSerialization } from '../appearance/serialization.js';
 import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportResultLike, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
 import { hostedWarnings } from '@/lib/collab/room-hosted';
-import { omittedPlacementsWarning, stayedFollowersWarning } from '@/lib/collab/placement-into-file.js';
-import { omittedQuantitiesWarning } from '@/lib/collab/room-export-quantities.js';
+import { omittedPropertiesWarning } from '@/lib/collab/room-step-export.js';
+import { roomPlacementWarnings, roomQuantityWarnings, roomAttributeWarnings } from './room-warnings';
+import { englishWarning } from './shown-warning';
 import { statsAfterSectionCut } from './section-warnings.js';
 import { stepExportSource } from './step-records.js';
 
@@ -66,19 +67,21 @@ export async function exportModelStep(input: {
     ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule, options.schema, view)
     : exported;
   const missing = options.applyMutations === false ? undefined : portable;
-  stats = { ...stats, warnings: [
-    ...stats.warnings,
-    ...(options.applyMutations === false ? [] : hostedWarnings(input.dataStore)),
-    ...omittedPlacementsWarning(missing?.omittedPlacements),
-    ...stayedFollowersWarning(missing?.stayedFollowers),
-    ...omittedQuantitiesWarning(missing?.omittedQuantities),
-  ] };
+  const hosted = options.applyMutations === false ? [] : hostedWarnings(input.dataStore);
+  const room = missing ? [
+    ...roomPlacementWarnings(missing),
+    ...omittedPropertiesWarning(missing.omittedProperties),
+    ...roomQuantityWarnings(missing),
+    ...roomAttributeWarnings(missing),
+  ] : [];
+  const shownWarnings = [...exportWarnings(stats), ...hosted, ...room];
+  stats = { ...stats, warnings: [...stats.warnings, ...hosted, ...room.map(englishWarning)] };
   return {
     content: spliced.content,
     scheduleRefused: spliced.scheduleRefused,
     stats: input.section ? { ...stats, entityCount: countStepEntities(typeof spliced.content === 'string' ? new TextEncoder().encode(spliced.content) : spliced.content) } : stats,
     /** `stats.warnings` for the user, in the viewer's language where it has a text (#14777). */
-    shownWarnings: exportWarnings(stats),
+    shownWarnings,
     resources: serialized.resources,
   };
 }

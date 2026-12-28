@@ -344,6 +344,21 @@ describe('multi-valued condition operators (material, classification)', () => {
 // ============================================================================
 
 describe('grouping bookkeeping', () => {
+  it('keeps each imported grouping level once in first-occurrence order (#1790)', () => {
+    const columnIds = ['storey', 'building', '', 'storey', 'building'];
+    const grouping = { columnId: 'legacy', columnIds, sumColumnIds: [] };
+    expect(groupingColumnIds(grouping)).toEqual(['storey', 'building']);
+    expect(grouping.columnIds).toEqual(['storey', 'building', '', 'storey', 'building']);
+  });
+
+  it('falls back to the legacy grouping level only for an absent or empty list (#1790)', () => {
+    const legacy = { columnId: 'building', sumColumnIds: [] };
+    expect(groupingColumnIds(legacy)).toEqual(['building']);
+    expect(groupingColumnIds({ ...legacy, columnIds: [] })).toEqual(['building']);
+    // A cleared chip is an explicit list and must not revive the old column.
+    expect(groupingColumnIds({ ...legacy, columnIds: [''] })).toEqual([]);
+  });
+
   it('drops empty-string group ids instead of grouping on a nameless column', () => {
     // The viewer persists `columnIds: ['']` for a cleared group chip; an
     // empty id must not survive into the level list, or `findIndex` returns

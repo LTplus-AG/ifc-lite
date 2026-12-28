@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { StepExporter, exportToStep } from './step-exporter.js';
+import { MergedExporter } from './merged-exporter.js';
 import { analyzeConversionLoss } from './schema-conversion-loss-report.js';
 
 const model = (schema: string, data: string): string =>
@@ -33,8 +34,11 @@ const SHARED = `#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);
 #23=IFCSTRUCTURALLOADPLANARFORCE('b',0.,0.,-2.);
 #24=IFCSTRUCTURALLOADPLANARFORCE('c',0.,0.,-3.);`;
 
+const linearAction = (globalId: string) =>
+  `#30=IFCSTRUCTURALLINEARACTIONVARYING('${globalId}',$,'Line',$,$,$,#10,#20,.GLOBAL_COORDS.,.F.,$,.PROJECTED_LENGTH.,#11,(#21));`;
+
 const IFC2X3 = model('IFC2X3', `${SHARED}
-#30=IFCSTRUCTURALLINEARACTIONVARYING('3AqvQc$eTFwQAT_AXxIZSF',$,'Line',$,$,$,#10,#20,.GLOBAL_COORDS.,.F.,$,.PROJECTED_LENGTH.,#11,(#21));
+${linearAction('3AqvQc$eTFwQAT_AXxIZSF')}
 #31=IFCSTRUCTURALPLANARACTIONVARYING('1uiQrU6X9TmxEpF_G_jsDX',$,'Area',$,$,$,#12,#22,.GLOBAL_COORDS.,.T.,$,.TRUE_LENGTH.,#13,(#23,#24));`);
 
 // #9668: IFC4 has no varying actions. It holds the loads in an
@@ -84,6 +88,23 @@ describe('varying structural actions IFC2X3 <-> IFC4 #9668', () => {
     expect(line(ifc4, 31)).toBe("#31=IFCSTRUCTURALSURFACEACTION('1uiQrU6X9TmxEpF_G_jsDX',$,'Area',$,$,$,#12,#33,.GLOBAL_COORDS.,.T.,.TRUE_LENGTH.,.NOTDEFINED.);");
     expect(records(ifc4, 'IFCSTRUCTURALLOADCONFIGURATION')).toEqual(['#32=IFCSTRUCTURALLOADCONFIGURATION($,(#20,#21),$);', '#33=IFCSTRUCTURALLOADCONFIGURATION($,(#22,#23,#24),$);']);
     expect(result.stats.warnings.join('\n')).toContain('2 structural conversion record(s): an IFC2X3 varying action is written as an IFC4 curve or surface action');
+  });
+
+  it('counts both converted actions behind one merged warning (#14777)', async () => {
+    const source = (guid: string) => parse(model('IFC2X3', `${SHARED}\n${linearAction(guid)}`));
+    const merged = new MergedExporter([
+      { id: 'a', name: 'A', dataStore: await source('3AqvQc$eTFwQAT_AXxIZSF') },
+      { id: 'b', name: 'B', dataStore: await source('2AqvQc$eTFwQAT_AXxIZSF') },
+    ]);
+    const options = { schema: 'IFC4', projectStrategy: 'keep-first' } as const;
+    for (const { content, stats } of [merged.export(options), await merged.exportAsync(options)]) {
+      expect(records(new TextDecoder().decode(content), 'IFCSTRUCTURALCURVEACTION')).toHaveLength(2);
+      const warnings = stats.warnings.filter(text => text.startsWith('an IFC2X3 varying action is written as'));
+      expect(warnings).toHaveLength(1);
+      expect(stats.warningDetails?.filter(detail => detail.message === warnings[0])).toEqual([
+        expect.objectContaining({ code: 'structVaryUp', params: expect.objectContaining({ total: 2 }) }),
+      ]);
+    }
   });
 
   it('round trips both varying actions through IFC4', async () => {

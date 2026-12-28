@@ -1,5 +1,29 @@
 # @ifc-lite/mutations
 
+## 6.2.0
+
+### Minor Changes
+
+- [#15502](https://github.com/LTplus-AG/ifc-lite/pull/15502) [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b) Thanks [@louistrue](https://github.com/louistrue)! - The latest named or positional edit of an IFC attribute now wins in shared rooms, in the viewer, and in saved files. Undo restores the previous override in its original form, including an explicit clear ([#15337](https://github.com/LTplus-AG/ifc-lite/issues/15337)).
+  
+  Reverting an older edit in the Changes drawer preserves a newer edit to the same attribute. Properties shows scalar edits to fields that were unset in the file.
+
+- [#15445](https://github.com/LTplus-AG/ifc-lite/pull/15445) [`f2c7bca`](https://github.com/LTplus-AG/ifc-lite/commit/f2c7bca37fdb616b21038160dd0531fa6b5b911e) Thanks [@louistrue](https://github.com/louistrue)! - Large asynchronous IFC exports give the page time to respond while writing records. Use `StepExporter.exportSnapshotAsync` to save the edits present at confirmation, even if editing continues during the upload.
+  
+  Use `MutablePropertyView.onExportSnapshot` to keep reader settings consistent throughout an asynchronous STEP export. The viewer now keeps the same quantity refresh setting for every element in a save.
+
+### Patch Changes
+
+- [#15490](https://github.com/LTplus-AG/ifc-lite/pull/15490) [`3b3372d`](https://github.com/LTplus-AG/ifc-lite/commit/3b3372d43c40c10a1571c87004eaa4bbb2d668c6) Thanks [@louistrue](https://github.com/louistrue)! - Preserve list member boundaries when matching CSV rows to properties. A row keyed by two members no longer edits an object whose single member contains a semicolon.
+
+- [#15502](https://github.com/LTplus-AG/ifc-lite/pull/15502) [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b) Thanks [@louistrue](https://github.com/louistrue)! - Shared rooms and STEP export keep the latest writable list or explicit clear through Undo, Redo and snapshot restore. A refused edit reports a warning. Visible-only exports use the same list references as full exports.
+
+- [#15406](https://github.com/LTplus-AG/ifc-lite/pull/15406) [`bf91db1`](https://github.com/LTplus-AG/ifc-lite/commit/bf91db19cf557560160ad882a48e6d87cf3128d3) Thanks [@louistrue](https://github.com/louistrue)! - STEP models opened with on-demand properties now show and export their property sets before the first property edit across the Properties panel (including `IfcSite`/`IfcBuilding` coordinates and metadata), command-palette JSON export, site-context subject/anchor readers, and agent property inspection.
+  
+  The edit view now preserves the individual members of `IfcComplexProperty` and the value types of mixed lists and tables.
+- Updated dependencies [[`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c)]:
+  - @ifc-lite/data@7.5.2
+
 ## 6.1.0
 
 ### Minor Changes

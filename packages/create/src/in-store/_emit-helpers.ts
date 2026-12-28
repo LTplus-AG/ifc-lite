@@ -294,7 +294,7 @@ export function emitSurfaceStyle(
   editor: StoreEditor,
   schemaVersion: string,
   color: SurfaceStyleColor,
-  /** Pass `stepString(label)` when the label is user text that may look like `#42`. */
+  /** A style name, either decoded or already marked as literal text. */
   name?: string | { literal: string },
   previous?: SurfaceAppearance,
 ): { surfaceStyleId: number; styleRefId: number; chainIds: number[] } {
@@ -317,7 +317,7 @@ export function emitSurfaceStyle(
     ? editor.addEntity('IfcSurfaceStyleRendering', [surface, transparency, ...rendering])
     : editor.addEntity('IfcSurfaceStyleShading', schemaVersion === 'IFC2X3' ? [surface] : [surface, transparency]);
   const surfaceStyle = editor.addEntity('IfcSurfaceStyle', [
-    name ?? null,
+    typeof name === 'string' ? stepText(name) : name ?? null,
     previous?.side ?? '.BOTH.',
     [`#${shading.expressId}`],
   ]);

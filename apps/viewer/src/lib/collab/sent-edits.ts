@@ -78,6 +78,9 @@ export function noteOrigin(view: MutablePropertyView, ids: Iterable<string>, ori
   for (const id of ids) if (!notes.has(id)) notes.set(id, origin);
 }
 
+// History must never replay a change received from another editor.
+export const sentByUs = (view: MutablePropertyView, id: string): boolean => origins.get(view)?.get(id) === 'sent';
+
 function settle(notes: readonly SentNote[]): void {
   const byEntity = new Map<number, SentNote[]>();
   for (const note of notes) {

@@ -1,7 +1,69 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Preserve the order of like-named quantity sets on a shared relation (#14625, #15056).
 
-use super::{HashSet, QuantityCopy, SourceSet, Unwritable};
+use super::{HashSet, QSet, QuantityCopy, SourceSet, Unwritable};
+
+/// Which of the sets the log gave `name` an edit under it is about, where no set of
+/// the file claims it: the first one with the quantity, or else the first one.
+pub(super) fn renamed_claimant(sources: &[SourceSet], name: &str, quantity: &str) -> Option<u32> {
+    let mut named = sources.iter().filter(|s| s.renamed && s.name == name);
+    let first = named.clone().next()?;
+    Some(
+        named
+            .find(|s| s.members.iter().any(|m| m == quantity))
+            .unwrap_or(first)
+            .id,
+    )
+}
+
+/// The set an edit under `name` is about: the base has file names,
+/// and gives a member to the first set of that name that has it.
+pub(super) fn claimant(
+    base: &[QSet],
+    sources: &[SourceSet],
+    name: &str,
+    quantity: &str,
+) -> Option<u32> {
+    let mut named = base.iter().filter(|s| s.name == name);
+    let Some(first) = named.clone().next() else {
+        return renamed_claimant(sources, name, quantity);
+    };
+    named
+        .find(|s| s.quantities.iter().any(|q| q.name == quantity))
+        .unwrap_or(first)
+        .source
+}
+
+/// `pairSources`: the source of each set, by its record, and by name where
+/// that leaves one set and one source of the name.
+pub(super) fn pair(sets: &[QSet], sources: &[SourceSet]) -> Vec<Option<usize>> {
+    let mut pairs: Vec<Option<usize>> = sets
+        .iter()
+        .map(|set| {
+            sources
+                .iter()
+                .position(|s| set.source == Some(s.id) && s.name == set.name)
+        })
+        .collect();
+    for (at, set) in sets.iter().enumerate() {
+        if pairs[at].is_some()
+            || sets
+                .iter()
+                .zip(&pairs)
+                .filter(|(other, paired)| paired.is_none() && other.name == set.name)
+                .count()
+                > 1
+        {
+            continue;
+        }
+        let mut free = (0..sources.len())
+            .filter(|&s| sources[s].name == set.name && !pairs.contains(&Some(s)));
+        if let (Some(only), None) = (free.next(), free.next()) {
+            pairs[at] = Some(only);
+        }
+    }
+    pairs
+}
 
 /// An unchanged last set must move with an edited middle set if leaving it
 /// on the original relation would put it before that edit.
@@ -29,14 +91,19 @@ pub(super) fn place_copies(
             continue;
         }
         let pos = copy_sources.iter().position(|next| next.is_some_and(|i| i > at)).unwrap_or(copies.len());
-        copies.insert(pos, QuantityCopy {
-            name: source.name.clone(),
-            text: text_of(source.id)?,
-            members: Vec::new(),
-            replaces: Some((source.id, source.rels.clone())),
-            anchor_rel: None,
-            preserve_empty_source: true,
-        });
+        copies.insert(
+            pos,
+            QuantityCopy {
+                name: source.name.clone(),
+                text: text_of(source.id)?,
+                members: Vec::new(),
+                source_units_set: None,
+                source_file_name: None,
+                replaces: Some((source.id, source.rels.clone())),
+                anchor_rel: None,
+                preserve_empty_source: true,
+            },
+        );
         copy_sources.insert(pos, Some(at));
         replaced.insert(at);
     }

@@ -86,6 +86,7 @@ import { withKeyedStateCopy } from './state-copy.js';
 import { registerSidebarExclusivity, registerHierarchyLeftSync, registerDrawingInspectorSheetSync, reconcileInitialStoreSync } from './store-sync.js';
 import { registerOverlayThemeSync } from '@/lib/viewport-ui/overlay-theme-sync';
 import { registerIdsLocaleSync } from './ids-locale-sync.js';
+import { registerAnnotationsStorageSync } from './annotations-storage-sync.js';
 
 // Re-export types for consumers
 export type * from './types.js';
@@ -291,6 +292,7 @@ export function getViewerStoreApi(): ViewerStoreApi {
   registerOverlayThemeSync(store); // `--overlay-*` on <html> follow `theme` in every app that holds the store (#5490)
   registerWorkflowArtifactInvalidation(store);
   registerIdsLocaleSync(store);
+  registerAnnotationsStorageSync(store); // pins saved or deleted in another tab (#15622)
   reconcileInitialStoreSync(store);
   return store;
 }

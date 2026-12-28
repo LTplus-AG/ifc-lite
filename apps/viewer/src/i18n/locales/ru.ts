@@ -6,6 +6,7 @@ import { solarReviewRu } from './ru/solar-review';
 import type { Catalogue } from '../registry';
 import { paramDefinitionRu } from './ru/param-definition';
 import { siteLayersRu } from './ru/site-layers';
+import { siteIssuesRu } from './ru/site-issues';
 import { noticesRu } from './ru/notices';
 import { editRefusalsRu } from './ru/edit-refusals';
 import { featureRefusalsRu } from './ru/feature-refusals';
@@ -134,6 +135,7 @@ export default {
   ...pack48Ru,
   ...paramDefinitionRu,
   ...siteLayersRu,
+  ...siteIssuesRu,
   ...noticesRu,
   ...editRefusalsRu,
   ...featureRefusalsRu,

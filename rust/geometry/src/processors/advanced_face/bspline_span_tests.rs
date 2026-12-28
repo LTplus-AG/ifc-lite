@@ -9,6 +9,10 @@ use super::super::bspline_plan::lower_bspline;
 use crate::{Point3, TessellationQuality};
 use ifc_lite_core::EntityDecoder;
 
+/// Weights near the ends of the `f64` range, through both evaluators.
+#[path = "bspline_weights_tests.rs"]
+mod weights;
+
 /// A cubic x quadratic patch on non-uniform knots with an interior double
 /// knot, rational with uneven weights when `rational`.
 fn patch(rational: bool) -> super::super::bspline_plan::BSplinePlan {

@@ -5,6 +5,7 @@
 //! A B-spline under an `IfcTrimmedCurve`, sampled on its own.
 
 use super::super::bspline_span::SpanSurface;
+use super::super::bspline_weights::LEAST_SUM;
 use super::{parse_bspline_curve, sample_between, BSplineCurve, Refused};
 use crate::curve_source::TrimBound;
 use crate::math::{aabb::Aabb3, tol};
@@ -135,13 +136,18 @@ impl Pole {
 /// Clamp a single span at both ends by knot insertion. The right edge
 /// of the first de Boor triangle is the control polygon after inserting
 /// the left knot. The left edge of the second gives the Bézier segment.
+/// Weights near the bottom of the f64 range are brought up by one power of two:
+/// blended there, they lost the ratios between them (#14225).
 fn bezier_span(curve: &BSplineCurve, k: usize) -> Vec<Pole> {
     let (degree, knots) = (curve.degree, &curve.knots);
     let (a, b) = (knots[k], knots[k + 1]);
-    let mut row: Vec<_> = (k - degree..=k)
+    let weights = curve.weights.as_ref().map(|w| &w[k - degree..=k]);
+    let tiny = weights.is_some_and(|w| w.iter().all(|&w| w < LEAST_SUM));
+    let scale = if tiny { 1.0 / LEAST_SUM } else { 1.0 };
+    let mut row: Vec<_> = (0..=degree)
         .map(|i| Pole {
-            point: curve.control_points[i],
-            weight: curve.weights.as_ref().map_or(1.0, |w| w[i]),
+            point: curve.control_points[k - degree + i],
+            weight: weights.map_or(1.0, |w| w[i] * scale),
         })
         .collect();
     let mut segment = row.clone();

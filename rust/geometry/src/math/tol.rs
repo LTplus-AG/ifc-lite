@@ -209,12 +209,12 @@ pub(crate) const TRIM_SEARCH_REL: f64 = 1e-9;
 /// units, scaled by a domain shorter than one.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
-/// A B-spline basis value or surface weight sum below this is zero. No unit.
+/// Without weights, a basis value below this is zero. A surface weight sum below it is taken again. No unit.
 pub const BASIS_EPS: f64 = 1e-10;
 
-/// Knots closer than this are one knot to the curve sampler's corner search.
-/// Unit: parameter units, scaled by a knot range shorter than one.
-pub const KNOT_MERGE_EPS: f64 = 1e-10;
+/// Knots closer than this share of the knots around them are one knot to the curve
+/// sampler's corner search: wider than rounding leaves in a file. No unit.
+pub const KNOT_MERGE_EPS: f64 = 1e-6;
 
 /// A loop point farther than this fraction of its loops' size from a curved
 /// B-spline surface is not on it, and the face is not trimmed. Unit:

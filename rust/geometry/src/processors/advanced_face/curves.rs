@@ -15,6 +15,7 @@ use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE
 use super::bspline_parse::{expand_knots, numbers, point_row};
 use super::curve_breaks::{bend_test, chord_test, span_depths, turns_at, turns_past, with_knot_breaks, Corner};
 use super::curve_refine::refine_span;
+use super::knot_merge::merged_knots;
 
 pub(super) fn finite_point(p: &Point3<f64>) -> bool {
     p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
@@ -145,7 +146,7 @@ pub(super) fn resolve_present(
 pub(super) struct BSplineCurve {
     pub(super) degree: usize,
     pub(super) control_points: Vec<Point3<f64>>,
-    weights: Option<Vec<f64>>,
+    pub(super) weights: Option<Vec<f64>>,
     pub(super) knots: Vec<f64>,
     /// Set once [`Self::at`] gave a point that is not finite. The sampler
     /// skips a NaN, so its points alone do not show it.
@@ -363,7 +364,8 @@ fn sample_between(
             Corner::Smooth
         }
     };
-    let kept = with_knot_breaks(&grid, &parsed.knots, p, cap, corner, |t, a, b| refine && bends(t, a, b));
+    let knots = merged_knots(&parsed.knots, p, parsed.weights.as_deref());
+    let kept = with_knot_breaks(&grid, &knots, p, cap, corner, |t, a, b| refine && bends(t, a, b));
     parsed.over_cap.set(kept.is_none());
     let breaks = kept.unwrap_or_else(|| grid.clone());
     let depths = if refine { span_depths(&breaks, cap, seeds, breaks != grid) } else { vec![0; breaks.len() - 1] };

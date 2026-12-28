@@ -649,3 +649,56 @@ fn point_trim_reports_only_an_unfinished_search_14574() {
         assert_eq!(points.last().unwrap(), &Point3::origin());
     }
 }
+
+/// A trimmed rational quadratic whose weights are `pattern` times `scale`, a
+/// power of two, so that every scale describes the same curve.
+fn sample_weighted_trim(points: &str, pattern: &[f64], scale: f64, knots: &str, trims: &str) -> Vec<Point3<f64>> {
+    let controls = (1..=pattern.len()).map(|i| format!("#{i}")).collect::<Vec<_>>().join(",");
+    let weights = pattern.iter().map(|w| format!("{:E}", w * scale)).collect::<Vec<_>>().join(",");
+    let source = format!(
+        "{points}#11=IFCRATIONALBSPLINECURVEWITHKNOTS(2,({controls}),.UNSPECIFIED.,.F.,.F.,{knots},.UNSPECIFIED.,({weights}));\
+         #40=IFCTRIMMEDCURVE(#11,{trims});"
+    );
+    sample(&source, 40).unwrap()
+}
+
+/// The smallest weight f64 holds, one it holds in full, and one whose double is
+/// the largest power of two.
+const WEIGHT_SCALES: [f64; 3] = [f64::from_bits(1), f64::from_bits(23 << 52), f64::from_bits(2045 << 52)];
+
+/// The search for a trim point blended the weights as the file gives them. Near
+/// the bottom of the f64 range it lost their ratios and found another place.
+#[test]
+fn point_trims_find_the_same_place_at_any_weight_scale_14225() {
+    // #5 and #6 are the curve at .3 and .7.
+    let at = |t: f64| {
+        let (a, b, c) = (2.0 * (1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), 2.0 * t * t);
+        ((b + c) / (a + b + c), (a + b) / (a + b + c))
+    };
+    let ((x5, y5), (x6, y6)) = (at(0.3), at(0.7));
+    let points = format!(
+        "#1=IFCCARTESIANPOINT((0.,1.,0.));#2=IFCCARTESIANPOINT((1.,1.,0.));#3=IFCCARTESIANPOINT((1.,0.,0.));\
+         #5=IFCCARTESIANPOINT(({x5:.17},{y5:.17},0.));#6=IFCCARTESIANPOINT(({x6:.17},{y6:.17},0.));"
+    );
+    let curve = |scale: f64| sample_weighted_trim(&points, &[2.0, 1.0, 2.0], scale, "(3,3),(0.,1.)", "(#5),(#6),.T.,.CARTESIAN.");
+    let plain = curve(1.0);
+    assert!(plain.len() > 2, "{plain:?}");
+    for scale in WEIGHT_SCALES {
+        assert_near(&curve(scale), &plain, &format!("weights times {scale:e}"));
+    }
+}
+
+/// A trimmed curve with a knot span under 1e-10 is read as a surface of one row,
+/// where such weights overflowed the sums or were lost from them.
+#[test]
+fn a_trim_across_a_tiny_knot_span_reads_any_weight_scale_14225() {
+    let points = "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCCARTESIANPOINT((3.,6.,0.));\
+        #3=IFCCARTESIANPOINT((6.,0.,0.));#4=IFCCARTESIANPOINT((9.,6.,0.));";
+    let trims = "(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(0.75)),.T.,.PARAMETER.";
+    let curve = |scale: f64| sample_weighted_trim(points, &[2.0, 1.0, 2.0, 1.0], scale, "(3,1,3),(0.,5.E-11,1.)", trims);
+    let plain = curve(1.0);
+    assert!(plain.len() > 2 && plain.iter().all(|p| p.x.is_finite() && p.y.is_finite()), "{plain:?}");
+    for scale in WEIGHT_SCALES {
+        assert_near(&curve(scale), &plain, &format!("weights times {scale:e}"));
+    }
+}

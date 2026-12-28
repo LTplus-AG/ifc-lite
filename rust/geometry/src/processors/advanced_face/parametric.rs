@@ -306,7 +306,7 @@ fn bspline_rectangle(plan: &super::BSplinePlan, [u, v]: [Range; 2]) -> Result<(V
     let (u_segments, v_segments) = plan.segments();
     let vs = steps(v, v_segments);
     let net = plan.net().ok_or_else(|| Error::geometry("Ragged or undersized B-spline trim basis control net"))?;
-    grid_mesh(&net.grid(&steps(u, u_segments), &vs), vs.len(), (0.0, 0.0, 0.0))
+    grid_mesh(&net.grid(&steps(u, u_segments), &vs).0, vs.len(), (0.0, 0.0, 0.0))
 }
 
 /// Positions and triangles of a row-major grid of `columns` points per row,

@@ -91,6 +91,71 @@ fn a_knot_span_robbed_of_its_only_sample_keeps_its_ends() {
     assert_eq!(with_knot_breaks(&grid, &knots, 3, 128, at_knots(&knots)), vec![0.0, 0.24, 0.245, 0.31, 0.5, 0.75, 1.0]);
 }
 
+/// #14732: a quadratic's corner split by rounding is one corner at any scale.
+#[test]
+fn a_split_corner_is_kept_at_any_scale() {
+    for scale in [1e-3, 1.0, 100.0, 1e6] {
+        let [first, second, end] = [0.47, 0.47000000002, 1.0].map(|knot| knot * scale);
+        let points = sample(&format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCCARTESIANPOINT((2.,0.,0.));\n\
+#4=IFCCARTESIANPOINT((2.,1.,0.));\n#5=IFCCARTESIANPOINT((2.,2.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(3,1,1,3),(0.,{first:E},{second:E},{end:E}));\n"
+        ));
+        assert_near_any(&points, [2.0, 0.0]);
+    }
+}
+
+#[test]
+fn a_peak_between_three_close_knots_is_kept_at_any_scale() {
+    for (first, second, third, end) in [
+        ("431.", "431.00000002", "431.00000004", "1000."),
+        ("0.431", "0.43100000000002", "0.43100000000004", "1."),
+        ("431000.", "431000.00002", "431000.00004", "1000000."),
+    ] {
+        let points = sample(&format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCCARTESIANPOINT((2.,1.,0.));\n\
+#4=IFCCARTESIANPOINT((3.,0.,0.));\n#5=IFCCARTESIANPOINT((4.,0.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(1,(#1,#2,#3,#4,#5),.UNSPECIFIED.,.F.,.F.,(2,1,1,1,2),(0.,{first},{second},{third},{end}));\n"
+        ));
+        for corner in [[1.0, 0.0], [2.0, 1.0], [3.0, 0.0]] {
+            assert_near_any(&points, corner);
+        }
+    }
+}
+
+/// Heavy control points carry the curve along a whole leg within a sliver of
+/// the knot range: how close two knots must be depends on the weights too, but
+/// on their ratios alone.
+#[test]
+fn a_peak_between_heavy_points_is_kept_at_any_scale() {
+    let curve = |knots: f64, weights: f64| {
+        let points: String = (0..7).map(|i| format!("#{}=IFCCARTESIANPOINT(({i}.,{}.,0.));\n", i + 1, u8::from(i == 3))).collect();
+        let [near, far, end] = [47.0, 47.000000004, 100.0].map(|knot| knot * knots);
+        let [light, heavy] = [1.0, 1e16].map(|weight| weight * weights);
+        sample(&format!(
+            "{points}#10=IFCRATIONALBSPLINECURVEWITHKNOTS(3,(#1,#2,#3,#4,#5,#6,#7),.UNSPECIFIED.,.F.,.F.,(4,2,1,4),\
+(0.,{near:E},{far:E},{end:E}),.UNSPECIFIED.,({light:E},{heavy:E},{light:E},{light:E},{heavy:E},{light:E},{light:E}));\n"
+        ))
+    };
+    for (knots, weights) in [(1.0, 1.0), (1e-6, 1.0), (1e6, 1.0), (1.0, 1e-200), (1.0, 1e200)] {
+        assert_near_any(&curve(knots, weights), [3.0, 1.0]);
+    }
+}
+
+#[test]
+fn a_leg_between_three_close_knots_of_a_quadratic_is_kept() {
+    // The whole way from (2, 0) to (2, 1) lies between 0.3 and 0.30000000004.
+    let points = sample(
+        "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCCARTESIANPOINT((2.,0.,0.));\n\
+#4=IFCCARTESIANPOINT((2.,1.,0.));\n#5=IFCCARTESIANPOINT((3.,1.,0.));\n#6=IFCCARTESIANPOINT((4.,1.,0.));\n\
+#10=IFCBSPLINECURVEWITHKNOTS(2,(#1,#2,#3,#4,#5,#6),.UNSPECIFIED.,.F.,.F.,(3,1,1,1,3),\
+(0.,0.3,0.30000000002,0.30000000004,1.));\n",
+    );
+    for corner in [[2.0, 0.0], [2.0, 1.0]] {
+        assert_near_any(&points, corner);
+    }
+}
+
 #[test]
 fn the_cap_counts_spans_not_repeated_knots() {
     // Adjacent skipped spans share their ends: 4 distinct breaks, 5 spans.

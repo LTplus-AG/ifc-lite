@@ -9,6 +9,7 @@
 use super::bspline_budget::{curve_visits, note_curve_capped};
 use super::curve_breaks::{chord_distance, chord_test, turns_at, turns_past};
 use super::curves::{parse_bspline_curve, parse_curve_knots, sample_whole, BSplineCurve};
+use super::knot_merge::merged_knots;
 use crate::math::tol;
 use crate::{Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
@@ -59,17 +60,18 @@ pub(crate) fn sample_bspline_profile_curve(
 
 /// Whether `outline` passes every corner of `curve`, in order. At a knot of
 /// multiplicity `degree` the curve passes through a control point, and turns
-/// there when its control polygon does. A turn no sharper than one segment's
+/// there when its control polygon does; which knots are one is the sampler's own
+/// rule ([`merged_knots`]). A turn no sharper than one segment's
 /// may be chorded as the sampler chords an arc ([`chord_test`]); a sharper one
 /// must be within `tolerance`, however long the chord: the teeth of a zigzag
 /// are small beside a chord over many of them. Both lists are walked once.
 fn keeps_corners(curve: &BSplineCurve, outline: &[Point3<f64>], tolerance: f64) -> bool {
-    let (p, points, knots) = (curve.degree, &curve.control_points, &curve.knots);
-    let hair = tol::KNOT_MERGE_EPS * (knots[knots.len() - 1] - knots[0]).min(1.0);
+    let (p, points) = (curve.degree, &curve.control_points);
+    let knots = merged_knots(&curve.knots, p, curve.weights.as_deref());
     let off_chord = chord_test(tolerance, TessellationQuality::Medium);
     let sharp = tol::EDGE_SEGMENT_ANGLE.tan();
     let mut chords = outline.windows(2).peekable();
-    (1..points.len() - 1).filter(|&i| knots[i + p] - knots[i + 1] <= hair && turns_at(points, i)).all(|i| {
+    (1..points.len() - 1).filter(|&i| knots[i + p] == knots[i + 1] && turns_at(points, i)).all(|i| {
         let (at, is_sharp) = (&points[i], turns_past(points, i, sharp));
         let cut = |chord: &&[Point3<f64>]| {
             if is_sharp { chord_distance(at, &chord[0], &chord[1]) > tolerance } else { off_chord(at, &chord[0], &chord[1]) }

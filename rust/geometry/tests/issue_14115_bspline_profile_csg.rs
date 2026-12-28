@@ -587,3 +587,43 @@ fn issue_14115_a_round_bspline_of_many_short_legs_still_reads() {
         .collect();
     mesh_item(&polyline_as_bspline(&outline, &[]), 90).assert_volume(2.0 * std::f64::consts::PI, 0.05, "half disc");
 }
+
+/// [`zigzag`] with teeth 1 high as a degree 2 B-spline: every leg has its middle
+/// as a control point, and every corner is two knots, `gap` apart, before
+/// `scale` multiplies them all.
+fn split_knot_zigzag(teeth: u32, gap: f64, scale: f64) -> String {
+    let control: Vec<[f64; 2]> = (0..=2 * teeth)
+        .map(|i| [f64::from(i) / 2.0, if i % 2 == 1 { 0.5 } else { f64::from(i / 2 % 2) }])
+        .collect();
+    let mut knots = vec![0.0];
+    knots.extend((1..teeth).flat_map(|i| [f64::from(i), f64::from(i) + gap]));
+    knots.push(f64::from(teeth));
+    let last = knots.len() - 1;
+    let counts: Vec<&str> = (0..=last).map(|i| if i == 0 || i == last { "3" } else { "1" }).collect();
+    let knots: Vec<String> = knots.iter().map(|knot| format!("{:E}", knot * scale)).collect();
+    let data = polyline_as_bspline(&control, &[[f64::from(teeth), 2.0], [0.0, 2.0]]);
+    data.lines()
+        .map(|line| match line.split_once("(1,(").filter(|_| line.starts_with("#80=")) {
+            Some((head, tail)) => {
+                let refs = tail.split_once(')').expect("the control points end").0;
+                format!("{head}(2,({refs}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.);\n", counts.join(","), knots.join(","))
+            }
+            None => format!("{line}\n"),
+        })
+        .collect()
+}
+
+/// #14732: which corners count as lost depended on the scale of the knots and
+/// on the rounding between them. A corner split a little wider was none, and
+/// cutting off every tooth, a third more area, went unnoticed.
+#[test]
+fn issue_14732_a_profile_is_judged_alike_at_any_knot_scale() {
+    for gap in [2e-11, 2e-10] {
+        for scale in [1.0 / 256.0, 1.0, 100.0] {
+            let what = format!("knots {gap:e} apart times {scale}");
+            mesh_item(&split_knot_zigzag(40, gap, scale), 90).assert_volume(60.0, 1e-6, &what);
+            let error = mesh_item(&split_knot_zigzag(256, gap, scale), 90).result.map(|_| ()).expect_err(&what).to_string();
+            assert!(error.contains("does not describe a profile segment"), "{what}: {error}");
+        }
+    }
+}

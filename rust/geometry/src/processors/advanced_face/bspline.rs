@@ -6,6 +6,7 @@
 
 use crate::math::tol;
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
+use super::bspline_weights::{rational_point, LEAST_SUM};
 use crate::Point3;
 
 /// Evaluate every basis function `N_{i,degree}(u)` for `i` in `0..count` in
@@ -125,6 +126,9 @@ fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usi
 /// Evaluate the same ordered weighted sum using precomputed axis samples (#5321).
 /// Skipping a zero factor is safe even with nonfinite values on the other axis:
 /// their product is zero or NaN, neither of which passes the existing threshold.
+/// A rational surface counts every control point in play, however small its basis
+/// value: a heavy one can decide there (#14733). Without weights such a value
+/// moves nothing, and every bit stays.
 fn evaluate_bspline_surface(
     u_basis: &[(usize, f64)],
     v_basis: &[(usize, f64)],
@@ -133,12 +137,13 @@ fn evaluate_bspline_surface(
 ) -> Point3<f64> {
     let mut result = Point3::new(0.0, 0.0, 0.0);
     let mut weight_sum = 0.0;
+    let cutoff = if weights.is_some() { 0.0 } else { tol::BASIS_EPS };
     for &(i, n_i) in u_basis {
         let Some(row) = control_points.get(i) else { continue };
         for &(j, n_j) in v_basis {
             let Some(cp) = row.get(j) else { continue };
             let basis = n_i * n_j;
-            if basis.abs() > tol::BASIS_EPS {
+            if basis.abs() > cutoff {
                 let w = weights
                     .and_then(|ws| ws.get(i))
                     .and_then(|row_w| row_w.get(j))
@@ -152,12 +157,19 @@ fn evaluate_bspline_surface(
             }
         }
     }
-    if weights.is_some() && weight_sum.abs() > tol::BASIS_EPS {
+    let Some(weights) = weights else { return result };
+    // An infinite sum would put a finite point at the origin.
+    let divides = weight_sum.is_finite() && weight_sum.abs() > tol::BASIS_EPS;
+    if divides {
         result.x /= weight_sum;
         result.y /= weight_sum;
         result.z /= weight_sum;
     }
-    result
+    if divides && result.iter().all(|c| c.is_finite()) {
+        return result;
+    }
+    // The weights overflowed the sum, or are too small for its floor (#14225).
+    rational_point((u_basis, v_basis), &[], control_points, weights).map_or(result, |(point, _)| point)
 }
 
 /// Whether the expanded knot vectors cover the control net: at least
@@ -279,6 +291,12 @@ pub(super) fn tessellate_bspline_surface(
 /// With `weights` (one per control point) the curve is rational (NURBS): the
 /// de Boor sum runs in homogeneous coordinates, `sum(N_i w_i P_i) / sum(N_i
 /// w_i)` (Piegl & Tiller eq. 4.9), as `evaluate_bspline_surface` does (#7750).
+/// Every control point in play counts then, however small its basis value: a
+/// heavy one can decide there (#14733). Where the largest product `N_i w_i` is
+/// near an end of the f64 range ([`LEAST_SUM`] or its inverse), the basis values
+/// take 2^600, about 4e180, or its inverse before the weights, so their sum
+/// neither overflows nor vanishes. A weight elsewhere on the curve has no say
+/// (#14225).
 pub(super) fn evaluate_bspline_curve(
     t: f64,
     degree: usize,
@@ -291,10 +309,20 @@ pub(super) fn evaluate_bspline_curve(
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
+    let (mut cutoff, mut scale) = (tol::BASIS_EPS, 1.0);
+    if let Some(weights) = weights {
+        cutoff = 0.0;
+        let largest = table.iter().zip(weights).fold(0.0, |largest: f64, (basis, weight)| largest.max(basis.abs() * weight));
+        if largest < LEAST_SUM {
+            scale = 2f64.powi(600);
+        } else if largest > 1.0 / LEAST_SUM {
+            scale = 2f64.powi(-600);
+        }
+    }
     for (i, cp) in control_points.iter().enumerate() {
         let basis = table.get(i).copied().unwrap_or(0.0);
-        if basis.abs() > tol::BASIS_EPS {
-            let weighted = basis * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0);
+        if basis.abs() > cutoff {
+            let weighted = basis * scale * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0);
             result.x += weighted * cp.x;
             result.y += weighted * cp.y;
             result.z += weighted * cp.z;

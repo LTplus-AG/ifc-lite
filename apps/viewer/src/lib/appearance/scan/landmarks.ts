@@ -49,6 +49,27 @@ export function sourceLandmark(
   };
 }
 
+const PICK_TOLERANCE = 1e-4;
+
+/** A single item can fold back behind the visible face. Across a triangle
+ * boundary, compare depth along the pointer ray against the sampled plane.
+ * Comparing world points directly would reject even a flat wall at low zoom. */
+function sameSurface(sample: Intersection, hit: Intersection, direction: Intersection['normal']): boolean {
+  if (sample.meshIndex !== hit.meshIndex) return false;
+  if (sample.triangleIndex === hit.triangleIndex) return true;
+  const n = sample.normal;
+  const dot = (v: typeof n) => n.x * v.x + n.y * v.y + n.z * v.z;
+  const incidence = Math.abs(dot(direction));
+  const separation = dot({
+    x: hit.point.x - sample.point.x,
+    y: hit.point.y - sample.point.y,
+    z: hit.point.z - sample.point.z,
+  });
+  // Geometric normals may face either way on adjacent coplanar triangles.
+  return Math.abs(dot(hit.normal)) >= 1 - 1e-6 && incidence > 0 &&
+    Math.abs(separation) <= PICK_TOLERANCE * incidence;
+}
+
 /** Resolve the visible owner, then query its retained raw pieces in stable order.
  * A BVH-filtered renderer meshIndex is not an original source-piece identity. */
 export async function targetLandmark(
@@ -66,6 +87,7 @@ export async function targetLandmark(
   const store = target.ifcDataStore!;
   const backing = getOpfsAnalysisBacking(store);
   const options = { hiddenIds: state.hiddenEntities, isolatedIds: state.isolatedEntities };
+  const sceneModels = Array.from(state.models.values());
   const revision = renderer.getPickGeometryRevision();
   const view = renderer.readbackRaycastViewKey();
   const check = () => {
@@ -73,15 +95,18 @@ export async function targetLandmark(
     const now = useViewerStore.getState();
     if (refuseCaptureHeldPick(renderer) || renderer.hasActiveClipping() || renderer.getPickGeometryRevision() !== revision ||
         renderer.readbackRaycastViewKey() !== view || now.hiddenEntities !== options.hiddenIds ||
-        now.isolatedEntities !== options.isolatedIds || now.models.get(target.id)?.visible !== target.visible)
+        now.isolatedEntities !== options.isolatedIds || now.models.size !== sceneModels.length ||
+        sceneModels.some(model => now.models.get(model.id)?.visible !== model.visible))
       throw new Error('The picked surface changed. Pick again.');
   };
-  // CPU scene raycasting can see through a GPU-only wall to another owner.
-  // Use the visible GPU owner on reopen, never a filtered BVH mesh ordinal.
-  const gpu = backing ? await renderer.pick(x, y, options) : null;
+  // Even a resident target can sit behind a reopened model. A scene raycast
+  // without that model's readback cannot witness which owner is in front.
+  const needsPick = !!backing || sceneModels.some(model =>
+    model.visible && model.ifcDataStore && getOpfsAnalysisBacking(model.ifcDataStore));
+  const gpu = needsPick ? await renderer.pick(x, y, options) : null;
   check();
-  const visible = backing ? undefined : renderer.raycastScene(x, y, options)?.intersection;
-  const id = backing ? gpu?.expressId : visible?.expressId;
+  const visible = needsPick ? undefined : renderer.raycastScene(x, y, options)?.intersection;
+  const id = gpu?.expressId ?? visible?.expressId;
   if (id === undefined) throw new Error('Pick a visible IFC surface.');
   const ref = resolveEntityRef(id);
   if (gpu?.cpuRay === 'partial')
@@ -126,9 +151,9 @@ export async function targetLandmark(
       texel(x, rect.width, width), texel(y, rect.height, height), width, height,
     ), meshes);
   }
-  if (!hit || !sample || !witness || sample.meshIndex !== hit.meshIndex ||
+  if (!hit || !sample || !witness || !sameSurface(sample, hit, ray.direction) ||
       (gpu?.geometryItemId !== undefined && raw[hit.meshIndex].geometryItemId !== gpu.geometryItemId) ||
-      !(Math.hypot(sample.point.x - witness.x, sample.point.y - witness.y, sample.point.z - witness.z) <= 1e-4))
+      !(Math.hypot(sample.point.x - witness.x, sample.point.y - witness.y, sample.point.z - witness.z) <= PICK_TOLERANCE))
     throw new Error('The picked surface changed. Pick again.');
   const guid = scanTargetGlobalId(id);
   const offset = totalYupOffset(placementFrameCoordinateInfo(state));

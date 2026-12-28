@@ -13,11 +13,12 @@ import { nativeScanStates, type NativeScanState } from '@/lib/agent-tools/operat
 import { AppearancePreviewSession } from '../preview';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { Renderer, type PickResult } from '@ifc-lite/renderer';
+import { Raycaster, Renderer, type PickResult } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { deferred } from '@/test/race';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
+import { toGlobalIdFromModels } from '@/store/globalId';
 import { seedSharedMeshedIds } from '@/lib/object-count';
 import { hydrateStoredModelMeshes } from '@/lib/geometry-backing/hydrate-stored-model';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
@@ -69,7 +70,7 @@ ENDSEC;END-ISO-10303-21;`);
     origin: pickSize ? { x: 0.25 + 8 * (x / width - 0.5), y: 0.25 + 8 * (y / height - 0.5), z: 1 } : { ...point, z: 1 },
     direction: { x: 0, y: 0, z: -1 },
   }));
-  const prepare = (meshes: MeshData[], readOwner?: (localId: number) => Promise<MeshData[]>) => {
+  const setup = (meshes: MeshData[], readOwner?: (localId: number) => Promise<MeshData[]>) => {
     const geometryResult = { ...source.geometryResult, meshes };
     if (readOwner) {
       seedSharedMeshedIds(geometryResult, new Set([10, 11]));
@@ -78,10 +79,119 @@ ENDSEC;END-ISO-10303-21;`);
     }
     useViewerStore.setState({ ...fixtureModels(source, { ...target, geometryResult }),
       mutationViews: new Map([['target', new MutablePropertyView(store.properties, 'target')]]), mutationVersion: 0 });
+  };
+  const prepare = (...args: Parameters<typeof setup>) => {
+    setup(...args);
     return prepareScanSession('source', 0, 'target', new AbortController().signal);
   };
-  return { prepare, renderer, store, move: () => revision++, select: (next: number) => { id = next; } };
+  return { setup, prepare, renderer, store, move: () => revision++, select: (next: number) => { id = next; } };
 }
+
+// The renderer retains only B for CPU scene queries. Both models contribute
+// to the pick texture. Resolve both answers from the same positioned walls.
+async function mixedWalls(front: 'stored' | 'resident') {
+  const { renderer, setup } = await fixture(1000);
+  const stored: MeshData = { ...wall, origin: [0, 0, front === 'stored' ? 0 : -1] };
+  setup([], async () => [stored]);
+  const bytes = new TextEncoder().encode(`ISO-10303-21;HEADER;FILE_DESCRIPTION(('alignment'),'2;1');FILE_NAME('resident.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;DATA;
+#10=IFCWALL('0Wall00000000000000003',$,'Other wall',$,$,$,$,$,.NOTDEFINED.);
+ENDSEC;END-ISO-10303-21;`);
+  const store = await new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
+  const models = new Map(useViewerStore.getState().models);
+  const other = fixtureModel('resident', { idOffset: 2_000_000 });
+  models.set(other.id, other);
+  const resident: MeshData = { ...wall, expressId: toGlobalIdFromModels(models, other.id, 10),
+    origin: [0, 0, front === 'resident' ? 0 : -1] };
+  models.set(other.id, { ...other, maxExpressId: 10, ifcDataStore: store, schemaVersion: 'IFC4',
+    geometryResult: { meshes: [resident], totalTriangles: 1, totalVertices: 3, coordinateInfo } });
+  const mutationViews = new Map(useViewerStore.getState().mutationViews);
+  mutationViews.set(other.id, new MutablePropertyView(store.properties, other.id));
+  useViewerStore.setState({ models, mutationViews });
+  const session = (target: string) => prepareScanSession('source', 0, target, new AbortController().signal);
+  const at = (px: number, walls: MeshData[]) => {
+    const hit = new Raycaster().raycast(renderer.getCamera().unprojectToRay(px, px, 1000, 1000), walls);
+    assert.ok(hit);
+    return hit;
+  };
+  const cpu = at(500, [resident]);
+  mock.method(renderer, 'raycastScene', () => ({ intersection: cpu }));
+  mock.method(renderer, 'pick', async () => {
+    const visible = useViewerStore.getState().models.get('target')?.visible;
+    const sample = at(500.5, visible ? [stored, resident] : [resident]);
+    return { expressId: sample.expressId, worldXYZ: sample.point };
+  });
+  return { renderer, session, cpu };
+}
+
+for (const front of ['stored', 'resident'] as const) {
+  test(`#14770 mixed federation only accepts the front wall (${front}) for scan alignment`, async () => {
+    const { renderer, session } = await mixedWalls(front);
+    const storedFirst = front === 'stored';
+    const behind = await session(storedFirst ? 'resident' : 'target');
+    await assert.rejects(targetLandmark(behind, renderer, 500, 500), /chosen IFC model/);
+    const visible = await session(storedFirst ? 'target' : 'resident');
+    const hit = await targetLandmark(visible, renderer, 500, 500);
+    assert.ok(hit);
+    assert.ok(hit.feature.startsWith(storedFirst ? '0Wall00000000000000001:' : '0Wall00000000000000003:'));
+    assert.match(hit.feature, /:bary:0.5,0.25,0.25$/);
+    hit.retain();
+  });
+}
+
+test('#14770 a partial CPU pick cannot certify a resident wall behind a stored model', async () => {
+  const { renderer, session, cpu } = await mixedWalls('stored');
+  mock.method(renderer, 'pick', async () => ({ expressId: cpu.expressId, worldXYZ: cpu.point, cpuRay: 'partial' as const }));
+  await assert.rejects(targetLandmark(await session('resident'), renderer, 500, 500), /cannot confirm which surface/);
+});
+
+test('#14770 revealing a stored wall before retaining a resident pick invalidates the witness', async () => {
+  const { renderer, session } = await mixedWalls('stored');
+  useViewerStore.getState().updateModel('target', { visible: false });
+  const target = await session('resident');
+  const hit = await targetLandmark(target, renderer, 500, 500);
+  assert.ok(hit);
+  useViewerStore.getState().updateModel('target', { visible: true });
+  assert.throws(() => hit.retain(), /surface changed/);
+});
+
+test('#14770 the texel on a flange cannot witness a hidden rear face of the same item', async () => {
+  const { prepare, renderer } = await fixture(1000);
+  // Pointer x=.250, texel x=.254. The flange starts at .252 and the
+  // neighbouring owner's wall ends there, halfway to the rear face.
+  const folded: MeshData = { ...wall, positions: new Float32Array([
+    0.252, 0, 0, 1, 0, 0, 0.252, 1, 0,
+    0, 0, -1, 1, 0, -1, 0, 1, -1,
+  ]), indices: new Uint32Array([0, 1, 2, 3, 4, 5]), normals: new Float32Array(18) };
+  const middle: MeshData = { ...wall, expressId: 11, geometryItemId: 21,
+    positions: new Float32Array([0, 0, -0.5, 0.252, 0, -0.5, 0.252, 1, -0.5]) };
+  const session = await prepare([], async id => [id === 10 ? folded : middle]);
+  const cast = (px: number, meshes: MeshData[]) =>
+    new Raycaster().raycast(renderer.getCamera().unprojectToRay(px, px, 1000, 1000), meshes);
+  const texel = cast(500.5, [folded, middle]);
+  assert.equal(texel?.expressId, 10);
+  assert.equal(texel?.point.z, 0);
+  assert.equal(cast(500, [folded, middle])?.expressId, 11);
+  assert.equal(cast(500, [folded])?.point.z, -1);
+  await assert.rejects(targetLandmark(session, renderer, 500, 500), /surface changed/);
+});
+
+test('#14770 a sloped plane across a triangle seam keeps the CSS triangle and point', async () => {
+  const { prepare, renderer } = await fixture(1000);
+  // z = x on both triangles. Opposite winding, with the diagonal at x + y = 129/256.
+  const edge = 129 / 256;
+  const slope: MeshData = { ...wall, positions: new Float32Array([
+    0, 0, 0, edge, 0, edge, 0, edge, 0, edge, edge, edge,
+  ]), indices: new Uint32Array([0, 1, 2, 1, 2, 3]), normals: new Float32Array(12) };
+  const session = await prepare([], async () => [slope]);
+  const sample = new Raycaster().raycast(renderer.getCamera().unprojectToRay(500.5, 500.5, 1000, 1000), [slope]);
+  assert.ok(sample);
+  assert.equal(sample.triangleIndex, 1);
+  mock.method(renderer, 'pick', async () => ({ expressId: 10, worldXYZ: sample.point }));
+  const hit = await targetLandmark(session, renderer, 500, 500);
+  assert.ok(hit);
+  assert.match(hit.feature, /:triangle:0:/);
+  assert.ok(Math.abs(hit.point[1] + 0.25) < 1e-9);
+});
 
 for (const size of [100, 16384]) {
   test(`#14770 verifies the GPU texel at ${size} CSS pixels and keeps pointer barycentrics`, async () => {

@@ -58,7 +58,7 @@ export function summariseListRows(
     : [-1];
   const sumIndices = [...new Set(grouping.sumColumnIds)]
     .map(id => ({ id, idx: columns.findIndex(c => c.id === id) }))
-    .filter(s => s.idx >= 0);
+    .filter(s => s.idx >= 0 && !columns[s.idx].mixedDimensions);
 
   const zeroSums = (): Record<string, number> => {
     const out: Record<string, number> = {};

@@ -381,6 +381,8 @@ export interface ColumnDefinition {
    * (issue #1573).
    */
   dataType?: string;
+  /** True when matched rows resolved to incompatible physical dimensions; suppresses unit labeling and totals. */
+  mixedDimensions?: boolean;
 }
 
 // ============================================================================

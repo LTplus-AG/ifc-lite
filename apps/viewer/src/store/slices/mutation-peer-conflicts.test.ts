@@ -40,13 +40,18 @@ const slot = (id: string, entityId: number, attributeName: string) => row(id, en
 /** What is left of one step that writes this slot of #1 and #2 after a peer edits #1. */
 function leftOf(type: string, attributeName: string): string[] {
   const state = buildSlice({ 1: type, 2: type });
-  state().recordMutationBatch(MODEL, [slot('a', 1, attributeName), slot('b', 2, attributeName)]);
+  const edit = (id: string, entity: number) => attributeName.startsWith('@')
+    ? slot(id, entity, attributeName)
+    : { ...row(id, entity, 'UPDATE_ATTRIBUTE', attributeName), newValue: '#50' };
+  state().recordMutationBatch(MODEL, [edit('a', 1), edit('b', 2)]);
   state().invalidateHistoryForEntity(MODEL, 1);
   return (state().undoStacks.get(MODEL) ?? []).map(({ id }) => id);
 }
 
 for (const [type, attributeName] of [
   ['IFCRELCONTAINEDINSPATIALSTRUCTURE', '@4'], ['IFCRELAGGREGATES', '@5'], ['IfcRelNests', '@5'],
+  ['IfcRelContainedInSpatialStructure', 'RelatedElements'],
+  ['IfcRelAggregates', 'RelatedObjects'], ['IfcRelNests', 'RelatedObjects'],
 ]) {
   it(`#15350 a peer edit ends a whole step that writes two lists of children (${type} ${attributeName})`, () => {
     assert.deepEqual(leftOf(type, attributeName), []);
@@ -57,6 +62,8 @@ for (const [type, attributeName] of [
   ['IFCRELDEFINESBYTYPE', '@4'], ['IFCWALL', '@4'], ['IFCWALL', '@5'],
   // The parent of these, not the list.
   ['IFCRELCONTAINEDINSPATIALSTRUCTURE', '@5'], ['IFCRELAGGREGATES', '@4'],
+  ['IfcRelContainedInSpatialStructure', 'RelatingStructure'], ['IfcRelAggregates', 'RelatingObject'],
+  ['IfcRelContainedInSpatialStructure', 'Name'], ['IfcRelDefinesByType', 'RelatedObjects'],
 ]) {
   it(`a peer edit leaves the rest of a step that writes no list of children (${type} ${attributeName})`, () => {
     assert.deepEqual(leftOf(type, attributeName), ['b']);

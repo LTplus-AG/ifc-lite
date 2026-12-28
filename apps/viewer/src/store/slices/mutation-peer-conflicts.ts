@@ -41,8 +41,15 @@ export function historyEndedByPeer(
     if (!listSlots.has(id)) listSlots.set(id, CHILD_LISTS.get(typeOf(id)?.toUpperCase() ?? ''));
     return listSlots.get(id);
   };
-  const writesList = (m: Mutation) => m.type === 'UPDATE_POSITIONAL_ATTRIBUTE'
-    && (m.attributeName === '@4' || m.attributeName === '@5') && listSlotOf(m.entityId) === m.attributeName;
+  // Named edits and positional edits replace the same complete list, including across history steps.
+  const writesList = ({ type, attributeName, entityId }: Mutation) => {
+    if (type === 'UPDATE_ATTRIBUTE') {
+      return (attributeName === 'RelatedElements' && listSlotOf(entityId) === '@4')
+        || (attributeName === 'RelatedObjects' && listSlotOf(entityId) === '@5');
+    }
+    return type === 'UPDATE_POSITIONAL_ATTRIBUTE'
+      && (attributeName === '@4' || attributeName === '@5') && listSlotOf(entityId) === attributeName;
+  };
   const addsOrDeletes = (m: Mutation) => m.type === 'CREATE_ENTITY' || m.type === 'DELETE_ENTITY';
   const whole = new Set<string>();
   for (const m of stacks.flat()) {

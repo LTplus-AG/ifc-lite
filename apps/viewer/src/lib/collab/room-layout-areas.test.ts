@@ -313,12 +313,14 @@ async function setupSharedRoom(
   registerStoreSlot(livePeerStore, SLOT);
   const livePeerView = createModelMutationView(livePeerStore, 'live-peer');
   const livePeerRejected: string[] = [];
+  const livePropertyWrites: string[] = [];
   const detachLivePeer = attachRemoteApply(docApi, fakeSession(peerDoc), () => ({ modelId: 'live-peer', store: livePeerStore }), noteTheirs(() => livePeerView, {
     isLocallyDeleted: (_m, id) => livePeerView.isDeleted(id),
     onRejectedWrite: (reason) => livePeerRejected.push(reason),
     onEntityCreate: (target, path, ifcClass, attributes, source) =>
       createRemoteOverlayEntity(target.store, livePeerView, path, ifcClass, attributes, (r) => livePeerRejected.push(r), source),
     onProperty: (_m, id, pset, propName, value, type, dataType, unit) => {
+      livePropertyWrites.push(propName);
       livePeerView.setProperty(id, pset, propName, value, type, unit === undefined ? null : unit, false, dataType);
     },
     onPropertyDelete: (_m, id, pset, propName) => { livePeerView.deleteProperty(id, pset, propName); },
@@ -355,6 +357,7 @@ async function setupSharedRoom(
     livePeerStore,
     livePeerView,
     livePeerRejected,
+    livePropertyWrites,
     peerJoiner,
     syncToPeer,
     cleanup: () => detachLivePeer(),
@@ -380,6 +383,53 @@ beforeEach(() => { mesher = installScriptedMesher(); });
 afterEach(async () => { await settleRemesh(); mesher.restore(); useViewerStore.setState(initial, true); });
 
 describe('splitting a room in a shared room (#14971)', () => {
+  it('#14971 keeps the first split area and a concurrent Height without a source space quantity set', async () => {
+    const set = 'Qto_SpaceBaseQuantities';
+    const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Empty space set' }], {
+      // Keep valid STEP references but remove the canonical set from the input.
+      rewrite: text => text.replaceAll("'Qto_SpaceBaseQuantities'", "'Qto_Imported'"),
+    });
+    try {
+      const [id] = room.spaceIds;
+      const path = pathForEntity(room.ownerStore, id);
+      assert.ok(path);
+      assert.equal(room.ownerStore.getQuantities(id).some(q => q.name === set), false);
+      const docs = [room.ownerDoc, room.peerDoc];
+      for (const doc of docs) {
+        const space = collab.getEntity(doc, path);
+        assert.ok(space);
+        assert.equal(collab.entityToJSON(space).quantities[set], undefined);
+      }
+
+      // A and B start from the same seed. Freeze both offline updates before
+      // delivering either one so neither edit can observe the other's write.
+      const split = syncLayoutEdit(useViewerStore, MODEL, [candidateFor(1, 0, 4, id)],
+        [layoutFace(1, 0, 2.5), layoutFace(2, 2.5, 4)], STOREY);
+      assert.equal(split.created.length, 1);
+      room.peerDoc.transact(() => {
+        collab.setQuantityValue(room.peerDoc, path, set, 'Height', 77, { type: 'IfcQuantityLength' });
+      });
+      assert.equal(collab.getQuantityValue(room.ownerDoc, path, set, 'Height'), undefined);
+      assert.equal(collab.getQuantityValue(room.peerDoc, path, set, 'GrossFloorArea'), undefined);
+      const a = roomYjs.encodeStateAsUpdate(room.ownerDoc);
+      const b = roomYjs.encodeStateAsUpdate(room.peerDoc);
+      roomYjs.applyUpdate(room.ownerDoc, b);
+      roomYjs.applyUpdate(room.peerDoc, a);
+      for (const doc of docs) {
+        assert.equal(collab.getQuantityValue(doc, path, set, 'GrossFloorArea'), 7.5);
+        assert.equal(collab.getQuantityValue(doc, path, set, 'Height'), 77);
+      }
+      const late = await room.joinFresh();
+      assert.ok(late.model.ifcDataStore);
+      const quantities = readRoomNumbers(late.model.ifcDataStore, null, localIdOf(late.model, path)).qto;
+      assert.equal(quantities.get('GrossFloorArea')?.value, 7.5);
+      assert.equal(quantities.get('Height')?.value, 77);
+      assert.deepEqual(room.livePeerRejected, []);
+    } finally {
+      room.cleanup();
+    }
+  });
+
   it('sends the new outline, areas, volume, perimeters and planned areas to live peer, reconstructed peer and late joiner, and restores them on undo/redo', async () => {
     const room = await setupSharedRoom([{ x0: 0, x1: 4, name: 'Room A' }]);
     try {
@@ -564,6 +614,46 @@ describe('splitting a room in a shared room (#14971)', () => {
 });
 
 describe('merging two rooms in a shared room (#14971)', () => {
+  it('#14971 skips an unchanged null label but applies a new null label on offline merge and undo', async () => {
+    const room = await setupSharedRoom([
+      { x0: 0, x1: 2.5, name: 'Left' },
+      { x0: 2.5, x1: 4, name: 'Right' },
+    ]);
+    try {
+      const [left, right] = room.spaceIds;
+      const path = pathForEntity(room.ownerStore, right);
+      assert.ok(path);
+      const peerId = entityForPath(room.livePeerStore, path);
+      assert.ok(peerId !== null);
+      const set = 'Pset_SpaceCommon';
+      const label = { type: 'IfcLabel', value: null };
+      collab.setPropertyValue(room.ownerDoc, path, set, 'Pending', label);
+      room.syncToPeer();
+      const member = (name: string) => room.livePeerView.getForEntity(peerId)
+        .filter(p => p.name === set).flatMap(p => p.properties).find(p => p.name === name);
+      assert.equal(member('Pending')?.value, null);
+      assert.equal(member('NewLabel'), undefined);
+      room.livePropertyWrites.length = 0;
+
+      const merged = syncLayoutEdit(useViewerStore, MODEL,
+        [candidateFor(1, 0, 2.5, left), candidateFor(2, 2.5, 4, right)], [layoutFace(1, 0, 4)], STOREY);
+      assert.deepEqual(merged.deleted, [right]);
+      assert.equal(collab.hasEntity(room.ownerDoc, path), false);
+      useViewerStore.getState().undo(MODEL);
+      assert.deepEqual(collab.getPropertyValue(room.ownerDoc, path, set, 'Pending'), label);
+      collab.setPropertyValue(room.ownerDoc, path, set, 'NewLabel', label);
+      room.syncToPeer();
+
+      assert.equal(member('Pending')?.value, null);
+      assert.equal(member('NewLabel')?.value, null);
+      assert.equal(room.livePropertyWrites.includes('Pending'), false);
+      assert.equal(room.livePropertyWrites.filter(name => name === 'NewLabel').length, 1);
+      assert.deepEqual(room.livePeerRejected, []);
+    } finally {
+      room.cleanup();
+    }
+  });
+
   function addRightMetadata(text: string): string {
     const right = /^#(\d+)=IFCSPACE\([^\n]*?'Right',/im.exec(text);
     assert.ok(right);

@@ -12,7 +12,7 @@ import {
 } from './schema.js';
 import { noteChild } from './child-history.js';
 import { declareQuantity, forgetQuantity, type QuantityDeclaration } from './quantity-types.js';
-import { assertStructuredName, getEntity } from './entity-core.js';
+import { assertStructuredName, getEntity, SPACE_QUANTITIES } from './entity-core.js';
 import { isOlderAttributeEdit } from '../snapshot/older-attribute-edits.js';
 
 const CANONICAL_PROP_PREFIX = 'bsi::ifc::prop::';
@@ -230,8 +230,9 @@ export function deleteQuantityValue(
   if (!qset || !qset.has(qtyName)) return false;
   qset.delete(qtyName);
   forgetQuantity(doc, path, qsetName, qtyName);
-  // Clean up empty qsets, mirroring deletePropertyValue.
-  if (qset.size === 0) qsets!.delete(qsetName);
+  // Keep the shared container across an empty interval. A concurrent
+  // sibling write may already be addressed to this very Y.Map.
+  if (qset.size === 0 && qsetName !== SPACE_QUANTITIES) qsets!.delete(qsetName);
   return true;
 }
 

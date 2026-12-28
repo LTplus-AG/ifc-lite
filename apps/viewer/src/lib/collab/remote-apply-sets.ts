@@ -33,7 +33,12 @@ export function hasEntitySets(entity: unknown): boolean {
   const map = entity as IterableMap | undefined;
   const psets = map?.get?.('psets') as IterableMap | undefined;
   const quantities = map?.get?.('quantities') as IterableMap | undefined;
-  return (psets?.size ?? 0) > 0 || (quantities?.size ?? 0) > 0;
+  if ((psets?.size ?? 0) > 0) return true;
+  if (quantities?.size === 1) {
+    const space = quantities.get?.('Qto_SpaceBaseQuantities');
+    if (space && typeof space === 'object' && 'size' in space && space.size === 0) return false;
+  }
+  return (quantities?.size ?? 0) > 0;
 }
 
 /** Validate and forward one remote property entry. */
@@ -226,7 +231,7 @@ export function dispatchSetEvent(
   store: IfcDataStore,
   handlers: RemoteApplyHandlers,
   path: readonly (string | number)[],
-  target: { get(key: string): unknown },
+  target: IterableMap,
   changes: KeyChanges,
   modelId: string,
   entityId: number,
@@ -257,6 +262,13 @@ export function dispatchSetEvent(
     }
   } else if (path[1] === 'quantities' && path.length === 3 && typeof path[2] === 'string') {
     const qsetName = path[2];
+    // Space sets keep their shared map after the last deletion. Preserve
+    // the whole-set mask on a source-backed peer until a member returns.
+    if (qsetName === 'Qto_SpaceBaseQuantities' && target.size === 0 && handlers.onQsetDelete
+      && [...changes.keys.values()].some(change => change.action === 'delete')) {
+      handlers.onQsetDelete(modelId, entityId, qsetName);
+      return;
+    }
     for (const [qty, change] of changes.keys) {
       if (change.action === 'delete') { handlers.onQuantityDelete?.(modelId, entityId, qsetName, qty); continue; }
       noteQuantity(entityPath, qsetName, qty);

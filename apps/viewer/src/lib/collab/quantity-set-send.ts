@@ -217,7 +217,8 @@ export function liveRoomMembers(store: IfcDataStore, view: MutablePropertyView, 
   const quantities = new Map<string, Quantity>();
   for (const set of view.getForEntity(id)) {
     for (const prop of set.properties) {
-      if (prop.value !== null && prop.value !== undefined) properties.set(key(set.name, prop.name), prop);
+      // A manual edit may carry a null label even though STEP seeding skips it.
+      if (prop.value !== undefined) properties.set(key(set.name, prop.name), prop);
     }
   }
   for (const set of view.getQuantitiesForEntity(id)) {

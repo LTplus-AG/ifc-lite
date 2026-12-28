@@ -10,12 +10,14 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { IfcAttributeValue, Property, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { roomSymbolicSource } from './room-symbolic-source';
-import { RoomExportQuantities } from './room-export-quantities';
+import { RoomExportQuantities, type RoomQuantityGroup } from './room-export-quantities';
 import { propertyValueTypeFor } from './mutation-bridge';
 import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
 import { referenceList, refusedReferenceListText, roomListSourceMembers } from './attribute-edit-wire';
 import { decodeRoomSlotValue } from './entity-reference-wire';
 import { attributeNamesForStore, listAttributeSlotsForStore, referenceAttributeSlotsForStore, roomSlotAttributeValue } from './schema-attribute-names';
+
+interface AttributeOmission { id: number; name: string; references: boolean; reason: string }
 
 export interface RoomStepExportSource {
   dataStore: IfcDataStore;
@@ -27,6 +29,8 @@ export interface RoomStepExportSource {
   stayedFollowers?: readonly string[];
   /** Quantities that are not in the file as they are in the room, each with its reason. */
   omittedQuantities: readonly string[];
+  quantityGroups?: readonly RoomQuantityGroup[];
+  attributeOmissions?: readonly AttributeOmission[];
   attributeWarnings: readonly string[];
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
 }
@@ -82,7 +86,8 @@ function snapshotView(
   localNamedEdits: ReadonlySet<string>,
   stayed: string[],
   sourceIdByRoomId: ReadonlyMap<number, number>,
-): { view: MutablePropertyView; quantities: RoomExportQuantities; attributeWarnings: string[] } {
+): { view: MutablePropertyView; quantities: RoomExportQuantities; attributeWarnings: string[]; attributeOmissions: AttributeOmission[] } {
+  const attributeOmissions: AttributeOmission[] = [];
   const attributeWarnings: string[] = [];
   const view = createModelMutationView(portable.dataStore, modelId);
   const quantities = new RoomExportQuantities(roomStore, portable.dataStore, view);
@@ -117,6 +122,7 @@ function snapshotView(
         const decoded = decodeRoomSlotValue(roomStore, type, index, value, undefined, portable.dataStore);
         if (!decoded.ok) {
           // Leave the source slot untouched, as room hydration does for invalid data.
+          attributeOmissions.push({ id: sourceId, name, references: decoded.expectedReferences === true, reason: decoded.reason });
           attributeWarnings.push(`entity #${sourceId}: attribute ${name} not written - ${decoded.reason}`);
           continue;
         }
@@ -202,7 +208,7 @@ function snapshotView(
     const name = typeof roomName === 'string' && roomName ? roomName : portable.dataStore.entities.getName(id);
     stayed.push(typeof name === 'string' && name ? `${name} (#${id})` : `#${id}`);
   }
-  return { view, quantities, attributeWarnings };
+  return { view, quantities, attributeWarnings, attributeOmissions };
 }
 
 /** The person's edits, without the ones undone. */
@@ -264,7 +270,7 @@ export function roomStepExportSource(
       if (sourceId !== undefined) localNamedEdits.add(`${sourceId}:${mutation.attributeName}`);
     }
   }
-  const { view, quantities, attributeWarnings } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers, sourceIdByRoomId);
+  const { view, quantities, attributeWarnings, attributeOmissions } = snapshotView(roomStore, portable, modelId, omittedPlacements, localNamedEdits, stayedFollowers, sourceIdByRoomId);
   const mutations: Mutation[] = quantities.takeEdits(roomView, liveEdits, sourceIdByRoomId).map(({ setExpressId: _roomRecord, ...mutation }) => ({
     // A detachment also pins the room's own set record. In the source file that
     // id is another record, so the set's GlobalId alone selects it (#14641).
@@ -279,6 +285,8 @@ export function roomStepExportSource(
     toSourceIds,
     omittedPlacements,
     stayedFollowers,
+    quantityGroups: quantities.groups(),
+    attributeOmissions,
     omittedQuantities,
     attributeWarnings,
     resources: portable.resources,

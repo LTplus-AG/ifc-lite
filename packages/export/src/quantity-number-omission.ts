@@ -13,6 +13,7 @@
 
 import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+import { modelWarningDetails, warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
@@ -66,6 +67,7 @@ function isTypeObject(type: string): boolean {
  */
 export function omittedQuantityWarnings(
   records: readonly (WrittenRecord | undefined)[], omitted: ReadonlySet<number>, target: IfcSchemaVersion,
+  details: ExportWarningDetail[], labels?: ReadonlyMap<number, string>,
 ): { warnings: Map<number, string>; owners: ReadonlyMap<number, readonly number[]> } {
   const warnings = new Map<number, string>();
   /** Set → the elements and types that have it. */
@@ -159,21 +161,26 @@ export function omittedQuantityWarnings(
     }
     return holder;
   };
-  const place = (quantity: WrittenRecord): string => {
-    const holder = outermost(quantity.id);
-    if (!holder) return ` (#${quantity.id})`;
-    const name = text(args(holder)[holder.type === 'IFCPHYSICALCOMPLEXQUANTITY' ? 0 : 2]);
-    const [first, ...others] = owners.get(holder.id) ?? [];
-    const set = ` in ${name === null ? `#${holder.id}` : `'${name}'`}`;
-    if (first === undefined) return set;
-    const globalId = globalIds.get(first);
-    return `${set} of #${first}${globalId ? ` (${globalId})` : ''}${others.length > 0 ? ` and ${others.length} more` : ''}`;
-  };
-  for (const quantity of quantities) {
+  function omission(quantity: WrittenRecord): ExportWarningDetail {
     const slots = args(quantity);
     const value = withoutComments(slots[3] ?? '$').replace(/\.$/, '');
-    warnings.set(quantity.id,
-      `Quantity '${text(slots[0]) ?? ''}'${place(quantity)}: ${value} was left out, because ${target} has no IfcQuantityNumber.`);
+    const loss = { name: text(slots[0]) ?? '', value, schema: target };
+    const holder = outermost(quantity.id);
+    if (!holder) return warningDetail('quantityAlone', { ...loss, id: quantity.id });
+    const name = text(args(holder)[holder.type === 'IFCPHYSICALCOMPLEXQUANTITY' ? 0 : 2]);
+    const held = { ...loss, holder: name === null ? `#${holder.id}` : `'${name}'` };
+    const [first, ...others] = owners.get(holder.id) ?? [];
+    if (first === undefined) return warningDetail('quantityHeld', held);
+    const globalId = globalIds.get(first);
+    const owned = { ...held, owner: `#${first}${globalId ? ` (${globalId})` : ''}` };
+    return others.length === 0 ? warningDetail('quantityOwned', owned)
+      : warningDetail('quantityShared', { ...owned, others: others.length });
+  }
+  for (const quantity of quantities) {
+    const detail = omission(quantity);
+    warnings.set(quantity.id, detail.message);
+    const model = labels?.get(quantity.id);
+    details.push(model === undefined ? detail : modelWarningDetails(model, [detail])[0]);
   }
   // Process roots in file order, then each root's distinct effective owners (including fallback root
   // ids), pruning via persistent per-node visited owner sets before descending. Preserves per-node

@@ -110,6 +110,20 @@ const SPECS: readonly LegacyTypeSpec[] = [
 const SPEC_BY_TYPE = new Map(SPECS.map((spec, index) => [spec.type, { spec, index }] as const));
 
 export class LegacyScheduleLosses {
+  /** The populated own attributes, before a merge turns the diagnostics into a Set of strings. */
+  private readonly populated = new Map<string, Set<number>>();
+
+  mergedLosses() {
+    const lines = this.warnings();
+    let line = 0;
+    return SPECS.flatMap(({ type }, i) => {
+      const indices = this.populated.get(type);
+      return indices ? [{
+        type, lineEn: lines[line++], total: this.counts[i], indices: [...indices].sort((a, b) => a - b),
+      }] : [];
+    });
+  }
+
   private readonly counts = new Array<number>(SPECS.length).fill(0);
   private readonly masks = new Array<number>(SPECS.length).fill(0);
 
@@ -120,6 +134,12 @@ export class LegacyScheduleLosses {
     const mask = found.spec.masks(args);
     if (mask === 0) return;
     this.counts[found.index] += 1;
+    // IfcMove and IfcOrderAction inherit IfcTask's ten fields, the other records five.
+    const slots = this.populated.get(type) ?? new Set<number>();
+    for (let i = type === 'IFCMOVE' || type === 'IFCORDERACTION' ? 10 : 5; i < args.length; i++) {
+      if (holdsValue(args[i])) slots.add(i);
+    }
+    this.populated.set(type, slots);
     this.masks[found.index] |= mask;
   }
 

@@ -24,6 +24,7 @@
  * Reads the source store, so only an unedited full export arms it. Twin of
  * `schema_port_nesting.rs`.
  */
+import { structuralLoss, type ExportWarningDetail } from './export-warning-details.js';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import type { SourceRecords, StructuralRewrite } from './schema-converter-structural-source.js';
@@ -116,7 +117,7 @@ export class PortNesting {
   rewrite(id: number, entity: string): StructuralRewrite | undefined {
     if (entity !== CONNECTS) return undefined;
     const nest = this.nests.get(id);
-    if (nest) return { body: nest.body, losses: Array<string>(nest.lost).fill(PORT_NESTING_METADATA_LOST) };
+    if (nest) return { body: nest.body, losses: Array<ExportWarningDetail>(nest.lost).fill(structuralLoss('structPorts', PORT_NESTING_METADATA_LOST)) };
     return this.consumed.has(id) ? { body: null, losses: [] } : undefined;
   }
 }

@@ -30,7 +30,10 @@ export function roomMergeInput(options: {
       georefMutations: options.applyMutations ? options.georefMutations : undefined,
     },
     // Without the edits the file is written as it was shared, so nothing is missing in it.
-    portable: portable && !options.applyMutations ? { ...portable, omittedQuantities: [], attributeWarnings: [] } : portable ?? undefined,
+    portable: portable && !options.applyMutations ? {
+      ...portable, omittedPlacements: [], stayedFollowers: [], omittedQuantities: [], quantityGroups: [],
+      attributeWarnings: [], attributeOmissions: [],
+    } : portable ?? undefined,
   };
 }
 

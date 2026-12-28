@@ -6,7 +6,7 @@ import type { StoreApi } from 'zustand';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { PropertyValueType, type QuantityType } from '@ifc-lite/data';
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
-import type { Mutation } from '@ifc-lite/mutations';
+import { replayPropertyMutation, type MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '@/store/index.js';
 import { revertedMutationIds } from '@/store/slices/mutation-inverse-registry.js';
 import { collabNotice } from './collab-notices.js';
@@ -57,18 +57,79 @@ export function replacedQsetValues(
   return values;
 }
 
-function isPreservedByReplacement(mutation: Mutation, setName: string, kept?: ReplacedSetValues): boolean {
+interface EffectiveMember { unit?: string; dataType?: string; quantityType?: QuantityType }
+
+function snapshotEffectiveMembers(
+  view: MutablePropertyView, entityId: number, group: SetGroup, setName: string,
+): ReadonlyMap<string, EffectiveMember> {
+  const members = new Map<string, EffectiveMember>();
+  if (group === 'property') {
+    for (const set of view.getForEntity(entityId)) {
+      if (set.name !== setName || ('predefined' in set && set.predefined)) continue;
+      for (const prop of set.properties) {
+        members.set(prop.name, { unit: prop.unit || undefined, dataType: prop.dataType || undefined });
+      }
+    }
+  } else {
+    for (const set of view.getQuantitiesForEntity(entityId)) {
+      if (set.name !== setName) continue;
+      for (const q of set.quantities) {
+        members.set(q.name, { unit: q.unit || undefined, quantityType: q.type });
+      }
+    }
+  }
+  return members;
+}
+
+function isPreservedByReplacement(
+  mutation: Mutation,
+  setName: string,
+  kept?: ReplacedSetValues,
+  effectiveBefore?: ReadonlyMap<string, EffectiveMember>,
+): boolean {
   if (mutation.psetName !== setName) return false;
   const entry = mutation.propName === undefined ? undefined : kept?.get(mutation.propName);
   if (!entry || entry.value !== (mutation.newValue ?? null)) return false;
-  if ((mutation.unit ?? undefined) !== entry.unit) return false;
+  const effective = effectiveBefore?.get(mutation.propName!);
+  const unit = effective !== undefined ? effective.unit : (mutation.unit ?? undefined);
+  if (unit !== entry.unit) return false;
   if (entry.quantityType !== undefined) {
-    return mutation.quantityType === undefined || mutation.quantityType === entry.quantityType;
+    const qType = effective?.quantityType ?? mutation.quantityType;
+    return qType === undefined || qType === entry.quantityType;
   }
-  const type = mutation.dataType ?? (mutation.valueType === undefined || mutation.valueType === PropertyValueType.String
+  const type = effective?.dataType ?? mutation.dataType ?? (mutation.valueType === undefined || mutation.valueType === PropertyValueType.String
     ? undefined : PROPERTY_TYPE_NAMES[mutation.valueType]);
   const remoteType = entry.type ?? 'IfcLabel';
   return typeof remoteType === 'string' && (type === undefined || type.toUpperCase() === remoteType.toUpperCase());
+}
+
+/** Roll back dropped sibling rename halves live so the view matches rebuild before any rebuild runs. */
+function rollbackDroppedSiblings(
+  view: MutablePropertyView, history: readonly Mutation[], siblingDrops: readonly Mutation[], reverted: ReadonlySet<string>,
+): void {
+  if (siblingDrops.length === 0) return;
+  const droppedIds = new Set(siblingDrops.map((m) => m.id));
+  for (let i = siblingDrops.length - 1; i >= 0; i--) {
+    const m = siblingDrops[i]!;
+    if (!m.psetName || !m.type.includes('PROPERTY')) continue;
+    const index = history.indexOf(m);
+    const later = history.slice(index + 1).filter((n) => !reverted.has(n.id) && !droppedIds.has(n.id)
+      && n.entityId === m.entityId && n.psetName === m.psetName && n.type.includes('PROPERTY'));
+    if (m.propName !== undefined) {
+      if (!later.some((n) => n.propName === undefined || n.propName === m.propName)) {
+        replayPropertyMutation(view, m, 'undo', true);
+      }
+    } else if (later.length === 0 && m.setOverlay) {
+      view.restoreSetOverlay(m.setOverlay.before);
+    } else if (m.type === 'CREATE_PROPERTY_SET' && Array.isArray(m.newValue)) {
+      for (const row of m.newValue) {
+        const name = (row as { name?: unknown } | null)?.name;
+        if (typeof name === 'string' && !later.some((n) => n.propName === undefined || n.propName === name)) {
+          view.deleteProperty(m.entityId, m.psetName, name, true);
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -134,12 +195,18 @@ export function createRemoteSetDeleter(api: StoreApi<ViewerState>): RemoteSetDel
       const store = roomStoreFor(state, modelId);
       const priorNotice = state.collabGeometryNotice;
       const priorCount = view.getMutationCount();
+      // Read-only snapshot of effective units/types before deletion so value-only
+      // edits that inherited a file member's unit compare against their true unit.
+      const effectiveBefore = kept ? snapshotEffectiveMembers(view, entityId, group, setName) : undefined;
       // Mutate the view BEFORE marking unsent edits dropped: if deletePropertySet
       // throws (e.g. predefined namesake), unsent edits stay intact.
       if (group === 'property') view.deletePropertySet(entityId, setName);
       else view.deleteQuantitySet(entityId, setName);
-      const dropped = dropSetEdits(view, entityId, group, setName, revertedMutationIds(api, modelId), priorCount);
-      const lost = dropped.filter((mutation) => !isPreservedByReplacement(mutation, setName, kept));
+      const reverted = revertedMutationIds(api, modelId);
+      const siblingDrops: Mutation[] = [];
+      const dropped = dropSetEdits(view, entityId, group, setName, reverted, priorCount, siblingDrops);
+      rollbackDroppedSiblings(view, view.getMutations().slice(0, priorCount), siblingDrops, reverted);
+      const lost = dropped.filter((mutation) => !isPreservedByReplacement(mutation, setName, kept, effectiveBefore));
       const entries = store
         ? lost.map((mutation) => [droppedEditKey(modelId, mutation), describeEdit(mutation, view, store)] as const)
         : [];

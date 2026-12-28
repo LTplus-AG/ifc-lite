@@ -282,7 +282,7 @@ function scanOneSet(
 
 function scanSetEdits(
   mutations: readonly Mutation[], view: MutablePropertyView, entityId: number, group: SetGroup, set: string,
-  reverted: ReadonlySet<string>,
+  reverted: ReadonlySet<string>, siblingDrops?: Mutation[],
 ): { toDrop: string[]; lost: Mutation[] } {
   const toDrop: string[] = [], droppedOps = new Set<string>(), notes = origins.get(view);
   const lost = scanOneSet(mutations, view, entityId, group, set, reverted, toDrop, undefined, droppedOps);
@@ -295,6 +295,7 @@ function scanSetEdits(
       if (!reverted.has(m.id) && m.entityId === entityId && m.psetName && m.psetName !== set
         && m.type.includes(token) && notes?.get(m.id) === undefined && m.renamedPath && droppedOps.has(m.renamedPath.operation)) {
         siblings.add(m.psetName);
+        siblingDrops?.push(m);
       }
     }
     for (const sibling of siblings) lost.push(...scanOneSet(mutations, view, entityId, group, sibling, reverted, toDrop, droppedOps));
@@ -313,9 +314,10 @@ export function dropSetEdits(
   set: string,
   reverted: ReadonlySet<string>,
   limit?: number,
+  siblingDrops?: Mutation[],
 ): Mutation[] {
   const history = limit === undefined ? view.getMutations() : view.getMutations().slice(0, limit);
-  const { toDrop, lost } = scanSetEdits(history, view, entityId, group, set, reverted);
+  const { toDrop, lost } = scanSetEdits(history, view, entityId, group, set, reverted, siblingDrops);
   if (toDrop.length > 0) noteOrigin(view, toDrop, 'dropped');
   return lost;
 }
@@ -352,6 +354,9 @@ export function editsToCarry(view: MutablePropertyView, store: IfcDataStore, rev
   const notes = origins.get(view);
   let carried: CarriedEdit[] = [];
   const places = new Map<number, Array<{ place: EditPlace; local: boolean; unsent: boolean; renameOp?: string }>>();
+  // Track every local rename half (including sent halves skipped from `carried`) so
+  // a remote set deletion drops the unsent sibling of a partially sent rename too.
+  const seenRenames = new Map<number, Array<{ place: EditPlace; op: string }>>();
   for (const mutation of view.getMutations()) {
     if (reverted.has(mutation.id)) continue;
     const origin = notes?.get(mutation.id);
@@ -359,12 +364,15 @@ export function editsToCarry(view: MutablePropertyView, store: IfcDataStore, rev
     if (origin === undefined && !unsent.has(mutation.id)) continue;
     const own = places.get(mutation.entityId) ?? [];
     const place = placeOf(mutation, view, store);
+    if (origin !== 'theirs' && mutation.renamedPath) {
+      const list = seenRenames.get(mutation.entityId) ?? [];
+      list.push({ place, op: mutation.renamedPath.operation });
+      seenRenames.set(mutation.entityId, list);
+    }
     if (origin === 'theirs' && isWholeSetDelete(mutation)) {
       const droppedOps = new Set<string>();
-      for (const each of carried) {
-        if (each.mutation.entityId === mutation.entityId && overlap(placeOf(each.mutation, view, store), place) && each.mutation.renamedPath) {
-          droppedOps.add(each.mutation.renamedPath.operation);
-        }
+      for (const seen of seenRenames.get(mutation.entityId) ?? []) {
+        if (overlap(seen.place, place)) droppedOps.add(seen.op);
       }
       places.set(mutation.entityId, own.filter((each) => !overlap(each.place, place) && !(each.renameOp && droppedOps.has(each.renameOp))));
       carried = carried.filter((each) => each.mutation.entityId !== mutation.entityId

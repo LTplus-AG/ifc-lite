@@ -840,27 +840,69 @@ describe('#15110 Pop A9 pre-MQ audit regressions', () => {
     assert.equal(room.propValue('Pset_Own', 'Note'), 'KeepMe');
   });
 
-  it('reports a lost property edit when a single-update replacement changes unit or sends an invalid declaration', async (t) => {
+  it('reports lost property edits when a single-update replacement changes unit or sends an invalid declaration', async (t) => {
     const room = await joinTwoPeers(t);
     const wall = room.id(WALL);
     const path = room.path(WALL);
     const view = room.view();
     view.createPropertySet(wall, 'Pset_Unit', [
       { name: 'Depth', value: 250, type: PropertyValueType.Real, dataType: 'IFCLENGTHMEASURE', unit: 'MILLIMETRE' },
+      { name: 'Bad', value: 'not-a-bool', type: PropertyValueType.Label },
       { name: 'Shared', value: 'S', type: PropertyValueType.Label },
     ]);
     room.docA.transact(() => collab.setPropertyValue(room.docA, path, 'Pset_Unit', 'Shared', { type: 'IfcLabel', value: 'S' }));
     noteSent(room.view, room.dataStore(), wall, { kind: 'property', set: 'Pset_Unit', name: 'Shared' });
 
-    // Single-update replace: Depth arrives without unit (unit mismatch), and Bad has invalid declaration.
+    // Single-update replace: Depth arrives without unit (unit mismatch), and Bad has an invalid IfcBoolean declaration.
     room.peerBTransact((doc) => {
       collab.deletePropertyValue(doc, path, 'Pset_Unit', 'Shared');
       collab.setPropertyValue(doc, path, 'Pset_Unit', 'Depth', { type: 'IfcLengthMeasure', value: 250 });
+      collab.setPropertyValue(doc, path, 'Pset_Unit', 'Bad', { type: 'IfcBoolean', value: 'not-a-bool' });
     });
 
-    assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Unit.Depth)']));
+    assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Unit.Depth)', 'Wall (Pset_Unit.Bad)']));
     assert.deepEqual(room.activeUnsent(), []);
   });
+
+  for (const keepUnit of [false, true]) {
+    it(`compares inherited file-backed property unit on single-update replacement (${keepUnit ? 'kept mm -> preserved' : 'mm -> project unit reports loss'})`, async (t) => {
+      const room = await joinTwoPeers(t);
+      const path = room.path(WALL);
+      // Put a file-backed Depth=200 mm in the room document and rebuild so Depth is in the base store with unit 'mm'.
+      room.peerBTransact((doc) => {
+        collab.setPropertyValue(doc, path, 'Pset_Own', 'Depth', { type: 'IfcLengthMeasure', value: 200, unit: 'mm' });
+      });
+      await room.rebuildFromRoom();
+      useViewerStore.setState({ collabGeometryNotice: null });
+
+      const wall = room.id(WALL);
+      const view = room.view();
+      const baseDepth = view.getForEntity(wall).find((s) => s.name === 'Pset_Own')?.properties.find((p) => p.name === 'Depth');
+      assert.equal(baseDepth?.unit, 'mm', 'base property carries mm unit before value-only edit');
+
+      // Value-only edit (no explicit unit arg): inherits 'mm' in the effective view while mutation.unit is undefined.
+      const edit = view.setProperty(wall, 'Pset_Own', 'Depth', 250, PropertyValueType.Real, undefined, false, 'IFCLENGTHMEASURE');
+      assert.equal(edit.unit, undefined, 'value-only edit omits explicit unit on raw mutation');
+      const effective = view.getForEntity(wall).find((s) => s.name === 'Pset_Own')?.properties.find((p) => p.name === 'Depth');
+      assert.equal(effective?.unit, 'mm', 'effective view preserves inherited mm unit');
+
+      // Single-update delete+recreate of Pset_Own with Depth=250 (either keeping 'mm' or dropping unit to project metres).
+      room.peerBTransact((doc) => {
+        for (const prop of ['Status', 'Note', 'Depth']) collab.deletePropertyValue(doc, path, 'Pset_Own', prop);
+        collab.setPropertyValue(doc, path, 'Pset_Own', 'Depth', {
+          type: 'IfcLengthMeasure',
+          value: 250,
+          ...(keepUnit && { unit: 'mm' }),
+        });
+      });
+
+      assert.equal(
+        state().collabGeometryNotice,
+        keepUnit ? null : droppedEditsNotice(['Wall (Pset_Own.Depth)']),
+      );
+      assert.deepEqual(room.activeUnsent(), []);
+    });
+  }
 
   it('drops both halves of an unsent cross-set rename when source set is deleted on one owner, keeping the other owner intact on rebuild', async (t) => {
     const room = await joinTwoPeers(t);
@@ -882,6 +924,11 @@ describe('#15110 Pop A9 pre-MQ audit regressions', () => {
 
     assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Second.MovedNote)']));
     assert.deepEqual(room.activeUnsent().map((m) => m.entityId), [wall2, wall2], 'both halves on wall1 dropped; wall2 pair stays intact');
+    // Live view BEFORE rebuild must already roll back wall1's dropped sibling write while preserving Tag and wall2.
+    assert.equal(room.propValue('Pset_Own', 'Note'), null);
+    assert.equal(room.propValue('Pset_Second', 'MovedNote'), null, 'live view drops wall1 sibling MovedNote before rebuild');
+    assert.equal(room.propValue('Pset_Second', 'Tag'), 'T1', 'unrelated member in sibling set survives live');
+    assert.equal(room.view().getPropertyValue(wall2, 'Pset_Second', 'MovedNote'), 'OtherInitial');
 
     useViewerStore.setState({ collabGeometryNotice: null });
     await room.rebuildFromRoom();
@@ -914,6 +961,9 @@ describe('#15110 Pop A9 pre-MQ audit regressions', () => {
 
     assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Second.MovedNote)']));
     assert.deepEqual(room.activeUnsent(), [], 'both halves of the cross-set rename are dropped');
+    // Live view BEFORE rebuild must already restore source Pset_Own.Note when destination Pset_Second was deleted.
+    assert.equal(room.propValue('Pset_Own', 'Note'), 'Initial', 'live view restores source property before rebuild');
+    assert.equal(room.propValue('Pset_Second', 'MovedNote'), null);
 
     useViewerStore.setState({ collabGeometryNotice: null });
     await room.rebuildFromRoom();
@@ -954,6 +1004,80 @@ describe('#15110 Pop A9 pre-MQ audit regressions', () => {
     );
     assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Second.MovedNote)']));
     assert.equal(room.view().getPropertyValue(room.id(WALL2), 'Pset_Second', 'MovedNote'), 'OtherInitial');
+  });
+
+  it('drops the unsent half of a partially sent cross-set rename on direct rebuild (sent source + unsent dest)', async (t) => {
+    const room = await joinTwoPeers(t);
+    const wall1 = room.id(WALL);
+    const wall2 = room.id(WALL2);
+    const view = room.view();
+    view.renameProperty(
+      [wall1, wall2],
+      { psetName: 'Pset_Own', propName: 'Note' },
+      { psetName: 'Pset_Second', propName: 'MovedNote' },
+    );
+    // Mark ONLY wall1's source removal as sent; wall1's destination write stays unsent.
+    noteSent(room.view, room.dataStore(), wall1, { kind: 'property', set: 'Pset_Own', name: 'Note' });
+    const from = view.getMutationCount();
+    view.deletePropertySet(wall1, 'Pset_Own');
+    noteOrigin(view, view.getMutations(from).map(({ id }) => id), 'theirs');
+
+    const warnings: unknown[][] = [];
+    t.mock.method(console, 'warn', (...args: unknown[]) => { warnings.push(args); });
+    useViewerStore.setState({ collabGeometryNotice: null });
+    await room.rebuildFromRoom();
+
+    assert.equal(
+      warnings.some((args) => args.some((a) => String(a).includes('could not be kept over a rebuild'))),
+      false,
+      `rebuild must not reject a lone renamedPath on partial send: ${JSON.stringify(warnings)}`,
+    );
+    assert.equal(state().collabGeometryNotice, droppedEditsNotice(['Wall (Pset_Second.MovedNote)']));
+    assert.equal(room.propValue('Pset_Second', 'MovedNote'), null);
+    assert.equal(room.view().getPropertyValue(room.id(WALL2), 'Pset_Second', 'MovedNote'), 'OtherInitial');
+  });
+
+  it('drops the unsent half of a partially sent cross-set rename on direct rebuild and live delete (unsent source + sent dest)', async (t) => {
+    const room = await joinTwoPeers(t);
+    const wall1 = room.id(WALL);
+    const wall2 = room.id(WALL2);
+    const view = room.view();
+    view.renameProperty(
+      [wall1, wall2],
+      { psetName: 'Pset_Own', propName: 'Note' },
+      { psetName: 'Pset_Second', propName: 'MovedNote' },
+    );
+    // Mark ONLY wall1's destination write as sent; wall1's source removal stays unsent.
+    noteSent(room.view, room.dataStore(), wall1, { kind: 'property', set: 'Pset_Second', name: 'MovedNote' });
+    const from = view.getMutationCount();
+    view.deletePropertySet(wall1, 'Pset_Second');
+    noteOrigin(view, view.getMutations(from).map(({ id }) => id), 'theirs');
+
+    const warnings: unknown[][] = [];
+    t.mock.method(console, 'warn', (...args: unknown[]) => { warnings.push(args); });
+    useViewerStore.setState({ collabGeometryNotice: null });
+    await room.rebuildFromRoom();
+
+    assert.equal(
+      warnings.some((args) => args.some((a) => String(a).includes('could not be kept over a rebuild'))),
+      false,
+      `rebuild must not reject a lone renamedPath on partial send: ${JSON.stringify(warnings)}`,
+    );
+    assert.equal(room.propValue('Pset_Own', 'Note'), 'Initial', 'unsent source removal dropped; source value survives');
+    assert.equal(room.view().getPropertyValue(room.id(WALL2), 'Pset_Second', 'MovedNote'), 'OtherInitial');
+
+    // Also verify the live peer deletion path rolls back the unsent source removal immediately before rebuild.
+    const liveRoom = await joinTwoPeers(t);
+    const lw1 = liveRoom.id(WALL);
+    liveRoom.view().renameProperty(
+      [lw1],
+      { psetName: 'Pset_Own', propName: 'Note' },
+      { psetName: 'Pset_Second', propName: 'MovedNote' },
+    );
+    noteSent(liveRoom.view, liveRoom.dataStore(), lw1, { kind: 'property', set: 'Pset_Second', name: 'MovedNote' });
+    liveRoom.peerBDeletesPset('Pset_Second', ['Tag']);
+    assert.equal(liveRoom.propValue('Pset_Own', 'Note'), 'Initial', 'live delete rolls back unsent source removal before rebuild');
+    assert.deepEqual(liveRoom.activeUnsent(), []);
   });
 
   it('counts dropped unsent edits separately for two distinct walls with the same name (live and rebuild)', async (t) => {

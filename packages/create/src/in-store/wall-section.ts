@@ -8,7 +8,7 @@
  * end of the shape to the other, so a door centred in them stands beside the
  * wall and its cut runs through whatever else is there.
  *
- * The wall is read as its plan outlines, one ring per extruded solid, in the
+ * The wall is read as its plan outlines, one ring per extruded solid or part of a mesh, in the
  * wall's own frame: `x` along, `y` across. Lengths are in any one unit; `metre`
  * says how many of it a metre is.
  */
@@ -148,7 +148,7 @@ export function editSectionRefusal(
 
 /**
  * The host wall across `[from, to]` of its length, in the file's native unit.
- * The bounds of the body where it has no plan outline to read, such as a mesh;
+ * The bounds of the body where it has no plan outline to read, such as an open mesh;
  * null where it has no readable body at all.
  */
 export function hostSection(host: Pick<HostAnchor, 'hostBounds' | 'hostOutlines' | 'lengthUnitScale'>, from: number, to: number): WallSection | null {

@@ -75,6 +75,19 @@ export function shiftTrianglesAlongAxis(tris: readonly Tri3D[], axis: Vec3, delt
   ]);
 }
 
+export function axisExtent(tris: readonly Tri3D[], axis: Vec3): [number, number] {
+  let minD = Infinity;
+  let maxD = -Infinity;
+  for (const tri of tris) {
+    for (const p of tri) {
+      const d = dot(p, axis);
+      if (d < minD) minD = d;
+      if (d > maxD) maxD = d;
+    }
+  }
+  return [minD, maxD];
+}
+
 export function allVerticesInSlab(
   tris: readonly Tri3D[],
   axis: Vec3,
@@ -241,6 +254,7 @@ export function isSheetCovered2D(
   }
   if (covers.length === 0) return false;
 
+  let uncoveredArea = 0;
   for (const [p0, p1, p2] of subjectTris) {
     const tri: Poly2D = [project2D(p0, u, v), project2D(p1, u, v), project2D(p2, u, v)];
     if (polyArea2D(tri) <= 1e-10) continue;
@@ -252,7 +266,6 @@ export function isSheetCovered2D(
       if (rem.length === 0) break;
       if (rem.length > MAX_CLIP_POLYS) return false;
     }
-    let uncoveredArea = 0;
     for (const poly of rem) uncoveredArea += polyArea2D(poly);
     if (uncoveredArea > UNCOVERED_AREA_TOL_M2) return false;
   }

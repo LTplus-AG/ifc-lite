@@ -31,6 +31,7 @@ import type { RadianceMaterialLibrary } from './radiance-materials.js';
 import type { RadianceMaterialInfo } from './radiance-types.js';
 import {
   allVerticesInSlab,
+  axisExtent,
   canonicalAxis,
   dot,
   hasOverlappingGlazingLayers,
@@ -303,12 +304,11 @@ export function simplifyGlazingElement(
     for (const rep of keptPlanar) {
       const align = dot(rep.sheet.axis, cand.axis);
       if (Math.abs(align) <= PARALLEL_COS) continue;
-      const candD = align >= 0 ? cand.d : -cand.d;
-      const gap = Math.abs(candD - rep.sheet.d);
-      if (gap > MAX_PANE_THICKNESS_M) continue;
-      const nextMin = Math.min(rep.minD, candD);
-      const nextMax = Math.max(rep.maxD, candD);
-      if (nextMax - nextMin > MAX_PANE_THICKNESS_M) continue;
+      const [candMinD, candMaxD] = axisExtent(cand.triangles, rep.sheet.axis);
+      if (Math.max(Math.abs(candMinD - rep.sheet.d), Math.abs(candMaxD - rep.sheet.d)) > MAX_PANE_THICKNESS_M + PLANE_TOL_M) continue;
+      const nextMin = Math.min(rep.minD, candMinD);
+      const nextMax = Math.max(rep.maxD, candMaxD);
+      if (nextMax - nextMin > MAX_PANE_THICKNESS_M + PLANE_TOL_M) continue;
       if (rep.sheet.unitTransmittance > cand.unitTransmittance + MAX_ABSORB_BRIGHTER_TOL) continue;
       if (!isSheetCovered2D(cand.triangles, rep.sheet.triangles, rep.u, rep.v)) continue;
       rep.minD = nextMin;

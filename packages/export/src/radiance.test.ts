@@ -983,6 +983,203 @@ END-ISO-10303-21;`;
     expect((thrown as RadianceExportError).code).toBe('INVALID_BUNDLE');
   });
 
+  it('rejects mismatched ZIP entry counts and ZIP64 locators before inflation', () => {
+    const baseZip = zipSync({
+      'materials.rad': new TextEncoder().encode('# m'),
+      'geometry.rad': new TextEncoder().encode('# g'),
+      'sky.rad': new TextEncoder().encode('# s'),
+    });
+    const findEocd = (buf: Uint8Array): number => {
+      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      for (let i = buf.byteLength - 22; i >= 0; i--) {
+        if (view.getUint32(i, true) === 0x06054b50) return i;
+      }
+      return -1;
+    };
+
+    // Mismatched diskEntryCount (+8) vs totalEntryCount (+10)
+    const mismatched = new Uint8Array(baseZip);
+    const eocd = findEocd(mismatched);
+    expect(eocd).toBeGreaterThan(0);
+    new DataView(mismatched.buffer).setUint16(eocd + 10, 0, true);
+    expect(() => parseRadianceBundle(mismatched)).toThrow(/entry counts disagree/i);
+
+    // ZIP64 End of Central Directory Locator (0x07064b50) immediately before EOCD without 0xffff markers
+    const withZip64 = new Uint8Array(baseZip.byteLength + 20);
+    withZip64.set(baseZip.subarray(0, eocd), 0);
+    new DataView(withZip64.buffer).setUint32(eocd, 0x07064b50, true);
+    withZip64.set(baseZip.subarray(eocd), eocd + 20);
+    expect(() => parseRadianceBundle(withZip64)).toThrow(/ZIP64/i);
+  });
+
+  it('pads zero-width RIF zone axes on planar scenes while preserving exact geometry bounds', () => {
+    const sheet: MeshData = {
+      expressId: 401,
+      ifcType: 'IfcWindow',
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [0.85, 0.92, 0.95, 0.35],
+    };
+    const res = exportRadianceFromMeshes([sheet], { latitude: 47.3769, longitude: 8.5417 });
+    expect(res.stats.boundsMax[1] - res.stats.boundsMin[1]).toBe(0);
+    const zoneMatch = /ZONE= I\s+([^\n]+)/.exec(res.files['scene.rif']);
+    expect(zoneMatch).not.toBeNull();
+    const [x0, x1, y0, y1, z0, z1] = zoneMatch![1].trim().split(/\s+/).map(Number);
+    expect(x1).toBeGreaterThan(x0);
+    expect(y1).toBeGreaterThan(y0);
+    expect(z1).toBeGreaterThan(z0);
+  });
+
+  it('accumulates uncovered glazing area across subject triangles and measures tilted panes along the representative axis', () => {
+    // 1. Larger frame (2 m x 2 m) with a 1.6 mm x 1.6 mm central opening (2.56 mm² > 1 mm²) over a 1 m x 1 m diagonally split square pane.
+    const h0 = 0.9992, h1 = 1.0008;
+    const rectQuad = (x0: number, y0: number, x1: number, y1: number, z: number): number[] => [
+      x0, y0, z, x1, y0, z, x1, y1, z,
+      x0, y0, z, x1, y1, z, x0, y1, z,
+    ];
+    const framePos = new Float32Array([
+      ...rectQuad(0, 0, 2, h0, 0),
+      ...rectQuad(0, h1, 2, 2, 0),
+      ...rectQuad(0, h0, h0, h1, 0),
+      ...rectQuad(h1, h0, 2, h1, 0),
+    ]);
+    const frameIdx = new Uint32Array(Array.from({ length: framePos.length / 3 }, (_, i) => i));
+    const frameMesh: MeshData = {
+      expressId: 402,
+      ifcType: 'IfcWindow',
+      positions: framePos,
+      normals: new Float32Array(framePos.length),
+      indices: frameIdx,
+      color: [0.8, 0.9, 0.95, 0.3],
+    };
+    const innerPane: MeshData = {
+      expressId: 402,
+      ifcType: 'IfcWindow',
+      positions: new Float32Array([0.5, 0.5, -0.02, 1.5, 0.5, -0.02, 1.5, 1.5, -0.02, 0.5, 1.5, -0.02]),
+      normals: new Float32Array(12),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [0.8, 0.9, 0.95, 0.3],
+    };
+    const cutoutRes = exportRadianceFromMeshes([frameMesh, innerPane], { latitude: 47.3769, longitude: 8.5417 });
+    // Frame (8 tris) + innerPane (2 tris) must both survive because total uncovered opening is 2.56 mm² > 1 mm².
+    expect(cutoutRes.stats.glazingTriangleCount).toBe(10);
+
+    // 2. Horizontal 10 m x 10 m sheet + 9 m x 10 m sheet tilted 10 deg through the origin (far edge ~1.56 m > 0.30 m).
+    const rad10 = (10 * Math.PI) / 180;
+    const horizSheet: MeshData = {
+      expressId: 403,
+      ifcType: 'IfcWindow',
+      positions: new Float32Array([0, 0, 0, 10, 0, 0, 10, 0, -10, 0, 0, -10]),
+      normals: new Float32Array(12),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [0.8, 0.9, 0.95, 0.3],
+    };
+    const tiltedSheet: MeshData = {
+      expressId: 403,
+      ifcType: 'IfcWindow',
+      positions: new Float32Array([
+        0, 0, 0,
+        9 * Math.cos(rad10), 9 * Math.sin(rad10), 0,
+        9 * Math.cos(rad10), 9 * Math.sin(rad10), -10,
+        0, 0, -10,
+      ]),
+      normals: new Float32Array(12),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      color: [0.8, 0.9, 0.95, 0.3],
+    };
+    const tiltRes = exportRadianceFromMeshes([horizSheet, tiltedSheet], { latitude: 47.3769, longitude: 8.5417 });
+    expect(tiltRes.stats.glazingTriangleCount).toBe(4);
+  });
+
+  it('keeps reported glass VLT consistent with emitted channels and preserves tint on split closed glazing', () => {
+    // Saturated red IfcWindow (sRGB [1, 0, 0], alpha 0.35 -> requested 0.65, realized ~0.258)
+    const redPane = boxMesh(404, 'IfcWindow', [0, 0, -0.02], [2, 2, 0], [1, 0, 0, 0.35]);
+    const neutralDarker = boxMesh(404, 'IfcWindow', [0, 0, -0.05], [2, 2, -0.03], [1, 1, 1, 0.70]); // VLT 0.30
+    const res = exportRadianceFromMeshes([neutralDarker, redPane], { latitude: 47.3769, longitude: 8.5417 });
+    const redMat = res.materials.find((m) => m.isGlazing && m.rgb[0] > m.rgb[1] * 2);
+    expect(redMat).toBeDefined();
+    const expectedVlt =
+      0.265 * transmissivityToTransmittance(redMat!.rgb[0]) +
+      0.670 * transmissivityToTransmittance(redMat!.rgb[1]) +
+      0.065 * transmissivityToTransmittance(redMat!.rgb[2]);
+    expect(redMat!.transmittance).toBeCloseTo(expectedVlt, 4);
+    expect(redMat!.transmittance).toBeLessThan(0.30);
+    expect(res.warnings.some((w) => w.includes('capped Radiance glass transmittance'))).toBe(true);
+    // Equal-area neutral pane (0.30) must NOT absorb the darker red pane (~0.258).
+    const glazingPolys = parseRadianceRad(res.files['glazing.rad']).polygons;
+    expect(glazingPolys.every((p) => p.materialId === redMat!.id)).toBe(true);
+
+    // Tinted closed non-planar glazing wedge preserves unequal RGB channels after split transmittance.
+    const wedge: MeshData = {
+      expressId: 405,
+      ifcType: 'IfcWindow',
+      positions: new Float32Array([
+        0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0,
+        0, 0, -0.04, 2, 0, -0.08, 2, 2, -0.08, 0, 2, -0.04,
+      ]),
+      normals: new Float32Array(24),
+      indices: new Uint32Array([
+        0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
+        0, 4, 5, 0, 5, 1, 2, 6, 7, 2, 7, 3,
+        0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2,
+      ]),
+      color: [0.4, 0.75, 0.95, 0.45],
+    };
+    const wedgeRes = exportRadianceFromMeshes([wedge], { latitude: 47.3769, longitude: 8.5417 });
+    const splitMat = wedgeRes.materials.find((m) => m.isGlazing && m.id === parseRadianceRad(wedgeRes.files['glazing.rad']).polygons[0].materialId);
+    expect(splitMat).toBeDefined();
+    expect(splitMat!.rgb[2]).toBeGreaterThan(splitMat!.rgb[0] + 0.05);
+  });
+
+  it('enforces exact distance to hole boundaries and never relaxes wallOffset for undersized spaces', () => {
+    const wall = boxMesh(1, 'IfcWall', [0, 0, 0], [10, 3, 0.2], [0.8, 0.8, 0.8, 1]);
+    // 10 m x 10 m floor (viewer Y=0, Radiance Z=0, Radiance Y in [0, 10]) with a 0.10 m x 0.10 m column hole at x=[5.05,5.15], y=[4.70,4.80].
+    const rectY0 = (x0: number, y0: number, x1: number, y1: number): number[] => [
+      x0, 0, -y0, x1, 0, -y0, x1, 0, -y1,
+      x0, 0, -y0, x1, 0, -y1, x0, 0, -y1,
+    ];
+    const holeFloorPos = new Float32Array([
+      ...rectY0(0, 0, 10, 4.70),
+      ...rectY0(0, 4.80, 10, 10),
+      ...rectY0(0, 4.70, 5.05, 4.80),
+      ...rectY0(5.15, 4.70, 10, 4.80),
+    ]);
+    const spaceWithColumn: MeshData = {
+      expressId: 601,
+      ifcType: 'IfcSpace',
+      positions: holeFloorPos,
+      normals: new Float32Array(holeFloorPos.length),
+      indices: new Uint32Array(Array.from({ length: holeFloorPos.length / 3 }, (_, i) => i)),
+      color: [0.6, 0.8, 1, 0.2],
+    };
+    // 0.8 m x 0.8 m space cannot satisfy default 0.5 m wallOffset.
+    const tinySpace = boxMesh(602, 'IfcSpace', [12, 0, -0.8], [12.8, 3, 0], [0.6, 0.8, 1, 0.2]);
+
+    const res = exportRadianceFromMeshes([wall, spaceWithColumn, tinySpace], {
+      latitude: 47.3769,
+      longitude: 8.5417,
+      gridSpacing: 0.5,
+      wallOffset: 0.5,
+    });
+
+    const colGrid = res.grids.find((g) => g.spaceId === 601)!;
+    expect(colGrid).toBeDefined();
+    expect(colGrid.points.length).toBeGreaterThan(0);
+    // Candidate (4.75, 4.75) is only 0.30 m from column edge x=5.05 and must be rejected.
+    expect(colGrid.points.some((p) => Math.abs(p.position[0] - 4.75) < 0.01 && Math.abs(p.position[1] - 4.75) < 0.01)).toBe(false);
+    // Every emitted sensor must be >= 0.50 m from the column hole [5.05,5.15]x[4.70,4.80].
+    for (const p of colGrid.points) {
+      const dx = Math.max(5.05 - p.position[0], 0, p.position[0] - 5.15);
+      const dy = Math.max(4.70 - p.position[1], 0, p.position[1] - 4.80);
+      expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(0.5 - 1e-4);
+    }
+
+    // Tiny 0.8 m x 0.8 m space must produce no grid and emit a warning instead of relaxing wallOffset.
+    expect(res.grids.find((g) => g.spaceId === 602)).toBeUndefined();
+    expect(res.warnings.some((w) => w.includes('IfcSpace #602') && w.includes('wallOffset'))).toBe(true);
+  });
+
   it.skipIf(!existsSync(WASM_PATH))('exports a real IFC architecture sample to Radiance and reopens cleanly', async () => {
     const bytes = new Uint8Array(readFileSync(BUILDING_IFC));
     const result = await exportRadianceFromIfc(bytes, {

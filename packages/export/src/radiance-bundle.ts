@@ -126,7 +126,15 @@ function precheckZipLimits(zipBytes: Uint8Array, maxBytes: number, maxFiles: num
     throw new RadianceExportError('INVALID_BUNDLE', 'Failed to open Radiance ZIP bundle: missing end-of-central-directory record.');
   }
 
+  if (eocdPos >= 20 && view.getUint32(eocdPos - 20, true) === 0x07064b50) {
+    throw new RadianceExportError('LIMIT_EXCEEDED', 'Radiance ZIP64 bundles are not supported.');
+  }
+
+  const diskEntryCount = view.getUint16(eocdPos + 8, true);
   const entryCount = view.getUint16(eocdPos + 10, true);
+  if (diskEntryCount !== entryCount) {
+    throw new RadianceExportError('INVALID_BUNDLE', 'Radiance ZIP entry counts disagree.');
+  }
   const cdSize = view.getUint32(eocdPos + 12, true);
   const cdOffset = view.getUint32(eocdPos + 16, true);
   if (entryCount === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {

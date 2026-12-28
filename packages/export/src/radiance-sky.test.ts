@@ -138,7 +138,7 @@ function buildStepStore(
 }
 
 describe('generateRadianceSky — Criterion 1: Uniform sky exact energy conservation', () => {
-  it('conserves 10,000 lux to R_z = 10000 / (pi * 179) within 0.1%, ground = rho * R_z, no solar', () => {
+  it('conserves 10,000 lux to R_z = 10000 / (pi * 179) within 0.1%, ground = rho * R_z, constant glow (no horizon blend), no solar', () => {
     const expectedZenith = 10_000 / (Math.PI * 179);
     const result = generateRadianceSky({
       skyType: 'uniform',
@@ -155,17 +155,25 @@ describe('generateRadianceSky — Criterion 1: Uniform sky exact energy conserva
     expect(result.info.horizontalIlluminance).toBe(10_000);
     expect(result.info.turbidity).toBeUndefined();
     expect(result.skyRad).not.toContain('void light solar');
+    expect(result.skyRad).not.toContain('skybright.cal');
     expect(parseSolarPrimitive(result.skyRad)).toBeNull();
 
-    const args = parseSkyBrightArgs(result.skyRad);
-    expect(args.selector).toBe(3);
-    expect(args.zenithRadiance).toBeCloseTo(expectedZenith, 4);
-    expect(args.groundRadiance).toBeCloseTo(0.2 * expectedZenith, 4);
-    expect(args.normFactor).toBe(1);
-    expect(result.skyRad).toContain('skyfunc glow sky_glow');
+    const skyGlow = /void glow sky_glow\s+0\s+0\s+4\s+([^\n]+)/.exec(result.skyRad);
+    const groundGlow = /void glow ground_glow\s+0\s+0\s+4\s+([^\n]+)/.exec(result.skyRad);
+    expect(skyGlow).not.toBeNull();
+    expect(groundGlow).not.toBeNull();
+    const skyNums = skyGlow![1].trim().split(/\s+/).map(Number);
+    const groundNums = groundGlow![1].trim().split(/\s+/).map(Number);
+    expect(skyNums[0]).toBeCloseTo(expectedZenith, 4);
+    expect(skyNums[1]).toBeCloseTo(expectedZenith, 4);
+    expect(skyNums[2]).toBeCloseTo(expectedZenith, 4);
+    expect(skyNums[3]).toBe(0);
+    expect(groundNums[0]).toBeCloseTo(0.2 * expectedZenith, 4);
+    expect(groundNums[1]).toBeCloseTo(0.2 * expectedZenith, 4);
+    expect(groundNums[2]).toBeCloseTo(0.2 * expectedZenith, 4);
+    expect(groundNums[3]).toBe(0);
     expect(result.skyRad).toContain('sky_glow source sky');
     expect(result.skyRad).toContain('4 0 0 1 180');
-    expect(result.skyRad).toContain('skyfunc glow ground_glow');
     expect(result.skyRad).toContain('ground_glow source ground');
     expect(result.skyRad).toContain('4 0 0 -1 180');
     expect(result.warnings).toHaveLength(0);
@@ -184,8 +192,9 @@ describe('generateRadianceSky — Criterion 1: Uniform sky exact energy conserva
     const expectedZenith = 5_000 / (Math.PI * 179);
     expect(result.info.sunAboveHorizon).toBe(false);
     expect(result.info.zenithRadiance).toBeCloseTo(expectedZenith, 4);
-    const args = parseSkyBrightArgs(result.skyRad);
-    expect(args.groundRadiance).toBeCloseTo(0.35 * expectedZenith, 4);
+    const groundGlow = /void glow ground_glow\s+0\s+0\s+4\s+([^\n]+)/.exec(result.skyRad);
+    expect(groundGlow).not.toBeNull();
+    expect(Number(groundGlow![1].trim().split(/\s+/)[0])).toBeCloseTo(0.35 * expectedZenith, 4);
     expect(result.warnings.some((w) => /below the horizon/i.test(w))).toBe(false);
   });
 });
@@ -605,7 +614,7 @@ describe('generateRadianceSky — Criterion 5: Warning contracts & IfcSite / Tru
 
   it('matches all three viewer-translation warning regex contracts', () => {
     const defaultLoc = generateRadianceSky({ date: '2026-06-21T12:00:00Z' });
-    expect(defaultLoc.warnings.some((w) => /^No IfcSite RefLatitude\/RefLongitude/.test(w))).toBe(true);
+    expect(defaultLoc.warnings.some((w) => w.startsWith('No IfcSite RefLatitude/RefLongitude'))).toBe(true);
 
     const night = generateRadianceSky({
       latitude: 47.3769,

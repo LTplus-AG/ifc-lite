@@ -176,7 +176,7 @@ it('locks the format and the model while the export runs', async () => {
   await waitFor(() => fail !== undefined, 'the exporter is running');
   assert.deepEqual(locked(), [true, true]);
   fail?.(new Error('stopped'));
-  await waitFor(() => !locked().some(Boolean), 'both controls enabled again');
+  await waitFor(() => locked().every((disabled) => disabled === false), 'both controls enabled again');
 });
 
 it('preserves the model IfcSite elevation when exporting the model own site and resets to 0 for manual study overrides', async () => {

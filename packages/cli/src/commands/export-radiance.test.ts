@@ -70,6 +70,35 @@ describe('CLI export --format radiance', () => {
     }
   });
 
+  it('rejects missing operands and blank numeric operands while accepting 0 and signed numbers', () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit'); });
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      for (const badArgs of [
+        ['--latitude'],
+        ['--sky'],
+        ['--date'],
+        ['--name'],
+        ['--latitude', ''],
+        ['--longitude', '   '],
+        ['--elevation', ''],
+      ]) {
+        expect(() => parseRadianceCliOptions(badArgs, 'demo')).toThrow('exit');
+      }
+    } finally {
+      exit.mockRestore();
+      stderr.mockRestore();
+    }
+
+    const signed = parseRadianceCliOptions(
+      ['--latitude', '-33.8688', '--longitude', '0', '--north', '-15'],
+      'demo',
+    );
+    expect(signed.latitude).toBeCloseTo(-33.8688, 4);
+    expect(signed.longitude).toBe(0);
+    expect(signed.northAngle).toBe(-15);
+  });
+
   it.skipIf(!existsSync(WASM_PATH))('writes a Radiance ZIP bundle and directory with sensor grids', async () => {
     const zipOut = join(tmp, 'daylight.zip');
     await exportCommand([

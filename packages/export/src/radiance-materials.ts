@@ -201,21 +201,28 @@ export class RadianceMaterialLibrary {
     if (isGlazing) {
       if (isOpaqueWindowFallback) this.opaqueFallbackWindowIds.add(mesh.expressId);
       primitive = 'glass';
-      transmittance = clamp(
+      const requestedT = clamp(
         vltOverride ?? (styleTransparency > 0.05 ? styleTransparency : this.defaultGlazingTransmittance),
         0.05,
         0.96,
       );
-      // Preserve gentle colour tint from the IFC surface style while anchoring luminance to transmittance.
+      // Preserve gentle colour tint from the IFC surface style while anchoring luminance to requestedT.
       const tintLuma = radiancePhotopicValue([linR, linG, linB]);
-      const tintR = tintLuma > 0.05 ? clamp((linR / tintLuma) * transmittance, 0.02, 0.96) : transmittance;
-      const tintG = tintLuma > 0.05 ? clamp((linG / tintLuma) * transmittance, 0.02, 0.96) : transmittance;
-      const tintB = tintLuma > 0.05 ? clamp((linB / tintLuma) * transmittance, 0.02, 0.96) : transmittance;
-      const tnR = transmittanceToTransmissivity(tintR);
-      const tnG = transmittanceToTransmissivity(tintG);
-      const tnB = transmittanceToTransmissivity(tintB);
+      const tnR = transmittanceToTransmissivity(tintLuma > 0.05 ? clamp((linR / tintLuma) * requestedT, 0.02, 0.96) : requestedT);
+      const tnG = transmittanceToTransmissivity(tintLuma > 0.05 ? clamp((linG / tintLuma) * requestedT, 0.02, 0.96) : requestedT);
+      const tnB = transmittanceToTransmissivity(tintLuma > 0.05 ? clamp((linB / tintLuma) * requestedT, 0.02, 0.96) : requestedT);
       rgb = [tnR, tnG, tnB];
+      transmittance = radiancePhotopicValue([
+        transmissivityToTransmittance(tnR),
+        transmissivityToTransmittance(tnG),
+        transmissivityToTransmittance(tnB),
+      ]);
       transmissivity = transmittanceToTransmissivity(transmittance);
+      if (Math.abs(transmittance - requestedT) > 0.02) {
+        this.extraWarnings.add(
+          `Glazing colour/Fresnel limit on ${mesh.ifcType || 'IfcBuildingElement'} capped Radiance glass transmittance to ${transmittance.toFixed(2)} instead of requested ${requestedT.toFixed(2)}.`,
+        );
+      }
       reflectance = 0.08;
       specularity = 0.08;
     } else if (styleTransparency > 0.05) {
@@ -265,15 +272,7 @@ export class RadianceMaterialLibrary {
     }
 
     const q = (v: number) => Math.round(v * 1000);
-    const key = [
-      primitive,
-      q(rgb[0]),
-      q(rgb[1]),
-      q(rgb[2]),
-      q(specularity),
-      q(roughness),
-      q(transmittance),
-    ].join('_');
+    const key = [primitive, q(rgb[0]), q(rgb[1]), q(rgb[2]), q(specularity), q(roughness), q(transmittance)].join('_');
 
     const existing = this.byKey.get(key);
     if (existing) return existing;
@@ -300,22 +299,36 @@ export class RadianceMaterialLibrary {
 
   /** Derive a per-face `glass` material for a closed non-planar solid crossed `layers` times. */
   resolveSplitTransmittance(base: RadianceMaterialInfo, layers: number): RadianceMaterialInfo {
-    const faceT = clamp(Math.pow(base.transmittance, 1 / Math.max(1, layers)), 0.05, 0.96);
+    const nLayers = Math.max(1, layers);
+    const splitRgb: [number, number, number] = [0, 1, 2].map((i) => {
+      const chT = transmissivityToTransmittance(base.rgb[i]);
+      return transmittanceToTransmissivity(clamp(Math.pow(chT, 1 / nLayers), 0.02, 0.96));
+    }) as [number, number, number];
+    const faceChT: [number, number, number] = [
+      transmissivityToTransmittance(splitRgb[0]),
+      transmissivityToTransmittance(splitRgb[1]),
+      transmissivityToTransmittance(splitRgb[2]),
+    ];
+    const faceT = radiancePhotopicValue(faceChT);
     const tn = transmittanceToTransmissivity(faceT);
-    const realized = Math.pow(transmissivityToTransmittance(tn), layers);
+    const realized = radiancePhotopicValue([
+      Math.pow(faceChT[0], nLayers),
+      Math.pow(faceChT[1], nLayers),
+      Math.pow(faceChT[2], nLayers),
+    ]);
     if (Math.abs(realized - base.transmittance) > 0.02) {
       this.extraWarnings.add(
         `Closed non-planar glazing (${base.sourceLabel}) capped effective transmittance to ${realized.toFixed(2)} instead of ${base.transmittance.toFixed(2)}.`,
       );
     }
     const q = (v: number) => Math.round(v * 1000);
-    const key = ['glass', q(tn), q(tn), q(tn), q(base.specularity), q(base.roughness), q(faceT)].join('_');
+    const key = ['glass', q(splitRgb[0]), q(splitRgb[1]), q(splitRgb[2]), q(base.specularity), q(base.roughness), q(faceT)].join('_');
     const existing = this.byKey.get(key);
     if (existing) return existing;
     const info: RadianceMaterialInfo = {
       ...base,
       id: `mat_glazing_${this.ordered.length}`,
-      rgb: [tn, tn, tn],
+      rgb: splitRgb,
       transmittance: faceT,
       transmissivity: tn,
     };
@@ -354,36 +367,16 @@ export class RadianceMaterialLibrary {
     ];
 
     for (const m of this.ordered) {
-      lines.push(
-        `# ${m.id} (${m.sourceLabel}) reflectance=${m.reflectance.toFixed(3)} transmittance=${m.transmittance.toFixed(3)}`,
-      );
+      lines.push(`# ${m.id} (${m.sourceLabel}) reflectance=${m.reflectance.toFixed(3)} transmittance=${m.transmittance.toFixed(3)}`);
       if (m.primitive === 'glass') {
-        lines.push(
-          `void glass ${m.id}`,
-          '0',
-          '0',
-          `3 ${fmt(m.rgb[0])} ${fmt(m.rgb[1])} ${fmt(m.rgb[2])}`,
-          '',
-        );
+        lines.push(`void glass ${m.id}`, '0', '0', `3 ${fmt(m.rgb[0])} ${fmt(m.rgb[1])} ${fmt(m.rgb[2])}`, '');
       } else if (m.primitive === 'trans') {
         const total = m.reflectance + m.transmittance;
         const tFrac = total > 1e-5 ? clamp(m.transmittance / total, 0, 1) : 0.5;
         const tSpec = clamp(1 - m.roughness, 0, 1);
-        lines.push(
-          `void trans ${m.id}`,
-          '0',
-          '0',
-          `7 ${fmt(m.rgb[0])} ${fmt(m.rgb[1])} ${fmt(m.rgb[2])} ${fmt(m.specularity)} ${fmt(m.roughness)} ${fmt(tFrac)} ${fmt(tSpec)}`,
-          '',
-        );
+        lines.push(`void trans ${m.id}`, '0', '0', `7 ${fmt(m.rgb[0])} ${fmt(m.rgb[1])} ${fmt(m.rgb[2])} ${fmt(m.specularity)} ${fmt(m.roughness)} ${fmt(tFrac)} ${fmt(tSpec)}`, '');
       } else {
-        lines.push(
-          `void ${m.primitive} ${m.id}`,
-          '0',
-          '0',
-          `5 ${fmt(m.rgb[0])} ${fmt(m.rgb[1])} ${fmt(m.rgb[2])} ${fmt(m.specularity)} ${fmt(m.roughness)}`,
-          '',
-        );
+        lines.push(`void ${m.primitive} ${m.id}`, '0', '0', `5 ${fmt(m.rgb[0])} ${fmt(m.rgb[1])} ${fmt(m.rgb[2])} ${fmt(m.specularity)} ${fmt(m.roughness)}`, '');
       }
     }
 

@@ -18,12 +18,13 @@ import {
   type RadianceSensorPoint,
   type RadianceSpaceGrid,
 } from './radiance-types.js';
-
-interface Tri2D {
-  ax: number; ay: number; az: number;
-  bx: number; by: number; bz: number;
-  cx: number; cy: number; cz: number;
-}
+import {
+  extractBoundaryEdges,
+  floorElevationsAt,
+  pointClearedOfPerimeter,
+  triArea2D,
+  type Tri2D,
+} from './radiance-sensors-geom.js';
 
 export interface SpaceMetadata {
   name: string;
@@ -63,65 +64,6 @@ function sanitizeGridFilename(name: string, spaceId: number): string {
   const clean = name.trim().replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
   const stem = clean.length > 0 ? `${clean}_${spaceId}` : `space_${spaceId}`;
   return `grids/${stem}.pts`;
-}
-
-function pointInTri2D(px: number, py: number, t: Tri2D): boolean {
-  const d1 = (px - t.bx) * (t.ay - t.by) - (t.ax - t.bx) * (py - t.by);
-  const d2 = (px - t.cx) * (t.by - t.cy) - (t.bx - t.cx) * (py - t.cy);
-  const d3 = (px - t.ax) * (t.cy - t.ay) - (t.cx - t.ax) * (py - t.ay);
-  const hasNeg = d1 < -1e-7 || d2 < -1e-7 || d3 < -1e-7;
-  const hasPos = d1 > 1e-7 || d2 > 1e-7 || d3 > 1e-7;
-  return !(hasNeg && hasPos);
-}
-
-function pointInsideFootprint(px: number, py: number, tris: readonly Tri2D[]): boolean {
-  for (let i = 0; i < tris.length; i++) {
-    if (pointInTri2D(px, py, tris[i])) return true;
-  }
-  return false;
-}
-
-function pointClearedOfPerimeter(
-  px: number,
-  py: number,
-  tris: readonly Tri2D[],
-  offset: number,
-): boolean {
-  if (!pointInsideFootprint(px, py, tris)) return false;
-  if (offset <= 1e-6) return true;
-  // 8-direction clearance check keeps points at least `offset` from concave/convex boundary walls.
-  const diag = offset * Math.SQRT1_2;
-  const probes: ReadonlyArray<[number, number]> = [
-    [px + offset, py], [px - offset, py], [px, py + offset], [px, py - offset],
-    [px + diag, py + diag], [px - diag, py + diag], [px + diag, py - diag], [px - diag, py - diag],
-  ];
-  for (const [qx, qy] of probes) {
-    if (!pointInsideFootprint(qx, qy, tris)) return false;
-  }
-  return true;
-}
-
-function triArea2D(t: Tri2D): number {
-  return 0.5 * Math.abs((t.bx - t.ax) * (t.cy - t.ay) - (t.cx - t.ax) * (t.by - t.ay));
-}
-
-function triZAt(px: number, py: number, t: Tri2D): number {
-  const det = (t.by - t.cy) * (t.ax - t.cx) + (t.cx - t.bx) * (t.ay - t.cy);
-  if (Math.abs(det) < 1e-12) return (t.az + t.bz + t.cz) / 3;
-  const w0 = ((t.by - t.cy) * (px - t.cx) + (t.cx - t.bx) * (py - t.cy)) / det;
-  const w1 = ((t.cy - t.ay) * (px - t.cx) + (t.ax - t.cx) * (py - t.cy)) / det;
-  return w0 * t.az + w1 * t.bz + (1 - w0 - w1) * t.cz;
-}
-
-function floorElevationsAt(px: number, py: number, tris: readonly Tri2D[]): number[] {
-  const zs: number[] = [];
-  for (let i = 0; i < tris.length; i++) {
-    const t = tris[i];
-    if (!pointInTri2D(px, py, t)) continue;
-    const z = triZAt(px, py, t);
-    if (!zs.some((prev) => Math.abs(prev - z) < 0.05)) zs.push(z);
-  }
-  return zs;
 }
 
 /**
@@ -307,13 +249,14 @@ export function generateSpaceSensorGrids(
 
     const meta = spaceMetaById.get(spaceId) ?? { name: `Space_${spaceId}`, globalId: '', storey: '' };
     const spanX = floor.maxX - floor.minX, spanY = floor.maxY - floor.minY;
-    const effectiveOffset = Math.min(config.wallOffset, Math.min(spanX, spanY) * 0.25);
+    const wallOffset = config.wallOffset;
+    const boundaryEdges = extractBoundaryEdges(floor.floorTris);
     const workplaneZ = floor.floorZ + config.workplaneHeight;
     const hasCeiling = floor.maxZ - floor.floorZ > 1e-4;
     let workplaneAboveCeiling = false;
 
-    const nx = Math.max(1, Math.floor((spanX - 2 * effectiveOffset) / config.gridSpacing) + 1);
-    const ny = Math.max(1, Math.floor((spanY - 2 * effectiveOffset) / config.gridSpacing) + 1);
+    const nx = Math.max(0, Math.floor((spanX - 2 * wallOffset) / config.gridSpacing) + 1);
+    const ny = Math.max(0, Math.floor((spanY - 2 * wallOffset) / config.gridSpacing) + 1);
     if (nx * ny > config.maxSensorPoints * 4) {
       throw new RadianceExportError(
         'LIMIT_EXCEEDED',
@@ -322,13 +265,13 @@ export function generateSpaceSensorGrids(
     }
 
     const points: RadianceSensorPoint[] = [];
-    const startX = floor.minX + effectiveOffset + config.gridSpacing * 0.5;
-    const startY = floor.minY + effectiveOffset + config.gridSpacing * 0.5;
-    const endX = floor.maxX - effectiveOffset, endY = floor.maxY - effectiveOffset;
+    const startX = floor.minX + wallOffset + config.gridSpacing * 0.5;
+    const startY = floor.minY + wallOffset + config.gridSpacing * 0.5;
+    const endX = floor.maxX - wallOffset, endY = floor.maxY - wallOffset;
 
     for (let x = startX; x <= endX + 1e-6; x += config.gridSpacing) {
       for (let y = startY; y <= endY + 1e-6; y += config.gridSpacing) {
-        if (!pointClearedOfPerimeter(x, y, floor.floorTris, effectiveOffset)) continue;
+        if (!pointClearedOfPerimeter(x, y, floor.floorTris, boundaryEdges, wallOffset)) continue;
         for (const zFloor of floorElevationsAt(x, y, floor.floorTris)) {
           totalPoints++;
           if (totalPoints > config.maxSensorPoints) {
@@ -350,16 +293,32 @@ export function generateSpaceSensorGrids(
         const a = triArea2D(floor.floorTris[i]);
         if (a > bestArea) { best = floor.floorTris[i]; bestArea = a; }
       }
-      totalPoints++;
-      if (totalPoints > config.maxSensorPoints) {
-        throw new RadianceExportError(
-          'LIMIT_EXCEEDED',
-          `Total sensor grid points exceeded maxSensorPoints limit (${config.maxSensorPoints}).`,
-        );
+      const candidates: ReadonlyArray<[number, number]> = [
+        [0.5 * (floor.minX + floor.maxX), 0.5 * (floor.minY + floor.maxY)],
+        [(best.ax + best.bx + best.cx) / 3, (best.ay + best.by + best.cy) / 3],
+      ];
+      for (const [cx, cy] of candidates) {
+        if (!pointClearedOfPerimeter(cx, cy, floor.floorTris, boundaryEdges, wallOffset)) continue;
+        for (const zFloor of floorElevationsAt(cx, cy, floor.floorTris)) {
+          totalPoints++;
+          if (totalPoints > config.maxSensorPoints) {
+            throw new RadianceExportError(
+              'LIMIT_EXCEEDED',
+              `Total sensor grid points exceeded maxSensorPoints limit (${config.maxSensorPoints}).`,
+            );
+          }
+          const pz = zFloor + config.workplaneHeight;
+          if (hasCeiling && pz >= floor.maxZ - 1e-6) workplaneAboveCeiling = true;
+          points.push({ position: [cx, cy, pz], normal: [0, 0, 1] });
+        }
+        if (points.length > 0) break;
       }
-      const pz = (best.az + best.bz + best.cz) / 3 + config.workplaneHeight;
-      if (hasCeiling && pz >= floor.maxZ - 1e-6) workplaneAboveCeiling = true;
-      points.push({ position: [(best.ax + best.bx + best.cx) / 3, (best.ay + best.by + best.cy) / 3, pz], normal: [0, 0, 1] });
+    }
+    if (points.length === 0) {
+      warnings.push(
+        `IfcSpace #${spaceId} produced no sensor points satisfying wallOffset (${config.wallOffset} m); omitted empty sensor grid.`,
+      );
+      continue;
     }
     if (workplaneAboveCeiling) {
       warnings.push(

@@ -304,6 +304,18 @@ export function formatSkyRad(
     );
   }
 
+  if (info.skyType === 'uniform') {
+    const zr = fmtScalar(radiances.zenithRadiance);
+    const gr = fmtScalar(radiances.groundRadiance);
+    lines.push(
+      'void glow sky_glow', '0', '0', `4 ${zr} ${zr} ${zr} 0`, '',
+      'sky_glow source sky', '0', '0', '4 0 0 1 180', '',
+      'void glow ground_glow', '0', '0', `4 ${gr} ${gr} ${gr} 0`, '',
+      'ground_glow source ground', '0', '0', '4 0 0 -1 180', '',
+    );
+    return lines.join('\n');
+  }
+
   const selector = SKY_BRIGHT_SELECTOR[info.skyType];
   lines.push(
     'void brightfunc skyfunc',

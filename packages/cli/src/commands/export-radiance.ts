@@ -18,9 +18,21 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { fatal, getFlag } from '../output.js';
 import { logger } from '../logger.js';
 
+function getRequiredFlag(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  if (idx === -1) return undefined;
+  if (idx + 1 >= args.length) {
+    fatal(`${flag} requires a value`);
+  }
+  return args[idx + 1];
+}
+
 function parseFiniteFlag(args: string[], flag: string): number | undefined {
-  const raw = getFlag(args, flag);
+  const raw = getRequiredFlag(args, flag);
   if (raw === undefined) return undefined;
+  if (raw.trim() === '') {
+    fatal(`${flag} requires a finite numeric value, got "${raw}"`);
+  }
   const parsed = Number(raw);
   if (!Number.isFinite(parsed)) {
     fatal(`${flag} requires a finite numeric value, got "${raw}"`);
@@ -29,7 +41,7 @@ function parseFiniteFlag(args: string[], flag: string): number | undefined {
 }
 
 export function parseRadianceCliOptions(args: string[], fallbackName: string): RadianceExportOptions {
-  const skyRaw = getFlag(args, '--sky');
+  const skyRaw = getRequiredFlag(args, '--sky');
   const validSkies = new Set<RadianceSkyType>(['cie-clear', 'cie-overcast', 'uniform']);
   if (skyRaw === 'cie-intermediate') {
     fatal('The CIE intermediate sky is not supported. Use cie-clear, cie-overcast, or uniform');
@@ -44,11 +56,11 @@ export function parseRadianceCliOptions(args: string[], fallbackName: string): R
   }
 
   return {
-    name: getFlag(args, '--name') ?? fallbackName,
+    name: getRequiredFlag(args, '--name') ?? fallbackName,
     latitude: parseFiniteFlag(args, '--latitude'),
     longitude: parseFiniteFlag(args, '--longitude'),
     elevation: parseFiniteFlag(args, '--elevation'),
-    date: getFlag(args, '--date'),
+    date: getRequiredFlag(args, '--date'),
     skyType: skyRaw as RadianceSkyType | undefined,
     turbidity: parseFiniteFlag(args, '--turbidity'),
     horizontalIlluminance,

@@ -85,26 +85,149 @@ pub(crate) fn cap_clipped_section(
     clip_normal: Vector3<f64>,
     clip_eps: f64,
 ) -> bool {
+    let Some(mut cut) = section(mesh, plane_point, clip_normal, clip_eps, false, None) else {
+        return false;
+    };
+    let plane = crate::csg::Plane::new(plane_point, cut.n);
+    super::half_space_own_face::omit_orphan_shafts(&mut cut, &plane);
+    cut.fill(mesh, plane_point, clip_eps, false)
+}
+
+pub(super) struct Section {
+    pos: Vec<Point3<f64>>,
+    on_plane: Vec<bool>,
+    welded: Vec<u32>,
+    boundary: Boundary,
+    n: Vector3<f64>,
+}
+
+impl Section {
+    pub(super) fn complete(&self) -> bool {
+        self.boundary.loose.is_empty() && !self.boundary.loops.is_empty()
+    }
+
+    pub(super) fn omit_rings(&mut self, omit: &[bool]) {
+        let mut flags = omit.iter();
+        self.boundary
+            .loops
+            .retain(|_| !*flags.next().expect("one flag per ring"));
+    }
+
+    pub(super) fn weld_id(&self, vertex: usize) -> u32 {
+        self.welded[vertex]
+    }
+
+    // The weld can promote a later on-plane point over its first
+    // vertex. Remap the actual representative into a seam probe.
+    pub(super) fn representatives(&self, mesh: &Mesh) -> Vec<usize> {
+        let mut indices = vec![0; self.pos.len()];
+        for (i, p) in mesh.positions.as_chunks::<3>().0.iter().enumerate() {
+            let id = self.welded[i] as usize;
+            if self.pos[id] == Point3::from(p.map(f64::from)) {
+                indices[id] = i;
+            }
+        }
+        indices
+    }
+
+    pub(super) fn ring_ids(&self) -> &[Vec<u32>] {
+        &self.boundary.loops
+    }
+
+    // Reconstruct only for a seam probe. A tail can touch a closed
+    // ring at a vertex, so ownership must follow edges, not vertices.
+    pub(super) fn boundary_edges(&self, mesh: &Mesh) -> Option<Vec<(u32, u32)>> {
+        EdgeLedger::section_boundary(&mesh.indices, &self.welded, &self.on_plane)
+    }
+
+    pub(super) fn rings(&self) -> impl Iterator<Item = Vec<Point3<f64>>> + '_ {
+        self.boundary
+            .loops
+            .iter()
+            .map(move |ring| ring.iter().map(|&i| self.pos[i as usize]).collect())
+    }
+
+    pub(super) fn loose(&self) -> impl Iterator<Item = Point3<f64>> + '_ {
+        self.boundary
+            .loose
+            .iter()
+            .map(move |&i| self.pos[i as usize])
+    }
+
+    /// An incomplete section never earns a whole-cut verdict. A local
+    /// removal trial may instead ask whether its own rims were filled.
+    pub(super) fn fill(
+        self,
+        mesh: &mut Mesh,
+        plane_point: Point3<f64>,
+        clip_eps: f64,
+        local_trial: bool,
+    ) -> bool {
+        if self.boundary.loops.is_empty() {
+            return false;
+        }
+        let fill = regions::fill(mesh, &self.pos, &self.boundary.loops, -self.n);
+        if fill == Fill::Open {
+            return false;
+        }
+        let mut on_plane = self.on_plane;
+        if !self.boundary.loose.is_empty() {
+            if !local_trial || fill != Fill::Whole {
+                return false;
+            }
+            // Leave the loose chain exactly as clipped.
+            on_plane.fill(false);
+            for &i in self.boundary.loops.iter().flatten() {
+                on_plane[i as usize] = true;
+            }
+        }
+        snap_to_section(
+            mesh,
+            plane_point,
+            self.n,
+            clip_eps,
+            (&self.pos, &on_plane, &self.welded),
+        );
+        fill == Fill::Whole
+    }
+}
+
+/// Use the same ring discovery for contact grouping and its final fill.
+/// The ordinary capper retains its strict walk and whole-section verdict.
+pub(super) fn contact_section(
+    mesh: &Mesh,
+    plane: &crate::csg::Plane,
+    eps: f64,
+    spacing: Option<f64>,
+) -> Option<Section> {
+    section(mesh, plane.point, plane.normal, eps, true, spacing)
+}
+
+fn section(
+    mesh: &Mesh,
+    plane_point: Point3<f64>,
+    clip_normal: Vector3<f64>,
+    clip_eps: f64,
+    contact: bool,
+    spacing: Option<f64>,
+) -> Option<Section> {
     // Escape hatch: revert to the pre-fix (uncapped) plane clip without a
     // rebuild, should the section cap ever misbehave on an unforeseen host.
     if disabled() {
-        return false;
+        return None;
     }
     if mesh.indices.len() < 3 || mesh.positions.len() / 3 < 3 {
-        return false;
+        return None;
     }
-    let n = match clip_normal.try_normalize(tol::DIRECTION_MIN_LEN) {
-        Some(v) => v,
-        None => return false,
-    };
+    let n = clip_normal.try_normalize(tol::DIRECTION_MIN_LEN)?;
 
     // A non-finite vertex has no place on the weld grid (a NaN coordinate
     // quantises to cell 0) and no section through it is closed.
     if mesh.positions.iter().any(|c| !c.is_finite()) {
-        return false;
+        return None;
     }
     // Diagonal-relative spatial weld spacing, independent of plane admission.
-    let weld_eps = (bounds_diagonal(mesh) * 1.0e-5).max(1.0e-6);
+    let weld_eps = spacing.unwrap_or_else(|| weld_spacing(mesh));
 
     // Weld coincident vertices on a diagonal-relative spatial grid,
     // NOT exact f32 bits. Exact-bit welding is too strict for the layer path: the
@@ -121,17 +244,14 @@ pub(crate) fn cap_clipped_section(
     // distinct corners stay in distinct buckets.
     let (pos, on_plane, welded) = weld_clipped_section(mesh, plane_point, n, weld_eps, clip_eps);
 
-    let Some(boundary) = section_loops(&mesh.indices, &welded, &on_plane) else {
-        return false;
-    };
-    // A partial chain must not suppress other rings. The cap can contribute
-    // triangles even when the section as a whole remains open.
-    let fill = regions::fill(mesh, &pos, &boundary.loops, -n);
-    if !boundary.complete || fill == Fill::Open {
-        return false;
-    }
-    snap_to_section(mesh, plane_point, n, clip_eps, (&pos, &on_plane, &welded));
-    fill == Fill::Whole
+    let boundary = section_loops(&mesh.indices, &welded, &on_plane, contact)?;
+    Some(Section {
+        pos,
+        on_plane,
+        welded,
+        boundary,
+        n,
+    })
 }
 
 /// [`cap_clipped_section`] on a mesh with no larger host: the epsilon is the
@@ -147,14 +267,21 @@ pub(crate) fn cap_half_space_clip(
     cap_clipped_section(mesh, plane_point, clip_normal, clip_eps)
 }
 
+pub(super) fn weld_spacing(mesh: &Mesh) -> f64 {
+    spacing_for_bounds(mesh.bounds())
+}
+
+pub(super) fn spacing_for_bounds(bounds: (Point3<f32>, Point3<f32>)) -> f64 {
+    (bounds_diagonal(bounds) * 1.0e-5).max(1.0e-6)
+}
+
 /// The bounding-box diagonal of `mesh`, whose positions are all finite.
 ///
 /// It is taken in f32 as it always was, so every existing weld grid stays bit
 /// for bit, unless that overflows: a span past ~1.8e19 squares to infinity in
 /// f32, and an infinite tolerance quantised every vertex into one weld cell.
 /// Then it is taken in f64, where no finite f32 span overflows.
-fn bounds_diagonal(mesh: &Mesh) -> f64 {
-    let (mn, mx) = mesh.bounds();
+fn bounds_diagonal((mn, mx): (Point3<f32>, Point3<f32>)) -> f64 {
     let narrow = ((mx.x - mn.x).powi(2) + (mx.y - mn.y).powi(2) + (mx.z - mn.z).powi(2)).sqrt();
     if narrow.is_finite() {
         return f64::from(narrow);
@@ -165,28 +292,83 @@ fn bounds_diagonal(mesh: &Mesh) -> f64 {
 
 struct Boundary {
     loops: Vec<Vec<u32>>,
-    complete: bool,
+    loose: Vec<u32>,
 }
 
-/// Chain the unpaired half-edges on the cut plane. A branch makes the
-/// section ambiguous. A dead end or a merge invalidates just that walk.
-fn section_loops(indices: &[u32], welded: &[u32], on_plane: &[bool]) -> Option<Boundary> {
-    let edges = EdgeLedger::section_boundary(indices, welded, on_plane)?;
+/// Remove dangling paths from the walk, never from the mesh. A fin
+/// ending at a ring vertex can face either way. Counting undirected
+/// incidences first avoids choosing a successor by face order.
+fn peel_tails(edges: &mut Vec<(u32, u32)>, count: usize) -> Vec<u32> {
+    let mut degree = vec![(0usize, 0u32); count];
+    for &(a, b) in edges.iter() {
+        for (i, j) in [(a, b), (b, a)] {
+            degree[i as usize].0 += 1;
+            degree[i as usize].1 ^= j;
+        }
+    }
+    let mut ends: Vec<_> = degree
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(n, _))| (n == 1).then_some(i))
+        .collect();
+    let mut loose = Vec::new();
+    while let Some(i) = ends.pop() {
+        let (n, j) = degree[i];
+        if n != 1 {
+            continue;
+        }
+        // At degree one the XOR is the sole surviving neighbour.
+        degree[i].0 = 0;
+        loose.extend([i as u32, j]);
+        let other = &mut degree[j as usize];
+        other.0 -= 1;
+        other.1 ^= i as u32;
+        if other.0 == 1 {
+            ends.push(j as usize);
+        }
+    }
+    edges.retain(|&(a, b)| degree[a as usize].0 != 0 && degree[b as usize].0 != 0);
+    loose
+}
+
+/// A dead end or merge invalidates just that walk. Keep its vertices
+/// separate from the rings for the local ledge test.
+fn section_loops(
+    indices: &[u32],
+    welded: &[u32],
+    on_plane: &[bool],
+    contact: bool,
+) -> Option<Boundary> {
+    let mut edges = EdgeLedger::section_boundary(indices, welded, on_plane)?;
     if edges.is_empty() {
         return None;
     }
+    let mut loose = if contact {
+        peel_tails(&mut edges, on_plane.len())
+    } else {
+        Vec::new()
+    };
     let mut next = vec![None; on_plane.len()];
+    let mut branches = Vec::new();
     for (a, b) in edges {
-        if next[a as usize].replace(b).is_some() {
-            return None;
+        if let Some(other) = next[a as usize].replace(b) {
+            if !contact {
+                return None;
+            }
+            // No arbitrary successor at an ambiguous junction. Refuse
+            // its walk without suppressing a disconnected simple ring.
+            branches.push(a);
+            loose.extend([a, b, other]);
         }
+    }
+    for a in branches {
+        next[a as usize] = None;
     }
 
     // Keep ascending welded IDs, including for a cycle with a tail (#2260).
     // Taking each successor marks it visited for all later walks, even if
     // its walk ends early. Only a return to the start completes a ring.
     let mut loops = Vec::new();
-    let mut complete = true;
     for start in 0..next.len() {
         if next[start].is_none() {
             continue;
@@ -195,7 +377,8 @@ fn section_loops(indices: &[u32], welded: &[u32], on_plane: &[bool]) -> Option<B
         let mut current = start;
         loop {
             let Some(successor) = next[current].take() else {
-                complete = false;
+                loose.extend(ring);
+                loose.push(current as u32);
                 break;
             };
             ring.push(current as u32);
@@ -208,5 +391,5 @@ fn section_loops(indices: &[u32], welded: &[u32], on_plane: &[bool]) -> Option<B
             }
         }
     }
-    (!loops.is_empty()).then_some(Boundary { loops, complete })
+    Some(Boundary { loops, loose })
 }

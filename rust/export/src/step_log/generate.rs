@@ -59,9 +59,9 @@ type PsetLines = (Vec<Line>, Vec<(String, u32)>);
 type QsetLines = (Vec<Line>, Vec<((u32, bool), usize)>);
 
 /// `HAS_PROPERTY_SETS_SLOT`.
-const HAS_PROPERTY_SETS_SLOT: usize = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
+pub(super) const HAS_PROPERTY_SETS_SLOT: usize = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
 
-fn pset_token(ids: &[u32]) -> String {
+pub(super) fn pset_token(ids: &[u32]) -> String {
     if ids.is_empty() {
         "$".to_string()
     } else {
@@ -282,7 +282,13 @@ fn qset_lines(
 }
 
 /// `resolveTypeOwnedPsetIds`.
-fn resolve_owned(pass: &Pass<'_, '_>, owner: u32, original: &[u32], affected: &[String], replacements: &[(String, u32)]) -> Vec<u32> {
+pub(super) fn resolve_owned(
+    pass: &Pass<'_, '_>,
+    owner: u32,
+    original: &[u32],
+    affected: &[String],
+    replacements: &[(String, u32)],
+) -> Vec<u32> {
     let mut resolved = Vec::new();
     let mut used: HashSet<&str> = HashSet::new();
     for &set in original {
@@ -326,60 +332,7 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         owned_by_host.push((host, owned));
     }
 
-    for (host, names) in pass.type_owned_names.clone() {
-        if !pass.will_be_emitted(host) {
-            continue;
-        }
-        let replacements = owned_by_host.iter().rev().find(|(h, _)| *h == host).map(|(_, r)| r.clone()).unwrap_or_default();
-        let original = pass.type_owned_ids.get(&host).cloned().unwrap_or_default();
-        let resolved = resolve_owned(pass, host, &original, &names, &replacements);
-        let emitted: Vec<u32> = resolved.iter().copied().filter(|&id| !pass.is_omitted(id)).collect();
-        if pass.is_overlay_created(host) {
-            let value = if emitted.is_empty() {
-                serde_json::Value::Null
-            } else {
-                serde_json::Value::Array(emitted.iter().map(|id| serde_json::Value::String(format!("#{id}"))).collect())
-            };
-            match pass.overlay_type_owned.iter_mut().find(|(e, _)| *e == host) {
-                Some(entry) => entry.1 = value,
-                None => pass.overlay_type_owned.push((host, value)),
-            }
-            continue;
-        }
-        let Some(source_line) = pass.src.line(host).map(|l| l.into_owned()) else {
-            pass.warnings.push(format!(
-                "Type object #{host}: no source bytes were available to rewrite, so its property-set change was not applied and no line was written for it."
-            ));
-            continue;
-        };
-        let (mutated, mut delivery) = pass.mutate_line(host, &source_line)?;
-        let upper = pass.type_of(host).unwrap_or_default();
-        std::mem::take(&mut delivery.rounded).report(pass, host, &upper);
-        let pre_narrow = super::lines::replace_argument(&mutated, HAS_PROPERTY_SETS_SLOT, &pset_token(&resolved));
-        let (line, repointed, changed) = match pre_narrow {
-            Some(unfiltered) => {
-                let changed = unfiltered != source_line;
-                let line = if emitted.len() == resolved.len() { unfiltered }
-                    else { super::lines::replace_argument(&mutated, HAS_PROPERTY_SETS_SLOT, &pset_token(&emitted)).unwrap_or(mutated) };
-                (line, true, changed)
-            }
-            None => { let changed = mutated != source_line; (mutated, false, changed) }
-        };
-        if !repointed {
-            pass.warnings.push(format!(
-                "Type object #{host}: its source line does not parse as a STEP record with a HasPropertySets slot (slot {HAS_PROPERTY_SETS_SLOT}), so its property-set change was not applied. The line was kept as it stands, carrying the session's other edits, rather than dropped — but any replacement property set this export generated for it is unreferenced. Repair the record in the source file and export again."
-            ));
-        }
-        pass.rewritten_lines.push((host, line));
-        if changed {
-            if repointed {
-                pass.ledger.record_emitted(host, Kind::PropertySet);
-            }
-            pass.ledger.record_line(host, &delivery);
-            pass.nominees.nominate_delivered(&mut pass.ledger, host, &delivery);
-        }
-    }
-
+    super::type_owner_rewrite::rewrite_type_owners(pass, &owned_by_host)?;
     for (host, qsets) in &collected.new_qsets {
         if !pass.will_be_emitted(*host) { continue; }
         let (lines, anchors) = qset_lines(pass, *host, qsets, &mut claimed, &mut units)?;

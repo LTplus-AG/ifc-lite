@@ -85,7 +85,7 @@ fn normalize_other_key(symbol: &str) -> String {
     out.trim().to_string()
 }
 
-fn fixed_size(symbol: &str, ty: u8) -> Option<f64> {
+pub(super) fn fixed_size(symbol: &str, ty: u8) -> Option<f64> {
     if let Some(table) = others_for(ty) {
         let norm = normalize_other_key(symbol);
         for key in [symbol, norm.as_str()] {
@@ -100,7 +100,7 @@ fn fixed_size(symbol: &str, ty: u8) -> Option<f64> {
     Some(base_scale * factor.powi(power))
 }
 
-fn same_unit_size(a: f64, b: f64) -> bool {
+pub(super) fn same_unit_size(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-7 * a.abs().max(b.abs())
 }
 
@@ -249,7 +249,7 @@ pub(super) fn apply_quantity_mutation(
     let sets = if o.deleted_qsets.contains(&(e, set.to_string())) {
         Vec::new()
     } else {
-        base.qsets(e)
+        base.unit_qsets(e)
     };
     let current = m
         .quantity_type
@@ -333,15 +333,18 @@ pub(super) fn apply_quantity_mutation(
         (effective_unit, unit_removed, row_si_scale)
     };
 
+    // A set the type object owns is written as a new one, which has no source
+    // record to take the unit from (#15104).
+    let kept = own.filter(|q| q.ty == ty && effective_unit.is_none() && !unit_removed);
     let quantity = Quantity {
         name: name.to_string(),
         ty,
         value: js_to_number(value),
         unit: effective_unit,
         unit_si_scale: row_si_scale,
-        explicit_unit: None,
-        explicit_unit_si_scale: None,
-        explicit_unit_unresolved: false,
+        explicit_unit: kept.as_ref().and_then(|q| q.explicit_unit.clone()),
+        explicit_unit_si_scale: kept.as_ref().and_then(|q| q.explicit_unit_si_scale),
+        explicit_unit_unresolved: kept.is_some_and(|q| q.explicit_unit_unresolved),
     };
     o.set_quantity(base, e, set, quantity, unit_removed);
     Ok(())

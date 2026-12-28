@@ -34,6 +34,7 @@ import {
     offsetVec3,
     scanBounds,
     shiftBoundsBy,
+    shiftMeshInPlace,
     shiftPositionsInPlace,
     type BoundsScan,
 } from './coordinate-bounds.js';
@@ -168,10 +169,13 @@ export class CoordinateHandler {
         return local && hasValidBounds(this.localBounds) ? this.localBounds : this.allBounds;
     }
 
-    private shiftBatchPositions(meshes: MeshData[], shift: Vec3, threshold?: number): void {
-        for (const mesh of meshes) {
-            this.shiftPositions(mesh.positions, shift, threshold);
-        }
+    /** Move a mesh by `-shift`, in place: in its `origin` when it has one, else in its vertices. */
+    shiftMesh(mesh: MeshData, shift: Vec3): void {
+        shiftMeshInPlace(mesh, shift, (positions, by) => this.shiftPositions(positions, by));
+    }
+
+    private shiftBatch(meshes: MeshData[], shift: Vec3): void {
+        for (const mesh of meshes) this.shiftMesh(mesh, shift);
     }
 
     /**
@@ -197,14 +201,14 @@ export class CoordinateHandler {
         if (!this.needsShift(originalBounds)) {
             // No shift needed - still shift by 0 to clean up corrupted vertices in-place
             const zeroShift = { x: 0, y: 0, z: 0 };
-            this.shiftBatchPositions(meshes, zeroShift);
+            this.shiftBatch(meshes, zeroShift);
             return this.buildInfo(zeroShift, originalBounds, originalBounds, false);
         }
 
         // Calculate centroid as origin shift
         const centroid = this.calculateCentroid(originalBounds);
         this.originShift = centroid;
-        this.shiftBatchPositions(meshes, centroid);
+        this.shiftBatch(meshes, centroid);
         return this.buildInfo(centroid, originalBounds, this.shiftBounds(originalBounds, centroid), true);
     }
 
@@ -261,7 +265,7 @@ export class CoordinateHandler {
             this.shiftCalculated = true;
         }
 
-        if (this.isShifted()) this.shiftBatchPositions(batch, this.originShift);
+        if (this.isShifted()) this.shiftBatch(batch, this.originShift);
     }
 
     private isShifted(): boolean {

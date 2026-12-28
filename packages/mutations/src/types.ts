@@ -67,17 +67,19 @@ export interface Mutation {
   /** The edited property's own explicit dataType before an UPDATE_PROPERTY, for undo; absent when it had none. */
   oldDataType?: string;
   oldValueCleared?: true; // The positional slot had been cleared: its `oldValue` null is a value, not "never edited".
+  /** The same IFC slot's previous override, when written with the other spelling. */
+  displacedAttribute?: { name: string; value: string; oldValue?: string } | { index: number; value: IfcAttributeValue };
   /** Quantity type (Length, Area, Volume, etc.) — for CREATE/UPDATE_QUANTITY */
   quantityType?: number;
   /** Previous quantity class; absent in older history entries. */ oldQuantityType?: number;
   /** The quantity was deleted before this CREATE_QUANTITY: an undo deletes it again. */ oldDeleted?: true;
   /** Previous unit; null records an explicitly absent unit of a quantity, and for a property that no edit had set one. */
   oldUnit?: string | null;
-  /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755). */
+  /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755, #14989). */
   oldUnitFromFile?: true | 'unused';
-  unitFromFile?: true | 'unused'; oldUnitSiScale?: number; unitSiScale?: number; // SI factor of `oldUnit` and `unit`, when that is the file's unit.
+  unitFromFile?: true | 'unused'; oldUnitSiScale?: number; unitSiScale?: number; unitSiOffset?: number; unitUnscaled?: true; // SI factor/offset of `unit`, or `unitUnscaled` when a renamed property's named unit has none (#14755, #14989).
   oldUnitRemoved?: true; // An edit had removed the unit before this write.
-  unit?: string; // Unit (for quantities)
+  unit?: string; // Unit (for quantities and properties)
   /** Explicitly removed unit in a quantity or property edit; absent in older histories. */
   unitRemoved?: boolean;
   /** Attribute name (IFC entity attributes like Name, Description, ObjectType, Tag, etc.) */
@@ -206,7 +208,7 @@ export interface AttributeMutation {
   attribute: string;
   /** New value */
   value: string;
-  /** Previous value (for undo) */
+  /** Original value for net changes when no attribute extractor is available. */
   oldValue?: string;
 }
 
@@ -309,59 +311,7 @@ export interface EffectiveChange {
   deleted?: boolean;
 }
 
-/**
- * Minimal `EntityRef` shape consumed by `StoreEditor`. Structurally compatible
- * with `@ifc-lite/parser`'s `EntityRef`.
- */
-export interface MutationEntityRef {
-  expressId: number;
-  type: string;
-  byteOffset: number;
-  byteLength: number;
-  lineNumber: number;
-}
-
-/**
- * Minimal entity-by-id index shape. Compatible with `Map<number, EntityRef>`
- * and the parser's `CompactEntityIndex`. Only the read methods are required
- * — the overlay never mutates the underlying index.
- */
-export interface MutationEntityByIdIndex {
-  get(expressId: number): MutationEntityRef | undefined;
-  has(expressId: number): boolean;
-  readonly size: number;
-  keys(): IterableIterator<number>;
-}
-
-/**
- * Minimal `IfcDataStore` shape consumed by `StoreEditor`.
- */
-export interface MutationStoreShape {
-  /** Bounded reads from a resident or paged source; never requires materialization. */
-  source?: { readonly byteLength: number; slice(start: number, end: number): Uint8Array } | null;
-  /** IFC schema identifier of the loaded model, when the source provides it. */
-  schemaVersion?: string;
-  entityIndex: {
-    byId: MutationEntityByIdIndex;
-  };
-  /**
-   * Secondary index of property atoms the parser deferred out of `byId` on
-   * huge files (`deferPropertyAtomIndex`). These still occupy express ids in
-   * the source, so the overlay id allocator must clear them too — otherwise a
-   * deferred atom sitting above `max(byId)` gets its id reused for a new
-   * overlay entity, producing a duplicate `#ID=` definition once the exporter
-   * emits both. See @ifc-lite/export `getCompleteEntityIndex`.
-   */
-  deferredEntityIndex?: MutationEntityByIdIndex;
-  /**
-   * The columnar entity table. IFCX-origin and reconstructed collab-room
-   * stores leave `entityIndex.byId` empty and carry their membership only
-   * here, so the overlay id allocator must clear these ids too — otherwise
-   * the first overlay entity is handed express id 1, which the base store
-   * already owns (#5008).
-   */
-  entities?: { expressId: ArrayLike<number> };
-}
+export type { MutationEntityRef, MutationEntityByIdIndex, MutationStoreShape } from './mutation-store-shape.js';
 
 /**
  * Generate a unique ID for mutations

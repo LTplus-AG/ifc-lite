@@ -8,15 +8,15 @@
  * export badge reads, and the reset actions.
  */
 
-import type { Mutation } from '@ifc-lite/mutations';
 import { pruneStashByModel } from './mutation-mesh-stash.js';
-import { movedEntityOf } from './mutation-room-history.js';
+import { historyEndedByPeer } from './mutation-peer-conflicts.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { clearViewAndTypeOverrides } from './mutation-history-apply.js';
 import { replayHistory } from './mutation-history-replay.js';
 import { dropFromChangeSets, newChangeSet, parseChangeSetFile } from './mutation-history-record.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 import type { MutationApi, MutationGet, MutationSet } from './mutationSlice.editor.js';
+import { getModelForRef } from '@/sdk/adapters/model-compat';
 import type { ViewerState } from '../index.js';
 
 type HistoryActions = Pick<MutationSlice,
@@ -42,17 +42,13 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
   },
 
   invalidateHistoryForEntity: (modelId, entityId) => set((s) => {
-    // A move's mutation is its placement point's, so a recorded move of this entity goes too, with the rest of its
-    // batch: an undo of half a move would revert its regenerated rooms or refits and leave the element moved (#10810).
-    // So does a batch that adds or deletes records: undoing what is left of an add would take the placement and shape
-    // out from under the element the peer changed (#14700). Any other batch keeps the members the peer did not touch.
-    const hit = (m: Mutation) => m.entityId === entityId || movedEntityOf(m) === entityId;
-    const stacks = [...(s.undoStacks.get(modelId) ?? []), ...(s.redoStacks.get(modelId) ?? [])];
-    const isWhole = (m: Mutation) => movedEntityOf(m) !== undefined || m.type === 'CREATE_ENTITY' || m.type === 'DELETE_ENTITY';
-    const whole = new Set(stacks.filter(isWhole).map((m) => s.mutationBatchTags.get(m.id)));
-    const batches = new Set(stacks.filter(hit).map((m) => s.mutationBatchTags.get(m.id)).filter((tag) => tag !== undefined && whole.has(tag)));
+    // An added record that was undone or deleted is only in the stash.
+    const recordOf = (id: number) => s.mutationViews.get(modelId)?.getNewEntity(id) ?? s.removedNewEntities.get(`${modelId}:${id}`)
+      ?? getModelForRef(s, modelId)?.ifcDataStore?.getEntity?.(id);
+    const ended = historyEndedByPeer([s.undoStacks.get(modelId) ?? [], s.redoStacks.get(modelId) ?? []], s.mutationBatchTags, entityId,
+      (id) => recordOf(id)?.type);
     const patch = invalidateHistoryPatch(s.undoStacks, s.redoStacks, s.mutationBatchTags, s.mutationMeshTranslations, modelId,
-      (m) => hit(m) || batches.has(s.mutationBatchTags.get(m.id) ?? ''));
+      (m) => ended.has(m));
     // Whatever the patch removed from this model's undo stack also leaves its change sets.
     if (!patch.undoStacks) return patch;
     const kept = new Set((patch.undoStacks.get(modelId) ?? []).map((m) => m.id));

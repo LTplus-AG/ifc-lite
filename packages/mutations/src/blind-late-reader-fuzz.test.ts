@@ -29,6 +29,13 @@ import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
 import { replayPropertyMutation } from './property-replay.js';
 import type { Mutation } from './types.js';
 
+// Random operations may name missing, ambiguous or read-only sets. Keep those
+// refusals in the trace and surface unexpected failures instead of skipping them.
+function recordRefusal(trace: string[], operation: string, error: unknown): void {
+  if (!(error instanceof Error) || !/predefined property set|[Aa]mbiguous|already exists|not found|^Cannot rename |^No source set |^Duplicate property names/.test(error.message)) throw error;
+  trace.push(operation + ' rejected: ' + error.message);
+}
+
 const ENTITY = 8;
 const SOURCE_HASH = `sha256:${'0'.repeat(64)}`;
 const PREDEFINED_NAMES = ['Lining', 'EmptyPredefined'] as const;
@@ -177,7 +184,8 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
       const bBefore = blind.getMutationCount();
       try {
         if (fn(blind) === false) return;
-      } catch {
+      } catch (error) {
+        recordRefusal(trace, label, error);
         return;
       }
       const bAdded = blind.getMutationCount() - bBefore;
@@ -187,8 +195,8 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
       try {
         fn(ref);
         rAdded = ref.getMutationCount() - rBefore;
-      } catch {
-        trace[trace.length - 1] += '[ref-threw]';
+      } catch (error) {
+        recordRefusal(trace, 'reference ' + label, error);
       }
       if (bAdded > 0) {
         undoStack.push({ blindCount: bAdded, refCount: rAdded });
@@ -267,15 +275,16 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
         try {
           blindRows = undoLastOp(blind, frame.blindCount);
           trace.push(`undo(${frame.blindCount})`);
-        } catch {
+        } catch (error) {
+          recordRefusal(trace, 'undo', error);
           continue;
         }
         let refRows: Mutation[] = [];
         if (frame.refCount > 0) {
           try {
             refRows = undoLastOp(ref, frame.refCount);
-          } catch {
-            // swallow-ok: reader-first replay may reject an undo of a predefined set edit
+          } catch (error) {
+            recordRefusal(trace, 'reference undo', error);
           }
         }
         redoStack.push({ blindRows, refRows });
@@ -285,14 +294,15 @@ function runFuzz(seed: number, sequences: number, sets: readonly string[], props
         try {
           redoOp(blind, frame.blindRows);
           trace.push(`redo(${frame.blindRows.length})`);
-        } catch {
+        } catch (error) {
+          recordRefusal(trace, 'redo', error);
           continue;
         }
         if (frame.refRows.length > 0) {
           try {
             redoOp(ref, frame.refRows);
-          } catch {
-            // swallow-ok: reader-first replay may reject a redo of a predefined set edit
+          } catch (error) {
+            recordRefusal(trace, 'reference redo', error);
           }
         }
         undoStack.push({ blindCount: frame.blindRows.length, refCount: frame.refRows.length });
@@ -505,12 +515,12 @@ describe('blind edits + late reader fixed-seed fuzz (#14977)', () => {
 
       const runOp = (label: string, fn: (v: MutablePropertyView) => boolean | void) => {
         const bBefore = blind.getMutationCount();
-        try { if (fn(blind) === false) return; } catch { return; }
+        try { if (fn(blind) === false) return; } catch (error) { recordRefusal(trace, label, error); return; }
         const bAdded = blind.getMutationCount() - bBefore;
         trace.push(label);
         const rBefore = ref.getMutationCount();
         let rAdded = 0;
-        try { fn(ref); rAdded = ref.getMutationCount() - rBefore; } catch { trace[trace.length - 1] += '[ref-threw]'; }
+        try { fn(ref); rAdded = ref.getMutationCount() - rBefore; } catch (error) { recordRefusal(trace, 'reference ' + label, error); }
         if (bAdded > 0) { undoStack.push({ blindCount: bAdded, refCount: rAdded }); redoStack.length = 0; }
       };
 
@@ -550,20 +560,20 @@ describe('blind edits + late reader fixed-seed fuzz (#14977)', () => {
           const frame = undoStack.pop();
           if (!frame) continue;
           let blindRows: Mutation[] = [], refRows: Mutation[] = [];
-          try { blindRows = undoLastOp(blind, frame.blindCount); } catch { continue; }
+          try { blindRows = undoLastOp(blind, frame.blindCount); } catch (error) { recordRefusal(trace, 'undo', error); continue; }
           if (frame.refCount > 0) {
-            try { refRows = undoLastOp(ref, frame.refCount); } catch {
-              // swallow-ok: reader-first replay may reject undoing a predefined edit
+            try { refRows = undoLastOp(ref, frame.refCount); } catch (error) {
+              recordRefusal(trace, 'reference undo', error);
             }
           }
           trace.push(`undo(${frame.blindCount}/${frame.refCount})`);
           redoStack.push({ blindRows, refRows });
         } else if (rand() < 0.5 && redoStack.length) {
           const frame = redoStack.pop()!;
-          try { redoOp(blind, frame.blindRows); } catch { continue; }
+          try { redoOp(blind, frame.blindRows); } catch (error) { recordRefusal(trace, 'redo', error); continue; }
           if (frame.refRows.length > 0) {
-            try { redoOp(ref, frame.refRows); } catch {
-              // swallow-ok: reader-first replay may reject redoing a predefined edit
+            try { redoOp(ref, frame.refRows); } catch (error) {
+              recordRefusal(trace, 'reference redo', error);
             }
           }
           trace.push(`redo(${frame.blindRows.length}/${frame.refRows.length})`);

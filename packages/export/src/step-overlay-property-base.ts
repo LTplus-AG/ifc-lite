@@ -81,13 +81,13 @@ export function storePropertyBase(store: IfcDataStore, view: MutablePropertyView
 
 /** Refuse the edits that a view without a reader accepted and that `base`, which it could not see, shows to be wrong.
  * When `base` is undefined (a reader is attached now), checks lazily so edits made before the reader connected are still caught. */
-export function refuseBlindSetEdits(store: IfcDataStore, view: MutablePropertyView, entityId: number, base?: readonly PropertySet[]): void {
+export function refuseBlindSetEdits(store: IfcDataStore, view: MutablePropertyView, entityId: number, base?: readonly PropertySet[] | (() => readonly PropertySet[])): void {
   if (typeof view.refuseBlindEdits !== 'function') return;
   const current = asMetadataReadView(view);
   // Also names the predefined sets whose values the parser cannot read.
   const predefined = () => current && store.source?.length
     ? extractPredefinedPropertySetNames(withEntityReader(store), view.resolveBaseEntityId(entityId), current, entityId) : [];
-  view.refuseBlindEdits(entityId, base ?? (() => readStorePropertyBase(store, view, entityId)), base ? predefined() : predefined);
+  view.refuseBlindEdits(entityId, base ?? (() => readStorePropertyBase(store, view, entityId)), predefined);
 }
 
 /** A new occurrence's saved definitions are reached through its new

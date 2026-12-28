@@ -50,6 +50,8 @@ export async function prepareComparison(input: ComparisonPreparation): Promise<B
   if (!baseStore) throw new RefusalError(featureRefusal('compareRun.notLoaded', { side: 'A' }));
   if (!headStore) throw new RefusalError(featureRefusal('compareRun.notLoaded', { side: 'B' }));
   checkCancelled(signal);
+  // Taken with the geometry above: a turn while this waits brings a reopened model's meshes into memory and ends its evidence.
+  const baseStored = getOpfsAnalysisBacking(baseStore)?.flatEvidence, headStored = getOpfsAnalysisBacking(headStore)?.flatEvidence;
   const navigation = comparisonNavigationInputs([baseModel, headModel], getMutationView, contentVersion);
   // ONE collision map for both sides (#4989): if either revision
   // duplicates a value, the pair-level fallback below retires that
@@ -65,7 +67,7 @@ export async function prepareComparison(input: ComparisonPreparation): Promise<B
     modelId: baseId,
     store: baseEffective,
     meshes: baseGeometry?.meshes ?? [],
-    cachedFlatGeometry: getOpfsAnalysisBacking(baseStore)?.flatEvidence,
+    cachedFlatGeometry: baseStored,
     gpuFlatGeometry: baseGpuEvidence,
     instancedGeometryHashes: baseGeometry?.instancedGeometryHashes,
     instancedGeometryAabbs: baseGeometry?.instancedGeometryAabbs,
@@ -84,7 +86,7 @@ export async function prepareComparison(input: ComparisonPreparation): Promise<B
     modelId: headId,
     store: headEffective,
     meshes: headGeometry?.meshes ?? [],
-    cachedFlatGeometry: getOpfsAnalysisBacking(headStore)?.flatEvidence,
+    cachedFlatGeometry: headStored,
     gpuFlatGeometry: headGpuEvidence,
     instancedGeometryHashes: headGeometry?.instancedGeometryHashes,
     instancedGeometryAabbs: headGeometry?.instancedGeometryAabbs,

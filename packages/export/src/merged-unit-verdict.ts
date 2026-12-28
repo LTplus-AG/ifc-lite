@@ -8,6 +8,7 @@
  * `rust/export/tests/fixtures/merged_unit_verdict_vectors.json`.
  */
 
+import { warningDetail, withMoreSentences, type ExportWarningDetail } from './export-warning-details.js';
 import { unitScalesEqual } from './merged-context.js';
 import type { DeclaredUnit, DeclaredUnits } from './merged-declared-units.js';
 import type { ModelMode } from './merged-exporter-types.js';
@@ -105,27 +106,19 @@ export class UnitWarnings {
     for (const unitType of mode.dropped ?? []) this.dropped.add(unitType);
   }
 
-  warnings(): string[] {
-    const warnings: string[] = [];
-    if (this.federatedCount > 0) warnings.push(this.federatedWarning());
-    if (this.droppedCount > 0) {
-      warnings.push(`${this.droppedCount} model(s) were merged into the first model's project although these units differ: ` +
-        `${[...this.dropped].sort().join(', ')}. The merge does not convert them, so the values are now read in the first model's units.`);
+  /** One entry for each warning, in the order of `stats.warnings` (#14777). */
+  details(): ExportWarningDetail[] {
+    const details: ExportWarningDetail[] = [];
+    if (this.federatedCount > 0) {
+      const units = COMPARED_UNITS.filter(unit => this.federated.has(unit)).join(', ');
+      details.push(withMoreSentences(warningDetail('mergeFederated', { count: this.federatedCount, units }), [
+        warningDetail('mergeSeveralProjects', { projects: this.federatedProjects + 1 }),
+        warningDetail(this.federated.has('plane angle') ? 'mergeFederatedAngle' : 'mergeFederatedNormalize'),
+      ]));
     }
-    return warnings;
-  }
-
-  private federatedWarning(): string {
-    const units = COMPARED_UNITS.filter(unit => this.federated.has(unit)).join(', ');
-    const advice = this.federated.has('plane angle')
-      ? `unitReconciliation:'normalize' does not convert angles, so it keeps a model with another plane angle unit ` +
-        `apart too. Export that model again in the first model's angle unit to merge it into one project.`
-      : `Pass unitReconciliation:'normalize' to rescale them into one ` +
-        `single-unit project when dimensional unit scales can be resolved, or 'assume-shared' when units are already normalised.`;
-    return `${this.federatedCount} model(s) had ${units} units differing from the first model and were ` +
-      `federated as separate IfcProject roots, each with its own units. The output ` +
-      `therefore contains ${this.federatedProjects + 1} IfcProject instances, which intentionally relaxes ` +
-      `the IfcSingleProjectInstance rule (SIZEOF(IfcProject) <= 1). Some viewers ` +
-      `only show the first project, or read every project in its units. ${advice}`;
+    if (this.droppedCount > 0) {
+      details.push(warningDetail('mergeUnitsNotConverted', { count: this.droppedCount, units: [...this.dropped].sort().join(', ') }));
+    }
+    return details;
   }
 }

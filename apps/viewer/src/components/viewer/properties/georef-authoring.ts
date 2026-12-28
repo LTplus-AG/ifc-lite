@@ -100,7 +100,8 @@ export function defaultMapConversionFields(liveConversion?: MapConversion) {
     { field: 'orthogonalHeight', value: liveConversion?.orthogonalHeight ?? 0, oldValue: liveConversion?.orthogonalHeight },
     { field: 'xAxisAbscissa', value: liveConversion?.xAxisAbscissa ?? 1, oldValue: liveConversion?.xAxisAbscissa },
     { field: 'xAxisOrdinate', value: liveConversion?.xAxisOrdinate ?? 0, oldValue: liveConversion?.xAxisOrdinate },
-    { field: 'scale', value: liveConversion?.scale ?? 1, oldValue: liveConversion?.scale },
+    // The store computes Scale from the project and map units when creating a conversion (#14602).
+    ...(liveConversion?.scale === undefined ? [] : [{ field: 'scale', value: liveConversion.scale, oldValue: liveConversion.scale }]),
   ];
 }
 
@@ -112,16 +113,25 @@ export function preloadGeorefMutationRuntime(): void {
   });
 }
 
+export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+  return beginEdit(modelId, t, 'georef');
+}
+
+/** Site attributes are independent of the model's projected CRS and map conversion. */
+export function beginSiteEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+  return beginEdit(modelId, t, 'site');
+}
+
 // Placement still requires Model. Only enter on an explicit write, and keep
 // the panel the user was working in visible when Model opens its inspector.
-export function beginGeorefEdit(modelId: string, t: ReturnType<typeof useTranslation>['t']) {
+function beginEdit(modelId: string, t: ReturnType<typeof useTranslation>['t'], target: 'georef' | 'site') {
   const state = useViewerStore.getState();
   const permission = dataMutationPermission(state, modelId);
   if (!permission.allowed) {
     toast.error(t(mutationDenialKey(permission.reason)));
     return false;
   }
-  const refused = georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore);
+  const refused = target === 'georef' ? georefEditRefusal(getModelForRef(state, modelId)?.ifcDataStore) : null;
   if (refused) {
     toast.error(shownRefusal(refused, t));
     return false;

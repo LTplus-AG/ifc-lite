@@ -17,6 +17,7 @@ import {
   __resetListParseWarningLatch,
 } from './property-table-value.js';
 
+import { largeIntegerDigits } from './large-integer.js';
 import { literalUnitId } from './literal-unit.js';
 
 export { comparePropertyValues, __resetListParseWarningLatch };
@@ -129,9 +130,24 @@ export class PropertyTableBuilder {
         case PropertyValueType.Enum:
           valueString[i] = this.strings.intern(row.value as string);
           break;
-        case PropertyValueType.Real:
+        case PropertyValueType.Real: {
+          // A bounded display can be just digits. Store its text with NaN
+          // to distinguish it from a scalar with the same digits, even in
+          // the fixed-width cache format, which has no structure column.
+          if (row.structure === 'bounded' && typeof row.value === 'string') {
+            valueString[i] = this.strings.intern(row.value);
+            valueReal[i] = NaN;
+            break;
+          }
+          // IfcNumericMeasure can carry exact integer digits. Keep the double
+          // as well for consumers that read the numeric column directly.
+          const digits = typeof row.value === 'string' && row.dataType?.toUpperCase() === 'IFCNUMERICMEASURE'
+            ? largeIntegerDigits(row.value)
+            : null;
+          if (digits !== null) valueString[i] = this.strings.intern(digits);
           valueReal[i] = row.value as number;
           break;
+        }
         case PropertyValueType.Integer:
           writeIntegerColumns({ valueInt, valueReal, valueString }, i, row.value, this.strings);
           break;
@@ -248,6 +264,7 @@ export function propertyTableFromColumns(columns: PropertyTableColumns, strings:
         (idx) => getPropertyValue(table, idx, strings),
         dataType,
         unitId,
+        valueReal,
       );
     },
 
@@ -311,6 +328,8 @@ interface PropertyRow {
   propName: string;
   propType: PropertyValueType;
   value: PropertyValue;
+  /** Pass the source structure so a bounded Real stays display text. */
+  structure?: Property['structure'];
   unitId?: number;
   unitSymbol?: string;
   dataType?: string;

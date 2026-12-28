@@ -28,6 +28,9 @@ interface Property {
   /** Candidate value array for multi-valued properties (enumerated / bounded /
    *  list / table), for IDS any-match checks. v5 payload; absent otherwise. */
   values?: string[];
+  unit_scale?: number;
+  unit_status?: string;
+  unit_symbol?: string;
 }
 
 interface PropertySet {
@@ -40,6 +43,9 @@ export interface Quantity {
   quantity_name: string;
   quantity_value: number;
   quantity_type: string;
+  unit_scale?: number;
+  unit_status?: string;
+  unit_symbol?: string;
 }
 
 export interface QuantitySet {
@@ -254,6 +260,9 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   // Additive v5 column: JSON-encoded candidate arrays, sparse (issue #1766).
   const valuesJsonArr = propertiesArrow.getChild('values_json')?.toArray() as (string | null)[] | undefined;
   const dataTypeMixedCol = propertiesArrow.getChild('data_type_mixed'); // v7 (#5224)
+  const propUnitScale = propertiesArrow.getChild('unit_scale');
+  const propUnitStatus = propertiesArrow.getChild('unit_status')?.toArray() as (string | null)[] | undefined;
+  const propUnitSymbol = propertiesArrow.getChild('unit_symbol')?.toArray() as (string | null)[] | undefined;
 
   const propertySets = new Map<number, PropertySet>();
   for (let i = 0; i < psetIds.length; i++) {
@@ -273,6 +282,9 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
       data_type: dataTypesArr?.[i] ?? undefined,
       values: parseValuesJson(valuesJsonArr?.[i]),
       ...(dataTypeMixedCol?.get(i) === true ? { data_type_mixed: true as const } : {}),
+      ...(propUnitScale?.get(i) != null ? { unit_scale: Number(propUnitScale.get(i)) } : {}),
+      ...(propUnitStatus?.[i] ? { unit_status: propUnitStatus[i] as string } : {}),
+      ...(propUnitSymbol?.[i] ? { unit_symbol: propUnitSymbol[i] as string } : {}),
     });
   }
 
@@ -286,6 +298,9 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   const quantityNamesArr = quantitiesArrow.getChild('quantity_name')?.toArray() as string[];
   const quantityValuesArr = quantitiesArrow.getChild('quantity_value')?.toArray() as Float64Array;
   const quantityTypesArr = quantitiesArrow.getChild('quantity_type')?.toArray() as string[];
+  const qtyUnitScale = quantitiesArrow.getChild('unit_scale');
+  const qtyUnitStatus = quantitiesArrow.getChild('unit_status')?.toArray() as (string | null)[] | undefined;
+  const qtyUnitSymbol = quantitiesArrow.getChild('unit_symbol')?.toArray() as (string | null)[] | undefined;
 
   const quantitySets = new Map<number, QuantitySet>();
   for (let i = 0; i < qsetIds.length; i++) {
@@ -303,6 +318,9 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
       quantity_name: quantityNamesArr[i] ?? '',
       quantity_value: quantityValuesArr[i] ?? 0,
       quantity_type: quantityTypesArr[i] ?? '',
+      ...(qtyUnitScale?.get(i) != null ? { unit_scale: Number(qtyUnitScale.get(i)) } : {}),
+      ...(qtyUnitStatus?.[i] ? { unit_status: qtyUnitStatus[i] as string } : {}),
+      ...(qtyUnitSymbol?.[i] ? { unit_symbol: qtyUnitSymbol[i] as string } : {}),
     });
   }
 

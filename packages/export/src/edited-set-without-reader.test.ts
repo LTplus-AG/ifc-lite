@@ -993,7 +993,10 @@ describe('an edited property set of a view without a property reader (#14977)', 
         const visible = blind.getForEntity(WALL).filter(set => !set.predefined);
         const r = rand();
         const runBoth = (fn: (v: MutablePropertyView) => boolean | void) => {
-          try { if (fn(blind) === false) return; } catch { return; }
+          try { if (fn(blind) === false) return; } catch (err) {
+            expect(String(err)).toMatch(/[Aa]mbiguous|already exists|not found|Cannot rename |No source set |Duplicate property names/);
+            return;
+          }
           // A rejected rename is atomic. Keep replaying later edits and compare every successful export.
           try { fn(ref); } catch (err) {
             expect(String(err)).toMatch(/Ambiguous property set|Property (?:set )?"[^"]+" (?:already exists|not found)/);

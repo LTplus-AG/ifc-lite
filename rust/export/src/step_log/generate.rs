@@ -55,8 +55,8 @@ fn set_record(id: u32, guid: &str, owner: &str, class: &str, name: &str, text: &
 /// The generated property-set lines, and the ids of the sets written for a
 /// type object's own names.
 type PsetLines = (Vec<Line>, Vec<(String, u32)>);
-/// Generated quantity-set lines, and `(anchor_rel_id, line_offset)` pairs for in-place relation ordering.
-type QsetLines = (Vec<Line>, Vec<(u32, usize)>);
+/// Generated quantity-set lines and the source positions of their relationships.
+type QsetLines = (Vec<Line>, Vec<((u32, bool), usize)>);
 
 /// `HAS_PROPERTY_SETS_SLOT`.
 const HAS_PROPERTY_SETS_SLOT: usize = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
@@ -269,7 +269,7 @@ fn qset_lines(
             lines.push((id, format!("#{id}={entity}({},$,$,{value}{formula});", quoted(&q.name))));
             append_reference(&mut refs, id);
         }
-        if refs.is_empty() {
+        if refs.is_empty() && !qset.preserve_empty_source {
             continue;
         }
         let set_id = pass.allocate()?;
@@ -278,7 +278,7 @@ fn qset_lines(
         lines.push(set_record(set_id, &guid, &owner, "IFCELEMENTQUANTITY", &qset.name, qset.text.as_deref().unwrap_or("$,$"), &refs));
         let rel_id = pass.allocate()?;
         let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
-        if let Some(anchor) = qset.anchor_rel.filter(|&a| pass.src.has(a)) { anchors.push((anchor, lines.len())); }
+        if let Some(anchor) = qset.anchor_rel.filter(|&(id, _)| pass.src.has(id)) { anchors.push((anchor, lines.len())); }
         lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
     }
     Ok((lines, anchors))

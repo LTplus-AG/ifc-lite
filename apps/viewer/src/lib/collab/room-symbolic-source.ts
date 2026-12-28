@@ -30,6 +30,8 @@ export interface RoomSymbolicSource {
   quantityNotes?: QuantityNotes;
   /** Canonical CRDT root attributes, excluding IFCX display projections. */
   structuredAttributes: ReadonlyMap<number, Readonly<Record<string, unknown>>>;
+  /** True when the room slot was seeded by a version that populated `IfcTypeObject.HasPropertySets` (#15360). */
+  typeOwnPsetsSeeded?: boolean;
   /** Original IFCZIP resources needed by relative IfcImageTexture URLs. */
   resources?: { modelPath?: string; resources: ReadonlyMap<string, Uint8Array> };
   /**
@@ -85,7 +87,13 @@ export function placeRoomSymbolic(flat: FlatSymbolic, source: RoomSymbolicSource
     b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
     bounds.set(owner, b);
   };
-  for (let i = 0; i < flat.polyOwner.length; i++) for (let p = flat.polyStart[i]; p < flat.polyStart[i + 1]; p += 2) include(flat.polyOwner[i], flat.polyPoints[p], flat.polyPoints[p + 1]);
+  // Both passes index interleaved XY floats. Only polyStart counts points.
+  const polyFloatStarts = flat.polyStart.map(start => start * 2);
+  for (let i = 0; i < flat.polyOwner.length; i++) {
+    for (let p = polyFloatStarts[i]; p < polyFloatStarts[i + 1]; p += 2) {
+      include(flat.polyOwner[i], flat.polyPoints[p], flat.polyPoints[p + 1]);
+    }
+  }
   for (let i = 0; i < flat.fillOwner.length; i++) for (let p = flat.fillPointStart[i]; p < flat.fillPointStart[i + 1]; p += 2) include(flat.fillOwner[i], flat.fillPoints[p], flat.fillPoints[p + 1]);
   for (let i = 0; i < flat.circleOwner.length; i++) {
     const r = flat.circleRadius[i]; include(flat.circleOwner[i], flat.circleCenterX[i] - r, flat.circleCenterY[i] - r); include(flat.circleOwner[i], flat.circleCenterX[i] + r, flat.circleCenterY[i] + r);
@@ -132,7 +140,7 @@ export function placeRoomSymbolic(flat: FlatSymbolic, source: RoomSymbolicSource
     const d = delta(flat.textOwner[i]); if (d) { const c = Math.cos(d.angle), s = Math.sin(d.angle), x = textDirX[i], y = textDirY[i]; textDirX[i] = x * c + y * s; textDirY[i] = -x * s + y * c; }
   }
   return remapRoomSymbolicOwners({ ...flat,
-    polyPoints: points(flat.polyPoints, flat.polyStart, flat.polyOwner), polyWorldY: world(flat.polyWorldY, flat.polyOwner),
+    polyPoints: points(flat.polyPoints, polyFloatStarts, flat.polyOwner), polyWorldY: world(flat.polyWorldY, flat.polyOwner),
     fillPoints: points(flat.fillPoints, flat.fillPointStart, flat.fillOwner), fillWorldY: world(flat.fillWorldY, flat.fillOwner),
     circleCenterX: circleX, circleCenterY: circleY, circleStartAngle: circleStart, circleEndAngle: circleEnd, circleWorldY: world(flat.circleWorldY, flat.circleOwner),
     textX, textY, textDirX, textDirY, textWorldY: world(flat.textWorldY, flat.textOwner),

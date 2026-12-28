@@ -178,6 +178,29 @@ describe('a view without a property base', () => {
     expect(blind.getMutations().at(-1)?.undone).toBeUndefined();
   });
 
+  it('records the reset of a member that a set creation supplied, and keeps it deleted for a later reader (#15349 x #14977)', () => {
+    const view = new MutablePropertyView(null, 'm');
+    view.createPropertySet(1, 'Pset_X', [{ name: 'B', value: 'mine' }, { name: 'C', value: 'c' }]);
+    view.removePropertyMutation(1, 'Pset_X', 'B');
+    expect(view.getMutations().map(row => row.type)).toEqual(['CREATE_PROPERTY_SET', 'DELETE_PROPERTY']);
+    expect(view.getPropertyMutation(1, 'Pset_X', 'B')?.operation).toBe('DELETE');
+    const imported = new MutablePropertyView(null, 'm');
+    imported.importMutations(view.exportMutations());
+    for (const session of [view, imported]) {
+      expect(names(session)).toEqual(['A=a', 'C=c']);
+      session.setOnDemandExtractor(FILE_SETS);
+      expect(session.getPropertyValue(1, 'Pset_X', 'B')).toBeNull();
+    }
+  });
+
+  it('records no deletion when it undoes a creation that its journal does not have (#15349 x #14977)', () => {
+    const view = new MutablePropertyView(null, 'm'), other = new MutablePropertyView(null, 'm');
+    view.createPropertySet(1, 'Pset_New', [{ name: 'A', value: 'a' }, { name: 'B', value: 'b' }]);
+    replayPropertyMutation(view, other.setProperty(1, 'Pset_New', 'A', 'a'), 'undo', true);
+    expect(view.getMutations().map(row => row.type)).toEqual(['CREATE_PROPERTY_SET']);
+    expect(view.getForEntity(1)[0].properties.map(p => p.name)).toEqual(['B']);
+  });
+
   it('does not emit duplicate deletion rows when a subclass overrides getBasePropertiesForEntity without a reader (#14977)', () => {
     class HostOverrideView extends MutablePropertyView {
       override getBasePropertiesForEntity(): ReturnType<typeof FILE_SETS> { return FILE_SETS(); }

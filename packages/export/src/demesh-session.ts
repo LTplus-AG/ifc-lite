@@ -139,6 +139,24 @@ export class DemeshSession {
   }
 
   /**
+   * Snapshot the current replacements for `applySimplifiedGeometry`, in IFC
+   * object coordinates and file units. Copies the buffers without running
+   * simplification. Later calls to simplify, reset or destroy leave it intact.
+   */
+  getSimplifiedGeometry(): ReadonlyArray<Readonly<SimplifiedElementGeometry>> {
+    return this.geometryForExport(true);
+  }
+
+  private geometryForExport(copyBuffers: boolean): SimplifiedElementGeometry[] {
+    return Array.from(this.applied.values(), (el) => ({
+      expressId: el.expressId,
+      positions: copyBuffers ? el.localPositions.slice() : el.localPositions,
+      indices: copyBuffers ? el.localIndices.slice() : el.localIndices,
+      color: copyBuffers ? el.render.color.slice() : el.render.color,
+    }));
+  }
+
+  /**
    * Simplify `expressIds` at `level`, or — when `level` is omitted — one
    * level past each element's current one (the button behavior: press,
    * press again, ...; capped at 5).
@@ -249,13 +267,8 @@ export class DemeshSession {
     // that turns out to need one.
     const view = new MutablePropertyView(null, 'default');
     const editor = new StoreEditor(store, view);
-    const elements: SimplifiedElementGeometry[] = [...this.applied.values()].map((el) => ({
-      expressId: el.expressId,
-      positions: el.localPositions,
-      indices: el.localIndices,
-      color: el.render.color,
-    }));
-    const report = applySimplifiedGeometry(store, editor, elements);
+    // The synchronous writer can borrow the session buffers.
+    const report = applySimplifiedGeometry(store, editor, this.geometryForExport(false));
 
     const schema = ((store.schemaVersion ?? 'IFC4').toUpperCase() === 'IFC2X3' ? 'IFC4' : (store.schemaVersion ?? 'IFC4')) as
       | 'IFC4'

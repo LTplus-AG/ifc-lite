@@ -20,6 +20,8 @@
  */
 
 import { AnchorEntityReader } from '../../../../../../../packages/create/src/in-store/resolve-anchor.js';
+import { inLayeredProfile } from '../../../../../../../packages/create/src/in-store/wall-profile.js';
+import { wallSectionAcross, type PlanRing, type WallSection } from '../../../../../../../packages/create/src/in-store/wall-section.js';
 import { slabExtrusionFrame } from '@/lib/slab-edit-frame';
 import { readAttributes, resolvePlacementChain } from '@/lib/placement-core';
 import { resolveSlabEditChain } from '@/lib/slab-edit';
@@ -33,7 +35,7 @@ import { storeyWallAxes } from '@/lib/snap/sources/semantic-walls';
 import type { WallAxis } from '@/lib/snap/sources/semantic';
 import type { ViewerState } from '@/store';
 import type { CommandContext, Vec3 } from '../types.js';
-import { inConvexOutline, wallOutline } from './hosted-wall-outline.js';
+import { inConvexOutline, inRing, wallOutline } from './hosted-wall-outline.js';
 
 /** A wall for any hosted fill, or a horizontal slab for a bare opening; metres. */
 export interface HostHit {
@@ -51,6 +53,13 @@ export interface HostHit {
   readonly x: readonly [number, number];
   readonly y: readonly [number, number];
   readonly z: readonly [number, number];
+  /** The wall's plan outlines in its own frame, metres; missing when only its extent is known. */
+  readonly outlines?: readonly PlanRing[];
+}
+
+/** The wall across the stretch `[from, to]` of its length, metres, or why it has no single section there (#15251). */
+export function sectionOf(host: HostHit, from: number, to: number): WallSection {
+  return (host.outlines && wallSectionAcross(host.outlines, from, to, 1)) ?? host.y;
 }
 
 /** How far off a wall's axis a cursor may be and still pick it, beyond half its thickness. */
@@ -179,7 +188,8 @@ function readHostUncached(s: ViewerState, modelId: string, expressId: number): H
 
     footprint = chain.footprint.map(p => [p[0] - chain.placementOrigin[0], p[1] - chain.placementOrigin[1]]);
   }
-  return { expressId, hostKind: anchor.hostKind, footprint, unitScale: k, origin: frame.origin, axisX: frame.axisX, x: span(0), y: span(1), z: span(2) };
+  const outlines = anchor.hostOutlines?.map((ring): PlanRing => ring.map(([x, y]) => [x * k, y * k]));
+  return { expressId, hostKind: anchor.hostKind, footprint, outlines, unitScale: k, origin: frame.origin, axisX: frame.axisX, x: span(0), y: span(1), z: span(2) };
 }
 
 /** A storey-local point in the host's own frame: [along, across]. */
@@ -208,11 +218,16 @@ function over(host: HostHit, p: Vec2, reach: number): boolean {
   return u >= host.x[0] - reach && u <= host.x[1] + reach && v >= host.y[0] - reach && v <= host.y[1] + reach;
 }
 
-/** Whether `p` is surely in the wall's body in plan, up to rounding; never for a wall without a convex outline. */
+/** Whether `p` is surely in the wall's body in plan, up to rounding; never for a wall that has neither a convex outline nor known ones. */
 function inBody(s: ViewerState, modelId: string, host: HostHit, p: Vec2): boolean {
   if (!over(host, p, FACE_EPS)) return false;
+  const local = toHostLocal(host, p);
+  // A convex hull can bridge a gap even when every vertex lies on its boundary.
+  if (host.outlines?.length) {
+    return host.outlines.some((ring) => inRing(ring, local, FACE_EPS)) || inLayeredProfile(host.outlines, local, 1);
+  }
   const outline = outlineOf(s, modelId, host);
-  return outline !== null && inConvexOutline(outline, toHostLocal(host, p), FACE_EPS);
+  return outline !== null && inConvexOutline(outline, local, FACE_EPS);
 }
 
 function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'>, state: ViewerState, s: SnapResult): HostHit[] {
@@ -242,7 +257,7 @@ function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'
  * The host under the pointer on the session storey, first match wins:
  *   1. with `slabs`, a slab the point snapped to (#9296);
  *   2. the wall (or slab, with `slabs`) the 3D ray hit;
- *   3. the wall whose (convex) body the unsnapped cursor is inside, also when the ray hit
+ *   3. the wall whose body the unsnapped cursor is inside, also when the ray hit
  *      something in it that is no host, like a window; where bodies overlap at a
  *      corner, the snapped one, else the nearest axis;
  *   4. the wall the point snapped to;

@@ -184,6 +184,9 @@ export async function loadUnboundedIfc(args: StreamingLoad): Promise<'handled' |
           meshes: [], coordinateInfo, totalVertices: 0, totalTriangles: activeRenderer.getExternalTileLayer()?.getTriangleCount() ?? 0,
         };
         stores.add(dataStore);
+        // A stale index may already have framed one of its tiles before
+        // verification. The replacement gets its own first placement (#14994).
+        placedByTile = false;
         streamedStore = dataStore;
         // A stale saved index is rebuilt from the changed file: what the old one said no longer holds.
         for (const { id, key } of getToasts()) if (key?.startsWith(mixedUnitsNotice)) dismiss(id);

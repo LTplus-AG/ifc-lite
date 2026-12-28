@@ -42,6 +42,10 @@ export interface OverlaySnapshotV1 {
   /** First unallocated EXPRESS ID (the public allocator cursor). */
   nextExpressId: number;
   state: {
+    /** Attribute rows are the live overlay, including independent edits that can overlap after a retype. */
+    attributeRows?: 'effective';
+    /** Older V1 writers could lose a renamed member's row or its copied SI metadata. */
+    propertyRows?: 'aligned';
     properties: PropertySnapshotRow[];
     quantities: QuantitySnapshotRow[];
     attributes: Array<[number, string, AttributeMutation]>;

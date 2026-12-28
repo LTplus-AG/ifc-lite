@@ -319,22 +319,25 @@ END-ISO-10303-21;
   });
 
   it('infers the SI prefixes between milli and kilo, and keeps them apart', () => {
-    // CENTI, DECI and KILO were the three branches no assertion reached: each
-    // could return any other branch's factor with the suite still green. They
-    // are one `includes` apart from each other and from MILLIMETRE, so a
-    // mis-ordered or mistyped prefix lands on a neighbour rather than failing.
     assert.strictEqual(inferMapUnitScale('CENTIMETRE'), 0.01);
     assert.strictEqual(inferMapUnitScale('DECIMETRE'), 0.1);
     assert.strictEqual(inferMapUnitScale('KILOMETRE'), 1000);
-    // Every prefixed name also contains METRE, so the bare-METRE branch must
-    // stay LAST; if it moved up, all four of these would collapse to 1.
+    // Every prefixed name also contains METRE: a substring match would collapse all of them to 1.
     assert.notStrictEqual(inferMapUnitScale('KILOMETRE'), 1);
   });
 
+  it('matches a map unit name whole, and leaves one the STEP export cannot write unresolved (#14602)', () => {
+    assert.strictEqual(inferMapUnitScale('DECAMETRE'), 10);
+    assert.strictEqual(inferMapUnitScale('HECTOMETRE'), 100);
+    assert.strictEqual(inferMapUnitScale('MICROMETRE'), 1e-6);
+    for (const name of ['SQUARE METRE', 'BANANAMETRE', 'FOOTPRINT', 'YARD', 'INCH', 'MILE']) {
+      assert.strictEqual(inferMapUnitScale(name), undefined, name);
+      assert.strictEqual(inferMapUnitScale(name, 0.001), 0.001, name);
+    }
+  });
+
   it('keeps the US survey foot distinct from the international foot', () => {
-    // The survey-foot branch is tested before FOOT because 'US SURVEY FOOT'
-    // matches both; reversing the two makes it 0.3048 and moves a state-plane
-    // site by ~2 ppm, which is metres over a survey grid.
+    // Reading 'US SURVEY FOOT' as FOOT moves a state-plane site by ~2 ppm, which is metres over a survey grid.
     assert.strictEqual(inferMapUnitScale('US SURVEY FOOT'), 1200 / 3937);
     assert.strictEqual(inferMapUnitScale('FTUS'), 1200 / 3937);
     assert.notStrictEqual(inferMapUnitScale('US SURVEY FOOT'), inferMapUnitScale('FOOT'));

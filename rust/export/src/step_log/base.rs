@@ -129,6 +129,17 @@ mod live;
 pub(crate) use live::PredefinedSet;
 
 impl<'s, 'a> BaseSets<'s, 'a> {
+    /// The working class and source schema used to match a named edit to an argument slot.
+    pub(crate) fn attribute_class(&self, overlay: &Overlay, id: u32) -> Option<(String, &'static str)> {
+        let kind = overlay.retypes.get(&id).map(|(name, _)| name.as_str())
+            .or_else(|| overlay.created(id).map(|row| row.entity_type.as_str()));
+        let upper = match kind {
+            Some(name) => name.to_ascii_uppercase(),
+            None => self.src.type_of(id)?,
+        };
+        Some((upper, self.schema))
+    }
+
     pub(crate) fn new(src: &'s Source<'a>, schema: &'static str, wanted: &HashSet<u32>) -> Self {
         let qset_ids: HashSet<u32> = src.of_type("IFCELEMENTQUANTITY").iter().copied().collect();
         let mut rels_of: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -136,7 +147,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         for &rel in src.of_type("IFCRELDEFINESBYPROPERTIES") {
             let Some((_, attrs)) = src.entity(rel) else { continue };
             let related = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index()));
-            let defs = refs(attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()));
+            let defs = definition_refs(attrs.get(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()));
             for &obj in related.iter().filter(|obj| wanted.contains(obj)) {
                 let rels = rels_of.entry(obj).or_default();
                 if !rels.contains(&rel) {
@@ -191,6 +202,20 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         let sets: Vec<QSet> = ids.iter().filter_map(|&q| self.read_qset(q)).collect();
         self.cache_q.insert(id, sets.clone());
         sets
+    }
+
+    /// Replay looks up the original owners. For export, a relationship edit
+    /// can give a different owner the same source quantities (#14625).
+    pub(super) fn attached_qsets(&mut self, id: u32, rels: &[(u32, u32)]) -> Vec<QSet> {
+        let mut seen = HashSet::new();
+        let ids: Vec<_> = rels.iter()
+            .map(|&(_, set)| set)
+            .filter(|&set| seen.insert(set) && self.src.type_of(set).as_deref() == Some("IFCELEMENTQUANTITY"))
+            .collect();
+        if self.qsets_of.get(&id) == Some(&ids) {
+            return self.qsets(id);
+        }
+        ids.into_iter().filter_map(|set| self.read_qset(set)).collect()
     }
 
     /// Complex values are budgeted by position in the source set. A live
@@ -329,6 +354,15 @@ pub(crate) fn refs(v: Option<&JsVal>) -> Vec<u32> {
             })
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// The sets a `RelatingPropertyDefinition` names: [`refs`], also inside the
+/// typed `IFCPROPERTYSETDEFINITIONSET((#a,#b))` (#14625).
+pub(crate) fn definition_refs(v: Option<&JsVal>) -> Vec<u32> {
+    match v.and_then(JsVal::as_arr) {
+        Some([JsVal::Str(name), sets]) if name.eq_ignore_ascii_case(crate::step_reference_list::DEFINITION_SET) => refs(Some(sets)),
+        _ => refs(v),
     }
 }
 

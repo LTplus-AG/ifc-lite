@@ -7,6 +7,8 @@ import { attached, isReadOnly, type DetachedSets } from './detached-sets.js';
 import { PropertyValueType, type Property, type PropertySet } from '@ifc-lite/data';
 import { editableMember } from './base-property-sets.js';
 import { deletedPropertyBefore, propertyHistoryBefore, rowsOfEdit, unitKept, withFileUnit } from './property-history-before.js';
+import { collapseDuplicateMember, emptiedBlind, removeCreatedProperty } from './created-set-members.js';
+import { findNamedMember, upsertNamedMember } from './overlay-member-index.js';
 import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
@@ -29,7 +31,7 @@ export interface PropertyOverlayContext {
   getBasePropertiesForEntity: (entityId: number, asked?: (setName: string) => boolean) => PropertySet[];
   hasPropertyBase: () => boolean;
   markBlindEntity?: (entityId: number) => void;
-  refuseParameterValues: (entityId: number, name: string, action: string) => void; refusePredefinedSet: (entityId: number, psetName: string, action: string, propName?: string, preferOrdinary?: boolean) => void;
+  refuseParameterValues: (entityId: number, name: string, action: string) => void; refusePredefinedSet: (entityId: number, psetName: string, action: string, propName?: string, preferOrdinary?: boolean, preloadedBaseSets?: PropertySet[]) => void;
   setPropertyMutation: (entityId: number, key: string, mutation: PropertyMutation, target: readonly [string, string]) => void;
   deletePropertyMutation: (entityId: number, key: string) => void;
   captureSetOverlay: (kind: 'property', entityId: number, setName: string) => SetOverlaySnapshot;
@@ -97,15 +99,14 @@ export function readPropertiesForEntity(
   const newPsetsForEntity = ctx.newPsets.get(entityId);
   if (newPsetsForEntity) {
     for (const [psetName, pset] of newPsetsForEntity) {
-      if (!seenPsets.has(psetName) && !emptiedBlind(ctx, pset)) result.push(pset);
+      if (!seenPsets.has(psetName) && !emptiedBlind(ctx, pset) && (!asked || asked(psetName))) {
+        result.push({ ...pset, properties: pset.properties.map(p => ({ ...p, ...(p.values ? { values: [...p.values] } : {}) })) });
+      }
     }
   }
 
   return asked ? result.filter(set => asked(set.name)) : result;
 }
-
-/** A set that was renamed without a property reader may have more in the file. It is kept, unseen, so that an export can tell (#14977). */
-const emptiedBlind = (ctx: PropertyOverlayContext, set: OverlayPropertySet) => set.renamedFrom !== undefined && !set.properties.length && (set.blindRename === true || !ctx.hasPropertyBase());
 
 function setHiddenIds(ctx: PropertyOverlayContext, entityId: number, setName: string, excludeProp?: string) {
   return hiddenIdsForSet(entityId, setName, ctx.propertyKeysByEntity, ctx.propertyMutations, excludeProp);
@@ -117,23 +118,25 @@ export function readPropertyMutation(mutations: PropertyOverlayContext['property
 
 /** Undefined means absent. A present property can have an explicit null value. */
 export function readPropertyValue(
-  ctx: PropertyOverlayContext,
-  entityId: number,
-  psetName: string,
-  propName: string,
+  ctx: PropertyOverlayContext, entityId: number, psetName: string, propName: string,
   ignoreClaimProp?: string,
+  preloadedBaseSets?: PropertySet[],
 ): PropertyValue | undefined {
   const mutation = readPropertyMutation(ctx.propertyMutations, entityId, psetName, propName);
-  const row = mutation?.operation === 'SET' ? mutation : unwrittenMember(ctx, entityId, psetName, propName, mutation, ignoreClaimProp);
+  const row = mutation?.operation === 'SET' ? mutation : unwrittenMember(ctx, entityId, psetName, propName, mutation, ignoreClaimProp, preloadedBaseSets);
   return row ? (row.value ?? null) : undefined;
 }
 
 /** The member that shows without an edit of its own: of a set added in this session, or of the file. */
-function unwrittenMember(ctx: PropertyOverlayContext, entityId: number, psetName: string, propName: string, mutation?: PropertyMutation, ignoreClaimProp?: string) {
-  const authored = mutation ? undefined : ctx.newPsets.get(entityId)?.get(psetName)?.properties.find(p => p.name === propName);
+function unwrittenMember(
+  ctx: PropertyOverlayContext, entityId: number, psetName: string, propName: string,
+  mutation?: PropertyMutation, ignoreClaimProp?: string, preloadedBaseSets?: PropertySet[],
+) {
+  const authored = mutation ? undefined : findNamedMember(ctx.newPsets.get(entityId)?.get(psetName)?.properties, propName);
   if (authored) return { ...authored, authored: true };
   const deleted = ctx.deletedPsets.has(`${entityId}:${psetName}`);
-  const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(pset => pset.name === psetName && (!deleted || isReadOnly('property', pset)));
+  const allBase = preloadedBaseSets ?? ctx.getBasePropertiesForEntity(entityId, name => name === psetName);
+  const baseSets = allBase.filter(pset => pset.name === psetName && (!deleted || isReadOnly('property', pset)));
   if (!baseSets.some(pset => pset.properties.some(p => p.name === propName))) return undefined;
   return deleted ? editableMember(baseSets, propName) : survivingBaseMember(baseSets, propName, mutation, setHiddenIds(ctx, entityId, psetName, ignoreClaimProp));
 }
@@ -146,10 +149,7 @@ function ensureEntityPsets(ctx: PropertyOverlayContext, entityId: number): Map<s
 
 /** Set or create a single property value. A `null` unit drops one set in this session, so that the file's own shows again. */
 export function writePropertyOverlay(
-  ctx: PropertyOverlayContext,
-  entityId: number,
-  psetName: string,
-  propName: string,
+  ctx: PropertyOverlayContext, entityId: number, psetName: string, propName: string,
   value: PropertyValue,
   valueType: PropertyValueType,
   givenUnit: string | null | undefined,
@@ -157,28 +157,33 @@ export function writePropertyOverlay(
   dataType: string | undefined,
   renamedFrom?: PropertyMutation['renamedFrom'], renameDestination = false, blindRename = false, blindFrom?: readonly [string, string], blindDetached?: readonly string[],
 ): Mutation {
-  ctx.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
+  const basePsets = ctx.getBasePropertiesForEntity(entityId, name => name === psetName);
+  ctx.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory, basePsets);
   if (!ctx.hasPropertyBase()) ctx.markBlindEntity?.(entityId);
   const key = overlayRowKey(entityId, psetName, propName);
   const prior = readPropertyMutation(ctx.propertyMutations, entityId, psetName, propName);
-  const old = prior?.operation === 'SET' ? prior : unwrittenMember(ctx, entityId, psetName, propName, prior), unit = givenUnit === undefined && !renamedFrom ? unitKept(prior) : givenUnit ?? undefined;
+  const old = prior?.operation === 'SET' ? prior : unwrittenMember(ctx, entityId, psetName, propName, prior, undefined, basePsets);
+  const unit = givenUnit === undefined && !renamedFrom ? unitKept(prior) : givenUnit ?? undefined;
 
-  const basePsets = ctx.getBasePropertiesForEntity(entityId);
   const setMasked = ctx.deletedPsets.has(`${entityId}:${psetName}`);
   const psetExistsInBase = !setMasked && basePsets.some(p => p.name === psetName);
-  const psetExistsInNew = ctx.newPsets.get(entityId)?.has(psetName);
+  const existingNewPset = ctx.newPsets.get(entityId)?.get(psetName);
 
   // A subsequent value edit still needs the original member's Unit and enumeration.
   if (!renamedFrom && prior?.renamedFrom) {
     dataType ??= prior.dataType; // kept and named like the unit
-    const original = givenUnit === null ? withFileUnit(prior.renamedFrom, [...basePsets, ...ctx.originalPropertySets(entityId)]) : prior.renamedFrom;
+    const originPsetName = prior.renamedFrom.psetName;
+    const originBase = givenUnit === null && originPsetName !== psetName
+      ? ctx.getBasePropertiesForEntity(entityId, name => name === originPsetName)
+      : basePsets;
+    const original = givenUnit === null ? withFileUnit(prior.renamedFrom, [...originBase, ...ctx.originalPropertySets(entityId)]) : prior.renamedFrom;
     const property = overlayProperty(original.property.name, { operation: 'SET', value, valueType, unit, dataType }, original.property);
-    renamedFrom = { ...original, property, edited: true, unitChanged: original.unitChanged || unit !== undefined };
+    renamedFrom = { ...original, property, edited: true, unitChanged: unit !== undefined };
   }
   const newProp = renamedFrom ? { ...renamedFrom.property, name: propName }
     : { name: propName, type: valueType, value, unit, dataType };
   const preserved = preservedRenameRemoval(prior, renamedFrom, { psetName, propName, renameDestination: renameDestination && !setMasked });
-  if (!psetExistsInBase && !psetExistsInNew) {
+  if (!psetExistsInBase && !existingNewPset) {
     const blindDetached = !ctx.hasPropertyBase() && !setMasked
       ? [...ctx.detachedSets.get(entityId)?.values() ?? []].filter(d => d.kind === 'property' && d.name === psetName).map(d => d.globalId) : undefined;
     ensureEntityPsets(ctx, entityId).set(psetName, {
@@ -186,10 +191,9 @@ export function writePropertyOverlay(
       ...(!ctx.hasPropertyBase() && !setMasked && { blindCreated: true as const }),
       ...(blindDetached?.length && { blindDetached }),
     });
-  } else if (psetExistsInNew) {
-    const pset = ctx.newPsets.get(entityId)!.get(psetName)!;
-    const existingPropIndex = pset.properties.findIndex(p => p.name === propName); if (existingPropIndex >= 0) pset.properties[existingPropIndex] = newProp;
-    else pset.properties.push(newProp);
+  } else if (existingNewPset) {
+    collapseDuplicateMember(existingNewPset, propName);
+    upsertNamedMember(existingNewPset.properties, newProp);
   }
 
   const carriedBlindFrom = blindFrom ?? prior?.blindFrom;
@@ -206,6 +210,16 @@ export function writePropertyOverlay(
     dataType,
   }, [psetName, propName]);
 
+  // A renamed property edit without a named unit inherits the file's unit (or its absence, e.g. project unit)
+  // from `renamedFrom`; a named-unit edit records its kept SI scale/offset or `unitUnscaled` so replay never guesses (#14989).
+  const inheritedFileUnit = unit === undefined && renamedFrom !== undefined && !renamedFrom.unitChanged;
+  const fileUnit = inheritedFileUnit ? renamedFrom?.property.unit : undefined;
+  const namedScale = unit !== undefined && !renameDestination && renamedFrom !== undefined
+    ? (renamedFrom.property.unitSiScale !== undefined
+      ? { unitSiScale: renamedFrom.property.unitSiScale, ...(renamedFrom.property.unitSiOffset !== undefined && { unitSiOffset: renamedFrom.property.unitSiOffset }) }
+      : { unitUnscaled: true as const })
+    : {};
+
   const mutation: Mutation = {
     id: generateMutationId(),
     type: old ? 'UPDATE_PROPERTY' : 'CREATE_PROPERTY',
@@ -218,9 +232,9 @@ export function writePropertyOverlay(
     oldValue: old?.value ?? null,
     newValue: value,
     valueType,
-    ...(unit !== undefined && { unit }), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
+    ...(unit !== undefined ? { unit, ...namedScale } : inheritedFileUnit ? { ...(fileUnit !== undefined && { unit: fileUnit }), unitFromFile: true as const } : {}), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
     ...(dataType !== undefined ? { dataType } : {}),
-    ...(old && propertyHistoryBefore(old, !prior && !psetExistsInNew)),
+    ...(old && propertyHistoryBefore(old, !prior && !existingNewPset)),
   };
 
   if (!skipHistory) ctx.pushHistory(mutation);
@@ -229,16 +243,14 @@ export function writePropertyOverlay(
 
 /** Delete a single property from base (via DELETE marker) or in-session newPsets. */
 export function removePropertyOverlay(
-  ctx: PropertyOverlayContext,
-  entityId: number,
-  psetName: string,
-  propName: string,
+  ctx: PropertyOverlayContext, entityId: number, psetName: string, propName: string,
   skipHistory: boolean,
   renameRemoval?: PropertyMutation['renameRemoval'],
   ignoreClaimProp?: string,
 ): Mutation | null {
-  ctx.refusePredefinedSet(entityId, psetName, 'delete from', propName);
-  const oldValue = readPropertyValue(ctx, entityId, psetName, propName, ignoreClaimProp);
+  const basePsets = ctx.getBasePropertiesForEntity(entityId, name => name === psetName);
+  ctx.refusePredefinedSet(entityId, psetName, 'delete from', propName, false, basePsets);
+  const oldValue = readPropertyValue(ctx, entityId, psetName, propName, ignoreClaimProp, basePsets);
   if (oldValue === undefined) return null;
   if (!ctx.hasPropertyBase()) ctx.markBlindEntity?.(entityId);
   const key = overlayRowKey(entityId, psetName, propName);
@@ -246,68 +258,51 @@ export function removePropertyOverlay(
   const masked = ctx.deletedPsets.has(`${entityId}:${psetName}`);
   const baseSets = masked
     ? []
-    : ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
+    : basePsets.filter(set => set.name === psetName && !set.predefined);
   const hidden = setHiddenIds(ctx, entityId, psetName, ignoreClaimProp);
   const claimedElsewhere = setHiddenIds(ctx, entityId, psetName, propName)?.claimed;
   const row = skipHistory ? undefined
     : (prior?.operation === 'SET' ? undefined : survivingBaseMember(baseSets, propName, prior, hidden))
-      ?? editableMember(readPropertiesForEntity(ctx, entityId).filter(set => set.name === psetName), propName);
+      ?? editableMember(readPropertiesForEntity({ ...ctx, getBasePropertiesForEntity: () => basePsets }, entityId, undefined, false, name => name === psetName).filter(set => set.name === psetName), propName);
   const removal = renameRemoval && { renameRemoval, ...(!ctx.hasPropertyBase() && { blindRename: true as const }) };
   const next = resolveDeleteMutation(baseSets, psetName, propName, prior, hidden, claimedElsewhere, renameRemoval) // Without a reader the file may hold it too, unless the whole set is already masked. An undo leaves no mark.
     ?? (skipHistory || ctx.hasPropertyBase() || masked ? undefined : { operation: 'DELETE' as const, ...removal });
   if (next) ctx.setPropertyMutation(entityId, key, next, [psetName, propName]);
   else ctx.deletePropertyMutation(entityId, key);
 
-  const entityPsets = ctx.newPsets.get(entityId), newPset = entityPsets?.get(psetName);
-  if (entityPsets && newPset) {
-    newPset.properties = newPset.properties.filter(p => p.name !== propName);
-    if (newPset.properties.length === 0 && !emptiedBlind(ctx, newPset)) {
-      entityPsets.delete(psetName);
-      if (entityPsets.size === 0) ctx.newPsets.delete(entityId);
-    }
-  }
+  const hadCreatedSet = removeCreatedProperty(ctx.newPsets, entityId, psetName, propName, () => ctx.hasPropertyBase());
 
   const mutation: Mutation = {
     id: generateMutationId(), type: 'DELETE_PROPERTY', ...removal, ...(!ctx.hasPropertyBase() && { blind: true as const }), timestamp: Date.now(), modelId: ctx.modelId, entityId, psetName, propName,
     oldValue, newValue: null, valueType: row?.type, dataType: row?.dataType, unit: row?.unit,
-    ...deletedPropertyBefore(prior, newPset !== undefined), ...(!skipHistory && rowsOfEdit(prior, next)),
+    ...deletedPropertyBefore(prior, hadCreatedSet), ...(!skipHistory && rowsOfEdit(prior, next)),
   };
 
   if (!skipHistory) ctx.pushHistory(mutation);
   return mutation;
 }
 
-/** Prune a removed property from an in-session `newPsets` entry without building a full overlay context. */
-export function pruneNewPsetMember(
-  newPsets: PropertyOverlayContext['newPsets'], entityId: number, psetName: string, propName: string, hasPropertyBase: () => boolean,
-): void {
-  const entityPsets = newPsets.get(entityId), newPset = entityPsets?.get(psetName);
-  if (entityPsets && newPset) {
-    newPset.properties = newPset.properties.filter(p => p.name !== propName);
-    if (newPset.properties.length === 0 && !(newPset.renamedFrom !== undefined && (newPset.blindRename === true || !hasPropertyBase()))) {
-      entityPsets.delete(psetName);
-      if (entityPsets.size === 0) newPsets.delete(entityId);
-    }
-  }
-}
-
 /** Create a new property set in the overlay and stamp before/after snapshots for undo. `besidePredefined` lets
  * a name pass that a predefined set also has: only for a copy, which puts the set's own rows back right after. */
 export function createPropertySetOverlay(
-  ctx: PropertyOverlayContext,
-  entityId: number,
-  psetName: string,
-  properties: PropertyRow[],
+  ctx: PropertyOverlayContext, entityId: number, psetName: string, properties: PropertyRow[],
   rename?: { name?: string; maskBase?: boolean; origins: Map<string, PropertyMutation['renamedFrom']>; blind?: boolean; blindOrigins?: ReadonlyMap<string, { from: readonly [string, string]; detached?: readonly string[] }>; detachedAtRename?: readonly string[] }, besidePredefined = false,
 ): Mutation {
-  if (besidePredefined) ctx.refuseParameterValues(entityId, psetName, 'replace'); else ctx.refusePredefinedSet(entityId, psetName, 'replace');
+  let basePsets: PropertySet[] | undefined;
+  if (besidePredefined) ctx.refuseParameterValues(entityId, psetName, 'replace');
+  else { basePsets = ctx.getBasePropertiesForEntity(entityId, name => name === psetName); ctx.refusePredefinedSet(entityId, psetName, 'replace', undefined, false, basePsets); }
+  const seenNames = new Set<string>();
+  for (const prop of properties) {
+    if (seenNames.has(prop.name)) throw new Error(`Duplicate property names in "${psetName}" on #${entityId}`);
+    seenNames.add(prop.name);
+  }
   if (!ctx.hasPropertyBase() && !besidePredefined) ctx.markBlindEntity?.(entityId);
   const preserved = properties.map(prop => {
     const prior = rename?.maskBase ? undefined : readPropertyMutation(ctx.propertyMutations, entityId, psetName, prop.name);
     return preservedRenameRemoval(prior, rename?.origins.get(prop.name), { psetName, propName: prop.name });
   });
   const before = ctx.captureSetOverlay('property', entityId, psetName);
-  if (!rename) dropReplacedProperties(ctx, entityId, psetName);
+  if (!rename) dropReplacedProperties(ctx, entityId, psetName, basePsets);
   // Mask a vacated base row only after capturing the original destination.
   if (rename?.maskBase) ctx.deletedPsets.add(`${entityId}:${psetName}`);
 
@@ -366,9 +361,11 @@ export function createPropertySetOverlay(
 export function deletePropertySetOverlay(
   ctx: PropertyOverlayContext, entityId: number, psetName: string, besidePredefined?: true,
 ): Mutation {
-  if (besidePredefined) ctx.refuseParameterValues(entityId, psetName, 'delete'); else ctx.refusePredefinedSet(entityId, psetName, 'delete');
+  let allBaseSets: PropertySet[];
+  if (besidePredefined) { ctx.refuseParameterValues(entityId, psetName, 'delete'); allBaseSets = ctx.getBasePropertiesForEntity(entityId, name => name === psetName); }
+  else { allBaseSets = ctx.getBasePropertiesForEntity(entityId, name => name === psetName); ctx.refusePredefinedSet(entityId, psetName, 'delete', undefined, false, allBaseSets); }
   if (!ctx.hasPropertyBase() && !besidePredefined) ctx.markBlindEntity?.(entityId);
-  const baseSets = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !set.predefined);
+  const baseSets = allBaseSets.filter(set => set.name === psetName && !set.predefined);
   const before = ctx.captureSetOverlay('property', entityId, psetName);
 
   const entityPsets = ctx.newPsets.get(entityId);

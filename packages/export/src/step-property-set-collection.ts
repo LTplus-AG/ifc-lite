@@ -53,6 +53,16 @@ export interface PropertyMutationGroups {
  */
 const exporterQuantityBase = new WeakMap<MutablePropertyView, { store: IfcDataStore }>();
 
+/** The view copies reader functions. Give our fallback reader its own store
+ * binding too, so reusing the live view elsewhere cannot redirect a paused read. */
+export function snapshotStepView(view: MutablePropertyView): MutablePropertyView | undefined {
+  const copy = view.snapshotForInspection?.();
+  if (copy) view.onExportSnapshot?.(copy);
+  const base = exporterQuantityBase.get(view);
+  if (copy && base) exporterQuantityBase.set(copy, { store: base.store });
+  return copy;
+}
+
 /**
  * Collect what the overlay's property-set and quantity-set edits mean for this
  * export: which sets to regenerate (`pass.newPropertySets` /
@@ -64,12 +74,13 @@ const exporterQuantityBase = new WeakMap<MutablePropertyView, { store: IfcDataSt
  * The caller owns the `mutationView && options.applyMutations !== false` gate;
  * reaching here means overlay edits were both present and enabled.
  */
-export function collectPropertyAndQuantitySetMutations(
+export function* collectPropertyAndQuantitySetMutations(
   pass: ExportPass,
   options: StepExportOptions,
   groups: PropertyMutationGroups,
   ctx: PropertySetContext,
-): void {
+): Generator<void, void> {
+  let processed = 0;
   const { entityPropMutations, entityQuantMutations, relations } = groups;
   const mutationView = ctx.mutationView as MutablePropertyView;
   // A shared set reached by an edit is only withheld once nothing else is
@@ -79,6 +90,7 @@ export function collectPropertyAndQuantitySetMutations(
   const complexBudget = ComplexPropertyBudget.forInput(ctx.dataStore.source?.length ?? 0);
   // Collect modified property sets and find original psets to skip
   for (const [entityId, psetNames] of entityPropMutations) {
+    if ((++processed & 15) === 0) yield;
     // A deleted entity must not cause the exporter to REMOVE anything.
     //
     // This is the other half of the dangling-reference class, and the half
@@ -271,13 +283,17 @@ export function collectPropertyAndQuantitySetMutations(
       installed.store = ctx.dataStore;
     } else if (!quantityView.hasQuantityBase()) {
       const box = { store: ctx.dataStore };
-      // @raw-entity-enumeration-ok immutable SOURCE quantity-base dispatch; current Type ownership is resolved separately with the mutation view below
-      quantityView.setQuantityExtractor((id, live) => isTypeClass(box.store.entityIndex.byId.get(id)?.type)
-        ? extractTypeEntityOwnQuantities(box.store, id) : extractQuantitiesOnDemand(box.store, id, live));
+      quantityView.setQuantityExtractor((id, live) => {
+        const store = (live && exporterQuantityBase.get(live))?.store ?? box.store;
+        // @raw-entity-enumeration-ok immutable SOURCE quantity-base dispatch; current Type ownership is resolved separately below
+        return isTypeClass(store.entityIndex.byId.get(id)?.type)
+          ? extractTypeEntityOwnQuantities(store, id) : extractQuantitiesOnDemand(store, id, live);
+      });
       exporterQuantityBase.set(quantityView, box);
     }
   }
   for (const [entityId, qsetNames] of entityQuantMutations) {
+    if ((++processed & 15) === 0) yield;
     // Same rule as the property loop above: a deleted entity removes nothing.
     if (pass.effective.isDeleted(entityId)) continue;
     pass.modifiedEntities.add(entityId);

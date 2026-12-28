@@ -34,11 +34,9 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { diagnoseModelGeoreference, editedSiteLocation, type DiagnosisItem, type GeorefDiagnosis } from '@/lib/geo/georef-diagnosis';
 import { LazyByTypeMap } from '@ifc-lite/parser';
 import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
-import { georefEditRefusal } from '@/lib/geo/georef-edit-refusal';
 import { shownRefusal } from '@/lib/refusal';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
-import { canMutate } from '@/store/mutation-permission';
-import { withGeorefMutationRuntime } from './georef-authoring';
+import { beginGeorefEdit, beginSiteEdit, withGeorefMutationRuntime } from './georef-authoring';
 import { findingDetail } from './georef-finding-detail';
 import { areaOfUseText } from './epsg-area-of-use';
 import { INSPECTOR_COUNT, InspectorSectionTrigger } from './inspector-ui';
@@ -186,19 +184,10 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     if (!item.fix) return;
     const { projectedCRS, mapConversion, site } = item.fix.writes;
     withGeorefMutationRuntime(modelId, t, () => {
+      // Check the whole fix before writing any part. Site-only edits need no map coordinates.
+      const begin = projectedCRS.length || mapConversion.length ? beginGeorefEdit : beginSiteEdit;
+      if (!begin(modelId, t)) return;
       const state = useViewerStore.getState();
-      // Before the site is written: one fix is applied whole or not at all.
-      const refused = projectedCRS.length || mapConversion.length
-        ? georefEditRefusal(state.models.get(modelId)?.ifcDataStore)
-        : null;
-      if (refused) {
-        toast.error(shownRefusal(refused, t));
-        return;
-      }
-      if ((projectedCRS.length || mapConversion.length) && !canMutate(state, modelId)) {
-        toast.error(t('properties.georef.changeNotSaved'));
-        return;
-      }
       const batch = newMutationBatchId();
       if (site && !writeSiteLocation(modelId, site, batch).ok) {
         toast.error(t('properties.georef.check.siteFixFailed'));
@@ -211,17 +200,17 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
         const value = Reflect.get(record, field);
         return typeof value === 'string' || typeof value === 'number' ? value : undefined;
       };
-      if (projectedCRS.length) {
-        write(modelId, 'projectedCRS', projectedCRS.map((entry) => ({
+      for (const entity of ['projectedCRS', 'mapConversion'] as const) {
+        const fields = entity === 'projectedCRS' ? projectedCRS : mapConversion;
+        if (!fields.length) continue;
+        const refused = write(modelId, entity, fields.map((entry) => ({
           ...entry,
-          oldValue: liveField(liveEdits?.projectedCRS, entry.field) ?? entry.oldValue,
+          oldValue: liveField(liveEdits?.[entity], entry.field) ?? entry.oldValue,
         })), batch);
-      }
-      if (mapConversion.length) {
-        write(modelId, 'mapConversion', mapConversion.map((entry) => ({
-          ...entry,
-          oldValue: liveField(liveEdits?.mapConversion, entry.field) ?? entry.oldValue,
-        })), batch);
+        if (refused) {
+          toast.error(shownRefusal(refused, t));
+          return;
+        }
       }
       posthog.capture('georeference_set', { method: 'diagnosis_fix', code: item.finding.code });
       toast.success(t('properties.georef.check.applied'));

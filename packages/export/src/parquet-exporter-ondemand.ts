@@ -28,9 +28,9 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { PropertyValueType, type QuantityType } from '@ifc-lite/data';
+import { largeIntegerDigits, PropertyValueType, roundedPropertyValue, type QuantityType } from '@ifc-lite/data';
 import type { EffectiveEntityIndex } from './effective-index.js';
-import { columnsToParquet } from './columns-to-parquet.js';
+import { columnsToParquet, propertiesToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
 import { refuseBlindSetEdits } from './step-overlay-property-base.js';
@@ -60,7 +60,7 @@ export async function writePropertiesOnDemand(
     // the REAL type tag. Only a scalar numeric value belongs in ValueReal;
     // writing 0 for the display-string form fabricates a measurement.
     const valueRealCol: (number | null)[] = [];
-    const valueIntCol: number[] = [];
+    const valueIntCol: (number | string)[] = [];
     const valueBoolCol: (boolean | null)[] = [];
 
     for (const id of view ? effectiveOwnerIds(sourceIds, view) : sourceIds) {
@@ -77,15 +77,22 @@ export async function writePropertiesOnDemand(
                 propTypeCol.push(prop.type);
                 const v = prop.value;
                 valueStringCol.push(typeof v === 'string' ? v : null);
-                valueRealCol.push(prop.type === PropertyValueType.Real && typeof v === 'number' ? v : null);
-                valueIntCol.push(prop.type === PropertyValueType.Integer && typeof v === 'number' ? v : 0);
+                // Match the stored double for exact IfcNumericMeasure digits. A lone
+                // bound can also look like an integer, but is still display text.
+                const real = prop.type === PropertyValueType.Real && prop.structure !== 'bounded'
+                    ? roundedPropertyValue(prop)
+                    : null;
+                valueRealCol.push(typeof real === 'number' ? real : null);
+                valueIntCol.push(prop.type === PropertyValueType.Integer
+                    ? (typeof v === 'number' ? v : largeIntegerDigits(v) ?? 0)
+                    : 0);
                 valueBoolCol.push(typeof v === 'boolean' ? v : null);
             }
         }
     }
 
     onCount?.(entityIdCol.length);
-    return columnsToParquet({
+    return propertiesToParquet({
         EntityId: entityIdCol,
         PsetName: psetNameCol,
         PsetGlobalId: psetGlobalIdCol,
@@ -95,7 +102,7 @@ export async function writePropertiesOnDemand(
         ValueReal: valueRealCol,
         ValueInt: valueIntCol,
         ValueBool: valueBoolCol,
-    }, new Set(['ValueReal']), PARQUET_UINT32_COLUMNS);
+    });
 }
 
 /**

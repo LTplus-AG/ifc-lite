@@ -1469,7 +1469,7 @@ describe('StepExporter', () => {
   // The { typed } marker is the escape hatch for ambiguous SELECTs / the IfcValue
   // family, where a bare value can't disambiguate the member. NominalValue is
   // IfcValue (100+ REAL members) so a number does NOT auto-qualify.
-  it('honours the { typed } marker and leaves ambiguous selects to it', () => {
+  it('honours the { typed } marker and warns on ambiguous bare numbers (#14996)', () => {
     const dataStore = buildMockDataStore([
       [1, 'IFCCARTESIANPOINT', '#1=IFCCARTESIANPOINT((0.,0.,0.));'],
     ]);
@@ -1479,12 +1479,16 @@ describe('StepExporter', () => {
     view.createEntity('IFCPROPERTYSINGLEVALUE', [
       'P', null, { typed: { type: 'IfcLengthMeasure', value: 3 } }, null,
     ]);
-    // A bare number in the same ambiguous slot stays bare (needs the marker).
+    // A bare number cannot identify the member. Leave the slot unset and warn.
     view.createEntity('IFCPROPERTYSINGLEVALUE', ['Q', null, 5, null]);
 
-    const content = decode(new StepExporter(dataStore, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    const result = new StepExporter(dataStore, view).export({ schema: 'IFC4', applyMutations: true });
+    const content = decode(result.content);
     expect(content).toContain("#2=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),$);");
-    expect(content).toContain("#3=IFCPROPERTYSINGLEVALUE('Q',$,5,$);");
+    expect(content).toContain("#3=IFCPROPERTYSINGLEVALUE('Q',$,$,$);");
+    expect(result.stats.warnings?.filter(w => w.includes('NominalValue'))).toEqual([
+      expect.stringContaining('entity #3: attribute NominalValue not written - "5" needs a member type for IfcValue'),
+    ]);
   });
 
   // Regression: the deltaOnly early-return previously fired before the

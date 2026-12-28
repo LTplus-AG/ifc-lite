@@ -10,11 +10,13 @@
  * local → render, in order:
  *   1. the storey's placement chain in plan (`storeyPlanFrame`: rotation +
  *      origin in the model's world frame, metres);
- *   2. height: the storey floor (`effectiveStoreyElevation`, building-relative
- *      and so already net of the RTC height — see wall-rects-from-meshes.ts)
- *      + the plane offset + local z;
+ *   2. height: the storey floor, i.e. the world Z of the same placement chain
+ *      (`placedStoreyHeights`, #15348), + the plane offset + local z. The
+ *      `Elevation` attribute is a label; it only stands in when no storey and
+ *      no building of the model has a placement that reads;
  *   3. the wasm RTC anchor (`wasmRtcOffset`, Z-up) and the Y-up swap, then
- *      `originShift` (Y-up) — the same offsets the loader subtracted;
+ *      `originShift` (Y-up) — the same offsets the loader subtracted, in plan
+ *      and in height;
  *   4. same-CRS federation alignment (the affine baked into the vertices);
  *   5. the model's reposition placement (heading about the pivot, then
  *      translation), which the renderer applies on top of the vertices.
@@ -31,6 +33,8 @@ import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store';
 import { effectiveStoreyElevation } from '@/lib/commands/modeling/effective-storeys';
+import { loadedFloorY } from '@/lib/geo/drawn-floor';
+import { placedStoreyHeights } from '@/lib/geo/storey-heights';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { modelPointToWorkspacePoint, workspacePointToModelFrame, type PointPlacement } from '@/lib/model-placement/rotation';
@@ -43,8 +47,10 @@ export interface StoreyWorkplaneFrame {
   modelId: string;
   spec: Extract<WorkplaneSpec, { kind: 'storey' }>;
   plan: StoreyPlanFrame;
-  /** Render-frame height of the storey floor. */
+  /** The storey's Elevation in metres, read as already net of the RTC height. Used without a `placedHeight`. */
   elevation: number;
+  /** World height of the storey floor, metres; absent when no placement of the model gives one. */
+  placedHeight?: number;
   coordinateInfo: Pick<CoordinateInfo, 'originShift' | 'wasmRtcOffset'> | undefined;
   /** Same-CRS federation alignment, render frame → federation render frame. */
   alignment: Affine | null;
@@ -58,12 +64,9 @@ const unit = (a: Vec3): Vec3 => { const l = Math.hypot(...a) || 1; return [a[0] 
 
 /** The pure composition; `buildStoreyWorkplane` gathers its inputs from the store. */
 export function composeStoreyWorkplane(frame: StoreyWorkplaneFrame): Workplane {
-  // Render = world − (originShift + RTC) in Y-up axes, from the one shared
-  // helper. Height is the exception: storey elevation is building-relative,
-  // already net of the RTC anchor's height (rvt01: storey 4.7 m, RTC z 14.73 m,
-  // walls rendered at 4.7), so only the origin shift comes off it.
+  // Render = world − (originShift + RTC) in Y-up axes, from the one shared helper.
   const offset = totalYupOffset(frame.coordinateInfo);
-  const floor = frame.elevation + frame.spec.offset - (frame.coordinateInfo?.originShift?.y ?? 0);
+  const floor = loadedFloorY(frame.coordinateInfo, frame.elevation, frame.placedHeight) + frame.spec.offset;
   const inverse = frame.alignment ? invertAffine(frame.alignment) : null;
 
   const localToRender = (p: Vec3): Vec3 => {
@@ -134,11 +137,13 @@ export function buildStoreyWorkplane(
     alignment = aligned.transform;
     coordinateInfo = aligned.sourceFrame;
   }
+  const view = s.mutationViews.get(modelId), elevation = effectiveStoreyElevation(store, view, storeyId);
   return composeStoreyWorkplane({
     modelId,
     spec: { kind: 'storey', storeyId, offset },
     plan,
-    elevation: effectiveStoreyElevation(store, s.mutationViews.get(modelId), storeyId),
+    elevation,
+    placedHeight: placedStoreyHeights(store, view, new Map([[storeyId, elevation]])).get(storeyId),
     coordinateInfo,
     alignment,
     placement: { translation: displayedTranslation(s.modelPlacement, modelId), rotation: placementFor(s.modelPlacement, modelId).rotation },

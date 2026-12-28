@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { downloadedModelFile } from '@/lib/downloaded-model';
 import type { SourceFile, SourceTag } from '@ifc-lite/plugin-api';
 import { useViewerStore } from '@/store';
 import { viewerTeardown } from '@/store/teardown-registry';
@@ -158,7 +159,7 @@ async function doSyncSourceModel({
   }
 
   const safeFileName = sanitizeModelFilename(latestFile.artifactName ?? latestFile.name, 'model');
-  const replacement = new File([buffer], safeFileName);
+  const replacement = downloadedModelFile(buffer, safeFileName);
 
   const preState = useViewerStore.getState();
   const otherCollapseStates = Array.from(preState.models.entries())

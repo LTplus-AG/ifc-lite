@@ -4,25 +4,29 @@
 
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { PropertyTableBuilder, PropertyValueType, QuantityTableBuilder, QuantityType, StringTable } from '@ifc-lite/data';
-import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { PropertyTableBuilder, PropertyValueType, QuantityTableBuilder, QuantityType } from '@ifc-lite/data';
+import { buildTabularDataStore, IfcParser } from '@ifc-lite/parser';
+import { tabularFixtureTables, WALL } from '../test/tabular-store-fixture.js';
 import { snapshotPropertyOverlay } from '../lib/ids/property-overlay-snapshot.js';
 import { createModelMutationView } from './model-mutation-view.js';
 
 it('leaves nothing behind when a property or quantity is added and deleted in a table model without properties or quantities (#14977)', () => {
-  const strings = new StringTable();
-  const properties = new PropertyTableBuilder(strings).build();
-  const quantities = new QuantityTableBuilder(strings).build();
-  const store = { source: new Uint8Array(0), sourceKind: 'tabular', schemaVersion: 'IFC4', properties, quantities } as unknown as IfcDataStore;
+  const tables = tabularFixtureTables();
+  const properties = new PropertyTableBuilder(tables.strings).build();
+  const quantities = new QuantityTableBuilder(tables.strings).build();
+  const store = buildTabularDataStore({ ...tables, properties, quantities }, {
+    schemaVersion: 'IFC4', source: new ArrayBuffer(0), fileSize: 0, parseTime: 0,
+    lengthUnitScale: 1, lengthUnitSource: 'declared',
+  });
   const view = createModelMutationView(store, 'table-model');
 
-  view.setProperty(7, 'Pset_WallCommon', 'FireRating', 'F90', PropertyValueType.String);
+  view.setProperty(WALL, 'Pset_WallCommon', 'FireRating', 'F90', PropertyValueType.String);
   assert.equal(snapshotPropertyOverlay(view).length, 1, 'IDS sees the added value');
-  view.deleteProperty(7, 'Pset_WallCommon', 'FireRating');
+  view.deleteProperty(WALL, 'Pset_WallCommon', 'FireRating');
 
-  view.setQuantity(7, 'Qto_WallBaseQuantities', 'NetSideArea', 12.5, QuantityType.Area);
+  view.setQuantity(WALL, 'Qto_WallBaseQuantities', 'NetSideArea', 12.5, QuantityType.Area);
   assert.equal(view.hasChanges(), true, 'overlay sees the added quantity');
-  view.deleteQuantity(7, 'Qto_WallBaseQuantities', 'NetSideArea');
+  view.deleteQuantity(WALL, 'Qto_WallBaseQuantities', 'NetSideArea');
 
   assert.deepEqual(snapshotPropertyOverlay(view), [], 'IDS judges the element as loaded');
   assert.deepEqual(view.getEffectiveChanges(), [], 'the edit list is empty');

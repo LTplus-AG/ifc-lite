@@ -113,7 +113,7 @@ export const CANONICAL_CALL_EXPRESSIONS = [
 /** Comments that name the conversion contract; registered by exact line. */
 export const PROSE_MENTIONS = [
   {
-    file: 'apps/viewer/src/hooks/useDrawingGeneration.ts',
+    file: 'apps/viewer/src/hooks/drawingGenerationTypes.ts',
     text: '// the Y-up shift is (rtc.x, rtc.z, −rtc.y); the TS path instead',
   },
 ];

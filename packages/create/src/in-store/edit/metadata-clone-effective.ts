@@ -153,13 +153,21 @@ function carrySharedPropertyEdits(view: MutablePropertyView, source: number, tar
   // set. Keep only those members there. The rest retain their IFC records.
   const written = view.hasPropertyBase?.() === false
     ? new Set(edits.filter(([, edit]) => edit.operation === 'SET').map(([name]) => name)) : undefined;
-  const members = written ? set.members.filter(member => written.has(member.name)) : set.members;
+  // Each member names the unit of its edit, not the file's: the set overlay is refused if they differ.
+  const units = new Map(edits.map(([name, edit]) => [name, edit.unit]));
+  const members = written ? set.members.filter(member => written.has(member.name)).map(member => ({ ...member, unit: units.get(member.name) })) : set.members;
   // Only the ordinary set is edited if a predefined one shares its name.
   const mutation = view.createPropertySet(target, set.name, members, true);
   const after = mutation.setOverlay?.after;
   if (after?.kind !== 'property') throw new Error('Property set creation must journal its set overlay');
   if (!written || !members.length) after.created = null;
   after.entries = edits.map(([name, edit]) => [propertyKey(target, set.name, name), { ...edit }]);
+  // A renamed member keeps the unit and scale of the property it was: the set overlay is refused without them.
+  const origins = new Map(edits.map(([name, edit]) => [name, edit.renamedFrom?.property]));
+  if (after.created) after.created = { ...after.created, properties: after.created.properties.map(p => {
+    const origin = origins.get(p.name);
+    return origin ? { ...origin, name: p.name } : p;
+  }) };
   view.restoreSetOverlay(after);
 }
 

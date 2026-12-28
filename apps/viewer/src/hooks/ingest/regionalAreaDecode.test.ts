@@ -4,8 +4,8 @@
 
 /**
  * The official area sources behind the worldwide panel, one layer per request: IGN (France),
- * Berlin buildings and ground, Helsinki ground and England ground. Only the network is replaced; the source
- * readers and the WASM decoder are the real ones, and the French and Finnish answers are
+ * Berlin buildings and ground, and the ground of Helsinki, England and the Netherlands. Only the network is replaced; the source
+ * readers and the WASM decoder are the real ones, and the French, Finnish and Dutch answers are
  * recorded ones.
  */
 
@@ -345,6 +345,28 @@ test('England ground is drawn from the published grid, up to the tile that is mi
   await assertEncodes(snapshot);
 });
 
+// ---- Netherlands -----------------------------------------------------------
+
+const DELFT: Bounds = [84_560, 447_560, 84_590, 447_590];
+
+test('Dutch ground is drawn at its NAP heights, closed under buildings, and says so', async t => {
+  const { requested, freed } = serve(t, () => new Response(recorded('ahn-delft.tif'), { headers: { 'Content-Type': 'image/tiff' } }));
+  const snapshot = await decodeRegionalArea({ provider: 'pdok-ahn', layer: 'terrain', bounds: DELFT });
+
+  assert.deepEqual(requested.map(url => url.host), ['service.pdok.nl']);
+  assert.deepEqual([snapshot.frame.crs, snapshot.frame.verticalCrs], ['EPSG:28992', 'EPSG:5709']);
+  const [layer] = snapshot.layers;
+  assert.equal(triangles(layer), 30 * 30 * 2);
+  const points = drawnPoints(layer);
+  assert.deepEqual([range(points, 0), range(points, 1)], [[DELFT[0], DELFT[2]], [DELFT[1], DELFT[3]]]);
+  const [low, high] = range(points, 2);
+  assert.ok(low > -0.5 && high < 1, `${low} to ${high} m has no spike`);
+  assert.equal(layer.complete, true);
+  assert.deepEqual(layer.issues.map(issue => issue.code), ['ahn-ground-interpolated']);
+  assert.equal(freed.callCount(), 0, 'this source needs no WASM decoder');
+  await assertEncodes(snapshot);
+});
+
 // ---- A service that does not answer ----------------------------------------
 
 /** Areas no other test loads: IGN keeps complete answers for the session. */
@@ -356,6 +378,7 @@ const UNREACHABLE: Record<RegionalAreaProvider, Array<Omit<RegionalAreaRequest, 
   'berlin-lod2': [{ layer: 'buildings', bounds: BERLIN, says: /Berlin LoD2 catalogue unavailable: .*503/ }],
   'berlin-dgm1': [{ layer: 'terrain', bounds: BERLIN, says: /Berlin DGM fallback unavailable: .*503/ }],
   'england-cog': [{ layer: 'terrain', bounds: [530_900, 179_900, 531_100, 180_100], says: /503/ }],
+  'pdok-ahn': [{ layer: 'terrain', bounds: DELFT, says: /The Dutch terrain \(AHN\) was not loaded: PDOK answered with HTTP 503/ }],
   helsinki: [{ layer: 'terrain', bounds: HELSINKI, says: /Helsinki elevation unavailable: source-unavailable/ }],
 };
 

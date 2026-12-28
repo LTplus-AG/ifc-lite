@@ -21,9 +21,9 @@ interface StaticRegionCoverage extends RegionalCoverageEntry {
 
 const STATIC_REGIONAL_COVERAGE: readonly StaticRegionCoverage[] = [
   { id: 'switzerland', regionKey: 'siteContext.coverage.region.switzerland', crs: 'EPSG:2056', verticalCrs: 'EPSG:5728', layers: ['terrain', 'buildings', 'parcel'] },
-  { id: 'amsterdam', regionKey: 'siteContext.coverage.region.amsterdam', crs: 'EPSG:28992', verticalCrs: 'EPSG:5709', layers: ['buildings'] },
-  { id: 'london', regionKey: 'siteContext.coverage.region.london', crs: 'EPSG:27700', verticalCrs: 'EPSG:5701', layers: ['terrain'] },
-  { id: 'paris', regionKey: 'siteContext.coverage.region.paris', crs: 'EPSG:2154', verticalCrs: 'EPSG:5720', layers: ['terrain', 'buildings'] },
+  { id: 'netherlands', regionKey: 'siteContext.coverage.region.netherlands', crs: 'EPSG:28992', verticalCrs: 'EPSG:5709', layers: ['terrain', 'buildings'] },
+  { id: 'england', regionKey: 'siteContext.coverage.region.england', crs: 'EPSG:27700', verticalCrs: 'EPSG:5701', layers: ['terrain'] },
+  { id: 'france', regionKey: 'siteContext.coverage.region.france', crs: 'EPSG:2154', verticalCrs: 'EPSG:5720', layers: ['terrain', 'buildings'] },
   { id: 'berlin', regionKey: 'siteContext.coverage.region.berlin', crs: 'EPSG:25833', verticalCrs: 'EPSG:7837', layers: ['terrain', 'buildings'] },
   { id: 'helsinki', regionKey: 'siteContext.coverage.region.helsinki', crs: 'EPSG:3879', verticalCrs: 'EPSG:3900', layers: ['terrain'] },
   {

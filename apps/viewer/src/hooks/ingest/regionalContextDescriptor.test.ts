@@ -16,6 +16,14 @@ test('regional descriptor admits only fixed provider requests',()=>{
   assert.throws(()=>regionalContextRequest({type:'IfcLiteContextSource',version:1,provider:'copernicus-pilot',bounds:[7,NaN,8,47]}));
 });
 
+test('the Dutch terrain is admitted as terrain only', () => {
+  const source = { type: 'IfcLiteContextSource', version: 1, provider: 'pdok-ahn', layer: 'terrain', bounds: [84560, 447560, 84590, 447590] };
+  assert.doesNotThrow(() => regionalContextRequest(source), 'the provider is known');
+  assert.deepEqual(regionalContextRequest(source), { provider: 'pdok-ahn', layer: 'terrain', bounds: source.bounds });
+  assert.throws(() => regionalContextRequest({ ...source, layer: 'buildings' }), /does not supply this layer/);
+  assert.throws(() => regionalContextRequest({ ...source, url: 'https://example.org' }), /Invalid regional area descriptor/);
+});
+
 test('prepared footprint descriptor bounds the site and never admits a URL or path #13091', () => {
   const source = { type: 'IfcLiteContextSource', version: 1, provider: 'prepared-footprints', bounds: [8, 47, 8.01, 47.01], targetCrs: 'EPSG:32632' };
   assert.deepEqual(regionalContextRequest(source), { provider: 'prepared-footprints', bounds: source.bounds, targetCrs: source.targetCrs });

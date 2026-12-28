@@ -21,9 +21,9 @@ export interface RegionalCoverageEntry {
   id: string;
   regionKey:
     | 'siteContext.coverage.region.switzerland'
-    | 'siteContext.coverage.region.amsterdam'
-    | 'siteContext.coverage.region.london'
-    | 'siteContext.coverage.region.paris'
+    | 'siteContext.coverage.region.netherlands'
+    | 'siteContext.coverage.region.england'
+    | 'siteContext.coverage.region.france'
     | 'siteContext.coverage.region.berlin'
     | 'siteContext.coverage.region.helsinki'
     | 'siteContext.coverage.region.global';
@@ -43,9 +43,9 @@ interface RegionSpec {
 
 const REGION_SPECS: readonly RegionSpec[] = [
   { id: 'switzerland', regionKey: 'siteContext.coverage.region.switzerland', providers: ['swisstopo'], point: [8.5417, 47.3769], crs: 'EPSG:2056', verticalCrs: 'EPSG:5728' },
-  { id: 'amsterdam', regionKey: 'siteContext.coverage.region.amsterdam', providers: ['3dbag'], point: [4.8922, 52.3731], crs: 'EPSG:28992', verticalCrs: 'EPSG:5709' },
-  { id: 'london', regionKey: 'siteContext.coverage.region.london', providers: ['environment-agency'], point: [-0.1246, 51.5007], crs: 'EPSG:27700', verticalCrs: 'EPSG:5701' },
-  { id: 'paris', regionKey: 'siteContext.coverage.region.paris', providers: ['ign'], point: [2.2945, 48.8584], crs: 'EPSG:2154', verticalCrs: 'EPSG:5720' },
+  { id: 'netherlands', regionKey: 'siteContext.coverage.region.netherlands', providers: ['3dbag', 'pdok'], point: [4.8922, 52.3731], crs: 'EPSG:28992', verticalCrs: 'EPSG:5709' },
+  { id: 'england', regionKey: 'siteContext.coverage.region.england', providers: ['environment-agency'], point: [-0.1246, 51.5007], crs: 'EPSG:27700', verticalCrs: 'EPSG:5701' },
+  { id: 'france', regionKey: 'siteContext.coverage.region.france', providers: ['ign'], point: [2.2945, 48.8584], crs: 'EPSG:2154', verticalCrs: 'EPSG:5720' },
   { id: 'berlin', regionKey: 'siteContext.coverage.region.berlin', providers: ['berlin'], point: [13.3777, 52.5163], crs: 'EPSG:25833', verticalCrs: 'EPSG:7837' },
   { id: 'helsinki', regionKey: 'siteContext.coverage.region.helsinki', providers: ['helsinki'], point: [24.9525, 60.1695], crs: 'EPSG:3879', verticalCrs: 'EPSG:3900' },
   { id: 'global', regionKey: 'siteContext.coverage.region.global', providers: ['copernicus', 'overture'], point: [-73.9855, 40.758], crs: 'EPSG:4326', verticalCrs: 'EPSG:3855' },

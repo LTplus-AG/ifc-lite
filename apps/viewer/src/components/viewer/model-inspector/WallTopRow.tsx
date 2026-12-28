@@ -13,7 +13,7 @@ import { RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 import { PropertyValueType } from '@ifc-lite/data';
 import { commitElementSize } from '@/lib/element-size-commit';
 import { effectiveStoreyId } from '@/lib/effective-storey';
-import { modelStoreys, storeyRise } from '@/lib/commands/modeling/workspace-storeys';
+import { modelStoreys, storeyAbove, storeyRise } from '@/lib/commands/modeling/workspace-storeys';
 import { fixWallTop } from '@/lib/commands/modeling/wall-top-fix';
 import { MIN_ATTACHED_HEIGHT } from '@/lib/commands/modeling/wall-top';
 import { useEffect, useMemo, useState } from 'react';
@@ -72,17 +72,17 @@ export function setWallTop(modelId: string, wallId: number, top: WallTop, onErro
     const store = s.models.get(modelId)?.ifcDataStore;
     const storeyId = store ? effectiveStoreyId(store, s.mutationViews.get(modelId), wallId) : undefined;
     const storeys = modelStoreys(s, modelId);
-    const index = storeys.findIndex((storey) => storey.expressId === storeyId);
-    const above = index >= 0 ? storeys[index + 1] : undefined;
+    const here = storeys.find((storey) => storey.expressId === storeyId);
+    const above = here && storeyAbove(storeys, here);
     const wall = s.readWallEndpoints(modelId, wallId);
-    if (index < 0 || !wall) throw editRefusalError('editRefusal.wallNoStorey', { id: String(wallId) });
+    if (!here || !wall) throw editRefusalError('editRefusal.wallNoStorey', { id: String(wallId) });
     let remesh: readonly number[] = [];
     let attachTo = NEXT_STOREY_ABOVE;
     if (above) {
       const guid = s.mutationViews.get(modelId)?.getNewEntity(above.expressId)?.attributes[0] ?? store?.entities.getGlobalId(above.expressId);
       if (typeof guid !== 'string' || !guid) throw editRefusalError('editRefusal.storeyNoGlobalId');
       attachTo = guid;
-      const height = storeyRise(storeys[index], above) - wall.start[2];
+      const height = storeyRise(here, above) - wall.start[2];
       // As the Wall tool (`resolveWallTop`): a wall that would be a sliver stays fixed-height.
       if (height < MIN_ATTACHED_HEIGHT) throw editRefusalError('editRefusal.wallBelowStorey', { id: String(wallId), height: String(MIN_ATTACHED_HEIGHT) });
       if (Math.abs(height - wall.height) > 1e-6) {

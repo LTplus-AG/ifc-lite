@@ -12,8 +12,8 @@
  *      origin in the model's world frame, metres);
  *   2. height: the storey floor, i.e. the world Z of the same placement chain
  *      (`placedStoreyHeights`, #15348), + the plane offset + local z. The
- *      `Elevation` attribute is a label and only stands in when no placement
- *      reads;
+ *      `Elevation` attribute is a label; it only stands in when no storey and
+ *      no building of the model has a placement that reads;
  *   3. the wasm RTC anchor (`wasmRtcOffset`, Z-up) and the Y-up swap, then
  *      `originShift` (Y-up) — the same offsets the loader subtracted, in plan
  *      and in height;
@@ -33,6 +33,7 @@ import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { ViewerState } from '@/store';
 import { effectiveStoreyElevation } from '@/lib/commands/modeling/effective-storeys';
+import { loadedFloorY } from '@/lib/geo/drawn-floor';
 import { placedStoreyHeights } from '@/lib/geo/storey-heights';
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
@@ -48,7 +49,7 @@ export interface StoreyWorkplaneFrame {
   plan: StoreyPlanFrame;
   /** The storey's Elevation in metres, read as already net of the RTC height. Used without a `placedHeight`. */
   elevation: number;
-  /** World height of the storey floor from its placement chain, metres; absent when it has none that reads. */
+  /** World height of the storey floor, metres; absent when no placement of the model gives one. */
   placedHeight?: number;
   coordinateInfo: Pick<CoordinateInfo, 'originShift' | 'wasmRtcOffset'> | undefined;
   /** Same-CRS federation alignment, render frame → federation render frame. */
@@ -63,13 +64,9 @@ const unit = (a: Vec3): Vec3 => { const l = Math.hypot(...a) || 1; return [a[0] 
 
 /** The pure composition; `buildStoreyWorkplane` gathers its inputs from the store. */
 export function composeStoreyWorkplane(frame: StoreyWorkplaneFrame): Workplane {
-  // Render = world − (originShift + RTC) in Y-up axes, from the one shared
-  // helper. An Elevation standing in for a missing placement is no world
-  // height: it is relative to the building, so only the origin shift comes off.
+  // Render = world − (originShift + RTC) in Y-up axes, from the one shared helper.
   const offset = totalYupOffset(frame.coordinateInfo);
-  const floor = frame.placedHeight !== undefined
-    ? frame.placedHeight + frame.spec.offset - offset.y
-    : frame.elevation + frame.spec.offset - (frame.coordinateInfo?.originShift?.y ?? 0);
+  const floor = loadedFloorY(frame.coordinateInfo, frame.elevation, frame.placedHeight) + frame.spec.offset;
   const inverse = frame.alignment ? invertAffine(frame.alignment) : null;
 
   const localToRender = (p: Vec3): Vec3 => {

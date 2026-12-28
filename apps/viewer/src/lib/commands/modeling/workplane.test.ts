@@ -217,6 +217,71 @@ describe('storey workplane height comes from the placement chain (#15348)', () =
     close(floorOf(0), [0, 2, 0], 'Elevation net of the origin shift only, as before');
   });
 
+  it('draws a storey without a placement over the storey that has one', async () => {
+    const mixed: PlacedStorey[] = [{ z: 0, elevation: 0 }, { z: null, elevation: 3 }];
+    await open(mixed, { buildingZ: 400 });
+    close([floorOf(0)[1], floorOf(1)[1]], [400, 403], 'no RTC');
+    setOffsets(0, 400);
+    close([floorOf(0)[1], floorOf(1)[1]], [0, 3], 'RTC at the building');
+    setOffsets(1.5, 390);
+    close([floorOf(0)[1], floorOf(1)[1]], [8.5, 11.5], 'RTC below the building, and an origin shift');
+  });
+
+  it('reads what the Elevation counts from off the placed storeys of the same building', async () => {
+    await open([{ z: 0, elevation: 403 }, { z: null, elevation: 406 }]);
+    close([floorOf(0)[1], floorOf(1)[1]], [0, 3], 'Elevations above sea level');
+    await open([{ z: 0, elevation: 100, building: 1 }, { z: 0, elevation: 0 }, { z: null, elevation: 3 }], { buildingZ: 400 });
+    close([floorOf(0)[1], floorOf(1)[1], floorOf(2)[1]], [400, 400, 403], 'the second building states heights 100 m up');
+  });
+
+  it('stands storeys without a placement on their building when none of them is placed', async () => {
+    await open([{ z: 0, elevation: 0 }, { z: null, elevation: 3, building: 1 }, { z: null, elevation: 6, building: 1 }], { buildingZ: 400 });
+    close([floorOf(0)[1], floorOf(1)[1], floorOf(2)[1]], [400, 403, 406], 'over the second building');
+  });
+
+  it('reads the Elevations of a building without a placed storey as the ones that stand near it', async () => {
+    for (const [what, lower] of [['counted from the building', 3], ['above sea level', 403], ['above sea level, from a basement', 398]] as const) {
+      await open([{ z: null, elevation: lower }, { z: null, elevation: lower + 3 }], { buildingZ: 400 });
+      const floor = lower < 100 ? 400 + lower : lower;
+      close([floorOf(0)[1], floorOf(1)[1]], [floor, floor + 3], `${what}, no RTC`);
+      setOffsets(0, 400);
+      close([floorOf(0)[1], floorOf(1)[1]], [floor - 400, floor - 397], `${what}, RTC at the building`);
+    }
+  });
+
+  it('takes nothing from an unrelated building for a storey whose building is not placed either', async () => {
+    /** The file with the placement of building `id` left out. */
+    const openUnplaced = (id: number, storeys: readonly PlacedStorey[]) => seedModelingSession({
+      step: placedStoreysStep(storeys, { buildingZ: 400 }).replace(new RegExp(`(#${id}=IFCBUILDING\\([^#]*)#${id + 1}`), '$1$$'),
+    });
+    await openUnplaced(12, [{ z: null, elevation: 3 }]);
+    close([floorOf(0)[1]], [3], 'alone');
+    await openUnplaced(510, [{ z: 0, elevation: 0 }, { z: null, elevation: 3, building: 1 }]);
+    close([floorOf(0)[1], floorOf(1)[1]], [400, 3], 'beside a building placed at 400 m');
+  });
+
+  it('moves a storey without a placement by the step its Elevation is edited by', async () => {
+    // In the file S1 is as close to S0, 400 m below its Elevation, as to S2, 401 m below.
+    const view = await open([{ z: 0, elevation: 0 }, { z: null, elevation: 3.5 }, { z: 8, elevation: 7 }], { buildingZ: 400 });
+    close([floorOf(1)[1]], [403.5], 'as parsed');
+    for (const elevation of [3.51, 6, 3.49]) {
+      view.setPositionalAttribute(storeyId(1), 9, elevation);
+      close([floorOf(1)[1]], [400 + elevation], `edited to ${elevation}`);
+    }
+    view.setPositionalAttribute(buildingPointId(0), 0, [0, 0, 410]);
+    close([floorOf(0)[1], floorOf(1)[1], floorOf(2)[1]], [410, 413.49, 418], 'and the building raised by 10 m, counted once');
+  });
+
+  it('moves a storey without a placement with its building, and not when another storey is relabelled', async () => {
+    const view = await open([{ z: 0, elevation: 0 }, { z: null, elevation: 3 }], { buildingZ: 400 });
+    view.setPositionalAttribute(buildingPointId(0), 0, [0, 0, 410]);
+    close([floorOf(0)[1], floorOf(1)[1]], [410, 413], 'the building raised by 10 m');
+    view.setPositionalAttribute(storeyId(0), 9, 1);
+    close([floorOf(0)[1], floorOf(1)[1]], [410, 413], 'the Elevation of S0 edited');
+    view.setPositionalAttribute(storeyId(1), 9, 3.5);
+    close([floorOf(0)[1], floorOf(1)[1]], [410, 413.5], 'its own Elevation edited');
+  });
+
   it('spreads placeholder storeys that share one placement by their Elevation', async () => {
     await open([{ z: 0, elevation: 0 }, { z: 0, elevation: 3 }]);
     close([floorOf(0)[1], floorOf(1)[1]], [0, 3], 'at the origin');

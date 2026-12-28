@@ -23,7 +23,7 @@ export interface WorkspaceStorey {
   readonly name: string;
   /** `IfcBuildingStorey.Elevation` in metres, as authored this session: the value to show, not to measure with. */
   readonly elevation: number;
-  /** World height of the floor in metres, from the storey's placement (#15348); null when it has none that reads. */
+  /** World height of the floor in metres (#15348); null when neither a storey of its building nor anything above it is placed. */
   readonly placedHeight: number | null;
 }
 
@@ -35,6 +35,13 @@ export const storeyRise = (from: WorkspaceStorey, to: WorkspaceStorey): number =
 
 /** Heights compared to the micrometre, so rounding in a placement chain cannot order two level storeys. */
 const heightKey = (storey: WorkspaceStorey): number => Math.round(storeyHeight(storey) * 1e6);
+
+/** Floors up to this many micrometres (5 cm) apart are level: the storeys of two buildings, say, not one above the other. */
+const LEVEL_FLOORS = 50_000;
+
+/** The next storey higher than `from`, in `storeys` lowest first. A floor level with it is passed over. */
+export const storeyAbove = (storeys: readonly WorkspaceStorey[], from: WorkspaceStorey): WorkspaceStorey | undefined =>
+  storeys.find((storey) => heightKey(storey) - heightKey(from) > LEVEL_FLOORS);
 
 /** A model's storeys, lowest first. */
 export function modelStoreys(s: Pick<ViewerState, 'models' | 'mutationViews'>, modelId: string): WorkspaceStorey[] {

@@ -21,6 +21,11 @@
  * placement of its own is where that placement puts it. This session's moves
  * are added on top, so placeholders follow the building they stand on.
  *
+ * A storey without a readable placement states only its Elevation. That is no
+ * world height, so what it counts from is read from the placed storeys of the
+ * same building, or else from the placement of the building itself
+ * (`statedHeight`). Another building says nothing about it.
+ *
  * Cold boot imports this module. It therefore applies the few edits that can
  * touch a placement itself instead of using `readEffectiveEntity`, which pulls
  * in the IFC schema tables.
@@ -74,9 +79,17 @@ interface ParsedStorey {
 }
 
 type ParsedStoreys = ReadonlyMap<number, ParsedStorey>;
+interface ParsedFile {
+  /** The storeys with a readable placement. */
+  readonly found: ParsedStoreys;
+  /** Elevation of each storey without one. */
+  readonly unplaced: ReadonlyMap<number, number>;
+  /** Spatial parent of every element of the spatial tree. */
+  readonly parents: ReadonlyMap<number, number>;
+}
 type SpatialRoot = NonNullable<IfcDataStore['spatialHierarchy']>['project'];
-const NO_STOREYS: ParsedStoreys = new Map();
-const parsedStoreys = new WeakMap<IfcDataStore, { root: SpatialRoot | undefined; inputs: readonly number[]; found: ParsedStoreys }>();
+const NO_STOREYS: ParsedFile = { found: new Map(), unplaced: new Map(), parents: new Map() };
+const parsedFiles = new WeakMap<IfcDataStore, { root: SpatialRoot | undefined; inputs: readonly number[]; file: ParsedFile }>();
 
 /** World height of the frame a storey is placed in. */
 const anchorZ = ({ origin, localZ }: ProductPlacement) => origin.z - localZ;
@@ -95,19 +108,20 @@ function spatialParents(root: SpatialRoot | undefined): Map<number, number> {
   return parents;
 }
 
-/** The storeys of the parsed file that have a readable placement, with the placeholders marked. */
-function parsedStoreysOf(store: IfcDataStore): ParsedStoreys {
+/** The storeys of the parsed file, with the placeholders marked. */
+function parsedFileOf(store: IfcDataStore): ParsedFile {
   const elevations = store.spatialHierarchy?.storeyElevations, root = store.spatialHierarchy?.project;
-  if (!elevations || elevations.size < 2) return NO_STOREYS;
+  if (!elevations || elevations.size === 0) return NO_STOREYS;
   // The elevations are filled in while the model loads, so they say whether the last answer still holds.
-  const inputs = [...elevations].flat(), last = parsedStoreys.get(store);
+  const inputs = [...elevations].flat(), last = parsedFiles.get(store);
   if (last && last.root === root && last.inputs.length === inputs.length
-    && last.inputs.every((value, i) => Object.is(value, inputs[i]))) return last.found;
+    && last.inputs.every((value, i) => Object.is(value, inputs[i]))) return last.file;
 
-  const found = new Map<number, ParsedStorey>(), parents = spatialParents(root);
+  const found = new Map<number, ParsedStorey>(), unplaced = new Map<number, number>(), parents = spatialParents(root);
   for (const [id, elevation] of elevations) {
     const placement = resolveProductPlacementMeters(store, id);
     if (placement) found.set(id, { spatialParent: parents.get(id), elevation, placement });
+    else unplaced.set(id, elevation);
   }
   // Storeys can only share an origin inside one building, on one parent placement.
   const scopes = new Map<string, ParsedStorey[]>();
@@ -118,8 +132,9 @@ function parsedStoreysOf(store: IfcDataStore): ParsedStoreys {
     else scopes.set(key, [storey]);
   }
   for (const scope of scopes.values()) markPlaceholders(scope);
-  parsedStoreys.set(store, { root, inputs, found });
-  return found;
+  const file: ParsedFile = { found, unplaced, parents };
+  parsedFiles.set(store, { root, inputs, file });
+  return file;
 }
 
 /** Mark the storeys of one scope that sit on one origin although their Elevations differ. */
@@ -170,9 +185,60 @@ function addedHeight(parsed: ParsedStoreys, now: ProductPlacement, elevation: nu
 }
 
 /**
+ * What the Elevations of a building without a placed storey count from, with the
+ * building at world height `z`. IFC counts them from the building, some files
+ * write world heights. The building's storeys stand near it, so the reading that
+ * puts the closest of them nearer to it holds; between two as close, that of IFC.
+ */
+function datumOnBuilding(elevations: readonly number[], z: number): number {
+  const gap = (from: number) => Math.min(...elevations.map((elevation) => Math.abs(elevation - from)));
+  return gap(z) < gap(0) ? 0 : -z;
+}
+
+/** What the Elevation counts from at the placed storey that states the closest one; the lower of two as close. */
+function nearestDatum(placed: Iterable<ParsedStorey>, elevation: number): number | undefined {
+  let best: ParsedStorey | undefined;
+  for (const storey of placed) {
+    const step = best ? Math.abs(storey.elevation - elevation) - Math.abs(best.elevation - elevation) : -1;
+    if (step < 0 || (best && step === 0 && storey.elevation < best.elevation)) best = storey;
+  }
+  return best && (best.datum ?? best.elevation - best.placement.origin.z);
+}
+
+/** The closest spatial ancestor of a storey that has a readable placement, and its height in the file. */
+function frameOf(store: IfcDataStore, parents: ReadonlyMap<number, number>, id: number): { id: number; z: number } | undefined {
+  // Counted down, so a spatial tree with a loop ends too.
+  for (let at = parents.get(id), left = parents.size; at !== undefined && left > 0; at = parents.get(at), left--) {
+    const z = resolveProductPlacementMeters(store, at)?.origin.z;
+    if (z !== undefined && Number.isFinite(z)) return { id: at, z };
+  }
+  return undefined;
+}
+
+/**
+ * Height of a storey without a readable placement: its Elevation over what the
+ * file counts Elevations from, plus what this session moved the building. That
+ * is chosen by the Elevation in the file: an edit of it moves the storey by the
+ * step, and never to what another storey counts from. Undefined when neither a
+ * storey of the building nor anything above them is placed.
+ */
+function statedHeight(store: IfcDataStore, live: IfcDataStore, { found, unplaced, parents }: ParsedFile, id: number, elevation: number): number | undefined {
+  const parent = parents.get(id), frame = frameOf(store, parents, id);
+  const siblings = parent === undefined ? [] : [...found.values()].filter((storey) => storey.spatialParent === parent);
+  let datum = nearestDatum(siblings, unplaced.get(id) ?? found.get(id)?.elevation ?? elevation);
+  if (datum === undefined && frame) {
+    datum = datumOnBuilding([...unplaced].filter(([other]) => parents.get(other) === parent).map(([, stated]) => stated), frame.z);
+  }
+  if (datum === undefined) return undefined;
+  const now = frame && resolveProductPlacementMeters(live, frame.id)?.origin.z;
+  return elevation - datum + (frame && now !== undefined && Number.isFinite(now) ? now - frame.z : 0);
+}
+
+/**
  * World height in metres of each storey floor in `elevations` (its live
- * Elevation, metres). A storey without a readable placement is left out:
- * nothing says where it is, so callers fall back to its Elevation.
+ * Elevation, metres), all in one frame. A storey is left out when no storey of
+ * its building and nothing above it has a readable placement: then callers
+ * fall back to its Elevation.
  *
  * World means before the renderer's offsets: subtract all of
  * `totalYupOffset(coordinateInfo).y` to draw at one.
@@ -184,12 +250,14 @@ export function placedStoreyHeights(
 ): Map<number, number> {
   const out = new Map<number, number>();
   if (typeof store.getEntity !== 'function') return out;
-  const live = view ? withPlacementEdits(store, view) : store, parsed = parsedStoreysOf(store);
+  const live = view ? withPlacementEdits(store, view) : store, file = parsedFileOf(store);
   for (const [id, elevation] of elevations) {
-    const now = resolveProductPlacementMeters(live, id), storey = parsed.get(id);
-    if (!now || !Number.isFinite(now.origin.z)) continue;
-    if (storey?.datum !== undefined) out.set(id, placeholderHeight(storey, storey.datum, now, elevation));
-    else out.set(id, !storey && view?.readNewEntity(id) ? addedHeight(parsed, now, elevation) : now.origin.z);
+    const now = resolveProductPlacementMeters(live, id), storey = file.found.get(id);
+    if (!now || !Number.isFinite(now.origin.z)) {
+      const height = statedHeight(store, live, file, id, elevation);
+      if (height !== undefined) out.set(id, height);
+    } else if (storey?.datum !== undefined) out.set(id, placeholderHeight(storey, storey.datum, now, elevation));
+    else out.set(id, !storey && view?.readNewEntity(id) ? addedHeight(file.found, now, elevation) : now.origin.z);
   }
   return out;
 }

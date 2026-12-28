@@ -10,7 +10,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { noteSentTogether } from '@/lib/collab/sent-edits';
 import { useViewerStore } from '@/store';
 import { modelEditTarget, recordModellingEdit } from '@/store/slices/mutation-modelling-records';
-import { modelStoreys, storeyRise } from '@/lib/commands/modeling/workspace-storeys';
+import { modelStoreys, storeyAbove, storeyRise } from '@/lib/commands/modeling/workspace-storeys';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import { commitElementSize } from '@/lib/element-size-commit';
 import { runInspectorEdit } from './inspector-edits';
@@ -44,7 +44,7 @@ export function wallOffsets(modelId: string, wallId: number) {
   const home = levels.find(level => level.expressId === effectiveStoreyId(target.dataStore, target.view, wallId));
   const attachment = readTopAttachment(readStoreyInventory(target.dataStore, target.view), wallId);
   const above = attachment?.binding === 'relative' && home
-    ? levels[levels.indexOf(home) + 1]
+    ? storeyAbove(levels, home)
     : levels.find(level => level.expressId === attachment?.targetStoreyId);
   const top = attachment?.kind === 'storey' && above && home
     ? wall.start[2] + wall.height - storeyRise(home, above) : null;

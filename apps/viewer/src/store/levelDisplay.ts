@@ -19,12 +19,13 @@ import { useViewerStore } from './index.js';
 import { toGlobalIdFromModels } from './globalId.js';
 import type { EntityRef } from './types.js';
 import type { LevelDisplayMode } from './slices/levelDisplaySlice.js';
+import { drawnFloorY } from '@/lib/geo/drawn-floor';
 import { placedStoreyHeights } from '@/lib/geo/storey-heights';
 import { effectiveStoreyElevation, effectiveStoreyIds } from '@/lib/commands/modeling/effective-storeys';
 
 type ElevationCarrier = { spatialHierarchy?: { storeyElevations?: Map<number, number> } | null } | null | undefined;
 
-/** Highest storey, by placed height (#15348), across loaded models (model-aware). Used as the
+/** Highest storey, by the height its floor is drawn at (#15348), across loaded models (model-aware). Used as the
  *  Solo default when nothing is focused — the top storey, not the empty
  *  basement the old cold-start landed on. */
 export function pickTopStorey(): EntityRef | null {
@@ -43,9 +44,9 @@ export function pickTopStorey(): EntityRef | null {
       for (const id of effectiveStoreyIds(store, view)) live.set(id, effectiveStoreyElevation(store, view, id));
     }
     const source = store ?? (modelId === 'legacy' ? s.ifcDataStore : null);
-    const heights = source ? placedStoreyHeights(source, view, live) : live;
+    const heights = source ? placedStoreyHeights(source, view, live) : undefined;
     for (const [id, elev] of live) {
-      const height = heights.get(id) ?? elev;
+      const height = drawnFloorY(s, modelId, elev, heights?.get(id));
       if (height > bestHeight) {
         bestHeight = height;
         bestRef = { modelId, expressId: id };

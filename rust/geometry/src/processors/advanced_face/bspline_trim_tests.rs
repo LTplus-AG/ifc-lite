@@ -225,7 +225,12 @@ fn curved_face_with_an_unresolvable_bound_is_refused() {
 /// A closed rational B-spline cylinder of radius 1 and height 1 about +Z
 /// (nine-point circle in u, Su x Sv outward).
 fn cylinder() -> String {
-    let w = std::f64::consts::FRAC_1_SQRT_2;
+    weighted_cylinder(1.0)
+}
+
+/// The same cylinder with every weight multiplied by `scale`.
+fn weighted_cylinder(scale: f64) -> String {
+    let w = std::f64::consts::FRAC_1_SQRT_2 * scale;
     let circle = [(1., 0.), (1., 1.), (0., 1.), (-1., 1.), (-1., 0.), (-1., -1.), (0., -1.), (1., -1.), (1., 0.)];
     let mut out = String::new();
     let mut rows = Vec::new();
@@ -234,7 +239,7 @@ fn cylinder() -> String {
         out.push_str(&format!("#{a}=IFCCARTESIANPOINT(({x:?},{y:?},0.));#{b}=IFCCARTESIANPOINT(({x:?},{y:?},1.));\n"));
         rows.push(format!("(#{a},#{b})"));
     }
-    let weights: Vec<String> = (0..9).map(|k| if k % 2 == 1 { format!("({w:?},{w:?})") } else { "(1.,1.)".into() }).collect();
+    let weights: Vec<String> = (0..9).map(|k| if k % 2 == 1 { w } else { scale }).map(|w| format!("({w:.17E},{w:.17E})")).collect();
     out.push_str(&format!(
         "#10=IFCRATIONALBSPLINESURFACEWITHKNOTS(2,1,({}),.UNSPECIFIED.,.T.,.F.,.F.,(3,2,2,2,3),(2,2),(0.,0.25,0.5,0.75,1.),(0.,1.),.UNSPECIFIED.,({}));\n",
         rows.join(","),
@@ -266,6 +271,22 @@ fn closed_surface_trimmed_through_its_seam() {
             c + Vector3::new(positions[b] as f64, positions[b + 1] as f64, 0.0)
         });
         assert!(n.dot(&c) > 0.0, "triangle {t:?} faces into the cylinder");
+    }
+}
+
+/// #14225: one factor on all weights changes nothing, so the trimmed mesh stays
+/// too, near either end of the range. Without the second sum no point inverted.
+#[test]
+fn trimmed_mesh_is_independent_of_the_weights_scale_14225() {
+    use std::f64::consts::TAU;
+    let mut ring = circle_points(0.0, TAU, 16, 0.0);
+    ring.extend(circle_points(TAU, 0.0, 16, 0.5));
+    let band = |scale: f64| mesh(&polyloop_face(&weighted_cylinder(scale), std::slice::from_ref(&ring)), None);
+    let (positions, indices) = band(1.0);
+    for scale in [2f64.powi(1023), 1e308, 1e-300] {
+        let (got, triangles) = band(scale);
+        assert_eq!(triangles, indices, "weights times {scale:e} give other triangles");
+        assert!(got.iter().zip(&positions).all(|(a, b)| (a - b).abs() < 1e-6), "weights times {scale:e} move the mesh");
     }
 }
 

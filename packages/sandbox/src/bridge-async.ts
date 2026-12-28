@@ -43,6 +43,7 @@
 
 import type { QuickJSContext, QuickJSDeferredPromise, QuickJSHandle } from 'quickjs-emscripten';
 import { createValueDecoder } from './bridge-unmarshal.js';
+import { createUint8ArrayMarshaler, type Uint8ArrayMarshaler } from './bridge-marshal.js';
 
 /**
  * Convert a resolved host value into a realm handle, applying the calling
@@ -69,9 +70,14 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
  */
 export class HostWorkQueue {
   private decoder?: ReturnType<typeof createValueDecoder>;
+  private uint8ArrayMarshaler?: Uint8ArrayMarshaler;
 
   getValueDecoder(vm: QuickJSContext, maxDepth?: number): ReturnType<typeof createValueDecoder> {
     return this.decoder ??= createValueDecoder(vm, maxDepth);
+  }
+
+  getUint8ArrayMarshaler(vm: QuickJSContext): Uint8ArrayMarshaler {
+    return this.uint8ArrayMarshaler ??= createUint8ArrayMarshaler(vm);
   }
 
   private readonly inFlight = new Set<Promise<void>>();
@@ -214,6 +220,8 @@ export class HostWorkQueue {
     this.inFlight.clear();
     this.decoder?.dispose();
     this.decoder = undefined;
+    this.uint8ArrayMarshaler?.dispose();
+    this.uint8ArrayMarshaler = undefined;
   }
 
   private track(work: Promise<void>): void {

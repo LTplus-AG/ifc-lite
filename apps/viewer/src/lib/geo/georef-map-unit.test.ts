@@ -690,3 +690,52 @@ for (const [prefix, metres] of [['DECA', 10], ['HECTO', 100], ['MICRO', 1e-6]] a
     });
   });
 }
+
+it('#14603 inch project with ePSet_MapConversion writes INCH MapUnit and converts cleanly to metres', async () => {
+  const INCH = 0.0254;
+  const source = model({ schema: 'IFC2X3', unit: 'in', georef: ePsets(
+    { Eastings: 2600000 / INCH, Northings: 1200000 / INCH, OrthogonalHeight: 400 / INCH, Scale: 1 },
+    { Name: 'EPSG:2056' },
+  ) });
+  const moved = placed(2600002, 1200000, 400, 0);
+  const storeA = await parse(source);
+  await withModels({ m: storeA }, async () => {
+    edit('mapConversion', { eastings: 2600002 / INCH });
+    assert.equal(pending()?.projectedCRS?.mapUnit, 'INCH');
+    const text = await exportText('m', storeA, { schema: 'IFC4' });
+    assert.match(text, /IFCCONVERSIONBASEDUNIT\(#\d+,\.LENGTHUNIT\.,'INCH',#\d+\);/);
+    near(ifcDefinitionPosition(text), moved, 'IFC definition keeps inch coordinates exact');
+    near(viewerPosition(await parse(text)), moved, 'reopened inch export is not 39.37x off');
+  });
+
+  const storeB = await parse(source);
+  const basePos = placed(2600000, 1200000, 400, 0);
+  await withModels({ m: storeB }, async () => {
+    pick(storeB, METRE);
+    const text = await exportText('m', storeB, { schema: 'IFC4' });
+    assert.equal(rawMapConversionScale(text), '0.0254');
+    near(ifcDefinitionPosition(text), basePos, 'IFC definition after inch-to-metre pick');
+    near(viewerPosition(await parse(text)), basePos, 'reopened metre conversion');
+  });
+});
+
+it('#14603 all 12 uncommon EPSG unit codes (32 projected CRSs) map to writable IFC units and round-trip', async () => {
+  const codes = [
+    ['lkCla', "CLARKE'S LINK"], ['ftGC', 'GOLD COAST FOOT'], ['ftCla', "CLARKE'S FOOT"],
+    ['lk', 'LINK'], ['chSe(T)', 'BRITISH CHAIN (SEARS 1922 TRUNCATED)'], ['ydCl', "CLARKE'S YARD"],
+    ['km', 'KILOMETRE'], ['ydInd', 'INDIAN YARD'], ['ydSe', 'BRITISH YARD (SEARS 1922)'],
+    ['GLM', 'GERMAN LEGAL METRE'], ['chSe', 'BRITISH CHAIN (SEARS 1922)'], ['ftSe', 'BRITISH FOOT (SEARS 1922)'],
+  ] as const;
+  for (const [unit, expected] of codes) {
+    const mapUnit = epsgFields({ code: '2066', name: 'Survey CRS', area: '', unit }).find((f) => f.field === 'mapUnit')?.value;
+    assert.equal(mapUnit, expected, `EPSG unit code ${unit}`);
+  }
+
+  for (const [crs, scale] of [
+    [{ code: '2066', name: 'Mount Dillon / Tobago Grid', area: '', unit: 'lkCla' }, 0.001 / 0.201166195164],
+    [{ code: '29371', name: 'Schwarzeck / Lo22/11', area: '', unit: 'GLM' }, 0.001 / 1.0000135965],
+    [{ code: '22300', name: 'Carthage (Paris) / Tunisia Mining Grid', area: '', unit: 'km' }, 0.001 / 1000],
+  ] as const) {
+    await staysPut(model({ unit: 'mm', georef: native('m', '0.001') }), crs, HERE, scale);
+  }
+});

@@ -35,8 +35,8 @@ describe('stats.warningDetails (#14777)', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
   const cases: [string, readonly string[], StepExportOptions, object][] = [
-    ['a map unit that has no spelling', [], { schema: 'IFC4', georefMutations: { projectedCRS: { name: 'EPSG:1', mapUnit: 'YA"RD' }, mapConversion: POSITION } },
-      { code: 'georefMapUnit', params: { unit: 'YA"RD' } }],
+    ['a map unit that has no spelling', [], { schema: 'IFC4', georefMutations: { projectedCRS: { name: 'EPSG:1', mapUnit: 'VEN"DOR UNIT' }, mapConversion: POSITION } },
+      { code: 'georefMapUnit', params: { unit: 'VEN"DOR UNIT' } }],
     ['factors a schema has no class for', [], { schema: 'IFC4', georefMutations: { projectedCRS: { name: 'EPSG:1' }, mapConversion: { ...POSITION, factorX: 1, factorY: 1, factorZ: 1 } } },
       { code: 'georefScaledUndeclared', params: { schema: 'IFC4' } }],
     ['some of the factors', [], { schema: 'IFC4X3', georefMutations: { projectedCRS: { name: 'EPSG:1' }, mapConversion: { ...POSITION, factorX: 1 } } },
@@ -64,14 +64,14 @@ describe('stats.warningDetails (#14777)', () => {
   });
 
   it('a merge names the model, also when its name looks like a part of the line', async () => {
-    const edits: MergeModelInput['georefMutations'] = { projectedCRS: { name: 'EPSG:1', mapUnit: 'YARD' }, mapConversion: POSITION };
+    const edits: MergeModelInput['georefMutations'] = { projectedCRS: { name: 'EPSG:1', mapUnit: 'VENDOR UNIT' }, mapConversion: POSITION };
     const inputs: MergeModelInput[] = [
       { id: 'a', name: 'North: wing', dataStore: await model(), georefMutations: edits },
       { id: 'b', name: 'South', dataStore: await model(), georefMutations: { projectedCRS: { name: 'EPSG:1' } } },
     ];
     const { stats } = await new MergedExporter(inputs).exportAsync({ schema: 'IFC4' });
     expect(stats.warningDetails).toEqual([
-      { code: 'georefMapUnit', params: { unit: 'YARD' }, model: 'North: wing', message: expect.stringMatching(/^North: wing: Cannot express map unit "YARD"/) },
+      { code: 'georefMapUnit', params: { unit: 'VENDOR UNIT' }, model: 'North: wing', message: expect.stringMatching(/^North: wing: Cannot express map unit "VENDOR UNIT"/) },
       { code: 'georefNoPosition', editsLeftOut: true, model: 'South', message: 'South: Georeferencing edits were not written. Georeferencing was not exported: no position was given for the new IfcProjectedCRS.' },
     ]);
     for (const { message } of stats.warningDetails ?? []) expect(stats.warnings).toContain(message);

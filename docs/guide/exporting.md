@@ -863,7 +863,7 @@ does not recognize or any warning without details.
 The lines in `stats.warnings` are English. `stats.warningDetails` says which
 warning a line is, so that an application can write it in its own language. Each
 entry has the line as `message`, a `code`, and the values in it as `params`, such as
-`{ code: 'georefMapUnit', params: { unit: 'YARD' } }`. `editsLeftOut` means that the
+`{ code: 'georefMapUnit', params: { unit: 'VENDOR UNIT' } }`. `editsLeftOut` means that the
 georeferencing edits were not written, for the reason in `code`. In a merged export,
 `model` is the name in front of the line. A line of several sentences has the first
 as `code` and `params`, and the others in `also`, each with its own `code` and `params`.

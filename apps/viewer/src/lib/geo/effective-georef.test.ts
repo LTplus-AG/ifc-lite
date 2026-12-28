@@ -326,11 +326,11 @@ END-ISO-10303-21;
     assert.notStrictEqual(inferMapUnitScale('KILOMETRE'), 1);
   });
 
-  it('matches a map unit name whole, and leaves one the STEP export cannot write unresolved (#14602)', () => {
+  it('matches a map unit name whole, and leaves an unknown one unresolved (#14602)', () => {
     assert.strictEqual(inferMapUnitScale('DECAMETRE'), 10);
     assert.strictEqual(inferMapUnitScale('HECTOMETRE'), 100);
     assert.strictEqual(inferMapUnitScale('MICROMETRE'), 1e-6);
-    for (const name of ['SQUARE METRE', 'BANANAMETRE', 'FOOTPRINT', 'YARD', 'INCH', 'MILE']) {
+    for (const name of ['SQUARE METRE', 'BANANAMETRE', 'FOOTPRINT', 'VENDOR UNIT']) {
       assert.strictEqual(inferMapUnitScale(name), undefined, name);
       assert.strictEqual(inferMapUnitScale(name, 0.001), 0.001, name);
     }
@@ -341,6 +341,17 @@ END-ISO-10303-21;
     assert.strictEqual(inferMapUnitScale('US SURVEY FOOT'), 1200 / 3937);
     assert.strictEqual(inferMapUnitScale('FTUS'), 1200 / 3937);
     assert.notStrictEqual(inferMapUnitScale('US SURVEY FOOT'), inferMapUnitScale('FOOT'));
+  });
+
+  it('resolves inch, yard, mile and EPSG survey length units with exact ratios (#14603)', () => {
+    assert.strictEqual(inferMapUnitScale('INCH'), 0.0254);
+    assert.strictEqual(inferMapUnitScale('YARD'), 0.9144);
+    assert.strictEqual(inferMapUnitScale('MILE'), 1609.344);
+    assert.strictEqual(inferMapUnitScale("CLARKE'S LINK"), 0.201166195164);
+    assert.strictEqual(inferMapUnitScale("CLARKE'S FOOT"), 0.3047972654);
+    assert.strictEqual(inferMapUnitScale('GERMAN LEGAL METRE'), 1.0000135965);
+    assert.notStrictEqual(inferMapUnitScale("CLARKE'S FOOT"), inferMapUnitScale('FOOT'));
+    assert.notStrictEqual(inferMapUnitScale('GERMAN LEGAL METRE'), inferMapUnitScale('METRE'));
   });
 
   describe('getEffectiveHorizontalScale (issue #595)', () => {

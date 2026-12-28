@@ -33,6 +33,7 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { getGlobalRenderer } from '@/hooks/useBCF';
 import { globalIdToExpressId as globalIdToExpressIdLookup } from '@/hooks/bcfIdLookup';
+import { bcfComponentBounds } from '@/hooks/bcf/component-bounds';
 import { bcfWorldOffset, renderFrameBounds, topicToRenderFrame } from '@/hooks/bcf/viewpoint-world-frame';
 import { computeMarkerPositions, type BCFMarker3D, type OverlayBBox, type EntityBoundsLookup } from '@ifc-lite/bcf';
 import { Pin, AnchoredCard, useSceneLayer, useWorldAnchor, type Vec3, type ScreenPoint } from '@/components/viewport-ui/scene';
@@ -145,14 +146,11 @@ export function BCFOverlay() {
     [models, ifcDataStore, mutationViews, mutationVersion],
   );
 
-  // Bounds lookup — queries the live renderer's Scene directly.
+  // Bounds lookup — queries the live renderer's Scene directly, then the stored copy of a reopened model.
   const boundsLookup: EntityBoundsLookup = useCallback(
     (ifcGuid: string): OverlayBBox | null => {
       const renderer = getGlobalRenderer();
-      if (!renderer) return null;
-      const result = globalIdToExpressId(ifcGuid);
-      if (!result) return null;
-      return renderer.getScene().getEntityBoundingBox(result.expressId);
+      return renderer && bcfComponentBounds(renderer, globalIdToExpressId(ifcGuid));
     },
     [globalIdToExpressId],
   );

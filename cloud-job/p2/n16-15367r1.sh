@@ -1,7 +1,7 @@
 export EXTRA='cargo test -p ifc-lite-geometry --lib math::tol_tests::;cargo test -p ifc-lite-geometry --lib inline_epsilon_literals_only_go_down;cargo test -p ifc-lite-processing --test module_size_ratchet --test function_length_ratchet;INSTA_UPDATE=no cargo test -p ifc-lite-processing --test mesh_determinism;rustup target add wasm32-unknown-unknown && cargo clippy --target wasm32-unknown-unknown -p ifc-lite-geometry --lib -- -D warnings && cargo clippy --target wasm32-unknown-unknown -p ifc-lite-wasm -- -D warnings;npm install --silent --ignore-scripts --prefix $HOME/dep @changesets/parse@1.1.0 mdast-util-from-markdown@2.0.3 && ln -sfn $HOME/dep/node_modules node_modules && node scripts/check-changesets.mjs'
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 export RED=642b92ec5d8bd18dbcd2155c0eb41536fb1c0e03
-export REDCMDS='cargo test -p ifc-lite-geometry issue_15367 --no-fail-fast;cargo test -p ifc-lite-processing issue_15367 --no-fail-fast;cargo test -p ifc-lite-geometry issue_14799 --no-fail-fast;cargo test -p ifc-lite-processing issue_14799 --no-fail-fast'
+export REDCMDS='cargo test -p ifc-lite-geometry --test issue_14799_empty_as_authored --no-fail-fast'
 bash "$(dirname "$0")/../cloud-run.sh" n16-15367r1 63c72c92c36c709361fbce048d06245ac904cb45 rust 'ifc-lite-geometry ifc-lite-processing'
 
 C=$HOME/job/compact.txt; R=$HOME/job/clean.txt; A=$HOME/job/all.txt

@@ -1070,7 +1070,7 @@ END-ISO-10303-21;`;
 
   it('#13360 code review round 6 finding 3 refuses an unwritable created rendering instead of losing SELECT factors', async () => {
     const { editor, store, view } = await glassFixture('IFC4');
-    const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, '.0.']).expressId;
+    const rendering = editor.addEntity('IfcSurfaceStyleRendering', ['#30', 0.7, 1, null, null, null, null, null, '.0.']).expressId;
     editor.setAttribute(rendering, 'Transparency', '0.4');
     editor.setPositionalAttribute(45, 2, [`#${rendering}`]);
     const state = () => [

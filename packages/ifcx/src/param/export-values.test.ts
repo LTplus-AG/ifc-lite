@@ -236,6 +236,7 @@ it('gives no ports when one is not valid or the digest does not match, and says 
     [unsized, /size of port p/], [{ ...pipe, size: 0 }, /size of port p/], [{ ...pipe, flow: 'BOTH' }, /flow of port p/], [{ ...pipe, domain: 'ROAD' }, /domain of port p/],
     [{ ...pipe, voltage: 1 }, /voltage of port p/], [{ ...cable, height: 1 }, /size of port p/], [{ ...cable, phases: 4 }, /phases of port p/], [{ ...cable, voltageType: 'XC' }, /voltageType of port p/],
     [{ ...pipe, colour: 'red' }, /colour of port p/], [{ ...pipe, code: 1 }, /code of port p/], [{ ...pipe, connectionTypes: [1] }, /connectionTypes of port p/],
+    [{ ...pipe, system: '' }, /system of port p/], [{ ...pipe, system: 'BOGUS' }, /system of port p/],
   ];
   for (const [port, expected] of faulty) {
     const [ports, issues] = readPorts({ a: pipe, p: port });

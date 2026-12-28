@@ -111,9 +111,18 @@ const isFrame: Check = value => {
 };
 
 const REQUIRED = ['domain', 'flow', 'frame'];
+/** Closed set of port systems from the ifcx-param 1.0 common schema (`ports.json`). */
+const PORT_SYSTEMS = new Set((
+  'AIRCONDITIONING AUDIOVISUAL CATENARY_SYSTEM CHEMICAL CHILLEDWATER COMMUNICATION COMPRESSEDAIR '
+  + 'CONDENSERWATER CONTROL CONVEYING DATA DISPOSAL DOMESTICCOLDWATER DOMESTICHOTWATER DRAINAGE EARTHING ELECTRICAL '
+  + 'ELECTROACOUSTIC EXHAUST FIREPROTECTION FIXEDTRANSMISSIONNETWORK FUEL GAS HAZARDOUS HEATING LIGHTING '
+  + 'LIGHTNINGPROTECTION MOBILENETWORK MONITORINGSYSTEM MUNICIPALSOLIDWASTE OIL OPERATIONAL '
+  + 'OPERATIONALTELEPHONYSYSTEM OVERHEAD_CONTACTLINE_SYSTEM POWERGENERATION RAINWATER REFRIGERATION RETURN_CIRCUIT '
+  + 'SECURITY SEWAGE SIGNAL STORMWATER TELEPHONE TV VACUUM VENT VENTILATION WASTEWATER WATERSUPPLY'
+).split(' '));
 const PORT: Readonly<Record<string, Check>> = {
   domain: isOneOf('CABLE', 'CABLECARRIER', 'DUCT', 'PIPE'), flow: isOneOf('SINK', 'SOURCE', 'SOURCEANDSINK'), frame: isFrame,
-  system: isText, code: isText, nominalSize: isText, connectionTypes: value => Array.isArray(value) && value.every(isText),
+  system: value => typeof value === 'string' && PORT_SYSTEMS.has(value), code: isText, nominalSize: isText, connectionTypes: value => Array.isArray(value) && value.every(isText),
   size: isPositive, height: isPositive,
 };
 const CABLE: typeof PORT = {

@@ -236,10 +236,6 @@ export function serializeAuthoredSelectSlot(
   if (typeof value === 'string' && isQualifiableScalar(value)) {
     const bases = [...getSelectDefinedLeaves(select, registry).values()];
     if (!bases.some(b => b === 'STRING' || b === 'BINARY')) {
-      // Blank text clears an optional measure. A required one has no unset form.
-      if (value.trim() === '' && bases.some(b => NUMERIC_BASES.has(b)) && !isOptionalSlot(entityType, index, registry)) {
-        return { kind: 'rejected', reason: invalidSelectMember(value, select) };
-      }
       return serializeNamedSelectSlot(entityType, index, value, form);
     }
   }
@@ -350,13 +346,19 @@ export function serializeNamedSelectSlot(
   const leaves = getSelectDefinedLeaves(selectName, registry);
   let hasNumeric = false;
   let hasBoolOrLogical = false;
+  let hasText = false;
   for (const base of leaves.values()) {
+    if (base === 'STRING' || base === 'BINARY') hasText = true;
     if (NUMERIC_BASES.has(base)) hasNumeric = true;
     if (base === 'BOOLEAN' || base === 'LOGICAL') hasBoolOrLogical = true;
   }
   if (!hasNumeric) return { kind: 'not-numeric-select' };
 
   const trimmed = value.trim();
+  // Blank text clears an optional measure. A required one has no unset form.
+  if (trimmed === '' && !hasText && !isOptionalSlot(entityType, index, registry)) {
+    return { kind: 'rejected', reason: invalidSelectMember(value, selectName) };
+  }
   if (trimmed === '' || trimmed === '$') return { kind: 'written', token: '$' };
   if (trimmed === '*') return { kind: 'written', token: '*' };
   const reference = selectReference(value, selectName, registry);

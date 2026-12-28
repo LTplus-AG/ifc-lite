@@ -112,12 +112,13 @@ impl ProfileProcessor {
         if parameter_trim && !base_is_distance_parameterised(curve, decoder)? {
             return Ok(None);
         }
-        let Some(alignment) = AlignmentCurve::parse(curve, decoder)? else {
+        let Some(bounded) = crate::alignment::station::StationCurve::parse(curve, decoder)? else {
             return Ok(None);
         };
+        let alignment = &bounded.curve;
         let length = alignment.horizontal_length();
         let lengths = [start, end].iter().any(|m| matches!(m, Some(CurveMeasure::Length(_))));
-        let arc = lengths.then(|| ArcLengthMap::new(&alignment));
+        let arc = lengths.then(|| ArcLengthMap::new(&bounded));
         let station = |m: CurveMeasure| match (m, &arc) {
             (CurveMeasure::Length(l), Some(arc)) => arc.horizontal_station(l),
             (m, _) => m.value(),
@@ -135,7 +136,7 @@ impl ProfileProcessor {
         let mut stations = vec![start];
         let mut coarse = 0usize;
         for span in breaks.windows(2) {
-            if !refine_span(&alignment, span[0], span[1], tolerance, MAX_SPAN_SPLITS, &mut stations) {
+            if !refine_span(alignment, span[0], span[1], tolerance, MAX_SPAN_SPLITS, &mut stations) {
                 coarse += 1;
             }
         }

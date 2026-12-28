@@ -1,0 +1,362 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Builds, smoke-tests and publishes the two verified-checker images:
+#
+#   ghcr.io/ltplus-ag/ifc-lite-rattle           docker/rattle/Dockerfile
+#   ghcr.io/ltplus-ag/ifc-lite-certify-service  apps/certify-service/Dockerfile
+#
+# workflow_dispatch  builds and tests the release named by the inputs. It is a
+#                    dry run unless `publish` is ticked, and never moves `latest`.
+# tag rattle-v*      publishes the version, and `latest` unless it is a
+#                    prerelease (rattle-v1.2.0-rc.1). The tarball is the asset
+#                    of the GitHub release with the same tag, and has to match
+#                    docker/rattle/rattle-ifc-linux-x86_64.tar.gz.sha256.
+#
+# The build jobs can only read. Each hands its image on as an OCI layout, and
+# `publish` copies those exact bytes to GHCR after both images passed, so what
+# is pushed and attested is what was tested.
+
+name: Rattle containers
+
+on:
+  push:
+    tags: ['rattle-v*']
+  workflow_dispatch:
+    inputs:
+      rattle_release_url:
+        description: 'Public https URL of rattle-ifc-linux-x86_64.tar.gz'
+        required: true
+        type: string
+      rattle_tarball_sha256:
+        description: 'SHA-256 of that tarball (64 lowercase hex digits)'
+        required: true
+        type: string
+      image_tag:
+        description: 'Tag for both images, for example 1.0.0'
+        required: true
+        type: string
+      publish:
+        description: 'Push both images to GHCR. Off: build and test only'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run at a time, so two releases cannot interleave their `latest` tags.
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  RATTLE_REPOSITORY: ghcr.io/ltplus-ag/ifc-lite-rattle
+  SERVICE_REPOSITORY: ghcr.io/ltplus-ag/ifc-lite-certify-service
+  # A small valid IFC4 file.
+  FIXTURE: packages/validate/parity/corpus/base-ifc4.ifc
+
+jobs:
+  rattle-image:
+    name: Build and test ifc-lite-rattle
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image_tag: ${{ steps.release.outputs.image_tag }}
+      latest: ${{ steps.release.outputs.latest }}
+      digest: ${{ steps.layout.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+
+      - name: Resolve and check the release inputs
+        id: release
+        shell: bash
+        env:
+          INPUT_URL: ${{ inputs.rattle_release_url }}
+          INPUT_SHA256: ${{ inputs.rattle_tarball_sha256 }}
+          INPUT_TAG: ${{ inputs.image_tag }}
+          PUBLISH: ${{ inputs.publish }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          latest=false
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            asset=rattle-ifc-linux-x86_64.tar.gz
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$asset"
+            read -r sha256 _ < "docker/rattle/$asset.sha256"
+            tag="${GITHUB_REF_NAME#rattle-v}"
+            if [[ "$tag" != *-* ]]; then latest=true; fi
+          else
+            url="$INPUT_URL"
+            sha256="$INPUT_SHA256"
+            tag="$INPUT_TAG"
+            if [[ "$PUBLISH" == true && "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" && "$GITHUB_REF" != refs/tags/rattle-v* ]]; then
+              echo "::error::Publish only from $DEFAULT_BRANCH or a rattle-v* tag, not from $GITHUB_REF"
+              exit 1
+            fi
+          fi
+          if [[ ! "$url" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::rattle_release_url must be an https URL"
+            exit 1
+          fi
+          if [[ ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::rattle_tarball_sha256 must be 64 lowercase hex digits"
+            exit 1
+          fi
+          if [[ ! "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ || "$tag" == latest ]]; then
+            echo "::error::image_tag must be a valid image tag other than latest"
+            exit 1
+          fi
+          {
+            echo "url=$url"
+            echo "sha256=$sha256"
+            echo "image_tag=$tag"
+            echo "latest=$latest"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify the release
+        shell: bash
+        env:
+          URL: ${{ steps.release.outputs.url }}
+          SHA256: ${{ steps.release.outputs.sha256 }}
+        run: |
+          tarball="$RUNNER_TEMP/rattle.tar.gz"
+          unpacked="$RUNNER_TEMP/unpacked"
+          context="$RUNNER_TEMP/rattle-context"
+          mkdir "$unpacked" "$context"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 5 --retry-all-errors --max-time 300 --max-filesize 209715200 --output "$tarball" -- "$URL"
+          echo "$SHA256  $tarball" | sha256sum --check --strict
+
+          tar --extract --gzip --file "$tarball" --directory "$unpacked" --no-same-owner --no-same-permissions
+          # The release packs its files at the top level. A dist/ directory works too.
+          if [[ -d "$unpacked/dist" ]]; then unpacked="$unpacked/dist"; fi
+          manifest="$unpacked/SHA256SUMS"
+
+          # The service refuses every other release, so stop before either image is built.
+          pinned=$(sed -nE "s/^  manifestSha256: '([0-9a-f]{64})',$/\1/p" apps/certify-service/src/config.ts)
+          actual=$(sha256sum "$manifest" | cut -d ' ' -f 1)
+          if [[ -z "$pinned" || "$actual" != "$pinned" ]]; then
+            echo "::error::SHA256SUMS is $actual, but PINNED_RELEASE in apps/certify-service/src/config.ts names '$pinned'"
+            exit 1
+          fi
+
+          # The Dockerfile names each file. The counts catch a release that grew or shrank.
+          mapfile -t programs < <(sed -nE 's/^[0-9a-f]{64}  (ifc-[a-z]+)$/\1/p' "$manifest")
+          mapfile -t bundles < <(sed -nE 's/^[0-9a-f]{64}  (ifc4(x3)?\.(wherebin|where\.json|typebin))$/\1/p' "$manifest")
+          if (( ${#programs[@]} != 30 || ${#bundles[@]} != 6 )); then
+            echo "::error::Expected 30 programs and 6 bundle files in SHA256SUMS, found ${#programs[@]} and ${#bundles[@]}"
+            exit 1
+          fi
+          for file in "${programs[@]}" "${bundles[@]}" SHA256SUMS; do
+            if [[ ! -f "$unpacked/$file" || -L "$unpacked/$file" ]]; then
+              echo "::error::$file is missing from the release or is not a regular file"
+              exit 1
+            fi
+            cp -- "$unpacked/$file" "$context/$file"
+          done
+          cd "$context"
+          grep -E '  ifc' SHA256SUMS | sha256sum --check --strict
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ runner.temp }}/rattle-context
+          file: docker/rattle/Dockerfile
+          platforms: linux/amd64
+          # One plain manifest. `publish` attests its digest.
+          provenance: false
+          outputs: type=oci,dest=${{ runner.temp }}/rattle-image,tar=false
+          labels: |
+            org.opencontainers.image.version=${{ steps.release.outputs.image_tag }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Load the built image
+        id: layout
+        shell: bash
+        run: |
+          layout="$RUNNER_TEMP/rattle-image"
+          digest=$(jq -er 'if (.manifests | length) == 1 then .manifests[0].digest else error("expected one manifest") end' "$layout/index.json")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          skopeo copy "oci:$layout" "docker-archive:$RUNNER_TEMP/rattle-image.tar:rattle:test"
+          docker load --input "$RUNNER_TEMP/rattle-image.tar"
+
+      - name: Smoke-test the programs
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/report.txt"
+          # The same arguments as `ifc-lite validate --rattle-docker`.
+          program() { docker run --rm -i --network=none --read-only --platform=linux/amd64 rattle:test "/usr/local/bin/$1"; }
+          # The request is the compiled schema (F4 = IFC4), a line feed, and the file.
+          { printf 'F4\n'; cat "$FIXTURE"; } | program ifc-certify > "$report"
+          sed -n '1,2p' "$report"
+          [[ "$(sed -n 1p "$report")" == 'CERTIFY 1' ]]
+          # The first number is the count of checked entities.
+          sed -n 2p "$report" | grep -Eq '^S [1-9][0-9]*( [0-9]+)+$'
+          # Another program, so an ENTRYPOINT that hides the requested one fails here.
+          program ifc-parse < "$FIXTURE" > "$report"
+          sed -n 1p "$report" | grep -Eq '^R 1( [0-9]+)+$'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rattle-image
+          path: ${{ runner.temp }}/rattle-image
+          if-no-files-found: error
+          retention-days: 7
+
+  certify-service-image:
+    name: Build and test ifc-lite-certify-service
+    needs: rattle-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.layout.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rattle-image
+          path: ${{ runner.temp }}/rattle-image
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # A dry run has no pushed rattle image, so the name `rattle-image` stands
+      # for the layout of the job above, by digest.
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: apps/certify-service/Dockerfile
+          platforms: linux/amd64
+          build-args: RATTLE_IMAGE=rattle-image
+          build-contexts: rattle-image=oci-layout://${{ runner.temp }}/rattle-image@${{ needs.rattle-image.outputs.digest }}
+          provenance: false
+          outputs: type=oci,dest=${{ runner.temp }}/service-image,tar=false
+          labels: |
+            org.opencontainers.image.title=ifc-lite-certify-service
+            org.opencontainers.image.source=https://github.com/LTplus-AG/ifc-lite
+            org.opencontainers.image.licenses=MPL-2.0
+            org.opencontainers.image.version=${{ needs.rattle-image.outputs.image_tag }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Load the built image
+        id: layout
+        shell: bash
+        run: |
+          layout="$RUNNER_TEMP/service-image"
+          digest=$(jq -er 'if (.manifests | length) == 1 then .manifests[0].digest else error("expected one manifest") end' "$layout/index.json")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          skopeo copy "oci:$layout" "docker-archive:$RUNNER_TEMP/service-image.tar:certify-service:test"
+          docker load --input "$RUNNER_TEMP/service-image.tar"
+
+      - name: Start the service with a throwaway signing key
+        shell: bash
+        run: |
+          CERTIFY_SIGNING_KEY_PEM="$(openssl genpkey -algorithm ed25519)"
+          export CERTIFY_SIGNING_KEY_PEM
+          docker run --detach --name certify --platform=linux/amd64 --read-only --tmpfs /tmp:size=256m,mode=1777 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --env CERTIFY_SIGNING_KEY_PEM --publish 127.0.0.1:3006:3006 certify-service:test
+
+      - name: Smoke-test the API
+        shell: bash
+        env:
+          SERVICE: http://127.0.0.1:3006
+        run: |
+          out="$RUNNER_TEMP/smoke"
+          mkdir "$out"
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-all-errors --max-time 10 "$SERVICE/api/health" > "$out/health.json"
+          jq -e '.status == "ok" and .ephemeralKey == false' "$out/health.json"
+          key=$(jq -er .keyId "$out/health.json")
+          curl --fail --silent --show-error --max-time 10 "$SERVICE/.well-known/ifc-certify-keys.json" > "$out/keys.json"
+          jq -e --arg key "$key" 'any(.keys[]; .kid == $key)' "$out/keys.json"
+          # The health check starts no program. A receipt proves that they run in this image.
+          curl --fail --silent --show-error --max-time 60 --data-binary "@$FIXTURE" \
+            --header 'Content-Type: application/octet-stream' "$SERVICE/api/certify?format=receipt" > "$out/receipt.json"
+          jq -e --arg key "$key" '.signature.keyId == $key' "$out/receipt.json"
+
+      - name: Show the service log
+        if: failure()
+        run: docker logs certify
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: service-image
+          path: ${{ runner.temp }}/service-image
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to GHCR
+    needs: [rattle-image, certify-service-image]
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-image'
+          path: ${{ runner.temp }}/images
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push both images
+        shell: bash
+        env:
+          IMAGE_TAG: ${{ needs.rattle-image.outputs.image_tag }}
+          LATEST: ${{ needs.rattle-image.outputs.latest }}
+          RATTLE_DIGEST: ${{ needs.rattle-image.outputs.digest }}
+          SERVICE_DIGEST: ${{ needs.certify-service-image.outputs.digest }}
+        run: |
+          push() {
+            local layout="$RUNNER_TEMP/images/$1" repository="$2" digest="$3" tag="$4"
+            skopeo copy --preserve-digests --digestfile "$RUNNER_TEMP/pushed" "oci:$layout" "docker://$repository:$tag"
+            if [[ "$(< "$RUNNER_TEMP/pushed")" != "$digest" ]]; then
+              echo "::error::$repository:$tag is not the tested image $digest"
+              exit 1
+            fi
+            echo "- \`$repository:$tag@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          }
+          tags=("$IMAGE_TAG")
+          if [[ "$LATEST" == true ]]; then tags+=(latest); fi
+          for tag in "${tags[@]}"; do
+            push rattle-image "$RATTLE_REPOSITORY" "$RATTLE_DIGEST" "$tag"
+            push service-image "$SERVICE_REPOSITORY" "$SERVICE_DIGEST" "$tag"
+          done
+
+      - name: Attest ifc-lite-rattle
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.RATTLE_REPOSITORY }}
+          subject-digest: ${{ needs.rattle-image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest ifc-lite-certify-service
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.SERVICE_REPOSITORY }}
+          subject-digest: ${{ needs.certify-service-image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

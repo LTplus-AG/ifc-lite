@@ -165,7 +165,7 @@ ifc-lite/
 │   ├── viewer-embed/      # Embeddable viewer
 │   ├── server/            # HTTP server (Rust)
 │   ├── landing/           # Landing page
-│   └── ...                # cloud-service, report-service, autodesk-service, ...
+│   └── ...                # certify-web, certify-service, cloud-service, ...
 ├── examples/              # Example projects (also pnpm workspace members)
 └── docs/                  # Documentation (MkDocs)
 ```

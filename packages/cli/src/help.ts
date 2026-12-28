@@ -89,6 +89,8 @@ export function buildHelp(version: string): string {
               [--rattle-docker IMAGE]             Run the verified Linux x64 binaries via Docker/WSL2 (macOS/Windows/Linux, --network=none --read-only)
               [--rattle-verify-sums FILE]         Verify Rattle binaries and bundles against a pinned SHA256SUMS manifest before executing
               [--rattle-schema F.exp] [--fallback]  EXPRESS schema for IFC2X3 field checks; use --express checks when the engine is missing
+    verify-receipt  <receipt.json> <file.ifc> [--json]  Check a signed receipt of certify.ifclite.dev against the IFC file (exit 0 genuine / 1 not genuine / 2 no answer)
+              [--pubkey FILE|KEY]                 Trust this Ed25519 key or key set instead of fetching the published keys
     bsdd      <class|search|psets|qsets> <arg>     buildingSMART Data Dictionary lookup
     stats     <file.ifc>                          Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out)
     lca       <file.ifc> [--json|--csv|--format table|json|csv]  Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch

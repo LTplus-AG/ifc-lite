@@ -108,6 +108,14 @@ export class PickingManager {
         this.pointPickProvider = provider;
     }
 
+    private pickSourceRevision: () => number = () => 0;
+
+    /** Renderer wires the revision of what it picks outside the Scene (`PickSourceRevision.identityRevision`). */
+    setPickSourceRevision(revision: () => number): void { this.pickSourceRevision = revision; }
+
+    /** Moves when an answer read back from here on may name something edited, removed or relabelled (#15593). */
+    private pickRevision(): number { return (this.scene.getPickGeometryRevision?.() ?? 0) + this.pickSourceRevision(); }
+
     /** Update the picker reference (e.g., after init) */
     setPicker(picker: Picker | null): void {
         if (this.picker !== picker) this.pickerEpoch++;
@@ -251,16 +259,16 @@ export class PickingManager {
         const viewProj = this.camera.getViewProjMatrix().m;
         // The provider drops inline clouds the same filters hide from the draw (#10215).
         const pointSnap = this.pointPickProvider?.(options) ?? null;
-        // A refined batch hit reads the scene after the readback: an edit in between voids it.
-        const geometryRevision = plan.lanes ? this.scene.getPickGeometryRevision() : 0;
+        // The readback names what was drawn, and a refined batch hit reads the scene after it: an edit in between voids both.
+        const revision = this.pickRevision();
         const result = await picker.pick(
             scaledX, scaledY, viewport.width, viewport.height, plan.meshes, viewProj,
             pointSnap?.nodes ?? undefined, pointSnap?.sizing ?? undefined,
-            this.scene.getInstancedTemplates(), clip, pointRteSnapshot, plan.lanes,
+            this.scene.getInstancedTemplates(), clip, pointRteSnapshot, plan.lanes, options,
         );
         if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return null;
         if (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot)) return null;
-        if (plan.lanes && this.scene.getPickGeometryRevision() !== geometryRevision) return null;
+        if (this.pickRevision() !== revision) return null;
         return resolveAnnotationPick(annotations, result);
     }
 
@@ -271,8 +279,8 @@ export class PickingManager {
      *
      * Rect coordinates are in CSS pixels; we scale to canvas pixels
      * the same way `pick()` does. Visibility filters from `options`
-     * are applied to meshes before the pass, and to inline point clouds
-     * by the point provider (#10215).
+     * are applied to meshes before the pass, to instanced occurrences in
+     * it (#15591), and to inline point clouds by the point provider (#10215).
      *
      * Batched models take the same route as `pick()`: hydrate the
      * missing individual meshes when that is affordable, otherwise draw
@@ -315,6 +323,7 @@ export class PickingManager {
         if (ready) route = await this.awaitReadyRoute(picker, ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
         if (!route) return new Set();
         const plan = this.gpuPickPlan(route, options, pointRteSnapshot, null, clip);
+        const revision = this.pickRevision();
         if (!plan) {
             const boxHits = this.scene.selectRect(
                 sx0, sy0, sx1, sy1,
@@ -349,9 +358,9 @@ export class PickingManager {
             } catch (err) {
                 if (externalPrePass?.wroteDepth) throw err;
                 console.warn('[PickingManager] point-cloud rect pick failed; returning current-viewport bounding-box hits only:', err);
-                return this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) ? boxHits : new Set();
+                return this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) && this.pickRevision() === revision ? boxHits : new Set();
             }
-            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) || externalPrePass?.stale) return new Set();
+            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) || externalPrePass?.stale || this.pickRevision() !== revision) return new Set();
             if (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot)) {
                 return externalPrePass?.wroteDepth ? new Set() : boxHits;
             }
@@ -361,15 +370,14 @@ export class PickingManager {
 
         const viewProj = this.camera.getViewProjMatrix().m;
         const pointSnap = this.pointPickProvider?.(options) ?? null;
-        const geometryRevision = plan.lanes ? this.scene.getPickGeometryRevision() : 0;
         const hits = await picker.pickRect(
             sx0, sy0, sx1, sy1, viewport.width, viewport.height, plan.meshes, viewProj,
             pointSnap?.nodes ?? undefined, pointSnap?.sizing ?? undefined,
-            this.scene.getInstancedTemplates(), clip, pointRteSnapshot, plan.lanes, externalPrePass,
+            this.scene.getInstancedTemplates(), clip, pointRteSnapshot, plan.lanes, externalPrePass, options,
         );
         return !this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)
             || (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot))
-            || (plan.lanes && this.scene.getPickGeometryRevision() !== geometryRevision)
+            || this.pickRevision() !== revision
             ? new Set()
             : hits;
     }

@@ -684,9 +684,12 @@ describe('applySimplifiedGeometry: pending edits of void relationships', () => {
     const out = decode(content);
     expect(danglingRefs(out)).toEqual([]);
     const reopened = await new IfcParser().parseColumnar(content.slice().buffer, { disableWorkerScan: true });
-    const ref = reopened.entityIndex.byId.get(220);
-    const attributes = ref ? new EntityExtractor(reopened.source!).extractEntity(ref)?.attributes : undefined;
-    return { out, link: attributes?.slice(4, 6) };
+    const extractor = new EntityExtractor(reopened.source!);
+    function attributesOf(id: number) {
+      const ref = reopened.entityIndex.byId.get(id);
+      return ref ? extractor.extractEntity(ref)?.attributes : undefined;
+    }
+    return { out, link: attributesOf(220)?.slice(4, 6), attributesOf };
   }
 
   it.each([
@@ -747,6 +750,102 @@ describe('applySimplifiedGeometry: pending edits of void relationships', () => {
     expect(link).toBeUndefined();
     expect(out).toMatch(/#200=IFCOPENINGELEMENT/);
     expect(out).toMatch(/#212=IFCEXTRUDEDAREASOLID/);
+  });
+
+  it('#15540 keeps a pending opening resize even when the void relationship is unchanged', async () => {
+    const loaded = await loadStore(FIXTURE_SINGLE);
+    loaded.editor.setPositionalAttribute(213, 3, { real: 0.75 }); // IfcRectangleProfileDef.XDim
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+
+    const { out, link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(213)?.[3]).toBe(0.75);
+    expect(link).toEqual([10, 200]);
+    expect(typesReachableFrom(out, 200)).toContain('IFCRECTANGLEPROFILEDEF');
+    expect(typesReachableFrom(out, 10)).toContain('IFCTRIANGULATEDFACESET');
+    expect(report.strippedOpeningCount).toBe(0);
+    expect(report.warnings).toEqual([expect.stringMatching(/#220.*opening #200.*cut/i)]);
+  });
+
+  it('#15540 keeps an edited placement under the opening', async () => {
+    const placed = FIXTURE_SINGLE.replace(',$,#210,', ',#230,#210,')
+      .replace(FOOTER, () => `#230=IFCLOCALPLACEMENT($,#131);
+#231=IFCAXIS2PLACEMENT3D(#232,$,$);
+#232=IFCCARTESIANPOINT((0.25,0.,0.));
+${FOOTER}`);
+    const loaded = await loadStore(placed);
+    loaded.editor.setPositionalAttribute(230, 1, '#231');
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    const { link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(230)?.[1]).toBe(231);
+    expect(link).toEqual([10, 200]);
+    expect(report.warnings).toHaveLength(1);
+  });
+
+  const placedOpening = FIXTURE_SINGLE
+    .replace('#6=IFCAXIS2PLACEMENT3D(#5,', '#6=IFCAXIS2PLACEMENT3D(#282,')
+    .replace("$,'A',$,$,$,#100", "#260,'A',$,$,#240,#100")
+    .replace(',$,$,$,$,$,#210,', ',#260,$,$,$,#230,#210,')
+    .replace(FOOTER, () => `#11=IFCBUILDINGSTOREY('0level0000000000000000',#260,'Level',$,$,#250,$,$,.ELEMENT.,0.);
+#230=IFCLOCALPLACEMENT(#240,#231);
+#231=IFCAXIS2PLACEMENT3D(#232,$,$);
+#232=IFCCARTESIANPOINT((0.25,0.,0.));
+#240=IFCLOCALPLACEMENT(#250,#241);
+#241=IFCAXIS2PLACEMENT3D(#242,$,$);
+#242=IFCCARTESIANPOINT((0.,0.,0.));
+#250=IFCLOCALPLACEMENT($,#251);
+#251=IFCAXIS2PLACEMENT3D(#252,$,$);
+#252=IFCCARTESIANPOINT((0.,0.,0.));
+#260=IFCOWNERHISTORY(#261,#264,$,.ADDED.,$,$,$,0);
+#261=IFCPERSONANDORGANIZATION(#262,#263,$);
+#262=IFCPERSON($,'Smith',$,$,$,$,$,$);
+#263=IFCORGANIZATION($,'Original',$,$,$);
+#264=IFCAPPLICATION(#263,'1','Test','Test');
+#282=IFCCARTESIANPOINT((0.,0.,0.));
+${FOOTER}`);
+
+  // #282 reaches the opening only through its protected representation context.
+  it.each([242, 252, 263, 282])('#15540 strips the baked opening after a wall, storey, organization or context edit (#%i)', async id => {
+    const loaded = await loadStore(placedOpening);
+    if (id === 263) loaded.editor.setAttribute(id, 'Name', 'Renamed');
+    else loaded.editor.setPositionalAttribute(id, 0, [{ real: 1 }, { real: 0 }, { real: 0 }]);
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    const { link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(id)?.[id === 263 ? 1 : 0]).toEqual(id === 263 ? 'Renamed' : [1, 0, 0]);
+    expect(link).toBeUndefined();
+    expect(attributesOf(200)).toBeUndefined();
+    expect(report.strippedOpeningCount).toBe(2);
+    expect(report.warnings).toEqual([]);
+  });
+
+  it.each([232, 272])('#15540 keeps a move relative to the wall through point #%i', async id => {
+    const intermediate = placedOpening.replace('#230=IFCLOCALPLACEMENT(#240,', '#230=IFCLOCALPLACEMENT(#270,')
+      .replace(FOOTER, () => `#270=IFCLOCALPLACEMENT(#240,#271);
+#271=IFCAXIS2PLACEMENT3D(#272,$,$);
+#272=IFCCARTESIANPOINT((0.,0.,0.));
+${FOOTER}`);
+    const loaded = await loadStore(id === 232 ? placedOpening : intermediate);
+    loaded.editor.setPositionalAttribute(id, 0, [{ real: 1 }, { real: 0 }, { real: 0 }]);
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    const { link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(id)?.[0]).toEqual([1, 0, 0]);
+    expect(link).toEqual([10, 200]);
+    expect(report.strippedOpeningCount).toBe(0);
+    expect(report.warnings).toEqual([expect.stringMatching(/#220.*opening #200.*cut/i)]);
+  });
+
+  it('#15540 keeps a renamed opening but strips an untouched sibling on the same wall', async () => {
+    const siblings = FIXTURE_TWO_HOSTS.replace(FOOTER, () => `#221=IFCRELVOIDSELEMENT('0rvoid0000000000000001',$,$,$,#10,#201);
+${FOOTER}`);
+    const loaded = await loadStore(siblings);
+    loaded.editor.setAttribute(200, 'Name', 'Window cut');
+    const report = applySimplifiedGeometry(loaded.store, loaded.editor, [{ expressId: 10, ...TETRA }]);
+    const { link, attributesOf } = await reopenVoid(loaded);
+    expect(attributesOf(200)?.[2]).toBe('Window cut');
+    expect(attributesOf(201)).toBeUndefined();
+    expect(attributesOf(221)).toBeUndefined();
+    expect(report.strippedOpeningCount).toBe(2);
+    expect(link).toEqual([10, 200]);
+    expect(report.warnings).toHaveLength(1);
   });
 
   it('still strips an opening whose edit leaves it on the simplified wall', async () => {

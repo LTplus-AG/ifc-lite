@@ -21,7 +21,7 @@
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, type IfcDataStore } from '@ifc-lite/parser';
 import { appendAuthoredEntityRefs, retypeSlots, writtenAttributeEdits } from './effective-index-refs.js';
-import { strippableOpening } from './demesh-openings.js';
+import { openingCandidate, voidsToStrip } from './demesh-openings.js';
 import { collectReferencedEntityIds, collectRefsInByteRange } from './reference-collector.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { DemeshApplyReport, DemeshEditorLike } from './demesh-writer.js';
@@ -74,24 +74,21 @@ export function pruneReplacedSubgraphs(
     if (oldRep !== null && byId.has(oldRep)) roots.add(oldRep);
   }
 
-  // -- Openings of replaced hosts: the rel is deleted outright (its cut is
-  // baked into the new mesh); the opening element and its geometry join the
-  // candidate closure and fall to the ordinary sweep. A rel that a pending edit
-  // moved to another host or opening is kept with its opening.
-  const deleted = new Set<number>();
+  // Defer stripping until we can see edits below each opening in the reverse index.
+  const candidates = new Map<number, number | null>();
   if (stripOpenings) {
     for (const [id, ref] of byId) {
       if (ref.type.toUpperCase() !== 'IFCRELVOIDSELEMENT') continue;
-      const opening = strippableOpening(
+      const opening = openingCandidate(
         view, id, extractor.extractEntity(ref)?.attributes, replacedOldRep, store.schemaVersion, report.warnings,
       );
       if (opening === undefined) continue;
-      deleted.add(id);
+      candidates.set(id, opening);
       if (opening !== null && byId.has(opening)) roots.add(opening);
     }
   }
 
-  if (roots.size === 0 && deleted.size === 0) return;
+  if (roots.size === 0 && candidates.size === 0) return;
 
   // -- Candidate closure: everything transitively reachable from the roots.
   const closure = collectReferencedEntityIds(roots, source, indexAdapter);
@@ -136,6 +133,9 @@ export function pruneReplacedSubgraphs(
   }
 
   // -- Stage 1 sweep: tombstone replaced geometry whose referrers all fell.
+  const deleted = voidsToStrip(candidates, view, referrers, report.warnings, {
+    byId, extractor, protectedTypes: PROTECTED_TYPES, schema: store.schemaVersion,
+  });
   sweepClosure(closure, byId, referrers, deleted);
 
   // -- Stage 2 sweep: prune unreferenced IfcStyledItem annotations whose Item

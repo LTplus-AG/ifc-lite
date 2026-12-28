@@ -745,9 +745,9 @@ function exportWithSimplifications(session: DemeshSession) {
 
 This adds the replacements to the view alongside pending edits. Apply them
 once per export view and inspect `report.skipped` and `report.warnings`.
-An opening that a pending edit moved to another wall is kept. If its former
-wall is simplified, that shape can still contain the old cut, and
-`report.warnings` says so.
+An opening is kept if you moved it to another wall or edited the opening,
+its placement or its geometry. The simplified mesh can still contain the
+original cut. Check `report.warnings` before using the exported shape.
 Resetting the session does not undo edits already applied to a view.
 
 #### Whole-number properties

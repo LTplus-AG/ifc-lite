@@ -63,6 +63,7 @@ export interface ApplySimplifiedGeometryOptions {
    * products (default true): opening cuts are already baked into the
    * simplified mesh, and a stale void relationship would re-cut it. One that
    * a pending edit moved to another host or opening is kept, with a warning.
+   * The same applies to edits on the opening, its placement or its geometry.
    */
   stripOpenings?: boolean;
   /** Coordinate rounding, decimal places in file units (default 6). */

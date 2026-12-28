@@ -90,16 +90,14 @@ impl HalfSpacePlan {
         };
 
         let plane = Plane::new(self.point, clip_normal);
-        let mut processor = ClippingProcessor::new();
+        let processor = ClippingProcessor::new();
         // The clip below keeps a face on the plane even where all its material
         // goes (#15161).
         let clip_eps = processor.clip_eps(mesh, &plane);
-        // Preserve the full host's projected tolerance for every subset.
-        processor.epsilon = clip_eps;
         if let Some(result) = clip_contact(&processor, mesh, &plane, clip_eps) {
             return result;
         }
-        let mut clipped = processor.clip_mesh(mesh, &plane)?;
+        let mut clipped = processor.clip_mesh_at(mesh, &plane, clip_eps);
         let _capped = cap_clipped_section(&mut clipped, self.point, clip_normal, clip_eps);
         Ok(clipped)
     }

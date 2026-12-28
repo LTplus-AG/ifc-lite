@@ -47,6 +47,15 @@ pub(crate) fn sort_spans_by_start(spans: &mut [(f64, f64)]) {
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
 }
 
+/// `x.round() as i64` without the library call: the fraction that the cast
+/// cuts off is exact, and a half rounds away from zero.
+#[inline]
+pub(crate) fn round_to_i64(x: f64) -> i64 {
+    let whole = x as i64;
+    let rest = x - whole as f64;
+    whole.saturating_add(i64::from(rest >= 0.5) - i64::from(rest <= -0.5))
+}
+
 #[cfg(test)]
 mod aabb_tests;
 #[cfg(test)]
@@ -61,5 +70,7 @@ mod normals_tests;
 mod v2_tests;
 #[cfg(test)]
 mod v3_tests;
+#[cfg(test)]
+mod round_tests;
 #[cfg(test)]
 mod tol_tests;

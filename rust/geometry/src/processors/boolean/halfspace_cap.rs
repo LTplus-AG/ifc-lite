@@ -5,7 +5,7 @@
 mod regions;
 
 use self::regions::Fill;
-use super::halfspace_section_weld::{snap_to_section, weld_clipped_section};
+use super::halfspace_section_weld::{reaches_plane, snap_to_section, weld_clipped_section};
 use crate::math::tol;
 use crate::mesh_check::EdgeLedger;
 use crate::{Mesh, Point3, Vector3};
@@ -63,7 +63,7 @@ pub(crate) fn disabled() -> bool {
 /// the verdict false, but the other rings' caps still meet their walls.
 ///
 /// `clip_eps` is the epsilon the clip classified with
-/// ([`crate::csg::ClippingProcessor::clip_mesh_with_eps`]), taken on the HOST:
+/// ([`crate::csg::ClippingProcessor::clip_mesh_at`]), taken on the HOST:
 /// the clip keeps a vertex up to that far behind the plane, so the section can
 /// run through it. A host edge that touches the plane can sit there: an
 /// extrusion rounds its depth to f32 before it is placed. A cap that looks
@@ -223,7 +223,9 @@ fn section(
 
     // A non-finite vertex has no place on the weld grid (a NaN coordinate
     // quantises to cell 0) and no section through it is closed.
-    if mesh.positions.iter().any(|c| !c.is_finite()) {
+    if mesh.positions.iter().any(|c| !c.is_finite())
+        || !reaches_plane(mesh, plane_point, n, clip_eps)
+    {
         return None;
     }
     // Diagonal-relative spatial weld spacing, independent of plane admission.

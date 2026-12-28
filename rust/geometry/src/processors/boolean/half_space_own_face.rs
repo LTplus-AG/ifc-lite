@@ -55,6 +55,10 @@ pub(super) fn clip_contact(
 
 fn compact(points: &[[f32; 3]], indices: impl IntoIterator<Item = u32>) -> Mesh {
     let mut local = Mesh::new();
+    let indices = indices.into_iter();
+    let corners = indices.size_hint().0;
+    local.indices.reserve(corners);
+    local.positions.reserve(3 * corners);
     for i in indices {
         local.indices.push(local.vertex_count() as u32);
         local.positions.extend_from_slice(&points[i as usize]);
@@ -66,6 +70,9 @@ struct Cut {
     // Only a seam closed on the second pass uses the host grid.
     spacing: Option<f64>,
     mesh: Mesh,
+    // The section of `mesh` on its own grid, if the grouping took it, and
+    // whether there is one.
+    section: Option<Option<Section>>,
     // An open source may be a sheet. Retry with all its faces if the
     // trial removal fails to close the cut.
     original: Option<Mesh>,
@@ -106,10 +113,11 @@ fn clip_parts(
             if covered(&faces) {
                 continue;
             }
-            let local = compact(points, faces.into_iter().flatten());
+            let local = compact(points, faces.as_flattened().iter().copied());
             cuts.push(Cut {
                 spacing: None,
-                mesh: processor.clip_mesh(&local, plane)?,
+                mesh: processor.clip_mesh_at(&local, plane, eps),
+                section: None,
                 original: None,
             });
             continue;
@@ -118,7 +126,7 @@ fn clip_parts(
             let mut mesh = compact(points, part.indices);
             if half_space_covers_host(&mesh, plane.point, plane.normal, true) {
                 if !has_material_behind(&mesh, plane, eps) {
-                    result.merge(&processor.clip_mesh(&mesh, plane)?);
+                    result.merge(&processor.clip_mesh_at(&mesh, plane, eps));
                 }
                 continue;
             }
@@ -135,14 +143,14 @@ fn clip_parts(
                 .iter()
                 .any(|face| is_own_face(&mesh, face, plane, eps));
             if !deep && (part.open || !own) {
-                result.merge(&processor.clip_mesh(&mesh, plane)?);
+                result.merge(&processor.clip_mesh_at(&mesh, plane, eps));
                 continue;
             }
             let saved = (own && part.open).then(|| mesh.indices.clone());
             if own {
                 remove_covered(&mut mesh, plane);
             }
-            let mut clipped = processor.clip_mesh(&mesh, plane)?;
+            let mut clipped = processor.clip_mesh_at(&mesh, plane, eps);
             if own {
                 align_rim(&mut clipped, plane, eps);
             }
@@ -153,12 +161,18 @@ fn clip_parts(
             cuts.push(Cut {
                 spacing: None,
                 mesh: clipped,
+                section: None,
                 original,
             });
         }
     }
     for group in sections::overlapping(cuts, plane, eps) {
-        result.merge(&finish(processor, group, plane, eps)?);
+        let part = finish(processor, group, plane, eps)?;
+        if result.is_empty() {
+            result = part;
+        } else {
+            result.merge(&part);
+        }
     }
     Ok(result)
 }
@@ -211,31 +225,47 @@ fn finish(
         joint
     };
     let spacing = group.iter().find_map(|cut| cut.spacing);
-    if cap(&mut section, plane, eps, &group, spacing)
-        || group.iter().all(|cut| cut.original.is_none())
-    {
+    let known = match group.as_mut_slice() {
+        [only] if spacing.is_none() => only.section.take(),
+        _ => None,
+    };
+    let reopenable = group.iter().any(|cut| cut.original.is_some());
+    // Without a section there is nothing to fill, closed or not.
+    if !reopenable && matches!(known, Some(None)) {
+        return Ok(section);
+    }
+    if cap(&mut section, plane, eps, &group, spacing, known) || !reopenable {
         return Ok(section);
     }
     let mut retry = Mesh::new();
     for cut in group {
         if let Some(source) = cut.original {
-            retry.merge(&processor.clip_mesh(&source, plane)?);
+            retry.merge(&processor.clip_mesh_at(&source, plane, eps));
         } else {
             retry.merge(&cut.mesh);
         }
     }
-    cap(&mut retry, plane, eps, &[], spacing);
+    cap(&mut retry, plane, eps, &[], spacing, None);
     Ok(retry)
 }
 
-fn cap(mesh: &mut Mesh, plane: &Plane, eps: f64, group: &[Cut], spacing: Option<f64>) -> bool {
+/// `known`: the section of `mesh`, where it was already computed.
+fn cap(
+    mesh: &mut Mesh,
+    plane: &Plane,
+    eps: f64,
+    group: &[Cut],
+    spacing: Option<f64>,
+    known: Option<Option<Section>>,
+) -> bool {
     if mesh.is_empty() {
         return false;
     }
-    if is_closed(mesh) {
+    if !topology::leaves_an_opening(mesh, plane) && is_closed(mesh) {
         return true;
     }
-    let Some(mut section) = contact_section(mesh, plane, eps, spacing) else {
+    let Some(mut section) = known.unwrap_or_else(|| contact_section(mesh, plane, eps, spacing))
+    else {
         return false;
     };
     let omitted = sections::omit_orphan_shafts(&mut section, plane);
@@ -317,7 +347,8 @@ fn put_back_layers(mesh: &mut Mesh, clipped: &[f32], plane: &Plane) -> bool {
     let mut restored = false;
     let corners = mesh.positions.as_chunks_mut::<3>().0;
     for (now, before) in corners.iter_mut().zip(clipped.as_chunks::<3>().0) {
-        if is_covered(now, &plane.point, &plane.normal)
+        if now != before
+            && is_covered(now, &plane.point, &plane.normal)
             && !is_covered(before, &plane.point, &plane.normal)
         {
             *now = *before;

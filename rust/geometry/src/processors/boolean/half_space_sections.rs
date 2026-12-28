@@ -123,7 +123,7 @@ pub(super) fn overlapping(mut parts: Vec<Cut>, plane: &Plane, eps: f64) -> Vec<V
     let mut sets = UnionFind::new(parts.len());
     let mut boxes = Vec::with_capacity(parts.len());
     let mut fragments = Vec::new();
-    for (i, part) in parts.iter().enumerate() {
+    for (i, part) in parts.iter_mut().enumerate() {
         let section = contact_section(&part.mesh, plane, eps, None);
         if let Some(fragment) = section
             .as_ref()
@@ -132,6 +132,7 @@ pub(super) fn overlapping(mut parts: Vec<Cut>, plane: &Plane, eps: f64) -> Vec<V
             fragments.push(fragment);
         }
         boxes.push(footprint(section.as_ref(), plane, &axes));
+        part.section = Some(section);
     }
     seams::join(
         &mut parts,

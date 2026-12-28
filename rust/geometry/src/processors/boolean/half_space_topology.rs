@@ -7,10 +7,26 @@
 
 use crate::mesh_check::{bits_zero_folded, Key3};
 use crate::UnionFind;
-use num_rational::BigRational;
 use rustc_hash::FxHashMap;
 
 type Edge = (Key3, Key3);
+
+/// The six f32 patterns of an edge in three words, for a cheaper hash.
+type Packed = (u64, u64, u64);
+
+fn pack((a, b): Edge) -> Packed {
+    let two = |lo: i64, hi: i64| (hi as u64) << 32 | lo as u64;
+    (two(a[0], a[1]), two(a[2], b[0]), two(b[1], b[2]))
+}
+
+fn unpack((x, y, z): Packed) -> Edge {
+    let (lo, hi) = (|w: u64| i64::from(w as u32), |w: u64| (w >> 32) as i64);
+    ([lo(x), hi(x), lo(y)], [hi(y), lo(z), hi(z)])
+}
+
+fn sized<K, V>(entries: usize) -> FxHashMap<K, V> {
+    FxHashMap::with_capacity_and_hasher(entries, Default::default())
+}
 
 fn ordered((a, b): Edge) -> Edge {
     (a.min(b), a.max(b))
@@ -20,42 +36,17 @@ fn point(key: Key3) -> [f64; 3] {
     key.map(|bits| f64::from(f32::from_bits(bits as u32)))
 }
 
-// Use the first varying coordinate as the parameter. The other two are
-// affine functions of it. Exact coefficients avoid both grid tolerances
-// and platform-dependent choices of a representative edge.
-#[derive(Eq, PartialEq, Hash)]
-enum Line {
-    Axis(usize, Key3),
-    Sloped(usize, Box<[(BigRational, BigRational); 2]>),
-}
-
-fn line((a, b): Edge) -> Line {
-    let axis = (0..3).find(|&i| a[i] != b[i]).expect("distinct endpoints");
-    let other = [(axis + 1) % 3, (axis + 2) % 3];
-    if other.iter().all(|&i| a[i] == b[i]) {
-        let mut origin = a;
-        origin[axis] = 0;
-        return Line::Axis(axis, origin);
-    }
-    let exact = |k| point(k).map(|c| BigRational::from_float(c).expect("finite coordinate"));
-    let (p, q) = (exact(a), exact(b));
-    let span = &q[axis] - &p[axis];
-    Line::Sloped(
-        axis,
-        Box::new(other.map(|i| {
-            let slope = (&q[i] - &p[i]) / &span;
-            let intercept = &p[i] - &slope * &p[axis];
-            (slope, intercept)
-        })),
-    )
-}
+#[path = "half_space_lines.rs"]
+mod lines;
+use lines::{Line, Lines};
 
 // Peeling can expose a seam whose long and short edges all started
 // with two uses. Split every multi-edge line at all of its endpoints.
 fn subdivisions(uses: &FxHashMap<Edge, Incidence>) -> Option<FxHashMap<Edge, Vec<Edge>>> {
+    let key = Lines::of(uses.keys().map(|(a, b)| (a, b)));
     let mut lines = FxHashMap::<Line, Vec<Edge>>::default();
     for &edge in uses.keys() {
-        lines.entry(line(edge)).or_default().push(edge);
+        lines.entry(key.line(edge)).or_default().push(edge);
     }
     let mut splits = FxHashMap::default();
     // Adversarial overlapping intervals can have quadratic incidence.
@@ -65,7 +56,7 @@ fn subdivisions(uses: &FxHashMap<Edge, Incidence>) -> Option<FxHashMap<Edge, Vec
         if group.len() < 2 {
             continue;
         }
-        let (Line::Axis(axis, _) | Line::Sloped(axis, _)) = key;
+        let axis = key.axis();
         let mut knots: Vec<_> = group.iter().flat_map(|&(a, b)| [a, b]).collect();
         let cmp = |a: &Key3, b: &Key3| point(*a)[axis].total_cmp(&point(*b)[axis]);
         knots.sort_unstable_by(cmp);
@@ -106,9 +97,33 @@ impl Incidence {
     }
 }
 
+#[inline]
 fn face_edges(points: &[[f32; 3]], face: &[u32; 3]) -> Option<[Edge; 3]> {
     let [a, b, c] = face.map(|i| bits_zero_folded(points[i as usize]));
     (a != b && b != c && c != a).then_some([(a, b), (b, c), (c, a)])
+}
+
+/// The faces of a closed mesh, also of one closed through subdivided seams,
+/// have directed areas that add up to exactly zero. A sum along the plane's
+/// normal past its own rounding proves an opening without an edge ledger.
+pub(super) fn leaves_an_opening(mesh: &crate::Mesh, plane: &crate::csg::Plane) -> bool {
+    let points = mesh.positions.as_chunks::<3>().0;
+    let n = plane.normal;
+    let (mut sum, mut size) = (0.0f64, 0.0f64);
+    for face in mesh.indices.as_chunks::<3>().0 {
+        let [a, b, c] = face.map(|i| points[i as usize].map(f64::from));
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        for (i, j, k) in [(0, 1, 2), (1, 2, 0), (2, 0, 1)] {
+            let (p, q) = (u[j] * v[k], u[k] * v[j]);
+            sum += (p - q) * n[i];
+            size += (p.abs() + q.abs()) * n[i].abs();
+        }
+    }
+    // Each term is rounded a fixed number of times, and the running sum once
+    // per term. Not a number is no proof.
+    let steps = (mesh.indices.len() + 16) as f64;
+    sum.abs() > steps * f64::EPSILON * size
 }
 
 /// A thin covered host can be closed through subdivisions even when
@@ -116,9 +131,11 @@ fn face_edges(points: &[[f32; 3]], face: &[u32; 3]) -> Option<[Edge; 3]> {
 pub(super) fn balanced_seams(ledger: &crate::mesh_check::EdgeLedger) -> bool {
     // The change in signed coverage at every knot must be zero. Starting
     // outside the first interval at zero, this proves zero on every span.
+    let open: Vec<_> = ledger.unbalanced().collect();
+    let lines = Lines::of(open.iter().map(|(a, b, _)| (a, b)));
     let mut events = FxHashMap::<Line, FxHashMap<Key3, i64>>::default();
-    for (a, b, count) in ledger.unbalanced() {
-        let knots = events.entry(line((a, b))).or_default();
+    for (a, b, count) in open {
+        let knots = events.entry(lines.line((a, b))).or_default();
         *knots.entry(a).or_default() += count;
         *knots.entry(b).or_default() -= count;
     }
@@ -131,11 +148,16 @@ pub(super) fn balanced_seams(ledger: &crate::mesh_check::EdgeLedger) -> bool {
 /// subdivision budget. An interval sweep needs one entry per distinct
 /// edge even when the number of overlapping pairs would be quadratic.
 /// Touching only at an endpoint never joins two components.
-fn join_overlaps(sets: &mut UnionFind, edges: FxHashMap<Edge, (u32, usize)>) {
+fn join_overlaps(sets: &mut UnionFind, edges: FxHashMap<Packed, (u32, u32)>) {
+    let edges: Vec<_> = edges
+        .into_iter()
+        .map(|(edge, (owner, _))| (unpack(edge), owner))
+        .collect();
+    let keys = Lines::of(edges.iter().map(|((a, b), _)| (a, b)));
     let mut lines = FxHashMap::<Line, Vec<(f64, f64, u32)>>::default();
-    for (edge, (owner, _)) in edges {
-        let key = line(edge);
-        let (Line::Axis(axis, _) | Line::Sloped(axis, _)) = key;
+    for (edge, owner) in edges {
+        let key = keys.line(edge);
+        let axis = key.axis();
         let (a, b) = (point(edge.0)[axis], point(edge.1)[axis]);
         lines
             .entry(key)
@@ -165,14 +187,14 @@ fn join_overlaps(sets: &mut UnionFind, edges: FxHashMap<Edge, (u32, usize)>) {
 /// whose two sides have different subdivisions.
 pub(super) fn components(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Vec<Vec<[u32; 3]>> {
     let mut sets = UnionFind::new(faces.len());
-    let mut first = FxHashMap::default();
+    let mut first = sized(faces.len() * 3 / 2);
     let mut count = faces.len();
     for (i, face) in faces.iter().enumerate() {
         if let Some(edges) = face_edges(points, face) {
-            for key in edges.map(ordered) {
-                let (owner, uses) = first.entry(key).or_insert((i as u32, 0usize));
+            for edge in edges {
+                let (owner, uses) = first.entry(pack(ordered(edge))).or_insert((i as u32, 0u32));
                 *uses += 1;
-                if sets.union(*owner, i as u32) {
+                if *owner != i as u32 && sets.union(*owner, i as u32) {
                     count -= 1;
                 }
             }
@@ -182,6 +204,9 @@ pub(super) fn components(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Vec<Vec<[u3
     // plain cut through many separate boxes needs no rational line keys.
     if count > 1 && first.values().any(|&(_, uses)| uses != 2) {
         join_overlaps(&mut sets, first);
+    }
+    if count <= 1 {
+        return vec![faces.to_vec(); count];
     }
     let mut groups = Vec::<Vec<[u32; 3]>>::new();
     let mut slots = FxHashMap::default();
@@ -203,13 +228,21 @@ pub(super) struct Part {
 /// Peel each free face once. Only then connect the remaining faces, so a
 /// sheet touching two solids cannot couple their closure decisions.
 pub(super) fn parts(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Option<Vec<Part>> {
-    let mut uses = FxHashMap::<Edge, Incidence>::default();
+    let mut uses = sized::<Edge, Incidence>(faces.len() * 3 / 2);
     for (i, face) in faces.iter().enumerate() {
         if let Some(edges) = face_edges(points, face) {
             for edge in edges {
                 uses.entry(ordered(edge)).or_default().add(i);
             }
         }
+    }
+    // A split only adds uses to its pieces. Without a free edge nothing
+    // peels, and the whole component stays one part without any line keys.
+    if uses.values().all(|u| u.count != 1) {
+        return Some(vec![Part {
+            indices: faces.as_flattened().to_vec(),
+            open: false,
+        }]);
     }
     let splits = subdivisions(&uses)?;
     for (long, chain) in &splits {
@@ -289,3 +322,7 @@ pub(super) fn parts(points: &[[f32; 3]], faces: &[[u32; 3]]) -> Option<Vec<Part>
     }
     Some(parts)
 }
+
+#[cfg(test)]
+#[path = "half_space_topology_tests.rs"]
+mod tests;

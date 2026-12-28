@@ -14,7 +14,7 @@
   "dependencies": {
     "n8ao": "^2.1.2",
     "postprocessing": "^6.39.6",
-    "three": "^0.187.0"
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.2.1",
@@ -26,7 +26,7 @@
     "@ifc-lite/encoding": "workspace:*",
     "@ifc-lite/geometry": "workspace:*",
     "@ifc-lite/parser": "workspace:*",
-    "@types/three": "^0.187.0",
+    "@types/three": "^0.188.0",
     "meshoptimizer": "^1.3.0",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",

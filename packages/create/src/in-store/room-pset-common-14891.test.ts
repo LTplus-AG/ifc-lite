@@ -176,6 +176,36 @@ describe.each(ways)('#14891 Pset_SpaceCommon carried by $tool', ({ cut, cutSecon
   });
 
   describe('EXTERNAL rooms always give the new room IsExternal = true', () => {
+    it('does not attach a renamed flag under its old name when forcing IsExternal (#14891)', async () => {
+      const { s, room } = await seedRoom('file', ({ editor, view }, id) => {
+        editor.setPositionalAttribute(id, 9, '.EXTERNAL.');
+        view.deleteProperty(id, COMMON, 'IsExternal');
+        view.setProperty(id, COMMON, 'Reference', 'Terrace', PropertyValueType.Label);
+        view.setProperty(id, 'Pset_X', 'LegacyFlag', true, PropertyValueType.Boolean);
+      });
+      s.view.renameProperty([room], { psetName: 'Pset_X', propName: 'LegacyFlag' }, { psetName: COMMON, propName: 'IsExternal' });
+      const check = async (id: number) => {
+        const reopened = await openRooms(s.save());
+        const sets = reopened.view.getForEntity(id).filter(set => set.name === COMMON);
+        expect(sets).toHaveLength(1);
+        const members = sets[0].properties;
+        expect(members.map(p => p.name).sort()).toEqual(['GrossPlannedArea', 'IsExternal', 'NetPlannedArea', 'Reference']);
+        expect(Object.fromEntries(members.map(p => [p.name, p.value]))).toMatchObject({ IsExternal: true, Reference: 'Terrace' });
+      };
+      await check(room);
+      const split = () => recordCompoundMutation(s.view, draft => cut(s, room, draft));
+      const added = split();
+      await check(added);
+      undoRecordedMutationOperations(s.view, 1, () => { throw new Error('Expected a compound split'); });
+      expect(s.view.hasNewEntity(added)).toBe(false);
+      await check(room);
+      const redone = split();
+      await check(redone);
+      const third = cutSecond(s, redone);
+      await check(redone);
+      await check(third);
+    });
+
     it('drawn room set to EXTERNAL via setEntityType gives the new room IsExternal = true', async () => {
       const s = await openRooms();
       const [room] = createRoomsInStore(s.store, s.editor, STOREY, [{
@@ -556,7 +586,7 @@ describe.each(ways)('#14891 Pset_SpaceCommon carried by $tool', ({ cut, cutSecon
       }
     });
 
-    it('keeps both the original and moved alias when Pset_X and Pset_SpaceCommon share a property record', async () => {
+    async function sharedRecordFixture() {
       const { s, room } = await seedRoom('file', ({ view }, id) => {
         view.setProperty(id, COMMON, 'Reference', 'Office', PropertyValueType.Label);
       });
@@ -581,6 +611,34 @@ describe.each(ways)('#14891 Pset_SpaceCommon carried by $tool', ({ cut, cutSecon
           `#9101=IFCRELDEFINESBYPROPERTIES('0000000000000000000099',$,$,$,(#${room}),#9100);`,
           'ENDSEC;\nEND-ISO',
         ].join('\n'));
+      return { updated, room };
+    }
+
+    it('repeats the draft property and relationship GlobalIds for a seeded shared list move (#14891)', async () => {
+      const { updated, room } = await sharedRecordFixture();
+      const ids = async () => {
+        const { store, view, editor } = await openRooms(updated);
+        view.renameProperty([room], { psetName: 'Pset_X', propName: 'Reference' }, { psetName: COMMON, propName: 'Alias' });
+        view.renameProperty([room], { psetName: 'Pset_X', propName: 'Layers' }, { psetName: COMMON, propName: 'LayersAlias' });
+        let seed = 17;
+        const guidRandom = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 2 ** 32);
+        if (cut === ways[0].cut) {
+          splitElementInStore(store, editor, room, { kind: 'slab', a: [22.5, 19], b: [22.5, 24] }, { guidRandom });
+        } else {
+          syncRoomLayoutInStore(store, editor, [candidate(1, 20, 24, room)], [face(1, 20, 22.5), face(3, 22.5, 24)], [], undefined, { guidRandom });
+        }
+        const records = view.getNewEntities();
+        const origin = records.find(e => e.type.toUpperCase() === 'IFCPROPERTYSET' && e.attributes[2] === 'Pset_X');
+        expect(origin).toBeDefined();
+        const relation = records.find(e => e.type.toUpperCase() === 'IFCRELDEFINESBYPROPERTIES' && asRef(e.attributes[5]) === origin!.expressId);
+        expect(relation).toBeDefined();
+        return [origin!.attributes[0], relation!.attributes[0]];
+      };
+      expect(await ids()).toEqual(await ids());
+    });
+
+    it('keeps both the original and moved alias when Pset_X and Pset_SpaceCommon share a property record', async () => {
+      const { updated, room } = await sharedRecordFixture();
       const live = await openRooms(updated);
       live.view.renameProperty([room], { psetName: 'Pset_X', propName: 'Reference' }, { psetName: COMMON, propName: 'Alias' });
       live.view.renameProperty([room], { psetName: 'Pset_X', propName: 'Layers' }, { psetName: COMMON, propName: 'LayersAlias' });

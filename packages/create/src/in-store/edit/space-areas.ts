@@ -134,7 +134,7 @@ function savedOwnSpaceCommonSets(
   return found;
 }
 
-export function savedSpaceCommonSets(store: IfcDataStore, editor: StoreEditor, sourceId: number): SavedSpaceCommonSet[] {
+export function savedSpaceCommonSets(store: IfcDataStore, editor: StoreEditor, sourceId: number, external: boolean): SavedSpaceCommonSet[] {
   const view = editor.getMutationView();
   const readExported = createStyleEntityReader(store, editor, 'exported');
   const found = savedOwnSpaceCommonSets(store, editor, readExported, sourceId);
@@ -143,6 +143,9 @@ export function savedSpaceCommonSets(store: IfcDataStore, editor: StoreEditor, s
   const movedIds: number[] = [];
   for (const [name, edit] of view.getPropertyMutationsForSet(sourceId, SPACE_COMMON)) {
     if (SPACE_AREA_PROPERTIES.has(name) || edit.operation !== 'SET' || !edit.renamedFrom) continue;
+    // The forced IsExternal value supersedes this rename. Importing its source
+    // without replaying the rename would expose the old name on the new room.
+    if (external && name === 'IsExternal') continue;
     if (edit.renamedFrom.psetName === SPACE_COMMON) continue;
     const memberId = crossSetRenameMemberId(store, editor, readExported, sourceId, edit.renamedFrom);
     if (memberId !== null && !movedIds.includes(memberId)) movedIds.push(memberId);
@@ -245,6 +248,7 @@ export function carrySpaceCommonProperties(
   targets: readonly number[],
   external: boolean,
   attachedSaved: boolean,
+  guidRandom?: RandomSource,
 ): void {
   if (targets.length === 0) return;
   const view = editor.getMutationView();
@@ -285,7 +289,7 @@ export function carrySpaceCommonProperties(
     const ownerId = asRef(readExported(sourceId)?.attributes[1]);
     const owner = ownerId === null ? null : refToken(ownerId);
     for (const target of targets) {
-      attachCollidingStructuredOrigins(store, editor, readExported, owner, target, collidingStructured);
+      attachCollidingStructuredOrigins(store, editor, readExported, owner, target, collidingStructured, guidRandom);
       if (rewrittenEdits.length > 0) {
         const mutation = view.createPropertySet(target, SPACE_COMMON, [], true);
         const after = mutation.setOverlay?.after;
@@ -335,6 +339,7 @@ function attachCollidingStructuredOrigins(
   owner: string | null,
   target: number,
   colliding: ReadonlyMap<string, ReadonlyArray<{ memberId: number; oldName: string }>>,
+  guidRandom?: RandomSource,
 ): void {
   if (colliding.size === 0) return;
   const view = editor.getMutationView();
@@ -353,10 +358,10 @@ function attachCollidingStructuredOrigins(
     const missingIds = [...new Set(items.map(item => item.memberId).filter(id => !alreadyAttached.has(id)))];
     if (missingIds.length > 0) {
       const setId = editor.addEntity('IfcPropertySet', [
-        generateIfcGuid(), owner, originPset, null, missingIds.map(refToken),
+        generateIfcGuid(guidRandom), owner, originPset, null, missingIds.map(refToken),
       ]).expressId;
       editor.addEntity('IfcRelDefinesByProperties', [
-        generateIfcGuid(), owner, null, null, [refToken(target)], refToken(setId),
+        generateIfcGuid(guidRandom), owner, null, null, [refToken(target)], refToken(setId),
       ]);
     }
     const entries = new Map<string, PropertyMutation>(

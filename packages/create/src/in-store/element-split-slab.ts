@@ -81,7 +81,7 @@ export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: 
   const moves = planSlabOpeningCarry(env, expressId, chain, cut, cutA, cutB, originZ);
   const { editor, dataStore, view } = env;
   const anchor = splitAnchor(env);
-  const savedCommon = chain.elementType === 'IfcSpace' ? savedSpaceCommonSets(dataStore, editor, expressId) : [];
+  const savedCommon = chain.elementType === 'IfcSpace' ? savedSpaceCommonSets(dataStore, editor, expressId, env.external) : [];
   const added = withSplitProductAttributes(editor, env.source, patched =>
     buildPiece(patched, anchor, env, chain.elementType, cut, geo.thickness, originZ, hanging, savedCommon.length > 0));
   preserveSplitParentPlacement(env, added.expressId, parent);
@@ -94,7 +94,7 @@ export function splitSlabDraft(env: SplitEnvironment, expressId: number, chain: 
   attachSavedSpaceCommon(editor, anchor.ownerHistoryId, [added.expressId], savedCommon, env.guidRandom);
   cloneElementMetadata(dataStore, view, editor, expressId, [added.expressId], env.guidRandom);
   if (chain.elementType === 'IfcSpace') {
-    carrySpaceCommonProperties(dataStore, editor, expressId, [added.expressId], env.external, savedCommon.length > 0);
+    carrySpaceCommonProperties(dataStore, editor, expressId, [added.expressId], env.external, savedCommon.length > 0, env.guidRandom);
     // Slab and wall quantities are derived from the body; a space stores its own, so both pieces get the areas of their outlines.
     for (const [id, outline] of [[expressId, kept], [added.expressId, cut]] as const) {
       const area = polygonArea(outline), perimeter = polygonPerimeter(outline);

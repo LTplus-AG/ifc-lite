@@ -109,6 +109,8 @@ function upgradeAddedPieceToTapered(
     newLengthNative,
     `#${endProfId}`,
   ]).expressId;
+  // `SweptSolid` excludes tapered solids (IfcShapeRepresentation.CorrectItemsForType).
+  editor.setPositionalAttribute(repId, 2, 'AdvancedSweptSolid');
   editor.setPositionalAttribute(repId, 3, [`#${taperedSolidId}`]);
   editor.removeEntity(oldSolidId);
 }

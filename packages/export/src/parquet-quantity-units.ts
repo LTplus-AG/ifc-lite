@@ -60,7 +60,7 @@ export class ParquetQuantityUnits {
 
     /** The size of a unit that an edit, or an IFCX file, gives by name. */
     private scaleOfNamed(entityId: number, setName: string, { name, type }: Quantity, unit: string): number | null {
-        const row = this.view?.getQuantityMutation?.(entityId, setName, name);
+        const row = this.view?.getQuantityMutation?.(entityId, setName, name, { includeReplaced: true });
         if (row?.unit === unit && row.unitSiScale !== undefined) return finite(row.unitSiScale);
         // The name of a standard unit means that unit, as in the STEP export. Any other one can be the project's own.
         const standard = standardUnit(unit, SI_UNITS[type]?.unitType);

@@ -145,6 +145,8 @@ test('each step back restores the view it was left from', async () => {
   const view = (x: number): CameraViewpoint => ({
     position: { x, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, fov: 45, projectionMode: 'perspective',
   });
+  const cameraMoves = () => act(() => new Promise<void>((done) => { setTimeout(done, 80); }));
+  await cameraMoves(); // Let a camera move left over from the previous test run out first.
   let current = view(1), tweening = false, framed = 0;
   useViewerStore.setState({ cameraCallbacks: {
     getViewpoint: () => current,
@@ -152,7 +154,6 @@ test('each step back restores the view it was left from', async () => {
     isCameraTweening: () => tweening,
     frameSelection: () => { framed++; },
   } });
-  const cameraMoves = () => act(() => new Promise<void>((done) => { setTimeout(done, 80); }));
   await select(north(WALL_A));
   await follow(STOREY);
   current = view(2);

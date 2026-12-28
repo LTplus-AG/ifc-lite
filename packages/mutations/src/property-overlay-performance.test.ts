@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 import { restoreOverlay, snapshotOverlay } from './overlay-snapshot.js';
+import type { OverlaySnapshotV1 } from './overlay-snapshot-types.js';
 
 const SNAPSHOT_HASH = `sha256:${'a'.repeat(64)}`;
 
@@ -119,23 +120,24 @@ describe('MutablePropertyView repeated-edit work bounds (#15344)', () => {
       ['C', 3],
     ]);
 
-    // Case 2: reversing a returned [A, B, B] member array after warming 'B' does not desync slot 1 vs slot 0.
-    const dupView = new MutablePropertyView(null, 'm');
-    dupView.createPropertySet(1, 'Pset_Dup', [
+    // Reversing the returned array moves A from first to last only on the copy.
+    const ordered = new MutablePropertyView(null, 'm');
+    ordered.createPropertySet(1, 'Pset_Order', [
       { name: 'A', value: 1, type: PropertyValueType.Integer },
       { name: 'B', value: 2, type: PropertyValueType.Integer },
-      { name: 'B', value: 3, type: PropertyValueType.Integer },
+      { name: 'C', value: 3, type: PropertyValueType.Integer },
     ]);
-    dupView.setProperty(1, 'Pset_Dup', 'B', 20, PropertyValueType.Integer);
-    dupView.getForEntity(1)[0].properties.reverse();
+    ordered.setProperty(1, 'Pset_Order', 'A', 10, PropertyValueType.Integer);
+    ordered.getForEntity(1)[0].properties.reverse();
 
-    dupView.setProperty(1, 'Pset_Dup', 'B', 200, PropertyValueType.Integer);
-    expect(dupView.getForEntity(1)[0].properties.map(p => [p.name, p.value])).toEqual([
-      ['A', 1],
-      ['B', 200],
-      ['B', 3],
+    ordered.setProperty(1, 'Pset_Order', 'A', 100, PropertyValueType.Integer);
+    expect(ordered.getForEntity(1)[0].properties.map(p => [p.name, p.value])).toEqual([
+      ['A', 100],
+      ['B', 2],
+      ['C', 3],
     ]);
 
+    const dupView = new MutablePropertyView(null, 'm');
     dupView.createQuantitySet(1, 'Qto_Dup', [
       { name: 'A', value: 1, quantityType: QuantityType.Length },
       { name: 'B', value: 2, quantityType: QuantityType.Length },
@@ -150,6 +152,36 @@ describe('MutablePropertyView repeated-edit work bounds (#15344)', () => {
       ['B', 200],
       ['B', 3],
     ]);
+  });
+
+  it('heals a legacy duplicate at its last position and reindexes shifted members (#15349)', () => {
+    const options = { sourceContentHash: SNAPSHOT_HASH };
+    const seed = new MutablePropertyView(null, 'm');
+    seed.createPropertySet(1, 'Pset_Own', ['A', 'B', 'C', 'D'].map((name, i) => ({
+      name, value: i + 1, type: PropertyValueType.Integer,
+    })));
+
+    // Older writers kept both members, but the SET row held the last C's value.
+    const snapshot: OverlaySnapshotV1 = JSON.parse(snapshotOverlay(seed, options));
+    const creation = snapshot.journal[0];
+    const after = creation.setOverlay?.after;
+    const rows: unknown = creation.newValue;
+    if (after?.kind !== 'property' || !after.created || !Array.isArray(rows)) throw new Error('Missing creation rows');
+    const shadowed = { name: 'C', value: 0, type: PropertyValueType.Integer };
+    snapshot.state.createdSets.property[0][1].properties.splice(1, 0, shadowed);
+    after.created.properties.splice(1, 0, shadowed);
+    rows.splice(1, 0, shadowed);
+
+    const restored = new MutablePropertyView(null, 'm');
+    restoreOverlay(restored, JSON.stringify(snapshot), options);
+    const members = () => restored.getForEntity(1)[0].properties.map(p => [p.name, p.value]);
+    restored.setProperty(1, 'Pset_Own', 'D', 40, PropertyValueType.Integer);
+    expect(members()).toEqual([['A', 1], ['C', 0], ['B', 2], ['C', 3], ['D', 40]]);
+    restored.setProperty(1, 'Pset_Own', 'C', 30, PropertyValueType.Integer);
+    expect(members()).toEqual([['A', 1], ['B', 2], ['C', 30], ['D', 40]]);
+    restored.setProperty(1, 'Pset_Own', 'D', 400, PropertyValueType.Integer);
+    restored.setProperty(1, 'Pset_Own', 'C', 300, PropertyValueType.Integer);
+    expect(members()).toEqual([['A', 1], ['B', 2], ['C', 300], ['D', 400]]);
   });
 
   it('reads base property sets once per setProperty, deleteProperty, createPropertySet, and deletePropertySet', () => {

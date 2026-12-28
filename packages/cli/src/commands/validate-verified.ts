@@ -1,0 +1,138 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * `ifc-lite validate --verified`: runs the formally verified Rattle engine of
+ * `@ifc-lite/validate/rattle` on the exact STEP bytes and reports its
+ * findings, its coverage and an attestation bound to their SHA-256.
+ */
+
+import type { NotEvaluated, ValidationReport } from '@ifc-lite/validate';
+import type { RattleAttestation, RattleFinding, RattleOptions, RattleValidationReport } from '@ifc-lite/validate/rattle';
+import type { ValidationIssue } from '@ifc-lite/sdk/headless/read';
+
+/** Cap on individual findings copied into `issues`; `verified.findings` stays complete. */
+const VERIFIED_ISSUE_CAP = 50;
+
+export interface VerifiedFlags {
+  rattleBin?: string;
+  rattleDocker?: string;
+  rattleVerifySums?: string;
+  rattleSchema?: string;
+  fallback: boolean;
+}
+
+export type VerifiedStatus = 'valid' | 'invalid' | 'unsupported' | 'not-evaluated' | 'error' | 'unavailable';
+
+export interface VerifiedSummary {
+  status: VerifiedStatus;
+  valid: boolean;
+  schema: string | null;
+  schemaIdentifiers: string[];
+  schemaNote?: string;
+  findings: RattleFinding[];
+  notEvaluated: NotEvaluated[];
+  stats?: ValidationReport['stats'];
+  attestation?: RattleAttestation;
+  /** Why the engine did not run, for `unavailable` and `error`. */
+  error?: string;
+  /** Set when `--fallback` replaced an unavailable engine: its result is in `express` and is not verified. */
+  fallback?: 'express';
+}
+
+export interface VerifiedIssue extends ValidationIssue {
+  source?: 'rattle';
+  category?: RattleFinding['category'];
+  entity?: string;
+  attribute?: string;
+  schema?: string;
+  span?: RattleFinding['span'];
+}
+
+export type VerifiedRunner = (source: Uint8Array, options: RattleOptions) => Promise<RattleValidationReport>;
+
+export async function runVerifiedValidation(source: Uint8Array, flags: VerifiedFlags, runner?: VerifiedRunner): Promise<VerifiedSummary> {
+  const none = { valid: false, schema: null, schemaIdentifiers: [], findings: [], notEvaluated: [] };
+  try {
+    const validate = runner ?? (await import('@ifc-lite/validate/rattle')).validateWithRattle;
+    const report = await validate(source, {
+      ...(flags.rattleBin !== undefined ? { binDir: flags.rattleBin } : {}),
+      ...(flags.rattleDocker !== undefined ? { dockerImage: flags.rattleDocker } : {}),
+      ...(flags.rattleVerifySums !== undefined ? { verifySums: flags.rattleVerifySums } : {}),
+      ...(flags.rattleSchema !== undefined ? { expressSchema: flags.rattleSchema } : {}),
+    });
+    const status = report.schema === 'unsupported' ? 'unsupported'
+      : report.notEvaluated.length > 0 ? 'not-evaluated'
+        : report.valid ? 'valid' : 'invalid';
+    return {
+      status, valid: status === 'valid', schema: report.schema, schemaIdentifiers: report.schemaIdentifiers ?? [],
+      ...(report.schemaNote !== undefined ? { schemaNote: report.schemaNote } : {}),
+      findings: report.findings, notEvaluated: report.notEvaluated, stats: report.stats, attestation: report.attestation,
+    };
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    if (err instanceof Error && err.name === 'RattleUnavailableError') {
+      return { ...none, status: 'unavailable', error, ...(flags.fallback ? { fallback: 'express' as const } : {}) };
+    }
+    return { ...none, status: 'error', error };
+  }
+}
+
+export function verifiedIssues(verified: VerifiedSummary): VerifiedIssue[] {
+  if (verified.fallback) {
+    return [{
+      severity: 'warning', rule: 'verified-engine-unavailable', source: 'rattle',
+      message: `Not verified: ${verified.error}. --fallback ran the EXPRESS checks of @ifc-lite/validate instead.`,
+    }];
+  }
+  if (verified.error !== undefined) {
+    return [{ severity: 'error', rule: 'verified-validation-error', source: 'rattle', message: `Verified validation failed: ${verified.error}` }];
+  }
+  const issues = verified.findings.slice(0, VERIFIED_ISSUE_CAP).map((finding): VerifiedIssue => {
+    const { instance, entity, attribute, schema, span } = finding;
+    const subject = instance === undefined ? '' : `#${instance}${entity ? ` ${entity}` : ''}${attribute ? ` (${attribute})` : ''}: `;
+    return {
+      severity: 'error', rule: finding.rule, message: `${subject}${finding.message}`, source: 'rattle', category: finding.category,
+      ...(instance !== undefined ? { entityId: instance } : {}), ...(entity !== undefined ? { entity } : {}),
+      ...(attribute !== undefined ? { attribute } : {}), ...(schema !== undefined ? { schema } : {}), ...(span !== undefined ? { span } : {}),
+    };
+  });
+  const hidden = verified.findings.length - VERIFIED_ISSUE_CAP;
+  if (hidden > 0) {
+    issues.push({
+      severity: 'error', rule: 'verified-findings-summary', source: 'rattle',
+      message: `${hidden} more verified finding(s) not listed (${verified.findings.length} total; see --json verified.findings)`,
+    });
+  }
+  for (const entry of verified.notEvaluated) {
+    issues.push({ severity: 'error', rule: 'verified-not-evaluated', source: 'rattle', message: `${entry.label} was not evaluated: ${entry.reason}` });
+  }
+  return issues;
+}
+
+export function writeVerifiedTextHeader(verified: VerifiedSummary): void {
+  const { attestation } = verified;
+  if (!attestation) {
+    process.stdout.write(`  Verified: ${verified.status} (${verified.error})\n`);
+    return;
+  }
+  const { counts, placements } = attestation;
+  process.stdout.write(`  Verified: ${verified.status} (${verified.schema}, ${counts.records} records, ${counts.fields} fields, ${counts.findings} finding(s))\n`);
+  if (attestation.transport === 'docker') {
+    process.stdout.write(`  Transport: docker (${attestation.dockerImage})\n`);
+  }
+  if (attestation.manifestSha256) {
+    process.stdout.write(`  Manifest SHA-256: ${attestation.manifestSha256}\n`);
+  }
+  process.stdout.write(`  SHA-256: ${attestation.sourceSha256}\n`);
+  process.stdout.write(`  Placements: ${placements.total} (${placements.rational} rational, ${placements.irrational} irrational, ${placements.errors} errors)\n`);
+  const { checks } = attestation;
+  process.stdout.write(`  WHERE rules: ${checks['entity-where'] === 'complete'
+    ? `${attestation.whereApplications} applications of ${attestation.whereRulesCompiled} compiled rules, ${attestation.whereFailures} failures, ${attestation.whereUnknown} unknown`
+    : checks['entity-where']}\n`);
+  process.stdout.write(`  Attribute types: ${checks['attribute-type'] === 'complete'
+    ? `${attestation.typeSlotsChecked} values, ${attestation.typeFailures} failures` : checks['attribute-type']}\n`);
+  if (verified.schemaNote) process.stdout.write(`  Note: ${verified.schemaNote}\n`);
+  process.stdout.write(`  Not covered: ${attestation.notCovered.join('; ')}\n`);
+}

@@ -194,6 +194,11 @@ export interface ExportBackendMethods {
    * Optional — present only on geometry-capable backends.
    */
   usdz?(options?: import('@ifc-lite/export').UsdzExportOptions): Promise<Uint8Array>;
+  /**
+   * Export the model for daylight simulation as Radiance files (.rad, .sky, .pts, .rif).
+   * Optional — present only on geometry-capable backends.
+   */
+  radiance?(options?: import('@ifc-lite/export').RadianceExportOptions): Promise<import('@ifc-lite/export').RadianceExportResult>;
 }
 
 export interface LensBackendMethods {

@@ -4,8 +4,9 @@
 
 //! Pure B-spline / NURBS surface and curve math, plus B-spline attribute parsing.
 
-use crate::math::tol;
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
+use super::bspline_weights::{is_denominator, scale_pow2, scaled_product2, update_max_exp2};
+use crate::math::tol;
 use crate::Point3;
 
 /// Evaluate every basis function `N_{i,degree}(u)` for `i` in `0..count` in
@@ -107,37 +108,66 @@ fn surface_basis(degree: usize, t: f64, knots: &[f64], count: usize) -> Vec<(usi
 /// Evaluate the same ordered weighted sum using precomputed axis samples (#5321).
 /// Skipping a zero factor is safe even with nonfinite values on the other axis:
 /// their product is zero or NaN, neither of which passes the existing threshold.
+/// Rational products `basis * w` are scaled per point by one power of two
+/// `2^(-shift)` so extreme weights neither overflow nor underflow (#14225).
 fn evaluate_bspline_surface(
     u_basis: &[(usize, f64)],
     v_basis: &[(usize, f64)],
     control_points: &[Vec<Point3<f64>>],
     weights: Option<&[Vec<f64>]>,
 ) -> Point3<f64> {
+    let shift = weights.map_or(0, |ws| {
+        let mut max_exp = None;
+        for &(i, n_i) in u_basis {
+            let Some(row) = control_points.get(i) else { continue };
+            let row_w = ws.get(i);
+            for &(j, n_j) in v_basis {
+                if row.get(j).is_none() {
+                    continue;
+                }
+                let basis = n_i * n_j;
+                if basis.abs() > tol::BASIS_EPS {
+                    let w = row_w.and_then(|rw| rw.get(j)).copied().unwrap_or(1.0);
+                    update_max_exp2(&mut max_exp, basis, w);
+                }
+            }
+        }
+        max_exp.unwrap_or(0)
+    });
+
     let mut result = Point3::new(0.0, 0.0, 0.0);
-    let mut weight_sum = 0.0;
+    let (mut weight_sum, mut weight_size) = (0.0, 0.0);
     for &(i, n_i) in u_basis {
         let Some(row) = control_points.get(i) else { continue };
+        let row_w = weights.and_then(|ws| ws.get(i));
         for &(j, n_j) in v_basis {
             let Some(cp) = row.get(j) else { continue };
             let basis = n_i * n_j;
             if basis.abs() > tol::BASIS_EPS {
-                let w = weights
-                    .and_then(|ws| ws.get(i))
-                    .and_then(|row_w| row_w.get(j))
-                    .copied()
-                    .unwrap_or(1.0);
-                let weighted_basis = basis * w;
+                let weighted_basis = if weights.is_some() {
+                    let w = row_w.and_then(|rw| rw.get(j)).copied().unwrap_or(1.0);
+                    scaled_product2(basis, w, shift)
+                } else {
+                    basis
+                };
                 result.x += weighted_basis * cp.x;
                 result.y += weighted_basis * cp.y;
                 result.z += weighted_basis * cp.z;
                 weight_sum += weighted_basis;
+                weight_size += weighted_basis.abs();
             }
         }
     }
-    if weights.is_some() && weight_sum.abs() > tol::BASIS_EPS {
-        result.x /= weight_sum;
-        result.y /= weight_sum;
-        result.z /= weight_sum;
+    if weights.is_some() {
+        if is_denominator(weight_sum, weight_size) {
+            result.x /= weight_sum;
+            result.y /= weight_sum;
+            result.z /= weight_sum;
+        } else if shift != 0 {
+            result.x = scale_pow2(result.x, shift);
+            result.y = scale_pow2(result.y, shift);
+            result.z = scale_pow2(result.z, shift);
+        }
     }
     result
 }
@@ -263,27 +293,49 @@ pub(super) fn evaluate_bspline_curve(
     weights: Option<&[f64]>,
     knots: &[f64],
 ) -> Point3<f64> {
-    let mut result = Point3::new(0.0, 0.0, 0.0);
-    let mut weight_sum = 0.0;
     // One table build for the whole curve point, not one per control point
     // (see `evaluate_bspline_surface` — same reasoning, #4901).
     let table = bspline_basis_table(degree, t, knots, control_points.len());
+    let shift = weights.map_or(0, |ws| {
+        let mut max_exp = None;
+        for (i, _) in control_points.iter().enumerate() {
+            let basis = table.get(i).copied().unwrap_or(0.0);
+            if basis.abs() > tol::BASIS_EPS {
+                let w = ws.get(i).copied().unwrap_or(1.0);
+                update_max_exp2(&mut max_exp, basis, w);
+            }
+        }
+        max_exp.unwrap_or(0)
+    });
+
+    let mut result = Point3::new(0.0, 0.0, 0.0);
+    let (mut weight_sum, mut weight_size) = (0.0, 0.0);
     for (i, cp) in control_points.iter().enumerate() {
         let basis = table.get(i).copied().unwrap_or(0.0);
         if basis.abs() > tol::BASIS_EPS {
-            let weighted = basis * weights.and_then(|ws| ws.get(i)).copied().unwrap_or(1.0);
+            let weighted = if let Some(ws) = weights {
+                let w = ws.get(i).copied().unwrap_or(1.0);
+                scaled_product2(basis, w, shift)
+            } else {
+                basis
+            };
             result.x += weighted * cp.x;
             result.y += weighted * cp.y;
             result.z += weighted * cp.z;
             weight_sum += weighted;
+            weight_size += weighted.abs();
         }
     }
-    // Weights are validated > 0, so any positive sum is a real denominator:
-    // a fixed floor collapsed a NURBS whose weights are all uniformly tiny.
-    if weights.is_some() && weight_sum > 0.0 {
-        result.x /= weight_sum;
-        result.y /= weight_sum;
-        result.z /= weight_sum;
+    if weights.is_some() {
+        if is_denominator(weight_sum, weight_size) {
+            result.x /= weight_sum;
+            result.y /= weight_sum;
+            result.z /= weight_sum;
+        } else if shift != 0 {
+            result.x = scale_pow2(result.x, shift);
+            result.y = scale_pow2(result.y, shift);
+            result.z = scale_pow2(result.z, shift);
+        }
     }
     result
 }

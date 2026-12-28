@@ -27,6 +27,7 @@ mod bspline_rings;
 mod bspline_span;
 mod bspline_trim;
 mod bspline_trim_mesh;
+mod bspline_weights;
 mod conics;
 mod curves;
 pub(super) mod edge_loop;

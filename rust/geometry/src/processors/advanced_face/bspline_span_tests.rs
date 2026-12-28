@@ -81,3 +81,122 @@ fn span_evaluator_matches_the_tessellation_evaluator_and_its_differences() {
         assert!((end - near).norm() < 1e-6, "rational={rational}: end {end:?}, just inside {near:?}");
     }
 }
+
+/// #14225: extreme weight ratios and domains on the span surface evaluator
+/// (points and both first partials).
+#[test]
+fn span_evaluator_handles_extreme_rational_weights_14225() {
+    use super::SpanSurface;
+
+    let v_knots = [0.0, 0.0, 1.0, 1.0];
+
+    // Degree-2 strip along u with a double interior knot at u = 1.
+    let strip_cps: Vec<Vec<Point3<f64>>> = [(0.0, 0.0), (1.0, 1.0), (2.0, 0.0), (3.0, 1.0), (4.0, 0.0)]
+        .into_iter()
+        .map(|(x, y)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 1.0)])
+        .collect();
+    let strip_u_knots = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+
+    // Case 2: far weight f64::MAX at u = 1 must give (2, 0, z), not NaN.
+    let w_far_max: Vec<Vec<f64>> = [1.0, 2.0, 1.0, f64::MAX, 1.0].into_iter().map(|w| vec![w, w]).collect();
+    let s_far_max = SpanSurface {
+        degrees: (2, 1),
+        control_points: &strip_cps,
+        columns: 2,
+        knots: (&strip_u_knots, &v_knots),
+        weights: Some(&w_far_max),
+    };
+    let pt = s_far_max.grid(&[1.0], &[0.0])[0];
+    assert!((pt - Point3::new(2.0, 0.0, 0.0)).norm() < 1e-12, "far f64::MAX at u=1: {pt:?}");
+    let jet = s_far_max.jet(1.0, 0.0);
+    assert!((jet.point - Point3::new(2.0, 0.0, 0.0)).norm() < 1e-12, "jet far f64::MAX: {:?}", jet.point);
+
+    // Case 3: weights 1e-120 with 1e100 on the fourth row at u = 1 -> su.x = 2e220.
+    let w_huge_ratio: Vec<Vec<f64>> = [1e-120, 1e-120, 1e-120, 1e100, 1e-120].into_iter().map(|w| vec![w, w]).collect();
+    let s_huge_ratio = SpanSurface {
+        degrees: (2, 1),
+        control_points: &strip_cps,
+        columns: 2,
+        knots: (&strip_u_knots, &v_knots),
+        weights: Some(&w_huge_ratio),
+    };
+    let jet = s_huge_ratio.jet(1.0, 0.0);
+    assert!((jet.point - Point3::new(2.0, 0.0, 0.0)).norm() < 1e-12, "case 3 point: {:?}", jet.point);
+    assert!((jet.su.x - 2e220).abs() / 2e220 < 1e-12, "case 3 su.x: {:?}", jet.su);
+
+    // Case 4: bilinear unit square, weights [[1e-290, 1e-290], [1e-290, 1e50]], u = v = 1e-170.
+    let square = vec![
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+    ];
+    let w_sq = vec![vec![1e-290, 1e-290], vec![1e-290, 1e50]];
+    let s_sq = SpanSurface {
+        degrees: (1, 1),
+        control_points: &square,
+        columns: 2,
+        knots: (&v_knots, &v_knots),
+        weights: Some(&w_sq),
+    };
+    let pt = s_sq.jet(1e-170, 1e-170).point;
+    assert!((pt - Point3::new(0.5, 0.5, 0.0)).norm() < 1e-12, "case 4 point: {pt:?}");
+
+    // Case 5: u-row weights 1e-300 and 1e10, u domain [0, 1e160], point (0, 0.5) -> su.x ~ 1e150.
+    let wide_knots = [0.0, 0.0, 1e160, 1e160];
+    let w_u = vec![vec![1e-300, 1e-300], vec![1e10, 1e10]];
+    let s_u = SpanSurface {
+        degrees: (1, 1),
+        control_points: &square,
+        columns: 2,
+        knots: (&wide_knots, &v_knots),
+        weights: Some(&w_u),
+    };
+    let jet_u = s_u.jet(0.0, 0.5);
+    assert!((jet_u.su.x - 1e150).abs() / 1e150 < 1e-12, "case 5 su.x: {:?}", jet_u.su);
+
+    // Transposed case 5: v-col weights 1e-300 and 1e10, v domain [0, 1e160], point (0.5, 0) -> sv.y ~ 1e150.
+    let w_v = vec![vec![1e-300, 1e10], vec![1e-300, 1e10]];
+    let s_v = SpanSurface {
+        degrees: (1, 1),
+        control_points: &square,
+        columns: 2,
+        knots: (&v_knots, &wide_knots),
+        weights: Some(&w_v),
+    };
+    let jet_v = s_v.jet(0.5, 0.0);
+    assert!((jet_v.sv.y - 1e150).abs() / 1e150 < 1e-12, "case 5 transposed sv.y: {:?}", jet_v.sv);
+
+    // Case 6: all weights 1, width 1e-10, U over [0, 1e-160] -> su.x = 1e150.
+    let narrow_square = vec![
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+        vec![Point3::new(1e-10, 0.0, 0.0), Point3::new(1e-10, 1.0, 0.0)],
+    ];
+    let tiny_knots = [0.0, 0.0, 1e-160, 1e-160];
+    let w_ones = vec![vec![1.0, 1.0], vec![1.0, 1.0]];
+    let s_narrow = SpanSurface {
+        degrees: (1, 1),
+        control_points: &narrow_square,
+        columns: 2,
+        knots: (&tiny_knots, &v_knots),
+        weights: Some(&w_ones),
+    };
+    let jet_narrow = s_narrow.jet(0.5e-160, 0.5);
+    assert!((jet_narrow.su.x - 1e150).abs() / 1e150 < 1e-12, "case 6 su.x: {:?}", jet_narrow.su);
+
+    // Uniform scaling of all rational patch weights preserves points and partials.
+    let base = patch(true);
+    let base_net = base.net().unwrap();
+    let base_jet = base_net.jet(0.7, 0.1);
+    for scale in [2f64.powi(1023), 1e307, 1e-300] {
+        let scaled_w: Vec<Vec<f64>> = base_net
+            .weights
+            .unwrap()
+            .iter()
+            .map(|row| row.iter().map(|&w| w * scale).collect())
+            .collect();
+        let scaled_net = SpanSurface { weights: Some(&scaled_w), ..base_net };
+        let jet = scaled_net.jet(0.7, 0.1);
+        assert!((jet.point - base_jet.point).norm() < 1e-12, "scale {scale:e} point: {:?}", jet.point);
+        assert!((jet.su - base_jet.su).norm() < 1e-11, "scale {scale:e} su: {:?}", jet.su);
+        assert!((jet.sv - base_jet.sv).norm() < 1e-11, "scale {scale:e} sv: {:?}", jet.sv);
+    }
+}

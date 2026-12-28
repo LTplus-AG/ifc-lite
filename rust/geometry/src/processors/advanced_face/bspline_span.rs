@@ -14,6 +14,7 @@
 //! native and wasm32 agree bit for bit.
 
 use super::bspline_budget::MAX_BSPLINE_DEGREE;
+use super::bspline_weights::{is_denominator, scale_pow2, scaled_product3, update_max_exp3};
 use crate::Point3;
 use nalgebra::Vector3;
 
@@ -168,60 +169,170 @@ impl SpanSurface<'_> {
     /// The point alone from bases already built, summed as [`Self::jet_from`]
     /// sums it.
     fn point_from<const W: usize>(&self, bu: &SpanBasis<W>, bv: &SpanBasis<W>) -> Point3<f64> {
+        if let Some(weights) = self.weights {
+            return self.rational_point(bu, bv, weights).0;
+        }
         let (p, q) = (self.degrees.0.min(W - 1), self.degrees.1.min(W - 1));
-        let mut s = [0.0; 4];
+        let mut s = [0.0; 3];
         for a in 0..=p {
             let Some(row) = self.control_points.get(bu.first + a) else { continue };
-            let row_w = self.weights.and_then(|ws| ws.get(bu.first + a));
-            let mut r = [0.0; 4];
+            let mut r = [0.0; 3];
+            for b in 0..=q {
+                let Some(cp) = row.get(bv.first + b) else { continue };
+                let nb = bv.value[b];
+                r[0] += nb * cp.x;
+                r[1] += nb * cp.y;
+                r[2] += nb * cp.z;
+            }
+            let na = bu.value[a];
+            for k in 0..3 {
+                s[k] += na * r[k];
+            }
+        }
+        Point3::new(s[0], s[1], s[2])
+    }
+
+    /// Evaluate a rational surface point, scaling active `N_u * N_v * w` terms
+    /// by a single power of two `2^(-shift)` so extreme weights never overflow
+    /// or underflow (#14225). Returns `(point, weight_sum, shift)` where
+    /// `weight_sum` is `0.0` when the denominator cancelled or was empty.
+    fn rational_point<const W: usize>(
+        &self,
+        bu: &SpanBasis<W>,
+        bv: &SpanBasis<W>,
+        weights: &[Vec<f64>],
+    ) -> (Point3<f64>, f64, i32) {
+        let (p, q) = (self.degrees.0.min(W - 1), self.degrees.1.min(W - 1));
+        let mut max_exp = None;
+        for a in 0..=p {
+            let Some(row) = self.control_points.get(bu.first + a) else { continue };
+            let row_w = weights.get(bu.first + a);
+            let nu = bu.value[a];
+            for b in 0..=q {
+                if row.get(bv.first + b).is_none() {
+                    continue;
+                }
+                let w = row_w.and_then(|ws| ws.get(bv.first + b)).copied().unwrap_or(1.0);
+                update_max_exp3(&mut max_exp, nu, bv.value[b], w);
+            }
+        }
+        let shift = max_exp.unwrap_or(0);
+        let mut s = [0.0; 3];
+        let (mut w_sum, mut w_size) = (0.0, 0.0);
+        for a in 0..=p {
+            let Some(row) = self.control_points.get(bu.first + a) else { continue };
+            let row_w = weights.get(bu.first + a);
+            let nu = bu.value[a];
             for b in 0..=q {
                 let Some(cp) = row.get(bv.first + b) else { continue };
                 let w = row_w.and_then(|ws| ws.get(bv.first + b)).copied().unwrap_or(1.0);
-                let h = [cp.x * w, cp.y * w, cp.z * w, w];
-                for k in 0..4 {
-                    r[k] += bv.value[b] * h[k];
+                let term = scaled_product3(nu, bv.value[b], w, shift);
+                if term != 0.0 {
+                    s[0] += term * cp.x;
+                    s[1] += term * cp.y;
+                    s[2] += term * cp.z;
+                    w_sum += term;
+                    w_size += term.abs();
                 }
             }
-            for k in 0..4 {
-                s[k] += bu.value[a] * r[k];
+        }
+        if is_denominator(w_sum, w_size) {
+            (Point3::new(s[0] / w_sum, s[1] / w_sum, s[2] / w_sum), w_sum, shift)
+        } else {
+            let point = Point3::new(scale_pow2(s[0], shift), scale_pow2(s[1], shift), scale_pow2(s[2], shift));
+            (point, 0.0, shift)
+        }
+    }
+
+    /// Evaluate one rational surface partial `sum(fa * fb * w * (P - point)) / W`,
+    /// scaling active `fa * fb * w` terms by `2^(-d_shift)` and restoring
+    /// `2^(d_shift - w_shift)` after dividing by `w_sum` (#14225).
+    fn rational_partial<const W: usize>(
+        &self,
+        first: (usize, usize),
+        factors: (&[f64; W], &[f64; W]),
+        weights: &[Vec<f64>],
+        point: Point3<f64>,
+        denom: (f64, i32),
+    ) -> Vector3<f64> {
+        let (p, q) = (self.degrees.0.min(W - 1), self.degrees.1.min(W - 1));
+        let (fa, fb) = factors;
+        let mut max_exp = None;
+        for a in 0..=p {
+            let Some(row) = self.control_points.get(first.0 + a) else { continue };
+            let row_w = weights.get(first.0 + a);
+            for b in 0..=q {
+                if row.get(first.1 + b).is_none() {
+                    continue;
+                }
+                let w = row_w.and_then(|ws| ws.get(first.1 + b)).copied().unwrap_or(1.0);
+                update_max_exp3(&mut max_exp, fa[a], fb[b], w);
             }
         }
-        let w = if self.weights.is_some() && s[3] != 0.0 { s[3] } else { 1.0 };
-        Point3::new(s[0] / w, s[1] / w, s[2] / w)
+        let d_shift = max_exp.unwrap_or(0);
+        let mut num = [0.0; 3];
+        for a in 0..=p {
+            let Some(row) = self.control_points.get(first.0 + a) else { continue };
+            let row_w = weights.get(first.0 + a);
+            for b in 0..=q {
+                let Some(cp) = row.get(first.1 + b) else { continue };
+                let w = row_w.and_then(|ws| ws.get(first.1 + b)).copied().unwrap_or(1.0);
+                let term = scaled_product3(fa[a], fb[b], w, d_shift);
+                if term != 0.0 {
+                    num[0] += term * (cp.x - point.x);
+                    num[1] += term * (cp.y - point.y);
+                    num[2] += term * (cp.z - point.z);
+                }
+            }
+        }
+        let (w_sum, w_shift) = denom;
+        if w_sum == 0.0 {
+            return Vector3::new(scale_pow2(num[0], d_shift), scale_pow2(num[1], d_shift), scale_pow2(num[2], d_shift));
+        }
+        let net_shift = d_shift - w_shift;
+        Vector3::new(
+            scale_pow2(num[0] / w_sum, net_shift),
+            scale_pow2(num[1] / w_sum, net_shift),
+            scale_pow2(num[2] / w_sum, net_shift),
+        )
     }
 
     /// The point and partials from bases already built for `(u, v)`.
     fn jet_from<const W: usize>(&self, bu: &SpanBasis<W>, bv: &SpanBasis<W>) -> Jet {
+        if let Some(weights) = self.weights {
+            let (point, w_sum, w_shift) = self.rational_point(bu, bv, weights);
+            let first = (bu.first, bv.first);
+            let su = self.rational_partial(first, (&bu.derivative, &bv.value), weights, point, (w_sum, w_shift));
+            let sv = self.rational_partial(first, (&bu.value, &bv.derivative), weights, point, (w_sum, w_shift));
+            return Jet { point, su, sv };
+        }
         let (p, q) = (self.degrees.0.min(W - 1), self.degrees.1.min(W - 1));
-        // Homogeneous sums: [x, y, z, w] of S, dS/du and dS/dv.
-        let (mut s, mut su, mut sv) = ([0.0; 4], [0.0; 4], [0.0; 4]);
+        let (mut s, mut su, mut sv) = ([0.0; 3], [0.0; 3], [0.0; 3]);
         for a in 0..=p {
             let Some(row) = self.control_points.get(bu.first + a) else { continue };
-            let row_w = self.weights.and_then(|ws| ws.get(bu.first + a));
-            // The row's sums over v, then weighted by the u basis.
-            let (mut r, mut rv) = ([0.0; 4], [0.0; 4]);
+            let (mut r, mut rv) = ([0.0; 3], [0.0; 3]);
             for b in 0..=q {
                 let Some(cp) = row.get(bv.first + b) else { continue };
-                let w = row_w.and_then(|ws| ws.get(bv.first + b)).copied().unwrap_or(1.0);
-                let h = [cp.x * w, cp.y * w, cp.z * w, w];
-                for k in 0..4 {
-                    r[k] += bv.value[b] * h[k];
-                    rv[k] += bv.derivative[b] * h[k];
-                }
+                let (nb, db) = (bv.value[b], bv.derivative[b]);
+                r[0] += nb * cp.x;
+                r[1] += nb * cp.y;
+                r[2] += nb * cp.z;
+                rv[0] += db * cp.x;
+                rv[1] += db * cp.y;
+                rv[2] += db * cp.z;
             }
-            for k in 0..4 {
-                s[k] += bu.value[a] * r[k];
-                su[k] += bu.derivative[a] * r[k];
-                sv[k] += bu.value[a] * rv[k];
+            let (na, da) = (bu.value[a], bu.derivative[a]);
+            for k in 0..3 {
+                s[k] += na * r[k];
+                su[k] += da * r[k];
+                sv[k] += na * rv[k];
             }
         }
-        let w = if self.weights.is_some() && s[3] != 0.0 { s[3] } else { 1.0 };
-        let point = Point3::new(s[0] / w, s[1] / w, s[2] / w);
-        let partial = |d: [f64; 4]| {
-            let dw = if self.weights.is_some() { d[3] } else { 0.0 };
-            Vector3::new((d[0] - dw * point.x) / w, (d[1] - dw * point.y) / w, (d[2] - dw * point.z) / w)
-        };
-        Jet { point, su: partial(su), sv: partial(sv) }
+        Jet {
+            point: Point3::new(s[0], s[1], s[2]),
+            su: Vector3::new(su[0], su[1], su[2]),
+            sv: Vector3::new(sv[0], sv[1], sv[2]),
+        }
     }
 }
 

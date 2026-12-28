@@ -32,7 +32,7 @@ const linesWith = (tag: string, s12: string, s22: string, definition: string): s
   '#51=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#52=IFCUNITASSIGNMENT((#51));', `#53=IFCPROJECT('${guid(tag, 53)}',#9,'P',$,$,$,$,$,#52);`,
 ];
 
-async function modelWith(id: string, schema: Schema | 'IFC2X3', tag: string, s12: string, s22: string, definition: string, override = false): Promise<MergeModelInput> {
+async function modelWith(id: string, schema: Schema | 'IFC2X3', tag: string, s12: string, s22: string, definition: string, override = false, quantityNumber = false, lost: readonly number[] = [], extra: readonly string[] = []): Promise<MergeModelInput> {
   const lines = linesWith(tag, s12, s22, definition);
   if (override) {
     lines[0] = `#1=IFCDOOR('${guid(tag, 1)}',#9,'Door',$,$,$,$,$,$,$);`;
@@ -40,6 +40,17 @@ async function modelWith(id: string, schema: Schema | 'IFC2X3', tag: string, s12
     lines[lines.findIndex(l => l.startsWith('#40='))] =
       `#40=IFCRELOVERRIDESPROPERTIES('${guid(tag, 40)}',#9,'override',$,(#1),#22,(#21));`;
   }
+  if (quantityNumber) lines[lines.findIndex(l => l.startsWith('#30='))] = "#30=IFCQUANTITYNUMBER('Count',$,$,5.,$);";
+  if (lost.length > 0) {
+    // The owner history #19 names the quantity #30 as its user, so a merge that omits #30 omits #19 and the `lost`
+    // records that name it. No valid file does this; it is the short way to omit an element or a relation.
+    for (const id of lost) {
+      const at = lines.findIndex(l => l.startsWith(`#${id}=`));
+      lines[at] = lines[at].replace(',#9,', ',#19,');
+    }
+    lines.push('#19=IFCOWNERHISTORY(#30,#8,$,.ADDED.,$,$,$,1714557600);');
+  }
+  lines.push(...extra);
   const text = [
     'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
     "FILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'t','t','');", `FILE_SCHEMA(('${schema}'));`,
@@ -188,6 +199,59 @@ describe('#14665 cross-model unified sets settled to SET [0:1] in IFC2X3 merges'
       expect(losses[0]).toContain(overrideFirst
         ? 'earlier IfcRelOverridesProperties already owns it in IFC2X3, so 2 object(s)'
         : 'could not take the 1 other object(s)');
+    }
+  });
+
+  // IFC2X3 has no IfcQuantityNumber, so #32 is omitted with its only quantity. The relation is written cut to its
+  // first set until the merge settles it: its other set must stay taken in either order.
+  it.each(['(#32,#22)', '(#22,#32)'])('an omitted sibling set does not free a live set for an override with %s', async pair => {
+    const a = await modelWith('a', 'IFC4X3', 'A', guid('A', 12), sharedB, `IFCPROPERTYSETDEFINITIONSET(${pair})`, false, true);
+    const b = await modelWith('b', 'IFC2X3', 'B', guid('B', 12), sharedB, '#22', true);
+    const written = [
+      new MergedExporter([a, b]).export({ schema: 'IFC2X3' }),
+      await new MergedExporter([a, b]).exportAsync({ schema: 'IFC2X3' }),
+    ];
+    for (const { content, stats } of written) {
+      const text = decode(content);
+      expectValidIfc2x3Relations(text);
+      expect(text).not.toContain(guid('A', 32));
+      expect(text).not.toContain('=IFCRELOVERRIDESPROPERTIES(');
+      expect(relations(text).map(({ related, set }) => ({ related, set }))).toEqual([
+        { related: [idOf(text, guid('A', 1)), idOf(text, guid('A', 2))], set: `#${idOf(text, sharedB)}` },
+      ]);
+      const refused = stats.warnings.filter(w => w.includes('merged id #93') && w.includes('could not take the 1 other object(s)'));
+      expect(refused).toHaveLength(1);
+    }
+  });
+
+  const secondRelation = [
+    `#3=IFCWALL('${guid('A', 3)}',#9,'Wall 3',$,$,$,$,$,$);`,
+    `#41=IFCRELDEFINESBYPROPERTIES('${guid('A', 41)}',#9,'more',$,(#3),(#12,#22));`,
+  ];
+  it.each([
+    { what: 'one of its objects', lost: [1], extra: [], left: [2] },
+    { what: 'all its objects', lost: [1, 2], extra: [], left: [] },
+    { what: 'its owner history', lost: [40], extra: [], left: [] },
+    { what: 'all its objects, beside a second relation over its sets', lost: [1, 2], extra: secondRelation, left: [3] },
+  ])('a relation over two sets lost $what: its sets stay taken for walls $left, else an override gets one', async ({ lost, extra, left }) => {
+    const a = await modelWith('a', 'IFC4X3', 'A', guid('A', 12), sharedB, '(#12,#22)', false, true, lost, extra);
+    const b = await modelWith('b', 'IFC2X3', 'B', guid('B', 12), sharedB, '#22', true);
+    const written = [
+      new MergedExporter([a, b]).export({ schema: 'IFC2X3' }),
+      await new MergedExporter([a, b]).exportAsync({ schema: 'IFC2X3' }),
+    ];
+    for (const { content, stats } of written) {
+      const text = decode(content);
+      expectValidIfc2x3Relations(text);
+      for (const id of lost) expect(text).not.toContain(guid('A', id));
+      const walls = left.map(id => idOf(text, guid('A', id)));
+      const sets = left.length > 0 ? [guid('A', 12), sharedB].map(set => `#${idOf(text, set)}`) : [];
+      expect(relations(text).map(({ related, set }) => ({ related, set }))).toEqual(sets.map(set => ({ related: walls, set })));
+      const overrides = text.split('\n').filter(line => line.includes('=IFCRELOVERRIDESPROPERTIES('));
+      expect(overrides).toHaveLength(left.length > 0 ? 0 : 1);
+      if (left.length === 0) expect(overrides[0]).toContain(`,(#${idOf(text, guid('B', 1))}),#${idOf(text, sharedB)},`);
+      const refused = stats.warnings.filter(w => w.includes('merged id #93') && w.includes('could not take the 1 other object(s)'));
+      expect(refused).toHaveLength(left.length > 0 ? 1 : 0);
     }
   });
 

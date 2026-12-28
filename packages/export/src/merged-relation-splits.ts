@@ -31,6 +31,7 @@ import type { IfcSchemaVersion } from './schema-converter.js';
 
 const RELATION = 'IFCRELDEFINESBYPROPERTIES';
 const GLOBAL_ID = 0;
+const OWNER_HISTORY = 1;
 const NAME = 2;
 const RELATED_OBJECTS = 4;
 const RELATING_PROPERTY_DEFINITION = 5;
@@ -80,13 +81,17 @@ export class MergedRelationSplits {
     return cut === null ? null : { line: cut, sets };
   }
 
-  /** Record a multi-set relation's full set list under its final merged express id. */
-  note(finalId: number, sets: readonly number[]): void {
+  /** Record a multi-set relation's full set list under its final merged express id. `line` is the relation as written. */
+  note(finalId: number, line: string, sets: readonly number[]): void {
     if (sets.length < 2) return;
     this.multiSets.set(finalId, sets);
     // Reserve each set before the next model claims its overrides. Normal
     // definers still settle together once all the models have been emitted.
-    for (const set of sets) if (!this.claims.splitSets.has(set)) this.claims.splitSets.set(set, finalId);
+    const slots = readStepSlots(line, MAX_ID)?.slots;
+    this.claims.splitSets.reserve(finalId, {
+      ownerHistory: slotReferences(slots?.[OWNER_HISTORY])[0],
+      objects: slotReferences(slots?.[RELATED_OBJECTS]),
+    }, sets);
   }
 
   /**

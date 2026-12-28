@@ -18,6 +18,7 @@ import { releaseRetypes, settleRetypes, type Retype } from './merged-retype.js';
 export { applyRetypes } from './merged-retype.js';
 import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
+import { SplitSets } from './merged-split-sets.js';
 import { setMembers } from './step-reference-list-slot.js';
 import { stepRecordId } from './step-record-frame.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -134,7 +135,7 @@ export class InverseClaims {
   readonly folds = new Map<number, { partnerIndex: number; ids: number[] }>();
   /** Later rels withheld with partners no owner could take: final rel id → how many. */
   readonly unfolded = new Map<number, number>();
-  readonly splitSets = new Map<number, number>(); // set → first emitted multi-set definer (#14665)
+  readonly splitSets = new SplitSets(); // sets an emitted multi-set definer names (#14665)
   readonly separateIds = new Set<number>(); // final ids planned for separate emission across models
   readonly retyped: Retype[] = []; // occurrences a later typing rel to an edited type took from an earlier one (#12741)
   readonly typeOfRel = new Map<number, number>(); // winning IFCRELDEFINESBYTYPE final id → its type final id
@@ -157,7 +158,7 @@ export class InverseClaims {
     for (const members of this.members.values()) for (const [m, rel] of members) if (dropped(rel)) members.delete(m);
     // A later fold can still supply a missing required list member.
     for (const owners of this.owners.values()) for (const [id, o] of owners) if (omitted.has(o.rel) && !o.foldable) owners.delete(id);
-    for (const [id, rel] of this.splitSets) if (omitted.has(rel)) this.splitSets.delete(id);
+    this.splitSets.release(omitted);
     for (const id of omitted) this.separateIds.delete(id);
     for (const [rel, ty] of this.typeOfRel) if (dropped(rel) || omitted.has(ty)) this.typeOfRel.delete(rel);
     const typing = this.rules.get('IFCRELDEFINESBYTYPE')?.[0].inverse;

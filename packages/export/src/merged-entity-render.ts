@@ -157,7 +157,7 @@ export function renderMergedEntity(
     }
   }
 
-  if (cut !== null) splits.note(localId + offset, cut.sets);
+  if (cut !== null) splits.note(localId + offset, finalText, cut.sets);
   return finalText;
 }
 

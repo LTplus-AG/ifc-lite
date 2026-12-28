@@ -121,7 +121,7 @@ png.workspace = true
 jpeg-decoder = { version = "0.3", default-features = false }
 
 # Small vector optimization for frequently allocated small collections
-smallvec = "1.13"
+smallvec = "2.0"
 
 # Error handling
 thiserror.workspace = true

@@ -70,7 +70,7 @@ export async function meshPreviewTile(
   });
   try {
     const result = await meshers.mesh({
-      tileId: 0, productIds: scout.firstProductIds, originYup: center(scout.window0BoundsMin, scout.window0BoundsMax),
+      tileId: 0, productIds: scout.firstProductIds, originYup: center(scout.window0BoundsMin, scout.window0BoundsMax), discoverOrigin: true,
     }, signal);
     signal.throwIfAborted();
     return { buffer: result.buffer, complete: completeTile(result) };

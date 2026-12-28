@@ -23,7 +23,7 @@ pub(super) const MAX_PLACEMENT_HOPS: usize = 24;
 pub(super) const MAX_REC_STRING_BYTES: usize = 2048;
 pub(super) const MAX_REL_TARGETS: usize = 1_048_576;
 pub(super) const MAX_REL_RELATING: usize = 1024;
-pub(super) const PROD_STRIDE: usize = 9;
+pub(super) const PROD_STRIDE: usize = 8;
 
 pub(super) struct TypeBuf(pub [u8; 64]);
 impl Default for TypeBuf {

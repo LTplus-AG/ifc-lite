@@ -21,7 +21,7 @@ use super::unbounded_mesh_pack::{
 };
 use super::unbounded_mesh_wire::{tile_mesh_to_js, PackedInstancedGroup, PackedTileMesh};
 use super::IfcAPI;
-use ifc_lite_core::{EntityDecoder, EntityScanner};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, EntityScanner};
 use ifc_lite_geometry::{
     GeometryRouter, MappedInstancePlan, RouterConfig, SharedMappedItemCache,
 };
@@ -285,12 +285,19 @@ impl IfcAPI {
                 continue;
             };
             let (produced, _, _) = produced.into_parts();
+            let triangles_before = flat.flat_triangles;
+            let instanced = !produced.instance_occurrences.is_empty();
             raw_occurrences.extend(produced.instance_occurrences);
             for mesh in produced.meshes {
                 flat.append_mesh(
                     mesh.express_id, mesh.color, &mesh.positions, &mesh.normals,
                     &mesh.indices, mesh.origin, tile_origin_yup, &mut bounds,
                 );
+            }
+            if !instanced && flat.flat_triangles == triangles_before
+                && empty_product_failed(&entity, &mut decoder)
+            {
+                failed_product_ids.push(span.id);
             }
         }
 
@@ -303,6 +310,21 @@ impl IfcAPI {
             missing_product_ids: Vec::new(), failed_product_ids, new_protos, inst_groups,
             bounds, flat_triangles: flat.flat_triangles, instance_count,
         }
+    }
+}
+
+/// A placement refusal can leave an otherwise successful production empty.
+/// An absent placement is legal, as is a readable box-only shape (#14994).
+fn empty_product_failed(entity: &DecodedEntity, decoder: &mut EntityDecoder<'_>) -> bool {
+    use ifc_lite_geometry::representation::{product_shape, rep_items};
+
+    match ifc_lite_geometry::placement::resolve_object_placement(entity, decoder) {
+        Err(_) => true,
+        Ok(_) => match product_shape(entity, decoder) {
+            Err(_) => true,
+            Ok(None) => false,
+            Ok(Some(shape)) => shape.representations().iter().any(|rep| rep_items(rep, decoder).is_err()),
+        },
     }
 }
 

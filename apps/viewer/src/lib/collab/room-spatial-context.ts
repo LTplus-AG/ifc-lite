@@ -8,7 +8,7 @@ import type { AABB, CoordinateInfo, RtcFrame, Vec3 } from '@ifc-lite/geometry';
 import type { CollabSession, ModelSlot } from '@ifc-lite/collab';
 import type { ViewerModelPayload } from '@/hooks/ingest/viewerModelIngest';
 import { positionCompletion } from '@/lib/geo/complete-position';
-import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
+import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, inferMapUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 import { markGeoreferenceStated, markGeoreferenceUnstated } from '@/lib/geo/georef-edit-refusal';
 import { collabNotice, isRoomNoticeError, roomNoticeError } from './collab-notices';
 
@@ -265,6 +265,18 @@ export function receivedGeorefMutations(
   const sourceGeo = store?.sourceGeoreferencing !== undefined
     ? store.sourceGeoreferencing
     : (store ? extractGeoreferencingOnDemand(store) : null);
+  // The restored store already carries the unreadable unit. Replaying its display label as an edit
+  // would turn a peer's datum change into a choice of METRE and replace the native STEP reference.
+  const sourceCrs = sourceGeo?.projectedCRS;
+  const roomCrs = pending.projectedCRS;
+  // A guest can join during a pick and remember that pick as the source. A readable label marked
+  // unresolved is still a fallback after undo; an actual edit to a readable unit clears that marker.
+  if (roomCrs?.mapUnitResolved === false && (inferMapUnitScale(roomCrs.mapUnit) !== undefined
+    || (sourceCrs?.mapUnitResolved === false && roomCrs.mapUnit === sourceCrs.mapUnit))) {
+    pending.projectedCRS = { ...roomCrs };
+    delete pending.projectedCRS.mapUnit;
+    delete pending.projectedCRS.mapUnitResolved;
+  }
   const sourceMap = sourceGeo?.mapConversion;
   const sourceUnstated = sourceMap?.unstated ?? [];
   const foreign = foreignPositionFields(sourceGeo, georeferencing.projectedCRS);

@@ -15,7 +15,11 @@ import { useViewerStore } from '@/store';
 import { epsgFields } from '@/components/viewer/properties/georef-authoring';
 import { ifcDefinitionPosition, rawMapConversionScale } from '@/test/ifc-definition-position';
 import { ePsets, exportText, LOCAL, model, near, parse, placed, viewerPosition, withModels, type Metres } from '@/test/georef-roundtrip-fixture';
+import {
+  createRoomSpatialContext, decodeRoomSpatialContext, receivedGeorefMutations, restoreRoomSpatialFacts,
+} from '@/lib/collab/room-spatial-context';
 import { getEffectiveGeoreference } from './effective-georef';
+import { editsOfFile } from './pending-georef-fields';
 
 const pending = () => useViewerStore.getState().georefMutations.get('m');
 const edit = (entity: 'projectedCRS' | 'mapConversion', values: Record<string, string | number>) =>
@@ -255,6 +259,123 @@ it('picking EPSG:4326 (degree) on a mm model leaves offsets and Scale untouched'
   });
 });
 
+const rodWithoutScale = () => parse(model({
+  unit: 'mm', georef: native('m', '$').replace(UNITS.m, "#69=IFCCONTEXTDEPENDENTUNIT($,.LENGTHUNIT.,'ROD');"),
+}));
+
+it('#14602 picking METRE over the ROD fallback keeps the offsets and bridges millimetres in STEP', async () => {
+  const rodNoScale = await rodWithoutScale();
+  await withModels({ m: rodNoScale }, async () => {
+    pick(rodNoScale, METRE);
+    const text = await exportText('m', rodNoScale);
+    assert.equal(rawMapConversionScale(text), '0.001');
+    near(ifcDefinitionPosition(text), HERE, 'exported position');
+    near(viewerPosition(await parse(text)), HERE, 'reopened position');
+  });
+});
+
+it('#14602 undoing the METRE pick keeps the original ROD reference through a later datum edit', async () => {
+  const rodNoScale = await rodWithoutScale();
+  await withModels({ m: rodNoScale }, async () => {
+    pick(rodNoScale, METRE);
+    useViewerStore.getState().undo('m');
+    edit('projectedCRS', { verticalDatum: 'EPSG:5728' });
+    const text = await exportText('m', rodNoScale);
+    assert.match(text, /IFCPROJECTEDCRS\([^;]*'EPSG:5728'[^;]*,#69\);/);
+    assert.match(text, /#69=IFCCONTEXTDEPENDENTUNIT\([^;]*'ROD'\);/);
+    assert.equal(rawMapConversionScale(text), '$');
+    assert.equal(pending()?.projectedCRS?.mapUnit, undefined);
+  });
+});
+
+it('#14602 a shared datum edit leaves ROD unresolved until a peer actually picks METRE', async () => {
+  const owner = await rodWithoutScale();
+  const guest = await rodWithoutScale();
+  const context = decodeRoomSpatialContext(createRoomSpatialContext(owner, undefined, {
+    projectedCRS: { verticalDatum: 'EPSG:5728' },
+  }));
+  assert.ok(context?.georeferencing);
+  guest.sourceGeoreferencing = extractGeoreferencingOnDemand(guest);
+  restoreRoomSpatialFacts(guest, context);
+  const received = receivedGeorefMutations(context.georeferencing, guest);
+  await withModels({ m: guest }, async () => {
+    useViewerStore.setState({ georefMutations: new Map([['m', received]]) });
+    const crs = getEffectiveGeoreference(guest, undefined, pending())?.projectedCRS;
+    assert.equal(crs?.mapUnitResolved, false);
+    assert.equal(crs?.verticalDatum, 'EPSG:5728');
+    assert.equal(received.projectedCRS?.mapUnit, undefined);
+    assert.equal(received.projectedCRS?.mapUnitResolved, undefined);
+
+    pick(guest, FTUS);
+    const feet = pending()?.mapConversion;
+    assert.deepEqual([feet?.eastings, feet?.northings, feet?.orthogonalHeight], [2600000, 1200000, 400]);
+    useViewerStore.getState().undo('m');
+
+    pick(guest, METRE);
+    const text = await exportText('m', guest);
+    assert.equal(rawMapConversionScale(text), '0.001');
+    near(ifcDefinitionPosition(text), HERE, 'room placement in metres');
+    const selected = decodeRoomSpatialContext(createRoomSpatialContext(guest, undefined, pending()));
+    assert.ok(selected?.georeferencing);
+    assert.equal(receivedGeorefMutations(selected.georeferencing, guest).projectedCRS?.mapUnit, 'METRE');
+
+    useViewerStore.getState().undo('m');
+    assert.equal(getEffectiveGeoreference(guest, undefined, pending())?.projectedCRS?.mapUnitResolved, false);
+    const undone = await exportText('m', guest);
+    assert.match(undone, /IFCPROJECTEDCRS\([^;]*'EPSG:5728'[^;]*,#69\);/);
+    assert.match(undone, /#69=IFCCONTEXTDEPENDENTUNIT\([^;]*'ROD'\);/);
+    assert.equal(rawMapConversionScale(undone), '$');
+  });
+});
+
+for (const choice of [METRE, FTUS]) {
+  it('#14602 a guest joining during the ' + choice.unit + ' pick keeps ROD unresolved after owner undo', async () => {
+    const owner = await rodWithoutScale();
+    const guest = await rodWithoutScale();
+    await withModels({ m: owner }, async () => {
+      pick(owner, choice);
+      const joined = decodeRoomSpatialContext(createRoomSpatialContext(owner, undefined, pending()));
+      assert.ok(joined?.georeferencing);
+      restoreRoomSpatialFacts(guest, joined);
+
+      useViewerStore.getState().undo('m');
+      const undone = decodeRoomSpatialContext(createRoomSpatialContext(owner, undefined, pending()));
+      assert.ok(undone?.georeferencing);
+      // The mirror captures the guest's first room state just before restoring the next one.
+      guest.sourceGeoreferencing = extractGeoreferencingOnDemand(guest);
+      assert.equal(guest.sourceGeoreferencing?.projectedCRS?.mapUnit, choice === METRE ? 'METRE' : 'US SURVEY FOOT');
+      assert.notEqual(guest.sourceGeoreferencing?.projectedCRS?.mapUnitResolved, false);
+      restoreRoomSpatialFacts(guest, undone);
+      const received = receivedGeorefMutations(undone.georeferencing, guest);
+      assert.equal(getEffectiveGeoreference(guest, undefined, received)?.projectedCRS?.mapUnitResolved, false);
+      assert.equal(received.projectedCRS?.mapUnit, undefined);
+      const fileEdits = editsOfFile(guest, received);
+      assert.equal(fileEdits?.projectedCRS?.mapUnit, 'METRE');
+      assert.equal(fileEdits?.projectedCRS?.mapUnitResolved, false);
+
+      await withModels({ m: guest }, async () => {
+        useViewerStore.setState({ georefMutations: new Map([['m', received]]) });
+        edit('projectedCRS', { verticalDatum: 'EPSG:5728' });
+        assert.match(await exportText('m', guest), /IFCPROJECTEDCRS\([^;]*'EPSG:5728'[^;]*,#69\);/);
+        pick(guest, FTUS);
+        const feet = pending()?.mapConversion;
+        assert.deepEqual([feet?.eastings, feet?.northings, feet?.orthogonalHeight], [2600000, 1200000, 400]);
+      });
+    });
+  });
+}
+
+it('#14602 an unreadable map unit chosen by a peer remains an edit', async () => {
+  const store = await rodWithoutScale();
+  for (const mapUnit of ['degree', 'CUBIT']) {
+    const context = decodeRoomSpatialContext(createRoomSpatialContext(store, undefined, { projectedCRS: { mapUnit } }));
+    assert.ok(context?.georeferencing);
+    const received = receivedGeorefMutations(context.georeferencing, store);
+    assert.equal(received.projectedCRS?.mapUnit, mapUnit);
+    assert.equal(received.projectedCRS?.mapUnitResolved, false);
+  }
+});
+
 it('unresolved source or target map units do not scale offsets as metres', async () => {
   const rodStore = await parse(model({ unit: 'mm', georef: native('m', '1.').replace(UNITS.m, "#69=IFCCONTEXTDEPENDENTUNIT($,.LENGTHUNIT.,'ROD');") }));
   await withModels({ m: rodStore }, async () => {
@@ -263,7 +384,7 @@ it('unresolved source or target map units do not scale offsets as metres', async
     assert.equal(pending()?.mapConversion, undefined, 'unknown source unit must not scale offsets or rewrite authored Scale');
   });
 
-  const rodNoScale = await parse(model({ unit: 'mm', georef: native('m', '$').replace(UNITS.m, "#69=IFCCONTEXTDEPENDENTUNIT($,.LENGTHUNIT.,'ROD');") }));
+  const rodNoScale = await rodWithoutScale();
   await withModels({ m: rodNoScale }, async () => {
     pick(rodNoScale, FTUS);
     assert.equal(pending()?.mapConversion?.eastings, undefined, 'unknown source unit must not scale eastings');

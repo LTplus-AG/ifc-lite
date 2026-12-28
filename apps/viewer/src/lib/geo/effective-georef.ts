@@ -146,9 +146,10 @@ export function mergeProjectedCRS(
   // absent path (scale 1). A non-empty but unparseable MapUnit keeps today's
   // length-unit fallback.
   //
-  // An undo leaves the old values behind as pending ones, and those are no edits: the unit keeps the scale of the file,
-  // and the reference system what else the file says about it (#14805).
-  const unitEdited = mutations?.mapUnit !== undefined && mutations.mapUnit !== original?.mapUnit;
+  // An unchanged unit keeps the file's scale (#14805). An unreadable unit can also display as METRE:
+  // explicitly choosing METRE replaces that fallback, even though the label is identical.
+  const unitEdited = mutations?.mapUnit !== undefined
+    && (mutations.mapUnit !== original?.mapUnit || original?.mapUnitResolved === false);
   const renamed = mutations?.name !== undefined && mutations.name !== original?.name;
   const mapUnitScale = unitEdited
     ? inferMapUnitScale(mapUnit, mapUnit ? lengthUnitScale : undefined)

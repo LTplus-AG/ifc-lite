@@ -53,6 +53,8 @@ export function prepareGeorefWrite(
   const fromSets = file?.source === 'ePSetMapConversion' || file?.source === 'siteLocation' || declaresOnlyCrsInSets(store, file);
   return {
     written, nextModelMuts: pending,
-    clearOnUndo: (item: Written) => fromSets && prior(item) === undefined,
+    // An unresolved unit's display label is not the file's unit. Undo must leave the original STEP reference alone.
+    clearOnUndo: (item: Written) => prior(item) === undefined && (fromSets
+      || (item.entity === 'projectedCRS' && item.field === 'mapUnit' && file?.projectedCRS?.mapUnitResolved === false)),
   };
 }

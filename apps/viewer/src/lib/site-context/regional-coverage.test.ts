@@ -12,13 +12,25 @@ test('the coverage list names only what the viewer can load', () => {
   assert.deepEqual(regionalCoverageSummary(), summary, 'lightweight UI summary matches WORLDWIDE_CONTEXT_CATALOG');
   assert.deepEqual(Object.fromEntries(summary.map(entry => [entry.id, entry.layers])), {
     switzerland: ['terrain', 'buildings', 'parcel'],
-    amsterdam: ['buildings'],
-    london: ['terrain'],
-    paris: ['terrain', 'buildings'],
+    netherlands: ['terrain', 'buildings'],
+    england: ['terrain'],
+    france: ['terrain', 'buildings'],
     berlin: ['terrain', 'buildings'],
     helsinki: ['terrain'],
     global: ['terrain', 'buildings'],
   });
+});
+
+test('an entry named after a country is offered all over it, not only in its best-known city', () => {
+  const systems = Object.fromEntries(buildRegionalCoverageSummary().map(entry => [entry.id, entry]));
+  for (const [id, city, lon, lat] of [
+    ['netherlands', 'Groningen', 6.5665, 53.2194], ['netherlands', 'Middelburg', 3.6136, 51.4988],
+    ['england', 'Manchester', -2.2426, 53.4808], ['england', 'Plymouth', -4.1427, 50.3755],
+    ['france', 'Marseille', 5.3698, 43.2965], ['france', 'Brest', -4.4861, 48.3904],
+  ] as const) {
+    const { crs, verticalCrs } = systems[id];
+    assert.ok(verticalCrs && regionalHeightCandidates(around(lon, lat), crs).includes(verticalCrs), city);
+  }
 });
 
 const around = (lon: number, lat: number): [number, number, number, number] => [lon - 0.003, lat - 0.003, lon + 0.003, lat + 0.003];

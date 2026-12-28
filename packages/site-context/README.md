@@ -681,6 +681,21 @@ revalidation. The tested WFS replies provided no ETag or Last-Modified.
 The city's water polygons are larger than that body limit, so the reader leaves
 them out. Take the shoreline from another source.
 
+## Dutch terrain
+
+`loadDutchTerrain({ bounds, signal, fetch })` returns a format 2 snapshot in RD New
+(EPSG:28992) with NAP heights (EPSG:5709), which are not converted. Pass
+`[west, south, east, north]` in metres, 4 to 1,200 m per side. The terrain is the bare-earth
+model AHN4, read with one request from PDOK's
+[coverage service](https://service.pdok.nl/rws/ahn/wcs/v1_0?SERVICE=WCS&REQUEST=GetCapabilities),
+which answers browsers directly and averages the 0.5 m source to whole metres, at most about
+400 samples per side. A request is limited to 15 seconds.
+
+AHN has no ground under buildings and on water. Gaps of up to 100 m with ground on both sides are
+interpolated and listed as `ahn-ground-interpolated`; wider ones and land outside the Netherlands
+stay open and are listed as `ahn-ground-missing`. The data is CC0 1.0 and needs no credit; the
+layer still names the source.
+
 ## England terrain
 
 `loadEnglandContext({ bounds, signal, fetch })` returns a format 2 snapshot in

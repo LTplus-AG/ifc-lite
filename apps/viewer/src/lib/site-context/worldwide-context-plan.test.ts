@@ -736,6 +736,23 @@ test('a detailed source that cannot serve the whole radius gives way to the appr
   }
 });
 
+test('a Dutch project with NAP heights gets the Dutch terrain at every radius, and the worldwide one behind it', async t => {
+  restoreAfter(t);
+  configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
+  const at = WESTERTOREN.projected;
+  for (const radius of [100, 200, 300, 500]) {
+    const { layers } = await planFor(placedModel('nap', WESTERTOREN.crs, at, 'NAP'), radius);
+    const terrain = layers.find(layer => layer.kind === 'terrain');
+    assert.deepEqual([terrain?.dataset.datasetId, terrain?.fallback?.dataset.datasetId], ['ahn4-dtm-05m', 'copernicus-dsm-30m'], `${radius} m`);
+    assert.ok(terrain?.bounds, `${radius} m has an area`);
+    const [west, south, east, north] = terrain.bounds;
+    assert.ok(west <= at[0] - radius && east >= at[0] + radius && south <= at[1] - radius && north >= at[1] + radius, `${radius} m is covered`);
+  }
+  const heightless = await planFor(placedModel('no-heights', WESTERTOREN.crs, at), 100);
+  assert.deepEqual(summary(heightless), APPROXIMATE_ONLY, 'nothing is assumed about a model that names no height system');
+  assert.ok(heightless.heightReferences?.includes('EPSG:5709'), 'NAP is offered to declare');
+});
+
 test('Copernicus and Overture stay marked as approximate behind an operator service', async t => {
   restoreAfter(t);
   t.after(() => Object.assign(import.meta.env, { VITE_ELEVATION_SERVICE_URL: undefined, VITE_FOOTPRINT_SERVICE_URL: undefined }));
@@ -760,7 +777,7 @@ test('French sources planned in Luxembourg are only a coverage hint', async t =>
 test('a source that cannot be placed is reported, replaced by the approximate layer, and tried again', async t => {
   restoreAfter(t);
   const warned = t.mock.method(console, 'warn', () => {});
-  // 3DBAG needs RD New, which is refused without its datum grid. This one covers
+  // 3DBAG and the Dutch terrain need RD New, which is refused without its datum grid. This one covers
   // the Netherlands and shifts nothing, which is enough to admit the projection.
   const grid = writeArrayBuffer(new Float32Array(8), {
     width: 2, height: 2, SamplesPerPixel: [2],
@@ -773,20 +790,20 @@ test('a source that cannot be placed is reported, replaced by the approximate la
 
   const offline = await planAsNewSubscriber(id, 100);
   assert.equal(offline.status, 'ready');
-  assert.deepEqual(offline.value?.unavailable, ['buildings']);
+  assert.deepEqual(offline.value?.unavailable, ['terrain', 'buildings']);
   assert.deepEqual(summary(offline.value), APPROXIMATE_ONLY);
   assert.ok(warned.mock.calls.some(call => String(call.arguments[0]).includes('Could not plan the provider extent')));
 
   // The projection engine never asks again for a download that threw; the retry button makes it.
   download = () => null;
   worldwideContextPlan.retryWorldwideContextPlan(id, 100, worldwideContextPlan.worldwideContextPlanKey(id, 100));
-  assert.deepEqual((await planAsNewSubscriber(id, 100)).value?.unavailable, ['buildings']);
+  assert.deepEqual((await planAsNewSubscriber(id, 100)).value?.unavailable, ['terrain', 'buildings']);
 
   // Reopening the panel is enough after a download that was only unavailable.
   download = () => grid;
   const recovered = await planAsNewSubscriber(id, 100);
   assert.deepEqual(recovered.value?.unavailable, []);
-  assert.deepEqual(summary(recovered.value), [APPROXIMATE_ONLY[0], ['buildings', '3dbag-api-pand-area', false]]);
+  assert.deepEqual(summary(recovered.value), [['terrain', 'ahn4-dtm-05m', false], ['buildings', '3dbag-api-pand-area', false]]);
 
   // A complete plan is kept.
   worldwideContextPlan.subscribeWorldwideContextPlan(id, 100, () => assert.fail('planned again'))();

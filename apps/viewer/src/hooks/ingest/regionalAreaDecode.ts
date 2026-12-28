@@ -13,6 +13,8 @@ export async function decodeRegionalArea(request: RegionalAreaRequest): Promise<
   switch (provider) {
     case 'england-cog':
       return catalog.loadEnglandContext({ bounds });
+    case 'pdok-ahn':
+      return catalog.loadDutchTerrain({ bounds });
     case 'ign-france':
       return catalog.fetchFranceContext({ bounds, layers: [layer] });
     case 'berlin-lod2': {

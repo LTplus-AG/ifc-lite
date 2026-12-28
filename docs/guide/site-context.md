@@ -47,7 +47,7 @@ A detailed regional source is used where the model declares the same height syst
 
 | Area | Buildings | Terrain | Height system |
 |---|---|---|---|
-| Netherlands | 3DBAG LoD2.2 | worldwide source | NAP (EPSG:5709) |
+| Netherlands | 3DBAG LoD2.2 | AHN4 via PDOK, gaps under buildings and on water up to 100 m interpolated | NAP (EPSG:5709) |
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | IGN69 (EPSG:5720) |
 | Berlin, radius up to 300 m | LoD2 | DGM1 | DHHN2016 (EPSG:7837) |
 | England, radius up to 300 m | worldwide source | Environment Agency LiDAR | ODN (EPSG:5701) |

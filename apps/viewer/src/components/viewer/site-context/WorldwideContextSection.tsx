@@ -57,6 +57,11 @@ const MASSING_OPTIONS = [
   { value: 'estimated', labelKey: 'siteContext.massing.estimated' },
   { value: 'planar', labelKey: 'siteContext.massing.planar' },
 ] as const;
+/** What a reader must know before trusting the ground, said beside the layer and not only in the list of issues. */
+const GROUND_NOTICES = [
+  ['ahn-ground-interpolated', 'siteContext.worldwide.groundInterpolated'],
+  ['ahn-ground-missing', 'siteContext.worldwide.groundMissing'],
+] as const;
 const KINDS = ['terrain', 'buildings'] as const;
 const SOURCE_KEY = {
   terrain: { measured: 'siteContext.source.terrainMeasured', approximate: 'siteContext.source.terrainWorldwide' },
@@ -207,6 +212,8 @@ export function WorldwideContextSection({ modelId, addModel, removeModel, onConf
                     </div>
                   )}
                   {source?.standsIn && <p className="text-2xs text-warn">{t('siteContext.worldwide.standsIn')}</p>}
+                  {GROUND_NOTICES.map(([code, key]) => inScene(kind)?.issues.some(issue => issue.code === code)
+                    && <p key={code} className="text-2xs text-warn">{t(key)}</p>)}
                   {result && !(result.status === 'idle' && (unplacedIssue || emptyAreaIssue)) && (
                     <output className="block text-2xs text-muted-foreground">{t(`siteContext.status.${result.status}`)}</output>
                   )}

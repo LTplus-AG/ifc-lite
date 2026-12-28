@@ -57,3 +57,8 @@ data. All 400 blocks point at the same 256 × 256 samples, so the file stays sma
 The height is `(row mod 256) × 0.5 + (column mod 256) × 0.25`, and the sample at row
 20, column 110 of each block is missing. The block offsets start at byte 512, the
 block lengths at byte 2112 and the block at byte 3712.
+
+`ahn-delft.tif` records PDOK's answer for the Dutch terrain model AHN4 in Delft. CC0 1.0. It has 131 × 131
+Float32 samples at 1 m, averaged by the service from 0.5 m, over E/N `84509.5,447509.5,84640.5,447640.5`: the
+area `84560,447560,84590,447590` with the 50 m margin that `loadDutchTerrain` reads around it. A third of the
+area has no ground, under buildings and on water. Repeat it with the address the test expects.

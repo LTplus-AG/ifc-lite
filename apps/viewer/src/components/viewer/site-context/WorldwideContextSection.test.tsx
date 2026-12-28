@@ -631,6 +631,31 @@ test('the panel credits the datum grid that places a Dutch project', async t => 
   assert.match(root.textContent ?? '', /Datum grid nl_nsgi_rdtrans2018\.tif[^·]*NSGI/);
 });
 
+test('Dutch terrain says beside the layer where its ground was not measured, and gives way when its service is down', async t => {
+  const loaders = configureCrsLoaders({ gridFile: async () => datumGrid(WESTERTOREN) });
+  t.after(() => { configureCrsLoaders(loaders); });
+  const [east, north] = WESTERTOREN.projected;
+  const { root, loader } = await openReady(await projectAt({ crs: WESTERTOREN.crs, east, north, height: 2, verticalDatum: 'NAP' }));
+  assert.equal(credited(root, 'terrain')[0], 'Actueel Hoogtebestand Nederland (AHN4) via PDOK', 'the source is named before loading');
+  assert.equal(says(root, 'siteContext.worldwide.groundInterpolated'), false, 'nothing is loaded yet');
+
+  loader.issues = [{ code: 'ahn-ground-interpolated', severity: 'warning', message: '51 % of the ground was not measured' }];
+  await loadAll(root);
+  assert.equal(loader.calls[0].provider, 'pdok-ahn');
+  assert.ok(says(root, 'siteContext.worldwide.groundInterpolated'), 'interpolated ground is named');
+  assert.equal(says(root, 'siteContext.worldwide.groundMissing'), false, 'no ground is missing');
+  assert.equal(issuesListed(root)[0][0], '51 % of the ground was not measured', 'the share is listed');
+
+  loader.issues = [];
+  await choose(root, 200);
+  loader.fail('terrain', 'report', 'The Dutch terrain (AHN) was not loaded: PDOK answered with HTTP 503.');
+  await loadAll(root);
+  assert.deepEqual(loader.calls.filter(call => call.kind === 'terrain').map(call => call.provider), ['pdok-ahn', 'pdok-ahn', 'copernicus-pilot']);
+  assert.ok(says(root, 'siteContext.worldwide.standsIn'), 'the panel says that another source stands in');
+  assert.deepEqual(issuesListed(root)[0], ['The Dutch terrain (AHN) was not loaded: PDOK answered with HTTP 503.']);
+  assert.equal(says(root, 'siteContext.worldwide.groundInterpolated'), false, 'the remark goes with its layer');
+});
+
 test('a long list of issues is cut after ten, says how many are left, and shows them when asked', async () => {
   const { root } = await openReady(await projectAt(TOKYO));
   await loadAll(root);

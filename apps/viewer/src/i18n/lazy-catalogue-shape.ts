@@ -11,6 +11,7 @@ import { featureRefusalMessageParameters } from './feature-refusals-catalogue-sh
 import { storageRefusalMessageParameters } from './storage-refusals-catalogue-shape';
 import { reasonMessageParameters } from './reason-catalogues-shape';
 import { registryCatalogueShape } from './registry-catalogue-shape';
+import { siteRoadsShape } from './site-roads-catalogue-shape';
 import { structuralDeriveShape, type StructuralDeriveKey } from './structural-derive-catalogue-shape';
 import type { flowReviewEn } from './catalogues/flow-review.en';
 type ReviewKey = keyof typeof flowReviewEn extends `flowReview.${infer Key}` ? Key : never;
@@ -356,9 +357,8 @@ export function lazyMessageParameters(key: string): readonly string[] | null {
   if (Object.hasOwn(retainedCatalogueShape, key)) {
     return retainedCatalogueShape[key as keyof typeof retainedCatalogueShape];
   }
-  if (Object.hasOwn(registryCatalogueShape, key)) {
-    return registryCatalogueShape[key as keyof typeof registryCatalogueShape];
-  }
+  if (Object.hasOwn(registryCatalogueShape, key)) return registryCatalogueShape[key as keyof typeof registryCatalogueShape];
+  if (Object.hasOwn(siteRoadsShape, key)) return siteRoadsShape[key as keyof typeof siteRoadsShape];
   if (key.startsWith('paramDefinition.')) {
     return paramDefinitionMessageParameters(key.slice('paramDefinition.'.length));
   }

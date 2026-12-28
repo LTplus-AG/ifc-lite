@@ -79,6 +79,7 @@ export class OverlayThemeApplier {
   ): void {
     this.theme = theme;
     section2DOverlayRenderer?.setOverlayLineColor(theme.overlayLine);
+    section2DOverlayRenderer?.setRoadsColors(theme.roads ?? null);
     sectionPlaneRenderer?.setPlaneColor(theme.sectionPlane);
     if (this.clashLinesFollowTheme) section2DOverlayRenderer?.setClashBoxLineColor(theme.clashOverlap);
     if (this.themedClashSolid) clashSolidPipeline?.upload(this.clashSolid(this.themedClashSolid));
@@ -87,6 +88,7 @@ export class OverlayThemeApplier {
   /** Re-apply the current theme to freshly (re)created renderers, e.g. from `init()`. */
   reapply(sectionPlaneRenderer: SectionPlaneRenderer | null, section2DOverlayRenderer: Section2DOverlayRenderer | null): void {
     section2DOverlayRenderer?.setOverlayLineColor(this.theme.overlayLine);
+    section2DOverlayRenderer?.setRoadsColors(this.theme.roads ?? null);
     sectionPlaneRenderer?.setPlaneColor(this.theme.sectionPlane);
     if (this.clashLinesFollowTheme) section2DOverlayRenderer?.setClashBoxLineColor(this.theme.clashOverlap);
   }

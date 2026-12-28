@@ -11,25 +11,30 @@
  * It reads the model records, not the fetch, so a site-context GLB dropped on
  * the viewer is attributed exactly like a fetched one, and the imagery's own
  * line appears once it is draped, and the overland flow map's (© FOEN) while
- * that is draped.
+ * that is draped. The roads on the terrain are credited while they are drawn.
  */
 
 import { Fragment, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { visibleSiteContextModels } from '@/store/slices/siteContextSlice';
+import type { SiteTerrainRoads } from '@/store/slices/siteRoadsSlice';
 import { HudItem } from '@/components/viewport-ui/hud/HudItem';
 
 /** The distinct attribution texts of the visible context models, in first-seen order. */
 export function siteContextAttributionTexts(
   records: Parameters<typeof visibleSiteContextModels>[0],
   models: Parameters<typeof visibleSiteContextModels>[1],
+  roads: SiteTerrainRoads | null = null,
 ): string[] {
   const texts: string[] = [];
   for (const [, info] of visibleSiteContextModels(records, models)) {
     for (const entry of info.attribution) if (!texts.includes(entry.text)) texts.push(entry.text);
     if (info.imagery && !texts.includes(info.imagery.attribution.text)) texts.push(info.imagery.attribution.text);
     if (info.hazard && !texts.includes(info.hazard.attribution.text)) texts.push(info.hazard.attribution.text);
+  }
+  if (roads?.drawn && models.get(roads.terrainId)?.visible !== false) {
+    for (const { text } of roads.attribution) if (!texts.includes(text)) texts.push(text);
   }
   return texts;
 }
@@ -71,7 +76,8 @@ export function SiteContextAttribution() {
   const { t } = useTranslation();
   const records = useViewerStore((s) => s.siteContextModels);
   const models = useViewerStore((s) => s.models);
-  const texts = useMemo(() => siteContextAttributionTexts(records, models), [records, models]);
+  const roads = useViewerStore((s) => (s.siteRoadsVisible ? s.siteTerrainRoads : null));
+  const texts = useMemo(() => siteContextAttributionTexts(records, models, roads), [records, models, roads]);
   if (texts.length === 0) return null;
   // Wraps rather than truncates: attribution is a licence condition, so no source may be cut off
   // behind an ellipsis on a narrow viewport (#10481 review).

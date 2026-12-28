@@ -94,4 +94,11 @@ export const siteLayersRu = {
   'terrainImagery.background.noCrs': 'У ортофотоплана нет системы координат EPSG; добавьте его файл .prj или .aux.xml.',
   'terrainImagery.background.modelsChanged': 'Модели изменились во время загрузки ортофотоплана. Откройте изображение снова.',
   'terrainImagery.background.noCanvas': 'Этот браузер не может подготовить ортофотоплан.',
+  "siteContext.roads.title": "Дороги на рельефе",
+  "siteContext.roads.limit": "Достигнут предел отображения: показаны только дороги в пределах {radius} м от участка.",
+  "siteContext.roads.gaps": "Не показано около {length} м линий дорог: в этих местах в рельефе пропуск или он заканчивается раньше.",
+  "siteContext.roads.offGround": "Мосты и участки в тоннелях, только на 2D-плане: {count}",
+  "siteContext.roads.unstated": "Не показаны, так как источник не указывает, лежит ли дорога на земле: {count}",
+  "siteContext.roads.none": "На рельефе не показано ни одной дороги.",
+  "siteContext.roads.failed": "Не удалось разместить дороги на рельефе.",
 } as const;

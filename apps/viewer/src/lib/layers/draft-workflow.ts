@@ -6,7 +6,7 @@ import { stringifyIfcx } from '@ifc-lite/ifcx';
 import type { Mutation } from '@ifc-lite/mutations';
 import { getBrowserLayerStore, DEFAULT_LOCAL_REF, type BrowserLayerStore } from './browser-store';
 import { publishCollabDraft, publishViewerDraft } from './publish';
-import { pendingCompositionMutations } from './pending';
+import { compositionModelIds, pendingCompositionMutations } from './pending';
 import type { NativeCompositionHost } from '@/services/coordination-loader';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import { whileLayerPublishes } from '@/lib/layers/publish-lock';
@@ -53,12 +53,12 @@ async function publishCaptured({ mode, host, state, mutations, store, trimmedInt
     const name = `${trimmedIntent.slice(0, 40).replace(/[^\w-]+/g, '-') || 'layer'}.ifcx`;
     // Clear the pending edits only once the layer holding them is loaded, as FlowPublishButton does:
     // a recomposition refused before its scene reset (#12217) then leaves them in place.
-    if (await host.addIfcxOverlays([new File([stringifyIfcx(result.file, false)], name, { type: 'application/json' })], RECOMPOSE).catch((refusal: unknown) => { throw asLayerNotLoaded(refusal); }) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it.');
+    if (await host.addIfcxOverlays([new File([stringifyIfcx(result.file, false)], name, { type: 'application/json' })], RECOMPOSE).catch((refusal: unknown) => { throw asLayerNotLoaded(refusal); }) !== 'loaded') throw new Error('The layer is in the native local store, but re-composition did not load it. Undo in this session does not remove edits from the stored layer.');
     clearPublishedEdits(useViewerStore.getState());
     return { state: 'completed' as const, mode, result, durability: 'native-best-effort' as const };
   }
   if (!state.collabSession || !state.collabDraftBaseline) throw new Error('A live native collaboration baseline is required.');
-  const result = await publishCollabDraft({ store, doc: state.collabSession.doc, baseline: state.collabDraftBaseline, stackFiles: state.layerStack.map(entry => entry.file), intent: trimmedIntent, authorPrincipal: principal, hybrid: state.collabPeers.length > 0 || state.collabPeersSinceBaseline, refName: DEFAULT_LOCAL_REF });
+  const result = await publishCollabDraft({ store, doc: state.collabSession.doc, baseline: state.collabDraftBaseline, stackFiles: state.layerStack.map(entry => entry.file), intent: trimmedIntent, authorPrincipal: principal, hybrid: state.collabPeers.length > 0 || state.collabPeersSinceBaseline, refName: DEFAULT_LOCAL_REF, modelIds: compositionModelIds(state) });
   // The layer holds the captured session's edits; a session swapped in during the await keeps its own baseline and edits.
   if (useViewerStore.getState().collabSession !== state.collabSession) throw new Error('The collaboration session changed during publication; the layer is in the native local store but was not loaded.');
   // The baseline moves before the load, as it always did: the layer on the local ref now holds these
@@ -74,7 +74,7 @@ async function publishCaptured({ mode, host, state, mutations, store, trimmedInt
   const load = await host.addIfcxOverlays([new File([stringifyIfcx(result.file, false)], name, { type: 'application/json' })], { ...RECOMPOSE, onPrimaryReset: () => { sceneReplaced = true; } }).catch((refusal: unknown) => { putDraftBack(); throw asLayerNotLoaded(refusal); });
   if (load !== 'loaded') {
     putDraftBack();
-    throw new Error('The layer is in the native local store, but re-composition did not load it.');
+    throw new Error('The layer is in the native local store, but re-composition did not load it. Undo in this session does not remove edits from the stored layer.');
   }
   // The pending edits clear only once the layer holding them loaded: a recomposition refused at
   // loadFile's commit (#12217) leaves them in place. A session swapped in keeps its own, as above.

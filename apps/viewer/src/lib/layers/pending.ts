@@ -21,18 +21,22 @@
  */
 
 import type { Mutation } from '@ifc-lite/mutations';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type ViewerState } from '@/store';
 
 export function pendingCompositionMutations(): Mutation[] {
   const state = useViewerStore.getState();
-  const composition = state.models.get(state.layerStackModelId ?? '')?.ifcDataStore ?? state.ifcDataStore;
   const out: Mutation[] = [];
-  for (const [modelId, model] of state.models) {
-    if (model.ifcDataStore !== composition) continue;
+  for (const modelId of compositionModelIds(state)) {
     for (const mutation of state.undoStacks.get(modelId) ?? []) {
       if (mutation.attributeName?.startsWith('georef.')) continue;
       out.push(mutation);
     }
   }
   return out;
+}
+
+/** The open models that are the composition, by its data store. */
+export function compositionModelIds(state: Pick<ViewerState, 'models' | 'ifcDataStore' | 'layerStackModelId'>): string[] {
+  const composition = state.models.get(state.layerStackModelId ?? '')?.ifcDataStore ?? state.ifcDataStore;
+  return [...state.models].filter(([, model]) => model.ifcDataStore === composition).map(([modelId]) => modelId);
 }

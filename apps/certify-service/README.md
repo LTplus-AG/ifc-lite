@@ -38,6 +38,36 @@ RATTLE_BIN_DIR=/path/to/release CERTIFY_SIGNING_KEY_PEM="$(cat key.pem)" pnpm --
 | `CERTIFY_TMPDIR` | system default | For the comparison, which needs a file. Use a tmpfs |
 | `SCOREBOARD_PATH`, `HOST`, `PORT` | site data, `0.0.0.0`, 3006 | |
 
+## Publish the images
+
+The workflow [rattle-containers.yml](../../.github/workflows/rattle-containers.yml) builds and tests both images, and can push them to GHCR:
+
+- `ghcr.io/ltplus-ag/ifc-lite-rattle`, the verified programs
+- `ghcr.io/ltplus-ag/ifc-lite-certify-service`, this service with the same programs
+
+To start it by hand, open Actions > Rattle containers > Run workflow, or:
+
+```bash
+gh workflow run rattle-containers.yml \
+  -f rattle_release_url=https://example.com/rattle-ifc-linux-x86_64.tar.gz \
+  -f rattle_tarball_sha256=<64 hex digits> \
+  -f image_tag=1.0.0 \
+  -f publish=true
+```
+
+Without `publish=true` it is a dry run: both images are built and tested, and nothing is pushed. A manual run can publish only from `main` or a `rattle-v*` tag, and never moves `latest`. The URL must be public.
+
+To publish a release, including `latest`:
+
+1. For a new rattle-ifc release, change `PINNED_RELEASE` in [config.ts](src/config.ts) and [the tarball checksum](../../docker/rattle/rattle-ifc-linux-x86_64.tar.gz.sha256), and merge that. The workflow stops when the tarball or its `SHA256SUMS` does not match.
+2. Create a draft GitHub release for the new tag `rattle-v1.0.0`, attach `rattle-ifc-linux-x86_64.tar.gz`, clear "Set as the latest release", and publish it. Publishing creates the tag and starts the workflow with the file in place. A prerelease tag such as `rattle-v1.0.0-rc.1` does not move `latest`.
+
+A new GHCR package is private until an administrator makes it public in the package settings. Published images have a provenance attestation:
+
+```bash
+gh attestation verify oci://ghcr.io/ltplus-ag/ifc-lite-certify-service:1.0.0 --repo LTplus-AG/ifc-lite
+```
+
 ## Change the key
 
 1. Add the old public key to the retired keys with `notAfter`, and start the service with the new key. Old receipts stay valid.

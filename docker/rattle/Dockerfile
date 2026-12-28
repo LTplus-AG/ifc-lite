@@ -12,6 +12,9 @@
 #     -t ghcr.io/ltplus-ag/ifc-lite-rattle:latest \
 #     /path/to/rattle-release-dist
 #
+# Publish: .github/workflows/rattle-containers.yml builds, tests and pushes this
+# image. See "Publish the images" in apps/certify-service/README.md.
+#
 # Run (Linux, macOS Intel/Apple Silicon, Windows Docker Desktop / WSL2):
 #   ifc-lite validate model.ifc --verified \
 #     --rattle-docker ghcr.io/ltplus-ag/ifc-lite-rattle:latest
@@ -56,4 +59,5 @@ LABEL org.opencontainers.image.title="ifc-lite-rattle" \
 COPY --from=verify /stage/ifc-* /usr/local/bin/
 COPY --from=verify /stage/*.wherebin /stage/*.where.json /stage/*.typebin /stage/SHA256SUMS /usr/local/share/rattle/
 
-ENTRYPOINT ["/usr/local/bin/ifc-certify"]
+# Not an ENTRYPOINT: `--rattle-docker` names the program to run as the command.
+CMD ["/usr/local/bin/ifc-certify"]

@@ -77,7 +77,7 @@ export function buildExportNamespace(): NamespaceSchema {
             },
           );
         },
-        returns: 'value',
+        returns: 'stringOrUint8Array',
       },
       {
         name: 'download',

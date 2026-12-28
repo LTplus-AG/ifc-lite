@@ -19,8 +19,9 @@ use super::jsval::JsVal;
 use super::pass::Pass;
 use super::source::Source;
 use super::type_owned_quantities_base::{strict_ref_list, BaseUnitInfo, MAX_TYPE_QUANTITY_REFS};
-use super::type_owned_quantities_units::{edit_changes_unit, same_quantities, TypeQuantityEdit};
+use super::type_owned_quantities_units::{deleted_unit, edit_changes_unit, same_quantities, TypeQuantityEdit};
 use super::type_quantity_projection::{project, sets_unchanged, type_set_line, Projection};
+use super::units::live_record;
 use super::values::Unwritable;
 
 /// Per-type-owner quantity-set replacement map and newly added set IDs
@@ -278,9 +279,13 @@ pub(crate) fn collect_type_quantity_sets(
     Ok(plans)
 }
 
-/// Retain every member atom of a copied type-owned set (`step-property-set-collection.ts`).
+/// Retain every member atom of a copied type-owned set (`step-property-set-collection.ts`),
+/// except one whose unit record is deleted: the copy has it without that unit.
 pub(crate) fn retain_type_quantity_members(pass: &mut Pass<'_, '_>, plans: &[TypeQuantityPlan]) {
     for id in plans.iter().filter_map(|p| p.source.as_ref()).flat_map(|s| s.members.iter().copied()) {
-        pass.skip.remove(&id);
+        let stale = live_record(pass, id).is_some_and(|(_, attrs)| deleted_unit(pass, &attrs).is_some());
+        if !stale {
+            pass.skip.remove(&id);
+        }
     }
 }

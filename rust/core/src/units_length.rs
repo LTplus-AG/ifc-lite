@@ -15,9 +15,10 @@ use crate::error::{Error, Result};
 pub struct LengthUnit {
     /// Metres per file unit as the data model reads it, and as main did: an
     /// overflowing declared factor reads as infinity, any other unusable one
-    /// as metres. Data readers and exporters keep this value.
+    /// as metres. An unreadable project has no usable data scale.
     pub scale: f64,
-    /// The `IFCMEASUREWITHUNIT` holding a declared conversion factor that is
+    /// The project whose unit declaration could not be read, or the
+    /// `IFCMEASUREWITHUNIT` holding a declared conversion factor that is
     /// not a positive finite number, the unit's own or one it is defined
     /// through. Geometry must refuse to mesh against it (fail closed and
     /// count it): no metre scale is right for it.
@@ -25,6 +26,15 @@ pub struct LengthUnit {
 }
 
 impl LengthUnit {
+    /// After any partial-index retry, the project owns a read failure. The
+    /// finite placeholder is for geometry setup only, never a measured length.
+    pub fn resolve_or_refuse(decoder: &mut EntityDecoder, project_id: u32) -> Self {
+        resolve_length_unit(decoder, project_id).unwrap_or(Self {
+            scale: 1.0,
+            unusable_factor: Some(project_id),
+        })
+    }
+
     /// The scale geometry may mesh with, or the refusal of the factor.
     pub fn for_geometry(self) -> Result<f64> {
         match self.unusable_factor {
@@ -37,7 +47,7 @@ impl LengthUnit {
 /// [`extract_length_unit_scale`] with its unusable-factor refusal turned into
 /// a [`LengthUnit`], so a data reader keeps main's value and a geometry reader
 /// refuses. Any other error (an undecodable project or assignment) is returned
-/// as before; callers keep their existing defaults for it.
+/// to allow a partial-index caller to retry before refusing the project.
 pub fn resolve_length_unit(decoder: &mut EntityDecoder, project_id: u32) -> Result<LengthUnit> {
     match extract_length_unit_scale(decoder, project_id) {
         Ok(scale) => Ok(LengthUnit { scale, unusable_factor: None }),

@@ -224,7 +224,8 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinal
       const federatedModel: FederatedModel = {
         id: modelId,
         name: target.name ?? fileName,
-        sourceFingerprint: live.modelSourceIdentity, sourceContentHash,
+        // A composition's source and identity are its whole stack, not the base file (`modelInitialize.ts`).
+        ...(options?.ifcxOverlays ? {} : { sourceFingerprint: live.modelSourceIdentity, sourceContentHash }),
         ifcDataStore: dataStore,
         landXmlDocument: patch?.landXmlDocument,
         sourceSchema: patch?.sourceSchema,
@@ -234,7 +235,7 @@ export function createModelFinalizer(ctx: ModelFinalizerContext): RefusableFinal
         schemaVersion,
         loadedAt: target.loadedAt ?? Date.now(),
         fileSize: live.loadedBufferByteLength,
-        ...(processedModel ? { processedModel } : { sourceFile: ctx.file }),
+        ...(processedModel ? { processedModel } : options?.ifcxOverlays ? {} : { sourceFile: ctx.file }),
         sourceHandle: options?.sourceHandle,
         idOffset,
         maxExpressId,

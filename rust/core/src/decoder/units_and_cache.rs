@@ -83,15 +83,15 @@ impl EntityDecoder<'_> {
         // (geometry) one counts an unusable declared factor and returns 1.0
         // only as a tolerance basis: every geometry path that meshes refuses
         // the unit itself (`LengthUnit::for_geometry`).
-        let scale = match project_id.map(|pid| crate::units::resolve_length_unit(self, pid)) {
-            Some(Ok(unit)) => match unit.unusable_factor {
+        let scale = match project_id.map(|pid| crate::units::LengthUnit::resolve_or_refuse(self, pid)) {
+            Some(unit) => match unit.unusable_factor {
                 Some(factor) if self.strict_reals => {
                     let _counted = self.refuse_record(factor);
                     1.0
                 }
                 _ => unit.scale,
             },
-            _ => 1.0,
+            None => 1.0,
         };
         self.length_unit_scale_cache = Some(scale);
         self.length_unit_scale_strict = self.strict_reals;

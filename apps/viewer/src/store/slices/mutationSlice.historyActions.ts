@@ -13,7 +13,7 @@ import { historyEndedByPeer } from './mutation-peer-conflicts.js';
 import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 import { clearViewAndTypeOverrides } from './mutation-history-apply.js';
 import { replayHistory } from './mutation-history-replay.js';
-import { dropFromChangeSets, newChangeSet, parseChangeSetFile } from './mutation-history-record.js';
+import { dropFromChangeSets, newChangeSet, parseChangeSetFile, writeChangeSetFile } from './mutation-history-record.js';
 import type { MutationSlice } from './mutationSlice.types.js';
 import type { MutationApi, MutationGet, MutationSet } from './mutationSlice.editor.js';
 import { getModelForRef } from '@/sdk/adapters/model-compat';
@@ -86,13 +86,7 @@ export const createHistoryActions = (set: MutationSet, get: MutationGet, api: Mu
 
   exportChangeSet: (id) => {
     const changeSet = get().changeSets.get(id);
-    if (!changeSet) return null;
-
-    return JSON.stringify({
-      version: 1,
-      changeSet,
-      exportedAt: Date.now(),
-    }, null, 2);
+    return changeSet ? writeChangeSetFile(changeSet) : null;
   },
 
   importChangeSet: (json) => {

@@ -286,6 +286,10 @@ export const pack29Ru = {
   "loadReportPanel.title": "Отчёт о загрузке",
   "loadReportPanel.exportJsonTitle": "Экспортировать JSON",
   "loadReportPanel.noModelsLoaded": "Модели не загружены.",
+  "loadReportPanel.unreadableLength": "Не удалось прочитать единицу длины в файле «{name}». 3D-геометрия не отображается. Свойства и иерархия доступны.",
+  "loadReportPanel.invalidLengthFactor": "В файле «{name}» неверный коэффициент пересчёта длины. 3D-геометрия не отображается. Свойства и иерархия доступны.",
+  "loadReportPanel.refusedLength": "В файле «{name}» не удалось прочитать единицу длины или неверен коэффициент пересчёта. 3D-геометрия не отображается. Свойства и иерархия доступны.",
+  "loadReportPanel.unreadableProjectLength": "Не удалось прочитать единицу длины проекта № {id} в файле «{name}». Проверьте размеры перед использованием модели.",
   "loadReportPanel.mixedLengthUnits":
     "Файл «{name}» содержит проекты с разными единицами длины ({units}). 3D-вид показывает всё в одной единице ({drawn}), поэтому размер и положение объектов из проектов с другой единицей могут быть неверными. Чтобы увидеть их правильно, откройте вместо него исходные файлы.",
   "loadReportPanel.mixedAngleUnits":

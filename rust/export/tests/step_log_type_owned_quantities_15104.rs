@@ -626,3 +626,65 @@ fn whole_type_set_keeps_the_row_unit_through_a_value_update() {
     assert!(out_bad.contains("=IFCQUANTITYLENGTH('Length',$,$,10.,$);"), "{out_bad}");
     assert!(stats_bad.warnings.iter().any(|w| w.contains(r#"The unit "furlongs" could not be written"#)), "{:?}", stats_bad.warnings);
 }
+
+#[test]
+fn a_copied_type_set_never_names_a_deleted_unit() {
+    // `Length` is edited and `Width` is not. Both are stated in #40, which the log deletes.
+    let source = ifc4(
+        "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'Type A',$,$,(#20),$,$,$,.STANDARD.);\n\
+#21=IFCQUANTITYLENGTH('Length','edited',#40,4.,'L');\n\
+#22=IFCQUANTITYLENGTH('Width','keep',#40,2.,'W');\n\
+#23=IFCQUANTITYAREA('Area',$,$,12.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21,#22,#23));\n\
+#40=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n",
+    );
+    let log = r#"{"mutations":[
+        {"type":"DELETE_ENTITY","entityId":40},
+        {"type":"UPDATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Length","newValue":9,"quantityType":0}
+    ]}"#;
+    let (out, stats) = export(&source, log, &StepOptions::default());
+    assert!(!out.contains("#40"), "no written record may name the deleted unit:\n{out}");
+    assert!(out.contains("=IFCQUANTITYLENGTH('Length','edited',$,9.,'L');"), "{out}");
+    assert!(out.contains("=IFCQUANTITYLENGTH('Width','keep',$,2.,'W');"), "{out}");
+    assert!(out.contains("#23=IFCQUANTITYAREA('Area',$,$,12.,$);"), "{out}");
+    assert_eq!(out.matches("=IFCQUANTITYLENGTH(").count(), 2, "{out}");
+    assert!(
+        stats.warnings.iter().any(|w| w.contains("A unit without a readable name could not be written for 2 values")),
+        "{:?}",
+        stats.warnings
+    );
+}
+
+#[test]
+fn a_related_set_attached_twice_does_not_block_an_owned_edit() {
+    let source = |guid: &str, second: &str| {
+        ifc4(&format!(
+            "#10=IFCWALLTYPE('0WallTypeGlobalId00010',$,'Type A',$,$,(#20),$,$,$,.STANDARD.);\n\
+#21=IFCQUANTITYLENGTH('Length',$,$,4.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n\
+#31=IFCQUANTITYAREA('Area',$,$,12.,$);\n\
+#30=IFCELEMENTQUANTITY('0QsetGlobalId000000030',$,'Q1',$,$,(#31));\n\
+#41=IFCQUANTITYVOLUME('Volume',$,$,3.,$);\n\
+#40=IFCELEMENTQUANTITY('{guid}',$,'Q1',$,$,(#41));\n\
+#50=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000050',$,$,$,(#10),#30);\n\
+#51=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000051',$,$,$,(#10),{second});\n"
+        ))
+    };
+    let edit = r#"{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Length","newValue":9,"quantityType":0}"#;
+    let plain = format!(r#"{{"mutations":[{edit}]}}"#);
+    let twice = source("0QsetGlobalId000000040", "#30");
+    let (out, _) = export(&twice, &plain, &StepOptions::default());
+    assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,$,9.,$);"), "{out}");
+    assert!(out.contains("#30=IFCELEMENTQUANTITY('0QsetGlobalId000000030',$,'Q1',$,$,(#31));"), "{out}");
+    assert!(out.contains("#50=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000050',$,$,$,(#10),#30);"), "{out}");
+    assert!(out.contains("#51=IFCRELDEFINESBYPROPERTIES('0RelGlobalId0000000051',$,$,$,(#10),#30);"), "{out}");
+
+    // Still refused: an edit of the second relation, and two sets that share a GlobalId.
+    let rename = r#"{"type":"UPDATE_ATTRIBUTE","entityId":51,"attributeName":"Name","newValue":"Renamed"}"#;
+    let edited_relation = format!(r#"{{"mutations":[{rename},{edit}]}}"#);
+    for (src, log) in [(&twice, &edited_relation), (&source("0QsetGlobalId000000030", "#40"), &plain)] {
+        let log = MutationLog::from_json(log).unwrap();
+        let err = export_step_with_log(src.as_bytes(), &StepOptions::default(), &log).unwrap_err();
+        assert!(err.to_string().contains("Relationship-attached Type quantity edits are unsupported"), "{err}");
+    }
+}

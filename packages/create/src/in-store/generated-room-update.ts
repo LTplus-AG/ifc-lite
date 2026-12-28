@@ -22,12 +22,14 @@ export function generatedRoomTest(store: IfcDataStore, editor: StoreEditor): (id
   return id => read(id)?.attributes[4] === GENERATED_SPACE_OBJECTTYPE;
 }
 
-export function prepareGeneratedRoomUpdate(store: IfcDataStore, editor: StoreEditor, storeyIds: readonly number[], notices: string[] = []): () => number[] {
-  if (!storeyIds.length) return () => [];
+export function prepareGeneratedRoomUpdate(store: IfcDataStore, editor: StoreEditor, storeys: readonly number[] | (() => readonly number[]), notices: string[] = []): () => number[] {
+  if (typeof storeys !== 'function' && !storeys.length) return () => [];
   const report = (message: string) => { notices.push(message); console.warn(`[auto-spaces] ${message}`); };
   const view = editor.getMutationView(), isGenerated = generatedRoomTest(store, editor);
   const hasGenerated = [...iterateEffectiveEntities(store, view, ['IFCSPACE'])].some(({ expressId }) => isGenerated(expressId));
   if (!hasGenerated) return () => [];
+  const storeyIds = typeof storeys === 'function' ? storeys() : storeys;
+  if (!storeyIds.length) return () => [];
   const spaces = existingSpaceFootprintEntriesByStorey(store, view);
   const detectUncached = (storeyId: number, snapTolerance: number, minArea: number) => {
     const extraction = extractWallSegmentsForStorey(store, storeyId, view);

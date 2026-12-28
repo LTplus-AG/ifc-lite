@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Match explicit quantity unit edits against the current file (#15104).
+use ifc_lite_core::slot;
+
 use super::base::{qty, Quantity};
+use super::jsval::JsVal;
 use super::overlay::QuantMut;
+use super::pass::Pass;
 use super::quantity_unit_replay::{fixed_size, same_unit_size};
 use super::type_owned_quantities_base::BaseUnitInfo;
 use super::values::Unwritable;
@@ -40,6 +44,17 @@ pub(super) fn edited_quantity_unit<'a>(
     } else {
         UnitDecision::Dropped
     }
+}
+
+/// The record a simple quantity names as its `Unit`, when the log deleted it.
+/// A copy must not name it, as in `members_of` (`quantity_sources.rs`).
+pub(super) fn deleted_unit(pass: &Pass<'_, '_>, attrs: &[JsVal]) -> Option<u32> {
+    attrs
+        .get(slot::IfcPhysicalSimpleQuantity::UNIT.index())
+        .and_then(JsVal::as_num)
+        .filter(|n| n.is_finite() && n.fract() == 0.0 && (1.0..=u32::MAX as f64).contains(n))
+        .map(|n| n as u32)
+        .filter(|&id| pass.is_deleted(id))
 }
 
 /// A quantity of a native type definition as the projection reads it. Its unit

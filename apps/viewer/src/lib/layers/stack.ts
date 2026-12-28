@@ -6,14 +6,37 @@
  * Layer-stack helpers for the Layers panel (#1717 V1): provenance summary
  * extraction from parsed IFCX layers, and the per-layer contribution diff.
  * All layer data here is PATH-keyed; translate to expressIds only at the
- * selection boundary (`layerStackPathToId`).
+ * selection boundary (`layerEntityId`).
  */
 
 import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import type { StackDiff } from '@ifc-lite/merge';
 import type { LayerStackEntry } from '@/store/slices/layerStackSlice';
+import { toGlobalIdFromModels } from '@/store/globalId';
+import type { ViewerState } from '@/store';
 import { yieldForPaint } from '@ifc-lite/data';
+
+type StackIdentity = Pick<ViewerState, 'models' | 'layerStackModelId' | 'layerStackPathToId'>;
+
+const viewerWideId = ({ models, layerStackModelId }: StackIdentity, id: number): number => (
+  layerStackModelId === null ? id : toGlobalIdFromModels(models, layerStackModelId, id)
+);
+
+/**
+ * The viewer-wide id of the composed entity at `path`, for selection and ghosting. `layerStackPathToId` holds the
+ * composition's own ids, which differ from it once the stack was loaded beside other models (#14633).
+ */
+export function layerEntityId(state: StackIdentity, path: string): number | undefined {
+  const id = state.layerStackPathToId?.get(path);
+  return id === undefined ? undefined : viewerWideId(state, id);
+}
+
+/** The path of the composed entity with the viewer-wide `entityId`: {@link layerEntityId} read backwards. */
+export function layerEntityPath(state: StackIdentity, entityId: number): string | null {
+  for (const [path, id] of state.layerStackPathToId ?? []) if (viewerWideId(state, id) === entityId) return path;
+  return null;
+}
 
 /** Federation-parser layer shape we consume (subset of `IfcxLayer`). */
 export interface FederationLayerLike {

@@ -334,7 +334,7 @@ pub(super) fn related_type_qsets(
             || src_guid.is_empty()
             || src_name != name
             || own_base.iter().any(|s| s.guid == src_guid)
-            || related.iter().any(|s: &OwnedQSet| s.guid == src_guid)
+            || related.iter().any(|s: &OwnedQSet| s.id != set_id && s.guid == src_guid)
             || pass.overlay.has_record_edits(rel_id)
             || pass.is_deleted(rel_id)
             || pass.overlay.has_record_edits(set_id)
@@ -342,6 +342,10 @@ pub(super) fn related_type_qsets(
             || (has_unit && has_native_unit_edits(pass))
         {
             return Err(Unwritable(RELATED_REFUSAL.into()));
+        }
+        // Another relation attaches the same set: one set, checked for each relation.
+        if related.iter().any(|s| s.id == set_id) {
+            continue;
         }
         related.push(OwnedQSet {
             id: set_id,

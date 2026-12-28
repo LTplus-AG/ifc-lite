@@ -17,7 +17,7 @@ use super::ledger::Kind;
 use super::lines::{read_slots, replace_argument};
 use super::pass::Pass;
 use super::type_owned_quantities::{TypeQuantityPlan, TypeQuantitySource};
-use super::type_owned_quantities_units::{edit_changes_unit, edited_quantity_unit, UnitDecision};
+use super::type_owned_quantities_units::{deleted_unit, edit_changes_unit, edited_quantity_unit, UnitDecision};
 use super::type_quantity_projection::type_set_line;
 use super::unit_writer::UnitWriter;
 use super::values::Unwritable;
@@ -43,6 +43,12 @@ fn generate_atom(
     let formula = if has_formula_slot(pass.schema, target_type) { ",$" } else { "" };
     let val = quantity_token(pass, host, id, set_name, q)?;
     Ok((id, format!("#{id}={target_type}({},$,{unit},{val}{formula});", quoted(&q.name))))
+}
+
+/// `line` as record `id` of class `ty`, without a `Unit`.
+fn without_unit(line: &str, id: u32, ty: &str) -> Option<String> {
+    let (_, slots) = read_slots(&replace_argument(line, 2, "$")?)?;
+    Some(format!("#{id}={ty}({});", slots.join(",")))
 }
 
 /// `generateTypeQuantityCopy`: copy edited atoms only; untouched units,
@@ -85,6 +91,7 @@ fn generate_copy(
         let edit = quantity.and_then(|q| source.edits.get(&q.name));
         let native_unit = attrs.get(ifc_lite_core::slot::IfcPhysicalSimpleQuantity::UNIT.index());
         let has_native_unit = !matches!(native_unit, None | Some(JsVal::Null));
+        let deleted = if simple { deleted_unit(pass, &attrs) } else { None };
         let changed = first
             && quantity.is_some_and(|q| {
                 let same_kind = base.is_some_and(|b| q.ty == b.ty);
@@ -92,12 +99,16 @@ fn generate_copy(
                     || edit.is_some_and(|e| edit_changes_unit(e, source.base_units.get(&q.name), same_kind))
                     || (simple && edit.is_some_and(|e| e.unit_removed) && has_native_unit)
             });
-        if !changed {
-            member_ids.push(id);
-            continue;
-        }
-        let Some(q) = quantity else {
-            member_ids.push(id);
+        let slot_err = || Unwritable("Type quantity copy cannot preserve its native STEP slots".into());
+        let Some(q) = quantity.filter(|_| changed) else {
+            if deleted.is_none() {
+                member_ids.push(id);
+                continue;
+            }
+            units.report_dropped_unit(pass, host, format!("{}.{}", qset.name, name.unwrap_or_default()), &ty, deleted);
+            let new_id = pass.allocate()?;
+            lines.push((new_id, without_unit(&line, new_id, &ty).ok_or_else(slot_err)?));
+            member_ids.push(new_id);
             continue;
         };
         if !simple {
@@ -105,14 +116,13 @@ fn generate_copy(
         }
         let target_type = quantity_entity(q.ty);
         let same_kind = ty == target_type;
-        let slot_err = || Unwritable("Type quantity copy cannot preserve its native STEP slots".into());
         let mut copy = line;
         let symbol = source.base_units.get(&q.name).and_then(|u| u.symbol.as_deref());
         let subject = format!("{}.{}", qset.name, q.name);
         match edited_quantity_unit(edit, same_kind, symbol) {
-            UnitDecision::Kept => {}
+            UnitDecision::Kept if deleted.is_none() => {}
             UnitDecision::Removed => copy = replace_argument(&copy, 2, "$").ok_or_else(slot_err)?,
-            UnitDecision::Dropped => {
+            UnitDecision::Dropped | UnitDecision::Kept => {
                 if has_native_unit {
                     let native_id = native_unit
                         .and_then(JsVal::as_num)

@@ -45,6 +45,7 @@ mod gltf;
 mod hbjson;
 mod ident;
 mod ifc5;
+mod ifc5_properties;
 mod json;
 mod jsonld;
 mod kmz;
@@ -66,6 +67,7 @@ mod openings;
 #[cfg(feature = "parquet-bos")]
 mod parquet_bos;
 mod rooms;
+mod relation_set_split;
 mod relation_settlement;
 pub mod rooted_type;
 mod scene_input;

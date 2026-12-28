@@ -11,6 +11,7 @@ import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportResult
 
 import { omittedPlacementsWarning, stayedFollowersWarning } from '@/lib/collab/placement-into-file.js';
 import { omittedQuantitiesWarning } from '@/lib/collab/room-export-quantities.js';
+import { omittedPropertiesWarning } from '@/lib/collab/room-step-export.js';
 import { statsAfterSectionCut } from './section-warnings.js';
 import { stepExportSource } from './step-records.js';
 
@@ -69,6 +70,7 @@ export async function exportModelStep(input: {
     ...stats.warnings,
     ...omittedPlacementsWarning(missing?.omittedPlacements),
     ...stayedFollowersWarning(missing?.stayedFollowers),
+    ...omittedPropertiesWarning(missing?.omittedProperties),
     ...omittedQuantitiesWarning(missing?.omittedQuantities),
     ...(missing?.attributeWarnings ?? []),
   ] };

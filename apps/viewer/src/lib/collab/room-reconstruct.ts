@@ -36,6 +36,7 @@ import { applyRoomSpatialContext, currentSpatialFacts } from './room-spatial-con
 import { applyRoomUnits } from './room-units';
 import { applyRoomQuantityTypes } from './room-quantity-types';
 import { attachRoomStepSource } from './room-step-attach';
+import { hasStepTypeOwnPsetsSeeded } from './step-seed';
 import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
 import { droppedEditsNotice } from './dropped-edits-notice';
@@ -168,6 +169,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
             structuredForPath,
             declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
             sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
+            typeOwnPsetsSeeded: () => hasStepTypeOwnPsetsSeeded(session.doc, slot),
           },
           live,
         });

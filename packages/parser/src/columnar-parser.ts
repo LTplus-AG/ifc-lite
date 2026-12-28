@@ -9,7 +9,8 @@
  * Instead of multiple passes through entities, we extract everything in ONE loop.
  */
 
-import { readPropertySets } from './current-property-sets.js';
+import { isTypeObjectEntity, readPropertySets } from './current-property-sets.js';
+import { extractTypeEntityOwnProperties } from './on-demand-extractors.js';
 import type { GeoreferenceInfo } from './georef-extractor.js';
 import type { EntityRef } from './types.js';
 import type { LengthUnitSource } from './unit-extractor.js';
@@ -147,6 +148,9 @@ export function attachOnDemandReadAccessors(store: IfcDataStore): IfcDataStore {
     const { onDemandPropertyMap, onDemandQuantityMap } = store;
     const getProperties = function getProperties(this: IfcDataStore, expressId: number) {
         if (onDemandPropertyMap && onDemandPropertyMap.size > 0) return extractPropertiesOnDemand(this, expressId) as PropertySet[];
+        if (this.source.length > 0 && this.properties.count === 0 && isTypeObjectEntity(this, expressId)) {
+            return extractTypeEntityOwnProperties(this, expressId) as PropertySet[];
+        }
         return this.properties.getForEntity(expressId);
     };
     const getQuantities = function getQuantities(this: IfcDataStore, expressId: number) {

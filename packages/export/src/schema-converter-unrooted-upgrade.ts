@@ -3,7 +3,8 @@
 import { StructuralDiagnostics } from './schema-converter-structural-diagnostics.js';
 import type { InverseClaims } from './merged-inverse-claims.js';
 import { getSchemaRegistryForVersion } from '@ifc-lite/parser';
-import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { splitStepListBody, splitTopLevelStepArguments } from './step-argument-parser.js';
+import { unwrapReferenceListSlot } from './step-reference-list-slot.js';
 import { frameArgs, stepRecordHead, stepRecordFrame, withFrameArgs, type StepRecordFrame } from './step-record-frame.js';
 import { forEachExpressRef, referencesAnyExpressId } from './step-ref-scan.js';
 import { isRootedEntityType, missingTypeRoute, VERBATIM_UPGRADE } from './schema-untranslatable.js';
@@ -15,13 +16,14 @@ import { getCompleteEntityIndex, getMaxExpressId } from './entity-iteration.js';
 import { SourceRecords, type SourceStore } from './schema-converter-structural-source.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { isStepValue, skipStepTrivia } from './step-slot-grammar.js';
+import { finishStepWork } from './step-work.js';
 import { recordsNamedBy } from './record-warnings.js';
 import { isOmittedQuantityNumber, omittedQuantityWarnings, omitsQuantityNumber } from './quantity-number-omission.js';
 import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
 type OutputRecord = { id: number; type: string; line: string; raw: string; frame: StepRecordFrame | null };
 type Attribute = { optional: boolean; isList: boolean; isSet: boolean; arrayBounds?: readonly [number, number] };
-type Slot = { value: string; optional: boolean; members: string[] | null; minimum: number };
+type Slot = { value: string; optional: boolean; members: string[] | null; minimum: number; leading?: string; trailing?: string };
 type Group = { id: number; remaining: number; minimum: number };
 type Member = { group: Group; lost: boolean };
 
@@ -94,12 +96,16 @@ function listMembers(value: string): string[] | null {
   return null;
 }
 
-function slot(value: string, attribute?: Attribute, narrowAggregates = true): Slot {
+function slot(value: string, attribute?: Attribute, narrowAggregates = true, definitionSet = false): Slot {
+  if (definitionSet) {
+    const list = unwrapReferenceListSlot(value);
+    if (list) return { value, members: splitStepListBody(list.body), optional: false, minimum: 1, leading: list.leading, trailing: list.trailing };
+  }
   const members = narrowAggregates && (attribute?.isList || attribute?.isSet) ? listMembers(value) : null;
   return { value, members, optional: attribute?.optional ?? false, minimum: members ? attribute?.arrayBounds?.[0] ?? 1 : 1 };
 }
 
-function readSlots(rec: OutputRecord, to: RegistrySchema): Slot[] | undefined {
+function readSlots(rec: OutputRecord, to: RegistrySchema, editing = false): Slot[] | undefined {
   const values = rec.frame ? splitTopLevelStepArguments(rec.raw, Number.MAX_SAFE_INTEGER) : null;
   const target = attributes(rec.type, to);
   // Verbatim records and varying actions left unconverted in IFC4 keep their
@@ -107,15 +113,19 @@ function readSlots(rec: OutputRecord, to: RegistrySchema): Slot[] | undefined {
   const retainedLegacy = target === undefined
     && (VERBATIM_UPGRADE.has(rec.type) || (to === 'IFC4' && varyingTarget(rec.type) !== undefined));
   const layout = target ?? (retainedLegacy ? attributes(rec.type, 'IFC2X3') : undefined);
-  if (!values || !layout || values.length !== layout.length) return undefined;
+  if (!values || !layout || values.length > layout.length) return undefined;
+  // A short source record can still clear an optional OwnerHistory (#15065).
+  // Keep the supplied positions only when the entire absent suffix is optional.
+  if (values.length < layout.length && (!editing || layout.slice(values.length).some(attr => !attr.optional))) return undefined;
   // Sectioned-spine sections and positions correspond by index. Withhold on any loss.
   const narrow = target !== undefined && rec.type !== 'IFCSECTIONEDSPINE';
-  return values.map((value, index) => slot(value, layout[index], narrow));
+  return values.map((value, index) => slot(value, layout[index], narrow, editing && rec.type === 'IFCRELDEFINESBYPROPERTIES' && index === 5));
 }
 
-function indexRequiredMembers(rec: OutputRecord, users: Map<number, Member[]>, to: RegistrySchema): void {
+function indexRequiredMembers(rec: OutputRecord, users: Map<number, Member[]>, to: RegistrySchema, editing: boolean): void {
   // Without a usable layout a lost reference makes the record unsafe to keep.
-  for (const part of readSlots(rec, to) ?? [slot(rec.raw)]) {
+  const parts = readSlots(rec, to, editing) ?? [slot(rec.raw)];
+  for (const part of parts) {
     if (part.optional || part.minimum === 0) continue;
     const members = part.members ?? [part.value];
     const group = { id: rec.id, remaining: members.length, minimum: part.minimum };
@@ -133,20 +143,54 @@ function indexRequiredMembers(rec: OutputRecord, users: Map<number, Member[]>, t
 
 function cascadeOmissions(records: Iterable<OutputRecord | undefined>, seeds: ReadonlySet<number>, to: RegistrySchema): Set<number> {
   const dropped = new Set(seeds);
+  finishStepWork(propagateOmissions(records, dropped, to, false));
+  return dropped;
+}
+
+function* propagateOmissions(records: Iterable<OutputRecord | undefined>, dropped: Set<number>, to: RegistrySchema, editing: boolean): Generator<void, void> {
+  let processed = 0;
   const users = new Map<number, Member[]>();
   for (const rec of records) {
-    if (rec && !dropped.has(rec.id)) indexRequiredMembers(rec, users, to);
+    if ((++processed & 511) === 0) yield;
+    if (rec && !dropped.has(rec.id)) indexRequiredMembers(rec, users, to, editing);
   }
   // Set iteration visits newly inserted ids. Each reference edge is visited
   // once. A member that names several dropped records counts as one loss.
   for (const id of dropped) {
+    if ((++processed & 511) === 0) yield;
     for (const member of users.get(id) ?? []) {
+      if ((++processed & 511) === 0) yield;
       if (member.lost || dropped.has(member.group.id)) continue;
       member.lost = true;
       if (--member.group.remaining < member.group.minimum) dropped.add(member.group.id);
     }
   }
-  return dropped;
+}
+
+/** Settle edits before conversion, with the same member counts and schema bounds as upgrades.
+ * Return the original positions of surviving rows for the header and quantity anchors. */
+export function* settleEditedRecords(
+  lines: string[], missing: Set<number>, schema: IfcSchemaVersion,
+  report: (id: number, type: string, line: string) => void,
+): Generator<void, Int32Array> {
+  const layout = schema === 'IFC5' ? 'IFC4X3' : schema;
+  const records: (OutputRecord | undefined)[] = [];
+  for (const line of lines) {
+    records.push(record(line));
+    if ((records.length & 511) === 0) yield;
+  }
+  yield* propagateOmissions(records, missing, layout, true);
+  const before = new Int32Array(lines.length + 1);
+  let count = 0;
+  for (const [i, rec] of records.entries()) {
+    if ((i & 511) === 511) yield;
+    before[i] = count;
+    if (rec && missing.has(rec.id)) report(rec.id, rec.type, rec.line);
+    else lines[count++] = rec ? rewrite(rec, missing, layout, true) : lines[i];
+  }
+  before[lines.length] = count;
+  lines.length = count;
+  return before;
 }
 
 /** Preview required-reference losses on the target layouts of an unedited source. */
@@ -188,14 +232,14 @@ export function previewUpgradeDependents(store: SourceStore, from: IfcSchemaVers
   return dropped;
 }
 
-function rewrite(rec: OutputRecord, dropped: ReadonlySet<number>, to: RegistrySchema): string {
+function rewrite(rec: OutputRecord, dropped: ReadonlySet<number>, to: RegistrySchema, editing = false): string {
   if (!rec.frame || !referencesAnyExpressId(rec.raw, dropped)) return rec.line;
-  const parts = readSlots(rec, to);
+  const parts = readSlots(rec, to, editing);
   if (!parts) return rec.line;
-  const kept = parts.map(({ value, members, minimum }) => {
+  const kept = parts.map(({ value, members, minimum, leading = '', trailing = '' }) => {
     if (!referencesAnyExpressId(value, dropped)) return value;
     const filtered = members?.filter((member) => !referencesAnyExpressId(member, dropped));
-    return filtered && filtered.length >= minimum ? `(${filtered.join(',')})` : '$';
+    return filtered && filtered.length >= minimum ? `${leading}(${filtered.join(',')})${trailing}` : '$';
   });
   return withFrameArgs(rec.line, rec.frame, kept.join(','));
 }

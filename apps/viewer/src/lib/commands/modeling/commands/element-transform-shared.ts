@@ -39,14 +39,14 @@ export interface TransformSelection {
  * federated models than the primary one's are left out: one commit writes
  * one model's history.
  */
-export function readTransformSelection(s: ViewerState): TransformSelection | null {
+export function readTransformSelection(s: ViewerState, kind?: ElementTransformOp['kind']): TransformSelection | null {
   const primary = s.selectedEntityId;
   if (primary === null) return null;
   const globalIds = s.selectedEntityIds.has(primary) ? [...s.selectedEntityIds].filter((id) => id !== primary).concat(primary) : [primary];
   const { modelId } = resolveEntityRef(primary);
   if (!s.models.get(modelId)?.ifcDataStore) return null;
   const ids = globalIds.map(resolveEntityRef).filter((r) => r.modelId === modelId).map((r) => r.expressId);
-  const plan = planSelectionTransform(s, modelId, ids);
+  const plan = planSelectionTransform(s, modelId, ids, kind);
   if (!plan) return null;
   const moved = [...plan.roots.map((r) => r.expressId), ...plan.carried];
   const refusal = plan.refused.length > 0 ? `#${plan.refused[0].expressId}` : null;

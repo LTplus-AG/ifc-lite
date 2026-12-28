@@ -26,7 +26,11 @@
 import { IfcTypeEnum, IfcTypeEnumFromString } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { expandAffectedSet, gridPlacementDependents } from '@ifc-lite/export';
+import { effectiveReferencers, expandAffectedSet, gridPlacementDependents } from '@ifc-lite/export';
+import { placementGraph } from './edit/placement-graph.js';
+import { readPlacementAttributes } from './edit/placement-read.js';
+import { asExpressIdRef } from './edit/placement-reference.js';
+import { readWallJoinRels } from './wall-join-read.js';
 import {
   IDENTITY_FRAME, applyFrame, frameInStorey, objectPlacementOf, placementAncestors, placementOrigin, uprightFrame,
   type PlacementReader, type PlanFrame,
@@ -143,6 +147,52 @@ export function planElementTransform(input: TransformPlanInput): TransformPlan {
     else roots.push(current);
   }
   return { roots, carried, refused };
+}
+
+/**
+ * A move, turn or Align can also carry products whose placements are nested
+ * beneath the written roots. Keep the canonical plan for edits that need a
+ * hosted or joined rebuild, or whose root shares writable placement records.
+ */
+export function planPlacementTransform(
+  input: TransformPlanInput,
+  operationForStorey: (storeyId: number) => 'move' | 'rotate',
+): TransformPlan {
+  const plan = planElementTransform(input);
+  if (!plan.roots.length || plan.refused.length || input.dataStore.sourceKind === 'tabular') return plan;
+  const roots = plan.roots.map(({ expressId }) => expressId);
+  const inherited = placementGraph(input.dataStore, input.view).dependents(roots, { includeSharedPlacement: false });
+  for (const id of plan.carried) inherited.delete(id);
+  if (!inherited.size) return plan;
+
+  const complex = (id: number) => {
+    const type = typeOf(input, id);
+    return isOpening(type) || type === 'IFCGRID';
+  };
+  const context = expandAffectedSet(input.dataStore, input.view, inherited, 'hostsChanged');
+  if (roots.some(complex) || [...context].some(complex) || readWallJoinRels(input.dataStore, input.view, inherited).length > 0
+    || !independentPlacementWrites(input, plan.roots, (storeyId) => operationForStorey(storeyId) === 'rotate')) return plan;
+  return { ...plan, carried: [...plan.carried, ...inherited] };
+}
+
+/** An extra reference to a point, axis or direction could move a carried product twice. */
+function independentPlacementWrites(
+  input: TransformPlanInput,
+  roots: readonly TransformRoot[],
+  turns: (storeyId: number) => boolean,
+): boolean {
+  const { dataStore, view } = input, referrers = effectiveReferencers(dataStore, view);
+  const read = (id: number) => readPlacementAttributes(dataStore, view, view, id);
+  const usedElsewhere = (id: number, expected: number) => [...referrers(id)].some((other) => other !== expected);
+  for (const { expressId, storeyId } of roots) {
+    const local = placementOf(input, expressId);
+    const axis = local === null ? null : asExpressIdRef(read(local)?.[1]);
+    if (local === null || axis === null || usedElsewhere(axis, local)) return false;
+    const attributes = read(axis);
+    const point = asExpressIdRef(attributes?.[0]), direction = asExpressIdRef(attributes?.[2]);
+    if (point === null || usedElsewhere(point, axis) || (turns(storeyId) && direction !== null && usedElsewhere(direction, axis))) return false;
+  }
+  return true;
 }
 
 /** Current native placement, independent of which other selected roots carry it.

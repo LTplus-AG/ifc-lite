@@ -13,7 +13,7 @@ import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
 import { useViewerStore } from '@/store';
 import { entityRefToString } from '@/store/entity-ref';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import type { EntityRef } from '@/store/types';
+import type { CameraViewpoint, EntityRef } from '@/store/types';
 import { act } from 'react';
 import { cleanup, click, render, settle } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -139,6 +139,40 @@ test('selecting something elsewhere retires the history, even when it is the sam
   await press(arrow());
   assert.equal(title(), 'Ground floor');
   assert.equal(arrow(), null, 'the retired steps do not come back');
+});
+
+test('each step back restores the view it was left from', async () => {
+  const view = (x: number): CameraViewpoint => ({
+    position: { x, y: 0, z: 0 }, target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, fov: 45, projectionMode: 'perspective',
+  });
+  let current = view(1), tweening = false, framed = 0;
+  useViewerStore.setState({ cameraCallbacks: {
+    getViewpoint: () => current,
+    applyViewpoint: (viewpoint) => { current = viewpoint; },
+    isCameraTweening: () => tweening,
+    frameSelection: () => { framed++; },
+  } });
+  const cameraMoves = () => act(() => new Promise<void>((done) => { setTimeout(done, 80); }));
+  await select(north(WALL_A));
+  await follow(STOREY);
+  current = view(2);
+  await follow(WALL_B);
+  current = view(3);
+  tweening = true;
+  await press(row('Frame'));
+  tweening = false;
+  await cameraMoves();
+  assert.equal(framed, 3, 'following still frames the target');
+
+  await press(arrow());
+  await cameraMoves();
+  assert.equal(framed, 4, 'left while the camera was moving: the element is framed');
+  for (const expected of [view(2), view(1)]) {
+    await press(arrow());
+    await cameraMoves();
+    assert.deepEqual(current, expected);
+  }
+  assert.equal(framed, 4);
 });
 
 test('a deleted element is skipped', async () => {

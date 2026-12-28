@@ -17,7 +17,7 @@ import { useViewerStore, type ViewerState } from '@/store';
 import { entityRefToString, stringToEntityRef } from '@/store/entity-ref';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
-import type { EntityRef } from '@/store/types';
+import type { CameraViewpoint, EntityRef } from '@/store/types';
 import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 import { effectiveSelectedClass } from './effectiveSelectedClass';
 
@@ -27,6 +27,8 @@ interface PriorSelection {
   members: EntityRef[];
   /** What the 3D view highlighted, as refs: a later model may reuse a removed one's global ids. */
   highlighted: EntityRef[];
+  /** The view to return to; null when the camera was on its way somewhere. */
+  viewpoint: CameraViewpoint | null;
 }
 
 const MAX_STEPS = 50;
@@ -67,6 +69,7 @@ export function followSelection(select: () => void): void {
     primary,
     members: state.selectedEntitiesSet.size > 1 ? [...state.selectedEntitiesSet].map(stringToEntityRef) : [],
     highlighted: [...state.selectedEntityIds].map(resolveEntityRef),
+    viewpoint: state.cameraCallbacks.isCameraTweening?.() ? null : state.cameraCallbacks.getViewpoint?.() ?? null,
   }] : [];
   select();
   useHistory.setState({
@@ -95,7 +98,11 @@ function goBack(): void {
     steps: history.steps.slice(0, index),
     revision: useViewerStore.getState().selectionRevision,
   });
-  window.setTimeout(() => useViewerStore.getState().cameraCallbacks.frameSelection?.(), 50);
+  window.setTimeout(() => {
+    const { applyViewpoint, frameSelection } = useViewerStore.getState().cameraCallbacks;
+    if (step.viewpoint && applyViewpoint) applyViewpoint(step.viewpoint, true);
+    else frameSelection?.();
+  }, 50);
 }
 
 /** Returns to the previous selection, or null when there is none to return to. */

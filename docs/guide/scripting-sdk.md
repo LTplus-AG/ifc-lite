@@ -34,7 +34,8 @@ bounds are available.
 units (`{ symbol, siScale }` or `{ unresolved: true }` when the file's
 declaration cannot be read or multiple projects in one file disagree),
 defaulting to the active model and returning `null` when no matching model is
-loaded. Per-quantity `IfcPhysicalSimpleQuantity.Unit` overrides, IFCX stated
+loaded. A later project that declares no length unit has the units of the file's
+first project. Per-quantity `IfcPhysicalSimpleQuantity.Unit` overrides, IFCX stated
 units, and owning-project units in multi-project files travel on each entry
 returned by `bim.query.quantities(entity)` / `bim.quantities(ref)` as
 `explicitUnit`, `explicitUnitSiScale`, and `explicitUnitUnresolved`.

@@ -5,7 +5,7 @@
 /**
  * The project-unit lookups `readSubject` needs to say what unit a property
  * or quantity value is recorded in (#5300) and what factor turns it into SI
- * (#5225). One memoised `ProjectUnits` per store, from the same
+ * (#5225). One memoised `ProjectUnits` per project of a store, from the same
  * `extractProjectUnits` resolver that backs unit display and the IDS
  * bridge's scaling.
  */
@@ -17,6 +17,7 @@ import {
   measureUnit,
   projectUnitSiScale,
   quantitySiScale,
+  resolveOwningIfcProjectId,
   ProjectUnits,
   type IfcDataStore,
 } from '@ifc-lite/parser';
@@ -24,8 +25,14 @@ import { QuantityType } from '@ifc-lite/data';
 
 const projectUnitsCache = new WeakMap<object, ProjectUnits | null>();
 
-/** `store`'s project units, or `null` when it has neither a source to read them from nor units stated for it (a shared model). */
-export function projectUnitsOf(store: IfcDataStore): ProjectUnits | null {
+const ownerUnitsCache = new WeakMap<object, Map<number, ProjectUnits>>();
+
+/**
+ * `store`'s project units, or `null` when it has neither a source to read them from nor units stated for it (a shared
+ * model). With `expressId`, those of the project that entity belongs to in the file as loaded (#14634): the first
+ * project's where the owner is not known, and for what an owner without a length unit leaves out.
+ */
+export function projectUnitsOf(store: IfcDataStore, expressId?: number): ProjectUnits | null {
   const stated = store.entityIndex && declaredProjectUnits(store.entityIndex);
   if (stated) return stated;
   let units = projectUnitsCache.get(store);
@@ -33,7 +40,17 @@ export function projectUnitsOf(store: IfcDataStore): ProjectUnits | null {
     units = store.source?.length && store.entityIndex ? extractProjectUnits(store.source, store.entityIndex) : null;
     projectUnitsCache.set(store, units);
   }
-  return units;
+  if (!units || expressId === undefined) return units;
+  const owner = resolveOwningIfcProjectId(store.entityIndex, store.relationships, expressId);
+  if (owner === undefined) return units;
+  let byOwner = ownerUnitsCache.get(store);
+  if (!byOwner) ownerUnitsCache.set(store, byOwner = new Map());
+  let own = byOwner.get(owner);
+  if (!own) {
+    own = extractProjectUnits(store.source, store.entityIndex, owner).withFileUnits(units);
+    byOwner.set(owner, own);
+  }
+  return own;
 }
 
 export const QUANTITY_MEASURE_TYPE: Partial<Record<QuantityType, string>> = {
@@ -51,25 +68,25 @@ export function measureDimension(measureType: string | undefined): string | unde
   return measure.kind === 'typed' ? measure.unitType : 'MONETARY';
 }
 
-/** The project's display unit for IFC measure type `measureType`, if any. */
-export function projectUnitSymbol(store: IfcDataStore, measureType: string | undefined): string | undefined {
+/** The display unit of the entity's project for IFC measure type `measureType`, if any. */
+export function projectUnitSymbol(store: IfcDataStore, measureType: string | undefined, expressId: number): string | undefined {
   if (!measureType) return undefined;
-  return projectUnitsOf(store)?.unitForMeasure(measureType)?.symbol;
+  return projectUnitsOf(store, expressId)?.unitForMeasure(measureType)?.symbol;
 }
 
 /**
  * SI factor of a value of IFC measure type `measureType` recorded in the
- * project's units, or `undefined` when the type has no unit (a label, a
+ * units of the entity's project, or `undefined` when the type has no unit (a label, a
  * count, a ratio). Area and volume use the project's declared AREAUNIT /
  * VOLUMEUNIT and fall back to the length unit squared / cubed, the rule
  * `quantitySiScale` and the IDS bridge already apply. A unit with an offset
  * (°F) has no factor alone, so it is `undefined` too. `NaN` when the unit
  * cannot be read: the value has one, so it is not comparable as it is (#14926).
  */
-export function projectSiScale(store: IfcDataStore, measureType: string | undefined): number | undefined {
+export function projectSiScale(store: IfcDataStore, measureType: string | undefined, expressId: number): number | undefined {
   const measure = measureType ? measureUnit(measureType) : undefined;
   if (!measureType || !measure) return undefined;
-  const units = projectUnitsOf(store);
+  const units = projectUnitsOf(store, expressId);
   if (!units) return undefined;
   if (measure.kind !== 'typed') return units.unitForMeasure(measureType)?.siScale;
   if (units.resolvedForUnitType(measure.unitType)?.siOffset !== undefined) return undefined;
@@ -94,9 +111,10 @@ export function ownUnitSiScale(
 export function quantityValueSiScale(
   store: IfcDataStore,
   quantity: { type: number; value: number; explicitUnitSiScale?: number; explicitUnitUnresolved?: true },
+  expressId: number,
 ): number | undefined {
   if (!QUANTITY_MEASURE_TYPE[quantity.type as QuantityType]) return quantity.explicitUnitSiScale;
-  const units = projectUnitsOf(store);
+  const units = projectUnitsOf(store, expressId);
   // An own unit, readable or not, needs no project unit.
   if (!units && quantity.explicitUnitSiScale === undefined && !quantity.explicitUnitUnresolved) return undefined;
   return quantitySiScale({ name: '', ...quantity }, units ?? ProjectUnits.empty());

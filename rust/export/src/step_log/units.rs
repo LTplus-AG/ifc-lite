@@ -271,8 +271,11 @@ pub(crate) fn collect_pset_descriptions(
     regenerated: &HashSet<String>,
 ) -> HashMap<String, String> {
     let mut seen: HashMap<&str, (u32, Option<String>)> = HashMap::new();
-    for (name, set_id, _) in offers {
-        if !regenerated.contains(name) || super::cow::is_deleted_self_set(pass, entity, name) {
+    for (name, set_id, rel) in offers {
+        // A deleted set gives its description only when it is attached again (#15365).
+        let deleted = super::cow::is_deleted_self_set(pass, entity, name)
+            && !pass.overlay.attachments.is_restored(entity, (*set_id, *rel));
+        if deleted || !regenerated.contains(name) {
             continue;
         }
         match seen.get_mut(name.as_str()) {

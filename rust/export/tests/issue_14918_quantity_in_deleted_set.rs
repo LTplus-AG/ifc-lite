@@ -210,17 +210,17 @@ END-ISO-10303-21;
 }
 
 #[test]
-fn unit_bearing_quantity_in_deleted_set_is_refused_until_14673() {
+fn unit_bearing_quantity_in_deleted_set_keeps_its_written_unit_14673() {
     // Metre project (#2) with millimetre unit (#30): writing `10 mm` into deleted set Q
-    // must fail closed rather than silently emitting `10.` with `$` (1000x magnitude error).
-    for (label, mutations, expected_unit) in [
+    // must keep #30. The array write must use #3 (m²), not the deleted member’s #31 (mm²).
+    for (label, mutations, expected_member) in [
         (
             "CREATE_QUANTITY with unit",
             json!([
                 { "type": "DELETE_QUANTITY_SET", "entityId": 20, "psetName": "Q" },
                 { "type": "CREATE_QUANTITY", "entityId": 20, "psetName": "Q", "propName": "Length", "newValue": 10, "quantityType": 0, "unit": "mm" }
             ]),
-            "mm",
+            "=IFCQUANTITYLENGTH('Length',$,#30,10.,$);",
         ),
         (
             "UPDATE_QUANTITY with unit",
@@ -229,7 +229,7 @@ fn unit_bearing_quantity_in_deleted_set_is_refused_until_14673() {
                 { "type": "CREATE_QUANTITY", "entityId": 20, "psetName": "Q", "propName": "Length", "newValue": 10, "quantityType": 0 },
                 { "type": "UPDATE_QUANTITY", "entityId": 20, "psetName": "Q", "propName": "Length", "newValue": 10, "quantityType": 0, "unit": "mm" }
             ]),
-            "mm",
+            "=IFCQUANTITYLENGTH('Length',$,#30,10.,$);",
         ),
         (
             "createQuantitySet member with unit",
@@ -237,15 +237,17 @@ fn unit_bearing_quantity_in_deleted_set_is_refused_until_14673() {
                 { "type": "DELETE_QUANTITY_SET", "entityId": 20, "psetName": "Q" },
                 { "type": "CREATE_QUANTITY", "entityId": 20, "psetName": "Q", "newValue": [{ "name": "Area", "value": 15, "quantityType": 1, "unit": "m²" }] }
             ]),
-            "m²",
+            "=IFCQUANTITYAREA('Area',$,#3,15.,$);",
         ),
     ] {
-        let log = MutationLog::from_json(&json!({ "mutations": mutations }).to_string()).unwrap();
-        let Err(err) = export_step_with_log(UNIT_FIXTURE.as_bytes(), &StepOptions::default(), &log) else {
-            panic!("{label}: expected unit-bearing write in deleted set to fail closed");
-        };
-        let msg = err.to_string();
-        assert!(msg.contains(expected_unit) && msg.contains("#14673"), "{label}: unexpected error: {msg}");
+        let (out, warnings) = export_with(UNIT_FIXTURE, mutations);
+        assert!(warnings.is_empty(), "{label}: {warnings:?}");
+        for old in ["#40=", "#42=", "#50=", "#51="] {
+            assert!(!out.contains(old), "{label}: stale record {old} in {out}");
+        }
+        let id = entity_id_of(&out, expected_member);
+        let set = entity_id_of(&out, &format!("=IFCELEMENTQUANTITY('0QuantitySetGlobalId40',$,'Q','Own text','Own method',(#{id}));"));
+        assert!(out.contains(&format!("=IFCRELDEFINESBYPROPERTIES('0RelQsetGlobalId000042',$,$,$,(#20),#{set});")), "{label}: {out}");
     }
 
     // Control: whitespace-only unit string is treated as unitless and succeeds.

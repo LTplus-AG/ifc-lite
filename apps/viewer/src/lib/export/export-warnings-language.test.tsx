@@ -8,7 +8,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, before, test } from 'node:test';
 import { act } from 'react';
-import { MergedExporter, type MergeModelInput, type StepExportOptions } from '@ifc-lite/export';
+import { MergedExporter, StepExporter, type MergeModelInput, type StepExportOptions } from '@ifc-lite/export';
 import { ExportWarningDetails } from '@/components/viewer/ExportWarningDetails.js';
 import { resolveStepExportSource } from '@/components/viewer/step-export-source.js';
 import { registerLocale, resolve, setLocale } from '@/i18n/registry.js';
@@ -169,4 +169,46 @@ test('#14777 an export through STEP bytes says in the language what happened to 
   assert.deepEqual(await shown('IFC4', YARDS), [YARD_DE]);
   assert.deepEqual(await shown('IFC4', NO_POSITION), [`${left} Für das neue IfcProjectedCRS wurde keine Position angegeben.`]);
   assert.deepEqual(await shown('IFC2X3', YARDS), [left]);
+});
+
+test('#14777 quantity and set names are data, even when two different pairs give the same English line', async () => {
+  const dataStore = await parseStep(new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('t.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0OSuGGYUFyIf0LtE29OSuG',$,'P',$,$,$,$,$,$);
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall',$,$,$,$,$,$);
+#10=IFCQUANTITYNUMBER('X'' in ''Y',$,$,0.5,$);
+#12=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuL',$,'Z',$,$,(#10));
+#13=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuM',$,$,$,(#8),#12);
+#20=IFCQUANTITYNUMBER('X',$,$,0.5,$);
+#22=IFCELEMENTQUANTITY('0OSuGGYUFyIf0LtE29OSuN',$,'Y'' in ''Z',$,$,(#20));
+#23=IFCRELDEFINESBYPROPERTIES('0OSuGGYUFyIf0LtE29OSuO',$,$,$,(#8),#22);
+ENDSEC;
+END-ISO-10303-21;`));
+  const name = 'Nord: Quantity X';
+  const merged = new MergedExporter([{ id: 'a', name, dataStore }]);
+  const options = { schema: 'IFC4', projectStrategy: 'keep-first' } as const;
+  for (const [prefix, { stats }] of [
+    ['', new StepExporter(dataStore).export({ schema: 'IFC4' })],
+    [name + ': ', await merged.exportAsync(options)],
+  ] as const) {
+    const lines = exportWarnings(stats).filter(w => englishWarning(w).includes('has no IfcQuantityNumber'));
+    assert.equal(lines.length, 2);
+    assert.equal(englishWarning(lines[0]), englishWarning(lines[1]));
+    assert.ok(englishWarning(lines[0]).startsWith(prefix + "Quantity 'X' in 'Y' in 'Z'"));
+    for (const tag of ['en', ...TAGS] as const) {
+      setLocale(tag);
+      const [first, second] = lines.map(line => shownWarning(line));
+      assert.notEqual(first, second, tag);
+      assert.ok(first.includes("X' in 'Y") && second.includes("Y' in 'Z"), tag);
+      for (const line of [first, second]) {
+        assert.ok(line.startsWith(tag === 'fr' && prefix ? name + ' : ' : prefix) && line.includes('0.5') && line.includes('#8'), tag);
+        assert.doesNotMatch(line, /was left out|exportWarning|\{(?:name|owner|value)\}/);
+      }
+    }
+  }
 });

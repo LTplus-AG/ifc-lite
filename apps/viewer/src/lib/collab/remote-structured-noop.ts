@@ -8,7 +8,7 @@
  * history invalidation, while never hiding real edits or local unsent edits.
  */
 
-import { resolvedTypeName } from '@ifc-lite/data';
+import { resolvedTypeName, stepString } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { isCurveTrimAttribute, placementVectorAttribute } from './entity-reference-wire';
@@ -152,9 +152,41 @@ export function structuredValuesEqual(a: unknown, b: unknown, depth = 0): boolea
 }
 
 /**
- * True when an inbound Yjs `update` repeats an identical structured attribute
- * that has no IFC slot and no live local attribute override on `entityId`.
- * Never skips `add` events, scalars, `bsi::ifc::class`, or any IFC-slot attribute.
+ * True when an inbound canonical IFC structured attribute (`bsi::ifc::prop::*`)
+ * targets an existing, un-retyped, unpacked source record whose parsed STEP
+ * attribute already holds the exact same structured value (e.g.
+ * `IfcPropertySingleValue.NominalValue`, `IfcPropertyListValue.ListValues`, or
+ * literal `'$'` encoded as `{ literal: '$' }` when a split room attaches saved
+ * source property records via `ensureSourceRoomEntities`).
+ */
+function isUnchangedSourceStructuredSlot(
+  view: MutablePropertyView,
+  store: IfcDataStore,
+  entityId: number,
+  attrName: string,
+  slot: RemoteAttributeSlotResolution,
+  value: object,
+): boolean {
+  if (!attrName.startsWith('bsi::ifc::prop::') || slot.index < 0) return false;
+  if (view.isDeleted(entityId) || view.getNewEntityType(entityId) != null || view.getEntityTypeMutation(entityId) != null) {
+    return false;
+  }
+  if (view.getPositionalMutationsForEntity(entityId)?.has(slot.index)) return false;
+  const source = store.getEntity?.(entityId);
+  if (!source || source.type.toUpperCase() !== slot.entityType.toUpperCase() || slot.index >= source.attributes.length) {
+    return false;
+  }
+  const raw = source.attributes[slot.index];
+  const expected: unknown = raw === '$' ? stepString('$') : raw;
+  return expected !== null && typeof expected === 'object' && structuredValuesEqual(expected, value);
+}
+
+/**
+ * True when an inbound structured attribute has no IFC write slot and no live
+ * local attribute override on `entityId`, and repeats either the previous Yjs
+ * value on an `update` event or the unchanged source STEP value of an unpacked
+ * source record on materialization (`add`). Never skips modified values,
+ * non-IFC `add` events, scalars, `bsi::ifc::class`, or any IFC-slot attribute.
  */
 export function isUnchangedRemoteStructuredAttribute(
   view: MutablePropertyView,
@@ -164,15 +196,18 @@ export function isUnchangedRemoteStructuredAttribute(
   value: unknown,
   previous?: RemoteAttributePrevious,
 ): boolean {
-  if (!previous || attrName === 'bsi::ifc::class') return false;
+  if (attrName === 'bsi::ifc::class') return false;
   if (value === null || typeof value !== 'object') return false;
-  if (previous.value === null || typeof previous.value !== 'object') return false;
   const slot = resolveRemoteAttributeSlot(view, store, entityId, attrName, value);
   if (slot.hasSlot) return false;
   if (view.getAttributeMutationsForEntity(entityId).some(({ name }) => name === slot.plainName || name === attrName)) {
     return false;
   }
-  return structuredValuesEqual(previous.value, value);
+  if (previous) {
+    if (previous.value === null || typeof previous.value !== 'object') return false;
+    return structuredValuesEqual(previous.value, value);
+  }
+  return isUnchangedSourceStructuredSlot(view, store, entityId, attrName, slot, value);
 }
 
 /** True when an inbound remote attribute update is a true no-op that should leave zero trace. */

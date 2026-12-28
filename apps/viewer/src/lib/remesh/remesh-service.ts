@@ -206,12 +206,14 @@ const inFlight = new WeakMap<object, Map<string, Promise<RemeshOutcome>>>();
  * an identical request made before any further edit shares the pending one.
  */
 export function requestRemesh(
-  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause, movedIds?: readonly number[],
+  get: Get, modelId: string, expressIds: Iterable<number>, cause: MeshRequestCause,
+  movedIds?: readonly number[], primaryId?: number,
 ): Promise<RemeshOutcome> {
   const raw = [...expressIds];
   const moved = movedIds ?? (cause === 'moved' ? raw : []);
   const placement: PlacementTargets = {
     turnedId: cause === 'turned' ? raw[0] : undefined,
+    ...(primaryId !== undefined ? { primaryId } : {}),
     movedIds: [...new Set(moved)].sort((a, b) => a - b),
   };
   const ids = raw.sort((a, b) => a - b);
@@ -220,7 +222,7 @@ export function requestRemesh(
   if (!store) return remesh(get, modelId, ids, cause, false, placement);
   let pending = inFlight.get(store);
   if (!pending) inFlight.set(store, pending = new Map());
-  const key = `${cause}|${get().mutationVersion}|${ids.join(',')}|${placement.turnedId ?? ''}|${placement.movedIds.join(',')}`;
+  const key = `${cause}|${get().mutationVersion}|${ids.join(',')}|${placement.turnedId ?? ''}|${placement.primaryId ?? ''}|${placement.movedIds.join(',')}`;
   const shared = pending.get(key);
   if (shared) return shared;
   const request = remesh(get, modelId, ids, cause, false, placement);

@@ -70,6 +70,7 @@ const REFUSAL_RE = new RegExp(`^apps/viewer/src/(${[
   // BCF server queue and comparison (#14777)
   'lib/bcf-publication/outbox-', 'hooks/useCompare', 'components/viewer/compare/',
   // Charts, exports, extensions, error reports and start-up (#14777)
+  'components/viewer/properties/LandXml(ModelSourceNavigation|SourceInspector)\\.',
   'lib/charts/(source-filter|card-aggregation)', 'lib/export/(landXmlIfc(Imagery|Download)|step-records)', 'components/extensions/', 'services/extensions/(host-installer|runtime-errors)',
   'services/error-reports/', 'components/error-report/', 'hooks/useWebGPU', 'components/viewer/Viewport\\.',
   // Schedule, lens and CSV import (#14777)
@@ -88,7 +89,7 @@ const THROWN_RE = new RegExp(`^apps/viewer/src/(${[
   // Terrain replacement, zone emission, comparison and BCF review (#14777)
   'lib/site-context/terrain-replacement(-geometry)?\\.', 'lib/zones/emit-spatial-zones\\.', 'lib/compare/(gpu-mesh-evidence|savedComparisons)\\.', 'lib/bcf-publication/(review-candidate|flow-gateway)\\.',
   // Warnings of an export (#14777)
-  'lib/export/(export-warnings|shown-warning)\\.', 'components/viewer/step-export-source\\.',
+  'lib/export/(export-warnings|room-warnings|shown-warning)\\.', 'components/viewer/step-export-source\\.',
   // Opening files (#14777)
   'hooks/ingest/(unsupportedFormat|usePreparedModelFileRoute)\\.', 'lib/file-opening-text\\.', 'services/gltf-bundle\\.',
   // Gaussian captures, IDS BCF viewpoints, and edited-model information check (#14777)

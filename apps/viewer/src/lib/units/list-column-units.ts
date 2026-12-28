@@ -35,6 +35,7 @@ export function isLayerThickness(col: ColumnDefinition): boolean {
 /** `undefined` for a column with no unit semantics (not a quantity, and not
  *  a typed measure property) - i.e. non-convertible. */
 function columnUnitKind(col: ColumnDefinition): ColumnUnitKind | undefined {
+  if (col.mixedDimensions) return undefined;
   if (isLayerThickness(col)) return { unitType: 'LENGTHUNIT', defaultSymbol: 'm' };
   if (col.quantityType !== undefined) {
     const entry = QUANTITY_TYPE_UNIT[col.quantityType];

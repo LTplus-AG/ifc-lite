@@ -212,13 +212,20 @@ export const PROVENANCE_KEY = 'ifclite::provenance';
  */
 export const V5A_ATTR_PREFIX = 'bsi::ifc::v5a::';
 
-/** Split a v5a key into set + member name; null when not a v5a set key. */
+/**
+ * Split a v5a key into set + member name; null when not a v5a set key.
+ * `Cost:::Rate` is the member ":Rate" of "Cost". A set name that ends in ":"
+ * is written without it, after a leading `::`: `::Cost::Rate` is "Rate" of "Cost:".
+ */
 export function parseV5aKey(key: string): { setName: string; name: string } | null {
   if (!key.startsWith(V5A_ATTR_PREFIX)) return null;
-  const rest = key.slice(V5A_ATTR_PREFIX.length);
+  const written = key.slice(V5A_ATTR_PREFIX.length);
+  const endsInColon = written.startsWith('::');
+  const rest = endsInColon ? written.slice(2) : written;
   const sep = rest.indexOf('::');
-  if (sep <= 0 || sep >= rest.length - 2) return null;
-  return { setName: rest.slice(0, sep), name: rest.slice(sep + 2) };
+  const setName = rest.slice(0, Math.max(sep, 0)) + (endsInColon ? ':' : '');
+  if (sep < 0 || setName === '' || sep >= rest.length - 2) return null;
+  return { setName, name: rest.slice(sep + 2) };
 }
 
 /**

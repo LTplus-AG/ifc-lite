@@ -8,12 +8,12 @@
  * known failure shape (a guard whose "do nothing" branch is never exercised,
  * and a delete/absence handled as a value):
  *
- *   - `if (isLocalTxn) return` — our own mirror writes must not re-enter the
+ *   - `if (!txn?.local) apply()` — our own mirror writes must not re-enter the
  *     slice as if they were a peer's, or every local edit would echo.
- *   - `if (!remote.has(id) && (a.remote || before.has(id)))` — a pin missing
- *     from the room was deleted there if a peer wrote it, or if the room had it
- *     until this change (#15610). Drop the second half and the author keeps, and
- *     later sends again, a pin a peer deleted. Drop the condition and a
+ *   - `if (!remote.has(id) && (a.remote || map._map.get(id)?.deleted))` — a pin
+ *     missing from the room was deleted there if a peer wrote it, or if the room
+ *     holds it as deleted (#15610). Drop the second half and the author keeps,
+ *     and later sends again, a pin a peer deleted. Drop the condition and a
  *     locally-authored pin that hasn't reached the room's Y.Doc yet (the
  *     documented "brief CRDT lag") gets wiped out from under the author.
  *
@@ -77,14 +77,18 @@ function applyAsRemoteEdit(doc: YDoc, mutate: (remote: YDoc) => void): void {
 }
 
 const api: AnnotationDocApi = {
-  annotationsMap: (doc) => annotationsMap(doc) as unknown as {
-    observeDeep(fn: (events: unknown, txn: { local?: boolean }) => void): void;
-    unobserveDeep(fn: (events: unknown, txn: { local?: boolean }) => void): void;
-  },
+  annotationsMap: (doc) => annotationsMap(doc),
   createAnnotation: (doc, id, fields) => createAnnotation(doc, id, fields),
   deleteAnnotation: (doc, id) => deleteAnnotation(doc, id),
   iterAnnotations: (doc) => iterAnnotations(doc) as IterableIterator<CrdtAnnotationRecord>,
 };
+
+/** The room as somebody who joins it later gets it: a new document, filled from the server's copy. */
+function joinedLater(room: YDoc): YDoc {
+  const doc = createCollabDoc();
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(room));
+  return doc;
+}
 
 function fakeSession(doc: ReturnType<typeof createCollabDoc>): CollabSession {
   return { doc, transact: (fn: () => void) => doc.transact(fn) } as unknown as CollabSession;
@@ -129,6 +133,67 @@ function makeCtx(myId: string, initialLocal: Annotation[] = []) {
     upserts,
     removes,
   };
+}
+
+interface Viewer {
+  state(): AnnotationsSlice;
+  /** Place a pin of mine, the way the pin tool does. */
+  addPin(note: string): string;
+  /** Join the room `doc` is a copy of. Returns the way out. */
+  join(doc: YDoc): () => void;
+}
+
+/**
+ * One browser: its localStorage outlives the pages opened in it. `openViewer`
+ * loads a page with the real pin store, `saved` tells whether a pin is stored.
+ */
+function withBrowser(run: (openViewer: () => Viewer, saved: (id: string) => boolean) => void): void {
+  const stored = new Map<string, string>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value); },
+  } });
+  const openViewer = (): Viewer => {
+    let state = {} as AnnotationsSlice;
+    let session: CollabSession | null = null;
+    const set = (partial: Partial<AnnotationsSlice> | ((s: AnnotationsSlice) => Partial<AnnotationsSlice>)) => {
+      state = { ...state, ...(typeof partial === 'function' ? partial(state) : partial) };
+    };
+    state = {
+      collabIdentity: { id: 'me', name: 'Me', color: '#111' },
+      mirrorAnnotationUpsert: (a: Annotation) => {
+        const joined = session;
+        joined?.transact(() => { api.createAnnotation(joined.doc, a.id, annotationToCrdtFields(a)); });
+      },
+      ...createAnnotationsSlice(set as never, (() => state) as never, {} as never),
+    } as AnnotationsSlice;
+    return {
+      state: () => state,
+      addPin: (note) => {
+        state.beginDraft({ x: 1, y: 2, z: 3 }, null, null);
+        const id = state.commitDraft(note);
+        assert.ok(id, 'the pin is placed');
+        return id;
+      },
+      join: (doc) => {
+        session = fakeSession(doc);
+        const teardown = attachAnnotationInbound(session, api, {
+          myId: () => 'me',
+          getLocal: () => state.annotations,
+          upsertRemote: (a) => state.upsertRemoteAnnotation(a),
+          removeRemote: (id) => state.removeRemoteAnnotation(id),
+        });
+        return () => { teardown(); session = null; };
+      },
+    };
+  };
+  try {
+    run(openViewer, (id) => [...stored.values()].some((text) => text.includes(id)));
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 }
 
 describe('attachAnnotationInbound — local-echo guard', () => {
@@ -286,47 +351,93 @@ describe('attachAnnotationInbound: a peer deletes a pin I wrote (#15610)', () =>
   });
 
   it('takes it out of the store and localStorage, and a later edit does not send it again', () => {
-    const doc = createCollabDoc();
-    const session = fakeSession(doc);
-    const stored = new Map<string, string>();
-    const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => { stored.set(key, value); },
-    } });
-    try {
-      let state = {} as AnnotationsSlice;
-      const set = (partial: Partial<AnnotationsSlice> | ((s: AnnotationsSlice) => Partial<AnnotationsSlice>)) => {
-        state = { ...state, ...(typeof partial === 'function' ? partial(state) : partial) };
-      };
-      state = {
-        collabIdentity: { id: 'me', name: 'Me', color: '#111' },
-        mirrorAnnotationUpsert: (a: Annotation) =>
-          session.transact(() => { api.createAnnotation(doc, a.id, annotationToCrdtFields(a)); }),
-        ...createAnnotationsSlice(set as never, (() => state) as never, {} as never),
-      } as AnnotationsSlice;
-      const teardown = attachAnnotationInbound(session, api, {
-        myId: () => 'me',
-        getLocal: () => state.annotations,
-        upsertRemote: (a) => state.upsertRemoteAnnotation(a),
-        removeRemote: (id) => state.removeRemoteAnnotation(id),
-      });
+    withBrowser((openViewer, saved) => {
+      const doc = createCollabDoc();
+      const viewer = openViewer();
+      const leave = viewer.join(doc);
 
-      state.beginDraft({ x: 1, y: 2, z: 3 }, null, null);
-      const id = state.commitDraft('mine')!;
-      const inStorage = () => [...stored.values()].some((text) => text.includes(id));
-      assert.ok(annotationsMap(doc).has(id) && inStorage(), 'the pin is in the room and saved here');
+      const id = viewer.addPin('mine');
+      assert.ok(annotationsMap(doc).has(id) && saved(id), 'the pin is in the room and saved here');
 
       applyAsRemoteEdit(doc, (remote) => deleteAnnotation(remote, id));
-      assert.equal(state.annotations.has(id), false);
-      assert.equal(inStorage(), false, 'a reload must not bring it back');
+      assert.equal(viewer.state().annotations.has(id), false);
+      assert.equal(saved(id), false, 'a reload must not bring it back');
 
-      state.updateAnnotation(id, 'typed into the open note');
+      viewer.state().updateAnnotation(id, 'typed into the open note');
       assert.equal(annotationsMap(doc).has(id), false, 'the room keeps it deleted');
-      teardown();
-    } finally {
-      if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
-      else Reflect.deleteProperty(globalThis, 'localStorage');
-    }
+      leave();
+    });
+  });
+});
+
+describe('attachAnnotationInbound: a peer deletes a pin I wrote while I am away (#15610)', () => {
+  it('removes it as I join again, and leaves the pins the room never had', () => {
+    const room = createCollabDoc();
+    const shared = localAnnotation({ id: 'shared' });
+    const unsent = localAnnotation({ id: 'unsent' });
+    createAnnotation(room, 'shared', annotationToCrdtFields(shared));
+    applyAsRemoteEdit(room, (remote) => deleteAnnotation(remote, 'shared'));
+    const { ctx, local, removes } = makeCtx('me', [shared, unsent]);
+
+    const teardown = attachAnnotationInbound(fakeSession(joinedLater(room)), api, ctx);
+
+    assert.deepEqual(removes, ['shared']);
+    assert.deepEqual([...local.keys()], ['unsent']);
+    teardown();
+  });
+
+  it('also when the room arrives only after I joined', () => {
+    const room = createCollabDoc();
+    const pin = localAnnotation({ id: 'shared' });
+    createAnnotation(room, 'shared', annotationToCrdtFields(pin));
+    applyAsRemoteEdit(room, (remote) => deleteAnnotation(remote, 'shared'));
+    const doc = createCollabDoc();
+    const { ctx, removes } = makeCtx('me', [pin]);
+
+    const teardown = attachAnnotationInbound(fakeSession(doc), api, ctx);
+    assert.deepEqual(removes, [], 'an empty copy of the room says nothing about the pin');
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(room));
+
+    assert.deepEqual(removes, ['shared']);
+    teardown();
+  });
+
+  it('keeps a pin that was deleted and restored in the meantime', () => {
+    const room = createCollabDoc();
+    const pin = localAnnotation({ id: 'back' });
+    createAnnotation(room, 'back', annotationToCrdtFields(pin));
+    applyAsRemoteEdit(room, (remote) => deleteAnnotation(remote, 'back'));
+    applyAsRemoteEdit(room, (remote) => createAnnotation(remote, 'back', annotationToCrdtFields(pin)));
+    const { ctx, local, removes } = makeCtx('me', [pin]);
+
+    const teardown = attachAnnotationInbound(fakeSession(joinedLater(room)), api, ctx);
+
+    assert.deepEqual(removes, []);
+    assert.equal(local.get('back')?.remote, false);
+    teardown();
+  });
+
+  it('a new page that joins again drops it for good, and editing it does not send it back', () => {
+    withBrowser((openViewer, saved) => {
+      const room = createCollabDoc();
+      const before = openViewer();
+      const leave = before.join(room);
+      const shared = before.addPin('shared');
+      leave();
+      const unsent = before.addPin('made outside the room');
+      applyAsRemoteEdit(room, (remote) => deleteAnnotation(remote, shared));
+
+      const after = openViewer();
+      assert.deepEqual([...after.state().annotations.keys()].sort(), [shared, unsent].sort(), 'the new page starts with both saved pins');
+      const doc = joinedLater(room);
+      const leaveAgain = after.join(doc);
+
+      assert.deepEqual([...after.state().annotations.keys()], [unsent]);
+      assert.deepEqual([saved(shared), saved(unsent)], [false, true]);
+      after.state().updateAnnotation(shared, 'typed into the open note');
+      after.state().updateAnnotation(unsent, 'shared now');
+      assert.deepEqual([...annotationsMap(doc).keys()], [unsent], 'the room keeps it deleted, and takes the other pin');
+      leaveAgain();
+    });
   });
 });

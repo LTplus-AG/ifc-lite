@@ -1057,6 +1057,14 @@ reach a different one, and `stats.warnings` names the elements and the set. In I
 and IFC4X3, a relation the session created or edited (a copied, mirrored or
 split element or room) writes them as `IFCPROPERTYSETDEFINITIONSET((#a,#b))`.
 
+The Rust STEP export (`GeometryProcessor.exportStep`), the Rust merge (`exportMerged`) and
+the TypeScript `MergedExporter` write the same IFC2X3 result for a relation of a source file
+or merged model that names several sets, as `IFCPROPERTYSETDEFINITIONSET((#a,#b))` or as a
+bare list: the relation keeps its record and `GlobalId` for the first untaken set, each
+further untaken set gets a relation of its own right after it under a `GlobalId` derived
+from the original's, and sets shared across relations are settled to one relation per set
+(`PropertyDefinitionOf SET [0:1]`). A list of one set becomes a plain reference.
+
 When downgrading IFC4 or IFC4X3 to IFC2X3, MEP occurrences that have a
 native IFC2X3 base use that base: for example, `IfcDuctSegment` becomes
 `IfcFlowSegment`. The conversion retains the product’s GlobalId, placement,

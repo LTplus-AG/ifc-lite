@@ -14,8 +14,8 @@ import {
 
 /** The rattle-ifc release this service was built for. `SHA256SUMS` of any other release is refused. */
 export const PINNED_RELEASE = {
-  commit: '0becf0a6bddc3a60fad6b74ba4e0c8306f62bb62',
-  manifestSha256: '339847e624a8ef70c215b6ab11bf1193d6c33c34cb8b98f184c343ab6f9505da',
+  commit: '3661df5a9b2f2c6bd1f1944317291a7e4bc30fce',
+  manifestSha256: '7db5b325da483947bf92b2e8e5ca447a303549f6bff1dbad196a1d63032147f1',
 } as const;
 
 export interface Release {

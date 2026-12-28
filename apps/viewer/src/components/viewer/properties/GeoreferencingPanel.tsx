@@ -272,7 +272,7 @@ export function GeoreferencingPanel({ georef, modelId, enableEditing, schemaVers
       if (!write || !beginGeorefEdit(modelId, t)) return;
       // The CRS and its default conversion are one undo step: undoing only the conversion would leave a CRS with no position.
       const batch = newMutationBatchId();
-      write(modelId, 'projectedCRS', epsgFields(result, liveCRS), batch);
+      write(modelId, 'projectedCRS', epsgFields(result, liveCRS), batch, { keepPlace: true });
       if (!liveConversion && !liveMutations?.mapConversion) {
         write(modelId, 'mapConversion', defaultMapConversionFields(liveConversion), batch);
         setConversionOpen(true);

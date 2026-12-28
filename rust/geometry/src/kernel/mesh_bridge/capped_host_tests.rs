@@ -4,6 +4,7 @@
 
 //! Which gaps are capped, and how (#14572).
 use super::*;
+use super::super::mesh_to_tris;
 use crate::kernel::arrangement::box_mesh;
 
 /// The triangles that do not lie in the plane `axis = at`.
@@ -61,7 +62,7 @@ fn a_recess_floor_in_the_notch_of_a_gap_stays_14572() {
     host.extend(box_mesh([2.0, 1.25, 0.5], [2.9, 2.25, 1.5]));
     let recess = box_mesh([2.25, 1.5, 1.0], [2.75, 2.0, 2.0]);
     let through = box_mesh([0.25, 2.0, -0.5], [0.75, 3.0, 1.5]);
-    let cut = subtract_from_capped(&mesh(&host), &[&mesh(&recess), &mesh(&through)]).expect("a cut");
+    let (cut, _) = subtract_from_capped(&mesh(&host), &[&mesh(&recess), &mesh(&through)], 1.0).expect("a cut");
     let floor = floor_area(&mesh_to_tris(&cut));
     assert!((floor - 0.25).abs() < 1e-6, "{floor}");
 }
@@ -72,13 +73,13 @@ fn parts_that_face_opposite_ways_are_not_turned_14572() {
     let closed = box_mesh([5.0, 0.0, 0.0], [8.5, 1.0, 4.0]);
     let window = mesh(&box_mesh([1.0, -0.5, 1.0], [2.0, 1.5, 2.0]));
     let both: Vec<Tri> = inward().into_iter().chain(closed.clone()).collect();
-    assert!(subtract_from_capped(&mesh(&both), &[&window]).is_none());
+    assert!(subtract_from_capped(&mesh(&both), &[&window], 1.0).is_none());
     // Each by itself, and both the same way round, are sure.
     let alone = close(inward()).expect("one shell");
     assert!((volume(&alone) - 16.0).abs() < 1e-9);
     let same = close(inward().into_iter().chain(turned(closed)).collect()).expect("the same way");
     assert!((volume(&same) - 30.0).abs() < 1e-9);
-    assert!(subtract_from_capped(&mesh(&inward()), &[&window]).is_some());
+    assert!(subtract_from_capped(&mesh(&inward()), &[&window], 1.0).is_some());
 }
 
 #[test]
@@ -203,9 +204,9 @@ fn cutters_that_may_touch_are_not_united_for_a_second_cut_14572() {
     let host = mesh(&without(box_mesh([0.0; 3], [8.0, 1.0, 4.0]), 2, 4.0));
     let window = |x: f64| mesh(&box_mesh([x, -0.5, 1.0], [x + 1.0, 1.5, 2.0]));
     let near = 2.0 + SNAP_GRID;
-    assert!(subtract_from_capped(&host, &[&window(1.0), &window(3.0)]).is_some());
+    assert!(subtract_from_capped(&host, &[&window(1.0), &window(3.0)], 1.0).is_some());
     for beside in [2.0, near] {
-        assert!(subtract_from_capped(&host, &[&window(1.0), &window(beside)]).is_none());
+        assert!(subtract_from_capped(&host, &[&window(1.0), &window(beside)], 1.0).is_none());
     }
 }
 
@@ -213,8 +214,29 @@ fn cutters_that_may_touch_are_not_united_for_a_second_cut_14572() {
 fn a_cut_with_too_many_pairs_is_not_tried_14572() {
     let host = mesh(&without(box_mesh([0.0; 3], [4.0, 1.0, 4.0]), 2, 4.0));
     let window = mesh(&box_mesh([1.0, -0.5, 1.0], [2.0, 1.5, 2.0]));
-    assert!(subtract_from_capped(&host, &[&window]).is_some());
+    assert!(subtract_from_capped(&host, &[&window], 1.0).is_some());
     let mut heavy = window.clone();
     heavy.indices = window.indices.repeat(1500);
-    assert!(subtract_from_capped(&host, &[&heavy]).is_none());
+    assert!(subtract_from_capped(&host, &[&heavy], 1.0).is_none());
+}
+
+#[test]
+fn ten_metre_open_wall_in_millimetres_is_capped_14572() {
+    let wall = mesh(&without(box_mesh([0.0; 3], [10_000.0, 250.0, 3_000.0]), 0, 10_000.0));
+    let window = mesh(&box_mesh([2_000.0, -500.0, 1_000.0], [4_000.0, 750.0, 2_000.0]));
+    // 10_000 units exceeds FURTHEST * SNAP_GRID (8192) in metres, but is only 10 m in mm.
+    assert!(subtract_from_capped(&wall, &[&window], 1.0).is_none());
+    let (cut, caps) = subtract_from_capped(&wall, &[&window], 0.001).expect("10 m mm wall");
+    assert_eq!(caps.len(), 2);
+    assert!(!cut.is_empty());
+    // A 10 km wall in mm still exceeds the physical 8 km limit.
+    let huge = mesh(&without(box_mesh([0.0; 3], [10_000_000.0, 250.0, 3_000.0]), 0, 10_000_000.0));
+    assert!(subtract_from_capped(&huge, &[&window], 0.001).is_none());
+    // Subnormal scales whose reciprocal overflows fall back to 1.0 consistently with closure_pitch.
+    let subnormal = f64::MIN_POSITIVE * 0.125;
+    assert_eq!(crate::mesh_check::validated_length_unit_scale(subnormal), 1.0);
+    assert_eq!(
+        crate::mesh_check::closure_pitch_in_units(subnormal),
+        crate::mesh_check::closure_pitch_in_units(1.0),
+    );
 }

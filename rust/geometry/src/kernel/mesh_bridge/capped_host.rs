@@ -13,7 +13,7 @@
 //! of the result: it is open where the host was.
 
 use super::solid_boolean::{cross3, dot3, is_thin, sub3, WIDEST_GAP};
-use super::{cutters_on_host, mesh_to_tris, tris_to_mesh_without_plane_tags, SNAP_GRID};
+use super::{cutters_on_host, mesh_to_tris_scaled, tris_to_mesh_without_plane_tags, SNAP_GRID};
 use crate::kernel::abutting::abut_candidates;
 use crate::kernel::arrangement::{difference_capped, Tri};
 use crate::kernel::broadphase::{tris_aabb, Aabb};
@@ -39,15 +39,20 @@ const FURTHEST: f64 = (1u64 << 29) as f64;
 ///
 /// Cutters that may touch each other are not cut a second time either: they would
 /// have to be united first, and that work has no limit of its own.
-pub(crate) fn subtract_from_capped(host: &Mesh, cutters: &[&Mesh]) -> Option<Mesh> {
+/// Also returns the cap triangles that closed the host (in caller units), so the
+/// caller can tell intended cap-rim openings apart from missing reveal faces.
+pub(crate) fn subtract_from_capped(
+    host: &Mesh, cutters: &[&Mesh], length_unit_scale: f64,
+) -> Option<(Mesh, Vec<Tri>)> {
+    let scale = crate::mesh_check::validated_length_unit_scale(length_unit_scale);
     let cutting: usize = cutters.iter().map(|c| c.triangle_count()).fold(0, usize::saturating_add);
     let pairs = host.triangle_count().saturating_add(MOST_OPEN_EDGES).saturating_mul(cutting);
     budget::second_try(pairs, || {
-        let host = mesh_to_tris(host);
+        let host = mesh_to_tris_scaled(host, scale)?;
         let owned = host.len();
         let capped = close(host)?;
         // Only the host's own faces: a cap is not a face to weld to.
-        let parts = cutters_on_host(&capped[..owned], cutters, true)?;
+        let parts = cutters_on_host(&capped[..owned], cutters, true, scale)?;
         let boxes: Vec<Aabb> = parts.iter().map(|part| tris_aabb(part)).collect();
         for (k, a) in boxes.iter().enumerate() {
             if boxes[..k].iter().any(|b| abut_candidates(a, b)) {
@@ -55,9 +60,22 @@ pub(crate) fn subtract_from_capped(host: &Mesh, cutters: &[&Mesh]) -> Option<Mes
             }
         }
         let refs: Vec<&[Tri]> = parts.iter().map(Vec::as_slice).collect();
-        let (cut, changed) = difference_capped(&capped, owned, &refs)?;
-        changed.then(|| tris_to_mesh_without_plane_tags(&cut))
+        let (mut cut, changed) = difference_capped(&capped, owned, &refs)?;
+        if !changed { return None; }
+        let mut caps = capped[owned..].to_vec();
+        if scale != 1.0 && (!unscale_tris(&mut cut, scale) || !unscale_tris(&mut caps, scale)) {
+            return None;
+        }
+        Some((tris_to_mesh_without_plane_tags(&cut), caps))
     })
+}
+
+fn unscale_tris(tris: &mut [Tri], scale: f64) -> bool {
+    for c in tris.iter_mut().flatten().flatten() {
+        *c /= scale;
+        if !c.is_finite() { return false; }
+    }
+    true
 }
 
 /// `tris` followed by the caps that close every gap between them, facing outwards.

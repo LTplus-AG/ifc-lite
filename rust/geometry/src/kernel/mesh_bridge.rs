@@ -77,6 +77,20 @@ pub fn mesh_to_tris(m: &Mesh) -> Vec<Tri> {
         .collect()
 }
 
+/// Like [`mesh_to_tris`], scaling positions into metres before snapping when `scale != 1.0`.
+pub(super) fn mesh_to_tris_scaled(m: &Mesh, scale: f64) -> Option<Vec<Tri>> {
+    if scale == 1.0 {
+        return Some(mesh_to_tris(m));
+    }
+    let vertex = |i: u32| -> Option<[f64; 3]> {
+        let b = (i as usize).checked_mul(3)?;
+        let p = m.positions.get(b..b.checked_add(3)?)?;
+        let c = [f64::from(p[0]) * scale, f64::from(p[1]) * scale, f64::from(p[2]) * scale];
+        c.iter().all(|v| v.is_finite()).then(|| c.map(snap))
+    };
+    m.indices.chunks_exact(3).map(|c| Some([vertex(c[0])?, vertex(c[1])?, vertex(c[2])?])).collect()
+}
+
 /// The triangle's supporting plane in f64: unit normal + offset (`n . v0`),
 /// BEFORE any f32 cast. `(0,0,1,0)`-ish degenerate fallback for a
 /// zero-area triangle, matching `face_normal`'s old `[0,0,1]` default.
@@ -241,7 +255,7 @@ pub(crate) fn subtract_many_with_conformity(
     crate::csg_capture::record_many(host, cutters, opening, retain_conforming_miss);
     if super::budget::tripped() { return (BatchSubtract::Nonconforming, false, None); }
     let h = orient_outward(mesh_to_tris(host));
-    let Some(comp_tris) = cutters_on_host(&h, cutters, opening) else { return (BatchSubtract::Nonconforming, false, None); };
+    let Some(comp_tris) = cutters_on_host(&h, cutters, opening, 1.0) else { return (BatchSubtract::Nonconforming, false, None); };
     // Budget-neutral by construction (`abutting` snapshots around its union),
     // so no trip check is needed here: `cutters_on_host` already made one.
     let comp_tris = super::abutting::merge_abutting_components(comp_tris);
@@ -274,10 +288,10 @@ pub(crate) fn subtract_many_with_conformity(
 /// The `cutters` welded to the faces of the host `h` and turned outwards. `None` when
 /// that uses up the budget.
 #[inline(never)]
-fn cutters_on_host(h: &[Tri], cutters: &[&Mesh], opening: bool) -> Option<Vec<Vec<Tri>>> {
+fn cutters_on_host(h: &[Tri], cutters: &[&Mesh], opening: bool, scale: f64) -> Option<Vec<Vec<Tri>>> {
     let mut comp_tris: Vec<Vec<Tri>> = Vec::with_capacity(cutters.len());
     for m in cutters {
-        let mut c = mesh_to_tris(m);
+        let mut c = mesh_to_tris_scaled(m, scale)?;
         if opening {
             promote_subtract_cutter_onto_host_faces(&mut c, h);
         } else {

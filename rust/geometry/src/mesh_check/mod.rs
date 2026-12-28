@@ -56,7 +56,7 @@ mod volume;
 #[cfg(test)]
 pub(crate) mod closure_tests;
 
-pub(crate) use closure::closure_grid_in_units;
+pub(crate) use closure::{closure_pitch_in_units, validated_length_unit_scale};
 #[cfg(test)]
 pub(crate) use closure::CLOSURE_PITCH;
 pub use closure::{

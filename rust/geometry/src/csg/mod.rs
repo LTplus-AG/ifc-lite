@@ -168,7 +168,7 @@ pub struct ClippingProcessor {
     /// on the `processors/boolean` path, METRES on `router/layers`. See
     /// [`plane_eps`] for the frames, the sizing and the KNOWN LIMITATION.
     pub epsilon: f64,
-    /// Metres per caller unit, used only by the physical ring-width noise gate.
+    /// Metres per caller unit (consolidation, closure audit, and open-host recut).
     length_unit_scale: f64,
     /// Boolean / CSG failures recorded since the last `take_failures()`.
     /// Interior-mutable so the existing `&self` API stays unchanged.

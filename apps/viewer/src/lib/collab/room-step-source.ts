@@ -14,7 +14,7 @@
 import { IfcParser, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import type { BlobStore, DeclaredQuantity, LocalPlacement, ModelSlotRef, PropertyValue as CollabPropertyValue } from '@ifc-lite/collab';
 import { roomSlotPath } from './model-slot-ref';
-import { fileRecordId, isFileRecordUnchanged, isPlacementUnchanged } from './file-records';
+import { fileRecordId, isFileRecordUnchanged, isPlacementUnchanged, OPENING_HOST_CLASS } from './file-records';
 import { notesByEntity } from './room-quantity-types';
 import type { RoomStepAddition, RoomSymbolicSource } from './room-symbolic-source';
 import { collabNotice, roomNoticeError } from './collab-notices';
@@ -147,7 +147,7 @@ export function bindRoomStepSource(
     const targetId = roomPathToId.get(path);
     if (targetId !== undefined) ownerIds.set(expressId, targetId);
     else if (heldWalls?.has(path) && !structuredForPath?.(path)
-      && /^IfcWall(StandardCase|ElementedCase)?$/i.test(parsed.dataStore.entities.getTypeName(expressId))) deletedHosts.add(expressId);
+      && OPENING_HOST_CLASS.test(parsed.dataStore.entities.getTypeName(expressId))) deletedHosts.add(expressId);
   }
   const readRoom = (): RoomNow => {
     const placements = new Map<number, LocalPlacement>(), baselines = new Map<number, LocalPlacement>();

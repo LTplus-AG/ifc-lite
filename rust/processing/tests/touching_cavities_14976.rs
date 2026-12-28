@@ -247,19 +247,18 @@ fn a_flat_roof_keeps_its_cavities() {
     check([("fall of 2.9 degrees", leaning(2.9, &overlapping(INSIDE, INSIDE)), None)]);
 }
 
-/// Known leftover: at a small fall the faces around a cavity still store a shared
-/// corner a rounding step apart, which leaves these open edges. They were 30 and
-/// 18 while the box was cut through. The right number is 0, so lower them once
-/// the seams close (#15128; see the test on seams below).
+/// At a small fall the faces around a cavity stored a shared corner a rounding
+/// step apart, which left 12 and 6 open edges. `post::finish` joins such corners
+/// (#15128).
 #[test]
-fn a_cavity_under_a_small_fall_keeps_a_few_seams() {
-    for (fall, open_edges) in [(0.5, 12), (1.0, 6)] {
+fn a_cavity_under_a_small_fall_has_no_seams() {
+    for fall in [0.5, 1.0] {
         let lone = single(INSIDE);
         let roof = leaning(fall, &lone);
         let (expected, got) = (roof.expected(), outcome(&roof.ifc()));
         println!("SEAM fall of {fall} degrees: {:.4} m3, {} open edges, {} wide ones", got.volume, got.open_edges, got.wide_open_edges);
         assert!((got.volume - expected).abs() < 1.0e-4, "fall of {fall}: {expected} but {}", got.volume);
-        assert_eq!((got.failures, got.open_edges, got.wide_open_edges), (0, open_edges, 0), "fall of {fall}");
+        assert_eq!((got.failures, got.open_edges, got.wide_open_edges), (0, 0, 0), "fall of {fall}");
     }
 }
 
@@ -278,10 +277,12 @@ fn a_pitched_roof_is_still_cut_through() {
 }
 
 /// A fault older than #14976, in a plate that is not level: the faces around the
-/// hole store a shared corner a rounding step apart, which leaves 32 open edges.
-/// The clean-up that joins such corners runs only if a triangle is thinner than
-/// 1:8 (`canonicalize_cut_vertices`), as the 20 mm above make sure of. Once no
-/// edge is open here, move the pair to the test above.
+/// hole stored a shared corner a rounding step apart, which left 32 open edges.
+/// The 20 mm above avoid that: they leave a triangle thinner than 1:8, for which
+/// `canonicalize_cut_vertices` joins the corners. `post::finish` now joins them
+/// in any cut of a sloped plate (#15128), but this pair has not been measured
+/// since, so the limit stays. Once no edge is open here, move the pair to the
+/// test above.
 #[test]
 fn a_hole_in_a_pitched_roof_has_seams_of_a_rounding_step_at_most() {
     for fall in [3.1, 10.0] {

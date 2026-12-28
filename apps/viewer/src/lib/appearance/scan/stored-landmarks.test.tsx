@@ -99,6 +99,8 @@ const cpuPicks: { name: string; hit: Omit<PickResult, 'expressId'>; refused?: Re
   { name: 'reports a surface that moved in depth', hit: { worldXYZ: { x: 0.25, y: 0.25, z: 0.001 }, cpuRay: 'complete' }, refused: /surface changed/ },
   { name: 'does not accept the texel centre', hit: { worldXYZ: { x: 0.254, y: 0.254, z: 0 }, cpuRay: 'complete' }, refused: /surface changed/ },
   { name: 'refuses when a nearer surface may be missing', hit: { worldXYZ: { x: 0.25, y: 0.25, z: 0 }, cpuRay: 'partial' }, refused: /cannot confirm which surface/ },
+  { name: 'accepts a matching geometry item', hit: { worldXYZ: { x: 0.25, y: 0.25, z: 0 }, cpuRay: 'complete', geometryItemId: 20 } },
+  { name: 'rejects a mismatched geometry item', hit: { worldXYZ: { x: 0.25, y: 0.25, z: 0 }, cpuRay: 'complete', geometryItemId: 99 }, refused: /surface changed/ },
 ];
 for (const { name, hit, refused } of cpuPicks) {
   test(`#14770 CPU fallback pick at 1000 CSS pixels ${name}`, async () => {

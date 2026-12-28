@@ -9,7 +9,7 @@ import { PickingManager } from './picking-manager.js';
 import { AnnotationPicker } from './annotation-picking.js';
 import type { Picker } from './picker.js';
 import type { MeshData } from '@ifc-lite/geometry';
-import type { PickResult } from './types.js';
+import type { PickOptions, PickResult } from './types.js';
 
 function harness(overBudget: boolean) {
   const camera = new Camera();
@@ -60,7 +60,7 @@ test('#14770 a CPU pick is marked, lies on the pointer ray and says when a neare
   assert.ok(Math.abs(hit.worldXYZ.x - (origin.x + t * direction.x)) < 1e-9);
   assert.ok(Math.abs(hit.worldXYZ.y - (origin.y + t * direction.y)) < 1e-9);
 
-  const coverage = async () => (await h.manager.pick(103, 101))?.cpuRay;
+  const coverage = async (options?: PickOptions) => (await h.manager.pick(103, 101, options))?.cpuRay;
   h.manager.setPointPickProvider(() => ({ nodes: [{ expressId: 900, chunks: [] }], sizing: { sizeMode: 0, worldRadius: 0.02, pointSizePx: 4 } }));
   assert.equal(await coverage(), 'partial', 'the raycast does not test points');
   h.manager.setPointPickProvider(null);
@@ -72,8 +72,14 @@ test('#14770 a CPU pick is marked, lies on the pointer ray and says when a neare
   h.scene.getReleasedInstanceModelIndices = () => [];
   h.scene.getMeshes = () => [{ expressId: 801 }] as ReturnType<Scene['getMeshes']>;
   assert.equal(await coverage(), 'partial', 'host meshes have no CPU triangles');
+  assert.equal(await coverage({ hiddenIds: new Set([801]) }), 'complete', 'hidden host meshes cannot occlude');
   h.scene.getMeshes = () => [{ expressId: 801, hydrated: true }] as ReturnType<Scene['getMeshes']>;
   assert.equal(await coverage(), 'complete', 'pick copies duplicate tested geometry');
+  h.scene.getMeshes = () => [{
+    expressId: 801,
+    mergedSelection: { itemId: undefined, modelIndex: undefined, pieces: new WeakSet(), revision: 0, authored: 0 },
+  }] as ReturnType<Scene['getMeshes']>;
+  assert.equal(await coverage(), 'complete', 'merged selection highlights duplicate tested geometry');
   h.scene.hasDirectSnapshot = () => true;
   assert.equal(await coverage(), 'partial', 'a GPU-only snapshot is not tested');
 

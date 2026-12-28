@@ -30,7 +30,6 @@
 //! pipeline that knows. [`orient_mesh_outward_verdict`] hands that verdict back
 //! (it used to be computed and dropped on the floor); see [`OrientVerdict`].
 
-use crate::kernel::signed_volume::signed_volume6_of;
 use crate::Mesh;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
@@ -43,6 +42,7 @@ use adjacency::EdgeAdjacency;
 #[cfg(test)]
 use adjacency::EdgeInc;
 
+mod closure;
 mod weld;
 #[cfg(test)]
 use weld::WELD_SCALE;
@@ -57,12 +57,15 @@ use weld::WELD_SCALE;
 /// identical fill sequence, so the flip decisions and `indices.swap`s are unchanged.
 #[derive(Default)]
 struct OrientScratch {
-    vid_of: FxHashMap<(i64, i64, i64), u32>,
+    vid_of: FxHashMap<[u32; 3], u32>,
+    cell_heads: FxHashMap<(i64, i64, i64), u32>,
     vpos: Vec<[f64; 3]>,
     corner: Vec<u32>,
     edge_tris: EdgeAdjacency,
     flip: Vec<bool>,
     visited: Vec<bool>,
+    /// One seed per open component before joining boundary corners.
+    open_seeds: Vec<bool>,
     comp: Vec<usize>,
     stack: Vec<usize>,
     /// Triangles of every closed orientable component, back to back, and each
@@ -201,11 +204,11 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     let mut scratch = ORIENT_SCRATCH.with(|c| c.borrow_mut().take()).unwrap_or_default();
     let exact_weld = weld::triangle_vertices(mesh, vertex_count, &mut scratch.vid_of,
         &mut scratch.vpos, &mut scratch.corner);
-    let mut verdict = orient_components(mesh, &mut scratch);
+    let mut verdict = orient_components(mesh, &mut scratch, false);
     // #15035: exact duplicates already close ordinary solids. Only search for
     // nearby boundary corners when that failed, before committing any flips.
     if exact_weld && !verdict.all_closed && weld::join_boundaries(mesh, &mut scratch) {
-        verdict = orient_components(mesh, &mut scratch);
+        verdict = orient_components(mesh, &mut scratch, true);
     }
     for (t, &flip) in scratch.flip.iter().enumerate() {
         if flip {
@@ -218,9 +221,37 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     verdict
 }
 
-fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch) -> OrientVerdict {
+fn build_edges(
+    edge_tris: &mut EdgeAdjacency,
+    ntri: usize,
+    vertices: usize,
+    tv: impl Fn(usize) -> [u32; 3],
+) {
+    // Undirected welded edge -> incident triangles. >2 incident ⇒ non-manifold.
+    edge_tris.reset(ntri, vertices);
+    for t in 0..ntri {
+        let v = tv(t);
+        let base = t * 3;
+        if v[0] != v[1] {
+            edge_tris.push(v[0], v[1], base);
+        }
+        if v[1] != v[2] {
+            edge_tris.push(v[1], v[2], base + 1);
+        }
+        if v[2] != v[0] {
+            edge_tris.push(v[2], v[0], base + 2);
+        }
+    }
+}
+
+fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch, joined: bool) -> OrientVerdict {
     let ntri = mesh.indices.len() / 3;
-    let OrientScratch { vpos, corner, edge_tris, flip, visited, comp, stack, closed_tris, closed_spans, .. } = scratch;
+    let OrientScratch {
+        vpos, corner, edge_tris, flip, visited, open_seeds, comp, stack, closed_tris, closed_spans, ..
+    } = scratch;
+    if !joined {
+        open_seeds.clear();
+    }
     let tv = weld::triangle_lookup(mesh, corner);
 
     // A triangle's welded corners, wound as `flipped` says.
@@ -230,15 +261,7 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch) -> OrientVerdict 
         [vpos[i0 as usize], vpos[i1 as usize], vpos[i2 as usize]]
     };
 
-    // Undirected welded edge -> incident triangles. >2 incident ⇒ non-manifold.
-    edge_tris.reset(ntri, vpos.len());
-    for t in 0..ntri {
-        let v = tv(t);
-        let base = t * 3;
-        if v[0] != v[1] { edge_tris.push(v[0], v[1], base); }
-        if v[1] != v[2] { edge_tris.push(v[1], v[2], base + 1); }
-        if v[2] != v[0] { edge_tris.push(v[2], v[0], base + 2); }
-    }
+    build_edges(edge_tris, ntri, vpos.len(), tv);
 
     // `clear()` + `resize(ntri, false)` reproduces the original `vec![false; ntri]`.
     flip.clear();
@@ -315,6 +338,10 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch) -> OrientVerdict 
         verdict.all_closed &= closed && comp.len() > 1;
         verdict.all_orientable &= orientable;
 
+        if !joined && !closed {
+            open_seeds.resize(ntri, false);
+            open_seeds[seed] = true;
+        }
         if !orientable || !closed {
             for &t in comp.iter() {
                 flip[t] = false; // open / non-orientable — leave winding as authored
@@ -324,7 +351,21 @@ fn orient_components(mesh: &Mesh, scratch: &mut OrientScratch) -> OrientVerdict 
 
         // Which way it faces is decided once all are known (`nesting`); only its
         // signed volume (AABB-centred, `kernel::signed_volume`) is taken here.
-        let vol6 = signed_volume6_of(comp.iter().map(|&t| corners(t, flip[t])));
+        let vol6 = if !joined {
+            closure::closed_volume(vpos, comp, flip, &corners)
+        } else {
+            match closure::component_volume(mesh, comp, open_seeds, flip, &corners) {
+                Ok(volume) => volume,
+                Err(pieces) => {
+                    verdict.all_closed = false;
+                    verdict.components += (pieces - 1) as u32;
+                    for &t in comp.iter() {
+                        flip[t] = false;
+                    }
+                    continue; // Neither a container nor a cavity in the nesting pass.
+                }
+            }
+        };
         closed_spans.push(nesting::ClosedSpan::new(closed_tris.len(), comp, flip, vol6));
         closed_tris.extend_from_slice(comp);
     }

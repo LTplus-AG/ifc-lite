@@ -1085,3 +1085,226 @@ fn rounding_intervals_use_the_step_toward_the_other_corner_15035() {
         }
     }
 }
+
+// #15035: welding the rims of two sheets can pair every edge without
+// enclosing a solid.
+fn facing_sheets_15035(quads: bool, opposite: bool, levels: [f32; 2]) -> Mesh {
+    let sheet = |z, upper| {
+        let mut faces = if quads && upper {
+            vec![[0, 1, 3], [1, 2, 3]]
+        } else if quads {
+            vec![[0, 1, 2], [0, 2, 3]]
+        } else {
+            vec![[0, 1, 3]]
+        };
+        if upper && opposite {
+            for face in &mut faces {
+                face.swap(1, 2);
+            }
+        }
+        soup(
+            &[[0.0, 0.0, z], [1.0, 0.0, z], [1.0, 1.0, z], [0.0, 1.0, z]],
+            &faces,
+        )
+    };
+    merged(&[sheet(levels[0], false), sheet(levels[1], true)])
+}
+
+fn assert_open_pair_15035(mut mesh: Mesh) {
+    let authored = mesh.indices.clone();
+    let v = orient_mesh_outward_verdict(&mut mesh);
+    assert!(
+        !v.flipped && !v.all_closed && !v.is_single_closed_solid(),
+        "{v:?}"
+    );
+    assert!(v.all_orientable);
+    assert_eq!(v.components, 2);
+    assert_eq!(mesh.indices, authored);
+}
+
+#[test]
+fn parallel_open_triangles_keep_both_windings_15035() {
+    for opposite in [false, true] {
+        assert_open_pair_15035(facing_sheets_15035(false, opposite, [4e-6, 6e-6]));
+    }
+}
+
+#[test]
+fn opposite_diagonal_quads_do_not_enclose_a_solid_15035() {
+    for opposite in [false, true] {
+        for levels in [[4e-6, 6e-6], [0.0, 2e-6]] {
+            let mut pair = facing_sheets_15035(true, opposite, levels);
+            assert_open_pair_15035(pair.clone());
+            // Tilt the common plane so no axis of the bounding box is flat.
+            for p in pair.positions.chunks_exact_mut(3) {
+                p[2] = p[0] + p[1] + (p[2] - levels[0]);
+            }
+            assert_open_pair_15035(pair);
+        }
+    }
+}
+
+#[test]
+fn coplanar_indexed_quads_stay_separate_15035() {
+    let mut mesh = Mesh::new();
+    for x in [0.0_f32, 2e-6] {
+        let base = (mesh.positions.len() / 3) as u32;
+        mesh.positions.extend_from_slice(&[
+            x, 0.0, 0.0,
+            x + 1.0, 0.0, 0.0,
+            x + 1.0, 1.0, 0.0,
+            x, 1.0, 0.0,
+        ]);
+        mesh.indices.extend_from_slice(&[
+            base, base + 1, base + 2,
+            base, base + 2, base + 3,
+        ]);
+    }
+    assert_open_pair_15035(mesh);
+}
+
+fn square_fan_15035(pts: [[f32; 3]; 5]) -> Mesh {
+    soup(&pts, &[[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+}
+
+fn assert_touching_sheets_15035(first: &Mesh, second: &Mesh) {
+    for reversed in [false, true] {
+        let mut other = second.clone();
+        if reversed {
+            for face in other.indices.chunks_exact_mut(3) {
+                face.swap(1, 2);
+            }
+        }
+        for mut mesh in [
+            merged(&[first.clone(), other.clone()]),
+            merged(&[other.clone(), first.clone()]),
+        ] {
+            let authored = mesh.indices.clone();
+            let verdict = orient_mesh_outward_verdict(&mut mesh);
+            assert!(
+                !verdict.all_closed && !verdict.flipped && verdict.all_orientable,
+                "{verdict:?}"
+            );
+            assert_eq!(verdict.components, 1);
+            assert_eq!(mesh.indices, authored);
+        }
+    }
+}
+
+#[test]
+fn touching_quad_and_fan_keep_their_shared_rim_open_15035() {
+    for z in [0.0_f32, 256.0] {
+        let a = [0.0, 0.0, z];
+        let b = [1.0, 0.0, z];
+        let c = [1.0, 1.0, z];
+        let d = [0.0, 1.0, z];
+        let (split, centre) = if z == 0.0 {
+            ([0.0, 1.0, 2e-6], 2e-6)
+        } else {
+            ([2e-6, 1.0, z], z.next_up())
+        };
+        let fan = square_fan_15035([a, b, c, split, [0.5, 0.5, centre]]);
+        let quad = soup(&[a, b, c, d], &[[0, 1, 2], [0, 2, 3]]);
+        assert_touching_sheets_15035(&quad, &fan);
+
+        let divided = soup(
+            &[a, b, c, d, [0.75, 0.25, z]],
+            &[[0, 1, 4], [1, 2, 4], [2, 0, 4], [0, 2, 3]],
+        );
+        assert_touching_sheets_15035(&divided, &fan);
+    }
+}
+
+#[test]
+fn both_split_representatives_must_enclose_volume_15035() {
+    let e = 2.0_f32.powi(-18);
+    let a = [0.0, 0.0, 0.0];
+    let b = [1.0, 0.0, 0.0];
+    let c = [0.0, 1.0, 0.0];
+    let p = [0.0, 0.0, e];
+    let d = [0.25, 0.25, e / 2.0];
+    let triangle = soup(&[a, b, c], &[[0, 1, 2]]);
+    let fan = soup(&[p, b, c, d], &[[0, 1, 3], [1, 2, 3], [2, 0, 3]]);
+    assert_touching_sheets_15035(&triangle, &fan);
+}
+
+#[test]
+fn rounding_a_planar_fan_across_a_binade_keeps_it_open_15035() {
+    let u = 2.0_f32.powi(-20);
+    let z = 16.0 - 3.0 * u;
+    let a = [0.0, 0.0, z];
+    let b = [1.0, 0.0, z];
+    let c = [0.0, 1.0, z];
+    let p = [0.0, 0.0, z + 4.0 * u];
+    let d = [0.25, 0.25, z + 2.0 * u];
+    let triangle = soup(&[a, b, c], &[[0, 1, 2]]);
+    let fan = soup(&[p, b, c, d], &[[0, 1, 3], [1, 2, 3], [2, 0, 3]]);
+    assert_touching_sheets_15035(&triangle, &fan);
+}
+
+#[test]
+fn a_loose_corner_on_a_fan_triangle_keeps_the_sheet_open_15035() {
+    let u = 2.0_f32.powi(-20);
+    let z = 16.0 - 3.0 * u;
+    let a = [0.0, 0.0, z];
+    let b = [0.25, 0.25, z + 2.0 * u];
+    let c = [1.0, 0.0, z];
+    let d = [0.0, 1.0, z];
+    let p = [0.0, 0.0, z + 4.0 * u];
+    let triangle = soup(&[p, c, d], &[[0, 1, 2]]);
+    let fan = soup(&[a, b, c, p, d], &[[0, 1, 2], [3, 4, 1], [1, 4, 2]]);
+    assert_touching_sheets_15035(&triangle, &fan);
+}
+
+#[test]
+fn a_split_interior_fan_centre_keeps_the_sheet_open_15035() {
+    for z in [0.0_f64, 16.0, 256.0, 512.0] {
+        let point = |x: f64, y: f64| [x as f32, y as f32, (z + 0.3 * x + 0.2 * y) as f32];
+        let b = point(0.0, 0.0);
+        let c = point(1.0, 0.0);
+        let d = point(0.0, 1.0);
+        let p = point(0.3, 0.4);
+        let a = point(0.3 + 1e-6, 0.4);
+        let loose = soup(&[a, b, c], &[[0, 1, 2]]);
+        let rest = soup(&[p, b, c, d], &[[0, 2, 3], [0, 3, 1], [1, 3, 2]]);
+        assert_touching_sheets_15035(&loose, &rest);
+    }
+}
+
+#[test]
+fn two_step_thick_box_with_two_split_corners_faces_outward_15035() {
+    let mut body = cube(&[]);
+    for p in body.positions.chunks_exact_mut(3) {
+        p[2] = 512.0 + p[2] * 2.0_f32.powi(-13);
+    }
+    for i in [2, 4] {
+        body.positions[3 * i] += 2.0_f32.powi(-19);
+    }
+    let outward = body.indices.clone();
+    for tri in body.indices.chunks_exact_mut(3) {
+        tri.swap(1, 2);
+    }
+    let v = orient_mesh_outward_verdict(&mut body);
+    assert!(v.is_single_closed_solid() && v.flipped, "{v:?}");
+    assert_eq!(body.indices, outward);
+}
+
+#[test]
+fn closed_solid_alongside_facing_sheets_still_orients_outward_15035() {
+    let mut body = cube(&[]);
+    for p in body.positions.chunks_exact_mut(3) {
+        p[0] += 5.0;
+    }
+    let outward = body.indices.clone();
+    for tri in body.indices.chunks_exact_mut(3) {
+        tri.swap(1, 2);
+    }
+    let sheets = facing_sheets_15035(true, false, [0.0, 2e-6]);
+    let mut mesh = merged(&[body, sheets]);
+    let authored_sheets = mesh.indices[outward.len()..].to_vec();
+    let v = orient_mesh_outward_verdict(&mut mesh);
+    assert!(v.flipped && !v.all_closed && v.all_orientable, "{v:?}");
+    assert_eq!(v.components, 3);
+    assert_eq!(&mesh.indices[..outward.len()], outward.as_slice());
+    assert_eq!(&mesh.indices[outward.len()..], authored_sheets.as_slice());
+}

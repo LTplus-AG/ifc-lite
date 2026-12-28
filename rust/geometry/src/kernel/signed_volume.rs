@@ -83,29 +83,79 @@ pub(crate) fn signed_volume6_about(tris: &[Tri], o: &[f64; 3]) -> f64 {
     sum_about(tris.iter().copied(), o)
 }
 
-fn aabb_centre(tris: impl Iterator<Item = Tri>) -> Option<[f64; 3]> {
+/// AABB centre of all points, given in groups of `N` (3 for triangles).
+pub(crate) fn aabb_centre<const N: usize>(
+    groups: impl Iterator<Item = [[f64; 3]; N]>,
+) -> Option<[f64; 3]> {
+    bounds(groups).map(|(lo, hi)| centre(lo, hi))
+}
+
+fn centre(lo: [f64; 3], hi: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|k| (lo[k] + hi[k]) * 0.5)
+}
+
+fn bounds<const N: usize>(
+    groups: impl Iterator<Item = [[f64; 3]; N]>,
+) -> Option<([f64; 3], [f64; 3])> {
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];
     let mut any = false;
-    for t in tris {
+    for group in groups {
         any = true;
-        for v in &t {
+        for v in &group {
             for k in 0..3 {
                 lo[k] = lo[k].min(v[k]);
                 hi[k] = hi[k].max(v[k]);
             }
         }
     }
-    any.then(|| {
-        [
-            (lo[0] + hi[0]) * 0.5,
-            (lo[1] + hi[1]) * 0.5,
-            (lo[2] + hi[2]) * 0.5,
-        ]
-    })
+    any.then_some((lo, hi))
 }
 
-fn sum_about(tris: impl Iterator<Item = Tri>, o: &[f64; 3]) -> f64 {
+/// Signed sixfold volume for newly joined, consistently oriented shells of
+/// finite `f32` vertices. Falls back to exact integer arithmetic only when the
+/// `f64` sum is within its own rounding bound; displacement is checked by the
+/// caller.
+pub(crate) fn joined_volume6_of(tris: impl ExactSizeIterator<Item = Tri> + Clone) -> f64 {
+    if tris.len() < 4 {
+        return 0.0;
+    }
+    let Some((lo, hi)) = bounds(tris.clone()) else {
+        return 0.0;
+    };
+    let box_volume = (hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]);
+    if box_volume == 0.0 {
+        return 0.0;
+    }
+    let vol6 = sum_about(tris.clone(), &centre(lo, hi));
+    let n = tris.len() as f64;
+    let error = 12.0 * n * (n + 16.0) * f64::EPSILON * box_volume;
+    if vol6.abs() > error {
+        return vol6;
+    }
+    exact_f32_volume6(tris)
+}
+
+/// Exact sixfold signed volume for finite `f32` vertices. Every finite `f32`
+/// is an integer multiple of `2^-149` with fewer than 278 magnitude bits, so
+/// the summed triple products fit in `I1024`.
+#[cold]
+fn exact_f32_volume6(tris: impl Iterator<Item = Tri>) -> f64 {
+    use bnum::cast::CastFrom;
+    use bnum::types::I1024;
+
+    let unit = f64::from(f32::MIN_POSITIVE) * f64::from(f32::EPSILON);
+    let mut total = I1024::cast_from(0_i32);
+    for tri in tris {
+        let [a, b, c] = tri.map(|p| p.map(|x| I1024::cast_from(x / unit)));
+        total += a[0] * (b[1] * c[2] - b[2] * c[1])
+            + a[1] * (b[2] * c[0] - b[0] * c[2])
+            + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    }
+    f64::cast_from(total) * (unit * unit * unit)
+}
+
+pub(crate) fn sum_about(tris: impl Iterator<Item = Tri>, o: &[f64; 3]) -> f64 {
     tris.map(|t| tetra_volume6(&t[0], &t[1], &t[2], o)).sum()
 }
 

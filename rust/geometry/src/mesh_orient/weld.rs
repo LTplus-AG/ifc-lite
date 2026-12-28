@@ -19,13 +19,20 @@ fn check_grid_range(v: f32, exact: &mut bool) {
     crate::grid::round_i64_exact(v as f64 * WELD_SCALE, exact);
 }
 
+/// Canonical `f32` bit pattern treating `-0.0` as `+0.0` using integer ops.
+#[inline(always)]
+fn canonical_bits(v: f32) -> u32 {
+    let bits = v.to_bits();
+    if bits == (-0.0_f32).to_bits() { 0 } else { bits }
+}
+
 /// Map each triangle to its three welded vertex IDs in source winding, and
 /// report whether all positions are in range (see [`check_grid_range`]).
 /// The caller has checked all indices against the position buffer.
 pub(super) fn triangle_vertices(
     mesh: &Mesh,
     vertex_count: usize,
-    vid_of: &mut FxHashMap<(i64, i64, i64), u32>,
+    vid_of: &mut FxHashMap<[u32; 3], u32>,
     vpos: &mut Vec<[f64; 3]>,
     corner: &mut Vec<u32>,
 ) -> bool {
@@ -59,8 +66,8 @@ pub(super) fn triangle_vertices(
         let point = positions[idx as usize];
         // Exact copies (including opposite signs of zero) share an ID. Keep
         // the original position for distances, volume and containment.
-        let [x, y, z] = point.map(|v| if v == 0.0 { 0 } else { i64::from(v.to_bits()) });
-        let vid = *vid_of.entry((x, y, z)).or_insert_with(|| {
+        let key = point.map(canonical_bits);
+        let vid = *vid_of.entry(key).or_insert_with(|| {
             let id = vpos.len() as u32;
             for v in point {
                 check_grid_range(v, &mut exact);
@@ -118,45 +125,127 @@ fn nearby(a: [f64; 3], b: [f64; 3]) -> bool {
     squared <= RADIUS * RADIUS
 }
 
+/// Exact `x.floor() as i64` without a libm call, valid for every finite
+/// coordinate inside the `exact_weld` range (`|x| < 2^62`).
+#[inline(always)]
+fn floor_i64(x: f64) -> i64 {
+    let truncated = x as i64;
+    truncated - i64::from((truncated as f64) > x)
+}
+
+/// Narrow boundary vertices to those that have at least one other boundary
+/// vertex within `CELL` on every axis. Returns `Some(any)` when the bounded
+/// sweep completed (`flags[id] == 2` for candidates), or `None` when a dense
+/// cluster exceeded the window cap and all boundary vertices (`>= 1`) should
+/// enter the spatial hash.
+fn filter_close_boundary(vpos: &[[f64; 3]], bverts: &mut [u32], flags: &mut [u8]) -> Option<bool> {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for &id in bverts.iter() {
+        let p = vpos[id as usize];
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let spans = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    let ax = if spans[0] >= spans[1] && spans[0] >= spans[2] {
+        0
+    } else if spans[1] >= spans[2] {
+        1
+    } else {
+        2
+    };
+    let (ay, az) = match ax {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    bverts.sort_unstable_by(|&u, &v| vpos[u as usize][ax].total_cmp(&vpos[v as usize][ax]));
+    let mut any = false;
+    let mut start = 0usize;
+    for end in 0..bverts.len() {
+        let u = bverts[end] as usize;
+        let pu = vpos[u];
+        while start < end && pu[ax] - vpos[bverts[start] as usize][ax] > CELL {
+            start += 1;
+        }
+        if end - start > 16 {
+            return None;
+        }
+        for &vid in &bverts[start..end] {
+            let v = vid as usize;
+            let pv = vpos[v];
+            if (pu[ay] - pv[ay]).abs() <= CELL && (pu[az] - pv[az]).abs() <= CELL {
+                flags[u] = 2;
+                flags[v] = 2;
+                any = true;
+            }
+        }
+    }
+    Some(any)
+}
+
 /// #15035. Only boundary vertices are candidates. Index representatives,
 /// never their followers, so a chain of small gaps cannot bridge a wide one.
 /// Representatives are at least RADIUS apart, bounding the population of
 /// each fixed-size cell and keeping expected work linear even for soup.
+#[cold]
+#[inline(never)]
 pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -> bool {
     let tv = triangle_lookup(mesh, &scratch.corner);
     let ntri = mesh.indices.len() / 3;
-    let mut boundary = vec![false; scratch.vpos.len()];
+    let nv = scratch.vpos.len();
+    let mut flags = vec![0u8; nv];
+    let mut bverts = Vec::new();
     for t in 0..ntri {
         let [a, b, c] = tv(t);
         for (slot, (i, j)) in [(a, b), (b, c), (c, a)].into_iter().enumerate() {
             if i != j && !scratch.edge_tris.neighbors((i.min(j), i.max(j)), 3 * t + slot).0 {
-                boundary[i as usize] = true;
-                boundary[j as usize] = true;
+                if flags[i as usize] == 0 {
+                    flags[i as usize] = 1;
+                    bverts.push(i);
+                }
+                if flags[j as usize] == 0 {
+                    flags[j as usize] = 1;
+                    bverts.push(j);
+                }
             }
         }
     }
+    if bverts.len() < 2 {
+        return false;
+    }
 
-    let heads = &mut scratch.vid_of;
-    heads.clear();
-    let mut next = vec![u32::MAX; boundary.len()];
-    let mut remap = Vec::with_capacity(boundary.len());
+    let min_flag = match filter_close_boundary(&scratch.vpos, &mut bverts, &mut flags) {
+        Some(false) => return false,
+        Some(true) => 2u8,
+        None => 1u8,
+    };
+
+    let heads = &mut scratch.cell_heads;
+    crate::scratch_map::reset_for(heads, bverts.len());
+    let mut next = vec![u32::MAX; nv];
+    let mut remap = Vec::with_capacity(nv);
     let mut changed = false;
     for (id, &p) in scratch.vpos.iter().enumerate() {
         let mut target = id as u32;
-        if boundary[id] {
-            let [x, y, z] = p.map(|v| (v / CELL).floor() as i64);
+        if flags[id] >= min_flag {
+            let [x, y, z] = p.map(|v| floor_i64(v / CELL));
             // Check all possible cells and prefer the first source corner,
             // independent of cell traversal order or the grid's phase.
-            for i in (x - 1)..=(x + 1) {
-                for j in (y - 1)..=(y + 1) {
-                    for k in (z - 1)..=(z + 1) {
-                        let Some(&first) = heads.get(&(i, j, k)) else { continue };
-                        let mut other = first;
-                        while other != u32::MAX {
-                            if nearby(p, scratch.vpos[other as usize]) {
-                                target = target.min(other);
+            if !heads.is_empty() {
+                for i in (x - 1)..=(x + 1) {
+                    for j in (y - 1)..=(y + 1) {
+                        for k in (z - 1)..=(z + 1) {
+                            let Some(&first) = heads.get(&(i, j, k)) else { continue };
+                            let mut other = first;
+                            while other != u32::MAX {
+                                if nearby(p, scratch.vpos[other as usize]) {
+                                    target = target.min(other);
+                                }
+                                other = next[other as usize];
                             }
-                            other = next[other as usize];
                         }
                     }
                 }
@@ -172,17 +261,16 @@ pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -
     if !changed {
         return false;
     }
-    // Reuse the boundary flags to veto only representatives that would
+    // Reuse the flags buffer to veto only representatives that would
     // erase a real edge. A short edge on an unrelated sheet must not stop
     // a closed shell from recovering its shared corners (#15035).
-    let mut blocked = boundary;
-    blocked.fill(false);
+    flags.fill(0);
     for t in 0..ntri {
         let [a, b, c] = tv(t);
         for (i, j) in [(a, b), (b, c), (c, a)] {
             let target = remap[i as usize];
             if i != j && target == remap[j as usize] {
-                blocked[target as usize] = true;
+                flags[target as usize] = 1;
             }
         }
     }
@@ -190,11 +278,27 @@ pub(super) fn join_boundaries(mesh: &Mesh, scratch: &mut super::OrientScratch) -
     for id in &mut scratch.corner {
         if *id != u32::MAX {
             let target = remap[*id as usize];
-            if target != *id && !blocked[target as usize] {
+            if target != *id && flags[target as usize] == 0 {
                 *id = target;
                 joined = true;
             }
         }
     }
     joined
+}
+
+#[cfg(test)]
+mod tests {
+    use super::floor_i64;
+
+    #[test]
+    fn floor_i64_matches_f64_floor_in_grid_range_15035() {
+        for x in [
+            0.0, -0.0, 0.25, -0.25, 1.0, -1.0, 1.9999999, -1.0000001,
+            1e9 + 0.5, -1e9 - 0.5, 4_503_599_627_370_495.5, -4_503_599_627_370_495.5,
+            4_503_599_627_370_496.0, -4_503_599_627_370_496.0, 1.0e18, -1.0e18,
+        ] {
+            assert_eq!(floor_i64(x), x.floor() as i64, "{x}");
+        }
+    }
 }

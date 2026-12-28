@@ -26,9 +26,14 @@ type FileRecordRuntime = Pick<typeof import('@ifc-lite/collab'), 'createEntity' 
 
 const PROPERTY = 'bsi::ifc::prop::';
 const PLACEMENT = `${PROPERTY}ObjectPlacement`;
+const OBJECT_TYPE = `${PROPERTY}ObjectType`;
+/** The ObjectType that marks a slab as one plane of a roof (`PART_TYPE` in `@ifc-lite/create`), as files have it. */
+const ROOF_PLANE = 'IfcLite_RoofPlane';
 const SOURCE_ID = 'ifc-lite::sourceExpressId';
 /** Marker written on storeys whose file records could not be shared because the source file is unreadable or over limit. */
 export const FILE_RECORDS_UNAVAILABLE = 'ifc-lite::fileRecordsUnavailable';
+/** The elements that a joiner can place an opening in: their placement and body are shared too. */
+export const OPENING_HOST_CLASS = /^Ifc(Wall|Slab)(StandardCase|ElementedCase)?$/i;
 const RECORD_PATH = /^ifc-lite-ref-([1-9]\d*)$/;
 /** A storey needs about four records. Storeys past this limit cannot be added to by a joiner. */
 const MAX_FILE_RECORDS = 5_000;
@@ -145,9 +150,9 @@ export function isPlacementUnchanged(
   store: IfcDataStore, slot: ModelSlotRef, expressId: number, inRoom: Readonly<Record<string, unknown>>,
 ): boolean {
   // The portable snapshot can replay a rigid move. It cannot substitute a
-  // different representation graph for the file's wall.
+  // different representation graph for the file's wall or slab.
   const body = PROPERTY + 'Representation';
-  if (body in inRoom && /^IfcWall(StandardCase|ElementedCase)?$/i.test(store.entities.getTypeName(expressId))
+  if (body in inRoom && OPENING_HOST_CLASS.test(store.entities.getTypeName(expressId))
     && JSON.stringify(fileRecord(store, slot, expressId)?.attributes[body]) !== JSON.stringify(inRoom[body])) return false;
   if (!(PLACEMENT in inRoom)) return true;
   const given = inRoom[PLACEMENT];
@@ -199,7 +204,9 @@ function recordsToShare(store: IfcDataStore, slot: ModelSlotRef) {
   const hosts = new Map<string, Record<string, unknown>>();
   // Keep the context/storey budget first. A host is usable only with its
   // placement and complete representation, including any earlier openings.
-  for (const kind of ['IFCWALL', 'IFCWALLSTANDARDCASE', 'IFCWALLELEMENTEDCASE', 'IFCOPENINGELEMENT']) {
+  // Slabs come last: many of them must not leave a wall without its records.
+  for (const kind of ['IFCWALL', 'IFCWALLSTANDARDCASE', 'IFCWALLELEMENTEDCASE', 'IFCOPENINGELEMENT',
+    'IFCSLAB', 'IFCSLABSTANDARDCASE', 'IFCSLABELEMENTEDCASE']) {
     for (const id of idsOf(kind)) {
       if (records.size >= MAX_FILE_RECORDS) break;
       if (!store.entities.getGlobalId(id)) continue;
@@ -209,7 +216,12 @@ function recordsToShare(store: IfcDataStore, slot: ModelSlotRef) {
       if (typeof placement !== 'number' || typeof body !== 'number'
         || !addWhole(store, slot, placement, records) || !addWhole(store, slot, body, records)) continue;
       const attrs = fileRecord(store, slot, id)?.attributes;
-      if (attrs) hosts.set(pathOf(store, slot, id), { [PLACEMENT]: attrs[PLACEMENT], [PROPERTY + 'Representation']: attrs[PROPERTY + 'Representation'] });
+      if (!attrs) continue;
+      hosts.set(pathOf(store, slot, id), {
+        [PLACEMENT]: attrs[PLACEMENT], [PROPERTY + 'Representation']: attrs[PROPERTY + 'Representation'],
+        // The entity table that the elements are shared from has no ObjectType. Joiners must still know the planes of a roof.
+        ...(entity.attributes[4] === ROOF_PLANE ? { [OBJECT_TYPE]: attrs[OBJECT_TYPE] } : {}),
+      });
     }
   }
   for (const kind of ['IFCRELVOIDSELEMENT', 'IFCRELFILLSELEMENT']) {

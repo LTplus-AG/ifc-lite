@@ -46,12 +46,20 @@ export function resolveHostAnchor(
     throw new Error(`resolveHostAnchor: #${hostExpressId} is an ${host.type}; openings are supported in IfcWall and IfcSlab hosts`);
   }
 
+  if (store.sharedFile && host.attributes[4] === PART_TYPE) {
+    // Whether the file has the plane or someone drew the roof in the room (#14903).
+    throw new Error('Only the person who shared the file can place openings in the planes of a roof.');
+  }
   const hostPlacementId = refId(named(host, 'ObjectPlacement', 5));
+  const shapeId = refId(named(host, 'Representation', 6));
+  if (store.sharedFile && hostKind === 'slab' && [hostPlacementId, shapeId].some(id => id === null || !reader.entity(id))) {
+    // A room shared by an older version, or a file with more records than a room takes (#14903).
+    throw new Error('This shared model does not have the placement and shape of this slab, so openings cannot be placed in it here. If the room is older, the person who shared the file has to share it again in a new room.');
+  }
   if (hostPlacementId === null || reader.entity(hostPlacementId)?.type.toUpperCase() !== 'IFCLOCALPLACEMENT') {
     throw new Error(`resolveHostAnchor: host #${hostExpressId} has no IfcLocalPlacement to cut the opening in`);
   }
 
-  if (store.sharedFile && hostKind !== 'wall') throw new Error('In a shared file you can place openings only in walls.');
   let roofId: number | undefined;
   if (host.attributes[4] === PART_TYPE) {
     const owners = [...reader.ids('IFCRELAGGREGATES')].flatMap(id => {
@@ -70,7 +78,6 @@ export function resolveHostAnchor(
   }
   const anchor = resolveSpatialAnchor(store, storeyId, view);
 
-  const shapeId = refId(named(host, 'Representation', 6));
   const outlines: PlanOutlines = { rings: [], complete: true, meshPoints: 0, meshFaces: 0, levelSides: 0 };
   const hostBounds = shapeId === null ? null : bodyBounds(reader, shapeId, hostKind === 'wall' ? outlines : undefined);
   const hostOutlines = hostKind === 'wall' && hostBounds && outlines.complete ? outlines.rings : undefined;

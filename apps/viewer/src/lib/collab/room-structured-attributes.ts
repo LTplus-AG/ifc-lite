@@ -6,7 +6,7 @@ import type { IfcAttributeValue, SharedFileRecords } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { refusedReferenceListText } from './attribute-edit-wire.js';
 import { decodeRoomSlotValue, isCurveTrimAttribute, referencedExpressIds } from './entity-reference-wire.js';
-import { FILE_RECORDS_UNAVAILABLE } from './file-records.js';
+import { FILE_RECORDS_UNAVAILABLE, OPENING_HOST_CLASS } from './file-records.js';
 import { attributeNamesForStore, referenceAttributeSlotsForStore } from './schema-attribute-names.js';
 
 interface StructuredEntity {
@@ -42,7 +42,7 @@ function neededAttributes(type: string, names: readonly string[]): readonly stri
   if (names[0] !== 'GlobalId') return names.length ? names : null;
   // A room-authored root has a path instead of a GlobalId slot. File roots can
   // be sparse, so require the actual host and relationship slots before use.
-  if (/^IFC(WALL(STANDARDCASE|ELEMENTEDCASE)?|OPENINGELEMENT)$/i.test(type)) return ['ObjectPlacement', 'Representation'];
+  if (OPENING_HOST_CLASS.test(type) || /^IFCOPENINGELEMENT$/i.test(type)) return ['ObjectPlacement', 'Representation'];
   if (/^IFCREL(VOIDSELEMENT|FILLSELEMENT|CONTAINEDINSPATIALSTRUCTURE|DEFINESBYTYPE|ASSOCIATESMATERIAL)$/i.test(type)) return names.slice(4, 6);
   return null;
 }
@@ -157,7 +157,9 @@ export function hydrateStructuredEntityAttributes(
     }
     const needed = fileSchema ? neededAttributes(base.type, names) : null;
     if (!needed) continue;
-    records.delete(expressId);
+    // A slab without its body is still a root that a type or material can be assigned to, as in rooms shared before
+    // slab bodies were. The host reader refuses an opening in it.
+    if (!/^IFCSLAB/i.test(base.type)) records.delete(expressId);
     const lacks = needed.filter((name) => !(`${PROPERTY}${name}` in given)), refersTo = new Set<number>();
     const slots = referenceAttributeSlotsForStore(store, base.type);
     for (const name of needed) referencedExpressIds(values[names.indexOf(name)], slots[names.indexOf(name)] ?? false, refersTo);

@@ -125,6 +125,17 @@ describe('createPropertySet duplicate member names (#15349)', () => {
     const restoredForgotten = new MutablePropertyView(null, 'model');
     restoreOverlay(restoredForgotten, JSON.stringify(forgottenDto), OPTIONS);
     expect(restoredForgotten.getEffectiveChanges()).toHaveLength(0);
+    const saved = JSON.parse(snapshotOverlay(restoredForgotten, OPTIONS)) as OverlaySnapshotV1;
+    expect(saved.state.forgotten).toMatchObject([{
+      expressId: created.expressId,
+      rows: {
+        createdSets: { property: [{ name: 'P', properties: [
+          { name: 'X', type: PropertyValueType.Real, value: 1, unit: 'mm' },
+          { name: 'X', type: PropertyValueType.Real, value: 2, unit: 'm' },
+        ] }] },
+        properties: [[created.expressId, 'P', 'X', { operation: 'SET', value: 2, valueType: PropertyValueType.Real, unit: 'm' }]],
+      },
+    }]);
   });
 
   it('replays legacy CREATE_PROPERTY_SET journals with duplicate member names with or without setOverlay', () => {

@@ -9,10 +9,12 @@ import type { OverlaySnapshotV1, PropertySnapshotRow } from './overlay-snapshot-
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { propertyKey, type Mutation, type PropertyMutation, type SetOverlaySnapshot } from './types.js';
 
-function matches(prop: Property, row: PropertyMutation): boolean {
+function matches(prop: Property, row: PropertyMutation, mode: 'recoverRow' | 'restoreUnits' = 'recoverRow'): boolean {
   const origin = row.renamedFrom?.property;
   return row.operation === 'SET' && row.renameDestination === true && origin !== undefined
-    && prop.name === origin.name && prop.type === row.valueType && prop.type === origin.type && prop.unit === row.unit && prop.unit === origin.unit
+    // A copied row is keyed by its local name. Recovering a missing row still needs the original name.
+    && (mode === 'restoreUnits' || prop.name === origin.name)
+    && prop.type === row.valueType && prop.type === origin.type && prop.unit === row.unit && prop.unit === origin.unit
     && sameOverlayValue(prop.value, row.value) && sameOverlayValue(prop.value, origin.value);
 }
 
@@ -21,7 +23,7 @@ function matches(prop: Property, row: PropertyMutation): boolean {
 function restoreUnits(prop: Property, row: PropertyMutation): boolean {
   const origin = row.renamedFrom?.property;
   if (origin?.unitSiScale === undefined || prop.unitSiScale !== undefined || prop.unitSiOffset !== undefined
-    || !matches(prop, row)) return false;
+    || !matches(prop, row, 'restoreUnits')) return false;
   prop.unitSiScale = origin.unitSiScale;
   if (origin.unitSiOffset !== undefined) prop.unitSiOffset = origin.unitSiOffset;
   return true;

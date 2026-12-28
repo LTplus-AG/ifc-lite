@@ -19,7 +19,7 @@ import type { GpuUploadOutcome } from './gpu-upload-guard.js';
 import { capturePointRteSnapshot, isPointRteSnapshotCurrent, isPointRteFrameAvailable, pointRteInvalidationEpoch } from './pick-rte-snapshot.js';
 import { computeDrawingBufferSize } from './renderer-viewport.js';
 import { hydratePickMeshes, planPickMeshHydration } from './pick-mesh-budget.js';
-import { collectLaneDraws, laneRouteMeshes, refineLaneHit, type Ray } from './pick-lane-route.js';
+import { collectLaneDraws, cpuRaycastCoversMeshes, laneRouteMeshes, refineLaneHit, type Ray } from './pick-lane-route.js';
 import type { LanePickInput } from './lane-pick-pass.js';
 import type { RelativeToEyeSnapshot } from './relative-to-eye.js';
 import type { ExternalPickRectPrePass } from './external-tile-layer.js';
@@ -176,6 +176,12 @@ export class PickingManager {
             || this.scene.hasDirectSnapshot?.() === true || this.scene.hasGpuTessellatedBatches?.() === true;
     }
 
+    /** Whether the CPU raycast could test everything on screen. It never tests point clouds. */
+    private cpuRayCoverage(options?: PickOptions): 'complete' | 'partial' {
+        return !this.requiresLanePick() && cpuRaycastCoversMeshes(this.scene, options)
+            && !this.pointPickProvider?.(options)?.nodes.length ? 'complete' : 'partial';
+    }
+
     private pickerReady(picker: Picker, route: PickRoute): Promise<void> | null {
         return route === 'cpu' ? null : (picker.waitForReady?.(route === 'lanes', (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0) ?? null);
     }
@@ -236,7 +242,7 @@ export class PickingManager {
             const result = {
                 expressId: hit.expressId,
                 modelIndex: hit.modelIndex,
-                ...(worldXYZ ? { worldXYZ } : {}),
+                ...(worldXYZ ? { worldXYZ, cpuRay: this.cpuRayCoverage(options) } : {}),
                 ...(hit.geometryItemId !== undefined ? { geometryItemId: hit.geometryItemId } : {}),
             };
             return resolveAnnotationPick(annotations, result, annotations ? worldXYZ : undefined);

@@ -12,6 +12,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { deflateRawSync } from 'node:zlib';
 import { after, afterEach, before, beforeEach, it } from 'node:test';
 import { act, createElement } from 'react';
 import type { DiffEntry } from '@ifc-lite/diff';
@@ -33,11 +34,14 @@ import { modelRotationBaker } from '../lib/model-placement/rotation-bake.js';
 import { emptyPlacementState } from '../lib/model-placement/state.js';
 import { buildPlacedSpatialIndex } from '../lib/model-placement/spatial-index.js';
 import { readModelBounds } from '../sdk/adapters/model-bounds.js';
+import * as cpu from '../services/opfs-cache/opfs-cpu-geometry.js';
+import { checksumPayload, packFramedSection, PayloadPacker, unpackFramedSection } from '../services/opfs-cache/opfs-format.js';
+import { getOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { useViewerStore } from '../store/index.js';
 import type { CompareResult } from '../store/slices/compareSlice.js';
 import { discardInstancedShards } from '../store/instancedShardQueue.js';
 import { cleanup, render } from '../test/render.js';
-import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, wall } from '../test/reopened-model-fixture.js';
+import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser, tryReopen, wall } from '../test/reopened-model-fixture.js';
 import { bringIntoMemory, moveToSharedFrame, rebuildScene } from '../test/reopened-model-control.js';
 import { fixtureModel } from '../test/store-fixture.js';
 import { instancedModelRangeOf, withInstancedMeshes, withReleasedExportGeometry } from '../utils/instancedExport.js';
@@ -252,6 +256,134 @@ it('#14752 an export asked for in between refuses when the copy cannot be read, 
   for (const result of await early ?? []) assert.match(String(result.status === 'rejected' && result.reason), /The model changed while the result was being prepared/);
 });
 
+it('#14770 an owner read evicts only the broken generation captured at reopen', async t => {
+  await firstOpening();
+  const entry = Object.values(disk.entries)[0];
+  await reopen();
+  const backing = getOpfsAnalysisBacking(model().ifcDataStore);
+  assert.ok(backing?.readOwner);
+  const before = disk.deleted.length;
+  // A later writer may have replaced the manifest while this model was open.
+  disk.entries[entry.key] = { ...entry, dirName: 'replacement' };
+  let failure = 'NotAllowedError';
+  t.mock.method(navigator.storage, 'getDirectory', async () => ({
+    getDirectoryHandle: async () => ({
+      getDirectoryHandle: async (name: string) => {
+        assert.equal(name, entry.dirName);
+        return { getFileHandle: async () => {
+          if (failure) throw new DOMException('unavailable', failure);
+          return { getFile: async () => new Blob([new ArrayBuffer(64)]) };
+        } };
+      },
+    }),
+  }));
+  await assert.rejects(backing.readOwner(1), { name: 'NotAllowedError' });
+  assert.equal(disk.deleted.length, before);
+  failure = '';
+  await assert.rejects(backing.readOwner(1), /Reopen the IFC/);
+  assert.deepEqual(disk.deleted.slice(before), [entry.dirName]);
+  assert.equal(disk.entries[entry.key].dirName, 'replacement');
+  await reopen();
+});
+
+type OwnerDamage = 'hidden sibling' | 'alias' | 'empty tag' | 'overrun';
+
+async function damagedOwnerFile(damage: OwnerDamage) {
+  const ids = damage === 'overrun' ? [2, 5, 1] : [1, 1, 1];
+  const positions = damage === 'hidden sibling' ? [0, 64, 1] : [0, 64, 128];
+  const pieces = ids.map((id, i) => wall(id, positions[i], [1, 0, 0, 1]));
+  const bytes = await cpu.encodeOpfsCpuGeometry(pieces, model().geometryResult.coordinateInfo);
+  const header = new DataView(bytes);
+  const magic = header.getUint32(0, true), version = header.getUint32(4, true);
+  const frame = unpackFramedSection<{
+    payloadBytes: number; headBytes: number; chunkChecksums: number[]; ownersChecksum: number; owners: [number, number];
+  }>(bytes, magic, version);
+  assert.ok(frame);
+  const { table, payloadStart } = frame;
+  assert.equal(table.chunkChecksums.length, damage === 'hidden sibling' ? 2 : 3);
+  const payload = new Uint8Array(bytes, payloadStart);
+  // V13 ends the header with 44 bytes per chunk (six floats and five u32s).
+  const first = table.headBytes - table.chunkChecksums.length * 44;
+  if (damage === 'hidden sibling') {
+    // A and C share the first chunk. Relabel A alone so the reader skips
+    // its slot, then decodes the same chunk for C. B must not become piece 0.
+    const [offset, length] = table.owners;
+    const owners = new Uint32Array(bytes, payloadStart + offset, length / 4);
+    assert.deepEqual([...owners], [1, 0, 1, 2, 1, 1]);
+    owners[0] = 2;
+    table.ownersChecksum = checksumPayload(bytes, owners.byteOffset, length);
+  } else if (damage === 'alias') {
+    payload.copyWithin(first + 44, first, first + 44);
+    table.chunkChecksums[1] = table.chunkChecksums[0];
+  } else if (damage === 'overrun') {
+    // Replace the final record with a real deflate stream. The compressed
+    // bytes fit in its slot, but the output far exceeds the declared 1 KiB.
+    const last = payloadStart + first + 2 * 44;
+    const offset = header.getUint32(last + 24, true);
+    const compressed = new Uint8Array(deflateRawSync(new Uint8Array(128 * 1024)));
+    assert.ok(compressed.byteLength <= header.getUint32(last + 28, true));
+    payload.set(compressed, offset);
+    header.setUint32(last + 28, compressed.byteLength, true);
+    header.setUint32(last + 32, 1024, true);
+    header.setUint32(last + 40, 1, true);
+    table.chunkChecksums[2] = checksumPayload(compressed.buffer, 0, compressed.byteLength);
+  }
+  const headChecksum = checksumPayload(bytes, payloadStart, table.headBytes);
+  const packer = new PayloadPacker();
+  packer.place(payload);
+  const damaged = packFramedSection(magic, version, {
+    ...table, headChecksum, ...(damage === 'empty tag' ? { entityIds: [[0, [0, 0]]] } : {}),
+  }, packer);
+  const checked = unpackFramedSection(damaged, magic, version);
+  assert.ok(checked);
+  if (damage === 'hidden sibling') await assert.rejects(cpu.decodeOpfsCpuGeometry(damaged, 3), /mesh order/);
+  const reads: number[] = [];
+  const file = {
+    size: damaged.byteLength,
+    slice(start: number, end: number) {
+      const offset = start - checked.payloadStart;
+      if (offset >= table.headBytes && offset < table.owners[0]) reads.push(offset);
+      return { arrayBuffer: async () => damaged.slice(start, end) };
+    },
+  };
+  return { file, reads };
+}
+
+for (const damage of ['hidden sibling', 'alias', 'empty tag', 'overrun', 'missing'] as const) {
+  it(`#14770 owner ${damage} removes the matching generation and the next reopen misses`, async t => {
+    await firstOpening();
+    const [entry] = Object.values(disk.entries);
+    await reopen();
+    const backing = getOpfsAnalysisBacking(model().ifcDataStore);
+    assert.ok(backing?.readOwner);
+    const broken = damage === 'missing' ? null : await damagedOwnerFile(damage);
+    t.mock.method(navigator.storage, 'getDirectory', async () => ({
+      getDirectoryHandle: async () => ({
+        getDirectoryHandle: async () => ({
+          getFileHandle: async () => {
+            if (!broken) throw new DOMException('missing', 'NotFoundError');
+            return { getFile: async () => broken.file };
+          },
+        }),
+      }),
+    }));
+    await assert.rejects(backing.readOwner(1), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /Reopen the IFC/);
+      if (broken) {
+        assert.ok(error.cause instanceof cpu.CorruptOwnerGeometry);
+        if (damage === 'overrun') assert.match(String(error.cause.cause), /Inflated owner chunk exceeds/);
+        if (damage === 'overrun' || damage === 'hidden sibling') {
+          assert.equal(broken.reads.length, 1);
+        } else assert.deepEqual(broken.reads, []);
+      }
+      return true;
+    });
+    assert.equal(disk.entries[entry.key], undefined);
+    assert.equal((await tryReopen()).outcome, 'miss');
+  });
+}
+
 it('#14770 an export refuses when the stored copy cannot be read, instead of writing the shapes it has', async () => {
   await firstOpening();
   disk.files.set('cpu.bin', new ArrayBuffer(64));
@@ -305,4 +437,19 @@ it('#14846, #14787 a comparison gives the distance an element moved also once th
     assert.match(text(), /0\.5/, `heading ${angle}`);
     assert.doesNotMatch(text(), /cannot be compared|Reshaped/i);
   }
+});
+
+it('#14770 the gap between two pieces of one wall stays empty after reopening', async () => {
+  const read = async () => {
+    await buildPlacedSpatialIndex(state(), MODEL);
+    const index = model().ifcDataStore.spatialIndex;
+    assert.ok(index);
+    const hits = (x: number) => index.queryAABB({ min: [x, 0, 0], max: [x + 0.1, 1, 1] }).filter(id => id === 1);
+    return [hits(0.2), hits(4), hits(8.2), index.raycast([4, 0.5, -1], [0, 0, 1]).includes(1)];
+  };
+  await firstOpening([], [wall(1, 8, [1, 0, 0, 1])]);
+  const cold = await read();
+  assert.deepEqual(cold, [[1], [], [1], false]);
+  await reopen();
+  assert.deepEqual(await read(), cold);
 });

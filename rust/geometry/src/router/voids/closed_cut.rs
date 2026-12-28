@@ -30,6 +30,22 @@ pub(super) fn cut(execution: &Execution, host: Mesh, ctx: &VoidContext, element_
     if !ctx.openings.iter().any(own_box) {
         return execution.apply_void_context(host, ctx, element_id);
     }
+    // A vertical recess below the floor declined the original stage.
+    // Stop before any retry can replace it with its larger bounds (#14853).
+    if super::flat_contact::split_recess(&host, ctx) {
+        let floor = super::admission::min_opening_volume(execution.tessellation_quality);
+        if let super::CutterKind::DiagonalRectangular(tool, _) = ctx.openings[0].translated(host.origin) {
+            use super::admission::{admit_cutter, below_split_floor, CutterRejection};
+            let filtered = match admit_cutter(&tool, host.bounds(), floor) {
+                Ok(_) => below_split_floor(&tool, floor),
+                Err(reason) => matches!(reason, CutterRejection::BelowVolumeFloor),
+            };
+            if filtered {
+                execution.record_incomplete_cut();
+                return host;
+            }
+        }
+    }
     let before = execution.mark();
     let (first, telemetry) = capture(|| execution.apply_void_context(host.clone(), ctx, element_id));
     // The ordinary cut may already have proved complete containment. Its

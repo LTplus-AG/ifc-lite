@@ -141,6 +141,62 @@ fn split_cavity_obeys_the_quality_floor_14853() {
     let tool = boxed([-0.02; 3], [0.02; 3]);
     let mut frame = OpeningFrame::from_depth(Vector3::y()).unwrap();
     frame.near_axis_bounds = Some((Point3::from([-0.02; 3]), Point3::from([0.02; 3])));
+    assert_split_floor(&host, tool, frame, 0.000064);
+
+    // #15554: rotation puts the bounds above 0.100 L while the actual
+    // 400 × 5 × 40 mm opening still occupies only 0.080 L.
+    let mut tool = boxed([-0.2, -0.0025, -0.02], [0.2, 0.0025, 0.02]);
+    let (sin, cos) = 0.5_f64.to_radians().sin_cos();
+    for p in tool.positions.chunks_exact_mut(3).chain(tool.normals.chunks_exact_mut(3)) {
+        let (x, y) = (f64::from(p[0]), f64::from(p[1]));
+        p[0] = (cos * x - sin * y) as f32;
+        p[1] = (sin * x + cos * y) as f32;
+    }
+    let (lo, hi) = tool.bounds();
+    let size = hi - lo;
+    assert!(size.x * size.y * size.z > 0.0001);
+    assert!((signed_volume(&tool).abs() - 0.000080).abs() < 0.00000001);
+    let mut frame = OpeningFrame::from_depth(Vector3::new(-sin, cos, 0.0)).unwrap();
+    frame.near_axis_bounds = Some((lo.cast(), hi.cast()));
+    assert_split_floor(&host, tool.clone(), frame.clone(), 0.000080);
+
+    // Moving the same small cutter clear of the wall is a clean miss (#15554).
+    for p in tool.positions.chunks_exact_mut(3) {
+        p[0] += 10.2;
+    }
+    let (lo, hi) = tool.bounds();
+    assert!(lo.x > host.bounds().1.x);
+    frame.near_axis_bounds = Some((lo.cast(), hi.cast()));
+    let opening = CutterKind::DiagonalRectangular(tool, frame);
+    let ctx = VoidContext {
+        openings: vec![opening.clone()],
+        merged_openings: vec![opening],
+        param: None,
+        bool2d: None,
+    };
+    // The exact path welds the host to the kernel grid before skipping
+    // disjoint cutters. A clean miss may preserve either representation.
+    let mut snapped = host.clone();
+    for coord in &mut snapped.positions {
+        *coord = crate::kernel::mesh_bridge::snap(f64::from(*coord)) as f32;
+    }
+    for exact in [false, true] {
+        budget::begin_element();
+        let execution = Execution::new(TessellationQuality::Medium);
+        let result = if exact {
+            execution.cut_in_host_frame(host.clone(), &ctx, ID)
+        } else {
+            execution.cut_original_host(host.clone(), &ctx, ID)
+        };
+        assert!(!execution.gave_up_since(0), "disjoint exact={exact}");
+        assert_eq!(result.triangle_count(), host.triangle_count());
+        let expected = if result.bounds() == host.bounds() { &host } else { &snapped };
+        assert_eq!(result.bounds(), expected.bounds());
+        assert!((signed_volume(&result) - signed_volume(expected)).abs() < 1e-8);
+    }
+}
+
+fn assert_split_floor(host: &Mesh, tool: Mesh, frame: OpeningFrame, volume: f64) {
     let opening = CutterKind::DiagonalRectangular(tool, frame);
     let ctx = VoidContext {
         openings: vec![opening.clone()],
@@ -149,15 +205,20 @@ fn split_cavity_obeys_the_quality_floor_14853() {
         bool2d: None,
     };
     for exact in [false, true] {
-        for (quality, expected) in [(TessellationQuality::Medium, 0.0), (TessellationQuality::High, 0.000064)] {
+        for (quality, expected) in [(TessellationQuality::Medium, 0.0), (TessellationQuality::High, volume)] {
             budget::begin_element();
             let execution = Execution::new(quality);
             let result = if exact {
                 execution.cut_in_host_frame(host.clone(), &ctx, ID)
             } else {
-                cut(&execution, host.clone(), &ctx, ID)
+                execution.cut_original_host(host.clone(), &ctx, ID)
             };
-            let removed = signed_volume(&host) - signed_volume(&result);
+            assert_eq!(execution.gave_up_since(0), expected == 0.0, "{quality:?} exact={exact}");
+            if expected == 0.0 {
+                assert_eq!(result.indices, host.indices);
+                assert_eq!(result.positions, host.positions);
+            }
+            let removed = signed_volume(host) - signed_volume(&result);
             assert!((removed - expected).abs() < 1e-8, "{quality:?} exact={exact}: {removed}");
         }
     }

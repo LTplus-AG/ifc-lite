@@ -176,10 +176,10 @@ impl Execution {
         let [CutterKind::DiagonalRectangular(cutter, _)] = ctx.openings.as_slice() else { return None };
         let floor = min_opening_volume(self.tessellation_quality);
         match admit_cutter(cutter, host.bounds(), floor) {
-            Ok(_) => {}
-            // A filtered opening is terminal. Falling through would let
-            // cap extension enlarge it past the original volume floor.
-            Err(CutterRejection::BelowVolumeFloor) => {
+            Ok(_) if !super::super::admission::below_split_floor(cutter, floor) => {}
+            // Neither the rotated bounds nor cap extension may promote
+            // a filtered recess into a cut on the exact retry (#14853).
+            Ok(_) | Err(CutterRejection::BelowVolumeFloor) => {
                 self.record_incomplete_cut();
                 return Some(host.clone());
             }

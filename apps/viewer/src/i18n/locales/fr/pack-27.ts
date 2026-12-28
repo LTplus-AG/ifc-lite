@@ -128,6 +128,7 @@ export const pack27Fr = {
   "modelLoad.storedClosed": "Rien n’a été déplacé, car « {model} » a été fermé ou rouvert entre-temps.",
   "modelLoad.storedUnreadable": "« {model} » reste à sa place, car certaines de ses formes n’ont pas pu être lues. Si un aperçu d’apparence est ouvert, appliquez-le ou annulez-le d’abord. Sinon, rouvrez le fichier.",
   "modelLoad.storedTooLarge": "« {model} » reste à sa place, car la mémoire ne suffit pas pour ses formes. Fermez d’autres modèles et onglets, puis réessayez.",
+  "modelLoad.storedMovesMissing": "D’autres personnes ont déplacé ou tourné des éléments de « {model} », mais ses formes n’ont pas pu être chargées. Certaines de ces modifications manquent dans la vue et dans le fichier exporté.",
   "modelLoad.placementChanged": "Rien n’a été déplacé, car la position des modèles a changé entre-temps. Veuillez réessayer.",
   "modelLoad.replayedMeanwhile": "Rien n’a été déplacé, car vous avez utilisé Annuler ou Rétablir entre-temps. Veuillez réessayer.",
   "modelLoad.addedModelRemoved": "« {added} » a été refermé, car il n’a pas pu être placé dans une position commune avec les autres modèles. {reason}",

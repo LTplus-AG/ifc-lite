@@ -107,16 +107,12 @@ export function getIfcLengthUnitScale(dataStore: IfcDataStore | null | undefined
   return extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
 }
 
-/** Units the readers know but the STEP export cannot write: it leaves the MapUnit out, so the viewer must not convert to them. */
-const NOT_WRITTEN: readonly number[] = [0.0254, 0.9144, 1609.344]; // inch, yard, mile
-
 /**
  * Metres per unit of a MapUnit name, matched whole by the readers' table: `DECAMETRE` is 10, not the 1 of the `METRE` it
- * contains, and `SQUARE METRE` is no length (#14602). `fallback` for a name that is not known or cannot be written.
+ * contains, and `SQUARE METRE` is no length (#14602, #14603). `fallback` for a name that is not known.
  */
 export function inferMapUnitScale(mapUnit: string | undefined, fallback?: number): number | undefined {
-  const metres = inferMapUnitScaleFromLabel(mapUnit);
-  return metres === undefined || NOT_WRITTEN.includes(metres) ? fallback : metres;
+  return inferMapUnitScaleFromLabel(mapUnit) ?? fallback;
 }
 
 export function mergeProjectedCRS(

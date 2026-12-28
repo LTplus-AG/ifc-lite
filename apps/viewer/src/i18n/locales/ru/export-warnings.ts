@@ -63,7 +63,7 @@ export const exportWarningsRu = {
   'exportWarning.georefPartialFactors': 'Не удалось записать IfcMapConversionScaled: нужны все три значения FactorX, FactorY и FactorZ, и они должны быть конечными числами. Коэффициенты не записаны.',
   'exportWarning.georefFactorsOnUnscaled': 'Не удалось записать FactorX, FactorY и FactorZ в существующий IfcMapConversion: они есть только у IfcMapConversionScaled, а это изменение не меняет класс. Коэффициенты не записаны.',
   'exportWarning.georefScaledUndeclared': 'Не удалось записать IfcMapConversionScaled в файл с FILE_SCHEMA {schema}: этот класс есть только в IFC4X3 и IFC4X3_ADD2. IfcMapConversion записан без FactorX, FactorY и FactorZ.',
-  'exportWarning.georefMapUnit': 'Единицу карты «{unit}» нельзя записать как IfcNamedUnit: поддерживаются только метры (с любой приставкой СИ), FOOT и US SURVEY FOOT. Поле IfcProjectedCRS.MapUnit оставлено пустым, чтобы не указывать метры ошибочно.',
+  'exportWarning.georefMapUnit': 'Единицу карты «{unit}» нельзя записать как IfcNamedUnit: поддерживаются только метры (с любой приставкой СИ), INCH, FOOT, YARD, MILE, US SURVEY FOOT и геодезические единицы по именам EPSG (например, CLARKE\'S LINK). Поле IfcProjectedCRS.MapUnit оставлено пустым, чтобы не указывать метры ошибочно.',
   'exportWarning.propertyRounded': 'Свойство «{name}» в «{set}» для {element}: {value} записано как {written}, так как это свойство принимает только целые числа.',
   'exportWarning.propertyNotWhole': 'Свойство «{name}» в «{set}» для {element}: {value} нельзя записать как целое число. Свойство записано без значения.',
   'exportWarning.propertyNotFinite': 'Свойство «{name}» в «{set}» для {element}: {value} не является конечным числом. Свойство записано без значения.',

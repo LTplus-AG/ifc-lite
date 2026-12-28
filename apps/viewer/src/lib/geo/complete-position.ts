@@ -58,7 +58,7 @@ export function positionCompletion(
 export type GeorefCompletion = { entity: 'projectedCRS' | 'mapConversion'; field: string; value: string | number; fromFile?: true };
 
 // An ePSet with no MapUnit uses project units. State a name for units the STEP writer can reproduce.
-const PROJECT_UNITS = ['METRE', ...Object.keys(SI_PREFIX_MULTIPLIERS).map(prefix => prefix + 'METRE'), 'FOOT', 'US SURVEY FOOT'];
+const PROJECT_UNITS = ['METRE', ...Object.keys(SI_PREFIX_MULTIPLIERS).map(prefix => prefix + 'METRE'), 'INCH', 'FOOT', 'YARD', 'MILE', 'US SURVEY FOOT'];
 function mapUnitName(metres: number): string | undefined {
   return PROJECT_UNITS.find(name => {
     const scale = inferMapUnitScaleFromLabel(name);

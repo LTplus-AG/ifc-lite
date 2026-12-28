@@ -1,0 +1,14 @@
+export EXTRA='cargo test -p ifc-lite-processing --lib data_model::tests::refused_tests;cargo test -p ifc-lite-processing --lib 15456;cargo test -p ifc-lite-processing --test model_structure;cargo test -p ifc-lite-processing --test perf_probe_measurement warm_and_cold_report_the_same_entity_count;cargo test -p ifc-lite-wasm --lib sharded_sparse_facts_match_the_serial_scan_on_every_fact;cargo test -p ifc-lite-wasm --lib 15456;cargo test -p ifc-lite-server synthetic_extraction_keeps_todays_tokens;cargo test -p ifc-lite-geometry --lib math::tol_tests::;cargo test -p ifc-lite-processing --test module_size_ratchet --test function_length_ratchet;INSTA_UPDATE=no cargo test -p ifc-lite-processing --test mesh_determinism;rustup target add wasm32-unknown-unknown && cargo clippy --target wasm32-unknown-unknown -p ifc-lite-wasm --all-targets --features retained-browser -- -D warnings;npm install --silent --ignore-scripts --prefix $HOME/dep @changesets/parse@1.1.0 mdast-util-from-markdown@2.0.3 && ln -sfn $HOME/dep/node_modules node_modules && node scripts/check-changesets.mjs;IFC_LITE_REPIN_GOLDEN=1 cargo test -p ifc-lite-server route_golden_tests && (git diff --stat apps/server/tests/golden && git diff -U1 apps/server/tests/golden) > $HOME/job/repin.diff && cargo test -p ifc-lite-server route_golden_tests;git checkout -q -- apps/server/tests/golden'
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+export RED=3577cda02eede728b6055133df8cdf4e559faeb3
+export REDCMDS='cargo test -p ifc-lite-processing --lib 15456 --no-fail-fast;cargo test -p ifc-lite-processing --test m9_canonical_candidates --no-fail-fast;cargo test -p ifc-lite-processing --test model_structure --no-fail-fast;cargo test -p ifc-lite-server data_model_cache_key --no-fail-fast;cargo test -p ifc-lite-server issue_6034_data_model_variants --no-fail-fast;cargo test -p ifc-lite-server issue_15311_unit_payload_cache_keys --no-fail-fast;cargo test -p ifc-lite-wasm --lib 15456 --no-fail-fast'
+bash "$(dirname "$0")/../cloud-run.sh" s1-15456r4 1dd82189e5770ee0a5f20add6772ef9034e529fa rust ' '
+
+C=$HOME/job/compact.txt; R=$HOME/job/clean.txt; A=$HOME/job/all.txt
+{ grep -aE '^(STOP|HEAD)' $R | cut -c1-60
+  grep -aE '^RESULT ' $R | sed -E 's/^RESULT ([^ ]+) exit=([0-9]+) [0-9]+ s/\1=\2/; s/\[[^]]*(cargo|node|npm|rustup)[^]]*\]//; s/Summary \[[^]]*\]//; s/test result.*//' | cut -c1-90
+  grep -aE '^ *(FAIL|SIGABRT|SIGSEGV|TIMEOUT) +\[' $R $A | sed -E 's/.*\) +//' | sort -u | head -8 | sed 's/^/F /' | cut -c1-130
+  grep -aE '^RED ' $R | awk '{n[$2]++; if(n[$2]<=2) print} END{for(k in n) print "REDCOUNT "k" "n[k]}' | cut -c1-110
+  grep -aE -A2 '^error(\[E[0-9]+\])?:' $A | grep -aE '^error|-->' | grep -avE 'test failed|targets? failed|test run failed' | awk '!s[$0]++' | head -6 | cut -c1-130
+} | head -c 1500 > $C
+

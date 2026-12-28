@@ -113,11 +113,15 @@ impl ProfileProcessor {
             )));
         }
 
-        let mut half = foot.to_vec();
+        // Place the top of the head at y = 0 so the vertical head sides span
+        // `-side_depth..0` exactly instead of `(height - side_depth)..height`,
+        // where f64 rounding can leave the edge 1 ULP shorter than `HeadDepth3`
+        // and drop a max-radius fillet (e.g. `1.0 - (1.0 - 0.1) < 0.1`).
+        let mut half: Vec<(f64, f64)> = foot.iter().map(|&(x, y)| (x, y - head.height)).collect();
         half.extend([
-            (head.web / 2.0, head_bottom),
-            (head.width / 2.0, head.height - head.side_depth),
-            (head.width / 2.0, head.height),
+            (head.web / 2.0, -head.depth_at_web),
+            (head.width / 2.0, -head.side_depth),
+            (head.width / 2.0, 0.0),
         ]);
         // Up the right side, then down the left: counter-clockwise.
         let mirrored = half.iter().rev().map(|&(x, y)| Point2::new(-x, y));

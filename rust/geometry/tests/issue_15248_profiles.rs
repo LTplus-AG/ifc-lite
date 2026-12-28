@@ -242,3 +242,50 @@ fn a_crane_rail_has_its_outline_where_the_schema_puts_it() {
     assert_corners(&profile, &whole, "crane rail A");
     assert_eq!(profile.outer.len(), whole.len(), "no Radius, so no rounded corner");
 }
+
+#[test]
+fn a_metre_crane_rail_keeps_max_radius_top_fillets() {
+    // With OverallHeight = 1 and HeadDepth3 = Radius = 0.1 in metres,
+    // `1.0 - (1.0 - 0.1)` is 1 ULP below 0.1 in f64; both rails must keep
+    // their top fillets identically to millimetre scaling.
+    let cases = [
+        (
+            "crane rail F",
+            12,
+            "#30=IFCCRANERAILFSHAPEPROFILEDEF(.AREA.,$,$,1.,0.4,0.1,0.2,0.1,0.2,0.15,0.22,$);",
+            "#30=IFCCRANERAILFSHAPEPROFILEDEF(.AREA.,$,$,1000.,400.,100.,200.,100.,200.,150.,220.,$);",
+            267_000.0 - two_rounded_corners(100.0),
+        ),
+        (
+            "crane rail A",
+            14,
+            "#30=IFCCRANERAILASHAPEPROFILEDEF(.AREA.,$,$,1.,0.6,0.1,0.4,0.2,0.1,0.2,0.4,0.1,0.22,0.15,$);",
+            "#30=IFCCRANERAILASHAPEPROFILEDEF(.AREA.,$,$,1000.,600.,100.,400.,200.,100.,200.,400.,100.,220.,150.,$);",
+            292_000.0 - two_rounded_corners(100.0),
+        ),
+    ];
+    for (name, sharp_corners, m_record, mm_record, area_mm2) in cases {
+        let m_profile = outline(m_record).unwrap();
+        let mm_profile = outline(mm_record).unwrap();
+        assert!(
+            m_profile.outer.len() > sharp_corners,
+            "{name}: metre outline dropped its top fillets ({} vertices)",
+            m_profile.outer.len()
+        );
+        assert_eq!(
+            m_profile.outer.len(),
+            mm_profile.outer.len(),
+            "{name}: metre and millimetre outlines must have the same vertex count"
+        );
+        for (i, (m, mm)) in m_profile.outer.iter().zip(&mm_profile.outer).enumerate() {
+            assert!(
+                (m.x - mm.x * 1e-3).abs() < 1e-12 && (m.y - mm.y * 1e-3).abs() < 1e-12,
+                "{name}: vertex {i} metre {m:?} differs from scaled mm {mm:?}"
+            );
+        }
+        let m_mesh = element_mesh(&column("IFC2X3", "$", m_record), 100);
+        let mm_mesh = element_mesh(&column("IFC2X3", ".MILLI.", mm_record), 100);
+        assert_solid(&m_mesh, area_mm2, name);
+        assert_solid(&mm_mesh, area_mm2, name);
+    }
+}

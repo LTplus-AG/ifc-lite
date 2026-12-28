@@ -13,7 +13,7 @@ import { unitChoices, type IfcDataStore, type UnitChoices } from '@ifc-lite/pars
 import { resolve } from '@/i18n/registry';
 import { collabNotice } from './collab-notices';
 import { entityForPath } from './entity-paths';
-import { propertyValueTypeFor } from './property-type';
+import { EXPLICIT_PROPERTY_SOURCE, propertyValueTypeFor } from './property-type';
 import { attemptNewElement } from './remote-write-guard';
 import { roomSymbolicSource } from './room-symbolic-source';
 import type { RemoteApplyHandlers, RoomEntityTarget, ScalarValue } from './mutation-bridge';
@@ -70,7 +70,7 @@ function propertyUnit(room: IfcDataStore, raw: unknown, measure: string): string
 }
 
 /** A property as the room holds it. */
-export interface RemotePropertyValue { value?: ScalarValue; type?: string; unit?: unknown }
+export interface RemotePropertyValue { value?: ScalarValue; type?: string; unit?: unknown; source?: unknown }
 
 /**
  * Both a new set on an existing element and a later edit to one of its members.
@@ -91,7 +91,11 @@ export function applyChangedProperty(
   }
   beforeApply?.();
   const type = dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType);
-  handlers.onProperty(hit.modelId, id, set, prop, value, type, declaration.dataType, ...(unit === undefined ? [] : [unit]));
+  if (pv.source === EXPLICIT_PROPERTY_SOURCE) {
+    handlers.onProperty(hit.modelId, id, set, prop, value, type, declaration.dataType, unit, true);
+  } else {
+    handlers.onProperty(hit.modelId, id, set, prop, value, type, declaration.dataType, ...(unit === undefined ? [] : [unit]));
+  }
 }
 
 const MAX_SKIPPED_LABELS = 5;
@@ -130,7 +134,7 @@ export function applyCreatedEntityData(
                 skipped.add(`${psetName}.${prop}`);
                 return;
               }
-              const pv = raw as { type?: unknown; value?: unknown; unit?: unknown };
+              const pv = raw as { type?: unknown; value?: unknown; unit?: unknown; source?: unknown };
               const rawValue = pv.value === undefined ? null : pv.value;
               const missingTypeForNonText = pv.type === undefined && rawValue !== null && typeof rawValue !== 'string';
               if ((pv.type !== undefined && typeof pv.type !== 'string') || missingTypeForNonText || !isScalarOrNull(rawValue)) {
@@ -150,7 +154,7 @@ export function applyCreatedEntityData(
                 prop,
                 rawValue,
                 dataType === 'IfcLogical' ? declaration.valueType : propertyValueTypeFor(dataType),
-                declaration.dataType, unit,
+                declaration.dataType, unit, ...(pv.source === EXPLICIT_PROPERTY_SOURCE ? [true] : []),
               );
             });
           });

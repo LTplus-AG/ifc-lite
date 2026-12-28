@@ -9,6 +9,7 @@ import type { IfcAttributeValue, PropertyValue } from '@ifc-lite/data';
 import { MutablePropertyView, StoreEditor, type Mutation } from '@ifc-lite/mutations';
 import { entityForPath, pathForEntity, registerEntityMaps, registeredPaths } from './entity-paths';
 import { createRemoteOverlayEntity } from './remote-entity-create';
+import { sourcePropertyEdit } from './property-type';
 import { roomSymbolicSource } from './room-symbolic-source';
 import { RoomExportQuantities, type RoomQuantityGroup } from './room-export-quantities';
 import { conflictingSharedCoOwners, placementIntoSource, turnedAncestorAffectedEntities } from './placement-into-file';
@@ -59,7 +60,7 @@ function sourceList(value: IfcAttributeValue | undefined, ids: ReadonlyMap<numbe
 
 function sourceEdit(mutation: Mutation, file: IfcDataStore, ids: ReadonlyMap<number, number>, view?: MutablePropertyView): Mutation {
   const entityId = ids.get(mutation.entityId)!;
-  const edit = { ...mutation, entityId };
+  const edit = sourcePropertyEdit({ ...mutation, entityId }, file, view);
   if (mutation.type !== 'UPDATE_ATTRIBUTE' && mutation.type !== 'UPDATE_POSITIONAL_ATTRIBUTE') return edit;
   const type = view?.getEntityTypeMutation(mutation.entityId)?.newType ?? file.entities.getTypeName(entityId);
   const name = mutation.attributeName ?? '';

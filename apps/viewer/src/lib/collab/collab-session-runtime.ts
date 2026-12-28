@@ -39,6 +39,7 @@ export {
   mirrorPropertyDelete,
 } from './mutation-bridge';
 export { applyRemoteQuantity, remoteQuantityHandlers } from './remote-apply-sets';
+export { applyRemoteProperty, sendProperty } from './room-property-apply';
 export { mirrorPropertySet } from './property-set-send';
 export { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create';
 export { holdHostedCreation, invalidateHeldCreation } from '@/store/slices/mutation-held-hosted';

@@ -13,4 +13,4 @@ cargo test -p ifc-lite-geometry --features csg_manifold_gate --test split_wall_r
 
 ## Independently tilted cutters (#14853)
 
-On both routes, the active sweep checks independently turned single recesses against the calculated volume within 0.15 L and requires zero unmatched edges at stored precision and at 1 mm. These rows use `calculated` in the volume column. The focused test also checks the exposed core and the finish at a grazing jamb, including a finish inset by 100 mm at each end.
+On both routes, the active sweep checks independently turned single recesses against the calculated volume within 0.15 L and requires zero unmatched edges at stored precision and at 1 mm. These rows use `calculated` in the volume column. The focused test measures the volume of the stored corners, without the rounding to the kernel grid that the sweep's volume includes. It also checks the exposed core and the finish at a grazing jamb, including a finish inset by 100 mm at each end.

@@ -15,7 +15,7 @@ use split_wall::Recess;
 mod cases;
 
 use ifc_lite_geometry::kernel::mesh_volume::mesh_volume;
-use ifc_lite_geometry::mesh_check::{Degenerate, EdgeLedger, Key3, VertexKey};
+use ifc_lite_geometry::mesh_check::{signed_volume, Degenerate, EdgeLedger, Key3, VertexKey};
 use ifc_lite_geometry::Mesh;
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -412,7 +412,11 @@ fn tilted_recess_keeps_the_core_and_finish_14853() {
             seen[index] = true;
             let (mesh, _) = fixture_host(&content, false);
             let cut = Cut::measure(&mesh, expected);
-            assert!(cut.error_litres.abs() <= LITRES, "{route} {id}: {cut:?}");
+            // `Cut::measure` reads the volume on the kernel grid. That rounds the
+            // corners of a turned wall again, by up to 0.18 L on this face, so
+            // take the stored corners here.
+            let error_litres = (signed_volume(&mesh) - expected) * 1000.0;
+            assert!(error_litres.abs() <= LITRES, "{route} {id}: {error_litres} L, {cut:?}");
             assert_eq!([cut.edges[0], cut.edges[2]], [0, 0], "{route} {id}: {cut:?}");
             if id == "wall/0.5/-0.01/FromInterface" {
                 assert_retained_skin(&mesh, &content, expected, 0.01);

@@ -5,7 +5,8 @@
 import { prepareGeneratedRoomUpdate } from './generated-room-update.js';
 import { refreshTopAttachmentsInStore } from './top-attachment-refresh.js';
 import { editOwnershipRefusal } from '@ifc-lite/export';
-import { planElementTransform, type TransformPlan, type TransformRefusal } from './element-transform-plan.js';
+import { isDefaultRoomDivider } from './extract-walls.js';
+import { planPlacementTransform, type TransformPlan, type TransformRefusal } from './element-transform-plan.js';
 import { rotateBy, unrotateBy } from './element-transform-frames.js';
 import { translateProduct, resolvePlacementChain, translatedCoordinates } from './edit/placement-core.js';
 import { rotateProductYaw, resolveRotationState, verticalRefDirectionRefusal } from './edit/placement-rotate.js';
@@ -56,7 +57,9 @@ export function transformElementsInStore(input: ElementTransformInput): ElementT
 
 function transformElementsInDraft(input: ElementTransformInput): ElementTransformResult {
   const opFor = (storeyId: number) => input.operationForStorey?.(storeyId) ?? input.op;
-  const plan = planElementTransform({ ...input, storeyOf: input.storeyOf ?? (id => effectiveStoreyId(input.dataStore, input.view, id) ?? null) });
+  const storeyOf = input.storeyOf ?? ((id: number) => effectiveStoreyId(input.dataStore, input.view, id) ?? null);
+  const plan = planPlacementTransform({ ...input, storeyOf }, (storeyId) => opFor(storeyId).kind);
+  const movedIds = [...plan.roots.map(root => root.expressId), ...plan.carried];
   if (plan.refused.length > 0) throw new Error(`Can't move ${plan.refused.map(describeTransformRefusal).join(', ')}.`);
   const steps = plan.roots.map(root => {
     const op = opFor(root.storeyId);
@@ -82,9 +85,11 @@ function transformElementsInDraft(input: ElementTransformInput): ElementTransfor
   if (prepared.some(step => step.turn !== 0 || Math.hypot(...step.delta) > 1e-9)) assertCarriedJoinsMoveTogether(input, plan);
   const writtenIds: number[] = [];
   for (const { root, delta, turn, nativeDelta } of prepared) {
-    if (Math.hypot(...delta) > 1e-9) {
-      const placement = resolvePlacementChain(input.dataStore, input.view, input.editor, root.expressId);
-      if (!placement) throw new Error(`#${root.expressId} has no writable local placement`);
+    const translates = Math.hypot(...delta) > 1e-9;
+    if (!translates && turn === 0) continue;
+    const placement = resolvePlacementChain(input.dataStore, input.view, input.editor, root.expressId);
+    if (!placement) throw new Error(`#${root.expressId} has no writable local placement`);
+    if (translates) {
       if (!translatedCoordinates(placement.coordinates, nativeDelta)) throw new Error('Placement translation overflow: derived coordinates must be finite');
       writtenIds.push(placement.cartesianPointId);
     }
@@ -99,12 +104,21 @@ function transformElementsInDraft(input: ElementTransformInput): ElementTransfor
     }
   }
   if (new Set(writtenIds).size !== writtenIds.length) throw new Error('The selection shares writable placement leaves; shared occurrences cannot be transformed in place');
-  const ownership = editOwnershipRefusal(input.dataStore, input.view, writtenIds, new Set([...plan.roots.map(root => root.expressId), ...plan.carried]));
+  const ownership = editOwnershipRefusal(input.dataStore, input.view, writtenIds, new Set(movedIds));
   if (ownership) throw new Error(ownership);
   const notices: string[] = [];
   let updateRooms: () => number[] = () => [];
   try {
-    updateRooms = prepareGeneratedRoomUpdate(input.dataStore, input.editor, plan.roots.filter(root => /^(IFCWALL|IFCWALLSTANDARDCASE|IFCCURTAINWALL)$/.test(input.editor.getEntityType(root.expressId)?.toUpperCase() ?? '')).map(root => root.storeyId), notices);
+    const dividers = movedIds.filter(id => isDefaultRoomDivider(input.editor.getEntityType(id) ?? ''));
+    if (dividers.length > 0) {
+      updateRooms = prepareGeneratedRoomUpdate(input.dataStore, input.editor, () => {
+        const roots = new Map(plan.roots.map(({ expressId, storeyId }) => [expressId, storeyId]));
+        return dividers.flatMap(id => {
+          const storey = roots.get(id) ?? storeyOf(id);
+          return storey === null ? [] : [storey];
+        });
+      }, notices);
+    }
   } catch (error) {
     const notice = `Generated room updates unavailable (${error instanceof Error ? error.message : String(error)}); retained existing rooms.`;
     notices.push(notice); console.warn(`[auto-spaces] ${notice}`);
@@ -126,9 +140,9 @@ function transformElementsInDraft(input: ElementTransformInput): ElementTransfor
     }
   }
   const joined = input.carryJoins ? input.carryJoins(plan, input.editor) : carryWallJoinsInStore(input, plan, input.op.kind === 'rotate' ? input.op.angle : 0);
-  const attached = refreshTopAttachmentsInStore(input, plan.roots.map(root => root.expressId), [...plan.roots.map(root => root.expressId), ...plan.carried, ...joined]);
+  const attached = refreshTopAttachmentsInStore(input, movedIds, [...movedIds, ...joined]);
   return {
-    remesh: [...new Set([...plan.roots.map(root => root.expressId), ...plan.carried, ...joined, ...attached, ...updateRooms()])],
+    remesh: [...new Set([...movedIds, ...joined, ...attached, ...updateRooms()])],
     hostsChanged: joined.length > 0,
     notices,
   };

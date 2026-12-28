@@ -8,6 +8,7 @@ import { editOwnershipRefusal } from '@ifc-lite/export';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { conformsTo, schemaRegistry } from './schema-attributes.js';
 import type { SpatialAnchorSchema } from './anchor.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { placementInAncestor, placementRelativeTo, refId, type Frame3 } from './host-geometry-frame.js';
 
 const OP = 'reassignElementsToStoreyInStore';
@@ -87,6 +88,8 @@ function planWithInventory(store: IfcDataStore, view: MutablePropertyView, selec
   destinationStoreyId: number, inventory: Inventory): StoreyReassignmentPlan {
   if (!selectedIds.length || selectedIds.length > 200 || new Set(selectedIds).size !== selectedIds.length) fail('select 1–200 distinct products');
   if (sourceStoreyId === destinationStoreyId) fail('source and destination storeys must differ');
+  // The lengths stay as they are written, so in a project with another unit they would mean something else.
+  assertElementUnit(store, view, [sourceStoreyId, destinationStoreyId]);
   const { reader, registry, outgoing, incomingById, relationOrder, guidCounts, ownership } = inventory;
   const storeyPlacement = (id: number) => {
     const entity = reader.entity(id);

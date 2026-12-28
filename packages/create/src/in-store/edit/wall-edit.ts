@@ -21,6 +21,7 @@ import { hasSourceIndex } from './record-ownership.js';
 import { resolveRotationState } from './placement-rotate.js';
 import { moveWallAxis, wallAxisParts } from './wall-axis-edit.js';
 import { readSingleBodyItemId } from './single-body-item.js';
+import { elementUnitRefusal } from './element-unit-guard.js';
 
 /** Only these classes are walls; a beam or member built by the in-store
  * builders carries the same rectangle-profile + explicit-RefDirection shape,
@@ -335,8 +336,8 @@ export function resizeRectangleWall(
   if (!chain) {
     return {
       ok: false,
-      reason:
-        'Wall does not have a simple IfcRectangleProfileDef → IfcExtrudedAreaSolid representation',
+      reason: elementUnitRefusal(dataStore, view, expressId)
+        ?? 'Wall does not have a simple IfcRectangleProfileDef → IfcExtrudedAreaSolid representation',
     };
   }
   // These four writes would leave a roof cut in the old wall frame.

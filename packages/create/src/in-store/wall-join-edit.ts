@@ -24,6 +24,7 @@ import { editOwnershipRefusal, expandAffectedSet } from '@ifc-lite/export';
 import { dropReplacedSourceAxes } from './wall-join-axis-cleanup.js';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { toNativeLength } from './anchor.js';
 import { resolveAuthoringAnchor } from './resolve-relations.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
@@ -44,7 +45,7 @@ export function resolveWallJoinAnchor(store: IfcDataStore, view?: Parameters<typ
 
 function mustRead(store: IfcDataStore, editor: StoreEditor, wallId: number, scale: number, op: string): WallJoinRead {
   const read = readWallJoinTarget(store, editor.getMutationView(), wallId, scale);
-  if (!read) throw new Error(`${op}: #${wallId} is not a straight wall with a body this editor can rewrite`);
+  if (!read) throw new Error(elementUnitRefusal(store, editor.getMutationView(), wallId) ?? `${op}: #${wallId} is not a straight wall with a body this editor can rewrite`);
   return read;
 }
 

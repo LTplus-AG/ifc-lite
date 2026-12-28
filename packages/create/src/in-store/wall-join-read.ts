@@ -18,6 +18,7 @@
 import { wallBaseSolid } from './edit/wall-base-solid.js';
 import { createSchemaEntityNameSnapshot, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { orderedWallJoinCandidates } from './wall-join-order.js';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import type { WallJoinTarget } from './wall-join-apply.js';
@@ -153,7 +154,7 @@ function wallReader(store: IfcDataStore, view: MutablePropertyView | null | unde
 function readWallBase(store: IfcDataStore, view: MutablePropertyView | null | undefined, wallId: number,
   reader = wallReader(store, view)) {
   const wall = reader.entity(wallId);
-  if (!wall || !WALL_TYPES.has(wall.type.toUpperCase())) return null;
+  if (!wall || !WALL_TYPES.has(wall.type.toUpperCase()) || elementUnitRefusal(store, view, wallId)) return null;
 
   // Placement: the wall's Location and RefDirection (explicit: the join keeps the frame).
   const placementId = refId(wall.attributes[5]);

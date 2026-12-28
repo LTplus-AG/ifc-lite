@@ -28,6 +28,7 @@ import { placeholderDatum, placeholderHeight, sameHeight, spatialParents } from 
 import { MIN_STOREY_SPACING, StoreyEditRefusedError, describeElevation } from './storey-validation.js';
 import { planAttachmentBindings, type StoreyBinding, type WallHeightChange } from './storey-dependents.js';
 import { writeTopAttachment } from './storey-attachment.js';
+import { assertElementUnit } from '../edit/element-unit-guard.js';
 import { writeAttachedTop } from './storey-attached.js';
 import { dryRunTransaction } from './storey-dry-run.js';
 
@@ -174,6 +175,7 @@ export function addStoreyInStore(store: IfcDataStore, editor: StoreEditor, param
     // The building first: a reference storey names it; otherwise the one
     // building the storeys share, or the sole IfcBuilding (or `buildingId`).
     const { parentId, requested } = joinedBuilding(inventory, params);
+    assertElementUnit(store, draft.getMutationView(), parentId);
     const refusal = addStoreyRefusal(inventory, params, parentId);
     if (refusal) throw new Error(refusal);
     const reference = requested ?? nearest(inventory, params.Elevation, parentId);

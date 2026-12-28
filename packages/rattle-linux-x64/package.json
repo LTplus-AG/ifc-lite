@@ -1,6 +1,7 @@
 {
   "name": "@ifc-lite/rattle-linux-x64",
   "version": "0.1.0",
+  "private": true,
   "description": "Pre-built formally verified Rattle IFC validation binaries and rule bundles for Linux x64",
   "type": "module",
   "main": "./dist/index.js",
@@ -55,8 +56,5 @@
     "validation",
     "formal-verification",
     "linux-x64"
-  ],
-  "publishConfig": {
-    "access": "public"
-  }
+  ]
 }

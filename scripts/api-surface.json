@@ -10722,15 +10722,6 @@
     "selectorToQueryDescriptor: function",
     "trimSelectorWhitespace: function"
   ],
-  "@ifc-lite/rattle-linux-x64": [
-    "PLATFORM_PACKAGE_NAME: const",
-    "RATTLE_ARCH: const",
-    "RATTLE_PLATFORM: const",
-    "RATTLE_RELEASE_BINARIES: const",
-    "RATTLE_RELEASE_BUNDLES: const",
-    "getRattleBinDir: function",
-    "hasInstalledRattleBinaries: function"
-  ],
   "@ifc-lite/regex-guard": [
     "MAX_GUARDED_REGEX_PATTERN_LENGTH: const",
     "UnsafeRegexPatternError: class",

@@ -7,9 +7,10 @@ import { skipStepTrivia } from './step-slot-grammar.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { retypeStepLine } from './retype.js';
+import { warningDetail, type WarningDetailSink } from './export-warning-details.js';
 import { warnAboutRecords, type WarningSink } from './record-warnings.js';
 
-export type RetypedAssignmentFilter = (line: string, id: number, sink: WarningSink) => string | null;
+export type RetypedAssignmentFilter = (line: string, id: number, sink: WarningSink & WarningDetailSink) => string | null;
 
 // Frame an aggregate as a record so punctuation in comments stays trivia.
 const LIST_MARKER = '#0=IFCLIST';
@@ -91,12 +92,10 @@ export function createRetypedAssignmentFilter(
     });
     if (removed.length === 0) return line;
 
-    const summary = `Relationship #${id} (IFCRELDEFINESBYTYPE) lost its type assignment to #${typeId} for ${removed.map(member => `#${member}`).join(', ')} after retyping.`;
-    if (retained.length === 0) {
-      warnAboutRecords(sink, removed, `${summary} The empty relationship was withheld.`);
-      return null;
-    }
-    warnAboutRecords(sink, removed, summary);
+    const detail = warningDetail(retained.length === 0 ? 'typeAssignmentWithheld' : 'typeAssignmentLost', { id, target: typeId, ids: removed.map(member => `#${member}`).join(', ') });
+    warnAboutRecords(sink, removed, detail.message);
+    sink.warningDetails.push(detail);
+    if (retained.length === 0) return null;
     const slots = [...record.slots];
     slots[4] = `${members.prefix.slice(LIST_MARKER.length)}${retained.join(',')}${members.suffix.slice(0, -1)}`;
     return `${record.prefix}${slots.join(',')}${record.suffix}`;

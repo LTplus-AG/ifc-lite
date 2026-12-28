@@ -21,7 +21,8 @@ import { readFile } from 'node:fs/promises';
 import { viewerUrl } from '@ifc-lite/viewer-core/url';
 import { createStreamingContext } from '../loader.js';
 import { exactNumber } from './number-flags.js';
-import { fatal, getFlag, hasFlag, positionals, printJson, validateViewerPort, writeOutput } from '../output.js';
+import { fatal, getFlag, hasFlag, positionals, printJson, splitInlineValues, validateViewerPort, writeOutput } from '../output.js';
+import { ANALYZE_VALUE_FLAGS, resolveWhereFlag } from './where-parse.js';
 import type { BimContext, EntityRef, EntityData } from '@ifc-lite/sdk';
 
 interface AnalyzeRule {
@@ -311,18 +312,9 @@ async function runRule(
   };
 }
 
-/**
- * Every flag `analyzeCommand` reads with `getFlag`. Positional detection skips
- * the token after each one, so a flag value written before the file path
- * (`analyze --name Walls model.ifc`) is never taken as the input file. Keep
- * this in step with the `getFlag` calls below.
- */
-const ANALYZE_VALUE_FLAGS: ReadonlySet<string> = new Set([
-  '--viewer', '--rules', '--out', '--name', '--type', '--missing', '--where',
-  '--heatmap', '--palette', '--color',
-]);
-
-export async function analyzeCommand(args: string[]): Promise<void> {
+export async function analyzeCommand(rawArgs: string[]): Promise<void> {
+  const args = splitInlineValues(rawArgs, [...ANALYZE_VALUE_FLAGS]);
+  const whereFilter = resolveWhereFlag(args, ANALYZE_VALUE_FLAGS);
   const viewerPortStr = getFlag(args, '--viewer');
   if (!viewerPortStr) {
     fatal('Usage: ifc-lite analyze <file.ifc> --viewer <port> [--out file] [options]\n\n--viewer is required to push results to the 3D viewer.');
@@ -360,7 +352,7 @@ export async function analyzeCommand(args: string[]): Promise<void> {
       name: getFlag(args, '--name') ?? undefined,
       type,
       missing: getFlag(args, '--missing') ?? undefined,
-      where: getFlag(args, '--where') ?? undefined,
+      where: whereFilter,
       heatmap: getFlag(args, '--heatmap') ?? undefined,
       palette: getFlag(args, '--palette') ?? undefined,
       color: getFlag(args, '--color') ?? undefined,

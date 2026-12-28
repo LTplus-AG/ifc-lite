@@ -15,6 +15,7 @@ import { fatal, routeConsoleDiagnosticsToStderr, splitInlineOut } from './output
 import {
   COMMANDS_CHECKING_OUT_THEMSELVES, SUBCOMMANDS_WITH_OUT, checkOutFlag, describeOutCommands, takesOut,
 } from './out-flag-commands.js';
+import { normalizeWhereCommandArgs, validateWhereBeforeDispatch } from './commands/where-parse.js';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { buildHelp, buildCommandHelp } from './help.js';
@@ -142,9 +143,10 @@ async function main(): Promise<void> {
 
   const command = args[0];
   activeCommand = command;
-  const commandArgs = splitInlineOut(args.slice(1));
+  const commandArgs = normalizeWhereCommandArgs(command, splitInlineOut(args.slice(1)));
 
   validateOutput(command, commandArgs, wantsHelp);
+  validateWhereBeforeDispatch(command, commandArgs, wantsHelp);
 
   // Keep diagnostics available when IFC command dependencies are broken.
   switch (command) {

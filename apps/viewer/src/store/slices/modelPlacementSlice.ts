@@ -16,6 +16,7 @@ import { drawnModels, pointSince } from '../../lib/model-placement/drawn-models.
 import { modelRotationBaker } from '../../lib/model-placement/rotation-bake.js';
 import { rotationRefusal } from '../../lib/model-placement/rotation-refusal.js';
 import { loadingPlacementRefusal } from '../../lib/model-placement/loading-refusal.js';
+import { staleMeasurementIds } from '../../lib/model-placement/spatial-invalidation.js';
 import { constrainTranslation, equalTranslation, finiteTranslation, fromRenderTranslation, subtractTranslation,
   ZERO_TRANSLATION, type Translation, type MoveConstraint } from '../../lib/model-placement/translation.js';
 import type { Vec3 } from '@ifc-lite/geometry';
@@ -313,10 +314,13 @@ export const modelPlacementTeardown = defineSliceTeardown('modelPlacementSlice',
     'all-models-cleared': () => { modelRotationBaker.clear(); return { modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, placementStaleMeasurements: new Set<string>() }; },
     'model-removed': (scope, state) => {
       modelRotationBaker.forget(scope.modelId);
-      if (!state.modelPlacement) return {};
+      const stale = staleMeasurementIds(state);
+      const stalePatch = stale.size > (state.placementStaleMeasurements?.size ?? 0)
+        ? { placementStaleMeasurements: stale } : {};
+      if (!state.modelPlacement) return stalePatch;
       const ids = new Set(state.models?.keys());
       ids.delete(scope.modelId);
-      return { modelPlacement: retainLoadedPlacements(state.modelPlacement, ids),
+      return { ...stalePatch, modelPlacement: retainLoadedPlacements(state.modelPlacement, ids),
         repositionOpen: ids.size > 0 && state.repositionOpen === true && !state.modelPlacement.preview?.modelIds.includes(scope.modelId) };
     },
   });

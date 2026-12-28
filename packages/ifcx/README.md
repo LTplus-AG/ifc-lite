@@ -41,9 +41,10 @@ coefficients and traversal identities.
 ## Read a file for an export
 
 `readExportScene(layers)` gives an exporter what a composed file holds: spatial
-nodes, elements, product types, checked geometry and stated IFC attributes, with a
-list of what it left out. `exportParametricIfcx` in `@ifc-lite/create` writes
-the result as IFC4 or IFC4.3.
+nodes, elements, product types, checked geometry, stated IFC attributes, typed
+values, catalogue entries, ports and materials, with diagnostics.
+The IFC4 and IFC4.3 writer in `@ifc-lite/create` still reports the product data
+that it leaves out.
 
 ## Auto-detect format
 

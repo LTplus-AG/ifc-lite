@@ -159,7 +159,9 @@ stored a different meaning under the same version.
 `u32 count`, then columns: `entityId u32`, `psetName u32`, `psetGlobalId u32`, `propName u32`,
 `propType u8` (`PropertyValueType`, `../data/src/types.ts:178-190`), `valueString u32`, `valueReal f64`,
 `valueInt i32`, `valueBool u8` (`255` = null), `unitId i32`; each `[count]`. Then three row indices in order
-`entityIndex`, `psetIndex`, `propIndex`.
+`entityIndex`, `psetIndex`, `propIndex`. A Real or Integer row without a value has `valueString` `0xffffffff` and
+`valueReal` NaN; caches written before #15629 hold 0 there. The indices are keyed by string slot, and equal texts may
+have several slots, so a lookup by text reads the rows of all of them.
 
 ### 6.2 Quantities (`src/sections/quantities.ts:16-34`, read `:39-53`)
 

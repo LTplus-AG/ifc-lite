@@ -52,11 +52,19 @@ function limits(size: number, count: number, columns: number, shDegree: number):
   if (count * columns * 4 > MAX_DECODED_BYTES) return invalid('allocation');
 }
 
-// Use the same boundary as parsePlyHeader: first marker, then the following LF.
-// In particular, trim whitespace (including form feed) must not hide the marker.
+// Use the same boundary as parsePlyHeader: standalone trimmed `end_header` line
+// followed by LF, never matching a substring inside comments or property names.
 function headerEnd(text: string): number {
-  const marker = text.indexOf('end_header');
-  return marker < 0 ? 0 : text.indexOf('\n', marker) + 1;
+  let lineStart = 0;
+  while (lineStart < text.length) {
+    const lf = text.indexOf('\n', lineStart);
+    if (lf < 0) return 0;
+    if (text.slice(lineStart, lf).trim() === 'end_header') {
+      return lf + 1;
+    }
+    lineStart = lf + 1;
+  }
+  return 0;
 }
 
 type Capture = Extract<GaussianAdmission, { kind: 'capture' }>;

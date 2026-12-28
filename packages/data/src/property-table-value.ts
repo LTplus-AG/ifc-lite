@@ -33,6 +33,24 @@ function warnListParseFailureOnce(listStr: string, err: unknown): void {
 }
 
 type IntegerColumns = Pick<PropertyTableColumns, 'valueInt' | 'valueReal' | 'valueString'>;
+type NumberColumns = Pick<PropertyTableColumns, 'valueReal' | 'valueString'>;
+
+/** `StringTable.NULL_INDEX` as a `Uint32Array` holds it. */
+const NULL_SLOT = 0xffffffff;
+
+/**
+ * Store a Real or Integer row without a value. Neither numeric column can hold
+ * null, and 0 is a value (#15629), so the row names the null text and its double
+ * is NaN. No other row has both: a bounded display is NaN with a real text slot.
+ */
+export function writeNullNumber(columns: NumberColumns, idx: number): void {
+  columns.valueString[idx] = NULL_SLOT;
+  columns.valueReal[idx] = NaN;
+}
+
+function isNullNumber(columns: NumberColumns, idx: number): boolean {
+  return columns.valueString[idx] === NULL_SLOT && Number.isNaN(columns.valueReal[idx]);
+}
 
 /**
  * Store an Integer row. `valueInt` is 32 bits wide, so an integer outside it
@@ -76,12 +94,13 @@ export function getPropertyValue(
       return si >= 0 && si < strings.count ? strings.get(si) : null;
     }
     case PropertyValueType.Real: {
+      if (isNullNumber(table, idx)) return null;
       const si = table.valueString[idx];
       if (Number.isNaN(table.valueReal[idx]) && si > 0 && si < strings.count) return strings.get(si);
       return readIntegerDigits(si, strings) ?? table.valueReal[idx];
     }
     case PropertyValueType.Integer:
-      return readIntegerColumns(table, idx, strings);
+      return isNullNumber(table, idx) ? null : readIntegerColumns(table, idx, strings);
     case PropertyValueType.Boolean:
     case PropertyValueType.Logical: {
       const boolVal = table.valueBool[idx];
@@ -150,7 +169,7 @@ export function comparePropertyValues(propValue: PropertyValue, operator: string
   const left = comparableNumber(propValue, numeric), right = comparableNumber(value, numeric);
   if (left !== null && right !== null) {
     // JavaScript orders a bigint and a number by their exact values, but `===` is false for every such pair.
-    const equal = left >= right && left <= right;
+    const equal = left >= right && !(left > right);
     switch (operator) {
       case '>=':
         return left >= right;

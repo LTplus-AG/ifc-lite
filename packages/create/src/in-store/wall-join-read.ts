@@ -180,9 +180,11 @@ function readWallBase(store: IfcDataStore, view: MutablePropertyView | null | un
   const representationIds = (productShape.attributes[2] as unknown[]).map(refId);
   if (representationIds.length === 0 || representationIds.some((id) => id === null)) return null;
   const ids = representationIds as number[];
-  const repOf = (identifier: string) => ids.find((id) => reader.entity(id)?.attributes[1] === identifier) ?? null;
-  const bodyRepId = repOf('Body') ?? ids[0];
-  const axisRepId = repOf('Axis');
+  const bodyReps = ids.filter((id) => reader.entity(id)?.attributes[1] === 'Body');
+  if (bodyReps.length > 1) return null;
+  const bodyRepId = bodyReps[0] ?? (ids.length === 1 ? ids[0] : null);
+  if (bodyRepId === null) return null;
+  const axisRepId = ids.find((id) => reader.entity(id)?.attributes[1] === 'Axis') ?? null;
   return { reader, placement, axisPlacementId, locationPointId, refDirectionId, location, dir, productShapeId, ids, bodyRepId, axisRepId };
 }
 
@@ -233,7 +235,7 @@ function readWallJoinRecord(
   if (!base) return null;
   const { reader, placement, axisPlacementId, locationPointId, refDirectionId, location, dir, productShapeId, ids, bodyRepId, axisRepId } = base;
   const bodyItems = reader.entity(bodyRepId)?.attributes[3];
-  const solidId = wallBaseSolid(reader, view, wallId, Array.isArray(bodyItems) && bodyItems.length > 0 ? refId(bodyItems[0]) : null);
+  const solidId = wallBaseSolid(reader, view, wallId, Array.isArray(bodyItems) && bodyItems.length === 1 ? refId(bodyItems[0]) : null);
   const solid = solidId === null ? null : reader.entity(solidId);
   if (solidId === null || solid?.type.toUpperCase() !== 'IFCEXTRUDEDAREASOLID') return null;
   const profileId = refId(solid.attributes[0]);

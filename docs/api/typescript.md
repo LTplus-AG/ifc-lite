@@ -566,7 +566,7 @@ carries a stable `reason`, including `cpu-geometry-released`,
 `scene-restore-failed`. Recovery preserves the renderer and camera rather than
 remounting the viewport.
 
-`PickResult` carries `expressId` (the product) plus the optional `modelIndex`, `worldXYZ` and `geometryItemId`. The last is the `IfcRepresentationItem` the clicked surface was built from, and the key is absent, never `0`, where the renderer has no item identity for that hit. See [Which representation item was picked](../guide/rendering.md#which-representation-item-was-picked).
+`PickResult` carries `expressId` (the product) plus the optional `modelIndex`, `worldXYZ` and `geometryItemId`. The last is the `IfcRepresentationItem` the clicked surface was built from, and the key is absent, never `0`, where the renderer has no item identity for that hit. `cpuRay` is set when a CPU raycast found `worldXYZ`: the point then lies on the exact pointer ray, while a GPU pick samples the centre of its texel. `cpuRay: 'partial'` means that the raycast could not test everything on screen, so a nearer surface may be missing. See [Which representation item was picked](../guide/rendering.md#which-representation-item-was-picked).
 
 Other exports: `Camera`, `Picker`, `Raycaster`, `SnapDetector`, `BVH`, `RaycastEngine`, `SectionPlaneRenderer`, `PointCloudRenderer`, `FederationRegistry` (multi-model id ranges), and the section-cap / plane-basis helpers.
 

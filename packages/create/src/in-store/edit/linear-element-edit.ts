@@ -28,6 +28,7 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { fromNativeLength } from '../anchor.js';
+import { readSingleBodyItemId } from './single-body-item.js';
 import { profileSectionExtent, type ProfileSection } from '../profile.js';
 import { sectionFromProfile } from './read-profile.js';
 import {
@@ -205,17 +206,7 @@ export function readLinearBodyMeasures(
   if (!elementAttrs) return null;
   const productShapeId = asExpressIdRef(elementAttrs[6]);
   if (productShapeId === null) return null;
-  const productShapeAttrs = readAttributes(dataStore, view, editor, productShapeId);
-  if (!productShapeAttrs) return null;
-  const reps = productShapeAttrs[2];
-  if (!Array.isArray(reps) || reps.length === 0) return null;
-  const shapeRepId = asExpressIdRef(reps[0]);
-  if (shapeRepId === null) return null;
-  const shapeRepAttrs = readAttributes(dataStore, view, editor, shapeRepId);
-  if (!shapeRepAttrs) return null;
-  const items = shapeRepAttrs[3];
-  if (!Array.isArray(items) || items.length === 0) return null;
-  const solidId = asExpressIdRef(items[0]);
+  const solidId = readSingleBodyItemId(dataStore, view, editor, productShapeId);
   if (solidId === null) return null;
 
   const solidAttrs = readAttributes(dataStore, view, editor, solidId);

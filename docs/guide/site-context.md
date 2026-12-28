@@ -1,66 +1,118 @@
-# Site Context (Switzerland)
+# Site Context
 
-Real terrain, the cadastral parcel and the neighbouring buildings around a
-georeferenced Swiss building model, as one GLB in a frame stated in
-**EPSG:2056 (LV95)** with **LN02 (EPSG:5728)** heights, plus a JSON summary.
-The data comes from the federal geodata services: **swissALTI3D** terrain
-read straight from the cloud-optimised tiles and the cantonal cadastral web
-map for the parcel, with its ÖREB extract link, through
-`@ifc-lite/geodata-ch`; and **swissBUILDINGS3D** buildings from swisstopo's
-3D Tiles through `@ifc-lite/tiles3d`.
+Site context puts the real surroundings around a georeferenced model: terrain,
+neighbouring buildings, in Switzerland the cadastral parcel, and elsewhere a 2D site
+plan. In the viewer it works worldwide. Some places have detailed public data. All
+others use worldwide data with approximate heights.
 
-This is the headless core. Showing the context in the viewer and writing it
-into IFC build on the same document and GLB format. Outside Switzerland, the viewer
-offers [worldwide surroundings](#worldwide-surroundings) from other public sources.
+!!! warning "Surroundings are not a survey"
+    Terrain heights can differ from the project's by a metre or more, and building
+    heights may be estimates. Use a survey for levels, boundaries and setting out.
+
+This page starts with the viewer. The [command line](#from-the-cli) and
+[TypeScript](#from-typescript) parts describe the same core for Swiss sites. It writes
+one GLB in **EPSG:2056 (LV95)** with **LN02 (EPSG:5728)** heights, plus a JSON summary.
+It reads **swissALTI3D** terrain and the cantonal cadastral web map for the parcel, with
+its ÖREB extract link, through `@ifc-lite/geodata-ch`, and **swissBUILDINGS3D** buildings
+from swisstopo's 3D Tiles through `@ifc-lite/tiles3d`.
 
 ## In the viewer
 
-The **Site** panel, opened from the View tab, keeps location, placement,
-layers, base map and environment together. Its **Layers** tab loads the same
-layers around a georeferenced model, as does the **Site context** section of
-the Georeference panel in the Information panel. The **Site context** ribbon
-button and the **Load site context** palette command open that tab; neither
-fetches anything. Pick a radius (100, 200, 300 or
-500 m), the layers to include (**Terrain**, **Parcel**, **Buildings**) and
-whether to **Drape aerial imagery**, then choose **Load site context**.
-Requests go from the browser straight to geo.admin.ch, only on that click.
-Each layer arrives as its own federated model that the hierarchy can hide like
-any other. A scene holds one model per layer: a layer that loads replaces the
-earlier model of the same layer, after the new one is in. A layer you did not
-request, or one that fails to load, keeps its earlier model, which may still sit
-around a different building; the section names that building when it does. When the model cannot host site context yet (no georeferencing, a
-CRS that does not resolve to LV95, another height datum), the section says why
-and what to fix. Outside Switzerland it offers the
-[worldwide surroundings](#worldwide-surroundings) instead. A deployment that turns
-off the `privacy.third-party` feature hides the section (see
+1. Open **View → Site**. If the model has no position yet, set one in the **Location**
+   tab. See [Georeferencing](georeferencing.md#place-a-model-in-the-viewer).
+2. Open the **Layers** tab. The **Site context** section shows what is available for the
+   site.
+3. Pick a **Radius** of 100, 200, 300 or 500 m and tick the layers to include.
+4. Choose **Load site context**. **Cancel** stops a load that is running.
+
+The **Site context** ribbon button and the **Load site context** palette command open
+this tab. Neither fetches anything. The same section is under **Location & context** in
+the Properties panel of the model.
+
+Each 3D layer arrives as its own federated model that the hierarchy can hide like any
+other. A scene holds one model per layer: a layer that loads replaces the earlier model
+of the same layer, after the new one is in. **Style** changes the colours of the loaded
+layers. **Shadow** also turns on sun shadows.
+
+Surroundings are not available in read-only streaming mode, which the viewer uses for
+large IFC files, normally from 500 MiB. The section then says **Unavailable while a large
+model is open in read-only streaming mode**. See
+[Opening large IFC files](parsing.md#opening-large-ifc-files-in-the-web-viewer) for this
+mode and how to avoid it below 2 GiB.
+
+A deployment that turns off the `privacy.third-party` feature hides the section (see
 [Configuring the Viewer for a Deployment](viewer-deployment-config.md)).
+
+### Where detailed data exists
+
+A detailed source is used where the site lies in its area, the radius is within its limit
+and the model declares its height reference:
+
+| Area | Buildings | Terrain | Radius | Height reference |
+|---|---|---|---|---|
+| Switzerland | swissBUILDINGS3D | swissALTI3D | up to 500 m | LN02 (EPSG:5728) |
+| Netherlands | 3DBAG LoD2.2 | AHN4 | up to 500 m | NAP (EPSG:5709) |
+| Mainland France | IGN BD TOPO | IGN RGE ALTI | up to 500 m | IGN69 (EPSG:5720) |
+| Berlin | LoD2 | DGM1 | up to 300 m | DHHN2016 (EPSG:7837) |
+| England | worldwide source | Environment Agency LiDAR | up to 300 m | ODN (EPSG:5701) |
+| Helsinki | worldwide source | elevation model 2021 | up to 300 m | N2000 (EPSG:3900) |
+
+All other places use the worldwide sources for both layers. Where detailed buildings stand on
+worldwide terrain, or the reverse, the two may not meet exactly. **Regional coverage** in
+the panel lists the same areas.
+
+The Dutch terrain is measured ground, read from PDOK at 1 to 3 m spacing depending on the
+radius. AHN4 has no ground under buildings or on water. The viewer interpolates such gaps up
+to 100 m wide and leaves wider ones open. The panel says so beside the layer, and **Issues**
+lists the share of the area. If the Dutch terrain cannot be loaded, the viewer loads the
+worldwide terrain instead and says so.
+
+### Declaring a height reference
+
+If the IFC names no height reference, the panel can offer to declare one, for example
+**Declare EPSG:5709**. Choose it only if the model's heights already use that reference.
+The button writes the name into the model. It does not convert the model's heights and
+does not move the model. If the heights use another reference, convert them in the
+authoring tool first.
+
+In Switzerland, an IFC model that names no height reference is taken as LN02, and the panel
+says so. A model that names another one is refused, because the height systems are not mixed.
+
+### Switzerland
+
+The layers are **Terrain**, **Parcel** and **Buildings**. **Drape aerial imagery** puts the
+federal aerial image on the terrain. Requests go from the browser straight to
+geo.admin.ch, only when you use the controls. A layer you did not request, or one that
+fails to load, keeps its earlier model, which may still sit around a different building;
+the section names that model when it does.
 
 ### Worldwide surroundings
 
 For a georeferenced model outside Switzerland, the **Site context** section offers
-terrain and buildings from other public sources. Pick a radius (100, 200, 300 or
-500 m), tick **Terrain**, **Buildings** or both, then choose **Load site context**.
-**Cancel** stops a load that is running.
+**Terrain**, **Buildings** and the [Site plan](#site-plan).
 
-The panel picks one source per layer and shows which kind it is before you load.
-A detailed regional source is used where the model declares the same height system:
+The panel picks one source per layer and shows which kind it is before you load:
+**Detailed terrain model of this region** and **Detailed buildings of this region**, or
+**Worldwide terrain, approximate heights** and **Worldwide building footprints,
+approximate**. A model that declares no height reference always gets the worldwide
+sources:
 
-| Area | Buildings | Terrain | Height system |
-|---|---|---|---|
-| Netherlands | 3DBAG LoD2.2 | AHN4 via PDOK, gaps under buildings and on water up to 100 m interpolated | NAP (EPSG:5709) |
-| Mainland France | IGN BD TOPO | IGN RGE ALTI | IGN69 (EPSG:5720) |
-| Berlin, radius up to 300 m | LoD2 | DGM1 | DHHN2016 (EPSG:7837) |
-| England, radius up to 300 m | worldwide source | Environment Agency LiDAR | ODN (EPSG:5701) |
-| Helsinki, radius up to 300 m | worldwide source | elevation model 2021 | N2000 (EPSG:3900) |
+- **Terrain** comes from Mapterhorn, or from Copernicus data at Microsoft Planetary Computer
+  when Mapterhorn cannot be read. It has a 30 m grid worldwide and is finer where national
+  models are open. The 30 m data can include trees and buildings in the ground height.
+- **Buildings** are Overture Maps footprints, raised to simple blocks.
 
-Everywhere else, and for every model that declares no height system, the panel offers
-the worldwide sources, marked as approximate: Mapterhorn terrain, with Copernicus
-terrain from Microsoft Planetary Computer when Mapterhorn cannot be read, and Overture
-Maps building footprints. Their heights can differ from the project's by a metre or more.
-**3D massing** applies to these footprints only: **Estimated 3D** (the default) also
-estimates missing heights, **Source heights** raises only buildings with a recorded
-height, and **Flat 2D** draws outlines. Footprints that cannot be placed vertically
-are left out and reported.
+**3D massing** applies to these footprints only:
+
+| Choice | Result |
+|---|---|
+| **Estimated 3D** (default) | Uses the recorded height. Where none is recorded, it uses 3.2 m per recorded floor, or 9 m if the floors are not recorded either. |
+| **Source heights** | Raises only buildings with a recorded height. |
+| **Flat 2D** | Draws outlines only. |
+
+Do not use an estimated height to judge shadows, views or distances between buildings. Select
+a building and check `estimated_height` in Properties to see whether its height is an estimate.
+Footprints that cannot be placed vertically are left out and reported.
 
 - Under **Data**, each detailed source names the one that is asked if it fails, before you
   load. Where the site or a source is placed with a national datum grid, the panel credits
@@ -88,7 +140,32 @@ are left out and reported.
   under **Issues**. Read the issues before you interpret a gap or judge shadows.
 - Changing the model's georeference or closing the model removes the loaded surroundings.
 
-The panel does not send the site's position before you choose **Load site context**.
+### Messages about missing data
+
+An empty area in the scene does not prove that nothing is there. Read the message and the
+**Issues** of the layer first.
+
+| Message | Meaning and what to do |
+|---|---|
+| **Coverage confirmed on load** | The source covers this region, but only the load shows whether it has data for this site. |
+| **No compatible source covers this area at the selected radius.** | Nothing can be loaded for this layer. Try a smaller radius. |
+| **Source temporarily unavailable.** | A detailed source could not be placed, for example because a datum grid did not download. Choose **Try again**. |
+| **The drawing limit is reached: only roads within … m of the site are drawn.** | The area holds more roads than can be drawn on the terrain. The 2D plan shows the others too, unless its card reports a gap. |
+| **About … m of road lines are not drawn** | The terrain has a gap there or ends before the roads do. The 2D plan shows them. |
+| **The planned source could not be loaded. Another one stands in** | You see other data than planned, usually the approximate worldwide data. The cause is under **Issues**. |
+| **Loaded, incomplete** | The layer is in the scene, but parts are missing. The gaps are under **Issues**. |
+| **Some of the ground was not measured** | The gaps are filled from the ground around them. Do not read levels there. |
+| **Part of this area has no measured ground and stays open** | The terrain has holes, for example on wide water. |
+| **This layer could not be loaded.** | No source delivered this layer. An earlier version of it may still be in the scene. |
+| **No 3D buildings were loaded because source heights are missing here.** | **Source heights** found no usable building. Choose **Load Estimated 3D** or **Load Flat 2D**. |
+| **Confirm the project’s vertical datum in Georeference** | The model has no usable height reference. The worldwide sources still load, but may sit too high or too low. |
+| **The project’s position could not be worked out.** | The coordinate system could not be resolved, or the coordinates do not fit it. Check both and your connection, then choose **Try again**. |
+| **This model is not georeferenced** | Add a coordinate system and a map position in the **Location** tab. A latitude and longitude alone are not enough. |
+| **Partial coverage** or **Unavailable** in the site plan | The service returned only part of this plan layer, or nothing usable. See **Coverage details**. |
+
+### What is sent
+
+The panel does not send the site's position before you load.
 Requests then name a box around the grid cell of at least 100 m that the site lies in,
 the same cell for every source and radius, so they do not carry the building's exact
 position. Where a detailed source does not serve a box that holds the whole radius, such
@@ -98,9 +175,10 @@ as Berlin at 500 m, the panel offers the worldwide source instead. The [privacy 
 ### Site plan
 
 Outside Switzerland, **Site plan** also draws a 2D plan of streets, water,
-bridges, trees and vegetation around the site, with a cross at the project centre. In the
-Netherlands and Helsinki it also draws building outlines. It is on by default. The panel
-lists the services it will ask, with their licences, under **Data** before you load.
+bridges, trees and vegetation around the site, with a cross at the project centre. The plan
+is a drawing in the panel. On loaded terrain its roads are also drawn in 3D, as described
+below; its other layers stay in the plan. In the Netherlands and Helsinki it also draws
+building outlines. It is on by default. The panel lists the services it will ask, with their licences, under **Data** before you load.
 Untick it to ask none of them.
 
 | Site | Services |
@@ -148,8 +226,8 @@ only on a click:
   needs the **Terrain** layer loaded first.
 - **Run flood check**: the `@ifc-lite/flood-check` screening of doors,
   windows, openings and equipment near the ground against the depth class the
-  map shows next to them. Pick the **Ground storey**, or leave it on "Not
-  stated" and the check guesses (a guess allows no favourable outcome). The
+  map shows next to them. Pick the **Ground storey**, or leave it on **Not
+  stated (the check guesses)**. A guess allows no favourable outcome. The
   verdicts colour the checked elements (**Colour the checked elements by
   verdict** turns that off) and show in the property panel for this session;
   they are not written to the model.

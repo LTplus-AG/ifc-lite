@@ -150,6 +150,15 @@ pub struct LogMutation {
     pub quantity_type: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
+    /// Present (`true` or `"unused"`) when the log repeats the file's own unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_from_file: Option<Value>,
+    /// SI factor of `unit` when recorded from the file (#14755).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_si_scale: Option<f64>,
+    /// Explicitly clears an inherited source unit rather than retaining it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_removed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribute_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,6 +192,9 @@ impl LogMutation {
             data_type: None,
             quantity_type: None,
             unit: None,
+            unit_from_file: None,
+            unit_si_scale: None,
+            unit_removed: None,
             attribute_name: None,
             entity_type: None,
             predefined_type: None,
@@ -191,6 +203,32 @@ impl LogMutation {
             renamed_path: None,
         }
     }
+
+    /// How this quantity edit treats the member's `Unit` slot.
+    pub(crate) fn quantity_unit_edit(&self) -> QuantUnitEdit {
+        let si_scale = self.unit_si_scale;
+        if self.unit_removed == Some(true) {
+            QuantUnitEdit::Removed
+        } else if self.unit_from_file.as_ref().and_then(Value::as_str) == Some("unused") {
+            QuantUnitEdit::FromFileUnused
+        } else if self.unit_from_file.as_ref().and_then(Value::as_bool) == Some(true) {
+            QuantUnitEdit::FromFile { symbol: self.unit.clone(), si_scale }
+        } else if let Some(symbol) = self.unit.clone() {
+            QuantUnitEdit::Named { symbol, si_scale }
+        } else {
+            QuantUnitEdit::Inherit
+        }
+    }
+}
+
+/// How one wire quantity mutation affects an inherited or named unit.
+#[derive(Debug, Clone)]
+pub(crate) enum QuantUnitEdit {
+    Inherit,
+    FromFile { symbol: Option<String>, si_scale: Option<f64> },
+    FromFileUnused,
+    Removed,
+    Named { symbol: String, si_scale: Option<f64> },
 }
 
 /// `NewEntity`: an entity the session created, as `getNewEntities()` returns

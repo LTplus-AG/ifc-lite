@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use super::base::{pvt, BaseSets, PSet, Prop, QSet};
 use super::jsval::{json_number, json_to_js_string};
+pub(crate) use super::quantity_replay::QuantMut;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Op {
@@ -36,15 +37,6 @@ pub(crate) struct PropMut {
     pub(crate) value_type: Option<u8>,
     pub(crate) unit: Option<String>,
     pub(crate) data_type: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct QuantMut {
-    pub(crate) op: Op,
-    pub(crate) value: Option<f64>,
-    pub(crate) quantity_type: Option<u8>,
-    /// The edit names a unit, so the record of the file does not say it (#14673).
-    pub(crate) names_unit: bool,
 }
 
 /// A set-level history entry: which name an entity touched, and whether the

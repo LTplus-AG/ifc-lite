@@ -12,29 +12,11 @@ use super::values::{positional_override, Unwritable};
 use super::ref_lists::{list_value, named_list};
 use super::base::{pvt, qty, BaseSets, Prop, QSet, Quantity};
 use super::jsval::{js_to_number, json_number, json_to_js_string};
-use super::overlay::{Op, Overlay, QuantMut};
+use super::overlay::{Overlay, QuantMut};
 use super::entities::is_entity_name;
-use super::wire::{LogMutation, MutationKind, MutationLog};
+use super::wire::{LogMutation, MutationKind, MutationLog, QuantUnitEdit};
 
 impl Overlay {
-    /// `setQuantity`.
-    pub(crate) fn set_quantity(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, quantity: Quantity, names_unit: bool) {
-        // A set masked by `deleteQuantitySet` is re-created, not edited in place (#14918).
-        let in_base = self.base_has_qset(base, e, set);
-        let in_new = self.new_qsets.get(&e).is_some_and(|s| s.iter().any(|q| q.name == set));
-        if !in_base && !in_new {
-            self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: vec![quantity.clone()] });
-        } else if in_new {
-            let qset = self.new_qsets.get_mut(&e).and_then(|s| s.iter_mut().find(|q| q.name == set)).expect("checked");
-            match qset.quantities.iter_mut().find(|q| q.name == quantity.name) {
-                Some(slot) => *slot = quantity.clone(),
-                None => qset.quantities.push(quantity.clone()),
-            }
-        }
-        self.set_quant(e, set, &quantity.name, QuantMut { op: Op::Set, value: Some(quantity.value), quantity_type: Some(quantity.ty), names_unit });
-        self.touch(e, set, true);
-    }
-
     /// `createQuantitySet`.
     pub(crate) fn create_quantity_set(&mut self, e: u32, set: &str, members: &[Value]) -> Result<(), String> {
         let mut quantities = Vec::new();
@@ -45,10 +27,16 @@ impl Overlay {
             let ty = m.get("quantityType").and_then(json_number).map_or(qty::COUNT, |n| n as u8);
             quantities.push(Quantity { name, ty, value });
         }
-        self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities: quantities.clone() });
-        for q in quantities {
-            self.set_quant(e, set, &q.name, QuantMut { op: Op::Set, value: Some(q.value), quantity_type: Some(q.ty), names_unit: false });
+        // Validate the entire set before recording any row. Type copies and later
+        // scalar updates need the named unit. Keep the occurrence reuse flag unchanged.
+        for (q, row) in quantities.iter().zip(members) {
+            let edit = match row.get("unit").and_then(Value::as_str) {
+                Some(symbol) => QuantUnitEdit::Named { symbol: symbol.to_owned(), si_scale: None },
+                None => QuantUnitEdit::Inherit,
+            };
+            self.set_quant(e, set, &q.name, QuantMut::set_resolved(q.value, q.ty, edit, None, false));
         }
+        self.put_new_qset(e, QSet { name: set.to_string(), source: None, quantities });
         self.touch(e, set, true);
         Ok(())
     }
@@ -65,7 +53,7 @@ impl Overlay {
             .is_some_and(|q| q.quantities.iter().any(|x| x.name == name));
         if in_base || in_new {
             if in_base {
-                self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
+                self.set_quant(e, set, name, QuantMut::deleted());
             } else {
                 self.drop_quant(e, set, name);
             }
@@ -80,7 +68,7 @@ impl Overlay {
                 self.remove_new_qset(e, set);
             }
         }
-        self.set_quant(e, set, name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
+        self.set_quant(e, set, name, QuantMut::deleted());
         self.touch(e, set, true);
     }
 
@@ -104,7 +92,7 @@ impl Overlay {
                 self.deleted_before_rename.insert((e, id));
             }
             for q in qset.quantities {
-                self.set_quant(e, set, &q.name, QuantMut { op: Op::Delete, value: None, quantity_type: None, names_unit: false });
+                self.set_quant(e, set, &q.name, QuantMut::deleted());
             }
         }
         self.deleted_qsets.insert((e, set.to_string()));
@@ -341,7 +329,8 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
                 (Some(set), Some(name), Some(value)) => {
                     o.reject_deleted_qset_unit(e, set, name, m.unit.as_deref()).map_err(Unsupported)?;
                     let ty = m.quantity_type.map_or(qty::COUNT, |t| t as u8);
-                    o.set_quantity(base, e, set, Quantity { name: name.to_string(), ty, value: js_to_number(value) }, m.unit.is_some());
+                    let quantity = Quantity { name: name.to_string(), ty, value: js_to_number(value) };
+                    o.set_quantity(base, e, set, quantity, m);
                 }
                 (Some(set), _, Some(Value::Array(members))) if m.kind == MutationKind::CreateQuantity => {
                     o.create_quantity_set(e, set, members).map_err(Unsupported)?;

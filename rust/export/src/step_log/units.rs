@@ -101,7 +101,7 @@ fn units_in_context(project: u32, record: impl Fn(u32) -> Option<(String, Vec<Js
 /// not one.
 const ROUNDED_FACTOR: f64 = 1e-7;
 
-fn same_scale(a: f64, b: f64) -> bool {
+pub(super) fn same_scale(a: f64, b: f64) -> bool {
     (a - b).abs() <= ROUNDED_FACTOR * a.abs().max(b.abs())
 }
 

@@ -5,7 +5,7 @@
 import { PropertyValueType, QuantityType, type Property, type Quantity } from '@ifc-lite/data';
 import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
-import { propertyKey, type PropertyMutation, type StoreEditor } from '@ifc-lite/mutations';
+import { propertyKey, type MutablePropertyView, type PropertyMutation, type StoreEditor } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, propertyDefinitionRefsOfValue, type IfcDataStore } from '@ifc-lite/parser';
 import { stepText } from '../_emit-helpers.js';
 import { copiedUnits } from '../copied-quantity-unit.js';
@@ -27,6 +27,16 @@ const namesOwnUnit = (quantity: Quantity | undefined) => quantity?.explicitUnitS
 const SPACE_COMMON = 'Pset_SpaceCommon';
 const SPACE_AREA_PROPERTIES = new Set(['GrossPlannedArea', 'NetPlannedArea']);
 
+/** Fallback reader when a bare MutablePropertyView has no property extractor (#14891). */
+const savedPropertiesReader = (store: IfcDataStore, view: MutablePropertyView, id: number) =>
+  view.hasPropertyBase()
+    ? undefined
+    : (base: number) => extractPropertiesOnDemand(store, base, view, id).map(set => ({
+      name: set.name,
+      globalId: set.globalId ?? '',
+      properties: set.properties,
+    }));
+
 /**
  * Write a room's measured areas, in the project's units. The room builder fills
  * the planned areas in `Pset_SpaceCommon` with the measured ones, so a planned
@@ -44,13 +54,7 @@ export function setSpaceAreasInStore(store: IfcDataStore, editor: StoreEditor, i
   // A session without a quantity reader does not see the sets of the file. One without a property
   // reader keeps the planned areas on an existing room: export would write its set with nothing else.
   const savedQuantities = view.hasQuantityBase() ? undefined : (base: number) => extractQuantitiesOnDemand(store, base);
-  const savedProperties = created && !view.hasPropertyBase()
-    ? (base: number) => extractPropertiesOnDemand(store, base, view, id).map(set => ({
-      name: set.name,
-      globalId: set.globalId ?? '',
-      properties: set.properties,
-    }))
-    : undefined;
+  const savedProperties = created ? savedPropertiesReader(store, view, id) : undefined;
   // A room can have several sets of that name; the first one with a quantity counts.
   const measured = new Map(view.getQuantitiesForEntity(id, savedQuantities).filter(set => set.name === qto).flatMap(set => set.quantities).reverse().map(quantity => [quantity.name, quantity]));
   const planned = view.getForEntity(id, savedProperties).filter(set => set.name === common).flatMap(set => set.properties);
@@ -96,9 +100,13 @@ export function setSpaceAreasInStore(store: IfcDataStore, editor: StoreEditor, i
  * non-area property member ids (excluding `GrossPlannedArea`/`NetPlannedArea`
  * so the new room never inherits the source's area units, #14921, #14891).
  */
-export function savedSpaceCommonSets(store: IfcDataStore, editor: StoreEditor, sourceId: number): SavedSpaceCommonSet[] {
+function savedOwnSpaceCommonSets(
+  store: IfcDataStore,
+  editor: StoreEditor,
+  readExported: ReturnType<typeof createStyleEntityReader>,
+  sourceId: number,
+): SavedSpaceCommonSet[] {
   const view = editor.getMutationView();
-  const readExported = createStyleEntityReader(store, editor, 'exported');
   const isDeleted = deletedDefinitions(view, sourceId);
   const found: SavedSpaceCommonSet[] = [];
   const seen = new Set<number>();
@@ -123,6 +131,13 @@ export function savedSpaceCommonSets(store: IfcDataStore, editor: StoreEditor, s
       }
     }
   }
+  return found;
+}
+
+export function savedSpaceCommonSets(store: IfcDataStore, editor: StoreEditor, sourceId: number): SavedSpaceCommonSet[] {
+  const view = editor.getMutationView();
+  const readExported = createStyleEntityReader(store, editor, 'exported');
+  const found = savedOwnSpaceCommonSets(store, editor, readExported, sourceId);
   // Include saved members moved into `Pset_SpaceCommon` from another set (e.g. `Pset_X`)
   // so newly split rooms carry those structured records without depending on `Pset_X` (#14891).
   const movedIds: number[] = [];
@@ -235,23 +250,42 @@ export function carrySpaceCommonProperties(
   const view = editor.getMutationView();
   if (attachedSaved) {
     const readExported = createStyleEntityReader(store, editor, 'exported');
+    const ownMemberIds = new Set(savedOwnSpaceCommonSets(store, editor, readExported, sourceId).flatMap(set => set.memberIds));
     const sourceEdits = view.getPropertyMutationsForSet(sourceId, SPACE_COMMON)
       .filter(([name]) => !SPACE_AREA_PROPERTIES.has(name) && !(external && name === 'IsExternal'));
+    const collidingStructured = new Map<string, Array<{ memberId: number; oldName: string }>>();
+    const units = copiedUnits(store, view, sourceId);
     // Re-home cross-set `renamedFrom` provenance onto the target's attached Pset_SpaceCommon
-    // (which already lists the moved source record) so export never depends on an unshared set (#14891).
+    // unless that record is already listed in Pset_SpaceCommon (which would hide the original member, #14891).
     const rewrittenEdits: Array<readonly [string, PropertyMutation]> = sourceEdits.map(([name, edit]) => {
       if (edit.operation === 'SET' && edit.renamedFrom && edit.renamedFrom.psetName !== SPACE_COMMON) {
-        const memberId = crossSetRenameMemberId(store, editor, readExported, sourceId, edit.renamedFrom);
-        if (memberId !== null) {
-          return [name, { ...edit, renamedFrom: { ...edit.renamedFrom, psetName: SPACE_COMMON, sourceId: memberId } }];
+        const origin = edit.renamedFrom;
+        const memberId = crossSetRenameMemberId(store, editor, readExported, sourceId, origin);
+        if (memberId !== null && !ownMemberIds.has(memberId)) {
+          return [name, { ...edit, renamedFrom: { ...origin, psetName: SPACE_COMMON, sourceId: memberId } }];
+        }
+        const memberType = memberId === null ? undefined : readExported(memberId)?.type.toUpperCase();
+        const isStructured = Boolean(origin.property.structure) || (memberType !== undefined && memberType !== 'IFCPROPERTYSINGLEVALUE');
+        if (memberId !== null && isStructured) {
+          const list = collidingStructured.get(origin.psetName) ?? [];
+          list.push({ memberId, oldName: origin.property.name });
+          collidingStructured.set(origin.psetName, list);
+          return [name, { ...edit, renamedFrom: { ...origin, sourceId: memberId } }];
         }
         const plain: PropertyMutation = { ...edit };
         delete plain.renamedFrom;
+        delete plain.renameDestination;
+        if (!origin.edited) plain.value = unroundedPropertyValue(store, view, sourceId, origin.psetName, origin.property);
+        const unit = units.property(origin.property);
+        if (unit !== undefined) plain.unit = unit;
         return [name, plain];
       }
       return [name, { ...edit }];
     });
+    const ownerId = asRef(readExported(sourceId)?.attributes[1]);
+    const owner = ownerId === null ? null : refToken(ownerId);
     for (const target of targets) {
+      attachCollidingStructuredOrigins(store, editor, readExported, owner, target, collidingStructured);
       if (rewrittenEdits.length > 0) {
         const mutation = view.createPropertySet(target, SPACE_COMMON, [], true);
         const after = mutation.setOverlay?.after;
@@ -265,7 +299,7 @@ export function carrySpaceCommonProperties(
     return;
   }
 
-  const sourceSets = view.getForEntity(sourceId).filter(set => set.name === SPACE_COMMON);
+  const sourceSets = view.getForEntity(sourceId, savedPropertiesReader(store, view, sourceId)).filter(set => set.name === SPACE_COMMON);
   if (sourceSets.length === 0) return;
   const seen = new Set<string>();
   const carried: Property[] = [];
@@ -285,5 +319,68 @@ export function carrySpaceCommonProperties(
     }
     if (!seen.has('Reference')) view.deleteProperty(target, SPACE_COMMON, 'Reference');
     if (!seen.has('IsExternal') && !external) view.deleteProperty(target, SPACE_COMMON, 'IsExternal');
+  }
+}
+
+/**
+ * When a structured record is listed in both `Pset_SpaceCommon` and another set
+ * (`originPset`) and renamed into `Pset_SpaceCommon`, keep the rename origin on
+ * `originPset` so the target's `Pset_SpaceCommon` does not hide its own copy of
+ * the record while STEP export still recovers the moved structured record (#14891).
+ */
+function attachCollidingStructuredOrigins(
+  store: IfcDataStore,
+  editor: StoreEditor,
+  readExported: ReturnType<typeof createStyleEntityReader>,
+  owner: string | null,
+  target: number,
+  colliding: ReadonlyMap<string, ReadonlyArray<{ memberId: number; oldName: string }>>,
+): void {
+  if (colliding.size === 0) return;
+  const view = editor.getMutationView();
+  for (const [originPset, items] of colliding) {
+    const alreadyAttached = new Set<number>();
+    for (const { expressId: relId } of sourceAssociationCandidates(store, view, target, ['IFCRELDEFINESBYPROPERTIES'])) {
+      const attrs = readRelationAttributes(store, view, editor, relId);
+      if (!attrs || !refList(attrs[4]).includes(target)) continue;
+      for (const setId of propertyDefinitionRefsOfValue(attrs[5], asRef)) {
+        const setEntity = readExported(setId);
+        if (setEntity?.type.toUpperCase() === 'IFCPROPERTYSET' && setEntity.attributes[2] === originPset) {
+          for (const id of refList(setEntity.attributes[4])) alreadyAttached.add(id);
+        }
+      }
+    }
+    const missingIds = [...new Set(items.map(item => item.memberId).filter(id => !alreadyAttached.has(id)))];
+    if (missingIds.length > 0) {
+      const setId = editor.addEntity('IfcPropertySet', [
+        generateIfcGuid(), owner, originPset, null, missingIds.map(refToken),
+      ]).expressId;
+      editor.addEntity('IfcRelDefinesByProperties', [
+        generateIfcGuid(), owner, null, null, [refToken(target)], refToken(setId),
+      ]);
+    }
+    const entries = new Map<string, PropertyMutation>(
+      view.getPropertyMutationsForSet(target, originPset).map(([name, edit]) => [name, { ...edit }]),
+    );
+    const hasSurvivingRows = [...entries.values()].some(edit => edit.operation === 'SET');
+    for (const { memberId, oldName } of items) {
+      const prior = entries.get(oldName);
+      if (prior) {
+        const ids = [...new Set([...(prior.removedIds ?? (prior.removedId !== undefined ? [prior.removedId] : [])), memberId])];
+        entries.set(oldName, {
+          ...prior,
+          ...(ids.length === 1 ? { removedId: ids[0] } : { removedIds: ids }),
+          renameRemoval: prior.renameRemoval ?? 'member',
+        });
+      } else {
+        entries.set(oldName, { operation: 'DELETE', removedId: memberId, renameRemoval: hasSurvivingRows ? 'member' : 'vacated' });
+      }
+    }
+    const mutation = view.createPropertySet(target, originPset, [], true);
+    const after = mutation.setOverlay?.after;
+    if (after?.kind !== 'property') throw new Error('Property set creation must journal its set overlay');
+    after.created = null;
+    after.entries = [...entries].map(([name, edit]) => [propertyKey(target, originPset, name), edit]);
+    view.restoreSetOverlay(after);
   }
 }

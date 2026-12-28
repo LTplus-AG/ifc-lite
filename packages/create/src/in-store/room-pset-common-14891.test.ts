@@ -232,6 +232,33 @@ describe.each(ways)('#14891 Pset_SpaceCommon carried by $tool', ({ cut, cutSecon
     expect(map).toMatchObject({ Reference: 'C-303', IsExternal: true, PubliclyAccessible: true, OccupancyType: 'Atrium' });
   });
 
+  it('does not invent Reference or IsExternal for an area-only saved Pset_SpaceCommon without a property reader', async () => {
+    const { s, room } = await seedRoom('file', ({ view }, id) => {
+      view.deleteProperty(id, COMMON, 'Reference');
+      view.deleteProperty(id, COMMON, 'IsExternal');
+    });
+    const text = s.save();
+
+    const normal = await openRooms(text);
+    const normalAdded = cut(normal, room);
+    const normalMap = await savedCommon(normal, normalAdded);
+
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer, { disableWorkerScan: true });
+    const bareView = new MutablePropertyView(null, 'm');
+    const bareAdded = cut({ store, view: bareView, editor: new StoreEditor(store, bareView), save: () => '' }, room, bareView);
+    const bareSaved = new TextDecoder().decode(new StepExporter(store, bareView).export({ schema: 'IFC4', applyMutations: true }).content);
+    const bareReopened = await openRooms(bareSaved);
+    const bareSets = bareReopened.view.getForEntity(bareAdded).filter(set => set.name === COMMON);
+    expect(bareSets).toHaveLength(1);
+    const bareMap = Object.fromEntries(bareSets[0].properties.map(({ name, value }) => [
+      name,
+      typeof value === 'number' ? Number(value.toFixed(6)) : value,
+    ]));
+
+    expect(Object.keys(normalMap).sort()).toEqual(['GrossPlannedArea', 'NetPlannedArea']);
+    expect(bareMap).toEqual(normalMap);
+  });
+
   describe('structured Pset_SpaceCommon properties keep their IFC class and values on export', () => {
     const EXTRA_RECORDS = [
       "#9001=IFCPROPERTYLISTVALUE('Layers',$,(IFCLABEL('p'),IFCLABEL('q')),$);",
@@ -473,13 +500,20 @@ describe.each(ways)('#14891 Pset_SpaceCommon carried by $tool', ({ cut, cutSecon
         const added = cut(s, room);
         const text = s.save();
         expect(missingRefs(text)).toEqual([]);
+        const saved = await openRooms(text);
         for (const piece of [room, added]) {
           const members = await exportedCommonMemberLines(text, piece);
           expect(members.has('BudgetArea'), `BudgetArea on #${piece}`).toBe(true);
           expect(members.get('Reference'), `Reference on #${piece}`).toContain("'Keep-Budget'");
+          const commonProps = Object.fromEntries(
+            saved.view.getForEntity(piece).find(set => set.name === COMMON)!.properties.map(({ name, value }) => [
+              name,
+              typeof value === 'number' ? Number(value.toFixed(6)) : value,
+            ]),
+          );
+          expect(commonProps.BudgetArea, `BudgetArea value on #${piece}`).toBe(12);
+          if (piece === added) expect(commonProps.GrossPlannedArea, `fresh GrossPlannedArea on #${added}`).toBe(4.5);
         }
-        const addedMembers = await exportedCommonMemberLines(text, added);
-        expect(addedMembers.has('GrossPlannedArea'), `fresh GrossPlannedArea on #${added}`).toBe(true);
       }
 
       // 3. Renaming Pset_SpaceCommon to Pset_CustomSpace shares Pset_CustomSpace intact and creates a fresh Pset_SpaceCommon.
@@ -519,6 +553,123 @@ describe.each(ways)('#14891 Pset_SpaceCommon carried by $tool', ({ cut, cutSecon
         expect(addedCommon, `single ${COMMON} on #${added}`).toHaveLength(1);
         expect(addedCommon[0].properties.find(p => p.name === 'Zone')?.value).toBe('North');
         expect(addedCommon[0].properties.find(p => p.name === 'GrossPlannedArea')?.value).toBeCloseTo(4.5, 4);
+      }
+    });
+
+    it('keeps both the original and moved alias when Pset_X and Pset_SpaceCommon share a property record', async () => {
+      const { s, room } = await seedRoom('file', ({ view }, id) => {
+        view.setProperty(id, COMMON, 'Reference', 'Office', PropertyValueType.Label);
+      });
+      const baseText = s.save();
+      const reader = new AnchorEntityReader(s.store, null);
+      const commonSet = [...reader.ids('IFCRELDEFINESBYPROPERTIES')].flatMap(relId => {
+        const rel = reader.entity(relId);
+        if (!refList(rel?.attributes[4]).includes(room)) return [];
+        const defId = asRef(rel?.attributes[5]);
+        const def = defId === null ? null : reader.entity(defId);
+        return def?.type.toUpperCase() === 'IFCPROPERTYSET' && def.attributes[2] === COMMON
+          ? [{ id: defId!, entity: def }] : [];
+      })[0];
+      expect(commonSet).toBeDefined();
+      const refId = refList(commonSet.entity.attributes[4]).find(id => reader.entity(id)?.attributes[0] === 'Reference');
+      expect(refId).toBeDefined();
+      const updated = baseText
+        .replace(/(=IFCPROPERTYSET\('[^']+',[^,]*,'Pset_SpaceCommon',[^,]*,\()([^)]*)\)/, '$1$2,#9001)')
+        .replace('ENDSEC;\nEND-ISO', [
+          "#9001=IFCPROPERTYLISTVALUE('Layers',$,(IFCLABEL('p'),IFCLABEL('q')),$);",
+          `#9100=IFCPROPERTYSET('0000000000000000000098',$,'Pset_X',$,(#${refId},#9001));`,
+          `#9101=IFCRELDEFINESBYPROPERTIES('0000000000000000000099',$,$,$,(#${room}),#9100);`,
+          'ENDSEC;\nEND-ISO',
+        ].join('\n'));
+      const live = await openRooms(updated);
+      live.view.renameProperty([room], { psetName: 'Pset_X', propName: 'Reference' }, { psetName: COMMON, propName: 'Alias' });
+      live.view.renameProperty([room], { psetName: 'Pset_X', propName: 'Layers' }, { psetName: COMMON, propName: 'LayersAlias' });
+
+      const added = cut(live, room);
+      const third = cutSecond(live, added);
+      const text = live.save();
+      expect(missingRefs(text)).toEqual([]);
+      const reopened = await openRooms(text);
+      for (const piece of [room, added, third]) {
+        const members = await exportedCommonMemberLines(text, piece);
+        expect(members.get('Reference'), `Reference on #${piece}`).toContain("'Office'");
+        expect(members.get('Alias'), `Alias on #${piece}`).toContain("'Office'");
+        expect(members.get('Layers'), `Layers on #${piece}`).toMatch(/^IFCPROPERTYLISTVALUE\('Layers',/);
+        expect(members.get('LayersAlias'), `LayersAlias on #${piece}`).toMatch(/^IFCPROPERTYLISTVALUE\('LayersAlias',/);
+        expect(reopened.view.getForEntity(piece).some(set => set.name === 'Pset_X'), `vacated Pset_X on #${piece}`).toBe(false);
+      }
+    });
+
+    it('preserves custom FOOT (0.3048006 m), ambiguous SPAN, same-symbol edits, and explicit mm overrides on shared-record moves across splits', async () => {
+      const { s, room } = await seedRoom('file', () => {});
+      const updated = s.save()
+        .replace(/(=IFCPROPERTYSET\('[^']+',[^,]*,'Pset_SpaceCommon',[^,]*,\()([^)]*)\)/, '$1$2,#9210,#9211,#9212,#9213,#9214)')
+        .replace('ENDSEC;\nEND-ISO', [
+          '#9200=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);',
+          '#9201=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048006),#3);',
+          "#9202=IFCCONVERSIONBASEDUNIT(#9200,.LENGTHUNIT.,'FOOT',#9201);",
+          '#9203=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.2286),#3);',
+          "#9204=IFCCONVERSIONBASEDUNIT(#9200,.LENGTHUNIT.,'SPAN',#9203);",
+          '#9205=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.23),#3);',
+          "#9206=IFCCONVERSIONBASEDUNIT(#9200,.LENGTHUNIT.,'SPAN',#9205);",
+          "#9210=IFCPROPERTYSINGLEVALUE('Depth',$,IFCLENGTHMEASURE(10.),#9202);",
+          "#9211=IFCPROPERTYSINGLEVALUE('Span',$,IFCLENGTHMEASURE(5.),#9206);",
+          "#9212=IFCPROPERTYSINGLEVALUE('DepthEdited',$,IFCLENGTHMEASURE(10.),#9202);",
+          "#9213=IFCPROPERTYSINGLEVALUE('SpanEdited',$,IFCLENGTHMEASURE(5.),#9206);",
+          "#9214=IFCPROPERTYSINGLEVALUE('Clearance',$,IFCLENGTHMEASURE(10.),#9202);",
+          "#9220=IFCPROPERTYSET('0000000000000000000095',$,'Pset_X',$,(#9210,#9211,#9212,#9213,#9214));",
+          `#9221=IFCRELDEFINESBYPROPERTIES('0000000000000000000096',$,$,$,(#${room}),#9220);`,
+          'ENDSEC;\nEND-ISO',
+        ].join('\n'));
+      const live = await openRooms(updated);
+      const psetXProps = new Map(
+        live.view.getForEntity(room).find(set => set.name === 'Pset_X')!.properties.map(prop => [prop.name, prop]),
+      );
+      const footSymbol = psetXProps.get('DepthEdited')?.unit;
+      const spanSymbol = psetXProps.get('SpanEdited')?.unit;
+      expect(footSymbol).toBeTruthy();
+      expect(spanSymbol).toBe('SPAN');
+      // Same-symbol edits before rename set `origin.unitChanged = true` while preserving file `unitSiScale`.
+      live.view.setProperty(room, 'Pset_X', 'DepthEdited', 11, PropertyValueType.Real, footSymbol, false, 'IFCLENGTHMEASURE');
+      live.view.setProperty(room, 'Pset_X', 'SpanEdited', 6, PropertyValueType.Real, spanSymbol, false, 'IFCLENGTHMEASURE');
+      // Explicit unit override to mm clears file `unitSiScale` and keeps `'mm'`.
+      live.view.setProperty(room, 'Pset_X', 'Clearance', 250, PropertyValueType.Real, 'mm', false, 'IFCLENGTHMEASURE');
+
+      live.view.renameProperty([room], { psetName: 'Pset_X', propName: 'Depth' }, { psetName: COMMON, propName: 'DepthAlias' });
+      live.view.renameProperty([room], { psetName: 'Pset_X', propName: 'Span' }, { psetName: COMMON, propName: 'SpanAlias' });
+      live.view.renameProperty([room], { psetName: 'Pset_X', propName: 'DepthEdited' }, { psetName: COMMON, propName: 'DepthEditedAlias' });
+      live.view.renameProperty([room], { psetName: 'Pset_X', propName: 'SpanEdited' }, { psetName: COMMON, propName: 'SpanEditedAlias' });
+      live.view.renameProperty([room], { psetName: 'Pset_X', propName: 'Clearance' }, { psetName: COMMON, propName: 'ClearanceAlias' });
+
+      const added = cut(live, room);
+      const third = cutSecond(live, added);
+      const exported = new StepExporter(live.store, live.view).export({ schema: 'IFC4', applyMutations: true });
+      expect(exported.stats.warnings).toEqual([]);
+      expect(exported.stats.unitWarnings ?? []).toEqual([]);
+      const text = new TextDecoder().decode(exported.content);
+      expect(missingRefs(text)).toEqual([]);
+      const reopened = await openRooms(text);
+      for (const piece of [room, added, third]) {
+        const sets = reopened.view.getForEntity(piece).filter(set => set.name === COMMON);
+        expect(sets, `${COMMON} on #${piece}`).toHaveLength(1);
+        const byName = new Map(sets[0].properties.map(prop => [prop.name, prop]));
+        for (const [propName, value, scale] of [
+          ['Depth', 10, 0.3048006],
+          ['DepthAlias', 10, 0.3048006],
+          ['Span', 5, 0.23],
+          ['SpanAlias', 5, 0.23],
+          ['DepthEdited', 10, 0.3048006],
+          ['DepthEditedAlias', 11, 0.3048006],
+          ['SpanEdited', 5, 0.23],
+          ['SpanEditedAlias', 6, 0.23],
+          ['Clearance', 10, 0.3048006],
+          ['ClearanceAlias', 250, 0.001],
+        ] as const) {
+          const prop = byName.get(propName);
+          expect(prop?.value, `${propName} value on #${piece}`).toBe(value);
+          expect(prop?.unitSiScale, `${propName} unitSiScale on #${piece}`).toBeCloseTo(scale, 9);
+        }
+        expect(reopened.view.getForEntity(piece).some(set => set.name === 'Pset_X'), `vacated Pset_X on #${piece}`).toBe(false);
       }
     });
   });

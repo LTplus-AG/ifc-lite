@@ -47,7 +47,6 @@ import type { UseAnimationLoopParams } from '@/components/viewer/useAnimationLoo
 import { applyNativeLensResult, clearLensOutput, evaluateNativeLens } from '@/lib/lens/native-lens';
 import { clashElementCache } from '@/lib/clash/element-cache';
 import { lastPublishedClashRun } from '@/lib/clash/host-run-publish';
-import { MutablePropertyView } from '@ifc-lite/mutations';
 import { setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { StoreyLift } from '@/test/storey-lift-fixture';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
@@ -566,12 +565,14 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
 
   // Gathering waits for a cached model, so the storeys can move between the models it reads. With the cache
   // in the pair's own model the pair is read after the wait, with a second model it is read before.
+  // The cached wall stands on no storey: Exploded would read it into memory for a lift, and the cache would be gone.
+  const cachedOnNoStorey = STOREY_BODY.replace('(#1,#2,#3),#15);', '(#1,#2),#15);');
   const runs = [['a duplicate scan', () => api!.runDuplicates()], ['a clash run', () => api!.run([ALL_RULE])]] as const;
   for (const [what, detect] of runs) for (const cachedIn of ['A', 'B'] as const) for (const moves of [1, 2]) {
     it(`${what} frames the pair where it is shown when the storeys move ${moves}x while it reads the cache of model ${cachedIn}`, async () => {
       const lift = createRoot(document.createElement('div'));
       try {
-        await seed({ body: STOREY_BODY });
+        await seed({ body: cachedOnNoStorey });
         const a = useViewerStore.getState().models.get('A')!;
         const models = new Map([['A', { ...a, geometryResult: { ...a.geometryResult!, meshes: [boxMesh(1, 0), boxMesh(2, 0)] } }]]);
         let store = a.ifcDataStore!;
@@ -602,9 +603,9 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
     });
   }
 
-  // A model reopened from the browser cache has no flat meshes in memory, so Exploded does not lift them.
-  for (const [detected, deleted] of [['stacked', false], ['exploded', false], ['stacked', true]] as const) {
-    it(`a model from the browser cache stays where it is shown in Exploded: detected ${detected}${deleted ? ', one element deleted' : ''}`, async (t) => {
+  // Exploded reads the stored shapes of such a model into memory first and then lifts it like any other (#14770).
+  for (const detected of ['stacked', 'exploded'] as const) {
+    it(`a model from the browser cache is lifted in Exploded, and the pair is framed there: detected ${detected}`, async (t) => {
       if (!ensureWasm(t)) return;
       await seed({ body: STOREY_BODY });
       const model = useViewerStore.getState().models.get('A')!;
@@ -614,29 +615,27 @@ describe('clash focus keeps the chosen mode when the overlap solid arrives (#138
         readMeshes: async () => cached.map((m) => ({ ...m, positions: m.positions.slice() })),
       });
       const lift = createRoot(document.createElement('div'));
+      const explode = async () => {
+        await act(async () => { useViewerStore.setState({ levelDisplayMode: 'exploded', explodedGap: 10 }); });
+        const lifted = (s = useViewerStore.getState()) => s.appliedEntityLevelOffsets.get('A')?.offsets.size === 3 && !s.pendingMeshTranslations;
+        for (let i = 0; i < 200 && !lifted(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+        assert.ok(lifted(), 'the three walls are lifted');
+      };
       try {
         await act(async () => { useViewerStore.setState({ models: new Map([['A', { ...model, geometryResult: { ...model.geometryResult!, meshes: [] } }]]) }); });
         await act(async () => { lift.render(<StoreyLift />); });
-        await act(async () => { useViewerStore.setState({ levelDisplayMode: detected, explodedGap: 10 }); });
+        if (detected === 'exploded') await explode();
         await act(async () => { await api!.run([ALL_RULE]); });
-        await act(async () => { useViewerStore.setState({ levelDisplayMode: 'exploded' }); });
-        const state = useViewerStore.getState();
-        assert.ok(state.appliedStoreyOffsets.get('A')!.size > 0, 'setup: the storey has an offset');
-        assert.equal(state.appliedEntityLevelOffsets.size, 0, 'setup: no element was lifted');
-        const clash = state.clashResult!.clashes.find((c) => pairOf(c).join() === '1,2')!;
-        if (deleted) {
-          const view = new MutablePropertyView(model.ifcDataStore!.properties ?? null, 'A');
-          view.deleteEntity(clash.b.ref);
-          await act(async () => { useViewerStore.setState({ mutationViews: new Map([['A', view]]), mutationVersion: state.mutationVersion + 1 }); });
-        }
+        await explode();
+        const clash = useViewerStore.getState().clashResult!.clashes.find((c) => pairOf(c).join() === '1,2')!;
+        assert.deepEqual(pairHeights(clash), [7, 8]);
         const [min, max] = await framedHeights(clash);
-        assert.ok(min < 0 && max > 1 && Math.abs((min + max) / 2 - 0.5) < 1e-6, `the camera frames ${min} to ${max}, the pair is at 0 to 1`);
+        assert.ok(min < 7 && max > 8 && Math.abs((min + max) / 2 - 7.5) < 1e-6, `the camera frames ${min} to ${max}, the pair is at 7 to 8`);
         const { before, after } = await focus(clash, 'highlight');
-        assert.deepEqual(heights(before.clashContactLines!.vertices), [0, 1], 'the contact lines are at the pair');
-        assert.deepEqual(heights(after.clashSolidMesh!.positions), [0, 1], 'the solid is at the pair');
+        assert.deepEqual(heights(before.clashContactLines!.vertices), [7, 8], 'the contact lines are at the pair');
+        assert.deepEqual(heights(after.clashSolidMesh!.positions), [7, 8], 'the solid is at the pair');
         assert.ok(Math.abs(after.clashSolidVolumeM3! - 0.5) < 1e-6, `the whole overlap, not ${after.clashSolidVolumeM3} m³`);
       } finally {
-        useViewerStore.setState({ mutationViews: new Map() });
         await act(async () => lift.unmount());
       }
     });

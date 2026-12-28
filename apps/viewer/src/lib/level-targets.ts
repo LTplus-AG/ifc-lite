@@ -8,6 +8,7 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { getOpfsAnalysisBacking, type OpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { gpuParametricRevision, getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
@@ -20,7 +21,12 @@ import { modelGeometryRefs } from './level-state';
 import { buildEntityLevelOffsets, computeStoreyOffsets, type StoreyOffsets } from './level-offsets';
 
 type Entry = AppliedEntityLevelOffsets extends Map<string, infer E> ? E : never;
-export interface LevelTarget { storeys: StoreyOffsets; entry: Entry | undefined }
+export interface LevelTarget {
+  storeys: StoreyOffsets;
+  entry: Entry | undefined;
+  /** A lifted element has ordinary shapes that are only in the model's stored copy: nothing can lift those there (#14770). */
+  liftsStored: boolean;
+}
 
 const sameInputs = (a: readonly unknown[] | undefined, b: readonly unknown[]) => a !== undefined && a.every((value, i) => value === b[i]);
 
@@ -47,6 +53,13 @@ export function sameLevelEntry(a: Entry, b: Entry): boolean {
   return true;
 }
 
+/** Stops at the first one. */
+function liftsStoredShape(backing: OpfsAnalysisBacking | undefined, offsets: ReadonlyMap<number, number>, toGlobalId: (id: number) => number): boolean {
+  if (offsets.size === 0) return false;
+  for (const { expressId } of backing?.flatEvidence ?? []) if (offsets.has(toGlobalId(expressId))) return true;
+  return false;
+}
+
 const keptTargets = new WeakMap<FederatedModel, { inputs: readonly unknown[]; target: LevelTarget }>();
 
 /** `applied`: what the model has now. It is returned itself if nothing changes, so that comparing the two is free. */
@@ -55,10 +68,10 @@ export function levelTargetOf(
 ): LevelTarget | undefined {
   const model = models.get(modelId), store = model?.ifcDataStore;
   if (!model || !store) return undefined;
-  const refs = geometryRefsOf(model), hierarchy = store.spatialHierarchy, rtcZ = storeyRtcZ(model);
+  const refs = geometryRefsOf(model), hierarchy = store.spatialHierarchy, rtcZ = storeyRtcZ(model), backing = getOpfsAnalysisBacking(store);
   const inputs = [
     model.idOffset, store, hierarchy, hierarchy?.elementToStorey.size,
-    gap, rtcZ, view, view?.getMutationRevision(), isMutationRuntimeBridgeLoaded(), refs,
+    gap, rtcZ, view, view?.getMutationRevision(), isMutationRuntimeBridgeLoaded(), refs, backing,
   ];
   const last = keptTargets.get(model);
   if (last && sameInputs(last.inputs, inputs)) return last.target;
@@ -68,13 +81,15 @@ export function levelTargetOf(
   // The lifts move drawn elements, so they start from where the storeys are placed (#15348).
   const heights = placedStoreyHeights(store, view, elevations, rtcZ);
   const storeys = computeStoreyOffsets(store, gap, new Map([...elevations].map(([id, elevation]) => [id, heights.get(id) ?? elevation])));
-  const offsets = buildEntityLevelOffsets(store, storeys, (id) => toGlobalIdFromModels(models, modelId, id), members);
+  const toGlobalId = (id: number) => toGlobalIdFromModels(models, modelId, id);
+  const offsets = buildEntityLevelOffsets(store, storeys, toGlobalId, members);
+  const liftsStored = liftsStoredShape(backing, offsets, toGlobalId); // before the elements without a mesh in memory go
   // A relationship may be authored before its mesh has arrived. The
   // renderer drops translations for absent IDs when it drains the map,
   // so only record a lift once the model publishes that entity's mesh.
   for (const id of offsets.keys()) if (!refs.has(id)) offsets.delete(id);
   const next = offsets.size > 0 ? { store, offsets, geometryRefs: refs } : undefined;
-  const target = { storeys, entry: next && applied && sameLevelEntry(next, applied) ? applied : next };
+  const target = { storeys, entry: next && applied && sameLevelEntry(next, applied) ? applied : next, liftsStored };
   keptTargets.set(model, { inputs, target });
   return target;
 }

@@ -128,8 +128,8 @@ function publish(ifcDataStore: IfcDataStore, geometryResult: GeometryResult): vo
 }
 
 export let file: File;
-/** Open the model the first time and store its copy, as the writer lays it out. Without `occurrences` it has no instanced shapes at all. */
-export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = []): Promise<Scene> {
+/** Open the model the first time and store its copy, as the writer lays it out. Without `occurrences` it has no instanced shapes at all. `records`: more STEP lines, such as storeys. */
+export async function firstOpening(occurrences = OCCURRENCES, more: MeshData[] = [], records = ''): Promise<Scene> {
   const text = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -139,7 +139,7 @@ ENDSEC;
 DATA;
 ${[1, 2, 3, 4, 5].map(id => `#${id}=IFCWALL('${String(id).repeat(22).replace(/^./, '0')}',$,'Wall ${id}',$,$,$,$,$,.STANDARD.);`).join('\n')}
 #6=IFCSPACE('0666666666666666666666',$,'Room',$,$,$,$,$,$,$,$);
-#7=IFCOPENINGELEMENT('0777777777777777777777',$,'Opening',$,$,$,$,$,.OPENING.);
+#7=IFCOPENINGELEMENT('0777777777777777777777',$,'Opening',$,$,$,$,$,.OPENING.);${records}
 /*${' '.repeat(4096)}*/
 ENDSEC;
 END-ISO-10303-21;`;

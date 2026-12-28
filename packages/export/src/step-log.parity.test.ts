@@ -187,6 +187,19 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
     const result = new StepExporter(store, view).export({ schema: 'IFC4', timeStamp: fixture.timeStamp });
     return new TextDecoder().decode(result.content);
   };
+  it('keeps a new quantity on the wall removed from a shared relationship (#15532)', async () => {
+    const reverse: { log: Case['log']; quantities: Array<[string, number]> } = JSON.parse(readFileSync(
+      new URL('../../../rust/export/tests/fixtures/step_log_removed_quantity_owner.json', import.meta.url), 'utf8',
+    ));
+    const source = 'several-sets-typed';
+    const before = await parse(`${fixture.sources[source].join('\n')}\n`);
+    const after = await parse(await exportLog(source, reverse.log));
+    const sets = extractQuantitiesOnDemand(after, 1);
+    expect(sets.map(set => set.name)).toEqual(['Qto_C']);
+    expect(sets[0].quantities.map(q => [q.name, q.value])).toEqual(reverse.quantities);
+    expect(extractQuantitiesOnDemand(after, 2)).toEqual(extractQuantitiesOnDemand(before, 2));
+  });
+
   // #7682: logs BOTH writers refuse; the Rust half errs with the same message
   // (`step_log_parity.rs::logs_both_writers_refuse_are_refused_with_the_shared_message`).
   it('carries refusedByBothCases', () => {

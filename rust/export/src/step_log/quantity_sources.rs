@@ -297,9 +297,23 @@ pub(crate) fn collect_quantity_sets(
     rels: &[(u32, u32)],
     detachments: &mut SharedSetDetachments,
 ) -> Result<Vec<QuantityCopy>, Unwritable> {
-    // Merge edits over the same attachments used for member reuse and
-    // detachments. An edit-only row list lacks the newly acquired siblings.
-    let in_file = base.attached_qsets(entity, rels);
+    let mut in_file = base.attached_qsets(entity, rels);
+    let created = pass.overlay.new_qsets.get(&entity).into_iter().flatten();
+    let present: HashSet<_> = in_file.iter().chain(created).map(|s| s.name.as_str()).collect();
+    let mut missing = HashSet::new();
+    for (set, name) in pass.overlay.quant_keys.get(&entity).into_iter().flatten() {
+        if present.contains(set.as_str()) {
+            continue;
+        }
+        let key = (entity, set.clone(), name.clone());
+        if pass.overlay.quants.get(&key).is_some_and(|edit| edit.op == Op::Set) {
+            missing.insert(set.as_str());
+        }
+    }
+    if !missing.is_empty() {
+        // Recover the replay rows for writes that lost their last link (#15532).
+        in_file.extend(base.qsets(entity).into_iter().filter(|s| missing.contains(s.name.as_str())));
+    }
     let mut sets = qsets_for(&pass.overlay, &in_file, entity);
     let mut sources = source_sets(pass, rels, &sets);
     bring_together(pass, entity, &in_file, &sources, &mut sets, &mut names);

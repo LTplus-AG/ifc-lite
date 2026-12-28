@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! #14625. Editing one wall's property must leave its other sets attached and
 //! leave all three original sets on the unedited wall.
+use ifc_lite_core::{slot, EntityDecoder, EntityScanner, IfcType};
 use serde::Deserialize;
 use ifc_lite_export::{export_step_with_log, MutationLog, StepOptions};
 
@@ -185,6 +186,106 @@ fn newly_attached_owner_inherits_untouched_quantities_14625() {
         let expected: &[&str] = if delete_height { &[] } else { &["#31"] };
         assert_eq!(&ids[1..], expected, "{step}");
     }
+}
+
+// #15532: both cases leave the original multi-set relationship on wall #2 only.
+// Return the new set on wall #1, if it has one.
+fn removed_owner_set(step: &str) -> Option<u32> {
+    let mut scanner = EntityScanner::new(step);
+    let mut decoder = EntityDecoder::new(step);
+    let mut original = None;
+    let mut added = None;
+    while let Some((id, _, _, _)) = scanner.next_entity() {
+        let rel = decoder.decode_by_id(id).expect("exported record decodes");
+        if rel.ifc_type != IfcType::IfcRelDefinesByProperties {
+            continue;
+        }
+        let owners = rel
+            .ref_list_at(slot::IfcRelDefinesByProperties::RELATED_OBJECTS)
+            .expect("related walls");
+        let mut definitions = rel
+            .get_refs(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index())
+            .expect("related definitions");
+        if id == 40 {
+            assert_eq!(owners, [2]);
+            definitions.sort_unstable();
+            assert!(original.replace(definitions).is_none());
+        } else {
+            assert_eq!(owners, [1]);
+            assert_eq!(definitions.len(), 1);
+            assert!(added.replace(definitions[0]).is_none());
+        }
+    }
+    assert_eq!(original, Some(vec![12, 22, 32]));
+    added
+}
+
+// Only the untouched source records have a byte-preservation contract.
+fn original_quantity_rows(step: &str) -> std::collections::BTreeMap<u32, &str> {
+    let mut scanner = EntityScanner::new(step);
+    let mut rows = std::collections::BTreeMap::new();
+    while let Some((id, _, start, end)) = scanner.next_entity() {
+        if (30..=32).contains(&id) {
+            rows.insert(id, &step[start..end]);
+        }
+    }
+    rows
+}
+
+#[test]
+fn quantity_written_after_removing_owner_stays_on_that_wall_15532() {
+    #[derive(Deserialize)]
+    struct Case {
+        log: MutationLog,
+        quantities: Vec<(String, f64)>,
+    }
+    let case: Case = serde_json::from_str(include_str!(
+        "fixtures/step_log_removed_quantity_owner.json"
+    ))
+    .unwrap();
+    let (step, _) =
+        export_step_with_log(MODEL.as_bytes(), &StepOptions::default(), &case.log).unwrap();
+    assert_eq!(original_quantity_rows(&step), original_quantity_rows(MODEL));
+
+    let id = removed_owner_set(&step).expect("wall #1 lost its write after leaving #40");
+    assert_ne!(id, 32);
+    let mut decoder = EntityDecoder::new(&step);
+    let set = decoder.decode_by_id(id).expect("wall #1's quantity set");
+    assert_eq!(set.ifc_type, IfcType::IfcElementQuantity);
+    assert_eq!(set.string_at(slot::IfcElementQuantity::NAME), Some("Qto_C"));
+    let ids = set
+        .ref_list_at(slot::IfcElementQuantity::QUANTITIES)
+        .expect("quantity members");
+    assert_eq!(ids.len(), case.quantities.len());
+    for (id, (name, expected)) in ids.into_iter().zip(case.quantities) {
+        let member = decoder.decode_by_id(id).expect("quantity member");
+        assert_eq!(member.ifc_type, IfcType::IfcQuantityLength);
+        assert_eq!(
+            member.string_at(slot::IfcQuantityLength::NAME),
+            Some(name.as_str())
+        );
+        let value = member
+            .real_at(slot::IfcQuantityLength::LENGTH_VALUE)
+            .expect("length value");
+        assert!(
+            (value - expected).abs() < 1e-9,
+            "{name}: got {value}, expected {expected}"
+        );
+    }
+}
+
+#[test]
+fn deleting_a_quantity_after_removing_owner_does_not_restore_the_set_15532() {
+    let log = MutationLog::from_json(
+        r##"{"mutations":[
+        {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":40,"attributeName":"@4","newValue":["#2"]},
+        {"type":"DELETE_QUANTITY","entityId":1,"psetName":"Qto_C","propName":"Length"}
+    ]}"##,
+    )
+    .unwrap();
+    let (step, _) = export_step_with_log(MODEL.as_bytes(), &StepOptions::default(), &log).unwrap();
+    assert_eq!(removed_owner_set(&step), None);
+    assert_eq!(original_quantity_rows(&step), original_quantity_rows(MODEL));
 }
 
 #[test]

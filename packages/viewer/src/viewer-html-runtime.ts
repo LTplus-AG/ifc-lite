@@ -118,6 +118,27 @@ function foldOrigin(positions, origin) {
   return out;
 }
 
+// A batch call takes one length and one angle scale. A file whose projects use
+// different units carries projectUnits, and each unit class then needs a call of
+// its own (#14634). Any other file keeps its job list and scales as they are.
+function unitBatches(pre, jobs) {
+  const units = pre.projectUnits;
+  if (!units) return [{ jobs, unitScale: pre.unitScale, planeAngle: pre.planeAngleToRadians }];
+  const classOf = new Map();
+  units.jobIds.forEach((id, i) => classOf.set(id, units.jobClasses[i]));
+  const byClass = new Map();
+  for (let at = 0; at < jobs.length; at += 3) {
+    const unitClass = classOf.get(jobs[at]) || 0;
+    if (!byClass.has(unitClass)) byClass.set(unitClass, []);
+    byClass.get(unitClass).push(jobs[at], jobs[at + 1], jobs[at + 2]);
+  }
+  return [...byClass].map(([unitClass, kept]) => ({
+    jobs: Uint32Array.from(kept),
+    unitScale: units.lengthScales[unitClass],
+    planeAngle: units.planeAngles[unitClass],
+  }));
+}
+
 async function parseMeshesViaPrePass(api, content, opts) {
   opts = opts || {};
   const batchSize = opts.batchSize || 50;
@@ -138,29 +159,31 @@ async function parseMeshesViaPrePass(api, content, opts) {
       for (let start = 0; start < total; start += step) {
         const end = Math.min(start + step, total);
         const jobSlice = pre.jobs.slice(start * 3, end * 3);
-        const collection = api.processGeometryBatch(
-          bytes, jobSlice, pre.unitScale, rtcX, rtcY, rtcZ, pre.needsShift,
-          pre.voidKeys, pre.voidCounts, pre.voidValues, pre.styleIds, pre.styleColors,
-          pre.planeAngleToRadians, pre.materialElementIds, pre.materialColorCounts, pre.materialColors,
-        );
-        // MeshDataJs getters copy into JS-owned typed arrays, so freeing the
-        // WASM handles below is safe. Free every mesh + the collection per
-        // batch, or the viewer leaks WASM memory and can OOM on a large load.
-        try {
-          const meshes = [];
-          for (let i = 0; i < collection.length; i++) {
-            const m = collection.get(i);
-            if (m) meshes.push(m);
-          }
+        for (const batch of unitBatches(pre, jobSlice)) {
+          const collection = api.processGeometryBatch(
+            bytes, batch.jobs, batch.unitScale, rtcX, rtcY, rtcZ, pre.needsShift,
+            pre.voidKeys, pre.voidCounts, pre.voidValues, pre.styleIds, pre.styleColors,
+            batch.planeAngle, pre.materialElementIds, pre.materialColorCounts, pre.materialColors,
+          );
+          // MeshDataJs getters copy into JS-owned typed arrays, so freeing the
+          // WASM handles below is safe. Free every mesh + the collection per
+          // batch, or the viewer leaks WASM memory and can OOM on a large load.
           try {
-            if (meshes.length && onBatch) {
-              onBatch(meshes, { percent: Math.min(100, Math.round((end / total) * 100)) });
+            const meshes = [];
+            for (let i = 0; i < collection.length; i++) {
+              const m = collection.get(i);
+              if (m) meshes.push(m);
+            }
+            try {
+              if (meshes.length && onBatch) {
+                onBatch(meshes, { percent: Math.min(100, Math.round((end / total) * 100)) });
+              }
+            } finally {
+              for (const m of meshes) m.free();
             }
           } finally {
-            for (const m of meshes) m.free();
+            collection.free();
           }
-        } finally {
-          collection.free();
         }
         // Yield to the event loop so the canvas paints progressively.
         await new Promise(r => setTimeout(r, 0));

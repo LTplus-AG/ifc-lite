@@ -233,6 +233,59 @@ describe('hosted placement where walls meet (#15206)', () => {
   });
 });
 
+describe('plan: a wall stored as a mesh, where walls meet (#15254)', () => {
+  /** The house with the body `solid` as a triangulated mesh of these upright `rings` side by side, 2.7 m high. */
+  function meshed(solid: number, rings: Vec2[][], middle?: Vec2): string {
+    const points: string[] = [], triangles: string[] = [];
+    const add = ([x, y]: Vec2, z: number) => points.push(`(${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)})`);
+    const face = (...corners: number[]) => triangles.push(`(${corners.join(',')})`);
+    // A side between two of the pieces is inside the wall.
+    const shared = (a: Vec2, b: Vec2) => rings.some((ring) => ring.some((p, i) => String(p) === String(b) && String(ring[(i + 1) % ring.length]) === String(a)));
+    for (const ring of rings) {
+      const n = ring.length, first = points.length + 1;
+      for (const z of [0, 2.7]) for (const p of ring) add(p, z);
+      if (middle) add(middle, 2.7);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n, [a, b, c, d] = [first + i, first + j, first + n + j, first + n + i];
+        if (!shared(ring[i], ring[j])) { face(a, b, c); face(a, c, d); }
+        if (middle) face(d, c, first + 2 * n);
+        else if (i > 0 && j > 0) face(first + n, d, c);
+        if (i > 0 && j > 0) face(first, b, a);
+      }
+    }
+    const step = FZK.replace(new RegExp(`^#${solid}=[^;]*;`, 'm'), () => `#${solid}= IFCTRIANGULATEDFACESET(#99990001,$,.T.,(${triangles.join(',')}),$);\n`
+      + `#99990001= IFCCARTESIANPOINTLIST3D((${points.join(',')}));`);
+    assert.notEqual(step, FZK);
+    return step;
+  }
+
+  it('a point in the middle of its top does not hand the cursor to the neighbour', async () => {
+    // EXT_3 as it is, mitred at both ends.
+    await openHouse('door.place', true, meshed(31444, [[[0.3, -0.3], [9.7, -0.3], [10, 0], [0, 0]]], [5, -0.15]));
+    for (const zoom of [0.005, 0.02]) assert.equal(planHost([11.85, 4.25], zoom), EXT_3, `inside the mesh wall at ${zoom} m/px`);
+    assert.equal(snappedTo(), INT_4, 'the interior axis end is still the snap target');
+    assert.equal(planHost([11.4, 4.2], 0.02), INT_4, 'inside the interior wall');
+    assert.equal(planHost([11.95, 0.1], 0.02), EXT_3, 'on its side of the mitre');
+    assert.equal(planHost([11.8, 0.1], 0.02), EXT_4, 'on the other side of the mitre');
+  });
+
+  it('a T-shaped one holds the cursor in its leg, not in the corners it leaves empty', async () => {
+    // INT_4 with a leg, 0.24 m thick, at x = 9.41 to 9.65 on the storey and up to y = 6.25.
+    await openHouse('door.place', true, meshed(15006, [
+      [[0, -0.24], [2, -0.24], [2, 0], [0, 0]],
+      [[2, -0.24], [2.24, -0.24], [2.24, 0], [2, 0]],
+      [[2.24, -0.24], [4.29, -0.24], [4.29, 0], [2.24, 0]],
+      [[2, 0], [2.24, 0], [2.24, 2], [2, 2]],
+    ]));
+    const other = s().addWall(MODEL_ID, GROUND, { Start: [9.75, 5, 0], End: [10.75, 5, 0], Thickness: 0.1, Height: 2.5 });
+    assert.ok('expressId' in other);
+    assert.equal(planHost([9.6, 5], 0.02), INT_4, 'in the leg, beside the end of the other wall');
+    assert.equal(snappedTo(), other.expressId, 'whose end is the snap target');
+    assert.equal(planHost([8.5, 4.1], 0.005), INT_4, 'in the wall itself');
+    assert.equal(planHost([10.2, 5.07], 0.02), other.expressId, 'in the empty corner, 2 cm beside the other wall');
+  });
+});
+
 describe('an opening beside a wall that stands on a slab (#15206)', () => {
   async function openSlabAndWall(): Promise<{ slab: number; wall: number }> {
     await seedModelingSession();

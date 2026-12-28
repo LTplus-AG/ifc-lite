@@ -157,9 +157,10 @@ export interface HostAnchor extends SpatialAnchor {
   /** `null` when the host's Body is not a shape the resolver can bound. */
   hostBounds: HostBounds | null;
   /**
-   * The Body's outlines in plan, one per extruded solid, in the frame and unit
-   * of `hostBounds`. Missing when a part of the Body is not extruded upwards
-   * (a mesh, a profile drawn in elevation): then only the bounds are known.
+   * The Body's outlines in plan, one per extruded solid, or read from the faces
+   * of a mesh, in the frame and unit of `hostBounds`. Missing when a part of the
+   * Body has none that is certain (a profile drawn in elevation, a mesh that is
+   * open or has slanted faces): then only the bounds are known.
    */
   hostOutlines?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
 }

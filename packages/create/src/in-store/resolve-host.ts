@@ -22,6 +22,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { HostAnchor, HostBounds, HostKind } from './anchor.js';
 import { AnchorEntityReader, resolveSpatialAnchor } from './resolve-anchor.js';
 import { addOutline, profileRing, type PlanOutlines, type Point2 } from './plan-outline.js';
+import { addMeshOutline, faceSetFaces, type MeshFace } from './mesh-outline.js';
 
 const HOST_KINDS: ReadonlyMap<string, HostKind> = new Map([
   ['IFCWALL', 'wall'],
@@ -67,8 +68,8 @@ export function resolveHostAnchor(
   const anchor = resolveSpatialAnchor(store, storeyId, view);
 
   const shapeId = refId(named(host, 'Representation', 6));
-  const outlines: PlanOutlines = { rings: [], complete: true };
-  const hostBounds = shapeId === null ? null : bodyBounds(reader, shapeId, outlines);
+  const outlines: PlanOutlines = { rings: [], complete: true, meshPoints: 0, meshFaces: 0, levelSides: 0 };
+  const hostBounds = shapeId === null ? null : bodyBounds(reader, shapeId, hostKind === 'wall' ? outlines : undefined);
   const hostOutlines = hostKind === 'wall' && hostBounds && outlines.complete ? outlines.rings : undefined;
   return { ...anchor, hostId: hostExpressId, hostKind, hostPlacementId, hostBounds, ...(hostOutlines && { hostOutlines }), ...(roofId === undefined ? {} : { roofId }) };
 }
@@ -189,6 +190,7 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
   const mappings = new Map<number, ReturnType<typeof mappedItemFrame>>();
   const leaves = new Map<number, Vec3[]>();
   const solids = new Map<number, Vec3[]>(); // the outline of each extruded solid, bottom and top
+  const meshes = new Map<number, MeshFace[] | null>(); // the faces of each mesh
   let work = 0;
   while (stack.length) {
     const task = stack.pop()!;
@@ -225,6 +227,7 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
         const coords = list === null ? null : reader.entity(list)?.attributes[0];
         if (!Array.isArray(coords) || coords.length > 100_000) return false;
         for (const c of coords) { const p = vec3(c); if (!p) return false; points.push(p); }
+        if (outlines?.complete) meshes.set(task.id, faceSetFaces(reader, item.attributes, type === 'IFCPOLYGONALFACESET', points.length));
       }
       leaves.set(task.id, points);
     }
@@ -234,7 +237,10 @@ function collectItemPoints(reader: AnchorEntityReader, itemId: number, out: Vec3
       if (!placed.every(Number.isFinite)) return false;
       out.push(placed);
     }
-    if (outlines) addOutline(outlines, (solids.get(task.id) ?? []).map((p) => applyFrame(task.frame, p)));
+    if (!outlines?.complete) continue; // only the bounds are still of use
+    const faces = meshes.get(task.id);
+    if (faces) addMeshOutline(outlines, out.slice(-points.length), faces);
+    else addOutline(outlines, (solids.get(task.id) ?? []).map((p) => applyFrame(task.frame, p)));
   }
   return true;
 }

@@ -34,7 +34,7 @@ import { storeyWallAxes } from '@/lib/snap/sources/semantic-walls';
 import type { WallAxis } from '@/lib/snap/sources/semantic';
 import type { ViewerState } from '@/store';
 import type { CommandContext, Vec3 } from '../types.js';
-import { inConvexOutline, wallOutline } from './hosted-wall-outline.js';
+import { inConvexOutline, inRing, wallOutline } from './hosted-wall-outline.js';
 
 /** A wall for any hosted fill, or a horizontal slab for a bare opening; metres. */
 export interface HostHit {
@@ -217,11 +217,12 @@ function over(host: HostHit, p: Vec2, reach: number): boolean {
   return u >= host.x[0] - reach && u <= host.x[1] + reach && v >= host.y[0] - reach && v <= host.y[1] + reach;
 }
 
-/** Whether `p` is surely in the wall's body in plan, up to rounding; never for a wall without a convex outline. */
+/** Whether `p` is surely in the wall's body in plan, up to rounding; never for a wall that has neither a convex outline nor known ones. */
 function inBody(s: ViewerState, modelId: string, host: HostHit, p: Vec2): boolean {
   if (!over(host, p, FACE_EPS)) return false;
-  const outline = outlineOf(s, modelId, host);
-  return outline !== null && inConvexOutline(outline, toHostLocal(host, p), FACE_EPS);
+  const outline = outlineOf(s, modelId, host), local = toHostLocal(host, p);
+  if (outline) return inConvexOutline(outline, local, FACE_EPS);
+  return host.outlines?.some((ring) => inRing(ring, local, FACE_EPS)) ?? false;
 }
 
 function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'>, state: ViewerState, s: SnapResult): HostHit[] {
@@ -251,7 +252,7 @@ function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'
  * The host under the pointer on the session storey, first match wins:
  *   1. with `slabs`, a slab the point snapped to (#9296);
  *   2. the wall (or slab, with `slabs`) the 3D ray hit;
- *   3. the wall whose (convex) body the unsnapped cursor is inside, also when the ray hit
+ *   3. the wall whose body the unsnapped cursor is inside, also when the ray hit
  *      something in it that is no host, like a window; where bodies overlap at a
  *      corner, the snapped one, else the nearest axis;
  *   4. the wall the point snapped to;

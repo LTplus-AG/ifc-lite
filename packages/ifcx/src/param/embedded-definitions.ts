@@ -31,7 +31,14 @@ function parseDefinition(json: string) {
       || jcsCanonicalString(value) !== json) {
     throw new Error('Invalid embedded parametric definition');
   }
-  return { id: doc.id, version: doc.version, inputs, interface: doc.interface, representations: doc.representations, elementOps: elementOps(doc) };
+  return {
+    id: doc.id, version: doc.version, language: doc.language, inputs, interface: doc.interface, representations: doc.representations,
+    elementOps: elementOps(doc),
+    uri: typeof doc.uri === 'string' ? doc.uri : undefined,
+    derived: paramRecord(doc.derived), properties: paramRecord(doc.properties), tables: paramRecord(doc.tables),
+    /** Of a package. */
+    columns: paramRecord(doc.columns),
+  };
 }
 
 export type EmbeddedDefinition = ReturnType<typeof parseDefinition>;

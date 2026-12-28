@@ -1592,10 +1592,8 @@ class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
 
 - An instance is dropped when its values changed after its geometry was stored,
   and when its class is not that of its type. Its error does not stop the export.
-- When the name of an edge to a type does not fit the class of the occurrence, such as
-  `wallType` on an `IfcValve`, the export still counts the inputs that come through that
-  edge. It can then drop an instance that is current, or write one whose stored geometry
-  is out of date. `issues` names the edge in both cases, so check such an occurrence.
+- Inputs come from the type edge for the class of the occurrence. For example,
+  a valve ignores inputs inherited through a `wallType` edge.
 - A stored mesh that does not match its digest, or whose indices are not
   triangles of its points, is left out, and the other meshes of the element stay.
 - A type that pins no definition is not written, and its occurrences are written
@@ -1606,6 +1604,11 @@ class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
 The promise rejects when the file has no `IfcProject`, when IFC does not allow the
 nesting of its spatial nodes, when a spatial node is mirrored or scaled, and when two
 nodes have one GlobalId: a path that is a GlobalId is kept, and can be that of a UUID path.
+
+`readExportScene(layers)` in `@ifc-lite/ifcx` also exposes typed values, catalogue
+entries, ports, classifications and materials. Siblings follow child names in
+Unicode code point order. Use the list order in place of `order` and
+`catalog.articleNumber` in place of `tag`.
 
 Properties, catalogue entries, ports, materials, classifications, colours,
 georeferencing and openings are not written yet, and are reported. Unlike

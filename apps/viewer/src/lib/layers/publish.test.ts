@@ -5,7 +5,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { PropertyValueType } from '@ifc-lite/data';
-import { composeIfcx, getProvenance, IFCLITE_ATTR } from '@ifc-lite/ifcx';
+import { composeIfcx, getProvenance, IFCLITE_ATTR, parseV5aKey } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import { extractStackState } from '@ifc-lite/merge';
 import { MutablePropertyView, type ChangeSetOp, type Mutation } from '@ifc-lite/mutations';
@@ -78,6 +78,24 @@ describe('publishViewerDraft (#1717 V2)', () => {
     const state = extractStackState([base, stored]);
     const pset = state.get('wall-guid-1')?.components.get('pset:Pset_FireSafety');
     assert.deepStrictEqual(pset?.[FIRE], { type: 'IfcLabel', value: 'REI90' });
+  });
+
+  it('an edit replaces the value of a set whose name ends in a colon (#15608)', async () => {
+    const base = makeBase();
+    const path = 'wall-guid-1';
+    // As a room snapshot writes "Rate" of the set "Cost:".
+    base.data = [{ path, attributes: { 'bsi::ifc::v5a::::Cost::Rate': { type: 'IfcInteger', value: 1 } } }];
+    const { file } = publishViewerDraft({
+      store: await BrowserLayerStore.open(), stackFiles: [base],
+      mutations: [mutation({ psetName: 'Cost:', propName: 'Rate', newValue: 2 })],
+      pathOf: () => path, intent: 'Rate', authorPrincipal: 'louis', refName: 'local',
+    });
+    const attributes = composeIfcx({ ...base, data: [...base.data, ...file.data] }).get(path)?.attributes ?? new Map<string, unknown>();
+    const values = [...attributes].flatMap(([key, value]) => {
+      const names = parseV5aKey(key);
+      return names ? [[names.setName, names.name, value]] : [];
+    });
+    assert.deepStrictEqual(values, [['Cost:', 'Rate', { type: 'IfcInteger', value: 2 }]]);
   });
 
   it('replaces a vacated set without reviving its moved member on composition (#14735)', async () => {

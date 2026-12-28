@@ -27,7 +27,7 @@ import {
 } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
 import { unroundedPropertyValue } from '@ifc-lite/export/step-records';
-import type { ModelSlotRef, StepSeedEntity, StepSeedSource } from '@ifc-lite/collab';
+import type { ClassificationRef, ModelSlotRef, StepSeedEntity, StepSeedSource } from '@ifc-lite/collab';
 import { LEGACY_ROOM_SLOT, roomSlotPath } from './model-slot-ref';
 import { declarationForSeed } from './quantity-declaration';
 import { inUnitOfFile, roomUnitsOf } from './room-units';
@@ -91,6 +91,23 @@ function buildChildrenByPath(
 }
 
 const STEP_TYPE_OWN_PSETS_PREFIX = 'stepTypeOwnPsets:';
+
+/**
+ * Every classification of one entity, own and from its type. An entity may have
+ * several codes in one system (Uniclass Ss_25 and Pr_20); a code named twice is
+ * one entry.
+ */
+function classificationsOf(store: IfcDataStore, expressId: number): ClassificationRef[] {
+  const refs = new Map<string, ClassificationRef>();
+  for (const { system, identification, name, location, description } of extractClassificationsOnDemand(store, expressId)) {
+    const code = identification || name;
+    if (!system || !code) continue;
+    const key = JSON.stringify([system, code]);
+    if (refs.has(key)) continue;
+    refs.set(key, { system, code, ...(location ? { uri: location } : {}), ...(description ? { description } : {}) });
+  }
+  return [...refs.values()];
+}
 
 /** Record that a STEP model slot was seeded with `IfcTypeObject.HasPropertySets` (#15360). */
 export function markStepTypeOwnPsetsSeeded(
@@ -229,13 +246,9 @@ export function buildStepSeedSource(
         }
       }
 
-      // Classifications + materials → IFCX attributes (the recipient's
-      // source-dependent cards can't run on a reconstructed store, so surface
-      // these as property groups instead).
-      for (const c of extractClassificationsOnDemand(store, expressId)) {
-        const code = c.identification ?? c.name;
-        if (c.system && code) attributes[`bsi::ifc::classification::${c.system}`] = code;
-      }
+      // The recipient's source-dependent cards can't run on a reconstructed
+      // store: it shows classifications and materials as property groups.
+      const classifications = classificationsOf(store, expressId);
       const material = extractMaterialsOnDemand(store, expressId);
       if (material?.name) attributes['bsi::ifc::material::Name'] = material.name;
       if (material?.layers && material.layers.length > 0) {
@@ -253,6 +266,7 @@ export function buildStepSeedSource(
         psets: Object.keys(psets).length ? psets : undefined,
         quantities: Object.keys(quantities).length ? quantities : undefined,
         quantityTypes,
+        classifications: classifications.length ? classifications : undefined,
         children: childrenByPath.get(roomSlotPath(slot, guid)),
       };
     }

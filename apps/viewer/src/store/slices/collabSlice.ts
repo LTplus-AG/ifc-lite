@@ -20,6 +20,7 @@ import type { ViewerState } from '../index.js';
 import { loadOrCreateIdentity } from '@/lib/collab/identity';
 import { pathForEntity } from '@/lib/collab/entity-paths';
 import {
+  roomEditCounts,
   roomEntityTargetForPath,
   roomMutationViewFor,
   roomStoreFor,
@@ -83,6 +84,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       collabSeedPhase: seed ? 'syncing' : 'none',
       collabSeedProgress: null,
     });
+    const started = roomEditCounts(get()); // Before anything is awaited: the seed has the edits up to here.
 
     if (!get().canCollabEdit()) {
       get().setEditEnabled(false);
@@ -102,7 +104,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       const { parseIfcxViewerModel } = await import('@/hooks/ingest/viewerModelIngest');
       if (!current()) return;
       await rt.runOwnerSeedPhase({
-        bootstrapped, seed, roomId, token, roomModels, isCurrent: current, get, set,
+        bootstrapped, seed, roomId, token, roomModels, started, isCurrent: current, get, set,
         parseIfcx: (buffer) => parseIfcxViewerModel(buffer, undefined, { allowEmptyGeometry: true, paramEvaluation: false }),
       });
     } else {
@@ -180,7 +182,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
         get().invalidateHistoryForEntity(modelId, entityId);
         set((s) => ({ mutationVersion: s.mutationVersion + 1 }));
       },
-    }));
+    }), rt.takeEarlierEdits(api, session));
 
     if (seed) rt.takeEarlierPlacements(get, apis, session.doc, onPlacement);
     const detachSpatial = rt.attachRoomSpatialContextMirror(api, session);
@@ -288,9 +290,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
   },
 
   readCollabPlacement: (modelId, entityId) => {
-    const session = get().collabSession;
-    const store = roomStoreFor(get(), modelId);
-    const apis = liveCollabAttempt()?.apis;
+    const session = get().collabSession, store = roomStoreFor(get(), modelId), apis = liveCollabAttempt()?.apis;
     if (!session || !store || !apis) return null;
     return readRoomEntityPlacement(session, store, apis, entityId);
   },

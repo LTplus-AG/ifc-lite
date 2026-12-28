@@ -38,6 +38,7 @@ export {
   type RemoteAttributePrevious,
 };
 import { attachQuantityTypesObserver, dispatchNewEntitySets, dispatchSetEvent, hasEntitySets } from './remote-apply-sets';
+import { replayEarlier, wholeSetEvents, type RoomChangeEvent } from './remote-set-events';
 
 /** The slice of the collab runtime this bridge needs (injected, never eager-imported). */
 export interface CollabDocApi {
@@ -285,19 +286,17 @@ export type RoomEntityResolver = (entityPath: string) => RoomEntityTarget | null
  * Observe remote (non-local) Y.Doc edits and dispatch property/attribute
  * changes to `handlers`. Returns a teardown. Yjs deep-observe `path` is keyed
  * from the `entities` map root: `[entityPath, 'attributes']` for attributes and
- * `[entityPath, 'psets', psetName]` for property sets.
+ * `[entityPath, 'psets', psetName]` for property sets. `earlier`: what came before, applied first (#15607).
  */
 export function attachRemoteApply(
   api: CollabDocApi,
   session: Pick<CollabSession, 'doc'>,
   resolve: RoomEntityResolver,
   unguardedHandlers: RemoteApplyHandlers,
+  earlier: readonly RoomChangeEvent[] = [],
 ): () => void {
   const handlers = guardTombstonedWrites(unguardedHandlers); // #5187: refuse writes to local tombstones
-  // `entities` is inferred as Y.Map<unknown>; deriving the observer type from
-  // its method signature avoids importing yjs (not a direct viewer dep).
   const entities = session.doc.getMap('entities');
-  type DeepObserver = Parameters<typeof entities.observeDeep>[0];
   let dispatchedQuantitiesInTxn: Set<string> | null = null;
   let lastTxn: unknown = null;
   const noteDispatched = (txn: unknown, entityPath: string, qset: string, qty: string) => {
@@ -305,8 +304,7 @@ export function attachRemoteApply(
     dispatchedQuantitiesInTxn!.add(JSON.stringify([entityPath, qset, qty]));
   };
 
-  const observer: DeepObserver = (events, txn) => {
-    if (txn.local) return; // ignore our own writes (seed + outbound mirror)
+  const apply = (events: readonly RoomChangeEvent[], txn: { readonly local: boolean }): void => {
     for (const ev of events.length > 1 ? [...events.filter((e) => e.path.length === 0), ...events.filter((e) => e.path.length > 0)] : events) {
       const path = ev.path;
       // Handle top-level entity adds (two-pass so sibling refs resolve) and deletes on the `entities` root.
@@ -386,6 +384,10 @@ export function attachRemoteApply(
     }
   };
 
+  const observer = (changes: readonly RoomChangeEvent[], txn: { readonly local: boolean }): void => {
+    if (!txn.local) apply(wholeSetEvents(changes), txn); // ignore our own writes (seed + outbound mirror)
+  };
+  replayEarlier(earlier, apply, (reason) => handlers.onRejectedWrite(reason)); // These say already which sets went as a whole.
   entities.observeDeep(observer);
   const detachQuantityTypes = attachQuantityTypesObserver(api, session.doc, resolve, handlers,
     (txn, key) => txn === lastTxn && Boolean(dispatchedQuantitiesInTxn?.has(key)));

@@ -66,14 +66,13 @@ describe('long-tail entity ops', () => {
     expect(deleteAttribute(doc, 'missing', 'Name')).toBe(false);
   });
 
-  it('deletePropertyValue cleans up empty psets', () => {
+  it('deletePropertyValue leaves no empty pset behind for readers', () => {
     const doc = createCollabDoc();
     createEntity(doc, 'wall');
     setPropertyValue(doc, 'wall', 'Pset_WallCommon', 'FireRating', { type: 'IfcLabel', value: 'EI60' });
     expect(deletePropertyValue(doc, 'wall', 'Pset_WallCommon', 'FireRating')).toBe(true);
-    const ent = entitiesMap(doc).get('wall')!;
-    const psets = ent.get('psets') as import('yjs').Map<unknown>;
-    expect(psets.has('Pset_WallCommon')).toBe(false);
+    // Its map stays, for what a peer may be adding to it (#15606).
+    expect('Pset_WallCommon' in entityToJSON(entitiesMap(doc).get('wall')!).psets).toBe(false);
   });
 
   it('iterEntities returns every live entity', () => {

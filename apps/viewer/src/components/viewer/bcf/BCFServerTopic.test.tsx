@@ -10,14 +10,21 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { cleanup, click, render, type, waitFor } from '@/test/render.js';
-import { initializeBcfOutbox, readPublications, useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
-import { clearBcfServerConfig, saveBcfServerConfig } from '@/services/bcf-server';
+import { FolderOpfs } from '@/test/folder-opfs';
+import { checkEntry, requeueAfterCheck } from '@/lib/bcf-publication/outbox-check';
+import { publishPanelTopic } from '@/lib/bcf-publication/panel-topic';
+import { inFlightEntries, initializeBcfOutbox, readPublications, useBcfOutbox } from '@/lib/bcf-publication/outbox-store';
+import { clearBcfServerConfig, createConnectedClient, saveBcfServerConfig } from '@/services/bcf-server';
 import { useViewerStore } from '@/store';
 import { BCFPanel } from '../BCFPanel.js';
 import { BCFDraftsDialog } from './BCFDraftsDialog.js';
 import { BCFServerDialog } from './BCFServerDialog.js';
 
 const realFetch = globalThis.fetch;
+const realLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+function switchTab(locks: LockManager) {
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
+}
 const config = {
   serverUrl: 'https://test.bimcollab.com/bcf', bcfVersion: '2.1', userId: 'reviewer@example.org',
   clientId: '', clientSecret: '', tokenRelay: '', accessToken: 'fixture', refreshToken: '',
@@ -37,16 +44,20 @@ const update = 'Publish changes to BIMcollab';
 afterEach(async () => {
   cleanup();
   globalThis.fetch = realFetch;
+  if (realLocks) Object.defineProperty(navigator, 'locks', realLocks);
+  else Reflect.deleteProperty(navigator, 'locks');
   clearBcfServerConfig();
   await state().clearBcfProject();
 });
 
-async function load(remote: Record<string, unknown> = {}) {
+async function load(remote: Record<string, unknown> = {}, beforeCreate?: Promise<void>) {
+  const tabs = new FolderOpfs();
+  switchTab(tabs.env({}).locks);
   const topics = new Map<string, Record<string, unknown>>();
   topics.set('a', { guid: 'a', title: 'Wall', description: 'Review', topic_status: 'Active', topic_type: 'Query',
     priority: 'LegacyPriority', assigned_to: 'former@example.org', labels: ['legacy-tag'],
     custom_fields: [{ id: 8, value: 'Fire' }], reference_links: ['https://example.org/spec'], ...remote });
-  const peer = { topics, createAllowed: true, editAllowed: true, closeAllowed: true, loseResponse: false, dropBeforeCommit: false, refuse: false, repeatPages: false, writes: [] as string[] };
+  const peer = { tabs, topics, createAllowed: true, editAllowed: true, closeAllowed: true, loseResponse: false, dropBeforeCommit: false, refuse: false, repeatPages: false, writes: [] as string[] };
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
     status, headers: { 'Content-Type': 'application/json' },
   });
@@ -72,6 +83,7 @@ async function load(remote: Record<string, unknown> = {}) {
     const guid = match[1];
     if (init?.method === 'POST' || init?.method === 'PUT') {
       peer.writes.push(init.method + ' ' + (guid ?? ''));
+      if (!guid && beforeCreate) await beforeCreate;
       if (peer.refuse) return json({ message: 'denied' }, 403);
       if (peer.dropBeforeCommit) {
         peer.dropBeforeCommit = false;
@@ -319,6 +331,80 @@ async function createBesideNamesake(others = 1) {
 }
 
 const pendingWrite = async () => (await readPublications()).find(record => record.origin === 'panel')?.entries[0];
+
+test('#15513 another tab cannot clear a live POST before its late receipt', async () => {
+  let release!: () => void;
+  const peer = await load({}, new Promise<void>(resolve => { release = resolve; }));
+  addTopic();
+  const source = state().bcfServerSource;
+  const topic = state().bcfProject?.topics.get('local');
+  assert.ok(source && topic);
+  const connection = { client: await createConnectedClient(), serverUrl: config.serverUrl, userId: config.userId };
+  const firstTab = navigator.locks;
+  const sending = publishPanelTopic(source, topic, connection);
+  try {
+    await waitFor(() => peer.writes.length === 1, 'POST reached the server');
+    const [record] = await readPublications();
+    const entry = record.entries[0];
+    // The two tabs share IndexedDB and the lock manager, but not their JS sets.
+    switchTab(peer.tabs.env({}).locks);
+    inFlightEntries.delete(entry.id);
+    await initializeBcfOutbox();
+    // Even a stale clear action must refuse while the server still shows no match.
+    await requeueAfterCheck(record.id, entry.id, connection);
+    assert.equal((await pendingWrite())?.state, 'sending');
+  } finally {
+    switchTab(firstTab);
+    release();
+    await assert.doesNotReject(sending);
+  }
+  assert.equal((await pendingWrite())?.receipt?.remoteGuid, 'server-1');
+  await publishPanelTopic(source, { ...topic, title: 'Door moved' }, connection);
+  assert.deepEqual(peer.writes, ['POST ', 'PUT server-1']);
+  assert.equal(peer.topics.get('server-1')?.title, 'Door moved');
+});
+
+test('#15513 without cross-tab exclusion a panel publish leaves the outbox and server untouched', async () => {
+  const peer = await load();
+  addTopic();
+  const source = state().bcfServerSource;
+  const topic = state().bcfProject?.topics.get('local');
+  assert.ok(source && topic);
+  const connection = { client: await createConnectedClient(), serverUrl: config.serverUrl, userId: config.userId };
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+  assert.equal(await publishPanelTopic(source, topic, connection), 'storage');
+  assert.equal(await pendingWrite(), undefined);
+  assert.deepEqual(peer.writes, []);
+});
+
+test('#15513 update recovery rejects a different GUID even with the same fields', async () => {
+  const peer = await load();
+  addTopic();
+  press(create);
+  await waitFor(() => text().includes('Server receipt server-1'), 'created on server');
+  act(() => state().updateTopic('local', { title: 'Door moved' }));
+  peer.loseResponse = true;
+  press(update);
+  await waitFor(() => !!find('Check server'), 'lost update');
+  const connection = { client: await createConnectedClient(), serverUrl: config.serverUrl, userId: config.userId };
+  const [record] = await readPublications();
+  const check = () => checkEntry(record.id, record.entries[0].id, connection);
+  const stored = peer.topics.get('server-1');
+  assert.ok(stored);
+  for (const title of ['Door moved', 'Another door']) {
+    peer.topics.set('server-1', { ...stored, guid: 'server-2', title });
+    await check();
+    const pending = await pendingWrite();
+    assert.equal(pending?.state, 'uncertain');
+    assert.equal(pending?.check?.result, 'unavailable');
+    assert.deepEqual(pending?.check?.candidates, []);
+    assert.equal(pending?.receipt, undefined);
+  }
+  peer.topics.set('server-1', stored);
+  await check();
+  assert.equal((await pendingWrite())?.receipt?.remoteGuid, 'server-1');
+  assert.deepEqual(peer.writes, ['POST ', 'PUT server-1']);
+});
 
 test('#15513 ruling out every match closes a lost create without sending, and only a new click publishes it', async () => {
   const peer = await createBesideNamesake();

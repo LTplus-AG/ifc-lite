@@ -8,7 +8,7 @@ import { digestStrings } from '../bcf-drafts/draft-footer.js';
 import { clipOutboxText } from './outbox-codec.js';
 import { dispatchPublication, sameTarget, type DispatchReport, type PublicationConnection } from './outbox-dispatch.js';
 import { entryDigest, ownedFields, sameOwnedFields } from './outbox-plan.js';
-import { mutatePublication } from './outbox-store.js';
+import { mutatePublication, withPanelLock } from './outbox-store.js';
 import type { BcfPublication, OutboxEntry, PublicationTarget } from './outbox-types.js';
 
 /** Live pull only. The store replaces the topic map on edit, leaving this baseline intact. */
@@ -107,8 +107,14 @@ export async function publishPanelTopic(source: PanelSource, topic: BCFTopic, co
   signal?: AbortSignal, canSend?: () => boolean): Promise<PanelResult> {
   const { target } = source;
   if (!target.userId || target.userId !== connection.userId || target.serverUrl !== connection.serverUrl) return 'target';
-  const api = await loadApi();
   const id = panelRecordId(source, topic.guid);
+  return (await withPanelLock(id, () => publishLocked(id, source, topic, connection, signal, canSend))) ?? 'storage';
+}
+
+async function publishLocked(id: string, source: PanelSource, topic: BCFTopic, connection: PublicationConnection,
+  signal?: AbortSignal, canSend?: () => boolean): Promise<PanelResult> {
+  const { target } = source;
+  const api = await loadApi();
   const original = source.topics.get(topic.guid);
   const originalFields = original ? api.topicToApiWrite(original) : undefined;
   const fields = api.topicToApiWrite(topic);

@@ -198,6 +198,8 @@ export async function lookupEntry(connection: PublicationConnection, record: Bcf
   }
   if (entry.operation === 'updateTopic') {
     const remote = await connection.client.getTopic(projectId, topicGuid);
+    // Matching fields cannot substitute for the identity of the topic we updated.
+    if (remote.guid !== topicGuid) return { at, result: 'unavailable', candidates: [], ...noted('topic-unknown') };
     const remoteCandidate = candidatesOf([remote]);
     if (sameOwnedFields(remote, entry.payload)) return remoteCandidate.length
       ? { at, result: 'committed', candidates: remoteCandidate }

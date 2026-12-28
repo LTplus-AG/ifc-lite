@@ -1700,10 +1700,8 @@ const walls = bim.query().byType('IfcWall').toArray();
 console.log(`Found ${walls.length} walls`);
 
 for (const wall of walls) {
-  const props = bim.properties(wall.ref);
-  const psetCommon = props.find(p => p.name === 'Pset_WallCommon');
-  const isExternal = psetCommon?.properties.find(p => p.name === 'IsExternal');
-  console.log(`  ${wall.name}: external=${isExternal?.value ?? 'unknown'}`);
+  const isExternal = bim.property(wall.ref, 'Pset_WallCommon', 'IsExternal');
+  console.log(`  ${wall.name}: external=${isExternal ?? 'unknown'}`);
 }
 
 const storeys = bim.storeys();
@@ -1797,6 +1795,43 @@ input. File size usually drops on tessellation-heavy models (scans, CAD
 imports), but small parametric models can GROW in bytes, since verbose
 explicit tessellation replaces compact swept solids. Check the reported
 `trianglesBefore`/`trianglesAfter` and output size for your workload.
+
+### `param` - Catalogues for parametric definitions
+
+`param batch` writes the rows of a data package for a parametric definition
+([ifcx-param](https://github.com/LTplus-AG/ifcx-param)) as products in an IFCX file. Each row gives a type and
+one placed object with its geometry, side by side. The definition and the package are in the file, so it
+needs nothing from outside.
+
+```bash
+ifc-lite param batch valve/valve.json --package valve/valve-catalog.json --out valves.ifcx
+```
+
+| Option | Description |
+|--------|-------------|
+| `--package <file>` | The data package of the definition (required) |
+| `--rows <id,...>` | Write only these rows |
+| `--out <file.ifcx>` | The file. Without it nothing is written |
+| `--report <file>` | Write the report as JSON to a file |
+| `--json` | Print the report as JSON |
+
+A row that does not evaluate or cannot be meshed is refused and reported, and the others are written.
+A package with a fault, such as a value outside its range, is refused whole, also when `--rows` names only
+other rows. The report lists the checks that only warn for each row.
+
+A file splits at 2 million points or 500,000,000 UTF-8 bytes including its final newline.
+A single row must fit the byte limit. Each completed part replaces its destination atomically.
+If a later write fails, the error lists the completed paths. More rows go on in `valves.part2.ifcx`, `valves.part3.ifcx` and so
+on. Each file is complete, and the parts of one run stand beside each other when they are loaded together;
+the files of two runs overlap. A material comes from the row or from the default of the definition. The
+command supports definitions of ifcx-param 1.0 without nested products, slots, supplied meshes, lookup
+packages, a context or inputs that each occurrence sets, and refuses any other by name.
+
+The command refuses a definition or package with a `displayUnit` that does not fit its value, such as `kg` for a
+length.
+
+Exit codes: `0` every row was accepted, `1` at least one was refused, `2` nothing could
+be read.
 
 ### `gym` - Reset/Step/Reward Environment Loop
 
@@ -2249,6 +2284,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `ext` | Manage IFClite extensions: validate, init, keygen, pack, sign, verify, test, capabilities ("ext --help") |
 | `layer` | Layered change tracking over a local store (.ifc-lite/) |
 | `ref` | Manage named refs in the layer store |
+| `param` | Rows of a data package for a parametric definition (ifcx-param) as products in IFCX files ("param --help") |
 | `oci` | Publish an IFC file to an OCI registry (any model argument may also be oci://...) |
 | `gym` | reset/step/reward environment loop (JSONL over stdin/stdout) |
 | `delivery` | Repeatable delivery check (structural + IDS + rule sets) from a saved recipe |

@@ -43,6 +43,9 @@ export function judgeAttributeEdit(
   // Whitespace alone is not a new IFC value. Keep intentional whitespace on
   // changed free text, but do not create an undo step for a trim-equal edit.
   if (trimmed === currentValue.trim()) return { kind: 'unchanged' };
+  if (attrName !== 'GlobalId' && trimmed === '$') {
+    return { kind: 'invalid', messageKey: 'properties.panel.attributeEditor.reservedDollar' };
+  }
   const value = attrName === 'GlobalId' ? trimmed : trimmed === '' ? '$' : input;
   if (attrName === 'GlobalId') {
     const problem = globalIdProblem(value, entityId, globalIdOwner);

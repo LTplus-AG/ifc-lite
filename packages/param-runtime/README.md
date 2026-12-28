@@ -19,9 +19,10 @@ try {
 }
 ```
 
-Reuse the evaluator across parses to reuse its worker. A missed deadline
-terminates the worker and rejects that request; the parser keeps the stored
-geometry. Requests queued behind it for other definitions retry once on a
+Reuse the evaluator across parses to reuse its worker. One occurrence may take
+30 seconds (`requestTimeoutMs`) and the occurrences of one file 120 seconds
+(`fileTimeoutMs`). A missed deadline terminates the worker and leaves the occurrence
+`pending`; the parser keeps the stored geometry. Requests queued behind it for other definitions retry once on a
 fresh worker. The timed-out definition, or a worker that failed to start,
 fails at once for `retryAfterMs` (default 30 seconds) and is retried by the
 same evaluator after that. A new evaluator skips the cooldown, so keep

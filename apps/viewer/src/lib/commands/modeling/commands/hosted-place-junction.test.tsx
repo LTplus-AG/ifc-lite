@@ -21,15 +21,15 @@ import { readHostedFill } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { cleanup } from '@/test/render.js';
-import { MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
+import { MESH_WALL, MODEL_ID, STOREY, fixtureStep, seedModelingSession } from '@/test/modeling-session-fixture';
 import { routeCommandPointer } from '@/components/viewer/commandPointer';
 import { routePlanPointer } from '@/components/viewer/plan/PlanPointer';
 import type { MouseHandlerContext } from '@/components/viewer/mouseHandlerTypes';
-import type { Vec2 } from '@/lib/snap/types';
+import type { SnapResult, Vec2 } from '@/lib/snap/types';
 import '../builtin.js';
-import { getCommandRuntime } from '../runtime.js';
+import { commandPointerDown, commandPointerMove, getCommandRuntime } from '../runtime.js';
 import { setRequestRemesh } from '../transaction.js';
-import type { HostedPlaceGesture } from './hosted-place.js';
+import { DOOR_PLACE, type HostedPlaceGesture } from './hosted-place.js';
 
 const FZK = readFileSync(new URL('../../../../../public/_fixtures/AC20-FZK-Haus.ifc', import.meta.url), 'latin1');
 const GROUND = 479;
@@ -230,6 +230,130 @@ describe('hosted placement where walls meet (#15206)', () => {
     assert.equal(planHost([8.85, 5.1], 0.02), other.expressId, 'in the empty corner, 5 cm beside the other wall');
     assert.equal(snappedTo(), other.expressId);
     assert.equal(planHost([8.5, 4.1], 0.005), INT_4, 'in the L-shaped wall');
+  });
+});
+
+describe('plan: a wall stored as a mesh, where walls meet (#15254)', () => {
+  /** The house with the body `solid` as a triangulated mesh of these upright `rings` side by side, 2.7 m high. */
+  function meshed(solid: number, rings: Vec2[][], middle?: Vec2): string {
+    const points: string[] = [], triangles: string[] = [];
+    const add = ([x, y]: Vec2, z: number) => points.push(`(${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)})`);
+    const face = (...corners: number[]) => triangles.push(`(${corners.join(',')})`);
+    // A side between two of the pieces is inside the wall.
+    const shared = (a: Vec2, b: Vec2) => rings.some((ring) => ring.some((p, i) => String(p) === String(b) && String(ring[(i + 1) % ring.length]) === String(a)));
+    for (const ring of rings) {
+      const n = ring.length, first = points.length + 1;
+      for (const z of [0, 2.7]) for (const p of ring) add(p, z);
+      if (middle) add(middle, 2.7);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n, [a, b, c, d] = [first + i, first + j, first + n + j, first + n + i];
+        if (!shared(ring[i], ring[j])) { face(a, b, c); face(a, c, d); }
+        if (middle) face(d, c, first + 2 * n);
+        else if (i > 0 && j > 0) face(first + n, d, c);
+        if (i > 0 && j > 0) face(first, b, a);
+      }
+    }
+    const step = FZK.replace(new RegExp(`^#${solid}=[^;]*;`, 'm'), () => `#${solid}= IFCTRIANGULATEDFACESET(#99990001,$,.T.,(${triangles.join(',')}),$);\n`
+      + `#99990001= IFCCARTESIANPOINTLIST3D((${points.join(',')}));`);
+    assert.notEqual(step, FZK);
+    return step;
+  }
+
+  function prism(id: number, a: number, b: number, lo: number, hi: number): string {
+    const points = [0, 3].flatMap(z => [[a, lo], [b, lo], [b, hi], [a, hi]].map(([x, y]) => `(${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)})`));
+    return `#${id}=IFCCARTESIANPOINTLIST3D((${points.join(',')}));
+#${id + 1}=IFCTRIANGULATEDFACESET(#${id},$,.T.,((1,3,2),(1,4,3),(5,6,7),(5,7,8),
+(1,2,6),(1,6,5),(2,3,7),(2,7,6),(3,4,8),(3,8,7),(4,1,5),(4,5,8)),$);`;
+  }
+
+  function twoSolids(kind: 'Tessellation' | 'SweptSolid', first: string, second: string, axis: number): string {
+    return fixtureStep({}).replace(/^#133=[^;]*;/m, '#133=IFCCARTESIANPOINT((0.,0.,0.));')
+      .replace(/^#136=.*?^#139=[^;]*;/ms, () => `${first}
+${second}
+#138=IFCSHAPEREPRESENTATION(#20,'Body','${kind}',(#137,#147));
+#139=IFCPRODUCTDEFINITIONSHAPE($,$,(#138,#143));
+#140=IFCCARTESIANPOINT((0.,${axis}));
+#141=IFCCARTESIANPOINT((7.,${axis}));
+#142=IFCPOLYLINE((#140,#141));
+#143=IFCSHAPEREPRESENTATION(#20,'Axis','Curve2D',(#142));`);
+  }
+
+  for (const kind of ['SweptSolid', 'Tessellation'] as const) {
+    it(`a ${kind} cavity wall keeps the cursor between its leaves despite a joining axis snap (#15561)`, async () => {
+      const leaf = (id: number, y: number) => kind === 'Tessellation' ? prism(id, 0, 7, y, y + 0.1)
+        : `#${id + 12}=IFCCARTESIANPOINT((3.5,${y + 0.05}));
+#${id + 13}=IFCAXIS2PLACEMENT2D(#${id + 12},$);
+#${id}=IFCRECTANGLEPROFILEDEF(.AREA.,$,#${id + 13},7.,0.1);
+#${id + 1}=IFCEXTRUDEDAREASOLID(#${id},#21,#134,3.);`;
+      await seedModelingSession({ step: twoSolids(kind, leaf(136, 0), leaf(146, 0.2), 0.15) });
+      // The joining wall stops at y = 0.20 but its axis reaches the far face at y = 0.
+      const joining = s().addWall(MODEL_ID, STOREY, {
+        Start: [3, 4, 0], End: [3, 0, 0], Thickness: 0.2, Height: 3, EndCut: { left: -0.2, right: -0.2 },
+      });
+      assert.ok('expressId' in joining);
+      s().startCommand('door.place');
+      const entity = { modelId: MODEL_ID, expressId: joining.expressId };
+      const snap: SnapResult = { local: [3, 0], guides: [], locked: false,
+        winner: { kind: 'endpoint', source: 'semantic', entity, local: [3, 0] } };
+      act(() => { commandPointerMove(snap); });
+      assert.equal((getCommandRuntime().gesture as HostedPlaceGesture).host?.expressId, joining.expressId);
+      const plan: SnapResult = { ...snap, cursor: [3, 0.15] };
+      act(() => { commandPointerMove(plan); });
+      const host = (getCommandRuntime().gesture as HostedPlaceGesture).host;
+      assert.equal(host?.expressId, MESH_WALL);
+      assert.equal(host?.outlines?.length, 2);
+      act(() => { commandPointerDown(plan); });
+      assert.equal(writtenHost('door.place'), MESH_WALL);
+    });
+  }
+
+  it('a door goes into the wall in the gap between two mesh prisms despite the axis snap (#15561)', async () => {
+    // All corners are on the hull boundary, but neither prism covers x = 3.
+    const step = twoSolids('Tessellation', prism(136, 0, 2, 0, 0.24), prism(146, 4, 7, 0, 0.24), 0.12);
+    await seedModelingSession({ step });
+    const other = s().addWall(MODEL_ID, STOREY, { Start: [2.1, 0.12, 0], End: [3.9, 0.12, 0], Thickness: 0.24, Height: 3 });
+    assert.ok('expressId' in other);
+    s().setAuthoringDims('door', { Width: 0.9 });
+    s().startCommand('door.place');
+    const cursor: Vec2 = [3, 0.12], entity = { modelId: MODEL_ID, expressId: MESH_WALL };
+    const snap: SnapResult = { cursor, local: cursor, guides: [], locked: false,
+      winner: { kind: 'edge', source: 'semantic', entity, local: cursor } };
+    // A direct hit still names the mesh and proves the section reader sees its gap.
+    act(() => { commandPointerMove({ ...snap, pointed: entity }); });
+    const forced = getCommandRuntime();
+    assert.ok(forced.ctx);
+    assert.deepEqual(DOOR_PLACE.validate!(forced.gesture as HostedPlaceGesture, forced.ctx), { ok: false, reasonKey: 'hostedPlace.wallGap' });
+
+    act(() => { commandPointerMove(snap); });
+    assert.equal((getCommandRuntime().gesture as HostedPlaceGesture).host?.expressId, other.expressId);
+    act(() => { commandPointerDown(snap); });
+    assert.equal(writtenHost('door.place'), other.expressId);
+  });
+
+  it('a point in the middle of its top does not hand the cursor to the neighbour', async () => {
+    // EXT_3 as it is, mitred at both ends.
+    await openHouse('door.place', true, meshed(31444, [[[0.3, -0.3], [9.7, -0.3], [10, 0], [0, 0]]], [5, -0.15]));
+    for (const zoom of [0.005, 0.02]) assert.equal(planHost([11.85, 4.25], zoom), EXT_3, `inside the mesh wall at ${zoom} m/px`);
+    assert.equal(snappedTo(), INT_4, 'the interior axis end is still the snap target');
+    assert.equal(planHost([11.4, 4.2], 0.02), INT_4, 'inside the interior wall');
+    assert.equal(planHost([11.95, 0.1], 0.02), EXT_3, 'on its side of the mitre');
+    assert.equal(planHost([11.8, 0.1], 0.02), EXT_4, 'on the other side of the mitre');
+  });
+
+  it('a T-shaped one holds the cursor in its leg, not in the corners it leaves empty', async () => {
+    // INT_4 with a leg, 0.24 m thick, at x = 9.41 to 9.65 on the storey and up to y = 6.25.
+    await openHouse('door.place', true, meshed(15006, [
+      [[0, -0.24], [2, -0.24], [2, 0], [0, 0]],
+      [[2, -0.24], [2.24, -0.24], [2.24, 0], [2, 0]],
+      [[2.24, -0.24], [4.29, -0.24], [4.29, 0], [2.24, 0]],
+      [[2, 0], [2.24, 0], [2.24, 2], [2, 2]],
+    ]));
+    const other = s().addWall(MODEL_ID, GROUND, { Start: [9.75, 5, 0], End: [10.75, 5, 0], Thickness: 0.1, Height: 2.5 });
+    assert.ok('expressId' in other);
+    assert.equal(planHost([9.6, 5], 0.02), INT_4, 'in the leg, beside the end of the other wall');
+    assert.equal(snappedTo(), other.expressId, 'whose end is the snap target');
+    assert.equal(planHost([8.5, 4.1], 0.005), INT_4, 'in the wall itself');
+    assert.equal(planHost([10.2, 5.07], 0.02), other.expressId, 'in the empty corner, 2 cm beside the other wall');
   });
 });
 

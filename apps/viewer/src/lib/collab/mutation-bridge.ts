@@ -3,22 +3,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Property/attribute mutation bridge (plan §4.3, §7.5).
- *
- * Mirrors the viewer's local property + attribute edits into the collab CRDT
- * and replays remote peers' edits back into the local model:
- *
- *   local edit ─▶ mutationSlice ─▶ mirror* () ─▶ session.transact(setPropertyValue)
- *                                                       │  (y-websocket)
- *   peer's Y.Doc update ─▶ observeDeep (txn.local=false) ─▶ apply to MutablePropertyView
- *
- * Slot-qualified GUID paths match `seedFromStep` (#4444); inbound paths select the model.
- * (not the slice's undo-tracked actions) so remote edits don't pollute the
- * local undo stack and can't echo back to the doc. The collab runtime is
- * injected (the module the caller already lazy-loaded) so this file pulls no
- * collab code eagerly.
+ * Mirror local edits into the room and apply remote Yjs changes directly to
+ * the slot's mutation view. Skipping undo-tracked actions prevents echoes
+ * and keeps remote changes out of local undo history. The caller injects
+ * the lazy-loaded collab runtime. Paths match seedFromStep (#4444).
  */
 
+import { CARRY_KEY } from './placement-carry';
 import { propertyValueTypeFor } from './property-type';
 export { propertyValueTypeFor } from './property-type';
 import { validatePropertyDataType } from '@ifc-lite/export';
@@ -69,6 +60,7 @@ export interface CollabDocApi {
   createEntity(doc: CollabSession['doc'], path: string, options?: CreateEntityOptions): void;
   /** The `usd::xformop` attribute key, so the inbound observer can route it to `onPlacement`. */
   XFORMOP_KEY: string;
+  getEntityPlacement?(doc: CollabSession['doc'], path: string): LocalPlacement | null;
   /** Decode a `usd::xformop` attribute value back to a normalized placement (null if malformed). */
   placementFromXformOp(value: unknown): LocalPlacement | null;
   PROPERTY_TYPE_NAMES: Record<number, string>;
@@ -280,7 +272,7 @@ export type RoomEntityResolver = (entityPath: string) => RoomEntityTarget | null
  */
 export function attachRemoteApply(
   api: CollabDocApi,
-  session: CollabSession,
+  session: Pick<CollabSession, 'doc'>,
   resolve: RoomEntityResolver,
   unguardedHandlers: RemoteApplyHandlers,
 ): () => void {
@@ -331,7 +323,11 @@ export function attachRemoteApply(
       if (entityId === null) continue;
       const target = ev.target as { get(key: string): unknown };
 
-      if (path[1] === 'attributes' && path.length === 2) {
+      // The owner's accepted carry can arrive after the transform itself.
+      if (path[1] === 'meta' && ev.changes.keys.has(CARRY_KEY)) {
+        const placement = api.getEntityPlacement?.(session.doc, entityPath);
+        if (placement) handlers.onPlacement?.(modelId, entityId, placement);
+      } else if (path[1] === 'attributes' && path.length === 2) {
         for (const [attrName, change] of ev.changes.keys) {
           if (change.action === 'delete') continue;
           // Placement (`usd::xformop`) is a structured matrix, not a scalar

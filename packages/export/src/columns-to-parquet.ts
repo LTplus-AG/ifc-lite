@@ -55,15 +55,18 @@ function signedInteger(value: number | string): bigint | null {
  * that case leave exact text in ValueString instead of rounding its digits.
  */
 export function propertiesToParquet(
-    columns: Record<string, unknown[]> & { ValueInt: (number | string)[] },
+    columns: Record<string, unknown[]> & { ValueInt: (number | string)[]; ValueReal: (number | null)[] },
 ): Promise<Uint8Array> {
+    // Both writers keep display text and overflowing digits in ValueString.
+    // Neither a bounded row's NaN marker nor an infinite projection is a measurement.
+    const ValueReal = columns.ValueReal.map(value => Number.isFinite(value) ? value : null);
     const values = columns.ValueInt;
     if (values.some(v => typeof v === 'number' && (!Number.isInteger(v) || v < -(2 ** 63) || v >= 2 ** 63))) {
         const ValueInt = values.map(v => typeof v === 'number' ? v : null);
-        return columnsToParquet({ ...columns, ValueInt }, new Set(['ValueReal', 'ValueInt']), PARQUET_UINT32_COLUMNS);
+        return columnsToParquet({ ...columns, ValueReal, ValueInt }, new Set(['ValueReal', 'ValueInt']), PARQUET_UINT32_COLUMNS);
     }
     return encodeColumns(
-        { ...columns, ValueInt: values.map(signedInteger) },
+        { ...columns, ValueReal, ValueInt: values.map(signedInteger) },
         new Set(['ValueReal']), PARQUET_UINT32_COLUMNS, 'ValueInt',
     );
 }

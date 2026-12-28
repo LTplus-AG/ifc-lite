@@ -381,6 +381,17 @@ entity, relationship, property, and quantity rows, including sets on created
 entities. Geometry rows still come from the supplied geometry result; use STEP
 or IFC5 export when geometry payload edits must be included.
 
+For large integer literals in `IfcNumericMeasure` properties, use `ValueString`
+for the exact digits and `ValueReal` for the nearest finite double. If the
+number overflows a double, `ValueReal` is null. Bounded properties also have a
+null `ValueReal`, even when a single bound looks like a number.
+
+When copying parsed properties into a `PropertyTableBuilder`, pass
+`structure: prop.structure` and `dataType: prop.dataType` to `add`. The table
+needs the structure to distinguish a single bound from a scalar with the same
+digits. If you call `groupPropertySetsByInstance` directly, pass the table's
+`valueReal` array after `unitId` to restore the bounded marker.
+
 ### Parquet Schema
 
 Column names are PascalCase (ara3d BIM Open Schema style); entity types are
@@ -704,6 +715,41 @@ returns the STEP text as a string (defaults `schema` to the source model's own
 schema, so a round-trip preserves it; pass `schema` explicitly to convert.
 Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
+#### Include simplified geometry with other edits
+
+After `session.simplify(expressIds)`, call `session.getSimplifiedGeometry()` to take a
+read-only snapshot of the current replacements. It copies the positions,
+triangle indices and colors without running simplification again. Positions
+are in each element's local IFC coordinates and file units. The snapshot is
+empty before the first successful simplification. A later `reset()` affects
+only future snapshots.
+
+Use the same model and local express IDs as the session. Start with a fully
+indexed IFC4 or IFC4X3 store and your existing mutation view. For IFC2X3,
+convert to IFC4 and reparse before applying edits. The tessellated replacement
+requires IFC4 or later.
+
+```typescript
+import { applySimplifiedGeometry, type DemeshSession, StepExporter } from '@ifc-lite/export';
+import { StoreEditor } from '@ifc-lite/mutations';
+
+function exportWithSimplifications(session: DemeshSession) {
+  const editor = new StoreEditor(dataStore, mutationView);
+  const report = applySimplifiedGeometry(dataStore, editor, session.getSimplifiedGeometry());
+  const result = new StepExporter(dataStore, mutationView).export({
+    schema: dataStore.schemaVersion, applyMutations: true,
+  });
+  return { report, result };
+}
+```
+
+This adds the replacements to the view alongside pending edits. Apply them
+once per export view and inspect `report.skipped` and `report.warnings`.
+An opening is kept if you moved it to another wall or edited the opening,
+its placement or its geometry. The simplified mesh can still contain the
+original cut. Check `report.warnings` before using the exported shape.
+Resetting the session does not undo edits already applied to a view.
+
 #### Whole-number properties
 
 A property such as `IfcInteger` holds whole numbers only. When an edited value
@@ -793,12 +839,49 @@ entry has the line as `message`, a `code`, and the values in it as `params`, suc
 georeferencing edits were not written, for the reason in `code`. In a merged export,
 `model` is the name in front of the line. A line of several sentences has the first
 as `code` and `params`, and the others in `also`, each with its own `code` and `params`.
-So far only warnings about georeferencing and map units have an entry, and in a merged
+
+Most lines about a schema conversion have an entry, such as `enumOmitted`, `valuesDropped`
+or `recordUndeclared`. So have the lines about records a merge combined, such as
+`mergeStoreysMoved` or `mergeShapesDiffer`, and about records left out of the file:
+`repeatedId`, `featureWithoutHost`, `relationshipWithheld` and `styleWithheld`. `count` is
+the number the line gives. A list such as `sites`, `ids` or `storeys` has no English words
+in it. Where the English line words the list differently, that text is in `listEn`.
+
+Warnings about georeferencing and map units have an entry too, and in a merged
 export the notes about the schema and the georeferencing of a model that was converted to
-the first model's length unit. The warnings that merged models have different units,
-whether a model was kept as its own project or a unit such as that of mass was not
-converted, have none. Neither have the reasons why `normalizeMapGeometry` left a model as
-it is. Show the English line for the others.
+the first model's length unit, and the warnings that merged models have different units.
+`mergeFederated` means that models were kept as their own projects: `count` is their
+number, and `units` lists `length`, `plane angle`, `area` or `volume`, separated by `, `.
+`mergeUnitsNotConverted` means that models were merged although units such as `MASSUNIT`
+differ; its `units` lists those IFC unit types. All other lines have no entry, such as the
+reasons why `normalizeMapGeometry` left a model as it is. Show the English line for them.
+
+#### Editing the coordinate reference system in STEP
+
+For a model with an `IfcMapConversion`, a projected CRS edit in
+`georefMutations` follows the conversion's `TargetCRS`. If the target is
+missing, the exporter links the conversion to the only `IfcProjectedCRS` in
+the file or creates one if there is none.
+
+**Migrating to @ifc-lite/export 12.** A projected CRS edit can now cause
+`StepExporter.export()` to throw. Catch the error and check
+`isGeorefRefusal(error)` from `@ifc-lite/export`. Rethrow other errors.
+Before retrying, correct the target or omit the projected CRS edit.
+
+| Reason for refusal | How to proceed |
+| --- | --- |
+| The conversion targets another kind of CRS, such as `IfcGeographicCRS`. | Keep the existing CRS and submit only a position edit if that is the intended change. |
+| The conversion has no live target and the file has several projected CRSs. | Set `TargetCRS` to the intended `IfcProjectedCRS` explicitly. |
+| A positional edit clears `TargetCRS` or points it to a missing record. | Undo the positional edit or correct its reference. |
+
+In a merged export, inspect `stats.warningDetails` for `editsLeftOut` and
+the affected `model`. The corresponding codes are `georefDifferentTarget`,
+`georefAmbiguousTarget` and `georefPositionalTarget`.
+
+On an existing `IfcMapConversionScaled`, supply just the factors you want
+to change. The exporter preserves the other axes. Creating a scaled conversion
+requires finite values for all three factors. Supplying factors on an existing
+plain `IfcMapConversion` leaves its class unchanged and produces a warning.
 
 #### Save with source bytes preserved
 
@@ -1965,9 +2048,9 @@ Units differ as well: the Rust writer resolves only the project's length units b
 IFC name (`METRE`) and writes an edited quantity without its unit (#14673).
 
 Georeferencing edits travel in `georefMutations` (the `StepExportOptions`
-shape): an existing `IfcProjectedCRS` / `IfcMapConversion` is edited in place,
-a missing one is created. Like `StepExporter`, the writer refuses them for an
-IFC2X3 output; an IFC2X3 model's georeferencing is its `ePSet_MapConversion` /
+shape). The Rust writer follows the same [target and scale factor rules](#editing-the-coordinate-reference-system-in-step)
+as `StepExporter`. Both refuse these edits for IFC2X3 output. An IFC2X3
+model's georeferencing is its `ePSet_MapConversion` /
 `ePSet_ProjectedCRS` property sets, which are ordinary property edits.
 
 A log the TypeScript replay would throw on (an invalid class name in a retype)

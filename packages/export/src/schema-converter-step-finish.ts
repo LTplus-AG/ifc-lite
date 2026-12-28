@@ -59,7 +59,7 @@ export function* finishStepConversion(
   const pruned = pruneUpgradeFromSource(entities, pass.sourceSchema, pass.schema, enums.boundaries.pruningSeeds(), omitted, (id) => {
     if (countedIds.delete(id)) pass.newEntityCount--;
   }, omitted.size > pass.omittedTypeAssignments.size ? 14882 : 11500);
-  for (const { message, recordIds } of pruned) warnAboutRecords(pass, recordIds, message);
+  for (const { line, recordIds } of pruned) warnAboutRecords(pass, recordIds, line);
   pruneUnusedMembersForOmittedOwners(pass);
   return next;
 }

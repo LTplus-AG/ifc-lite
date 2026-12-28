@@ -10,6 +10,7 @@
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { georefPsetKey, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
+import { isIfcxStore } from './ifc5-ifcx-compose.js';
 
 const CONVERSIONS = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED', 'IFCRIGIDOPERATION'];
 const SYSTEMS = ['IFCPROJECTEDCRS', 'IFCGEOGRAPHICCRS'];
@@ -92,7 +93,7 @@ export function editsGeoreferenceRecords(
 ): boolean {
   if (typeof view?.getEditedEntityIds !== 'function') return false;
   if ([...CONVERSIONS, ...SYSTEMS, TEXT].some((type) => !view.getNewEntitiesOfType(type).next().done)) return true;
-  if (dataStore.schemaVersion === 'IFC5') return false; // read from an attribute, and always in metres
+  if (isIfcxStore(dataStore)) return false; // IFCX stores georeferencing on a node, without STEP records.
   const hasConversion = CONVERSIONS.includes(sourceType(dataStore, source?.mapConversion?.id));
   const hasSystem = SYSTEMS.includes(sourceType(dataStore, source?.projectedCRS?.id));
   // A record of a kind that gave no value can give one after an edit.

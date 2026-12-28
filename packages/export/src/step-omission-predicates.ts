@@ -339,6 +339,11 @@ export function* evaluateOmissionPredicates(
   return { kind: 'continue', isOmittedFromOutput, mayNameOmittedRefs };
 }
 
+export function isDecompositionRelation(pass: ExportPass, id: number): boolean {
+  const type = pass.effective.typeOf(id);
+  return type === 'IFCRELAGGREGATES' || type === 'IFCRELNESTS';
+}
+
 /**
  * The export's one answer to "is `id` a record this model has (or had) that
  * the output will not define?" — deleted, hidden by `visibleOnly`/subset, or
@@ -347,6 +352,9 @@ export function* evaluateOmissionPredicates(
  * still has an owner, so the two cannot disagree (#5794).
  */
 export function isOmittedFromPassOutput(pass: ExportPass, id: number): boolean {
+  // #15350. A skipped set assignment can be rewritten under its old id.
+  // An explicitly unlinked decomposition has no replacement for references to name.
+  if (pass.skipRelationshipIds.has(id) && isDecompositionRelation(pass, id)) return true;
   // An IfcRelSpaceBoundary the schema upgrade leaves out is omitted like a deleted record (#11457).
   return (pass.effective.has(id) || pass.effective.isDeleted(id)) && (!pass.willBeEmitted(id) || pass.enums.boundaries.leftOut(id));
 }

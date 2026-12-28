@@ -46,10 +46,13 @@ export function writeIntegerColumns(columns: IntegerColumns, idx: number, value:
   else columns.valueInt[idx] = value as number;
 }
 
+function readIntegerDigits(si: number, strings: StringTable): string | null {
+  return si > 0 && si < strings.count ? largeIntegerDigits(strings.get(si)) : null;
+}
+
 /** Read what {@link writeIntegerColumns} stored: a number, or the digits as text beyond 2^53. */
 export function readIntegerColumns(columns: IntegerColumns, idx: number, strings: StringTable): number | string {
-  const si = columns.valueString[idx];
-  const digits = si > 0 && si < strings.count ? largeIntegerDigits(strings.get(si)) : null;
+  const digits = readIntegerDigits(columns.valueString[idx], strings);
   if (digits !== null) return digits;
   const wide = columns.valueReal[idx];
   return Number.isInteger(wide) && wide !== (wide | 0) ? wide : columns.valueInt[idx];
@@ -72,8 +75,11 @@ export function getPropertyValue(
       const si = table.valueString[idx];
       return si >= 0 && si < strings.count ? strings.get(si) : null;
     }
-    case PropertyValueType.Real:
-      return table.valueReal[idx];
+    case PropertyValueType.Real: {
+      const si = table.valueString[idx];
+      if (Number.isNaN(table.valueReal[idx]) && si > 0 && si < strings.count) return strings.get(si);
+      return readIntegerDigits(si, strings) ?? table.valueReal[idx];
+    }
     case PropertyValueType.Integer:
       return readIntegerColumns(table, idx, strings);
     case PropertyValueType.Boolean:

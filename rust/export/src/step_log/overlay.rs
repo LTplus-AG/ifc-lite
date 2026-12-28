@@ -141,6 +141,22 @@ impl Overlay {
         }
     }
 
+    /// Drop all `Op::Set` quantity overrides in `set` for `e`, keeping `Op::Delete` marks.
+    pub(crate) fn drop_set_quants(&mut self, e: u32, set: &str) {
+        if let Some(keys) = self.quant_keys.get_mut(&e) {
+            keys.retain(|(s, name)| {
+                if s != set || self.quants.get(&(e, s.clone(), name.clone())).is_none_or(|m| m.op != Op::Set) {
+                    return true;
+                }
+                self.quants.remove(&(e, s.clone(), name.clone()));
+                false
+            });
+            if keys.is_empty() {
+                self.quant_keys.remove(&e);
+            }
+        }
+    }
+
     fn new_pset(&mut self, e: u32, set: &str) -> Option<&mut PSet> {
         self.new_psets.get_mut(&e)?.iter_mut().find(|p| p.name == set)
     }
@@ -196,6 +212,17 @@ impl Overlay {
     fn base_has_property(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> bool {
         !self.deleted_psets.contains(&(e, set.to_string()))
             && base.psets(self, e).iter().any(|p| p.name == set && p.properties.iter().any(|pr| pr.name == name))
+    }
+
+    /// Whether `set` is in `e`'s quantity base and not masked by a `deleteQuantitySet` (#14918).
+    pub(crate) fn base_has_qset(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str) -> bool {
+        !self.deleted_qsets.contains(&(e, set.to_string())) && base.qsets(e).iter().any(|q| q.name == set)
+    }
+
+    /// Whether `set` in `e`'s unmasked quantity base has member `name`.
+    pub(crate) fn base_has_quantity(&self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str) -> bool {
+        !self.deleted_qsets.contains(&(e, set.to_string()))
+            && base.qsets(e).iter().any(|q| q.name == set && q.quantities.iter().any(|x| x.name == name))
     }
 
     /// `readPropertyValue(…) !== undefined`: whether the property is present
@@ -358,5 +385,15 @@ impl Overlay {
             Some(slot) => slot.1 = value,
             None => attrs.push((name.to_string(), value)),
         }
+    }
+
+    /// Fail closed on unit-bearing quantities written into a deleted set until
+    /// #14673 implements quantity unit serialization (avoids silent project-unit scaling).
+    pub(crate) fn reject_deleted_qset_unit(&self, e: u32, set: &str, name: &str, unit: Option<&str>) -> Result<(), String> {
+        let Some(unit) = unit.map(str::trim).filter(|u| !u.is_empty()) else { return Ok(()); };
+        if self.deleted_qsets.contains(&(e, set.to_string())) {
+            return Err(format!("entity #{e}: quantity {set}.{name} written into a deleted set with unit {unit:?} is not supported until #14673"));
+        }
+        Ok(())
     }
 }

@@ -185,15 +185,17 @@ export function bindTileLayerIndex(args: {
   indexProbe?: ReturnType<typeof attachStreamingProbe>;
 }): void {
   const { layer, renderer, isActiveLayer, store, tiles, boundsMinYup, boundsMaxYup, meshers, opfs, signal, onWarning, onStorageLost, onFirstPlace, onPartsMissing, indexProbe } = args;
-  layer.setHlodBoxes(tiles.filter(tile => !tile.suppressHlod), center(boundsMinYup, boundsMaxYup));
+  const boxes = tiles.filter(tile => !tile.suppressHlod), origin = center(boundsMinYup, boundsMaxYup);
+  layer.setHlodBoxes(boxes, origin);
+  const redraw = () => { if (isActiveLayer()) renderer.requestRender(); };
   const report = (error: Error) => (isStorageLost(error) ? onStorageLost : onWarning)(error);
   const demand = new TileDemand(tiles, {
     layer, meshers, cache: opfs, signal, unshown: args.unshown, onWarning: report,
-    onUpload: () => { if (isActiveLayer()) renderer.requestRender(); },
+    onUpload: redraw, hlod: { boxes, origin, redraw },
     onPartsMissing: missing => { if (isActiveLayer()) onPartsMissing?.(missing); },
     onFirstPlace: ({ boundsMin, boundsMax }) => { if (isActiveLayer()) onFirstPlace?.({ boundsMinYup: [...boundsMin], boundsMaxYup: [...boundsMax] }); },
   });
-  bindProductBounds(store, demand, center(boundsMinYup, boundsMaxYup), signal, onStorageLost, framedTilesFirst(demand, tiles, opfs, signal, report));
+  bindProductBounds(store, demand, origin, signal, onStorageLost, framedTilesFirst(demand, tiles, opfs, signal, report));
   indexProbe?.(tiles, demand);
   layer.setOnCameraFrame((eye, _fov, height) => {
     if (!isActiveLayer()) return;

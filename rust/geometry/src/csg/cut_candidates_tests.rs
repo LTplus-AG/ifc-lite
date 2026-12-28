@@ -51,6 +51,23 @@ fn a_refused_cut_gives_way_to_the_spare_and_leaves_no_record() {
     assert_eq!(reasons(&clipper), vec![earlier, torn]);
 }
 
+/// A seam below the diagnostic grid can make a merged cut the spare
+/// without making it a reportable tear (#15111).
+#[test]
+fn a_refused_cut_keeps_the_spares_own_closure_verdict() {
+    let clipper = ClippingProcessor::new();
+    let mut spare = block();
+    spare.positions[0] += crate::kernel::mesh_bridge::SNAP_GRID as f32;
+    assert!(!crate::mesh_check::directed_closed_exact(&spare));
+    assert!(clipper.closed_or_hairline(&spare));
+    let candidates = CutCandidates { cut: refused_block(), closed: Some(true), spare: Some(spare) };
+    let Ok((cut, closed)) = clipper.first_accepted(candidates) else {
+        panic!("the merged cut passes the accept gates");
+    };
+    clipper.record_known_tear(BoolOp::Difference, &cut, closed);
+    assert!(reasons(&clipper).is_empty());
+}
+
 /// Nothing usable is left: the caller learns why and falls back as before.
 #[test]
 fn two_refused_candidates_are_one_refused_cut() {

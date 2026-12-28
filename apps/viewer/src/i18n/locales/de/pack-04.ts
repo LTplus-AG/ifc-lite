@@ -72,6 +72,7 @@ export const pack04De = {
   "properties.panel.attributeEditor.editTooltip": "Attribut bearbeiten",
   "properties.panel.attributeEditor.invalidGlobalId": "Eine GlobalId besteht aus 22 Zeichen: 0-9, A-Z, a-z, _ und $.",
   "properties.panel.attributeEditor.duplicateGlobalId": "Ein anderes Bauteil in diesem Modell hat bereits diese GlobalId.",
+  "properties.panel.attributeEditor.reservedDollar": "„$“ ist zum Leeren eines Werts reserviert. Das Feld leer lassen, um den Wert zu leeren.",
   "automationEditor.tagPreview": "Vorschau der Dateinamen-Tags (neue Zuweisungen)",
   "automationEditor.noMatchingTags": "Keine passenden Tags",
   "automationEditor.graphStorageError": "{reason} Den Ablauf vor dem Schließen dieses Tabs exportieren.",

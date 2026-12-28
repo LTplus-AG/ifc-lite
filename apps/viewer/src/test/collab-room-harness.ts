@@ -119,7 +119,7 @@ export type RoomTestState = ModelSlice &
   };
 
 /** A recipient's store: the real model + data slices, nothing loaded. */
-export function recipientState(roomId: string): { get: () => RoomTestState; state: () => RoomTestState } {
+export function recipientState(roomId: string): { getState: () => ViewerState; get: () => RoomTestState; state: () => RoomTestState } {
   let state: RoomTestState;
   const setState = (partial: unknown) => {
     const updates =
@@ -166,7 +166,7 @@ export function recipientState(roomId: string): { get: () => RoomTestState; stat
     pinboardEntities: new Set(),
     hierarchyBasketSelection: new Set(),
   } as unknown as RoomTestState;
-  return { get: () => state, state: () => state };
+  return { getState, get: () => state, state: () => state };
 }
 
 export function joiner(

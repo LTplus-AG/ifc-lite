@@ -89,11 +89,13 @@ it('reads a definition once for all its instances', () => {
 
 it('gives the body of an exported element its material, and an edge comes first', () => {
   const file = JSON.parse(readFileSync(new URL('../../../../tests/vectors/ifcx-param/catalog-products.ifcx', import.meta.url), 'utf8')) as IfcxFile;
-  const read = () => readExportScene([file]).elements.find(({ name }) => name === 'Elbow_1')!.meshes[0];
-  const stated = read().material;
-  assert.ok(stated);
   const at = (path: string) => file.data.find(node => node.path === path)!;
   const elbow = at(file.data.map(({ children }) => children?.Elbow_1).find(Boolean)!);
+  const type = at(Object.values(elbow.inherits!)[0]!);
+  const expectedMaterial = (Object.entries(type.attributes!).find(([key]) => key.endsWith('::material'))?.[1] as { ref?: string } | undefined)?.ref;
+  assert.ok(expectedMaterial);
+  const read = () => readExportScene([file]).elements.find(({ name }) => name === 'Elbow_1')!.meshes[0];
+  assert.equal(read().material, expectedMaterial);
   const mesh = at(elbow.children!.Body!);
   const rebake = (inherits: Record<string, string>) => {
     const { 'ifcxparam::baked': _, ...attributes } = mesh.attributes!;
@@ -102,7 +104,7 @@ it('gives the body of an exported element its material, and an edge comes first'
     Object.assign(elbow.attributes!['ifcxparam::derived'] as object, { outputDigest: { Body: outputDigest } });
   };
   rebake({});
-  assert.equal(read().material, stated);
+  assert.equal(read().material, expectedMaterial);
   file.data.push({ path: 'brass', attributes: { 'bsi::ifc::material': { code: 'BRASS' } } });
   rebake({ material: 'brass' });
   assert.equal(read().material, 'brass');

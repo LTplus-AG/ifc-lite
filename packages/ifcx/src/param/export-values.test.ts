@@ -165,9 +165,10 @@ it('stops a node with a dimension that has no measure, and falls back to the JSO
 });
 
 it('reads values by their JSON type when the definition is not in the file, and says so', () => {
-  const { type, issues } = read({ inputs: { width: { type: 'length' } }, type: { [value('width')]: 2, 'a::prop::List': [1] }, pinned: false });
+  const { type, issues } = read({ inputs: { width: { type: 'length' } }, type: { [value('width')]: 2, 'a::prop::List': [1], 'a::prop::Huge': Infinity }, pinned: false });
   assert.deepEqual(brief(type.values), [['width', 'dimensionless', 2]]);
   assert.equal(issues('t').filter(message => message.includes('a::prop::List')).length, 1);
+  assert.equal(issues('t').filter(message => message.includes('a::prop::Huge')).length, 1);
 });
 
 it('takes neither inputs nor properties from a type that is not its own, and properties from any other node', () => {
@@ -175,14 +176,18 @@ it('takes neither inputs nor properties from a type that is not its own, and pro
   const file: IfcxFile = {
     header: { id: 'x', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: '', timestamp: '' }, imports: [], schemas: {},
     data: [
-      nodeWith('project', { 'bsi::ifc::class': { code: 'IfcProject' } }, { children: { W: 'w' } }),
+      nodeWith('project', { 'bsi::ifc::class': { code: 'IfcProject' } }, { children: { W: 'w', W2: 'w2' } }),
       nodeWith('w', { 'bsi::ifc::class': { code: 'IfcWallStandardCase' }, 'a::prop::Own': 1 }, { inherits: { wallType: 't', common: 'c' } }),
-      nodeWith('t', { 'bsi::ifc::class': { code: 'IfcWall' }, 'ifcxparam::ref': { definition: 'example.org/thing@1.0.0', digest: 'x' }, [value('width')]: 1, 'a::prop::Other': 1 }),
-      nodeWith('c', { 'a::prop::Common': 1, [value('depth')]: 1 }),
+      nodeWith('w2', { 'bsi::ifc::class': { code: 'IfcWallStandardCase' }, 'a::prop::Own': 1 }, { inherits: { common: 'c', wallType: 't' } }),
+      nodeWith('t', { 'bsi::ifc::class': { code: 'IfcWall' }, 'ifcxparam::ref': { definition: 'example.org/thing@1.0.0', digest: 'x' }, [value('width')]: 1, 'a::prop::Other': 1, 'a::prop::Shared': 10 }),
+      nodeWith('c', { 'a::prop::Common': 1, 'a::prop::Shared': 20, [value('depth')]: 1 }),
     ],
   };
-  const { elements: [wall], issues } = readExportScene([file]);
-  assert.deepEqual([wall.values.map(({ source }) => source), wall.library, wall.typePath], [['a::prop::Common', 'a::prop::Own'], undefined, undefined]);
+  const { elements: [wall, wall2], issues } = readExportScene([file]);
+  assert.deepEqual([wall.values.map(({ source, value: v }) => [source, v]), wall.library, wall.typePath], [
+    [['a::prop::Common', 1], ['a::prop::Own', 1], ['a::prop::Shared', 20]], undefined, undefined,
+  ]);
+  assert.deepEqual(wall2.values.map(({ source, value: v }) => [source, v]), [['a::prop::Common', 1], ['a::prop::Own', 1]]);
   assert.ok(issues.some(({ path, effect, message }) => path === 'w' && effect === 'loss' && message.includes('wallType, common')));
 });
 
@@ -221,6 +226,7 @@ it('reads a quantity literal as the nearest double', () => {
   assert.equal(quantityLiteral({ q: '0.3', u: 'm' }), 0.3);
   assert.equal(quantityLiteral({ q: '32', u: 'mm' }, 'length'), 0.032);
   assert.equal(quantityLiteral({ q: '-90', u: 'deg' }, 'angle'), -Math.PI / 2);
+  assert.equal(quantityLiteral({ q: `1${'0'.repeat(309)}`, u: 'deg' }, 'angle'), 1.7453292519943295e+307);
   assert.equal(quantityLiteral({ q: '2', u: 'kg' }, 'length'), undefined);
   assert.equal(quantityLiteral({ q: '-90', u: 'deg' }, 'length'), undefined);
   for (const bad of [{ q: '1', u: 'furlong' }, { q: '1e3', u: 'm' }, { q: 1, u: 'm' }, { q: '1' }, 'x', undefined]) assert.equal(quantityLiteral(bad), undefined);

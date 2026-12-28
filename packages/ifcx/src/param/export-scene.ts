@@ -188,8 +188,16 @@ function elementReader(
     const otherEdges = Object.entries(node.inherits ?? {}).filter(([edge, target]) => edge !== 'material' && target !== type).map(([edge]) => edge);
     if (otherEdges.length) lost('typeNotWritten', `Not the type edge of ${className}, so neither a type nor its inputs are written for it: ${otherEdges.join(', ')}`);
     const own = ownKeys(node);
-    /** What a type that is not its own gives it. */
-    const otherType = new Set(otherEdges.flatMap(edge => (edge.endsWith('Type') ? [...composed.get(node.inherits![edge])?.attributes.keys() ?? []] : [])));
+    /** Keys whose composed value came from a non-selected `*Type` edge rather than a later non-type inherit. */
+    const otherType = new Set<string>();
+    for (const edge of otherEdges) {
+      const parent = composed.get(node.inherits![edge]);
+      if (!parent) continue;
+      for (const key of parent.attributes.keys()) {
+        if (edge.endsWith('Type')) otherType.add(key);
+        else otherType.delete(key);
+      }
+    }
     if (typeNode) {
       const keys = taken.get(typeNode.path) ?? new Set();
       for (const key of typeNode.attributes.keys()) if (!own.has(key)) keys.add(key);

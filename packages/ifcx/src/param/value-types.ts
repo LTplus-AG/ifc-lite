@@ -49,8 +49,9 @@ const UNITS: ReadonlyMap<string, Unit> = new Map<string, Unit>([
   ['J', [1n, 1n, JOULE]], ['kJ', [1000n, 1n, JOULE]], ['Wh', [3600n, 1n, JOULE]], ['kWh', [3_600_000n, 1n, JOULE]],
   ['W', [1n, 1n, WATT]], ['kW', [1000n, 1n, WATT]], ['V', [1n, 1n, VOLT]], ['rad', [1n, 1n, { rad: 1 }]],
 ]);
-/** The fixed number for a degree. It is no fraction, so `deg` stands alone and in no compound unit. */
-const DEGREE = 0.017453292519943295;
+/** Exact 40-digit rational approximation of π / 180 so degree conversion rounds once without pre-narrowing. */
+const DEGREE_NUM = 1745329251994329576923690768488612713443n;
+const DEGREE_DEN = 10n ** 41n;
 /** Units joined by `.`, then at most one `/` and a unit or a product in brackets, such as `W/(m2.K)`. */
 const COMPOUND = /^([A-Za-z0-9.]+)(?:\/(?:([A-Za-z0-9]+)|\(([A-Za-z0-9.]+)\)))?$/;
 const DECIMAL = /^(-?)([0-9]+)(?:\.([0-9]+))?$/;
@@ -90,7 +91,7 @@ export function quantityLiteral(literal: unknown, expected?: QuantityKind): numb
   let value: number;
   let dimension: Dimension;
   if (u === 'deg') {
-    value = Number(`${whole}.${fraction}`) * DEGREE;
+    value = toDouble(BigInt(whole + fraction) * DEGREE_NUM, 10n ** BigInt(fraction.length) * DEGREE_DEN);
     dimension = QUANTITIES.angle;
   } else {
     const unit = unitOf(u);

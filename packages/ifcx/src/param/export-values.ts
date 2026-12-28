@@ -130,7 +130,8 @@ class ValueReader {
   untyped(key: string): void {
     const value = this.attribute(key);
     const kind = kindOfJson(value);
-    if (kind) this.add(key, kind, value as ExportValue['value'], [lastSegment(key)]);
+    const read = kind && checked(kind, value);
+    if (kind && read !== undefined) this.add(key, kind, read, [lastSegment(key)]);
     else this.report('value', `${key} has no IFC type`);
   }
 

@@ -14,6 +14,8 @@ mod closure;
 mod extrusion;
 #[path = "gpu_parametric_profiles.rs"]
 mod profiles;
+#[path = "gpu_parametric_sanitization.rs"]
+mod sanitization;
 #[path = "gpu_parametric_sweeps.rs"]
 mod sweeps;
 
@@ -37,9 +39,9 @@ use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use closure::{cpu_extrusion_closes, cpu_may_drop_faces, parametric_record_matches_closure, slenderness};
 use extrusion::{
     axis_aligned_rect_matches_cpu, extrusion_rounding_bound, parametric_widths, profile_widths,
-    same_sampled_contours, sampled_contour_matches_cpu, sanitized_area_change, within_volume_budget,
-    SANITIZED_AREA_LIMIT,
+    same_sampled_contours, sampled_contour_matches_cpu, within_volume_budget,
 };
+use sanitization::{sanitized_area_change, SANITIZED_AREA_LIMIT};
 use nalgebra::{Matrix4, Point2, Translation3, Vector3};
 use profiles::extract_parametric_spec;
 use sweeps::{emit_revolved, emit_surface_sweep, emit_swept_disk};

@@ -30,6 +30,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { largeIntegerDigits, PropertyValueType, roundedPropertyValue, type QuantityType } from '@ifc-lite/data';
 import type { EffectiveEntityIndex } from './effective-index.js';
+import { ParquetQuantityUnits } from './parquet-quantity-units.js';
 import { columnsToParquet, propertiesToParquet } from './columns-to-parquet.js';
 import { PARQUET_UINT32_COLUMNS } from './parquet-uint32-columns.js';
 import { propertyValueTypeToString, quantityTypeToString } from './parquet-type-strings.js';
@@ -103,10 +104,10 @@ export async function writePropertiesOnDemand(
 }
 
 /**
- * `Formula` is always NULL here: the on-demand quantity reader
- * (`readQuantitySet` in `@ifc-lite/parser`) reports only
- * `{name, type, value}` per quantity, so there is no formula string to carry
- * — `ParquetExporter`'s bulk-table path is the only one that can populate it.
+ * Every row of `Quantities.parquet`, those of the bulk table too, so that each
+ * one gets its unit in the same way (#15582). `Formula` is only ever set by the
+ * bulk table: the on-demand quantity reader (`readQuantitySet` in
+ * `@ifc-lite/parser`) reports no formula.
  */
 export async function writeQuantitiesOnDemand(
     store: IfcDataStore,
@@ -120,7 +121,10 @@ export async function writeQuantitiesOnDemand(
     const quantityNameCol: string[] = [];
     const quantityTypeCol: QuantityType[] = [];
     const valueCol: number[] = [];
+    const unitCol: (string | null)[] = [];
+    const unitSiScaleCol: (number | null)[] = [];
     const formulaCol: (string | null)[] = [];
+    const units = new ParquetQuantityUnits(store, effective, view ?? null);
 
     for (const id of view ? effectiveOwnerIds(sourceIds, view) : sourceIds) {
         if (effective?.isDeleted(id)) continue;
@@ -132,6 +136,9 @@ export async function writeQuantitiesOnDemand(
                 quantityNameCol.push(q.name);
                 quantityTypeCol.push(q.type);
                 valueCol.push(q.value);
+                const { unit, siScale } = units.unitOf(id, qset.name, q);
+                unitCol.push(unit);
+                unitSiScaleCol.push(siScale);
                 formulaCol.push(q.formula ?? null);
             }
         }
@@ -143,6 +150,8 @@ export async function writeQuantitiesOnDemand(
         QuantityName: quantityNameCol,
         QuantityType: quantityTypeCol.map(t => quantityTypeToString(t)),
         Value: valueCol,
+        Unit: unitCol,
+        UnitSiScale: unitSiScaleCol,
         Formula: formulaCol,
-    }, new Set(['Value']), PARQUET_UINT32_COLUMNS);
+    }, new Set(['Value', 'UnitSiScale']), PARQUET_UINT32_COLUMNS);
 }

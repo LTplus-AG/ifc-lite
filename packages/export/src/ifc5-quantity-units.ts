@@ -118,13 +118,24 @@ export class Ifc5QuantityUnits {
     return others.every((other) => other === scale) ? scale : null;
   }
 
+  /** The unit of a number of the file that names none itself; `null` where it is not known, or where the kind has none. */
+  inheritedUnit(type: QuantityType, entityId: number): ProjectUnit | null {
+    const si = SI_UNITS[type];
+    if (!si) return null;
+    if (this.tabularLength !== undefined) {
+      const siScale = this.tabularScale(this.tabularLength, si, 'file');
+      return siScale === null ? null : { siScale };
+    }
+    // What no edit touched is as in the file, which reads some units that an edited assignment refuses.
+    return this.units.unitOf(entityId, si.unitType, scaleOfUnit, !this.canDiffer(si));
+  }
+
   private scaleFrom({ type, explicitUnitSiScale, explicitUnitUnresolved }: Quantity, origin: QuantityOrigin, entityId: number): number | null {
     const si = SI_UNITS[type];
     if (explicitUnitUnresolved || !si) return explicitUnitUnresolved ? null : 1;
     if (explicitUnitSiScale !== undefined) return Number.isFinite(explicitUnitSiScale) ? explicitUnitSiScale : null;
+    if (origin === 'file') return this.inheritedUnit(type, entityId)?.siScale ?? null;
     if (this.tabularLength !== undefined) return this.tabularScale(this.tabularLength, si, origin);
-    // What no edit touched is as in the file, which reads some units that an edited assignment refuses.
-    if (origin === 'file') return this.units.unitOf(entityId, si.unitType, scaleOfUnit, !this.canDiffer(si))?.siScale ?? null;
     if (si === LENGTH || si.lengthPower === undefined) return this.units.unitOfProject(this.measuredIn, si.unitType, !this.isTouched(si))?.siScale ?? null;
     // A session measures areas and volumes in the first project's unit, deriving omitted ones from its length unit (#14995).
     // An edit of either unit leaves a measured value's size open.

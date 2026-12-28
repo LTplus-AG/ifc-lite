@@ -15,7 +15,7 @@ import { earlierLists } from './list-edit-order.js';
 import { ownRows } from './stored-set-rows.js';
 import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
 import type { ExpressIdLimit } from './express-id-watermark.js';
-import { setPropertyMutations } from './same-name-set-claims.js';
+import { ownedSetPropertyMutations } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { propertyKey, type IfcAttributeValue, type PropertyMutation, type QuantityMutation, type AttributeMutation, type EntityTypeMutation, type Mutation, type NewEntity, type SetOverlaySnapshot } from './types.js';
@@ -161,7 +161,7 @@ export class MutableOverlayState extends OverlayRevisions {
 
   /** Current property overrides targeting `psetName` on `entityId`, from the overlay index. */
   getPropertyMutationsForSet(entityId: number, psetName: string): Array<readonly [string, Readonly<PropertyMutation>]> {
-    return setPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations);
+    return ownedSetPropertyMutations(entityId, psetName, this.propertyKeysByEntity, this.propertyMutations);
   }
 
   /** Narrow creations by effective class; source rows remain conservative

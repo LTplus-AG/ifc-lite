@@ -13,6 +13,7 @@ import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance } from './
 import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
 import { dropReplacedProperties } from './replaced-set-members.js';
 import { historyRows, type PropertyRow } from './set-history-rows.js';
+import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import { generateMutationId, type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot } from './types.js';
 
 export type OverlayPropertySet = PropertySet & { renamedFrom?: string };
@@ -38,7 +39,7 @@ export interface PropertyOverlayContext {
 }
 
 export function overlayProperty(name: string, mutation: PropertyMutation, base?: Property): Property {
-  if (mutation.renamedFrom) return { ...mutation.renamedFrom.property, name };
+  if (mutation.renamedFrom) return snapshotAttributeValue({ ...mutation.renamedFrom.property, name });
   const sameUnit = mutation.unit === undefined || mutation.unit === base?.unit;
   return {
     name,
@@ -232,8 +233,8 @@ export function writePropertyOverlay(
     entityId,
     psetName,
     propName,
-    oldValue: old?.value ?? null,
-    newValue: value,
+    oldValue: snapshotAttributeValue(old?.value ?? null),
+    newValue: snapshotAttributeValue(value), // An unrecorded edit returns this row unfrozen (#15628).
     valueType,
     ...(unit !== undefined ? { unit, ...namedScale } : inheritedFileUnit ? { ...(fileUnit !== undefined && { unit: fileUnit }), unitFromFile: true as const } : {}), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
     ...(dataType !== undefined ? { dataType } : {}),

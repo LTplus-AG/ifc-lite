@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
 import { clickPanelAction, panelHeader } from './panel-header.helpers';
+import { interceptFromStart } from './request-interception';
 
 const fixture = join(process.cwd(), 'tests/models/ara3d/AC20-FZK-Haus.ifc');
 
@@ -43,8 +44,9 @@ test('German AI report: checked claims, contradicted claim edit, refresh reconci
   test.skip(!existsSync(fixture), 'AC20-FZK-Haus.ifc missing — run pnpm fixtures');
   // A returning user: the first-launch privacy notice would cover the screenshots.
   await page.addInitScript(() => window.localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'e2e acknowledged'));
+  await interceptFromStart(page);
   const viewer = new ViewerBenchmarkPage(page);
-  await viewer.setup();
+  await viewer.setup({ until: 'file-input' });
   await viewer.loadFile(fixture);
   await expect.poll(() => page.evaluate(() => {
     const s = (globalThis as unknown as Store<{ models: Map<string, unknown>; loading: boolean; geometryStreamingActive: boolean }>).__ifc_lite_viewer_store__.getState();

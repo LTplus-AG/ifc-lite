@@ -25,6 +25,8 @@
  * DOMParser, and it is package-internal).
  */
 
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError } from '@/lib/refusal';
 import type { SequenceTypeEnum } from '@ifc-lite/parser';
 import type { ImportedDependency, ImportedTaskRow, ParsedScheduleSource, ScheduleImportWarning } from './types.js';
 
@@ -140,7 +142,7 @@ function readDependencies(taskEl: Element, warnings: ScheduleImportWarning[], ta
       // that a link in the source file never made it into the import.
       warnings.push({
         code: 'unparsable-predecessor',
-        message: `Task "${taskName}" has a PredecessorLink with no PredecessorUID, link dropped.`,
+        ...featureRefusal('schedule.linkNoUid', { task: taskName }),
       });
       continue;
     }
@@ -149,7 +151,7 @@ function readDependencies(taskEl: Element, warnings: ScheduleImportWarning[], ta
     if (!type) {
       warnings.push({
         code: 'unparsable-predecessor',
-        message: `Task "${taskName}": unknown PredecessorLink Type "${typeCode}", treated as Finish-Start.`,
+        ...featureRefusal('schedule.linkType', { task: taskName, type: typeCode }),
       });
     }
     const linkLag = childNumber(link, 'LinkLag');
@@ -159,9 +161,7 @@ function readDependencies(taskEl: Element, warnings: ScheduleImportWarning[], ta
       if (linkLag !== undefined && linkLag !== 0) {
         warnings.push({
           code: 'unparsable-predecessor',
-          message:
-            `Task "${taskName}": predecessor "${predecessorSourceId}" uses lag format ${lagFormat} ` +
-            '(percent of predecessor duration), which this importer does not convert. Link kept, lag dropped.',
+          ...featureRefusal('schedule.lagFormat', { task: taskName, predecessor: predecessorSourceId, format: lagFormat }),
         });
       }
       lagSeconds = undefined;
@@ -190,16 +190,17 @@ export function parseMspdi(xml: string): ParsedScheduleSource {
   // than by throwing, so an unchecked parse would yield a silently empty import.
   const parseError = doc.getElementsByTagName('parsererror')[0];
   if (parseError) {
-    throw new Error(`Not valid XML: ${parseError.textContent?.trim().split('\n')[0] ?? 'unknown parse error'}`);
+    const quoted = parseError.textContent?.trim().split('\n')[0];
+    throw new RefusalError(featureRefusal('schedule.notXml', { reason: quoted ?? featureRefusal('schedule.xmlUnknown') }));
   }
 
   const root = doc.documentElement;
-  if (!root) throw new Error('Not valid XML: no root element.');
+  if (!root) throw new RefusalError(featureRefusal('schedule.notXml', { reason: featureRefusal('schedule.xmlNoRoot') }));
 
   const tasksParent = childrenByLocalName(root, 'Tasks')[0];
   const taskElements = tasksParent ? childrenByLocalName(tasksParent, 'Task') : [];
   if (taskElements.length === 0) {
-    throw new Error('No <Task> elements found. Is this a Microsoft Project XML (MSPDI) file?');
+    throw new RefusalError(featureRefusal('schedule.xmlNoTasks'));
   }
 
   const rows: ImportedTaskRow[] = [];
@@ -246,7 +247,7 @@ export function parseMspdi(xml: string): ParsedScheduleSource {
     if (seenIds.has(sourceId)) {
       warnings.push({
         code: 'duplicate-source-id',
-        message: `Duplicate task UID "${sourceId}", the later occurrence was skipped.`,
+        ...featureRefusal('schedule.duplicateUid', { id: sourceId }),
       });
       return;
     }
@@ -255,7 +256,7 @@ export function parseMspdi(xml: string): ParsedScheduleSource {
     let name = childText(taskEl, 'Name');
     if (!name) {
       name = `Task ${sourceId}`;
-      warnings.push({ code: 'missing-name', message: `Task UID ${sourceId} has no Name, using "${name}".` });
+      warnings.push({ code: 'missing-name', ...featureRefusal('schedule.uidNoName', { id: sourceId, name }) });
     }
 
     const outlineLevel = childNumber(taskEl, 'OutlineLevel');
@@ -272,15 +273,15 @@ export function parseMspdi(xml: string): ParsedScheduleSource {
     const finish = normalizeDateTime(finishRaw);
     const durationIso = normalizeDuration(durationRaw);
     if (startRaw && !start) {
-      warnings.push({ code: 'unparsable-date', message: `Task "${name}": could not read Start "${startRaw}".` });
+      warnings.push({ code: 'unparsable-date', ...featureRefusal('schedule.taskStart', { task: name, value: startRaw }) });
     }
     if (finishRaw && !finish) {
-      warnings.push({ code: 'unparsable-date', message: `Task "${name}": could not read Finish "${finishRaw}".` });
+      warnings.push({ code: 'unparsable-date', ...featureRefusal('schedule.taskFinish', { task: name, value: finishRaw }) });
     }
     if (durationRaw && !durationIso) {
       warnings.push({
         code: 'unparsable-duration',
-        message: `Task "${name}": could not read Duration "${durationRaw}".`,
+        ...featureRefusal('schedule.taskDuration', { task: name, value: durationRaw }),
       });
     }
 
@@ -317,16 +318,12 @@ export function parseMspdi(xml: string): ParsedScheduleSource {
     const sample = pairs.slice(0, 3).join(', ');
     warnings.push({
       code: 'synthesized-id-collision',
-      message:
-        `${pairs.length} task(s) with no <UID> could not take the id their position implies, because the ` +
-        `file states that id for another task (${sample}${pairs.length > 3 ? ', …' : ''}). Every task was ` +
-        'imported and the stated ids were left alone. MS Project writes integer UIDs, which can never ' +
-        'collide this way — check this file was not hand-edited.',
+      ...featureRefusal('schedule.uidTaken', { count: pairs.length, sample: `${sample}${pairs.length > 3 ? ', …' : ''}` }),
     });
   }
 
   if (rows.length === 0) {
-    throw new Error('The file contained only the project summary row, no tasks to import.');
+    throw new RefusalError(featureRefusal('schedule.summaryOnly'));
   }
 
   return { projectName: childText(root, 'Name') ?? childText(root, 'Title'), rows, warnings };

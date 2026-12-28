@@ -354,9 +354,13 @@ fn an_absolute_representative_is_reframed_under_the_local_frame() {
     assert!((moved.origin[0] - 100_000.0).abs() < 1e-3, "framed at the copy: {:?}", moved.origin);
     let w = world(&moved);
     assert!(((w[1].x - w[0].x) - 0.002).abs() < 1e-7, "the 2 mm section survives: {:?}", w);
-    // Without the local frame the router stores absolute positions, so does the move.
+    // Without the local frame the router frames a mesh 1 km out, and stores a
+    // nearer one absolute; so does the move.
     let plain = RigidMap::between(&rep, &element, (0.0, 0.0, 0.0), false).expect("rigid");
-    assert_eq!(move_mesh(&absolute, &plain).expect("moved").origin, [0.0; 3]);
+    assert_eq!(move_mesh(&absolute, &plain).expect("moved").origin, moved.origin);
+    let near = Translation3::new(900.0, 0.0, 0.0).to_homogeneous();
+    let near = RigidMap::between(&rep, &near, (0.0, 0.0, 0.0), false).expect("rigid");
+    assert_eq!(move_mesh(&absolute, &near).expect("moved").origin, [0.0; 3]);
     // An empty placeholder stays absolute and is still moved.
     assert_eq!(move_mesh(&Mesh::default(), &framed).expect("moved").origin, [0.0; 3]);
 }
@@ -364,6 +368,25 @@ fn an_absolute_representative_is_reframed_under_the_local_frame() {
 #[test]
 fn record_refs_skip_comments() {
     assert_eq!(record_refs(b"#12=IFCSHAPEREPRESENTATION(#5,/* was #99 */'Body',(#7));"), vec![5, 7]);
+}
+
+/// A `#` without digits names no entity. It was read as #0, which no file
+/// holds, so equal copies did not pair.
+#[test]
+fn a_bare_hash_is_no_reference() {
+    assert_eq!(record_refs(b"#12=IFCSHAPEREPRESENTATION(#5,#,(#7,#));"), vec![5, 7]);
+
+    let shape = |base: u32| {
+        plate(base, "(0.,0.,0.)", "(0.5,0.,-0.5)", None, "0.2").replace(
+            &format!("#{}=IFCPRODUCTDEFINITIONSHAPE($,", base + 9),
+            &format!("#{}=IFCPRODUCTDEFINITIONSHAPE(#,", base + 9),
+        )
+    };
+    let content = format!("{PREAMBLE}{}{}", shape(100), shape(200));
+    assert_eq!(content.matches("IFCPRODUCTDEFINITIONSHAPE(#,").count(), 2);
+    let mut decoder = EntityDecoder::new(content.as_bytes());
+    let pairs = pair_ids(&mut decoder, 109, 209, &[106]).expect("paired");
+    assert_eq!(pairs.get(&106), Some(&206));
 }
 
 /// A structural member's body reads the member's own `Thickness`, outside

@@ -136,6 +136,33 @@ describe('federated LandXML streaming plan (#5050)', () => {
     assert.equal(plan.preAlignment.positions.length, 0, 'rollback must release source-frame snapshots');
   });
 
+  for (const step of ['measure', 'admit', 'publish'] as const) {
+    it(`fails and uploads nothing when the load is cancelled while ${step} waits for the alignment (#14728)`, async () => {
+      const registry = new FederationRegistry();
+      const uploaded: number[] = [];
+      let current = true;
+      const plan = new FederatedLandXmlStreamingPlan({
+        modelId: 'cancelled', componentCount: 1, sourceCoordinateInfo, registry,
+        resources: { publish: (entry) => { uploaded.push(entry.expressId); }, remove: () => {} },
+        isCurrent: () => current,
+      });
+      if (step !== 'measure') {
+        await plan.measure(mesh(1));
+        plan.freeze();
+      }
+      if (step === 'publish') {
+        await plan.admit({ mesh: mesh(1) });
+        plan.freezeAdmission();
+      }
+      const pending = step === 'admit' ? plan.admit({ mesh: mesh(1) }) : plan[step](mesh(1));
+      current = false;
+      await assert.rejects(pending, /LandXML parsing cancelled/);
+      assert.deepEqual(uploaded, []);
+      plan.rollback();
+      assert.equal(registry.getOffset('cancelled'), null);
+    });
+  }
+
   it('derives an unanchored frame from the largest measured component, not the aggregate envelope (#5161)', async () => {
     const registry = new FederationRegistry();
     const plan = new FederatedLandXmlStreamingPlan({

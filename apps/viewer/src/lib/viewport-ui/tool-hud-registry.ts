@@ -12,12 +12,11 @@ export { loadSectionTool } from './lazy-section-tool';
 export { loadCommandHud } from './lazy-command-hud';
 const measure = lazyToolComponent(() =>
   import('@/components/viewer/tools/MeasurePanel').then((m) => m.MeasureOverlay),
+  'MeasurePanel',
 );
 export const loadMeasureTool = measure.ready;
 import { SelectEditSceneHost } from './lazy-select-edit-scene';
 import { CommandBar, CommandScene } from './lazy-command-hud';
-// Workplane resolvers needed before any command runs; built-in commands load on first use.
-import '@/lib/commands/modeling/builtin-resolvers';
 
 /**
  * `TOOL_HUD` registry (#5485, #5503; charter #5478 item 3).
@@ -67,7 +66,7 @@ export interface ToolHudEntry {
 }
 
 export const TOOL_HUD: Record<ToolId, ToolHudEntry> = {
-  // Edit mode's move gizmo + wall endpoint handles; lazy until editEnabled.
+  // Edit mode's move / rotate, wall endpoint and push-pull handles; lazy until editEnabled.
   select: { Scene: SelectEditSceneHost },
   // Measure still carries its own bar inside its scene component (#5510
   // splits it into a Bar + Scene). Registered as the scene slot so it

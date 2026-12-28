@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use super::base::{pvt, Prop};
 use super::cow::SourceEnumeration;
 use super::pass::Pass;
-use super::units::{find_length_unit_reference, normalize_map_unit_name};
+use super::units::find_length_unit_reference;
 
 /// `AMBIGUOUS_ENUM_MEMBER`: the token of a string that two members of an enumeration spell with different
 /// wrappers. No real token is empty. `unique_split` still counts it as a member, so a value built from it
@@ -30,8 +30,7 @@ pub(crate) fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnume
         return None;
     }
     if let Some(unit) = prop.unit.as_deref().filter(|u| !u.is_empty()) {
-        let preferred = normalize_map_unit_name(unit);
-        let requested = find_length_unit_reference(&preferred, pass)?;
+        let requested = find_length_unit_reference(unit, pass)?;
         if source.unit_ref != Some(requested) || !pass.will_be_emitted(requested) || pass.skip.contains(&requested) {
             return None;
         }

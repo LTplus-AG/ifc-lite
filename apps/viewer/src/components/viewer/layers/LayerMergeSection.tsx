@@ -11,7 +11,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import type { UseTranslationResult } from '@/i18n';
-import { useIfc } from '@/hooks/useIfc';
 import { toast } from '@/components/ui/toast';
 import { Input } from '@/components/ui/input';
 import type { MergeConflict, ResolutionInput, Waiver } from '@ifc-lite/merge';
@@ -21,7 +20,6 @@ import {
   candidateLabel,
   editedWithRemovals,
   executeMergeInto,
-  refStackFiles,
   type MergeTarget,
   type RequiredCheckStatus,
   type ViewerMergeResult,
@@ -35,6 +33,7 @@ import {
   type Choice,
 } from './LayerMergeConflictRow';
 import { useMergePreview } from './useMergePreview';
+import { useLoadMergedRef } from './useLoadMergedRef';
 
 /** The one-line preview/merge status message for every `ViewerMergeResult` status. */
 function statusLine(t: UseTranslationResult['t'], result: ViewerMergeResult): string {
@@ -60,7 +59,6 @@ function statusLine(t: UseTranslationResult['t'], result: ViewerMergeResult): st
 
 export function LayerMergeSection() {
   const { t } = useTranslation();
-  const { loadFederatedIfcx } = useIfc();
   const layerStack = useViewerStore((s) => s.layerStack);
   // Sent as the registry bearer. A room token never authorizes /api/v1 on
   // a server with access control; only an embedder's own registry policy can.
@@ -191,22 +189,7 @@ export function LayerMergeSection() {
     }
   }, [target, candidateId, result, choices, editedTexts, waiverReasons, refresh, pairKey, pairRef, t]);
 
-  const loadMergedRef = useCallback(async () => {
-    if (!target || target.kind !== 'local') return;
-    setExecuting(true);
-    try {
-      const store = await getBrowserLayerStore();
-      const files = refStackFiles(store, target.refName).map(
-        (file, i) => new File([JSON.stringify(file)], `${target.refName}-${i}.ifcx`, { type: 'application/json' }),
-      );
-      // A failed or cancelled composition resolves too; a failure's error card says why (#12335).
-      if (await loadFederatedIfcx(files) === 'loaded') toast.success(t('layersPanel.merge.toastLoadedRef', { ref: target.refName, count: files.length }));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    } finally {
-      setExecuting(false);
-    }
-  }, [target, loadFederatedIfcx, t]);
+  const loadMergedRef = useLoadMergedRef(target, setExecuting);
 
   if (candidates.length === 0) return null;
 

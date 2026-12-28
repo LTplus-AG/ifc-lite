@@ -28,10 +28,15 @@ import { subscribeModelLoadEnded } from '@/hooks/modelLoadEnd.js';
 export const RESTORE_BACKSTOP_MS = 60_000;
 
 const backstops = new Map<string, ReturnType<typeof setTimeout>>();
-const delayedReleases = new Map<string, ReturnType<typeof setTimeout>>();
+/** Models whose load has ended while a browser test holds the release (`holdRelease`). */
+const heldByTest = new Set<string>();
 let backstopFires = 0;
 
-type GeometryRestoreTestHook = { releaseDelayMs?: number; backstopFires?: number; geometryRestoreBackstopFires?: () => number };
+/**
+ * Set by a browser test before startup. With `holdRelease`, a load end leaves its model held until the test calls
+ * `releaseHeld` (installed here when a hold begins). The backstop keeps running: a test that never releases is counted.
+ */
+type GeometryRestoreTestHook = { holdRelease?: boolean; releaseHeld?: () => void; backstopFires?: number; geometryRestoreBackstopFires?: () => number };
 function testHook(): GeometryRestoreTestHook | undefined {
   return (globalThis as typeof globalThis & { __ifc_lite_geometry_restore_test__?: GeometryRestoreTestHook }).__ifc_lite_geometry_restore_test__;
 }
@@ -46,13 +51,28 @@ function setPending(modelId: string, pending: boolean): void {
   state.updateModel(modelId, { geometryRestorePending: pending });
 }
 
+/** End the hold now, and its backstop with it. */
+function release(modelId: string): void {
+  const timer = backstops.get(modelId);
+  if (timer !== undefined) { clearTimeout(timer); backstops.delete(modelId); }
+  heldByTest.delete(modelId);
+  setPending(modelId, false);
+}
+
+function releaseHeldByTest(): void {
+  const hook = testHook();
+  if (hook) hook.holdRelease = false;
+  for (const modelId of heldByTest) release(modelId);
+}
+
 export function beginGeometryRestore(modelId: string): void {
-  const delayed = delayedReleases.get(modelId);
-  if (delayed !== undefined) { clearTimeout(delayed); delayedReleases.delete(modelId); }
-  endGeometryRestore(modelId);
+  release(modelId);
+  const hook = testHook();
+  if (hook) hook.releaseHeld = releaseHeldByTest;
   setPending(modelId, true);
   backstops.set(modelId, setTimeout(() => {
     backstops.delete(modelId);
+    heldByTest.delete(modelId);
     // A model that is gone or already released is not a stuck hold.
     if (!useViewerStore.getState().models.get(modelId)?.geometryRestorePending) return;
     backstopFires += 1;
@@ -64,21 +84,11 @@ export function beginGeometryRestore(modelId: string): void {
 
 /** Idempotent; called at every load end for its model. */
 export function endGeometryRestore(modelId: string): void {
-  const timer = backstops.get(modelId);
-  if (timer !== undefined) { clearTimeout(timer); backstops.delete(modelId); }
-  const delay = testHook()?.releaseDelayMs;
-  if (delay && delay > 0 && useViewerStore.getState().models.get(modelId)?.geometryRestorePending) {
-    const previous = delayedReleases.get(modelId);
-    if (previous !== undefined) clearTimeout(previous);
-    delayedReleases.set(modelId, setTimeout(() => {
-      delayedReleases.delete(modelId);
-      setPending(modelId, false);
-    }, delay));
+  if (testHook()?.holdRelease && useViewerStore.getState().models.get(modelId)?.geometryRestorePending) {
+    heldByTest.add(modelId);
     return;
   }
-  const delayed = delayedReleases.get(modelId);
-  if (delayed !== undefined) { clearTimeout(delayed); delayedReleases.delete(modelId); }
-  setPending(modelId, false);
+  release(modelId);
 }
 
 // Every load end releases its model's hold (settleOwnedLoadUi -> markModelLoadEnded: completed, failed or
@@ -100,7 +110,7 @@ export function publishMetadataAtMark(
   isStale?: () => boolean,
 ): true {
   beginGeometryRestore(modelId);
-  trace.span('cache.publishStore', () => useViewerStore.getState().setIfcDataStore(dataStore));
+  trace.span('cache.publishStore', () => useViewerStore.getState().setIfcDataStore(modelId, dataStore));
   // A load cancelled or superseded before its scene is shown reports no interactive reopen.
   void sceneShown.then(() => { if (!isStale?.()) trace.milestone('load.metadataInteractive'); });
   return true;

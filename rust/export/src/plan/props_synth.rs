@@ -92,7 +92,9 @@ pub(crate) fn value_entity(write: &PropWrite) -> Result<&'static str, String> {
 /// [`check_caller_text`]. Every property and quantity write passes through it.
 pub(crate) fn check_value(family: Option<SchemaFamily>, write: &PropWrite) -> Result<&'static str, String> {
     let entity = value_entity(write)?;
-    crate::step_log::check_literal_measure(family, &write.measure_type, &write.literal, write.kind == PsetKind::Property)?;
+    // The literal as it will be written: an IFC4X3 count takes `3.` too, as `3` (#14817).
+    let literal = crate::step_log::canonical_literal(family, &write.measure_type, &write.literal);
+    crate::step_log::check_literal_measure(family, &write.measure_type, &literal, write.kind == PsetKind::Property)?;
     if write.kind == PsetKind::Quantity && write.literal.trim_start().starts_with('-') {
         return Err("a quantity cannot be negative".to_string());
     }

@@ -110,9 +110,9 @@ export function SemanticPanel({ validationExecutor }: { validationExecutor?: Val
     setActive(resource.id);
     selectResources(resolution(resource).status === 'resolved' ? [resource] : selectionTargets(resources, resource), pilot.revisions, scope || undefined);
   }
-  return <section className="h-full overflow-auto p-3 space-y-3" aria-label={t('semantic.title')}>
-    <div className="flex items-start gap-2">
-      <p className="flex-1 text-sm text-muted-foreground">{t('semantic.description')}</p>
+  return <section className="h-full overflow-auto p-3 @max-3xs/panel:px-1.5 space-y-3 wrap-anywhere" aria-label={t('semantic.title')}>
+    <div className="flex flex-wrap items-start gap-2">
+      <p className="min-w-0 grow basis-24 break-words text-sm text-muted-foreground">{t('semantic.description')}</p>
       <AssistantAction />
     </div>
     <div className="flex flex-wrap gap-2">

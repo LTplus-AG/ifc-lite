@@ -38,6 +38,13 @@ package's existing format adapter. Display buffers preserve the current Float32
 staging and Y-up frame while the internal import owner retains original source
 coefficients and traversal identities.
 
+## Read a file for an export
+
+`readExportScene(layers)` gives an exporter what a composed file holds: spatial
+nodes, elements, product types, checked geometry and stated IFC attributes, with a
+list of what it left out. `exportParametricIfcx` in `@ifc-lite/create` writes
+the result as IFC4 or IFC4.3.
+
 ## Auto-detect format
 
 ```typescript
@@ -122,4 +129,4 @@ The shared wire exports are consumed by `@ifc-lite/export`; see
 [texture portability](../../docs/guide/exporting.md#ifcx-texture-portability)
 for interoperability, allocation limits, and the native structural-only boundary.
 
-IFCX files may carry `ifclite::georeference::v1` on one model node. The parse result's optional `georeferencing` field preserves canonical `IfcProjectedCRS` (`Name`, metre `MapUnit`) and `IfcMapConversion` (`Eastings`, `Northings`, `OrthogonalHeight`, `XAxisAbscissa`, `XAxisOrdinate`, `Scale`) attributes. The viewer maps this into its existing federation alignment and map placement path. Invalid or conflicting placement records fail parsing. If an overlay fails composition or extraction, `addIfcxOverlay` removes the rejected layer so the previous stage remains usable.
+IFCX files may carry `ifclite::georeference::v1` on one model node, and `georeferencePaths` names the nodes that do. A writer can ask `checkIfcxGeoreference` whether the parser accepts a value, and declare the attribute with `IFCX_GEOREFERENCE_SCHEMAS`. The parse result's optional `georeferencing` field preserves canonical `IfcProjectedCRS` (`Name`, metre `MapUnit`) and `IfcMapConversion` (`Eastings`, `Northings`, `OrthogonalHeight`, `XAxisAbscissa`, `XAxisOrdinate`, `Scale`) attributes. The viewer maps this into its existing federation alignment and map placement path. Invalid or conflicting placement records fail parsing. If an overlay fails composition or extraction, `addIfcxOverlay` removes the rejected layer so the previous stage remains usable.

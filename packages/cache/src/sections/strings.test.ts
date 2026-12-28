@@ -13,6 +13,10 @@
 
 import { describe, it, expect } from 'vitest';
 import { StringTable } from '@ifc-lite/data';
+import { IfcParser } from '@ifc-lite/parser';
+import { toCacheDataStore } from '../adapt.js';
+import { BinaryCacheReader } from '../reader.js';
+import { BinaryCacheWriter } from '../writer.js';
 import { BufferWriter, BufferReader } from '../utils/buffer-utils.js';
 import { writeStrings, readStrings } from './strings.js';
 
@@ -23,6 +27,35 @@ function roundTrip(table: StringTable): StringTable {
 }
 
 describe('StringTable section round-trip', () => {
+    it('keeps leading U+FEFF data in each slot independently of STEP parsing (#14993)', () => {
+        const slots = ['', 'A', '\uFEFFA', '\uFEFF', 'Plain'];
+        expect(roundTrip(StringTable.fromArray(slots)).getAll()).toEqual(slots);
+    });
+
+    it('reopens wall Descriptions with leading or standalone U+FEFF intact (#14993)', async () => {
+        const source = new TextEncoder().encode(String.raw`ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('walls.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#10=IFCPROJECT('0000000000000000000010',$,'Project',$,$,$,$,$,$);
+#20=IFCWALL('0000000000000000000020',$,'First','\X2\FEFF0041\X0\',$,$,$,$,$);
+#21=IFCWALL('0000000000000000000021',$,'Second','\X2\FEFF\X0\',$,$,$,$,$);
+#22=IFCWALL('0000000000000000000022',$,'Third','A',$,$,$,$,$);
+ENDSEC;
+END-ISO-10303-21;`).buffer;
+        const store = await new IfcParser().parseColumnar(source, { disableWorkerScan: true });
+        const ids = [20, 21, 22];
+        const expected = ['\uFEFFA', '\uFEFF', 'A'];
+        // Establish that parsing supplied all three values before testing cache decoding.
+        expect(ids.map(id => store.entities.getDescription(id))).toEqual(expected);
+        const bytes = await new BinaryCacheWriter().write(toCacheDataStore(store), undefined, source);
+        const { dataStore } = await new BinaryCacheReader().read(bytes);
+        expect(ids.map(id => dataStore.entities.getDescription(id))).toEqual(expected);
+    });
+
     it('preserves positions for a table containing a duplicate string', () => {
         // Index 1 and 3 are both 'foo'. A dedup-on-read would collapse index 3
         // and shift 'baz' from 4 -> 3, breaking every later index.

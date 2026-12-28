@@ -15,6 +15,7 @@ export const pack09En = {
   'lists.resultChrome.noPopulation': 'The list’s explicit scope contains no entities',
   'lists.resultChrome.noVisibleRows': 'Matching rows are hidden by the current filters',
   'lists.resultChrome.incompleteMaterials': 'Some material assignments could not be read. Counts and totals may be incomplete.',
+  'lists.resultChrome.unknownUnits': 'Numbers marked with ? are in a unit that is not known. They are not in the totals.',
   'lists.resultChrome.incompleteEvaluation': 'No rows are available from the incomplete or unrecorded evaluation',
   'lists.resultChrome.noReturnedRows': 'Matching rows are not available to display',
   'lists.resultChrome.rowsUnavailable': { one: '{count} matched row is not available to display', other: '{count} matched rows are not available to display' },
@@ -73,6 +74,7 @@ export const pack09En = {
   'lists.panel.editConfiguration': 'Edit configuration',
   'lists.panel.backToLists': 'Back to lists',
   'lists.panel.copyName': '{name} (Copy)',
+  'lists.panel.zoneGeometryChanged': 'Something moved while the list was running. Run the list again.',
   // ListLibrary
   'lists.library.newList': 'New list',
   'lists.library.import': 'Import',

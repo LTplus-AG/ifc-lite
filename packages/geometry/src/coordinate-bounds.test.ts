@@ -60,7 +60,7 @@ describe('CoordinateHandler bounds and shifting helpers', () => {
     ]);
   });
 
-  it('accumulates trusted incremental batches using fast bounds sampling and preserves origin', () => {
+  it('accumulates trusted incremental batches and preserves origin', () => {
     const handler = new CoordinateHandler();
 
     handler.processTrustedMeshesIncremental([]);

@@ -30,12 +30,10 @@ fn projected_span(
 }
 
 impl crate::program::openings::execute::Execution {
-    /// Extend opening bounds along extrusion direction to match wall extent
-    ///
-    /// Projects wall corners onto the extrusion axis and extends the opening
-    /// min/max to cover the wall's full extent along that direction.
-    /// This ensures openings penetrate multi-layer walls correctly without
-    /// causing artifacts for angled walls.
+    /// Extend an opening that floats between the wall's two faces until it
+    /// passes both. Any other opening keeps its authored bounds: one that runs
+    /// along the wall's height or length, one embedded in the wall, one that
+    /// already passes a face, and a recess that starts on a face.
     pub(in super::super) fn extend_opening_along_direction(
         &self,
         open_min: Point3<f64>,
@@ -56,38 +54,28 @@ impl crate::program::openings::execute::Execution {
         let (open_min_proj, open_max_proj) =
             projected_span(open_min, open_max, open_center, extrusion_direction);
 
-        // Some Revit and ArchiCAD openings fall just short of the wall faces.
-        // Guard against extrusions along the wall height (advanced_model
-        // #553029) or its length (rotated #612334). Either can erase the host.
-        let opening_proj_extent = (open_max_proj - open_min_proj).abs();
-        let wall_extent_x = (wall_max.x - wall_min.x).abs();
-        let wall_extent_y = (wall_max.y - wall_min.y).abs();
-        let wall_extent_z = (wall_max.z - wall_min.z).abs();
-        let wall_min_extent = wall_extent_x.min(wall_extent_y).min(wall_extent_z);
-        // Case (1): opening already spans the wall in the extrusion
-        // direction. 5% slack covers openings modelled at exactly wall
-        // thickness, which we still want on the extension path so a tiny
-        // coplanarity pad gets applied.
-        if opening_proj_extent > wall_min_extent * 1.05 {
+        // The extension closes the gap a Revit or ArchiCAD window leaves
+        // between its own caps and the wall's two faces. There is such a gap
+        // only through the wall's thickness, and only if the opening is no
+        // deeper than that. Along the height (advanced_model #553029, #555452)
+        // or the length (#612334) the rest of the wall is not a gap, and
+        // closing it erases the host. The 5% lets either side of a square
+        // column be its thickness, and keeps an opening of exactly that depth,
+        // which gets the pad below.
+        let wall_extent = wall_max - wall_min;
+        let thickness = wall_extent.amin() * 1.05;
+        let through = wall_extent[extrusion_direction.iamax()].abs();
+        if through > thickness || open_max_proj - open_min_proj > thickness {
             return (open_min, open_max);
         }
-        // Case (2): the wall extends much further along the extrusion
-        // direction than ANY dimension of the opening itself. A typical
-        // window/door extrusion makes the wall thickness comparable to the
-        // opening's other dimensions; an off-axis extrusion makes the wall
-        // length or height tower over the opening box. The opening's own
-        // longest dimension is the right reference here: if the wall along
-        // extrusion exceeds it, we'd be stretching the opening across an
-        // axis that wasn't authored to penetrate the wall.
-        let opening_max_dim = (open_max.x - open_min.x)
-            .abs()
-            .max((open_max.y - open_min.y).abs())
-            .max((open_max.z - open_min.z).abs());
+        // An opening smaller than the thickness on every side is a box
+        // embedded in the wall, not a window short of its faces.
+        let opening_max_dim = (open_max - open_min).amax();
         let wall_proj_extent = (wall_max_proj - wall_min_proj).abs();
         if wall_proj_extent > opening_max_dim {
             return (open_min, open_max);
         }
-        // Case (3): the opening was authored to extend past the wall on at
+        // The opening was authored to extend past the wall on at
         // least one side in extrusion direction. This is a partial-overlap
         // "bite" — issue #832, a 1 × 1 × 0.2 m opening offset so half the
         // 0.2 m depth pokes out the wall's +X face. The Revit "extend to
@@ -106,7 +94,7 @@ impl crate::program::openings::execute::Execution {
             return (open_min, open_max);
         }
 
-        // Case (4): RECESS / POCKET pattern (issue #853). The opening starts
+        // RECESS / POCKET pattern (issue #853). The opening starts
         // exactly at one of the wall's faces and ends in the interior — the
         // authored intent is a partial-depth bite from one side, not a
         // through-hole. Extending to reach the opposite face converts the

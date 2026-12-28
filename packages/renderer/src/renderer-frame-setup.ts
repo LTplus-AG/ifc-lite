@@ -58,7 +58,7 @@ export interface RendererFramePassesHost<
     activePickExtraPlanes: ExtraClipPlane[] | null; activePickClipBox: ClipBox | null;
     shadowPass: ShadowPass | null; shadowsWired: boolean;
     resolveSectionFrame: (options: RenderOptions, logSectionBounds: boolean) => ReturnType<typeof resolveSectionPlaneFrame>;
-    activePickClip: () => PickClipState; getModelBounds: () => ModelBoundsBox | null;
+    activePickClip: () => PickClipState; /** Box around everything loaded in the scene. */ getDrawnBounds: () => ModelBoundsBox | null;
     shadowOccluderBatches: (options: RenderOptions, device: TDevice) => BatchedMesh[];
     requestRender: () => void;
     packIndividualMeshUniforms: (input: Omit<Parameters<typeof packIndividualMeshUniforms>[0], 'device'> & { device: TDevice }) => Set<Mesh>;
@@ -195,7 +195,8 @@ export function prepareRendererFramePasses<
     const shadowsThisFrame = host.encodeSunShadowPass({
         device, encoder, pipeline: rendererPipeline, camera: host.camera,
         canvasWidth: host.canvas.width, canvasHeight: host.canvas.height, options,
-        bounds: options.sunShadows?.enabled ? host.getModelBounds() : null,
+        // Not the tracked model bounds: hosts that upload to the scene directly leave those unset or behind.
+        bounds: options.sunShadows?.enabled ? host.getDrawnBounds() : null,
         relativeToEyeFrame, sectionPlaneData, sectionExcludedIds: host.sectionExcludedIds,
         extraClipPlanes, instancePool,
         getOccluderBatches: () => host.shadowOccluderBatches(options, device),

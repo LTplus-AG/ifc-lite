@@ -18,6 +18,7 @@ import {
   VIS_FLAG_SELECTED,
 } from './unbounded/unbounded-clip.js';
 import { GPU_PAGE_BYTES, pageRoundedBytes, UnboundedGpuPagePool } from './unbounded/unbounded-gpu-pool.js';
+import { tilePoolBytes } from './unbounded/unbounded-tile-room.js';
 import type { ExternalTileEncodeInput, ExternalTileLayer } from './external-tile-layer.js';
 import type { RelativeToEyeFrame, RelativeToEyeSnapshot } from './relative-to-eye.js';
 
@@ -697,6 +698,240 @@ describe('UnboundedTileLayer & @ifc-lite/renderer/unbounded', () => {
     assert.throws(() => layer.uploadTile({ ...makeTilePayload(4), productColors: Uint32Array.from([0xff000000]) }), RangeError);
     layer.destroy();
     assert.equal(fake.listeners.get('uncapturederror')?.size, 0);
+  });
+
+  it('takes more than 512 small shapes, over many tiles and in a single one', () => {
+    const { device } = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(device);
+    const own = (id: number) => makeTilePayload(id, { emptyFlat: true, productIds: [], instExpressIds: [id], protoRepMapId: id, protoHash: [id, 1] });
+    const refused = Array.from({ length: 1000 }, (_, i) => i + 1).filter((id) => !layer.uploadTile(own(id)));
+    assert.deepEqual(refused, []);
+    assert.equal(layer.getStats().protoCount, 1000);
+    layer.destroy();
+
+    const single = new UnboundedTileLayer(device);
+    const parts = Array.from({ length: 513 }, (_, i) => own(i + 1));
+    assert.equal(single.uploadTile({
+      ...parts[0]!, instanceCount: parts.length,
+      prototypes: parts.flatMap((part) => part.prototypes), instancedGroups: parts.flatMap((part) => part.instancedGroups),
+    }), true);
+    single.destroy();
+  });
+
+  it('makes room for new shapes with the tiles the caller can spare, and only as many as needed', async () => {
+    const { device } = createFakeGpuDevice();
+    // A shape takes two pages, so four tiles fill the pool with shapes that are all in use.
+    const layer = new UnboundedTileLayer(device, { protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const own = (id: number) => makeTilePayload(id, { instExpressIds: [id], protoRepMapId: id, protoHash: [id, 1] });
+    const resident = () => [1, 2, 3, 4, 5].filter((id) => layer.hasTile(id));
+    assert.equal(layer.isFull(), false);
+    for (const id of [1, 2, 3, 4]) assert.equal(layer.uploadTile(own(id)), true);
+    assert.equal(layer.isFull(), true, 'the memory for shapes counts, too');
+    assert.equal(layer.uploadTile(own(5)), false);
+    assert.equal(layer.uploadTile(own(5), { spare: [], maxTiles: 9 }), false);
+    assert.equal(await layer.memoryFreed(), false, 'nothing to wait for');
+    assert.deepEqual(resident(), [1, 2, 3, 4], 'none is dropped by age');
+    const room = { spare: [3, 1], maxTiles: 9 };
+    assert.equal(layer.uploadTile(own(5), room), false);
+    assert.deepEqual(resident(), [1, 2, 4]);
+    assert.equal(await layer.memoryFreed(), true);
+    assert.equal(layer.uploadTile(own(5), room), true);
+    assert.deepEqual(resident(), [1, 2, 4, 5]);
+    layer.destroy();
+  });
+
+  it('counts a tile once that the caller names twice', async () => {
+    const { device } = createFakeGpuDevice();
+    const products = (id: number, count: number) => makeTilePayload(id, { productIds: Array.from({ length: count }, (_, i) => id * 1000 + i) });
+    const layer = new UnboundedTileLayer(device, { productBudgetBytes: 100 * 16 });
+    for (const id of [1, 2, 3]) assert.equal(layer.uploadTile(products(id, 25), { spare: [], maxTiles: 9 }), true);
+    // Without tile 3 there are 50 of 80. The new one needs 40.
+    assert.equal(layer.uploadTile(products(4, 40), { spare: [3, 3, 3], maxTiles: 9 }), false);
+    assert.deepEqual([1, 2, 3, 4].filter((id) => layer.hasTile(id)), [1, 2, 3], 'none leaves in vain');
+    const room = { spare: [3, 3, 2, 3, 2], maxTiles: 9 };
+    assert.equal(layer.uploadTile(products(4, 40), room), false);
+    assert.equal(await layer.memoryFreed(), true);
+    assert.equal(layer.uploadTile(products(4, 40), room), true);
+    assert.deepEqual([1, 2, 3, 4].filter((id) => layer.hasTile(id)), [1, 4]);
+    layer.destroy();
+  });
+
+  it('never expects more memory for a tile than it takes, and tells whether it fits beside others', () => {
+    const { device } = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(device, { tilePoolBytes: 100 * GPU_PAGE_BYTES });
+    const tile = makeTilePayload(1, { vertBytes: 3 * GPU_PAGE_BYTES, instExpressIds: [1, 2, 3], protoRepMapId: 1, protoHash: [1, 1] });
+    assert.equal(layer.uploadTile(tile), true);
+    assert.equal(tilePoolBytes(tile), layer.getStats().tilePoolUsedBytes);
+    const pages = (count: number) => count * GPU_PAGE_BYTES;
+    assert.deepEqual([layer.fitsBeside(pages(60), pages(19)), layer.fitsBeside(pages(60), pages(20)), layer.fitsBeside(0, pages(100)), layer.fitsBeside(0, pages(101))], [true, false, true, false]);
+    layer.destroy();
+  });
+
+  it('lets no tile leave for a new version of a resident one', () => {
+    const { device } = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(device);
+    const room = { spare: [2, 1], maxTiles: 2 };
+    for (const id of [1, 2, 1, 2]) {
+      assert.equal(layer.uploadTile(makeTilePayload(id), room), true);
+      assert.ok(layer.hasTile(1) && (id === 1 || layer.hasTile(2)));
+    }
+    assert.ok(layer.hasTile(1) && layer.hasTile(2));
+    assert.equal(layer.uploadTile(makeTilePayload(3), room), false, 'a further tile has to wait until one has left');
+    assert.equal(layer.uploadTile(makeTilePayload(3), room), true);
+    assert.deepEqual([1, 2, 3].filter((id) => layer.hasTile(id)), [1, 3]);
+    layer.destroy();
+  });
+
+  it('lets no further tile leave when the free memory for shapes is not in one piece', async () => {
+    const { device } = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(device, { protoPoolBytes: 8 * GPU_PAGE_BYTES });
+    const own = (id: number, pages = 1) => makeTilePayload(id, { instExpressIds: [id], protoRepMapId: id, protoHash: [id, 1], protoVertices: new Uint8Array(pages * GPU_PAGE_BYTES) });
+    for (const id of [1, 2, 3, 4]) assert.equal(layer.uploadTile(own(id)), true);
+    assert.equal(layer.uploadTile(makeTilePayload(5)), true);
+    // Tiles 1 and 3 free four pages, but tile 2 lies between them and the new shape needs three in a row.
+    assert.equal(layer.uploadTile(own(6, 3), { spare: [5, 1, 3], maxTiles: 9 }), false);
+    assert.deepEqual([1, 2, 3, 4, 5, 6].filter((id) => layer.hasTile(id)), [1, 2, 3, 4, 5]);
+    // With tile 2 they are in one piece. Tile 3 need not leave then.
+    const room = { spare: [5, 1, 3, 2], maxTiles: 9 };
+    assert.equal(layer.uploadTile(own(6, 3), room), false);
+    assert.equal(await layer.memoryFreed(), true);
+    assert.equal(layer.uploadTile(own(6, 3), room), true);
+    assert.deepEqual([1, 2, 3, 4, 5, 6].filter((id) => layer.hasTile(id)), [3, 4, 5, 6]);
+    layer.destroy();
+  });
+
+  it('keeps an unused shape that the new tile needs while others make room', async () => {
+    const { device } = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(device, { protoPoolBytes: 10 * GPU_PAGE_BYTES });
+    const using = (id: number, shape: number, omitPrototypes = false, pages = 1) => makeTilePayload(id, { instExpressIds: [id], protoRepMapId: shape, protoHash: [shape, 1], omitPrototypes, protoVertices: new Uint8Array(pages * GPU_PAGE_BYTES) });
+    const old = layer.registerPrototype(using(1, 1).prototypes[0]!), room = { spare: [2], maxTiles: 9 };
+    assert.ok(old !== null);
+    for (const id of [2, 3]) assert.equal(layer.uploadTile(using(id, id)), true);
+    // Six of ten pages are in use. Tile 4 brings a shape of five and relies on the oldest unused one.
+    const large = using(4, 4, false, 4), both = { ...large, instancedGroups: [...large.instancedGroups, ...using(4, 1, true).instancedGroups], instanceCount: 2 };
+    assert.equal(layer.uploadTile(both, room), false);
+    assert.equal(await layer.memoryFreed(), true);
+    assert.equal(layer.uploadTile(both, room), true);
+    assert.deepEqual([2, 3, 4].filter((id) => layer.hasTile(id)), [3, 4]);
+    layer.destroy();
+  });
+
+  describe('a tile whose own shape lies in the middle of nearly full memory (#14890)', () => {
+    /** A tile with these shapes, each given by its id and the pages it takes. */
+    const using = (id: number, shapes: ReadonlyArray<readonly [id: number, pages: number]>, hashless = false): UnboundedTilePayload => {
+      const parts = shapes.map(([shape, pages], i) => makeTilePayload(id, {
+        instExpressIds: [id * 10 + i], protoRepMapId: shape, protoHash: [shape, 1], protoVertices: new Uint8Array((pages - 1) * GPU_PAGE_BYTES),
+      }));
+      const groups = parts.flatMap((part) => part.instancedGroups);
+      return {
+        ...parts[0]!, instanceCount: parts.length, prototypes: parts.flatMap((part) => part.prototypes),
+        instancedGroups: hashless ? groups.map(({ hashLo: _lo, hashHi: _hi, ...group }) => group) : groups,
+      };
+    };
+    /** Tile 1 takes all eight pages. Shape 2 lies on the third and fourth, and tile 2 needs it and six pages in one piece. */
+    const full = () => {
+      const layer = new UnboundedTileLayer(createFakeGpuDevice().device, { protoPoolBytes: 8 * GPU_PAGE_BYTES });
+      assert.equal(layer.uploadTile(using(1, [[1, 2], [2, 2], [3, 4]])), true);
+      return layer;
+    };
+    const next = using(2, [[2, 2], [4, 6]]);
+
+    it('is shown, and its shape moves', async () => {
+      const layer = full(), room = { spare: [1], maxTiles: 9 };
+      assert.equal(layer.uploadTile(next, room), false, 'the GPU has to free the memory first');
+      assert.equal(await layer.memoryFreed(), true);
+      assert.equal(layer.uploadTile(next, room), true);
+      assert.deepEqual([layer.hasTile(1), layer.hasTile(2), layer.getStats().protoCount], [false, true, 2]);
+      layer.destroy();
+    });
+
+    it('is shown when the tile before it has already left', async () => {
+      const layer = full(), room = { spare: [], maxTiles: 9 };
+      layer.evictTile(1);
+      await layer.memoryFreed();
+      const tries: boolean[] = [];
+      do tries.push(layer.uploadTile(next, room)); while (!tries.at(-1) && await layer.memoryFreed());
+      assert.equal(tries.at(-1), true);
+      layer.destroy();
+    });
+
+    it('waits when another visible tile uses the shape, and nothing leaves for it', () => {
+      const layer = full();
+      assert.equal(layer.uploadTile(using(3, [[2, 2]])), true);
+      assert.equal(layer.uploadTile(next, { spare: [1], maxTiles: 9 }), false);
+      assert.deepEqual([layer.hasTile(1), layer.hasTile(3), layer.getStats().protoCount], [true, true, 3]);
+      layer.destroy();
+    });
+
+    it('lets the other tile leave, too, when the view needs it less', async () => {
+      const layer = full(), room = { spare: [1, 3], maxTiles: 9 };
+      assert.equal(layer.uploadTile(using(3, [[2, 2]])), true);
+      assert.equal(layer.uploadTile(next, room), false);
+      assert.equal(await layer.memoryFreed(), true);
+      assert.equal(layer.uploadTile(next, room), true);
+      assert.deepEqual([1, 2, 3].filter((id) => layer.hasTile(id)), [2]);
+      layer.destroy();
+    });
+
+    it('never drops a shape that a tile names without its hash', () => {
+      const layer = full();
+      assert.equal(layer.uploadTile(using(2, [[2, 2], [4, 6]], true), { spare: [1], maxTiles: 9 }), false);
+      assert.deepEqual([layer.hasTile(1), layer.getStats().protoCount], [true, 3]);
+      layer.destroy();
+    });
+  });
+
+  it('lets a tile leave when a new version has no room next to the old one', async () => {
+    const { device } = createFakeGpuDevice();
+    const products = (id: number, count: number) => makeTilePayload(id, { productIds: Array.from({ length: count }, (_, i) => id * 1000 + i) });
+    const layer = new UnboundedTileLayer(device, { productBudgetBytes: 100 * 16 });
+    const room = { spare: [2], maxTiles: 9 };
+    assert.equal(layer.uploadTile(products(1, 40), room), true);
+    assert.equal(layer.uploadTile(products(2, 30), room), true);
+    // 30 and 40 of 100 could stay, but until the new version is in place the old one takes 40 more.
+    assert.equal(layer.uploadTile(products(1, 40), room), false);
+    assert.deepEqual([layer.hasTile(1), layer.hasTile(2)], [true, false]);
+    assert.equal(await layer.memoryFreed(), true);
+    assert.equal(layer.uploadTile(products(1, 40), room), true);
+    layer.destroy();
+  });
+
+  it('takes a smaller version of a tile next to its old one, and judges only what stays', async () => {
+    const { device } = createFakeGpuDevice();
+    const products = (id: number, count: number) => makeTilePayload(id, { productIds: Array.from({ length: count }, (_, i) => id * 1000 + i) });
+    const layer = new UnboundedTileLayer(device, { productBudgetBytes: 100 * 16 });
+    const room = { spare: [], maxTiles: 9 };
+    assert.equal(layer.uploadTile(products(1, 50), room), true);
+    assert.equal(layer.uploadTile(products(1, 30), room), true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(layer.uploadTile(products(2, 49), room), true, '30 and 49 of 100 stay');
+    assert.equal(layer.uploadTile(products(2, 25), room), false, 'both versions together do not fit');
+    assert.ok(layer.hasTile(1) && layer.hasTile(2));
+    layer.destroy();
+  });
+
+  it('goes on taking tiles when the tile pool is full, and the oldest leave', async () => {
+    const { device } = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(device, { tilePoolBytes: 20 * GPU_PAGE_BYTES });
+    for (let id = 1; id <= 60; id++) {
+      const tile = makeTilePayload(id, { vertBytes: (1 + id % 3) * GPU_PAGE_BYTES });
+      const taken = layer.uploadTile(tile);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.ok(taken || layer.uploadTile(tile), `tile ${id} finds no room`);
+      const resident = Array.from({ length: id }, (_, i) => i + 1).filter((other) => layer.hasTile(other));
+      assert.deepEqual(resident, Array.from({ length: resident.length }, (_, i) => id - resident.length + 1 + i));
+      assert.ok(id < 3 || resident.length >= 3, `only ${resident.length} tiles left at ${id}`);
+    }
+    layer.destroy();
+  });
+
+  it('fits the many small instance groups of a tile into the space of their data', () => {
+    const { device } = createFakeGpuDevice();
+    const layer = new UnboundedTileLayer(device);
+    const one = makeTilePayload(1, { emptyFlat: true, productIds: [], instExpressIds: [1] });
+    assert.equal(layer.uploadTile({ ...one, instanceCount: 4000, instancedGroups: Array.from({ length: 4000 }, () => one.instancedGroups[0]!) }), true);
+    assert.ok(layer.getStats().tilePoolUsedBytes <= 8 * 1024 * 1024);
+    layer.destroy();
   });
 
   it('prunes all aliased repMapIds on prototype reclamation, rejects failed registration, retains replaced tiles, and bounds product buffers', async () => {

@@ -99,7 +99,7 @@ export function readAccessorData(
   // Bounds-check the full byte range this accessor claims against the actual
   // BIN chunk BEFORE slicing/constructing anything. `accessor.count` /
   // `byteOffset` come straight from the (untrusted) GLB JSON chunk; without
-  // this, `bin.slice()` below silently CLAMPS on a truncated/malformed BIN
+  // this, `bin.subarray()` below silently CLAMPS on a truncated/malformed BIN
   // (fewer bytes than asked), and the typed-array constructor that follows
   // still requests the ORIGINALLY declared element count against that
   // shorter buffer — a raw `RangeError: Invalid typed array length` (or
@@ -117,10 +117,10 @@ export function readAccessorData(
     );
   }
 
-  // If data is tightly packed, we can use a view directly
+  // Give each packed accessor aligned storage of its own. In particular,
+  // Buffer.slice() would alias the source when mirrored nodes flip indices.
   if (byteStride === elementSize) {
-    const byteLength = accessor.count * elementSize;
-    const slice = bin.slice(bufferOffset, bufferOffset + byteLength);
+    const slice = new Uint8Array(bin.subarray(bufferOffset, bufferOffset + neededBytes));
 
     switch (accessor.componentType) {
       case COMPONENT_FLOAT:

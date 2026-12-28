@@ -16,7 +16,7 @@ import { getViewerStoreApi } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { fixtureModel } from '@/test/store-fixture.js';
 import { installModelLoadCanceller, watchLoadSupersession } from '../modelLoadCanceller.js';
-import { revalidateServedCache } from './cacheRevalidation.js';
+import { isUnconfirmedCacheContent, revalidateServedCache } from './cacheRevalidation.js';
 
 const releases: Array<() => void> = [];
 afterEach(() => {
@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 function staleHit() {
-  let resolveIdentity!: (hash: string) => void;
+  let resolveIdentity!: (hash: string | undefined) => void;
   const identity = new Promise<string | undefined>((resolve) => { resolveIdentity = resolve; });
   const hit = {
     file: new File(['ISO-10303-21;'], 'tower.ifc'),
@@ -38,7 +38,7 @@ function staleHit() {
     expectedHash: 'hash-at-write',
     supersession: watchLoadSupersession('any'),
   };
-  return { hit, sourceChanged: () => resolveIdentity('hash-now') };
+  return { hit, sourceChanged: () => resolveIdentity('hash-now'), hashed: resolveIdentity };
 }
 
 it('reloads a hit whose source changed when nothing else started', async () => {
@@ -79,3 +79,28 @@ it('stands down silently when the newer load already replaced the stale model (L
   assert.deepEqual(reloads, []);
   assert.deepEqual(notices, [], 'nothing stale is on screen to explain');
 });
+
+it('does not know the contents to be the ones of the file when none was stored with the entry (#14860)', async () => {
+  const model = fixtureModel('tower');
+  getViewerStoreApi().getState().addModel(model);
+  const { hit, hashed } = staleHit();
+  const reloads: string[] = [];
+  const done = revalidateServedCache({ ...hit, expectedHash: undefined }, { reload: async (file) => { reloads.push(file.name); } });
+  hashed('hash-now');
+  await done;
+  assert.equal(isUnconfirmedCacheContent(model.ifcDataStore), true);
+  assert.deepEqual(reloads, [], 'nothing says that the file changed');
+});
+
+for (const [what, hash, unconfirmed] of [['the file is the same', 'hash-at-write', false], ['the file changed', 'hash-now', true], ['the file could not be hashed', undefined, true]] as const) {
+  it(`${unconfirmed ? 'does not know' : 'knows'} the contents to be the ones of the file when ${what} (#14860)`, async () => {
+    const model = fixtureModel('tower');
+    getViewerStoreApi().getState().addModel(model);
+    const { hit, hashed } = staleHit();
+    const done = revalidateServedCache(hit, { reload: async () => {} });
+    assert.equal(isUnconfirmedCacheContent(model.ifcDataStore), true, 'until the file is hashed');
+    hashed(hash);
+    await done;
+    assert.equal(isUnconfirmedCacheContent(model.ifcDataStore), unconfirmed);
+  });
+}

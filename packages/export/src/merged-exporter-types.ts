@@ -9,6 +9,7 @@
 import type { IfcDataStore, IfcSourceBytes, ProjectUnits } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
+import type { ExportWarningDetail } from './export-warning-details.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import type { InheritedUnits } from './merged-inherited-units.js';
 import type { DeclaredUnits } from './merged-declared-units.js';
@@ -18,7 +19,7 @@ import type { MintedRecords, GeorefNormalizePlan } from './merged-georef-normali
 import type { WrittenApplications } from './merged-application.js';
 import type { ModelOrigin } from './merged-content-guids.js';
 import type { InverseClaims } from './merged-inverse-claims.js';
-import type { ModelStoreys } from './merged-storey-match.js';
+import type { ModelStoreys, MovedStorey } from './merged-storey-match.js';
 
 /** Lookup tables for matching spatial entities from the first model. */
 export interface SpatialLookup {
@@ -49,7 +50,7 @@ export interface MergeSetup {
   applications: WrittenApplications;
   keptContexts: number[];
   /** The later storeys that joined one at another height, for the warning. */
-  movedStoreys: string[];
+  movedStoreys: MovedStorey[];
   minted: MintedRecords;
   firstProjectIds: number[];
   spatialLookup: SpatialLookup;
@@ -111,6 +112,7 @@ export interface ModelVisibility {
   included: Set<number>;
   hiddenProductIds: ReadonlySet<number>;
   selectedIds: ReadonlySet<number> | null;
+  excludedHostedFeatureIds?: ReadonlySet<number>;
 }
 
 /**
@@ -119,7 +121,6 @@ export interface ModelVisibility {
  */
 export interface MergeStoreAccess {
   findEntitiesByType: (dataStore: IfcDataStore, typeUpper: string) => number[];
-  findInfrastructureEntities: (dataStore: IfcDataStore) => Map<string, number[]>;
   extractStepAttribute: (expressId: number, dataStore: IfcDataStore, attrIndex: number) => string | null;
   computeIncludedEntityIds: (
     model: MergeModelInput,
@@ -185,7 +186,10 @@ export interface MergeExportResult {
     federatedModelCount: number;
     normalizedModelCount: number;
     droppedContainerCount: number;
+    /** Also the only place a merge lists the whole numbers it wrote rounded (#14819): it has no `changedValues`, as an id alone does not say which model it is from. */
     warnings: string[];
+    /** As in `StepExportResult`: which warning a line is and the values in it (#14777). */
+    warningDetails?: ExportWarningDetail[];
   };
 }
 

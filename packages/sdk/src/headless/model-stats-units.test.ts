@@ -103,6 +103,14 @@ describe('computeModelStats converts area and volume to SI (#12374)', () => {
     expect((await stats(IMPERIAL_UNITS)).validation.unresolvedQuantityUnits).toBe(0);
   });
 
+  it('leaves a quantity in a project unit that cannot be read out of the totals and counts it (#14926)', async () => {
+    const { quantities, validation } = await stats(SI_UNITS, true, (ifc) => ifc.replace('#12=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);', "#12=IFCCONTEXTDEPENDENTUNIT($,.AREAUNIT.,'patch');"));
+    expect(quantities.totalWallArea).toBe(0); // not 100 m2
+    expect(quantities.totalFloorArea).toBe(2); // its own Unit can be read
+    expect(quantities.totalVolume).toBe(13);
+    expect(validation.unresolvedQuantityUnits).toBe(2); // the wall and the window area
+  });
+
   it('derives area from the length unit when the project declares no area unit', async () => {
     const { quantities } = await stats(MILLI_UNITS, true, (ifc) => ifc.replace("'GrossSideArea',$,$,100.", "'GrossSideArea',$,$,1000000."));
     expect(quantities.totalWallArea).toBe(1); // 1e6 mm2 = 1 m2: a zero or wrong-exponent conversion fails

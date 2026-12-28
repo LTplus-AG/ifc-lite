@@ -79,25 +79,19 @@ function siUnitName(name: string): SiName | undefined {
   }
 }
 
-function prefixSymbol(prefix: string): string {
-  return SI_PREFIX_SYMBOLS[prefix.replace(/\./g, '').trim().toUpperCase()] ?? '';
-}
-
-function prefixMultiplier(prefix: string): number {
-  return SI_PREFIX_MULTIPLIERS[prefix.replace(/\./g, '').trim().toUpperCase()] ?? 1.0;
-}
-
-/** Symbol + SI scale for a prefixed `IfcSIUnit`. */
-export function siUnitSymbolAndScale(name: string, prefix: string | null): { symbol: string; scale: number } | undefined {
+/**
+ * Symbol + SI scale for the `Name` and `Prefix` of an `IfcSIUnit`. `undefined` for a name or a prefix that IFC does not
+ * define (`.BANANA.`): read as the base unit, 2700 of it would pass for 2700 m. A file states no prefix as `$`.
+ */
+export function siUnitSymbolAndScale(name: string, prefix: unknown): { symbol: string; scale: number } | undefined {
   const base = siUnitName(name);
   if (!base) return undefined;
-  const cleanPrefix = prefix ? prefix.replace(/\./g, '').trim() : '';
-  const pSym = cleanPrefix ? prefixSymbol(cleanPrefix) : '';
-  const pMult = cleanPrefix ? prefixMultiplier(cleanPrefix) : 1.0;
-  return {
-    symbol: `${pSym}${base.symbol}`,
-    scale: base.baseScale * Math.pow(pMult, base.prefixPower),
-  };
+  if (prefix === null || prefix === undefined || prefix === '$' || prefix === '*') return { symbol: base.symbol, scale: base.baseScale };
+  if (typeof prefix !== 'string') return undefined;
+  const key = prefix.replace(/\./g, '').trim().toUpperCase();
+  const multiplier = SI_PREFIX_MULTIPLIERS[key];
+  if (multiplier === undefined) return undefined;
+  return { symbol: `${SI_PREFIX_SYMBOLS[key]}${base.symbol}`, scale: base.baseScale * Math.pow(multiplier, base.prefixPower) };
 }
 
 /** Friendly symbol for a common `IfcConversionBasedUnit` name. */
@@ -138,6 +132,22 @@ const SUPERSCRIPT_DIGITS: Record<string, string> = {
 function superscript(mag: number): string {
   if (mag === 1) return '';
   return String(mag).split('').map(c => SUPERSCRIPT_DIGITS[c] ?? c).join('');
+}
+
+/**
+ * Derive an omitted area (`power = 2`) or volume (`power = 3`) unit from the
+ * project's length unit (#14995). Mirrors `derived_length_power_unit` in
+ * `rust/core/src/project_units/symbols.rs`.
+ */
+export function derivedLengthPowerUnit(
+  length: { symbol: string; siScale: number },
+  power: 2 | 3,
+  defaultSymbol: string,
+): { symbol: string; siScale: number } | null {
+  if (length.siScale === 1 && length.symbol === 'm') return { symbol: defaultSymbol, siScale: 1.0 };
+  const siScale = length.siScale ** power;
+  if (!Number.isFinite(siScale) || siScale <= 0) return null;
+  return { symbol: length.symbol ? `${length.symbol}${superscript(power)}` : '', siScale };
 }
 
 /** Compose a derived-unit symbol from `(symbol, exponent)` pairs. */
@@ -281,4 +291,9 @@ export function measureUnit(measureType: string): MeasureUnit | undefined {
   const up = measureType.trim().toUpperCase();
   const key = up.startsWith('IFC') ? up.slice(3) : up;
   return MEASURE_TABLE[key];
+}
+
+/** Every unit-type token a measure can have. */
+export function measureUnitTypes(): string[] {
+  return [...new Set(Object.values(MEASURE_TABLE).flatMap((unit) => unit.kind === 'typed' ? [unit.unitType] : []))];
 }

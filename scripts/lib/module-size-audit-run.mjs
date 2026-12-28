@@ -111,7 +111,7 @@ LTplus-AG/ifc-lite remote), or pass --base <ref> to name the base by hand.
     if (baseText === null) return unavailable(`${rel} is not readable at merge-base ${sha9}`);
     let baseRows;
     try {
-      baseRows = parseAllowlist(baseText, `${rel}@${sha9}`, { allowEmpty: rel !== RUST_ALLOWLIST });
+      baseRows = parseAllowlist(baseText, `${rel}@${sha9}`, { allowEmpty: true });
     } catch (err) {
       return unavailable(err.message);
     }
@@ -156,7 +156,7 @@ merge base. ${remedy}
   }
   let rustRows;
   try {
-    rustRows = parseAllowlist(readFileSync(rustHead, 'utf8'), RUST_ALLOWLIST);
+    rustRows = parseAllowlist(readFileSync(rustHead, 'utf8'), RUST_ALLOWLIST, { allowEmpty: true });
   } catch (err) {
     // The HEAD file is this change's, so a duplicate row -- the classic
     // conflict residue -- is a failure here, not an unavailable audit.

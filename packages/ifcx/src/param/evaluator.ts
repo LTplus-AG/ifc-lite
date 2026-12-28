@@ -25,14 +25,30 @@ export interface EvaluatedScene {
   meshes: Map<ComposedNode, EvaluationMesh>;
 }
 
+/** What a file embeds for its parametric objects, each as the string the file stores. A reader finds a text by the
+ * digest of its bytes, and trusts the documents and the meshes of a file the user opened. */
+export interface EvaluationFile {
+  /** Canonical definitions and data packages. */
+  documents: readonly string[];
+  /** Supplied meshes. */
+  meshes: readonly string[];
+}
+
 export interface EvaluationRequest {
+  /** The file the occurrence is in, the same object for every request of one parse. */
+  file: EvaluationFile;
+  /**
+   * The occurrence and every node its `inherits` edges reach, as JSON by path, each `{attributes, inherits}` with what
+   * the node states itself. Geometry and derived records are left out.
+   */
+  nodesJson: string;
   /** Canonical definition bytes, resolved and verified against the occurrence's pin. */
   definitionJson: string;
   definitionDigest: string;
-  /** Stored input values keyed by input id. The worker applies definition defaults. */
+  /** Stored input values keyed by input id, for an evaluator that does not read `nodesJson`. */
   valuesJson: string;
   profile: readonly string[];
-  /** Local presentation context for the adapter. The worker only needs the fields above. */
+  /** Local presentation context for the adapter. */
   occurrence: {
     expressId: number;
     node: Readonly<ComposedNode>;
@@ -52,13 +68,17 @@ export type EvaluationResult =
   | { status: 'failed' | 'pending'; message: string; code?: string };
 
 export interface Evaluator {
+  /** The occurrences of one file come one after the other, in the order of their paths by UTF-16 code units. */
   evaluate(request: EvaluationRequest): Promise<EvaluationResult>;
+  /** Called once no more requests of `file` follow. */
+  release?(file: EvaluationFile): void;
 }
 
 export interface ParamDiagnostic {
   path: string;
   /**
-   * The instance status this reader computed, at most one per occurrence. An occurrence the
+   * The instance status this reader computed. An occurrence has at most one, and besides it at most one
+   * with code `portShape` or `portDigest`, which concerns its stored ports only. An occurrence the
    * evaluator refreshed is current and has none. `unverified` was not evaluated here: its
    * stamps and digests match, or, when `code` is set, a check could not finish. With code
    * `outputDigest` it was evaluated, and the result differs from the stored geometry. `unresolved`
@@ -67,4 +87,6 @@ export interface ParamDiagnostic {
   status: 'stale' | 'unresolved' | 'invalid' | 'failed' | 'pending' | 'unverified';
   message: string;
   code?: string;
+  /** JSON Pointer of the member at fault within the derived record. */
+  pointer?: string;
 }

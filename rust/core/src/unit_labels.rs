@@ -56,6 +56,14 @@ pub fn si_prefix(prefix: &str) -> Option<&'static SiPrefix> {
     SI_PREFIXES.iter().find(|row| row.name == prefix)
 }
 
+/// [`si_prefix`] in any case, for a token read from a file: the decoder keeps an
+/// enumeration's source casing, and `.milli.` is the same unit as `.MILLI.`.
+pub(crate) fn si_prefix_ignore_ascii_case(prefix: &str) -> Option<&'static SiPrefix> {
+    SI_PREFIXES
+        .iter()
+        .find(|row| row.name.eq_ignore_ascii_case(prefix))
+}
+
 /// SI Prefix multiplier for a member of the `IfcSIPrefix` EXPRESS
 /// enumeration, or `None` when the string is not one of its sixteen members.
 ///

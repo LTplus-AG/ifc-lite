@@ -940,7 +940,7 @@ In the viewer's Flow panel:
   port as a **Graph output** in the inspector.
 - **Publish** sends the last run's writes as a layer, with the graph recorded as
   provenance. It is refused when the run failed, wrote nothing, is awaiting review,
-  or when other edits are pending outside the run.
+  when other models are open or still loading, or when other edits are pending outside the run.
 - Graphs contributed by extensions are read-only. Use **Duplicate to my graphs**
   to edit a copy.
 

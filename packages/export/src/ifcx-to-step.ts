@@ -11,7 +11,7 @@
  */
 
 import { escapeStepString, validateStepTargetSchema, type StepTargetIdentifier } from '@ifc-lite/data';
-import { composeIfcx, IFCLITE_ATTR, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
+import { composeIfcx, IFCLITE_ATTR, parseIfcxJson, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import { getIfcRootTypes } from './subset-roots.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
@@ -73,9 +73,9 @@ function parseIfcxInput(input: Uint8Array | string | IfcxFile): IfcxFile {
   let file: IfcxFile;
   if (typeof input === 'string') {
     const clean = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
-    file = JSON.parse(clean) as IfcxFile;
+    file = parseIfcxJson(clean) as IfcxFile;
   } else if (input instanceof Uint8Array) {
-    file = JSON.parse(decodeStrictUtf8(input)) as IfcxFile;
+    file = parseIfcxJson(decodeStrictUtf8(input)) as IfcxFile;
   } else {
     file = input;
   }

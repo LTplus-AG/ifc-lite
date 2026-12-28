@@ -45,7 +45,6 @@ import { resolveEntityRef } from '@/store/resolveEntityRef';
 import {
   buildElementWriteBack,
   summarize,
-  validEntry,
   zoneQuantitySetPrefix,
   ZONE_PROPERTY_NAMES,
   ZONE_QUANTITY_SET_NAME_PREFIX,
@@ -55,11 +54,18 @@ import {
   type WriteBackSummary,
   type ZoneSet,
 } from '@/lib/zones';
-import { computeZoneApportionmentNow, gatherProvedVolumes } from './useZoneApportionment.js';
+import {
+  assertZoneInputsCurrent,
+  captureZoneWaitPin,
+  finalizeZoneExecution,
+  waitZoneReads,
+} from '@/lib/zones/zone-stored-meshes';
+import { gatherProvedVolumes } from './useZoneApportionment.js';
+import { ensureZoneAssignmentsCurrent } from './useZoneAssignmentSync.js';
 // The numbers themselves come from ONE place, shared with the table export:
 // two producers of a per-zone volume is exactly the disagreement #2508's
 // verification bar exists to prevent.
-import { contextFor, quantitySetsFor, quantitySetsWithStatusFor, zoneFactsFor, type ModelContext } from './zoneFacts.js';
+import { contextFor, ensureZoneApportionment, ensureZoneApportionmentAsync, quantitySetsFor, quantitySetsWithStatusFor, zoneFactsFor, type ModelContext } from './zoneFacts.js';
 
 /** This command skips unavailable IFC models and reports only files it wrote. */
 function writableContextFor(modelId: string, cache: Map<string, ModelContext | null>): ModelContext | null {
@@ -178,7 +184,7 @@ export function applyZoneWriteBack(zoneSet: ZoneSet, basis: VolumeBasis): ZoneWr
 
   const t0 = performance.now();
   const zoneNameById = new Map(zoneSet.zones.map((z) => [z.id, z.name]));
-  const apportioned = validEntry(state.zoneApportionment, zoneSet) ?? computeZoneApportionmentNow(zoneSet);
+  const apportioned = ensureZoneApportionment(zoneSet);
   const proved = gatherProvedVolumes();
 
   const contexts = new Map<string, ModelContext | null>();
@@ -361,8 +367,20 @@ export function removeZoneWriteBack(zoneSet: ZoneSet, plan = planZoneRemoval(zon
   return { removed: targets.length, modelIds, blocked: null };
 }
 
+/** Wait for any in-flight stored-scene read, ensure apportionment is fresh, verify inputs did not change, and write back. */
+export async function applyZoneWriteBackAsync(zoneSet: ZoneSet, basis: VolumeBasis): Promise<ZoneWriteBackResult> {
+  const pin = captureZoneWaitPin(zoneSet);
+  const waited = await waitZoneReads(pin);
+  const settled = finalizeZoneExecution(pin, ensureZoneAssignmentsCurrent, waited, { requireLiveSet: true, checkDisplaced: true, requireScene: true });
+  const checkedSet = settled.zoneSet!;
+  await ensureZoneApportionmentAsync(checkedSet);
+  const liveSet = assertZoneInputsCurrent(checkedSet, settled.snapshot!, true);
+  return applyZoneWriteBack(liveSet, basis);
+}
+
 export function useZoneWriteBack() {
   const write = useCallback((zoneSet: ZoneSet, basis: VolumeBasis) => applyZoneWriteBack(zoneSet, basis), []);
+  const writeAsync = useCallback((zoneSet: ZoneSet, basis: VolumeBasis) => applyZoneWriteBackAsync(zoneSet, basis), []);
   const remove = useCallback((zoneSet: ZoneSet) => removeZoneWriteBack(zoneSet), []);
-  return { write, remove };
+  return { write, writeAsync, remove };
 }

@@ -18,6 +18,10 @@ export interface ForgottenEntityOverlayV1 {
   createdSets: { property: PropertySet[]; quantity: QuantitySet[] };
   detachedSets?: DetachedSet[];
   deletedSets: { property: string[]; quantity: string[] };
+  /** Creation body stashed at deletion for copy-on-write isolation (#15403).
+   * Older V1 snapshot DTOs omit this field and still load cleanly, though they
+   * cannot recover an absent creation body from `CREATE_ENTITY` alone. */
+  createdEntity?: NewEntity;
   journal: Mutation[];
 }
 
@@ -38,6 +42,10 @@ export interface OverlaySnapshotV1 {
   /** First unallocated EXPRESS ID (the public allocator cursor). */
   nextExpressId: number;
   state: {
+    /** Attribute rows are the live overlay, including independent edits that can overlap after a retype. */
+    attributeRows?: 'effective';
+    /** Older V1 writers could lose a renamed member's row or its copied SI metadata. */
+    propertyRows?: 'aligned';
     properties: PropertySnapshotRow[];
     quantities: QuantitySnapshotRow[];
     attributes: Array<[number, string, AttributeMutation]>;
@@ -47,6 +55,10 @@ export interface OverlaySnapshotV1 {
     detachedSets?: Array<[number, DetachedSet]>;
     deletedSets: { property: Array<[number, string]>; quantity: Array<[number, string]> };
     createdEntities: NewEntity[];
+    /** Places in creation order (EXPRESS id, position) of created or forgotten
+     * entities, where they differ from the id. Merged records get negative ones.
+     * An older version ignores the list, and drops it when it saves the state. */
+    creationPositions?: Array<[number, number]>;
     tombstones: number[];
     aliases: Array<[number, number]>;
     forgotten: Array<{ expressId: number; rows: ForgottenEntityOverlayV1 | null }>;

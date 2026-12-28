@@ -27,8 +27,9 @@ export const coordinationLayerWorkflowOperations = [
   coordination<{ mode: 'viewer' | 'session'; intent: string; author: string; expected_mutation_version: number; expected_layer_ids: string[] }>('layers.publishLocalDraft', 'Publish the existing viewer or collaboration draft into the native local layer store, then recompose through the canonical native overlay loader. Partial unresolved edits are reported and retained. This does not publish to a remote registry.', ['configuration', 'view'], {
     type: 'object', properties: { mode: { type: 'string', enum: ['viewer', 'session'] }, intent: short, author: short, expected_mutation_version: { type: 'integer', minimum: 0 }, expected_layer_ids: { type: 'array', items: short, minItems: 1, maxItems: 10000 } }, required: ['mode', 'intent', 'author', 'expected_mutation_version', 'expected_layer_ids'], additionalProperties: false,
   }, async (i, c) => {
-    const { publishLocalLayerDraft } = await import('@/lib/layers/draft-workflow'); const host = coordinationComposition();
-    return c.commitAsync(() => { checkComposition(i.expected_mutation_version, i.expected_layer_ids); return publishLocalLayerDraft(i.mode, i.intent, i.author, host); });
+    const [{ publishLocalLayerDraft, PublishUnavailable }, { LayerNotLoaded }] = await Promise.all([import('@/lib/layers/draft-workflow'), import('@/lib/layers/layer-not-loaded')]); const host = coordinationComposition();
+    return c.commitAsync(() => { checkComposition(i.expected_mutation_version, i.expected_layer_ids); return publishLocalLayerDraft(i.mode, i.intent, i.author, host); })
+      .catch((error: unknown) => { throw error instanceof PublishUnavailable || error instanceof LayerNotLoaded ? unavailable(error.message) : error; });
   }),
   coordination<{ candidate_id: string; ref_name: string; expected_ref_json: string }>('layers.previewLocalMerge', 'Preview the native three-way local-ref merge with an exact ref guard. The candidate remains immutable and no registry request occurs.', ['read'], refSchema, async (i, c) => {
     const [{ previewMergeInto, requiredCheckStatus }, store] = await Promise.all([import('@/lib/layers/merge'), getBrowserLayerStore()]);
@@ -60,10 +61,10 @@ export const coordinationLayerWorkflowOperations = [
   coordination<{ ref_name: string; expected_ref_json: string }>('layers.loadLocalRef', 'Load one exact native local ref through the canonical federated IFCX loader, retaining native composition diagnostics.', ['configuration', 'view'], {
     type: 'object', properties: { ref_name: short, expected_ref_json: { type: 'string', maxLength: 1000000 } }, required: ['ref_name', 'expected_ref_json'], additionalProperties: false,
   }, async (i, c) => {
-    const [{ refStackFiles }, store, { collectChangedModels, totalChangeCount }] = await Promise.all([import('@/lib/layers/merge'), getBrowserLayerStore(), import('@/lib/export/model-changes')]); const host = coordinationComposition();
+    const [{ refStackFiles }, store, { unexportedEdits }] = await Promise.all([import('@/lib/layers/merge'), getBrowserLayerStore(), import('@/lib/export/unexported-edits')]); const host = coordinationComposition();
     const checkAdmission = () => {
       if (JSON.stringify(store.getRef(i.ref_name) ?? null) !== i.expected_ref_json) throw stale('Native local ref changed.');
-      if (totalChangeCount(collectChangedModels(useViewerStore.getState())) > 0) throw unavailable('Loading a ref replaces the federation; export or discard the unexported edits first.');
+      if (unexportedEdits().count > 0) throw unavailable('Loading a ref replaces the federation; export or discard the unexported edits first.');
     };
     // The loader awaits file reads before its reset, so the check runs again right before the reset.
     return c.commitAsync(async () => {

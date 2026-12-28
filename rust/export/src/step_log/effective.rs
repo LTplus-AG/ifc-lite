@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::base::{pvt, qty, BaseSets, PSet, Prop, QSet, Quantity};
+use super::base::{pvt, qty, PSet, Prop, QSet, Quantity};
 use super::overlay::{Op, Overlay};
 
 /// `computeSetClaims`: (set name, member name) -> claiming instance, and set
@@ -90,8 +90,7 @@ pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> 
     out
 }
 
-pub(crate) fn qsets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec<QSet> {
-    let base_sets = base.qsets(e);
+pub(crate) fn qsets_for(o: &Overlay, base_sets: &[QSet], e: u32) -> Vec<QSet> {
     let (member_claim, first) =
         claims(base_sets.iter().map(|s| (s.name.as_str(), s.quantities.iter().map(|q| q.name.as_str()).collect())));
     let mut out = Vec::new();
@@ -135,9 +134,8 @@ pub(crate) fn qsets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec
                 }
             }
         }
-        if !members.is_empty() {
-            out.push(QSet { name: set.name.clone(), quantities: members });
-        }
+        // Also one left without a number: it may still hold complex quantities (#15056).
+        out.push(QSet { name: set.name.clone(), source: set.source, quantities: members });
     }
     for set in o.new_qsets.get(&e).map(Vec::as_slice).unwrap_or(&[]) {
         if !seen.contains(&set.name) {

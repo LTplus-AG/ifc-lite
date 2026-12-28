@@ -11,9 +11,13 @@
 
 import {
   extractPropertiesOnDemand, extractTypePropertiesOnDemand, extractAllMaterialsOnDemand, extractClassificationsOnDemand,
-  mergeInheritedPropertySets, type IfcDataStore, type ClassificationInfo,
+  mergeInheritedPropertySets, normalizeIfcTypeName, type IfcDataStore, type ClassificationInfo,
 } from '@ifc-lite/parser';
-import { ownPropertySetsFor, typePropertySetsFor, quantitySetsFor, attributesFor, mutatedAttributeValue } from './filter-evaluate-mutations.js';
+import { askedSetReads, type AskedSetReads } from './asked-set-reads.js';
+import {
+  ownPropertySetsFor, ownTypeObjectPropertySetsFor, ownTypeObjectQuantitySetsFor, typePropertySetsFor,
+  quantitySetsFor, attributesFor, mutatedAttributeValue, isTypeObjectClass,
+} from './filter-evaluate-mutations.js';
 
 import { RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -21,7 +25,8 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { combineRuleResults, type Combinator, type FilterRule } from './filter-rules.js';
 import { setOpMatches, globalIdOpMatches, stringOpMatches, matchStringAnyNone, numericOpMatches } from './filter-ops.js';
 import { orderRulesByCost } from './filter-iteration-source.js';
-import { effectiveFilterFields, type EffectiveFilterFields } from './effective-filter-fields.js';
+import type { EffectiveFilterFields } from './effective-filter-fields.js';
+import { liveFilterFields } from './filter-root-edits.js';
 import { modelScopedRuleMatches, isModelScopedRule, type ModelScope } from './filter-evaluate-model-tag.js';
 
 import {
@@ -39,7 +44,7 @@ import {
   type QtyRows,
 } from './filter-match.js';
 import { defaultStoreyName, storeyMatchesRefs } from './filter-storey.js';
-import { resolveEntityPredefinedType } from './entity-predefined-type.js';
+import { pickPredefinedType, resolveEntityPredefinedType } from './entity-predefined-type.js';
 import { matchGroupRule } from './filter-group-rule.js';
 import { matchModelFactRule } from './filter-model-fact.js';
 import { matchListConditionRule, type ListConditionMatcher } from './filter-list-condition.js';
@@ -74,6 +79,14 @@ interface EvalContext {
   table: IfcDataStore['entities'];
   options: EntityEvalOptions;
   hasPropertyRule: boolean;
+  /** True only when the group's own AND rules explicitly include a type class
+   *  (`IfcTypeObject` subtype). Otherwise a `property` rule excludes type
+   *  objects so results match before and after a mutation view exists (#15341). */
+  allowTypeProperty: boolean;
+  /** Canonical type-object classes explicitly named by the caller's outer class
+   *  scope (e.g. a List's `entityTypes`). Never inherited by nested
+   *  `customGrouping` members so groupings still agree with lens legends. */
+  scopedTypeClasses: ReadonlySet<string> | null;
   hasQuantityRule: boolean;
   hasMaterialRule: boolean;
   hasClassificationRule: boolean;
@@ -85,20 +98,30 @@ interface EvalContext {
    *  one parse per distinct type — see the AGENTS.md §2 large-loop
    *  warning this module already guards against for instance psets. */
   typePsetCache: Map<number, TypePsetList>;
+  /** The property and quantity sets the rules name, without decoding the others (#15259). */
+  asked: AskedSetReads;
   host: HostReaders;
   /** `customGrouping` (#8425): groupings being evaluated for the current element, and per-member contexts. */
-  activeGroupings: Set<string>; nested: WeakMap<readonly FilterRule[], [FilterRule[], EvalContext]>;
+  activeGroupings: Set<string>; nested: WeakMap<FilterGroup, [FilterRule[], EvalContext, Combinator]>;
 }
 
 export function evalContext(
   store: IfcDataStore, modelId: string, scope: ModelScope, options: EntityEvalOptions,
-  rules: readonly FilterRule[], mutationView?: MutablePropertyView, host: HostReaders = {}, parent?: EvalContext,
+  rules: readonly FilterRule[], combinator: Combinator, mutationView?: MutablePropertyView, host: HostReaders = {},
+  parent?: EvalContext, scopedTypeClasses?: readonly string[],
 ): EvalContext {
   const has = (kind: FilterRule['kind']) => rules.some((r) => r.kind === kind);
+  const allowTypeProperty = combinator === 'AND'
+    && rules.some((r) => r.kind === 'ifcType' && r.op === 'in' && r.values.some(isTypeObjectClass));
+  const scoped = scopedTypeClasses?.length
+    ? new Set(scopedTypeClasses.filter(isTypeObjectClass).map(normalizeIfcTypeName))
+    : null;
   return {
     store, modelId, scope, mutationView, table: store.entities, options, host,
-    hasPropertyRule: has('property'), hasQuantityRule: has('quantity'), hasMaterialRule: has('material'),
+    hasPropertyRule: has('property'), allowTypeProperty, scopedTypeClasses: scoped && scoped.size > 0 ? scoped : null,
+    hasQuantityRule: has('quantity'), hasMaterialRule: has('material'),
     hasClassificationRule: has('classification'), hasAttributeRule: has('attribute'),
+    asked: askedSetReads(store, rules, mutationView),
     typePsetCache: parent?.typePsetCache ?? new Map(),
     activeGroupings: parent?.activeGroupings ?? new Set(), nested: parent?.nested ?? new WeakMap(),
   };
@@ -107,10 +130,10 @@ export function evalContext(
 /** One `customGrouping` member group against this element, sharing `ctx`'s model, overlay and caches. */
 function nestedGroupMatches(ctx: EvalContext, expressId: number, group: FilterGroup): boolean {
   if (group.rules.length === 0) return false;
-  let sub = ctx.nested.get(group.rules);
-  if (!sub) {
-    sub = [orderRulesByCost(group.rules), evalContext(ctx.store, ctx.modelId, ctx.scope, ctx.options, group.rules, ctx.mutationView, ctx.host, ctx)];
-    ctx.nested.set(group.rules, sub);
+  let sub = ctx.nested.get(group);
+  if (!sub || sub[2] !== group.combinator) {
+    sub = [orderRulesByCost(group.rules), evalContext(ctx.store, ctx.modelId, ctx.scope, ctx.options, group.rules, group.combinator, ctx.mutationView, ctx.host, ctx), group.combinator];
+    ctx.nested.set(group, sub);
   }
   return evaluateOneEntity(sub[1], expressId, sub[0], group.combinator) !== null;
 }
@@ -122,7 +145,7 @@ export function evaluateOneEntity(
   combinator: Combinator,
 ): EffectiveFilterFields | null {
   if (ctx.mutationView?.isDeleted(expressId)) return null;
-  const fields = effectiveFilterFields(ctx.store, ctx.mutationView, expressId);
+  const fields = liveFilterFields(ctx.store, ctx.mutationView, expressId);
   // Lazy pset/qto reads — only invoked when an ordered rule for that
   // family actually needs the data. Cheap-first ordering means cheap
   // rules check first; AND short-circuit on a cheap miss skips the
@@ -130,13 +153,24 @@ export function evaluateOneEntity(
   let psetCache: PsetRows | null = null;
   let legacyPsetCache: PsetRows | null = null;
   let sourcePsets: [TypePsetList, TypePsetList] | null = null;
+  let subjectPsetCache: Map<string, TypePsetList> | null = null;
   let qtyCache: QtyRows | null = null;
   let matCache: string[] | null = null;
   let classCache: readonly ClassificationInfo[] | null = null;
   let attrCache: AttrRows | null = null;
+  const isTypeObject = isTypeObjectClass(fields.ifcType);
+  const subjectPsetsFor = (): Map<string, TypePsetList> => (subjectPsetCache ??= new Map());
   const psetsFor = (legacyListFirst = false): PsetRows => {
-    sourcePsets ??= [ownPropertySetsFor(ctx.store, expressId, ctx.mutationView),
-      getInheritedTypePsets(ctx, expressId)]; // #4946, mutation-aware
+    if (!sourcePsets) {
+      if (isTypeObject) {
+        sourcePsets = [ownTypeObjectPropertySetsFor(ctx.store, expressId, ctx.mutationView), []];
+      } else {
+        const asked = ctx.asked.ownPropertySets(expressId);
+        const inherited = getInheritedTypePsets(ctx, expressId); // #4946, mutation-aware
+        sourcePsets = asked ? [asked, ctx.asked.namedOf(inherited)]
+          : [ownPropertySetsFor(ctx.store, expressId, ctx.mutationView, ctx.asked.inView), inherited];
+      }
+    }
     if (legacyListFirst) {
       // V1 Lists search ALL occurrence sets before the TYPE fallback. A
       // per-property merge could insert a type value into the first own set
@@ -148,7 +182,11 @@ export function evaluateOneEntity(
     return psetCache ??= flattenPsets(mergeInheritedPropertySets(sourcePsets[0], sourcePsets[1]));
   };
   const qtysFor = (): QtyRows => {
-    if (!qtyCache) qtyCache = flattenQtys(quantitySetsFor(ctx.store, expressId, ctx.mutationView));
+    if (!qtyCache) {
+      qtyCache = flattenQtys(isTypeObject
+        ? ownTypeObjectQuantitySetsFor(ctx.store, expressId, ctx.mutationView)
+        : (ctx.asked.ownQuantitySets(expressId) ?? quantitySetsFor(ctx.store, expressId, ctx.mutationView)));
+    }
     return qtyCache;
   };
   const matNamesFor = (): string[] => {
@@ -184,6 +222,8 @@ export function evaluateOneEntity(
       ctx.hasClassificationRule ? classFor : null,
       ctx.hasAttributeRule ? attrsFor : null,
       fields,
+      isTypeObject,
+      subjectPsetsFor,
     );
     ruleResults.push(result);
     if (combinator === 'AND' && !result) return null;
@@ -238,6 +278,8 @@ function evaluateRule(
   classFor: (() => readonly ClassificationInfo[]) | null,
   attrsFor: (() => AttrRows) | null,
   fields: EffectiveFilterFields,
+  isTypeObject: boolean,
+  subjectPsetsFor: () => Map<string, TypePsetList>,
 ): boolean {
   if (isModelScopedRule(rule)) return modelScopedRuleMatches(rule, ctx.scope);
   switch (rule.kind) {
@@ -255,6 +297,10 @@ function evaluateRule(
       return setOpMatches(rule.op, fields.ifcType, rule.values);
     case 'predefinedType': {
       // No columnar accessor - resolve from the source buffer, per-store (#1462). A live edit (#4946) wins.
+      if (ctx.mutationView?.getEntityTypeMutation?.(expressId)) {
+        const attrs = attrsFor?.() ?? attributesFor(ctx.store, expressId, ctx.mutationView);
+        return setOpMatches(rule.op, pickPredefinedType(attrs) ?? '', rule.values);
+      }
       const pt = mutatedAttributeValue(ctx.mutationView, expressId, 'PredefinedType')
         ?? ctx.options.predefinedTypeOf?.(expressId)
         ?? resolveEntityPredefinedType(ctx.store, expressId)
@@ -272,9 +318,11 @@ function evaluateRule(
       return matchAttributeRule(rule, attrsFor());
     }
     case 'property':
-      if (readsThroughSubject(rule)) return matchRuleThroughSubject(rule, ctx.store, expressId, ctx.mutationView);
+      if (isTypeObject && !ctx.allowTypeProperty && !ctx.scopedTypeClasses?.has(normalizeIfcTypeName(fields.ifcType))) return false;
+      if (readsThroughSubject(rule)) return matchRuleThroughSubject(rule, ctx.store, expressId, ctx.mutationView, subjectPsetsFor());
       return psetsFor ? matchPropertyRule(rule, psetsFor(rule.legacyListFirst)) : false;
     case 'quantity':
+      if (isTypeObject && !ctx.allowTypeProperty && !ctx.scopedTypeClasses?.has(normalizeIfcTypeName(fields.ifcType))) return false;
       if (readsThroughSubject(rule)) return matchRuleThroughSubject(rule, ctx.store, expressId, ctx.mutationView);
       return qtysFor ? matchQuantityRule(rule, qtysFor()) : false;
     case 'material': {

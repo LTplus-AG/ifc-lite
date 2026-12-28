@@ -223,14 +223,12 @@ async function run(ctx) {
   const walls = await ctx.bim.query.byType('IfcWall');
   const missing = [];
   for (const wall of walls) {
-    const psets = await ctx.bim.properties(wall.ref);
-    const pset = psets.find((p) => p.name === 'Pset_WallCommon');
-    const fireRating = pset?.properties.find((p) => p.name === 'FireRating');
-    if (!fireRating?.value) missing.push(wall.ref);
+    const fireRating = await ctx.bim.query.property(wall, 'Pset_WallCommon', 'FireRating');
+    if (!fireRating) missing.push(wall);
   }
   // Visual feedback via the viewer.colorize capability.
-  for (const ref of missing) {
-    await ctx.bim.viewer.colorize(ref, [1, 0, 0, 1]);
+  if (missing.length) {
+    await ctx.bim.viewer.colorize(missing, '#ff0000');
   }
   return { missing: missing.length };
 }

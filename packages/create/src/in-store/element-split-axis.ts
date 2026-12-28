@@ -13,7 +13,8 @@ import { reassignWallOpenings } from './edit/wall-opening-reassign.js';
 import { readWallJoinTarget, readWallJoinRels } from './wall-join-read.js';
 import { splitJoinedWallDraft } from './element-split-joined.js';
 import type { ElementSplitResult, SplitEnvironment } from './element-split.js';
-import { readSplitPlacement, preserveSplitPlacement, splitAnchor } from './element-split-placement.js';
+import { readSplitPlacement, preserveSplitParentPlacement, preserveSplitPlacement, splitAnchor } from './element-split-placement.js';
+import { withSplitProductAttributes } from './split-identity.js';
 
 type Vec3 = [number, number, number];
 const native = (v: number, k: number) => toNativeLength({ lengthUnitScale: k }, v);
@@ -28,6 +29,7 @@ export function splitWallDraft(env: SplitEnvironment, id: number, chain: WallEdi
   if (read && (!read.plain || read.axisRepId !== null || rels.length > 0)) {
     ({ addedId, keepLeft, element } = splitJoinedWallDraft(env, id, distance, read, rels));
   } else {
+    const parent = readSplitPlacement(env, id).parent;
     const geo = computeWallSplitGeometry(chain, distance, chain.height);
     if (!geo.ok) throw new Error(geo.reason);
     keepLeft = keepsFirstPiece(distance, chain.wallLength - distance);
@@ -39,8 +41,9 @@ export function splitWallDraft(env: SplitEnvironment, id: number, chain: WallEdi
     if (ownership) throw new Error(ownership);
     const kept = keepLeft ? geo.geometry.left : geo.geometry.right;
     const cut = keepLeft ? geo.geometry.right : geo.geometry.left;
-    element = { kind: 'wall', params: { ...cut, Name: env.name, GlobalId: env.newGlobalId } };
-    addedId = emitOrdinaryElement(editor, splitAnchor(env), element);
+    element = { kind: 'wall', params: { ...cut, ...env.identity, GlobalId: env.newGlobalId } };
+    addedId = withSplitProductAttributes(editor, env.source, patched => emitOrdinaryElement(patched, splitAnchor(env), element));
+    preserveSplitParentPlacement(env, addedId, parent);
     const k = chain.lengthUnitScale;
     const length = Math.hypot(kept.End[0] - kept.Start[0], kept.End[1] - kept.Start[1]);
     if (!keepLeft) editor.setPositionalAttribute(chain.startPointId, 0, scaled(kept.Start, k));
@@ -49,7 +52,7 @@ export function splitWallDraft(env: SplitEnvironment, id: number, chain: WallEdi
   }
   const [leftId, rightId] = keepLeft ? [id, addedId] : [addedId, id];
   const openings = reassignWallOpenings(dataStore, view, editor, id, leftId, rightId, native(distance, chain.lengthUnitScale));
-  cloneElementMetadata(dataStore, view, editor, id, [addedId]);
+  cloneElementMetadata(dataStore, view, editor, id, [addedId], env.guidRandom);
   return { sourceId: id, addedId, leftId, rightId, storeyId: env.storeyExpressId, element, openings };
 }
 
@@ -65,7 +68,7 @@ export function splitLinearDraft(env: SplitEnvironment, id: number, chain: Linea
   const keptLength = keepFirst ? distance : chain.depth - distance;
   const newStart = keepFirst ? geo.geometry.cutPoint : chain.startCoordinates;
   const newLength = keepFirst ? chain.depth - distance : distance;
-  const common = { Name: env.name, GlobalId: env.newGlobalId };
+  const common = { ...env.identity, GlobalId: env.newGlobalId };
   const section = chain.profile ? { Profile: chain.profile } : { Width: geo.geometry.width, Height: geo.geometry.height };
   const element: OrdinaryInStoreElement = chain.elementType === 'IfcColumn'
     ? { kind: 'column', params: { ...common, Position: newStart, Height: newLength,
@@ -73,11 +76,11 @@ export function splitLinearDraft(env: SplitEnvironment, id: number, chain: Linea
     : { kind: chain.elementType === 'IfcBeam' ? 'beam' : 'member',
       params: { ...common, Start: newStart, End: along(newStart, chain.axisDirection, newLength), ...section } };
   const { editor, dataStore, view } = env;
-  const addedId = emitOrdinaryElement(editor, splitAnchor(env), element);
+  const addedId = withSplitProductAttributes(editor, env.source, patched => emitOrdinaryElement(patched, splitAnchor(env), element));
   preserveSplitPlacement(env, addedId, placement);
   editor.setPositionalAttribute(chain.extrudedSolidId, 3, native(keptLength, chain.lengthUnitScale));
   if (!keepFirst) editor.setPositionalAttribute(chain.startPointId, 0, scaled(keptStart, chain.lengthUnitScale));
-  cloneElementMetadata(dataStore, view, editor, id, [addedId]);
+  cloneElementMetadata(dataStore, view, editor, id, [addedId], env.guidRandom);
   const [leftId, rightId] = keepFirst ? [id, addedId] : [addedId, id];
   return { sourceId: id, addedId, leftId, rightId, storeyId: env.storeyExpressId, element, openings: { toLeft: 0, toRight: 0, skipped: 0 } };
 }

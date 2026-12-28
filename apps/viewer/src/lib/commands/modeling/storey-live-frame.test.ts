@@ -85,7 +85,7 @@ test('#7306 current frame preserves a valid 257-link placement chain',async()=>{
 test('#7306 current and independently saved frames refuse a deep placement cycle',async()=>{
  const {f,independent}=await editedDeepPlacementFrame(true);
  assert.equal(storeyPlanFrame(independent,f.storey),null,'Independent STEP reparse confirms the cycle is unreadable');
- const plane=buildStoreyWorkplane(useViewerStore.getState(),SAMPLE_MODEL,f.storey,0);assert.equal(isWorkplane(plane),false);assert.ok('refused' in plane);assert.match(plane.refused,/cyclic/,'The actual workplane refusal describes the detected cycle rather than a removed depth cap');
+ const plane=buildStoreyWorkplane(useViewerStore.getState(),SAMPLE_MODEL,f.storey,0);assert.equal(isWorkplane(plane),false);assert.ok('refused' in plane);assert.match(plane.refused.reason,/cyclic/,'The actual workplane refusal describes the detected cycle rather than a removed depth cap');
 });
 
 test('#7306 current frame reads preserve a held native preparation lease and follow Undo/Redo',async()=>{
@@ -112,10 +112,10 @@ test('#7306 / #7791 long live placement composes every link and still refuses cy
  const state=useViewerStore.getState(),model=state.models.get(SAMPLE_MODEL)!;
  const savedPlane=buildStoreyWorkplane({...state,models:new Map([[SAMPLE_MODEL,{...model,ifcDataStore:independent}]]),mutationViews:new Map()},SAMPLE_MODEL,f.storey,0);assert.ok(isWorkplane(savedPlane));
  const plane=buildStoreyWorkplane(state,SAMPLE_MODEL,f.storey,0);assert.ok(isWorkplane(plane));
- assert.deepEqual(plane.localToRender([1,2,0]),[3856,5,-5142],'Every chain translation contributes to the analytic point; storey elevation is unchanged');
+ assert.deepEqual(plane.localToRender([1,2,0]),[3856,1285,-5142],'Every chain translation contributes to the analytic point, 257*5 metres of height included (#15348)');
  assert.deepEqual(plane.localToRender([1,2,0]),savedPlane.localToRender([1,2,0]),'Live and independently saved source compose the full chain');
  editor.setPositionalAttribute(first,0,`#${parent}`);
  const cyclic=await parseIfc(editedModelBytes(f.source,f.view));assert.equal(storeyPlanFrame(cyclic,f.storey),null,'A real cycle has no complete source frame');
- const refused=buildStoreyWorkplane(useViewerStore.getState(),SAMPLE_MODEL,f.storey,0);assert.ok('refused' in refused);assert.match(refused.refused,/unreadable/);
+ const refused=buildStoreyWorkplane(useViewerStore.getState(),SAMPLE_MODEL,f.storey,0);assert.ok('refused' in refused);assert.match(refused.refused.reason,/unreadable/);
 });
 

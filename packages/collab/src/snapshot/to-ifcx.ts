@@ -20,7 +20,7 @@
  * the entity itself is deleted since, its nodes say so with `ifclite::deleted`.
  */
 
-import { IFCLITE_ATTR, type IfcxFile, type IfcxHeader, type IfcxNode } from '@ifc-lite/ifcx';
+import { IFCLITE_ATTR, stringifyIfcx, type IfcxFile, type IfcxHeader, type IfcxNode } from '@ifc-lite/ifcx';
 import * as Y from 'yjs';
 import { childRecords, edgeOpinions, goneHolders, readChildHistory, type ChildHistory, type EdgePast } from '../doc/child-history.js';
 import { entityToJSON, iterEntities } from '../doc/entity.js';
@@ -57,7 +57,12 @@ export function snapshotToIfcx(doc: Y.Doc, options: SnapshotOptions = {}): IfcxF
 }
 
 /** `snapshotToIfcx` with the given part of the child history. */
-export function writeSnapshot(doc: Y.Doc, options: SnapshotOptions, history: ChildHistory): IfcxFile {
+export function writeSnapshot(
+  doc: Y.Doc,
+  options: SnapshotOptions,
+  history: ChildHistory,
+  preserveLiteralText = false,
+): IfcxFile {
   const fileMeta = readIfcxFileMeta(metaMap(doc), options.slot);
   const seededHeader = fileMeta.header;
   const seededImports = fileMeta.imports ?? [];
@@ -88,8 +93,7 @@ export function writeSnapshot(doc: Y.Doc, options: SnapshotOptions, history: Chi
       ? Object.keys(json.inherits).sort()
       : Object.keys(json.inherits);
     if (inheritsKeys.length > 0) {
-      node.inherits = {};
-      for (const k of inheritsKeys) node.inherits[k] = json.inherits[k];
+      node.inherits = Object.fromEntries(inheritsKeys.map(k => [k, json.inherits[k]]));
     }
 
     // `seedFromIfcx` treats a literal `null` attribute value as an IFCX
@@ -100,7 +104,7 @@ export function writeSnapshot(doc: Y.Doc, options: SnapshotOptions, history: Chi
     // disagreeing with what this writer just produced. Match the
     // reader's contract on the way out instead of losing the key on
     // the next round-trip.
-    const flattened = flattenStructuredBranches(json, { geometryRecordFor });
+    const flattened = flattenStructuredBranches(json, { geometryRecordFor, preserveLiteralText });
     const attributes: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(flattened)) {
       if (value !== null) attributes[key] = value;
@@ -145,5 +149,5 @@ function writeChildren(
 
 /** Serialize an IfcxFile to a string. */
 export function serializeIfcx(file: IfcxFile, pretty = true): string {
-  return pretty ? JSON.stringify(file, null, 2) : JSON.stringify(file);
+  return stringifyIfcx(file, pretty);
 }

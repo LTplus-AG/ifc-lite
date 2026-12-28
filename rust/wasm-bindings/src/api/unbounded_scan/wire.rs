@@ -65,7 +65,10 @@ pub const M_EVICTED_NON_DRAWABLE: usize = 12;
 pub const M_NON_DRAWABLE_OLD: usize = 13;
 pub const M_SKIPPED_ITEMS: usize = 14;
 pub const M_SKIPPED_ITEMS_OLD: usize = 15;
-pub const MAP_COUNT: usize = 16;
+// Previous generation of M_DRAWABLE_ITEMS so bodies just before a chunk
+// boundary survive past 16,384 entries (#15083).
+pub const M_DRAWABLE_ITEMS_OLD: usize = 16;
+pub const MAP_COUNT: usize = 17;
 
 pub const V_SHARED_PARENTS: usize = 0;
 pub const V_POINT_PAIRS: usize = 1;
@@ -78,7 +81,6 @@ pub const V_SHAPE_REP_ITEMS: usize = 7;
 pub const V_SHAPE_REP_PAIRS: usize = 8;
 pub const V_PRODUCTS: usize = 9;
 // Flags in the final word of each pending product, never exported.
-pub const PRODUCT_COUNTED: u32 = 1;
 pub const PRODUCT_MEMBER: u32 = 2;
 pub const V_SCRATCH_REFS: usize = 10;
 pub const V_REL_TARGETS: usize = 11;

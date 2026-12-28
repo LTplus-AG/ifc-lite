@@ -29,6 +29,10 @@
  * `scripts/lib/i18n-literals-scan.mjs`; `scripts/check-i18n-literals.test.mjs`
  * covers it directly with fixtures.
  *
+ * The same baseline also counts fixed text outside JSX, across the whole viewer
+ * source: toasts, and the refusal reasons a translated message quotes (#14708,
+ * #14753; `scripts/lib/i18n-notice-scan.mjs`).
+ *
  * Flags:
  *   --root <dir>       scan this tree instead of the repo
  *   --baseline <path>  read/write this baseline instead of the committed one
@@ -40,17 +44,66 @@ import { readdirSync, readFileSync, statSync, writeFileSync, existsSync } from '
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { countLiterals } from './lib/i18n-literals-scan.mjs';
+import { findNoticeLiterals, mayHoldNotice } from './lib/i18n-notice-scan.mjs';
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(SCRIPTS_DIR, '..');
 const SCAN_ROOT_REL = 'apps/viewer/src/components';
+/** Toasts are raised from anywhere in the viewer, not only from components (#14753). */
+const NOTICE_ROOT_REL = 'apps/viewer/src';
+/** Where a refusal's reason ends up inside a translated message (#14708). Elsewhere a
+ *  reason is often a code for the caller or text for an agent, not for the user. */
+const REFUSAL_RE = new RegExp(`^apps/viewer/src/(${[
+  'lib/terrain-imagery/', 'hooks/ingest/terrainImagery',
+  // Element editing (#14777)
+  'store/slices/mutation', 'lib/commands/modeling/', 'lib/scan-to-bim/create-elements', 'lib/storeys/', 'lib/model-placement/opfs-edit-admission',
+  'components/viewer/model/storeys/', 'components/viewer/model-inspector/', 'components/viewer/properties/(raw-step-format|useInheritedTypeQuantities)',
+  // Zones, federation setup and comparison (#14777)
+  'lib/zones/', 'store/slices/zonesSlice', 'lib/federation/', 'lib/compare/', 'hooks/useZoneStoreyGeneration', 'hooks/useFederationSetup',
+  // IDS and model checks (#14777); eligibility reasons in idsCorrection are never shown
+  'lib/validation/', 'lib/check-authoring/(save|dry-run)', 'store/slices/(validationDraft|idsStudio)Slice', 'hooks/validation/', 'hooks/ids/(?!idsCorrection)', 'hooks/useIDS', 'lib/ids/',
+  'lib/actions/(table-cells|table-changes|ids-changes)',
+  // Gaussian captures (#14777); gaussianFailure.ts and gaussianGltfFailure.ts hold the English of the codes a worker reports
+  'hooks/ingest/gaussian(?!(?:Gltf)?Failure\\.)',
+  // Site context and maps (#14777)
+  'lib/geo/(custom-|site-location-write)', 'lib/site-context/(shown-issue|site-context-fetch|terrain-replacement|cut-terrain-footprint|worldwide-context-load)',
+  // BCF server queue and comparison (#14777)
+  'lib/bcf-publication/outbox-', 'hooks/useCompare', 'components/viewer/compare/',
+  // Charts, exports, extensions, error reports and start-up (#14777)
+  'lib/charts/(source-filter|card-aggregation)', 'lib/export/(landXmlIfc(Imagery|Download)|step-records)', 'components/extensions/', 'services/extensions/(host-installer|runtime-errors)',
+  'services/error-reports/', 'components/error-report/', 'hooks/useWebGPU', 'components/viewer/Viewport\\.',
+  // Schedule, lens and CSV import (#14777)
+  'components/viewer/schedule/(import/|useScheduleFileImport)', 'components/viewer/(lens-import|data-connector-helpers|import-csv-draft|DataConnector\\.|useTableSuggestion)',
+  // Saving in the browser (#14777)
+  'lib/storage/(save-result|local-library-source)', 'lib/clash/(persistence|revision-baseline)', 'lib/(lens|lists|scripts)/persistence',
+  'lib/scripts/import-script', 'lib/unbounded/unbounded-(coordinator|layer-binding|tile-demand)', 'store/slices/clashSlice',
+].join('|')})`);
+/** Code whose thrown errors and returned sentences the interface shows as they are. */
+const THROWN_RE = new RegExp(`^apps/viewer/src/(${[
+  'components/viewer/model-inspector/',
+  // Workflow runs, document files, selector text, CSV imports and chart cards (#14911)
+  // (of `lib/flow`, three files only write to the log or into a published layer)
+  'lib/flow/(?!persistence\\.|startup-preference\\.|publish-provenance\\.)', 'components/viewer/flow/', 'lib/document/(document-file|build-report-document)\\.', 'lib/search/selector-',
+  'components/viewer/(csv-import-refusal|import-csv-draft)\\.', 'components/viewer/charts/ChartCard\\.', 'lib/charts/source-filter\\.', 'lib/scripts/import-script',
+  // Terrain replacement, zone emission, comparison and BCF review (#14777)
+  'lib/site-context/terrain-replacement(-geometry)?\\.', 'lib/zones/emit-spatial-zones\\.', 'lib/compare/(gpu-mesh-evidence|savedComparisons)\\.', 'lib/bcf-publication/(review-candidate|flow-gateway)\\.',
+  // Warnings of an export (#14777)
+  'lib/export/(export-warnings|shown-warning)\\.', 'components/viewer/step-export-source\\.',
+  // Opening files (#14777)
+  'hooks/ingest/(unsupportedFormat|usePreparedModelFileRoute)\\.', 'lib/file-opening-text\\.', 'services/gltf-bundle\\.',
+  // Gaussian captures, IDS BCF viewpoints, and edited-model information check (#14777)
+  'hooks/ingest/gaussian(?!(?:Gltf)?Failure\\.)', 'hooks/ids/idsBcfViewpoints\\.', 'lib/validation/run-information-check\\.',
+].join('|')})`);
+/** Test support carries its own fixture strings, like the test files. */
+const NOTICE_SKIP_RE = /^apps\/viewer\/src\/test\//;
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', '.turbo', '.next', '.git']);
 /** Test files carry their own hardcoded strings (fixtures, assertions) that
  *  are not UI copy; the oracle tests this sweep adds are the mechanism that
  *  guards the PRODUCTION files this gate scans. */
-const TEST_RE = /\.(test|spec)\.tsx$/;
+const TEST_RE = /\.(test|spec)\.tsx?$/;
 const SOURCE_RE = /\.tsx$/;
+const NOTICE_SOURCE_RE = /\.tsx?$/;
 
 function fail(message) {
   console.error(`check-i18n-literals: ${message}`);
@@ -101,7 +154,7 @@ function safeIsDir(path) {
  * which is the safe direction for a ratchet (a miss lowers a count, it
  * never raises one).
  */
-function walk(dir, found) {
+function walk(dir, found, source = SOURCE_RE) {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
@@ -111,8 +164,8 @@ function walk(dir, found) {
   for (const entry of entries) {
     if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) walk(full, found);
-    else if (SOURCE_RE.test(entry.name) && !TEST_RE.test(entry.name)) found.push(full);
+    if (entry.isDirectory()) walk(full, found, source);
+    else if (source.test(entry.name) && !TEST_RE.test(entry.name)) found.push(full);
   }
   return found;
 }
@@ -132,6 +185,20 @@ for (const path of paths) {
   const rel = relative(args.root, path).split('\\').join('/');
   const n = countLiterals(readFileSync(path, 'utf8'), path);
   if (n > 0) counts[rel] = n;
+}
+
+const noticePaths = walk(join(args.root, NOTICE_ROOT_REL), [], NOTICE_SOURCE_RE);
+const noticeLines = {};
+for (const path of noticePaths) {
+  const rel = relative(args.root, path).split('\\').join('/');
+  if (NOTICE_SKIP_RE.test(rel)) continue;
+  const source = readFileSync(path, 'utf8');
+  const refusals = THROWN_RE.test(rel) ? 'thrown' : REFUSAL_RE.test(rel);
+  if (!refusals && !mayHoldNotice(source)) continue;
+  const notices = findNoticeLiterals(source, { fileName: path, refusals });
+  if (notices.length === 0) continue;
+  counts[rel] = (counts[rel] ?? 0) + notices.length;
+  noticeLines[rel] = notices;
 }
 
 if (args.update) {
@@ -189,10 +256,12 @@ if (regressions.length > 0) {
   console.error('check-i18n-literals: hardcoded-literal count increased:\n');
   for (const { rel, n, allowed } of regressions) {
     console.error(`  ${rel}: ${n} (baseline ${allowed}, +${n - allowed})`);
+    for (const { line, text } of noticeLines[rel] ?? []) console.error(`    line ${line}: "${text}"`);
   }
   console.error(
     '\nMove new UI copy into an i18n catalogue (apps/viewer/src/i18n/catalogues/<feature>.en.ts),\n' +
-      'a labelKey on the data row, and t() at render — see apps/viewer/src/i18n/README.md.\n' +
+      'a labelKey on the data row, and t() at render (resolve() from i18n/registry in a toast\n' +
+      'or a refusal reason) — see apps/viewer/src/i18n/README.md.\n' +
       'If the increase is genuinely intentional: node scripts/check-i18n-literals.mjs --update --allow-raise',
   );
   process.exit(1);
@@ -209,4 +278,4 @@ if (improvements.length > 0 || vanished.length > 0) {
 }
 
 const totalNow = Object.values(counts).reduce((a, b) => a + b, 0);
-console.log(`check-i18n-literals: OK (${paths.length} file(s) scanned, ${Object.keys(counts).length} with hardcoded literals, ${totalNow} total)`);
+console.log(`check-i18n-literals: OK (${paths.length} component(s) and ${noticePaths.length} file(s) for notices scanned, ${Object.keys(counts).length} with hardcoded literals, ${totalNow} total)`);

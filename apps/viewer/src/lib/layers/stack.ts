@@ -9,7 +9,6 @@
  * selection boundary (`layerStackPathToId`).
  */
 
-import { initDiff } from '@ifc-lite/diff';
 import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
 import type { StackDiff } from '@ifc-lite/merge';
@@ -85,8 +84,11 @@ export async function computeLayerContribution(
   // Yield so the busy state paints before the synchronous fold.
   await yieldForPaint();
   const files = stack.map((entry) => entry.file);
-  // Keep the merge engine off the startup path when just building stack summaries.
-  const [{ diffLayerStacks }] = await Promise.all([import('@ifc-lite/merge'), initDiff()]);
+  // Keep the merge and diff engines off the startup path when just building stack summaries.
+  const [{ diffLayerStacks }] = await Promise.all([
+    import('@ifc-lite/merge'),
+    import('@ifc-lite/diff').then(({ initDiff }) => initDiff()),
+  ]);
   return diffLayerStacks(files.slice(0, index), files.slice(0, index + 1));
 }
 

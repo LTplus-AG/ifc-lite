@@ -8,7 +8,8 @@
  * and all three are questions about ABSENCE rather than about failure. Each has
  * its own module, re-exported from here: `pr-review-signal-lanes.mjs` (1),
  * `pr-review-signal-verdicts.mjs` (2) and `pr-review-signal-stale.mjs` (3,
- * under PART 3). Workflow parsing is in `pr-review-signal-workflow.mjs`.
+ * under PART 3). Workflow parsing is in `pr-review-signal-workflow.mjs`, what a
+ * check waits for in `pr-review-signal-upstream.mjs`.
  *
  *   1. Did the lanes that compile and test this code actually RUN? A lane that
  *      never fired contributes no failing check, so `fail=0` is literally true
@@ -71,8 +72,10 @@ export {
   parseWorkflowJobs,
   pullRequestBranchFilterKeys,
 } from './pr-review-signal-workflow.mjs';
+export { upstreamLanes, workflowName } from './pr-review-signal-upstream.mjs';
 export {
   SETTLE_HOLD_SECONDS,
+  lanesBehindUnfinishedJobs,
   missingLanes,
   pollForLanes,
   rollupSettled,

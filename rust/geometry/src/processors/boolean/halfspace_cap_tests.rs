@@ -998,3 +998,108 @@ fn a_real_rounded_section_survives_but_a_wide_off_plane_ring_does_not_14118() {
     let mut wide = cone(&[[0., 0., z], [1000., 0., z], [0., 1000., z]], [0., 0., 1.]);
     assert!(!cap_half_space_clip(&mut wide, Point3::origin(), Vector3::z()));
 }
+
+/// `cap_welds_ulp_twin_section_corner`, for corners that lie anywhere against
+/// the weld grid: twins one f32 step apart can fall on two sides of a cell
+/// boundary, and the section still has to chain. A gable wall lost a whole
+/// roof slope this way, for about one width in a thousand.
+#[test]
+fn cap_welds_twins_on_two_sides_of_a_cell_boundary() {
+    let uncapped = (0..2000u16)
+        .filter(|&i| {
+            let x = 1.0 + f32::from(i) * 1.0e-4;
+            let twin = f32::from_bits(x.to_bits() + 1);
+            let mut m = unit_box();
+            m.indices.drain(0..6); // the z = 0 face
+            for (k, p) in m.positions.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                if p[0] == 1.0 {
+                    // Triangles 6 and 7 are the x = 1 wall.
+                    p[0] = if (18..24).contains(&k) { twin } else { x };
+                }
+            }
+            !cap_half_space_clip(&mut m, Point3::new(0.5, 0.5, 0.0), Vector3::new(0.0, 0.0, 1.0))
+        })
+        .count();
+    assert_eq!(uncapped, 0);
+}
+
+/// Three outline corners 0.01 mm apart, less than a weld cell. One that joins
+/// its neighbour across a cell boundary must keep that id wherever the mesh
+/// repeats it, or the section breaks there and gets no cap.
+#[test]
+fn a_corner_welded_across_a_cell_boundary_keeps_one_id() {
+    let plane = Point3::new(0.0, 0.0, 0.5);
+    let uncapped = (0..400u16)
+        .filter(|&i| {
+            let x = 1.0 + f32::from(i) * 1.0e-4;
+            let (y, z) = (x + 1.0e-5, x + 2.0e-5);
+            let outline = [[0.0, 0.0], [x, 0.0], [y, 0.0], [z, 0.0], [4.0, 0.0], [4.0, 1.0], [0.0, 1.0]];
+            let host = extrude_profile(&outline, 0.0, 1.0);
+            let mut cut = ClippingProcessor::new().clip_mesh(&host, &Plane::new(plane, Vector3::z())).unwrap();
+            !cap_half_space_clip(&mut cut, plane, Vector3::z())
+        })
+        .count();
+    assert_eq!(uncapped, 0);
+}
+
+/// The same fault in one weld: `B` joins `A` across the cell boundary, `C`
+/// opens the cell `B` lies in, and the next copy of `B` must still be `B`.
+#[test]
+fn a_repeated_vertex_welds_to_the_same_id_after_another_one_shares_its_cell() {
+    use super::halfspace_section_weld::weld_section;
+    let [a, b, c] = [0.4_f32, 0.6, 1.2].map(|x| [x, 0.0, 0.0]);
+    let mut mesh = Mesh::new();
+    mesh.positions.extend([a, b, c, b].concat());
+    let (_, _, welded) = weld_section(&mesh, Point3::origin(), Vector3::z(), 1.0);
+    assert_eq!(welded[1], welded[0], "B is within a quarter cell of A");
+    assert_eq!(welded[3], welded[1], "one point, one id");
+}
+
+/// `B` joins `A` across a cell boundary, and then two later corners each come to
+/// stand for the weld, from one cell further on. It must not go on into a third
+/// cell: the corners at both ends would become one, 2.8 cells apart.
+#[test]
+fn a_weld_never_reaches_beyond_two_cells() {
+    use super::halfspace_section_weld::{snap_to_section, weld_clipped_section};
+    let (off, near, on) = (0.2_f32, 0.05, 0.0);
+    let corners = [[0.4, 0.0, off], [0.6, 0.0, off], [1.4, 0.0, near], [-0.4, 0.0, near], [1.6, 0.0, on], [2.4, 0.0, on]];
+    let mut mesh = Mesh::new();
+    mesh.positions.extend(corners.concat());
+    let (pos, on_plane, welded) = weld_clipped_section(&mesh, Point3::origin(), Vector3::z(), 1.0, 0.1);
+    assert_eq!(welded, [0, 0, 0, 0, 1, 1]);
+    snap_to_section(&mut mesh, Point3::origin(), Vector3::z(), 0.1, (&pos, &on_plane, &welded));
+    for (moved, corner) in mesh.positions.as_chunks::<3>().0.iter().zip(corners) {
+        assert!((moved[0] - corner[0]).abs() <= 2.0, "{corner:?} moved to {moved:?}");
+    }
+}
+
+/// A round column of 64 sides cut half a millimetre above its base. Each side
+/// is two triangles, their diagonals leaning left and right in turn, so beside
+/// every second edge the plane crosses two diagonals, one on each side and
+/// 0.005 mm away: three corners of the section inside one weld cell.
+#[test]
+fn a_closed_64_sided_prism_cut_just_above_its_base_gets_its_face() {
+    const SIDES: u32 = 64;
+    let mut prism = Mesh::new();
+    for z in [0.0, 3.0] {
+        for i in 0..SIDES {
+            let a = std::f64::consts::TAU * f64::from(i) / f64::from(SIDES);
+            prism.positions.extend([(0.3 * a.cos()) as f32, (0.3 * a.sin()) as f32, z]);
+            prism.normals.extend([0.0, 0.0, 1.0]);
+        }
+    }
+    for i in 0..SIDES {
+        let (b0, b1) = (i, (i + 1) % SIDES);
+        let (t0, t1) = (b0 + SIDES, b1 + SIDES);
+        prism.indices.extend(if i % 2 == 0 { [b0, b1, t1, b0, t1, t0] } else { [b0, b1, t0, b1, t1, t0] });
+        if (1..SIDES - 1).contains(&i) {
+            prism.indices.extend([0, b1, b0, SIDES, t0, t1]);
+        }
+    }
+    let closed = |m: &Mesh| EdgeLedger::build(m, VertexKey::GridMul(1.0e5), Degenerate::SkipTriangle).strictly_paired();
+    assert!(closed(&prism), "the prism is closed");
+    let plane = Point3::new(0.0, 0.0, 0.0005);
+    let mut cut = ClippingProcessor::new().clip_mesh(&prism, &Plane::new(plane, Vector3::z())).unwrap();
+    assert!(cap_half_space_clip(&mut cut, plane, Vector3::z()));
+    assert!(closed(&cut), "the new face meets the cut sides");
+}

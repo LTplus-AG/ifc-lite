@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { planBoxOf, type PlanBox } from '@ifc-lite/create';
 import type { ViewerState } from '@/store';
+import { RefusalError } from '@/lib/refusal';
 import { modelMeshes } from '@/lib/commands/modeling/align-boxes';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { buildStoreyWorkplane, isWorkplane } from '@/lib/commands/modeling/workplane';
@@ -12,9 +13,13 @@ import { requestRemesh } from '@/lib/remesh/remesh-service';
  * Native preparation owns the fresh meshes; callers retain source leases. */
 export async function prepareNativeAlignmentGeometry(get: () => ViewerState, modelId: string, storeyId: number, ids: readonly number[]) {
   const native = await requestRemesh(get, modelId, ids, 'shape');
-  if (native.status !== 'applied') throw new Error(`Align native geometry preparation ${native.status}; retry after the model finishes updating`);
-  const state = get(), plane = buildStoreyWorkplane(state, modelId, storeyId, 0);
-  if (!isWorkplane(plane)) throw new Error(plane.refused);
+  const state = get();
+  const applied = native.status === 'applied' ? new Set(native.globalIds) : null;
+  if (!applied || !ids.every((id) => applied.has(toGlobalIdFromModels(state.models, modelId, id)))) {
+    throw new Error(`Align native geometry preparation ${native.status === 'applied' ? 'stale' : native.status}; retry after the model finishes updating`);
+  }
+  const plane = buildStoreyWorkplane(state, modelId, storeyId, 0);
+  if (!isWorkplane(plane)) throw new RefusalError(plane.refused);
   const boxes = new Map<number, PlanBox>();
   for (const id of ids) {
     const box = planBoxOf(modelMeshes(state, modelId), toGlobalIdFromModels(state.models, modelId, id), plane);

@@ -14,6 +14,7 @@ import { IfcParser } from '@ifc-lite/parser';
 import { federationRegistry } from '@ifc-lite/renderer/core';
 import { setLocale } from '@/i18n';
 import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
+import { computeVisibilityIsolation } from '@/lib/visibility/effective-empty.js';
 import { useViewerStore } from '@/store';
 import { cleanup, click, render, settle } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
@@ -37,8 +38,7 @@ afterEach(() => {
   useViewerStore.setState(originalState, true);
 });
 
-// The site has a direct member and two occupied branches. Only the building's
-// storey moves to the separate Storeys list in a federation.
+// The site has a direct member and two occupied branches.
 const campus = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -107,6 +107,89 @@ for (const federated of [false, true]) {
       await press(`Show ${name}`);
       assert.equal(useViewerStore.getState().hiddenEntities.size, 0, name);
     }
+  });
+}
+
+// Same names and local ids, different relative datums. The upper levels
+// share one half-metre bucket but must still be individually addressable.
+for (const federated of [false, true]) {
+  it(`#15511 isolates the chosen floors in ${federated ? 'Models' : 'a single spatial tree'}`, async (t) => {
+    federationRegistry.clear();
+    t.after(() => federationRegistry.clear());
+    const model = async (id: string, lower: string, upper: string) => {
+      const file = campus
+        .replace("'Level',$,$,$,$,$,.ELEMENT.,0.", `'EG00',$,$,$,$,$,.ELEMENT.,${lower}`)
+        .replace('#3,(#4)', '#3,(#4,#8)')
+        .replace('#20=IFCRELAGGREGATES', `#8=IFCBUILDINGSTOREY('${guid(8)}',$,'OG01',$,$,$,$,$,.ELEMENT.,${upper});
+#13=IFCWALL('${guid(13)}',$,'Upper wall',$,$,$,$,$,$);
+#27=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(27)}',$,$,$,(#13),#8);
+#20=IFCRELAGGREGATES`);
+      const ifcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(file).buffer);
+      const idOffset = federationRegistry.registerModel(id, 27);
+      return { ...fixtureModel(id, { idOffset }), maxExpressId: 27, ifcDataStore };
+    };
+    const a = await model('A', '0.', '4.');
+    const others = federated ? [await model('B', '1.', '4.1')] : [];
+    useViewerStore.setState({ ...fixtureModels(a, ...others), hierarchyMode: 'spatial' });
+    await settle();
+    const container = render(<SourceHostProvider><HierarchyPanel /></SourceHostProvider>);
+    const state = useViewerStore.getState;
+    const row = (id: string) => {
+      const item = container.querySelector<HTMLElement>(`[data-node-id="${id}"]`);
+      assert.ok(item, id);
+      return item;
+    };
+    const press = async (id: string, title: string) => {
+      const action = row(id).querySelector<HTMLButtonElement>(`button[title="${title}"]`);
+      assert.ok(action, `${title} on ${id}`);
+      click(action);
+      await settle();
+    };
+    const open = async (root: string) => {
+      if (federated && row(root).getAttribute('aria-expanded') === 'false') {
+        click(row(root));
+        await settle();
+      }
+      for (const part of ['-1', '-1-2', '-1-2-3']) {
+        const branch = row(root + part);
+        const expand = branch.querySelector('button[aria-expanded="false"]');
+        if (expand) { click(expand); await settle(); }
+      }
+      return root + '-1-2-3-4';
+    };
+    const lowerA = await open(federated ? 'model-A' : 'root');
+    const wall = (modelId: string, local = 11) => federationRegistry.toGlobalId(modelId, local);
+    const visible = () => computeVisibilityIsolation(state());
+    if (!federated) {
+      assert.ok(row(lowerA).hasAttribute('aria-expanded'));
+      await press(lowerA, 'Solo storey');
+      assert.deepEqual(visible(), new Set([wall('A')]));
+      return;
+    }
+
+    const lowerB = await open('model-B');
+    assert.match(row(lowerA).textContent ?? '', /EG00/);
+    assert.match(row(lowerB).textContent ?? '', /EG00/);
+    assert.equal(row(lowerA).hasAttribute('aria-expanded'), false);
+    assert.match(row('unified-0.00').textContent ?? '', /EG00/);
+    assert.match(row('unified-1.00').textContent ?? '', /EG00/);
+    click(row(lowerA));
+    click(row(lowerB), { ctrlKey: true });
+    await settle();
+    assert.equal(visible(), null, 'selecting alone must not isolate');
+    await press(lowerB, 'Solo selected storeys');
+    assert.deepEqual(visible(), new Set([wall('A'), wall('B')]));
+    await press(lowerB, 'Remove from Solo');
+    assert.deepEqual(visible(), new Set([wall('A')]));
+    await press('model-B-1-2-3-8', 'Add to Solo');
+    assert.deepEqual(visible(), new Set([wall('A'), wall('B', 13)]));
+    await press('unified-4.00', 'Solo storey');
+    assert.deepEqual(visible(), new Set([wall('A', 13), wall('B', 13)]));
+    await press('model-A-1-2-3-8', 'Solo storey');
+    assert.deepEqual(visible(), new Set([wall('A', 13)]));
+    await press('model-A-1-2-3-8', 'Remove from Solo');
+    assert.equal(visible(), null);
+    assert.equal(state().levelDisplayMode, 'stacked');
   });
 }
 

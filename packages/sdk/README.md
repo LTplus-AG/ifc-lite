@@ -66,7 +66,7 @@ For embedded or remote contexts, continue using `createBimContext({ backend })` 
   group identity; `[]` removes owned membership edges. Deletion keeps members
   and their other group memberships, and refuses protected dependencies.
   The viewer publishes one Undo batch; unsupported hosts refuse explicitly.
-- `bim.export` - `csv`, `json`, `ifc` (STEP), `hbjson`, `dfjson`, `download`
+- `bim.export` - `csv`, `json`, `ifc` (STEP), `hbjson`, `dfjson`, `usdz`, `download`
 - `bim.ids` / `bim.bcf` / `bim.clash` - validation, collaboration, interference checks
 - `bim.drawing` / `bim.list` / `bim.lens` - section cuts and SVG, schedules, rule-based coloring
 - `bim.cost` - canonical IFC 5D graph and decimal-string item/value evaluation
@@ -74,6 +74,15 @@ For embedded or remote contexts, continue using `createBimContext({ backend })` 
 - `bim.style` - persistent surface colours written into the model (`apply` / `applyAll`), the exported counterpart of `bim.viewer` colouring
 - `bim.georef` - read, set, update and remove georeferencing, write the IfcSite reference position (`setSite`), and `check` / `planFixes` / `fix`. The same doctor is available on its own as `@ifc-lite/sdk/georef-doctor` for hosts that hold georeference edits outside a `bim` session
 - `bim.create` / `bim.spaces` / `bim.spatial` / `bim.schedule` / `bim.files` / `bim.events` / `bim.bsdd` / `bim.sandbox`
+
+`bim.on('model:loaded', ({ model }) => …)` is sent once per model, when its data
+can be read. A viewer may draw a model before that. Until the event arrives,
+`bim.model.list()` can already name the model, with an entity count of 0, and
+calls that read or change model data, or that measure, select, isolate, hide or
+show elements, also those for another model, can throw
+`The model is still being read. Ask again after "model:loaded".` Listen for the
+event, and do not start from the first time a model is listed. A model without
+IFC data, such as a GLB, a terrain or a point cloud, is announced as well.
 
 Cost reads describe the loaded IFC source snapshot. Every STEP reference is an
 `EntityRef` (`{ modelId, expressId }`); pending generic mutation overlays are

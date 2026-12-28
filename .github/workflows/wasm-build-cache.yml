@@ -41,6 +41,8 @@ on:
       - 'scripts/lib/wasm-export-parity.mjs'
       - 'scripts/lib/is-main-entry.mjs'
       - 'scripts/test-diff-decode-leaks.sh'
+      - 'packages/tiles3d/scripts/build-metadata-wasm.mjs'
+      - 'scripts/lib/license-header.mjs'
       - 'scripts/ci-wasm-build.sh'
       - 'scripts/ci-wasm-cache.mjs'
       - 'scripts/wasm-build-inputs.txt'
@@ -49,6 +51,7 @@ on:
       - '.github/actions/setup-wasm-build/**'
       - '.github/workflows/wasm-build-cache.yml'
       - 'packages/wasm/pkg*/**'
+      - 'packages/tiles3d/src/metadata-wasm/**'
   schedule:
     # Daily drift/eviction check on main even on TS-only days, without
     # rebuilding WASM on every TS/docs merge.

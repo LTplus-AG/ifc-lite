@@ -19,6 +19,7 @@ import { isChunkLoadError } from '@/lib/chunk-load-error';
 import { recoverChunkLoad } from '@/lib/chunk-version-skew';
 import { getEntityBounds } from '../../utils/viewportUtils.js';
 import { flySpeedStore } from './flySpeedStore.js';
+import { wholeModelBounds } from './viewport/viewport-bounds-resolution.js';
 import type { WalkController } from './walk/walkController.js';
 import { takeWalkStart } from './walk/walkStart.js';
 
@@ -123,7 +124,7 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
           if (seq === walkLoadSeq) walkLoading = false;
           if (aborted || seq !== walkLoadSeq) return;
           console.warn('[walk] Failed to load walk controller:', error);
-          if (isChunkLoadError(error)) recoverChunkLoad();
+          if (isChunkLoadError(error)) recoverChunkLoad(error);
         });
       } else {
         walkLoadSeq += 1;
@@ -163,7 +164,7 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       // Match the viewcube, including Cesium north-up when its basemap is live.
       const { cesiumEnabled, cesiumAvailable } = useViewerStore.getState();
       const rotation = presetViewRotation(view, coordinateInfoRef.current?.buildingRotation, cesiumEnabled && cesiumAvailable);
-      camera.setPresetView(view, geometryBoundsRef.current, rotation);
+      camera.setPresetView(view, wholeModelBounds({ rendererRef, geometryBoundsRef }), rotation);
       renderScene();
       updateCameraRotationRealtime(camera.getRotation());
       calculateScale();

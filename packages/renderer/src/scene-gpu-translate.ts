@@ -8,6 +8,7 @@
  * edit-card translations without CPU readback or re-tessellation).
  */
 
+import type { EntityMove } from './entity-move.js';
 import type { ModelTranslations } from './model-translation.js';
 import type { BoundingBox } from './scene-raycaster.js';
 import { unionOfBoxes } from './scene-geometry.js';
@@ -148,6 +149,7 @@ function translateGpuVertexSpans(
   vertexBuffer: GPUBuffer,
   spans: readonly GpuBatchSpanRange[],
   delta: readonly [number, number, number],
+  edit?: EntityMove,
 ): void {
   if (spans.length === 0 || (delta[0] === 0 && delta[1] === 0 && delta[2] === 0)) return;
   if (typeof vertexBuffer.usage === 'number' && (vertexBuffer.usage & GPU_USAGE_STORAGE) === 0) return;
@@ -192,7 +194,10 @@ function translateGpuVertexSpans(
       }
     }
     pass.end();
-    device.queue.submit([encoder.finish()]);
+    if (edit) {
+      edit.stage(device.queue, encoder.finish(), temps);
+      temps.length = 0; // owned until submission
+    } else device.queue.submit([encoder.finish()]);
   } finally {
     for (const buf of temps) buf.destroy();
   }
@@ -210,10 +215,18 @@ export function translateEntityInGpuBatch(
   if (!batch.expressIds.includes(expressId)) return false;
   const [dx, dy, dz] = delta;
   if (dx === 0 && dy === 0 && dz === 0) return true;
+  const bBoxes = batchEntityBoxes.get(batch), list = bBoxes?.get(expressId);
+  const { origin, bounds } = batch;
+  translations?.edit?.onFailure(() => {
+    batch.origin = origin;
+    batch.bounds = bounds;
+    if (list) bBoxes!.set(expressId, list);
+    cachedRaycastLayers.delete(batch);
+  });
   const meta = batchSpanMeta.get(batch);
   const spans = meta?.spans.get(expressId);
   if (meta && spans && spans.length > 0) {
-    translateGpuVertexSpans(meta.device, batch.vertexBuffer, spans, delta);
+    translateGpuVertexSpans(meta.device, batch.vertexBuffer, spans, delta, translations?.edit);
   } else if (batch.expressIds.length === 1) {
     // Single-entity batch with no registered span metadata: shift its drawable origin so GPU rendering stays in sync with bounds.
     batch.origin = batch.origin
@@ -223,8 +236,6 @@ export function translateEntityInGpuBatch(
     // Multi-entity batch without span metadata cannot move one entity's GPU vertices; refuse without mutating bounds.
     return false;
   }
-  const bBoxes = batchEntityBoxes.get(batch);
-  const list = bBoxes?.get(expressId);
   if (bBoxes && list) {
     bBoxes.set(expressId, list.map((box) => cloneBox(box, dx, dy, dz)));
     cachedRaycastLayers.delete(batch);
@@ -246,29 +257,39 @@ export function translateEntityInGpuBatch(
   return true;
 }
 
-/** Shift every analytical entity box belonging to `modelIndex` after a model translation update. */
-export function translateModelBoxesInGpuBatches(
+// Keep the model-space edges. Undoing a large offset by subtraction can erase a whole span.
+const sourceBoxes = new WeakMap<BoundingBox, BoundingBox>();
+export function placedBox(source: BoundingBox, dx: number, dy: number, dz: number): BoundingBox {
+  const placed = cloneBox(source, dx, dy, dz);
+  sourceBoxes.set(placed, cloneBox(source, 0, 0, 0));
+  return placed;
+}
+
+/** Stage every analytical entity box from its baseline before publishing any of them. */
+export function stageModelBoxesInGpuBatches(
   batches: readonly BatchedMesh[],
   modelIndex: number,
   from: readonly [number, number, number],
   to: readonly [number, number, number],
   batchEntityBoxes: Map<BatchedMesh, Map<number, BoundingBox[]>>,
   cachedRaycastLayers: WeakMap<BatchedMesh, Map<number, BoundingBox>[]>,
-): boolean {
-  const dx = to[0] - from[0];
-  const dy = to[1] - from[1];
-  const dz = to[2] - from[2];
-  if (dx === 0 && dy === 0 && dz === 0) return false;
-  let moved = false;
+): () => boolean {
+  if (to.every((v, i) => v === from[i])) return () => false;
+  const place = (box: BoundingBox) => placedBox(sourceBoxes.get(box) ?? cloneBox(box, -from[0], -from[1], -from[2]), ...to);
+  const staged: { batch: BatchedMesh; map: Map<number, BoundingBox[]>; boxes: Map<number, BoundingBox[]> }[] = [];
   for (const b of batches) {
     if ((b.modelIndices?.[0] ?? 0) !== modelIndex) continue;
     const map = batchEntityBoxes.get(b);
     if (!map) continue;
-    for (const [id, list] of map) map.set(id, list.map((box) => cloneBox(box, dx, dy, dz)));
-    cachedRaycastLayers.delete(b);
-    moved = true;
+    staged.push({ batch: b, map, boxes: new Map([...map].map(([id, list]) => [id, list.map(place)])) });
   }
-  return moved;
+  return () => {
+    for (const { batch, map, boxes } of staged) {
+      for (const [id, list] of boxes) map.set(id, list);
+      cachedRaycastLayers.delete(batch);
+    }
+    return staged.length > 0;
+  };
 }
 
 /** Merge analytical bounds for `expressId` across batches belonging to `modelIndex`. */

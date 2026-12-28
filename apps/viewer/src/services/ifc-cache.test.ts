@@ -22,6 +22,8 @@ import {
   clearSceneSnapshot,
   deleteCached,
 } from './ifc-cache.js';
+import { FolderOpfs } from '../test/folder-opfs.js';
+import { storedModelLock } from './stored-model-lock.js';
 
 const KB = 1024;
 const MB = 1024 * 1024;
@@ -223,6 +225,161 @@ describe('ifc-cache LRU eviction correctness (blocker #2)', () => {
     assert.ok(await getCached('a'), 'a survives a failed eviction');
     assert.ok(await getCached('b'), 'b survives a failed eviction');
     assert.ok(await getCached('c'), 'c survives a failed eviction');
+  });
+
+  /** The page's locks and another tab's, and what happens in between. */
+  function useLocks(between: { query?: () => Promise<unknown>; given?: (name: string) => Promise<unknown>; done?: (name: string) => Promise<unknown> } = {}) {
+    const opfs = new FolderOpfs(), { locks } = opfs.env({});
+    const page = {
+      async query() { const now = await locks.query(); await between.query?.(); return now; },
+      request: (name: string, options: LockOptions, work: LockGrantedCallback<unknown>) => locks.request(name, options, async lock => {
+        if (lock) await between.given?.(name);
+        const result = await work(lock);
+        if (lock) await between.done?.(name);
+        return result;
+      }),
+    };
+    Object.defineProperty(globalThis, 'navigator', { value: { locks: page }, configurable: true, writable: true });
+    const open = (key: string) => new Promise<void>(held => {
+      void opfs.env({}).locks.request(storedModelLock(key), { mode: 'shared' }, () => new Promise(() => { held(); }));
+    });
+    return { open };
+  }
+
+  it('#14851 passes over the entry of a model that is open in some tab, even if it is the oldest', async () => {
+    const db = await openDatabase();
+    await useLocks().open('a');
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    assert.ok(await getCached('a'), 'the open model keeps its entry');
+    assert.equal(await getCached('b'), null);
+    assert.equal(await evictToFree(db, 3 * KB, '__none__'), false, 'the open one does not count as space');
+    assert.ok(await getCached('c'));
+  });
+
+  it('#14851 keeps the entry of a model that another tab opens while room is being made', async () => {
+    const db = await openDatabase();
+    let opened: Promise<void> | undefined;
+    const { open } = useLocks({ query: () => opened ??= open('a') });
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    assert.ok(await getCached('a'), 'opened after the locks were looked at');
+    assert.equal(await getCached('b'), null, 'the next oldest went instead');
+  });
+
+  it('#14851 deletes only what it has looked at, and before anybody else gets the lock', async () => {
+    const db = await openDatabase();
+    let replaced = false;
+    const stored: string[] = [];
+    useLocks({
+      given: async name => {
+        if (name !== storedModelLock('a') || replaced) return;
+        replaced = true;
+        await setCached('a', patterned(2 * KB, 20), 'new.ifc', 2 * KB);
+      },
+      done: async name => { for (const key of ['a', 'b', 'c']) if (name === storedModelLock(key) && await getCached(key)) stored.push(key); },
+    });
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    const kept = await getCached('a');
+    assert.ok(kept && await bytesEqual(kept.buffer, patterned(2 * KB, 20)), 'the new entry stays');
+    assert.equal(await getCached('b'), null, 'the oldest is now another');
+    assert.deepEqual(stored, ['a'], 'b was gone when its lock was given back');
+  });
+
+  it('#14851 does not evict a same-millisecond replacement (new or legacy), while an unreplaced legacy entry still evicts', async t => {
+    const db = await openDatabase();
+    const putLegacy = async (key: string, createdAt: number) => {
+      const tx = db.transaction(STORE_NAME_FOR_TEST, 'readwrite');
+      await new Promise<void>((resolve, reject) => {
+        tx.objectStore(STORE_NAME_FOR_TEST).put({ key, buffer: new ArrayBuffer(2 * KB), fileName: 'old.ifc', fileSize: 2 * KB, createdAt });
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    };
+    const T = 1_700_000_000_000;
+    let now = T;
+    t.mock.method(Date, 'now', () => now);
+
+    // 1. New entry replaced by another new write in the exact same millisecond.
+    await clearCache();
+    now = T;
+    await setCached('a', patterned(2 * KB, 10), 'a.ifc', 2 * KB);
+    now = T + 1;
+    await setCached('b', patterned(2 * KB, 11), 'b.ifc', 2 * KB);
+    let replaced = false;
+    const locks1 = useLocks({
+      given: async name => {
+        if (name !== storedModelLock('a') || replaced) return;
+        replaced = true;
+        now = T;
+        await setCached('a', patterned(2 * KB, 20), 'new.ifc', 2 * KB);
+        void locks1.open('a');
+      },
+    });
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    const kept1 = await getCached('a');
+    assert.ok(kept1 && await bytesEqual(kept1.buffer, patterned(2 * KB, 20)), 'same-ms replacement stays');
+    assert.equal(await getCached('b'), null, 'next oldest evicted instead');
+
+    // 2. Legacy entry (no writeId) replaced by a new write in the exact same millisecond.
+    await clearCache();
+    await putLegacy('a', T);
+    now = T + 1;
+    await setCached('b', patterned(2 * KB, 11), 'b.ifc', 2 * KB);
+    replaced = false;
+    const locks2 = useLocks({
+      given: async name => {
+        if (name !== storedModelLock('a') || replaced) return;
+        replaced = true;
+        now = T;
+        await setCached('a', patterned(2 * KB, 21), 'new2.ifc', 2 * KB);
+        void locks2.open('a');
+      },
+    });
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    const kept2 = await getCached('a');
+    assert.ok(kept2 && await bytesEqual(kept2.buffer, patterned(2 * KB, 21)), 'legacy same-ms replacement stays');
+    assert.equal(await getCached('b'), null, 'next oldest evicted instead');
+
+    // 3. Unreplaced legacy entry (no writeId) still evicts cleanly.
+    await clearCache();
+    await putLegacy('a', T);
+    useLocks();
+    assert.equal(await evictToFree(db, 2 * KB, '__none__'), true);
+    assert.equal(await getCached('a'), null, 'unreplaced legacy entry evicts');
+
+    // 4. Without crypto.randomUUID (e.g. non-secure context), fallback writeId still carries random entropy so two tabs cannot collide on `${T}-1`.
+    await clearCache();
+    const origCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    t.after(() => { if (origCrypto) Object.defineProperty(globalThis, 'crypto', origCrypto); });
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) },
+    });
+    now = T;
+    await setCached('a', patterned(2 * KB, 30), 'a.ifc', 2 * KB);
+    await setCached('b', patterned(2 * KB, 31), 'b.ifc', 2 * KB);
+    const rawRead = (key: string) => new Promise<{ writeId?: string } | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME_FOR_TEST, 'readonly');
+      const req = tx.objectStore(STORE_NAME_FOR_TEST).get(key);
+      req.onsuccess = () => resolve(req.result as { writeId?: string } | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    const wA = (await rawRead('a'))?.writeId;
+    const wB = (await rawRead('b'))?.writeId;
+    assert.ok(wA && wB && wA !== wB, 'fallback writeIds are unique');
+    assert.match(wA, new RegExp(`^${T}-\\d+-[0-9a-f]{32}$`), 'fallback writeId includes 128-bit random hex entropy across tabs');
+    assert.match(wB, new RegExp(`^${T}-\\d+-[0-9a-f]{32}$`), 'fallback writeId includes 128-bit random hex entropy across tabs');
+  });
+
+  it('#14851 removes the notes of the entries it deletes, and only those', async t => {
+    const notes = new Map(['a', 'b', 'c'].map(key => [`ifc-lite:stored-model-lock:${key}`, '1']));
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    t.after(() => { if (before) Object.defineProperty(globalThis, 'localStorage', before); else Reflect.deleteProperty(globalThis, 'localStorage'); });
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { removeItem: (name: string) => notes.delete(name) } });
+    const db = await openDatabase();
+    assert.equal(await evictToFree(db, 1024 * MB, '__none__'), false);
+    assert.equal(notes.size, 3, 'nothing was deleted');
+    assert.equal(await evictToFree(db, 3 * KB, '__none__'), true);
+    assert.deepEqual([...notes.keys()], ['ifc-lite:stored-model-lock:c']);
   });
 
   it('leaves surviving entries byte-identical (no corruption of neighbours)', async () => {

@@ -10,6 +10,7 @@ import { stepRecordId, stepRecordKeyword } from './step-record-frame.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import { resolveExpressBase, toStepReal } from './step-serialization.js';
 import type { ExportPass } from './step-export-types.js';
+import { reportWarning } from './export-warning-details.js';
 import { normalizeVerticalDatumToEgm2008, recordGeoreferencingEdit } from './step-vertical-datum-normalization.js';
 import type { StepCoordinateNormalizationOptions } from './step-coordinate-options.js';
 
@@ -70,32 +71,28 @@ function normalizeMapUnitsToMetres(pass: ExportPass, allocateId: () => number): 
   let metreId = [...records.values()].find(({ record }) => record.type === 'IFCSIUNIT'
     && enumeration(record.slots[1]) === 'LENGTHUNIT' && withoutComments(record.slots[2] ?? '') === '$'
     && enumeration(record.slots[3]) === 'METRE')?.id;
-  const warn = (id: number, reason: string): void => {
-    const message = `Cannot normalize IfcProjectedCRS #${id} map units to metres: ${reason}. Its map units and coordinate operations were preserved.`;
-    pass.warnings.push(message); console.warn(`[StepExporter] ${message}`);
-  };
   for (const target of operations.keys()) {
     if (records.get(target)?.record.type !== 'IFCPROJECTEDCRS') {
-      warn(target, 'the target is not a retained IfcProjectedCRS');
+      reportWarning(pass, 'mapUnitsTargetNotCrs', { id: target });
     }
   }
   for (const crs of records.values()) {
     if (crs.record.type !== 'IFCPROJECTEDCRS') continue;
     const consumers = operations.get(crs.id) ?? [];
-    if (unreadableOperation) { warn(crs.id, 'a retained coordinate operation cannot be parsed safely'); continue; }
+    if (unreadableOperation) { reportWarning(pass, 'mapUnitsUnreadableOperation', { id: crs.id }); continue; }
     if (!consumers.length) continue;
     const name = crs.record.slots[0]?.trim() ?? '';
     if (/^'[A-Z_]+\s*\[/i.test(name)
       || [...records.values()].some(({ record }) => record.type === 'IFCWELLKNOWNTEXT' && ref(record.slots[1]?.trim()) === crs.id)) {
-      warn(crs.id, 'a retained WKT definition may declare its own coordinate units'); continue;
+      reportWarning(pass, 'mapUnitsWkt', { id: crs.id }); continue;
     }
     const authoredUnit = crs.record.slots[6]?.trim();
     const unitId = withoutComments(authoredUnit ?? '') === '$' ? projectUnitForContexts(consumers, records, schema) : ref(authoredUnit);
     const factor = unitId === undefined ? undefined : lengthUnitFactor(unitId, records);
-    if (factor === undefined) { warn(crs.id, 'the applicable length unit is missing, ambiguous, or unsupported'); continue; }
+    if (factor === undefined) { reportWarning(pass, 'mapUnitsUnknownUnit', { id: crs.id }); continue; }
     if (factor === 1) continue;
     if (consumers.some(({ record }) => !maps.has(record.type))) {
-      warn(crs.id, 'a retained coordinate operation is not an IfcMapConversion'); continue;
+      reportWarning(pass, 'mapUnitsOtherOperation', { id: crs.id }); continue;
     }
     const replacements = new Map<RecordEntry, string[]>();
     for (const operation of consumers) {
@@ -107,7 +104,7 @@ function normalizeMapUnitsToMetres(pass: ExportPass, allocateId: () => number): 
       [2, 3, 4, 7].forEach((index, position) => { slots[index] = toStepReal(values[position] * factor); });
       replacements.set(operation, slots);
     }
-    if (replacements.size !== consumers.length) { warn(crs.id, 'a coordinate operation has invalid offsets or scale'); continue; }
+    if (replacements.size !== consumers.length) { reportWarning(pass, 'mapUnitsInvalidOperation', { id: crs.id }); continue; }
     if (metreId === undefined) {
       metreId = allocateId();
       pass.entities.push(`#${metreId}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`);

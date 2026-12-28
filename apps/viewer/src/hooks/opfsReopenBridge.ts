@@ -35,6 +35,7 @@ export interface OpfsFastReopenHookParams {
   isStale: () => boolean;
   trace: LoadTrace;
   preflightReplacement: () => boolean | Promise<boolean>;
+  keepStoredCopy?: () => void;
   beginLoad: (skipPickStart?: boolean) => void;
   setProgress: (p: { phase: string; percent: number } | null) => void;
   setGeometryResult: (g: GeometryResult | null) => void;
@@ -49,6 +50,9 @@ export interface OpfsFastReopenHookParams {
       loadPath: 'cache';
       tessellationTier?: TessellationQuality;
       skipSmallCuts?: boolean;
+      publishIf?: () => boolean;
+      publishWith?: (publish: () => void) => void;
+      maxExpressId?: number;
     },
     instancedShards?: ArrayBuffer[],
   ) => Promise<void>;

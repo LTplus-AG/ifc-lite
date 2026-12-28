@@ -8,6 +8,7 @@ import { computeFullSourceHash, computeFullSourceHashFromBlob } from '@/utils/so
 import { enqueueSourceLoad } from '@/lib/sources/loadQueue';
 import { resolveModels } from './model-targets';
 import type { WorkflowRun } from './run-session';
+import { flowError, parsedForFlow } from './flow-refusals';
 
 export type AddLocalModel = (file: File, options?: { name?: string; modelId?: string; workflowOwner?: string }) => Promise<string | null>;
 interface BoundModel {
@@ -18,13 +19,13 @@ interface BoundModel {
 const bindings = new Map<string, readonly BoundModel[]>();
 function bindModel(session: SessionModel): BoundModel {
   const model = useViewerStore.getState().models.get(session.modelId);
-  if (!completeModel(model)) throw new Error(`Model did not finish loading: ${session.modelId}`);
+  if (!completeModel(model)) throw flowError('modelIncomplete', { model: session.modelId });
   return { session, store: new WeakRef(model.ifcDataStore), placementIdentity: model.sourceContentHash };
 }
 async function fullModelIdentity(model: FederatedModel): Promise<string> {
   const hash = model.sourceFile ? await computeFullSourceHashFromBlob(model.sourceFile)
     : model.ifcDataStore ? await model.ifcDataStore.source.withMaterializedAsync(computeFullSourceHash) : null;
-  if (!hash) throw new Error('Full source hashing is unavailable for this workflow model');
+  if (!hash) throw flowError('modelHash');
   return hash;
 }
 
@@ -42,7 +43,7 @@ function pinModels(run: WorkflowRun, models: readonly SessionModel[]): void {
   pins.set(run, { mutationRevision: state.mutationVersion, geometryRevision: state.geometryContentVersion,
     models: new Map([...(pins.get(run)?.models ?? []), ...models.map(({ modelId }) => {
       const model = state.models.get(modelId);
-      if (!completeModel(model)) throw new Error(`Model did not finish loading: ${modelId}`);
+      if (!completeModel(model)) throw flowError('modelIncomplete', { model: modelId });
       return [modelId, { store: model.ifcDataStore, sourceIdentity: model.sourceContentHash, mutationView: state.getMutationView(modelId) }] as const;
     })]),
   });
@@ -69,21 +70,21 @@ export async function loadSessionModels(run: WorkflowRun, graphId: string, addMo
   const files = run.get<Readonly<Record<string, readonly File[]>>>(filesValue, 'files');
   const models: SessionModel[] = [];
   const old = bindings.get(graphId) ?? [];
-  if (!Array.isArray(selectors) || !selectors.every(isModelSelector)) throw new Error('Invalid loaded-model selectors');
+  if (!Array.isArray(selectors) || !selectors.every(isModelSelector)) throw flowError('loadedSelectors');
   for (const selector of selectors) {
     for (const id of resolveModels(selector, useViewerStore.getState())) {
       const m = useViewerStore.getState().models.get(id);
-      if (!completeModel(m)) throw new Error(`Model did not finish loading: ${id}`);
+      if (!completeModel(m)) throw flowError('modelIncomplete', { model: id });
       models.push({ modelId: id, slotId: selector.kind === 'slot' ? selector.slotId : 'loaded', filename: m.sourceFile?.name ?? m.name, sourceIdentity: await fullModelIdentity(m) });
       run.check();
     }
   }
   for (const [slotId, selected] of Object.entries(files)) for (const file of selected) {
     run.check();
-    if (!file.name.toLowerCase().endsWith('.ifc')) throw new Error(`Local model input requires IFC: ${file.name}`);
+    if (!file.name.toLowerCase().endsWith('.ifc')) throw flowError('needsIfc', { name: file.name });
     const identity = await computeFullSourceHashFromBlob(file);
     run.check();
-    if (!identity) throw new Error('Full source hashing is unavailable for this workflow file');
+    if (!identity) throw flowError('fileHash');
     const candidate = old.find(({ session, store, placementIdentity }) => {
       const model = useViewerStore.getState().models.get(session.modelId);
       return session.slotId === slotId && session.filename === file.name && session.sourceIdentity === identity
@@ -106,27 +107,27 @@ export async function loadSessionModels(run: WorkflowRun, graphId: string, addMo
       run.check();
     });
     const loaded = useViewerStore.getState().models.get(id);
-    if (!completeModel(loaded)) throw new Error(`Model did not finish loading: ${file.name}`);
+    if (!completeModel(loaded)) throw flowError('modelIncomplete', { model: file.name });
     models.push({ modelId: id, slotId, filename: file.name, sourceIdentity: identity });
     bindings.set(graphId, models.map(bindModel));
   }
-  if (models.length === 0) throw new Error('Select local IFC files or explicitly choose loaded models');
-  if (models.length > 100) throw new Error('At most 100 models can participate in one workflow');
+  if (models.length === 0) throw flowError('noModels');
+  if (models.length > 100) throw flowError('tooManyModels');
   bindings.set(graphId, models.map(bindModel));
   pinModels(run, models);
   return { runId: run.id, models };
 }
 
 export function checkedModelSet(run: WorkflowRun, value: unknown): SessionModels {
-  if (typeof value !== 'object' || value === null || !('runId' in value) || value.runId !== run.id || !('models' in value) || !Array.isArray(value.models)) throw new Error('Model set does not belong to this workflow run');
+  if (typeof value !== 'object' || value === null || !('runId' in value) || value.runId !== run.id || !('models' in value) || !Array.isArray(value.models)) throw flowError('modelSetOwner');
   const result = value as SessionModels;
   if (result.models.length === 0 || result.models.length > 100 || !result.models.every((model) => typeof model === 'object' && model !== null
-    && typeof model.modelId === 'string' && typeof model.slotId === 'string' && typeof model.filename === 'string')) throw new Error('Invalid workflow model set');
+    && typeof model.modelId === 'string' && typeof model.slotId === 'string' && typeof model.filename === 'string')) throw flowError('modelSet');
   checkWorkflowModelPins(run);
-  for (const model of result.models) if (!completeModel(useViewerStore.getState().models.get(model.modelId))) throw new Error('A workflow model was removed or replaced');
+  for (const model of result.models) if (!completeModel(useViewerStore.getState().models.get(model.modelId))) throw flowError('modelGone');
   if (!pins.has(run)) pinModels(run, result.models);
   const pinned = pins.get(run);
-  if (result.models.some((model) => !pinned?.models.has(model.modelId))) throw new Error('Model set contains an unowned workflow model');
+  if (result.models.some((model) => !pinned?.models.has(model.modelId))) throw flowError('modelUnowned');
   checkWorkflowModelPins(run);
   return result;
 }
@@ -134,7 +135,7 @@ export function checkedModelSet(run: WorkflowRun, value: unknown): SessionModels
 export function assignSessionTags(run: WorkflowRun, value: unknown, rulesValue: unknown): SessionModels {
   run.progress('Assigning model tags');
   const models = checkedModelSet(run, value);
-  const rules = parseTagRules(rulesValue);
+  const rules = parsedForFlow(() => parseTagRules(rulesValue), 'tagRules');
   for (const m of models.models) {
     const tags = new Set(rules.filter((r) => matchesFilename(m.filename, r)).flatMap((r) => [...r.tags]));
     if (rules.length && !tags.size) run.warn(`No filename tag rule matched ${m.filename}`);

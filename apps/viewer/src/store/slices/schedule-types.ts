@@ -87,6 +87,8 @@ export interface ScheduleSlice {
 
   commitGeneratedSchedule: (data: ScheduleExtraction, sourceModelId: string) => void;
   clearGeneratedSchedule: () => number;
+  /** Drop the schedule on screen with every edit and generated task; the Gantt panel then reads the active model's again. */
+  discardSchedule: () => void;
 
   // ── Schedule editing (P1) ──────────────────────────────
   updateTask: (

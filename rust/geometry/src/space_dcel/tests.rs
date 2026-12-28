@@ -1573,3 +1573,30 @@
         let e = segs[0].b;
         assert!((e[0] - 1.09).abs() < 1e-9 && e[1].abs() < 1e-9, "end must snap to (1.09, 0): {e:?}");
     }
+
+    /// #13373. After one T split and one crossing, each piece must still
+    /// belong to the original wall and have the right face offset.
+    #[test]
+    fn split_wall_keeps_its_source_and_thickness_through_a_crossing_13373() {
+        let walls = [
+            InputSegment::new([0., 0.], [9., 0.], Some(10)).with_half_thickness(0.15),
+            InputSegment::new([2., 0.03125], [2., 2.03125], Some(20)).with_half_thickness(0.05),
+            InputSegment::new([6., -2.], [6., 3.], Some(30)).with_half_thickness(0.08),
+        ];
+        let arr = Arrangement::resolve(&walls, 0.1);
+        let mut spine = Vec::new();
+        for edge in &arr.edges {
+            let wall = walls.iter().find(|w| w.source_element == edge.source).unwrap();
+            assert_eq!(edge.half_thickness, wall.half_thickness);
+            let (a, b) = (arr.vertices[edge.a], arr.vertices[edge.b]);
+            if edge.source == Some(10) {
+                assert_eq!([a[1], b[1]], [0., 0.]);
+                spine.push([a[0], b[0]]);
+            } else {
+                assert_eq!([a[0], b[0]], [wall.a[0], wall.b[0]]);
+            }
+        }
+        assert_eq!(arr.edges.len(), 6);
+        spine.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        assert_eq!(spine, [[0., 2.], [2., 6.], [6., 9.]]);
+    }

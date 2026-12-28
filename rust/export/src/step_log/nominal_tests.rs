@@ -28,6 +28,20 @@ fn a_named_member_outranks_the_source_token() {
 }
 
 #[test]
+fn nominal_integer_vectors_14986() {
+    let vectors: Vec<(&str, f64, &str)> =
+        serde_json::from_str(include_str!("../../tests/fixtures/nominal_integer_vectors.json"))
+            .expect("nominal integer vectors parse");
+    for (declared, value, expected) in vectors {
+        assert_eq!(
+            serialize_nominal_value(&json!(value), pvt::INTEGER, Some(declared)),
+            expected,
+            "{declared} with input {value}",
+        );
+    }
+}
+
+#[test]
 fn shape_fallbacks_match_serialize_property_value() {
     assert_eq!(serialize_property_value(&json!(null), pvt::LOGICAL), "IFCLOGICAL(.U.)");
     assert_eq!(serialize_property_value(&json!(null), pvt::STRING), "$");
@@ -37,6 +51,19 @@ fn shape_fallbacks_match_serialize_property_value() {
     assert_eq!(serialize_property_value(&json!("vendor"), pvt::STRING), "IFCLABEL('vendor')");
     // A vendor token is not an IfcValue member: the shape decides.
     assert_eq!(serialize_nominal_value(&json!("X"), pvt::STRING, Some("IFCACMEWIDGETCODE")), "IFCLABEL('X')");
+}
+
+/// (#14650) `Number('')` is 0, a value nobody entered.
+#[test]
+fn blank_text_in_a_numeric_property_states_no_number_14650() {
+    for (ty, zero) in [(pvt::REAL, "IFCREAL(0.)"), (pvt::INTEGER, "IFCINTEGER(0)")] {
+        for blank in ["", "  ", "\t\n", "\u{feff}"] {
+            assert_eq!(serialize_property_value(&json!(blank), ty), "$", "{ty} {blank:?}");
+            assert_eq!(serialize_nominal_value(&json!(blank), ty, Some("IFCNUMERICMEASURE")), "$", "{ty} {blank:?}");
+        }
+        assert_eq!(serialize_property_value(&json!("0"), ty), zero);
+        assert_eq!(serialize_property_value(&json!(0), ty), zero);
+    }
 }
 
 /// (#8142)
@@ -74,17 +101,20 @@ fn an_aggregate_value_type_is_refused_as_an_aggregate_8142() {
     }
 }
 
-/// (#8142) Known gap, pinned as `main` behaves: IFC4X3 declares
-/// `IfcCountMeasure` over INTEGER, but every path still reads IFC4's NUMBER,
-/// so a count is checked and written as a real in IFC4X3 too. The fix is the
-/// follow-up on `fix/ifc4x3-count-measure`.
+/// (#14817) `IfcCountMeasure` is a NUMBER in IFC4 and an INTEGER in IFC4X3, so
+/// a count is checked and written as a whole number there.
 #[test]
-fn an_ifc4x3_count_is_still_a_real_known_gap_8142() {
-    for schema in ["IFC4", "IFC4X3"] {
-        assert!(check_literal_measure(fam(schema), "IfcCountMeasure", "3.", true).is_ok(), "{schema}");
-        assert_eq!(canonical_literal(fam(schema), "IfcCountMeasure", "3"), "3.", "{schema}");
-        assert_eq!(check_real_measure(fam(schema), "IfcCountMeasure", 3.5, true), Ok(MeasureNumber::Real), "{schema}");
-    }
+fn a_count_is_a_whole_number_in_ifc4x3_14817() {
+    assert!(check_literal_measure(fam("IFC4"), "IfcCountMeasure", "3.", true).is_ok());
+    assert_eq!(canonical_literal(fam("IFC4"), "IfcCountMeasure", "3"), "3.");
+    assert_eq!(check_real_measure(fam("IFC4"), "IfcCountMeasure", 3.5, true), Ok(MeasureNumber::Real));
+
+    assert!(check_literal_measure(fam("IFC4X3"), "IfcCountMeasure", "3", true).is_ok());
+    assert!(check_literal_measure(fam("IFC4X3"), "IfcCountMeasure", "3.5", true).is_err());
+    assert_eq!(canonical_literal(fam("IFC4X3"), "IfcCountMeasure", "3."), "3");
+    assert_eq!(check_real_measure(fam("IFC4X3"), "IfcCountMeasure", 3.0, true), Ok(MeasureNumber::Integer(3)));
+    assert!(check_real_measure(fam("IFC4X3"), "IfcCountMeasure", 3.5, true).unwrap_err().contains("takes a whole number in IFC4X3"));
+
     assert_eq!(serialize_nominal_value(&json!(3), pvt::INTEGER, Some("IFCCOUNTMEASURE")), "IFCCOUNTMEASURE(3.)");
     assert_eq!(super::super::values::typed_marker("IfcCountMeasure", &json!(3)).unwrap(), "IFCCOUNTMEASURE(3.)");
 }
@@ -109,6 +139,25 @@ fn typed_marker_refuses_a_type_name_that_breaks_out_of_the_attribute_list() {
         assert!(typed_marker(bad, &json!("x")).is_err(), "{bad:?} must be refused");
     }
     assert_eq!(typed_marker("IfcLabel", &json!("x")).unwrap(), "IFCLABEL('x')");
+}
+
+#[test]
+fn typed_segments_are_lists_of_positive_safe_indices_15337() {
+    use super::super::values::typed_marker;
+    assert_eq!(typed_marker("IfcLineIndex", &json!([2, 3])).unwrap(), "IFCLINEINDEX((2,3))");
+    assert_eq!(typed_marker("ArcIndex", &json!([1, 2.0, 3])).unwrap(), "IFCARCINDEX((1,2,3))");
+    assert_eq!(typed_marker("LineIndex", &json!([1, 2, 9_007_199_254_740_991u64])).unwrap(),
+        "IFCLINEINDEX((1,2,9007199254740991))");
+    for (name, indices) in [
+        ("IfcLineIndex", json!([1])), ("IfcArcIndex", json!([1, 2])),
+        ("IfcArcIndex", json!([1, 2, 3, 4])), ("IfcLabel", json!([1, 2])),
+        ("IfcLineIndex", json!([0, 2])), ("IfcLineIndex", json!([1, -1])),
+        ("IfcLineIndex", json!([1, 2.5])), ("IfcArcIndex", json!([1, "2", 3])),
+        ("IfcLineIndex", json!([1, 9_007_199_254_740_992u64])),
+    ] {
+        let err = typed_marker(name, &indices).unwrap_err();
+        assert_eq!(err.0, format!("Cannot write {}: expected positive integer segment indices", name.to_uppercase()));
+    }
 }
 
 #[test]

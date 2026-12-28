@@ -11,6 +11,7 @@
  * deliberately dumb, mirroring `clashSlice` + `useClash`.
  */
 
+import type { Refusal } from '@/lib/refusal';
 import type { StateCreator } from 'zustand';
 import type { DiffScope, IdentityMapEntry, ModelDiff } from '@ifc-lite/diff';
 import type { CompareRef } from '@/lib/compare/buildFingerprints';
@@ -194,7 +195,8 @@ export interface CompareSlice {
    */
   compareRunSeq: number;
   compareRunning: boolean;
-  compareError: string | null;
+  /** Why the last run failed; worded where it is shown (#14777). */
+  compareError: Refusal | null;
   /** GlobalId of the entry focused in the list (for highlight). */
   compareSelectedKey: string | null;
   /**
@@ -236,7 +238,7 @@ export interface CompareSlice {
   setCompareResult: (result: CompareResult | null) => void;
   bumpCompareRunSeq: () => void;
   setCompareRunning: (running: boolean) => void;
-  setCompareError: (error: string | null) => void;
+  setCompareError: (error: Refusal | null) => void;
   setCompareSelectedKey: (key: string | null) => void;
   /** Bumped by every Clear, so a run in flight can tell a dismissal happened even with no result yet. */
   compareClearEpoch: number;

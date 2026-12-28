@@ -7,6 +7,7 @@ import { before, afterEach, test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { act } from 'react';
+import { PropertyValueType } from '@ifc-lite/data';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
@@ -112,6 +113,24 @@ test('ion Cancel upload aborts the active request and exposes the partial asset 
   assert.equal(activityCanceller(job.id), null);
   assert.ok(document.querySelector('a[href="https://ion.cesium.com/assets/77"]'));
   assert.equal(button('Upload').disabled, false, 'the user can retry after cancellation');
+});
+
+test('#14672 a value saved without its unit is reported with the upload and does not stop it', async () => {
+  const dataStore = await parseFixtureModel();
+  const model = { ...fixtureModel('units.ifc'), ifcDataStore: dataStore, schemaVersion: 'IFC4' as const };
+  const view = new MutablePropertyView(dataStore.properties ?? null, model.id);
+  configureMutationView(view, dataStore);
+  view.setProperty(FIXTURE_WALL_A, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+  useViewerStore.setState({ ...fixtureModels(model), activeModelId: model.id, mutationViews: new Map([[model.id, view]]),
+    georefMutations: new Map(), scheduleData: null, scheduleIsEdited: false, scheduleSourceModelId: null });
+  let sent: IonUploadInput | undefined;
+  render(<CesiumIonExportDialog surface="ribbon" upload={async input => { sent = input; return { assetId: 43 }; }} />);
+  click(button('Upload to Cesium ion'));
+  type(document.querySelector<HTMLInputElement>('#ion-token')!, 'private-test-token');
+  click(button('Upload'));
+  await waitFor(() => !!sent, 'the warning must not stop the upload');
+  await waitFor(() => !!document.body.textContent?.includes('The unit "furlong" could not be written for Pset_New.A of IfcWall'), 'the warning must be shown');
+  assert.ok(document.body.textContent?.includes('Submitted for tiling'));
 });
 
 test('#10647 georef notice cannot close the dialog while an upload runs', async () => {

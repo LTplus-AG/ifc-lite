@@ -33,12 +33,13 @@ fn read_fixture() -> Option<String> {
     ifc_lite_testkit::fixture_text(FIXTURE)
 }
 
+/// In the model: the vertices are stored relative to the mesh's `origin`.
 fn mesh_centroid(m: &ifc_lite_geometry::Mesh) -> (f64, f64, f64) {
     let (lo, hi) = m.bounds();
     (
-        ((lo.x + hi.x) * 0.5) as f64,
-        ((lo.y + hi.y) * 0.5) as f64,
-        ((lo.z + hi.z) * 0.5) as f64,
+        m.origin[0] + ((lo.x + hi.x) * 0.5) as f64,
+        m.origin[1] + ((lo.y + hi.y) * 0.5) as f64,
+        m.origin[2] + ((lo.z + hi.z) * 0.5) as f64,
     )
 }
 

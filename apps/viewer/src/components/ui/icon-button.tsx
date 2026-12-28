@@ -15,6 +15,7 @@
  *
  * Composes like `Button`: it forwards its ref and every other prop to the
  * underlying `<button>`, so it can sit inside a Radix `...Trigger asChild`.
+ * A disabled one still shows its tooltip, which often says why it is off (#14880).
  * Under the app-level `TooltipProvider` (`ViewerLayout`) neighbouring toolbar
  * tooltips share its skip-delay; rendered outside one (a tour card, a
  * standalone dialog, a unit test) it brings its own, because a Radix
@@ -22,6 +23,7 @@
  */
 
 import * as React from 'react';
+import { cn } from '@/lib/utils';
 import { Button, type ButtonProps } from './button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useHasTooltipProvider } from './tooltip';
 
@@ -42,8 +44,13 @@ export interface IconButtonProps extends Omit<ButtonProps, 'aria-label' | 'title
   children: React.ReactNode;
 }
 
+/** `Button` takes no pointer events while disabled, so no hover either. */
+const DISABLED_HOVER = 'disabled:pointer-events-auto disabled:cursor-default';
+/** Without a background at rest, a disabled button must not light up like a live one. */
+const DISABLED_QUIET = 'disabled:hover:not-aria-pressed:not-aria-checked:bg-transparent';
+
 const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
-  ({ label, tooltip, tooltipSide, onTooltipEscapeKeyDown, variant = 'ghost', size = 'icon', type = 'button', children, ...props }, ref) => {
+  ({ label, tooltip, tooltipSide, onTooltipEscapeKeyDown, variant = 'ghost', size = 'icon', type = 'button', className, onPointerDown, children, ...props }, ref) => {
     const hasProvider = useHasTooltipProvider();
     const descriptionId = React.useId();
     // Text the tooltip adds beyond the name (a state, a consequence) would
@@ -62,6 +69,9 @@ const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
             aria-label={label}
             aria-describedby={description ? descriptionId : undefined}
             {...props}
+            className={cn(DISABLED_HOVER, (variant === 'ghost' || variant === 'toggle') && DISABLED_QUIET, className)}
+            // The browser drops a click on a disabled button, not a press, and a press opens a Radix menu.
+            onPointerDown={props.disabled ? undefined : onPointerDown}
           >
             {children}
             {description && <span id={descriptionId} hidden>{description}</span>}

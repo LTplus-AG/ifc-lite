@@ -59,7 +59,8 @@ function planningInventory(store: IfcDataStore, view: MutablePropertyView) {
   class CachedReader extends AnchorEntityReader {
     private readonly records = new Map<number, ReturnType<AnchorEntityReader['entity']>>();
     override entity(id: number) {
-      if (!this.records.has(id)) this.records.set(id, super.entity(id));
+      // A split copies the reviewed membership, including omitted text slots.
+      if (!this.records.has(id)) this.records.set(id, super.entity(id, 'copy'));
       return this.records.get(id) ?? null;
     }
   }

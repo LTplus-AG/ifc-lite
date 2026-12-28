@@ -12,7 +12,8 @@ import { ToolErrorCode } from '@ifc-lite/mcp/browser';
 import { Camera, type Renderer } from '@ifc-lite/renderer';
 import { setGlobalRendererRef, clearGlobalRefs } from '@/hooks/useBCF';
 import { dispatchMainViewerTool } from '../main-viewer-dispatch';
-import { attachCoordinationModelAdder } from '@/services/coordination-loader';
+import { attachCoordinationComposition, attachCoordinationModelAdder } from '@/services/coordination-loader';
+import { endRefreshSession, offerRefreshRetry } from '@/lib/refresh-retry';
 import { flowToJson } from '@/lib/flow/persistence';
 import { resetFeaturesForTest } from '@/lib/features';
 import { readBCF } from '@ifc-lite/bcf';
@@ -264,6 +265,24 @@ it('refuses georeference realignment before clearing a workflow-owned federation
     assert.equal(useViewerStore.getState().models, models);
     assert.equal(reloads, 0);
   } finally { workflow.release(); detach(); }
+});
+
+it('does not replace the open models while edits wait for Retry (#14927)', async () => {
+  await seedCoincidentWalls(2);
+  const s = useViewerStore.getState();
+  const expected = { expected_model_ids: [...s.models.keys()], expected_mutation_version: s.mutationVersion };
+  let replaced = 0;
+  const detach = attachCoordinationComposition({ loadFederatedIfcx: async () => { replaced++; return 'loaded'; } } as never);
+  useViewerStore.setState({ georefMutations: new Map([['failed', { mapConversion: { eastings: 5 } }]]) });
+  offerRefreshRetry('could not load', 'Retry', ['failed'], () => {}, () => {});
+  try {
+    for (const [operation, input] of [
+      ['georeference.realign', { ...expected, expected_geometry_version: s.geometryContentVersion }],
+      ['layers.loadStack', { ...expected, files: [{ name: 'a.ifcx', content: '{}' }] }],
+      ['layers.loadLocalRef', { ref_name: 'none', expected_ref_json: 'null' }],
+    ] as const) await assert.rejects(execute(operation, input), /export or discard the unexported edits first/, operation);
+    assert.equal(replaced, 0);
+  } finally { endRefreshSession(); detach(); useViewerStore.setState({ georefMutations: new Map() }); }
 });
 
 it('posts a staged layer comment to its original entity after selection changes (#10591 r4653276099)', async () => {

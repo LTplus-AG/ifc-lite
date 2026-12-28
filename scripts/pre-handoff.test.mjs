@@ -90,7 +90,7 @@ function staleClone(t) {
 }
 
 /** main() with a recording `commands`; console output and the results table are captured. */
-function runMain(root, gitRunner, argv = []) {
+async function runMain(root, gitRunner, argv = [], customCommands = null) {
   const calls = [];
   const lines = [];
   let rows = [];
@@ -98,9 +98,9 @@ function runMain(root, gitRunner, argv = []) {
   console.log = console.warn = (...args) => lines.push(args.join(' '));
   console.table = (table) => { rows = table; };
   try {
-    const code = main(argv, root, (base, tip) => {
+    const code = await main(argv, root, (base, tip) => {
       calls.push({ base, tip });
-      return [];
+      return customCommands ? customCommands(base, tip) : [];
     }, gitRunner);
     return { code, calls, rows, out: lines.join('\n') };
   } finally {
@@ -113,13 +113,13 @@ const leftovers = (root) => git(root, 'for-each-ref', '--format=%(refname)', 're
 
 const changed = (root, base) => git(root, 'diff', '--name-only', `${base}...HEAD`).split('\n').filter(Boolean);
 
-test('a stale origin/main is replaced by the fetched tip, so the diff is the merge-base diff', (t) => {
+test('a stale origin/main is replaced by the fetched tip, so the diff is the merge-base diff', async (t) => {
   const { clone, stale, mergeBase, tip } = staleClone(t);
   assert.deepEqual(changed(clone, stale).sort(), ['feature.txt', 'main-1.txt', 'main-2.txt'], 'fixture: the stale diff is wide');
 
   const fetchHead = () => readFileSync(join(clone, '.git/FETCH_HEAD'), 'utf8');
   const before = fetchHead();
-  const { code, calls, rows, out } = runMain(clone);
+  const { code, calls, rows, out } = await runMain(clone);
   assert.deepEqual(calls, [{ base: mergeBase, tip }]);
   assert.deepEqual(changed(clone, calls[0].base), ['feature.txt']);
   assert.equal(fetchHead(), before, 'FETCH_HEAD was rewritten');
@@ -128,7 +128,7 @@ test('a stale origin/main is replaced by the fetched tip, so the diff is the mer
   assert.equal(leftovers(clone), '');
 });
 
-test('a mirror-style +refs/*:refs/* refspec does not let the fetch rewrite local main', (t) => {
+test('a mirror-style +refs/*:refs/* refspec does not let the fetch rewrite local main', async (t) => {
   const { dir, up, mergeBase, tip, head } = staleClone(t);
   const mirror = join(dir, 'mirror.git');
   const work = join(dir, 'work');
@@ -140,7 +140,7 @@ test('a mirror-style +refs/*:refs/* refspec does not let the fetch rewrite local
   const fetchHead = () => readFileSync(resolve(work, git(work, 'rev-parse', '--git-path', 'FETCH_HEAD')), 'utf8');
   const before = fetchHead();
 
-  const { code, calls, rows } = runMain(work);
+  const { code, calls, rows } = await runMain(work);
   assert.equal(git(mirror, 'rev-parse', 'refs/heads/main'), head, 'local main was rewritten');
   assert.equal(fetchHead(), before, 'FETCH_HEAD was rewritten');
   assert.deepEqual(calls, [{ base: mergeBase, tip }]);
@@ -155,18 +155,18 @@ test('check-silent-revert is handed the tip; every other --base gate the merge b
   for (const gate of withBase.filter((g) => g.name !== 'silent-revert')) assert.equal(baseOf(gate), 'MERGE-BASE', gate.name);
 });
 
-test('a tag named main or a local branch named origin/main cannot stand in for the real refs', (t) => {
+test('a tag named main or a local branch named origin/main cannot stand in for the real refs', async (t) => {
   const { up, clone, stale, mergeBase, tip } = staleClone(t);
   // Fetch path: upstream carries a `main` tag at the stale commit, which a
   // bare `main` fetch source resolves before the branch.
   git(up, 'tag', 'main', stale);
-  assert.deepEqual(runMain(clone).calls, [{ base: mergeBase, tip }]);
+  assert.deepEqual((await runMain(clone)).calls, [{ base: mergeBase, tip }]);
 
   // Offline path: the fallback must read refs/remotes/origin/main, not a
   // local branch that a bare `origin/main` would resolve first.
   git(clone, 'branch', 'origin/main', 'HEAD');
   git(clone, 'remote', 'set-url', 'origin', join(up, 'missing'));
-  const { code, calls, rows, out } = runMain(clone);
+  const { code, calls, rows, out } = await runMain(clone);
   assert.deepEqual(calls, [{ base: stale, tip: stale }]);
   assert.match(out, /git fetch origin main failed \(.+\); diffed against the local refs\/remotes\/origin\/main/);
   // The stale fallback is a WARN row in the table, not only a log line, and not a failure.
@@ -194,7 +194,7 @@ test('a fetch whose ref then fails to resolve falls back with the reason', (t) =
 });
 
 // #13800 review: a fetch stuck on a prompt must not hang the handoff.
-test('a fetch that hangs is killed at the timeout and falls back with a WARN', { skip: process.platform === 'win32' && 'POSIX shell shim' }, (t) => {
+test('a fetch that hangs is killed at the timeout and falls back with a WARN', { skip: process.platform === 'win32' && 'POSIX shell shim' }, async (t) => {
   assert.equal(typeof preHandoff.nonInteractiveGit, 'function', 'nonInteractiveGit is exported');
   const { dir, clone, stale } = staleClone(t);
   // A `git` whose fetch never returns, used for the fetch alone (its
@@ -207,7 +207,7 @@ test('a fetch that hangs is killed at the timeout and falls back with a WARN', {
   const real = preHandoff.nonInteractiveGit(clone);
   const hangingFetch = (args) => (args.includes('fetch') ? hang : real)(args);
 
-  const { code, calls, rows } = runMain(clone, hangingFetch);
+  const { code, calls, rows } = await runMain(clone, hangingFetch);
   assert.ok(Date.now() - started < 20000, 'the hung fetch outlived its timeout');
   assert.deepEqual(calls, [{ base: stale, tip: stale }]);
   const base = rows.find((row) => row.gate === 'base');
@@ -232,7 +232,7 @@ test('git runs without askpass helpers; ssh gets BatchMode only when nobody conf
   assert.equal(env({}).GIT_SSH_COMMAND, undefined, 'core.sshCommand is left to git');
 });
 
-test('fetch disables auto-maintenance and submodule recursion, and explicit --base origin/main also fetches', (t) => {
+test('fetch disables auto-maintenance and submodule recursion, and explicit --base origin/main also fetches', async (t) => {
   const { clone, stale, mergeBase, tip } = staleClone(t);
   const real = preHandoff.nonInteractiveGit(clone);
   const fetchCalls = [];
@@ -241,7 +241,7 @@ test('fetch disables auto-maintenance and submodule recursion, and explicit --ba
     return real(args);
   };
 
-  const explicit = runMain(clone, spy, ['--base', 'origin/main']);
+  const explicit = await runMain(clone, spy, ['--base', 'origin/main']);
   assert.equal(explicit.code, 0, JSON.stringify(explicit.rows));
   assert.deepEqual(explicit.calls, [{ base: mergeBase, tip }]);
   assert.equal(fetchCalls.length, 1);
@@ -249,13 +249,13 @@ test('fetch disables auto-maintenance and submodule recursion, and explicit --ba
   assert.ok(fetchCalls[0].includes('--no-recurse-submodules'), `expected --no-recurse-submodules in ${fetchCalls[0].join(' ')}`);
 
   // Passing the qualified remote-tracking ref bypasses the fetch and reads it locally.
-  const qualified = runMain(clone, spy, ['--base', 'refs/remotes/origin/main']);
+  const qualified = await runMain(clone, spy, ['--base', 'refs/remotes/origin/main']);
   assert.equal(qualified.code, 0, JSON.stringify(qualified.rows));
   assert.deepEqual(qualified.calls, [{ base: stale, tip: stale }]);
   assert.equal(fetchCalls.length, 1, 'non-origin/main --base must not fetch');
 });
 
-test('startup sweeps dead-PID leftover refs and .lock files while keeping live-PID entries intact', (t) => {
+test('startup sweeps dead-PID leftover refs and .lock files while keeping live-PID entries intact', async (t) => {
   const { dir, up, clone, stale, mergeBase, tip, head } = staleClone(t);
   // Obtain a guaranteed-dead PID from an already-exited child process.
   const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
@@ -280,7 +280,7 @@ test('startup sweeps dead-PID leftover refs and .lock files while keeping live-P
     writeFileSync(deadOrphanLock, '');
     writeFileSync(liveLock, '');
 
-    const { code, calls, rows } = runMain(repo);
+    const { code, calls, rows } = await runMain(repo);
     assert.equal(code, 0, JSON.stringify(rows));
     assert.deepEqual(calls, [{ base: mergeBase, tip }]);
     assert.equal(existsSync(deadLocked), false, `${repo}: dead-PID .lock next to ref should be swept`);
@@ -292,4 +292,122 @@ test('startup sweeps dead-PID leftover refs and .lock files while keeping live-P
       `${repo}: dead-PID ref must be swept while live-PID ref stays`,
     );
   }
+});
+
+test('runGates executes read-only gates concurrently and prints output in deterministic original order', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pre-handoff-parallel-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'package.json'), '{"private":true}\n');
+  // Gate 0 starts first, waits briefly for Gate 1 to prove concurrent overlap,
+  // and finishes AFTER Gate 1 so output ordering is genuinely tested.
+  writeFileSync(join(dir, 'gate.mjs'), [
+    "import { existsSync, writeFileSync } from 'node:fs';",
+    'const [id, peer, extraMs] = process.argv.slice(2);',
+    'writeFileSync(id + ".started", "");',
+    'const deadline = Date.now() + 800;',
+    'let sawPeer = false;',
+    'while (Date.now() < deadline) {',
+    '  if (existsSync(peer + ".started")) { sawPeer = true; break; }',
+    '  await new Promise((r) => setTimeout(r, 15));',
+    '}',
+    'if (Number(extraMs) > 0) await new Promise((r) => setTimeout(r, Number(extraMs)));',
+    'console.log("gate=" + id + " overlap=" + (sawPeer ? "yes" : "no"));',
+  ].join('\n'));
+
+  const logged = [];
+  const rows = await preHandoff.runGates(dir, [
+    { name: 'slow-first', args: ['gate.mjs', 'a', 'b', '80'] },
+    { name: 'fast-second', args: ['gate.mjs', 'b', 'a', '0'] },
+    { name: 'skipped-third', args: ['gate.mjs', 'c', 'a', '0'], unavailable: 'skip reason' },
+  ], (line) => logged.push(line), { concurrency: 2 });
+
+  assert.deepEqual(rows.map((r) => [r.gate, r.result]), [
+    ['slow-first', 'PASS'],
+    ['fast-second', 'PASS'],
+    ['skipped-third', 'SKIPPED'],
+  ]);
+  const output = logged.join('\n');
+  assert.match(output, /gate=a overlap=yes/, `gates must run concurrently, got:\n${output}`);
+  assert.match(output, /gate=b overlap=yes/, `gates must run concurrently, got:\n${output}`);
+  assert.ok(output.indexOf('gate=a') < output.indexOf('gate=b'), `expected deterministic log order:\n${output}`);
+  assert.ok(output.indexOf('gate=b') < output.indexOf('SKIPPED skipped-third'), `expected skipped row last:\n${output}`);
+});
+
+test('runGates bounds concurrency to the configured pool size and honors PRE_HANDOFF_CONCURRENCY', async (t) => {
+  assert.equal(typeof preHandoff.defaultConcurrency, 'function', 'defaultConcurrency is exported');
+  assert.equal(preHandoff.defaultConcurrency({ PRE_HANDOFF_CONCURRENCY: '3' }), 3);
+  assert.throws(() => preHandoff.defaultConcurrency({ PRE_HANDOFF_CONCURRENCY: '0' }), /PRE_HANDOFF_CONCURRENCY/);
+  assert.throws(() => preHandoff.defaultConcurrency({ PRE_HANDOFF_CONCURRENCY: 'abc' }), /PRE_HANDOFF_CONCURRENCY/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'pre-handoff-bound-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'package.json'), '{"private":true}\n');
+  writeFileSync(join(dir, 'worker.mjs'), [
+    "import { readdirSync, unlinkSync, writeFileSync } from 'node:fs';",
+    'const id = process.argv[2];',
+    'const marker = "active-" + id;',
+    'writeFileSync(marker, "");',
+    'let peak = 0;',
+    'const end = Date.now() + 120;',
+    'while (Date.now() < end) {',
+    '  const count = readdirSync(".").filter((f) => f.startsWith("active-")).length;',
+    '  if (count > peak) peak = count;',
+    '  await new Promise((r) => setTimeout(r, 15));',
+    '}',
+    'unlinkSync(marker);',
+    'console.log("peak=" + peak);',
+  ].join('\n'));
+
+  const logged = [];
+  const rows = await preHandoff.runGates(dir, [
+    { name: 'w0', args: ['worker.mjs', '0'] },
+    { name: 'w1', args: ['worker.mjs', '1'] },
+    { name: 'w2', args: ['worker.mjs', '2'] },
+    { name: 'w3', args: ['worker.mjs', '3'] },
+  ], (line) => logged.push(line), { concurrency: 2 });
+
+  assert.deepEqual(rows.map((r) => r.result), ['PASS', 'PASS', 'PASS', 'PASS']);
+  const peaks = [...logged.join('\n').matchAll(/peak=(\d+)/g)].map((m) => Number(m[1]));
+  assert.equal(peaks.length, 4);
+  assert.equal(Math.max(...peaks), 2, `expected bounded concurrency of 2, observed peaks: ${JSON.stringify(peaks)}`);
+});
+
+test('main runs tree-mutating revert-oracle strictly AFTER all read-only gates finish', async (t) => {
+  const { dir, clone } = staleClone(t);
+  const eventsDir = join(dir, 'events');
+  mkdirSync(eventsDir, { recursive: true });
+  const roMarker = join(eventsDir, 'readonly.active');
+  const uiMarker = join(eventsDir, 'uidrift.active');
+
+  // A read-only gate and ui-drift both hold markers while running, then remove them on exit.
+  const roScript = join(eventsDir, 'ro-gate.mjs');
+  writeFileSync(roScript, [
+    "import { unlinkSync, writeFileSync } from 'node:fs';",
+    `writeFileSync(${JSON.stringify(roMarker)}, '');`,
+    'await new Promise((r) => setTimeout(r, 120));',
+    `unlinkSync(${JSON.stringify(roMarker)});`,
+  ].join('\n'));
+  writeFileSync(join(clone, 'scripts/check-ui-drift.mjs'), [
+    "import { unlinkSync, writeFileSync } from 'node:fs';",
+    `writeFileSync(${JSON.stringify(uiMarker)}, '');`,
+    'await new Promise((r) => setTimeout(r, 120));',
+    `unlinkSync(${JSON.stringify(uiMarker)});`,
+  ].join('\n'));
+  // The tree-mutating revert-oracle fails if either read-only gate is still active.
+  writeFileSync(join(clone, 'scripts/check-test-revert-oracle.mjs'), [
+    "import { existsSync } from 'node:fs';",
+    `if (existsSync(${JSON.stringify(roMarker)}) || existsSync(${JSON.stringify(uiMarker)})) {`,
+    "  console.error('revert-oracle overlapped with a read-only gate');",
+    '  process.exit(1);',
+    '}',
+  ].join('\n'));
+  git(clone, 'add', 'scripts/check-ui-drift.mjs', 'scripts/check-test-revert-oracle.mjs');
+  git(clone, 'commit', '-q', '-m', 'instrument stubs');
+
+  const { code, rows } = await runMain(clone, undefined, [], () => [{ name: 'ro-gate', args: [roScript] }]);
+  assert.equal(code, 0, JSON.stringify(rows));
+  assert.deepEqual(
+    rows.map((r) => r.gate),
+    ['ro-gate', 'oracle discovery', 'revert-oracle (CI changed-tests)', 'ui-drift'],
+  );
 });

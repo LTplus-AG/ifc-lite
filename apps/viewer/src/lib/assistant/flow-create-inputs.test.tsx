@@ -82,7 +82,7 @@ test('#7241 reviewed creation retains native Player inputs through Save, export 
     await act(async () => { click(run); await advance(100); });
     for (let tries = 0; tries < 40 && useViewerStore.getState().flowRunning; tries++) await act(async () => advance(25));
     const result = useViewerStore.getState().flowLastRun;
-    assert.ok(result?.ok, useViewerStore.getState().flowLastError ?? 'native Player did not finish');
+    assert.ok(result?.ok, useViewerStore.getState().flowLastError?.reason ?? 'native Player did not finish');
     return result;
   };
   assert.equal(countItems((await finish()).graphOutputs[0].data!), 4, 'unchanged native Player default queries four walls');

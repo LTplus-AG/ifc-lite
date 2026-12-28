@@ -14,9 +14,10 @@
  * timestamp, which is why `version` has to outrank it.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getCommitIndex, invalidateCommitIndex } from '../src/commit-index.js';
+import { listVersionSetRevisions } from '../src/revision-methods.js';
 import { getPinnedModels } from '../src/version-set-browse.js';
 import { BrowserDaluxApiClient } from '../src/http-client.js';
 import {
@@ -577,5 +578,394 @@ describe('concurrent index retention (#8648)', () => {
     release();
     const indexes = await Promise.all(pending);
     expect(await getCommitIndex(clients[0], 'p-alpha', undefined, 0)).not.toBe(indexes[0]);
+  });
+});
+
+/** What the viewer's `SourceHost` does around every provider request: a 429 or 503 that carries `Retry-After`
+ * is asked for again after that wait, three tries and 30 seconds of waiting at most. */
+function hostFetch(inner: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    let waited = 0;
+    for (let attempt = 1; ; attempt++) {
+      const response = await inner(input, init);
+      const header = response.headers.get('Retry-After');
+      if ((response.status !== 429 && response.status !== 503) || header === null || attempt === 3) return response;
+      const wait = Math.min(Number(header) * 1000, 30_000 - waited);
+      if (wait <= 0) return response;
+      waited += wait;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  };
+}
+
+describe('bounded parallel sweep and throttling resilience', () => {
+  beforeEach(() => invalidateCommitIndex());
+  afterEach(() => { vi.useRealTimers(); });
+
+  function makeMultiSetWorld(setCount: number): DaluxMockWorld {
+    const revisions = Array.from({ length: setCount }, (_, i) =>
+      revision(`rev-${i + 1}`, String(i + 1), `2026-01-${String((i % 28) + 1).padStart(2, '0')}`, `hash-${i + 1}`),
+    );
+    const versionSets = Array.from({ length: setCount }, (_, i) => ({
+      versionSetId: `vs-${i}`,
+      name: `Set ${i}`,
+      fileAreaId: 'fa-models',
+      files: { 'file-structural': `rev-${i + 1}` },
+    }));
+    return {
+      projects: [{
+        ...WORLD.projects[0],
+        fileAreas: [{
+          ...WORLD.projects[0].fileAreas[0],
+          files: [{
+            fileId: 'file-structural',
+            fileName: 'structural.ifc',
+            fileRevisionId: `rev-${setCount}`,
+            content: `BYTES-rev-${setCount}`,
+            revisions,
+          }],
+        }],
+        versionSets,
+      }],
+    };
+  }
+
+  async function startHttpDaluxServer(
+    world: DaluxMockWorld,
+    behavior: {
+      delayMs?: number;
+      maxReqPerSec?: number;
+      refuseEveryNth?: number;
+      refuseStatus?: number;
+      retryAfterHeader?: string;
+      dropOnRequest?: number;
+      permanentStatus?: number;
+      malformedOnRequest?: number;
+      onSetFiles?: () => void;
+    } = {},
+  ) {
+    const { createServer } = await import('node:http');
+    const mockFetch = createDaluxApiMock(world, { pageSize: 100 });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let reqCount = 0;
+    let setFilesReqCount = 0;
+    let maxInFlightAfterThrottle = 0;
+    let throttledAt = 0;
+    let faults = 0;
+    const windowTimestamps: number[] = [];
+
+    const server = createServer(async (req, res) => {
+      reqCount += 1;
+      const isSetFiles = (req.url ?? '').includes('/version_sets/') && (req.url ?? '').includes('/files');
+      if (isSetFiles) {
+        setFilesReqCount += 1;
+        behavior.onSetFiles?.();
+      }
+      // Taken before the delay: requests that wait together must not share a number.
+      const ordinal = setFilesReqCount;
+      inFlight += 1;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      if (throttledAt > 0 && reqCount > throttledAt && inFlight > maxInFlightAfterThrottle) {
+        maxInFlightAfterThrottle = inFlight;
+      }
+
+      try {
+        if (behavior.delayMs) {
+          await new Promise((resolve) => setTimeout(resolve, behavior.delayMs));
+        }
+        if (isSetFiles && behavior.permanentStatus) {
+          if (throttledAt === 0) throttledAt = reqCount;
+          res.writeHead(behavior.permanentStatus, {
+            'content-type': 'text/plain',
+            ...(behavior.retryAfterHeader !== undefined ? { 'retry-after': behavior.retryAfterHeader } : {}),
+          });
+          res.end('busy');
+          return;
+        }
+        if (isSetFiles && behavior.malformedOnRequest === ordinal) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ items: [], links: {} }));
+          return;
+        }
+        if (isSetFiles && behavior.dropOnRequest && ordinal === behavior.dropOnRequest) {
+          if (throttledAt === 0) throttledAt = reqCount;
+          faults += 1;
+          res.destroy();
+          return;
+        }
+        if (isSetFiles && behavior.refuseEveryNth && ordinal % behavior.refuseEveryNth === 0) {
+          if (throttledAt === 0) throttledAt = reqCount;
+          res.writeHead(behavior.refuseStatus ?? 429, {
+            'content-type': 'text/plain',
+            ...(behavior.retryAfterHeader !== undefined ? { 'retry-after': behavior.retryAfterHeader } : {}),
+          });
+          faults += 1;
+          res.end('rate limited');
+          return;
+        }
+        if (isSetFiles && behavior.maxReqPerSec) {
+          const now = Date.now();
+          while (windowTimestamps.length > 0 && now - windowTimestamps[0] >= 1000) {
+            windowTimestamps.shift();
+          }
+          if (windowTimestamps.length >= behavior.maxReqPerSec) {
+            if (throttledAt === 0) throttledAt = reqCount;
+            res.writeHead(429, {
+              'content-type': 'text/plain',
+              'retry-after': behavior.retryAfterHeader ?? '1',
+            });
+            res.end('too many requests');
+            return;
+          }
+          windowTimestamps.push(now);
+        }
+
+        const upstream = await mockFetch(`${DALUX_MOCK_BASE_URL}${req.url ?? ''}`);
+        const body = Buffer.from(await upstream.arrayBuffer());
+        res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' });
+        res.end(body);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const client = new BrowserDaluxApiClient(
+      { baseUrl: DALUX_MOCK_BASE_URL, apiKey: 'test-key' },
+      createDaluxMockContext(hostFetch((input, init) => {
+        const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const parsed = new URL(raw);
+        const rel = parsed.pathname.replace(/^\/service\/api/, '') + parsed.search;
+        return fetch(`${baseUrl}${rel}`, init);
+      })),
+    );
+
+    return {
+      client,
+      stats: () => ({ maxInFlight, reqCount, setFilesReqCount, maxInFlightAfterThrottle, throttledAt, faults }),
+      close: () => new Promise<void>((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+    };
+  }
+
+  it('fetches version-set files with bounded concurrency (2..4 in flight) and exact commit order', async () => {
+    const world = makeMultiSetWorld(12);
+    const srv = await startHttpDaluxServer(world, { delayMs: 25 });
+    try {
+      const index = await getCommitIndex(srv.client, 'p-alpha');
+      expect(index.partial).toBe(false);
+      expect(index.versionSetCount).toBe(12);
+      const commits = index.models.get('file-structural')!.commits;
+      expect(commits.map((c) => c.revisionId)).toEqual(
+        Array.from({ length: 12 }, (_, i) => `rev-${12 - i}`),
+      );
+      const { maxInFlight } = srv.stats();
+      expect(maxInFlight).toBeGreaterThan(1);
+      expect(maxInFlight).toBeLessThanOrEqual(4);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('loses no rows when a server enforces N requests/second with 429 + Retry-After', async () => {
+    const world = makeMultiSetWorld(8);
+    const srv = await startHttpDaluxServer(world, { delayMs: 10, maxReqPerSec: 4, retryAfterHeader: '1' });
+    try {
+      const index = await getCommitIndex(srv.client, 'p-alpha');
+      expect(index.partial).toBe(false);
+      expect(index.models.get('file-structural')!.commits).toHaveLength(8);
+      const s = srv.stats();
+      expect(s.maxInFlight).toBeLessThanOrEqual(4);
+      expect(s.throttledAt).toBeGreaterThan(0);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('recovers without losing any version set when every fifth request returns 429 or 503', async () => {
+    for (const status of [429, 503]) {
+      invalidateCommitIndex();
+      const world = makeMultiSetWorld(12);
+      const srv = await startHttpDaluxServer(world, {
+        delayMs: 10,
+        refuseEveryNth: 5,
+        refuseStatus: status,
+      });
+      try {
+        const index = await getCommitIndex(srv.client, 'p-alpha');
+        expect(index.partial).toBe(false);
+        expect(index.models.get('file-structural')!.commits.map((c) => c.revisionId)).toEqual(
+          Array.from({ length: 12 }, (_, i) => `rev-${12 - i}`),
+        );
+        const s = srv.stats();
+        expect(s.maxInFlight).toBeLessThanOrEqual(4);
+        // Request 5 is refused with three others under way; from then on every fifth of a serial run.
+        expect(s.faults).toBeGreaterThanOrEqual(2);
+        expect(s.setFilesReqCount).toBe(12 + s.faults);
+      } finally {
+        await srv.close();
+      }
+    }
+  });
+
+  it('recovers without losing any version set when the connection drops midway', async () => {
+    const world = makeMultiSetWorld(10);
+    const srv = await startHttpDaluxServer(world, { delayMs: 15, dropOnRequest: 5 });
+    try {
+      const index = await getCommitIndex(srv.client, 'p-alpha');
+      expect(index.partial).toBe(false);
+      expect(index.models.get('file-structural')!.commits).toHaveLength(10);
+      expect(srv.stats()).toMatchObject({ faults: 1, setFilesReqCount: 11 });
+      expect(srv.stats().maxInFlight).toBeLessThanOrEqual(4);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('caps in-flight requests at 4 under 600 ms server latency', async () => {
+    const world = makeMultiSetWorld(8);
+    const srv = await startHttpDaluxServer(world, { delayMs: 600 });
+    try {
+      const index = await getCommitIndex(srv.client, 'p-alpha');
+      expect(index.partial).toBe(false);
+      expect(index.models.get('file-structural')!.commits).toHaveLength(8);
+      expect(srv.stats().maxInFlight).toBe(4);
+    } finally {
+      await srv.close();
+    }
+  }, 15_000);
+
+  it('rejects a caller that cancels during the sweep and completes the sweep for the others, as before', async () => {
+    const controller = new AbortController();
+    const srv = await startHttpDaluxServer(makeMultiSetWorld(8), {
+      delayMs: 25,
+      onSetFiles: () => controller.abort(new DOMException('cancelled', 'AbortError')),
+    });
+    const ref = { projectId: 'p-alpha', containerId: 'fa-models', fileId: 'file-structural' };
+    try {
+      const cancelled = listVersionSetRevisions(srv.client, ref, { signal: controller.signal });
+      const other = listVersionSetRevisions(srv.client, ref);
+      await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+      expect((await other).items).toHaveLength(8);
+      expect(srv.stats().setFilesReqCount).toBe(8);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('stops when one set has used its tries, because an incomplete history is not shown', async () => {
+    const srv = await startHttpDaluxServer(makeMultiSetWorld(12), { permanentStatus: 503 });
+    try {
+      const index = await getCommitIndex(srv.client, 'p-alpha');
+      expect(index.partial).toBe(true);
+      expect(index.models.size).toBe(0);
+      // Four at once and three more tries for the first; the other eight are not asked for.
+      expect(srv.stats().setFilesReqCount).toBe(7);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('reports a busy server after about a minute, however many sets wait behind it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+    const mock = createDaluxApiMock(makeMultiSetWorld(40), { pageSize: 100 });
+    let refusals = 0;
+    const client = new BrowserDaluxApiClient(
+      { baseUrl: DALUX_MOCK_BASE_URL, apiKey: 'test-key' },
+      createDaluxMockContext(hostFetch(async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!/version_sets\/[^/]+\/files/.test(url)) return mock(input, init);
+        refusals++;
+        return new Response('busy', { status: 503, headers: { 'Retry-After': '30' } });
+      })),
+    );
+    const start = performance.now();
+    let seconds = -1;
+    const history = listVersionSetRevisions(client, { projectId: 'p-alpha', containerId: 'fa-models', fileId: 'file-structural' })
+      .catch((error: unknown) => error)
+      .finally(() => { seconds = (performance.now() - start) / 1000; });
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(String(await history)).toContain('Revision history is incomplete');
+    // 30 s for the first four at once and 30 s for the one that is asked for again. One after another: 40 x 30 s.
+    expect(seconds).toBeGreaterThan(60);
+    expect(seconds).toBeLessThan(61);
+    // Two tries each within the host's 30 s: four lists, and the first of them once more.
+    expect(refusals).toBe(10);
+  });
+
+  it('starts no further try that would begin after the 30 seconds for trying again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+    const mock = createDaluxApiMock(makeMultiSetWorld(1), { pageSize: 100 });
+    const starts: number[] = [];
+    const client = new BrowserDaluxApiClient(
+      { baseUrl: DALUX_MOCK_BASE_URL, apiKey: 'test-key' },
+      createDaluxMockContext(async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!/version_sets\/[^/]+\/files/.test(url)) return mock(input, init);
+        starts.push(performance.now());
+        await new Promise((resolve) => setTimeout(resolve, 29_600));
+        return new Response('busy', { status: 503 });
+      }),
+    );
+    const pending = getCommitIndex(client, 'p-alpha');
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect((await pending).partial).toBe(true);
+    // The second try takes 150 ms + 29.6 s; a third would start after 30.05 s.
+    expect(starts.map((at) => at - starts[0])).toEqual([0, 29_750]);
+  });
+
+  it('reads one list at a time once a refusal has reached the sweep', async () => {
+    const mock = createDaluxApiMock(makeMultiSetWorld(12), { pageSize: 100 });
+    let inFlight = 0, requests = 0, refused = false;
+    const underWay: number[] = [];
+    const client = new BrowserDaluxApiClient(
+      { baseUrl: DALUX_MOCK_BASE_URL, apiKey: 'test-key' },
+      createDaluxMockContext(async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (!/version_sets\/[^/]+\/files/.test(url)) return mock(input, init);
+        const first = ++requests === 1;
+        inFlight += 1;
+        if (refused) underWay.push(inFlight);
+        await new Promise((resolve) => setTimeout(resolve, first ? 5 : 40));
+        inFlight -= 1;
+        if (!first) return mock(input, init);
+        refused = true;
+        return new Response('busy', { status: 429 });
+      }),
+    );
+    const index = await getCommitIndex(client, 'p-alpha');
+    expect(index.partial).toBe(false);
+    expect(index.models.get('file-structural')!.commits).toHaveLength(12);
+    // The refused list again and the eight that had not started.
+    expect(underWay).toEqual(Array.from({ length: 9 }, () => 1));
+  });
+
+  it('asks only once for a set that fails with another error, as before', async () => {
+    const srv = await startHttpDaluxServer(makeMultiSetWorld(6), { permanentStatus: 404 });
+    try {
+      const index = await getCommitIndex(srv.client, 'p-alpha');
+      expect(index.partial).toBe(true);
+      expect(srv.stats().setFilesReqCount).toBe(6);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('asks only once for a set with a malformed answer, as before', async () => {
+    // `links` is not a list, so decoding throws a TypeError, like a failed connection.
+    const srv = await startHttpDaluxServer(makeMultiSetWorld(6), { malformedOnRequest: 1 });
+    try {
+      const index = await getCommitIndex(srv.client, 'p-alpha');
+      expect(index.partial).toBe(true);
+      expect(srv.stats().setFilesReqCount).toBe(6);
+    } finally {
+      await srv.close();
+    }
   });
 });

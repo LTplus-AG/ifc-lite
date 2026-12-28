@@ -11,13 +11,14 @@
  * from-meshes assembler over the meshes the viewer already holds.
  *
  * The bytes have to be the model as edited, not the file as loaded (#9026 item 18,
- * the same rule as `editedModelBytes` and the USD export). Reading the loaded file
+ * the same rule as `editedModelBytesAsync` and the USD export). Reading the loaded file
  * made a Start blank session fail with "0 meshes" and made a loaded model silently
  * lose everything it authored and regain everything it deleted.
  */
 
 import type { useViewerStore } from '@/store';
-import { displayedTranslation } from '@/lib/model-placement/state';
+import { isZeroRotation } from '@/lib/model-placement/rotation';
+import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 
 type ViewerState = ReturnType<typeof useViewerStore.getState>;
 
@@ -42,6 +43,7 @@ export function resolveGlbSourceBytes(
   // workspace placement live only in the current meshes.
   if (options.mergeLayers) return null;
   if (displayedTranslation(state.modelPlacement, modelId).some((value) => value !== 0)) return null;
+  if (!isZeroRotation(placementFor(state.modelPlacement, modelId).rotation)) return null;
   // Node-extras expressIds stay consistent with the from-meshes output only here.
   if ((model.idOffset ?? 0) !== 0) return null;
 
@@ -51,7 +53,7 @@ export function resolveGlbSourceBytes(
   const store = model.ifcDataStore;
   if (!store || store.source.byteLength === 0) return null;
   return async () => {
-    const { editedModelBytes } = await import('@/lib/export/edited-model-bytes');
-    return editedModelBytes(store, view);
+    const { editedModelBytesAsync } = await import('@/lib/export/edited-model-bytes');
+    return editedModelBytesAsync(store, view);
   };
 }

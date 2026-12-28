@@ -14,6 +14,7 @@
  * step, so it follows later level edits; a typed height makes it fixed.
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { commandGhostId } from '../ghost.js';
 import { centredRectOutline, prismGhostMesh } from '../ghost-shapes.js';
 import type { CommandField, ModelingCommand } from '../types.js';
@@ -106,7 +107,7 @@ export const COLUMN_PLACE: ModelingCommand<ColumnPlaceGesture> = {
     const column = g.gridBinding
       ? addGridColumnIn(tx.api, tx.modelId, tx.storeyId, params, g.gridBinding)
       : tx.store.addColumn(tx.modelId, tx.storeyId, params);
-    if ('error' in column) throw new Error(`Couldn't add column: ${column.error}`);
+    if ('error' in column) throw quotedRefusalError('editRefusal.add.column', column);
     // The attachment is part of the same undo step as the column.
     if (top.attachTo) recordWallTop(tx.store, tx.modelId, column.expressId, top.attachTo);
     return { created: [column.expressId], authored: [column.expressId], deleted: [], remesh: [column.expressId], select: [column.expressId] };

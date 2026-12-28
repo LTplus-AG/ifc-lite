@@ -5,7 +5,6 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FederatedModel } from '@/store';
-import { effectiveSpatialMembers } from '@/lib/effective-spatial-members';
 import { getLegacySourceMutationView } from '@/sdk/adapters/model-compat';
 import { collectSpatialSubtreeElementsWithIfcSpace, spatialSubtreeRelationships, storeyContents } from '@/store/basketVisibleSet.refs';
 import { entityOwnership } from '@/utils/entity-ownership';
@@ -85,14 +84,13 @@ export function createNodeElementsResolver(
       const modelId = node.modelIds[0];
 
       if (modelId === 'legacy' && !models.has(modelId) && ifcDataStore?.spatialHierarchy) {
-        const elements = effectiveSpatialMembers(ifcDataStore, legacyView, spaceId);
-        return [spaceId, ...elements];
+        return [...new Set([spaceId, ...storeyContents(ifcDataStore, legacyView, spaceId)])];
       }
 
       const model = models.get(modelId);
       if (model?.ifcDataStore?.spatialHierarchy) {
-        const localIds = effectiveSpatialMembers(model.ifcDataStore, mutationViews.get(modelId), spaceId);
-        return [...node.globalIds, ...toGlobalIdsForModel(modelId, localIds)];
+        const localIds = storeyContents(model.ifcDataStore, mutationViews.get(modelId), spaceId);
+        return [...new Set([...node.globalIds, ...toGlobalIdsForModel(modelId, localIds)])];
       }
     } else if (isSubtreeRow(node.type)) {
       const spatialId = node.expressIds[0];

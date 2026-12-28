@@ -1,0 +1,8 @@
+diff --git a/packages/create/src/in-store/wall-section.ts b/packages/create/src/in-store/wall-section.ts
+--- a/packages/create/src/in-store/wall-section.ts
++++ b/packages/create/src/in-store/wall-section.ts
+@@ -101,3 +101,3 @@
+     // No material between two known solids is different from an unreadable outline.
+-    if (from >= first && to <= last && !stretches.some(({ x }) => x[1] > from && x[0] < to)) return null;
++    if (from >= first && to <= last && !stretches.some(({ x }) => x[1] > from && x[0] < to)) return 'empty';
+     if (profile.whole) return profile.whole;

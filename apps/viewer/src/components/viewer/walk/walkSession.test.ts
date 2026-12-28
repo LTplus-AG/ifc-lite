@@ -124,6 +124,206 @@ describe('WalkSession', () => {
     assert.ok(Math.abs(c.feetY) < 0.05, `on the room floor (feet ${c.feetY})`);
   });
 
+  /** A 10 x 10 m house, 3 m walls under a flat roof, with a door in its +z facade. */
+  function house(scene: TestScene): void {
+    scene.box([-5, -0.3, -5], [5, 0, 5], 'IfcSlab');
+    scene.box([-5, 3, -5], [5, 3.3, 5], 'IfcRoof');
+    scene.box([-5, 0, -5], [5, 3, -4.8]);
+    scene.box([-5, 0, -5], [-4.8, 3, 5]);
+    scene.box([4.8, 0, -5], [5, 3, 5]);
+    scene.box([-5, 0, 4.8], [-0.5, 3, 5]);
+    scene.box([0.5, 0, 4.8], [5, 3, 5]);
+    scene.box([-0.5, 0, 4.8], [0.5, 2.1, 5], 'IfcDoor');
+  }
+  const isInHouse = (s: WalkSession): boolean => Math.abs(s.character.feetX) < 5 && Math.abs(s.character.feetZ) < 5;
+  const at = (s: WalkSession): string => `(${s.character.feetX.toFixed(2)}, ${s.character.feetY.toFixed(2)}, ${s.character.feetZ.toFixed(2)})`;
+  const TOWARDS_HOUSE: Vec3 = { x: 0, y: 0, z: -1 };
+
+  /** Indoors, then out through the door on foot. */
+  function walkedOut(scene: TestScene): WalkSession {
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.spawn({ x: 0, y: 1.6, z: 0 }, FORWARD_Z);
+    assert.ok(isInHouse(session), `starts indoors ${at(session)}`);
+    run(session, 4, walk());
+    assert.ok(session.character.feetZ > 8, `walked out through the door ${at(session)}`);
+    return session;
+  }
+
+  it('having walked out of a house without terrain, a camera move outside stays outside (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    const session = walkedOut(scene);
+    // A zoom out while facing the facade.
+    assert.equal(session.spawn({ x: 0, y: 1.4, z: 14 }, TOWARDS_HOUSE), 'ground-plane');
+    assert.ok(Math.abs(session.character.feetZ - 14) < 0.05, `where the zoom ended ${at(session)}`);
+    // Looking up at the roof edge while zooming out sinks the eye below everything.
+    session.spawn({ x: 0, y: -3, z: 22 }, { x: 0, y: 0.5, z: -1 });
+    assert.ok(Math.abs(session.character.feetZ - 22) < 0.05, `still outside ${at(session)}`);
+    // Looking down while zooming out lifts it over the roof.
+    session.spawn({ x: 0, y: 9, z: 30 }, { x: 0, y: -0.3, z: -1 });
+    assert.ok(Math.abs(session.character.feetZ - 30) < 0.05, `still outside ${at(session)}`);
+  });
+
+  it('having walked out onto terrain, an eye that sank below it or rose over the roof stays outside (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    // Deep terrain in one solid around the house: its inside is not a room.
+    scene.box([-40, -4, 5], [40, -0.05, 40], 'IfcSite');
+    const session = walkedOut(scene);
+    for (const eye of [{ x: 0, y: -1, z: 15 }, { x: 0, y: 12, z: 25 }]) {
+      assert.equal(session.spawn(eye, TOWARDS_HOUSE), 'floor-below');
+      const c = session.character;
+      assert.ok(Math.abs(c.feetZ - eye.z) < 0.05 && Math.abs(c.feetY + 0.05) < 0.05, `on the terrain at the eye ${at(session)}`);
+    }
+  });
+
+  it('having walked out onto terrain, an eye beyond its edge and below its surface lands on the edge (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    scene.box([-40, -4, 5], [40, -0.05, 40], 'IfcSite');
+    const session = walkedOut(scene);
+    assert.equal(session.spawn({ x: 0, y: -1, z: 45 }, TOWARDS_HOUSE), 'terrain-edge');
+    const c = session.character;
+    assert.ok(c.feetZ > 38 && c.feetZ < 40 && Math.abs(c.feetY + 0.05) < 0.05, `on its near edge ${at(session)}`);
+  });
+
+  it('the roof of a building modelled as one element is not ground outside (#12224)', () => {
+    const scene = new TestScene();
+    scene.boxes([
+      [[-5, -0.3, -5], [5, 0, 5]], [[-5, 3, -5], [5, 3.3, 5]],
+      [[-5, 0, -5], [5, 3, -4.8]], [[-5, 0, 4.8], [5, 3, 5]], [[-5, 0, -5], [-4.8, 3, 5]], [[4.8, 0, -5], [5, 3, 5]],
+    ], 'IfcBuildingElementProxy');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.spawn({ x: 0, y: 1.6, z: 12 }, TOWARDS_HOUSE);
+    assert.ok(!isInHouse(session), `starts outside ${at(session)}`);
+    session.spawn({ x: 1, y: 12, z: 0.5 }, { x: 0, y: -1, z: 0 });
+    assert.ok(isInHouse(session) && Math.abs(session.character.feetY) < 0.05, `a view over the building enters it ${at(session)}`);
+  });
+
+  it('entered from outside at eye level or halfway up the facade, starts outside, whichever way it looks (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    for (const eye of [{ x: 0, y: 1.6, z: 9 }, { x: 2, y: 2.5, z: 30 }]) {
+      for (const look of [TOWARDS_HOUSE, FORWARD_Z]) {
+        const session = new WalkSession(new WalkCollisionWorld(scene));
+        assert.equal(session.spawn(eye, look), 'ground-plane');
+        const c = session.character;
+        assert.ok(Math.abs(c.feetX - eye.x) < 0.05 && Math.abs(c.feetZ - eye.z) < 0.05, `below the eye ${at(session)}`);
+      }
+    }
+  });
+
+  it('entered beyond the edge of the terrain, stands on the terrain nearest the eye (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    scene.box([-20, -0.5, -20], [20, -0.3, 20], 'IfcSite');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    assert.equal(session.spawn({ x: 0, y: 2, z: 45 }, TOWARDS_HOUSE), 'terrain-edge');
+    const c = session.character;
+    assert.ok(c.feetZ > 18 && c.feetZ < 20 && Math.abs(c.feetY + 0.3) < 0.05, `on its near edge ${at(session)}`);
+  });
+
+  it('a narrow strip of terrain in front of the facade counts as terrain (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    // As in AC20-FZK-Haus: the site ends 2 m in front of the house.
+    scene.box([-7, -1, -7], [7, -0.05, 7], 'IfcSite');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    assert.equal(session.spawn({ x: 0, y: 1.6, z: 10 }, TOWARDS_HOUSE), 'terrain-edge');
+    const c = session.character;
+    assert.ok(c.feetZ > 5.3 && c.feetZ < 7 && Math.abs(c.feetY + 0.05) < 0.05, `on the strip, outside ${at(session)}`);
+  });
+
+  it('the eaves of the roof are not terrain (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    // A roof slab overhanging every facade by a metre, and a separate gutter on its edge.
+    scene.box([-6, 3.3, -6], [6, 3.5, 6], 'IfcRoof');
+    scene.box([-6, 3.3, 6], [6, 3.5, 6.2], 'IfcPipeSegment');
+    for (const eye of [{ x: 0, y: 1.6, z: 10 }, { x: 0, y: 4.5, z: 20 }]) {
+      const session = new WalkSession(new WalkCollisionWorld(scene));
+      session.spawn(eye, TOWARDS_HOUSE);
+      const c = session.character;
+      assert.ok(Math.abs(c.feetZ - eye.z) < 0.05 && c.feetY < 0.05, `on the ground below the eye ${at(session)}`);
+    }
+  });
+
+  it('a doorstep does not pull the walker over from where the eye is (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    scene.box([-1, -0.3, 5], [1, -0.05, 6], 'IfcSlab');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.spawn({ x: 0, y: 1.6, z: 20 }, TOWARDS_HOUSE);
+    assert.ok(Math.abs(session.character.feetZ - 20) < 0.05, `where the eye is ${at(session)}`);
+  });
+
+  it('entered under a canopy outside, stands under it, not on top of it or indoors (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    scene.box([-3, 2.6, 5], [3, 2.8, 8], 'IfcSlab');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.spawn({ x: 0, y: 1.6, z: 7 }, TOWARDS_HOUSE);
+    const c = session.character;
+    assert.ok(Math.abs(c.feetZ - 7) < 0.05 && c.feetY < 0.05, `on the ground under it ${at(session)}`);
+  });
+
+  it('sheltered outside is still outside: a zoom above the roof from under a canopy does not lead indoors (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    scene.box([-3, 2.6, 5], [3, 2.8, 9], 'IfcSlab');
+    const aboveTheRoof = { x: 0, y: 12, z: 12 }, down: Vec3 = { x: 0, y: -12, z: -12 };
+    const arrivals: Record<string, (s: WalkSession) => void> = {
+      'started under it': (s) => { s.spawn({ x: 0, y: 1.6, z: 7 }, TOWARDS_HOUSE); },
+      'came out of the door under it': (s) => { s.spawn({ x: 0, y: 1.6, z: 3 }, FORWARD_Z); run(s, 1.6, walk()); },
+      'came in from open ground': (s) => { s.spawn({ x: 0, y: 1.6, z: 12 }, TOWARDS_HOUSE); run(s, 1.8, walk(), TOWARDS_HOUSE); },
+    };
+    for (const [how, arrive] of Object.entries(arrivals)) {
+      const session = new WalkSession(new WalkCollisionWorld(scene));
+      arrive(session);
+      assert.ok(session.character.feetZ > 5.3 && session.character.feetZ < 9, `${how}: under the canopy ${at(session)}`);
+      session.spawn(aboveTheRoof, down);
+      assert.ok(Math.abs(session.character.feetZ - 12) < 0.05, `${how}: stays outside ${at(session)}`);
+    }
+  });
+
+  it('having walked in through the door, a zoom stays inside, also in line with the open door (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    scene.box([-20, -0.3, 5], [20, -0.05, 20], 'IfcSite');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    session.spawn({ x: 0, y: 1.6, z: 9 }, TOWARDS_HOUSE);
+    run(session, 3.6, walk(), TOWARDS_HOUSE);
+    assert.ok(isInHouse(session), `walked in ${at(session)}`);
+    session.spawn({ x: 0, y: 1.8, z: 2 }, TOWARDS_HOUSE);
+    assert.ok(isInHouse(session), `a zoom in the room ${at(session)}`);
+    session.spawn({ x: 0, y: 12, z: 12 }, { x: 0, y: -12, z: -12 });
+    assert.ok(isInHouse(session), `a view from above the roof ${at(session)}`);
+  });
+
+  it('finds a narrow strip of terrain at the end of a model a kilometre long (#12224)', () => {
+    const scene = new TestScene();
+    scene.box([-5, -3, -1000], [5, 0, 8], 'IfcSlab');
+    scene.box([-5, 3, -1000], [5, 3.3, 8], 'IfcRoof');
+    scene.box([-10, -0.3, 8], [10, -0.05, 10], 'IfcSite');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    assert.equal(session.spawn({ x: 0, y: 1.6, z: 14 }, TOWARDS_HOUSE), 'terrain-edge');
+    const c = session.character;
+    assert.ok(c.feetZ > 8 && c.feetZ < 10 && Math.abs(c.feetY + 0.05) < 0.05, `on the strip ${at(session)}`);
+  });
+
+  it('indoors stays indoors: at a start, after a zoom, and from a view high above the roof (#12224)', () => {
+    const scene = new TestScene();
+    house(scene);
+    scene.box([-40, -0.5, -40], [40, -0.3, 40], 'IfcSite');
+    const session = new WalkSession(new WalkCollisionWorld(scene));
+    for (const eye of [{ x: 0, y: 1.6, z: 0 }, { x: 2, y: 1.8, z: 2 }]) {
+      session.spawn(eye, FORWARD_Z);
+      assert.ok(isInHouse(session) && Math.abs(session.character.feetY) < 0.05, `on the ground floor ${at(session)}`);
+    }
+    assert.equal(session.spawn({ x: 25, y: 28, z: 25 }, { x: -25, y: -25, z: -25 }), 'view-target');
+    assert.ok(isInHouse(session) && Math.abs(session.character.feetY) < 0.05, `the aerial view enters the house ${at(session)}`);
+  });
+
   it('falls under gravity and stops on a floor', () => {
     const scene = new TestScene();
     room(scene);

@@ -113,6 +113,7 @@ impl AlignmentAxis {
                 "No declared, resolvable LENGTHUNIT matching the canonical geometry scale",
             )
         })?;
+        let _budget = crate::curve_segment::budget::scope();
         Self::from_decoder(express_id, &mut decoder, scale)
     }
     fn from_decoder(id: u32, decoder: &mut EntityDecoder, unit_scale: f64) -> Result<Self> {
@@ -257,6 +258,7 @@ where
         );
         return Ok(report);
     };
+    let _budget = crate::curve_segment::budget::scope();
     let mut evaluated = 0;
     for id in ids {
         let remaining = options.max_total_samples - evaluated;

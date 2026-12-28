@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { IfcTypeEnum } from '@ifc-lite/data';
+import { IfcTypeEnum, PropertyValueType } from '@ifc-lite/data';
 import { executeList, listResultToCSV, summariseListRows, groupingColumnIds } from './engine.js';
 import { discoverColumns } from './discovery.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
@@ -28,7 +28,7 @@ import type { ListDataProvider, ListDefinition, ListRow } from './types.js';
 interface EntitySpec {
   name: string;
   type: string;
-  psets?: Array<{ name: string; globalId: string; properties: Array<{ name: string; type: string; value: unknown; dataType?: string }> }>;
+  psets?: Array<{ name: string; globalId: string; properties: Array<{ name: string; type: string | PropertyValueType; value: unknown; dataType?: string }> }>;
   qsets?: Array<{ name: string; globalId: string; quantities: Array<{ name: string; value: number; type: number }> }>;
   materials?: string[];
   classifications?: Array<{ system?: string; code?: string; name?: string }>;
@@ -146,6 +146,25 @@ describe('property cell values keep their numeric identity', () => {
     ])));
 
     expect(result.rows[0].values).toEqual(['True', 'False']);
+  });
+});
+
+describe('integers beyond 2^53 (#14585)', () => {
+  it('count in the sums as rounded numbers, and labels with the same digits do not', () => {
+    const digits = '1234567890123456789';
+    const wall = (type: PropertyValueType, value: string | number) => ({
+      name: 'W', type: 'IfcWall', psets: [{ name: 'P', globalId: '', properties: [{ name: 'N', type, value }] }],
+    });
+    const provider = providerOver(new Map([
+      [1, wall(PropertyValueType.Integer, digits)], [2, wall(PropertyValueType.Integer, 4096)],
+      [3, wall(PropertyValueType.Label, digits)], [4, wall(PropertyValueType.Real, digits)],
+    ]));
+    const { rows, summary, groups } = executeList(def({
+      columns: [{ id: 'n', source: 'property', psetName: 'P', propertyName: 'N' }], grouping: { columnId: '', sumColumnIds: ['n'] },
+    }), provider);
+    expect(names(rows)).toEqual([Number(digits), 4096, digits, Number(digits)]);
+    expect(summary?.sums).toEqual({ n: 2 * Number(digits) + 4096 });
+    expect(groups?.map(({ sums }) => sums)).toEqual([{ n: 2 * Number(digits) + 4096 }]);
   });
 });
 
@@ -325,6 +344,21 @@ describe('multi-valued condition operators (material, classification)', () => {
 // ============================================================================
 
 describe('grouping bookkeeping', () => {
+  it('keeps each imported grouping level once in first-occurrence order (#1790)', () => {
+    const columnIds = ['storey', 'building', '', 'storey', 'building'];
+    const grouping = { columnId: 'legacy', columnIds, sumColumnIds: [] };
+    expect(groupingColumnIds(grouping)).toEqual(['storey', 'building']);
+    expect(grouping.columnIds).toEqual(['storey', 'building', '', 'storey', 'building']);
+  });
+
+  it('falls back to the legacy grouping level only for an absent or empty list (#1790)', () => {
+    const legacy = { columnId: 'building', sumColumnIds: [] };
+    expect(groupingColumnIds(legacy)).toEqual(['building']);
+    expect(groupingColumnIds({ ...legacy, columnIds: [] })).toEqual(['building']);
+    // A cleared chip is an explicit list and must not revive the old column.
+    expect(groupingColumnIds({ ...legacy, columnIds: [''] })).toEqual([]);
+  });
+
   it('drops empty-string group ids instead of grouping on a nameless column', () => {
     // The viewer persists `columnIds: ['']` for a cleared group chip; an
     // empty id must not survive into the level list, or `findIndex` returns

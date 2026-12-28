@@ -16,6 +16,7 @@ import { createHeadlessContext, scanCompletenessWarnings } from '../loader.js';
 import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals, parseExpressId } from '../output.js';
 import { createSourceMutationView } from './mutation-base.js';
 import type { PropertyPath } from '@ifc-lite/mutations';
+import { compareFilterValue } from '@ifc-lite/query';
 import { StepExporter } from '@ifc-lite/export';
 import { PropertyValueType, findAttribute, type IfcSchemaVersion } from '@ifc-lite/data';
 import { ATTRIBUTE_INDEX, applyAttributeMutations, type SkippedAttributeMutation } from './mutate-step-record.js';
@@ -102,12 +103,12 @@ export function coerceValue(value: string): { coerced: string | number | boolean
 export function matchesFilter(actual: unknown, operator: string, expected?: string): boolean {
   if (operator === 'exists') return actual != null;
   if (actual == null || expected == null) return false;
+  // Use query's equality before numeric ordering so identifiers like '001' and '1' stay distinct.
+  if (operator === '=' || operator === '!=') return compareFilterValue(actual, operator, expected);
   const numActual = Number(actual);
   const numExpected = Number(expected);
   const isNumeric = !isNaN(numActual) && !isNaN(numExpected);
   switch (operator) {
-    case '=': return isNumeric ? numActual === numExpected : String(actual) === expected;
-    case '!=': return isNumeric ? numActual !== numExpected : String(actual) !== expected;
     case '>': return isNumeric ? numActual > numExpected : false;
     case '<': return isNumeric ? numActual < numExpected : false;
     case '>=': return isNumeric ? numActual >= numExpected : false;
@@ -337,6 +338,7 @@ export async function mutateCommand(args: string[]): Promise<void> {
       process.stderr.write(`Mutated ${mutatedCount} entities: ${desc} = ${mut.value}\n`);
     }
     process.stderr.write(`Written to ${outPath} (${result.stats.entityCount} entities, ${result.stats.newEntityCount} new)\n`);
+    for (const warning of result.stats.warnings) process.stderr.write(`Warning: ${warning}\n`);
   }
 }
 

@@ -39,6 +39,10 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
+/** Reads a recipe, IDS or rules file. A host that limits which files it opens gives its own. */
+export type ReadText = (path: string) => Promise<string>;
+export const readTextFile: ReadText = (path) => readFile(path, 'utf-8');
+
 /** The recipe fields as declared in the JSON file (paths not yet resolved). */
 interface DeliveryRecipe {
   models: string[];
@@ -79,10 +83,10 @@ function isStringArray(value: unknown): value is string[] {
  * error with a specific reason — never a silently empty or
  * partially-applied recipe.
  */
-export async function loadDeliveryRecipe(path: string): Promise<ResolvedDeliveryRecipe> {
+export async function loadDeliveryRecipe(path: string, readText: ReadText = readTextFile): Promise<ResolvedDeliveryRecipe> {
   let content: string;
   try {
-    content = await readFile(path, 'utf-8');
+    content = await readText(path);
   } catch (err) {
     throw new Error(`Recipe "${path}" could not be read: ${(err as Error).message}`);
   }

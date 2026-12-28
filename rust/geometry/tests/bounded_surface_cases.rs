@@ -33,11 +33,7 @@ fn mesh(source: &str, id: u32, angle_scale: f64) -> Mesh {
 fn triangles(mesh: &Mesh) -> impl Iterator<Item = [Point3<f64>; 3]> + '_ {
     let point = |i: u32| {
         let i = i as usize * 3;
-        Point3::new(
-            f64::from(mesh.positions[i]),
-            f64::from(mesh.positions[i + 1]),
-            f64::from(mesh.positions[i + 2]),
-        )
+        Point3::from(std::array::from_fn::<_, 3, _>(|k| mesh.origin[k] + f64::from(mesh.positions[i + k])))
     };
     mesh.indices
         .chunks_exact(3)
@@ -55,8 +51,8 @@ fn bbox(mesh: &Mesh) -> [[f64; 3]; 2] {
         [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
         |[low, high], p| {
             [
-                std::array::from_fn(|k| low[k].min(f64::from(p[k]))),
-                std::array::from_fn(|k| high[k].max(f64::from(p[k]))),
+                std::array::from_fn(|k| low[k].min(mesh.origin[k] + f64::from(p[k]))),
+                std::array::from_fn(|k| high[k].max(mesh.origin[k] + f64::from(p[k]))),
             ]
         },
     )

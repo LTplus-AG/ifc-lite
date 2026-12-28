@@ -10,6 +10,7 @@
  */
 
 import type * as Y from 'yjs';
+import { SPACE_QUANTITIES } from './entity-core.js';
 import {
   ENTITY_KEY,
   entitiesMap,
@@ -96,11 +97,9 @@ export function entityToJSON(entity: Y.Map<unknown>): {
   const attributes: Record<string, unknown> = {};
   if (attrs) for (const [k, v] of attrs.entries()) attributes[k] = v;
 
-  const childrenJson: Record<string, string> = {};
-  if (children) for (const [k, v] of children.entries()) childrenJson[k] = v;
-
-  const inheritsJson: Record<string, string> = {};
-  if (inherits) for (const [k, v] of inherits.entries()) inheritsJson[k] = v;
+  // `fromEntries` keeps an edge that is called `__proto__`.
+  const childrenJson: Record<string, string> = Object.fromEntries(children?.entries() ?? []);
+  const inheritsJson: Record<string, string> = Object.fromEntries(inherits?.entries() ?? []);
 
   const psetsJson: Record<string, Record<string, PropertyValue>> = Object.create(null);
   if (psets) {
@@ -116,6 +115,8 @@ export function entityToJSON(entity: Y.Map<unknown>): {
   const quantitiesJson: Record<string, Record<string, number>> = Object.create(null);
   if (quantities) {
     for (const [qsetName, qset] of quantities.entries()) {
+      // An empty space container is synchronization state, not IFC data.
+      if (qsetName === SPACE_QUANTITIES && qset.size === 0) continue;
       const qtys: Record<string, number> = Object.create(null);
       for (const [qtyName, val] of qset.entries()) {
         qtys[qtyName] = val;

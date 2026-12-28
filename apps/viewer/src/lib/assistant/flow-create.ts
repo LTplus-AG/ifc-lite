@@ -142,7 +142,7 @@ export function applyFlowCreateProposal(proposal: FlowCreateProposal, reviewedDi
   // A fresh identity: a graph is never written over an existing library entry or tracking sidecar.
   const fresh: FlowDocument = { ...doc, id: crypto.randomUUID() };
   const flowId = state.importFlow(fresh);
-  if (!flowId) throw new Error(useViewerStore.getState().flowStorageError ?? 'The workflow library is full');
+  if (!flowId) throw new Error(useViewerStore.getState().flowStorageError?.reason ?? 'The workflow library is full');
   return { proposal, flowId, created: useViewerStore.getState().flowDoc ?? fresh };
 }
 
@@ -157,6 +157,6 @@ export function canRemoveCreatedFlow(receipt: FlowCreateReceipt): boolean {
 export function removeCreatedFlow(receipt: FlowCreateReceipt): void {
   if (!canRemoveCreatedFlow(receipt)) throw new Error('The created graph was edited or run; delete it from Flow instead');
   if (!useViewerStore.getState().deleteFlow(receipt.flowId)) {
-    throw new Error(useViewerStore.getState().flowStorageError ?? 'Native workflow deletion refused.');
+    throw new Error(useViewerStore.getState().flowStorageError?.reason ?? 'Native workflow deletion refused.');
   }
 }

@@ -33,6 +33,39 @@ export interface Intersection {
   barycentricCoord: { u: number; v: number; w: number };
 }
 
+function buildIntersection(
+  t: number, u: number, v: number,
+  px: number, py: number, pz: number,
+  nx: number, ny: number, nz: number,
+  mesh: MeshData,
+  meshIndex: number,
+  triangleIndex: number,
+  origin: readonly [number, number, number] | undefined,
+  geometryItemId: number | undefined,
+): Intersection {
+  const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+  const worldPoint: Vec3 = origin
+    ? { x: px + origin[0], y: py + origin[1], z: pz + origin[2] }
+    : { x: px, y: py, z: pz };
+  const sourceTriangleIndex = geometryItemId === undefined ? undefined : appearanceSourceTriangle(mesh, triangleIndex);
+  return {
+    point: worldPoint,
+    normal: {
+      x: len === 0 ? 0 : nx / len,
+      y: len === 0 ? 0 : ny / len,
+      z: len === 0 ? 1 : nz / len,
+    },
+    distance: t,
+    meshIndex,
+    triangleIndex,
+    expressId: mesh.expressId,
+    modelIndex: mesh.modelIndex ?? 0,
+    ...(geometryItemId === undefined ? {} : { geometryItemId }),
+    ...(sourceTriangleIndex === undefined ? {} : { sourceTriangleIndex }),
+    barycentricCoord: { u, v, w: 1.0 - u - v },
+  };
+}
+
 export class Raycaster {
   private epsilon = 0.0000001;
 
@@ -61,7 +94,8 @@ export class Raycaster {
   }
 
   /**
-   * Cast ray through a single mesh
+   * Cast ray through a single mesh using allocation-free scalar Möller–Trumbore
+   * in the original floating-point evaluation order.
    */
   private raycastMesh(
     ray: Ray,
@@ -72,106 +106,100 @@ export class Raycaster {
     const positions = mesh.positions;
     const indices = mesh.indices;
 
-    // Validate input
     if (!indices || indices.length === 0 || !positions || positions.length === 0) {
       return null;
     }
 
     // Positions are in the element's local frame (world = origin + position).
-    // Shift the ray ONCE into that local frame instead of offsetting every
-    // triangle vertex — a pure translation, so ray.direction, the distance t and
-    // the normal are all unaffected. The hit point comes back in the local frame
-    // and is lifted to world below. No-op when origin is absent/[0,0,0].
+    // Shift the ray ONCE into that local frame; distance t and normal are unaffected.
     const o = mesh.origin;
-    const localRay: Ray = o
-      ? {
-          origin: { x: ray.origin.x - o[0], y: ray.origin.y - o[1], z: ray.origin.z - o[2] },
-          direction: ray.direction,
-        }
-      : ray;
+    const ox = o ? ray.origin.x - o[0] : ray.origin.x;
+    const oy = o ? ray.origin.y - o[1] : ray.origin.y;
+    const oz = o ? ray.origin.z - o[2] : ray.origin.z;
+    const dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
 
-    // Ensure triangle count is valid
     if (indices.length % 3 !== 0) {
       console.warn(`Invalid index count for mesh ${mesh.expressId}: ${indices.length}`);
       return null;
     }
 
+    if (
+      !Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(oz) ||
+      !Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(dz)
+    ) {
+      return null;
+    }
+
     let closestIntersection: Intersection | null = null;
     let closestDistance = Infinity;
+    const epsilon = this.epsilon;
+    const maxIndex = positions.length / 3 - 1;
+    let geometryItemId: number | undefined;
+    let resolvedItemId = false;
 
-    // Test each triangle
     for (let i = 0; i < indices.length; i += 3) {
       const idx0 = indices[i];
       const idx1 = indices[i + 1];
       const idx2 = indices[i + 2];
 
-      // Validate indices are within bounds
-      const maxIndex = positions.length / 3 - 1;
-      if (idx0 > maxIndex || idx1 > maxIndex || idx2 > maxIndex) {
-        continue; // Skip invalid triangles
+      if (!(idx0 >= 0 && idx0 <= maxIndex && idx1 >= 0 && idx1 <= maxIndex && idx2 >= 0 && idx2 <= maxIndex)) {
+        continue;
       }
 
-      const i0 = idx0 * 3;
-      const i1 = idx1 * 3;
-      const i2 = idx2 * 3;
+      const i0 = idx0 * 3, i1 = idx1 * 3, i2 = idx2 * 3;
+      const v0x = positions[i0], v0y = positions[i0 + 1], v0z = positions[i0 + 2];
+      const v1x = positions[i1], v1y = positions[i1 + 1], v1z = positions[i1 + 2];
+      const v2x = positions[i2], v2y = positions[i2 + 1], v2z = positions[i2 + 2];
 
-      const v0: Vec3 = {
-        x: positions[i0],
-        y: positions[i0 + 1],
-        z: positions[i0 + 2],
-      };
-      const v1: Vec3 = {
-        x: positions[i1],
-        y: positions[i1 + 1],
-        z: positions[i1 + 2],
-      };
-      const v2: Vec3 = {
-        x: positions[i2],
-        y: positions[i2 + 1],
-        z: positions[i2 + 2],
-      };
+      const e1x = v1x - v0x, e1y = v1y - v0y, e1z = v1z - v0z;
+      const e2x = v2x - v0x, e2y = v2y - v0y, e2z = v2z - v0z;
 
-      // Skip degenerate triangles (NaN or identical vertices)
+      const hx = dy * e2z - dz * e2y;
+      const hy = dz * e2x - dx * e2z;
+      const hz = dx * e2y - dy * e2x;
+      const det = e1x * hx + e1y * hy + e1z * hz;
+      if (Math.abs(det) < epsilon) continue;
+
+      const invDet = 1.0 / det;
+      const sx = ox - v0x, sy = oy - v0y, sz = oz - v0z;
+      const u = invDet * (sx * hx + sy * hy + sz * hz);
+      if (u < 0.0 || u > 1.0) continue;
+
+      const qx = sy * e1z - sz * e1y;
+      const qy = sz * e1x - sx * e1z;
+      const qz = sx * e1y - sy * e1x;
+      const v = invDet * (dx * qx + dy * qy + dz * qz);
+      if (v < 0.0 || u + v > 1.0) continue;
+
+      const t = invDet * (e2x * qx + e2y * qy + e2z * qz);
+      if (t < epsilon || !(t < closestDistance)) continue;
+
+      // Reject triangles with any non-finite vertex coordinate (NaN already fails t < closestDistance;
+      // this post-check also catches any ±Infinity vertex without taxing missed triangles).
       if (
-        !isFinite(v0.x) || !isFinite(v0.y) || !isFinite(v0.z) ||
-        !isFinite(v1.x) || !isFinite(v1.y) || !isFinite(v1.z) ||
-        !isFinite(v2.x) || !isFinite(v2.y) || !isFinite(v2.z)
+        !Number.isFinite(v0x) || !Number.isFinite(v0y) || !Number.isFinite(v0z) ||
+        !Number.isFinite(v1x) || !Number.isFinite(v1y) || !Number.isFinite(v1z) ||
+        !Number.isFinite(v2x) || !Number.isFinite(v2y) || !Number.isFinite(v2z)
       ) {
         continue;
       }
 
-      const intersection = this.intersectTriangle(localRay, v0, v1, v2);
+      if (!resolvedItemId) {
+        geometryItemId = reportableItemId(mesh, mesh.expressId);
+        resolvedItemId = true;
+      }
 
-      if (intersection && intersection.distance < closestDistance) {
-        // Calculate normal from triangle
-        const normal = this.calculateTriangleNormal(v0, v1, v2);
-
-        // intersection.point is in the local frame (computed from localRay);
-        // lift it back to world space for the caller.
-        const worldPoint: Vec3 = o
-          ? { x: intersection.point.x + o[0], y: intersection.point.y + o[1], z: intersection.point.z + o[2] }
-          : intersection.point;
-        const geometryItemId = reportableItemId(mesh, mesh.expressId);
-        // A canonical ordinal is only actionable together with the exact IFC
-        // representation item whose evaluated surface owns it.
-        const sourceTriangleIndex = geometryItemId === undefined ? undefined : appearanceSourceTriangle(mesh, i / 3);
-
-        const exact: Intersection = {
-          point: worldPoint,
-          normal,
-          distance: intersection.distance,
-          meshIndex,
-          triangleIndex: i / 3,
-          expressId: mesh.expressId,
-          modelIndex: mesh.modelIndex ?? 0,
-          ...(geometryItemId === undefined ? {} : { geometryItemId }),
-          ...(sourceTriangleIndex === undefined ? {} : { sourceTriangleIndex }),
-          barycentricCoord: intersection.barycentricCoord,
-        };
-        if (!accept || accept(exact, mesh)) {
-          closestDistance = intersection.distance;
-          closestIntersection = exact;
-        }
+      const exact = buildIntersection(
+        t, u, v,
+        ox + dx * t, oy + dy * t, oz + dz * t,
+        e1y * e2z - e1z * e2y,
+        e1z * e2x - e1x * e2z,
+        e1x * e2y - e1y * e2x,
+        mesh, meshIndex, i / 3, o, geometryItemId,
+      );
+      if (!accept || accept(exact, mesh)) {
+        closestDistance = exact.distance;
+        closestIntersection = exact;
       }
     }
 
@@ -179,124 +207,17 @@ export class Raycaster {
   }
 
   /**
-   * Ray-triangle intersection using Möller–Trumbore algorithm
-   */
-  private intersectTriangle(
-    ray: Ray,
-    v0: Vec3,
-    v1: Vec3,
-    v2: Vec3
-  ): { point: Vec3; distance: number; barycentricCoord: { u: number; v: number; w: number } } | null {
-    // Edge vectors
-    const edge1 = this.subtract(v1, v0);
-    const edge2 = this.subtract(v2, v0);
-
-    // Calculate determinant
-    const h = this.cross(ray.direction, edge2);
-    const det = this.dot(edge1, h);
-
-    // Ray parallel to triangle
-    if (Math.abs(det) < this.epsilon) {
-      return null;
-    }
-
-    const invDet = 1.0 / det;
-
-    // Calculate u parameter
-    const s = this.subtract(ray.origin, v0);
-    const u = invDet * this.dot(s, h);
-
-    if (u < 0.0 || u > 1.0) {
-      return null;
-    }
-
-    // Calculate v parameter
-    const q = this.cross(s, edge1);
-    const v = invDet * this.dot(ray.direction, q);
-
-    if (v < 0.0 || u + v > 1.0) {
-      return null;
-    }
-
-    // Calculate t (distance along ray)
-    const t = invDet * this.dot(edge2, q);
-
-    if (t < this.epsilon) {
-      return null; // Intersection behind ray origin
-    }
-
-    // Calculate intersection point
-    const point: Vec3 = {
-      x: ray.origin.x + ray.direction.x * t,
-      y: ray.origin.y + ray.direction.y * t,
-      z: ray.origin.z + ray.direction.z * t,
-    };
-
-    // Barycentric coordinates
-    const w = 1.0 - u - v;
-
-    return {
-      point,
-      distance: t,
-      barycentricCoord: { u, v, w },
-    };
-  }
-
-  /**
-   * Calculate triangle normal
-   */
-  private calculateTriangleNormal(v0: Vec3, v1: Vec3, v2: Vec3): Vec3 {
-    const edge1 = this.subtract(v1, v0);
-    const edge2 = this.subtract(v2, v0);
-    const normal = this.cross(edge1, edge2);
-    return this.normalize(normal);
-  }
-
-  /**
-   * Vector math utilities
-   */
-  private subtract(a: Vec3, b: Vec3): Vec3 {
-    return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
-  }
-
-  private cross(a: Vec3, b: Vec3): Vec3 {
-    return {
-      x: a.y * b.z - a.z * b.y,
-      y: a.z * b.x - a.x * b.z,
-      z: a.x * b.y - a.y * b.x,
-    };
-  }
-
-  private dot(a: Vec3, b: Vec3): number {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-  }
-
-  private normalize(v: Vec3): Vec3 {
-    const length = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    if (length === 0) return { x: 0, y: 0, z: 1 };
-    return {
-      x: v.x / length,
-      y: v.y / length,
-      z: v.z / length,
-    };
-  }
-
-  private length(v: Vec3): number {
-    return Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-  }
-
-  /**
    * Get closest point on line segment to a point
    */
   closestPointOnSegment(p: Vec3, a: Vec3, b: Vec3): Vec3 {
-    const ab = this.subtract(b, a);
-    const ap = this.subtract(p, a);
-    const t = Math.max(0, Math.min(1, this.dot(ap, ab) / this.dot(ab, ab)));
+    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+    const apx = p.x - a.x, apy = p.y - a.y, apz = p.z - a.z;
+    const t = Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / (abx * abx + aby * aby + abz * abz)));
 
     return {
-      x: a.x + ab.x * t,
-      y: a.y + ab.y * t,
-      z: a.z + ab.z * t,
+      x: a.x + abx * t,
+      y: a.y + aby * t,
+      z: a.z + abz * t,
     };
   }
 
@@ -304,6 +225,7 @@ export class Raycaster {
    * Distance from point to point
    */
   distance(a: Vec3, b: Vec3): number {
-    return this.length(this.subtract(a, b));
+    const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
   }
 }

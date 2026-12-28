@@ -6,6 +6,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, test, type TestContext } from 'node:test';
 import { act } from 'react';
+import { PropertyValueType } from '@ifc-lite/data';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { render, click, cleanup, settle, waitFor } from '@/test/render';
@@ -13,7 +14,9 @@ import { skip, secondHook, blankFile } from '@/test/blank-ifc-loader-harness';
 import { editedRegistryModel } from '@/test/registry-model-fixture';
 import { fixtureModel } from '@/test/store-fixture';
 import { installRegistryPopup, registryCallback, registryOAuthConfig, registryTokenReply } from '@/test/registry-oauth-fixture';
+import { toast } from '@/components/ui/toast';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
+import { endRefreshSession, offerRefreshRetry } from '@/lib/refresh-retry';
 import { registryTransport, clearRegistrySession, useRegistryWorkspace } from '@/lib/registry/workspace';
 import { OCI_MANIFEST_TYPE, sha256 } from '@/lib/registry/artifacts';
 import { RegistrySource } from './RegistrySource';
@@ -136,6 +139,60 @@ test('replacement consent cannot discard a session loaded during the download (#
   } finally { release(); }
 });
 
+for (const work of ['a schedule without a model', 'edits that wait for Retry']) test(`opening a registry model in an empty viewer asks before it discards ${work} (#14927)`, { skip }, async context => {
+  const f = await fixture(context);
+  context.after(endRefreshSession);
+  act(() => {
+    useViewerStore.getState().clearAllModels();
+    if (work === 'edits that wait for Retry') offerRefreshRetry('Could not load again', 'Retry', [f.id], () => {}, () => {});
+    else useViewerStore.setState({ scheduleIsEdited: true, scheduleSourceModelId: null, scheduleData: { hasSchedule: true, workCalendars: [], workSchedules: [], sequences: [],
+      tasks: [{ expressId: 42, globalId: 'task', name: 'Cast', isMilestone: false, childGlobalIds: [], productExpressIds: [], productGlobalIds: [], controllingScheduleGlobalIds: [] }] } });
+  });
+  await settle();
+  const { scheduleData, mutationViews } = useViewerStore.getState();
+  click(button(f.ui, 'Open model'));
+  await waitFor(() => Boolean(document.querySelector('[role="alertdialog"]')) || f.requests.some(path => path.includes('/manifests/')), 'it asks or downloads');
+  const dialog = document.querySelector('[role="alertdialog"]');
+  assert(dialog, 'it asks');
+  click(button(dialog, 'Cancel'));
+  await waitFor(() => !button(f.ui, 'Open model').disabled, 'cancelling releases the action');
+  assert.equal(f.requests.some(path => path.includes('/manifests/')), false);
+  assert.equal(useViewerStore.getState().scheduleData, scheduleData);
+  assert.equal(useViewerStore.getState().mutationViews, mutationViews);
+});
+
+test('an edit made while the registry model is read keeps the open model, and Retry asks again (#14927)', { skip }, async context => {
+  const f = await fixture(context);
+  const before = useViewerStore.getState().models;
+  let edited = false;
+  for (const read of ['slice', 'arrayBuffer', 'stream'] as const) {
+    const original = Blob.prototype[read] as (...args: unknown[]) => unknown;
+    context.mock.method(Blob.prototype, read, function (this: Blob, ...args: unknown[]) {
+      if (!edited && this instanceof File && this.size === f.bytes.length) {
+        edited = true;
+        f.view.setAttribute(f.wall, 'Name', 'Edited while reading');
+        useViewerStore.setState(({ mutationVersion }) => ({ mutationVersion: mutationVersion + 1 }));
+      }
+      return original.apply(this, args);
+    });
+  }
+  click(button(f.ui, 'Open model'));
+  await waitFor(() => Boolean(document.querySelector('[role="alertdialog"]')), 'confirm replacement');
+  click(button(document.querySelector('[role="alertdialog"]')!, 'Replace session'));
+  await waitFor(() => edited && !button(f.ui, 'Open model').disabled, 'the load settles');
+  assert.equal(useViewerStore.getState().models, before);
+  assert.equal(useViewerStore.getState().mutationViews.get(f.id), f.view);
+  assert.match(f.ui.textContent ?? '', /session changed/);
+
+  const retry = useViewerStore.getState().lastLoadRetry;
+  assert(retry, 'the error card offers Retry');
+  act(() => retry());
+  await waitFor(() => Boolean(document.querySelector('[role="alertdialog"]')), 'Retry asks');
+  click(button(document.querySelector('[role="alertdialog"]')!, 'Cancel'));
+  await waitFor(() => !button(f.ui, 'Open model').disabled, 'cancelling releases the action');
+  assert.equal(useViewerStore.getState().models, before);
+});
+
 test('confirmed open records success only after its real model completes (#8310)', { skip }, async context => {
   const f = await fixture(context);
   click(button(f.ui, 'Open model'));
@@ -162,6 +219,17 @@ test('committed publication remains successful when subsequent metadata is unava
   assert.equal(useRegistryWorkspace.getState().published, await sha256(new TextEncoder().encode(raw)));
   assert(button(f.ui, 'Open saved version'));
   assert.equal(f.metadataReads(), 0, 'metadata refresh is separate from the committed write');
+});
+
+test('publication names a value the file holds without its unit (#14672)', { skip }, async context => {
+  const f = await fixture(context);
+  f.view.setProperty(f.wall, 'Pset_New', 'A', 2, PropertyValueType.Real, 'furlong', false, 'IFCLENGTHMEASURE');
+  const kept = context.mock.method(toast, 'persistentInfo', () => {});
+  click(button(f.ui, 'Publish edited model'));
+  await waitFor(() => !button(f.ui, 'Publish edited model').disabled, 'publication settles');
+  assert.equal(f.manifests.size, 1, 'the warning does not stop the publication');
+  assert.equal(kept.mock.callCount(), 1);
+  assert.match(String(kept.mock.calls[0].arguments[0]), /^1 warning: The unit "furlong" could not be written for Pset_New\.A of IfcWall/);
 });
 
 test('failed sign-out remains retryable after a later 401 and panel remount (#8310)', { skip }, async context => {

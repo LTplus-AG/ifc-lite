@@ -103,9 +103,8 @@ import {
   extractRootAttributesFromEntity,
   spatialContainerPath,
   getAttributeNamesAcrossSchemas,
-  quantitySiScale,
-  roundToScale,
   scaledPropertyValue,
+  scaledQuantityValue,
   type IfcDataStore, type ProjectUnits,
 } from '@ifc-lite/parser';
 import { attributeAcrossSchemas, authoredKeyResolver, override, type FingerprintAdapterOptions } from './diff-authored-keys.js';
@@ -251,13 +250,13 @@ function createdFingerprint(
     tag: type.typeObject ? override(edited.get('Tag'), tagIndex < 0 ? undefined : stepText(entity.attributes[tagIndex])) : undefined,
     propertySets: overlay.propertySets(entity.expressId).map((set) => ({
       name: set.name,
-      properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units) })),
+      properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units, property) })),
     })),
     quantitySets: overlay.quantitySets(entity.expressId).map((set) => ({
       name: set.name,
       quantities: set.quantities.map((quantity) => ({
         name: quantity.name,
-        value: roundToScale(quantity.value * quantitySiScale(quantity, units)),
+        value: scaledQuantityValue(quantity, units),
       })),
     })),
     typeAssignments: [],
@@ -333,7 +332,11 @@ function buildDataInput(
     : extractPropertiesOnDemand(store, expressId)
   ).map((set) => ({
     name: set.name,
-    properties: set.properties.map((property) => ({ name: property.name, value: scaledPropertyValue(property.value, property.dataType, units) })),
+    properties: set.properties.map((property) => ({
+      name: property.name,
+      // Pending edits are model-wide. Untouched properties still carry their source IDs.
+      value: scaledPropertyValue(property.value, property.dataType, units, property, store),
+    })),
   }));
 
   const quantitySets = (overlay
@@ -343,7 +346,7 @@ function buildDataInput(
     name: set.name,
     // Scaled to base SI, then rounded — both stored and overlaid values, a
     // queued edit being authored in the project unit same as a parsed one.
-    quantities: set.quantities.map((quantity) => ({ name: quantity.name, value: roundToScale(quantity.value * quantitySiScale(quantity, units)) })),
+    quantities: set.quantities.map((quantity) => ({ name: quantity.name, value: scaledQuantityValue(quantity, units) })),
   }));
 
   const typeAssignments = store.relationships

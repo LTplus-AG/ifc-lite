@@ -511,3 +511,24 @@ mod structural_allowance_diagnostics {
         }
     }
 }
+
+/// #13373. A map's placement, representation, and single solid have distinct
+/// IDs. An extra raw slot or a nested map prevents single-solid instancing.
+#[test]
+fn mapped_source_eligibility_uses_the_authored_item_list_13373() {
+    let content = format!(
+        "{RAW_WORLD_MAP}\n\
+         #1010=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#900,$));\n\
+         #1011=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#1005));"
+    );
+    let mut decoder = EntityDecoder::new(&content);
+    let router = shared_rtc_router();
+    let item = decoder.decode_by_id(1005).unwrap();
+    let source = router.admit_styled_occurrence(&item, false, None, &mut decoder).unwrap();
+    assert_eq!((source.source_id, source.representation.id), (1003, 1000));
+    assert_eq!(router.mapped_source_single_item(&source.representation, &mut decoder), Some(900));
+    for id in [1010, 1011, 2] {
+        let rep = decoder.decode_by_id(id).unwrap();
+        assert_eq!(router.mapped_source_single_item(&rep, &mut decoder), None, "#{id}");
+    }
+}

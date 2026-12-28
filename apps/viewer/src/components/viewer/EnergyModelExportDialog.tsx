@@ -134,7 +134,7 @@ export function EnergyModelExportDialog({ surface, trigger }: EnergyModelExportD
       icon={<Download className="h-5 w-5" />}
       title={t('geometryExport.energy.dialogTitle')}
       description={t('geometryExport.energy.dialogDescription')}
-      contentClassName="sm:max-w-md overflow-hidden"
+      contentClassName="sm:max-w-md"
       cancelLabel={t('common.cancel')}
       exportLabel={t('geometryExport.energy.exportButton', { formatLabel: spec.label })}
       exportingLabel={t('geometryExport.energy.exportingButton')}

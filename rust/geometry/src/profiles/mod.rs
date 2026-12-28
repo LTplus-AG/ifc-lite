@@ -39,7 +39,7 @@ use simplify::{mirror_profile_about_y_axis, simplify_smooth_curve_polyline};
 /// at this cap alone a file reaches 2^50. Nothing errors on that input, so the
 /// `?` propagation in the loops below never fires. [`MAX_CURVE_NODES`] is what
 /// actually bounds the traversal.
-const MAX_CURVE_DEPTH: u32 = 50;
+pub(crate) const MAX_CURVE_DEPTH: u32 = 50;
 
 /// Total nested curve visits allowed per entry call.
 ///
@@ -354,6 +354,7 @@ impl ProfileProcessor {
         quality: TessellationQuality,
     ) -> Result<Vec<Point3<f64>>> {
         self.set_tessellation_quality(quality);
+        let _budget = crate::curve_segment::budget::scope();
         self.get_curve_points_with_depth(curve, decoder, 0)
     }
 }

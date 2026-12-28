@@ -25,7 +25,7 @@ export function groupingColumnIds(grouping: ListGrouping | undefined): string[] 
   const ids = grouping.columnIds && grouping.columnIds.length > 0
     ? grouping.columnIds
     : (grouping.columnId ? [grouping.columnId] : []);
-  return ids.filter(id => id !== '');
+  return [...new Set(ids.filter(id => id !== ''))];
 }
 
 /**
@@ -56,7 +56,7 @@ export function summariseListRows(
   const levelIndices = groupIds.length > 0
     ? groupIds.map(id => columns.findIndex(c => c.id === id))
     : [-1];
-  const sumIndices = grouping.sumColumnIds
+  const sumIndices = [...new Set(grouping.sumColumnIds)]
     .map(id => ({ id, idx: columns.findIndex(c => c.id === id) }))
     .filter(s => s.idx >= 0);
 

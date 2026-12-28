@@ -66,7 +66,7 @@ jobs:
     # deploy to, so a PR branch that edits this workflow cannot read them
     # (docs/contributing/grok-bot-secrets-migration.md).
     environment: nightly-deploy
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       # No checkout. The job moves one ref, and every question it needs
       # answered is answered server-side: `compare` decides reachability and
@@ -82,7 +82,7 @@ jobs:
       # Each step has a new shell, so share an absolute deadline (#13326).
       - name: Set deployment deadline
         id: budget
-        run: echo "DEPLOY_DEADLINE=$(( $(date +%s) + 27 * 60 ))" >> "$GITHUB_ENV"
+        run: echo "DEPLOY_DEADLINE=$(( $(date +%s) + 47 * 60 ))" >> "$GITHUB_ENV"
 
       - name: Advance production
         id: advance
@@ -403,8 +403,9 @@ jobs:
           # compile, so a build that later ERRORED still verified, the run
           # succeeded, and the stuck-production issue CLOSED ITSELF while
           # production was broken (ifc-lite-dev, strict mkdocs, 2026-09-17).
-          # Only READY verifies. Production builds take 4-8 min plus queueing,
-          # so this polls for up to 25 min of wall clock (the job timeout is 30). A project
+          # Only READY verifies. The three builds can queue behind each other:
+          # on 2026-12-23 the embed took about 34 min from start to finish, so this polls
+          # for up to 45 min of wall clock (the job timeout is 50). A project
           # whose only production deployment stays ERROR/CANCELED for three
           # consecutive polls fails the step immediately: a redeploy of the same
           # commit gets that minute to appear, and nothing longer is worth
@@ -448,7 +449,7 @@ jobs:
           }
           # A slow advance shortens verification. Even the last poll can make
           # three serial GETs and three recovery POSTs, so cap each separately.
-          deadline=$(( $(date +%s) + 25 * 60 ))
+          deadline=$(( $(date +%s) + 45 * 60 ))
           if (( DEPLOY_DEADLINE < deadline )); then deadline=$DEPLOY_DEADLINE; fi
           request_budget() {
             local remaining=$((deadline - $(date +%s)))
@@ -568,7 +569,7 @@ jobs:
             printf 'The nightly workflow could not confirm all three production deployments at %s (job status: %s).\n\nRun: %s/%s/actions/runs/%s\n\n' \
               "$(date -u +%FT%TZ)" "${{ job.status }}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             cat <<'MESSAGE'
-          Check the failed step and the current `production` SHA first. The branch may already have advanced. Verification waits up to 25 minutes for all three Vercel projects to reach READY. A slow branch update shortens that window. Queued or running builds can finish later. Check each production deployment for that SHA before retrying.
+          Check the failed step and the current `production` SHA first. The branch may already have advanced. Verification waits up to 45 minutes for all three Vercel projects to reach READY. A slow branch update shortens that window. Queued or running builds can finish later. Check each production deployment for that SHA before retrying.
 
           Other possible causes:
 

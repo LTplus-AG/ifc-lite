@@ -102,9 +102,9 @@ export function ManualValidationLegend({ counts, mutedClassName = 'text-muted-fo
     <ul className="flex flex-col gap-0.5 text-xs">
       {buckets.map((bucket) => (
         <li key={bucket} className="flex items-center gap-1.5" data-bucket={bucket}>
-          <VerdictIcon bucket={bucket} />
-          <span className={mutedClassName}>{t(BUCKET_LABEL[bucket])}</span>
-          <span className="ml-auto pl-3 font-medium tabular-nums">{counts[bucket]}</span>
+          <VerdictIcon bucket={bucket} className="h-3.5 w-3.5 shrink-0" />
+          <span className={`min-w-0 break-words ${mutedClassName}`}>{t(BUCKET_LABEL[bucket])}</span>
+          <span className="ml-auto pl-2 font-medium tabular-nums">{counts[bucket]}</span>
         </li>
       ))}
     </ul>

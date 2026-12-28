@@ -19,6 +19,7 @@
  * clear-on-replace rule stand; one they did touch wins over it.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Eye, EyeOff, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -36,10 +37,10 @@ import { looksLikeProviderKey, maskKey, type BYOKProvider } from '@/lib/llm/clip
  */
 function saveToast(label: string, wroteKey: boolean, clearedWorkspaceId: boolean): string {
   if (wroteKey && clearedWorkspaceId) {
-    return 'Anthropic key saved — Workspace ID cleared, re-enter it if the new key needs one';
+    return translate('notices.chat.keySavedWorkspaceCleared', { provider: 'Anthropic' });
   }
-  if (wroteKey) return `${label} key saved`;
-  return clearedWorkspaceId ? 'Workspace ID cleared' : 'Workspace ID saved';
+  if (wroteKey) return translate('notices.chat.keySaved', { provider: label });
+  return translate(clearedWorkspaceId ? 'notices.chat.workspaceCleared' : 'notices.chat.workspaceSaved');
 }
 
 /** The presentation bits of the caller's provider table that this form needs. */
@@ -118,8 +119,8 @@ export function ByokCredentialForm({
     setWorkspaceTouched(false);
     toast.success(
       hadWorkspaceId
-        ? 'Anthropic key and Workspace ID removed'
-        : `${meta.label} key removed`,
+        ? t('notices.chat.keyAndWorkspaceRemoved', { provider: 'Anthropic' })
+        : t('notices.chat.keyRemoved', { provider: meta.label }),
     );
   };
 

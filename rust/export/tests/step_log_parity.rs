@@ -26,6 +26,10 @@ struct Case {
     schema: Option<String>,
     log: serde_json::Value,
     expected: Vec<String>,
+    #[serde(default, rename = "wholeWarnings")]
+    whole_warnings: Vec<String>,
+    #[serde(default)]
+    warnings: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -54,6 +58,9 @@ struct MergedCase {
     unit_reconciliation: Option<String>,
     models: Vec<MergedInput>,
     expected: Vec<String>,
+    /// Every warning about one of the models, sorted (#14870).
+    #[serde(default)]
+    warnings: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +106,20 @@ fn is_guid_then_quote(tail: &str) -> bool {
     b.len() > 22 && b[22] == b'\'' && b[..22].iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'$')
 }
 
+/// The warnings for values rounded, or left out, where only whole numbers can
+/// stand (#14870), sorted: the two writers walk the edits in another order.
+fn whole(warnings: &[String]) -> Vec<String> {
+    let endings = [
+        "holds whole numbers only.",
+        "cannot be written as a whole number, so the property was written without a value.",
+        "is not a finite number, so the property was written without a value.",
+        "is not a finite number, so the attribute was written without a value.",
+    ];
+    let mut found: Vec<String> = warnings.iter().filter(|w| endings.iter().any(|end| w.ends_with(end))).cloned().collect();
+    found.sort();
+    found
+}
+
 fn max_id(source: &[String]) -> u32 {
     source
         .iter()
@@ -121,7 +142,15 @@ fn rust_writer_matches_typescript_step_exporter() {
             schema: case.schema.clone(),
             ..StepOptions::default()
         };
-        let (out, _) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
+        let (out, stats) = export_step_with_log(content.as_bytes(), &opts, &log).expect("export succeeds");
+        assert_eq!(whole(&stats.warnings), whole(&case.whole_warnings), "{}", case.name);
+        if let Some(expected_warnings) = &case.warnings {
+            let mut got_warnings = stats.warnings.clone();
+            got_warnings.sort();
+            let mut want = expected_warnings.clone();
+            want.sort();
+            assert_eq!(got_warnings, want, "{}", case.name);
+        }
         let got = normalise(&out, max_id(source), &guids_in(source));
         if got != case.expected {
             let first = got.iter().zip(&case.expected).position(|(a, b)| a != b).unwrap_or(got.len().min(case.expected.len()));
@@ -211,7 +240,21 @@ fn merged_export_bakes_each_log_as_the_typescript_merge_does() {
             unit_reconciliation,
             ..MergedOptions::default()
         };
-        let (out, _) = export_merged_models_with_logs(&models, &log_refs, &opts).expect("merge succeeds");
+        let (out, stats) = export_merged_models_with_logs(&models, &log_refs, &opts).expect("merge succeeds");
+        // The TypeScript merge names a model by its name alone. Here an edited one is `Model "m0"`, another `Model 0`.
+        let mut warnings: Vec<String> = stats
+            .warnings
+            .iter()
+            .filter_map(|w| {
+                let model = w.strip_prefix("Model ")?;
+                match model.strip_prefix('"') {
+                    Some(named) => Some(named.replacen("\": ", ": ", 1)),
+                    None => model.starts_with(|c: char| c.is_ascii_digit()).then(|| format!("m{model}")),
+                }
+            })
+            .collect();
+        warnings.sort();
+        assert_eq!(warnings, case.warnings, "{}", case.name);
         let data = &out[out.find("DATA;\n").expect("a DATA section")..];
         let got: Vec<String> = data
             .lines()
@@ -224,6 +267,30 @@ fn merged_export_bakes_each_log_as_the_typescript_merge_does() {
             .collect();
         assert_eq!(got, case.expected, "{}", case.name);
     }
+}
+
+#[test]
+fn merged_export_with_undone_only_log_uses_source_records_and_diagnostics_15105() {
+    let fx = fixture();
+    let source = fx.sources["replay-overlay"].join("\n").replacen(
+        "#22=IFCPROPERTYSET",
+        "#21=IFCPROPERTYSINGLEVALUE('Keep',$,IFCLABEL('last'),$);\n#22=IFCPROPERTYSET",
+        1,
+    );
+    let mut model = MergedModel::new(source.as_bytes());
+    model.id = "west".into();
+    let models = [model];
+    let opts = MergedOptions::default();
+    let log = MutationLog::from_json(r#"{
+        "mutations": [{"type":"DELETE_PROPERTY_SET","entityId":1,"psetName":"Pset_A","undone":true}]
+    }"#).expect("raw journal parses");
+
+    let (original, original_stats) = export_merged_models_with_logs(&models, &[None], &opts).expect("direct merge");
+    let (with_undo, undo_stats) = export_merged_models_with_logs(&models, &[Some(&log)], &opts).expect("merge with undone edit");
+    // A needless bake consumes the repeated record before the direct merge can report it.
+    assert!(original_stats.warnings.iter().any(|warning| warning.starts_with("Model 0: Entity #21 appears more than once")));
+    assert_eq!(undo_stats.warnings, original_stats.warnings);
+    assert_eq!(with_undo.split_once("DATA;\n").unwrap().1, original.split_once("DATA;\n").unwrap().1);
 }
 
 #[test]
@@ -422,4 +489,235 @@ ENDSEC;\nEND-ISO-10303-21;\n";
             .expect_err(&format!("set #{bad_set_id} @4 unwritable edit on conflicting deleted+recreated set must refuse export"));
         assert!(err.to_string().contains("Cannot write \"IFC;BAD\" as a STEP type name"), "{err}");
     }
+}
+
+/// #15062: the Rust STEP writer reads project length units with session edits
+/// applied (renames, unit-type changes, and newly assigned unit sets).
+#[test]
+fn session_edited_length_units_follow_renames_and_repurposing_15062() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#11);\n\
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#4=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+#5=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.45),#3);\n\
+#10=IFCCONVERSIONBASEDUNIT(#4,.LENGTHUNIT.,'CUBIT',#5);\n\
+#11=IFCUNITASSIGNMENT((#10));\n\
+#20=IFCWALL('0000000000000000000020',$,'W',$,$,$,$,$,$);\n\
+#21=IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(1.),#10);\n\
+#22=IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(1.),#10);\n\
+#23=IFCPROPERTYSET('0000000000000000000023',$,'Pset_A',$,(#21,#22));\n\
+#24=IFCRELDEFINESBYPROPERTIES('0000000000000000000024',$,$,$,(#20),#23);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+    // Case 1: Renaming #10 from CUBIT to ELL lets ELL resolve to #10 while CUBIT gets no unit.
+    let renamed = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"ELL"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":3,"valueType":1,"dataType":"IfcLengthMeasure","unit":"ELL"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"Q","newValue":3,"valueType":1,"dataType":"IfcLengthMeasure","unit":"CUBIT"}
+        ]}"#,
+    )
+    .expect("renamed log parses");
+    let (out_renamed, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &renamed)
+        .expect("renamed unit export succeeds");
+    assert!(out_renamed.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(3.),#10);"), "{out_renamed}");
+    assert!(out_renamed.contains("IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(3.),$);"), "{out_renamed}");
+
+    // Case 2: Turning #10 into an AREAUNIT stops a length property from resolving to #10.
+    let repurposed = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":10,"attributeName":"@1","newValue":".AREAUNIT."},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":4,"valueType":1,"dataType":"IfcLengthMeasure","unit":"CUBIT"}
+        ]}"#,
+    )
+    .expect("repurposed log parses");
+    let (out_repurposed, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &repurposed)
+        .expect("repurposed unit export succeeds");
+    assert!(out_repurposed.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(4.),$);"), "{out_repurposed}");
+
+    // Case 3: Renaming a 0.45 m CUBIT to FOOT without resizing to 0.3048 m must NOT match FOOT;
+    // resizing its measure to 0.3048 m lets FOOT resolve to #10, while US SURVEY FOOT still rejects 0.3048 m.
+    let wrong_size_foot = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"FOOT"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":5,"valueType":1,"dataType":"IfcLengthMeasure","unit":"FOOT"}
+        ]}"#,
+    )
+    .expect("wrong-size foot log parses");
+    let (out_wrong_foot, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &wrong_size_foot)
+        .expect("wrong-size foot export succeeds");
+    assert!(out_wrong_foot.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(5.),$);"), "{out_wrong_foot}");
+
+    let right_size_foot = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"FOOT"},
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":5,"attributeName":"@0","newValue":{"typed":{"type":"IFCLENGTHMEASURE","value":0.3048}}},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":6,"valueType":1,"dataType":"IfcLengthMeasure","unit":"FOOT"}
+        ]}"#,
+    )
+    .expect("right-size foot log parses");
+    let (out_right_foot, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &right_size_foot)
+        .expect("right-size foot export succeeds");
+    assert!(out_right_foot.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(6.),#10);"), "{out_right_foot}");
+
+    let survey_foot_mismatch = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"US SURVEY FOOT"},
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":5,"attributeName":"@0","newValue":{"typed":{"type":"IFCLENGTHMEASURE","value":0.3048}}},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":7,"valueType":1,"dataType":"IfcLengthMeasure","unit":"US SURVEY FOOT"}
+        ]}"#,
+    )
+    .expect("survey-foot mismatch log parses");
+    let (out_survey_mismatch, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &survey_foot_mismatch)
+        .expect("survey-foot mismatch export succeeds");
+    assert!(out_survey_mismatch.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(7.),$);"), "{out_survey_mismatch}");
+
+    // Case 4: Standard length symbols (`ft`, `mm`) go through the same scale check,
+    // rejecting a 0.45 m CUBIT renamed to `ft` or `mm` while accepting a 0.3048 m `ft`.
+    let wrong_size_symbol_ft = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"ft"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":8,"valueType":1,"dataType":"IfcLengthMeasure","unit":"ft"}
+        ]}"#,
+    )
+    .expect("wrong-size ft symbol log parses");
+    let (out_wrong_ft_sym, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &wrong_size_symbol_ft)
+        .expect("wrong-size ft symbol export succeeds");
+    assert!(out_wrong_ft_sym.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(8.),$);"), "{out_wrong_ft_sym}");
+
+    let wrong_size_symbol_mm = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"mm"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":9,"valueType":1,"dataType":"IfcLengthMeasure","unit":"mm"}
+        ]}"#,
+    )
+    .expect("wrong-size mm symbol log parses");
+    let (out_wrong_mm_sym, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &wrong_size_symbol_mm)
+        .expect("wrong-size mm symbol export succeeds");
+    assert!(out_wrong_mm_sym.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(9.),$);"), "{out_wrong_mm_sym}");
+
+    let right_size_symbol_ft = MutationLog::from_json(
+        r#"{"mutations":[
+            {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"ft"},
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":5,"attributeName":"@0","newValue":{"typed":{"type":"IFCLENGTHMEASURE","value":0.3048}}},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":10,"valueType":1,"dataType":"IfcLengthMeasure","unit":"ft"}
+        ]}"#,
+    )
+    .expect("right-size ft symbol log parses");
+    let (out_right_ft_sym, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &right_size_symbol_ft)
+        .expect("right-size ft symbol export succeeds");
+    assert!(out_right_ft_sym.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(10.),#10);"), "{out_right_ft_sym}");
+
+    // Case 5: Spaced plural `milli metres` matches assigned MILLIMETRE #3 (and rejects wrong-size #10),
+    // while arbitrarily split `milli me tre` is rejected (`$`), matching TS `named-units.ts`.
+    let spaced_spellings = MutationLog::from_json(
+        r##"{"mutations":[
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":3,"attributeName":"@2","newValue":".MILLI."},
+            {"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":11,"attributeName":"@0","newValue":["#3"]},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"P","newValue":11,"valueType":1,"dataType":"IfcLengthMeasure","unit":"milli metres"},
+            {"type":"UPDATE_PROPERTY","entityId":20,"psetName":"Pset_A","propName":"Q","newValue":12,"valueType":1,"dataType":"IfcLengthMeasure","unit":"milli me tre"}
+        ]}"##,
+    )
+    .expect("spaced spellings log parses");
+    let (out_spaced, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &spaced_spellings)
+        .expect("spaced spellings export succeeds");
+    assert!(out_spaced.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(11.),#3);"), "{out_spaced}");
+    assert!(out_spaced.contains("IFCPROPERTYSINGLEVALUE('Q',$,IFCLENGTHMEASURE(12.),$);"), "{out_spaced}");
+}
+
+#[test]
+fn empty_source_set_ownership_15105() {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct EmptySetCase {
+        name: String,
+        source: String,
+        edits: Vec<serde_json::Value>,
+        occurrence: Vec<String>,
+        owner_type: Vec<String>,
+        keep_guids: Vec<String>,
+        #[serde(default)]
+        keep_records: Vec<String>,
+        #[serde(default)]
+        isolated_occurrence: bool,
+        #[serde(default)]
+        new_entities: Vec<serde_json::Value>,
+    }
+    #[derive(Deserialize)]
+    struct EmptySetFixture {
+        header: Vec<String>,
+        footer: Vec<String>,
+        sources: BTreeMap<String, Vec<String>>,
+        cases: Vec<EmptySetCase>,
+    }
+    fn references(slot: &str) -> impl Iterator<Item = &str> {
+        let slot = slot.strip_prefix("IFCPROPERTYSETDEFINITIONSET").unwrap_or(slot);
+        slot.trim_matches(['(', ')']).split(',').map(str::trim).filter(|part| part.starts_with('#'))
+    }
+    let fixture: EmptySetFixture =
+        serde_json::from_str(include_str!("fixtures/empty_source_set_ownership.json")).expect("fixture parses");
+    let mut failures = Vec::new();
+    for case in &fixture.cases {
+        let source = [fixture.header.as_slice(), &fixture.sources[&case.source], fixture.footer.as_slice()].concat().join("\n");
+        let edits: Vec<_> = case.edits.iter().enumerate().map(|(timestamp, edit)| {
+            let mut edit = edit.clone();
+            edit["id"] = timestamp.to_string().into();
+            edit["timestamp"] = timestamp.into();
+            edit["modelId"] = "model".into();
+            edit
+        }).collect();
+        let log = MutationLog::from_json(&serde_json::json!({"modelId":"model","mutations":edits,"newEntities":case.new_entities}).to_string())
+            .expect("set edit log parses");
+        let (text, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export succeeds");
+        let rows: BTreeMap<_, _> = text.lines().filter_map(|line| {
+            let (id, text) = line.split_once('=')?;
+            if !id.starts_with('#') {
+                return None;
+            }
+            let (kind, slots) = text.strip_suffix(");")?.split_once('(')?;
+            let args = ifc_lite_core::parser::split_top_level_args_str(slots);
+            Some((id, (kind, args)))
+        }).collect();
+        let sets_of = |owner| rows.values().filter(|(kind, slots)| {
+            *kind == "IFCRELDEFINESBYPROPERTIES" && references(slots[4]).any(|id| id == owner)
+        }).flat_map(|(_, slots)| references(slots[5])).collect::<Vec<_>>();
+        let occurrence = sets_of("#10");
+        let owner_type: Vec<_> = rows.get("#50").map(|(_, slots)| references(slots[5]).collect()).unwrap_or_default();
+        let members_of = |sets: &[&str]| {
+            let mut result = Vec::new();
+            for id in sets {
+                let Some((kind, slots)) = rows.get(id) else {
+                    result.push(format!("missing set {id}"));
+                    continue;
+                };
+                let members: Vec<_> = references(slots[if *kind == "IFCPROPERTYSET" { 4 } else { 5 }]).collect();
+                match members.as_slice() {
+                    [] => result.push("empty".to_string()),
+                    [member] => match rows.get(member) {
+                        Some(("IFCPROPERTYSINGLEVALUE", slots)) => result.push(slots[2].to_string()),
+                        Some(("IFCQUANTITYLENGTH", slots)) => result.push(format!(",{}", slots[3].trim().parse::<f64>().expect("quantity value"))),
+                        _ => result.push(format!("missing member {member}")),
+                    },
+                    _ => result.push(format!("unexpected members {members:?}")),
+                }
+            }
+            result.sort();
+            result
+        };
+        let sorted = |values: &[String]| { let mut copy = values.to_vec(); copy.sort(); copy };
+        let got = (members_of(&occurrence), members_of(&owner_type));
+        let want = (sorted(&case.occurrence), sorted(&case.owner_type));
+        let unique = |sets: &[&str]| sets.iter().collect::<std::collections::HashSet<_>>().len() == sets.len();
+        let separated = !case.isolated_occurrence || {
+            let peer = sets_of("#11");
+            members_of(&peer) == want.0 && peer.iter().all(|id| !occurrence.contains(id))
+        };
+        if got != want || !unique(&occurrence) || !unique(&owner_type) || !separated
+            || case.keep_records.iter().any(|row| !text.lines().any(|line| line.starts_with(row)))
+            || case.keep_guids.iter().any(|guid| text.matches(format!("'{guid}'").as_str()).count() != 1)
+        {
+            failures.push(format!("{}: expected {want:?}, got {got:?}\n{text}", case.name));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

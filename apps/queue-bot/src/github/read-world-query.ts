@@ -11,7 +11,7 @@
  * Folding rules, all fail-closed (the check-context rules, from check runs
  * and commit statuses, are in check-run-fold.ts):
  * - More than 100 check contexts: the reader pages the rest (heads carry 120
- *   to 180 check runs), several heads per follow-up query. If paging stops
+ *   to 180, over 500 after many restarts), several heads per follow-up query. If paging stops
  *   early the head is treated as having unread checks and every required
  *   check that was not seen stays missing.
  * - An incomplete review connection blocks admission until the reader
@@ -71,7 +71,7 @@ fragment QueuePr on PullRequest {
   commits(last: 50) { totalCount nodes { commit { oid message committedDate author { user { login } } signature { isValid wasSignedByGitHub } } } }
   head: commits(last: 1) {
     nodes { commit { oid checkSuites(first: 10) { nodes { createdAt } } statusCheckRollup { contexts(first: 100) {
-      pageInfo { hasNextPage endCursor }
+      totalCount pageInfo { hasNextPage endCursor }
       nodes {
         __typename
         ... on CheckRun { databaseId name status conclusion startedAt completedAt }
@@ -138,6 +138,7 @@ export interface RawComment {
 }
 
 export interface RawContexts {
+  totalCount?: number; // asked for on the first page only
   pageInfo?: { hasNextPage: boolean; endCursor: string | null };
   nodes: Array<RawContext | Record<string, never> | null>;
 }
@@ -201,7 +202,7 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
 }`;
 
 /** Heads whose next context page is fetched in one `QueueContextsBatch` round. A lone head stays on `QueueContexts`. */
-const CONTEXTS_BATCH_SIZE = 10;
+export const CONTEXTS_BATCH_SIZE = 10;
 
 const QUEUE_CONTEXT_PAGE = `fragment QueueContextPage on StatusCheckRollupContextConnection {
   pageInfo { hasNextPage endCursor }
@@ -318,6 +319,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     } : {}),
     // A null context may be a failing duplicate of a green check, so it counts as unread.
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
+    checkEntries: commit?.statusCheckRollup?.contexts.totalCount,
     ...(readIncomplete(pr) ? { readIncomplete: true } : {}),
     ...(approvalUnread(pr.comments.nodes, isApproval) ? { approvalUnread: true } : {}),
     ...reviewState(pr.reviewThreads),

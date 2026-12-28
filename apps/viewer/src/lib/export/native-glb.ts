@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-import { GeometryProcessor, type MeshData, type GeometryResult } from '@ifc-lite/geometry';
+import type { MeshData, GeometryResult } from '@ifc-lite/geometry';
 import { GEOM_CLASS_INSTANCED_TYPE } from '@ifc-lite/geometry/geometry-class';
 import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
@@ -9,22 +9,32 @@ import { hasUnboundedStreamingModel, UNBOUNDED_READ_ONLY_REASON } from '@/store/
 import { buildHiddenIfcTypes, classFilterActive, isMeshTypeVisible } from '@/store/typeVisibilityFilter';
 import { retypedClasses } from '@/lib/visibility/structural-view';
 import { resolveExportVisibility } from '@/store/exportVisibility';
-import { exportGlbFromGeometry } from './glb';
+import { exportGlb, exportGlbFromGeometry } from './glb';
 import { withInstancedMeshes, withReleasedExportGeometry, type ReleasedExportContext } from '@/utils/instancedExport';
+import { askedModel } from '@/lib/geometry-backing/asked-model';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { resolveGlbSourceBytes } from '@/components/viewer/glb-export-source';
+import { hasAllFederatedLayersDisabled } from './step-records-reason';
 import { resolve as t } from '@/i18n/registry';
-export interface NativeGlbSettings { visibleOnly: boolean; includeMetadata: boolean; lit: boolean; colorSource: 'rendering' | 'shading' }
+export interface NativeGlbSettings { visibleOnly: boolean; includeMetadata: boolean; lit: boolean; colorSource: 'rendering' | 'shading'; signal?: AbortSignal }
 /** The native dialog's exact source-versus-mesh assembler. Released CPU geometry (#10264) is read back first. */
 export function produceNativeGlb(selectedModelId: string, selectedModel: { geometryResult: GeometryResult }, options: NativeGlbSettings, checkpoint = () => {}, onAssembler?: (fromSourceBytes: boolean) => void) {
   const state = useViewerStore.getState();
   if (state.models.get(selectedModelId)?.isUnboundedStreaming || hasUnboundedStreamingModel(state.models)) {
     return Promise.reject(new Error(t(UNBOUNDED_READ_ONLY_REASON)));
   }
+  const store = selectedModelId === '__legacy__' ? state.ifcDataStore : state.models.get(selectedModelId)?.ifcDataStore;
+  if (store && hasAllFederatedLayersDisabled(store)) return Promise.reject(new Error(t('notices.export.allLayersDisabled')));
   const rendererModelIndex = modelIndices.assignedIndex(selectedModelId);
+  const assertAsked = askedModel(selectedModelId);
   return withReleasedExportGeometry(
-    (context) => assembleNativeGlb(selectedModelId, selectedModel, options, checkpoint, onAssembler, context, rendererModelIndex),
-    [selectedModelId],
+    (context) => {
+      const geometryResult = assertAsked(selectedModel.geometryResult);
+      return assembleNativeGlb(selectedModelId, { geometryResult }, options, checkpoint, onAssembler, context, rendererModelIndex);
+    },
+    [selectedModelId], undefined,
+    // Meshed again from the file: the shapes in the browser's stored copy are not needed (#14770).
+    resolveGlbSourceBytes(state, selectedModelId, { colorSource: options.colorSource, mergeLayers: state.mergeLayers }) ? { stored: 'unread' } : undefined,
   );
 }
 
@@ -71,18 +81,10 @@ async function assembleNativeGlb(
         const hiddenTypesCsv = visibleOnly
           ? [...buildHiddenIfcTypes(typeVisibility)].join(',')
           : '';
-        const gp = new GeometryProcessor();
-        try {
-          await gp.init();
-          checkpoint();
-          await gp.ensureExtras();
-          checkpoint();
-          const out = gp.exportGlb(bytes, includeMetadata, hidden, isolated, hiddenTypesCsv, lit);
-          if (!out) throw new Error(t('geometryExport.shared.geometryEngineUnavailableError'));
-          glb = out;
-        } finally {
-          gp.dispose();
-        }
+        glb = await exportGlb({
+          type: 'source', args: [bytes, includeMetadata, hidden, isolated, hiddenTypesCsv, lit],
+          unavailable: t('geometryExport.shared.geometryEngineUnavailableError'),
+        }, options.signal, checkpoint);
       } else {
         // GPU instancing stopped being primary-only on 2026-08-06 (#2255) — a
         // federated model can carry instanced occurrences too, re-homed onto
@@ -130,8 +132,13 @@ async function assembleNativeGlb(
               ? ({ ...m, color: m.shadingColor } as MeshData)
               : m,
           );
-        glb = await exportGlbFromGeometry(exportGeometry, { meshes, includeMetadata, lit });
+        glb = await exportGlbFromGeometry(exportGeometry, { meshes, includeMetadata, lit, signal: options.signal });
       }
 
-      checkpoint(); return { blob: new Blob([new Uint8Array(glb)], { type: 'model/gltf-binary' }), fromSourceBytes };
+      checkpoint();
+      // Blob snapshots the view. Avoid a second copy when the result is already local.
+      const data = glb.buffer instanceof ArrayBuffer
+        ? new Uint8Array(glb.buffer, glb.byteOffset, glb.byteLength)
+        : new Uint8Array(glb);
+      return { blob: new Blob([data], { type: 'model/gltf-binary' }), fromSourceBytes };
 }

@@ -135,7 +135,7 @@ const strokedColors = (options: { sheetEnabled: boolean; dark?: boolean; overrid
   strokedCalls(options).map((s) => s.color);
 
 afterEach(() => {
-  useViewerStore.getState().setIfcDataStore(null);
+  useViewerStore.getState().setIfcDataStore(null, null);
   for (const { root, container } of mounted.splice(0)) {
     act(() => root.unmount());
     container.remove();
@@ -172,7 +172,7 @@ describe('Drawing2DCanvas plan symbol graphic overrides (#12672)', () => {
   it('resolves element properties for planSymbols without cutPolygons on live canvas (#12672)', async () => {
     const bytes = new TextEncoder().encode(FIRE_DOOR_IFC);
     const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
-    useViewerStore.getState().setIfcDataStore(store);
+    useViewerStore.getState().setIfcDataStore(null, store);
     const fireDoorEngine = new GraphicOverrideEngine([{
       id: 'fire-door', name: 'Fire Door', enabled: true, priority: 20,
       criteria: andCriteria(ifcTypeCriterion(['IfcDoor']), propertyCriterion('FireRating', 'exists')),

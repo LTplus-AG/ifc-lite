@@ -25,6 +25,7 @@ import { findClampAnchorY } from '@/lib/geo/clamp-anchor';
 import { viewerFrameCenter } from '@/lib/geo/map-absolute';
 import { capturePointer, releasePointer } from '@/lib/pointer-capture';
 import { publishPlacementGeorefContext, type PlacementDraftFitTransform } from '@/lib/geo/placement-georef-runtime';
+import { surfacePlacementWorkspace } from '@/lib/site-workspace/navigation';
 import { useViewerStore } from '@/store';
 import { axisAngleDegrees, round2, roundToMm } from './cesium-placement-math';
 import { placementWorldToViewerPoint, viewerPointToPlacementWorld } from '@/lib/geo/placement-rotation';
@@ -87,12 +88,16 @@ export function CesiumPlacementGizmo({
   // private `requestAnimationFrame` poll. Skipped while not editing.
   void useProjectorTick(editMode);
 
-  // Surface the docked `placement` panel's Georeference tab (#5505) whenever
-  // an edit session starts (the "Move georef" toolbar/ribbon toggle), the
-  // same auto-open `RepositionRuntimeHost` does for the Local tab.
+  // Surface Placement once per edit session (staying in Site → Placement when Site is open).
+  // Keying reset on `cesiumPlacementEditMode` avoids jumping back during transient CRS re-classification.
+  const storeEditMode = useViewerStore((s) => s.cesiumPlacementEditMode);
+  const surfacedSessionRef = useRef(false);
   useEffect(() => {
-    if (editMode) useViewerStore.getState().openPanelInHome('placement', 'programmatic');
-  }, [editMode]);
+    if (!storeEditMode) { surfacedSessionRef.current = false; return; }
+    if (!editMode || surfacedSessionRef.current) return;
+    surfacedSessionRef.current = true;
+    surfacePlacementWorkspace(useViewerStore.getState(), modelId);
+  }, [storeEditMode, editMode, modelId]);
 
   const { deltaAngle, deltaE, deltaN, deltaH } = controller;
   const gizmoHalfWorldSize = useMemo(() => getGizmoWorldSize(coordinateInfo), [coordinateInfo]);

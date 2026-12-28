@@ -147,7 +147,7 @@ export interface IfcStoreBase {
    *   holds the file's bytes, but they are not STEP, and `entityIndex` is empty:
    *   the entity table is the only list of rows.
    *
-   * Absent on a store that states neither (synthetic, cache-restored, server-built).
+   * Absent on a store that states neither (synthetic, cache-restored).
    * Ask `sourceKind === 'tabular'`; do not infer it from the schema label.
    *
    * Absent therefore reads as "not tabular", so the STEP-only gates keep their

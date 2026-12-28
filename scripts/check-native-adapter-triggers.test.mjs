@@ -13,6 +13,8 @@ import { parse as parseYaml } from 'yaml';
 import { permissionBlocks, scan } from './lib/workflow-permissions.mjs';
 import { decideBatch, scriptImports } from './lib/native-adapter-batch.mjs';
 import { SPLIT_LANE_JOBS } from './lib/native-adapter-split.mjs';
+import { INPUTS_FILE } from './lib/wasm-build-inputs.mjs';
+import tiles3d from '../packages/tiles3d/package.json' with { type: 'json' };
 
 const REPO = join(import.meta.dirname, '..');
 const WORKFLOW = '.github/workflows/geometry-platform.yml';
@@ -342,6 +344,20 @@ test('a geometry change in the first stacked entry still runs under a viewer-onl
   const result = decide();
   assert.equal(result.run, true);
   assert.match(result.reason, /rust\/geometry\/src\/foo.rs/);
+});
+
+test('#14816 a batch with only one file of the tiles3d build runs the lane', (context) => {
+  // From the build line and the imports, so that the next script cannot be forgotten. The input list is read, not imported.
+  // Not package.json itself: half of its changes are version bumps, and each would run the lane of over an hour.
+  const steps = [...tiles3d.scripts.build.matchAll(/node (scripts\/\S+)/g)].map((step) => `packages/tiles3d/${step[1]}`);
+  assert.notEqual(steps.length, 0, 'the build line names no script, so nothing would be checked');
+  for (const file of [...scriptImports(REPO, steps), INPUTS_FILE]) {
+    const { root, commit } = batchRepo(context);
+    commit(file);
+    const decision = decideBatch(root, eventPaths(realWorkflow(), 'pull_request'), decider, queue);
+    // The whole answer: a failed decision runs the lane too, with another reason.
+    assert.deepEqual(decision, { run: true, reason: `1 of 1 changed file(s) are batch triggers: ${file}` });
+  }
 });
 
 test('a linear queue push editing the decision itself runs even before glob matching', (context) => {
@@ -740,6 +756,28 @@ test('a WASM handover that names its bundles instead of taking every one is repo
   const root = copyTree(context);
   inJob(root, 'na-wasm', '          path: packages/wasm/pkg*\n', '          path: |\n            packages/wasm/pkg\n            packages/wasm/pkg-retained\n');
   assert.ok(audit(root).some((f) => f.includes('na-wasm must hand over every bundle build-wasm.sh writes')));
+});
+
+test('every job that takes the engine from na-wasm also takes the tiles3d context WASM', (context) => {
+  const unsent = copyTree(context);
+  inJob(unsent, 'na-wasm', 'name: na-split-context-wasm', 'name: na-split-other');
+  assert.ok(audit(unsent).some((f) => f.includes('na-wasm must hand over the tiles3d context WASM')));
+  for (const id of ['na-viewer', 'na-cli-parity']) {
+    const root = copyTree(context);
+    inJob(root, id, 'name: na-split-context-wasm', 'name: na-split-other');
+    assert.ok(audit(root).some((f) => f.includes(`split job ${id} takes na-wasm's engine`)), id);
+  }
+});
+
+test('na-wasm fails when the committed context glue is not the one it generated', (context) => {
+  const reported = (root) => audit(root).some((f) => f.includes('na-wasm must compare the committed context glue'));
+  const step = '        run: git diff --exit-code -- packages/tiles3d/src/metadata-wasm\n';
+  const missing = copyTree(context);
+  inJob(missing, 'na-wasm', step, '        run: true\n');
+  assert.ok(reported(missing));
+  const tolerated = copyTree(context);
+  inJob(tolerated, 'na-wasm', step, `        continue-on-error: true\n${step}`);
+  assert.ok(reported(tolerated));
 });
 
 test('browser-corpus still receives the engine and the CLI dist it downloads', (context) => {

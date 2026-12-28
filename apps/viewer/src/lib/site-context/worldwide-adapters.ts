@@ -1,0 +1,19 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Which catalogue sources the viewer can load. The planner and the coverage list both read it. */
+
+import { FOOTPRINT_PREVIEW_ADAPTER_ID, GLOBAL_ELEVATION_ADAPTER_ID, THREE_D_BAG_AREA_ADAPTER_ID } from '@ifc-lite/site-context';
+
+export const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
+  'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
+  'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
+  'helsinki-v1': { provider: 'helsinki', maxWidth: 1000 },
+  'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1000 },
+  'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
+  [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
+};
+
+export const DEFAULT_ADAPTERS = [...Object.keys(AREA_ADAPTERS), GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
+export const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'height-grid', 'ea-dtm-cog-v1'];

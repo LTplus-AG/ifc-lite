@@ -6,7 +6,7 @@
 
 use crate::math::tol;
 use crate::{Error, Result, Vector3};
-use ifc_lite_core::{AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
 pub(crate) fn invalid(message: &str) -> Error {
     Error::geometry(message.to_string())
@@ -55,10 +55,12 @@ pub(crate) fn point_from_ref(
     attr: &AttributeValue,
     decoder: &mut EntityDecoder,
 ) -> Result<[f64; 3]> {
+    // Preserve the shape-based reads of unchecked references. A STEP
+    // reference can name another entity even if its list is usable here.
     let point = resolve(Some(attr), decoder)?;
     point_values(
         point
-            .get_list(0)
+            .list_at(slot::IfcCartesianPoint::COORDINATES.index())
             .ok_or_else(|| invalid("CartesianPoint missing Coordinates"))?,
     )
 }
@@ -99,7 +101,7 @@ fn trim_cartesian_point(
             Err(invalid("Trim point is not an IfcCartesianPoint"))
         };
     }
-    match point.get_list(0).map(point_values) {
+    match point.list_at(slot::IfcCartesianPoint::COORDINATES).map(point_values) {
         Some(Ok(coords)) => Ok(Some(coords)),
         Some(Err(_)) | None if tolerant => Ok(None),
         Some(Err(error)) => Err(error),
@@ -114,7 +116,7 @@ pub(crate) fn vector_from_ref(
     let direction = resolve(Some(attr), decoder)?;
     let p = point_values(
         direction
-            .get_list(0)
+            .list_at(slot::IfcDirection::DIRECTION_RATIOS.index())
             .ok_or_else(|| invalid("Direction missing DirectionRatios"))?,
     )?;
     Vector3::from(p)
@@ -127,18 +129,19 @@ pub(crate) fn line_basis(
     decoder: &mut EntityDecoder,
 ) -> Result<([f64; 3], [f64; 3])> {
     let origin = point_from_ref(
-        line.get(0).ok_or_else(|| invalid("Line missing Pnt"))?,
+        line.attr(slot::IfcLine::PNT)
+            .ok_or_else(|| invalid("Line missing Pnt"))?,
         decoder,
     )?;
-    let vector = resolve(line.get(1), decoder)?;
+    let vector = resolve(line.attr(slot::IfcLine::DIR), decoder)?;
     let direction = vector_from_ref(
         vector
-            .get(0)
+            .attr(slot::IfcVector::ORIENTATION.index())
             .ok_or_else(|| invalid("Vector missing Orientation"))?,
         decoder,
     )?;
     let magnitude = vector
-        .get_float(1)
+        .real_at(slot::IfcVector::MAGNITUDE.index())
         .ok_or_else(|| invalid("Vector missing Magnitude"))?;
     if !magnitude.is_finite() {
         return Err(invalid("non-finite vector magnitude"));
@@ -146,49 +149,36 @@ pub(crate) fn line_basis(
     Ok((origin, (direction * magnitude).into()))
 }
 
-/// Preserve the mesh reader's recovery for malformed line coordinates and
-/// vectors. Analytic descriptions use [`line_basis`] and reject these values.
+/// Preserve the mesh sampler's component-wise recovery on incomplete lines.
+/// The analytic reader [`line_basis`] rejects missing coordinates instead.
 pub(crate) fn mesh_line_basis(
     line: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<([f64; 3], [f64; 3])> {
-    let pnt = resolve(line.get(0), decoder)?;
-    let coords = pnt
-        .get(0)
-        .and_then(AttributeValue::as_list)
-        .ok_or_else(|| invalid("Line Pnt missing coordinates"))?;
-    let origin = std::array::from_fn(|i| {
-        coords
-            .get(i)
-            .and_then(AttributeValue::as_float)
-            .unwrap_or(0.0)
-    });
+    fn components(values: &[AttributeValue]) -> [f64; 3] {
+        std::array::from_fn(|i| values.get(i).and_then(AttributeValue::as_float).unwrap_or(0.0))
+    }
 
-    let vector = resolve(line.get(1), decoder)?;
+    // The public sampler accepts unchecked records and follows unchecked refs.
+    let point = resolve(line.attr(slot::IfcLine::PNT.index()), decoder)?;
+    let origin = components(
+        point
+            .list_at(slot::IfcCartesianPoint::COORDINATES.index())
+            .ok_or_else(|| invalid("Line Pnt missing coordinates"))?,
+    );
+
+    let vector = resolve(line.attr(slot::IfcLine::DIR.index()), decoder)?;
     let magnitude = vector
-        .get(1)
-        .and_then(AttributeValue::as_float)
+        .real_at(slot::IfcVector::MAGNITUDE.index())
         .unwrap_or(1.0);
     let orientation = vector
-        .get(0)
+        .attr(slot::IfcVector::ORIENTATION.index())
         .and_then(|a| decoder.resolve_ref(a).ok().flatten())
         .and_then(|d| {
-            let coords = d.get(0).and_then(AttributeValue::as_list)?;
-            Some(Vector3::new(
-                coords
-                    .first()
-                    .and_then(AttributeValue::as_float)
-                    .unwrap_or(0.0),
-                coords
-                    .get(1)
-                    .and_then(AttributeValue::as_float)
-                    .unwrap_or(0.0),
-                coords
-                    .get(2)
-                    .and_then(AttributeValue::as_float)
-                    .unwrap_or(0.0),
-            ))
+            d.list_at(slot::IfcDirection::DIRECTION_RATIOS.index())
+                .map(components)
         })
+        .map(Vector3::from)
         .and_then(|v| v.try_normalize(tol::DIRECTION_MIN_LEN))
         .unwrap_or_else(Vector3::x);
     Ok((origin, (orientation * magnitude).into()))
@@ -228,15 +218,15 @@ pub(crate) fn circle_basis(
     circle: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Result<([f64; 3], [f64; 3], [f64; 3], [f64; 3], f64)> {
-    let placement = resolve(circle.get(0), decoder)?;
+    let placement = resolve(circle.attr(slot::IfcCircle::POSITION), decoder)?;
     let center = point_from_ref(
         placement
-            .get(0)
+            .attr(slot::IfcPlacement::LOCATION.index())
             .ok_or_else(|| invalid("Placement missing Location"))?,
         decoder,
     )?;
     let radius = circle
-        .get_float(1)
+        .real_at(slot::IfcCircle::RADIUS)
         .filter(|r| r.is_finite() && *r > 0.0)
         .ok_or_else(|| invalid("Circle has invalid Radius"))?;
     let (normal, x, y) = if placement.ifc_type == IfcType::IfcAxis2Placement3D {
@@ -248,7 +238,7 @@ pub(crate) fn circle_basis(
         )
     } else if placement.ifc_type == IfcType::IfcAxis2Placement2D {
         let x = placement
-            .get(1)
+            .attr(slot::IfcAxis2Placement2D::REF_DIRECTION)
             .filter(|a| !a.is_null())
             .map(|a| vector_from_ref(a, decoder))
             .transpose()?

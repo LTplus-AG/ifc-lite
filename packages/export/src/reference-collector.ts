@@ -57,7 +57,7 @@ export {
   relationshipRefsSurviveExclusion,
   refGroupFromArg,
 };
-export { getVisibleEntityIds } from './visible-entity-ids.js';
+export { getVisibleEntityIds, hostedFeatureExcludedWarnings } from './visible-entity-ids.js';
 
 // ---------------------------------------------------------------------------
 // Core closure walk

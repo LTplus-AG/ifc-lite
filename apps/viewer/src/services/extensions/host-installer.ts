@@ -30,6 +30,8 @@ import {
   type ValidationResult,
 } from '@ifc-lite/extensions';
 import type { IdbExtensionStorage } from './idb-storage.js';
+import { featureRefusal } from '@/lib/feature-refusals';
+import { refusalFrom, RefusalError, type Refusal } from '@/lib/refusal';
 
 export interface ExtensionInstallSummary {
   id: string;
@@ -58,10 +60,20 @@ export interface InstallerDeps {
   emit: () => void;
 }
 
-export class ExtensionInstallError extends Error {
+/** A finding of the viewer's own, which can be shown in another language. */
+const installIssue = (path: string, code: ValidationError['code'], refusal: Refusal): ValidationError & { refusal: Refusal } =>
+  ({ path, code, message: refusal.reason, refusal });
+
+/** Why an install was refused: the first finding, worded by its catalogue text when it has one. */
+export function issueRefusal(issue: ValidationError & { refusal?: Refusal }): Refusal {
+  return issue.refusal ?? { reason: issue.message };
+}
+
+export class ExtensionInstallError extends RefusalError {
   readonly validationErrors: readonly ValidationError[];
-  constructor(message: string, errors: readonly ValidationError[]) {
-    super(message);
+  constructor(refusal: Refusal, errors: readonly ValidationError[]) {
+    super(errors[0] ? { ...issueRefusal(errors[0]) } : refusal);
+    this.message = refusal.reason;
     this.name = 'ExtensionInstallError';
     this.validationErrors = errors;
   }
@@ -89,14 +101,9 @@ export async function previewBundleBytes(
     try {
       signature = await verifyBundle(bundle, sigBlock);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
       return {
         ok: false,
-        errors: [{
-          path: 'signature',
-          code: 'invalid_format',
-          message: `Signature verification failed: ${message}`,
-        }],
+        errors: [installIssue('signature', 'invalid_format', featureRefusal('extension.signature', { reason: refusalFrom(err) }))],
       };
     }
   }
@@ -127,7 +134,7 @@ export async function installFromBytes(
 ): Promise<LoadedExtensionStatus> {
   const preview = await previewBundleBytes(bytes);
   if (!preview.ok) {
-    throw new ExtensionInstallError('Bundle did not unpack', preview.errors);
+    throw new ExtensionInstallError(featureRefusal('extension.unpack'), preview.errors);
   }
   const { bundle, bundleHash, id, version, signed, signature } = preview.value;
 
@@ -138,12 +145,8 @@ export async function installFromBytes(
   const unexpected = grantedCapabilities.filter((cap) => !declaredCaps.has(cap));
   if (unexpected.length > 0) {
     throw new ExtensionInstallError(
-      `Unexpected capability grants not declared by manifest: ${unexpected.join(', ')}`,
-      unexpected.map((cap) => ({
-        path: 'grantedCapabilities',
-        code: 'invalid_capability' as const,
-        message: `Capability "${cap}" was not requested by the bundle manifest.`,
-      })),
+      featureRefusal('extension.grants', { capabilities: unexpected.join(', ') }),
+      unexpected.map((capability) => installIssue('grantedCapabilities', 'invalid_capability', featureRefusal('extension.grant', { capability }))),
     );
   }
 
@@ -268,7 +271,7 @@ export async function installFromBytes(
       }
     }
     throw new ExtensionInstallError(
-      'Loader rejected the new bundle',
+      featureRefusal('extension.loader'),
       status?.errors ?? [],
     );
   }
@@ -331,7 +334,7 @@ export async function setEnabled(
     if (!status?.ok) {
       await deps.storage.putExtension(record);
       throw new ExtensionInstallError(
-        `Failed to enable extension ${id}`,
+        featureRefusal('extension.enable', { id }),
         status?.errors ?? [],
       );
     }

@@ -23,16 +23,21 @@
  *                           inside other editable surfaces)
  */
 
-import { useRef } from 'react';
+import { Suspense, useRef } from 'react';
 import { Search, X, SlidersHorizontal } from 'lucide-react';
 import { PlainButton } from '@/components/ui/plain-button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { shortcutLabel } from '@/lib/commands/shortcut-label';
 import { useTranslation } from '@/i18n';
-import { VimCycleHint, RecentsPopoverBody, SearchPopoverBody } from './SearchInlinePopoverBody';
+import { VimCycleHint, RecentsPopoverBody } from './SearchInlineHints';
 import { useInlineSearchController } from './useInlineSearchController';
+
+const SearchPopoverBody = lazyChunk(() =>
+  import('./SearchInlinePopoverBody').then((m) => ({ default: m.SearchPopoverBody })),
+);
 
 /** `compact`: the 28px field the ribbon's 32px tab strip hosts (#8802 R1). */
 export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
@@ -185,18 +190,20 @@ export function SearchInline({ compact = false }: { compact?: boolean } = {}) {
             onPick={handlePickRecent}
             onClear={handleClearRecents}
           />
-        ) : (
-          <SearchPopoverBody
-            results={results}
-            query={searchQuery}
-            highlightIndex={searchHighlightIndex}
-            modelsCount={modelsCount}
-            indexingCount={indexingCount}
-            onSelect={(r, i, additive) => commitResult(r, i, additive)}
-            onHover={(i) => setSearchHighlightIndex(i)}
-            onOpenAdvanced={openAdvancedSearch}
-          />
-        )}
+        ) : showPopover ? (
+          <Suspense fallback={null}>
+            <SearchPopoverBody
+              results={results}
+              query={searchQuery}
+              highlightIndex={searchHighlightIndex}
+              modelsCount={modelsCount}
+              indexingCount={indexingCount}
+              onSelect={(r, i, additive) => commitResult(r, i, additive)}
+              onHover={(i) => setSearchHighlightIndex(i)}
+              onOpenAdvanced={openAdvancedSearch}
+            />
+          </Suspense>
+        ) : null}
       </PopoverContent>
     </Popover>
   );

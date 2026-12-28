@@ -5,7 +5,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { extractLengthUnitScale, SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
+import { extractLengthUnitScale, resolveLengthUnit, SI_PREFIX_MULTIPLIERS } from './unit-extractor.js';
+import { declaredPlaneAngleToRadians } from './plane-angle-unit.js';
 import type { EntityIndex, EntityRef } from './types.js';
 
 // The Rust extractor (rust/core/src/units.rs) and this TS extractor are pinned
@@ -21,6 +22,10 @@ interface Vector {
   ifc: string;
   /** Multiplier that converts file length units to metres. */
   lengthUnitScale: number;
+  /** Set when a conversion factor is unusable: the unit is then unknown and read as metres. */
+  unusableFactor?: number;
+  /** An SI prefix that is not an `IfcSIPrefix` member: the unit is read without it, and reported. */
+  unknownPrefix?: string;
 }
 
 /** Build source bytes + EntityIndex over a complete IFC STEP file string. */
@@ -69,7 +74,23 @@ describe.skipIf(!existsSync(fixturePath))('extractLengthUnitScale shared parity 
   for (const c of cases) {
     it(`matches the Rust extractor: ${c.name}`, () => {
       const { source, entityIndex } = indexIfc(c.ifc);
-      expect(extractLengthUnitScale(source, entityIndex)).toBeCloseTo(c.lengthUnitScale, 12);
+      const reports: string[] = [];
+      const unit = resolveLengthUnit(source, entityIndex, undefined, (message) => reports.push(message));
+      expect(unit.scale).toBeCloseTo(c.lengthUnitScale, 12);
+      if (c.unusableFactor !== undefined) {
+        expect([unit.source, unit.reason]).toEqual(['default', 'ConversionFactor is not a positive finite number']);
+      }
+      if (c.unknownPrefix !== undefined) {
+        expect(unit.source).toBe('default');
+        // The unit of a conversion factor is read without the prefix; only the unit itself falls back to metres.
+        const assumed = c.ifc.includes('IFCCONVERSIONBASEDUNIT') ? 'reading the unit without a prefix' : 'defaulting to meters';
+        expect(reports).toEqual([
+          `units: Unrecognized SI prefix "${c.unknownPrefix}", ${assumed} (unconfirmed — see issue #2104)`,
+        ]);
+      } else {
+        expect(reports.join()).not.toContain('Unrecognized SI prefix');
+      }
+      expect(unit.unusableFactor).toBe(c.unusableFactor === undefined ? undefined : true);
     });
   }
 });
@@ -86,4 +107,80 @@ it('shared IFC SI-prefix factors cannot be overwritten and corrupt later unit re
 #3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
 `);
   expect(extractLengthUnitScale(source, entityIndex)).toBe(0.001);
+});
+
+describe('malformed # reference prefixes never follow a decoy valid #12 in unit chains (#14664)', () => {
+  it('ignores #12abc, #12.5 and oversized refs in IFCUNITASSIGNMENT list despite decoy #12', () => {
+    const { source, entityIndex } = indexIfc(`
+#1=IFCPROJECT('Project',$,$,$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#12abc,#12.5,#4294967296));
+#12=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+`);
+    const unit = resolveLengthUnit(source, entityIndex);
+    expect(unit.scale).toBe(1.0);
+    expect(unit.source).toBe('default');
+    expect(unit.unusableFactor).toBeUndefined();
+  });
+
+  it('ignores malformed UnitsInContext ref #12abc on IFCPROJECT despite decoy #12 assignment', () => {
+    const { source, entityIndex } = indexIfc(`
+#1=IFCPROJECT('Project',$,$,$,$,$,$,$,#12abc);
+#12=IFCUNITASSIGNMENT((#13));
+#13=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+`);
+    const unit = resolveLengthUnit(source, entityIndex);
+    expect(unit.scale).toBe(1.0);
+    expect(unit.source).toBe('default');
+  });
+
+  it('ignores malformed ConversionFactor ref #12.5 instead of following decoy #12 measure', () => {
+    const { source, entityIndex } = indexIfc(`
+#1=IFCPROJECT('Project',$,$,$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCCONVERSIONBASEDUNIT(#20,.LENGTHUNIT.,'CUSTOM',#12.5);
+#12=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.001),#13);
+#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+`);
+    const unit = resolveLengthUnit(source, entityIndex);
+    expect(unit.scale).toBe(1.0);
+    expect(unit.source).toBe('default');
+    expect(unit.unusableFactor).toBeUndefined();
+  });
+
+  it('ignores malformed UnitComponent ref #12abc instead of following decoy #12 millimetres', () => {
+    const { source, entityIndex } = indexIfc(`
+#1=IFCPROJECT('Project',$,$,$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCCONVERSIONBASEDUNIT(#20,.LENGTHUNIT.,'CUSTOM',#4);
+#4=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(2.0),#12abc);
+#12=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+`);
+    const unit = resolveLengthUnit(source, entityIndex);
+    expect(unit.scale).toBe(2.0);
+    expect(unit.source).toBe('declared');
+  });
+
+  it('refuses malformed #12abc / IFCLENGTHMEASURE(#12.5) ValueComponent instead of reading 12', () => {
+    for (const val of ['#12abc', 'IFCLENGTHMEASURE(#12.5)']) {
+      const { source, entityIndex } = indexIfc(`
+#1=IFCPROJECT('Project',$,$,$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCCONVERSIONBASEDUNIT(#20,.LENGTHUNIT.,'CUSTOM',#4);
+#4=IFCMEASUREWITHUNIT(${val},#12);
+#12=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+`);
+      const unit = resolveLengthUnit(source, entityIndex);
+      expect(unit.scale).toBe(1.0);
+      expect(unit.unusableFactor).toBe(true);
+    }
+  });
+
+  it('ignores malformed angle unit ref #12abc despite decoy #12 angle unit', () => {
+    const { source, entityIndex } = indexIfc(`
+#1=IFCPROJECT('Project',$,$,$,$,$,$,$,#2);
+#2=IFCUNITASSIGNMENT((#12abc));
+#12=IFCSIUNIT(*,.PLANEANGLEUNIT.,.MILLI.,.RADIAN.);
+`);
+    expect(declaredPlaneAngleToRadians(source, entityIndex, 1)).toBeUndefined();
+  });
 });

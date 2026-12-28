@@ -114,7 +114,6 @@ export const pack13De = {
   "documentMenu.namePrompt": "Dokumentname",
   "documentMenu.copySuffix": "{name} (Kopie)",
   "documentMenu.imported": "Dokument „{name}“ importiert",
-  "documentMenu.importFailed": "Dokument konnte nicht importiert werden",
   "documentMenu.importFailedWithReason": "Dokument konnte nicht importiert werden: {reason}",
   "documentMenu.actions": "Dokumentaktionen",
   "documentMenu.actionsTitle": "Dokument umbenennen, duplizieren, löschen, exportieren oder importieren",

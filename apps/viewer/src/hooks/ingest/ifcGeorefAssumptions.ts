@@ -62,6 +62,17 @@ export function ifcUnknownVerticalPolicy(
     && !conflictingVerticalDeclarations(source, target) ? 'assume-compatible' : 'refuse';
 }
 
+/**
+ * The rule for a loaded model. A LandXML placed under a user-chosen shared datum keeps that choice on its record. One
+ * rule for a re-alignment and a re-mesh: with two, a re-mesh refuses the alignment that worked at load (#14862).
+ */
+export function modelUnknownVerticalPolicy(
+  model: { landXmlAssumptionsApplied?: readonly string[] }, source: ModelSpatialReference, target: ModelSpatialReference, assumeIfc: boolean,
+): UnknownVerticalPolicy {
+  return model.landXmlAssumptionsApplied?.includes('sharedVerticalDatum') ? 'assume-compatible'
+    : ifcUnknownVerticalPolicy(source, target, assumeIfc);
+}
+
 /** True retains the original missing-datum marker; unresolved authored names get explicit provenance. */
 export type IfcVerticalAssumptionApplied = true | 'unresolved';
 

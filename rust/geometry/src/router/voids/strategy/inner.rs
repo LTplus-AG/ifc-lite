@@ -71,13 +71,16 @@ impl Execution {
         let mut result = crate::facet_weld::weld_near_coplanar_facets(&mesh);
 
         // RectFast: the analytic cut of an axis-aligned box host, on the welded
-        // host and before the dense-host subdivision (see `rect_fast`).
+        // host and before the dense-host subdivision (see `rect_fast`). Only the
+        // wall-frame call comes with `allow_local_frame` off: a turned wall.
+        let turned = !allow_local_frame;
         if let Some(fast) =
-            rect_fast::try_cut(self, &result, ctx, element_id, host_bounds_capture, tris_before)
+            rect_fast::try_cut(self, &result, &mesh, ctx, element_id, host_bounds_capture, turned)
         {
             return fast;
         }
 
+        let unsplit_triangles = result.triangle_count();
         result = exact::prepare::refine_dense_host(result, ctx);
 
         let (wall_min_f32, wall_max_f32) = result.bounds();
@@ -125,7 +128,7 @@ impl Execution {
         // (`subtract_mesh_many` rejects a group whose N-ary arrangement left an
         // unrecovered constraint) — fall through to the per-opening sequential
         // loop below with its full #635 fallback / engulf / redundant-void machinery.
-        let tail = ExactTail::new(result, all_openings);
+        let tail = ExactTail::new(result, unsplit_triangles, all_openings);
         let (result, host_mutated) = tail.run(CutContext {
             execution: self, clipper: &clipper, wall_min, wall_max,
             original_host: &original_host,

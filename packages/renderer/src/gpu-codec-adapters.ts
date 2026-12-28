@@ -11,6 +11,7 @@
 import { perfCount } from '@ifc-lite/load-trace';
 import type { MeshData } from '@ifc-lite/geometry';
 import { canAssembleIndicesOnGpu, encodeAssembleIndicesOnGpu, type IndexRebaseRun } from './gpu-index-rebase.js';
+import { canOrderIndicesOnGpu, encodeOrderedIndicesOnGpu, orderedPieces } from './gpu-index-order.js';
 import { encodeExpandFlatIndices, encodeExpandSingleIndexArray, releaseTopologyDict } from './gpu-topology-dict.js';
 import { computeQuantizedFrame } from './gpu-vertex-codec-pack.js';
 import { encodeExpandFlatVertices, releaseVertexDict } from './gpu-vertex-expander.js';
@@ -58,6 +59,8 @@ export function stageSceneBatchBuffersGpu(
   quantize: (data: Float32Array, stride: number, lattice?: LatticeFrame) => QuantizedVertexData | null,
   createStatic: StaticGpuBufFn,
   allocated: GPUBuffer[],
+  /** The order to write the meshes' indices in (`entityIndexOrder`), as in `merged.indices`. */
+  order: Uint32Array | null = null,
 ): StagedBatchTuple {
   const vertexCount = (merged.vertexData.length / (BYTES_PER_VERTEX / 4)) | 0;
   const track = (b: GPUBuffer): GPUBuffer => { allocated.push(b); return b; };
@@ -131,7 +134,7 @@ export function stageSceneBatchBuffersGpu(
         size: Math.max(4, merged.indices.length * 4),
         usage: indexUsage | GPUBufferUsage.STORAGE,
       }));
-      if (encodeExpandFlatIndices(device, getEncoder(), meshDataArray, merged.indices.length, dstIndex, transient, retired)) {
+      if (encodeExpandFlatIndices(device, getEncoder(), meshDataArray, merged.indices.length, dstIndex, transient, retired, order)) {
         indexBuffer = dstIndex;
         encodedAny = true;
       } else {
@@ -191,6 +194,8 @@ export function assembleStreamIndicesGpu(
   indexCount: number,
   arenaUsage: number,
   track: (buffer: GPUBuffer) => GPUBuffer,
+  /** The order to write the meshes in (`entityIndexOrder`), counted over all runs; null: as they stand. */
+  order: Uint32Array | null = null,
 ): [indexBuffer: GPUBuffer, disposeTransient: () => void] | null {
   const indexRuns: IndexRebaseRun[] = [];
   let vertexCount = 0, dstOffset = 0;
@@ -202,18 +207,20 @@ export function assembleStreamIndicesGpu(
     dstOffset += ri;
   }
   const indexBytes = Math.max(4, indexCount * 4);
-  if (!canAssembleIndicesOnGpu(device, indexRuns, indexBytes)) return null;
+  const pieces = order && orderedPieces(runs, order);
+  if (pieces ? !canOrderIndicesOnGpu(device, indexRuns, pieces, indexBytes) : !canAssembleIndicesOnGpu(device, indexRuns, indexBytes)) return null;
   const transient: GPUBuffer[] = [];
   const dispose = (): void => {
     for (const buf of transient) { try { buf.destroy(); } catch (e) { console.warn('[Scene] transient disposal failed', e); } }
   };
   try {
-    const hasRebase = indexRuns.some((r) => r.baseVertex > 0 && r.indexCount > 0);
+    const hasRebase = pieces !== null || indexRuns.some((r) => r.baseVertex > 0 && r.indexCount > 0);
     const indexBuffer = track(device.createBuffer({
       size: indexBytes,
       usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST | (hasRebase ? GPUBufferUsage.STORAGE : 0) | arenaUsage,
     }));
-    encodeAssembleIndicesOnGpu(device, encoder, indexRuns, indexBuffer, transient);
+    if (pieces) encodeOrderedIndicesOnGpu(device, encoder, indexRuns, pieces, indexBuffer, transient);
+    else encodeAssembleIndicesOnGpu(device, encoder, indexRuns, indexBuffer, transient);
     return [indexBuffer, dispose];
   } catch (err) {
     dispose();

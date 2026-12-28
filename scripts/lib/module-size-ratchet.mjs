@@ -69,10 +69,10 @@ export function isExempt(rel) {
  * An allowlist that parses to ZERO rows throws too. Every gate in this repo
  * that shipped exiting 0 having verified nothing did it by treating "no input"
  * as "no problem"; an allowlist file that got truncated, renamed, or written
- * as pure comments must be loud, not green. Only the TypeScript
- * list passes `allowEmpty`: it may become empty, and `check-module-size.mjs`
- * walks the whole tree, so a truncated list still fails on the first oversized
- * file.
+ * as pure comments must be loud, not green. The two size lists pass
+ * `allowEmpty`: each may become empty, and its gate (`check-module-size.mjs`,
+ * `module_size_ratchet.rs`) walks the whole tree, so a truncated list still
+ * fails on the first oversized file.
  */
 export function parseAllowlist(text, label = 'allowlist', { allowEmpty = false } = {}) {
   if (typeof text !== 'string' || text.trim() === '') {

@@ -6,7 +6,7 @@ use super::outline::trim_polyline;
 use super::ProfileProcessor;
 use crate::tessellation::scale_segments;
 use crate::{Error, Point3, Result, Vector3};
-use ifc_lite_core::{AttributeValue, DecodedEntity, EntityDecoder, IfcType};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 use std::f64::consts::PI;
 
 impl ProfileProcessor {
@@ -72,7 +72,7 @@ impl ProfileProcessor {
         decoder: &mut EntityDecoder,
     ) -> Result<(Point3<f64>, Vector3<f64>, Vector3<f64>)> {
         let position_attr = curve
-            .get(0)
+            .attr(slot::IfcConic::POSITION)
             .ok_or_else(|| Error::geometry("Conic missing Position".to_string()))?;
         let position = decoder
             .resolve_ref(position_attr)?
@@ -91,7 +91,7 @@ impl ProfileProcessor {
     ) -> Result<Vec<Point3<f64>>> {
         // IfcCircle: Position (IfcAxis2Placement2D or 3D), Radius
         let radius = curve
-            .get_float(1)
+            .real_at(slot::IfcCircle::RADIUS)
             .ok_or_else(|| Error::geometry("Circle missing Radius".to_string()))?;
 
         let (center, x_axis, y_axis) = self.read_conic_placement_3d(curve, decoder)?;
@@ -172,30 +172,23 @@ impl ProfileProcessor {
         basis: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point3<f64>>> {
-        let radius = basis.get_float(1).unwrap_or(1.0);
-        let radius2 = if basis.ifc_type == IfcType::IfcEllipse {
-            basis.get_float(2).unwrap_or(radius)
+        let (radius, radius2) = if basis.ifc_type == IfcType::IfcEllipse {
+            let major = basis.real_at(slot::IfcEllipse::SEMI_AXIS1).unwrap_or(1.0);
+            (major, basis.real_at(slot::IfcEllipse::SEMI_AXIS2).unwrap_or(major))
         } else {
-            radius
+            // The circle reader also falls back here for malformed bases.
+            let radius = basis.real_at(slot::IfcCircle::RADIUS).unwrap_or(1.0);
+            (radius, radius)
         };
 
         let (center, x_axis, y_axis) = self.read_conic_placement_3d(basis, decoder)?;
 
-        // MasterRepresentation (attr 4): `.CARTESIAN.` resolves bounds from the
-        // trim points; otherwise parameter angles win (matching the 2D sampler).
-        let prefer_cartesian = trimmed
-            .get(4)
-            .and_then(|v| v.as_enum())
-            .map(|m| m == "CARTESIAN")
-            .unwrap_or(false);
-
-        let sense = trimmed.get_bool(3).unwrap_or(true);
-
+        let trims = crate::trimmed_curve::TrimSelectors::read(trimmed);
         let angle_scale = decoder.plane_angle_to_radians();
         let start_angle = self
             .trim_to_angle_3d(
-                trimmed.get(1),
-                prefer_cartesian,
+                trims.first,
+                trims.cartesian,
                 &center,
                 &x_axis,
                 &y_axis,
@@ -207,8 +200,8 @@ impl ProfileProcessor {
             .unwrap_or(0.0);
         let mut end_angle = self
             .trim_to_angle_3d(
-                trimmed.get(2),
-                prefer_cartesian,
+                trims.second,
+                trims.cartesian,
                 &center,
                 &x_axis,
                 &y_axis,
@@ -221,9 +214,9 @@ impl ProfileProcessor {
 
         // Wrap so a sense-T arc whose end angle dropped below the start (crossed
         // the 0/360° seam) stays the short arc, not its ~360° complement.
-        if sense && end_angle < start_angle {
+        if trims.sense && end_angle < start_angle {
             end_angle += 2.0 * PI;
-        } else if !sense && end_angle > start_angle {
+        } else if !trims.sense && end_angle > start_angle {
             end_angle -= 2.0 * PI;
         }
 
@@ -295,9 +288,9 @@ impl ProfileProcessor {
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Result<Vec<Point3<f64>>> {
-        // IfcPolyline: Points
+        // The public trimmed-polyline entry point accepts unchecked records.
         let points_attr = curve
-            .get(0)
+            .attr(slot::IfcPolyline::POINTS.index())
             .ok_or_else(|| Error::geometry("Polyline missing Points".to_string()))?;
 
         let points = decoder.resolve_ref_list(points_attr)?;

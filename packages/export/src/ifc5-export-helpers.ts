@@ -8,6 +8,7 @@
  */
 
 import { IfcTypeEnumToString, IfcTypeEnumFromString } from '@ifc-lite/data';
+import { normalizeIfcTypeName } from '@ifc-lite/parser';
 
 /**
  * Property names that have official IFC5 schema definitions in prop@v5a.ifcx.
@@ -65,11 +66,12 @@ export function collectRequiredImports(nodes: IfcxNodeOutputLike[]): { uri: stri
   for (const node of nodes) {
     if (!node.attributes) continue;
     for (const key of Object.keys(node.attributes)) {
-      // IFC core schemas: class, presentation, material, spaceBoundary
+      // IFC core schemas: class, presentation, material, system, spaceBoundary
       if (!needsIfcCore && (
         key === 'bsi::ifc::class' ||
         key.startsWith('bsi::ifc::presentation::') ||
         key === 'bsi::ifc::material' ||
+        key.startsWith('bsi::ifc::system::') ||
         key === 'bsi::ifc::spaceBoundary'
       )) {
         needsIfcCore = true;
@@ -111,7 +113,10 @@ export function stepTypeToClassName(stepType: string): string {
   const enumVal = IfcTypeEnumFromString(stepType);
   const name = IfcTypeEnumToString(enumVal);
   if (name !== 'Unknown') return name;
-  // Fallback for types not in the enum: simple prefix normalisation
+  // A class the enum lacks, such as IfcVirtualElement, has its spelling in the schemas
+  const known = normalizeIfcTypeName(stepType);
+  if (known !== stepType || stepType !== stepType.toUpperCase()) return known;
+  // Fallback for types in no schema: simple prefix normalisation
   const lower = stepType.toLowerCase();
   if (lower.startsWith('ifc')) {
     return 'Ifc' + lower.charAt(3).toUpperCase() + lower.slice(4);
@@ -123,13 +128,15 @@ export function stepTypeToClassName(stepType: string): string {
  * The exported node path of an entity whose GlobalId is a namespaced path
  * (#4444): a store reconstructed from a shared room keys its entities by room
  * path, `/<slotId>/<GlobalId>`, and an exported file must not carry the
- * room-internal slot. Removes `prefix` when the GlobalId is under it
- * (`/m1/<GlobalId>` → `/<GlobalId>`); any other GlobalId is returned verbatim,
- * so an owner's own STEP-parsed store (bare GlobalIds) is unaffected.
+ * room-internal slot. Removes `prefix` when the GlobalId is under it: `/m1`
+ * leaves the slash (`/m1/<GlobalId>` → `/<GlobalId>`), `/m1/` takes it as well
+ * (`/m1/<GlobalId>` → `<GlobalId>`, `/m1//wall` → `/wall`, #14966). Any other
+ * GlobalId is returned verbatim, so an owner's own STEP-parsed store (bare
+ * GlobalIds) is unaffected.
  */
 export function stripNodePathPrefix(globalId: string, prefix: string | undefined): string {
-  if (!prefix || !globalId.startsWith(`${prefix}/`)) return globalId;
-  return globalId.slice(prefix.length);
+  if (!prefix || !globalId.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`)) return globalId;
+  return globalId.slice(prefix.length) || globalId;
 }
 
 /** One property set the IFCX wire dialect could not represent (see {@link recordIfEmptyPset}). */

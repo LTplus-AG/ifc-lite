@@ -38,16 +38,21 @@ export function removeMeshesWhereInScene(scene: Pick<Scene, 'meshes'>, remove: (
 
 /** Register flat MeshData under its expressId (or every vertex expressId for color-merged batches). */
 export function addMeshDataToScene(
-  scene: Pick<Scene, 'modelTranslations' | 'bumpPickGeometryRevision' | 'meshDataMap'>,
+  scene: Pick<Scene, 'modelTranslations' | 'bumpPickGeometryRevision' | 'meshDataMap' | 'boundingBoxes' | 'flatBoundsUnfolded'>,
   meshData: MeshData,
 ): void {
   meshData = scene.modelTranslations.placeMesh(meshData);
   scene.bumpPickGeometryRevision();
-  registerPlacedMesh(scene.meshDataMap, meshData);
+  registerPlacedMesh(scene.meshDataMap, meshData, scene.boundingBoxes, scene.flatBoundsUnfolded);
 }
 
 /** Register an already placed piece. The caller invalidates picking once per upload. */
-export function registerPlacedMesh(map: Map<number, MeshData[]>, meshData: MeshData): void {
+export function registerPlacedMesh(
+  map: Map<number, MeshData[]>,
+  meshData: MeshData,
+  boundingBoxes?: ReadonlyMap<number, unknown>,
+  flatBoundsUnfolded?: Set<number>,
+): void {
   // For color-merged batches with per-vertex entityIds, register the mesh
   // under EVERY unique entity so picking/visibility/selection can find it.
   if (meshData.entityIds && meshData.entityIds.length > 0) {
@@ -59,12 +64,14 @@ export function registerPlacedMesh(map: Map<number, MeshData[]>, meshData: MeshD
       const existing = map.get(eid);
       if (existing) existing.push(meshData);
       else map.set(eid, [meshData]);
+      if (boundingBoxes?.has(eid)) flatBoundsUnfolded?.add(eid);
     }
     return;
   }
   const existing = map.get(meshData.expressId);
   if (existing) existing.push(meshData);
   else map.set(meshData.expressId, [meshData]);
+  if (boundingBoxes?.has(meshData.expressId)) flatBoundsUnfolded?.add(meshData.expressId);
 }
 
 /** Return flat pieces for `expressId` filtered by optional `modelIndex` and `itemId` (#4382). */

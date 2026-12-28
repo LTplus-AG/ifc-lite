@@ -10,7 +10,7 @@ use crate::{
     profiles::ProfileProcessor, Error, Mesh, Point3, Result,
     TessellationQuality, Vector3,
 };
-use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
+use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 use nalgebra::Matrix4;
 
 use super::disk::directrix_is_sweepable;
@@ -64,16 +64,8 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         &self, entity: &DecodedEntity, decoder: &mut EntityDecoder,
         quality: TessellationQuality,
     ) -> Result<Option<SurfaceCurveSweepPlan>> {
-        // Shared IfcSweptAreaSolid attributes plus the swept-curve extension:
-        //   0: SweptArea  (IfcProfileDef)         - 2D section in xy of Position
-        //   1: Position   (IfcAxis2Placement3D)   - places the whole solid (opt.)
-        //   2: Directrix  (IfcCurve)              - path swept along
-        //   3: StartParam (IfcParameterValue)     - optional
-        //   4: EndParam   (IfcParameterValue)     - optional
-        //   5: ReferenceSurface / FixedReference  - orientation (see type docs)
-
         // --- SweptArea -> Profile2D ------------------------------------------------
-        let profile_attr = entity.get(0).ok_or_else(|| {
+        let profile_attr = entity.attr(slot::IfcSweptAreaSolid::SWEPT_AREA.index()).ok_or_else(|| {
             Error::geometry("SurfaceCurveSweptAreaSolid missing SweptArea".to_string())
         })?;
         let profile_entity = decoder
@@ -91,7 +83,7 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         }
 
         // --- Directrix -> 3D sample points -----------------------------------------
-        let directrix_attr = entity.get(2).ok_or_else(|| {
+        let directrix_attr = entity.attr(slot::IfcDirectrixCurveSweptAreaSolid::DIRECTRIX.index()).ok_or_else(|| {
             Error::geometry("SurfaceCurveSweptAreaSolid missing Directrix".to_string())
         })?;
         let directrix = decoder
@@ -134,7 +126,7 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         }
 
         // --- Position: place the whole solid ---------------------------------------
-        let position: Matrix4<f64> = match entity.get(1) {
+        let position: Matrix4<f64> = match entity.attr(slot::IfcSweptAreaSolid::POSITION.index()) {
             Some(pos_attr) if !pos_attr.is_null() => match decoder.resolve_ref(pos_attr)? {
                 Some(pos_entity) => Axis2Placement::read_3d(&pos_entity, decoder)?.matrix(),
                 None => Matrix4::identity(),
@@ -234,25 +226,25 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         &self, entity: &DecodedEntity, decoder: &mut EntityDecoder, position: &Matrix4<f64>,
         points: &[Point3<f64>], quality: TessellationQuality,
     ) -> Result<Option<SectionRoll>> {
-        const REFERENCE: usize = 5;
         if entity.ifc_type == IfcType::IfcFixedReferenceSweptAreaSolid {
             return Ok(decoder
-                .direction3_at(entity, REFERENCE)?
+                .direction3_at(entity, slot::IfcFixedReferenceSweptAreaSolid::FIXED_REFERENCE.index())?
                 .map(|d| SectionRoll::Projected(position.transform_vector(&Vector3::from(d)))));
         }
-        let Some(surface) = decoder.resolve_optional(entity, REFERENCE)? else {
+        let reference = slot::IfcSurfaceCurveSweptAreaSolid::REFERENCE_SURFACE.index();
+        let Some(surface) = decoder.resolve_optional(entity, reference)? else {
             return Ok(None);
         };
         match surface.ifc_type {
             IfcType::IfcSurfaceOfLinearExtrusion => {
-                // SweptCurve (0), Position (1), ExtrudedDirection (2), Depth (3).
-                let Some(d) = decoder.direction3_at(&surface, 2)? else {
+                use slot::IfcSurfaceOfLinearExtrusion as Extrusion;
+                let Some(d) = decoder.direction3_at(&surface, Extrusion::EXTRUDED_DIRECTION.index())? else {
                     return Ok(None);
                 };
                 let Some(curve) = swept_curve(&surface, decoder)? else {
                     return Ok(None);
                 };
-                let frame = position * surface_position(&surface, 1, decoder)?;
+                let frame = position * surface_position(&surface, Extrusion::POSITION.index(), decoder)?;
                 let samples: Vec<Point3<f64>> = self
                     .profile_processor
                     .get_directrix_points(&curve, decoder, None, None, quality)?
@@ -264,7 +256,7 @@ impl SurfaceCurveSweptAreaSolidProcessor {
             }
             IfcType::IfcPlane => {
                 // Position (0): the plane normal is its local +Z.
-                let frame = position * surface_position(&surface, 0, decoder)?;
+                let frame = position * surface_position(&surface, slot::IfcPlane::POSITION.index(), decoder)?;
                 Ok(Some(SectionRoll::Projected(frame.transform_vector(&Vector3::new(0.0, 0.0, 1.0)))))
             }
             _ => Ok(None),
@@ -279,10 +271,10 @@ fn section_is_round(profile: &DecodedEntity, decoder: &mut EntityDecoder) -> Res
     if !matches!(profile.ifc_type, IfcType::IfcCircleProfileDef | IfcType::IfcCircleHollowProfileDef) {
         return Ok(false);
     }
-    let Some(placement) = decoder.resolve_optional(profile, 2)? else {
+    let Some(placement) = decoder.resolve_optional(profile, slot::IfcParameterizedProfileDef::POSITION.index())? else {
         return Ok(true);
     };
-    Ok(match decoder.point3_at(&placement, 0)? {
+    Ok(match decoder.point3_at(&placement, slot::IfcPlacement::LOCATION.index())? {
         Some([x, y, _]) => x.abs() <= tol::POINT_COINCIDENT_EPS && y.abs() <= tol::POINT_COINCIDENT_EPS,
         None => false,
     })
@@ -292,15 +284,17 @@ fn section_is_round(profile: &DecodedEntity, decoder: &mut EntityDecoder) -> Res
 /// `Curve` / `OuterCurve` (slot 2) of an arbitrary open or closed profile.
 /// `None` for any other profile, whose curve direction we do not read.
 fn swept_curve(surface: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Option<DecodedEntity>> {
-    let Some(profile) = decoder.resolve_optional(surface, 0)? else {
+    let Some(profile) = decoder.resolve_optional(surface, slot::IfcSweptSurface::SWEPT_CURVE.index())? else {
         return Ok(None);
     };
-    let arbitrary = profile.ifc_type.is_subtype_of(IfcType::IfcArbitraryOpenProfileDef)
-        || profile.ifc_type.is_subtype_of(IfcType::IfcArbitraryClosedProfileDef);
-    if !arbitrary {
+    let curve = if profile.ifc_type.is_subtype_of(IfcType::IfcArbitraryOpenProfileDef) {
+        slot::IfcArbitraryOpenProfileDef::CURVE
+    } else if profile.ifc_type.is_subtype_of(IfcType::IfcArbitraryClosedProfileDef) {
+        slot::IfcArbitraryClosedProfileDef::OUTER_CURVE
+    } else {
         return Ok(None);
-    }
-    Ok(decoder.resolve_optional(&profile, 2)?)
+    };
+    Ok(decoder.resolve_optional(&profile, curve.index())?)
 }
 
 /// An elementary surface's optional `IfcAxis2Placement3D` as a matrix.

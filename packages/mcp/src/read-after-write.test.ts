@@ -1006,6 +1006,15 @@ describe('containment over queued relationships', () => {
       .toContainEqual(expect.objectContaining({
         relationshipId: relationship.expressId,
         direction: 'forward',
+        entity: expect.objectContaining({ id: wall.expressId, name: 'Later named wall' }),
+      }));
+    expect(model.bim.entity(wallRef)?.name).toBe('Later named wall');
+
+    model.bim.store.setPositionalAttribute(wallRef, 2, "'Wall C renamed'");
+    expect(model.bim.relationships({ modelId: 'm', expressId: 41 }).relations)
+      .toContainEqual(expect.objectContaining({
+        relationshipId: relationship.expressId,
+        direction: 'forward',
         entity: expect.objectContaining({ id: wall.expressId, name: 'Wall C renamed' }),
       }));
     expect(model.bim.entity(wallRef)?.name).toBe('Wall C renamed');

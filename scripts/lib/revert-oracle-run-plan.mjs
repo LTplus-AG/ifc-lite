@@ -140,6 +140,17 @@ export function runPlan(plan, root, label, log = console.log, timeoutMs = RUN_TI
   let runnerArgs = recordsExecution
     ? [...command.prefix, '--test-reporter=tap', ...plan.runner.args]
     : [...command.prefix, ...plan.runner.args];
+  // Rust revert-oracle runs compile changed crates before and after the revert
+  // across every required feature set. Skip full DWARF debuginfo emission by
+  // default (like the Rust CI lane's reduced debuginfo) unless the caller
+  // explicitly chose a debug level; assertions, panics, and test attribution
+  // do not need DWARF symbols.
+  const cargoDebugDefaults = plan.runner.family === 'cargo'
+    ? {
+        ...(process.env.CARGO_PROFILE_DEV_DEBUG ? {} : { CARGO_PROFILE_DEV_DEBUG: '0' }),
+        ...(process.env.CARGO_PROFILE_TEST_DEBUG ? {} : { CARGO_PROFILE_TEST_DEBUG: '0' }),
+      }
+    : {};
   const spawnOptions = {
     cwd,
     encoding: 'utf8',
@@ -147,6 +158,7 @@ export function runPlan(plan, root, label, log = console.log, timeoutMs = RUN_TI
     timeout: timeoutMs,
     env: {
       ...process.env,
+      ...cargoDebugDefaults,
       CI: '1',
       FORCE_COLOR: '0',
       NO_COLOR: '1',

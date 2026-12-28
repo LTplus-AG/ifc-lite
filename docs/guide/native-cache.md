@@ -82,7 +82,7 @@ The geometry pass runs with mesh retention off. Meshes are grouped into chunks b
 
 What the writer holds at once is therefore the data sections, one batch of jobs' meshes in the pipeline, and the open chunks: at most one per distinct grid cell, each under the soft cap plus one mesh. For a given model the bound is per cell: each of the `chunkCells` cells holds under 8 MiB plus at most one more mesh, of any size (a mesh is never split, so the mesh that crosses the cap is added before its chunk closes). It is therefore `chunkCells` times 8 MiB plus the largest mesh in each cell, and `peakOpenChunkBytes` is what the open chunks actually reached.
 
-The input is memory-mapped rather than copied onto the heap. That keeps the source pages file-backed and reclaimable, but it does not by itself bound resident memory: the pages the parser touches still count, as do the entity index, strings and data model.
+The input is read into memory whole, so the process holds one copy of the file for the length of the build, beside the entity index, strings and data model. It is not memory-mapped: another process could then change the bytes while they are being parsed.
 
 ## What a native cache leaves out
 

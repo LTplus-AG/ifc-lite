@@ -47,9 +47,16 @@ impl Mesh {
             x >= lo[0] && x <= hi[0] && y >= lo[1] && y <= hi[1] && z >= lo[2] && z <= hi[2]
         };
         let tri_count = self.indices.len() / 3;
+        let restored_set = self.restored_index_set();
+        let mut new_restored = Vec::new();
         let mut kept: Vec<u32> = Vec::with_capacity(self.indices.len());
-        for t in self.indices.chunks_exact(3) {
+        for (n, t) in self.indices.chunks_exact(3).enumerate() {
             if inside(t[0]) && inside(t[1]) && inside(t[2]) {
+                if let Some(ref set) = restored_set {
+                    if set.contains(&(n as u32)) {
+                        new_restored.push((kept.len() / 3) as u32);
+                    }
+                }
                 kept.extend_from_slice(t);
             }
         }
@@ -59,11 +66,19 @@ impl Mesh {
         if dropped == 0 || kept.is_empty() {
             return 0;
         }
+        self.forget_plane_tags_unless(false);
+        if restored_set.is_some() {
+            self.restored_needles = new_restored;
+        }
         // Compact: remap referenced vertices, drop orphans.
         let has_normals = self.normals.len() == self.positions.len();
         let mut remap: Vec<i32> = vec![-1; self.positions.len() / 3];
-        let mut new_pos: Vec<f32> = Vec::with_capacity(kept.len() * 3);
-        let mut new_nrm: Vec<f32> = Vec::with_capacity(if has_normals { kept.len() * 3 } else { 0 });
+        // A kept vertex is referenced at least once and exists at most once,
+        // so the compacted buffers hold at most `min(vertices, kept indices)`
+        // vertices; `kept.len()` alone is ~6x that on an indexed mesh.
+        let max_vertices = kept.len().min(remap.len());
+        let mut new_pos: Vec<f32> = Vec::with_capacity(max_vertices * 3);
+        let mut new_nrm: Vec<f32> = Vec::with_capacity(if has_normals { max_vertices * 3 } else { 0 });
         let mut new_idx: Vec<u32> = Vec::with_capacity(kept.len());
         for &i in &kept {
             let old = i as usize;

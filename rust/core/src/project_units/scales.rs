@@ -110,6 +110,7 @@ impl UnitScales {
         // Chain incomplete (partial index) — resolve against a full index.
         let full_index = crate::build_entity_index(content);
         let mut full_decoder = EntityDecoder::with_index(content, full_index);
+        full_decoder.share_read_failures(decoder);
         // The one unit policy (#7678): an unusable factor is a refusal, not metres.
         let unit = length
             .map(|scale| LengthUnit { scale, unusable_factor: None })

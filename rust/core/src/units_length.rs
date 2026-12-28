@@ -18,8 +18,9 @@ pub struct LengthUnit {
     /// as metres. Data readers and exporters keep this value.
     pub scale: f64,
     /// The `IFCMEASUREWITHUNIT` holding a declared conversion factor that is
-    /// not a positive finite number. Geometry must refuse to mesh against it
-    /// (fail closed and count it): no metre scale is right for it.
+    /// not a positive finite number, the unit's own or one it is defined
+    /// through. Geometry must refuse to mesh against it (fail closed and
+    /// count it): no metre scale is right for it.
     pub unusable_factor: Option<u32>,
 }
 

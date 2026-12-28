@@ -3,13 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { TreeNode } from './types';
+import { isClassificationRow } from './isClassificationRow';
 import { isLayerSubgroup } from './nodeVisibility';
-import { Eye, ListFilter, MoreHorizontal, SquareStack } from 'lucide-react';
+import { Eye, Layers, ListFilter, Minus, MoreHorizontal, Plus, SquareStack } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
-export type HierarchyRowAction = 'isolate' | 'filter' | 'solo';
+export type HierarchyRowAction = 'isolate' | 'filter' | 'solo' | 'soloSelected' | 'addToSolo' | 'removeFromSolo';
 
 interface HierarchyRowActionsProps {
   name: string;
@@ -19,7 +20,7 @@ interface HierarchyRowActionsProps {
   onAction: (action: HierarchyRowAction) => void;
 }
 
-const ICONS = { isolate: Eye, filter: ListFilter, solo: SquareStack } as const;
+const ICONS = { isolate: Eye, filter: ListFilter, solo: SquareStack, soloSelected: Layers, addToSolo: Plus, removeFromSolo: Minus } as const;
 
 /** Row actions are explicit; a row click or Enter only selects entities. */
 export function HierarchyRowActions({ name, actions, open, onOpenChange, onAction }: HierarchyRowActionsProps) {
@@ -68,7 +69,8 @@ export function HierarchyRowActions({ name, actions, open, onOpenChange, onActio
   );
 }
 
-/** Layer subgroups offer the same bounded actions as their layer (#9272). */
+/** Layer subgroups offer the same bounded actions as their layer (#9272). A classification
+ *  row offers no Filter: the group rule reads IfcGroup membership (#14504). */
 // Shared arrays: a row's actions compare by identity, so a memoized row does not re-render for an equal list (#10535).
 const STOREY_ACTIONS: readonly HierarchyRowAction[] = ['solo', 'filter'];
 /** Indexed by (has elements ? 1 : 0) + (filterable ? 2 : 0). */
@@ -78,6 +80,6 @@ export function hierarchyRowActions(node: TreeNode, hasElements: boolean): reado
   if (node.type === 'model-header' || node.type === 'model-tag-group') return ROW_ACTIONS[0];
   if (node.type === 'unified-storey' || node.type === 'IfcBuildingStorey') return STOREY_ACTIONS;
   const filter = (node.type === 'type-group' && !isLayerSubgroup(node)) || node.type === 'ifc-type' ||
-    node.type === 'material-group' || node.type === 'group';
+    node.type === 'material-group' || (node.type === 'group' && !isClassificationRow(node));
   return ROW_ACTIONS[(hasElements ? 1 : 0) + (filter ? 2 : 0)];
 }

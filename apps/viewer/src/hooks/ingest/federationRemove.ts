@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '../../store/index.js';
-import { findReferenceSpatialModel } from './federationAlign.js';
+import { standingReference } from './realignReference.js';
 import { realignFederatedPointClouds } from './pointCloudFederationLifecycle.js';
 
 /**
@@ -16,5 +16,5 @@ import { realignFederatedPointClouds } from './pointCloudFederationLifecycle.js'
  */
 export function removeFederatedModel(modelId: string): void {
   useViewerStore.getState().removeModel(modelId);
-  realignFederatedPointClouds(findReferenceSpatialModel()?.placement ?? null);
+  realignFederatedPointClouds(standingReference());
 }

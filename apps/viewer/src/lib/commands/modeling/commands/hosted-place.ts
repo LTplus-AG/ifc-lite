@@ -20,6 +20,7 @@
  * undo step.
  */
 
+import { RefusalError } from '@/lib/refusal';
 import { slabCutFits, shaftOutline } from './hosted-slab-fit.js';
 import { ShaftOpeningScene } from '@/components/viewer/tools/command/ShaftOpeningScene';
 import type { TranslationKey } from '@/i18n';
@@ -29,7 +30,8 @@ import { commandGhostId } from '../ghost.js';
 import { prismGhostMesh } from '../ghost-shapes.js';
 import type { CommandContext, CommandField, ModelingCommand } from '../types.js';
 import { defaultsField, dimOf, planeZ } from './placement-shared.js';
-import { fromHostLocal, hostUnderCursor, toHostLocal, type HostHit } from './hosted-host.js';
+import { SECTION_REASON } from '@/lib/wall-section-refusal';
+import { fromHostLocal, hostUnderCursor, sectionOf, toHostLocal, type HostHit } from './hosted-host.js';
 
 export interface OpeningSize {
   readonly Width: number;
@@ -156,13 +158,17 @@ function makeHostedPlace(kind: HostedFillKind): ModelingCommand<HostedPlaceGestu
     validate(g, ctx) {
       if (!ctx.workplane || ctx.storeyId === null) return { ok: false, reasonKey: 'modelingCommand.noPlane' };
       if (!g.host) return { ok: false, reasonKey: 'hostedPlace.noHost' };
-      return fits(kind, g, ctx) ? { ok: true } : { ok: false, reasonKey: 'hostedPlace.outsideHost' };
+      if (!fits(kind, g, ctx)) return { ok: false, reasonKey: 'hostedPlace.outsideHost' };
+      if (g.host.hostKind === 'slab' || g.offset === null) return { ok: true };
+      const half = hostedSize(kind, g, ctx).Width / 2;
+      const section = sectionOf(g.host, g.offset - half, g.offset + half);
+      return typeof section === 'string' ? { ok: false, reasonKey: SECTION_REASON[section] } : { ok: true };
     },
     commit(g, tx) {
       if (!g.host || g.offset === null) throw new Error('Point at a supported host on this storey');
       const ctx = { get: () => tx.store };
       const placed = tx.store.addHostedFill(tx.modelId, g.host.expressId, specOf(kind, g, ctx), tx.batchId);
-      if ('error' in placed) throw new Error(placed.error);
+      if ('error' in placed) throw new RefusalError(placed);
       const created = [...new Set([placed.expressId, placed.openingId])];
       return {
         created,
@@ -188,7 +194,9 @@ function makeHostedPlace(kind: HostedFillKind): ModelingCommand<HostedPlaceGestu
         return mesh ? [mesh] : [];
       }
       // Through the wall's body and a hair beyond, so it reads inside the host.
-      const y0 = host.y[0] - 0.01, y1 = host.y[1] + 0.01;
+      const section = sectionOf(host, offset - Width / 2, offset + Width / 2);
+      if (typeof section === 'string') return []; // refused there, so there is nothing to show
+      const y0 = section[0] - 0.01, y1 = section[1] + 0.01;
       const outline = [[offset - Width / 2, y0], [offset + Width / 2, y0], [offset + Width / 2, y1], [offset - Width / 2, y1]]
         .map((p) => fromHostLocal(host, p as [number, number]));
       const base = host.origin[2] - planeZ(ctx.workplane) + Sill;

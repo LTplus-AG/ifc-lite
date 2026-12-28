@@ -628,6 +628,19 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 Geometry processing and mesh generation. CSG (void cutting, boolean clipping) runs on the in-tree pure-Rust exact mesh-arrangement kernel (`src/kernel/`) on every target, native and wasm32 alike.
 
+`ifc_lite_geometry::sample_alignment_axes` reports an invalid axis when a
+clothoid exceeds the integration limit for one segment or the file. It never
+substitutes a chord for that segment. When reading multiple axes manually,
+wrap the synchronous loop in `ifc_lite_geometry::with_alignment_sampling_budget(|| ...)`
+to share the file allowance. Nested calls on the same thread share that
+allowance. Independent calls start fresh.
+
+The sampler keeps the same stations in file units. It computes Simpson
+subdivisions at a target spacing of 0.25 metres in the declared length unit.
+A segment can use up to 4,194,304 subdivisions and a scan up to 33,554,432,
+including validation, initial offsets and repeated segments. In non-metre
+files the last digits of the integrated coordinates can change.
+
 `ifc_lite_geometry::extract_swept_disk(entity, decoder)` reads an authored
 `IfcSweptDiskSolid` into `AnalyticSweptDisk`, with an ordered `segments` list of
 `AnalyticCurveSegment::Line` and `Arc` values. The result is in representation-local
@@ -1476,7 +1489,7 @@ pub use kmz::{ifc_angle_to_kml_heading, try_export_kmz_collada_from_meshes, KmzO
 pub use merged::{export_merged, export_merged_with_stats, export_merged_models,
                  export_merged_models_to_writer, MergedModel, MergedOptions, MergedStats};
 pub use obj::{export_obj, export_obj_with_stats, ObjOptions, ObjStats};
-pub use step::{export_step, export_step_json, export_step_with_stats,
+pub use step::{export_step, export_step_json, export_step_json_with_warnings, export_step_with_stats,
                export_step_with_diagnostics, export_step_to_writer_with_diagnostics,
                AttrMutation, PropMutation, StepOptions, StepStats};
 // A `MutablePropertyView.exportMutations()` log, applied with byte parity to
@@ -1554,7 +1567,9 @@ unrecognised mutation `type`, or an `UPDATE_ATTRIBUTE` with a `null` `newValue`
 is an `InvalidInput` error (the TypeScript replay skips the latter two; a native
 save refuses rather than drop an edit), as is combining a log with `StepOptions::included` or
 with the per-edit vectors. `LogExportStats` reports the new and modified entity
-counts the header states and the warnings the TypeScript exporter would give.
+counts the header states and the warnings the TypeScript exporter would give,
+such as one line for each value rounded because its property, quantity or
+attribute holds whole numbers only.
 
 `export_merged_models_to_writer(models, opts, &mut writer)` accepts the same
 `&[MergedModel]` and `&MergedOptions` as `export_merged_models` and returns
@@ -1568,7 +1583,8 @@ name `IFC2X3`, `IFC4`, `IFC4X3`, `IFC5`, `IFC4X1`, `IFC4X2`, or a standard
 `_ADD`/`_TC`/`_RC` revision such as `IFC4X3_ADD2`), while
 `export_merged_models` / `export_merged_with_stats` return empty output with
 the refusal in `MergedStats::warnings`. `export_merged` logs the error and returns an empty string.
-`export_step_json` returns the error as a string in `Err`. A failed write can leave a prefix in
+`export_step_json` returns the error as a string in `Err`; `export_step_json_with_warnings`
+is the same export and returns `(String, Vec<String>)`, the text and its warnings. A failed write can leave a prefix in
 the destination. Write to a temporary file and check `unmerged_model_count`
 and `unit_rescale_required` before publishing it.
 
@@ -1577,7 +1593,9 @@ with a log per model: each edited model is first written through
 `export_step_with_log` in its own schema, as `MergedExporter.exportAsync` bakes
 edited models through `StepExporter`, and its georeferencing edits are not
 applied (reported in `MergedStats::warnings`), as the TypeScript bake passes
-none.
+none. The other warnings of that first step are in `MergedStats::warnings` too,
+each as `Model "<id>": …`; a value written as another whole number is named only
+if the merged file holds it.
 
 `export_step_with_diagnostics` returns `(String, StepStats, Vec<String>)`;
 `export_step_to_writer_with_diagnostics` streams the output and returns

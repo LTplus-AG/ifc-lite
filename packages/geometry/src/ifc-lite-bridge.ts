@@ -178,6 +178,15 @@ export class IfcLiteBridge extends IfcLiteBridgeOverlays {
     );
   }
 
+  /** Like {@link exportStep}; also returns what the file holds otherwise than given (#14870). */
+  exportStepWithWarnings(
+    content: Uint8Array, schema = '', included: Uint32Array | undefined = undefined, mutationsJson = '',
+  ): { content: Uint8Array; warnings: string[] } {
+    return this.runExport('exportStepWithWarnings', content, (api) =>
+      api.exportStepWithWarnings(content, schema, included, mutationsJson),
+    );
+  }
+
   /** Merge several IFC models into one STEP/IFC string (flat bytes + per-model lengths). */
   exportMerged(concatenated: Uint8Array, lengths: Uint32Array, schema = ''): Uint8Array {
     if (!this.ifcApi) {

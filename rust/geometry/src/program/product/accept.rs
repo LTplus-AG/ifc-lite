@@ -7,6 +7,7 @@ use crate::program::inner_cache::CacheControl;
 use crate::program::mapping::{MappingControl, MappingOutput, Reached};
 use crate::representation::product_budget::ProductItems;
 use crate::router::frame_parts::single_frame_source;
+use crate::router::processing::SourceHygiene;
 use crate::{Error, GeometryRouter, Mesh, Result, styled_parts::StyledParts};
 use ifc_lite_core::{DecodedEntity, IfcType};
 
@@ -48,10 +49,11 @@ impl<'a> ProductControl<'a> {
     /// The next action once the cache child has completed; `None` while it
     /// still has steps.
     pub(super) fn cache_done(&mut self, router: &GeometryRouter) -> Option<Action> {
+        let hygiene = self.hygiene.for_router(router);
         let Child::Cache(control) = &mut self.child else { return None };
         match &self.action {
             Action::Cache { item, raw } => {
-                let result = control.take_result()?;
+                let result = source_mesh(item, control.take_result()?, hygiene);
                 let (id, raw) = (item.id, *raw);
                 // While a later body tier remains, a failed item is a recorded
                 // drop, as in the styled walk: the tier keeps its other items,
@@ -68,8 +70,8 @@ impl<'a> ProductControl<'a> {
                     Err(error) => Action::Complete(Err(error)),
                 })
             }
-            Action::StyledCache { .. } => {
-                let result = control.take_result()?;
+            Action::StyledCache { item } => {
+                let result = source_mesh(item, control.take_result()?, hygiene);
                 self.child = Child::None;
                 let Action::StyledCache { item } = std::mem::replace(&mut self.action, Action::Taken) else {
                     return None;
@@ -336,6 +338,19 @@ impl<'a> ProductControl<'a> {
     }
 }
 
+/// A boolean item's mesh, prepared for the watertight cleanup (#14444). Here
+/// and not in the item: its mesh is cached and shared with bodies that are
+/// about to be cut, which get another cleanup and must stay as they are, as
+/// must a body whose triangle order is kept.
+#[inline(never)]
+fn source_mesh(item: &DecodedEntity, mut result: Result<Mesh>, hygiene: SourceHygiene) -> Result<Mesh> {
+    let boolean = item.ifc_type.is_subtype_of(IfcType::IfcBooleanResult) || item.ifc_type == IfcType::IfcCsgSolid;
+    if let (true, SourceHygiene::Watertight, Ok(mesh)) = (boolean, hygiene, &mut result) {
+        crate::program::boolean::fold_straight_points(mesh);
+    }
+    result
+}
+
 /// A refused annotation fill is a recorded drop and fails the product.
 fn fill_refused(error: Error, router: &GeometryRouter) -> Action {
     router.record_unsupported_item(IfcType::IfcAnnotationFillArea);
@@ -345,3 +360,7 @@ fn fill_refused(error: Error, router: &GeometryRouter) -> Action {
 fn protocol(what: &str) -> Error {
     Error::geometry(format!("product program protocol: {what}"))
 }
+
+#[cfg(test)]
+#[path = "accept_tests.rs"]
+mod tests;

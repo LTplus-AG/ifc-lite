@@ -13,6 +13,7 @@
  * A commit runs through `runTransaction`, so it is one undo step.
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { isGeometryRestoreHeld } from '@/lib/pick-gating';
 import { useSyncExternalStore } from 'react';
@@ -68,18 +69,22 @@ const listeners = new Set<() => void>();
 const openRefusals = new Set<() => void>();
 /** How long a refusal stays up while the command keeps running. */
 const REFUSAL_MS = 6000;
+/** Set while a drag that was refused ends its command: the reason has only just appeared. */
+let keepRefusals = false;
 
 /**
  * Report why the running command refused a gesture. The notice is about that
  * gesture, so it is transient and scoped to the command (#6233): it
  * auto-dismisses, and ending the command (Esc, K, a tool switch, another
  * command) clears it — a stale "Couldn't split" must not outlive the tool.
+ * Only `releaseCommandDrag` lets it stay after the end, while the session keeps its model.
  */
 export function notifyCommandRefusal(message: string): void {
   openRefusals.add(toast.transientError(message, REFUSAL_MS));
 }
 
-function dismissCommandRefusals(): void {
+/** Take down the refusals still on screen, also when their command is over: the session does it when its model goes. */
+export function dismissCommandRefusals(): void {
   for (const dismiss of openRefusals) dismiss();
   openRefusals.clear();
 }
@@ -140,7 +145,7 @@ export function rebindCommandContext(ctx: CommandContext): void {
 
 /** Drop the active command's gesture and key bindings. Never calls `onExit`. */
 export function endCommandRuntime(): void {
-  dismissCommandRefusals();
+  if (!keepRefusals) dismissCommandRefusals();
   unbindKeys?.();
   unbindKeys = null;
   store = null;
@@ -266,14 +271,14 @@ export function commitCommand(): boolean {
   if (!command || !ctx || !store || !hooks) return false;
   const verdict = command.validate?.(gesture, ctx);
   if (verdict && !verdict.ok) {
-    notifyCommandRefusal(translate(verdict.reasonKey));
+    notifyCommandRefusal(verdict.reason ?? translate(verdict.reasonKey));
     return true;
   }
   hooks.onPhase('committing');
   const outcome = runTransaction(store, command, gesture, ctx);
   if (!outcome.ok) {
     hooks.onPhase(state.dirty ? 'gesture' : 'idle');
-    notifyCommandRefusal(outcome.reason);
+    notifyCommandRefusal(shownRefusal(outcome));
     return true;
   }
   const next = command.afterCommit ? command.afterCommit(gesture, outcome.result, ctx) : command.init(ctx);
@@ -286,6 +291,26 @@ export function commitCommand(): boolean {
   publish({ gesture: next, dirty: command.afterCommit !== undefined, fieldRequest: null, activeField: null });
   hooks.onPhase(state.dirty ? 'gesture' : 'idle');
   return true;
+}
+
+/**
+ * The release of a handle whose command is the drag itself: commit it when it
+ * changed something, and end the command. If the commit was refused, the
+ * element is back in its place and only the notice says why, so the notice
+ * stays until its time is up, the next command starts or the session leaves
+ * the model. A notice from earlier in the drag (Enter) is not about the release.
+ */
+export function releaseCommandDrag(changed: boolean): void {
+  const { command } = state;
+  dismissCommandRefusals();
+  if (changed) commitCommand();
+  if (!command || state.command !== command) return; // committed: it ended itself
+  keepRefusals = true;
+  try {
+    hooks?.onExit();
+  } finally {
+    keepRefusals = false;
+  }
 }
 
 /** Escape: reset a progressed gesture; on an untouched one, end the command. */

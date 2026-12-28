@@ -12,8 +12,8 @@
 
 /**
  * A 31-byte module whose one function uses `i8x16.splat` and `i8x16.popcnt`.
- * The same probe `apps/landing`'s browser test uses: popcnt only landed with
- * the final SIMD spec, so pre-standard implementations also fail it.
+ * popcnt only landed with the final SIMD spec, so pre-standard implementations
+ * also fail it.
  */
 const WASM_SIMD_PROBE = new Uint8Array([
   0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123,

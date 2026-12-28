@@ -100,7 +100,7 @@ const recovery: Array<[string, string[], number, Edit]> = [
   ['a row the parser could not link', unlinked, 1, () => {}],
   ['the same row after a rename', unlinked, 1, editor => { editor.setAttribute(9000, 'Name', 'Renamed'); }],
   ['the same row after an edit to its members', unlinked, 2, editor => { editor.setPositionalAttribute(9000, 4, ['#1000']); }],
-  ['an added row restored after a later one', [], 1, (editor, view) => {
+  ['a deleted row restored to its place before a later one', [], 2, (editor, view) => {
     editor.removeEntity(5000);
     const add = (type: string) => editor.addEntity('IfcRelDefinesByType', [guid(9), null, null, null, ['#1000'], type]).expressId;
     const first = add('#2');
@@ -108,6 +108,12 @@ const recovery: Array<[string, string[], number, Edit]> = [
     const row = view.getNewEntity(first)!;
     editor.removeEntity(first);
     view.restoreNewEntity(row);
+  }],
+  ['added rows that are not in id order', [], 2, (editor, view) => {
+    editor.removeEntity(5000);
+    for (const [expressId, type] of [[9500, '#2'], [9400, '#1']] as const) {
+      view.restoreNewEntity({ expressId, type: 'IfcRelDefinesByType', attributes: [guid(expressId), null, null, null, ['#1000'], type] });
+    }
   }],
 ];
 it.each(recovery)('gives a wall the same type before and after indexing: %s', async (_name, extra, expected, edit) => {

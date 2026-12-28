@@ -141,6 +141,20 @@ describe('buildHierarchy — synthetic (no fixture required)', () => {
     assert.deepStrictEqual([...siteElements].sort((a, b) => a - b), [10, 11, 12, 13]);
   });
 
+  it('puts a space nested in other spaces on the storey around them (#14643)', () => {
+    const { composed, pathToId } = buildFixture();
+    const zone = node('zone', 'IfcSpatialZone');
+    const inner = node('inner', 'IfcSpace');
+    link(composed.get('space')!, zone);
+    link(zone, inner);
+    composed.set('zone', zone).set('inner', inner);
+    pathToId.set('zone', 20).set('inner', 21);
+
+    const { elementToStorey, byStorey } = buildHierarchy(composed, pathToId);
+    assert.deepStrictEqual([5, 20, 21].map((id) => elementToStorey.get(id)), [4, 4, 4]);
+    assert.ok(!byStorey.get(4)?.includes(21), 'a space is a tree node, not a storey member');
+  });
+
   it('records storey elevation and resolves it by z-coordinate', () => {
     const { composed, pathToId } = buildFixture();
     const hierarchy = buildHierarchy(composed, pathToId);

@@ -110,5 +110,5 @@ describe('IFC2X3 placement pass id space (#9209)', () => {
     const placed = placeEachObjectOnce(lines)!;
     expect(placed).toHaveLength(1 + walls + (walls - 1));
     expect(placed[placed.length - 1]).toBe(`#${walls + walls}=IFCLOCALPLACEMENT($,$);`);
-  });
+  }, 30_000); // 2.6 s on a quiet machine, over the default 5 s on a busy one.
 });

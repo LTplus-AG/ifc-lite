@@ -76,6 +76,38 @@ export interface IFCDataAccessor {
   getEntitiesByType(typeName: string): number[];
   /** Get all entity IDs */
   getAllEntityIds(): number[];
+  /**
+   * Optional broadphase superset for property applicability facets: every
+   * entity ID in `getAllEntityIds()` order for which `getPropertySets(id)`
+   * may be non-empty. Returns `undefined` when a superset cannot be
+   * guaranteed (the validator then falls back to `getAllEntityIds()`).
+   */
+  getEntitiesWithProperties?(): number[] | undefined;
+  /**
+   * Optional broadphase superset for classification applicability facets:
+   * every entity ID in `getAllEntityIds()` order for which
+   * `getClassifications(id)` may match a classification facet. Returns
+   * `undefined` when a superset cannot be guaranteed.
+   */
+  getEntitiesWithClassifications?(): number[] | undefined;
+  /**
+   * Optional broadphase superset for material applicability facets: every
+   * entity ID in `getAllEntityIds()` order for which `getMaterials(id)`
+   * may be non-empty. Returns `undefined` when a superset cannot be
+   * guaranteed.
+   */
+  getEntitiesWithMaterials?(): number[] | undefined;
+  /**
+   * Optional broadphase superset for partOf applicability facets: every
+   * entity ID in `getAllEntityIds()` order that may have at least one
+   * ancestor reachable through `relation` (or any partOf relation when
+   * `anyRelation` is true). Returns `undefined` when a superset cannot be
+   * guaranteed.
+   */
+  getEntitiesWithPartOf?(
+    relation: PartOfRelation,
+    anyRelation?: boolean
+  ): number[] | undefined;
   /** Get property value */
   getPropertyValue(
     expressId: number,

@@ -17,10 +17,12 @@
  * sees the notice rather than only the console.
  */
 
-export type ClashSettingsSaveReporter = (message: string) => void;
+import type { SaveFailure } from '../storage/save-result.js';
 
-const consoleReporter: ClashSettingsSaveReporter = (message) => {
-  console.warn(`[clash] ${message}`);
+export type ClashSettingsSaveReporter = (failure: SaveFailure<string>) => void;
+
+const consoleReporter: ClashSettingsSaveReporter = (failure) => {
+  console.warn(`[clash] ${failure.message}`);
 };
 
 let reporter: ClashSettingsSaveReporter = consoleReporter;
@@ -39,6 +41,6 @@ export function setClashSettingsSaveReporter(fn: ClashSettingsSaveReporter): () 
 }
 
 /** Report one refused settings write. The caller owns the once-per-session gate. */
-export function reportClashSettingsSaveFailure(message: string): void {
-  reporter(message);
+export function reportClashSettingsSaveFailure(failure: SaveFailure<string>): void {
+  reporter(failure);
 }

@@ -15,16 +15,12 @@ import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
 import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
 import {
-  CONTEXTS_PAGE_QUERY,
-  buildContextsBatchQuery,
   buildWorldQuery,
   toPrState,
-  type RawContexts,
-  type RawContextsBatchPage,
-  type RawContextsPage,
   type RawPr,
   type RawWorldPage,
 } from './read-world-query.js';
+import { completeAllContexts } from './context-pages.js';
 import { LabelProvenance } from './label-provenance.js';
 import { addPrNode } from './null-nodes.js';
 import { boundFloors, collectCommands, commentFloor, READ_SKEW_MS, readComments, writeAccess, type CommandCursor, type CommentWindow, type ExpiredCommand, type PendingCommand } from './comment-read.js';
@@ -36,6 +32,7 @@ import { bindFirstWorkflowApprovals, carryWorkflowApproval, resolveApprovalBarri
 export const POLICY_PATH = '.github/queue-bot.yml';
 
 export type { CommandCursor } from './comment-read.js';
+export { MAX_CONTEXT_PAGES } from './context-pages.js'; // re-exported for existing callers
 
 export interface PrMeta {
   title: string;
@@ -268,66 +265,6 @@ async function queryPrs(client: GitHubClient, repo: RepoRef, policy: QueuePolicy
   }
   const { observedAt, labelsIncomplete, holdInfo, headConflict, holdLabelConflict } = tracker;
   return { prs: [...byNumber.values()].sort((a, b) => a.number - b.number), incomplete, closed, windows, serverNow, observedAt, labelsIncomplete, holdInfo, headConflict, holdLabelConflict };
-}
-
-/** Extra pages of check contexts read per PR head (100 each); ifc-lite heads carry 120-180. */
-export const MAX_CONTEXT_PAGES = 4;
-
-/** Matches `CONTEXTS_BATCH_SIZE` in read-world-query.ts. One head still uses `QueueContexts`. */
-const CONTEXTS_BATCH_SIZE = 10;
-
-interface PendingContexts {
-  oid: string;
-  after: string;
-  contexts: RawContexts;
-}
-
-/** Appends check contexts past 100 in batched GraphQL calls (up to `MAX_CONTEXT_PAGES`; missing pages fail closed). */
-async function completeAllContexts(client: GitHubClient, repo: RepoRef, prs: readonly RawPr[]): Promise<void> {
-  let active = pendingContexts(prs);
-  for (let page = 0; page < MAX_CONTEXT_PAGES && active.length > 0; page++) {
-    const nextActive: PendingContexts[] = [];
-    for (let start = 0; start < active.length; start += CONTEXTS_BATCH_SIZE) {
-      const chunk = active.slice(start, start + CONTEXTS_BATCH_SIZE);
-      if (chunk.length === 1) {
-        const item = chunk[0];
-        const data = await client.graphql<RawContextsPage>(CONTEXTS_PAGE_QUERY, { owner: repo.owner, name: repo.repo, oid: item.oid, after: item.after });
-        absorbContexts(item, data.repository?.object?.statusCheckRollup?.contexts, nextActive);
-      } else {
-        const variables: Record<string, unknown> = { owner: repo.owner, name: repo.repo };
-        chunk.forEach((item, i) => {
-          variables[`oid${i}`] = item.oid;
-          variables[`after${i}`] = item.after;
-        });
-        const data = await client.graphql<RawContextsBatchPage>(buildContextsBatchQuery(chunk.length), variables);
-        chunk.forEach((item, i) => absorbContexts(item, data.repository?.[`c${i}`]?.statusCheckRollup?.contexts, nextActive));
-      }
-    }
-    active = nextActive;
-  }
-}
-
-function pendingContexts(prs: readonly RawPr[]): PendingContexts[] {
-  const out: PendingContexts[] = [];
-  for (const raw of prs) {
-    const commit = raw.head.nodes[0]?.commit;
-    const contexts = commit?.statusCheckRollup?.contexts;
-    const after = contexts?.pageInfo?.endCursor;
-    if (!commit || !contexts || commit.oid !== raw.headRefOid || !contexts.pageInfo?.hasNextPage || !after) continue;
-    out.push({ oid: commit.oid, after, contexts });
-  }
-  return out;
-}
-
-/** Merges one follow-up page. A missing page leaves `pageInfo` unchanged so the head stays fail-closed and drops out of the next round. */
-function absorbContexts(item: PendingContexts, more: RawContexts | undefined, next: PendingContexts[]): void {
-  if (!more) return;
-  item.contexts.nodes.push(...more.nodes);
-  item.contexts.pageInfo = more.pageInfo ?? { hasNextPage: false, endCursor: null };
-  if (item.contexts.pageInfo.hasNextPage && item.contexts.pageInfo.endCursor) {
-    item.after = item.contexts.pageInfo.endCursor;
-    next.push(item);
-  }
 }
 
 async function listFiles(client: GitHubClient, api: string, pr: number): Promise<string[]> {

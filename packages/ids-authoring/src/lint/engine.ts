@@ -150,20 +150,34 @@ export function createLinter(ctx: LintContext, options: LinterOptions = {}): Lin
       cache.clear();
       for (const [k, v] of next) cache.set(k, v);
       const specOf = new Map(views.map((v) => [v.specId, v.specId]));
+      let ownerByNode: Map<Uuid, Uuid> | undefined;
+      const ownerOf = (id: Uuid): Uuid | undefined => {
+        const direct = specOf.get(id);
+        if (direct !== undefined) return direct;
+        if (!ownerByNode) {
+          ownerByNode = new Map();
+          for (const v of views) {
+            for (const f of v.nodes.applicability) {
+              if (!ownerByNode.has(f.id)) ownerByNode.set(f.id, v.specId);
+              for (const c of Object.values(f.constraints)) if (c && !ownerByNode.has(c)) ownerByNode.set(c, v.specId);
+            }
+            for (const f of v.nodes.requirements) {
+              if (!ownerByNode.has(f.id)) ownerByNode.set(f.id, v.specId);
+              for (const c of Object.values(f.constraints)) if (c && !ownerByNode.has(c)) ownerByNode.set(c, v.specId);
+            }
+          }
+        }
+        return ownerByNode.get(id);
+      };
       for (const r of docRules) {
         for (const f of r.check(views, input)) {
-          const owner = specOf.get(f.nodeId) ?? views.find((v) => ownsNode(v.nodes, f.nodeId))?.specId;
-          diagnostics.push(stamp(r, f, owner));
+          diagnostics.push(stamp(r, f, ownerOf(f.nodeId)));
         }
       }
       const { active, suppressed } = applySuppressions(doc, diagnostics);
       return { diagnostics: active, suppressed, stats: { specsLinted, specsReused: views.length - specsLinted } };
     },
   };
-}
-
-function ownsNode(nodes: SpecNodes, id: Uuid): boolean {
-  return specTouched(nodes, new Set([id]));
 }
 
 /** One-shot lint of a whole document (no cache reuse). */

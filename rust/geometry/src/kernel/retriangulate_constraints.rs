@@ -5,7 +5,7 @@
 
 //! Existing constraint-chain decomposition; reports any nontrivial recovery attempt.
 use crate::kernel::interner::{Interner, Vid};
-use crate::kernel::retriangulate::{cmp_lex_v, coord2d_cached, edge_exists, lex_cmp, orient2d_v, Mesh2d, PREFILTER_MIN};
+use crate::kernel::retriangulate::{cmp_lex_v, coord2d_cached, edge_exists, orient2d_v, sort_vids, Mesh2d, PREFILTER_MIN};
 use crate::kernel::Sign;
 use super::{between, recover_subsegment, recover_via_traversal};
 use std::collections::BTreeSet;
@@ -59,7 +59,7 @@ pub(crate) fn enforce_constraint(mesh: &mut Mesh2d, it: &Interner, s: Vid, t: Vi
             orient2d_v(it, s, t, v, axis) == Sign::Zero && between(it, s, t, v)
         })
         .collect();
-    on_seg.sort_by(|&x, &y| lex_cmp(it, x, y));
+    sort_vids(it, &mut on_seg);
     if cmp_lex_v(it, s, t) == Sign::Positive {
         on_seg.reverse(); // order from s toward t
     }

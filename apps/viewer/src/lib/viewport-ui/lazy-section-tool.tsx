@@ -16,8 +16,8 @@
 
 import { lazyToolComponent } from './lazy-tool-component';
 
-const bar = lazyToolComponent(() => import('@/components/viewer/tools/SectionToolbar').then((m) => m.SectionToolbar));
-const scene = lazyToolComponent(() => import('@/components/viewer/tools/SectionPanel').then((m) => m.SectionOverlay));
+const bar = lazyToolComponent(() => import('@/components/viewer/tools/SectionToolbar').then((m) => m.SectionToolbar), 'SectionToolbar');
+const scene = lazyToolComponent(() => import('@/components/viewer/tools/SectionPanel').then((m) => m.SectionOverlay), 'SectionPanel');
 
 export const SectionBar = bar.Component;
 export const SectionScene = scene.Component;

@@ -4,11 +4,13 @@
 
 //! Line-mutation, emission, and counter helpers for [`super::emit`].
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 
-use super::super::ledger::Kind;
+use super::super::ledger::{Delivery, Kind};
 use super::super::pass::Pass;
 use super::super::refilter::filter_log_line;
+use super::super::relation_splits::{narrow, part_lines};
 use super::super::source::Source;
 use super::{invalid, LogExportStats, StepCounters};
 
@@ -26,7 +28,8 @@ pub(super) fn prepare_edited_lines(pass: &mut Pass<'_, '_>, src: &Source<'_>) ->
     let mut edited: Vec<u32> = pass.modified_attributes.iter().map(|(id, _)| *id).collect();
     edited.extend(pass.overlay.positional.keys().copied());
     edited.extend(pass.overlay.retype_order.iter().copied());
-    edited.sort_unstable();
+    // In file order, as the TypeScript walk edits them: their warnings come out in it (#14624).
+    edited.sort_unstable_by_key(|&id| src.span(id));
     edited.dedup();
     for id in edited {
         if pass.skip.contains(&id)
@@ -43,7 +46,8 @@ pub(super) fn prepare_edited_lines(pass: &mut Pass<'_, '_>, src: &Source<'_>) ->
         // Copy-on-write narrowing before the omitted-reference filter, as the
         // source pass orders them (#5794). A narrowed-to-nobody line is
         // withheld silently; `settle` rules that out for the effective record.
-        let Some(text) = super::super::cow::detach(pass, id, text) else {
+        let rewritten = text != line;
+        let Some(text) = narrow(pass, id, text, rewritten) else {
             pass.skip.insert(id);
             continue;
         };
@@ -60,6 +64,41 @@ pub(super) fn prepare_edited_lines(pass: &mut Pass<'_, '_>, src: &Source<'_>) ->
                 .nominate_delivered(&mut pass.ledger, id, &delivery);
         }
         pass.mutated_lines.insert(id, (text, delivery));
+    }
+    Ok(())
+}
+
+/// Write the lines each split source relation adds, before any other record is
+/// generated: the TypeScript exporter numbers them while it writes the source
+/// records.
+pub(super) fn prepare_split_relations(pass: &mut Pass<'_, '_>, src: &Source<'_>) -> io::Result<()> {
+    let unwritable = |e: super::super::values::Unwritable| invalid(format!("export_step_with_log: {}", e.0));
+    if pass.splits.is_empty() {
+        return Ok(());
+    }
+    for &id in &src.order {
+        if !pass.splits.contains_key(&id) || pass.skip.contains(&id) || pass.is_deleted(id) {
+            continue;
+        }
+        let Some(line) = src.line(id).map(Cow::into_owned) else { continue };
+        let whole = if pass.mutated_lines.contains_key(&id) {
+            // Its warnings are already reported.
+            pass.mutated_line(id, &line, Default::default(), &mut Vec::new()).map_err(unwritable)?.0
+        } else {
+            let Some(text) = narrow(pass, id, line.clone(), false) else {
+                pass.skip.insert(id);
+                continue;
+            };
+            let upper = pass.type_of(id).unwrap_or_default();
+            let text = filter_log_line(pass, text, id, &upper);
+            pass.mutated_lines.insert(id, (text, Delivery::default()));
+            line
+        };
+        // A relation withheld for what it names takes its parts with it.
+        if pass.mutated_lines.get(&id).is_some_and(|(text, _)| text.is_ok()) {
+            let parts = part_lines(pass, id, &whole).map_err(unwritable)?;
+            pass.split_lines.insert(id, parts);
+        }
     }
     Ok(())
 }
@@ -99,7 +138,27 @@ fn write_line<W: Write>(
     out.write_all(b"\n").map(|()| true)
 }
 
-/// Write source records in express-id order, then generated and created records.
+/// Write replacements at the source relation's position, even if it was omitted.
+fn write_anchored(
+    body: &mut crate::schema_ifc2x3_placements::Body<'_>,
+    pass: &Pass<'_, '_>,
+    position: (u32, bool),
+    ctx: &EmitCtx<'_>,
+    slot_fill: &mut crate::schema_ifc2x3_slots::Ifc2x3SlotFill,
+    checks: &mut crate::schema_enum::ConversionChecks,
+    flatten: &crate::schema_style_flatten::StyleFlatten,
+) -> io::Result<usize> {
+    let mut written = 0;
+    for &idx in pass.anchored_generated.get(&position).into_iter().flatten() {
+        let (id, line) = &pass.generated[idx];
+        if !flatten.drops(*id) {
+            written += usize::from(write_line(body, line, *id, ctx, slot_fill, checks, flatten)?);
+        }
+    }
+    Ok(written)
+}
+
+/// Write source records in file order (#14624), then generated and created records.
 pub(super) fn write_body_records(
     body: &mut crate::schema_ifc2x3_placements::Body<'_>,
     pass: &mut Pass<'_, '_>,
@@ -111,46 +170,57 @@ pub(super) fn write_body_records(
 ) -> io::Result<usize> {
     let mut written = 0usize;
     for &id in &src.order {
-        if pass.skip.contains(&id)
+        written += write_anchored(body, pass, (id, true), ctx, slot_fill, checks, flatten)?;
+        if !(pass.skip.contains(&id)
             || pass.rewritten.contains(&id)
             || pass.is_deleted(id)
             || flatten.drops(id)
             || checks.drops(id)
-            || checks.georef.drops(id)
+            || checks.georef.drops(id))
         {
-            continue;
-        }
-        let owned;
-        let text: &str = match pass.mutated_lines.get(&id) {
-            Some((Ok(text), _)) => text,
-            Some((Err(warning), _)) => {
-                body.note_omitted(id);
-                pass.warnings.push(warning.clone());
-                continue;
-            }
-            None => {
-                let Some(raw) = src.line(id) else { continue };
-                let Some(raw) = super::super::cow::detach(pass, id, raw.into_owned()) else {
-                    continue;
-                };
-                let upper = pass.type_of(id).unwrap_or_default();
-                owned = match filter_log_line(pass, raw, id, &upper) {
-                    Ok(text) => text,
-                    Err(warning) => {
-                        body.note_omitted(id);
-                        pass.warnings.push(warning);
-                        continue;
+            let owned;
+            let text: Option<&str> = match pass.mutated_lines.get(&id) {
+                Some((Ok(text), _)) => Some(text),
+                Some((Err(warning), _)) => {
+                    body.note_omitted(id);
+                    pass.warnings.push(warning.clone());
+                    None
+                }
+                None => match src.line(id).and_then(|raw| narrow(pass, id, raw.into_owned(), false)) {
+                    None => None,
+                    Some(raw) => {
+                        let upper = pass.type_of(id).unwrap_or_default();
+                        match filter_log_line(pass, raw, id, &upper) {
+                            Ok(text) => {
+                                owned = text;
+                                Some(&owned)
+                            }
+                            Err(warning) => {
+                                body.note_omitted(id);
+                                pass.warnings.push(warning);
+                                None
+                            }
+                        }
                     }
-                };
-                &owned
+                },
+            };
+            if let Some(text) = text {
+                written += usize::from(write_line(body, text, id, ctx, slot_fill, checks, flatten)?);
             }
-        };
-        written += usize::from(write_line(body, text, id, ctx, slot_fill, checks, flatten)?);
+            // Write the split parts beside their source relation and before anchored generated sets.
+            for (part, line) in pass.split_lines.get(&id).into_iter().flatten() {
+                written += usize::from(write_line(body, line, *part, ctx, slot_fill, checks, flatten)?);
+            }
+        }
+        written += write_anchored(body, pass, (id, false), ctx, slot_fill, checks, flatten)?;
     }
     // Convert each appended source-layout record through the same writer, in TypeScript export order (#7682).
     let appended = pass
         .generated
         .iter()
+        .enumerate()
+        .filter(|(idx, _)| !pass.anchored_generated_set.contains(idx))
+        .map(|(_, item)| item)
         .chain(&pass.rewritten_lines)
         .chain(&pass.georef_lines)
         .chain(&pass.created_lines);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
-import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
+import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { refsOutsideStrings } from './step-subset-relations.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -59,30 +59,6 @@ export function pruneDeletedStepRecords<T extends { id: number; line: string }>(
       if (parsed?.type === 'IFCRELSPACEBOUNDARY2NDLEVEL' && schema !== 'IFC2X3') {
         const counterpart = parsed.slots[10]?.match(BARE_REF_RE);
         if (counterpart && isDeleted(Number(counterpart[1]))) line = replaceStepArgument(line, 10, '$') ?? line;
-      }
-      if (parsed?.type === 'IFCRELDEFINESBYPROPERTIES' && schema !== 'IFC2X3') {
-        const slot = parsed.slots[5];
-        const start = slot && skipStepTrivia(slot, 0);
-        const type = 'IFCPROPERTYSETDEFINITIONSET';
-        if (typeof start === 'number' && slot.slice(start, start + type.length).toUpperCase() === type) {
-          const wrapper = unwrapStepListSlot(slot.slice(start + type.length));
-          const list = wrapper && unwrapStepListSlot(wrapper.body);
-          if (wrapper && list) {
-            const items = splitStepListBody(list.body);
-            const survivors = items.filter((item) => {
-              const ref = item.match(BARE_REF_RE);
-              return !ref || !isDeleted(Number(ref[1]));
-            });
-            if (survivors.length === 0 && items.length > 0) {
-              excluded.add(rec.id);
-              removed.push(rec.id);
-              continue;
-            }
-            if (survivors.length !== items.length) {
-              line = replaceStepArgument(line, 5, `${type}(${list.leading}(${survivors.join(',')})${list.trailing})`) ?? line;
-            }
-          }
-        }
       }
       const pruned = filterHiddenRefsFromRelationshipLine(line, isDeleted, schema);
       if (pruned === null) {

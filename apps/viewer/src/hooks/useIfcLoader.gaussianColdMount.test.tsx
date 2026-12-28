@@ -18,7 +18,7 @@ import { useViewerStore } from '@/store';
 import { modelIndices } from '@/lib/model-placement/model-indices';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
 import { gaussianPly, gaussianTestRenderer, installInThreadGaussianWorker, setGaussianBuild } from '@/test/gaussian-loader-harness';
-import { ended, hungRenderer, movableClock } from '@/test/hung-renderer';
+import { ended, failingRenderer, hungRenderer, movableClock, replaceView } from '@/test/hung-renderer';
 import { loadGaussianCapture } from './ingest/gaussianLoad.js';
 import { useIfcLoader } from './useIfcLoader.js';
 import { retryWebGPU } from './useWebGPU.js';
@@ -141,6 +141,38 @@ it('refuses when a registered renderer never finishes starting', { timeout: 20_0
   assert.deepEqual(run.messages, [resolve('gaussianCapture.error.rendererNotStarted')]);
   assert.deepEqual(run.codes, ['gaussian_renderer_initializing']);
   assert.deepEqual(run.calls, { settled: 1, begun: 0 });
+});
+
+for (const when of ['while the load waits', 'before the load'] as const) {
+  it(`#14645 refuses at once when the start fails ${when}`, { timeout: 20_000 }, async (t) => {
+    const clock = movableClock(t);
+    const { refuse, failed } = failingRenderer(t);
+    if (when === 'before the load') { refuse(); await failed; }
+    const startedAt = clock.real();
+    const run = start();
+    if (when === 'while the load waits') setTimeout(refuse, 50);
+    const limit = setTimeout(() => clock.advance(31_000), 3000);
+    assert.equal(await run.outcome, 'failed');
+    clearTimeout(limit);
+    assert.ok(clock.real() - startedAt < 2500, 'it ends with the failed start, not at the time limit');
+    await failed;
+    assert.deepEqual(run.messages, [resolve('gaussianCapture.error.rendererNotStarted')]);
+    assert.deepEqual(run.codes, ['gaussian_renderer_initializing']);
+    assert.deepEqual(run.calls, { settled: 1, begun: 0 });
+    assert.equal(worker.stats.created, 0);
+  });
+}
+
+it('#14645 goes on with the view that replaces one that failed in the background', { timeout: 20_000 }, async (t) => {
+  const first = hungRenderer(t);
+  setGlobalRendererRef({ current: first });
+  const { renderer: next } = gaussianTestRenderer();
+  const abort = new AbortController();
+  const run = start(abort.signal, () => abort.abort()); // passing every refusal is enough here
+  setTimeout(() => replaceView(first, next), 50);
+  assert.equal(await run.outcome, 'cancelled');
+  assert.deepEqual(run.codes, []);
+  assert.deepEqual(run.calls, { settled: 0, begun: 1 });
 });
 
 it('gives the mount and the start one shared time limit', { timeout: 20_000 }, async (t) => {

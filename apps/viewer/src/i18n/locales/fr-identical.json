@@ -243,6 +243,10 @@
     "value": "https://example.com/bcf",
     "reason": "Reviewed shared technical symbol, unit, format, proper name, schema example or French label; exact displayed value is pinned."
   },
+  "bcf.topicPublish.target": {
+    "value": "{project} · {server} · {user}",
+    "reason": "Composition of interpolated runtime target values separated by middle dots; no English prose."
+  },
   "bcfDrafts.topic.type": {
     "value": "Type",
     "reason": "French uses the same spelling « Type » for this contextual label; reviewed against its feature meaning."
@@ -934,6 +938,10 @@
   "hierarchy.node.nameAndSecondaryTitle": {
     "value": "{name} - {secondaryName}",
     "reason": "Composition of interpolated model values, symbols, units or shared French words; no English sentence is embedded."
+  },
+  "hierarchy.panel.groupFilter.classifications": {
+    "value": "Classifications",
+    "reason": "Classifications is the French plural for IFC classification systems."
   },
   "hierarchy.panel.groupFilter.zones": {
     "value": "Zones",
@@ -2315,6 +2323,18 @@
     "value": "CityJSON",
     "reason": "Canonical interoperable file format name and extension."
   },
+  "exportWarning.unit.list": {
+    "value": "{units}, {next}",
+    "reason": "Composition of two already translated unit names separated by a comma; no English word is embedded."
+  },
+  "exportWarning.unit.volume": {
+    "value": "volume",
+    "reason": "The French word for this quantity is spelled like the English one."
+  },
+  "exportWarning.andAlso": {
+    "value": "{line} {next}",
+    "reason": "Composition of two already translated sentences separated by a space; no English sentence is embedded."
+  },
   "cityJsonExport.document": {
     "value": "CityJSON (.city.json)",
     "reason": "Canonical interoperable file format name and extension."
@@ -2378,5 +2398,9 @@
   "siteContext.world3d.osm": {
     "value": "OSM 3D",
     "reason": "OpenStreetMap abbreviation and dimension notation stay unchanged."
+  },
+  "properties.address.description": {
+    "value": "Description",
+    "reason": "The French word for this address part is spelled the same as in English."
   }
 }

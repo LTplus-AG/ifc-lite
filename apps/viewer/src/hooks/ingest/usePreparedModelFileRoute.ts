@@ -1,12 +1,15 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { resolve as translate } from '@/i18n/registry';
 import { useCallback } from 'react';
 import { cacheFileBlobs, recordRecentFiles } from '@/lib/recent-files';
 import { resolveGltfModelFiles } from '@/services/gltf-bundle';
 import { resolveGeoRasterBundles } from '@/lib/terrain-imagery/raster-bundle';
 import { toast } from '@/components/ui/toast';
 import { markLoadIntent } from '@/lib/load-intent';
+import { fileOpeningRefusal } from '@/lib/file-opening-text';
+import { RefusalError, refusalFrom, shownRefusal } from '@/lib/refusal';
 
 type Handles = (FileSystemFileHandle | undefined)[];
 type RouteFiles = (files: File[], handles?: Handles) => void;
@@ -50,7 +53,7 @@ export function prepareModelFiles(files: readonly File[], handles: Handles | und
     // together with its orthophoto is loaded before the image is draped on it.
     const rasters = resolveGeoRasterBundles(files);
     if (rasters.orphans.length) {
-      toast.error(`${rasters.orphans.map((file) => file.name).join(', ')}: no image of the same name was selected beside it.`);
+      toast.error(translate('notices.load.rasterOrphans', { files: rasters.orphans.map((file) => file.name).join(', ') }));
     }
     const models = await resolveGltfModelFiles(rasters.rest);
     const resolved = [...models, ...rasters.bundles];
@@ -59,8 +62,7 @@ export function prepareModelFiles(files: readonly File[], handles: Handles | und
     if (!resolved.length) {
       if (rasters.rest.length) {
         const images = rasters.rest.every((file) => /\.(png|jpe?g)$/i.test(file.name));
-        throw new Error('Select the .gltf document together with its .bin and texture files.'
-          + (images ? ' To drape a georeferenced image on a terrain, select its world file (.pgw, .jgw or .wld) with it.' : ''));
+        throw new RefusalError(fileOpeningRefusal(images ? 'gltf.sidecarsOrWorldFile' : 'gltf.sidecars'));
       }
       return;
     }
@@ -77,7 +79,7 @@ export function prepareModelFiles(files: readonly File[], handles: Handles | und
 export function usePreparedModelFileRoute(route: RouteFiles): RouteFiles {
   return useCallback((files, handles) => {
     prepareModelFiles(files, handles, route).catch((error: unknown) => {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(shownRefusal(refusalFrom(error)));
     });
   }, [route]);
 }

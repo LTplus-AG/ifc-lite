@@ -6,7 +6,6 @@
 
 use super::{admit_mesh_range, missing, sampled, unsupported, Axis2Placement, PlacementError, PlacementResult};
 use crate::alignment::AlignmentCurve;
-use crate::alignment_arc_length::ArcLengthMap;
 use crate::axis_projection::linear_placement_axes;
 use crate::math::tol;
 use crate::profiles::ProfileProcessor;
@@ -237,10 +236,8 @@ fn try_resolve_axis2_placement_linear(
 }
 
 enum CachedLinearBasis {
-    Gradient {
-        alignment: AlignmentCurve,
-        arc_map: ArcLengthMap,
-    },
+    Unavailable,
+    Gradient(AlignmentCurve),
     Polyline(Vec<Point3<f64>>),
 }
 
@@ -248,11 +245,13 @@ impl CachedLinearBasis {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn sample(&self, distance_along: f64) -> Option<(Point3<f64>, Vector3<f64>)> {
         match self {
-            Self::Gradient { alignment, arc_map } => {
-                let station = arc_map
-                    .horizontal_station(distance_along)
-                    .max(0.0)
-                    .min(alignment.horizontal_length());
+            Self::Unavailable => None,
+            Self::Gradient(alignment) => {
+                // DistanceAlong on an IfcGradientCurve is measured along its
+                // horizontal BaseCurve, matching IfcOpenShell (documented in
+                // Richard Brice's IFC Alignment Geometry Implementation Guide,
+                // §8.2.1) and IfcSectionedSolidHorizontal (#7584).
+                let station = distance_along.max(0.0).min(alignment.horizontal_length());
                 let frame = alignment.evaluate(station);
                 Some((frame.origin, frame.tangent))
             }
@@ -274,25 +273,28 @@ fn sample_basis(
         crate::resource::check_current().map_err(PlacementError::ProgramStopped)?;
         return Ok(cached.sample(distance_along));
     }
+    // Cache a failed basis too. Otherwise each placement repeats the
+    // entire valid prefix of a refused curve (#15107). Stops and decode
+    // errors still escape via sampled(...)?, before we can cache anything.
+    let fresh = crate::curve_segment::budget::has_full_allowance();
     let built = if basis_curve.ifc_type == IfcType::IfcGradientCurve {
-        // DistanceAlong is 3D arc length; keep the existing station rebase.
-        let Some(alignment) = sampled(AlignmentCurve::parse(basis_curve, decoder))?.flatten()
-        else {
-            return Ok(None);
-        };
-        let arc_map = ArcLengthMap::new(&alignment);
-        CachedLinearBasis::Gradient { alignment, arc_map }
+        // Evaluate along the horizontal BaseCurve station while keeping the
+        // vertical profile's authored station rebase.
+        sampled(AlignmentCurve::parse(basis_curve, decoder))?
+            .flatten()
+            .map_or(CachedLinearBasis::Unavailable, CachedLinearBasis::Gradient)
     } else {
-        let Some(samples) = sampled(ProfileProcessor::new(IfcSchema::new()).get_curve_points(
+        sampled(ProfileProcessor::new(IfcSchema::new()).get_curve_points(
             basis_curve,
             decoder,
             TessellationQuality::Medium,
         ))?
-        .filter(|pts| pts.len() >= 2) else {
-            return Ok(None);
-        };
-        CachedLinearBasis::Polyline(samples)
+        .filter(|pts| pts.len() >= 2)
+        .map_or(CachedLinearBasis::Unavailable, CachedLinearBasis::Polyline)
     };
+    if !fresh && matches!(built, CachedLinearBasis::Unavailable) {
+        return Ok(None);
+    }
     let result = built.sample(distance_along);
     decoder.cache_linear_basis(basis_curve.id, std::sync::Arc::new(built));
     Ok(result)

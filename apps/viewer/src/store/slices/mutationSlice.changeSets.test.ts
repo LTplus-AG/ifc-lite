@@ -16,6 +16,8 @@ import { MutablePropertyView, type Mutation } from '@ifc-lite/mutations';
 import { useViewerStore, type ViewerState } from '@/store/index.js';
 import { fixtureModel } from '@/test/store-fixture';
 import { markCostRelationshipMutation, pushCreateEntityUndo } from './mutation-cost-undo.js';
+import { recordHistory } from './mutation-history-record.js';
+import { mutationsSince, undoStackLengths } from './mutation-batch-tags.js';
 
 const UNSAVED_CHANGE_SET_NAME = 'Unsaved changes';
 const initial = useViewerStore.getState();
@@ -49,6 +51,89 @@ function edit(entityId: number, value: string): Mutation {
 describe('change sets collect the edits that enter history (#6232 D4)', () => {
   beforeEach(install);
   afterEach(() => useViewerStore.setState(initial));
+
+  for (const collection of ['undo stack', 'change set']) {
+    it(`#15259 recording successive edits bounds old ${collection} entries copied by spread`, () => {
+      const id = store().createChangeSet('Script');
+      let state: Parameters<typeof recordHistory>[0] = {
+        undoStacks: new Map(), redoStacks: new Map(), dirtyModels: new Set(), mutationVersion: 0,
+        changeSets: store().changeSets, activeChangeSetId: id,
+      };
+      const count = 256;
+      const edits = Array.from({ length: count }, (_, i): Mutation => ({
+        id: String(i), type: 'UPDATE_ATTRIBUTE', attributeName: 'Name', newValue: String(i),
+        modelId: 'A', entityId: i + 1, timestamp: i,
+      }));
+
+      // Both old spreads consume the entire iterator. Count just the previous
+      // published array, excluding incoming edits and unrelated store work.
+      const iterate = Array.prototype[Symbol.iterator];
+      let watched: Mutation[] | undefined;
+      let visits = 0;
+      try {
+        Array.prototype[Symbol.iterator] = function (this: unknown[]) {
+          if (this === watched) visits += this.length;
+          return iterate.call(this);
+        };
+        for (let i = 0; i < count; i++) {
+          watched = collection === 'undo stack' ? state.undoStacks.get('A') : state.changeSets.get(id)?.mutations;
+          state = { ...state, ...recordHistory(state, 'A', [edits[i]]) };
+        }
+      } finally {
+        Array.prototype[Symbol.iterator] = iterate;
+      }
+      assert.ok(visits <= 4 * count, `copied ${visits} old ${collection} entries for ${count} edits`);
+      assert.deepEqual(state.undoStacks.get('A')?.map(m => m.id), edits.map(m => m.id));
+      assert.deepEqual(state.changeSets.get(id)?.mutations.map(m => m.id), edits.map(m => m.id));
+    });
+  }
+
+  it('#15259 publishes each suffix immediately and keeps old snapshots across batch, undo, redo and branch', () => {
+    const id = store().createChangeSet('Script');
+    const mutations = Array.from({ length: 64 }, (_, i) => edit(i + 1, String(i)));
+    const before = store();
+    const stack = before.undoStacks.get('A')!;
+    const set = before.changeSets.get(id)!;
+    const updates: ViewerState[] = [];
+    const unsubscribe = useViewerStore.subscribe((next, prev) => {
+      if (next.undoStacks !== prev.undoStacks) updates.push(next);
+    });
+    try {
+      mutations.push(edit(65, 'next'));
+      store().editTogether(() => mutations.push(edit(66, 'a'), edit(67, 'b')));
+    } finally {
+      unsubscribe();
+    }
+    assert.equal(updates.length, 2);
+    for (const [i, next] of updates.entries()) {
+      const previous = i === 0 ? before : updates[0];
+      const end = i === 0 ? 65 : 67;
+      const added = mutations.slice(i === 0 ? 64 : 65, end);
+      assert.deepEqual(mutationsSince(next.undoStacks, undoStackLengths(previous.undoStacks)), added.map(m => m.id));
+      assert.notEqual(next.undoStacks.get('A'), previous.undoStacks.get('A'));
+      assert.notEqual(next.changeSets, previous.changeSets);
+      assert.notEqual(next.changeSets.get(id), previous.changeSets.get(id));
+      assert.equal(next.changeSets.get(id)?.mutations.length, end);
+      assert.equal(next.undoStacks.get('A')?.at(-1), added.at(-1));
+      assert.equal(next.mutationVersion, previous.mutationVersion + 1);
+      assert.ok(next.dirtyModels.has('A'));
+    }
+    const other = store().createChangeSet('Other');
+    store().undo('A');
+    assert.deepEqual(ids(id), mutations.slice(0, -1).map(m => m.id));
+    store().redo('A');
+    assert.deepEqual(ids(id), mutations.map(m => m.id));
+    assert.deepEqual(ids(other), []);
+    store().undo('A');
+    const branch = edit(68, 'branch');
+    assert.equal(store().canRedo('A'), false);
+    assert.deepEqual(ids(other), [branch.id]);
+    assert.deepEqual([stack].flat(), mutations.slice(0, 64));
+    assert.equal(JSON.stringify(set.mutations), JSON.stringify(mutations.slice(0, 64)));
+    assert.deepEqual(Object.keys(set.mutations), mutations.slice(0, 64).map((_, i) => String(i)));
+    assert.deepEqual(updates[0].undoStacks.get('A')?.slice(), mutations.slice(0, 65));
+    assert.deepEqual(updates[1].changeSets.get(id)?.mutations.map(m => m.id), mutations.map(m => m.id));
+  });
 
   it('the first edit with no active set starts "Unsaved changes" and makes it active', () => {
     const first = edit(1, 'a');

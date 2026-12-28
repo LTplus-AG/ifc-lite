@@ -12,11 +12,10 @@
  * - useIfcFederation: Multi-model federation, addModel, ID offsets, RTC alignment, IFCX layers
  */
 
-import { useMemo, useRef, useEffect } from 'react';
+import { useEffect } from 'react';
 import { attachCoordinationModelAdder, attachCoordinationComposition } from '@/services/coordination-loader';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';
-import { IfcQuery } from '@ifc-lite/query';
 
 // Sub-hooks
 import { useIfcLoader } from './useIfcLoader.js';
@@ -65,9 +64,6 @@ export function useIfc() {
     toGlobalId: s.toGlobalId,
   })));
 
-  // Track if we've already logged for this ifcDataStore
-  const lastLoggedDataStoreRef = useRef<typeof ifcDataStore>(null);
-
   // File loading (single-model path)
   const { loadFile } = useIfcLoader();
 
@@ -75,7 +71,6 @@ export function useIfc() {
   const {
     addModel,
     removeModel,
-    getQueryForModel,
     loadFilesSequentially,
     loadFederatedIfcx,
     addIfcxOverlays,
@@ -86,17 +81,6 @@ export function useIfc() {
   useEffect(() => attachCoordinationModelAdder(addModel), [addModel]);
   useEffect(() => attachCoordinationComposition({ addIfcxOverlays, loadFederatedIfcx }), [addIfcxOverlays, loadFederatedIfcx]);
 
-  // Memoize query to prevent recreation on every render
-  // For single-model backward compatibility
-  const query = useMemo(() => {
-    if (!ifcDataStore) return null;
-
-    // Only log once per ifcDataStore
-    lastLoggedDataStoreRef.current = ifcDataStore;
-
-    return new IfcQuery(ifcDataStore);
-  }, [ifcDataStore]);
-
   return {
     // Legacy single-model API (backward compatibility)
     loading,
@@ -106,7 +90,6 @@ export function useIfc() {
     error,
     ifcDataStore,
     geometryResult,
-    query,
     loadFile,
 
     // Multi-model API
@@ -122,7 +105,6 @@ export function useIfc() {
     getActiveModel,
     getAllVisibleModels,
     hasModels,
-    getQueryForModel,
     loadFilesSequentially,
 
     // Federated IFCX API (IFC5 multi-file loading with layer composition)

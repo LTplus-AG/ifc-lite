@@ -1,5 +1,12 @@
 # @ifc-lite/pointcloud
 
+## 0.16.3
+
+### Patch Changes
+
+- Updated dependencies [[`ed67120`](https://github.com/LTplus-AG/ifc-lite/commit/ed671207c1e5bb787cf21a6f89b83222f9dabb72)]:
+  - @ifc-lite/geo@0.4.0
+
 ## 0.16.2
 
 ### Patch Changes

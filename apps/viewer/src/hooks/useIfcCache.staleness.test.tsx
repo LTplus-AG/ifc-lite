@@ -49,7 +49,7 @@ import {
 import type { MeshData, CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { discardInstancedShards, instancedShardDrops, subscribeInstancedShards } from '@/store/instancedShardQueue';
 import { useViewerStore } from '@/store';
-import { buildShardBytes } from '@/test/instanced-shard-fixture';
+import { buildShardBytes, loseInstancedPart } from '@/test/instanced-shard-fixture';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { loadFederatedCacheHit } from './ifcCacheDecode.js';
 import { getCached, setCached } from '@/services/cacheService';
@@ -531,6 +531,19 @@ describe('loadFromCache — a model discarded and re-added while its hit loads (
     assert.equal(result.superseded, true, 'superseded: no fallback parse either');
     assert.equal(useViewerStore.getState().geometryResult, null, 'the old entry never streams into the re-added model');
     assert.equal(useViewerStore.getState().geometryStreamingActive, false);
+  });
+
+  it('#14581 a part lost at any point of the load does not end it: geometry and metadata still arrive', async () => {
+    const entry = await buildCacheEntry();
+    useViewerStore.setState({ geometryResult: null, ifcDataStore: null, geometryStreamingActive: false });
+    let lost = 0;
+    const result = await load(entry, () => { lost++; loseInstancedPart('model-old'); return false; });
+    assert.ok(lost >= 3, 'parts were lost before and between the geometry chunks');
+    assert.equal(result.superseded, undefined);
+    assert.equal(result.success, true);
+    assert.equal(useViewerStore.getState().geometryResult?.meshes.length, result.meshCount);
+    assert.ok(result.meshCount > 1);
+    assert.ok(useViewerStore.getState().ifcDataStore, 'the metadata is published');
   });
 });
 

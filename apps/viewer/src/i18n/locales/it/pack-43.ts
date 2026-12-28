@@ -262,6 +262,7 @@ export const pack43It = {
   "shellChrome.activityBar.resetLayoutMenuItem": "Reimposta il layout",
   "shellChrome.activityBar.floatCurrentPanel": "Rendi mobile il pannello corrente",
   "shellChrome.activityBar.popOutToAnotherScreen": "Sposta su un altro schermo",
+  "shellChrome.activityBar.popOutBlocked": "Il browser ha bloccato la nuova finestra. Consenti le finestre popup per questo sito e riprova.",
   "shellChrome.customizeSidebar.ariaLabel": "Personalizza i pannelli della barra laterale",
   "shellChrome.customizeSidebar.resetTitle": "Reimposta il layout: ordine e pannelli della barra laterale, pannelli mobili, riquadri",
   "shellChrome.customizeSidebar.moveUp": "Sposta su {title}",

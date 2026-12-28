@@ -7,7 +7,7 @@
  */
 
 import type { PropertyTable, PropertyValue, StringTable } from '@ifc-lite/data';
-import { comparePropertyValues, groupPropertySetsByInstance, PropertyValueType } from '@ifc-lite/data';
+import { comparePropertyValues, groupPropertySetsByInstance, largeIntegerDigits, PropertyValueType, readIntegerColumns } from '@ifc-lite/data';
 import { BufferWriter, BufferReader } from '../utils/buffer-utils.js';
 
 /**
@@ -106,10 +106,15 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
         const si = valueString[idx];
         return si >= 0 && si < strings.count ? strings.get(si) : null;
       }
-      case PropertyValueType.Real:
-        return valueReal[idx];
+      case PropertyValueType.Real: {
+        // As in the live table, NaN plus display text marks a bounded Real.
+        const si = valueString[idx];
+        if (Number.isNaN(valueReal[idx]) && si > 0 && si < strings.count) return strings.get(si);
+        const digits = si > 0 && si < strings.count ? largeIntegerDigits(strings.get(si)) : null;
+        return digits ?? valueReal[idx];
+      }
       case PropertyValueType.Integer:
-        return valueInt[idx];
+        return readIntegerColumns({ valueInt, valueReal, valueString }, idx, strings);
       case PropertyValueType.Boolean:
       case PropertyValueType.Logical:
         const boolVal = valueBool[idx];
@@ -164,6 +169,7 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
         (idx) => getPropertyValue(idx),
         undefined,
         unitId,
+        valueReal,
       );
     },
 
@@ -196,7 +202,7 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
       for (const idx of rowIndices) {
         if (psetIdx >= 0 && psetName[idx] !== psetIdx) continue;
         const propValue = getPropertyValue(idx);
-        if (comparePropertyValues(propValue, operator, value)) {
+        if (comparePropertyValues(propValue, operator, value, propType[idx])) {
           results.push(entityId[idx]);
         }
       }

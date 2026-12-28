@@ -1,6 +1,6 @@
 # @ifc-lite/export
 
-Export formats for IFClite. Writes Apache Parquet (Arrow-based internally), IFC STEP (with mutations applied), IFC5 IFCX (JSON + USD geometry), and lightweight LOD0/LOD1 envelopes — all from a single parsed `IfcDataStore`.
+Export formats for IFClite. Writes Apache Parquet (Arrow-based internally), IFC STEP (with mutations applied), IFC5 IFCX (JSON + USD geometry), phone-ready USDZ archives (`.usdz`), and lightweight LOD0/LOD1 envelopes — all from a single parsed `IfcDataStore`.
 
 > **glTF/GLB, CSV and JSON-LD moved to Rust.** They are now assembled by the `ifc-lite-export` crate and reached through `GeometryProcessor` in [`@ifc-lite/geometry`](../geometry); the standalone `GLTFExporter`/`CSVExporter`/`JSONLDExporter` classes were retired.
 
@@ -192,6 +192,8 @@ const lod1 = await generateLod1(bytes);
 - `exportSectionedStep` - crop a STEP export at half-spaces (see below)
 - `exportEnergyArtifact` - a complete STEP model as a Ladybug Tools document
 - `tableToCsv` / `escapeCsvCell` / `guardSpreadsheetFormula` - CSV writing with spreadsheet-formula guarding
+- `readXlsxWorkbook` / `selectXlsxHeaderRow` / `deduplicateXlsxHeaders` / `XlsxReadError` - bounded OOXML `.xlsx` worksheet reader supporting sheet enumeration, hidden-sheet metadata, shared/rich strings, dates, number formats, cell indentation, merged cells (`master-only` or `repeat-master`), and header-row selection; refuses files over the configured size, entry, row, column, cell, empty-cell, text, shared-string, merge, or format limits, and files with missing, cut off or contradictory content
+- `escapeXlsxCellText` - keeps text such as `_x0041_` literal in a cell of a workbook you write
 - `collectRelatedEntities` / `exportAnonymizedSubset` - anonymized isolated export (see above)
 - `convertEntityType` / `convertStepLine` / `needsConversion` - IFC2X3 / IFC4 / IFC4X3 schema conversion helpers
 - `parseGLB` / `parseGLBToMeshData` / `extractGlbMapping` - GLB round-trip readers

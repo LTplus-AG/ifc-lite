@@ -8,15 +8,19 @@
  * own footprint (to find the subject building).
  */
 
+import type { ContextSnapshotFeature } from './snapshot-types.js';
 import type { MapPoint, SiteContextFeature } from './types.js';
 
 /**
  * Least overlap for a footprint match: the intersection must cover at least
  * this share of the smaller of the two areas (model footprint, building
- * footprint). The smaller area makes a coarse model footprint (a bounding
- * rectangle) still match its building, and a small annex not swallow it.
+ * footprint). The smaller area lets a model of only part of a building still
+ * find it.
  */
 export const SUBJECT_MIN_OVERLAP = 0.5;
+
+/** The same for `matchContextSubject`, which divides by the larger of the two areas. */
+const CONTEXT_SUBJECT_MIN_OVERLAP = 0.8;
 
 /**
  * Base vertices: those in the lowest quarter of the building's height. Walls
@@ -166,44 +170,119 @@ export function matchFootprint(rings: MapPoint[][], candidates: FootprintCandida
   return { best, bestOverlap };
 }
 
-/** Classify ownership candidates for a rectangular project envelope. A candidate must
- * cover most of both envelopes so a wall or a small annex cannot hide a whole building. */
-export function matchContextSubject(
-  ring: readonly MapPoint[],
-  features: readonly SiteContextFeature[],
-): { index: number; overlap: number }[] {
+type HierarchyFeature = SiteContextFeature & Partial<Pick<ContextSnapshotFeature, 'sourceId' | 'sourceObjectId' | 'parentSourceObjectIds'>>;
+
+/** Per feature, the features the source calls its parts; and the features that are part of nothing here. In source order. */
+function partHierarchy(features: readonly HierarchyFeature[]): { parts: number[][]; roots: number[] } {
+  const key = (feature: HierarchyFeature, id: string) => JSON.stringify([feature.sourceId, id]);
+  const byId = new Map<string, number>();
+  features.forEach((feature, index) => { if (feature.sourceObjectId !== undefined) byId.set(key(feature, feature.sourceObjectId), index); });
+  const parts: number[][] = features.map(() => []);
+  const roots: number[] = [];
+  features.forEach((feature, index) => {
+    const parents = (feature.parentSourceObjectIds ?? []).flatMap(id => byId.get(key(feature, id)) ?? []);
+    for (const parent of parents) parts[parent].push(index);
+    if (parents.length === 0) roots.push(index);
+  });
+  return { parts, roots };
+}
+
+export interface ContextSubjectMatch {
+  /** The first of `indices`. */
+  index: number;
+  /** The features that stand where the project stands: a building, or a part of one, with all its own parts. */
+  indices: number[];
+  /** Intersection over the larger of the two areas. */
+  overlap: number;
+}
+
+/**
+ * The context buildings that stand on the same ground as the project, whose outline is `ring`
+ * (any ring; notches are filled in, as in the buildings' own outlines). Each of the two outlines
+ * must cover most of the other, so a wall or a small annex cannot hide a whole building. A
+ * building matches by its own outline or by the one of all its parts, since a source can draw the
+ * parts instead of the whole, and then counts with all of them. If it does not match, its parts
+ * are tried: the project can be one house of a terrace. Once a part matches, the building's other
+ * parts that stand inside the project count too.
+ */
+export function matchContextSubject(ring: readonly MapPoint[], features: readonly HierarchyFeature[]): ContextSubjectMatch[] {
   const origin = ring[0];
-  if (ring.length !== 4 || !origin) return [];
-  const local = ring.map(point => ({ x: point.x - origin.x, y: point.y - origin.y }));
+  if (ring.length < 3 || !origin) return [];
+  const local = convexHull(ring.map(point => ({ x: point.x - origin.x, y: point.y - origin.y })));
   const area = Math.abs(ringArea(local));
   if (!Number.isFinite(area) || area <= 0) return [];
   const bounds = {
     minX: Math.min(...local.map(point => point.x)), maxX: Math.max(...local.map(point => point.x)),
     minY: Math.min(...local.map(point => point.y)), maxY: Math.max(...local.map(point => point.y)),
   };
-  const matches: { index: number; overlap: number }[] = [];
-  for (const [index, feature] of features.entries()) {
-    if (!feature.mesh?.indices.length) continue;
-    const { positions } = feature.mesh;
-    const dx = feature.origin[0] - origin.x;
-    const dy = feature.origin[1] - origin.y;
+  /**
+   * How the project and the outline of these features together cover each other; `null` when they
+   * stand elsewhere. `overlap`: share of the larger one. `inside`: share of the features' own outline.
+   */
+  const compare = (indices: readonly number[]): { overlap: number; inside: number } | null => {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (let i = 0; i < positions.length; i += 3) {
-      minX = Math.min(minX, positions[i] + dx);
-      maxX = Math.max(maxX, positions[i] + dx);
-      minY = Math.min(minY, positions[i + 1] + dy);
-      maxY = Math.max(maxY, positions[i + 1] + dy);
+    const drawn = indices.flatMap(index => {
+      const { mesh, origin: at } = features[index];
+      return mesh?.indices.length ? [{ positions: mesh.positions, dx: at[0] - origin.x, dy: at[1] - origin.y }] : [];
+    });
+    for (const { positions, dx, dy } of drawn) {
+      for (let i = 0; i < positions.length; i += 3) {
+        minX = Math.min(minX, positions[i] + dx);
+        maxX = Math.max(maxX, positions[i] + dx);
+        minY = Math.min(minY, positions[i + 1] + dy);
+        maxY = Math.max(maxY, positions[i + 1] + dy);
+      }
     }
-    if (maxX < bounds.minX || minX > bounds.maxX || maxY < bounds.minY || minY > bounds.maxY) continue;
-    const vertices = new Float64Array(positions.length);
-    for (let i = 0; i < positions.length; i += 3) {
-      vertices[i] = positions[i] + dx;
-      vertices[i + 1] = positions[i + 1] + dy;
-      vertices[i + 2] = positions[i + 2];
+    if (!(maxX >= bounds.minX && minX <= bounds.maxX && maxY >= bounds.minY && minY <= bounds.maxY)) return null;
+    // Only nearby buildings are copied.
+    const points: MapPoint[] = [], base: MapPoint[] = [];
+    for (const { positions, dx, dy } of drawn) {
+      const vertices = Float64Array.from(positions, (value, i) => value + [dx, dy, 0][i % 3]);
+      for (let i = 0; i < vertices.length; i += 3) points.push({ x: vertices[i], y: vertices[i + 1] });
+      // Each feature's own base: on a slope the lowest house alone would be the base of a whole terrace.
+      base.push(...baseFootprint(vertices));
     }
-    const hull = baseFootprint(vertices);
-    const overlap = overlapArea(local, hull) / Math.max(area, Math.abs(ringArea(hull)));
-    if (overlap >= 0.8) matches.push({ index, overlap });
+    // The project's outline is taken over its whole height, so the building's is too. The base
+    // alone is tried as well: the project may be modelled without the roof that sticks out.
+    const [whole, ground] = [convexHull(points), convexHull(base)].map(hull => {
+      const shared = overlapArea(local, hull), own = Math.abs(ringArea(hull));
+      return { overlap: shared / Math.max(area, own), inside: own > 0 ? shared / own : 0 };
+    });
+    return { overlap: Math.max(whole.overlap, ground.overlap), inside: whole.inside };
+  };
+  const { parts, roots } = partHierarchy(features);
+  const withParts = (index: number): number[] => {
+    const all = new Set([index]);
+    for (const at of all) for (const part of parts[at]) all.add(part);
+    return [...all];
+  };
+  const matches: ContextSubjectMatch[] = [];
+  for (const root of roots) {
+    // The topmost matches in this building. Two parts on top of each other can both match: one building all the same.
+    const found = new Set<number>();
+    let best = 0;
+    const tried = new Set([root]);
+    const inside: number[] = [];
+    for (const index of tried) {
+      const all = withParts(index);
+      const together = compare(all);
+      if (together === null) continue; // Nothing of it stands near the project.
+      const overlap = all.length > 1 ? Math.max(together.overlap, compare([index])?.overlap ?? 0) : together.overlap;
+      if (overlap < CONTEXT_SUBJECT_MIN_OVERLAP) {
+        if (together.inside >= CONTEXT_SUBJECT_MIN_OVERLAP) inside.push(...all);
+        for (const part of parts[index]) tried.add(part);
+        continue;
+      }
+      best = Math.max(best, overlap);
+      for (const at of all) found.add(at);
+    }
+    if (found.size > 0) {
+      const indices = [...new Set([...found, ...inside])];
+      matches.push({ index: indices[0], indices, overlap: best });
+    }
   }
-  return matches;
+  // Two buildings can share a part. If only that part matches, it was found under both: one match.
+  return matches.filter((match, at) => !matches.some((other, i) => i !== at
+    && match.indices.every(index => other.indices.includes(index))
+    && (other.indices.length > match.indices.length || i < at)));
 }

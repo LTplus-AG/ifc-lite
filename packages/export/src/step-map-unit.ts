@@ -9,10 +9,8 @@
  *
  * Split out of `step-georeferencing.ts` in #3274 rather than grown in place —
  * the question it answers is a different one from "which georeferencing
- * entities does this export write", it has a second caller in
- * `step-property-sets.ts` (property units reach `findLengthUnitReference`
- * through `findUnitId`), and raising the module-size budget instead would have
- * wanted a per-file justification in the PR; a split does not.
+ * entities does this export write", and raising the module-size budget instead
+ * would have wanted a per-file justification in the PR; a split does not.
  *
  * THE RULE THIS MODULE EXISTS TO KEEP: a unit name is compared WHOLE. The
  * defect it was extracted for was a substring test — `normalized.includes('METRE')`
@@ -31,27 +29,10 @@
  * one.
  */
 
-import { findSourceProjectLengthUnit, normalizeMapUnitName } from '@ifc-lite/parser';
+import { normalizeMapUnitName } from '@ifc-lite/parser';
 export { normalizeMapUnitName } from '@ifc-lite/parser';
-import type { EffectiveEntityIndex } from './effective-index.js';
 import { toStepReal } from './step-serialization.js';
-import type { GeorefContext, GeorefLookupContext } from './step-georeferencing.js';
-
-/**
- * Message for the refusal when a requested map unit is one this exporter
- * cannot express as an `IfcNamedUnit`. `MapUnit` is optional, so it is left
- * absent rather than filled with a unit that is not the one asked for (#3274).
- */
-function mapUnitUnsupportedWarning(unitName: string): string {
-  return `Cannot express map unit ${JSON.stringify(unitName)} as an IfcNamedUnit: only metres (with any SI prefix), FOOT and US SURVEY FOOT are supported. IfcProjectedCRS.MapUnit was left unset rather than declared as metres.`;
-}
-
-/** Record a map unit the exporter refused to guess at. */
-export function reportMapUnitUnsupported(warnings: string[], unitName: string): void {
-  const message = mapUnitUnsupportedWarning(unitName);
-  warnings.push(message);
-  console.warn(`[StepExporter] ${message}`);
-}
+import type { GeorefContext } from './step-georeferencing.js';
 
 export function resolveMapUnitReference(unitName: string, newGeorefLines: string[], ctx: GeorefContext): number | null {
   const normalized = normalizeMapUnitName(unitName);
@@ -127,12 +108,4 @@ function siPrefixOf(normalized: string): string | null | undefined {
     if (normalized === `${prefix}METRE`) return prefix;
   }
   return undefined;
-}
-
-/** Existing exporter entry point delegates eligibility and exact label matching
- * to the canonical reader/writer resolver. */
-export function findLengthUnitReference(preferredUnitName: string, effective: EffectiveEntityIndex, ctx: GeorefLookupContext): number | null {
-  if (!ctx.entityExtractor) return null;
-  return findSourceProjectLengthUnit(preferredUnitName, ctx.dataStore,
-    effective.byType.get('IFCPROJECT') ?? [], id => effective.isDeleted(id));
 }

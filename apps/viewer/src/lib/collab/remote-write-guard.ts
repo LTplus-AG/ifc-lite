@@ -31,6 +31,7 @@
  */
 
 import type { RemoteApplyHandlers } from './mutation-bridge';
+import { collabNotice } from './collab-notices';
 
 /** What a handler set must supply so the guard can consult local tombstones. */
 export interface TombstoneGuardHandlers {
@@ -47,10 +48,10 @@ export interface TombstoneGuardHandlers {
 export function guardTombstonedWrites(handlers: RemoteApplyHandlers): RemoteApplyHandlers {
   const refused = (modelId: string, entityId: number): boolean => {
     if (!handlers.isLocallyDeleted(modelId, entityId)) return false;
-    handlers.onRejectedWrite(`entity ${entityId} is locally deleted`);
+    handlers.onRejectedWrite(collabNotice.entityDeleted(entityId));
     return true;
   };
-  const { onPsetDelete } = handlers;
+  const { onPsetDelete, onQuantity, onQuantityDelete, onQsetDelete } = handlers;
   return {
     isLocallyDeleted: (modelId, entityId) => handlers.isLocallyDeleted(modelId, entityId),
     onRejectedWrite: (reason) => handlers.onRejectedWrite(reason),
@@ -66,8 +67,26 @@ export function guardTombstonedWrites(handlers: RemoteApplyHandlers): RemoteAppl
     onPsetDelete: onPsetDelete && ((modelId, entityId, pset) => {
       if (!refused(modelId, entityId)) onPsetDelete.call(handlers, modelId, entityId, pset);
     }),
+    onQuantity: onQuantity && ((modelId, entityId, ...rest) => {
+      if (!refused(modelId, entityId)) onQuantity.call(handlers, modelId, entityId, ...rest);
+    }),
+    onQuantityDelete: onQuantityDelete && ((modelId, entityId, ...rest) => {
+      if (!refused(modelId, entityId)) onQuantityDelete.call(handlers, modelId, entityId, ...rest);
+    }),
+    onQsetDelete: onQsetDelete && ((modelId, entityId, qset) => {
+      if (!refused(modelId, entityId)) onQsetDelete.call(handlers, modelId, entityId, qset);
+    }),
     onPlacement: handlers.onPlacement?.bind(handlers),
     onEntityDelete: handlers.onEntityDelete?.bind(handlers),
     onEntityCreate: handlers.onEntityCreate?.bind(handlers),
   };
+}
+
+/** Apply one new element of a change by someone else. One that fails is reported and leaves the others whole (#14700). */
+export function attemptNewElement(handlers: Pick<TombstoneGuardHandlers, 'onRejectedWrite'>, entityPath: string, step: () => void): void {
+  try { step(); }
+  catch (error) {
+    console.error('[collab] a new element could not be applied:', error);
+    handlers.onRejectedWrite(collabNotice.newElementFailed(entityPath, error instanceof Error ? error.message : String(error)));
+  }
 }

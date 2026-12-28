@@ -34,6 +34,7 @@ import { resolveViewHiddenEntities, retypedClasses } from '@/lib/visibility/stru
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { getGlobalCanvas, getGlobalRenderer } from '@/hooks/useBCF';
 import { resolveBoxSectionInputs, resolveExtraSectionInputs, resolveSectionInput } from '@/lib/section/section-plane-inputs';
+import { assertDrawnModelsCurrent, drawnModels, type DrawnModel } from '@/lib/geometry-backing/drawn-models';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { computeIsolationFilterSet } from '@/store/basketVisibleSet';
 import { clippingSectionPlanes } from '@/store/section-active';
@@ -56,8 +57,24 @@ export interface ViewPdfSource {
   extraSections: ViewSectionResolveInput[];
   /** True when the user HAS a cut enabled, even if `section` could not resolve. */
   sectionEnabled: boolean;
+  /** The drawn models as they were read, for {@link assertViewPdfSourceCurrent}. */
+  drawn: readonly DrawnModel[];
   /** Viewport height in CSS pixels, for the "as displayed" scale. `null` when unknown. */
   canvasCssHeightPx: number | null;
+}
+
+/** The models the sheet draws, so that one it does not draw is not read and cannot refuse it (#14770); undefined for the legacy single model. */
+export function viewPdfModelIds(state: Pick<ViewerState, 'models'>): string[] | undefined {
+  if (state.models.size === 0) return undefined;
+  return [...state.models.values()].filter((model) => model.visible && model.geometryResult).map((model) => model.id);
+}
+
+/**
+ * Refuse a sheet whose models changed since the source was read (#14770): it would show them as they were, or half of
+ * each, because a turn rewrites the meshes the sheet is drawn from.
+ */
+export function assertViewPdfSourceCurrent({ drawn }: ViewPdfSource, state: ViewerState): void {
+  assertDrawnModelsCurrent(drawn, state);
 }
 
 /** Read the current viewport state into one plain, testable bundle. */
@@ -85,6 +102,7 @@ export function readViewPdfSource(state: ViewerState, context?: ReleasedExportCo
       modelVisibility: null,
     },
     camera,
+    drawn: drawnModels(state, viewPdfModelIds(state) ?? []),
     section: resolveSectionInput(state),
     // The box clips the sheet like a plane does, by its six faces (#7545).
     extraSections: [...resolveExtraSectionInputs(state), ...resolveBoxSectionInputs(state)],

@@ -15,6 +15,7 @@ export type EditCause = RemeshCause | 'turned' | 'moved';
 export type MeshRequestCause = EditCause | 'gpu-fallback';
 export interface PlacementTargets {
   turnedId?: number;
+  primaryId?: number;
   movedIds: readonly number[];
 }
 
@@ -42,8 +43,13 @@ export function prepareRemeshTargets(
   const colourMerged = colourMergedAmong(model, new Set([...targets].map(toGlobal)));
   const merged = new Set([...targets].filter((id) => colourMerged.has(toGlobal(id))));
   const allMerged = merged.size > 0 && merged.size === targets.size;
-  const primaryMerged = cause === 'turned' ? placement.turnedId !== undefined && merged.has(placement.turnedId)
-    : required ? [...required].some((id) => merged.has(id)) : requested.every((id) => merged.has(id));
+  const primaryMerged = placement.primaryId !== undefined
+    ? merged.has(placement.primaryId)
+    : cause === 'turned'
+      ? placement.turnedId !== undefined && merged.has(placement.turnedId)
+      : required
+        ? [...required].some((id) => merged.has(id))
+        : requested.every((id) => merged.has(id));
   const refused = merged.size > 0 && (allMerged || primaryMerged || (cause === 'shape' && !required) || cause === 'gpu-fallback');
   for (const id of merged) targets.delete(id);
   return { targets, globalIds: new Set([...targets].map(toGlobal)), partial: merged.size > 0, refused };

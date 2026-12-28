@@ -118,6 +118,8 @@ GlobalId later leaves it detached even if another set takes the old values.
 Readers without native record IDs rely on the selector and cannot follow
 arbitrary identity edits. Use a full STEP export for this operation. Name-based layer
 components cannot express a selective removal, so `changeSetToOps` rejects it.
+A set that was deleted by name and then written again gives a `tombstone-component`
+and after it a `set-component`: apply the ops in the order given.
 
 ### Changing a property's declared IFC type
 
@@ -207,6 +209,8 @@ A generated property or quantity keeps the unit of the member it replaces. A uni
 Whole-set edits (`createPropertySet`, `deletePropertySet`, `createQuantitySet`, `deleteQuantitySet`, `deleteQuantity`) record the set's overlay rows before and after the edit on the returned mutation's `setOverlay`. A host with its own undo history reverts or re-applies one of them with `view.restoreSetOverlay(mutation.setOverlay.before)` / `(...after)`, which is what the viewer does. A set creation or property set deletion that `applyMutations` or `importMutations` replayed onto a set with another state also carries `setOverlay.recorded`, the state its first session recorded; quantity deletions do not. Keep it when you store or pass on the journal; undo and redo do not use it. A set `Q` with the member `X:A` and a set `Q:X` with `A` are edited, undone and saved separately. The row keys in `setOverlay` are the same text for both, so `ownRows: true` says that all rows belong to the set the record names; keep that field too. Records of versions before it can also hold rows of the other set. Opening a session decides from its journal, edit by edit, which set last wrote such a row; where the journal does not say, the row stays with the named set. Earlier versions can show, change or lose values of two such sets in a session or journal that this version saved, sometimes without a message. Open such work with this version or a later one.
 
 `view.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`, `unitSiScale`, and `pendingUnit`, without relying on the append-only journal. It also reflects edits made with `skipHistory` and current Undo/Redo state. A reader preserving a source quantity’s explicit unit must withhold that unit once this override explicitly removes it.
+
+Attach the file's readers (`setOnDemandExtractor`, `setQuantityExtractor`) before you load edits with `applyMutations` or `importMutations`. Only a reader tells whether the file has a set that the edits create again. If it has, earlier edits of that set stay; if not, the new set replaces them. Edits loaded first are not replayed when a reader is attached later, so an edit that was replaced can show again, and a quantity can be found by lookup that the list does not show. A view that never gets a reader cannot tell either: after `createPropertySet` or `createQuantitySet` over a set added in the session, it lists only the new members, but `getPropertyValue`, `getPropertyMutation` and `getQuantityMutation` still find the replaced ones, and `changeSetToOps` publishes them.
 
 ### Enumerating the live entity set
 

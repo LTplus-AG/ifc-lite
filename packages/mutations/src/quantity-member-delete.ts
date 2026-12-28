@@ -4,7 +4,7 @@
 
 import type { QuantitySet } from '@ifc-lite/data';
 import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
-import { overlayRowKey } from './overlay-row-key.js';
+import { overlayRowKey, overlayRowsOfSet } from './overlay-row-key.js';
 import { generateMutationId, type Mutation, type QuantityMutation } from './types.js';
 
 export interface QuantityMemberDeleteState {
@@ -55,7 +55,9 @@ export interface QuantitySetDeleteState {
   baseQsets: QuantitySet[];
   entityQsets?: Map<string, QuantitySet>;
   deleteEntityQsets(): void;
-  deleteMutation(name: string): void;
+  /** Removes the values written in the set, also of members that the session added to a set of the file.
+   * Marks of deleted members stay: a reader that comes later still needs them. */
+  deleteValues(): void;
   maskSet(): void;
   setMutation(name: string): void;
   mutationId(): string;
@@ -65,12 +67,8 @@ export interface QuantitySetDeleteState {
 /** Delete a complete quantity set from both base and in-session overlays. */
 export function deleteQuantitySetOverlay(state: QuantitySetDeleteState): Mutation {
   const { entityId, qsetName, entityQsets } = state;
-  const inSession = entityQsets?.get(qsetName);
-  if (entityQsets && inSession) {
-    entityQsets.delete(qsetName);
-    if (entityQsets.size === 0) state.deleteEntityQsets();
-    for (const quantity of inSession.quantities) state.deleteMutation(quantity.name);
-  }
+  state.deleteValues();
+  if (entityQsets?.delete(qsetName) && entityQsets.size === 0) state.deleteEntityQsets();
   for (const qset of state.baseQsets) {
     if (qset.name !== qsetName) continue;
     state.maskSet();
@@ -135,7 +133,11 @@ export function deleteQuantitySetOverlayOp(
     baseQsets: ctx.getBaseQuantitiesForEntity(entityId),
     entityQsets: ctx.newQsets.get(entityId),
     deleteEntityQsets: () => { ctx.newQsets.delete(entityId); },
-    deleteMutation: name => { ctx.deleteQuantityMutation(entityId, overlayRowKey(entityId, qsetName, name)); },
+    deleteValues: () => {
+      for (const key of overlayRowsOfSet(ctx.quantityKeysByEntity.get(entityId), entityId, qsetName)) {
+        if (ctx.quantityMutations.get(key)?.operation === 'SET') ctx.deleteQuantityMutation(entityId, key);
+      }
+    },
     maskSet: () => { ctx.deletedQsets.add(`${entityId}:${qsetName}`); },
     setMutation: name => ctx.setQuantityMutation(entityId, overlayRowKey(entityId, qsetName, name), { operation: 'DELETE' }, [qsetName, name]),
     mutationId: generateMutationId,

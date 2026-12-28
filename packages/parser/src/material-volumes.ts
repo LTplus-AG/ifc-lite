@@ -150,8 +150,10 @@ function projectUnits(store: IfcDataStore, id: number, baseId: number, cache: Vo
     const cached = cache.units.get(project);
     if (cached) return cached;
     let result = readMaterialUnits(store, project, view);
-    const first = index.byType.get('IFCPROJECT')?.[0];
-    if (project !== undefined && project !== first && result.lengthUnits?.isOmitted('LENGTHUNIT')) {
+    const own = project ?? index.byType.get('IFCPROJECT')?.[0];
+    // @raw-entity-enumeration-ok the first project of the file as loaded; when it is deleted now, its units are refused
+    const first = store.entityIndex.byType.get('IFCPROJECT')?.[0] ?? own;
+    if (own !== first && result.lengthUnits?.isOmitted('LENGTHUNIT')) {
         // A project without a length unit is read in the units of the file, as in `ProjectUnits.withFileUnits`.
         const file = readMaterialUnits(store, first, view);
         const ownVolume = result.volumeRefused || result.volumeUnits?.resolvedForUnitType('VOLUMEUNIT') !== undefined;

@@ -23,7 +23,7 @@ type RelatedLookup = NonNullable<Parameters<typeof resolveOwningIfcProjectId>[1]
 
 /** The units of a file and of each entity in it, as the session was when this was made. */
 export interface EntityUnits<Units> {
-  /** The first project's units: what a value without an entity is read in. */
+  /** The first project's units: what a value without an entity is read in. In `entityUnitContexts`, the first that is left. */
   readonly file: Units;
   /** The units of the entity's own project; `file` itself when that project is the first, is not known, or declares none. A
    *  project without a length unit takes the file's unit for every kind it leaves out. */
@@ -60,12 +60,17 @@ function currentRelationships(store: IfcDataStore, view: View): RelatedLookup {
   };
 }
 
-/** The project whose units an entity needs, or undefined where the first project's answer for it. */
-function owningProjectOf(store: IfcDataStore | null, view: View): (expressId: number) => number | undefined {
+/** The projects of the file, and those of them that the session has not deleted. */
+function projectsOf(store: IfcDataStore | null, view: View): { parsed: readonly number[]; projects: number[] } {
   // @raw-entity-enumeration-ok the unit assignments belong to the projects of the file; a session creates no project
   const parsed = store?.entityIndex?.byType?.get('IFCPROJECT') ?? [];
+  return { parsed, projects: view ? parsed.filter((id) => !view.isDeleted(id)) : parsed };
+}
+
+/** The project whose units an entity needs, or undefined where the first project's answer for it. */
+function owningProjectOf(store: IfcDataStore | null, view: View): (expressId: number) => number | undefined {
+  const { parsed, projects } = projectsOf(store, view);
   if (!store?.relationships || parsed.length <= 1) return () => undefined;
-  const projects = view ? parsed.filter((id) => !view.isDeleted(id)) : parsed;
   const index = { byId: new Map<number, never>(), byType: new Map([['IFCPROJECT', projects]]) };
   const owners = new Map<number, number | undefined>();
   let graph: RelatedLookup | undefined;
@@ -89,25 +94,28 @@ function owningProjectOf(store: IfcDataStore | null, view: View): (expressId: nu
   };
 }
 
+/** `read()` answers for the first project of the file, which later ones may lean on. `firstLeft` is set when that one is
+ *  deleted: the project that answers for the file from then on. */
 function unitsByOwner<Units extends object>(
   ownerOf: (expressId: number) => number | undefined,
   read: (projectId?: number) => Units,
   inFile: (own: Units, file: Units) => Units,
+  firstLeft?: number,
 ): EntityUnits<Units> {
   let first: Units | undefined;
   const file = () => (first ??= read());
   const byProject = new Map<number, Units>();
+  const unitsOf = (owner: number | undefined): Units => {
+    if (owner === undefined) return file();
+    let own = byProject.get(owner);
+    if (!own) {
+      byProject.set(owner, own = inFile(read(owner), file()));
+    }
+    return own;
+  };
   return {
-    get file() { return file(); },
-    of: (expressId) => {
-      const owner = ownerOf(expressId);
-      if (owner === undefined) return file();
-      let own = byProject.get(owner);
-      if (!own) {
-        byProject.set(owner, own = inFile(read(owner), file()));
-      }
-      return own;
-    },
+    get file() { return unitsOf(firstLeft); },
+    of: (expressId) => unitsOf(ownerOf(expressId) ?? firstLeft),
   };
 }
 
@@ -121,19 +129,25 @@ export function entityProjectUnits(store: IfcDataStore, view?: View): EntityUnit
   );
 }
 
-/** The current units with the session's edits, or why they are not available. */
+/** The current units with the session's edits, or why they are not available. Once the first project of the file is deleted,
+ *  a later one without a length unit has no known units: it never becomes one in metres. */
 export function entityUnitContexts(
   store: IfcDataStore | null,
   view: View,
   read: (store: IfcDataStore, view: MutablePropertyView | undefined, projectId?: number) => CurrentProjectUnitResult = currentProjectUnitContext,
 ): EntityUnits<CurrentProjectUnitResult> {
+  const { parsed, projects } = projectsOf(store, view);
+  const firstLeft = projects[0] === parsed[0] ? undefined : projects[0];
+  // Without an id the first project that is left would answer, so the deleted one is asked for by name.
+  const first = firstLeft === undefined ? undefined : parsed[0];
   return unitsByOwner(
     owningProjectOf(store, view),
-    (projectId) => store ? read(store, view ?? undefined, projectId) : currentProjectUnitContext(null, view),
+    (projectId = first) => store ? read(store, view ?? undefined, projectId) : currentProjectUnitContext(null, view),
     (own, file) => {
       if (!own.value?.isOmitted('LENGTHUNIT')) return own;
       const value = file.value && own.value.withFileUnits(file.value);
       return value && value !== file.value ? { ...own, value } : file;
     },
+    firstLeft,
   );
 }

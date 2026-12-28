@@ -1326,6 +1326,31 @@ describe('the records of the file in a room (#14903)', () => {
     });
   }
 
+  it('a door that a joiner places moves once with its wall and once with the storey the wall stands on (#14992)', async () => {
+    const room = await joinRoom(withExistingWall, { schema: 'IFC2X3' });
+    const result = state().addHostedFill(room.modelId, room.id(existing), specs[0]);
+    assert.ok('expressId' in result, JSON.stringify(result));
+    const door = pathForEntity(room.store(), result.expressId)!;
+    await settleRemesh();
+    await room.rebuilt();
+    const other = collab.createCollabDoc();
+    const otherMoves = async (path: string, x: number) => {
+      roomYjs.applyUpdate(other, roomYjs.encodeStateAsUpdate(room.doc));
+      other.transact(() => {
+        collab.setPlacementBaseline(other, path, { location: [0, 0, 0] });
+        collab.setEntityPlacement(other, path, { location: [x, 0, 0] });
+      });
+      roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(other));
+      await room.rebuilt();
+    };
+    const shown = (path: string) => state().pendingMeshTranslations
+      ?.get(toGlobalIdFromModels(state().models, room.modelId, entityForPath(room.store(), path)!))?.[0] ?? 0;
+    await otherMoves(roomPath(existing), 2);
+    assert.deepEqual([shown(roomPath(existing)), shown(door)], [2, 2], 'the wall moved 2 m');
+    await otherMoves(roomPath(PLACED), 3);
+    assert.deepEqual([shown(roomPath(existing)), shown(door)], [5, 5], 'then its storey moved 3 m');
+  });
+
   it('the interactive tools and script can use room walls before and after rebuild, and still work for the owner', async () => {
     const room = await joinRoom(fileOf('IFC2X3'), { schema: 'IFC2X3' });
     const ownWallGuid = await add(room, WALL);

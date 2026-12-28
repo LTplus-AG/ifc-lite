@@ -53,7 +53,7 @@ async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> 
   );
 }
 
-export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'current' | 'quantityNotes' | keyof RoomNow>;
+export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'added' | 'current' | 'quantityNotes' | keyof RoomNow>;
 
 type RoomNow = Pick<
   RoomSymbolicSource,
@@ -149,6 +149,13 @@ export function bindRoomStepSource(
     else if (heldWalls?.has(path) && !structuredForPath?.(path)
       && /^IfcWall(StandardCase|ElementedCase)?$/i.test(parsed.dataStore.entities.getTypeName(expressId))) deletedHosts.add(expressId);
   }
+  // The one place that says what was added in the room. `additions` below takes from it what an export can write.
+  const seeded = new Set(paths.values()), added = new Map<number, number | null>();
+  for (const [path, roomId] of roomPathToId) {
+    if (seeded.has(path)) continue;
+    const sourceId = structuredForPath?.(path)?.meta?.['ifc-lite::sourceExpressId'];
+    added.set(roomId, typeof sourceId === 'number' ? sourceId : null);
+  }
   const readRoom = (): RoomNow => {
     const placements = new Map<number, LocalPlacement>(), baselines = new Map<number, LocalPlacement>();
     const points = new Map<number, [number, number, number]>();
@@ -185,9 +192,8 @@ export function bindRoomStepSource(
       }
     }
     const additions = new Map<number, RoomStepAddition>();
-    const covered = new Set([...ownerIds.values(), ...sharedRecords.values()]);
     for (const [path, id] of roomPathToId) {
-      if (covered.has(id)) continue;
+      if (added.get(id) !== null) continue; // an element or a record of the file
       const row = structuredForPath?.(path);
       if (!row || Object.keys(row.psets).length || Object.keys(row.quantities).length) continue;
       const code = (row.attributes['bsi::ifc::class'] as { code?: unknown } | undefined)?.code;
@@ -213,6 +219,7 @@ export function bindRoomStepSource(
     ...parsed,
     ownerIds,
     deletedHosts,
+    added,
     movesAlongModel: slot.movesAlong === 'model',
     typeOwnPsetsSeeded: typeOwnPsetsSeeded?.() === true,
     ...readRoom(),

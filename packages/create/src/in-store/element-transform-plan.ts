@@ -76,7 +76,7 @@ function typeOf(input: Pick<TransformPlanInput, 'dataStore' | 'view'>, id: numbe
   const edited = view.getEntityTypeMutation(id)?.newType ?? view.getNewEntity(id)?.type;
   if (edited) return edited.toUpperCase();
   // @raw-entity-enumeration-ok point lookup of one id's class; retypes and overlay creations are answered from the view above
-  const source = dataStore.entityIndex.byId.get(id)?.type;
+  const source = dataStore.entityIndex.byId.get(id)?.type ?? dataStore.deferredEntityIndex?.get(id)?.type;
   return (source ?? dataStore.entities.getTypeName(id) ?? '').toUpperCase();
 }
 
@@ -161,18 +161,58 @@ export function planPlacementTransform(
   const plan = planElementTransform(input);
   if (!plan.roots.length || plan.refused.length || input.dataStore.sourceKind === 'tabular') return plan;
   const roots = plan.roots.map(({ expressId }) => expressId);
-  const inherited = placementGraph(input.dataStore, input.view).dependents(roots, { includeSharedPlacement: false });
+  const rootByProduct = new Map(roots.map(id => [id, id] as const));
+  const inherited = placementGraph(input.dataStore, input.view).dependents(roots, { includeSharedPlacement: false, rootByProduct });
   for (const id of plan.carried) inherited.delete(id);
   if (!inherited.size) return plan;
 
-  const complex = (id: number) => {
-    const type = typeOf(input, id);
-    return isOpening(type) || type === 'IFCGRID';
-  };
+  const grid = (id: number) => typeOf(input, id) === 'IFCGRID';
   const context = expandAffectedSet(input.dataStore, input.view, inherited, 'hostsChanged');
-  if (roots.some(complex) || [...context].some(complex) || readWallJoinRels(input.dataStore, input.view, inherited).length > 0
+  if (roots.some(grid) || [...context].some(grid) || readWallJoinRels(input.dataStore, input.view, inherited).length > 0
+    || !hostedBranchesMoveTogether(input, roots, inherited, rootByProduct)
     || !independentPlacementWrites(input, plan.roots, (storeyId) => operationForStorey(storeyId) === 'rotate')) return plan;
   return { ...plan, carried: [...plan.carried, ...inherited] };
+}
+
+/**
+ * A wall below a slab or assembly can carry its cuts without a rebuild only
+ * when the host, opening and filling inherit the same transform. In particular
+ * two different Align roots can move by different amounts. Never add a root
+ * just because a relationship mentions it.
+ *
+ * A selected filling can already have its opening as the written root. Its
+ * host stays still and gets re-cut by the normal opening remesh. Selecting
+ * a bare opening must not start moving unselected fillings (#14992).
+ */
+function hostedBranchesMoveTogether(
+  input: TransformPlanInput,
+  roots: readonly number[],
+  inherited: ReadonlySet<number>,
+  rootByProduct: ReadonlyMap<number, number>,
+): boolean {
+  const { dataStore, view } = input;
+  const selected = new Set(input.selected);
+  if (roots.some(id => selected.has(id) && isOpening(typeOf(input, id)))) return false;
+
+  const referrers = effectiveReferencers(dataStore, view);
+  const checked = new Set<number>();
+  for (const id of inherited) {
+    for (const rel of referrers(id)) {
+      if (checked.has(rel)) continue;
+      checked.add(rel);
+      const type = typeOf(input, rel);
+      if (type !== 'IFCRELVOIDSELEMENT' && type !== 'IFCRELFILLSELEMENT') continue;
+      // Both relationships have their two product references after IfcRoot.
+      // Read the effective slots, including edits to a source relationship.
+      const attrs = readPlacementAttributes(dataStore, view, view, rel);
+      const from = asExpressIdRef(attrs?.[4]), to = asExpressIdRef(attrs?.[5]);
+      if (from === null || to === null) return false;
+      if (view.isDeleted(from) || view.isDeleted(to)) continue;
+      const root = rootByProduct.get(from);
+      if (root === undefined || root !== rootByProduct.get(to)) return false;
+    }
+  }
+  return true;
 }
 
 /** An extra reference to a point, axis or direction could move a carried product twice. */

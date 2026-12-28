@@ -12524,6 +12524,7 @@
     "fetchThreeDBagBuilding: function",
     "freezeContextSnapshot: function",
     "isAllowedSwisstopoUrl: function",
+    "loadAustriaTerrain: function",
     "loadDutchTerrain: function",
     "loadEnglandContext: function",
     "loadHelsinkiTerrain: function",

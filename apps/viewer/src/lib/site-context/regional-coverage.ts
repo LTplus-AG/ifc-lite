@@ -24,6 +24,7 @@ export interface RegionalCoverageEntry {
     | 'siteContext.coverage.region.netherlands'
     | 'siteContext.coverage.region.england'
     | 'siteContext.coverage.region.france'
+    | 'siteContext.coverage.region.austria'
     | 'siteContext.coverage.region.berlin'
     | 'siteContext.coverage.region.helsinki'
     | 'siteContext.coverage.region.global';
@@ -46,6 +47,7 @@ const REGION_SPECS: readonly RegionSpec[] = [
   { id: 'netherlands', regionKey: 'siteContext.coverage.region.netherlands', providers: ['3dbag', 'pdok'], point: [4.8922, 52.3731], crs: 'EPSG:28992', verticalCrs: 'EPSG:5709' },
   { id: 'england', regionKey: 'siteContext.coverage.region.england', providers: ['environment-agency'], point: [-0.1246, 51.5007], crs: 'EPSG:27700', verticalCrs: 'EPSG:5701' },
   { id: 'france', regionKey: 'siteContext.coverage.region.france', providers: ['ign'], point: [2.2945, 48.8584], crs: 'EPSG:2154', verticalCrs: 'EPSG:5720' },
+  { id: 'austria', regionKey: 'siteContext.coverage.region.austria', providers: ['bev'], point: [16.3731, 48.2085], crs: 'EPSG:3035', verticalCrs: 'EPSG:5778' },
   { id: 'berlin', regionKey: 'siteContext.coverage.region.berlin', providers: ['berlin'], point: [13.3777, 52.5163], crs: 'EPSG:25833', verticalCrs: 'EPSG:7837' },
   { id: 'helsinki', regionKey: 'siteContext.coverage.region.helsinki', providers: ['helsinki'], point: [24.9525, 60.1695], crs: 'EPSG:3879', verticalCrs: 'EPSG:3900' },
   { id: 'global', regionKey: 'siteContext.coverage.region.global', providers: ['copernicus', 'overture'], point: [-73.9855, 40.758], crs: 'EPSG:4326', verticalCrs: 'EPSG:3855' },
@@ -83,10 +85,13 @@ export function buildRegionalCoverageSummary(): RegionalCoverageEntry[] {
 /** French projects use Lambert-93 or the zone of the Lambert CC family they lie in. */
 const FRENCH_LAMBERT = /^EPSG:(2154|394[2-9]|3950)$/;
 
+/** Austrian projects use a Gauss-Krüger strip or Lambert; the terrain is published in the European system. */
+const AUSTRIAN = /^EPSG:(3035|3416|3125[1-9]|3128[1-9]|31297)$/;
+
 /** A national source reaches past its border: only a model in that country's own system is taken to lie there. */
 function sharesHorizontalSystem(dataset: ContextDatasetDescriptor, crs: string): boolean {
   const source = dataset.frame.crs;
-  return source !== null && (source === 'EPSG:4326' || source === crs || (FRENCH_LAMBERT.test(source) && FRENCH_LAMBERT.test(crs)));
+  return source !== null && (source === 'EPSG:4326' || source === crs || [FRENCH_LAMBERT, AUSTRIAN].some(family => family.test(source) && family.test(crs)));
 }
 
 /**

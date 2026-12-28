@@ -51,6 +51,37 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'Worker');
 });
 
+it('#14726 the status bar follows the streamed index after the preview releases the loading UI', async () => {
+  const root = render(<StatusBar />);
+  const status = () => root.querySelector('footer > div > span')?.textContent;
+  act(() => {
+    state().setLoading(false);
+    state().upsertModel({
+      id: 'large', name: 'large.ifc', ifcDataStore: null, geometryResult: null,
+      visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: 13,
+      idOffset: 0, maxExpressId: 0xffffffff, loadState: 'complete', isUnboundedStreaming: true,
+      metadataLoadState: 'bootstrapping', geometryLoadState: 'streaming', interactiveReady: false,
+    });
+  });
+  await settle();
+  assert.equal(status(), 'Indexing IFC file…');
+  act(() => { setLocale('de'); });
+  await settle();
+  assert.equal(status(), 'IFC-Datei wird indiziert…');
+  act(() => {
+    setLocale('en');
+    state().updateModel('large', { metadataLoadState: 'lazy', interactiveReady: true });
+  });
+  await settle();
+  assert.equal(status(), 'Ready');
+  act(() => { state().updateModel('large', { loadState: 'error', metadataLoadState: 'error' }); });
+  await settle();
+  assert.equal(status(), 'Failed');
+  act(() => { state().clearAllModels(); });
+  await settle();
+  assert.equal(status(), 'Ready');
+});
+
 it('#14777 loadUnboundedIfc cold-start header progress translates live and keeps English phase', async () => {
   const opfs = new MemoryOpfs();
   Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });

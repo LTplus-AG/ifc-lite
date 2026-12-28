@@ -1180,6 +1180,71 @@ END-ISO-10303-21;`;
     expect(res.warnings.some((w) => w.includes('IfcSpace #602') && w.includes('wallOffset'))).toBe(true);
   });
 
+  it('handles T-junction hole edges, stacked same-plan floors, and preserves sensors along interior seams', () => {
+    const wall = boxMesh(1, 'IfcWall', [0, 0, 0], [10, 6, 0.2], [0.8, 0.8, 0.8, 1]);
+    const rectY = (x0: number, y0: number, x1: number, y1: number, z: number): number[] => [
+      x0, z, -y0, x1, z, -y0, x1, z, -y1,
+      x0, z, -y0, x1, z, -y1, x0, z, -y1,
+    ];
+
+    // (a) 10x10 floor with hole x=[5.5,7.5], y=[4.0,4.2] built from 4 strips so strip edges at y=4.0, 4.2
+    // have an interior midpoint (x=5.0) and partly-shared T-junctions.
+    const tJunctionPos = new Float32Array([
+      ...rectY(0, 0, 10, 4.0, 0),
+      ...rectY(0, 4.2, 10, 10, 0),
+      ...rectY(0, 4.0, 5.5, 4.2, 0),
+      ...rectY(7.5, 4.0, 10, 4.2, 0),
+    ]);
+    const tJunctionSpace: MeshData = {
+      expressId: 603,
+      ifcType: 'IfcSpace',
+      positions: tJunctionPos,
+      normals: new Float32Array(tJunctionPos.length),
+      indices: new Uint32Array(Array.from({ length: tJunctionPos.length / 3 }, (_, i) => i)),
+      color: [0.6, 0.8, 1, 0.2],
+    };
+
+    // (b) Two closed L-shaped prisms stacked vertically with identical XY plan: [0,10]x[0,5] U [0,5]x[5,10].
+    const lLower1 = boxMesh(604, 'IfcSpace', [0, 0, -5], [10, 2.8, 0], [0.6, 0.8, 1, 0.2]);
+    const lLower2 = boxMesh(604, 'IfcSpace', [0, 0, -10], [5, 2.8, -5], [0.6, 0.8, 1, 0.2]);
+    const lUpper1 = boxMesh(604, 'IfcSpace', [0, 3, -5], [10, 5.8, 0], [0.6, 0.8, 1, 0.2]);
+    const lUpper2 = boxMesh(604, 'IfcSpace', [0, 3, -10], [5, 5.8, -5], [0.6, 0.8, 1, 0.2]);
+
+    const res = exportRadianceFromMeshes(
+      [wall, tJunctionSpace, lLower1, lLower2, lUpper1, lUpper2],
+      { latitude: 47.3769, longitude: 8.5417, gridSpacing: 0.5, wallOffset: 0.5 },
+    );
+
+    // (a) Candidate (6.25, 3.75) is 0.25 m from hole [5.5,7.5]x[4.0,4.2] and must be rejected.
+    const tjGrid = res.grids.find((g) => g.spaceId === 603)!;
+    expect(tjGrid).toBeDefined();
+    expect(
+      tjGrid.points.some((p) => Math.abs(p.position[0] - 6.25) < 0.01 && Math.abs(p.position[1] - 3.75) < 0.01),
+    ).toBe(false);
+    for (const p of tjGrid.points) {
+      const dx = Math.max(5.5 - p.position[0], 0, p.position[0] - 7.5);
+      const dy = Math.max(4.0 - p.position[1], 0, p.position[1] - 4.2);
+      expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(0.5 - 1e-4);
+    }
+
+    // (c) Valid sensor (2.75, 3.75) sits 0.25 m from the interior T-junction seam y=4.0 (x in [0,5.5]) and MUST be kept.
+    expect(
+      tjGrid.points.some((p) => Math.abs(p.position[0] - 2.75) < 0.01 && Math.abs(p.position[1] - 3.75) < 0.01),
+    ).toBe(true);
+
+    // (b) Stacked L-shaped floors share XY wall x=5 (y in [5,10]): candidate (4.75, 7.25) is 0.25 m from it and must be rejected.
+    const stackedGrid = res.grids.find((g) => g.spaceId === 604)!;
+    expect(stackedGrid).toBeDefined();
+    expect(
+      stackedGrid.points.some((p) => Math.abs(p.position[0] - 4.75) < 0.01 && Math.abs(p.position[1] - 7.25) < 0.01),
+    ).toBe(false);
+    // Both stacked floor levels should still emit valid interior points (e.g. at (2.25, 7.25)).
+    const atInterior = stackedGrid.points.filter(
+      (p) => Math.abs(p.position[0] - 2.25) < 0.01 && Math.abs(p.position[1] - 7.25) < 0.01,
+    );
+    expect(atInterior.length).toBe(2);
+  });
+
   it.skipIf(!existsSync(WASM_PATH))('exports a real IFC architecture sample to Radiance and reopens cleanly', async () => {
     const bytes = new Uint8Array(readFileSync(BUILDING_IFC));
     const result = await exportRadianceFromIfc(bytes, {

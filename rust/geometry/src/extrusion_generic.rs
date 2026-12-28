@@ -17,6 +17,9 @@ use crate::profile::TriangulationOf;
 use crate::scalar::{magnitude_squared3, transform_point4, try_normalize3, GeomScalar, MeshSink};
 use nalgebra::{Matrix4, Point2, Point3, Vector3};
 
+/// Edges shorter than this squared length in profile coordinates have no side wall.
+pub(crate) const MIN_SIDE_EDGE_SQ: f64 = 1e-20;
+
 /// The body of [`extrude_profile`], generic over the scalar and the mesh sink.
 ///
 /// This is the production extrusion mesher; `extrude_profile` is the `f64`
@@ -184,7 +187,7 @@ pub(crate) fn create_side_walls<S: GeomScalar, M: MeshSink<S>>(
 
         // Skip degenerate edges (duplicate consecutive points)
         let edge = Vector3::new(p1.x - p0.x, p1.y - p0.y, S::from_f64(0.0));
-        if magnitude_squared3(&edge).value() < 1e-20 {
+        if magnitude_squared3(&edge).value() < MIN_SIDE_EDGE_SQ {
             continue;
         }
 

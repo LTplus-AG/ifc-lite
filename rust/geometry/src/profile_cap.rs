@@ -5,7 +5,7 @@
 //! Recover cap boundaries lost with unrepresentable faces (#7631,
 //! the source-cap defect isolated from #6940's opening-weld defect).
 //!
-//! This is a narrow retry for an earcut TRIANGLE DEFICIT on a profile with
+//! The multi-ring path retries an earcut TRIANGLE DEFICIT on a profile with
 //! holes and an exact-positive f64 face that collapses or reverses in local
 //! f32. Representable caps retain established triangulation and hygiene,
 //! including geometrically valid collinear subdivisions. A complete cap
@@ -192,13 +192,90 @@ fn unrepresentable_face(data: &[f64], indices: &[usize]) -> Option<bool> {
     Some(found)
 }
 
+/// A short single rim can have a string of straight corners after the f32
+/// cast. Clipping an ear between three of them (or filtering its middle
+/// corner) loses an edge that the side walls still use (#14671). Try a fan
+/// from an existing corner, keeping every boundary subdivision. Require the
+/// same simple domain and orientation in both precisions. No new vertices.
+fn recover_straight_rim(data: &[f64], indices: &[usize]) -> Option<Vec<usize>> {
+    // At most 32 distinct corners and a repeated closing point. Keep the
+    // common case free of allocations and exact-predicate calls.
+    let n = data.len() / 2;
+    if !(4..=33).contains(&n) || indices.is_empty() {
+        return None;
+    }
+    let count = ring_len(data, 0, n);
+    if !(4..=32).contains(&count) || indices.len() > 3 * (count - 2) {
+        return None;
+    }
+    if !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i >= n) {
+        return None;
+    }
+    let stored = |i| point(data, i).map(|v| f64::from(v as f32));
+    // An ear may still have positive area but be so shallow that
+    // cleanup loses it. Compare squared height to squared span in the
+    // profile's own units. A 65536:1 aspect ratio only triggers a search.
+    const ASPECT: f64 = 65536.0;
+    let shape = |[a, b, c]: [[f64; 2]; 3]| {
+        let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        let edge = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2);
+        let span = edge(a, b).max(edge(b, c)).max(edge(c, a));
+        (area * area / span, span)
+    };
+    let mut height_sq = 0.0;
+    if indices.len() == 3 * (count - 2) {
+        let mut thin = false;
+        height_sq = f64::INFINITY;
+        for &tri in indices.as_chunks::<3>().0 {
+            let (h, span) = shape(tri.map(stored));
+            thin |= h * ASPECT * ASPECT < span;
+            height_sq = height_sq.min(h);
+        }
+        if !thin { return None; }
+    }
+    let ring = normalized_ring(data, 0, n);
+    let rounded: Vec<_> = (0..n).flat_map(stored).collect();
+    if !rounded.iter().all(|v| v.is_finite())
+        || !simple_domain(std::slice::from_ref(&ring), data)
+        || !simple_domain(std::slice::from_ref(&ring), &rounded)
+    {
+        return None;
+    }
+    // Only recover a straight boundary, never a collapsed step or hole.
+    let at = |i: usize| ring[i % count];
+    if !(0..count).any(|i| orientation(stored(at(i)), stored(at(i + 1)), stored(at(i + 2))) == 0) {
+        return None;
+    }
+    let mut best = None;
+    for root in 0..count {
+        let mut fan = Vec::with_capacity(3 * (count - 2));
+        let mut minimum = f64::INFINITY;
+        let clockwise = orientation(stored(at(root)), stored(at(root + 1)), stored(at(root + 2))) < 0;
+        for k in 1..count - 1 {
+            let mut tri = [at(root), at(root + k), at(root + k + 1)];
+            if clockwise {
+                tri.swap(1, 2);
+            }
+            minimum = minimum.min(shape(tri.map(stored)).0);
+            fan.extend(tri);
+        }
+        if minimum > height_sq && complete_cap(&fan, std::slice::from_ref(&ring), data)
+            && unrepresentable_face(data, &fan) == Some(false)
+        {
+            height_sq = minimum;
+            best = Some(fan);
+        }
+    }
+    best
+}
+
 pub(super) fn recover_missing_boundaries(
     data: &[f64],
     holes: &[usize],
     earcut: &[usize],
 ) -> Option<Vec<usize>> {
     if holes.is_empty() {
-        return None;
+        return recover_straight_rim(data, earcut);
     }
     let mut count = 0usize;
     let mut start = 0;

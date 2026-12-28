@@ -65,10 +65,9 @@ pub(crate) fn triangulate_rings<S: GeomScalar>(
             .map_err(Error::TriangulationError)?
     };
 
-    // #7631 (from #6940): a multi-hole earcut can omit profile edges at a nearly collinear
-    // hole bridge. Its cap then cannot close against the unchanged side walls.
-    // The constrained retry returns only ORIGINAL point indices; scalar values
-    // (including their derivatives) and the ordinary successful earcut stay intact.
+    // Missing edges at a hole bridge (#7631) or a straight subdivision
+    // on a single rim (#14671) can open a cap against its side walls.
+    // Recovery only changes diagonals, preserving coordinates and derivatives.
     if let Some(constrained) = cap::recover_missing_boundaries(&vertices, &hole_indices, &indices) {
         indices = constrained;
     }

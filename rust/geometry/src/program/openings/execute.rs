@@ -9,6 +9,9 @@ use crate::router::voids::VoidContext;
 use crate::{GeometryRouter, Mesh, Result, TessellationQuality};
 use std::cell::RefCell;
 
+mod paired;
+pub(crate) use paired::cut;
+
 /// One host cut's numerical state. Interior mutability is request-owned; no
 /// borrow of the effect buffer spans a call into the kernel.
 pub(crate) struct Execution {

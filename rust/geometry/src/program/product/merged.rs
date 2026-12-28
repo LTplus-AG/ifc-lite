@@ -10,6 +10,7 @@ use crate::{GeometryRouter, InstanceMeta, Mesh, Result, styled_parts::StyledPart
 /// The merged walk's accumulators.
 #[derive(Default)]
 pub(in crate::program) struct Merged {
+    pub(super) boolean: bool,
     combined: Mesh,
     rebased: Mesh,
     bounds: Option<[f32; 6]>,
@@ -65,7 +66,7 @@ impl Merged {
 
 /// Finished geometry awaiting its placement.
 pub(in crate::program) enum Prepared {
-    Merged { primary: Mesh, far: FrameParts, rebased: (Mesh, Option<[f32; 6]>), hygiene: SourceHygiene },
+    Merged { boolean: bool, primary: Mesh, far: FrameParts, rebased: (Mesh, Option<[f32; 6]>), hygiene: SourceHygiene },
     /// An `IfcAlignment`'s axis: placed alone, with no source hygiene.
     Alignment(Mesh),
     Styled(StyledParts),
@@ -99,6 +100,7 @@ pub(super) fn finish(sink: Sink, hygiene: SourceHygiene) -> Result<Prepared> {
             merged.combined.drop_duplicate_restored_needles();
             hygiene.apply(&mut merged.combined);
             Ok(Prepared::Merged {
+                boolean: merged.boolean,
                 primary: merged.combined,
                 far: merged.far,
                 rebased: (merged.rebased, merged.rebased_bounds),
@@ -123,8 +125,12 @@ impl Prepared {
     /// Place the finished geometry by the product's resolved placement.
     pub(super) fn place(self, placement: &ObjectPlacement, router: &GeometryRouter) -> Result<ProductOutput> {
         match self {
-            Self::Merged { mut primary, far, rebased, hygiene } => {
+            Self::Merged { boolean, mut primary, far, rebased, hygiene } => {
                 router.place_mesh(&mut primary, placement);
+                // A void operand must keep its original triangulation until after the cut.
+                if boolean && hygiene == SourceHygiene::Watertight {
+                    crate::csg::ClippingProcessor::separate_uncut_skin_edges(&mut primary);
+                }
                 router.place_frame_parts(placement, hygiene, primary, far, rebased).map(ProductOutput::Parts)
             }
             Self::Alignment(mut mesh) => {

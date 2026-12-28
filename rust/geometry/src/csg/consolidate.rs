@@ -11,6 +11,7 @@ mod exact_boundary;
 mod plans;
 mod plan;
 mod recovery;
+mod operand_seam;
 mod outcome;
 pub(crate) use outcome::{ConsolidationBoundary, ConsolidationOutcome};
 mod plane_merge;
@@ -296,11 +297,17 @@ impl ClippingProcessor {
                 // Boolean source hygiene runs after file-unit output is scaled
                 // to metres. A locally closed patch that this established
                 // cleanup removes is not a usable rescue (#8051, S_Office).
-                if !exact || !public { return Some(ConsolidationOutcome::established(baseline)); }
-                if matches!(usage, ConsolidationUse::BooleanOperand) {
-                    let mut physical = output.clone();
-                    crate::router::processing::scale_positions(&mut physical, length_unit_scale);
-                    if physical.needs_degenerate_cleanup() { return Some(ConsolidationOutcome::established(baseline)); }
+                let operand = usage == ConsolidationUse::BooleanOperand;
+                if !public || !exact || !certified || (operand && operand_seam::loses_face(&output, length_unit_scale)) {
+                    if operand {
+                        // Never anchor to an uncertified or torn projected patch.
+                        // The other diagonal may still have a closed raw shell.
+                        let source = (public && certified).then_some(&output);
+                        if let Some(closed) = operand_seam::recover(mesh, source, length_unit_scale, &supported) {
+                            return Some(ConsolidationOutcome::established(closed));
+                        }
+                    }
+                    return Some(ConsolidationOutcome::established(baseline));
                 }
             }
             if (!certified || !exact || !public)

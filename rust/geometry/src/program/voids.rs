@@ -13,7 +13,7 @@
 //! every opening's product pipeline per layer.
 use super::inner::{ProgramError, ProgramStage};
 use super::product::{ProductControl, ProductOutput, ProductReply};
-use crate::program::openings::execute::{execute, NumericalOutcome};
+use crate::program::openings::execute::{cut, NumericalOutcome};
 use crate::program::openings::requests::OpeningReply;
 use crate::program::openings::{protocol, OpeningControl, OpeningOutput, OpeningPoll};
 use crate::router::processing::SourceHygiene;
@@ -134,7 +134,8 @@ impl<'a> VoidControl<'a> {
             Phase::Cuts { context, step, .. } => match std::mem::replace(step, Cutting::Taken) {
                 Cutting::Cut(mesh) => {
                     self.part_bounds = self.frame.outer_bounds(&mesh);
-                    Ok(VoidReply::Cut(execute(mesh, context, id, router.tessellation_quality())))
+                    let quality = router.tessellation_quality();
+                    Ok(VoidReply::Cut(cut(mesh, context, id, quality, styled)))
                 }
                 Cutting::Clean(mut mesh) => {
                     clean_cut(&mut mesh, styled);
@@ -264,7 +265,7 @@ impl<'a> VoidControl<'a> {
                 // Accept the geometry and publish its diagnostics once; a stop
                 // keeps only the reached kernel failures, an unwind resumes.
                 let restate = self.frame.outer_bounds(&mesh).map(|b| (b, router.recorded_host_bounds(id)));
-                let outcome = execute(mesh, &context, id, router.tessellation_quality());
+                let outcome = cut(mesh, &context, id, router.tessellation_quality(), styled);
                 let mut cut = match outcome.accept(router, self.host) {
                     Ok(cut) => cut,
                     Err(error) => break Phase::Complete(Err(error)),
@@ -346,14 +347,14 @@ fn context_ready<'a>(output: Result<OpeningOutput>, hosts: ProductOutput) -> Pha
 
 /// Clean the slivers the cut can introduce at opening seams.
 fn clean_cut(mesh: &mut Mesh, styled: bool) {
-    // Same closure-preserving hygiene as the untextured source chokepoints
-    // (#7292).
+    // Keep the same closure-preserving hygiene as untextured sources (#7292).
     clean_void_output(mesh);
     // Instancing: a void-cut mesh no longer reproduces its representation's
     // canonical geometry, so it can never be shared. Drop any metadata that
     // rode along from the (pre-cut) mapped item.
     if !styled {
         mesh.instance_meta = None;
+        crate::csg::ClippingProcessor::separate_skin_edges(mesh);
     }
 }
 

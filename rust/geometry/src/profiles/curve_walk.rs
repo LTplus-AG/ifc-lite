@@ -6,6 +6,7 @@
 //! Keep both recursive paths together so the reference walk check sees them.
 
 use super::{axis2_placement_location_and_x_axis_3d, ProfileProcessor, MAX_CURVE_DEPTH};
+use crate::extrusion_generic::MIN_SIDE_EDGE_SQ;
 use crate::{math::tol, Error, Point2, Point3, Result};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
@@ -218,12 +219,8 @@ impl ProfileProcessor {
                                 .attr(slot::IfcCurveSegment::SEGMENT_LENGTH)
                                 .and_then(|value| value.as_float())
                                 .unwrap_or(0.0);
-                            if segment_length > tol::LENGTH_ZERO_EPS {
-                                last_curve_segment_terminal =
-                                    Some(origin + x_axis * segment_length);
-                            } else {
-                                last_curve_segment_terminal = None;
-                            }
+                            last_curve_segment_terminal = (segment_length > tol::LENGTH_ZERO_EPS)
+                                .then(|| origin + x_axis * segment_length);
                             continue;
                         }
                     }
@@ -341,8 +338,11 @@ impl ProfileProcessor {
             .ok_or_else(|| Error::geometry("CompositeCurve missing Segments".to_string()))?;
 
         let segments = decoder.resolve_ref_list(segments_attr)?;
-
-        let mut all_points = Vec::new();
+        let mut all_points: Vec<Point2<f64>> = Vec::new();
+        let mut joins = Vec::new();
+        let distinct = |a: &Point2<f64>, b: &Point2<f64>| {
+            a.x as f32 != b.x as f32 || a.y as f32 != b.y as f32
+        };
 
         for segment in segments {
             if segment.ifc_type != IfcType::IfcCompositeCurveSegment {
@@ -357,7 +357,13 @@ impl ProfileProcessor {
                 segment_points.reverse();
             }
 
-            // Append to result, avoiding duplicates at connection points
+            // Record only segment joins without a side wall. Preserve the
+            // f64 samples until we know the rim actually splits in f32.
+            if let (Some(a), Some(b)) = (all_points.last(), segment_points.first()) {
+                if a != b && (a - b).norm_squared() < MIN_SIDE_EDGE_SQ {
+                    joins.push(all_points.len());
+                }
+            }
             for pt in segment_points {
                 if all_points.last() != Some(&pt) {
                     all_points.push(pt);
@@ -365,6 +371,27 @@ impl ProfileProcessor {
             }
         }
 
+        // Preserve f32-shared joins (#12381) unless a split needs repair.
+        // Then reconcile both ends of the arc for a simple cap (#57084).
+        let mut split = joins.iter().any(|&i| distinct(&all_points[i - 1], &all_points[i]));
+        if let [first, _, .., last] = all_points.as_mut_slice() {
+            if depth == 0 && (*last - *first).norm_squared() < MIN_SIDE_EDGE_SQ && distinct(first, last) {
+                *last = *first;
+                split = true;
+            }
+        }
+        if split {
+            let mut joins = joins.into_iter().peekable();
+            let mut kept = 1;
+            for i in 1..all_points.len() {
+                if joins.next_if_eq(&i).is_some()
+                    && (all_points[i] - all_points[kept - 1]).norm_squared() < MIN_SIDE_EDGE_SQ
+                { continue; }
+                all_points[kept] = all_points[i];
+                kept += 1;
+            }
+            all_points.truncate(kept);
+        }
         Ok(all_points)
     }
 }

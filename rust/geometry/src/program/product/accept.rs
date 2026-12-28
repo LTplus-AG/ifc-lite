@@ -54,6 +54,9 @@ impl<'a> ProductControl<'a> {
         match &self.action {
             Action::Cache { item, raw } => {
                 let result = source_mesh(item, control.take_result()?, hygiene);
+                if let Body::Sink(Sink::Merged(merged)) = &mut self.body {
+                    merged.boolean |= result.is_ok() && is_boolean(item);
+                }
                 let (id, raw) = (item.id, *raw);
                 // While a later body tier remains, a failed item is a recorded
                 // drop, as in the styled walk: the tier keeps its other items,
@@ -338,14 +341,17 @@ impl<'a> ProductControl<'a> {
     }
 }
 
+fn is_boolean(item: &DecodedEntity) -> bool {
+    item.ifc_type.is_subtype_of(IfcType::IfcBooleanResult) || item.ifc_type == IfcType::IfcCsgSolid
+}
+
 /// A boolean item's mesh, prepared for the watertight cleanup (#14444). Here
 /// and not in the item: its mesh is cached and shared with bodies that are
 /// about to be cut, which get another cleanup and must stay as they are, as
 /// must a body whose triangle order is kept.
 #[inline(never)]
 fn source_mesh(item: &DecodedEntity, mut result: Result<Mesh>, hygiene: SourceHygiene) -> Result<Mesh> {
-    let boolean = item.ifc_type.is_subtype_of(IfcType::IfcBooleanResult) || item.ifc_type == IfcType::IfcCsgSolid;
-    if let (true, SourceHygiene::Watertight, Ok(mesh)) = (boolean, hygiene, &mut result) {
+    if let (true, SourceHygiene::Watertight, Ok(mesh)) = (is_boolean(item), hygiene, &mut result) {
         crate::program::boolean::fold_straight_points(mesh);
     }
     result

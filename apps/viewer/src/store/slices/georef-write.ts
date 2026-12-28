@@ -5,7 +5,7 @@
 import { extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { declaresOnlyCrsInSets, georefCompletion, type GeorefCompletion } from '@/lib/geo/complete-position.js';
 import { followMapUnit, stateMapUnit } from '@/lib/geo/map-unit-change.js';
-import { readMapConversionOrigin, type MapConversionField, type MapConversionOrigin } from './georef-explicit-notes.js';
+import { applyMapConversionOrigin, readMapConversionOrigin, type MapConversionField, type MapConversionOrigin } from './georef-explicit-notes.js';
 import type { GeorefMutationData, MutationSlice } from './mutationSlice.types.js';
 
 type Written = GeorefCompletion & { oldValue?: string | number; origin?: MapConversionOrigin | 'preserve' };
@@ -14,11 +14,19 @@ type Written = GeorefCompletion & { oldValue?: string | number; origin?: MapConv
 export function prepareGeorefWrite(
   store: IfcDataStore | null | undefined,
   view: { isDeleted(id: number): boolean } | undefined,
-  before: GeorefMutationData,
+  previous: GeorefMutationData,
   entity: Written['entity'],
   fields: Parameters<MutationSlice['setGeorefFields']>[2],
   keepPlace: boolean,
 ) {
+  const file = store ? extractGeoreferencingOnDemand(store) : null;
+  // On initial join the room snapshot is already in the store, before any live edits arrive.
+  // Keep its placement and calculated Scale together, just as the live mirror does.
+  const before = { ...previous };
+  if (file?.mapConversion && 'implicitScale' in file && file.implicitScale === true && before.mapConversion?.scale === undefined) {
+    before.mapConversion = { ...file.mapConversion, ...before.mapConversion };
+    applyMapConversionOrigin(before, 'scale', 'implicit');
+  }
   const pending = { ...before };
   const written: Written[] = [];
   const prior = (item: GeorefCompletion) =>
@@ -49,7 +57,6 @@ export function prepareGeorefWrite(
   }
   fill(georefCompletion(store, pending, view));
 
-  const file = store ? extractGeoreferencingOnDemand(store) : null;
   const fromSets = file?.source === 'ePSetMapConversion' || file?.source === 'siteLocation' || declaresOnlyCrsInSets(store, file);
   return {
     written, nextModelMuts: pending,

@@ -127,6 +127,74 @@ it('a filled-in Scale follows a map unit chosen by hand, through undo and redo; 
   });
 });
 
+for (const origin of ['calculated', 'file', 'typed'] as const) {
+  it(`#14602 a room keeps a ${origin} Scale when a guest changes MapUnit by hand`, async () => {
+    const source = model({ unit: 'mm', georef: native('m', origin === 'file' ? '0.001' : '$') });
+    const owner = await parse(source);
+    const guest = await parse(source);
+    const changeUnit = (store: Store) => {
+      edit('projectedCRS', { mapUnit: 'US SURVEY FOOT' });
+      const effective = getEffectiveGeoreference(store, undefined, pending());
+      assert.equal(effective?.projectedCRS?.mapUnit, 'US SURVEY FOOT');
+      assert.equal(effective?.mapConversion?.eastings, 2600500);
+      return effective?.mapConversion?.scale;
+    };
+    await withModels({ m: owner }, async () => {
+      edit('mapConversion', { eastings: 2600500 });
+      if (origin === 'typed') edit('mapConversion', { scale: 0.001 });
+      const context = decodeRoomSpatialContext(createRoomSpatialContext(owner, undefined, pending()));
+      assert.ok(context?.georeferencing);
+      assert.equal(context.georeferencing.mapConversion?.scale, 0.001);
+      const expected = changeUnit(owner);
+      assert.ok(expected !== undefined && Math.abs(expected - (origin === 'calculated' ? 0.001 / FOOT_US : 0.001)) < 1e-12);
+
+      guest.sourceGeoreferencing = extractGeoreferencingOnDemand(guest);
+      restoreRoomSpatialFacts(guest, context);
+      const received = receivedGeorefMutations(context.georeferencing, guest);
+      await withModels({ m: guest }, async () => {
+        useViewerStore.setState({ georefMutations: new Map([['m', received]]) });
+        assert.equal(changeUnit(guest), expected, 'guest and owner must agree for the same hand edit');
+        assert.ok(Math.abs(Number(rawMapConversionScale(await exportText('m', guest))) - expected) < 1e-12);
+        useViewerStore.getState().undo('m');
+        assert.equal(changeUnit(guest), expected, 'undo restores the origin as well as the value');
+      });
+    });
+  });
+}
+
+it('#14602 old room records do not imply a calculated Scale and invalid markers are rejected', () => {
+  const room = { version: 1, lengthUnitScale: 0.001 };
+  const georeferencing = {
+    hasGeoreference: true,
+    mapConversion: { id: 0, sourceCRS: 0, targetCRS: 0, eastings: 12, northings: 24, orthogonalHeight: 5, scale: 0.001 },
+  };
+  const legacy = decodeRoomSpatialContext({ ...room, georeferencing });
+  assert.ok(legacy?.georeferencing);
+  const received = receivedGeorefMutations(legacy.georeferencing);
+  assert.equal(received.mapConversion?.scale, 0.001);
+  assert.ok(!received.implicitMapConversion?.includes('scale'));
+  assert.throws(() => decodeRoomSpatialContext({ ...room, georeferencing: { ...georeferencing, implicitScale: 'true' } }));
+  assert.throws(() => decodeRoomSpatialContext({ ...room, georeferencing: { hasGeoreference: true, implicitScale: true } }));
+});
+
+it('#14602 a guest joining after placement carries the calculated Scale before the first live update', async () => {
+  const source = model({ unit: 'mm', georef: CRS_ONLY });
+  const owner = await parse(source);
+  const guest = await parse(source);
+  await withModels({ m: owner }, async () => {
+    edit('mapConversion', { eastings: 2600500, northings: 1200000, orthogonalHeight: 400 });
+    const context = decodeRoomSpatialContext(createRoomSpatialContext(owner, undefined, pending()));
+    assert.ok(context);
+    restoreRoomSpatialFacts(guest, context);
+  });
+  await withModels({ m: guest }, async () => {
+    edit('projectedCRS', { mapUnit: 'US SURVEY FOOT' });
+    const conversion = getEffectiveGeoreference(guest, undefined, pending())?.mapConversion;
+    assert.equal(conversion?.eastings, 2600500);
+    assert.ok(Math.abs((conversion?.scale ?? 0) - 0.001 / FOOT_US) < 1e-12);
+  });
+});
+
 it('a Scale the user typed does not follow a map unit chosen by hand', async () => {
   const store = await parse(model({ unit: 'mm', georef: CRS_ONLY }));
   await withModels({ m: store }, async () => {

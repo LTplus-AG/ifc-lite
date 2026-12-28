@@ -177,7 +177,7 @@ export function reconcilePlacement(
   // whole when a colour-merged host has unmerged fillings, even when extra
   // storey/assembly dependents (aggregate parts or current storey members) are included.
   if (fileResult) {
-    const view = get().mutationViews.get(modelId) ?? null;
+    const view = roomMutationViewFor(get(), modelId) ?? null;
     const hosted = expandAffectedSet(store, view, [entityId], 'hostsChanged');
     const extra = structuralDependents(store, view, entityId, hosted);
     if (extra.length > 0) {
@@ -240,12 +240,14 @@ function turnPoint(
   return [at[0] + x, at[1] + y, at[2] + z];
 }
 
+type ReconcileFileResult = { move: Vec3; remeshCause: EditCause };
+
 /** The file's half of `reconcilePlacement`: all that is missing in it, or nothing and a message. */
 function reconcileFile(
   attempt: CollabAttempt, get: () => ViewerState, set: (partial: Partial<ViewerState>) => void,
   modelId: string, store: IfcDataStore, entityId: number, globalId: number, baseline: LocalPlacement, placement: LocalPlacement,
   doc: CollabSession['doc'], path: string,
-): { move: Vec3; remeshCause: EditCause } | null {
+): ReconcileFileResult | null {
   const { file } = attempt.placementsFor(store), { placementLeftOut } = attempt;
   const has = file.get(entityId);
   const change = placementChange(baseline, placement, has?.reference ?? has?.move, has?.yaw);

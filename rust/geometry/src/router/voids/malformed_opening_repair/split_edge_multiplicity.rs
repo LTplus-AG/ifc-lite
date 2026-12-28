@@ -8,7 +8,7 @@
 //! supporting line nets to zero, which can still pass a zero-thickness
 //! double-sided sheet or a non-manifold doubled skin (`+2 - 2 = 0`) whose edges
 //! use distinct welded vertices. This module enforces single-sheet geometric
-//! multiplicity in three bounded, deterministic, grouping-free passes:
+//! multiplicity and checks each connected shell separately:
 //! 1. No two welded triangles share the same canonical vertex triple
 //!    `[v0, v1, v2]` regardless of winding (catches double-sided flaps).
 //! 2. No two unmatched directed edges overlap collinearly in the same direction
@@ -20,6 +20,12 @@
 //!    other edge (paired or unmatched) within weld-scale tolerance (`20 µm`,
 //!    `|cos| >= 0.999`), catching both paired-on-unmatched and paired-on-paired
 //!    doubled fins without false-rejecting near-edge interior diagonals.
+//! 4. Faces meeting on a welded edge or opposite split intervals must not
+//!    fold back onto the same side of that edge in the same plane.
+//! 5. Each edge-connected shell must enclose volume, including shells whose
+//!    opposite sides use different triangulations.
+
+mod components;
 
 use std::cmp::Ordering;
 
@@ -200,7 +206,8 @@ fn widest_axis(edges: &[EdgeSeg]) -> usize {
 
 /// True iff the welded mesh has no duplicate triangle triples, no same-direction
 /// collinear overlap between unmatched edges, and no collinear overlap involving
-/// any paired edge. Caller must already have verified `ledger.each_direction_once()`.
+/// any paired edge. Every shell must enclose volume without coplanar folds.
+/// The caller has verified `ledger.each_direction_once()`.
 pub(super) fn split_edges_keep_single_multiplicity(mesh: &Mesh, ledger: &EdgeLedger) -> bool {
     debug_assert!(ledger.each_direction_once());
     if !no_duplicate_triangle_triples(mesh) {
@@ -210,6 +217,7 @@ pub(super) fn split_edges_keep_single_multiplicity(mesh: &Mesh, ledger: &EdgeLed
         return false;
     };
     paired_edges_have_no_collinear_overlap(mesh, ledger, &unmatched_undirected)
+        && components::shells_have_volume_without_flat_folds(mesh)
 }
 
 fn no_duplicate_triangle_triples(mesh: &Mesh) -> bool {

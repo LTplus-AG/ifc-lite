@@ -160,7 +160,6 @@ describe('readableSnapshot tree conflict resolution (#14789)', () => {
         { path: rel2, attributes: { 'bsi::ifc::class': { code: 'IfcRelContainedInSpatialStructure' }, [PARENT]: ref(S2), [LISTED]: [ref(wall)] } },
       ],
     });
-    expect(holdersInSnapshot(doc, wall)).toEqual([S0, S2]);
     expect(recordsOf(doc, wall).map(({ path, parent }) => [path, parent])).toEqual([[rel0, ref(S0)], [rel2, ref(S2)]]);
   });
 

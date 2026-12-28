@@ -3288,6 +3288,17 @@ unites them without losing volume, and cuts with the original recess depth.
 The shell scan runs only on a gate rejection. Builds without the manifold gate
 keep the existing void routing.
 
+## Opening unions after element budget exhaustion
+
+**Unmeasured.** A refused slab fusion can spend the element allowance.
+Returning that work lets each overlapping cutter split the previous cut's
+already torn mesh. A limit on fusion size misses small sets of intricate
+outlines. Keep the work charged, stop speculative unions and disjoint
+batching once the element is exhausted, and leave each remaining opening
+to the existing diagnostics and guarded fallback. A single operation
+reaching its own limit still leaves later cuts eligible. Check closure,
+failed cuts and mesh identity alongside worker time before claiming a win.
+
 ## Exact rectangular opening union (#7941)
 
 **Native attribution complete; browser qualification remains pending.**

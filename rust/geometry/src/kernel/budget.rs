@@ -357,8 +357,16 @@ pub fn note_escalation() {
 /// not), so the element's remaining cuts bail to the #635 AABB fallback.
 #[inline]
 pub fn tripped() -> bool {
-    incidence_work::tripped() || COUNT.with(|c| c.get()) >= OP_CAP.with(|c| c.get())
-        || ELEM_COUNT.with(|c| c.get()) >= ELEM_CAP.with(|c| c.get())
+    incidence_work::op_tripped()
+        || COUNT.with(Cell::get) >= OP_CAP.with(Cell::get)
+        || element_tripped()
+}
+
+/// Would the next boolean still be over budget after [`begin`] resets its
+/// operation counters? Only element exhaustion rules out further attempts.
+#[inline]
+pub(crate) fn element_tripped() -> bool {
+    incidence_work::element_tripped() || ELEM_COUNT.with(Cell::get) >= ELEM_CAP.with(Cell::get)
 }
 
 /// Escalations counted so far in the current boolean (diagnostics / cap

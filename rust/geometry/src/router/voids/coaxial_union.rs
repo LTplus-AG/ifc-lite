@@ -60,6 +60,7 @@ use super::geom::{mesh_is_closed_exact, mesh_signed_volume, opening_mesh_thinnes
 use super::sweep::mesh_to_keep;
 use super::{CutterKind, NORMALIZE_EPSILON};
 use crate::csg::ClippingProcessor;
+use crate::kernel::budget;
 use crate::mesh::Mesh;
 use crate::program::openings::execute::Execution;
 use crate::router::GeometryRouter;
@@ -129,7 +130,7 @@ impl Execution {
         unsplit_triangles: usize,
         clipper: &ClippingProcessor,
     ) {
-        if !enabled() || all_openings.len() < 2 {
+        if !enabled() || all_openings.len() < 2 || budget::element_tripped() {
             return;
         }
         // 1 mm pad (BATCH_PAD) on both boxes: cutters up to 2 mm apart DO cluster,
@@ -208,6 +209,12 @@ impl Execution {
             if members.len() < 2 {
                 continue; // disjoint singleton → disjoint batching / sequential
             }
+            // Earlier clusters may have spent the element allowance. Leave
+            // the remaining openings unconsumed for their normal diagnostics
+            // and guarded fallback, without building more candidate meshes.
+            if budget::element_tripped() {
+                break;
+            }
             let tri_before = if *host_mutated { result.triangle_count() } else { unsplit_triangles };
             self.cut_overlapping_cluster(result, &cands, members, consumed, host_mutated, tri_before, clipper);
         }
@@ -266,7 +273,11 @@ impl Execution {
         // cutter through the host, union them in ONE N-ary arrangement, then
         // subtract the single union mesh. On failure the cluster is left unconsumed
         // for the sequential exact path.
-        if union3d::subtract(result, cands, members, tri_before, clipper) {
+        // Roll back speculative failures only. Refunding the prism work here
+        // lets successive singles arrange an increasingly torn host (#14136).
+        if !budget::element_tripped()
+            && union3d::subtract(result, cands, members, tri_before, clipper)
+        {
             for &m in members {
                 consumed[cands[m].idx] = true;
             }

@@ -817,3 +817,6 @@ fn refused_union3d_cluster_leaves_no_phantom_failures_14048() {
     assert_eq!(result.positions, host.positions);
     assert_eq!(clipper.failure_count(), 0, "{:?}", clipper.take_failures());
 }
+
+#[path = "coaxial_union_budget_tests.rs"]
+mod issue_14136;

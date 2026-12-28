@@ -73,7 +73,7 @@ describe.skipIf(!binaries['ifc-where'] || !binaries['ifc-type'] || Object.keys(b
       required: count('not-optional'), ratio: count('IfcPositiveRatioMeasure.WR1'), wr11: count('IfcShapeModel.WR11'), wr22: count('IfcQuantityLength.WR22'),
       boundary: count('IfcRelSpaceBoundary.CorrectPhysOrVirt'), typeName: count('IfcTypeObject.NameRequired'), change: count('IfcOwnerHistory.CorrectChangeAction'),
     }).toEqual({ required: 5, ratio: 8, wr11: 140, wr22: 9, boundary: 5, typeName: 2, change: 1 });
-    expect(verified!.attestation).toMatchObject({ whereRulesCompiled: 588, whereApplications: 38148, whereFailures: 157, typeSlotsChecked: 90166, typeFailures: 0 });
+    expect(verified!.attestation).toMatchObject({ whereRulesCompiled: 651, whereApplications: 39799, whereFailures: 157, typeSlotsChecked: 90166, typeFailures: 0 });
     expect(issues.filter(i => i.source === 'rattle')).toHaveLength(51);
   }, 60_000);
 
@@ -92,7 +92,7 @@ describe.skipIf(!binaries['ifc-where'] || !binaries['ifc-type'] || Object.keys(b
 
   it('states the rule and type totals in the text report', async () => {
     const { stdout } = await run([VALID, '--verified']);
-    expect(stdout).toMatch(/WHERE rules: \d+ applications of 588 compiled rules, 0 failures/);
+    expect(stdout).toMatch(/WHERE rules: \d+ applications of 651 compiled rules, 0 failures/);
     expect(stdout).toMatch(/Attribute types: \d+ values, 0 failures/);
   }, 60_000);
 });

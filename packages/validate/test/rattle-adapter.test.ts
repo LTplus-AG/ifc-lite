@@ -48,7 +48,7 @@ live('verified engine on AC20-FZK-Haus', () => {
         inverse: { rules: 153, checked: 119769, violations: 0 }, unique: { rules: 4, checked: 1306, violations: 0 },
       },
       placements: { total: 127, rational: 126, irrational: 1, errors: 0, irrationalIds: [502] },
-      whereRulesCompiled: 588, whereApplications: 38148, whereFailures: 157, whereUnknown: 0, typeSlotsChecked: 90166, typeFailures: 0,
+      whereRulesCompiled: 651, whereApplications: 39799, whereFailures: 157, whereUnknown: 0, typeSlotsChecked: 90166, typeFailures: 0,
       checks: { 'entity-where': 'complete', 'attribute-type': 'complete' },
     });
     const byRule: Record<string, number> = {};
@@ -254,8 +254,12 @@ rules('entity WHERE rules and attribute types', () => {
   it('counts the entity WHERE rules without a compiled program', async () => {
     const { attestation, valid } = await validateWithRattle(corpus('ifc4x3/base.ifc'));
     expect(valid).toBe(true);
-    expect(attestation.whereRulesCompiled).toBe(683);
-    expect(attestation.notCovered[0]).toContain('69 of the 752 entity WHERE rules');
+    expect(attestation.whereRulesCompiled).toBe(752);
+    expect(attestation.notCovered.join('\n')).not.toContain('entity WHERE rules');
+    const ifc4 = await validateWithRattle(corpus('base-ifc4.ifc'));
+    expect(ifc4.valid).toBe(true);
+    expect(ifc4.attestation.whereRulesCompiled).toBe(651);
+    expect(ifc4.attestation.notCovered[0]).toContain('1 of the 652 entity WHERE rules');
   });
 
   it.each([

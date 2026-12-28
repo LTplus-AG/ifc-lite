@@ -1474,7 +1474,7 @@ With `--verified`, `validate` runs the formally verified Rattle programs on the 
 | STEP syntax, instance ids and references | yes | yes |
 | Attribute count, abstract entities, mandatory and derived attributes, sign rules, `GlobalId` form | yes | with `--rattle-schema IFC2X3_TC1.exp` |
 | `IfcShapeModel.WR11`, `INVERSE` and `UNIQUE` rules | yes | no |
-| Entity `WHERE` rules with a compiled program (588 of 652 in IFC4, 683 of 752 in IFC4X3) | with `ifc-where` and its bundle | no |
+| Entity `WHERE` rules with a compiled program (651 of 652 in IFC4, 752 of 752 in IFC4X3) | with `ifc-where` and its bundle | no |
 | Attribute types: reference targets, scalars, enumerations, `SELECT` values, aggregates | with `ifc-type` and its bundle | no |
 | `IfcSingleProjectInstance` | yes | yes |
 | `IfcLocalPlacement` chains, composed exactly | yes | yes |

@@ -113,8 +113,13 @@ export class PickingManager {
     /** Renderer wires the revision of what it picks outside the Scene (`PickSourceRevision.identityRevision`). */
     setPickSourceRevision(revision: () => number): void { this.pickSourceRevision = revision; }
 
-    /** Moves when an answer read back from here on may name something edited, removed or relabelled (#15593). */
-    private pickRevision(): number { return (this.scene.getPickGeometryRevision?.() ?? 0) + this.pickSourceRevision(); }
+    /**
+     * Moves when an answer read back from here on may name something edited, removed or relabelled (#15593). A
+     * rebuild of the same elements, as right after a load, keeps it. Not for `lanes`: those hits read the scene again.
+     */
+    private pickRevision(lanes: boolean): number {
+        return ((lanes ? undefined : this.scene.getPickIdentityRevision?.()) ?? this.scene.getPickGeometryRevision?.() ?? 0) + this.pickSourceRevision();
+    }
 
     /** Update the picker reference (e.g., after init) */
     setPicker(picker: Picker | null): void {
@@ -260,7 +265,7 @@ export class PickingManager {
         // The provider drops inline clouds the same filters hide from the draw (#10215).
         const pointSnap = this.pointPickProvider?.(options) ?? null;
         // The readback names what was drawn, and a refined batch hit reads the scene after it: an edit in between voids both.
-        const revision = this.pickRevision();
+        const lanes = plan.lanes !== undefined, revision = this.pickRevision(lanes);
         const result = await picker.pick(
             scaledX, scaledY, viewport.width, viewport.height, plan.meshes, viewProj,
             pointSnap?.nodes ?? undefined, pointSnap?.sizing ?? undefined,
@@ -268,7 +273,7 @@ export class PickingManager {
         );
         if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return null;
         if (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot)) return null;
-        if (this.pickRevision() !== revision) return null;
+        if (this.pickRevision(lanes) !== revision) return null;
         return resolveAnnotationPick(annotations, result);
     }
 
@@ -323,7 +328,7 @@ export class PickingManager {
         if (ready) route = await this.awaitReadyRoute(picker, ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
         if (!route) return new Set();
         const plan = this.gpuPickPlan(route, options, pointRteSnapshot, null, clip);
-        const revision = this.pickRevision();
+        const lanes = plan?.lanes !== undefined, revision = this.pickRevision(lanes);
         if (!plan) {
             const boxHits = this.scene.selectRect(
                 sx0, sy0, sx1, sy1,
@@ -358,9 +363,9 @@ export class PickingManager {
             } catch (err) {
                 if (externalPrePass?.wroteDepth) throw err;
                 console.warn('[PickingManager] point-cloud rect pick failed; returning current-viewport bounding-box hits only:', err);
-                return this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) && this.pickRevision() === revision ? boxHits : new Set();
+                return this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) && this.pickRevision(lanes) === revision ? boxHits : new Set();
             }
-            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) || externalPrePass?.stale || this.pickRevision() !== revision) return new Set();
+            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) || externalPrePass?.stale || this.pickRevision(lanes) !== revision) return new Set();
             if (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot)) {
                 return externalPrePass?.wroteDepth ? new Set() : boxHits;
             }
@@ -377,7 +382,7 @@ export class PickingManager {
         );
         return !this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)
             || (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot))
-            || this.pickRevision() !== revision
+            || this.pickRevision(lanes) !== revision
             ? new Set()
             : hits;
     }

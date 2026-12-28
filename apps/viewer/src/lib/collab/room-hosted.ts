@@ -9,11 +9,12 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import { resolve as translate } from '@/i18n/registry';
 import type { RoomEntityResolver } from './mutation-bridge';
 import { entityForPath, pathForEntity, registerEntityPath } from './entity-paths';
-import { OPENING_HOST_CLASS } from './file-records';
 import { remoteEntityDefinition } from './remote-entity-definition';
 
 const PROP = 'bsi::ifc::prop::';
 const HOST = 'ifc-lite::wallHost';
+/** The elements that a joiner can place an opening in: their placement and body are shared too. */
+export const OPENING_HOST_CLASS = /^Ifc(Wall|Slab)(StandardCase|ElementedCase)?$/i;
 type Entities = ReturnType<CollabSession['doc']['getMap']>;
 type Row = { get(key: string): unknown };
 export interface WallDependency {

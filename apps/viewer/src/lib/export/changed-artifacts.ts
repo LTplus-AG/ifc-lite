@@ -15,7 +15,6 @@ import type { FederatedModel } from '@/store/types';
 import type { GeorefMutationData } from '@/store/slices/mutationSlice';
 import type { ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 import { scheduleRefusal, type ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
-import { CONVERSIONS } from '@/lib/geo/georef-changes';
 import { pendingGeoreferencing } from '@/lib/geo/georef-in-file';
 import { refusal, refusalFrom, shownRefusal, type Refusal } from '@/lib/refusal';
 import type { ExportWarning } from './shown-warning';
@@ -29,7 +28,7 @@ export interface ExportableModel extends ChangedModelEntry {
   georefLeftOut: TranslationKey | null;
   georefWritten: boolean; // whether that file holds any of them
   georefEdited: boolean; // separate georeferencing contribution to changeCount
-  /** Source records counted by the view whose only edits IFCX omits. */
+  /** Distinct edited records the IFCX writer omits entirely. */
   omittedGeorefRecords?: number;
   /** The note on schedule edits that this model's IFCX file does not hold (#14804). */
   scheduleLeftOut: ScheduleRefusal | null;
@@ -37,37 +36,22 @@ export interface ExportableModel extends ChangedModelEntry {
 
 export interface ExportableModelsResult extends ChangedModelsResult { models: ExportableModel[] }
 
-// STEP operation, CRS and text records have no individual representation in IFCX.
-// The exporter decides which of them supply the georeferencing it writes (#14804).
-const IFCX_GEOREF_RECORDS = new Set([
-  ...CONVERSIONS, 'IFCRIGIDOPERATION', 'IFCPROJECTEDCRS', 'IFCGEOGRAPHICCRS', 'IFCWELLKNOWNTEXT',
-]);
+/** A partial CRS omission and a discarded alternate conversion are independent.
+ * A total refusal already explains why the file has no georeferencing. */
+export function georefReviewNotes(model: Pick<ExportableModel, 'georefLeftOut' | 'omittedGeorefRecords'>): TranslationKey[] {
+  const note = model.georefLeftOut;
+  if (!note) return [];
+  return note === 'exportDialog.ifcxGeoref.notCarried' && model.omittedGeorefRecords
+    ? [note, 'exportDialog.ifcxGeoref.unusedRecords'] : [note];
+}
 
 /** The changed models with what their files make of the georeferencing and schedule edits. */
 export function withGeorefNotes(changed: ChangedModelsResult, state: ChangesExportState): ExportableModelsResult {
   const leftOutSchedule = ifcxLeftOutSchedule(state, changed.scheduleTargetModelId);
   const models: ExportableModel[] = changed.models.map((entry) => {
     const view = state.mutationViews.get(entry.id);
-    const store = entry.ifcDataStore;
-    let hasRawRecordEdits = false;
-    let omittedGeorefRecords = 0;
-    // @raw-entity-enumeration-ok Read the source STEP class even when the entity table reports Unknown.
-    const records = store?.entityIndex?.byId;
-    const deferred = store?.deferredEntityIndex;
-    if (entry.schemaVersion === 'IFC5' && view && (records || deferred)) {
-      // Named and positional overrides share one entity count (#14804).
-      for (const id of view.getAttributeOverrideEntityIds()) {
-        const record = records?.get(id) ?? deferred?.get(id);
-        if (!record || !IFCX_GEOREF_RECORDS.has(record.type.toUpperCase())) continue;
-        const changes = view.getEffectiveChanges(id);
-        if (!changes.some(change => change.kind === 'attribute')) continue;
-        hasRawRecordEdits = true;
-        // Keep the entity in the count if it also has another kind of edit.
-        if (changes.every(change => change.kind === 'attribute')) omittedGeorefRecords++;
-      }
-    }
-    const { edited, written, leftOut: georefLeftOut } = pendingGeoreferencing(
-      entry.schemaVersion, store, state.georefMutations.get(entry.id), view, hasRawRecordEdits,
+    const { edited, written, leftOut: georefLeftOut, omittedGeorefRecords = 0 } = pendingGeoreferencing(
+      entry.schemaVersion, entry.ifcDataStore, state.georefMutations.get(entry.id), view, true,
     );
     return {
       ...entry,
@@ -176,6 +160,7 @@ export interface ArtifactFile {
   /** See {@link ChangesExportArtifact}. */
   skippedCount: number; elementNotes: readonly string[]; warnings: readonly ExportWarning[];
   georefLeftOut: TranslationKey | null;
+  omittedGeorefRecords?: number;
   scheduleLeftOut: ScheduleRefusal | null;
 }
 
@@ -235,8 +220,8 @@ export async function buildChangedArtifacts(
     if (exportableChangeCount(entry) === 0) {
       const scheduleNote = entry.scheduleLeftOut ? say(refusal(entry.scheduleLeftOut)) : null;
       if (scheduleNote) scheduleRefused = scheduleNote;
-      const notes = [entry.georefLeftOut ? say(refusal(entry.georefLeftOut)) : null, scheduleNote]
-        .filter((note): note is NonNullable<typeof note> => note !== null);
+      const notes = georefReviewNotes(entry).map(note => say(refusal(note)));
+      if (scheduleNote) notes.push(scheduleNote);
       if (notes.length) skip(entry.name, notes, true);
       continue;
     }
@@ -310,6 +295,7 @@ export async function buildChangedArtifacts(
         changeCount,
         skippedCount: artifact.skippedCount ?? 0, elementNotes: artifact.elementNotes ?? [], warnings: artifact.warnings ?? [],
         georefLeftOut: entry.georefLeftOut,
+        ...(entry.omittedGeorefRecords && { omittedGeorefRecords: entry.omittedGeorefRecords }),
         scheduleLeftOut: entry.scheduleLeftOut,
       });
     } catch (err) {

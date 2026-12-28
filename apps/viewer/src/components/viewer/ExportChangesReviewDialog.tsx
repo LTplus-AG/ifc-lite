@@ -38,7 +38,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { resolve } from '@/i18n/registry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
-import { exportableChangeCount, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
+import { exportableChangeCount, georefReviewNotes, type ExportableModelsResult } from '@/lib/export/changed-artifacts';
 import type { ScheduleRefusal } from '@/sdk/adapters/schedule-refusal';
 import { ExportDialogShell } from './ExportDialogShell';
 
@@ -57,6 +57,7 @@ export interface ModelReviewGroup {
   unitemizedCount: number;
   /** The note on georeferencing edits that this model's file does not hold (#14804). */
   georefLeftOut: TranslationKey | null;
+  omittedGeorefRecords?: number;
   /** The note on schedule edits that this model's IFCX file does not hold (#14804). */
   scheduleLeftOut: ScheduleRefusal | null;
 }
@@ -140,7 +141,10 @@ export function buildReviewGroups(
     const exportableCount = exportableChangeCount(entry);
     const unitemizedCount = Math.max(0, exportableCount - writableEntities);
 
-    return { modelId: entry.id, modelName: entry.name, entities, exportableCount, unitemizedCount, georefLeftOut: entry.georefLeftOut, scheduleLeftOut: entry.scheduleLeftOut };
+    return {
+      modelId: entry.id, modelName: entry.name, entities, exportableCount, unitemizedCount,
+      georefLeftOut: entry.georefLeftOut, omittedGeorefRecords: entry.omittedGeorefRecords, scheduleLeftOut: entry.scheduleLeftOut,
+    };
   });
 }
 
@@ -239,9 +243,9 @@ export function ExportChangesReviewDialog({
                     {t('exportChangesReviewDialog.unitemizedNote', { count: group.unitemizedCount })}
                   </div>
                 )}
-                {group.georefLeftOut && (
-                  <div className="text-2xs text-muted-foreground px-2 py-1">{t(group.georefLeftOut)}</div>
-                )}
+                {georefReviewNotes(group).map(note => (
+                  <div key={note} className="text-2xs text-muted-foreground px-2 py-1">{t(note)}</div>
+                ))}
                 {group.scheduleLeftOut && (
                   <div className="text-2xs text-muted-foreground px-2 py-1">{t(group.scheduleLeftOut)}</div>
                 )}

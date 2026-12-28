@@ -1332,6 +1332,16 @@ own `HasPropertySets` property and quantity sets are omitted unless
 `onlyTreeEntities: false` is set (edited or explicitly isolated types are
 reported in `result.stats.leftOutElements`).
 
+To preview georeferencing edits for the default element-only export, pass
+`onOmittedRecord` to `resolveIfc5Georeference` with the same `dataStore`,
+`mutationView` and `georefMutations`. The callback receives each omitted STEP
+coordinate operation, CRS or well-known text ID once, including unused alternatives.
+The result's `leftOut` can report `recordEdits` without invoking the callback.
+For example, changing the project length unit from millimetres to centimetres
+prevents export of the map conversion, but a wall length of 2700.1 project units
+is still exported as 27.001 m. Unit assignments and IFC2X3 georeferencing
+properties can also affect exported values, so their edits still count.
+
 Each federated parse or overlay addition captures its enabled layers before
 reporting progress. An overlay added from a progress callback belongs to the
 new result. The earlier result keeps its own tables and layer order. With all

@@ -81,10 +81,11 @@ export function ifcxGeorefEdits(dataStore: IfcDataStore | null | undefined, pend
  */
 export function ifcxGeoreferencing(
   dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, mutationView: MutablePropertyView | null | undefined, changesOnly: boolean, applyMutations = true,
+  onOmittedRecord?: (entityId: number) => void,
 ): Ifc5Georeference {
   if (!dataStore) return { leftOut: [] };
   const applied = applyMutations ? { mutationView, georefMutations: ifcxGeorefEdits(dataStore, edits) } : {};
-  return resolveIfc5Georeference({ dataStore, ...applied, applyMutations, changesOnly });
+  return resolveIfc5Georeference({ dataStore, ...applied, applyMutations, changesOnly, onOmittedRecord });
 }
 
 /**
@@ -96,16 +97,21 @@ export function ifcxGeoreferencing(
  */
 export function pendingGeoreferencing(
   schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: MutablePropertyView | null | undefined,
-  hasRawRecordEdits = false,
-): { edited: boolean; written: boolean; leftOut: TranslationKey | null } {
+  reviewRecords = false,
+): { edited: boolean; written: boolean; leftOut: TranslationKey | null; omittedGeorefRecords?: number } {
   const edited = editsGeoreferencing(schemaVersion, dataStore, edits, view);
-  if (schemaVersion === 'IFC5' && (edited || hasRawRecordEdits)) {
-    const { value, cleared = false, leftOut } = ifcxGeoreferencing(dataStore, edits, view, true);
+  if (schemaVersion === 'IFC5' && (edited || (reviewRecords && view))) {
+    let omitted = 0;
+    const countOmission = () => { omitted++; };
+    const { value, cleared = false, leftOut } = ifcxGeoreferencing(
+      dataStore, edits, view, true, true, reviewRecords ? countOmission : undefined,
+    );
     // Neither written nor left out is an edit that says the same in metres: the model's own file has it already.
     return {
       edited,
       written: edited && (cleared || value !== undefined),
-      leftOut: ifcxGeorefNotes(leftOut)[0] ?? (hasRawRecordEdits ? 'exportDialog.ifcxGeoref.unusedRecords' : null),
+      ...(omitted > 0 && { omittedGeorefRecords: omitted }),
+      leftOut: ifcxGeorefNotes(leftOut)[0] ?? (omitted > 0 ? 'exportDialog.ifcxGeoref.unusedRecords' : null),
     };
   }
   if (!edited) return { edited: false, written: false, leftOut: null };

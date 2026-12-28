@@ -93,20 +93,28 @@ fn refs(value: &str) -> impl Iterator<Item = u32> + '_ {
 }
 
 fn list_minimum(schema: SchemaVersion, ty: &str, attribute: AttrSlot) -> Option<usize> {
-    // The pruning bounds below describe IFC4 and IFC4X3. Check legacy aggregates whole.
     // Sectioned-spine sections and positions correspond by index. Withhold on any loss.
-    if schema == SchemaVersion::Ifc2x3 {
-        // IfcRelAssociates.RelatedObjects is SET [1:?] OF IfcRoot in IFC2X3. The others list a
-        // quantity left out, or a set it leaves empty (#14882); each is [1:?] too.
-        const LISTS: [(&str, &str); 4] = [
-            ("IFCRELASSOCIATES", "RelatedObjects"), ("IFCELEMENTQUANTITY", "Quantities"),
-            ("IFCPHYSICALCOMPLEXQUANTITY", "HasQuantities"), ("IFCTYPEOBJECT", "HasPropertySets"),
-        ];
-        return LISTS.iter().any(|&(owner, name)| schema.is_subtype_of(ty, owner)
-            && schema.attribute(ty, name).is_some_and(|slot| slot.index == attribute.index)).then_some(1);
-    }
     if !attribute.aggregate || ty == "IFCSECTIONEDSPINE" {
         return None;
+    }
+    if schema == SchemaVersion::Ifc2x3 {
+        // IFC2X3_TC1 reference aggregates, including lists of SELECT. The
+        // latter need not be in the positional bare-reference table (#15065).
+        return match (ty, attribute.index) {
+            ("IFCCURVEBOUNDEDPLANE", 2) | ("IFCPRESENTATIONLAYERWITHSTYLE", 7)
+            | ("IFCRELCONNECTSPATHELEMENTS", 7 | 8) => Some(0),
+            ("IFCBEZIERCURVE" | "IFCBSPLINECURVE" | "IFCRATIONALBEZIERCURVE", 1)
+            | ("IFCPOLYLINE", 0) | ("IFCVIRTUALGRIDINTERSECTION", 0)
+            | ("IFCCOMPOSITEPROFILEDEF", 2) | ("IFCSTRUCTURALPLANARACTIONVARYING", 13)
+            | ("IFCSTRUCTURALSURFACEMEMBERVARYING", 9) => Some(2),
+            ("IFCPOLYLOOP", 0) | ("IFCVERTEXBASEDTEXTUREMAP", 0 | 1) => Some(3),
+            // Fixed arrays and value SELECT alternatives are indivisible.
+            ("IFCSITE", 9 | 10) | ("IFCPROPERTYSINGLEVALUE", 2)
+            | ("IFCPROPERTYBOUNDEDVALUE", 2 | 3) | ("IFCMEASUREWITHUNIT", 0)
+            | ("IFCFLUIDFLOWPROPERTIES", 15) | ("IFCSERVICELIFEFACTOR", 5..=7)
+            | ("IFCSOUNDVALUE", 6) => None,
+            _ => Some(1),
+        };
     }
     use crate::generated::ifc4_required_slots::{IFC4_AGGREGATE_PRUNE_EXCEPTIONS, IFC4X3_AGGREGATE_PRUNE_EXCEPTIONS};
     let exceptions = if schema == SchemaVersion::Ifc4 { IFC4_AGGREGATE_PRUNE_EXCEPTIONS } else { IFC4X3_AGGREGATE_PRUNE_EXCEPTIONS };
@@ -273,6 +281,9 @@ fn default_issue(to: &str) -> u32 {
 }
 
 fn omission(id: u32, ty: &str, seeds: &HashSet<u32>, to: &str, issue: u32) -> String {
+    if issue == 15065 && !seeds.contains(&id) {
+        return crate::step_log::withheld(id, ty, ty.starts_with("IFCREL"));
+    }
     let reason = if seeds.contains(&id) {
         format!("the {to} schema does not declare its type")
     } else {

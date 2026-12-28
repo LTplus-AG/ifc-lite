@@ -16,7 +16,7 @@ use super::lines::read_slots;
 use crate::step_record_frame::{opens_record, record_frame};
 
 /// Record types filtered like a relationship (`STYLE_RESCUE_TYPES`).
-const STYLE_RESCUE_TYPES: &[&str] = &[
+pub(crate) const STYLE_RESCUE_TYPES: &[&str] = &[
     "IFCSTYLEDITEM",
     "IFCSTYLEDREPRESENTATION",
     "IFCPRESENTATIONLAYERASSIGNMENT",
@@ -145,7 +145,7 @@ fn rebuild(text: &str, args: &[String]) -> String {
     record_frame(text).expect("the slots were read from this record").with_args(text, &args.join(","))
 }
 
-fn withheld(id: u32, upper: &str, rel: bool) -> String {
+pub(crate) fn withheld(id: u32, upper: &str, rel: bool) -> String {
     let class = ifc_lite_core::IfcType::from_str(upper);
     let class = class.name();
     if rel {
@@ -172,18 +172,12 @@ fn relationship(text: &str, excluded: &dyn Fn(u32) -> bool, schema: Option<&str>
             let items = split_list_body(body);
             let survivors: Vec<&String> = items.iter().filter(|i| !bare_ref(i).is_some_and(excluded)).collect();
             if survivors.len() != items.len() {
-                if survivors.is_empty() {
+                // LayerStyles allows (), AssignedItems does not (#15065).
+                let lower = schema.and_then(|schema| STYLE_SLOT_BOUNDS.iter()
+                    .find(|r| r.0 == schema && r.1 == record_type && usize::from(r.2) == index))
+                    .map_or(1, |r| r.3 as usize);
+                if survivors.len() < lower {
                     return None;
-                }
-                if let Some(schema) = schema {
-                    let bound = STYLE_SLOT_BOUNDS
-                        .iter()
-                        .find(|r| r.0 == schema && r.1 == record_type && usize::from(r.2) == index)
-                        .map(|r| r.3 as usize);
-                    if bound.is_some_and(|b| survivors.len() < b) {
-                        next.push(raw.clone());
-                        continue;
-                    }
                 }
                 changed = true;
                 let joined: Vec<&str> = survivors.iter().map(|s| s.as_str()).collect();

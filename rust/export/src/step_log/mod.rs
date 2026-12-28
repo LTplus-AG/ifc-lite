@@ -72,6 +72,7 @@ mod write;
 
 pub use wire::{GeorefMutations, LogMutation, LogNewEntity, MutationKind, MutationLog};
 pub use merged::export_merged_models_with_logs;
+pub(crate) use refilter::{withheld, STYLE_RESCUE_TYPES};
 pub use write::{export_step_with_log, export_step_with_log_to_writer, LogExportStats, StepCounters};
 
 #[cfg(test)]

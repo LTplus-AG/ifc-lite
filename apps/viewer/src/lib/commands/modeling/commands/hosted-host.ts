@@ -20,6 +20,7 @@
  */
 
 import { AnchorEntityReader } from '../../../../../../../packages/create/src/in-store/resolve-anchor.js';
+import { inLayeredProfile } from '../../../../../../../packages/create/src/in-store/wall-profile.js';
 import { wallSectionAcross, type PlanRing, type WallSection } from '../../../../../../../packages/create/src/in-store/wall-section.js';
 import { slabExtrusionFrame } from '@/lib/slab-edit-frame';
 import { readAttributes, resolvePlacementChain } from '@/lib/placement-core';
@@ -220,9 +221,13 @@ function over(host: HostHit, p: Vec2, reach: number): boolean {
 /** Whether `p` is surely in the wall's body in plan, up to rounding; never for a wall that has neither a convex outline nor known ones. */
 function inBody(s: ViewerState, modelId: string, host: HostHit, p: Vec2): boolean {
   if (!over(host, p, FACE_EPS)) return false;
-  const outline = outlineOf(s, modelId, host), local = toHostLocal(host, p);
-  if (outline) return inConvexOutline(outline, local, FACE_EPS);
-  return host.outlines?.some((ring) => inRing(ring, local, FACE_EPS)) ?? false;
+  const local = toHostLocal(host, p);
+  // A convex hull can bridge a gap even when every vertex lies on its boundary.
+  if (host.outlines?.length) {
+    return host.outlines.some((ring) => inRing(ring, local, FACE_EPS)) || inLayeredProfile(host.outlines, local, 1);
+  }
+  const outline = outlineOf(s, modelId, host);
+  return outline !== null && inConvexOutline(outline, local, FACE_EPS);
 }
 
 function slabCandidates(ctx: Pick<CommandContext, 'get' | 'modelId' | 'storeyId'>, state: ViewerState, s: SnapResult): HostHit[] {

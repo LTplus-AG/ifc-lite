@@ -1,3 +1,6 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 240" role="img" aria-labelledby="title">
 <title id="title">ifc-rattle — proved, zero axioms</title>
 <path d="M35 12h570q23 0 23 23v170q0 23-23 23H35q-23 0-23-23V35q0-23 23-23Z" fill="#102b3a" stroke="#32d6a8" stroke-width="8"/>

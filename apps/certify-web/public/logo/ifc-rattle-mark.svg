@@ -1,3 +1,6 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
 <title id="title">ifc-rattle mark</title><desc id="desc">A friendly teal snake coils around an isometric structural IFC cube. Three golden rattle segments and a verification check rise from its tail.</desc>
 <g transform="translate(0 0) scale(1.0)" stroke-linejoin="round" stroke-linecap="round">

@@ -962,3 +962,6 @@ fn scanner_edges_preserve_type_inheritance_and_occurrence_precedence() {
         assert_eq!(scanned_window_color(&combined, 53), blue);
     }
 }
+
+#[path = "unbounded_mirrored_tests.rs"]
+mod mirrored_tests;

@@ -211,16 +211,23 @@ fn find_quantity_in_sets(sets: Vec<QSet>, set: &str, name: &str) -> Option<Quant
 
 // Match quantity_sources::bring_together: a file namesake owns its edits.
 // Otherwise a renamed set still has its earlier unit decision under its file name.
+// The edits of a set the type object lost stay with that set (#15104).
 fn previous_edit<'a>(
     o: &'a Overlay,
-    base: &BaseSets<'_, '_>,
+    base: &mut BaseSets<'_, '_>,
     sets: &[QSet],
+    attached: &[QSet],
     e: u32,
     set: &str,
     name: &str,
 ) -> Option<&'a QuantMut> {
     let direct = o.quants.get(&(e, set.to_string(), name.to_string()));
-    if direct.is_some() || sets.iter().any(|s| s.name == set) {
+    if sets.iter().any(|s| s.name == set) {
+        let in_new = |s: &QSet| s.name == set && s.quantities.iter().any(|q| q.name == name);
+        return direct
+            .filter(|_| !attached.is_empty() || o.new_qsets.get(&e).is_some_and(|new| new.iter().any(in_new)));
+    }
+    if direct.is_some() {
         return direct;
     }
     let slot = ifc_lite_core::slot::IfcElementQuantity::NAME.index();
@@ -230,6 +237,7 @@ fn previous_edit<'a>(
                 && s.quantities.iter().any(|q| q.name == name)
                 && !o.deleted_qsets.contains(&(e, s.name.clone()))
                 && base.live(o, id).is_some_and(|(_, attrs)| attrs.get(slot).and_then(|v| v.as_str()) == Some(set))
+                && base.still_has_qset(o, e, &QSet { name: set.to_string(), source: s.source, quantities: Vec::new() })
         })
     })?;
     o.quants.get(&(e, old.name.clone(), name.to_string()))
@@ -259,7 +267,7 @@ pub(super) fn apply_quantity_mutation(
         .is_none()
         .then(|| find_quantity_in_sets(effective::qsets_for(o, &attached, e), set, name))
         .flatten();
-    let prev = previous_edit(o, base, &sets, e, set, name);
+    let prev = previous_edit(o, base, &sets, &attached, e, set, name);
     let prev_active = prev.filter(|q| q.op == Op::Set);
     let ty = m.quantity_type.map(|t| t as u8)
         .or_else(|| current.as_ref().map(|q| q.ty))

@@ -767,3 +767,41 @@ fn a_quantity_made_after_a_detachment_does_not_take_the_old_unit_15104() {
     assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
     assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,$,9.,$);"), "{out}");
 }
+
+#[test]
+fn a_quantity_made_after_its_type_set_was_lost_does_not_take_the_edited_kind_or_unit_15104() {
+    let update = |set: &str| {
+        format!(r#"{{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"{set}","propName":"Length","newValue":7}}"#)
+    };
+    let (q1, q2) = (update("Q1"), update("Q2"));
+    let lost: [&[&str]; 4] = [
+        &[EDIT_LENGTH, DETACH, &q1],
+        &[EDIT_LENGTH, DETACH, CREATE_WIDTH, &q1],
+        &[EDIT_LENGTH, RENAME, &q1],
+        &[EDIT_LENGTH, RENAME, DETACH, &q2],
+    ];
+    for edits in lost {
+        let (out, _) = export_owned(edits);
+        assert!(out.contains("=IFCQUANTITYCOUNT('Length',$,$,7"), "{edits:?}\n{out}");
+        assert!(!out.contains("=IFCQUANTITYLENGTH('Length',$,$,7"), "{edits:?}\n{out}");
+    }
+
+    // The type object has the set again, or still has it under the new name.
+    let attach = r##"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":10,"attributeName":"@5","newValue":["#20"]}"##;
+    let kept: [&[&str]; 2] = [&[EDIT_LENGTH, DETACH, attach, &q1], &[EDIT_LENGTH, RENAME, &q2]];
+    for edits in kept {
+        let (out, _) = export_owned(edits);
+        assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,$,7.,$);"), "{edits:?}\n{out}");
+    }
+
+    // A unit named by an edit of the lost set stays with that set too.
+    let source = type_in_metre_project(&format!(
+        "{MILLIMETRES}#21=IFCQUANTITYLENGTH('Length',$,$,4.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n"
+    ))
+    .replace("'Basic Wall',$,$,$,", "'Basic Wall',$,$,(#20),");
+    let in_mm = EDIT_LENGTH.replace(r#""newValue":9"#, r#""newValue":4000,"unit":"mm""#);
+    let (out, _) =
+        export(&source, &format!(r#"{{"mutations":[{in_mm},{DETACH},{EDIT_LENGTH}]}}"#), &StepOptions::default());
+    assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,$,9.,$);"), "{out}");
+}

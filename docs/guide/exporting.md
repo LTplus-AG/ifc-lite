@@ -860,8 +860,13 @@ Besides these, lines about single edits and records have an entry: values writte
 or left out (`propertyRounded`, `attributeNotWhole`), schedule records IFC4 has no place
 for (`scheduleNotConverted`, `scheduleAsTask`), edits a delta cannot carry
 (`deltaAttributes`), and relationships that lost an element or a name (`typeAssignmentLost`,
-`relationEditDropped`). An anonymized export has `stats.warningDetails` too; its codes start
-with `anonymize`. A value whose name ends in `En` holds English words for the English line,
+`relationEditDropped`).
+
+In `exportAnonymizedSubset`, codes for warnings specific to anonymization start with
+`anonymize`. The function also appends any entries from `exportResult.stats.warningDetails`
+to `stats.warningDetails`. Those entries keep their regular export warning codes.
+
+A value whose name ends in `En` holds English words for the English line,
 and another value gives the same without words. The lines about quantities left out have no
 entry, nor have the lines about schedule records in a merged export.
 

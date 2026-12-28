@@ -31,6 +31,7 @@ import type { SwissContextLoader } from './SwissLayersPanel';
 
 const SwissLayersPanel = lazyChunk(() => import('./SwissLayersPanel').then((m) => ({ default: m.SwissLayersPanel })));
 const WorldwideContextSection = lazyChunk(() => import('./WorldwideContextSection').then((m) => ({ default: m.WorldwideContextSection })));
+const TerrainRoadsNote = lazyChunk(() => import('./TerrainRoadsNote').then((m) => ({ default: m.TerrainRoadsNote })));
 
 const importContextLoader: SwissContextLoader = () => import('@/lib/site-context/site-context-fetch');
 
@@ -107,7 +108,10 @@ export function SiteContextSection({ modelId, editable = false, onConfirmVertica
       {anchor.ok ? (
         <Suspense fallback={null}><SwissLayersPanel modelId={modelId} anchor={anchor} addModel={addModel} removeModel={removeModel} loadContext={loadContext} /></Suspense>
       ) : anchor.reason === 'outside-switzerland' ? (
-        <Suspense fallback={null}><WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} onConfirmVerticalDatum={onConfirmVerticalDatum} /></Suspense>
+        <Suspense fallback={null}>
+          <WorldwideContextSection modelId={modelId} addModel={addModel} removeModel={removeModel} onConfirmVerticalDatum={onConfirmVerticalDatum} />
+          <TerrainRoadsNote modelId={modelId} />
+        </Suspense>
       ) : anchor.reason === 'loading' || anchor.reason === 'streaming' ? (
         <p className="text-xs text-muted-foreground" data-testid="site-context-waiting" data-reason={anchor.reason}>
           {t(anchor.reason === 'loading' ? 'siteContext.worldwide.planning' : 'unboundedStreaming.readOnlyReason')}

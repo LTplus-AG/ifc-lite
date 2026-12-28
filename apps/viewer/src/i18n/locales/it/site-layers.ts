@@ -92,4 +92,11 @@ export const siteLayersIt = {
   'terrainImagery.background.noCrs': 'L’ortofoto non ha un sistema di coordinate EPSG; fornisci il suo file .prj o .aux.xml.',
   'terrainImagery.background.modelsChanged': 'I modelli sono cambiati durante il caricamento dell’ortofoto. Riapri l’immagine.',
   'terrainImagery.background.noCanvas': 'Questo browser non può preparare l’ortofoto.',
+  "siteContext.roads.title": "Strade sul terreno",
+  "siteContext.roads.limit": "Il limite di disegno è raggiunto: sono disegnate solo le strade entro {radius} m dal sito.",
+  "siteContext.roads.gaps": "Circa {length} m di linee stradali non sono disegnati, perché lì il terreno ha una lacuna o termina prima.",
+  "siteContext.roads.offGround": "Ponti e tratti in galleria, solo nella planimetria 2D: {count}",
+  "siteContext.roads.unstated": "Non disegnate, perché la fonte non indica se la strada è al suolo: {count}",
+  "siteContext.roads.none": "Nessuna strada è disegnata sul terreno.",
+  "siteContext.roads.failed": "Impossibile disporre le strade sul terreno.",
 } as const;

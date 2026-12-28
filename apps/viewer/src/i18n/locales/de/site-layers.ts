@@ -92,4 +92,11 @@ export const siteLayersDe = {
   'terrainImagery.background.noCrs': 'Das Orthofoto hat kein EPSG-Koordinatensystem; die zugehörige .prj- oder .aux.xml-Datei mitgeben.',
   'terrainImagery.background.modelsChanged': 'Die Modelle haben sich geändert, während das Orthofoto geladen wurde. Das Bild erneut öffnen.',
   'terrainImagery.background.noCanvas': 'Dieser Browser kann das Orthofoto nicht aufbereiten.',
+  "siteContext.roads.title": "Straßen auf dem Gelände",
+  "siteContext.roads.limit": "Die Zeichengrenze ist erreicht: Es sind nur die Straßen im Umkreis von {radius} m um den Standort gezeichnet.",
+  "siteContext.roads.gaps": "Rund {length} m Straßenlinien sind nicht gezeichnet, weil das Gelände dort eine Lücke hat oder vorher endet.",
+  "siteContext.roads.offGround": "Brücken und Tunnelabschnitte, nur im 2D-Lageplan: {count}",
+  "siteContext.roads.unstated": "Nicht gezeichnet, weil die Quelle nicht angibt, ob die Straße auf dem Boden liegt: {count}",
+  "siteContext.roads.none": "Auf dem Gelände sind keine Straßen gezeichnet.",
+  "siteContext.roads.failed": "Die Straßen konnten nicht auf das Gelände gelegt werden.",
 } as const;

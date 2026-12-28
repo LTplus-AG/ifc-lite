@@ -92,4 +92,11 @@ export const siteLayersFr = {
   'terrainImagery.background.noCrs': 'L’orthophoto n’a pas de système de coordonnées EPSG ; fournissez son fichier .prj ou .aux.xml.',
   'terrainImagery.background.modelsChanged': 'Les modèles ont changé pendant le chargement de l’orthophoto. Rouvrez l’image.',
   'terrainImagery.background.noCanvas': 'Ce navigateur ne peut pas préparer l’orthophoto.',
+  "siteContext.roads.title": "Routes sur le terrain",
+  "siteContext.roads.limit": "La limite de dessin est atteinte : seules les routes à moins de {radius} m du site sont dessinées.",
+  "siteContext.roads.gaps": "Environ {length} m de lignes de route ne sont pas dessinés, car le terrain y présente une lacune ou s’arrête avant.",
+  "siteContext.roads.offGround": "Ponts et tronçons en tunnel, uniquement dans le plan 2D : {count}",
+  "siteContext.roads.unstated": "Non dessinées, car la source n’indique pas si la route est au sol : {count}",
+  "siteContext.roads.none": "Aucune route n’est dessinée sur le terrain.",
+  "siteContext.roads.failed": "Les routes n’ont pas pu être posées sur le terrain.",
 } as const;

@@ -125,6 +125,17 @@ datum grid of their coordinate system. When it does not download they are left o
 why, because they would lie beside their true position. The plan carries no measured heights
 and casts no shadows.
 
+With terrain loaded, the plan's roads are also drawn on it in 3D: dark grey on
+a plain ground, light with a dark edge on aerial images. Borders between neighbouring road areas,
+such as a lane and its footway, are left out, so that only the outline of the road remains. The
+lines follow the surface and stop where it has a gap or ends. Bridges and tunnel sections stay in the 2D plan, since their
+height is not the terrain's. Helsinki's own data does not say which roads lie on the ground, so
+the roads on its terrain come from OpenFreeMap. The Site panel can hide the roads. It also says
+what is missing from them: bridges and tunnels, gaps in the terrain, and, in a very dense area,
+how far from the site the drawing reaches, as the nearest roads are drawn first. The lines are
+for orientation only: they are not part of a model, an export or a measurement. Switzerland has
+no site plan, so its terrain shows no roads.
+
 ### Surface runoff
 
 Below Site context, the same tab shows a **Surface runoff** section for an

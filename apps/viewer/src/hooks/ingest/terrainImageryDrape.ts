@@ -31,7 +31,9 @@ import { projectionRefusalText, type ProjectionRefusal } from '@/lib/terrain-ima
 import { borderedGpuUvs, decodeDrapeTexture, type DrapeTexture } from '@/lib/terrain-imagery/raster-texture.js';
 import type { GeoRasterBundle } from '@/lib/terrain-imagery/raster-bundle.js';
 import { readGeoRasterBundle, type GeoRasterMime } from '@/lib/terrain-imagery/read-raster.js';
+import { clearSavedSiteContextImagery } from '@/lib/site-context/apply-lookdev-style.js';
 import { fitUvs, rememberUndraped, undrapedMesh } from '@/lib/site-context/terrain-undraped.js';
+import { hasOwnImage } from '@/lib/terrain-imagery/official-imagery.js';
 import { computeFullSourceHash } from '@/utils/sourceContentHash.js';
 import { getGlobalRenderer } from '../useBCF.js';
 import { isLandXmlSchema } from './landXmlSemantics.js';
@@ -52,12 +54,16 @@ export interface DrapeRaster {
   image?: { bytes: Uint8Array; mime: GeoRasterMime };
   /** Produce the bordered GPU texture (§15.4). */
   texture: (border: readonly [number, number, number]) => Promise<DrapeTexture>;
+  /** Optional last-moment gate right before writing to the GPU and store. */
+  canApply?: (model: FederatedModel) => boolean;
 }
 
 export interface DrapeOutcome {
   modelId: string;
   modelName: string;
   result: { ok: true; value: TerrainImageryDrape } | Refusal;
+  /** The terrain was removed, reloaded or restyled before the image was ready, so nothing was drawn. */
+  outdated?: true;
 }
 
 /** `message` is the whole sentence for the user. It is made in one step with its reason, so both are in one language (#14786). */
@@ -76,7 +82,10 @@ function flatColour(model: FederatedModel, plan: TerrainDrapePlan): [number, num
   return [r, g, b];
 }
 
-async function toTerrainCrs(imageCrs: string, terrainCrs: string, refused: Refuse): Promise<{ ok: true; value: PlanTransform | undefined } | Refusal> {
+/** `refused` makes the refusal of the caller, in one step with the reason. */
+export async function toTerrainCrs<Refused extends { ok: false }>(
+  imageCrs: string, terrainCrs: string, refused: (reason: string) => Refused,
+): Promise<{ ok: true; value: PlanTransform | undefined } | Refused> {
   if (imageCrs.toUpperCase() === terrainCrs.toUpperCase()) return { ok: true, value: undefined };
   const [from, to] = await Promise.all([resolveProjectionOperation(imageCrs), resolveProjectionOperation(terrainCrs)]);
   const refuse = (id: string, reason: ProjectionRefusal) =>
@@ -190,6 +199,10 @@ function applyDrape(model: FederatedModel, plan: TerrainDrapePlan, texture: Drap
   const state = useViewerStore.getState();
   if (state.geometryResult === geometry) state.setGeometryResult(model.id, next);
   state.updateModel(model.id, { geometryResult: next, terrainImagery: drape });
+  if (hasOwnImage(drape)) {
+    if (state.siteContextModels.get(model.id)?.imagery) state.updateSiteContextModel(model.id, { imagery: undefined });
+    clearSavedSiteContextImagery(model.id);
+  }
   renderer.requestRender();
 }
 
@@ -223,6 +236,14 @@ export async function drapeRasterOnTerrains(raster: DrapeRaster, modelIds?: read
       ),
       ...(raster.image && sha256 ? { image: { ...raster.image, sha256 } } : {}),
     };
+    // The CRS and the texture took time: a terrain that left meanwhile must not come back into the scene.
+    const current = useViewerStore.getState().models.get(model.id);
+    const geometry = current?.geometryResult;
+    if (!geometry || geometry !== model.geometryResult || (raster.canApply && !raster.canApply(current))) {
+      const message = translate('terrainImagery.report.notDraped', { model: model.name, reason: translate('terrainImagery.failure.terrainChanged') });
+      outcomes.push({ modelId: model.id, modelName: model.name, outdated: true, result: { ok: false, message } });
+      continue;
+    }
     applyDrape(model, result.value.plan, texture, drape);
     outcomes.push({ modelId: model.id, modelName: model.name, result: { ok: true, value: drape } });
   }

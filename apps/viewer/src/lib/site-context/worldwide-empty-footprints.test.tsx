@@ -21,7 +21,7 @@ import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { loadSiteContextModel } from '@/hooks/ingest/siteContextLoad';
 import type { EmptyFootprintPreviewDetail, SiteContextArrival } from '@/hooks/modelLoadOptions';
 import { useViewerStore, type FederatedModel } from '@/store';
-import { APPROXIMATE_HEIGHTS } from './site-context-model';
+import { APPROXIMATE_HEIGHTS, siteContextSpatialReference } from './site-context-model';
 import { FOOTPRINT_GROUND_UNAVAILABLE, FOOTPRINT_PREVIEW_UNPLACED } from './site-context-snapshot';
 import { clearWorldwideContextPlanCache, type WorldwideContextPlanResult } from './worldwide-context-plan';
 import { FOOTPRINT_SOURCE_HEIGHTS_EMPTY } from './site-context-snapshot';
@@ -487,4 +487,63 @@ test('the recovery buttons also appear when the footprints stood in for a detail
   click(button);
   await waitFor(() => requests.length === 1, 'the buildings are requested');
   assert.equal(requests[0].massing, 'estimated', 'the footprints are loaded, not the detailed source that failed');
+});
+
+test('terrain that loads while Natural is selected asks for its aerial images; other styles ask for none', async () => {
+  const { captureSiteContextAnchorInputs } = await import('./site-context-anchor');
+  const terrainDataset = WORLDWIDE_CONTEXT_CATALOG.datasets.find(d => d.adapterId.includes('elevation'))!;
+  const bounds: [number, number, number, number] = [2.36, 48.85, 2.37, 48.86];
+  const { fetch: originalFetch, OffscreenCanvas: originalCanvas } = globalThis;
+  globalThis.OffscreenCanvas = class { getContext() { return {}; } } as unknown as typeof OffscreenCanvas;
+  try {
+    for (const style of ['satellite-natural', 'architectural-clay'] as const) {
+      // With heights of its own the model stays the reference once the terrain, which has some too, is there.
+      const anchor = parisNoVDatumModel('paris-anchor', 'EPSG:5720');
+      useViewerStore.setState({ ...initialState, models: new Map([[anchor.id, anchor]]), siteContextVisualStyle: style }, true);
+      const requested: string[] = [];
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        requested.push(new URL(input instanceof Request ? input.url : String(input)).host);
+        return new Response('gone', { status: 503 });
+      }) as typeof globalThis.fetch;
+      const plan: WorldwideContextPlanResult = {
+        lon: 2.3622, lat: 48.8564, crs: 'EPSG:2154', projectedCenter: [653210, 6862010], bounds, verticalCrs: null,
+        area: { cell: bounds, radius: 100, projected: {} },
+        placementKey: captureSiteContextAnchorInputs(anchor.id).placement,
+        layers: [{ kind: 'terrain', dataset: terrainDataset, bounds }],
+        unavailable: [], streetscape: { queries: [], unplaced: [] }, streetscapeFallback: { bounds },
+      };
+      await loadWorldwideContext(anchor.id, plan, 100, plan.layers, 'source-heights', async (_file, options) => {
+        const box = { min: { x: 0, y: 0, z: -80 }, max: { x: 80, y: 10, z: 0 } };
+        const origin: [number, number, number] = [653210, 6862010, 0];
+        const terrain: FederatedModel = {
+          ...fixtureModel('terrain'),
+          spatialReference: siteContextSpatialReference({ crs: 'EPSG:2154', verticalCrs: 'EPSG:3855', origin }, 'terrain', true),
+          geometryResult: {
+            meshes: [{
+              expressId: 1, color: [0.5, 0.5, 0.5, 1], positions: new Float32Array([0, 0, 0, 40, 0, -40, 80, 0, -80]),
+              normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]),
+            }],
+            totalVertices: 3, totalTriangles: 1, coordinateInfo: { ...COORD_INFO, shiftedBounds: box, originalBounds: box },
+          },
+        };
+        const state = useViewerStore.getState();
+        useViewerStore.setState({ models: new Map([...state.models, [terrain.id, terrain]]) });
+        state.registerSiteContextModel(terrain.id, { kind: 'terrain', attribution: [], issues: [], complete: true, origin });
+        state.setSiteContextCategory(options.siteContextArrival!.run, 'terrain', { status: 'done', modelId: terrain.id, anchorModelId: anchor.id });
+        return terrain.id;
+      }, () => {}, false);
+      assert.equal(useViewerStore.getState().siteContextCategories.terrain?.modelId, 'terrain');
+      if (style === 'satellite-natural') {
+        for (let wait = 0; wait < 100 && !requested.length; wait += 1) await new Promise(done => setTimeout(done, 20));
+        assert.deepEqual([...new Set(requested)], ['data.geopf.fr'], 'Paris is covered by the French service');
+      }
+      else {
+        await settle();
+        assert.deepEqual(requested, []);
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.OffscreenCanvas = originalCanvas;
+  }
 });

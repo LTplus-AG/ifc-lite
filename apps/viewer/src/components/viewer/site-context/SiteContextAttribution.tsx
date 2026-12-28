@@ -16,6 +16,7 @@
 
 import { Fragment, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
+import { officialImageryByCredit } from '@/lib/terrain-imagery/official-imagery';
 import { useViewerStore } from '@/store';
 import { visibleSiteContextModels } from '@/store/slices/siteContextSlice';
 import type { SiteTerrainRoads } from '@/store/slices/siteRoadsSlice';
@@ -78,6 +79,38 @@ function keepMessagesAbove(credits: HTMLParagraphElement): () => void {
   };
 }
 
+/** An official image service's own credit line, linked as it asks, and its licence. Any other text as it is. */
+function OfficialImageryCredit({ text }: { text: string }) {
+  const source = officialImageryByCredit(text);
+  if (!source) return text;
+  const { licence, termsUrl } = source.attribution;
+  const licenceAt = text.indexOf(licence);
+  if (licenceAt !== -1) {
+    const before = text.slice(0, licenceAt);
+    const beforeText = before.trimEnd();
+    const beforeSpace = before.slice(beforeText.length);
+    const after = text.slice(licenceAt + licence.length);
+    const afterText = after.trimStart();
+    const afterSpace = after.slice(0, after.length - afterText.length);
+    return (
+      <>
+        {beforeText && <a className="pointer-events-auto underline" href={source.creditUrl} target="_blank" rel="noreferrer">{beforeText}</a>}
+        {beforeSpace}
+        <a className="pointer-events-auto underline" href={termsUrl} target="_blank" rel="noreferrer">{licence}</a>
+        {afterSpace}
+        {afterText && <a className="pointer-events-auto underline" href={source.creditUrl} target="_blank" rel="noreferrer">{afterText}</a>}
+      </>
+    );
+  }
+  return (
+    <>
+      <a className="pointer-events-auto underline" href={source.creditUrl} target="_blank" rel="noreferrer">{text}</a>
+      {' · '}
+      <a className="pointer-events-auto underline" href={termsUrl} target="_blank" rel="noreferrer">{licence}</a>
+    </>
+  );
+}
+
 /** A credit line linked to its owner, and its licence. Any other text as it is. */
 function Credit({ text }: { text: string }) {
   const owner = CC_BY_OWNERS.find(([start]) => text.startsWith(start));
@@ -88,7 +121,7 @@ function Credit({ text }: { text: string }) {
       <a className="pointer-events-auto underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">{CC_BY_4}</a>
     </>
   );
-  return text;
+  return <OfficialImageryCredit text={text} />;
 }
 
 export function SiteContextAttribution() {

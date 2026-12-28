@@ -353,7 +353,7 @@ export const pack40De = {
   "siteContext.worldwide.coverageUnconfirmed": "Abdeckung wird beim Laden geprüft",
   "siteContext.worldwide.noCompatibleSource": "Für dieses Gebiet und diesen Radius gibt es keine kompatible Quelle.",
   "siteContext.worldwide.showLayer": "{layer} in 3D sichtbar",
-  "siteContext.worldwide.privacy": "Beim Laden wird ein Rechteck um den Standort an die unter „Daten“ aufgeführten Anbieter übermittelt. Es liegt auf einem Raster von mindestens 100 m und verrät deshalb nicht die genaue Position. Weltweite Geländedaten stammen von Mapterhorn oder Microsoft Planetary Computer, weltweite Gebäudedaten von Overture Maps.",
+  "siteContext.worldwide.privacy": "Beim Laden wird ein Rechteck um den Standort an die unter „Daten“ aufgeführten Anbieter übermittelt. Es liegt auf einem Raster von mindestens 100 m und verrät deshalb nicht die genaue Position. Weltweite Geländedaten stammen von Mapterhorn oder Microsoft Planetary Computer, weltweite Gebäudedaten von Overture Maps. Der Stil „Natürlich“ ruft außerdem Luftbilder des Gebiets beim amtlichen Dienst der Niederlande (PDOK), Österreichs (basemap.at), Frankreichs (IGN), Spaniens (IGN), Berlins oder der USA (USGS) ab, wenn der Standort dort liegt.",
   "siteContext.worldwide.planning": "Datenquellen werden gesucht…",
   "siteContext.worldwide.locationFailed": "Die Position des Projekts konnte nicht ermittelt werden. Verbindung und Koordinatensystem prüfen und erneut versuchen.",
   "siteContext.worldwide.retry": "Erneut versuchen",

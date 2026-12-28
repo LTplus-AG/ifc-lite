@@ -364,7 +364,7 @@ export const pack45It = {
   "siteContext.worldwide.coverageUnconfirmed": "Copertura verificata al caricamento",
   "siteContext.worldwide.noCompatibleSource": "Nessuna fonte compatibile copre quest’area con il raggio selezionato.",
   "siteContext.worldwide.showLayer": "{layer}: visibile in 3D",
-  "siteContext.worldwide.privacy": "Il caricamento invia un rettangolo intorno al sito ai fornitori elencati in «Dati». Il rettangolo è posizionato su una griglia di almeno 100 m e quindi non rivela la posizione esatta. Il terreno mondiale proviene da Mapterhorn o Microsoft Planetary Computer, gli edifici di tutto il mondo da Overture Maps.",
+  "siteContext.worldwide.privacy": "Il caricamento invia un rettangolo intorno al sito ai fornitori elencati in «Dati». Il rettangolo è posizionato su una griglia di almeno 100 m e quindi non rivela la posizione esatta. Il terreno mondiale proviene da Mapterhorn o Microsoft Planetary Computer, gli edifici di tutto il mondo da Overture Maps. Lo stile «Naturale» richiede inoltre immagini aeree dell’area al servizio ufficiale dei Paesi Bassi (PDOK), dell’Austria (basemap.at), della Francia (IGN), della Spagna (IGN), di Berlino o degli Stati Uniti (USGS), se il sito si trova lì.",
   "siteContext.worldwide.planning": "Ricerca delle fonti di dati…",
   "siteContext.worldwide.locationFailed": "Impossibile determinare la posizione del progetto. Controlla la connessione e il sistema di coordinate, poi riprova.",
   "siteContext.worldwide.retry": "Riprova",

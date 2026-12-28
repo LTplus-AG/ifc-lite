@@ -164,7 +164,18 @@ The customisation system itself does not make network calls. The default local-f
    - England: Environment Agency terrain on Source Cooperative (`data.source.coop`)
    - Austria: terrain of the Bundesamt für Eich- und Vermessungswesen, and its height grid, one file for the whole country (`data.bev.gv.at`)
 
-   These requests go out only when you choose **Load site context** or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box depends only on the radius and on the grid cell the site lies in. The cell is at least 100 m wide and the same for every source and radius, so the requests do not carry the building's exact position, not even together. No model file, property value or GlobalId is sent. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
+   The requests for terrain, buildings and site plan go out only when you choose **Load site context** or open a context source file. A panel request names a box around the site, or the map tiles and file ranges that cover it. The box depends only on the radius and on the grid cell the site lies in. The cell is at least 100 m wide and the same for every source and radius, so the requests do not carry the building's exact position, not even together. No model file, property value or GlobalId is sent. The `privacy.third-party` feature turns this off as well. A deployment can replace the two worldwide sources with its own service (`VITE_ELEVATION_SERVICE_URL`, `VITE_FOOTPRINT_SERVICE_URL`).
+
+   **Aerial images.** Worldwide terrain shows official aerial images in the **Natural** style. They are requested when you pick that style, when you click **Show official aerial images** on the terrain's card, and when terrain loads while the style is selected. The image comes from the service whose area holds the terrain, and nowhere else is anything requested:
+
+   - Netherlands: PDOK (`service.pdok.nl`)
+   - Austria: basemap.at (`mapsneu.wien.gv.at`)
+   - Metropolitan France: IGN Géoplateforme (`data.geopf.fr`)
+   - Spain: Instituto Geográfico Nacional (`www.ign.es`)
+   - Berlin: the state's geodata service (`gdi.berlin.de`)
+   - United States without Alaska: USGS The National Map (`basemap.nationalmap.gov`)
+
+   These requests name the map tiles that cover the loaded terrain. Terrain loaded from the panel covers the box described above, so its images do not carry the building's exact position either. Terrain opened from a file can have any extent, and its images are requested for exactly that extent: a file cut closely around a building shows the service where the building is. The `privacy.third-party` feature turns the images off as well.
 
    **Site plan** in the same panel, on by default, asks these services for streets, water, bridges, trees, vegetation and, in the Netherlands and Helsinki, building outlines. The panel names them under **Data** below the checkbox before you load:
 

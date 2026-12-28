@@ -96,4 +96,10 @@ test('#14786 a language switch during the decode never mixes two languages in on
   setLocale('en');
   const [unknown] = await drape(() => {}, 'site grid 7');
   assert.match(unknown.result.ok ? '' : unknown.result.message, /^Imagery not draped on Hang: .*site grid 7/);
+
+  // A terrain that changed during the decode is left alone, with a whole sentence too.
+  const changed = (await drape(() => useViewerStore.getState().updateModel('Hang', { geometryResult: { ...geometryResult } })))
+    .find(({ modelId }) => modelId === 'Hang')!;
+  assert.equal(changed.outdated, true);
+  assert.equal(changed.result.ok ? '' : changed.result.message, 'Imagery not draped on Hang: The terrain changed while its imagery was loading.');
 });

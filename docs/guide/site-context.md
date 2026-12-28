@@ -655,6 +655,29 @@ companion flag noted below):
   directory using either the pinned catalog or an explicit `--elevation-service`
   relay, refusing credentials, redirects and pre-existing output directories.
 
+## Official aerial images on worldwide terrain
+
+Under the Natural style, terrain from the Worldwide panel shows aerial images from
+the public service that covers the whole of it. The browser reads them directly
+from that service. The provider's credit, linked to the provider and to the
+licence, stays in the viewport while the images show.
+
+| Area | Provider and host | Sharpest level | Licence | Credit shown |
+| --- | --- | --- | --- | --- |
+| Netherlands | PDOK, `service.pdok.nl` | 21 (8 cm) | [CC BY 4.0](https://www.nationaalgeoregister.nl/geonetwork/srv/api/records/bc9b2d88-9d6b-46c9-ad0e-23f0b7da657c) | Beeldmateriaal.nl |
+| Austria | basemap.at, `mapsneu.wien.gv.at` | 20 (30 cm) | [CC BY 4.0](https://basemap.at/en/) | Data source: basemap.at |
+| Metropolitan France | IGN, `data.geopf.fr` | 19 (20 cm) | [Licence Ouverte](https://www.data.gouv.fr/pages/legal/licences/etalab-2-0) | Institut national de l'information géographique et forestière (IGN) |
+| Spain | IGN Spain (PNOA), `www.ign.es` | 20 | [CC BY 4.0](https://www.ign.es/wmts/pnoa-ma?request=GetCapabilities&service=WMTS) | CC BY 4.0 scne.es |
+| Berlin | Geoportal Berlin, `gdi.berlin.de` | 19 (20 cm) | [dl-de/zero-2-0](https://gdi.berlin.de/services/wms/truedop_2026?request=GetCapabilities&service=WMS) | Geoportal Berlin, Digitale farbige TrueOrthophotos 2026 (DOP20RGBI) |
+| USA without Alaska | USGS, `basemap.nationalmap.gov` | 16 (about 2 m) | [Public domain](https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map) | Map services and data available from U.S. Geological Survey, National Geospatial Program. |
+
+The level is lowered until the images fit one texture, lie flat on the terrain
+within half a pixel, and exist for the whole terrain. A blank answer is never
+shown as an image. Everywhere else nothing is requested: the terrain stays plain
+and a message says that no openly licensed images are available there. Sites with
+Swiss context data keep SWISSIMAGE. Turning off `privacy.third-party` stops all
+of these requests. You can still drape your own image file or tile address.
+
 ## Browser-direct worldwide relief and optional scoped service
 
 Without any operator service configured (`VITE_ELEVATION_SERVICE_URL` unset), the

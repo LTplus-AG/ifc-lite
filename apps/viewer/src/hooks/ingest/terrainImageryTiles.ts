@@ -19,9 +19,10 @@ import type { GeoRasterPlacement, Parsed } from '@/lib/terrain-imagery/georaster
 import { borderedTexture } from '@/lib/terrain-imagery/raster-texture.js';
 import {
   MAX_MOSAIC_TILES_PER_SIDE, validateTileSource, wmsRequest, xyzPlacement, xyzTileRange, xyzTileUrl,
-  type PlanBounds, type TileSourceSpec,
+  type PlanBounds, type TileRange, type TileSourceSpec,
 } from '@/lib/terrain-imagery/tile-source.js';
-import { drapeRasterOnTerrains, type DrapeOutcome } from './terrainImageryDrape.js';
+import { drapeProjection } from '@/lib/terrain-imagery/drape-projection.js';
+import { drapeRasterOnTerrains, toTerrainCrs, type DrapeOutcome } from './terrainImageryDrape.js';
 import { siteContextTerrainCrs, terrainCrsOf } from './terrainImageryPlan.js';
 
 /** The plan extent of a terrain's rendered surfaces, native units, easting/northing. */
@@ -70,8 +71,8 @@ export function terrainPlanBounds(
  * reports a CRS it does not serve as an XML `ServiceException` with HTTP 200,
  * which was being blamed on cross-origin rules.
  */
-class TileServerAnswer extends Error {
-  constructor(message: string, readonly code?: string) {
+export class TileServerAnswer extends Error {
+  constructor(message: string, readonly code?: string, readonly status?: number) {
     super(message);
     this.name = 'TileServerAnswer';
   }
@@ -91,10 +92,13 @@ function ogcException(body: string): { code?: string; text: string } | null {
   return { ...(code ? { code } : {}), text: text.slice(0, 300) };
 }
 
-async function fetchBitmap(url: string): Promise<ImageBitmap> {
-  const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+/** A stalled request must not keep a terrain waiting for good. */
+const IMAGE_TIMEOUT_MS = 60_000;
+
+export async function fetchBitmap(url: string): Promise<ImageBitmap> {
+  const response = await fetch(url, { mode: 'cors', credentials: 'omit', signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS) });
   const host = new URL(url).host;
-  if (!response.ok) throw new TileServerAnswer(`${host} answered HTTP ${response.status}`);
+  if (!response.ok) throw new TileServerAnswer(`${host} answered HTTP ${response.status}`, undefined, response.status);
   const type = response.headers.get('content-type') ?? '';
   if (!/^image\//i.test(type.trim())) {
     const exception = ogcException(await response.text());
@@ -105,36 +109,71 @@ async function fetchBitmap(url: string): Promise<ImageBitmap> {
   return createImageBitmap(await response.blob());
 }
 
+/** How many tiles are asked for at the same time. */
+const PARALLEL_TILES = 8;
+
+/** Longitude/latitude box of a plan extent. Across the date line it ends beyond 180°. */
+export async function lonLatBounds(terrainCrs: string, [minX, minY, maxX, maxY]: PlanBounds): Promise<Parsed<PlanBounds>> {
+  const operation = await resolveProjectionOperation(terrainCrs);
+  if (operation.kind === 'refused') return { ok: false, reason: translate('terrainImagery.failure.crsUnresolved', { crs: terrainCrs, reason: projectionRefusalText(operation.reason) }) };
+  const toLonLat = proj4(operation.definition, 'EPSG:4326');
+  const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map((corner) => toLonLat.forward(corner) as number[]);
+  const lats = corners.map(([, lat]) => lat);
+  let lons = corners.map(([lon]) => lon);
+  if (Math.max(...lons) - Math.min(...lons) > 180) lons = lons.map((lon) => (lon < 0 ? lon + 360 : lon));
+  return { ok: true, value: [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)] };
+}
+
+/** Whether `range` lies flat enough on the terrain to be draped. Known before any tile is asked for. */
+export async function rangeIsPlanar(range: TileRange, terrainCrs: string): Promise<Parsed<unknown>> {
+  const placement = xyzPlacement(range);
+  const transform = await toTerrainCrs(placement.crs!, terrainCrs, (reason) => ({ ok: false as const, reason }));
+  return transform.ok ? drapeProjection(placement, terrainCrs, transform.value) : transform;
+}
+
+/**
+ * The tiles of `range` stitched onto one canvas, a few at a time, the corners first. Rejects with
+ * the first failure, after which no further tile is asked for; so does `check`, called before each.
+ */
+export async function stitchTiles(
+  context: OffscreenCanvasRenderingContext2D, range: TileRange, urlTemplate: string, check: () => void = () => {},
+): Promise<void> {
+  const tiles: Array<[number, number]> = [];
+  for (let x = range.xMin; x <= range.xMax; x += 1) for (let y = range.yMin; y <= range.yMax; y += 1) tiles.push([x, y]);
+  const isCorner = ([x, y]: [number, number]) => (x === range.xMin || x === range.xMax) && (y === range.yMin || y === range.yMax);
+  const load = async ([x, y]: [number, number]) => {
+    check();
+    const tile = await fetchBitmap(xyzTileUrl(urlTemplate, range.zoom, x, y));
+    context.drawImage(tile, (x - range.xMin) * 256, (y - range.yMin) * 256, 256, 256);
+    tile.close();
+  };
+  await Promise.all(tiles.filter(isCorner).map(load));
+  const rest = tiles.filter((tile) => !isCorner(tile));
+  let failed = false;
+  await Promise.all(Array.from({ length: PARALLEL_TILES }, async () => {
+    for (let tile = rest.shift(); tile && !failed; tile = rest.shift()) {
+      try { await load(tile); } catch (error) { failed = true; throw error; }
+    }
+  }));
+}
+
 /** The tile mosaic over `bounds` (terrain CRS), stitched onto one canvas. */
 async function xyzMosaic(spec: Extract<TileSourceSpec, { kind: 'xyz' }>, terrainCrs: string, bounds: PlanBounds) {
-  const operation = await resolveProjectionOperation(terrainCrs);
-  if (operation.kind === 'refused') return { ok: false as const, reason: translate('terrainImagery.failure.crsUnresolved', { crs: terrainCrs, reason: projectionRefusalText(operation.reason) }) };
-  const toLonLat = proj4(operation.definition, 'EPSG:4326');
-  const [minX, minY, maxX, maxY] = bounds;
-  const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map((corner) => toLonLat.forward(corner) as number[]);
-  const range = xyzTileRange([
-    Math.min(...corners.map(([lon]) => lon)), Math.min(...corners.map(([, lat]) => lat)),
-    Math.max(...corners.map(([lon]) => lon)), Math.max(...corners.map(([, lat]) => lat)),
-  ], spec.zoom);
+  const box = await lonLatBounds(terrainCrs, bounds);
+  if (!box.ok) return box;
+  const range = xyzTileRange(box.value, spec.zoom);
   const columns = range.xMax - range.xMin + 1;
   const rows = range.yMax - range.yMin + 1;
   if (columns > MAX_MOSAIC_TILES_PER_SIDE || rows > MAX_MOSAIC_TILES_PER_SIDE) {
     return { ok: false as const, reason: translate('terrainImagery.failure.tooManyTiles', { zoom: spec.zoom, columns, rows }) };
   }
+  const planar = await rangeIsPlanar(range, terrainCrs);
+  if (!planar.ok) return planar;
   const placement = xyzPlacement(range);
   const canvas = new OffscreenCanvas(placement.width, placement.height);
   const context = canvas.getContext('2d');
   if (!context) return { ok: false as const, reason: translate('terrainImagery.failure.noCanvas') };
-  const jobs: Array<Promise<void>> = [];
-  for (let x = range.xMin; x <= range.xMax; x += 1) {
-    for (let y = range.yMin; y <= range.yMax; y += 1) {
-      jobs.push(fetchBitmap(xyzTileUrl(spec.urlTemplate, spec.zoom, x, y)).then((tile) => {
-        context.drawImage(tile, (x - range.xMin) * 256, (y - range.yMin) * 256, 256, 256);
-        tile.close();
-      }));
-    }
-  }
-  await Promise.all(jobs);
+  await stitchTiles(context, range, spec.urlTemplate);
   return { ok: true as const, value: { bitmap: canvas.transferToImageBitmap(), placement } };
 }
 

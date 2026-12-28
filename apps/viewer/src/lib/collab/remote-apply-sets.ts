@@ -20,6 +20,7 @@ import { propertyValueTypeFor } from './property-type.js';
 import { liveRoomMembers } from './quantity-set-send.js';
 import { declaredAs, namedUnitsOf, scaleOfNamedUnit } from './quantity-declaration.js';
 import { roomMutationViewFor, roomStoreFor, type RoomModelTargetState } from './room-model-target.js';
+import { replacedPsetValues, replacedQsetValues } from './remote-set-delete.js';
 import type { CollabDocApi, RemoteApplyHandlers, RoomEntityResolver, ScalarValue } from './mutation-bridge.js';
 
 interface IterableMap {
@@ -250,11 +251,11 @@ export function dispatchSetEvent(
       if (change.action === 'delete') { handlers.onPsetDelete?.(modelId, entityId, psetName); continue; }
       // Delete + recreate in one transaction or catch-up sync reports 'update':
       // defer clearing absent members until the first valid incoming property.
+      const added = target.get(psetName) as { forEach?(fn: (v: unknown, k: string) => void): void } | undefined;
       let cleared = false;
       const clearOnce = change.action === 'update'
-        ? () => { if (!cleared) { cleared = true; handlers.onPsetDelete?.(modelId, entityId, psetName); } }
+        ? () => { if (!cleared) { cleared = true; handlers.onPsetDelete?.(modelId, entityId, psetName, replacedPsetValues(added)); } }
         : undefined;
-      const added = target.get(psetName) as { forEach?(fn: (v: unknown, k: string) => void): void } | undefined;
       added?.forEach?.((v, prop) => {
         const pv = v as { type?: string; value?: ScalarValue; unit?: string } | undefined;
         if (pv) dispatchRemoteProperty(handlers, modelId, entityId, psetName, prop, pv.value ?? null, pv.type ?? 'IfcLabel', clearOnce, pv.unit);
@@ -287,7 +288,10 @@ export function dispatchSetEvent(
           const declaration = api.declaredQuantity?.(doc, entityPath, qsetName, qty, v);
           if (validateRemoteQuantity(store, entityId, qsetName, qty, v, declaration).ok) {
             cleared = true;
-            handlers.onQsetDelete?.(modelId, entityId, qsetName);
+            handlers.onQsetDelete?.(modelId, entityId, qsetName, replacedQsetValues(added, (name, value) => {
+              const checked = validateRemoteQuantity(store, entityId, qsetName, name, value, api.declaredQuantity?.(doc, entityPath, qsetName, name, value));
+              return checked.ok ? { quantityType: checked.parsed?.type ?? guessQuantityType(name, qsetName), unit: checked.explicitUnit?.symbol } : null;
+            }));
           }
         }
         dispatchRemoteQuantity(api, doc, handlers, modelId, entityId, entityPath, qsetName, qty, v);

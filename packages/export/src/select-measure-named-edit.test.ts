@@ -339,6 +339,34 @@ describe.each(['alone', 'in a merge'] as const)('positional and initial measures
     }
   });
 
+  it('restores the prior measure when a refused list contains a cloned marker (#14996)', async () => {
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),$,#4);',
+    ], v => {
+      v.setPositionalAttribute(5, 3, { typed: { type: 'IfcLengthMeasure', value: 4 } });
+      v.setPositionalAttribute(5, 3, [{ typed: { type: 'IfcLengthMeasure', value: 2 } }]);
+    }, how);
+    expect(parseLineAttrs(text, 5, solid)[3]).toEqual(['IFCLENGTHMEASURE', 4]);
+    expect(warnings.filter(w => w.includes('entity #5: attribute StartParam not written'))).toHaveLength(1);
+  });
+
+  it('stops at a journal gap between distinct non-plain list members (#14996)', async () => {
+    class RealMarker extends Date {
+      get real() { return this.getTime(); }
+    }
+    const { text, warnings } = await exportDoc('IFC4X3', [
+      ...geometry,
+      '#5=IFCFIXEDREFERENCESWEPTAREASOLID(#2,$,#3,IFCPARAMETERVALUE(0.25),$,#4);',
+    ], v => {
+      v.setPositionalAttribute(5, 3, { typed: { type: 'IfcLengthMeasure', value: 4 } });
+      v.setPositionalAttribute(5, 3, [new RealMarker(2)]);
+      v.setPositionalAttribute(5, 3, [new RealMarker(9)], true);
+    }, how);
+    expect(parseLineAttrs(text, 5, solid)[3]).toEqual(['IFCPARAMETERVALUE', 0.25]);
+    expect(warnings.filter(w => w.includes('entity #5: attribute StartParam not written'))).toHaveLength(1);
+  });
+
   it('keeps the last writable scalar and an explicit clear across refused edits (#14996)', async () => {
     let added = 0;
     const { text, warnings } = await exportDoc('IFC4X3', [

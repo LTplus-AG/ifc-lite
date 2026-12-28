@@ -9,20 +9,39 @@ import { serializeSlotValue, type SlotForm } from './step-serialization.js';
 
 export interface SelectSource { view: MutablePropertyView | null; id: number }
 
-// Marker objects and arrays are copied independently for the journal and
-// the overlay. Compare the scalar forms without stringifying recursive lists.
+function isPlainRecord(value: object): boolean {
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+// The overlay and journal snapshot nested markers independently. Track pairs
+// so a shared child still gets checked against each distinct counterpart.
 function sameInput(a: IfcAttributeValue | undefined, b: IfcAttributeValue): boolean {
   if (Object.is(a, b)) return true;
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
+  const pending: [unknown, unknown][] = [[a, b]];
+  const seen = new WeakMap<object, WeakSet<object>>();
+  while (pending.length) {
+    const [left, right] = pending.pop()!;
+    if (Object.is(left, right)) continue;
+    if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+    if (Array.isArray(left)) {
+      if (!Array.isArray(right) || left.length !== right.length) return false;
+    } else if (Array.isArray(right) || !isPlainRecord(left) || !isPlainRecord(right)) {
+      // Non-plain children retain identity in snapshots and may hide state.
+      return false;
+    }
+    const matches = seen.get(left) ?? new WeakSet<object>();
+    if (matches.has(right)) continue;
+    matches.add(right);
+    seen.set(left, matches);
+    const keys = Object.keys(left);
+    if (keys.length !== Object.keys(right).length) return false;
+    for (const key of keys) {
+      if (!Object.hasOwn(right, key)) return false;
+      pending.push([Reflect.get(left, key), Reflect.get(right, key)]);
+    }
   }
-  if ('real' in a && 'real' in b) return Object.is(a.real, b.real);
-  if ('literal' in a && 'literal' in b) return a.literal === b.literal;
-  if (!('typed' in a && 'typed' in b) || a.typed.type !== b.typed.type) return false;
-  const left = a.typed.value, right = b.typed.value;
-  return Object.is(left, right) || (Array.isArray(left) && Array.isArray(right)
-    && left.length === right.length && left.every((item, i) => Object.is(item, right[i])));
+  return true;
 }
 
 /** A positional overlay stores only the last write. On refusal, follow its

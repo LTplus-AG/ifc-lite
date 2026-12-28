@@ -1058,7 +1058,7 @@ END-ISO-10303-21;`;
   });
 
   it('#14996 preserves original SpecularHighlight when a rejected bare number or ref edit targets slot 7', async () => {
-    for (const bad of [5, '#30'] as const) {
+    for (const bad of [9, '#30'] as const) {
       const { editor, store, save } = await glassFixture('IFC4');
       editor.setPositionalAttribute(46, 7, bad);
       const before = appearance((await open(save())).store, 40).shading.attributes[7];

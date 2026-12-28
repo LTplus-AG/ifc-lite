@@ -2,7 +2,7 @@ export EXTRA='cargo test -p ifc-lite-processing --test module_size_ratchet --tes
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 export RED=73b94e515dcbe6137a9c99dd5a0a054f80768219
 export REDCMDS='cargo test -p ifc-lite-export --test step_log_property_units_14996 --no-fail-fast;cargo test -p ifc-lite-export --test step_log_select_authored --no-fail-fast;cargo test -p ifc-lite-export --test step_log_select_refusals --no-fail-fast'
-export MERGE=4f4940c4340a3772573326cc68e5a1c58852a604
+export MERGE=8d399b4ee263c9c7bb76988a591fe4dde37a0215
 bash "$(dirname "$0")/../cloud-run.sh" n17-14996r2 b7fdae4d0af2adafa749e1cc0726009cb07a46c9 rust 'ifc-lite-export'
 
 C=$HOME/job/compact.txt; R=$HOME/job/clean.txt; A=$HOME/job/all.txt

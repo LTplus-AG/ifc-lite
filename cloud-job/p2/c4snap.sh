@@ -19,3 +19,11 @@ diff rust/geometry/tests/manifests/watertightness_census.tsv target/watertightne
   echo "== census diff $(wc -c < "$W/census.diff") bytes $(grep -c '^<' "$W/census.diff") golden rows $(grep -c '^>' "$W/census.diff") run rows"; head -n 1 rust/geometry/tests/manifests/watertightness_census.tsv | head -c 300; head -c 4500 "$W/census.diff"
   echo "== census log"; grep -aiE -A4 'worse|better|reclass|regress|new host|gone|open edge|panicked' "$W/census.log" | head -c 3000
 } > "$W/out.txt"
+# Exact files go back on a result branch: the run log cuts long output.
+O="$W/result"; mkdir -p "$O"
+cp "$W/snap.diff" "$W/census.diff" "$W/out.txt" "$O/"; cp target/watertightness_census.run.tsv "$O/census-run.tsv"; cp "$W/census.log" "$O/census.log"
+sed -i -e "s|$W/repo|.|g" -e "s|$HOME|~|g" "$O"/*
+if grep -rnE '/Users/|/home/louis|\.t3/|hotmail|api[_-]?key *[:=]|BEGIN .*PRIVATE|ghp_|sk-ant|@lt\.plus' "$O"; then echo "SCAN HIT, not pushed"; exit 1; fi
+export GIT_INDEX_FILE="$W/idx"; for f in "$O"/*; do git update-index --add --cacheinfo "100644,$(git hash-object -w "$f"),c4snap/$(basename "$f")"; done
+C=$(GIT_AUTHOR_NAME=cloud-check GIT_AUTHOR_EMAIL=cloud-check@invalid GIT_COMMITTER_NAME=cloud-check GIT_COMMITTER_EMAIL=cloud-check@invalid git commit-tree "$(git write-tree)" -m "chore: c4 capture output")
+git push -q origin "$C:refs/heads/cloud/c4snap-out-f2b75926" && echo "PUSHED $C" || echo "PUSH FAILED"

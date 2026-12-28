@@ -31,10 +31,10 @@ fn the_element_pays_for_the_second_cut() {
     };
 
     let clipper = ClippingProcessor::new();
-    {
+    let expected = {
         let _element = budget::enter_element();
         let outcome = clipper.subtract_operand(&wall, &cutter);
-        let GroupCut::Cut(rest) = &outcome else {
+        let GroupCut::Cut(rest) = outcome else {
             panic!("{outcome:?}")
         };
         assert!(!rest.is_empty(), "the second cut leaves the strip");
@@ -44,8 +44,27 @@ fn the_element_pays_for_the_second_cut() {
             "{both} checks charged, {first} for the first cut alone"
         );
         assert!(!budget::tripped());
-    }
+        rest
+    };
     assert!(clipper.take_failures().is_empty());
+
+    // #14988: a distant unused point in either buffer must not erase
+    // the 100 µm strip. The indexed triangles are exactly the same.
+    for on_wall in [true, false] {
+        let _element = budget::enter_element();
+        let mut host = wall.clone();
+        let mut tool = cutter.clone();
+        let mesh = if on_wall { &mut host } else { &mut tool };
+        mesh.positions.extend([1024., 0., 0.]);
+        mesh.normals.extend([0., 0., 1.]);
+        let outcome = clipper.subtract_operand(&host, &tool);
+        let GroupCut::Cut(rest) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(rest.positions, expected.positions, "on_wall={on_wall}");
+        assert_eq!(rest.indices, expected.indices, "on_wall={on_wall}");
+        assert!(clipper.take_failures().is_empty());
+    }
 
     // Enough for the first cut, and not for one check more.
     budget::set_element_cap(Some(first + 1));

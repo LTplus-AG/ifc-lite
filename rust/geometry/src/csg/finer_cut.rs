@@ -72,17 +72,36 @@ impl ClippingProcessor {
 /// short side is this much shorter than the long one, and open it.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn finer_rest(base: &Mesh, operand: &Mesh) -> Option<Mesh> {
-    let reach = [base, operand]
-        .into_iter()
-        .flat_map(|mesh| &mesh.positions)
-        .fold(0.0_f32, |reach, c| reach.max(c.abs()));
+    // Match mesh_to_tris: an unused point or a discarded triangle must
+    // not coarsen the grid. Index triples directly to avoid wasm32 overflow.
+    let mut reach = 0.0_f32;
+    for mesh in [base, operand] {
+        let points = mesh.positions.as_chunks::<3>().0;
+        'face: for face in mesh.indices.as_chunks::<3>().0 {
+            let mut candidate = reach;
+            for &index in face {
+                let Some(point) = points.get(index as usize) else {
+                    continue 'face;
+                };
+                for &c in point {
+                    if !c.is_finite() {
+                        continue 'face;
+                    }
+                    candidate = candidate.max(c.abs());
+                }
+            }
+            if candidate >= FINE_REACH {
+                return None;
+            }
+            reach = candidate;
+        }
+    }
+    if reach == 0.0 {
+        return None;
+    }
     let mut scale = 1.0_f32;
     while reach * scale < FINE_REACH && scale < MAX_SCALE {
         scale *= 2.0;
-    }
-    // The first cut was already this fine, or no scale makes it finer.
-    if scale == 1.0 || reach == 0.0 {
-        return None;
     }
 
     // Charged to the element like any other cut, whatever comes of it (#1109).

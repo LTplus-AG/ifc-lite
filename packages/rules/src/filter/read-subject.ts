@@ -52,7 +52,7 @@ import { readMeasureSubject } from './read-measure-subject.js';
 import { cachedGet, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 import { assignedGroupNames } from './filter-group-rule.js';
 import { liveFilterFields } from './filter-root-edits.js';
-import { attributesFor } from './filter-evaluate-mutations.js';
+import { attributesFor, mutatedAttributeValue } from './filter-evaluate-mutations.js';
 import { readModelFact } from './filter-model-fact.js';
 
 /** What `readSubject` needs about the element it reads. Validation passes no
@@ -193,6 +193,14 @@ export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, 
     case 'ifcType':
       return fromStrings([store.entities.getTypeName(expressId)]);
     case 'predefinedType': {
+      if (ctx.mutationView) {
+        const edited = mutatedAttributeValue(ctx.mutationView, expressId, 'PredefinedType');
+        if (edited !== undefined) {
+          const trimmed = edited.trim();
+          return fromStrings([trimmed.length > 0 && trimmed !== '$' && trimmed !== '*' ? trimmed : undefined]);
+        }
+        return fromStrings([pickPredefinedType(attributesFor(store, expressId, ctx.mutationView))]);
+      }
       if (!sc) return fromStrings([resolveEntityPredefinedType(store, expressId)]);
       if (!(store.source?.length > 0) || !store.entityIndex) return fromStrings([undefined]);
       const attrs = cachedGet(sc.attrs, expressId, () => extractAllEntityAttributes(store, expressId));

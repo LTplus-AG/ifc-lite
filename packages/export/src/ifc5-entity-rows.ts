@@ -4,12 +4,15 @@
 
 /** Columnar IFC5 rows, with live creates, retypes, and name edits folded in. */
 
-import { IfcTypeEnumToString, iterateEffectiveEntities, type IfcTypeEnum } from '@ifc-lite/data';
+import {
+  IfcTypeEnumToString, iterateEffectiveEntities, resolveSchemaEntityAttributeNames, type IfcTypeEnum,
+} from '@ifc-lite/data';
 import {
   getAttributeNamesAcrossSchemas, getAttributeNamesForSchema, type IfcDataStore,
 } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { Ifc5EntityRow } from './ifc5-effective-rows.js';
+import { originalSourceType } from './effective-root-fields.js';
 
 function literalString(value: unknown): string | undefined {
   return value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string'
@@ -68,27 +71,46 @@ function createdFields(names: readonly string[], attributes: readonly unknown[])
   return { globalId: field('GlobalId'), name: field('Name'), description: field('Description') };
 }
 
+export function resolvedSchemaSlots(type: string, schemaVersion: string | undefined): readonly string[] | undefined {
+  const schema = schemaVersion === 'IFC2X3' || schemaVersion === 'IFC4' || schemaVersion === 'IFC4X3' || schemaVersion === 'IFC5'
+    ? schemaVersion : undefined;
+  return resolveSchemaEntityAttributeNames(type, schema);
+}
+
 function editedFields(
   id: number,
+  sourceType: string,
   type: string,
   schemaVersion: string,
   fields: Pick<Ifc5EntityRow, 'globalId' | 'name' | 'description'>,
   view: MutablePropertyView | null,
 ): typeof fields {
   if (!view) return fields;
+  const retype = view.getEntityTypeMutation ? view.getEntityTypeMutation(id) : view.getTypeMutations?.().get(id);
   const edits = view.getAttributeMutationsForEntity(id);
   const positional = view.getPositionalMutationsForEntity(id);
-  if (!edits.length && !positional?.size) return fields;
+  if (!retype && !edits.length && !positional?.size) return fields;
+  const targetSlots = retype
+    ? (view.getAttributeSlotNames?.(id) ?? resolvedSchemaSlots(type, schemaVersion))
+    : undefined;
   const values = { ...fields };
+  if (retype && targetSlots !== undefined && resolvedSchemaSlots(sourceType, schemaVersion) !== undefined) {
+    if (!targetSlots.includes('GlobalId')) values.globalId = '';
+    if (!targetSlots.includes('Name')) values.name = '';
+    if (!targetSlots.includes('Description')) values.description = '';
+  }
   const set = (name: string, value: unknown, byPosition: boolean): void => {
     const val = byPosition ? positionalEditString(value) : namedEditString(value);
     if (name === 'GlobalId') values.globalId = val;
     if (name === 'Name') values.name = val;
     if (name === 'Description') values.description = val;
   };
-  for (const { name, value } of edits) set(name, value, false);
+  for (const { name, value } of edits) {
+    if (retype && !targetSlots?.includes(name)) continue;
+    set(name, value, false);
+  }
   if (positional?.size) {
-    const slots = view.getAttributeSlotNames?.(id) ?? schemaSlots(type, schemaVersion);
+    const slots = targetSlots ?? view.getAttributeSlotNames?.(id) ?? schemaSlots(type, schemaVersion);
     for (const [slot, value] of positional) set(slots[slot] ?? '', value, true);
   }
   return values;
@@ -128,7 +150,8 @@ export function ifc5EntityRows(store: IfcDataStore, mutationView: MutablePropert
   for (const entity of iterateEffectiveEntities({ entityIndex: { byType: new Map(), byId } }, view, undefined, sourceIds)) {
     const row = sourceRows.get(entity.expressId);
     if (row !== undefined) {
-      const fields = editedFields(entity.expressId, entity.type, store.schemaVersion, {
+      const sourceType = originalSourceType(store, entity.expressId, byId.get(entity.expressId)?.type ?? entity.type);
+      const fields = editedFields(entity.expressId, sourceType, entity.type, store.schemaVersion, {
         globalId: strings.get(entities.globalId[row]) || '',
         name: strings.get(entities.name[row]) || '',
         description: strings.get(entities.description[row]) || '',

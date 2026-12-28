@@ -24,7 +24,7 @@ import type { PropertyValueType, QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { AttrRows } from './filter-match.js';
 import { createdFilterRecord } from './effective-filter-fields.js';
-import { rootTextEdits, singleAttributeEdit } from './filter-root-edits.js';
+import { rootTextEdits, resolvedRetypeSlots, singleAttributeEdit } from './filter-root-edits.js';
 
 type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
 
@@ -190,10 +190,15 @@ export function attributesFor(store: IfcDataStore, expressId: number, mutationVi
     });
   }
   const base = sourceAttributeRows(store, expressId);
-  if (!edits.length && !text?.size) return base;
+  const retypeSlots = resolvedRetypeSlots(store, mutationView, expressId);
+  if (!edits.length && !text?.size && !retypeSlots) return base;
   const merged = new Map<string, AttrRows[number]>();
-  for (const a of base) merged.set(a.name, a);
-  for (const e of edits) merged.set(e.name, e);
+  for (const a of base) {
+    if (!retypeSlots?.dropBase || retypeSlots.target?.includes(a.name)) merged.set(a.name, a);
+  }
+  for (const e of edits) {
+    if (!retypeSlots || retypeSlots.target?.includes(e.name)) merged.set(e.name, e);
+  }
   for (const [name, value] of text ?? []) {
     if (value === undefined) merged.delete(name);
     else merged.set(name, { name, value });

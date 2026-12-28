@@ -149,4 +149,147 @@ describe('Ifc5Exporter and live filters match saved STEP (#14993)', () => {
     editor.setAttribute(id, 'Name', 'Last');
     compare();
   });
+
+  it('drops absent GlobalId in STEP, IFC5 and live filters when a file wall is retyped to IfcOrganization', async () => {
+    const input = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('retype.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#10=IFCPROJECT('0GUID00000000000000010',$,'Project',$,$,$,$,$,$);
+#20=IFCWALL('${original}',$,'Old','Old text','Old type',$,$,$,$);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(null, 'm');
+    const editor = new StoreEditor(store, view);
+    const editedGid = '0EDITED000000000000009';
+    editor.setAttribute(20, 'GlobalId', editedGid);
+    editor.setAttribute(20, 'Name', 'RetypedOrg');
+    expect(editor.setEntityType(20, 'IfcOrganization')).toBe(true);
+
+    const step = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const line = new TextDecoder().decode(step.content).split('\n').find(row => row.startsWith('#20='));
+    expect(line).toBe("#20=IFCORGANIZATION($,'RetypedOrg','Old text',$,$);");
+
+    const out = new Ifc5Exporter(store, null, view).export({
+      onlyTreeEntities: false, includeGeometry: false, includeProperties: false, applyMutations: true,
+    });
+    const nodes = (JSON.parse(out.content) as { data: Node[] }).data.filter(node =>
+      (node.attributes?.['bsi::ifc::class'] as { code?: string } | undefined)?.code === 'IfcOrganization');
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].path).not.toBe(editedGid);
+    expect(nodes[0].path).not.toBe(original);
+    expect(nodes[0].attributes?.['bsi::ifc::prop::Name']).toBe('RetypedOrg');
+    expect(nodes[0].attributes?.['bsi::ifc::prop::Description']).toBe('Old text');
+    expect(nodes[0].attributes?.['bsi::ifc::prop::ObjectType']).toBeUndefined();
+
+    const opts = { mutationView: view, candidateExpressIds: [20] };
+    expect(evaluateFilterRules('m', store, [Rule.globalId([editedGid])], 'AND', opts)).toHaveLength(0);
+    expect(evaluateFilterRules('m', store, [Rule.globalId([original])], 'AND', opts)).toHaveLength(0);
+    expect(readSubject({ kind: 'globalId' }, { store, expressId: 20, mutationView: view }).values).toEqual(['']);
+    expect(attributesFor(store, 20, view).filter(attr => attr.name === 'GlobalId' || attr.name === 'ObjectType')).toEqual([]);
+  });
+
+  for (const created of [false, true]) {
+    it(`aligns padded ${created ? 'created' : 'file'} IfcSIUnit Name enum between STEP and live filters`, async () => {
+      const input = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('unit.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+ENDSEC;
+END-ISO-10303-21;`;
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
+      const view = new MutablePropertyView(null, 'm');
+      const editor = new StoreEditor(store, view);
+      const id = created ? editor.addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', null, ' .metre. ']).expressId : 10;
+      const slots = getAttributeNamesForSchema('IfcSIUnit', 'IFC4');
+      editor.setPositionalAttribute(id, slots.indexOf('UnitType'), '.TIMEUNIT.');
+      editor.setPositionalAttribute(id, slots.indexOf('Name'), ' .second. ');
+
+      const step = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+      const line = new TextDecoder().decode(step.content).split('\n').find(row => row.startsWith(`#${id}=`));
+      expect(line).toBe(`#${id}=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);`);
+
+      const opts = { mutationView: view, candidateExpressIds: [id] };
+      expect(attributesFor(store, id, view).filter(attr => attr.name === 'Name').map(attr => attr.value)).toEqual(['.SECOND.']);
+      expect(readSubject({ kind: 'name' }, { store, expressId: id, mutationView: view }).values).toEqual(['.SECOND.']);
+      expect(evaluateFilterRules('m', store, [Rule.name('eq', '.SECOND.')], 'AND', opts).map(row => row.expressId)).toEqual([id]);
+    });
+
+    it(`aligns named padded ${created ? 'created' : 'file'} IfcSIUnit Name edit between STEP and live filters`, async () => {
+      const input = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('unit-named.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+ENDSEC;
+END-ISO-10303-21;`;
+      const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
+      const view = new MutablePropertyView(null, 'm');
+      const editor = new StoreEditor(store, view);
+      const id = created ? editor.addEntity('IfcSIUnit', ['*', '.LENGTHUNIT.', null, '.METRE.']).expressId : 10;
+      editor.setAttribute(id, 'Name', ' .second. ');
+
+      const step = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+      const line = new TextDecoder().decode(step.content).split('\n').find(row => row.startsWith(`#${id}=`));
+      expect(line).toBe(`#${id}=IFCSIUNIT(*,.LENGTHUNIT.,$,.SECOND.);`);
+
+      const opts = { mutationView: view, candidateExpressIds: [id] };
+      expect(attributesFor(store, id, view).filter(attr => attr.name === 'Name').map(attr => attr.value)).toEqual(['.SECOND.']);
+      expect(readSubject({ kind: 'name' }, { store, expressId: id, mutationView: view }).values).toEqual(['.SECOND.']);
+      expect(evaluateFilterRules('m', store, [Rule.name('eq', '.SECOND.')], 'AND', opts).map(row => row.expressId)).toEqual([id]);
+    });
+  }
+
+  it('preserves source values and drops unresolvable named edits when a file wall is retyped to an unknown class', async () => {
+    const input = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('unknown-retype.ifc','2026-01-01T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#10=IFCPROJECT('0GUID00000000000000010',$,'Project',$,$,$,$,$,$);
+#20=IFCWALL('${original}',$,'Old','Old text','Old type',$,$,$,$);
+ENDSEC;
+END-ISO-10303-21;`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(input).buffer, { disableWorkerScan: true });
+    const view = new MutablePropertyView(null, 'm');
+    const editor = new StoreEditor(store, view);
+    const editedGid = '0EDITED000000000000010';
+    editor.setAttribute(20, 'GlobalId', editedGid);
+    editor.setAttribute(20, 'Name', 'Edited');
+    editor.setAttribute(20, 'Description', 'EditedDesc');
+    view.setEntityType(20, 'IfcUnknownVendorClass', null, 'IfcWall');
+
+    const step = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true });
+    const line = new TextDecoder().decode(step.content).split('\n').find(row => row.startsWith('#20='));
+    expect(line).toBe(`#20=IFCUNKNOWNVENDORCLASS('${original}',$,'Old','Old text','Old type',$,$,$,$);`);
+
+    const out = new Ifc5Exporter(store, null, view).export({
+      onlyTreeEntities: false, includeGeometry: false, includeProperties: false, applyMutations: true,
+    });
+    const nodes = (JSON.parse(out.content) as { data: Node[] }).data.filter(node =>
+      (node.attributes?.['bsi::ifc::class'] as { code?: string } | undefined)?.code?.toLowerCase() === 'ifcunknownvendorclass');
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].path).toBe(original);
+    expect(nodes[0].attributes?.['bsi::ifc::prop::Name']).toBe('Old');
+    expect(nodes[0].attributes?.['bsi::ifc::prop::Description']).toBe('Old text');
+
+    const opts = { mutationView: view, candidateExpressIds: [20] };
+    expect(evaluateFilterRules('m', store, [Rule.name('eq', 'Edited')], 'AND', opts)).toHaveLength(0);
+    expect(evaluateFilterRules('m', store, [Rule.name('eq', 'Old')], 'AND', opts).map(row => row.expressId)).toEqual([20]);
+    expect(evaluateFilterRules('m', store, [Rule.globalId([editedGid])], 'AND', opts)).toHaveLength(0);
+    expect(evaluateFilterRules('m', store, [Rule.globalId([original])], 'AND', opts).map(row => row.expressId)).toEqual([20]);
+  });
 });

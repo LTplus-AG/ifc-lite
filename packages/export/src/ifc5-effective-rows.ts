@@ -12,7 +12,7 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { asMetadataReadView } from './step-overlay-property-base.js';
 import { composeIfcxStore, isStepBackedStore } from './ifc5-ifcx-compose.js';
 import {
-  createdRawRecord, ifc5EntityRows, namedEditString, positionalEditString, schemaSlots,
+  createdRawRecord, ifc5EntityRows, namedEditString, positionalEditString, resolvedSchemaSlots, schemaSlots,
 } from './ifc5-entity-rows.js';
 
 export { ifc5EntityRows };
@@ -131,6 +131,7 @@ function applyRootMutations(
   schemaVersion: string | undefined,
 ): Ifc5RootAttributes {
   const values = { ...base };
+  const retype = view.getEntityTypeMutation ? view.getEntityTypeMutation(id) : view.getTypeMutations?.().get(id);
   const slots = schemaSlots(type, schemaVersion);
   const set = (name: string, value: unknown, byPosition: boolean): void => {
     const val = (byPosition ? positionalEditString(value) : namedEditString(value)) || undefined;
@@ -139,7 +140,10 @@ function applyRootMutations(
     else if (name === 'Tag') values.tag = val;
     else if (name === 'LongName') values.longName = val;
   };
-  for (const { name, value } of view.getAttributeMutationsForEntity?.(id) ?? []) set(name, value, false);
+  for (const { name, value } of view.getAttributeMutationsForEntity?.(id) ?? []) {
+    if (retype && !slots.includes(name)) continue;
+    set(name, value, false);
+  }
   for (const [slot, value] of view.getPositionalMutationsForEntity?.(id) ?? []) set(slots[slot] ?? '', value, true);
   return values;
 }
@@ -250,7 +254,9 @@ export function createIfc5RootAttributeReader(
     const created = activeView.readNewEntity ? activeView.readNewEntity(id) : activeView.getNewEntity?.(id);
     if (isStepSource && metadataView && (!created || activeView.getEntityTypeMutation(id))) {
       const record = effectiveMetadataRecord(store, id, metadataView);
-      if (record && record.names.length > 0) return rootAttributesFromRecord(record.names, record.attributes, id, activeView);
+      if (record && (record.names.length > 0 || resolvedSchemaSlots(record.type, store.schemaVersion) !== undefined)) {
+        return rootAttributesFromRecord(record.names, record.attributes, id, activeView);
+      }
     }
     if (created) {
       const record = createdRawRecord(created, activeView, id, store.schemaVersion);

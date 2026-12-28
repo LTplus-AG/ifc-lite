@@ -3,11 +3,45 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { schemaEntityAttributeNames } from '@ifc-lite/data';
-import { getAttributeNamesForSchema, getAttributeTypeForSchema, type IfcDataStore } from '@ifc-lite/parser';
+import { resolveSchemaEntityAttributeNames, schemaEntityAttributeNames } from '@ifc-lite/data';
+import {
+  getAttributeNamesForSchema, getAttributeTypeForSchema, normalizeIfcTypeName, type IfcDataStore,
+} from '@ifc-lite/parser';
 import { effectiveFilterFields, type EffectiveFilterFields } from './effective-filter-fields.js';
 
 const rootText = new Set(['GlobalId', 'Name', 'Description', 'ObjectType']);
+const derivedSingleFields = new Set(['Type', 'ExpressId', 'Storey', 'Model']);
+
+function sourceTypeOf(store: IfcDataStore, id: number): string {
+  // @raw-entity-enumeration-ok point lookup of one source entity's original class, including resource records outside EntityTable
+  const indexed = store.entityIndex?.byId?.get(id)?.type ?? store.deferredEntityIndex?.get(id)?.type;
+  if (indexed) return normalizeIfcTypeName(indexed);
+  return store.entities.getExactTypeName?.(id) ?? store.entities.getTypeName(id);
+}
+
+function schemaSlotsFor(
+  type: string | undefined,
+  schema?: IfcDataStore['schemaVersion'],
+): readonly string[] | undefined {
+  if (!type || type === 'Unknown') return undefined;
+  const resolved = resolveSchemaEntityAttributeNames(type, schema);
+  if (resolved !== undefined) return resolved;
+  const fallback = getAttributeNamesForSchema(type, schema);
+  return fallback.length > 0 ? fallback : undefined;
+}
+
+/** Target-class slots for a retyped file entity; `target` is `undefined` when the target layout is unknown. */
+export function resolvedRetypeSlots(
+  store: IfcDataStore,
+  view: MutablePropertyView,
+  id: number,
+): { target: readonly string[] | undefined; dropBase: boolean } | undefined {
+  const retype = view.getEntityTypeMutation?.(id);
+  if (!retype) return undefined;
+  const target = view.getAttributeSlotNames?.(id) ?? schemaSlotsFor(retype.newType, store.schemaVersion);
+  const dropBase = target !== undefined && schemaSlotsFor(sourceTypeOf(store, id), store.schemaVersion) !== undefined;
+  return { target, dropBase };
+}
 
 // Of the four fields above, only Name has a non-STRING declaration in
 // the bundled schemas. The live record keeps that enumeration as .SYMBOL.
@@ -40,42 +74,63 @@ export function rootTextEdits(
   createdNames?: readonly string[],
   named = view.getAttributeMutationsForEntity(id),
 ): Map<string, string | undefined> | undefined {
-  const created = view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity(id);
+  const created = view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity?.(id);
   const positional = view.getPositionalMutationsForEntity?.(id);
-  if (!created && !positional?.size && !named.length) return undefined;
+  const retype = view.getEntityTypeMutation?.(id);
+  if (!created && !positional?.size && !named.length && !retype) return undefined;
 
   const edits = new Map<string, string | undefined>();
   for (const { name, value } of named) {
     if (rootText.has(name)) edits.set(name, value === '$' ? undefined : value);
   }
-  if (!created && !positional?.size) return edits;
-
-  const retype = view.getEntityTypeMutation(id);
-  const type = retype?.newType ?? created?.type ?? store.entities.getExactTypeName?.(id) ?? store.entities.getTypeName(id);
-  const slots = createdNames ?? view.getAttributeSlotNames?.(id) ?? getAttributeNamesForSchema(type, store.schemaVersion);
+  const type = retype?.newType ?? created?.type ?? sourceTypeOf(store, id);
+  const resolvedSlots = (createdNames && createdNames.length > 0 ? createdNames : undefined)
+    ?? view.getAttributeSlotNames?.(id)
+    ?? schemaSlotsFor(type, store.schemaVersion);
+  const slots = resolvedSlots ?? [];
   const unitName = enumName(type, slots, store.schemaVersion);
+  if (unitName && edits.has('Name')) {
+    const rawName = edits.get('Name');
+    edits.set('Name', rawName === undefined ? undefined : namedEnumValue(rawName));
+  }
+  if (!created && !positional?.size && !retype) return edits;
+
   if (created) {
-    // Discard named overrides for fields the resolved target class no longer declares.
-    if (slots.length > 0) {
-      for (const field of [...edits.keys()]) {
-        if (!slots.includes(field)) edits.delete(field);
+    if (retype && resolvedSlots === undefined) {
+      edits.clear();
+    } else if (resolvedSlots !== undefined) {
+      // Discard named overrides for fields the resolved target class no longer declares.
+      for (const field of edits.keys()) {
+        if (!resolvedSlots.includes(field)) edits.delete(field);
       }
     }
-    if (unitName) edits.delete('Name');
     const original = retype ? getAttributeNamesForSchema(created.type, store.schemaVersion) : slots;
     for (const field of rootText) {
-      if (edits.has(field) || !slots.includes(field) || (field === 'Name' && unitName)) continue;
+      if (edits.has(field) || (resolvedSlots !== undefined && !resolvedSlots.includes(field))) continue;
       const index = original.indexOf(field);
-      if (index >= 0) edits.set(field, slotText(created.attributes[index]));
+      if (index >= 0) {
+        edits.set(field, field === 'Name' && unitName
+          ? positionalEnumValue(created.attributes[index])
+          : slotText(created.attributes[index]));
+      }
+    }
+  } else if (retype) {
+    if (resolvedSlots === undefined) {
+      edits.clear();
+    } else {
+      const dropBase = schemaSlotsFor(sourceTypeOf(store, id), store.schemaVersion) !== undefined;
+      for (const field of rootText) {
+        if (resolvedSlots.includes(field)) continue;
+        if (dropBase) edits.set(field, undefined);
+        else edits.delete(field);
+      }
     }
   }
   for (const [index, value] of positional ?? []) {
     const name = slots[index];
     if (!name || !rootText.has(name)) continue;
     if (name === 'Name' && unitName) {
-      // Created records already apply positional edits through the effective
-      // record. For a file row the raw attribute list still has the old enum.
-      if (!created) edits.set(name, enumValue(value));
+      edits.set(name, positionalEnumValue(value));
     } else {
       edits.set(name, slotText(value));
     }
@@ -83,30 +138,56 @@ export function rootTextEdits(
   return edits;
 }
 
-function enumValue(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '$' ? value : undefined;
+function namedEnumValue(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (trimmed === '*') return undefined;
+  const symbol = trimmed.replace(/^\./, '').replace(/\.$/, '').trim().toUpperCase();
+  if (symbol === '' || symbol === '$') return undefined;
+  return /^[A-Z][A-Z0-9_]*$/.test(symbol) ? `.${symbol}.` : trimmed;
+}
+
+function positionalEnumValue(value: unknown): string | undefined {
+  if (value && typeof value === 'object' && 'literal' in value && typeof value.literal === 'string') return value.literal;
+  if (typeof value !== 'string') return undefined;
+  const token = value.trim();
+  if (token === '$' || token === '*') return undefined;
+  return /^\.[A-Z0-9_]+\.$/i.test(token) ? token.toUpperCase() : value;
 }
 
 // The single-value API uses undefined for "fall back to the source".
-// A clear must therefore return empty text here, unlike the rule predicates.
+// A clear or a file retype that drops a field must therefore return empty text here.
 export function singleAttributeEdit(view: MutablePropertyView, id: number, field: string): string | undefined {
   const edit = view.getAttributeMutationsForEntity(id).find(change => change.name === field);
-  if (!rootText.has(field)) return edit?.value;
-  const slots = view.getAttributeSlotNames?.(id);
+  const retype = view.getEntityTypeMutation?.(id);
+  const created = view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity?.(id);
+  const type = retype?.newType ?? created?.type ?? view.getNewEntityType?.(id) ?? undefined;
+  const slots = view.getAttributeSlotNames?.(id) ?? schemaSlotsFor(type);
+  if (retype && slots === undefined) return undefined;
+  if ((created || retype) && slots !== undefined && !slots.includes(field)) {
+    if (created || derivedSingleFields.has(field)) return undefined;
+    if (retype?.oldType !== undefined) {
+      return schemaSlotsFor(retype.oldType)?.includes(field) ? '' : undefined;
+    }
+    return '';
+  }
+  if (!rootText.has(field)) {
+    if (!edit) return undefined;
+    if (field === 'PredefinedType') {
+      const trimmed = edit.value.trim();
+      return trimmed === '$' || trimmed === '*' ? '' : edit.value;
+    }
+    return edit.value === '$' ? '' : edit.value;
+  }
   const positional = view.getPositionalMutationsForEntity?.(id);
   if (positional?.size) {
     const slot = slots?.indexOf(field) ?? -1;
     if (slots && slot >= 0 && positional.has(slot)) {
       const value = positional.get(slot);
-      if (field === 'Name') {
-        const type = view.getEntityTypeMutation(id)?.newType ?? view.getNewEntityType?.(id) ?? undefined;
-        if (enumName(type, slots)) return enumValue(value) ?? '';
-      }
+      if (field === 'Name' && enumName(type, slots)) return positionalEnumValue(value) ?? '';
       return slotText(value) ?? '';
     }
   }
-  const created = view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity(id);
-  if (edit && created && slots?.length && !slots.includes(field)) return undefined;
+  if (edit && field === 'Name' && slots && enumName(type, slots)) return namedEnumValue(edit.value) ?? '';
   return edit?.value === '$' ? '' : edit?.value;
 }
 
@@ -115,8 +196,15 @@ export function liveFilterFields(
   store: IfcDataStore, view: MutablePropertyView | undefined, id: number,
 ): EffectiveFilterFields {
   const fields = effectiveFilterFields(store, view, id);
-  const edits = view && rootTextEdits(store, view, id);
-  if (edits?.has('Name')) fields.name = edits.get('Name');
-  if (edits?.has('GlobalId')) fields.globalId = edits.get('GlobalId') ?? '';
+  if (!view) return fields;
+  const created = view.readNewEntity ? view.readNewEntity(id) : view.getNewEntity?.(id);
+  const edits = rootTextEdits(store, view, id);
+  if (!created) {
+    fields.name = edits?.has('Name') ? edits.get('Name') : store.entities.getNameOrUndefined(id);
+    fields.globalId = edits?.has('GlobalId') ? (edits.get('GlobalId') ?? '') : store.entities.getGlobalId(id);
+  } else {
+    if (edits?.has('Name')) fields.name = edits.get('Name');
+    if (edits?.has('GlobalId')) fields.globalId = edits.get('GlobalId') ?? '';
+  }
   return fields;
 }

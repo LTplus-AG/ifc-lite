@@ -3,15 +3,16 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { PropertyValueType, RelationshipType, type PropertySet } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
+import type { EntityRef } from './types.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { hasViewAttributeValue, type MetadataReadView } from './effective-metadata-record.js';
-import { extractPsetsFromIds, type TypePropertyInfo } from './on-demand-extractors.js';
+import { extractPsetsFromIds, extractSourceTypeProperties, type TypePropertyInfo } from './on-demand-extractors.js';
 import { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 import { namesMember } from './relation-members.js';
 import { inversePropertyRelationships, propertyRecord, propertyReference, type PropertyReadView } from './current-property-record.js';
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
-import { getInheritanceChain } from './ifc-schema.js';
+import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
 import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySets, type PredefinedPropertySetRef } from './predefined-property-set.js';
 import { resolveCurrentTypeIdForProperties } from './current-type-relationships.js';
 
@@ -40,18 +41,15 @@ function definitions(store: IfcDataStore, id: number, view: PropertyReadView): {
   const record = propertyRecord(store, id, view);
   if (!record) return { own: [], related: [], type: false };
   const type = getInheritanceChain(record.type).includes('IfcTypeObject');
-  let references = 0;
+  const count = referenceCounter();
   const refs = (value: unknown) => propertyDefinitionRefsOfValue(value, member => {
-    if (++references > MAX_PROPERTY_REFERENCES) throw new RangeError('Property definition references exceed the read limit');
+    count();
     return propertyReference(member);
   });
   const ownSourceRef = type && !hasViewAttributeValue(view, id, 5, 'HasPropertySets')
     ? getEntityRefFromStore(store, id) : undefined;
   const own = !type ? [] : ownSourceRef && store.source.length
-    ? new EntityExtractor(store.source).referencesInList(ownSourceRef, 5).filter(target => {
-      if (++references > MAX_PROPERTY_REFERENCES) throw new RangeError('Property definition references exceed the read limit');
-      return target > 0;
-    })
+    ? typeOwnPropertySetIds(new EntityExtractor(store.source), ownSourceRef, count)
     : refs(record.attributes[5]);
   const related: number[] = [];
   for (const rel of relations(store, view, id, 'IFCRELDEFINESBYPROPERTIES', RelationshipType.DefinesByProperties)) {
@@ -60,12 +58,66 @@ function definitions(store: IfcDataStore, id: number, view: PropertyReadView): {
   return { own, related, type };
 }
 
+const typeClassByStore = new WeakMap<IfcDataStore, Map<string, boolean>>();
+const MAX_CACHED_TYPE_CLASSES = 1024;
+
+/** Store-scoped, bounded check for whether `expressId` is an `IfcTypeObject` across IFC schemas. */
+export function isTypeObjectEntity(store: IfcDataStore, expressId: number): boolean {
+  const stepType = getEntityRefFromStore(store, expressId)?.type;
+  if (!stepType) return false;
+  let cache = typeClassByStore.get(store);
+  if (!cache) typeClassByStore.set(store, (cache = new Map()));
+  let known = cache.get(stepType);
+  if (known === undefined) {
+    known = getInheritanceChain(normalizeIfcTypeName(stepType)).includes('IfcTypeObject');
+    if (cache.size < MAX_CACHED_TYPE_CLASSES) cache.set(stepType, known);
+  }
+  return known;
+}
+
+function referenceCounter(): () => void {
+  let references = 0;
+  return () => {
+    if (++references > MAX_PROPERTY_REFERENCES) throw new RangeError('Property definition references exceed the read limit');
+  };
+}
+
+/** Only mutation views budget own and related references together. Source reads
+ * scan the complete raw STEP list, excluding quoted numbers and typed payloads (#15341). */
+export function typeOwnPropertySetIds(extractor: EntityExtractor, ref: EntityRef, count?: () => void): number[] {
+  return extractor.referencesInList(ref, 5).filter(target => {
+    count?.();
+    return target > 0;
+  });
+}
+
+/** Ordered unique `IfcRelDefinesByProperties` targets on `typeId` (source order, without materializing lazy maps). */
+export function typeRelatedPropertyIds(store: IfcDataStore, typeId: number): number[] {
+  const fromRel = store.relationships?.getRelated(typeId, RelationshipType.DefinesByProperties, 'inverse') ?? [];
+  const lazyMap = typeof Object.getOwnPropertyDescriptor(store, 'onDemandPropertyMap')?.get === 'function';
+  const fromMap = lazyMap && store.relationships ? [] : (store.onDemandPropertyMap?.get(typeId) ?? []);
+  if (fromRel.length === 0) return fromMap.length <= 1 ? fromMap : [...new Set(fromMap)];
+  const seen = new Set<number>();
+  const ids: number[] = [];
+  for (const id of fromRel) if (!seen.has(id)) { seen.add(id); ids.push(id); }
+  for (const id of fromMap) if (!seen.has(id)) { seen.add(id); ids.push(id); }
+  return ids;
+}
+
 /** Preserve source-only extraction; opt-in views read current raw records. With `asked`, ordinary sets
  * whose current name it refuses may be missing: every other set is read and ordered as without it. */
 export function readPropertySets(store: IfcDataStore, id: number, view?: MetadataReadView, occurrenceId = id, asked?: (setName: string) => boolean): Sets {
   if (!view) {
-    if (!store.onDemandPropertyMap || !store.source.length) return store.properties.getForEntity(id);
-    return extractPsetsFromIds(store, new EntityExtractor(store.source), store.onDemandPropertyMap.get(id) ?? [], undefined, true, asked);
+    if (!store.source.length) return store.properties.getForEntity(id);
+    if (isTypeObjectEntity(store, id)) {
+      const own = extractSourceTypeProperties(store, id, true, asked);
+      if (own.length > 0 || store.sourceKind !== 'tabular') return own;
+      return store.properties.getForEntity(id);
+    }
+    if (!store.onDemandPropertyMap) return store.properties.getForEntity(id);
+    const ids = store.onDemandPropertyMap.get(id);
+    if (!ids || ids.length === 0) return store.sourceKind === 'tabular' ? store.properties.getForEntity(id) : [];
+    return extractPsetsFromIds(store, new EntityExtractor(store.source), ids, undefined, true, asked);
   }
   const defs = definitions(store, occurrenceId, view);
   // Types carry predefined lining/panel sets through HasPropertySets or

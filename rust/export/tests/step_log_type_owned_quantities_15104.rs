@@ -55,16 +55,36 @@ fn type_in_metre_project(extra: &str) -> String {
 }
 
 #[test]
-fn recreating_a_deleted_type_set_still_refuses_a_row_unit() {
-    // #14918: the deleted-set guard also applies to whole-set creation.
+fn recreating_a_deleted_type_set_keeps_the_row_unit() {
+    // #14918, #14673: the set made again after a deletion keeps the unit it names.
     let source = type_in_metre_project(MILLIMETRES);
     let delete = r#"{"type":"DELETE_QUANTITY_SET","entityId":10,"psetName":"Q_New"}"#;
-    let log = MutationLog::from_json(&format!(r#"{{"mutations":[{CREATE_LENGTH_SET},{delete},{CREATE_LENGTH_SET}]}}"#))
-        .unwrap();
-    let err = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::InvalidInput);
-    let msg = err.to_string();
-    assert!(msg.contains("Q_New.Length") && msg.contains("mm") && msg.contains("#14673"), "{msg}");
+    let log = format!(r#"{{"mutations":[{CREATE_LENGTH_SET},{delete},{CREATE_LENGTH_SET}]}}"#);
+    let (out, stats) = export(&source, &log, &StepOptions::default());
+    assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+    assert_eq!(out.matches("=IFCQUANTITYLENGTH('Length',$,#40,10.,$);").count(), 1, "{out}");
+}
+
+#[test]
+fn a_changed_type_owned_quantity_keeps_the_unit_of_the_file() {
+    // The project uses metres. The type states its length in a foot of 0.3 m,
+    // which no standard unit matches, so only record #42 can carry it.
+    let source = type_in_metre_project(
+        "#40=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n\
+#41=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3),#1);\n\
+#42=IFCCONVERSIONBASEDUNIT(#40,.LENGTHUNIT.,'FOOT',#41);\n\
+#21=IFCQUANTITYLENGTH('Length',$,#42,30.,$);\n\
+#20=IFCELEMENTQUANTITY('0QsetGlobalId000000020',$,'Q1',$,$,(#21));\n",
+    )
+    .replace("'Basic Wall',$,$,$,", "'Basic Wall',$,$,(#20),");
+    for unit in ["", r#","unit":"ft","unitFromFile":true,"unitSiScale":0.3"#] {
+        let log = format!(
+            r#"{{"mutations":[{{"type":"UPDATE_QUANTITY","entityId":10,"psetName":"Q1","propName":"Length","oldValue":30,"newValue":31,"quantityType":0{unit}}}]}}"#
+        );
+        let (out, stats) = export(&source, &log, &StepOptions::default());
+        assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
+        assert!(out.contains("=IFCQUANTITYLENGTH('Length',$,#42,31.,$);"), "{unit}: {out}");
+    }
 }
 
 #[test]

@@ -107,6 +107,11 @@ function checkMutationPermission(
   if (modelId !== undefined) {
     const model = getModelForRef(state, modelId);
     if (!model?.ifcDataStore) return { allowed: false, reason: 'model-unavailable' };
+    // While a file loads, its first store has the elements without their sets. A set edited then would count as
+    // new and replace the one of the file, in the export too. After a failed load that store stays (#14735).
+    if (model.ifcDataStore.relationshipsPending) {
+      return { allowed: false, reason: state.models.get(modelId)?.loadState === 'error' ? 'properties-failed' : 'properties-loading' };
+    }
     if (state.models.get(modelId)?.hasOverlayCapacity === false) {
       return { allowed: false, reason: 'id-space-exhausted' };
     }

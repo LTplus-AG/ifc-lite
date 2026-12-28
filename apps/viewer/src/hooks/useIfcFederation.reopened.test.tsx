@@ -170,7 +170,7 @@ it('#14787 two reopened models are read one by one and both joined', async () =>
 
 it('#14787 while the reopened model is read the added one is not shown; when it cannot be read, the added one goes again', async () => {
   await open('first', []);
-  const plain = await shapes(HOUSE), files = new Map(disk.files);
+  const plain = await shapes(HOUSE);
   await open('reopened');
   const read = holdReads(MODEL);
   const adding = add();
@@ -195,7 +195,8 @@ it('#14787 while the reopened model is read the added one is not shown; when it 
     assert.ok(getToasts().some(({ message }) => message === messages.at(-1)), 'the user is told');
     assert.match(messages.at(-1)!, /“far”.*“house”/);
     if (how === 'cancelled') assert.deepEqual(await shapes(HOUSE), plain);
-    disk.files = new Map(files);
+    // The unreadable refusal evicts the corrupt snapshot entry; re-seed the flat-only copy before the next reopen.
+    if (how === 'unreadable') await open('first', []);
   }
 
   await open('reopened'); // closed during the read: the added model stays, alone

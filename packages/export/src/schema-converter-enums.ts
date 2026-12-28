@@ -32,6 +32,8 @@ import { SpaceBoundaryElements } from './schema-converter-space-boundary.js';
 import { TessellationConversion } from './schema-converter-tessellation.js';
 import { getSchemaRegistryForVersion, type SchemaVersionWithRegistry } from '@ifc-lite/parser';
 import { escapeStepString } from './step-serialization.js';
+import { schemaAttributeNames } from './schema-attribute-names.js';
+import { warningDetail as scheduleDetail } from './export-warning-details.js';
 import { IndexedCurveConversion } from './schema-converter-indexed-curves.js';
 import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
 import { breaksUserDefinedRule, userDefinedRule } from './schema-converter-userdefined.js';
@@ -195,6 +197,16 @@ export class EnumReconciliation {
   /** One line for each of these types. Apart from `warnings`, so that it can stand before messages about single records. */
   legacyLossWarnings(): string[] {
     return this.legacyLosses.warnings();
+  }
+
+  /** Match the schedule lines of a merge before the merged file's warning list is flattened. */
+  mergedScheduleDetails() {
+    return this.legacyLosses.mergedLosses().map(({ type, lineEn, total, indices }) => {
+      const names = schemaAttributeNames(type, 'IFC2X3');
+      const attributes = indices.map(index => names[index] ?? String(index)).join(', ');
+      return scheduleDetail(type === 'IFCMOVE' || type === 'IFCORDERACTION' ? 'mergeTaskFields' : 'mergeScheduleFields',
+        { type, lineEn, total, attributes });
+    });
   }
 
   private record(loss: Loss, where: string): void {

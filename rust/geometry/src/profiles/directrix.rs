@@ -161,6 +161,7 @@ impl ProfileProcessor {
             return Ok(Vec::new());
         }
 
+        let _budget = crate::curve_segment::budget::scope();
         let mut parts = Vec::with_capacity(segments.len());
         let mut spans_known = true;
         for segment in segments {

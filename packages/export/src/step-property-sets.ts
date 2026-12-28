@@ -96,7 +96,7 @@ export function* generatePropertyAndQuantitySetEntities(
     pass.changedValues.push(...generated.changedValues);
   };
   // Generate new property entities for mutations (these REPLACE the skipped ones)
-  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number>>();
+  const generatedTypeOwnedPsetIds = new Map<number, Map<string, number[]>>();
   // A copied record needs a readable, schema-eligible source, but only a
   // direct reference needs the original id to be emitted as well (#5794).
   const canReferenceSourceMember = (id: number, copying = false): boolean =>
@@ -170,7 +170,9 @@ export function* generatePropertyAndQuantitySetEntities(
     });
   }
 
-  for (const { message, recordIds } of units.warnings()) {
+  for (const { detail, recordIds } of units.warnings()) {
+    const { message } = detail;
+    pass.warningDetails.push(detail);
     warnAboutElements(pass, recordIds, message);
     pass.unitWarnings.push(message);
     console.warn(`[StepExporter] ${message}`);
@@ -273,7 +275,9 @@ export function* generatePropertyAndQuantitySetEntities(
       // record, so this is only reachable with no source buffer at all —
       // in which case the source-iteration pass never ran either and there is
       // nothing to lose. Say it anyway; the pset edit is still going nowhere.
-      warnAboutRecords(pass, [entityId], typeOwnedPsetRewriteWarning(entityId, 'no-source-bytes'));
+      const detail = typeOwnedPsetRewriteWarning(entityId, 'no-source-bytes');
+      pass.warningDetails.push(detail);
+      warnAboutRecords(pass, [entityId], detail.message);
       // The line above IS the report, so the ledger must not add a second,
       // vaguer one blaming the delta format for a drop the format did not
       // cause.
@@ -317,7 +321,9 @@ export function* generatePropertyAndQuantitySetEntities(
     // parseable as a STEP record at all. The entity must still come out:
     // `rewrittenEntityIds` made the source-iteration pass skip it, so
     // dropping the line here deletes the whole record from the file (#2469).
-    warnAboutRecords(pass, [entityId], typeOwnedPsetRewriteWarning(entityId, 'unparseable-line'));
+    const detail = typeOwnedPsetRewriteWarning(entityId, 'unparseable-line');
+    pass.warningDetails.push(detail);
+    warnAboutRecords(pass, [entityId], detail.message);
     // Same as the `no-source-bytes` branch: the property-set edit is
     // genuinely undelivered — the repoint is what would have delivered it and
     // it did not happen — but this warning already says so, precisely, so the

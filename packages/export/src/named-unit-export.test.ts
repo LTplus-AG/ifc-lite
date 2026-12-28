@@ -80,7 +80,7 @@ async function save({ store, view }: Awaited<ReturnType<typeof open>>, options: 
   const saved = await parse(result.content);
   const text = new TextDecoder().decode(result.content);
   return {
-    saved, text, warnings: result.stats.warnings,
+    saved, text, warnings: result.stats.warnings, warningDetails: result.stats.warningDetails,
     property: (set: string, name: string) => extractPropertiesOnDemand(saved, BEAM).find(s => s.name === set)?.properties.find(p => p.name === name),
     quantity: (set: string, name: string) => extractQuantitiesOnDemand(saved, BEAM).find(s => s.name === set)?.quantities.find(q => q.name === name),
     count: (type: string) => (saved.entityIndex.byType.get(type) ?? []).length,
@@ -279,6 +279,10 @@ describe('a unit named by an edit', () => {
     model.view.setQuantity(BEAM, 'Qto_New', 'Q', 3, QuantityType.Area, 'METRE');
     const saved = await save(model);
     expect(saved.property('Pset_New', 'A')!.unit).toBeUndefined();
+    // #14777 Keep the full count, examples and the unmodified machine-readable line together.
+    const detail = saved.warningDetails?.find(entry => entry.message === saved.warnings[0]);
+    expect(detail).toMatchObject({ code: 'unwrittenUnit', params: { total: 5, remaining: 2, unit: '"furlong"' } });
+    expect(detail?.params?.examples).toContain(`Pset_New.A (IfcBeam "Beam" (#${BEAM}))`);
     expect(saved.warnings).toEqual([
       `The unit "furlong" could not be written for 5 values: Pset_New.A of IfcBeam "Beam" (#${BEAM}), Pset_New.B of IfcBeam "Beam" (#${BEAM}), `
         + `Pset_New.A of IfcWall "Müller's wall" (#${copy}) and 2 more. The values were saved without a unit and will be read in the project's unit.`,

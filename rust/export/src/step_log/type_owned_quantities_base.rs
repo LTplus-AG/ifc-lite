@@ -12,7 +12,7 @@ use super::extract::{extract_entity, is_unrepresentable_numeric};
 use super::jsval::JsVal;
 use super::live_members::current_line;
 use super::pass::Pass;
-use super::type_owned_quantities_units::expected_unit_type;
+use super::type_owned_quantities_units::{expected_unit_type, native_quantity};
 use super::type_quantity_projection::type_set_line;
 use super::values::Unwritable;
 
@@ -214,7 +214,7 @@ pub(super) fn read_own_type_qsets(pass: &Pass<'_, '_>, own_ids: &[u32]) -> Resul
                     base_units.entry(qname.to_string()).or_insert_with(|| {
                         base_unit_of(pass, qty_ty, mattrs.get(slot::IfcPhysicalSimpleQuantity::UNIT.index()))
                     });
-                    quantities.push(Quantity { name: qname.to_string(), ty: qty_ty, value: val });
+                    quantities.push(native_quantity(qname, qty_ty, val));
                 }
             }
         }
@@ -282,7 +282,7 @@ fn read_source_qset(pass: &Pass<'_, '_>, id: u32) -> Option<SourceQSet> {
         base_units
             .entry(qname.to_string())
             .or_insert_with(|| base_unit_of(pass, qty_ty, mattrs.get(slot::IfcPhysicalSimpleQuantity::UNIT.index())));
-        quantities.push(Quantity { name: qname.to_string(), ty: qty_ty, value: val });
+        quantities.push(native_quantity(qname, qty_ty, val));
     }
     (!quantities.is_empty()).then_some((guid, name, quantities, base_units, has_unit))
 }

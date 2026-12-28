@@ -116,6 +116,7 @@ export function* assembleExportResult(pass: ExportPass): Generator<void, StepExp
   const header = pass.buildHeader(pass.newEntityCount + modifiedEntityCount);
   // IFC2X3 places one product per placement (#9209); IFC4 and later pass as written.
   const placed = yield* placeObjectsForSchemaSteps(pass.schema, pass.entities);
+  pass.warningDetails.push(...pass.enums.structural.warningDetails());
   const content = yield* assembleStepByteBatches(header, placed);
 
   return {

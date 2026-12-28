@@ -28,6 +28,7 @@ import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeom
 import { missingRoomGeometryMessage, readGeometrySeedMarker } from './geometry-seed-signal';
 import { highestExpressId, raisedMaxExpressId } from './express-id-bounds';
 import { clearAppliedPlacements, clearPendingPlacementQueues, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
+import { savedPlacementPointProvenance } from './placement-carry';
 import { pathInRoomSlot, roomModelIdFor, roomModelNameFor } from './model-slot-ref';
 import { RoomEntityIds } from './room-entity-ids';
 import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
@@ -36,6 +37,7 @@ import { applyRoomSpatialContext, currentSpatialFacts } from './room-spatial-con
 import { applyRoomUnits } from './room-units';
 import { applyRoomQuantityTypes } from './room-quantity-types';
 import { attachRoomStepSource } from './room-step-attach';
+import { hasStepTypeOwnPsetsSeeded } from './step-seed';
 import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
 import { droppedEditsNotice } from './dropped-edits-notice';
@@ -156,18 +158,17 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       try {
         pendingAppearanceModels.add(modelId);
         await attachRoomStepSource({
-          payload,
-          modelId,
-          slot,
-          blobStore,
+          payload, modelId, slot, blobStore,
           sources: symbolicSources,
           reads: {
             placementForPath: path => sweepApi.getEntityPlacement(session.doc, path),
             baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
             pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
+            pointProvenanceForPath: path => savedPlacementPointProvenance(session.doc, path),
             structuredForPath,
             declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
             sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
+            typeOwnPsetsSeeded: () => hasStepTypeOwnPsetsSeeded(session.doc, slot),
           },
           live,
         });

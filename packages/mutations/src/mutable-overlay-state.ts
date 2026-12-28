@@ -18,9 +18,8 @@ import type { ExpressIdLimit } from './express-id-watermark.js';
 import { setPropertyMutations } from './same-name-set-claims.js';
 import { overlayReferenceCandidates } from './overlay-reference-candidates.js';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
-import type { IfcAttributeValue, PropertyMutation, QuantityMutation, AttributeMutation,
-  EntityTypeMutation, Mutation, NewEntity, SetOverlaySnapshot } from './types.js';
-import { propertyKey } from './types.js';
+import { propertyKey, type IfcAttributeValue, type PropertyMutation, type QuantityMutation, type AttributeMutation, type EntityTypeMutation, type Mutation, type NewEntity, type SetOverlaySnapshot } from './types.js';
+import { validatePropertySetOverlay } from './property-replay.js';
 /** Overlay rows removed by deleteEntity and restored by restoreNewEntity for a forgotten creation. */
 export interface ForgottenEntityOverlay {
   propertyEntries: Array<[key: string, mutation: PropertyMutation]>;
@@ -286,6 +285,7 @@ export class MutableOverlayState extends OverlayRevisions {
   /** Replace the set's current rows with its undo or redo snapshot (#5965). */
   restoreSetOverlay(snapshot: SetOverlaySnapshot): void {
     const copy = structuredClone(snapshot);
+    validatePropertySetOverlay(copy);
     const { entityId, setName } = copy;
     restoreDetached(this.detachedSets, copy);
     this.markOverlayChanged(entityId, copy.kind);

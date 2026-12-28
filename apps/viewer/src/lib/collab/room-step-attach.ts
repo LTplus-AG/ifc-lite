@@ -55,7 +55,10 @@ export async function attachRoomStepSource(options: {
       REGISTERED_RESOURCES.set(parsed.dataStore, registered);
     }
   }
-  registerRoomSymbolicSource(payload.dataStore, bindRoomStepSource(
-    parsed, slot, payload.pathToId, options.reads,
-  ));
+  const bound = bindRoomStepSource(parsed, slot, payload.pathToId, options.reads);
+  const ci = payload.geometryResult.coordinateInfo;
+  bound.rtcFrame = ci?.wasmRtcFrame;
+  bound.originShift = ci?.originShift;
+  bound.legacyRtcOffset = ci?.wasmRtcFrame ? undefined : ci?.wasmRtcOffset;
+  registerRoomSymbolicSource(payload.dataStore, bound);
 }

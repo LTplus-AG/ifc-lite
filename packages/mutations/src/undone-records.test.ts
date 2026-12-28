@@ -542,7 +542,9 @@ describe('a record that is undone or redone out of order', () => {
     const first = view.setProperty(WALL, PSET, 'Moved', 1, Real, undefined, false, 'IFCREAL'), second = view.setProperty(WALL, PSET, 'Moved', 5, Real);
     property(view, first, 'undo');
     property(view, second, 'redo');
-    expect(view.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved')).toMatchObject({ value: 5, dataType: 'IFCREAL', unit: 'MILLIMETRE' });
+    const moved = view.getForEntity(WALL)[0].properties.find(p => p.name === 'Moved');
+    expect(moved).toMatchObject({ value: 5, dataType: 'IFCREAL' });
+    expect(moved?.unit).toBeUndefined();
     expectReplay(view);
   });
 

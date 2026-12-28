@@ -165,6 +165,7 @@ function validateMarkAgainstAfterRow(
     readonly unitSiScale?: unknown;
     readonly unitSiOffset?: unknown;
     readonly unitUnscaled?: unknown;
+    readonly unitDropped?: unknown;
     readonly unitRemoved?: unknown;
   },
   after: unknown,
@@ -190,6 +191,10 @@ function validateMarkAgainstAfterRow(
   } else if (row.unitFromFile === true) {
     if (afterRow.unit !== undefined || !origin || origin.unitChanged === true || prop?.unit !== row.unit) {
       throw new TypeError('Property journal unitFromFile mark conflicts with rows.after.');
+    }
+  } else if (row.unitDropped === true) {
+    if (afterRow.unit !== undefined || !origin || origin.unitChanged !== true || prop?.unit !== undefined || afterScale !== undefined || afterOffset !== undefined) {
+      throw new TypeError('Property journal unitDropped mark conflicts with rows.after.');
     }
   } else if (row.unitRemoved === true && row.unit === undefined) {
     // 6.1.0 emits unmarked `{ unitRemoved: true, unit: undefined }` with `origin.unitChanged === true`
@@ -225,7 +230,7 @@ function validateMarkAgainstAfterRow(
 }
 
 /** Validate recorded property unit-scale marks and nested `rows` SI metadata before restore or replay,
- * preserving unmarked legacy rows and quantity semantics (#14989). */
+ * preserving unmarked legacy rows and quantity semantics (#14989, #14996). */
 export function validatePropertyUnitMarks(row: {
   readonly type?: unknown;
   readonly unit?: unknown;
@@ -233,6 +238,7 @@ export function validatePropertyUnitMarks(row: {
   readonly unitSiScale?: unknown;
   readonly unitSiOffset?: unknown;
   readonly unitUnscaled?: unknown;
+  readonly unitDropped?: unknown;
   readonly unitRemoved?: unknown;
   readonly rows?: unknown;
 }): void {
@@ -247,11 +253,14 @@ export function validatePropertyUnitMarks(row: {
   if (row.unitUnscaled !== undefined && row.unitUnscaled !== true) {
     throw new TypeError('Invalid snapshot journal unit scale mark.');
   }
+  if (row.unitDropped !== undefined && row.unitDropped !== true) {
+    throw new TypeError('Invalid snapshot journal unit dropped mark.');
+  }
   if (row.unitSiOffset !== undefined && !(typeof row.unitSiOffset === 'number' && Number.isFinite(row.unitSiOffset))) {
     throw new TypeError('Invalid snapshot journal unit offset.');
   }
   if (!isProperty) {
-    if (row.unitUnscaled !== undefined || row.unitSiOffset !== undefined) {
+    if (row.unitUnscaled !== undefined || row.unitSiOffset !== undefined || row.unitDropped !== undefined) {
       throw new TypeError('Unexpected property unit scale mark on a non-property mutation.');
     }
     return;
@@ -265,11 +274,15 @@ export function validatePropertyUnitMarks(row: {
   const hasScale = row.unitSiScale !== undefined;
   const hasOffset = row.unitSiOffset !== undefined;
   const isUnscaled = row.unitUnscaled === true;
+  const isDropped = row.unitDropped === true;
   const fromFile = row.unitFromFile === true;
   const hasUnit = typeof row.unit === 'string';
   if (hasOffset && !hasScale) throw new TypeError('Property journal unitSiOffset requires unitSiScale.');
   if (isUnscaled && (hasScale || hasOffset || fromFile || row.unitRemoved === true || !hasUnit)) {
     throw new TypeError('Conflicting property journal unitUnscaled mark.');
+  }
+  if (isDropped && (hasScale || hasOffset || isUnscaled || fromFile || hasUnit)) {
+    throw new TypeError('Conflicting property journal unitDropped mark.');
   }
   if (hasScale && (fromFile || row.unitRemoved === true || !hasUnit)) {
     throw new TypeError('Conflicting property journal unitSiScale mark.');

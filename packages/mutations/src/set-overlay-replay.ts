@@ -12,7 +12,7 @@ import { QuantityType } from '@ifc-lite/data';
 import { decodeNonFiniteNumbers, encodeNonFiniteNumbers } from './nonfinite-json.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 import { withOwnRows } from './stored-set-rows.js';
-import { overlayProperty } from './property-overlay-ops.js';
+import { overlayProperty } from './overlay-property.js';
 import { readSetOverlay } from './set-overlay-rows.js';
 import type { Mutation, PropertyMutation, QuantityMutation, SetOverlaySnapshot } from './types.js';
 

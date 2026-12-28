@@ -64,7 +64,7 @@ export const exportWarningsRu = {
   'exportWarning.recordUndeclared': 'Запись #{id} ({type}) пропущена, так как в {schema} нет этого типа.',
   'exportWarning.recordLostReference': 'Запись #{id} ({type}) пропущена, так как обязательный атрибут {schema} ссылается на запись, которой нет в файле.',
   'exportWarning.repeatedId': 'Номер #{id} встречается в источнике несколько раз. Записана только последняя запись, все предыдущие пропущены.',
-  'exportWarning.featureWithoutHost': '{feature} отсутствует в файле, так как несущий элемент не включён в экспорт.',
+  'exportWarning.featureWithoutHost': '{feature} отсутствует в файле, так как элемент-основа не включён в экспорт.',
   'exportWarning.relationshipWithheld': 'Связь #{id} ({type}) пропущена, так как хотя бы одна нужная ей сущность не включена в экспорт. Всё остальное, что она связывала, в файле больше не связано.',
   'exportWarning.styleWithheld': 'Запись #{id} ({type}) пропущена, так как хотя бы одна нужная ей сущность не включена в экспорт.',
   'exportWarning.mergeStoreysMoved': 'Этажи объединены с этажом первой модели на другой высоте ({countDisplay}): {storeys}. Их элементы теперь числятся там.',

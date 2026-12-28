@@ -1507,7 +1507,11 @@ for example `9 [1 – 9]`, also under an official key. With a single bound it is
 number.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
-It does not write georeferencing.
+It does not write georeferencing, and its numbers are in the units of the IFC file.
+It has no `result.stats`. When property sets of one element give an official
+property different values, it writes each value under its pset-qualified key as
+well, also with `onlyKnownProperties: true`. A second set of the same name with
+other values is written as `<Pset> (2)`.
 
 The low-level `IfcxWriter` in `@ifc-lite/ifcx` accepts an optional
 `effectiveSpatialEdges` array when exporting a live `mutationView`. Supply the

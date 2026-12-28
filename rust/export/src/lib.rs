@@ -45,6 +45,7 @@ mod gltf;
 mod hbjson;
 mod ident;
 mod ifc5;
+mod ifc5_properties;
 mod json;
 mod jsonld;
 mod kmz;

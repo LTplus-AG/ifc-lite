@@ -3,8 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { PropertyValueType } from '@ifc-lite/data';
-import { withFileUnit } from './property-history-before.js';
-import { overlayProperty, removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext } from './property-overlay-ops.js';
+import { fileMemberOf, withFileUnit } from './property-history-before.js';
+import { dropsSourceUnit, overlayProperty } from './overlay-property.js';
+import { removePropertyOverlay, writePropertyOverlay, type PropertyOverlayContext } from './property-overlay-ops.js';
+import { keepsPropertyDataType } from './property-unit-kind.js';
 import {
   effectiveNamedScale, hasValidPropertySiUnits, validateOverlayRowSiUnits,
   validatePropertySetOverlay, validatePropertySiUnits, validatePropertyUnitMarks, validateRestoredCreatedSets,
@@ -62,6 +64,7 @@ export function shouldReplayRenamedOverlay(
 ): boolean {
   if (!current?.renamedFrom) {
     return mutation.unitFromFile === true
+      || mutation.unitDropped === true
       || (mutation.type === 'UPDATE_PROPERTY' && mutation.propertyRename === true && mutation.unit !== undefined);
   }
   return effectiveNamedScale(mutation) !== undefined;
@@ -98,13 +101,19 @@ export function replayFileUnitPropertyOverlay(
   const origin = fromFile
     ? withFileUnit(structuredClone(sourceRow.renamedFrom), baseSets)
     : structuredClone(sourceRow.renamedFrom);
+  const fileProp = fileMemberOf(origin, baseSets);
+  const sourceProp = fileProp ?? (fromFile || unitRemoved ? withFileUnit(origin, []).property : origin.property);
+  const priorProp = sourceRow.renamedFrom.property;
   const namedUnit = fromFile ? undefined : mutation.unit;
-  const effectiveType = valueType ?? origin.property.type;
-  const effectiveDataType = dataType ?? sourceRow.dataType ?? origin.property.dataType;
+  const effectiveType = valueType ?? sourceProp.type;
+  let effectiveDataType = dataType;
+  if (effectiveDataType === undefined && keepsPropertyDataType(priorProp.type, effectiveType, undefined, priorProp.dataType)) {
+    effectiveDataType = sourceRow.dataType;
+  }
   const property = overlayProperty(
-    origin.property.name,
+    sourceProp.name,
     { operation: 'SET', value: newValue, valueType: effectiveType, unit: namedUnit, dataType: effectiveDataType },
-    origin.property,
+    sourceProp,
   );
   const scale = fromFile ? undefined : effectiveNamedScale(mutation);
   if (scale?.unitSiScale !== undefined) {
@@ -115,11 +124,12 @@ export function replayFileUnitPropertyOverlay(
     delete property.unitSiScale;
     delete property.unitSiOffset;
   }
+  const dropped = dropsSourceUnit(sourceProp, effectiveType, effectiveDataType, newValue);
   const renamedFrom = {
     ...origin,
     property,
     edited: true,
-    unitChanged: fromFile ? false : (origin.unitChanged || namedUnit !== undefined),
+    unitChanged: fromFile ? dropped : namedUnit !== undefined || dropped,
   };
   const prior = current ?? null;
   const written = writePropertyOverlay(

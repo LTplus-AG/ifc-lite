@@ -77,7 +77,7 @@ export interface Mutation {
   oldUnit?: string | null;
   /** No edit named or removed the unit before (or by) this write: the file's own applies, with its symbol in `oldUnit` (or `unit`), or is `'unused'` by this kind (#14755, #14989). */
   oldUnitFromFile?: true | 'unused';
-  unitFromFile?: true | 'unused'; oldUnitSiScale?: number; unitSiScale?: number; unitSiOffset?: number; unitUnscaled?: true; // SI factor/offset of `unit`, or `unitUnscaled` when a renamed property's named unit has none (#14755, #14989).
+  unitFromFile?: true | 'unused'; oldUnitSiScale?: number; unitSiScale?: number; unitSiOffset?: number; unitUnscaled?: true; unitDropped?: true; // SI factor/offset of `unit`, `unitUnscaled` when a renamed property's named unit has none, or `unitDropped` when a kind/family change dropped the file's unit (#14755, #14989, #14996).
   oldUnitRemoved?: true; // An edit had removed the unit before this write.
   unit?: string; // Unit (for quantities and properties)
   /** Explicitly removed unit in a quantity or property edit; absent in older histories. */

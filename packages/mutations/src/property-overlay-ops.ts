@@ -13,6 +13,7 @@ import { overlayRowKey, overlayRowPrefix } from './overlay-row-key.js';
 import { computeSetClaims, hiddenIdsForSet, mutatedMembersForInstance } from './same-name-set-claims.js';
 import { memberHiddenByRemoval, memberId, preservedRenameRemoval, resolveDeleteMutation, survivingBaseMember, type RenameHiddenIds } from './rename-member-visibility.js';
 import { dropReplacedProperties } from './replaced-set-members.js';
+import { editedRenamedProperty, overlayPropertyReader } from './overlay-property.js';
 import { historyRows, type PropertyRow } from './set-history-rows.js';
 import { snapshotAttributeValue } from './snapshot-attribute-value.js';
 import { generateMutationId, type Mutation, type PropertyMutation, type PropertyValue, type SetOverlaySnapshot } from './types.js';
@@ -23,6 +24,7 @@ export interface PropertyOverlayContext {
   detachedSets: DetachedSets;
   originalPropertySets(id: number): PropertySet[]; listedInFile(id: number): ReturnType<Parameters<typeof attached>[4]>;
   modelId: string;
+  mutationHistory: Mutation[];
   propertyMutations: Map<string, PropertyMutation>;
   propertyTargets: Map<string, readonly [string, string]>;
   propertyKeysByEntity: Map<number, Set<string>>;
@@ -38,20 +40,6 @@ export interface PropertyOverlayContext {
   captureSetOverlay: (kind: 'property', entityId: number, setName: string) => SetOverlaySnapshot;
   stampSetOverlay: (mutation: Mutation, before: SetOverlaySnapshot) => void;
   pushHistory: (mutation: Mutation) => void;
-}
-
-export function overlayProperty(name: string, mutation: PropertyMutation, base?: Property): Property {
-  if (mutation.renamedFrom) return snapshotAttributeValue({ ...mutation.renamedFrom.property, name });
-  const sameUnit = mutation.unit === undefined || mutation.unit === base?.unit;
-  return {
-    name,
-    type: mutation.valueType ?? base?.type ?? PropertyValueType.String,
-    value: mutation.value ?? null,
-    unit: mutation.unit ?? base?.unit,
-    ...(sameUnit && base?.unitSiScale !== undefined ? { unitSiScale: base.unitSiScale } : {}),
-    ...(sameUnit && base?.unitSiOffset !== undefined ? { unitSiOffset: base.unitSiOffset } : {}),
-    dataType: mutation.dataType ?? base?.dataType,
-  };
 }
 
 /** Merge base property sets with overlay mutations and newly created property sets. */
@@ -74,6 +62,7 @@ export function readPropertiesForEntity(
     pset => !pset.predefined && !ctx.deletedPsets.has(`${entityId}:${pset.name}`),
     (pset, prop) => memberHiddenByRemoval(readPropertyMutation(ctx.propertyMutations, entityId, pset.name, prop.name), memberId(prop), pset.name, hiddenForSet(pset.name)));
 
+  const reader = overlayPropertyReader(ctx, entityId);
   for (const pset of basePsets) {
     // A deletion by name is one of the ordinary sets: a read-only one stays (#14924, #14963).
     const deleted = ctx.deletedPsets.has(`${entityId}:${pset.name}`);
@@ -81,10 +70,11 @@ export function readPropertiesForEntity(
     // Only an ordinary set can take the overlay rows of a namesake (#14977).
     if (!deleted && !pset.predefined) seenPsets.add(pset.name);
 
+    const read = reader(pset.name);
     const mutatedProperties = mutatedMembersForInstance<PropertySet, Property, PropertyMutation, Property>(
       entityId, pset, pset.properties, claims, ctx.propertyMutations, ctx.propertyKeysByEntity.get(entityId),
-      (prop, mutation) => overlayProperty(prop.name, mutation, prop), prop => prop,
-      overlayProperty, hiddenForSet(pset.name),
+      (prop, mutation) => read(prop.name, mutation, prop), prop => prop,
+      read, hiddenForSet(pset.name),
     );
 
     if (includeEmpty || mutatedProperties.length > 0) {
@@ -164,7 +154,7 @@ export function writePropertyOverlay(
   const key = overlayRowKey(entityId, psetName, propName);
   const prior = readPropertyMutation(ctx.propertyMutations, entityId, psetName, propName);
   const old = prior?.operation === 'SET' ? prior : unwrittenMember(ctx, entityId, psetName, propName, prior, undefined, basePsets);
-  const unit = givenUnit === undefined && !renamedFrom ? unitKept(prior) : givenUnit ?? undefined;
+  let unit = givenUnit === undefined && !renamedFrom ? unitKept(prior) : givenUnit ?? undefined;
 
   const setMasked = ctx.deletedPsets.has(`${entityId}:${psetName}`);
   const psetExistsInBase = !setMasked && basePsets.some(p => p.name === psetName);
@@ -172,14 +162,9 @@ export function writePropertyOverlay(
 
   // A subsequent value edit still needs the original member's Unit and enumeration.
   if (!renamedFrom && prior?.renamedFrom) {
-    dataType ??= prior.dataType; // kept and named like the unit
-    const originPsetName = prior.renamedFrom.psetName;
-    const originBase = givenUnit === null && originPsetName !== psetName
-      ? ctx.getBasePropertiesForEntity(entityId, name => name === originPsetName)
-      : basePsets;
-    const original = givenUnit === null ? withFileUnit(prior.renamedFrom, [...originBase, ...ctx.originalPropertySets(entityId)]) : prior.renamedFrom;
-    const property = overlayProperty(original.property.name, { operation: 'SET', value, valueType, unit, dataType }, original.property);
-    renamedFrom = { ...original, property, edited: true, unitChanged: unit !== undefined };
+    ({ renamedFrom, unit, dataType } = editedRenamedProperty(ctx, entityId, psetName, prior, prior.renamedFrom,
+      { value, valueType, givenUnit, unit, dataType }, basePsets,
+      givenUnit === null ? withFileUnit(prior.renamedFrom, []).property : prior.renamedFrom.property));
   }
   const newProp = renamedFrom ? { ...renamedFrom.property, name: propName }
     : { name: propName, type: valueType, value, unit, dataType };
@@ -212,8 +197,10 @@ export function writePropertyOverlay(
   }, [psetName, propName]);
 
   // A renamed property edit without a named unit inherits the file's unit (or its absence, e.g. project unit)
-  // from `renamedFrom`; a named-unit edit records its kept SI scale/offset or `unitUnscaled` so replay never guesses (#14989).
+  // from `renamedFrom`, or records `unitDropped` when a change of kind left it without one; a named-unit edit
+  // records its kept SI scale/offset or `unitUnscaled` so replay never guesses (#14989, #14996).
   const inheritedFileUnit = unit === undefined && renamedFrom !== undefined && !renamedFrom.unitChanged;
+  const droppedFileUnit = unit === undefined && renamedFrom?.unitChanged === true && renamedFrom.property.unit === undefined;
   const fileUnit = inheritedFileUnit ? renamedFrom?.property.unit : undefined;
   const namedScale = unit !== undefined && !renameDestination && renamedFrom !== undefined
     ? (renamedFrom.property.unitSiScale !== undefined
@@ -233,7 +220,7 @@ export function writePropertyOverlay(
     oldValue: snapshotAttributeValue(old?.value ?? null),
     newValue: snapshotAttributeValue(value), // An unrecorded edit returns this row unfrozen (#15628).
     valueType,
-    ...(unit !== undefined ? { unit, ...namedScale } : inheritedFileUnit ? { ...(fileUnit !== undefined && { unit: fileUnit }), unitFromFile: true as const } : {}), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
+    ...(unit !== undefined ? { unit, ...namedScale } : inheritedFileUnit ? { ...(fileUnit !== undefined && { unit: fileUnit }), unitFromFile: true as const } : droppedFileUnit ? { unitDropped: true as const } : {}), ...(givenUnit === null && { unitRemoved: true }), ...(!skipHistory && rowsOfEdit(prior, ctx.propertyMutations.get(key))),
     ...(dataType !== undefined ? { dataType } : {}),
     ...(old && propertyHistoryBefore(old, !prior && !existingNewPset)),
   };

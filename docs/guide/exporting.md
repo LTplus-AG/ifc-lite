@@ -378,7 +378,8 @@ await saveFile('quantities.parquet', quantsParquet);
 
 Pass a `MutablePropertyView` as the third constructor argument to export live
 entity, relationship, property, and quantity rows, including sets on created
-entities. Geometry rows still come from the supplied geometry result; use STEP
+entities. `exportBOS` copies the view when it is called, so edits you make while
+it runs are in none of its tables. Geometry rows still come from the supplied geometry result; use STEP
 or IFC5 export when geometry payload edits must be included.
 
 For large integer literals in `IfcNumericMeasure` properties, use `ValueString`
@@ -427,6 +428,8 @@ erDiagram
         string QuantityName
         string QuantityType
         float64 Value
+        string Unit
+        float64 UnitSiScale
         string Formula
     }
 
@@ -442,6 +445,13 @@ erDiagram
     ENTITIES ||--o{ RELATIONSHIPS : from
     ENTITIES ||--o{ RELATIONSHIPS : to
 ```
+
+`Value` in `QUANTITIES` is the number the model states, in the quantity's own unit
+or in that of the project. `Unit` names that unit, and `Value * UnitSiScale` is
+the size in SI units (m, m², m³, kg, s). Use it before you add or compare rows:
+two walls can have the length 3, one in metres and one in millimetres. Both columns
+are null when the unit cannot be read. A count or a plain number has no `Unit`
+and the scale 1. The Rust `.bos` writer does not write these two columns.
 
 ### Using Parquet with Python
 
@@ -459,11 +469,12 @@ wall_areas = (
     .filter(pl.col('Type').str.contains('IfcWall'))
     .join(quantities, left_on='ExpressId', right_on='EntityId')
     .filter(pl.col('QuantityName') == 'NetSideArea')
+    .with_columns((pl.col('Value') * pl.col('UnitSiScale')).alias('area_m2'))
     .group_by('Type')
     .agg([
         pl.count('ExpressId').alias('count'),
-        pl.sum('Value').alias('total_area'),
-        pl.mean('Value').alias('avg_area')
+        pl.sum('area_m2').alias('total_area'),
+        pl.mean('area_m2').alias('avg_area')
     ])
 )
 print(wall_areas)
@@ -832,6 +843,23 @@ together.
 
 #### Warnings in another language
 
+Match each entry in `stats.warningDetails` to its `stats.warnings` line by
+`message`. For repeated lines take the entries in order. Two different quantities
+can produce the same English sentence if their names contain the connecting words.
+Use `params.name`, `params.holder` and `params.owner` when present to display the
+original names. Never split a warning into fields.
+
+The current writer also supplies details for omitted `IfcQuantityNumber` values
+(`quantityAlone`, `quantityHeld`, `quantityOwned`, `quantityShared`), unwritten
+units (`unwrittenUnit`, `unreadableUnit`), and type property sets it could not
+update (`typeSetNoSlot`, `typeSetNoSource`). Structural conversion codes begin
+with `struct`. Their `total` gives the number of records. A merged export can
+report `mergeTaskFields` or `mergeScheduleFields` with the affected IFC attribute
+names in `attributes`. Keep the original line for any code the application
+does not recognize or any warning without details.
+
+##### Reading warnings from earlier versions
+
 The lines in `stats.warnings` are English. `stats.warningDetails` says which
 warning a line is, so that an application can write it in its own language. Each
 entry has the line as `message`, a `code`, and the values in it as `params`, such as
@@ -855,6 +883,20 @@ number, and `units` lists `length`, `plane angle`, `area` or `volume`, separated
 `mergeUnitsNotConverted` means that models were merged although units such as `MASSUNIT`
 differ; its `units` lists those IFC unit types. All other lines have no entry, such as the
 reasons why `normalizeMapGeometry` left a model as it is. Show the English line for them.
+
+Besides these, lines about single edits and records have an entry: values written rounded
+or left out (`propertyRounded`, `attributeNotWhole`), schedule records IFC4 has no place
+for (`scheduleNotConverted`, `scheduleAsTask`), edits a delta cannot carry
+(`deltaAttributes`), and relationships that lost an element or a name (`typeAssignmentLost`,
+`relationEditDropped`).
+
+In `exportAnonymizedSubset`, codes for warnings specific to anonymization start with
+`anonymize`. The function also appends any entries from `exportResult.stats.warningDetails`
+to `stats.warningDetails`. Those entries keep their regular export warning codes.
+
+A value whose name ends in `En` holds English words for the English line,
+and another value gives the same without words. The lines about quantities left out have no
+entry, nor have the lines about schedule records in a merged export.
 
 #### Editing the coordinate reference system in STEP
 
@@ -1507,7 +1549,11 @@ for example `9 [1 – 9]`, also under an official key. With a single bound it is
 number.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
-It does not write georeferencing.
+It does not write georeferencing, and its numbers are in the units of the IFC file.
+It has no `result.stats`. When property sets of one element give an official
+property different values, it writes each value under its pset-qualified key as
+well, also with `onlyKnownProperties: true`. A second set of the same name with
+other values is written as `<Pset> (2)`.
 
 The low-level `IfcxWriter` in `@ifc-lite/ifcx` accepts an optional
 `effectiveSpatialEdges` array when exporting a live `mutationView`. Supply the
@@ -1516,6 +1562,12 @@ complete current `IfcRelAggregates`, `IfcRelNests`, and
 relationshipType }` records. This replaces the parsed `spatialHierarchy` for
 child links, so containment edits appear in the IFCX file. The writer reports
 an error if it detects an edited spatial relationship without these edges.
+
+`IfcxWriter` writes each property as `user::<Set>::<Name>`. The set name ends at
+the first `::`, so a property name may hold any text. A set name that contains
+`::`, ends in `:` or is empty follows a further `::`, with `:` as `%3A` and `%`
+as `%25`: property `C` of the set `A::B` is `user::::A%3A%3AB::C`. `parseUserKey`
+reads both forms, and the set opens as `User <Set>`.
 
 ### IFCX with parametric products to IFC4 or IFC4.3
 
@@ -1561,10 +1613,8 @@ class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
 
 - An instance is dropped when its values changed after its geometry was stored,
   and when its class is not that of its type. Its error does not stop the export.
-- When the name of an edge to a type does not fit the class of the occurrence, such as
-  `wallType` on an `IfcValve`, the export still counts the inputs that come through that
-  edge. It can then drop an instance that is current, or write one whose stored geometry
-  is out of date. `issues` names the edge in both cases, so check such an occurrence.
+- Inputs come from the type edge for the class of the occurrence. For example,
+  a valve ignores inputs inherited through a `wallType` edge.
 - A stored mesh that does not match its digest, or whose indices are not
   triangles of its points, is left out, and the other meshes of the element stay.
 - A type that pins no definition is not written, and its occurrences are written
@@ -1575,6 +1625,11 @@ class, which is written as its base: `IfcWallStandardCase` as `IfcWall`.
 The promise rejects when the file has no `IfcProject`, when IFC does not allow the
 nesting of its spatial nodes, when a spatial node is mirrored or scaled, and when two
 nodes have one GlobalId: a path that is a GlobalId is kept, and can be that of a UUID path.
+
+`readExportScene(layers)` in `@ifc-lite/ifcx` also exposes typed values, catalogue
+entries, ports, classifications and materials. Siblings follow child names in
+Unicode code point order. Use the list order in place of `order` and
+`catalog.articleNumber` in place of `tag`.
 
 Properties, catalogue entries, ports, materials, classifications, colours,
 georeferencing and openings are not written yet, and are reported. Unlike

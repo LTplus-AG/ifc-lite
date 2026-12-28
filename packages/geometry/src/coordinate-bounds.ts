@@ -232,6 +232,26 @@ export function shiftPositionsInPlace(
     }
 }
 
+const NO_SHIFT: Vec3 = { x: 0, y: 0, z: 0 };
+
+/**
+ * Move one mesh by `-shift`, in place. A mesh with its own `origin` moves in that
+ * origin, which is f64: its f32 vertices are small and stay exact, where a shift of
+ * hundreds of kilometres would round them to centimetres (#15633). They still pass
+ * `shiftPositions`, which sets unusable vertices to the mesh's local zero.
+ */
+export function shiftMeshInPlace(
+    mesh: Pick<MeshData, 'positions' | 'origin'>,
+    shift: Vec3,
+    shiftPositions: (positions: Float32Array, shift: Vec3) => void,
+): void {
+    const origin = mesh.origin;
+    shiftPositions(mesh.positions, origin ? NO_SHIFT : shift);
+    if (origin && (shift.x !== 0 || shift.y !== 0 || shift.z !== 0)) {
+        mesh.origin = [origin[0] - shift.x, origin[1] - shift.y, origin[2] - shift.z];
+    }
+}
+
 /** Shift bounds by subtracting `shift`. */
 export function shiftBoundsBy(bounds: AABB, shift: Vec3): AABB {
     return {

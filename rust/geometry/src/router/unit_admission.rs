@@ -73,19 +73,14 @@ impl GeometryRouter {
     /// declared factor answers `NaN`, which [`Self::set_unit_scale`] refuses,
     /// and a strict (geometry) decoder counts it.
     pub(super) fn project_unit_scale(decoder: &mut EntityDecoder) -> f64 {
-        if let Some(id) = decoder.project_id() {
-            if let Ok(unit) = ifc_lite_core::resolve_length_unit(decoder, id) {
-                return match unit.unusable_factor {
-                    Some(factor) => {
-                        if decoder.strict_reals() {
-                            let _counted = decoder.refuse_record(factor);
-                        }
-                        f64::NAN
-                    }
-                    None => unit.scale,
-                };
+        let Some(id) = decoder.project_id() else { return 1.0 };
+        let unit = ifc_lite_core::LengthUnit::resolve_or_refuse(decoder, id);
+        if let Some(record) = unit.unusable_factor {
+            if decoder.strict_reals() {
+                let _counted = decoder.refuse_record(record);
             }
+            return f64::NAN;
         }
-        1.0
+        unit.scale
     }
 }

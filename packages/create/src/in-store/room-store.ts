@@ -6,7 +6,7 @@
 import { editOwnershipRefusal } from '@ifc-lite/export';
 import { getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { recordSessionMutation, type StoreEditor } from '@ifc-lite/mutations';
-import { addSpaceToStore } from './space.js';
+import { addSpaceToStore, buildSpaceInStore } from './space.js';
 import { GENERATED_SPACE_OBJECTTYPE } from './generate-spaces.js';
 import type { AuthoringGuidOptions } from './anchor.js';
 import { resolveSpatialAnchor } from './resolve-anchor.js';
@@ -17,7 +17,7 @@ import { effectiveStoreyId } from './edit/effective-storey.js';
 import { emitClippedProfile } from './element-split-slab.js';
 import { readSplitSource, withSplitProductAttributes } from './split-identity.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
-import { setSpaceAreasInStore, type SpaceAreas } from './edit/space-areas.js';
+import { attachSavedSpaceCommon, carrySpaceCommonProperties, savedSpaceCommonSets, setSpaceAreasInStore, type SpaceAreas } from './edit/space-areas.js';
 import { rehomeSpaceContents } from './edit/space-contents.js';
 import { moveSpaceBoundaries, type MergedArea } from './edit/space-boundaries.js';
 import { moveSpaceMemberships, roomContents } from './edit/space-memberships.js';
@@ -196,20 +196,25 @@ function splitRoomInStore(store: IfcDataStore, draft: StoreEditor, plan: RoomPla
   const registry = getSchemaRegistryForVersion(schema === 'IFC2X3' || schema === 'IFC4X3' ? schema : 'IFC4');
   if (classification == null && !registry.entities.IfcSpace.allAttributes![9].optional) throw new Error('Room layout requires source classification');
   const anchor = { ...resolveSpatialAnchor(store, plan.storeyId, view), guidRandom: options.guidRandom };
-  const added = cut.map(face => withSplitProductAttributes(draft, source, patched => addSpaceToStore(patched, anchor, {
+  const savedCommon = savedSpaceCommonSets(store, draft, link.expressId, classification === '.EXTERNAL.');
+  const added = cut.map(face => withSplitProductAttributes(draft, source, patched => buildSpaceInStore(patched, anchor, {
     Profile: 'polygon', Position: [0, 0, chain.baseElevation], OuterCurve: outlineOf(face, link), Height: chain.thickness,
     ...source.identity,
     ...(typeof classification === 'string' ? { PredefinedType: classification.replace(/^\.|\.$/g, '') } : {}),
     // Read the ids in use again for each piece: they include the piece before it.
     GlobalId: deriveSplitGlobalId(typeof attrs[0] === 'string' ? attrs[0] : String(link.expressId), globalIdTakenIn([{ dataStore: store, view }, ...globalIdScopes])),
-  }).spaceId));
+  }, { omitCommonPset: savedCommon.length > 0 }).spaceId));
+  attachSavedSpaceCommon(draft, anchor.ownerHistoryId, added, savedCommon, options.guidRandom);
   rewriteRoomOutlineInStore(store, draft, link.expressId, chain, outlineOf(kept, link), areasOf(kept));
   return added;
 }
 
 /** Give the rooms cut from `plan` its metadata, except the areas, which are their own. */
 function carryRoomMetadata(store: IfcDataStore, draft: StoreEditor, { link, chain, cut }: RoomPlan, added: readonly number[], options: AuthoringGuidOptions): void {
+  const external = readSplitSource(store, draft, link.expressId)?.attributes[9] === '.EXTERNAL.';
+  const hasSavedCommon = savedSpaceCommonSets(store, draft, link.expressId, external).length > 0;
   cloneElementMetadata(store, draft.getMutationView(), draft, link.expressId, [...added], options.guidRandom);
+  carrySpaceCommonProperties(store, draft, link.expressId, added, external, hasSavedCommon, options.guidRandom);
   added.forEach((id, i) => setSpaceAreasInStore(store, draft, id, areasOf(cut[i]), chain.thickness, true));
 }
 

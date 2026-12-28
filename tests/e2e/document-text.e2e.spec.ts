@@ -12,6 +12,19 @@ import { inflateSync } from 'node:zlib';
 import { IfcTypeEnum } from '../../packages/data/src/index';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
+/**
+ * This spec serves the viewer from an unbundled Vite dev server (`createServer`
+ * with a fresh temp `cacheDir`), so the first mount of a lazy-loaded panel
+ * (`DocumentPanel`, `ValidationPanel`, `ComparePanel`) — and the first composed
+ * `DocumentPreview` (`useDocumentLayout`'s dynamic `import('jspdf')` and async
+ * `useDocumentTables`) — in each browser context or after `page.reload()`
+ * fetches ~900–1,600 ESM modules over HTTP/1.1. Hosted CI runners routinely
+ * cross Playwright's 5 s default `expect` timeout (observed 5.5–11.5 s on
+ * `ValidationPanel` and post-reload `DocumentPanel`); give those initial lazy
+ * mount / first-preview assertions 30 s while keeping all subsequent assertions
+ * at the strict 5 s default.
+ */
+const LAZY_PANEL_MOUNT_TIMEOUT_MS = 30_000;
 interface DevServer {
   listen(): Promise<void>;
   close(): Promise<void>;
@@ -96,13 +109,13 @@ test('#6488 a popped-out document remains usable after rename, cancel and Escape
     // Exercise the supported window.open path consistently on desktop/headless.
     Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true });
   });
-  await expect(page.locator('[data-document-panel]').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-document-panel]').first()).toBeVisible({ timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   await page.getByRole('button', { name: 'Sidebar options', exact: true }).click();
   const popupPromise = page.waitForEvent('popup');
   await page.getByRole('menuitem', { name: 'Pop out to another screen', exact: true }).click();
   const popup = await popupPromise;
   const panel = popup.locator('[data-document-panel]');
-  await expect(panel).toBeVisible();
+  await expect(panel).toBeVisible({ timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   for (const action of ['save', 'cancel', 'escape'] as const) {
     await panel.getByRole('button', { name: 'Document actions' }).click();
     await popup.getByRole('menuitem', { name: 'Rename', exact: true }).click();
@@ -152,11 +165,11 @@ test('#6485 named model fields retain their source and authored page breaks expo
     state.setSidebarActivePanel('document');
   });
   const panel = page.locator('[data-document-panel]').first();
-  await expect(panel).toBeVisible();
+  await expect(panel).toBeVisible({ timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   const bridge = panel.locator('[data-block-editor="bridge"]');
   await bridge.getByRole('combobox', { name: 'Field source model' }).selectOption({ label: 'infra-bridge.ifc' });
   await bridge.getByRole('combobox', { name: 'Insert field', exact: true }).selectOption('Model["infra-bridge.ifc"].Name');
-  await expect(panel.locator('[data-preview-block="bridge"] [data-block-text]')).toHaveText('infra-bridge.ifc');
+  await expect(panel.locator('[data-preview-block="bridge"] [data-block-text]')).toHaveText('infra-bridge.ifc', { timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   await panel.getByRole('button', { name: 'Add block', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Page break', exact: true }).click();
   await panel.getByRole('button', { name: 'Add block', exact: true }).click();
@@ -183,7 +196,7 @@ test('#6485 named model fields retain their source and authored page breaks expo
   const popup = await popupPromise;
   await popup.setViewportSize({ width: 1100, height: 1800 });
   const popupPanel = popup.locator('[data-document-panel]');
-  await expect(popupPanel.locator('[data-preview-section]')).toHaveCount(2);
+  await expect(popupPanel.locator('[data-preview-section]')).toHaveCount(2, { timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   await expect(popupPanel.locator('[data-preview-block="bridge"] [data-block-text]')).toBeVisible();
   await popupPanel.screenshot({ path: testInfo.outputPath('model-sources-page-breaks-preview.png') });
   await popup.close();
@@ -291,7 +304,7 @@ test('#6500/#6568 explicitly saved real IFC checks survive reload and remain ind
   await livePanel.getByRole('button', { name: 'Add block', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Validation report', exact: true }).click();
   await livePanel.getByRole('combobox', { name: 'Saved report source', exact: true }).last().selectOption('live:ids');
-  await expect(livePanel.locator('[data-report-model-scope]')).toHaveText('Models: building-architecture.ifc');
+  await expect(livePanel.locator('[data-report-model-scope]')).toHaveText('Models: building-architecture.ifc', { timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   await livePanel.getByRole('button', { name: 'Refresh from current validation report', exact: true }).click();
   await expect(livePanel.locator('[data-report-model-scope]')).toHaveText('Models: building-architecture.ifc');
   await page.screenshot({ path: testInfo.outputPath('live-evaluated-scope-after-model-rename.png') });
@@ -308,7 +321,7 @@ test('#6500/#6568 explicitly saved real IFC checks survive reload and remain ind
     state.openPanelInHome('document');
   });
   const panel = page.locator('[data-document-panel]').first();
-  await expect(panel).toBeVisible();
+  await expect(panel).toBeVisible({ timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   for (const report of reports) {
     await panel.getByRole('button', { name: 'Add block', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Validation report', exact: true }).click();
@@ -322,7 +335,7 @@ test('#6500/#6568 explicitly saved real IFC checks survive reload and remain ind
   await panel.getByRole('combobox', { name: 'Saved report source', exact: true }).first().selectOption(`saved:${reports[1].id}`);
   await expect(layouts.first()).toHaveValue('compact');
   await panel.getByRole('combobox', { name: 'Saved report source', exact: true }).first().selectOption(`saved:${reports[0].id}`);
-  await expect(panel.locator('[data-ids-report-variant="compact"]')).toHaveCount(1);
+  await expect(panel.locator('[data-ids-report-variant="compact"]')).toHaveCount(1, { timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   await expect(panel.getByRole('button', { name: 'Refresh from current validation report', exact: true })).toHaveCount(0);
   const embedded = await page.evaluate(() => {
     const state = globalThis.__ifc_lite_viewer_store__.getState();
@@ -363,7 +376,7 @@ test('#6506 three real model pairs survive reload and export the selected saved 
   const openCompare = async () => {
     await page.getByRole('tab', { name: 'Analyze', exact: true }).click();
     await page.getByRole('button', { name: /^Compare/ }).first().click();
-    await expect(page.locator('[data-saved-comparisons]')).toBeVisible();
+    await expect(page.locator('[data-saved-comparisons]')).toBeVisible({ timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   };
   await page.goto(`${viewerUrl}?model=/samples/building-architecture.ifc`);
   await settle(1);
@@ -420,7 +433,7 @@ test('#6506 three real model pairs survive reload and export the selected saved 
   expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().savedComparisons)).toEqual(history);
   await page.getByRole('button', { name: /^Document/ }).first().click();
   const panel = page.locator('[data-document-panel]');
-  await expect(panel).toBeVisible();
+  await expect(panel).toBeVisible({ timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   await panel.getByRole('button', { name: 'Add block', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Saved comparison', exact: true }).click();
   await panel.getByRole('combobox', { name: 'Choose saved comparison for document' }).selectOption(history[0].id);
@@ -470,7 +483,7 @@ test('#6506 three real model pairs survive reload and export the selected saved 
     await recoveryPage.getByRole('tab', { name: 'Analyze', exact: true }).click();
     await recoveryPage.getByRole('button', { name: /^Compare/ }).first().click();
     const library = recoveryPage.locator('[data-saved-comparisons]');
-    await expect(library).toBeVisible();
+    await expect(library).toBeVisible({ timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
     const notice = library.getByRole('alert');
     await expect(notice).toContainText('Some older entries could not be imported. Their original data is preserved');
     const noticeColors = await opaqueTextColors(notice);
@@ -534,9 +547,9 @@ test('#6489 real IFC document tables retain independent ordering and coloured re
     state.setActiveDocumentId('table-options-6489'); state.showWorkspacePanel('document');
   }, [IfcTypeEnum.IfcWall, IfcTypeEnum.IfcBuildingElementProxy, IfcTypeEnum.IfcFurniture, IfcTypeEnum.IfcBeam]);
   const panel = page.locator('[data-document-panel]:visible');
-  await expect(panel).toHaveCount(1);
+  await expect(panel).toHaveCount(1, { timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   // Each authored table can continue across real composed pages (#6610).
-  await expect(panel.locator('[data-preview-block="largest"] table').first()).toBeVisible();
+  await expect(panel.locator('[data-preview-block="largest"] table').first()).toBeVisible({ timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   await expect(panel.locator('[data-preview-block="labels"] table').first()).toBeVisible();
   await expect(panel.locator('[data-block-table] tbody tr[data-role="row"]')).toHaveCount(62);
   await page.getByRole('button', { name: 'Maximize', exact: true }).click();
@@ -599,7 +612,7 @@ test('#6489 real IFC document tables retain independent ordering and coloured re
   await page.getByRole('tab', { name: 'Analyze', exact: true }).click();
   await page.getByRole('button', { name: /^Document/ }).first().click();
   const restored = page.locator('[data-block-editor="labels"]');
-  await expect(restored.getByRole('combobox', { name: 'Group order', exact: true })).toHaveValue('label');
+  await expect(restored.getByRole('combobox', { name: 'Group order', exact: true })).toHaveValue('label', { timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   await expect(restored.locator('input[aria-label="Header background"]')).toHaveValue('#ffee88');
 });
 
@@ -616,7 +629,7 @@ test('#6507 real IFC discipline checklists remain independent and print their ch
   });
   // Assert the actual independent-instance workflow before consulting its
   // identity: a revert must report missing behavior, not a missing field.
-  await expect(page.getByRole('button', { name: 'New from this checklist', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New from this checklist', exact: true })).toBeVisible({ timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   const architectureId = await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().manualLibrary.activeId!);
   const row = page.getByTestId('manual-check');
   await row.getByRole('button', { name: 'Pass', exact: true }).click();
@@ -666,7 +679,7 @@ test('#6507 real IFC discipline checklists remain independent and print their ch
   await panel.getByRole('combobox', { name: 'Checklist layout', exact: true }).last().selectOption('compact');
   await panel.getByRole('checkbox', { name: 'Show benchmark scores', exact: true }).last().uncheck();
   const previews = panel.locator('[data-block-manual-report]');
-  await expect(previews).toHaveCount(2);
+  await expect(previews).toHaveCount(2, { timeout: LAZY_PANEL_MOUNT_TIMEOUT_MS });
   await expect(previews.first()).toContainText('Architecture survey approved');
   await expect(previews.last()).not.toContainText('Structure survey pending');
   await expect(previews.last()).toContainText('WARNING');

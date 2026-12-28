@@ -68,6 +68,19 @@ it('finds a replaced quantity edit for a caller that reads the file itself', () 
   expect(view.getQuantityMutation(WALL, 'Set', 'B', { includeReplaced: true })).toBeUndefined();
 });
 
+it('gives out a replaced List value only when asked, and then as a copy (#15628)', () => {
+  const view = new MutablePropertyView(null, 'm');
+  view.setProperty(WALL, 'Set', 'Tags', ['A'], PropertyValueType.List);
+  view.createPropertySet(WALL, 'Set', [{ name: 'C', value: ['C'], type: PropertyValueType.List }]);
+  view.setOnDemandExtractor(() => []);
+  expect(view.getPropertyValue(WALL, 'Set', 'Tags')).toBeNull();
+  expect(view.getPropertyMutation(WALL, 'Set', 'Tags')).toBeUndefined();
+  const replaced = () => view.getPropertyMutation(WALL, 'Set', 'Tags', { includeReplaced: true })?.value;
+  for (const value of [replaced(), view.getPropertyValue(WALL, 'Set', 'C')]) (value as unknown[])[0] = 'changed';
+  expect(replaced()).toEqual(['A']);
+  expect(view.getPropertyValue(WALL, 'Set', 'C')).toEqual(['C']);
+});
+
 describe.each(Object.entries(KINDS))('looking up %s after a set was created again', (_kind, { create, write, remove, removeSet, attach, find, list }) => {
   /** A session without a reader: `Set` had A and B, and was created again with C. */
   function recreated() {

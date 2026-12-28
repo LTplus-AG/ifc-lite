@@ -229,10 +229,8 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
       changeSets.delete(id);
       return { changeSets, activeChangeSetId: state.activeChangeSetId === id ? null : state.activeChangeSetId };
     }),
-    exportChangeSet: (id) => {
-      const changeSet = get().changeSets.get(id);
-      return changeSet ? JSON.stringify({ version: 1, changeSet, exportedAt: Date.now() }, null, 2) : null;
-    },
+    // Only the loaded runtime creates or imports a set, and only it can write the file without losing NaN (#15630).
+    exportChangeSet: (id) => (get().changeSets.has(id) ? notLoaded('exportChangeSet') : null),
     hasChanges: (modelId) => get().dirtyModels.has(modelId) || hasPendingScheduleEdits(get(), modelId),
     getMutationsForModel: (modelId) => get().getMutationView(modelId)?.getMutations() ?? [],
 

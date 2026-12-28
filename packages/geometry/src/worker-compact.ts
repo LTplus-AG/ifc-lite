@@ -46,6 +46,30 @@ export function tagCompactMesh(meshData: object, rows: Map<number, CompactWireRe
   if (wire) (meshData as { compact?: CompactWireRef }).compact = wire;
 }
 
+/**
+ * Move what `attempt` encoded to `session`. Returns how many payloads the session
+ * already held: the attempt's wire refs count from there (see `shiftCompactRefs`).
+ */
+export function commitSessionCompact(attempt: object, session: object): number {
+  const staged = pending.get(attempt);
+  const held = pending.get(session);
+  if (!staged || staged.length === 0) return held?.length ?? 0;
+  pending.delete(attempt);
+  if (!held) { pending.set(session, staged); return 0; }
+  const base = held.length;
+  for (const payload of staged) held.push(payload);
+  return base;
+}
+
+/** Re-number the wire refs of an attempt's meshes after `commitSessionCompact`. */
+export function shiftCompactRefs(meshes: readonly object[], base: number): void {
+  if (base === 0) return;
+  for (const mesh of meshes) {
+    const wire = (mesh as { compact?: CompactWireRef }).compact;
+    if (wire) wire.batch += base;
+  }
+}
+
 /** The session's payloads for the batch message being posted, their buffers queued on `transfers`. */
 export function takeSessionCompact(session: object, transfers: ArrayBuffer[]): { compactBatches?: CompactPayload[] } {
   const payloads = pending.get(session);

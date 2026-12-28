@@ -124,7 +124,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
       });
       abort.signal.throwIfAborted();
       if (mounted.current) { setAssetId(response.assetId); setAssetName(response.name ?? exportedAssetName); }
-      return { success: true, message: t('ionUpload.accepted'), ...(unitWarnings.length ? { warnings: unitWarnings } : {}) };
+      return { success: true, message: t('ionUpload.accepted'), ...(unitWarnings.length ? { warnings: result.shownWarnings } : {}) };
     } catch (error) {
       if (mounted.current && error instanceof IonUploadError) {
         setAssetId(error.assetId); setAssetName(exportedAssetName);

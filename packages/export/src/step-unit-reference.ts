@@ -17,6 +17,7 @@ import {
   type IfcEntity, type StandardUnit, type UnitChoices, type UnitNeed,
 } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import type { ExportPass } from './step-export-types.js';
 import { decodeNativeSetLine, currentSetLine } from './step-native-set-record.js';
 import { asMetadataReadView } from './step-overlay-property-base.js';
@@ -59,7 +60,7 @@ export interface UnitWriter {
   /** The records of the units written since the last call. */
   takeLines(): string[];
   /** One warning for each unit that was not written, naming the first few values it belongs to, with the ids of all their elements. */
-  warnings(): { message: string; recordIds: readonly number[] }[];
+  warnings(): { detail: ExportWarningDetail; recordIds: readonly number[] }[];
 }
 
 /** Values a warning names before it only counts the rest. */
@@ -180,12 +181,14 @@ export function createUnitWriter(ctx: PropertySetContext, pass: ExportPass): Uni
       return lines;
     },
     warnings: () => [...lost].map(([name, { count, first, elements }]) => {
-      const named = first.map(({ subject, entityId }) => `${subject} of ${describeElement(ctx, pass, entityId)}`).join(', ');
-      const more = count > first.length ? ` and ${count - first.length} more` : '';
-      const message = `${name === UNREADABLE ? 'A unit without a readable name' : `The unit ${JSON.stringify(name)}`} could not be written for `
-        + `${count === 1 ? named : `${count} values: ${named}${more}`}. `
-        + `${count === 1 ? 'The value was' : 'The values were'} saved without a unit and will be read in the project's unit.`;
-      return { message, recordIds: [...elements] };
+      const names = first.map(({ subject, entityId }) => ({ subject, element: describeElement(ctx, pass, entityId) }));
+      const namedEn = names.map(({ subject, element }) => `${subject} of ${element}`).join(', ');
+      const remaining = count - first.length;
+      const examples = names.map(({ subject, element }) => `${subject} (${element})`).join(', ') + (remaining ? ` (+${remaining})` : '');
+      const lostUnit = { total: count, examples, namedEn, remaining };
+      const detail = name === UNREADABLE ? warningDetail('unreadableUnit', lostUnit)
+        : warningDetail('unwrittenUnit', { ...lostUnit, unit: JSON.stringify(name) });
+      return { detail, recordIds: [...elements] };
     }),
   };
 }

@@ -92,19 +92,21 @@ export function createStyleEntityReader(
   const snapshot = createSchemaEntityNameSnapshot(getSchemaRegistryForVersion(version));
   const extractor = store.source.byteLength > 0 ? new EntityExtractor(store.source) : null;
   const encoder = new TextEncoder();
-  let cacheRevision = view.getMutationRevision();
+  let cacheRevision: number | undefined;
   const sourceRecords = new Map<number, ReturnType<typeof effectiveSourceRecord>>();
   const readSourceRecord = (
     id: number,
     ref: { byteOffset: number; byteLength: number; type: string },
     cacheable: boolean,
   ) => {
-    const revision = view.getMutationRevision();
+    // A partial view without a revision cannot prove an earlier read is current.
+    const revision = typeof view.getMutationRevision === 'function' ? view.getMutationRevision() : undefined;
+    const useCache = cacheable && revision !== undefined;
     if (revision !== cacheRevision) {
       sourceRecords.clear();
       cacheRevision = revision;
     }
-    if (cacheable) {
+    if (useCache) {
       const cached = sourceRecords.get(id);
       if (cached) return cached;
     }
@@ -115,7 +117,7 @@ export function createStyleEntityReader(
       ref.type,
       version,
     );
-    if (cacheable) sourceRecords.set(id, evaluated);
+    if (useCache) sourceRecords.set(id, evaluated);
     return evaluated;
   };
   return (id) => {

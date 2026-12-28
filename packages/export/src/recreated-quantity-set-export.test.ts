@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { QuantityType } from '@ifc-lite/data';
-import { MutablePropertyView, replayQuantityMutation } from '@ifc-lite/mutations';
+import { MutablePropertyView, replayQuantityMutation, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 import { IfcParser, extractQuantitiesOnDemand } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
 
@@ -57,5 +57,18 @@ describe('saving a quantity set that was created again without a reader (#14735)
     view.restoreSetOverlay(created.setOverlay!.after);
     expect(view.getMutations().every(({ undone }) => undone)).toBe(true);
     expect(await saved(view)).toEqual({ Length: 9, Height: 2, Width: 5 });
+  });
+
+  it('keeps an unrecorded edit of a restored session whose journal has only an undone edit', async () => {
+    const store = await parse(new TextEncoder().encode(FILE));
+    const connected = new MutablePropertyView(null, 'm');
+    connected.setQuantityExtractor(id => extractQuantitiesOnDemand(store, id));
+    replayQuantityMutation(connected, connected.setQuantity(1, 'Q', 'Length', 4, Length), 'undo', true);
+    connected.setQuantity(1, 'Q', 'Length', 5, Length, undefined, true);
+    const view = new MutablePropertyView(null, 'm'), hash = { sourceContentHash: 'a'.repeat(64) };
+    restoreOverlay(view, snapshotOverlay(connected, hash), hash);
+    expect(view.hasQuantityBase()).toBe(false);
+    expect(view.getMutations().map(({ undone }) => undone)).toEqual([true]);
+    expect(await saved(view)).toEqual({ Length: 5, Height: 2 });
   });
 });

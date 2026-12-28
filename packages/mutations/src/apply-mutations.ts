@@ -15,11 +15,11 @@ import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-
 import { replayedPropertyUnit, shouldReplayRenamedOverlay, validatePropertyUnitMarks } from './property-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
-import { historyRow } from './indexed-mutation-history.js';
+import { recordRestoredCreation } from './retained-journal-rows.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
 import { lastPropertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import { quantityKey, type IfcAttributeValue, type PropertyMutation, type PropertyValue, type PropertyPath, type Mutation, type NewEntity } from './types.js';
+import { quantityKey, type IfcAttributeValue, type PropertyMutation, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -99,6 +99,7 @@ export function applyMutationsBatch(
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
   recordCreation?: (mutation: Mutation) => boolean,
+  markPropertyDeleted?: (mutation: Mutation) => void,
 ): void {
   mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
@@ -204,7 +205,8 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY':
         if (mutation.psetName && mutation.propName) {
-          target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
+          // A target that cannot see the property keeps the deletion for an export, which can (#14977).
+          if (target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName) === null) markPropertyDeleted?.(mutation);
         }
         break;
 
@@ -334,7 +336,7 @@ export function applyMutationsBatch(
           const { entityId, psetName, newValue } = mutation;
           const recorded = target.restoreSetOverlay ? recordedSetOverlay(mutation, 'property') : null;
           replaySetOverlay(target, mutation, recorded,
-            () => target.createPropertySet(entityId, psetName, lastPropertyRows(newValue, psetName), recorded?.after.created === null));
+            () => target.createPropertySet(entityId, psetName, lastPropertyRows(newValue, psetName), mutation.besidePredefined === true || recorded?.after.created === null));
         }
         break;
 
@@ -365,22 +367,13 @@ export function applyMutationsBatch(
   }
 }
 
-/** Put a restored entity's creation at its journal position without writing the entity again. */
-export function recordRestoredCreation(history: Mutation[], mutation: Mutation, entity: NewEntity | undefined, modelId: string): boolean {
-  if (!entity?.creationId || entity.creationId !== mutation.id) return false;
-  if (!historyRow(history, mutation.id)) {
-    history.push({ id: mutation.id, type: 'CREATE_ENTITY', timestamp: mutation.timestamp, modelId,
-      entityId: entity.expressId, attributeName: entity.type });
-  }
-  return true;
-}
-
 /** Replay a journal inside an overlay draft, taking each prior value from that draft. */
 export function replayOverlayMutations(
   target: MutationApplyTarget,
   context: () => DetachContext & EntityOverlayStateRefs,
   mutations: Mutation[],
   ensureQuantityDeletion: Parameters<typeof applyMutationsBatch>[4],
+  markPropertyDeleted: (mutation: Mutation) => void,
 ): void {
   const revision = context().markOverlayChanged;
   for (const mutation of mutations) revision(mutation.entityId);
@@ -394,5 +387,6 @@ export function replayOverlayMutations(
       const { mutationHistory, modelId, newEntities } = context();
       return recordRestoredCreation(mutationHistory, mutation, newEntities.peek(mutation.entityId), modelId);
     },
+    markPropertyDeleted,
   );
 }

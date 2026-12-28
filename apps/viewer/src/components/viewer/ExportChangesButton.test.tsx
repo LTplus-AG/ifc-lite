@@ -345,7 +345,11 @@ describe('ExportChangesButton — review/export divergence (issue: detect-and-re
     await act(async () => { findDialogExportButton().click(); });
     await waitFor(() => downloadedNames().length === 1, 'the file must still download');
     await waitFor(() => document.body.querySelector('[role="dialog"] section') !== null, 'the warning must be shown');
-    assert.match(dialogText(), /1 warning.*The unit "furlong" could not be written for Pset_New\.A of IfcWall "Wall A" \(#\d+\)\./s);
+    assert.match(dialogText(), /1 warning/);
+    const warning = document.querySelector('[role="dialog"] section details li')?.textContent ?? '';
+    assert.match(warning, /The unit "furlong" could not be written/);
+    assert.match(warning, /The project unit will apply/);
+    assert.match(warning, /Pset_New\.A .*IfcWall "Wall A" \(#\d+\)/);
   });
 
   it('refuses to export and keeps the dialog open when the overlay changes while the review is open, bypassing tracked set()', async () => {

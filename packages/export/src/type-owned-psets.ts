@@ -16,6 +16,7 @@
 
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import { BARE_REF_RE } from './reference-line-filter.js';
 import {
   readStepSlots,
@@ -262,18 +263,7 @@ export function rewriteTypeOwnedPsetLine(
 export function typeOwnedPsetRewriteWarning(
   entityId: number,
   reason: 'unparseable-line' | 'no-source-bytes',
-): string {
-  if (reason === 'no-source-bytes') {
-    return (
-      `Type object #${entityId}: no source bytes were available to rewrite, so its `
-      + 'property-set change was not applied and no line was written for it.'
-    );
-  }
-  return (
-    `Type object #${entityId}: its source line does not parse as a STEP record with a `
-    + `HasPropertySets slot (slot ${HAS_PROPERTY_SETS_SLOT}), so its property-set change was `
-    + 'not applied. The line was kept as it stands, carrying the session\'s other edits, rather '
-    + 'than dropped — but any replacement property set this export generated for it is '
-    + 'unreferenced. Repair the record in the source file and export again.'
-  );
+): ExportWarningDetail {
+  return reason === 'no-source-bytes' ? warningDetail('typeSetNoSource', { id: entityId })
+    : warningDetail('typeSetNoSlot', { id: entityId, slot: HAS_PROPERTY_SETS_SLOT });
 }

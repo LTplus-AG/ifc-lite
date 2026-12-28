@@ -152,6 +152,13 @@ rotation, and a local→map 4×4 matrix) — matching `@ifc-lite/parser`. For th
 JSON/SSE endpoints it's on `metadata`; for the Parquet endpoints it's in the
 `X-IFC-Metadata` header.
 
+If the server cannot read the first `IfcProject` record or its unit assignment,
+it reports the project ID in `length_unit_refused`, omits the length scale
+and produces no geometry. The data model remains available. Affected
+elevations and layer thicknesses are empty. Each project reports its own
+unit status, and explicit property and quantity units still apply. A readable
+file with no length unit still uses metres.
+
 The same metadata also carries optional `area_unit_scale` / `area_unit_status`,
 `volume_unit_scale` / `volume_unit_status`, `time_unit_scale` / `time_unit_status`
 and `mass_unit_scale` / `mass_unit_status` for the first `IfcProject`, plus a

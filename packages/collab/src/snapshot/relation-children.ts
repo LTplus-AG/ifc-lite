@@ -49,8 +49,8 @@ interface Tree {
   isPath: (name: string) => boolean;
 }
 
-/** What an element holds and whether it is deleted, inherited opinions included; `null` takes an inherited one away. */
-interface Holdings { edges: Map<string, string | null>; deleted: unknown }
+/** The edges of an element, inherited ones included; `null` takes an inherited one away. */
+type Holdings = Map<string, string | null>;
 
 const NO_CHILDREN: ReadonlyMap<string, string> = new Map();
 
@@ -86,27 +86,24 @@ function treeOf(snapshot: IfcxFile): Tree {
     const before = read.get(path);
     if (before) return before;
     const own = edges.get(path), inherited = templates.get(path);
-    const held: Holdings = { edges: new Map(), deleted: undefined };
+    const held: Holdings = new Map();
     read.set(path, held); // A template that inherits from itself adds nothing.
     for (const from of Object.values(inherited ?? {})) {
-      if (!from) continue;
-      const template = holdings(from);
-      for (const [name, child] of template.edges) held.edges.set(name, child);
-      if (template.deleted !== undefined) held.deleted = template.deleted;
+      if (from) for (const [name, child] of holdings(from)) held.set(name, child);
     }
-    for (const name in own) held.edges.set(name, own[name]);
-    if (deleted.has(path)) held.deleted = deleted.get(path);
+    for (const name in own) held.set(name, own[name]);
     return held;
   };
   const known = new Map<string, ReadonlyMap<string, string>>();
   const childrenOf = (path: string): ReadonlyMap<string, string> => {
     if (!edges.has(path) && !templates.has(path)) return NO_CHILDREN;
     let children = known.get(path);
-    if (!children) known.set(path, children = new Map([...holdings(path).edges].filter((edge): edge is [string, string] => !!edge[1])));
+    if (!children) known.set(path, children = new Map([...holdings(path)].filter((edge): edge is [string, string] => !!edge[1])));
     return children;
   };
+  // Deleting a template does not delete what inherits from it (#15570).
   const gone = new Set<string>();
-  for (const path of [...deleted.keys(), ...templates.keys()]) if (holdings(path).deleted === true) gone.add(path);
+  for (const [path, deletion] of deleted) if (deletion === true) gone.add(path);
   // What a deleted element holds is gone with it, whoever else holds it.
   for (const path of gone) for (const child of childrenOf(path).values()) gone.add(child);
 

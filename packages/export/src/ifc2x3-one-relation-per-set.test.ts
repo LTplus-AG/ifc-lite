@@ -161,6 +161,12 @@ describe.each(['IFC4', 'IFC4X3'] as const)('#14635 an %s session saved as IFC2X3
     expect(stats.warnings.filter(w => w.includes('was joined'))).toEqual([
       `IFC2X3 lets only one relation name a set, so #21 was joined with another relation. Its edited GlobalId "${guid(121)}" and OwnerHistory "#95" were not written.`,
     ]);
+    // The viewer needs both edits when it translates the joined-relation warning (#14777).
+    const dropped = stats.warningDetails?.filter(({ code }) => String(code) === 'relationEditDropped');
+    expect(dropped).toMatchObject([{
+      message: stats.warnings.find(w => w.includes('was joined')),
+      params: { id: 21, edits: `GlobalId "${guid(121)}", OwnerHistory "#95"` },
+    }]);
   });
 
   it('two sets with different names can change places', async () => {

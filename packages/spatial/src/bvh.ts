@@ -302,15 +302,22 @@ export class BVH {
   }
   
   private queryFrustumNode(node: BVHNode, frustum: Frustum, results: number[]): void {
-    // Check if node bounds are visible in frustum
-    if (!FrustumUtils.isAABBVisible(frustum, node.bounds)) {
-      return;
+    const b = node.bounds;
+    if (!FrustumUtils.isAABBVisible(frustum, b)) {
+      // Prune every leaf, finite box and empty all-NaN subtree (min > max).
+      // An internal node whose bounds absorbed ±Infinity from a non-finite
+      // child is still searched, so its finite members stay queryable.
+      if (node.meshIndices || b.min[0] > b.max[0] || b.min[1] > b.max[1] || b.min[2] > b.max[2]) return;
+      if (
+        Number.isFinite(b.min[0]) && Number.isFinite(b.min[1]) && Number.isFinite(b.min[2]) &&
+        Number.isFinite(b.max[0]) && Number.isFinite(b.max[1]) && Number.isFinite(b.max[2])
+      ) return;
     }
-    
+
     if (node.meshIndices) {
       const mesh = this.meshes[node.meshIndices[0]];
       const bounds = mesh.bounds;
-      if (bounds === node.bounds || FrustumUtils.isAABBVisible(frustum, bounds)) {
+      if (bounds === b || FrustumUtils.isAABBVisible(frustum, bounds)) {
         results.push(mesh.expressId);
       }
     } else {

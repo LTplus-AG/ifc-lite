@@ -1240,6 +1240,18 @@ describe('#15115: IFCX export includes type-owned property sets (IfcTypeObject.H
     expect(result.stats.propertyCount).toBe(1);
   });
 
+  it.each([false, true])('refuses a blind rename of an IfcWallType property, late reader = %s (#14977)', async (lateReader) => {
+    const store = await new IfcParser().parseColumnar(bytesOf(TYPE_PSETS_STEP), { disableWorkerScan: true });
+    const view = makeView(store, 'bare');
+    const psetName = 'Pset_WallCommon';
+    view.setProperty(50, psetName, 'FireRating', 'EI90', PropertyValueType.Label);
+    view.renameProperty([50], { psetName, propName: 'FireRating' }, { psetName, propName: 'Rating' });
+    if (lateReader) view.setOnDemandExtractor((id, current = view, occurrence = id) => extractPropertiesOnDemand(store, id, current, occurrence));
+    const exporter = new Ifc5Exporter(store, null, view);
+    expect(() => exporter.export({ onlyTreeEntities: false, onlyKnownProperties: false, includeGeometry: false }))
+      .toThrow('Cannot export the rename of "Pset_WallCommon.FireRating" on #50');
+  });
+
   it('honors session property edits, deletions, creates, and raw HasPropertySets edits on a type', async () => {
     const store = await new IfcParser().parseColumnar(bytesOf(TYPE_PSETS_STEP), { disableWorkerScan: true });
     const opts = { onlyTreeEntities: false, onlyKnownProperties: false, includeGeometry: false };

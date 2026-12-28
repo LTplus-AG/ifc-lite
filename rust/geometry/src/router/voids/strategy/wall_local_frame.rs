@@ -3,8 +3,8 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! WallLocalFrame (stage B, first): cut a plan-rotated wall in its own
-//! axis-aligned, origin-centred frame, retrying once on snapped operands when
-//! the first cut comes back open or an opening only touches the host. The
+//! axis-aligned, origin-centred frame. Retry on shared planes for split
+//! openings, open results or chips from a grazing cutter. The
 //! frame recursion runs the frame-local chain again with
 //! `allow_local_frame: false` (#3641).
 
@@ -23,6 +23,9 @@ use crate::mesh_check::triangle_shape;
 use crate::program::openings::execute::Execution;
 use crate::{GeometryRouter, Mesh, Point3, Vector3};
 use nalgebra::Matrix3;
+
+const MAX_CUT_VOLUME_CHANGE: f64 = 1.0 / 1000.0;
+const MAX_SHEET_VOLUME_LOSS: f64 = 1.0 / 200.0;
 
 impl Execution {
     /// Cut a plan-rotated wall's openings in the wall's own axis-aligned,
@@ -68,22 +71,7 @@ impl Execution {
             .iter()
             .fold(0.0_f64, |m, v| m.max((*v as f64).abs()));
         let snap_tolerance = frame_snap::frame_snap_tolerance(world_magnitude);
-        let (host_min, host_max) = host_local.bounds();
-        // A gap transverse to a rectangular cutter's depth survives cap
-        // extension. Keep the original wall when every cutter misses by
-        // more than the cut grid and frame-snap tolerances, since the exact
-        // path can quantize even the uncut wall.
-        let margin = snap_tolerance.max(crate::kernel::mesh_bridge::SNAP_GRID);
-        if local_ctx.merged_openings.iter().all(|opening| {
-            let CutterKind::Rectangular(min, max, Some(depth)) = opening else {
-                return false;
-            };
-            (0..3).any(|axis| {
-                depth[axis] == 0.0
-                    && (max[axis] + margin < f64::from(host_min[axis])
-                        || min[axis] - margin > f64::from(host_max[axis]))
-            })
-        }) {
+        if misses_host(&host_local, &local_ctx.merged_openings, snap_tolerance) {
             let triangles = mesh.triangle_count();
             // The boxes this stage would have cut are the frame's: the world
             // context holds no `Rectangular` cutter by construction (see
@@ -93,7 +81,7 @@ impl Execution {
             );
             return Some(mesh.clone());
         }
-        let touching = frame_snap::touching_openings(&host_local, &local_ctx.openings, snap_tolerance);
+        let mut touching = frame_snap::touching_openings(&host_local, &local_ctx.openings, snap_tolerance);
 
         // Forward the WORLD host bounds captured before this rotation so the
         // diagnostic reports world coords, not wall-frame (rotated/centred) ones.
@@ -105,33 +93,17 @@ impl Execution {
         let frame_relative = host_world_bounds != ((mn.x, mn.y, mn.z), (mx.x, mx.y, mx.z));
         let frame = Matrix3::from_columns(&axes);
         let center_point = Point3::from(center);
+        // #14697: even a closed ordinary cut can have a sheet between
+        // two caps. Keep it as the volume reference and fallback.
+        let split = frame_snap::split_boxes(&local_ctx.openings, snap_tolerance);
+        let has_split = !split.indices.is_empty();
         let result_local = self
             .cut_in_frame(host_local, &local_ctx, element_id, host_world_bounds, false);
         // Rotation-only positions retain the far centre in `Mesh::origin`.
         let mut result = rotate_mesh_from_frame(&result_local, &frame, &center_point);
-        // #5635: the operands arrive as f32 WORLD positions, so in the frame one
-        // authored face can land on dozens of depth values micrometres apart and
-        // the cut keeps T-junction seams along them. Only when the cut came back
-        // open (and not empty), cut again on operands whose coincident planes are
-        // snapped back onto one value. Keep the retry only if it is strictly
-        // closed and removed the same material as the first cut to within 0.1%
-        // (a retry whose cut silently failed returns the whole host). A cut that
-        // is already closed is not touched, so it stays byte-identical. The
-        // host itself need not be closed: an extruded voided profile carries
-        // T-junctions of its own that the cut consolidates away.
-        //
-        // One closed cut is retried too: that of an opening which only touches
-        // the host (`frame_snap::touching_openings`) and left slivers. The same
-        // storage noise makes the opening bite a few micrometres into a face
-        // it was authored on, and the cut is closed with the chips in it. That
-        // retry must also come back with fewer slivers, by the census measure:
-        // snapping a cut that was clean only moves its faces.
-        //
-        // For a frame-relative host the closure is judged on the cut as it will
-        // be emitted: rotated back and after the degenerate-triangle hygiene.
-        // Stored that way, a cut can be closed on the frame's grid only through
-        // µm slivers that hygiene then drops (#5739). The world frame's test is
-        // unchanged, so its output is too.
+        // #5635: retry an open cut on shared planes, retaining the 0.1%
+        // volume guard for ordinary cuts. For frame-relative storage,
+        // check closure after rotation and degenerate cleanup (#5739).
         let closed = if frame_relative {
             frame_snap::closed_as_emitted(&result)
         } else {
@@ -141,24 +113,17 @@ impl Execution {
         // `Some` when that cut is retried too.
         let first_slivers =
             (closed && !touching.is_empty()).then(|| triangle_shape(&result_local).slivers).filter(|&n| n > 0);
-        if !result_local.positions.is_empty() && (!closed || first_slivers.is_some()) {
+        if !result_local.positions.is_empty() && (has_split || !closed || first_slivers.is_some()) {
             let first_volume = frame_snap::enclosed_volume(&result_local);
             // Only the kept run may leave a diagnostics record.
             let diag_first = self.split_off(diag_before);
             // Rebuilt rather than kept from above: the clean path pays nothing.
             let mut host_snapped = mesh_to_frame(mesh, &axes, center);
-            let mut openings_snapped = local_ctx.openings.clone();
-            // A closed cut snaps only the openings that touch, so the snap
-            // cannot close a thin slot elsewhere in the host. An open cut's
-            // retry snaps them all, as it always has.
-            let only = first_slivers.is_some().then_some(touching.as_slice());
-            frame_snap::snap_to_frame_planes(&mut host_snapped, &mut openings_snapped, only, snap_tolerance);
-            let snapped_ctx = VoidContext {
-                merged_openings: GeometryRouter::merge_rectangular_openings(&openings_snapped),
-                openings: openings_snapped,
-                param: None,
-                bool2d: None,
-            };
+            // Snap grazing cutters together with the split halves, otherwise
+            // the repaired doorway can leave chips on another host face.
+            touching.extend_from_slice(&split.indices);
+            let only = closed.then_some(touching.as_slice());
+            let snapped_ctx = frame_snap::snapped_context(&mut host_snapped, &local_ctx, only, snap_tolerance);
             let retry = self.cut_in_frame(
                 host_snapped,
                 &snapped_ctx,
@@ -167,10 +132,23 @@ impl Execution {
                 false,
             );
             let retry_volume = frame_snap::enclosed_volume(&retry);
+            // A different opening may have been skipped on both attempts.
+            // Only a new give-up or a blocked seam disqualifies a sheet repair.
+            let failed = has_split
+                && ((!diag_first.incomplete_since(0) && self.gave_up_since(diag_before))
+                    || blocked(&retry, &split));
+            // A verified repair can remove a sheet worth 0.43% of the wall.
+            // Keep the ordinary guard for increases and for closure alone.
+            let allowance = if has_split && !failed && retry_volume.abs() < first_volume.abs() {
+                MAX_SHEET_VOLUME_LOSS
+            } else {
+                MAX_CUT_VOLUME_CHANGE
+            };
             let same_cut = (retry_volume - first_volume).abs()
-                <= 1.0e-3 * first_volume.abs().max(retry_volume.abs());
+                <= allowance * first_volume.abs().max(retry_volume.abs());
             let fewer_slivers = || first_slivers.is_none_or(|n| triangle_shape(&retry).slivers < n);
-            let accepted = if !same_cut || !fewer_slivers() {
+            // Never prefer a torn wall to a closed retry of the same volume.
+            let accepted = if !same_cut || (closed && failed) || !fewer_slivers() {
                 None
             } else if frame_relative {
                 let emitted = rotate_mesh_from_frame(&retry, &frame, &center_point);
@@ -180,12 +158,33 @@ impl Execution {
                     .then(|| rotate_mesh_from_frame(&retry, &frame, &center_point))
             };
             if let Some(emitted) = accepted {
+                if failed {
+                    self.check_retained_seam(diag_before, element_id, &retry, &split);
+                }
                 result = emitted;
             } else {
                 self.restore(diag_before, diag_first);
+                // Only the retained cut can make the outer strategies retry.
+                self.check_retained_seam(diag_before, element_id, &result_local, &split);
             }
         }
         Some(result)
+    }
+
+    fn check_retained_seam(&self, mark: usize, element_id: u32, kept: &Mesh, split: &frame_snap::SplitBoxes) {
+        if !blocked(kept, split) || self.gave_up_since(mark) {
+            return;
+        }
+        self.record_incomplete_cut();
+        crate::diag::diag_warn!(
+            { target: "ifc_lite_geometry::router::voids", element_id = element_id,
+              "voids: could not verify a sheet-free cut for touching opening boxes" }
+            else {
+                #[cfg(any(debug_assertions, test))]
+                eprintln!("Unverified touching opening cut for host #{element_id}");
+            }
+        );
+        let _ = element_id; // Logging compiles out of release builds without tracing.
     }
 
     /// The #1167 wall frame `[run, height, normal]` for a plan-rotated wall
@@ -342,4 +341,52 @@ fn openings_in_frame(ctx: &VoidContext, axes: &[Vector3<f64>; 3], center: Vector
         param: None,
         bool2d: None,
     })
+}
+
+fn misses_host(host: &Mesh, openings: &[CutterKind], snap_tolerance: f64) -> bool {
+    let (host_min, host_max) = host.bounds();
+    // A gap transverse to a rectangular cutter's depth survives cap
+    // extension. Keep the original wall when every cutter misses by
+    // more than the cut grid and frame-snap tolerances, since the exact
+    // path can quantize even the uncut wall.
+    let margin = snap_tolerance.max(crate::kernel::mesh_bridge::SNAP_GRID);
+    openings.iter().all(|opening| {
+        let CutterKind::Rectangular(min, max, Some(depth)) = opening else {
+            return false;
+        };
+        (0..3).any(|axis| {
+            depth[axis] == 0.0
+                && (max[axis] + margin < f64::from(host_min[axis])
+                    || min[axis] - margin > f64::from(host_max[axis]))
+        })
+    })
+}
+
+// A small off-centre opening can miss both centroids of a wall face.
+// Clip the actual triangles to the interior of the joined boxes instead.
+fn blocked(mesh: &Mesh, split: &frame_snap::SplitBoxes) -> bool {
+    split.spans.iter().any(|&(lo, hi)| super::exact::prepare::host_face_inside_opening(mesh, lo, hi))
+}
+
+#[cfg(test)]
+#[test]
+fn refused_retry_marks_only_a_still_blocked_opening_14697() {
+    // Keep a narrow off-centre window away from either triangle centroid.
+    let opening = |z0, z1| CutterKind::Rectangular(
+        Point3::new(0.1, 0.1, z0), Point3::new(0.2, 0.2, z1), Some(Vector3::z()),
+    );
+    let tol = frame_snap::frame_snap_tolerance(300.0);
+    let split = frame_snap::split_boxes(&[opening(-1.0, 0.0), opening(tol / 2.0, 1.0)], tol);
+    for (left, obstructed) in [(0.0, true), (0.3, false)] {
+        let kept = GeometryRouter::make_box_mesh(
+            Point3::new(left, 0.0, -0.15), Point3::new(3.0, 3.0, 0.15),
+        );
+        let execution = Execution::new(crate::TessellationQuality::default());
+        let before = execution.mark();
+        let original = execution.split_off(before);
+        execution.record_incomplete_cut(); // rejected speculative attempt
+        execution.restore(before, original);
+        execution.check_retained_seam(before, 14697, &kept, &split);
+        assert_eq!(execution.gave_up_since(before), obstructed);
+    }
 }

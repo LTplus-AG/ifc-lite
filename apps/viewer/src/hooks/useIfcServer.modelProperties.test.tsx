@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useViewerStore } from '@/store';
+import { toast } from '@/components/ui/toast.js';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { federationRegistry } from '@ifc-lite/renderer';
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
@@ -1077,3 +1078,39 @@ it('an unregistered primary refuses a refresh across in-session creations (#1013
   assert.equal(useViewerStore.getState().mutationViews.get('server'), view);
   assert.deepEqual(useViewerStore.getState().serverPropertiesRuns.get('server'), previous);
 });
+
+for (const [refused, streaming] of [[1, false], [1, true], [990, false], [undefined, false]] as const) {
+  it(`#15025 reports the server length problem once and still loads the properties (refusal ${refused}, streaming ${streaming})`, async () => {
+    const parsed = await IfcServerClient.prototype.parse(file);
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    mock.method(toast, 'error', (message: string) => { errors.push(message); });
+    mock.method(toast, 'info', (message: string) => { warnings.push(message); });
+    mock.method(IfcServerClient.prototype, 'isParquetSupported', async () => true);
+    const metadata = {
+      ...parsed.metadata,
+      ...(refused === undefined ? { length_unit_scale: 0.001 } : { length_unit_refused: refused }),
+      projects: [
+        { project_id: 1, length_unit_status: refused === undefined ? 'declared' : 'unreadable' },
+        { project_id: 50, length_unit_status: refused === undefined ? 'unreadable' : 'declared' },
+      ],
+    };
+    mock.method(IfcServerClient.prototype, 'parseParquet', async () => ({
+      ...parsed, metadata, data_model: wire, parquet_stats: { payload_size: 0, decode_time_ms: 0 },
+    }));
+    const stream = mock.method(IfcServerClient.prototype, 'parseParquetStream', async () => ({
+      cache_key: parsed.cache_key, metadata, stats: parsed.stats, total_meshes: 0,
+    }));
+    mock.method(IfcServerClient.prototype, 'fetchDataModel', async () => wire);
+    await act(async () => {
+      await api.loadFromServer(file, { byteLength: streaming ? 151 * 1024 * 1024 : 1 }, undefined, undefined, 'server');
+      await new Promise(resolve => setTimeout(resolve, 200));
+    });
+    assert.equal(stream.mock.callCount(), streaming ? 1 : 0);
+    assert.equal(errors.length + warnings.length, 1);
+    if (refused === undefined) assert.match(warnings[0], /#50.*server\.ifc.*cannot be read/);
+    else if (refused === 1) assert.match(errors[0], /server\.ifc.*cannot be read/);
+    else assert.match(errors[0], /conversion factor.*server\.ifc.*invalid/);
+    assert.equal(useViewerStore.getState().models.get('server')?.ifcDataStore?.entities.getName(1), 'Server properties');
+  });
+}

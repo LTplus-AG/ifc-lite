@@ -82,6 +82,10 @@ export function rememberPublishedEdit(mutation: Mutation, session: Session, type
   published.set(mutation, { session: tokenOf(session), ...types });
 }
 
+export function publishedInSession(mutation: Mutation, session: Session): boolean {
+  return published.get(mutation)?.session === tokenOf(session);
+}
+
 const PLACEMENT_RECORD_TYPES = new Set([
   'IFCLOCALPLACEMENT',
   'IFCAXIS2PLACEMENT2D',
@@ -156,10 +160,23 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
       if (mutation.newValue !== undefined) state.mirrorAttributeEdit(modelId, entityId, attributeName, mutation.newValue === null ? '$' : String(mutation.newValue));
       return true;
     }
-    // An undo restores the prior value only when the forward caller recorded it: it is not known here for a created
-    // entity's payload, a select or a reference slot. An unset prior publishes `$`, as clearing the attribute does.
+    // Undo restores the same positional value that the local history applied.
+    // The canonical room key keeps a typed literal or a real/reference value intact.
+    const displaced = mutation.displacedAttribute;
+    if (displaced && 'index' in displaced) {
+      return state.mirrorAttributeEdit(modelId, entityId, `bsi::ifc::prop::${attributeName}`, displaced.value) !== false;
+    }
+    // Otherwise an undefined prior was never recorded. An unset prior publishes the clear sentinel.
     if (edit.attributePrior === undefined) return false;
-    state.mirrorAttributeEdit(modelId, entityId, attributeName, edit.attributePrior ?? '$');
+    // A literal '$' from the file is NOT the clear sentinel: publish `{ literal: '$' }` under the canonical room key so `roomAttributeEdit` keeps it as literal '$' rather than null (#14996, #14568).
+    const isPropertyAttr = !attributeName.includes('::') || attributeName.startsWith('bsi::ifc::prop::');
+    const literalFileDollar = mutation.oldFromFile === true && edit.attributePrior === '$' && isPropertyAttr;
+    state.mirrorAttributeEdit(
+      modelId,
+      entityId,
+      literalFileDollar && !attributeName.includes('::') ? `bsi::ifc::prop::${attributeName}` : attributeName,
+      literalFileDollar ? { literal: '$' } : (edit.attributePrior ?? '$'),
+    );
     return true;
   }
   if (mutation.type === 'CREATE_PROPERTY_SET' || mutation.type === 'DELETE_PROPERTY_SET') {

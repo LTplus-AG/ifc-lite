@@ -255,6 +255,13 @@ describe('aggregate invariants', () => {
     expect(itemsForIds(agg, [1])).toEqual({ full: [], partial: [{ seriesIndex: 0, dataIndex: 0 }] });
   });
 
+  it('distinguishes millimetre-wide depth bins expressed in metres', () => {
+    const ds = dataset([['Depth', 'number']], [[[1], [0]], [[2], [0.001]], [[3], [0.002]], [[4], [0.003]], [[5], [0.004]]]);
+    const agg = aggregate({ id: 'h', title: 'h', source: 'clash', type: 'histogram', dimension: 'Depth', measure: { agg: 'count' }, bins: 4 }, ds);
+    expect(agg.categories.map((c) => c.label)).toEqual(['0–0.001', '0.001–0.002', '0.002–0.003', '0.003–0.004']);
+    expect(agg.palette.colors.size).toBe(4);
+  });
+
   it('bins a number column into a histogram whose last bin includes the max', () => {
     const ds = dataset([['Depth', 'number']], [[[1], [0]], [[2], [0.25]], [[3], [0.5]], [[4], [0.75]], [[5], [1]]]);
     const agg = aggregate({ id: 'h', title: 'h', source: 'clash', type: 'histogram', dimension: 'Depth', measure: { agg: 'count' }, bins: 4 }, ds);

@@ -27,6 +27,7 @@
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { finishStepWork } from './step-work.js';
 import { warnAboutRecords, type WarningSink } from './record-warnings.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
 /** The subset of an entity reference the exporters read. */
 export interface ExportEntityRef {
@@ -174,8 +175,8 @@ function* findReplacedRecords(index: CompleteEntityIndex, onReplaced?: (id: numb
 }
 
 /** What a writer reports for each record {@link replacedRecords} drops, in the words of the Rust writer. */
-export function repeatedIdWarning(id: number): string {
-  return `Entity #${id} appears more than once in the source; only its last record was written, and every earlier record with that id was dropped.`;
+export function repeatedIdWarning(id: number): ExportWarningDetail {
+  return warningDetail('repeatedId', { id });
 }
 
 /**

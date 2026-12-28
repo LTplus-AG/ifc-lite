@@ -4,12 +4,14 @@
 
 import type { IfcxParseOptions } from '../parse-result.js';
 import { ATTR, type ComposedNode } from '../types.js';
-import type { EvaluatedScene, EvaluationResult, Evaluator } from './evaluator.js';
+import type { EvaluatedScene, EvaluationFile, EvaluationResult, Evaluator } from './evaluator.js';
 import { generatedUseMembers } from './generated-use.js';
 import { checkBakedNodes, hasBakedChildren, matchesStoredOutputs } from './baked-nodes.js';
 import { carrier, compareStamp, matchesProfile, ownKeys, type BakeProfile } from './carrier.js';
 import { CarrierError, hashInputs, PARAM_DERIVED, PARAM_REF, paramRecord } from './inputs-hash.js';
 import { jcsCanonicalString } from './jcs.js';
+import { checkDerivedRecord, checkPorts, type DerivedFault } from './derived-record.js';
+import { evaluationNodes } from './evaluation-nodes.js';
 import { applyEvaluatedMeshes, matchesRecordedOutputs, readEvaluationResult } from './evaluated-meshes.js';
 import { typeNodes } from './type-node.js';
 import { embeddedDefinitionReader, type EmbeddedDefinition, type EmbeddedDefinitionReader } from './embedded-definitions.js';
@@ -17,6 +19,7 @@ import { embeddedDefinitionReader, type EmbeddedDefinition, type EmbeddedDefinit
 const PROFILE = 'ifcxparam::bakeProfile';
 const DEFAULT_PROFILE = ['Body'];
 const DIGEST = /^sha256-[0-9a-f]{64}$/;
+const LANGUAGE = 'ifcx-param/1.0';
 
 /** Codes of a check that could not finish, so nothing is known to be wrong. */
 const UNFINISHED = new Set(['unverified', 'limitMesh']);
@@ -75,7 +78,8 @@ function bakeDefinition(doc: EmbeddedDefinition) {
     ? doc.representations.filter(r => paramRecord(r)?.identifier === 'Clearance') : [];
   const clearance = volumes.length > 0 || entries.length > 0;
   const requiresClearance = [...volumes, ...entries].some(r => paramRecord(r)?.when === undefined);
-  return { clearance, requiresClearance, requiredEnvelopes };
+  const ports = Object.hasOwn(paramRecord(doc.interface) ?? {}, 'ports');
+  return { clearance, requiresClearance, requiredEnvelopes, ports };
 }
 
 function errorMessage(error: unknown): string {
@@ -112,6 +116,14 @@ function* staleOccurrences(
       onParamDiagnostic?.({ path, status: code && UNFINISHED.has(code) ? 'unverified' : 'invalid',
         message: errorMessage(error), ...(code ? { code } : {}) });
     };
+    const stamp = paramRecord(node.attributes.get(PARAM_DERIVED));
+    const fault = ({ code, pointer }: DerivedFault, message: string) =>
+      onParamDiagnostic?.({ path, status: 'invalid', code, pointer, message: `${message} at ${pointer}` });
+    // The stored ports stand beside the stored geometry: a fault in them changes nothing about its status.
+    if (expressId !== undefined && stamp && (stamp.language === undefined || stamp.language === LANGUAGE)) {
+      const ports = checkPorts(stamp);
+      if (ports) fault(ports, 'The stored ports cannot be used: invalid derived record');
+    }
     // A known mismatch comes first: whatever else is wrong, this geometry is not what its stamps say.
     // A classless node has no express id, but a tampered bake still has to be reported.
     if (bake.error?.code === 'outputDigest') {
@@ -125,7 +137,6 @@ function* staleOccurrences(
       continue;
     }
     // A null opinion can remove the inherited pin. Validate ownership even if the stamp also lacks a hash.
-    const stamp = paramRecord(node.attributes.get(PARAM_DERIVED));
     let projected: ReturnType<typeof carrier>;
     try {
       projected = carrier(node, composed);
@@ -136,6 +147,12 @@ function* staleOccurrences(
     const pin = paramRecord(node.attributes.get(PARAM_REF));
     if (typeof pin?.digest !== 'string' || !DIGEST.test(pin.digest) || typeof pin.definition !== 'string') {
       onParamDiagnostic?.({ path, status: 'invalid', message: 'Invalid parametric definition pin' });
+      continue;
+    }
+    // A record without a language is checked as far as this reader uses it.
+    const malformed = stamp?.language === LANGUAGE ? checkDerivedRecord(stamp) : undefined;
+    if (malformed) {
+      fault(malformed, 'Invalid derived record');
       continue;
     }
     const embedded = getDefinition(pin.digest);
@@ -182,6 +199,8 @@ function* staleOccurrences(
       profile = authored ?? DEFAULT_PROFILE;
       if (bake.error) throw bake.error;
       const { stale: reason, unverified } = compareStamp(stamp, pin.digest, effective, bake.emptyOutput);
+      // A record has ports exactly when its definition declares some.
+      const otherPorts = definition.ports !== Object.hasOwn(stamp, 'ports');
       profileChanged = reason === 'profile';
       if (ambiguous && (profileChanged || projection.inputsHash !== stamp.inputsHash)) {
         throw new CarrierError('profileConflict', path);
@@ -201,6 +220,9 @@ function* staleOccurrences(
         // evaluation makes an occurrence current.
         onParamDiagnostic?.(unverified
           ? { path, status: 'unverified', code: 'unverified', message: 'Stored bake could not be verified' }
+          : otherPorts
+          ? { path, status: 'unverified', code: 'unverified', pointer: '/ports',
+              message: 'The ports of the derived record do not fit its definition' }
           : { path, status: 'unverified', message: 'Stored bake matches its stamps and was not evaluated' });
         continue;
       }
@@ -220,15 +242,38 @@ function* staleOccurrences(
   }
 }
 
+type StaleOccurrence = ReturnType<typeof staleOccurrences> extends Iterable<infer T> ? T : never;
+
 async function evaluateStale(
   stale: ReturnType<typeof staleOccurrences>,
   composed: Map<string, ComposedNode>,
   evaluator: Evaluator,
   onParamDiagnostic: IfcxParseOptions['onParamDiagnostic'],
+  getDefinition: EmbeddedDefinitionReader,
 ) {
   const scene: EvaluatedScene = { edges: new Map(), meshes: new Map() };
+  // The per-file limits stop at one occurrence, so the order is fixed. `<` compares UTF-16 code units.
+  const occurrences = [...stale].sort((a, b) => (a.node.path < b.node.path ? -1 : 1));
+  if (!occurrences.length) return scene;
+  const file = getDefinition.file();
+  try {
+    await evaluateInto(scene, occurrences, file, composed, evaluator, onParamDiagnostic);
+  } finally {
+    evaluator.release?.(file);
+  }
+  return scene;
+}
+
+async function evaluateInto(
+  scene: EvaluatedScene,
+  occurrences: Iterable<StaleOccurrence>,
+  file: EvaluationFile,
+  composed: Map<string, ComposedNode>,
+  evaluator: Evaluator,
+  onParamDiagnostic: IfcxParseOptions['onParamDiagnostic'],
+) {
   let generated: Set<string> | undefined;
-  for (const { node, expressId, stamp, definitionJson, definitionDigest, values, profile, effective, profileChanged } of stale) {
+  for (const { node, expressId, stamp, definitionJson, definitionDigest, values, profile, effective, profileChanged } of occurrences) {
     const path = node.path;
     generated ??= generatedUseMembers(composed);
     if (generated.has(path)) {
@@ -238,6 +283,8 @@ async function evaluateStale(
     let result: EvaluationResult;
     try {
       result = readEvaluationResult(await evaluator.evaluate({
+        file,
+        nodesJson: evaluationNodes(node, composed),
         definitionJson,
         definitionDigest,
         valuesJson: jcsCanonicalString(values),
@@ -273,7 +320,6 @@ async function evaluateStale(
       onParamDiagnostic?.({ path, ...result });
     }
   }
-  return scene;
 }
 
 /** Check baked stamps synchronously. Only an injected evaluator can suspend finalize. */
@@ -285,7 +331,7 @@ export function evaluateOccurrences(
 ) {
   const stale = staleOccurrences(composed, pathToId, options, getDefinition);
   const { evaluator, onParamDiagnostic } = options;
-  if (evaluator) return evaluateStale(stale, composed, evaluator, onParamDiagnostic);
+  if (evaluator) return evaluateStale(stale, composed, evaluator, onParamDiagnostic, getDefinition);
   for (const { node } of stale) {
     onParamDiagnostic?.({ path: node.path, status: 'stale', message: 'Parametric inputs have changed since the stored bake' });
   }

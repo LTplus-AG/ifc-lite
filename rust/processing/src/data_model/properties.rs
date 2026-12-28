@@ -13,7 +13,7 @@ use ifc_lite_core::IfcType;
 use super::refused::RefusedRecords;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Property, PropertySet};
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -207,7 +207,6 @@ pub(super) fn member_display(entity: &DecodedEntity, decoder: &mut EntityDecoder
 }
 
 fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_name: String) -> Option<Property> {
-    use ifc_lite_core::AttributeValue;
     let ty = entity.ifc_type.as_str().to_uppercase();
 
     // `values` mirrors the WASM `parsePropertyValue().values` candidate array
@@ -321,6 +320,8 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
         _ => return None,
     };
 
+    let (unit_ref, invalid_unit_ref) = property_unit_reference(entity, decoder);
+
     Some(Property {
         property_name,
         property_value,
@@ -328,7 +329,50 @@ fn read_property(entity: &DecodedEntity, decoder: &mut EntityDecoder, property_n
         data_type,
         data_type_mixed,
         values,
+        unit_scale: None,
+        unit_status: None,
+        unit_symbol: None,
+        unit_ref,
+        invalid_unit_ref,
     })
+}
+
+fn property_unit_reference(
+    entity: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> (Option<u32>, bool) {
+    let value = match entity.ifc_type {
+        IfcType::IfcPropertySingleValue => entity.attr(slot::IfcPropertySingleValue::UNIT),
+        IfcType::IfcPropertyListValue => entity.attr(slot::IfcPropertyListValue::UNIT),
+        IfcType::IfcPropertyBoundedValue => entity.attr(slot::IfcPropertyBoundedValue::UNIT),
+        IfcType::IfcPropertyEnumeratedValue => {
+            let Some(reference) = entity.attr(slot::IfcPropertyEnumeratedValue::ENUMERATION_REFERENCE) else {
+                return (None, true);
+            };
+            if matches!(reference, AttributeValue::Null) {
+                return (None, false);
+            }
+            let Some(enumeration) = reference.as_entity_ref().and_then(|id| decoder.decode_by_id(id).ok())
+                .filter(|entity| entity.ifc_type == IfcType::IfcPropertyEnumeration)
+            else {
+                return (None, true);
+            };
+            return read_unit_reference(enumeration.attr(slot::IfcPropertyEnumeration::UNIT));
+        }
+        _ => return (None, false),
+    };
+    read_unit_reference(value)
+}
+
+fn read_unit_reference(value: Option<&AttributeValue>) -> (Option<u32>, bool) {
+    match value {
+        Some(AttributeValue::Null) => (None, false),
+        Some(value) => {
+            let reference = value.as_entity_ref();
+            (reference, reference.is_none())
+        }
+        None => (None, true),
+    }
 }
 
 /// An enumerated / list value: the members joined, or the `null` kind when

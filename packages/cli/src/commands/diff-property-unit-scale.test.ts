@@ -46,6 +46,33 @@ async function fingerprintsOf(source: string) {
 }
 
 describe('diff --by-content: measure-property unit scale', () => {
+  it('keeps length and area distinct when their scaled magnitudes agree', async () => {
+    const size = (amount: string, unit: string) => fingerprintsOf(UNIT_SCALE_METRE_MODEL
+      .replace('#40=', '#32= IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#33= IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);\n#40=')
+      .replace("'Width',$,IFCLENGTHMEASURE(2.5),$", `'Size',$,${amount},${unit}`));
+    const base = await size('IFCREAL(2000.)', '#32');
+    const compare = async (amount: string, unit: string) =>
+      diffModels(base, await size(amount, unit), { scope: 'data' }).byKey.get(guid('WALL'));
+    expect((await compare('IFCREAL(2.)', '#33'))?.changedComponents).toContain('pset:Pset_X');
+    expect((await compare('IFCAREAMEASURE(2.)', '$'))?.state).toBe('modified');
+    expect((await compare('IFCREAL(2.)', '$'))?.state).toBe('modified');
+    expect((await compare('IFCREAL(2.)', '#31'))?.state).toBe('unchanged');
+    expect((await compare('IFCLENGTHMEASURE(2.)', '$'))?.state).toBe('unchanged');
+  });
+
+  it('compares the explicit Unit even when the project assignment stays in metres', async () => {
+    const explicitWidth = (value: string, unit: string) => UNIT_SCALE_METRE_MODEL
+      .replace('#40=', '#32= IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#40=')
+      .replace('IFCLENGTHMEASURE(2.5),$', `IFCLENGTHMEASURE(${value}),${unit}`);
+    const base = await fingerprintsOf(explicitWidth('2.', '#31'));
+    const compare = async (value: string) => {
+      const head = await fingerprintsOf(explicitWidth(value, '#32'));
+      return diffModels(base, head, { scope: 'data' }).byKey.get(guid('WALL'));
+    };
+    expect((await compare('2.'))?.changedComponents).toContain('pset:Pset_X');
+    expect((await compare('2000.'))?.state).toBe('unchanged');
+  });
+
   it('does not report a re-export as changed when only the project length unit changed', async () => {
     const base = await fingerprintsOf(UNIT_SCALE_METRE_MODEL);
     const head = await fingerprintsOf(UNIT_SCALE_MILLIMETRE_MODEL);

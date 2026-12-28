@@ -15,7 +15,7 @@
  * - Inheritance is resolved across layer boundaries
  */
 
-import { type IfcxLayer, LayerStack } from './layer-stack.js';
+import { type IfcxLayer, LayerStack, layerPaths } from './layer-stack.js';
 import { PathIndex, composedPathIndex } from './path-resolver.js';
 import { resolveChildPaths } from './composition-paths.js';
 import { composeInheritance } from './federated-inheritance.js';
@@ -45,12 +45,26 @@ export function composeFederated(
   layerStack: LayerStack,
   options: ComposeOptions = {}
 ): FederatedCompositionResult {
+  return composeLayers(snapshotLayers(layerStack).layers, options);
+}
+
+/** Pin order, names and strength before calling user code. Parsed node indices
+ * and buffers are shared, just as they are when adding an overlay (#15115). */
+export function snapshotLayers(stack: LayerStack) {
+  const layers: IfcxLayer[] = [];
+  let totalSize = 0;
+  for (const layer of stack.getLayers()) {
+    totalSize += layer.buffer.byteLength;
+    if (layer.enabled) layers.push({ ...layer });
+  }
+  return { layers, totalSize };
+}
+
+export function composeLayers(layers: IfcxLayer[], options: ComposeOptions): FederatedCompositionResult {
   const { onProgress, maxInheritDepth = 10, retainOpinions = false } = options;
 
   onProgress?.('indexing', 0);
 
-  // Get enabled layers in strength order
-  const layers = layerStack.getEnabledLayers();
   if (layers.length === 0) {
     return {
       composed: new Map(),
@@ -72,7 +86,7 @@ export function composeFederated(
   const preComposed = new Map<string, PreComposedNode>();
   const lostEdges = noLostEdges();
   const leftOut = pathsLeftOut(layers);
-  const allPaths = layerStack.getAllPaths();
+  const allPaths = layerPaths(layers);
   let pathCount = 0;
   const totalPaths = allPaths.size;
 

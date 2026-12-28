@@ -535,8 +535,23 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         .expect("repurposed unit export succeeds");
     assert!(out_repurposed.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(4.),$);"), "{out_repurposed}");
 
-    // Case 3: Renaming a 0.45 m CUBIT to FOOT without resizing to 0.3048 m must NOT match FOOT;
-    // resizing its measure to 0.3048 m lets FOOT resolve to #10, while US SURVEY FOOT still rejects 0.3048 m.
+    let synthesized_unit_id = |out: &str, value: &str| -> u32 {
+        let prefix = format!("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE({value}),#");
+        let rest = out.split_once(&prefix).unwrap_or_else(|| panic!("missing synthesized unit for {value}:\n{out}")).1;
+        let digits = rest.split_once(");").unwrap_or_else(|| panic!("unterminated property for {value}:\n{out}")).0;
+        digits.parse::<u32>().unwrap_or_else(|e| panic!("bad unit ref {digits:?} ({e}):\n{out}"))
+    };
+    let record_line = |out: &str, id: u32| -> String {
+        let needle = format!("#{id}=");
+        out.lines()
+            .find(|line| line.starts_with(&needle))
+            .unwrap_or_else(|| panic!("missing record #{id}:\n{out}"))
+            .to_string()
+    };
+
+    // Case 3: Renaming a 0.45 m CUBIT to FOOT without resizing to 0.3048 m must NOT reuse #10
+    // (synthesizing a standard 0.3048 m FOOT instead, #14673); resizing its measure to 0.3048 m
+    // lets FOOT resolve to #10, while US SURVEY FOOT still rejects 0.3048 m #10 and synthesizes its own record.
     let wrong_size_foot = MutationLog::from_json(
         r#"{"mutations":[
             {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"FOOT"},
@@ -546,7 +561,14 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     .expect("wrong-size foot log parses");
     let (out_wrong_foot, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &wrong_size_foot)
         .expect("wrong-size foot export succeeds");
-    assert!(out_wrong_foot.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(5.),$);"), "{out_wrong_foot}");
+    let foot_id = synthesized_unit_id(&out_wrong_foot, "5.");
+    assert_ne!(foot_id, 10, "wrong-size #10 must not be reused:\n{out_wrong_foot}");
+    let foot_line = record_line(&out_wrong_foot, foot_id);
+    assert!(
+        foot_line.starts_with(&format!("#{foot_id}=IFCCONVERSIONBASEDUNIT(")) && foot_line.contains(",.LENGTHUNIT.,'FOOT',#"),
+        "{foot_line}"
+    );
+    assert!(out_wrong_foot.contains("IFCLENGTHMEASURE(0.3048)"), "{out_wrong_foot}");
 
     let right_size_foot = MutationLog::from_json(
         r#"{"mutations":[
@@ -570,10 +592,17 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     .expect("survey-foot mismatch log parses");
     let (out_survey_mismatch, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &survey_foot_mismatch)
         .expect("survey-foot mismatch export succeeds");
-    assert!(out_survey_mismatch.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(7.),$);"), "{out_survey_mismatch}");
+    let survey_id = synthesized_unit_id(&out_survey_mismatch, "7.");
+    assert_ne!(survey_id, 10, "wrong-size #10 must not be reused:\n{out_survey_mismatch}");
+    let survey_line = record_line(&out_survey_mismatch, survey_id);
+    assert!(
+        survey_line.starts_with(&format!("#{survey_id}=IFCCONVERSIONBASEDUNIT(")) && survey_line.contains(",.LENGTHUNIT.,'US SURVEY FOOT',#"),
+        "{survey_line}"
+    );
 
     // Case 4: Standard length symbols (`ft`, `mm`) go through the same scale check,
-    // rejecting a 0.45 m CUBIT renamed to `ft` or `mm` while accepting a 0.3048 m `ft`.
+    // rejecting a 0.45 m CUBIT renamed to `ft` or `mm` (synthesizing the standard unit instead)
+    // while accepting a 0.3048 m `ft` (#10).
     let wrong_size_symbol_ft = MutationLog::from_json(
         r#"{"mutations":[
             {"type":"UPDATE_ATTRIBUTE","entityId":10,"attributeName":"Name","newValue":"ft"},
@@ -583,7 +612,14 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     .expect("wrong-size ft symbol log parses");
     let (out_wrong_ft_sym, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &wrong_size_symbol_ft)
         .expect("wrong-size ft symbol export succeeds");
-    assert!(out_wrong_ft_sym.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(8.),$);"), "{out_wrong_ft_sym}");
+    let ft_id = synthesized_unit_id(&out_wrong_ft_sym, "8.");
+    assert_ne!(ft_id, 10, "wrong-size #10 must not be reused:\n{out_wrong_ft_sym}");
+    let ft_line = record_line(&out_wrong_ft_sym, ft_id);
+    assert!(
+        ft_line.starts_with(&format!("#{ft_id}=IFCCONVERSIONBASEDUNIT(")) && ft_line.contains(",.LENGTHUNIT.,'FOOT',#"),
+        "{ft_line}"
+    );
+    assert!(out_wrong_ft_sym.contains("IFCLENGTHMEASURE(0.3048)"), "{out_wrong_ft_sym}");
 
     let wrong_size_symbol_mm = MutationLog::from_json(
         r#"{"mutations":[
@@ -594,7 +630,12 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     .expect("wrong-size mm symbol log parses");
     let (out_wrong_mm_sym, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &wrong_size_symbol_mm)
         .expect("wrong-size mm symbol export succeeds");
-    assert!(out_wrong_mm_sym.contains("IFCPROPERTYSINGLEVALUE('P',$,IFCLENGTHMEASURE(9.),$);"), "{out_wrong_mm_sym}");
+    let mm_id = synthesized_unit_id(&out_wrong_mm_sym, "9.");
+    assert_ne!(mm_id, 10, "wrong-size #10 must not be reused:\n{out_wrong_mm_sym}");
+    assert_eq!(
+        record_line(&out_wrong_mm_sym, mm_id),
+        format!("#{mm_id}=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);")
+    );
 
     let right_size_symbol_ft = MutationLog::from_json(
         r#"{"mutations":[

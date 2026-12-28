@@ -13,6 +13,7 @@ import { getCompleteEntityIndex, repeatedIdWarning, replacedRecords } from './en
 import { mergeWarningLabel } from './merged-bake.js';
 import type { MergeModelInput } from './merged-exporter-types.js';
 import { withUsableSource } from './merged-model-plan.js';
+import { modelWarningDetails, type ExportWarningDetail } from './export-warning-details.js';
 
 function withoutRecords(index: EntityByIdIndex, replaced: ReadonlySet<number>): EntityByIdIndex {
   const kept = new CompactEntityIndexBuilder(index.size);
@@ -47,13 +48,13 @@ function lastRecordsOnly(store: IfcDataStore, replaced: ReadonlySet<number>, rep
 }
 
 /** The models of a merge that have a source, each with the last record of a repeated id only, and a warning per record dropped. */
-export function modelsToMerge(models: MergeModelInput[]): { models: MergeModelInput[]; warnings: string[] } {
-  const warnings: string[] = [];
+export function modelsToMerge(models: MergeModelInput[]): { models: MergeModelInput[]; warnings: ExportWarningDetail[] } {
+  const warnings: ExportWarningDetail[] = [];
   const merged = withUsableSource(models).map((model) => {
     const repeated = new Set<number>();
     const replaced = replacedRecords(getCompleteEntityIndex(model.dataStore), (id) => {
       repeated.add(id);
-      warnings.push(`${mergeWarningLabel(model, models)}: ${repeatedIdWarning(id)}`);
+      warnings.push(...modelWarningDetails(mergeWarningLabel(model, models), [repeatedIdWarning(id)]));
     });
     return replaced.size === 0 ? model : { ...model, dataStore: lastRecordsOnly(model.dataStore, replaced, repeated) };
   });

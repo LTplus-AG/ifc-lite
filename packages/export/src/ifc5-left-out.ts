@@ -34,6 +34,16 @@ export interface Ifc5LeftOutElement extends Ifc5ElementRef {
 
 type ElementKind = 'element' | 'opening' | 'type' | 'unknown' | 'other';
 
+/** Shared by the element filter and the georeferencing review of individual STEP records. */
+export function ifc5ClassKind(type: string, schemaVersion: IfcDataStore['schemaVersion']): ElementKind {
+  const chain = getInheritanceChainAcrossSchemas(type);
+  const is = (name: string): boolean => chain.includes(name);
+  // Every classed node of an IFCX file is an object, also with a class no schema has.
+  return is('IfcFeatureElementSubtraction') ? 'opening'
+    : is('IfcProduct') || is('IfcGroup') || is('IfcProject') || (chain.length === 0 && schemaVersion === 'IFC5') ? 'element'
+      : is('IfcTypeObject') ? 'type' : chain.length === 0 ? 'unknown' : 'other';
+}
+
 /** Tells what each row is: a product, group or project (`element`), an opening, a type, a class in no schema (`unknown`), or none of these. */
 export function ifc5ElementKinds(
   dataStore: IfcDataStore, effective: EffectiveEntityIndex, view: MutablePropertyView | null,
@@ -42,12 +52,7 @@ export function ifc5ElementKinds(
   const ofClass = (type: string): ElementKind => {
     const known = byClass.get(type);
     if (known) return known;
-    const chain = getInheritanceChainAcrossSchemas(type);
-    const is = (name: string): boolean => chain.includes(name);
-    // Every classed node of an IFCX file is an object, also with a class no schema has.
-    const kind: ElementKind = is('IfcFeatureElementSubtraction') ? 'opening'
-      : is('IfcProduct') || is('IfcGroup') || is('IfcProject') || (chain.length === 0 && dataStore.schemaVersion === 'IFC5') ? 'element'
-        : is('IfcTypeObject') ? 'type' : chain.length === 0 ? 'unknown' : 'other';
+    const kind = ifc5ClassKind(type, dataStore.schemaVersion);
     byClass.set(type, kind);
     return kind;
   };

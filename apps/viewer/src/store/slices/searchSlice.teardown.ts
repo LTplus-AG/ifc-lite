@@ -14,8 +14,38 @@
  * own — `owns` is the list of everything search is willing to throw away.
  */
 
-import { defineSliceTeardown, notApplicable } from '../teardown.js';
+import { defineSliceTeardown } from '../teardown.js';
 import { emptyFilterState } from './searchSlice.js';
+
+/**
+ * Reconcile `searchModelFilter` against surviving searchable models after a
+ * single-model removal (#15626). Collapses back to `null` ("all included")
+ * whenever <= 1 searchable model remains, every surviving searchable model is
+ * included, or all previously-included models were removed.
+ */
+function reconcileSearchModelFilter(
+  current: Set<string> | null | undefined,
+  models: ReadonlyMap<string, { ifcDataStore?: unknown }> | undefined,
+  removedModelId: string,
+): Set<string> | null | undefined {
+  if (!current) return undefined;
+  const surviving: string[] = [];
+  if (models) {
+    for (const [id, model] of models) {
+      if (id !== removedModelId && model.ifcDataStore) surviving.push(id);
+    }
+  }
+  if (surviving.length <= 1) return null;
+  const next = new Set<string>();
+  for (const id of surviving) {
+    if (current.has(id)) next.add(id);
+  }
+  if (next.size === 0 || next.size === surviving.length) return null;
+  if (next.size === current.size && [...next].every((id) => current.has(id))) {
+    return undefined;
+  }
+  return next;
+}
 
 /**
  * What a session reset clears on the search slice.
@@ -80,7 +110,12 @@ export const searchTeardown = defineSliceTeardown(
       // Per-model chip-dropdown schema cache, keyed by modelId.
       searchFilterSchema: new Map(),
     }),
-    'model-removed': notApplicable,
-    'all-models-cleared': notApplicable,
+    'model-removed': ({ modelId }, state) => {
+      const next = reconcileSearchModelFilter(state.searchModelFilter, state.models, modelId);
+      return next === undefined ? {} : { searchModelFilter: next };
+    },
+    'all-models-cleared': () => ({
+      searchModelFilter: null,
+    }),
   },
 );

@@ -20,6 +20,7 @@ mod authored_length;
 mod parse;
 mod segments;
 pub(crate) mod station;
+mod station_map;
 
 use parse::{parse_horizontal, parse_vertical, t_alignment_curve};
 use segments::{h_cum_start, h_eval, h_length, v_eval, v_length, v_start, HSeg, TransitionKind, VSeg};
@@ -123,6 +124,7 @@ impl AlignmentCurve {
 
     pub(crate) fn uses_approximation(&self) -> bool {
         self.gradient.is_some()
+            || self.vertical.iter().any(segments::v_approximated)
             || self.horizontal.iter().any(|segment| {
                 matches!(
                     segment,
@@ -145,27 +147,7 @@ impl AlignmentCurve {
     /// Stations where the elevation derivative may change abruptly. Arc
     /// length integration must split here, including polyline corners.
     pub(crate) fn station_breaks(&self) -> Vec<f64> {
-        self.breaks_until(self.horizontal_length())
-    }
-
-    fn breaks_until(&self, end: f64) -> Vec<f64> {
-        let mut breaks = vec![0.0, end];
-        for seg in &self.horizontal {
-            breaks.push(h_cum_start(seg));
-            breaks.push(h_cum_start(seg) + h_length(seg));
-        }
-        for seg in &self.vertical {
-            breaks.push(v_start(seg));
-            breaks.push(v_start(seg) + v_length(seg));
-        }
-        if let Some(profile) = &self.gradient {
-            breaks.extend(profile.station_breaks().map(|s| s - profile.first_station()));
-        }
-        breaks.retain(|s| s.is_finite() && *s >= 0.0 && *s <= end);
-        breaks.sort_by(f64::total_cmp);
-        // Close knots can bound a real edge with a different heading (#15022).
-        breaks.dedup();
-        breaks
+        self.breaks_until(self.horizontal_length(), None)
     }
 
     /// Build an alignment from an `IfcPolyline` directrix.
@@ -226,7 +208,7 @@ impl AlignmentCurve {
         alignment.vertical.clear();
         alignment.gradient = Some(profile);
         // A varying-Z base's spatial length is not a horizontal station.
-        let horizontal = station::authored_sampled_lengths(&base, &samples, decoder).horizontal;
+        let horizontal = station::authored_sampled_lengths(&base, &samples, decoder)?.horizontal;
         let authored = station::AuthoredLengths { horizontal, arc_3d: None };
         Ok(Some(StationCurve { curve: alignment, authored }))
     }
@@ -247,7 +229,7 @@ impl AlignmentCurve {
         let pts: Vec<(f64, f64, f64)> = samples.iter().map(|p| (p.x, p.y, p.z)).collect();
         Ok(Some(StationCurve {
             curve: Self::from_points(&pts)?,
-            authored: station::authored_sampled_lengths(curve, &samples, decoder),
+            authored: station::authored_sampled_lengths(curve, &samples, decoder)?,
         }))
     }
 

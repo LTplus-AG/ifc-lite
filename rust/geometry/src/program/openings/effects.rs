@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Ordered, consuming publication of one host cut's diagnostics. A
 //! speculative child owns its own set and reaches its parent only on accept.
+use crate::csg::FailureBatch;
 use crate::rect_fast::RectFastStats;
-use crate::{BoolFailure, GeometryRouter};
+use crate::GeometryRouter;
+use ifc_lite_core::DecodedEntity;
 
 type Bounds = ((f32, f32, f32), (f32, f32, f32));
 
 pub(crate) enum Effect {
     Rect(RectFastStats),
     /// One drained kernel batch: the host summary, then the failures.
-    Failures(u32, Vec<BoolFailure>),
+    Failures(u32, FailureBatch),
     Consumed(u32),
     IncompleteCut,
     MeasuredRectangularCut(u32, bool),
@@ -66,19 +68,35 @@ impl EffectSet {
 
     /// Reached kernel failures stay evidence when the geometry cannot be
     /// accepted; every other effect of the rejected host is dropped.
-    pub(crate) fn publish_failures(mut self, router: &GeometryRouter) {
+    pub(crate) fn failures_only(mut self) -> Self {
         self.0
             .retain(|effect| matches!(effect, Effect::Failures(..)));
-        self.publish(router);
+        self
+    }
+
+    pub(crate) fn publish_failures(self, router: &GeometryRouter) {
+        self.failures_only().publish(router);
+    }
+
+    /// Name the work limits that refused cuts of `host`. They are evidence
+    /// like the failures: an unaccepted result does not take them back.
+    pub(crate) fn publish_refusals(&self, router: &GeometryRouter, host: &DecodedEntity) {
+        for effect in &self.0 {
+            let Effect::Failures(id, batch) = effect else { continue };
+            for (_, refusal) in &batch.refusals {
+                let limit = u32::try_from(refusal.limit).unwrap_or(u32::MAX);
+                router.record_budget_refusal(*id, refusal.budget, limit, refusal.reached, Some(host));
+            }
+        }
     }
 
     pub(crate) fn publish(self, router: &GeometryRouter) {
         for effect in self.0 {
             match effect {
                 Effect::Rect(stats) => router.record_rect_fast(&stats),
-                Effect::Failures(id, failures) => {
-                    router.record_host_failure_summary(id, &failures);
-                    router.record_csg_failures(id, failures);
+                Effect::Failures(id, batch) => {
+                    router.record_host_failure_summary(id, &batch.failures);
+                    router.record_csg_failures(id, batch.failures);
                 }
                 Effect::IncompleteCut => {}
                 Effect::Consumed(id) => router.record_void_consumed_host(id),

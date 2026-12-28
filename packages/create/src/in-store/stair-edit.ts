@@ -4,12 +4,14 @@
 
 /** Strict occurrence edits of the single stepped flight built by stair.ts
  * (#6232). No inferred box, mapped shape, landing or multi-flight rewrite. */
+import { stepText } from './_emit-helpers.js';
 import { retireProductShape } from './product-shape-retire.js';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { AnchorEntityReader } from './resolve-anchor.js';
 import { axis3d, contextDimension, pointOf, refId, type Vec3 } from './host-geometry-frame.js';
 import { safeLengthUnitScale } from './length-unit-scale.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { toNativeLength } from './anchor.js';
 import { assertStairParams, emitStairFlightBody, stairFlightOutline } from './stair.js';
 
@@ -132,6 +134,7 @@ export function readStairDimensions(store: IfcDataStore, id: number, view?: Muta
  * identities, as a storey re-level does (#9013). Atomic refusal for unsupported graphs or dimensions, including late errors. */
 export function editStairDimensionsInStore(store: IfcDataStore, editor: StoreEditor, id: number, patch: StairDimensionEdit): StairDimensions {
   return editor.runAtomic(draft => {
+    assertElementUnit(store, draft.getMutationView(), id);
     const reader = new AnchorEntityReader(store, draft.getMutationView());
     const current = read(store, reader, id);
     if (!current) throw new Error(`The stair #${id} is not a supported single stepped flight`);
@@ -162,16 +165,16 @@ export function editStairDimensionsInStore(store: IfcDataStore, editor: StoreEdi
       if (!Array.isArray(styles) || styles.length === 0 || styles.some(v => refId(v) === null)) throw new Error('Unreadable stair style attachment');
       const name = style.attributes[2];
       if (name !== null && name !== undefined && typeof name !== 'string') throw new Error('Unreadable stair style name');
-      draft.addEntity('IfcStyledItem', [ref(target), styles.map(v => ref(refId(v)!)), name ?? null]);
+      draft.addEntity('IfcStyledItem', [ref(target), styles.map(v => ref(refId(v)!)), stepText(name)]);
     }
-    draft.setPositionalAttribute(body.profileId, 1, current.profile.attributes[1] as string | null);
+    draft.setPositionalAttribute(body.profileId, 1, stepText(current.profile.attributes[1]));
     const rep = draft.addEntity('IfcShapeRepresentation', [
-      ref(refId(current.rep.attributes[0])!), current.rep.attributes[1] as string,
-      current.rep.attributes[2] as string, [ref(body.solidId)],
+      ref(refId(current.rep.attributes[0])!), stepText(current.rep.attributes[1]),
+      stepText(current.rep.attributes[2]), [ref(body.solidId)],
     ]).expressId;
     const labels = current.shape.attributes.slice(0, 2).map(v => {
       if (v !== null && v !== undefined && typeof v !== 'string') throw new Error('Unreadable stair shape label');
-      return v ?? null;
+      return stepText(v);
     });
     const shape = draft.addEntity('IfcProductDefinitionShape', [...labels, [ref(rep)]]).expressId;
     draft.setPositionalAttribute(next.flightId, 6, ref(shape));

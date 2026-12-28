@@ -42,6 +42,7 @@ export function StoreyDisplayControls() {
   const levelDisplayMode = useViewerStore((s) => s.levelDisplayMode);
   const explodedGap = useViewerStore((s) => s.explodedGap);
   const setExplodedGap = useViewerStore((s) => s.setExplodedGap);
+  const soloCount = useViewerStore((s) => s.selectedStoreys.size);
   const activeStorey = useViewerStore((s) => s.activeStorey);
 
   if (availableStoreys.length < 2) return null;
@@ -98,7 +99,9 @@ export function StoreyDisplayControls() {
 
       {isSolo && (
         <div className="mt-1 text-2xs leading-tight text-muted-foreground">
-          {activeInfo ? (
+          {soloCount > 1 ? (
+            t('hierarchy.panel.storeyCount', { count: soloCount })
+          ) : activeInfo ? (
             styleInterpolatedValues(t, 'hierarchy.storeyControls.soloHintWithStorey', [
               ['name', <span key="name" className="font-medium text-foreground">{activeInfo.name}</span>],
             ])

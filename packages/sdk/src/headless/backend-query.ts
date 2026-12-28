@@ -114,24 +114,35 @@ export function createQueryAdapter(
     const overrides = pending.attributes(expressId);
     const positional = pending.positionalAttributes(expressId);
     if (overrides.size === 0 && positional.size === 0 && !pending.effectiveType(expressId)) return data;
-    const next = {
-      ...data,
-      type: pending.effectiveType(expressId) ?? data.type,
-      name: overrides.get('Name') ?? data.name,
-      description: overrides.get('Description') ?? data.description,
-      objectType: overrides.get('ObjectType') ?? data.objectType,
-    };
     // Positional slots are named by the effective class (a queued retype wins).
     const effectiveType = pending.effectiveType(expressId);
     const exactType = effectiveType ?? (store.entities.getTypeName(expressId) || data.type);
     const names = attributeNamesForSchema(exactType, store.schemaVersion);
+    const hasGlobalIdSlot = names.length === 0 || names.includes('GlobalId');
+    let nextGlobalId = hasGlobalIdSlot ? data.globalId : '';
+    const namedGlobalId = overrides.get('GlobalId');
+    if (hasGlobalIdSlot && namedGlobalId !== undefined) {
+      const authored = authoredValue(namedGlobalId);
+      const isUnset = ['', '$', '*'].includes(namedGlobalId.trim());
+      if (typeof authored === 'string') nextGlobalId = authored;
+      else if (isUnset) nextGlobalId = '';
+    }
+    const next = {
+      ...data,
+      globalId: nextGlobalId,
+      type: effectiveType ?? data.type,
+      name: overrides.get('Name') ?? data.name,
+      description: overrides.get('Description') ?? data.description,
+      objectType: overrides.get('ObjectType') ?? data.objectType,
+    };
     if (effectiveType && names.length > 0 && !names.includes('ObjectType')) next.objectType = '';
     for (const [index, value] of positional) {
       const authored = authoredValue(value);
       const isUnset = value == null || (typeof value === 'string' && ['', '$', '*'].includes(value.trim()));
       const text = typeof authored === 'string' ? authored : isUnset ? '' : null;
       if (text === null) continue;
-      if (names[index] === 'Name') next.name = text;
+      if (names[index] === 'GlobalId') next.globalId = text;
+      else if (names[index] === 'Name') next.name = text;
       else if (names[index] === 'Description') next.description = text;
       else if (names[index] === 'ObjectType') next.objectType = text;
     }

@@ -19,8 +19,11 @@ import {
   attachDataStoreAccessors,
   CompactEntityIndexBuilder,
   contiguousSourceBytes,
+  IfcParser,
   type IfcDataStore,
 } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { exportModelIfcx } from '../../lib/export/model-ifcx-export.js';
 import type { FlatSymbolic } from '../../lib/overlay-parse/symbolic-flat.js';
 import { decodeOpfsMeta, encodeOpfsMeta, type OpfsGeometrySummary } from './opfs-meta-codec.js';
 import {
@@ -367,5 +370,63 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
     restored.instancedGeometryAabbs = moved; // placement edits replace the map
     assert.equal(restored.instancedGeometryAabbs, moved);
     assert.deepEqual(shared.instancedGeometryAabbs, instanced.instancedGeometryAabbs, 'a snapshot of the result keeps its own');
+  });
+
+  it('reopens IFC5 and IFC5_DEV STEP snapshots with sourceKind step so full and changes-only IFCX export preserve Description and Tag (#15115)', async () => {
+    for (const schemaToken of ['IFC5', 'IFC5_DEV'] as const) {
+      const step = [
+        'ISO-10303-21;',
+        'HEADER;',
+        "FILE_DESCRIPTION((''),'2;1');",
+        "FILE_NAME('reopen.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+        `FILE_SCHEMA(('${schemaToken}'));`,
+        'ENDSEC;',
+        'DATA;',
+        "#1=IFCPROJECT('0000000000000000000001',$,'Project',$,$,$,$,$,$);",
+        "#10=IFCBUILDINGSTOREY('0000000000000000000010',$,'Level 1',$,$,$,$,'Ground Floor',.ELEMENT.,0.);",
+        "#11=IFCRELAGGREGATES('0000000000000000000011',$,$,$,#1,(#10));",
+        "#20=IFCWALL('0000000000000000000020',$,'Wall 1','An external wall','WallTypeA',$,$,'W-01',.STANDARD.);",
+        "#21=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000021',$,$,$,(#20),#10);",
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+      ].join('\n');
+      const parsed = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer, { disableWorkerScan: true });
+      const decoded = decodeOpfsMeta(encodeOpfsMeta(parsed, { ...emptyGeometry, maxExpressId: 21 }), parsed.source, () => {}, true);
+      assert.ok(decoded, `expected decoded snapshot for ${schemaToken}`);
+      assert.equal(decoded.dataStore.schemaVersion, 'IFC5');
+      assert.equal(decoded.dataStore.sourceKind, 'step', `reopened ${schemaToken} STEP snapshot must carry sourceKind step`);
+
+      const full = await exportModelIfcx({
+        modelId: 'm1',
+        dataStore: decoded.dataStore,
+        geometryResult: null,
+        idOffset: 0,
+        models: new Map(),
+        options: { includeGeometry: false, onlyKnownProperties: false },
+      });
+      const fullNodes = (JSON.parse(full.content) as { data: Array<{ path: string; attributes?: Record<string, unknown> }> }).data;
+      const wall = fullNodes.find((node) => node.path === '0000000000000000000020')?.attributes;
+      assert.equal(wall?.['bsi::ifc::prop::Description'], 'An external wall');
+      assert.equal(wall?.['bsi::ifc::prop::ObjectType'], 'WallTypeA');
+      assert.equal(wall?.['bsi::ifc::prop::Tag'], 'W-01');
+      assert.equal(fullNodes.find((node) => node.path === '0000000000000000000010')?.attributes?.['bsi::ifc::prop::LongName'], 'Ground Floor');
+
+      const view = new MutablePropertyView(decoded.dataStore.properties ?? null, 'm1');
+      view.setAttribute(20, 'Description', 'Reopened description');
+      view.setAttribute(20, 'Tag', 'W-99');
+      const delta = await exportModelIfcx({
+        modelId: 'm1',
+        dataStore: decoded.dataStore,
+        geometryResult: null,
+        mutationView: view,
+        idOffset: 0,
+        models: new Map(),
+        options: { includeGeometry: false, onlyKnownProperties: false, changesOnly: true, visibleOnly: true, isolatedEntityIds: new Set([20]) },
+      });
+      const editedWall = (JSON.parse(delta.content) as { data: Array<{ path: string; attributes?: Record<string, unknown> }> }).data
+        .find((node) => node.path === '0000000000000000000020')?.attributes;
+      assert.equal(editedWall?.['bsi::ifc::prop::Description'], 'Reopened description');
+      assert.equal(editedWall?.['bsi::ifc::prop::Tag'], 'W-99');
+    }
   });
 });

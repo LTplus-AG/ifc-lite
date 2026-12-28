@@ -51,11 +51,13 @@ import { pickPredefinedType, resolveEntityPredefinedType } from './entity-predef
 import { readMeasureSubject } from './read-measure-subject.js';
 import { cachedGet, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 import { assignedGroupNames } from './filter-group-rule.js';
+import { liveFilterFields } from './filter-root-edits.js';
+import { attributesFor, mutatedAttributeValue } from './filter-evaluate-mutations.js';
 import { readModelFact } from './filter-model-fact.js';
 
 /** What `readSubject` needs about the element it reads. Validation passes no
  *  `mutationView` and reads the model as loaded; search and applicability
- *  pass the live view for properties, quantities, classifications and
+ *  pass the live view for attributes, properties, quantities, classifications and
  *  material assignments. */
 export interface ReadSubjectContext {
   store: IfcDataStore;
@@ -87,6 +89,8 @@ export interface SubjectValue {
    * `valueUnits`; `undefined` for a value with no unit (#5225), `NaN` for one whose unit cannot be read (#14926).
    */
   valueSiScales?: ReadonlyArray<number | undefined>;
+  /** Physical dimension token aligned with `values`, when known. */
+  valueDimensions?: ReadonlyArray<string | undefined>;
   /**
    * Property subjects only: one value per matched property, a list, enumerated
    * or table value as its joined display text, where `values` holds each
@@ -94,6 +98,12 @@ export interface SubjectValue {
    * a property as ONE value, so they use these; element checks match members.
    */
   displayValues?: ReadonlyArray<string>;
+  /** Properties only: per-property unit aligned with `displayValues`. */
+  displayValueUnits?: ReadonlyArray<string | undefined>;
+  /** Properties only: per-property SI factor aligned with `displayValues`. */
+  displayValueSiScales?: ReadonlyArray<number | undefined>;
+  /** Properties only: per-property physical dimension aligned with `displayValues`. */
+  displayValueDimensions?: ReadonlyArray<string | undefined>;
 }
 
 /** `subject` read as whole values: each property once, as the set checks compare it (#5475). */
@@ -105,11 +115,14 @@ export function readSubjectWhole(subject: Subject, ctx: ReadSubjectContext): Sub
 export function readSubjectWholeWithCache(subject: Subject, ctx: ReadSubjectContext, runCache?: RunCache, knownIfcType?: string): SubjectValue {
   const read = readSubjectWithCache(subject, ctx, runCache, knownIfcType);
   if (!read.displayValues) return read;
-  // Per-member unit arrays no longer line up with one value per property; drop them.
+  // Preserve per-property unit, SI scale, and dimension arrays aligned 1:1 with `displayValues`.
   return {
     present: read.displayValues.some((v) => v.trim().length > 0),
     values: read.displayValues,
     ...(read.unit !== undefined ? { unit: read.unit } : {}),
+    ...(read.displayValueUnits !== undefined ? { valueUnits: read.displayValueUnits } : {}),
+    ...(read.displayValueSiScales !== undefined ? { valueSiScales: read.displayValueSiScales } : {}),
+    ...(read.displayValueDimensions !== undefined ? { valueDimensions: read.displayValueDimensions } : {}),
   };
 }
 
@@ -146,7 +159,9 @@ export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, 
   switch (subject.kind) {
     case 'attribute': {
       const wanted = subject.name.toLowerCase();
-      const attrs = cachedGet(sc?.attrs, expressId, () => extractAllEntityAttributes(store, expressId));
+      const attrs = ctx.mutationView
+        ? attributesFor(store, expressId, ctx.mutationView)
+        : cachedGet(sc?.attrs, expressId, () => extractAllEntityAttributes(store, expressId));
       const found = attrs.find((a) => a.name.toLowerCase() === wanted);
       return fromStrings([found === undefined ? undefined : stringifyValue(found.value)]);
     }
@@ -181,19 +196,32 @@ export function readSubjectWithCache(subject: Subject, ctx: ReadSubjectContext, 
       return fromStrings([...names]);
     }
     case 'name':
-      return fromStrings([store.entities.getNameOrUndefined(expressId)]);
+      return fromStrings([ctx.mutationView
+        ? liveFilterFields(store, ctx.mutationView, expressId).name
+        : store.entities.getNameOrUndefined(expressId)]);
     case 'type':
       return fromStrings([relatingTypeName(store, expressId)]);
     case 'ifcType':
       return fromStrings([store.entities.getTypeName(expressId)]);
     case 'predefinedType': {
+      if (ctx.mutationView) {
+        const edited = ctx.mutationView.getEntityTypeMutation?.(expressId)
+          ? undefined : mutatedAttributeValue(ctx.mutationView, expressId, 'PredefinedType');
+        if (edited !== undefined) {
+          const trimmed = edited.trim();
+          return fromStrings([trimmed.length > 0 && trimmed !== '$' && trimmed !== '*' ? trimmed : undefined]);
+        }
+        return fromStrings([pickPredefinedType(attributesFor(store, expressId, ctx.mutationView))]);
+      }
       if (!sc) return fromStrings([resolveEntityPredefinedType(store, expressId)]);
       if (!(store.source?.length > 0) || !store.entityIndex) return fromStrings([undefined]);
       const attrs = cachedGet(sc.attrs, expressId, () => extractAllEntityAttributes(store, expressId));
       return fromStrings([pickPredefinedType(attrs)]);
     }
     case 'globalId':
-      return fromStrings([store.entities.getGlobalId(expressId)]);
+      return fromStrings([ctx.mutationView
+        ? liveFilterFields(store, ctx.mutationView, expressId).globalId
+        : store.entities.getGlobalId(expressId)]);
     case 'storey': {
       const name = defaultStoreyName(store, expressId);
       return fromStrings([name.length > 0 ? name : undefined]);

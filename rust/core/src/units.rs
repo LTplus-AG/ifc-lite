@@ -4,8 +4,7 @@
 
 //! Unit extraction and conversion for IFC files
 //!
-//! Handles parsing of IFCSIUNIT and IFCCONVERSIONBASEDUNIT (imperial units)
-//! and applying appropriate multipliers to geometry coordinates.
+//! Resolve SI and conversion-based units for geometry coordinates.
 
 use crate::decoder::EntityDecoder;
 use crate::error::{Error, Result};
@@ -32,9 +31,8 @@ pub use crate::unit_labels::{
 ///
 /// - `Ok(Some(ids))`: the assignment was read (ids that are not references
 ///   are dropped).
-/// - `Ok(None)`: the project declares no units (not an `IFCPROJECT`, no
-///   `UnitsInContext` reference, a wrong-typed or list-less assignment), so
-///   each resolver's default applies.
+/// - `Ok(None)`: no assignment. Bare numbers are never references
+///   (see the shared unit_scale_vectors). A derived marker is unreadable.
 /// - `Err`: the project or its assignment does not decode, which on a partial
 ///   index means "not indexed yet".
 fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option<Vec<u32>>> {
@@ -43,42 +41,53 @@ fn assigned_units(decoder: &mut EntityDecoder, project_id: u32) -> Result<Option
         return Ok(None); // Not a project.
     }
     // IFCPROJECT attribute 8: UnitsInContext (IFCUNITASSIGNMENT).
-    let Some(units_ref) = project.ref_at(slot::IfcProject::UNITS_IN_CONTEXT) else {
+    let units_slot = slot::IfcProject::UNITS_IN_CONTEXT;
+    let Some(units_ref) = project.ref_at(units_slot) else {
+        if matches!(project.attr(units_slot), Some(crate::AttributeValue::Derived)) {
+            return Err(Error::InvalidEntityRef(project_id));
+        }
         return Ok(None);
     };
     let assignment = decoder.decode_by_id(units_ref)?;
     if assignment.ifc_type.as_str() != "IFCUNITASSIGNMENT" {
-        return Ok(None);
+        return Err(Error::InvalidEntityRef(units_ref));
     }
-    // IFCUNITASSIGNMENT has a single attribute: Units (list of IFCUNIT).
-    Ok(assignment
+    let list = assignment
         .attr(slot::IfcUnitAssignment::UNITS)
         .and_then(|attr| attr.as_list())
-        .map(|list| list.iter().filter_map(|unit| unit.as_entity_ref()).collect()))
+        .ok_or(Error::InvalidEntityRef(units_ref))?;
+    Ok(Some(list.iter().filter_map(|unit| unit.as_entity_ref()).collect()))
 }
 
 /// Is this unit declared for `unit_type` (`"LENGTHUNIT"`, `"PLANEANGLEUNIT"`)?
-/// `IFCSIUNIT` and `IFCCONVERSIONBASEDUNIT` both carry `UnitType` at attr 1,
-/// read in any case, like the TS twin.
+/// Read `IfcNamedUnit.UnitType` in any case, like the TS twin.
 fn is_unit_type(unit: &DecodedEntity, unit_type: &str) -> bool {
     unit.enum_at(slot::IfcNamedUnit::UNIT_TYPE)
         .is_some_and(|kind| kind.eq_ignore_ascii_case(unit_type))
 }
 
-/// Extract length unit scale factor from IFC file
-///
-/// Follows the chain: IFCPROJECT → IFCUNITASSIGNMENT → IFCSIUNIT
-/// Returns the multiplier to convert coordinates to base meters
-///
-/// # Arguments
-/// * `decoder` - Entity decoder for the IFC file
-/// * `project_id` - Entity ID of the IFCPROJECT
-///
-/// # Returns
-/// Scale factor to apply to all coordinates (e.g., 0.001 for millimeters).
-/// An error when the length unit is an `IFCCONVERSIONBASEDUNIT` whose
-/// `ConversionFactor`, or that of a unit it is defined through, is not a
-/// positive finite number (#7678): the declared unit is unknown, not metres.
+/// An offset length unit needs a zero offset and a factor reference before
+/// name lookup at every level, even for YARD (#15457).
+fn is_conversion(unit: &DecodedEntity, kind: &str) -> Result<bool> {
+    match unit.ifc_type.as_str() {
+        "IFCCONVERSIONBASEDUNIT" => Ok(is_unit_type(unit, kind)),
+        "IFCCONVERSIONBASEDUNITWITHOFFSET" | "IFCCONTEXTDEPENDENTUNIT"
+            if kind == "LENGTHUNIT" && is_unit_type(unit, kind) =>
+        {
+            if unit.ifc_type.as_str() == "IFCCONVERSIONBASEDUNITWITHOFFSET"
+                && unit.real_at(slot::IfcConversionBasedUnitWithOffset::CONVERSION_OFFSET) == Some(0.0)
+                && unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR).is_some()
+            {
+                return Ok(true);
+            }
+            Err(Error::UnusableUnitFactor { factor: unit.id, overflowed: false })
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Metres per project length unit. Geometry refuses an unsupported length
+/// or a non-positive or non-finite factor anywhere in its chain (#7678).
 ///
 /// A conversion-based unit resolves its NAME first (the exact ratios of
 /// [`get_conversion_based_unit_factor`]) and only then its declared factor.
@@ -88,25 +97,26 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
     let Some(units) = assigned_units(decoder, project_id)? else {
         return Ok(1.0); // No units defined, default to meters
     };
-    // Search for length unit (IFCSIUNIT or IFCCONVERSIONBASEDUNIT)
+    let mut unreadable = None;
     for unit_ref in units {
-        let Ok(unit) = decoder.decode_by_id(unit_ref) else {
-            continue; // Failed to decode, skip
+        let unit = match decoder.decode_by_id(unit_ref) {
+            Ok(unit) => unit,
+            Err(error) => {
+                // A later readable length unit still settles the question.
+                unreadable = Some(error);
+                continue;
+            }
         };
         match unit.ifc_type.as_str() {
             // IFCSIUNIT: [0] Dimensions, [1] UnitType, [2] Prefix, [3] Name
             "IFCSIUNIT" if is_unit_type(&unit, "LENGTHUNIT") => return Ok(si_prefix_scale(&unit)),
-            // IFCCONVERSIONBASEDUNIT: [0] Dimensions, [1] UnitType, [2] Name
-            // ('FOOT', 'INCH'), [3] ConversionFactor (IFCMEASUREWITHUNIT)
-            "IFCCONVERSIONBASEDUNIT" if is_unit_type(&unit, "LENGTHUNIT") => {
-                // Try to get the unit name first for known conversion factors
+            _ if is_conversion(&unit, "LENGTHUNIT")? => {
                 if let Some(factor) = unit
                     .string_at(slot::IfcConversionBasedUnit::NAME)
                     .and_then(get_conversion_based_unit_factor)
                 {
                     return Ok(factor);
                 }
-                // If name lookup fails, try to extract from ConversionFactor.
                 let Some(conversion_factor_ref) = unit.ref_at(slot::IfcConversionBasedUnit::CONVERSION_FACTOR) else {
                     continue;
                 };
@@ -116,8 +126,8 @@ pub fn extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u32) -
         }
     }
 
-    // No length unit found, default to meters
-    Ok(1.0)
+    // Only a fully readable list proves that the length unit is absent.
+    unreadable.map_or(Ok(1.0), Err)
 }
 
 /// The SI scale (metres or radians) of the `ConversionFactor`
@@ -203,9 +213,7 @@ fn component_scale(
         "IFCSIUNIT" if is_length || is_unit_type(&unit, unit_type) => {
             Ok(Some(si_prefix_scale(&unit)))
         }
-        "IFCCONVERSIONBASEDUNIT"
-            if depth < MAX_COMPONENT_DEPTH && is_unit_type(&unit, unit_type) =>
-        {
+        _ if is_conversion(&unit, unit_type)? && depth < MAX_COMPONENT_DEPTH => {
             let named = unit
                 .string_at(slot::IfcConversionBasedUnit::NAME)
                 .filter(|_| is_length)
@@ -265,10 +273,8 @@ pub fn try_extract_length_unit_scale(decoder: &mut EntityDecoder, project_id: u3
         };
         match unit.ifc_type.as_str() {
             "IFCSIUNIT" if is_unit_type(&unit, "LENGTHUNIT") => return Some(si_prefix_scale(&unit)),
-            // Imperial/conversion length units need a deeper chain (name +
-            // IFCMEASUREWITHUNIT). Defer to the full-index path rather than
-            // reimplement that walk here.
-            "IFCCONVERSIONBASEDUNIT" if is_unit_type(&unit, "LENGTHUNIT") => return None,
+            // Defer both conversion chains and refusals to the full index.
+            _ if is_conversion(&unit, "LENGTHUNIT").ok()? => return None,
             _ => {}
         }
     }

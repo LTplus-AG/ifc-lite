@@ -40,7 +40,7 @@ import { preferredExportModelId } from './export-model-default';
 import { canExportRoomAsStep } from '@/lib/collab/room-step-export';
 import { roomSymbolicSource } from '@/lib/collab/room-symbolic-source';
 import { hasScheduleChangesForModel, mergedScheduleRefusal, pendingScheduleRefusal } from '@/sdk/adapters/export-schedule-splice';
-import { ifcxScheduleRefusalForModel } from '@/lib/export/model-changes';
+import { ifcxScheduleRefusalForModel, singleStepScheduleSource } from '@/lib/export/model-changes';
 import { scheduleRefusalNotice, scheduleStopsIfc2x3 } from '@/sdk/adapters/schedule-refusal';
 import { canWriteIfcFromStores, listExportModels, resolveExportModel, stepSkipReason } from './export-model-selection';
 import { mergedModels, mergeSkipNotice, statedMergeSkips } from './export-merge-inputs';
@@ -77,7 +77,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const scheduleData = useViewerStore((s) => s.scheduleData);
   const scheduleIsEdited = useViewerStore((s) => s.scheduleIsEdited);
-  const scheduleSourceModelId = useViewerStore((s) => s.scheduleSourceModelId);
+  const storedScheduleSource = useViewerStore((s) => s.scheduleSourceModelId);
   const georefMutations = useViewerStore((s) => s.georefMutations);
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
   const isolatedEntities = useViewerStore((s) => s.isolatedEntities);
@@ -185,6 +185,13 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
     [sourceSchema, schema, landXmlPlan?.covered],
   );
 
+  const scheduleSourceModelId = useMemo(() =>
+    exportScope === 'single' && !changesOnly && !isIfc5 && applyMutations && storedScheduleSource === null
+      ? singleStepScheduleSource({
+          ...useViewerStore.getState(), models, scheduleData, scheduleIsEdited, scheduleSourceModelId: storedScheduleSource,
+        })
+      : storedScheduleSource,
+    [exportScope, changesOnly, isIfc5, applyMutations, storedScheduleSource, models, scheduleData, scheduleIsEdited]);
   const modifiedCount = useMemo(
     () => countExportModifications({
       exportScope,

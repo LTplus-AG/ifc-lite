@@ -47,7 +47,8 @@ import { convertStepLineFlattening } from './schema-style-flatten.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
-import { styleEntityWithheldWarning } from './step-export-types.js';
+import { settleCreatedRecords } from './step-withheld-cascade.js';
+import { styleEntityWithheldWarning, type relationshipWithheldWarning } from './step-export-types.js';
 import { retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
@@ -76,6 +77,7 @@ export interface OverlayEntitiesContext {
     onRejected?: OnRejected,
     rounded?: RoundedSlots,
     countSchema?: ExportPass['countSchema'],
+    source?: { view: MutablePropertyView | null; id: number },
   ) => string;
   /** `isGeometryEntity` (`step-geometry-types.ts`), also read by the setup closure and by
    *  `step-source-iteration.ts`. */
@@ -83,7 +85,7 @@ export interface OverlayEntitiesContext {
   /** The `relationshipWithheldWarning` message builder (`step-exporter.ts`):
    *  a pure string formatter with no pass dependency, injected here as it is
    *  into `step-source-iteration.ts`. */
-  readonly relationshipWithheldWarning: (expressId: number, type: string) => string;
+  readonly relationshipWithheldWarning: typeof relationshipWithheldWarning;
   /** `StepExporter.propertySetContext`'s allocator, for the relations a split adds (#14583). */
   readonly allocateExpressId: () => number;
 }
@@ -205,13 +207,14 @@ export function* writeOverlayCreatedEntities(
         reportRejected,
         rounded,
         pass.countSchema,
+        { view: ctx.mutationView, id: entity.expressId },
       );
     }
     refuseUnwritable(rounded);
     // Same copy-on-write narrowing as a source relation (#5794).
     const wholeLine = `#${entity.expressId}=${upperType}(${argsText});`;
     let line: string | null = narrowSplitRelation(pass, entity.expressId, wholeLine, true);
-    if (line === null) continue;
+    if (line === null) { pass.withheldRecordIds.add(entity.expressId); continue; }
     // Same gap as the source-iteration pass, for an overlay-authored
     // relationship instead of a parsed one (#2398).
     //
@@ -225,6 +228,7 @@ export function* writeOverlayCreatedEntities(
     if (mayNameOmittedRefs && upperType.startsWith('IFCREL')) {
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput);
       if (line === null) {
+        pass.withheldRecordIds.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
         warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), ctx.relationshipWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
@@ -236,6 +240,7 @@ export function* writeOverlayCreatedEntities(
       // source one is, instead of shipping a dangling `#N` (#5941 review).
       line = filterHiddenRefsFromRelationshipLine(line, isOmittedFromOutput, pass.sourceSchema);
       if (line === null) {
+        pass.withheldRecordIds.add(entity.expressId);
         pass.enums.boundaries.noteWithheldReferrer(entity.expressId);
         warnAboutRecords(pass, recordsNamedBy(wholeLine, isOmittedFromOutput), styleEntityWithheldWarning(entity.expressId, IFC_ENTITY_NAMES[upperType] ?? upperType));
         continue;
@@ -248,6 +253,7 @@ export function* writeOverlayCreatedEntities(
     if (pass.filterRetypedAssignment && upperType === 'IFCRELDEFINESBYTYPE') {
       line = pass.filterRetypedAssignment(line, entity.expressId, pass);
       if (line === null) {
+        pass.withheldRecordIds.add(entity.expressId);
         pass.omittedTypeAssignments.add(entity.expressId);
         continue;
       }
@@ -257,6 +263,7 @@ export function* writeOverlayCreatedEntities(
     noteRoundedRecord(pass, entity.expressId, upperType, rounded);
     pass.newEntityCount++;
   }
+  if (toConvert.length) yield* settleCreatedRecords(toConvert, pass);
   for (const line of toConvert) pass.styleFlatten?.noteLine(line);
   pass.styleFlatten?.settle();
   for (const line of toConvert) {

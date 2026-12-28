@@ -35,7 +35,14 @@ export class IndexSheet {
 
   open(at = 'index'): void {
     if (!isWorld()) return;
-    if (!this.dialog.open) this.dialog.showModal();
+    if (!this.dialog.open) {
+      const current = document.querySelector('#ruler [aria-current]')?.getAttribute('href');
+      for (const link of this.footer.querySelectorAll('.register .t')) {
+        if (link.getAttribute('href') === current) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      }
+      this.dialog.showModal();
+    }
     this.onCover(true);
     if (at === 'index') {
       this.dialog.scrollTop = 0;

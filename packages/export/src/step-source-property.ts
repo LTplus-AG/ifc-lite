@@ -11,6 +11,7 @@ import { getCompleteEntityIndex } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
+import { sourceSlotKeepsUnit } from './step-property-unit-compat.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
 interface PropertyPatch { offset: number; length: number; bytes: Uint8Array; }
@@ -103,6 +104,7 @@ export function patchSourceProperty(
   if (matches.length !== 1) return undefined;
   const [{ id, member }] = matches;
   if (member.record.type !== 'IFCPROPERTYSINGLEVALUE' || member.record.slots.length !== 4) return undefined;
+  if (withoutComments(member.record.slots[3]) !== '$' && !sourceSlotKeepsUnit(member.record.slots[2], mutation.valueType, mutation.value)) return undefined;
 
   const patch = propertyPatch(source, member, replacement);
   if (!patch) return undefined;

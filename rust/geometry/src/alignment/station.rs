@@ -20,14 +20,16 @@
 //!   mapping (`IfcPolyline` §8.9.3.51, `IfcCurveSegment` §8.9.3.28 Informal
 //!   Proposition 1) are refused rather than silently misread as lengths.
 
+use super::segments::{h_cum_start, h_length, v_length, v_start};
 use super::{AlignmentCurve, AlignmentFrame};
 use crate::math::tol;
 use crate::{Error, Result};
 use ifc_lite_core::{slot, AttributeValue, DecodedEntity, EntityDecoder, IfcType};
 
 pub(crate) use super::authored_length::{
-    authored_curve_length, authored_sampled_lengths, ellipse_arc_length, ellipse_local_sample,
+    authored_sampled_lengths, ellipse_arc_length, ellipse_local_sample,
 };
+pub(crate) use super::station_map::AuthoredDomain;
 
 /// Relative endpoint slack (`1e-9 * length`) at the upper end of a
 /// bounded curve so IEEE-754 summation drift, `ArcLengthMap` quadrature
@@ -37,41 +39,33 @@ pub(super) const ENDPOINT_REL_TOL: f64 = 1e-9;
 
 /// Exact analytic lengths retained alongside a chord-tessellated
 /// [`AlignmentCurve`] so curved endpoints stay admitted without opening a wide
-/// tolerance on polylines (#15022).
-#[derive(Debug, Default, Clone, Copy)]
+/// tolerance on polylines, and every station keeps its own position (#15022).
+#[derive(Debug, Default)]
 pub(crate) struct AuthoredLengths {
-    /// Horizontal (XY) domain length when the base curve is planar horizontal.
-    pub(crate) horizontal: Option<f64>,
-    /// 3D arc length of a sampled directrix (planar or non-planar).
-    pub(crate) arc_3d: Option<f64>,
+    /// Horizontal (XY) domain when the base curve is planar horizontal.
+    pub(crate) horizontal: Option<AuthoredDomain>,
+    /// 3D domain of a sampled directrix (planar or non-planar).
+    pub(crate) arc_3d: Option<AuthoredDomain>,
 }
 
 pub(crate) fn range_error() -> Error {
     Error::geometry("Distance must be within the geometric horizontal length")
 }
 
-/// Admit a station/distance against a bounded curve whose authored domain has
-/// length `domain_length` and whose internal evaluator spans `eval_length`.
+/// Admit a station/distance against a bounded curve of length `domain_length`.
 ///
-/// Stations before `0.0` or past `max(domain_length, eval_length) + tol` (or
-/// non-finite) are refused with an error. Admitted stations within `[0, upper + tol]`
-/// are clamped to `eval_length` so chord-shortened tessellations of curved
-/// alignments evaluate at their exact endpoint without extrapolating.
-pub(crate) fn admit_station(station: f64, domain_length: f64, eval_length: f64) -> Result<f64> {
-    if !station.is_finite()
-        || !domain_length.is_finite()
-        || domain_length < 0.0
-        || !eval_length.is_finite()
-        || eval_length < 0.0
-    {
+/// Stations before `0.0` or past `domain_length + tol` (or non-finite) are
+/// refused with an error. Only that endpoint rounding is clamped. A curve
+/// whose chords are shorter than its authored length converts the admitted
+/// station with [`AuthoredDomain::chord_at`].
+pub(crate) fn admit_station(station: f64, domain_length: f64) -> Result<f64> {
+    if !station.is_finite() || !domain_length.is_finite() || domain_length < 0.0 {
         return Err(range_error());
     }
-    let upper = domain_length.max(eval_length);
-    let tol = ENDPOINT_REL_TOL * upper;
-    if station < 0.0 || station > upper + tol {
+    if station < 0.0 || station > domain_length + ENDPOINT_REL_TOL * domain_length {
         return Err(range_error());
     }
-    Ok(station.clamp(0.0, eval_length))
+    Ok(station.min(domain_length))
 }
 
 /// Bounded consumers need the authored domain as well as the sampled frame.
@@ -87,6 +81,35 @@ impl From<AlignmentCurve> for StationCurve {
     }
 }
 
+impl AlignmentCurve {
+    /// Stations in `[0, end]` where heading or grade may change abruptly.
+    /// `vertices` are the authored stations of a sampled chain, which replace
+    /// the chord distances of its edges.
+    pub(super) fn breaks_until(&self, end: f64, vertices: Option<&[f64]>) -> Vec<f64> {
+        let mut breaks = vec![0.0, end];
+        if let Some(vertices) = vertices {
+            breaks.extend_from_slice(vertices);
+        } else {
+            for seg in &self.horizontal {
+                breaks.push(h_cum_start(seg));
+                breaks.push(h_cum_start(seg) + h_length(seg));
+            }
+            for seg in &self.vertical {
+                breaks.push(v_start(seg));
+                breaks.push(v_start(seg) + v_length(seg));
+            }
+        }
+        if let Some(profile) = &self.gradient {
+            breaks.extend(profile.station_breaks().map(|s| s - profile.first_station()));
+        }
+        breaks.retain(|s| s.is_finite() && *s >= 0.0 && *s <= end);
+        breaks.sort_by(f64::total_cmp);
+        // Close knots can bound a real edge with a different heading (#15022).
+        breaks.dedup();
+        breaks
+    }
+}
+
 impl StationCurve {
     pub(crate) fn parse(
         directrix: &DecodedEntity,
@@ -96,7 +119,8 @@ impl StationCurve {
     }
 
     pub(crate) fn station_breaks(&self) -> Vec<f64> {
-        self.curve.breaks_until(self.domain_length())
+        let vertices = self.authored.horizontal.as_ref().and_then(AuthoredDomain::vertex_stations);
+        self.curve.breaks_until(self.domain_length(), vertices)
     }
 
     /// Upper bound of the curve's valid horizontal station domain: the exact
@@ -105,23 +129,28 @@ impl StationCurve {
     pub(crate) fn domain_length(&self) -> f64 {
         self.authored
             .horizontal
-            .unwrap_or(0.0)
+            .as_ref()
+            .map_or(0.0, |domain| domain.length)
             .max(self.curve.horizontal_length())
     }
 
-    /// Exact authored 3D arc length when a sampled directrix was chord-tessellated.
-    pub(crate) fn authored_3d_length(&self) -> Option<f64> {
-        self.authored.arc_3d
+    /// Authored 3D domain when a sampled directrix was chord-tessellated.
+    pub(crate) fn spatial_domain(&self) -> Option<&AuthoredDomain> {
+        self.authored.arc_3d.as_ref()
     }
 
     /// Evaluate the alignment frame after verifying `station` lies within the
     /// curve's bounded horizontal domain `[0, domain_length]`.
     pub(crate) fn evaluate_checked(&self, station: f64) -> Result<AlignmentFrame> {
         let end = self.domain_length();
-        let admitted = admit_station(station, end, end)?;
-        // Chords can finish just before the authored endpoint. Only XY uses
-        // the chord limit. A gradient's elevation uses the full base station.
-        let xy = admitted.min(self.curve.horizontal_length());
+        let admitted = admit_station(station, end)?;
+        // XY is read along the chords, at the point that carries the authored
+        // station. A gradient's elevation uses the base station itself.
+        let chords = self.curve.horizontal_length();
+        let xy = match &self.authored.horizontal {
+            Some(domain) => domain.chord_at(admitted, chords),
+            None => admitted.min(chords),
+        };
         let height_at = if self.curve.gradient.is_some() { admitted } else { xy };
         Ok(self.curve.frame_at(xy, height_at))
     }

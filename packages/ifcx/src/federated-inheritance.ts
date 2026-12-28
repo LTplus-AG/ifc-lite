@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { PreComposedNode } from './federated-types.js';
 import { reconcileInheritance } from './composition-paths.js';
+import { IFCLITE_ATTR } from './types.js';
 
 // A previously resolved template may already supply more children than a
 // fresh depth-limited lookup can see. Check the authored aliases against
@@ -113,8 +114,10 @@ function resolveInheritance(
 
     // Merge inherited data. Own opinions always win; among conflicting
     // inherits, later-listed overwrites earlier-listed (see comment above
-    // the loop).
+    // the loop). A deletion is about the inherited node's own path and is
+    // never inherited, nor is the `null` that takes one back (#15570).
     for (const [key, value] of Object.entries(inherited.attributes)) {
+      if (key === IFCLITE_ATTR.DELETED) continue;
       if (!ownAttributeKeys.has(key)) {
         pre.attributes[key] = value;
         // Track source from inherited node

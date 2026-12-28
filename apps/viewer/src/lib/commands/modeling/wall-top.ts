@@ -21,7 +21,7 @@ import { PropertyValueType } from '@ifc-lite/data';
 import { NEXT_STOREY_ABOVE, RELATIVE_BINDING, STOREY_ATTACHMENT_PSET, TOP_BINDING } from '@ifc-lite/create';
 import type { ViewerState } from '@/store';
 import { authoringDim } from '@/store/slices/authoringDefaultsSlice';
-import { modelStoreys, type WorkspaceStorey } from './workspace-storeys.js';
+import { modelStoreys, storeyAbove, storeyRise, type WorkspaceStorey } from './workspace-storeys.js';
 
 /** Below this an attached wall would be a sliver: draw the default height instead. */
 export const MIN_ATTACHED_HEIGHT = 0.1;
@@ -45,20 +45,24 @@ export function resolveWallTop(s: State, modelId: string, storeyId: number | nul
 export function resolveElementTop(s: State, modelId: string, storeyId: number | null, baseZ: number, fixed: number): WallTopResolution {
   if (s.authoringDefaults.wallTop === 'fixed' || storeyId === null) return { Height: fixed, attachTo: null, above: null };
   const storeys = modelStoreys(s, modelId);
-  const index = storeys.findIndex((storey) => storey.expressId === storeyId);
-  if (index < 0) return { Height: fixed, attachTo: null, above: null };
-  const above = storeys[index + 1];
+  const here = storeys.find((storey) => storey.expressId === storeyId);
+  if (!here) return { Height: fixed, attachTo: null, above: null };
+  const above = storeyAbove(storeys, here);
   if (!above) return { Height: fixed, attachTo: NEXT_STOREY_ABOVE, above: null };
-  const height = above.elevation - storeys[index].elevation - baseZ;
+  const height = storeyRise(here, above) - baseZ;
   if (height < MIN_ATTACHED_HEIGHT) return { Height: fixed, attachTo: null, above: null };
   return { Height: height, attachTo: storeyGlobalId(s, modelId, above.expressId), above };
 }
 
-function storeyGlobalId(s: State, modelId: string, storeyId: number): string | null {
+export function storeyGlobalId(s: Pick<State, 'models' | 'mutationViews'>, modelId: string, storeyId: number): string | null {
   const created = s.mutationViews.get(modelId)?.getNewEntity(storeyId)?.attributes[0];
   if (typeof created === 'string') return created;
-  const guid = s.models.get(modelId)?.ifcDataStore?.entities.getGlobalId(storeyId);
-  return guid ? guid : null;
+  const store = s.models.get(modelId)?.ifcDataStore;
+  const guid = store?.entities.getGlobalId(storeyId);
+  if (!guid) return null;
+  if (!store?.sharedFile) return guid;
+  const slash = guid.lastIndexOf('/');
+  return slash >= 0 ? guid.slice(slash + 1) : guid;
 }
 
 /**
@@ -80,9 +84,9 @@ export function typeWallHeight(s: Pick<ViewerState, 'setAuthoringDims' | 'setAut
 export function beamTopAttachment(s: State, modelId: string, storeyId: number | null, topZ: number): string | null {
   if (s.authoringDefaults.wallTop === 'fixed' || storeyId === null) return null;
   const storeys = modelStoreys(s, modelId);
-  const index = storeys.findIndex((storey) => storey.expressId === storeyId);
-  const above = index >= 0 ? storeys[index + 1] : undefined;
-  if (!above || !(Math.abs(above.elevation - storeys[index].elevation - topZ) <= 1e-3)) return null;
+  const here = storeys.find((storey) => storey.expressId === storeyId);
+  const above = here && storeyAbove(storeys, here);
+  if (!here || !above || !(Math.abs(storeyRise(here, above) - topZ) <= 1e-3)) return null;
   return storeyGlobalId(s, modelId, above.expressId);
 }
 

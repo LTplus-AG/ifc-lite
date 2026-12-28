@@ -975,12 +975,22 @@ describe('StepExporter georeferencing — IfcMapConversionScaled', () => {
     expect(findDanglingRefs(content)).toEqual([]);
   });
 
-  it('refuses a partial factor triple, and factors on a plain IfcMapConversion, with a warning', () => {
-    const partial = new StepExporter(buildScaledGeoreferencedMockDataStore()).export({
-      schema: 'IFC4X3', applyMutations: true, georefMutations: { mapConversion: { factorX: 3 } },
+  it('writes one factor onto an existing IfcMapConversionScaled and keeps the others (#14852)', () => {
+    const run = (mapConversion: object) => new StepExporter(buildScaledGeoreferencedMockDataStore()).export({
+      schema: 'IFC4X3', applyMutations: true, georefMutations: { mapConversion } as never,
     });
-    expect(decode(partial.content)).toContain('#41=IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,1.,1.,1.);');
-    expect(partial.stats.warnings?.join('\n')).toMatch(/FactorX, FactorY and FactorZ are all mandatory/);
+    const one = run({ factorX: 3, factorZ: null });
+    expect(decode(one.content)).toContain('#41=IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,3.,1.,1.);');
+    expect(one.stats.warnings ?? []).toEqual([]);
+    const both = run({ eastings: 9, factorY: 0.5, factorZ: 2 });
+    expect(decode(both.content)).toContain('#41=IFCMAPCONVERSIONSCALED(#20,#40,9.,2.,3.,1.,0.,1.,1.,0.5,2.);');
+    expect(both.stats.warnings ?? []).toEqual([]);
+    const unusable = run({ factorX: 3, factorY: 'abc' });
+    expect(decode(unusable.content)).toContain('#41=IFCMAPCONVERSIONSCALED(#20,#40,1.,2.,3.,1.,0.,1.,1.,1.,1.);');
+    expect(unusable.stats.warnings?.join('\n')).toMatch(/must be finite numbers/);
+  });
+
+  it('refuses a partial factor triple for a new record, and factors on a plain IfcMapConversion, with a warning', () => {
 
     const plain = buildMockDataStore([
       [1, 'IFCPROJECT', "#1=IFCPROJECT('g',$,'Project',$,$,$,$,(#20),#30);"],
@@ -997,6 +1007,11 @@ describe('StepExporter georeferencing — IfcMapConversionScaled', () => {
     });
     expect(decode(onPlain.content)).toContain('#41=IFCMAPCONVERSION(#20,#40,1.,2.,3.,$,$,$);');
     expect(onPlain.stats.warnings?.join('\n')).toMatch(/exist only on IfcMapConversionScaled/);
+    const partialOnPlain = new StepExporter(plain).export({
+      schema: 'IFC4X3', applyMutations: true, georefMutations: { mapConversion: { factorX: 3 } },
+    });
+    expect(decode(partialOnPlain.content)).toContain('#41=IFCMAPCONVERSION(#20,#40,1.,2.,3.,$,$,$);');
+    expect(partialOnPlain.stats.warnings?.join('\n')).toMatch(/FactorX, FactorY and FactorZ are all mandatory/);
   });
 
   it('still creates a conversion when the file genuinely has none', () => {
@@ -1203,8 +1218,8 @@ describe('IfcProjectedCRS.MapUnit carries the unit that was asked for (#3274)', 
 
   it('refuses a unit it cannot express rather than calling it metres', () => {
     // `IfcProjectedCRS.MapUnit` is `OPTIONAL IfcNamedUnit`, so `$` is valid;
-    // `.METRE.` for an inch is not merely lossy, it is false.
-    for (const unit of ['INCH', 'YARD', 'VENDOR UNIT']) {
+    // `.METRE.` for a unit of another length is not merely lossy, it is false.
+    for (const unit of ['DEGREE', 'US SURVEY MILE', 'VENDOR UNIT']) {
       const result = exportWithMapUnit(unit);
       const content = decode(result.content);
       expect(crsMapUnitLine(content), `${unit} MapUnit`).toBe('$');
@@ -1244,6 +1259,20 @@ describe('IfcProjectedCRS.MapUnit carries the unit that was asked for (#3274)', 
     const survey = decode(exportWithMapUnit('US SURVEY FOOT').content);
     expect(crsMapUnitLine(survey)).toMatch(/IFCCONVERSIONBASEDUNIT\(#\d+,\.LENGTHUNIT\.,'US SURVEY FOOT',#\d+\);$/);
     expect(survey).not.toContain('IFCLENGTHMEASURE(0.3048)');
+  });
+
+  it('writes the inch and the EPSG survey units with their own name and exact ratio (#14603)', () => {
+    for (const [unit, name, factor] of [
+      ['INCH', 'INCH', '0.0254'], ['YARD', 'YARD', '0.9144'], ['link', 'LINK', '0.201168'],
+      ["Clarke's link", "CLARKE''S LINK", '0.201166195164'], ['Gold Coast foot', 'GOLD COAST FOOT', '0.304799710181509'],
+      ['German legal metre', 'GERMAN LEGAL METRE', '1.0000135965'],
+    ]) {
+      const result = exportWithMapUnit(unit);
+      const content = decode(result.content);
+      expect(crsMapUnitLine(content), unit).toContain(`,.LENGTHUNIT.,'${name}',`);
+      expect(content, unit).toContain(`IFCLENGTHMEASURE(${factor})`);
+      expect(result.stats.warnings, unit).toEqual([]);
+    }
   });
 
   it('normalizeMapUnitName reads the whole name, not a substring of it', () => {

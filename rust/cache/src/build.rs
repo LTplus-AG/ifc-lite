@@ -44,7 +44,7 @@ pub(crate) struct Scalars {
 
 impl Scalars {
     pub(crate) fn extract(source: &[u8], options: &CacheOptions) -> Result<Self, CacheError> {
-        let DataModelExtraction { model, total_entities, .. } = extract_data_model_with(
+        let DataModelExtraction { model, total_entities, unreadable_length_project, .. } = extract_data_model_with(
             source,
             DataModelOptions {
                 entities: DataModelEntities::Rooted,
@@ -52,6 +52,9 @@ impl Scalars {
                 quantities: false,
             },
         );
+        if let Some(id) = unreadable_length_project {
+            return Err(CacheError::UnreadableLengthUnit(id));
+        }
         let mut strings = StringTable::new();
         let facts = row_facts::row_facts(source, &model.entities);
         let entities = entities::write_entities(&mut strings, &model.entities, &facts);

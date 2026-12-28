@@ -18,9 +18,7 @@ import { createMainViewerToolHost } from '@/lib/agent-tools/main-viewer-host';
 import { analyticsScheduleGenerateOperations } from '@/lib/agent-tools/operations/analytics-schedule-generate';
 import { operationArtifacts } from '@/lib/agent-tools/operations/artifacts';
 import type { OperationExecutionContext } from '@/lib/agent-tools/operations/contract';
-import { registerLocale, setLocale } from '@/i18n';
 import { LocalBackend } from '@/sdk/local-backend';
-import { emptyPlacementState, importPlacements } from '@/lib/model-placement/state';
 import { acquireScheduleRuntime } from '@/lib/schedule/runtime';
 import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { useViewerStore } from '@/store';
@@ -59,12 +57,6 @@ function wall1UpperPart(): MeshData {
     geometryAabb: { min: [0, 6, 0], max: [1, 7, 1] },
   };
 }
-
-const turn = (angle: number) => act(() => useViewerStore.setState({
-  modelPlacement: importPlacements(emptyPlacementState(), new Map([
-    [MODEL, { translation: [0, 0, 0], rotation: { angle, pivot: [0, 0, 0] }, locked: false }],
-  ])),
-}));
 
 async function generateViaDialog() {
   useViewerStore.setState({ scheduleData: null, scheduleSourceModelId: null });
@@ -122,43 +114,21 @@ it('#14770 schedule from geometry groups multi-mesh products per element and mat
   assert.deepEqual(reopened.sequences, first.sequences, 'task sequences match after reopen');
 });
 
-it('#14770 turned geometry-only reopened model surfaces the localized displacement reason at the disabled entry point and dialog', async () => {
-  await firstOpening();
-  await reopen();
+it('#14787 the schedule of a reopened model that was turned is that of a first opening', async () => {
   const stop = subscribeModelRotationSync();
+  const turn = (angle: number) => act(async () => { await useViewerStore.getState().setModelRotation([MODEL], { angle, pivot: [0, 0, 0] }); });
+  const plan = async () => { const { workSchedules, tasks, sequences } = await generateViaDialog(); return { workSchedules, tasks, sequences }; };
   try {
-    const root = render(<GanttPanel />);
-    const generateBtn = () => root.querySelector<HTMLButtonElement>('button[aria-label="Generate construction schedule"]');
-    assert.ok(generateBtn() && !generateBtn()!.disabled, 'Generate button enabled on reopened geometry-only model');
-
-    turn(Math.PI / 2);
-    const btn = generateBtn()!;
-    assert.equal(btn.disabled, true, 'Generate button disabled when reopened geometry-only model is turned');
-    const describedById = btn.getAttribute('aria-describedby');
-    const description = describedById ? document.getElementById(describedById)?.textContent ?? '' : '';
-    assert.match(description, /house/i, 'disabled Generate button surfaces the localized displacement reason naming the model');
-    assert.doesNotMatch(description, /spatial hierarchy/i, 'does not fall back to the missing-hierarchy tooltip');
-    assert.match(root.textContent ?? '', /house/i, 'empty state also explains why Generate is blocked');
-
-    // Switching locale while the model remains turned updates the localized reason.
-    registerLocale('de-test', { 'modelLoad.shapesDisplaced': 'Verdreht: {model}' });
-    act(() => { setLocale('de-test'); });
-    const localizedDesc = describedById ? document.getElementById(describedById)?.textContent ?? '' : '';
-    assert.equal(localizedDesc, 'Verdreht: house', 'disabled Generate button updates its reason when locale switches');
-    assert.match(root.textContent ?? '', /Verdreht: house/, 'empty state updates its reason when locale switches');
-
-    // Opening the dialog directly (e.g. via command palette) also shows the displacement reason.
-    act(() => { useViewerStore.getState().setGenerateScheduleDialogOpen(true); });
-    const dialogText = document.body.textContent ?? '';
-    assert.match(dialogText, /Verdreht: house/, 'dialog shows localized displacement reason when turned');
-
-    turn(0);
-    assert.equal(generateBtn()!.disabled, false, 'Generate button re-enabled when returned to heading 0');
-  } finally {
-    setLocale('en');
-    cleanup();
-    stop();
-  }
+    await firstOpening(OCCURRENCES, [wall1UpperPart()]);
+    await turn(Math.PI / 2);
+    const first = await plan();
+    assert.deepEqual(first.tasks.map((task) => task.productExpressIds), [[2, 5], [1]]);
+    await reopen();
+    for (const angle of [Math.PI / 2, 0]) {
+      await turn(angle);
+      assert.deepEqual(await plan(), first, `heading ${angle}`);
+    }
+  } finally { cleanup(); stop(); }
 });
 
 it('#14770 GanttPanel and closed dialog defer stored height-row collection and ignore unrelated property edits', async () => {

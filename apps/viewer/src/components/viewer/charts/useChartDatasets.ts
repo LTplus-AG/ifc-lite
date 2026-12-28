@@ -71,7 +71,7 @@ export function useChartDatasets(scope: ChartScope, elementFields: readonly Elem
   const clash = useMemo(() => buildClashDataset({ ...clashInputs, models, mutationViews }), [clashInputs, models, mutationViews, mutationVersion]);
 
   const bcfProject = useViewerStore((s) => s.bcfProject);
-  const bcf = useMemo(() => buildBcfDataset({ bcfProject, models, ifcDataStore }), [bcfProject, models, ifcDataStore]);
+  const bcf = useMemo(() => { void mutationVersion; return buildBcfDataset({ bcfProject, models, ifcDataStore, mutationViews }); }, [bcfProject, models, ifcDataStore, mutationViews, mutationVersion]);
 
   const scheduleInputs = useViewerStore(useShallow((s) => ({ scheduleData: s.scheduleData, scheduleSourceModelId: s.scheduleSourceModelId, playbackTime: s.playbackTime, animationEnabled: s.animationEnabled })));
   const schedule = useMemo(() => buildScheduleDataset({ ...scheduleInputs, activeModelId, models }), [scheduleInputs, activeModelId, models]);

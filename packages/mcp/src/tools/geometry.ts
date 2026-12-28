@@ -15,7 +15,7 @@
 
 import { QuantityType } from '@ifc-lite/data';
 import { EntityNode } from '@ifc-lite/query';
-import { extractProjectUnits, type IfcDataStore } from '@ifc-lite/parser';
+import { extractProjectUnits, resolveOwningIfcProjectId, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
 import type { Tool } from './types.js';
 import { okResult, resolveModel, resolveGlobalIds } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
@@ -25,24 +25,42 @@ import { READ_ONLY } from './annotations.js';
  * Resolve the file-declared display symbol for a unit-type (e.g. VOLUMEUNIT),
  * falling back to the SI default when the store has no source buffer or the
  * file declares no such unit. `null` when it declares one that cannot be read:
- * the number is in that unit, not in SI (#14926). Memoised per store so repeated tool calls don't
+ * the number is in that unit, not in SI (#14926). Memoised per project so repeated tool calls don't
  * re-walk the IfcUnitAssignment. Canonical resolver lives in @ifc-lite/parser
  * (mirror of rust/core/src/project_units), issue #1573.
  */
-const projectUnitsCache = new WeakMap<object, ReturnType<typeof extractProjectUnits>>();
+const projectUnitsCache = new WeakMap<object, Map<number | undefined, ProjectUnits>>();
 interface ResolvedProjectUnit {
   symbol: string;
   siScale: number;
 }
+/** The units of one project of the file, the first when `projectId` is left out. */
+function unitsOfProject(store: IfcDataStore, projectId?: number): ProjectUnits {
+  let byProject = projectUnitsCache.get(store);
+  if (!byProject) projectUnitsCache.set(store, byProject = new Map());
+  let units = byProject.get(projectId);
+  if (!units) byProject.set(projectId, units = extractProjectUnits(store.source, store.entityIndex, projectId));
+  return units;
+}
 function projectUnit(store: IfcDataStore, unitType: string, fallback: string): ResolvedProjectUnit | null {
   if (!store.source?.length || !store.entityIndex) return { symbol: fallback, siScale: 1 };
-  let units = projectUnitsCache.get(store);
-  if (!units) {
-    units = extractProjectUnits(store.source, store.entityIndex);
-    projectUnitsCache.set(store, units);
-  }
-  const resolved = units.unitForType(unitType, fallback);
+  const resolved = unitsOfProject(store).unitForType(unitType, fallback);
   return resolved ? { symbol: resolved.symbol, siScale: resolved.siScale } : null;
+}
+
+/**
+ * SI factor of a number of `expressId` without a unit of its own, where it belongs to another project of the file than
+ * the first (#14634): `NaN` when that project's unit cannot be read. Undefined when it is in the reported unit already,
+ * which also goes for a kind left out by a project without a length unit, as in `ProjectUnits.withFileUnits`.
+ */
+function otherProjectScale(store: IfcDataStore, unitType: string, fallback: string, expressId: number): number | undefined {
+  if (!store.source?.length || !store.entityIndex) return undefined;
+  const owner = resolveOwningIfcProjectId(store.entityIndex, store.relationships, expressId);
+  // @raw-entity-enumeration-ok the first project of the parsed file is the one whose unit is reported
+  if (owner === undefined || owner === store.entityIndex.byType.get('IFCPROJECT')?.[0]) return undefined;
+  const units = unitsOfProject(store, owner);
+  if (units.isOmitted('LENGTHUNIT') && units.isOmitted(unitType)) return undefined;
+  return units.unitForType(unitType, fallback)?.siScale ?? Number.NaN;
 }
 
 type QuantityConversion = { kind: 'ok'; value: number } | { kind: 'unconvertible' };
@@ -50,16 +68,18 @@ type QuantityConversion = { kind: 'ok'; value: number } | { kind: 'unconvertible
 function quantityInTargetUnit(
   q: { value: number; explicitUnitSiScale?: number; explicitUnitUnresolved?: boolean },
   target: ResolvedProjectUnit | null,
+  otherProject: number | undefined,
 ): QuantityConversion {
   if (q.explicitUnitUnresolved || !Number.isFinite(q.value)) return { kind: 'unconvertible' };
-  if (q.explicitUnitSiScale !== undefined) {
+  const siScale = q.explicitUnitSiScale ?? otherProject;
+  if (siScale !== undefined) {
     if (
       !target || !(target.siScale > 0) || !Number.isFinite(target.siScale)
-      || !(q.explicitUnitSiScale > 0) || !Number.isFinite(q.explicitUnitSiScale)
+      || !(siScale > 0) || !Number.isFinite(siScale)
     ) {
       return { kind: 'unconvertible' };
     }
-    const converted = q.value * (q.explicitUnitSiScale / target.siScale);
+    const converted = q.value * (siScale / target.siScale);
     if (!Number.isFinite(converted)) return { kind: 'unconvertible' };
     return { kind: 'ok', value: converted };
   }
@@ -139,7 +159,7 @@ const geometryGet: Tool = {
 
 const geometryBbox: Tool = {
   name: 'geometry_bbox', title: 'Bounding box', annotations: READ_ONLY,
-  description: 'Axis-aligned bounding box for one or many entities, computed from IfcElementQuantity values when available.',
+  description: 'Axis-aligned bounding box for one or many entities, computed from IfcElementQuantity values when available. All sizes are in the file length unit that the response `unit` field names.',
   scope: 'read',
   inputSchema: {
     type: 'object',
@@ -158,29 +178,45 @@ const geometryBbox: Tool = {
     if (ids.length === 0) {
       throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'Provide an entity selector.' });
     }
-    const boxes: Array<{ expressId: number; bbox: { width?: number; height?: number; length?: number } | null }> = [];
+    const target = projectUnit(m.store, 'LENGTHUNIT', 'm');
+    const unconvertibleExpressIds: number[] = [];
+    const boxes: Array<{ expressId: number; bbox: { width?: number; height?: number; length?: number } | null; unconvertible?: true }> = [];
     for (const id of ids) {
       const node = new EntityNode(m.store, id);
       const qsets = node.quantities();
       let length: number | undefined;
       let width: number | undefined;
       let height: number | undefined;
+      let unconvertible = false;
+      const otherProject = otherProjectScale(m.store, 'LENGTHUNIT', 'm', id);
       for (const qset of qsets) {
         for (const q of qset.quantities) {
-          if (q.name === 'Length' || q.name === 'GrossLength') length = q.value;
-          else if (q.name === 'Width' || q.name === 'GrossWidth') width = q.value;
-          else if (q.name === 'Height' || q.name === 'GrossHeight') height = q.value;
+          const side = /^(?:Gross)?(Length|Width|Height)$/.exec(q.name)?.[1];
+          if (!side) continue;
+          const converted = quantityInTargetUnit(q, target, otherProject);
+          if (converted.kind === 'unconvertible') { unconvertible = true; continue; }
+          if (side === 'Length') length = converted.value;
+          else if (side === 'Width') width = converted.value;
+          else height = converted.value;
         }
       }
       const bbox = (length || width || height)
         ? { length: length ?? null, width: width ?? null, height: height ?? null }
         : null;
-      boxes.push({ expressId: id, bbox: bbox as { width?: number; height?: number; length?: number } | null });
+      if (unconvertible) unconvertibleExpressIds.push(id);
+      boxes.push({
+        expressId: id, bbox: bbox as { width?: number; height?: number; length?: number } | null,
+        ...(unconvertible ? { unconvertible: true as const } : {}),
+      });
     }
     const withData = boxes.filter((b) => b.bbox).length;
     return okResult(
-      `Read ${withData}/${boxes.length} bounding boxes from quantity sets.`,
-      { boxes, missing: boxes.length - withData },
+      `Read ${withData}/${boxes.length} bounding boxes from quantity sets, in ${target?.symbol ?? UNIT_NOT_KNOWN}`
+        + `${unconvertibleNote(unconvertibleExpressIds.length, 'a size')}.`,
+      {
+        boxes, missing: boxes.length - withData, unit: target?.symbol ?? null,
+        ...(unconvertibleExpressIds.length ? { unconvertible: unconvertibleExpressIds.length, unconvertibleExpressIds } : {}),
+      },
     );
   },
 };
@@ -217,7 +253,7 @@ const geometryVolume: Tool = {
       outer: for (const qset of qsets) {
         for (const q of qset.quantities) {
           if (q.type === QuantityType.Volume && /Volume$/i.test(q.name)) {
-            const converted = quantityInTargetUnit(q, target);
+            const converted = quantityInTargetUnit(q, target, otherProjectScale(m.store, 'VOLUMEUNIT', 'm³', id));
             if (converted.kind === 'ok') volume = converted.value;
             else {
               rowUnconvertible = true;
@@ -275,7 +311,7 @@ const geometryArea: Tool = {
       outer: for (const qset of qsets) {
         for (const q of qset.quantities) {
           if (q.type === QuantityType.Area && /(GrossSideArea|GrossArea|NetArea|Area)$/i.test(q.name)) {
-            const converted = quantityInTargetUnit(q, target);
+            const converted = quantityInTargetUnit(q, target, otherProjectScale(m.store, 'AREAUNIT', 'm²', id));
             if (converted.kind === 'ok') area = converted.value;
             else {
               rowUnconvertible = true;

@@ -12,6 +12,7 @@ import { ATTR, IFCLITE_ATTR, isTypedPropertyValue, parseV5aKey } from './types.j
 import { isQuantityProperty, quantityTypeOf } from './quantity-records.js';
 import { mirroredFlatPropertyKeys } from './flat-property-mirror.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
+import { parseUserKey } from './user-key.js';
 import { PARAMETER_VALUES_SET } from '@ifc-lite/data';
 import { EXPORTED_VALUES_PREFIX, PARAM_PREFIX, parameterValueReader, withoutStatedValues } from './param/parameter-values.js';
 
@@ -218,10 +219,13 @@ function groupAttributesByNamespace(
     // v5a keys carry the authored set name (`Pset_WallCommon`) — keep it
     // exact so consumers that match on real IFC pset names (e.g.
     // whereProperty) find these properties, mirroring the quantity
-    // extractor. Other namespaces keep the display formatting.
+    // extractor. A `user::` set shows its exact name too, after "User", so that
+    // no two of them become one (#15572). Other namespaces keep the display
+    // formatting.
     const v5a = parseV5aKey(key);
-    const psetName = v5a ? v5a.setName : formatNamespace(namespace);
-    const memberName = v5a ? v5a.name : propName;
+    const user = parseUserKey(key);
+    const psetName = v5a ? v5a.setName : user ? `User ${user.setName}` : formatNamespace(namespace);
+    const memberName = (v5a ?? user)?.name ?? propName;
 
     if (!grouped.has(psetName)) {
       grouped.set(psetName, new Map());

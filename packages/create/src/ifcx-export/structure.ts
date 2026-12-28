@@ -2,16 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { ExportIssue, ExportScene, ExportSpatialNode } from '@ifc-lite/ifcx';
+import type { ExportElement, ExportIssue, ExportScene, ExportSpatialNode } from '@ifc-lite/ifcx';
 import { frameOf, type Placements } from './frames.js';
 import { nodeGuid, roleGuid, type Role } from './identity.js';
 import { isTooLong } from './settable-attributes.js';
 import { enumeration, list, real, str, type StepRecords, type StepToken } from './step-records.js';
 
-type Report = (path: string, code: ExportIssue['code'], message: string) => void;
+type Report = (path: string, code: ExportIssue['code'], message: string, effect?: ExportIssue['effect']) => void;
 
 /** A project, spatial node or synthesized level that was written. */
 interface Level {
+  /** Child name of the node, none for a synthesized level. */
+  name?: string;
   /** Node path, or `<anchor>/#<role>` of a synthesized level. Roles of what hangs below it start with this. */
   anchor: string;
   className: string;
@@ -49,13 +51,15 @@ export class SpatialStructure {
   private readonly project: Level;
   private readonly levels = new Map<ExportSpatialNode, Level>();
   private readonly all: Level[] = [];
+  /** Where something goes that stands in no storey, by the level above it. */
+  private readonly defaults = new Map<Level | undefined, Level>();
 
   constructor(
     private readonly records: StepRecords,
     private readonly placements: Placements,
     project: StepToken,
     scene: ExportScene,
-    report: Report,
+    private readonly report: Report,
   ) {
     this.project = {
       anchor: scene.projectPath, className: 'IfcProject', entity: project, placement: undefined,
@@ -71,8 +75,19 @@ export class SpatialStructure {
   }
 
   /** Contain an element in the storey above it, or in the one its place in the file leads to. */
-  contain(element: StepToken, spatial: ExportSpatialNode | undefined): void {
-    this.defaultStorey(spatial && this.levels.get(spatial)).elements.push(element);
+  contain(entity: StepToken, { path, host, spatial }: ExportElement): void {
+    const above = spatial && this.levels.get(spatial);
+    if (above?.className === 'IfcBuildingStorey') {
+      above.elements.push(entity);
+      return;
+    }
+    const storey = this.defaults.get(above) ?? this.defaultStorey(above);
+    this.defaults.set(above, storey);
+    storey.elements.push(entity);
+    // What an element hosts goes with it, and is not reported again.
+    if (host) return;
+    const at = storey.synthesized ? 'a storey that the export makes' : `the storey ${storey.name}, ${storey.anchor}`;
+    this.report(path, 'noStorey', `It is in no storey of the file, and is written in ${at}`, 'notice');
   }
 
   /** Write the relationships, once every element is contained. */
@@ -118,7 +133,7 @@ export class SpatialStructure {
     const parent = this.missingAbove(node, above);
     const placement = this.placements.local(parent.placement, frame.matrix);
     this.levels.set(node, this.add({
-      anchor: node.path, className: node.className, parent, synthesized: false, placement,
+      anchor: node.path, className: node.className, parent, name: node.name, synthesized: false, placement,
       entity: this.records.add(node.className, {
         GlobalId: nodeGuid(node.path), Name: nameOf(node.name, node.path, report), ObjectPlacement: placement,
         CompositionType: enumeration('ELEMENT'),
@@ -152,8 +167,8 @@ export class SpatialStructure {
   }
 
   /**
-   * The first level of a class by the tree from the project down, depth first: the children of a level in the order in
-   * which its node names them, synthesized ones last. The position in `data` does not count.
+   * The first level of a class by the tree from the project down, depth first, synthesized ones last under each parent
+   * (row "Missing levels" of the export mapping). The scene has the nodes in the order of their names already.
    */
   private first(className: string): Level | undefined {
     const stack = [this.project];

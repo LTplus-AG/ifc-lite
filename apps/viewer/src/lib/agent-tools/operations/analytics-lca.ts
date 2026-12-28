@@ -14,6 +14,7 @@ import { applyOverrides, calculate, matchMaterials, type IndicatorKey, type LcaR
 import { useViewerStore, type ViewerState } from '@/store';
 import { collectShares, lcaModelInputs } from '@/lib/lca/collect-shares';
 import { loadLcaDataset } from '@/lib/lca/dataset';
+import { readStoredLooks, storedLooks } from '@/lib/geometry-backing/stored-looks';
 import { drawnGeometry } from '@/lib/object-count';
 import { impactColours, LCA_OVERLAY_LAYER_ID, lcaOverlayLayer, opaqueDrawnIds } from '@/lib/lca/impact-colours';
 import { issueCounts, PANEL_INDICATORS } from '@/lib/lca/labels';
@@ -53,10 +54,12 @@ function assertCurrent({ inputs }: { inputs: unknown[] }) {
 const priced = ({ dataset, shares, assignments }: Matched) =>
   calculate(shares, dataset, applyOverrides(assignments, useViewerStore.getState().lcaOverrides.present));
 
+const drawnOpaque = (s: ViewerState) => s.geometryStreamingActive ? [] : opaqueDrawnIds(drawnGeometry(s.models, s.geometryResult), storedLooks().of(s.models));
+
 /** Publish or remove the impact-colour layer to match `lcaColoursShown`. */
 function syncColours(result: LcaResult) {
   const s = useViewerStore.getState();
-  if (s.lcaColoursShown) s.registerOverlayLayer(lcaOverlayLayer(impactColours(result, s.lcaIndicator, opaqueDrawnIds(s.geometryStreamingActive ? [] : drawnGeometry(s.models, s.geometryResult))).colours));
+  if (s.lcaColoursShown) s.registerOverlayLayer(lcaOverlayLayer(impactColours(result, s.lcaIndicator, drawnOpaque(s)).colours));
   else s.removeOverlayLayer(LCA_OVERLAY_LAYER_ID);
 }
 
@@ -98,14 +101,24 @@ const outputOf = (properties: Record<string, unknown>) => ({ type: 'object', pro
 const writeOutput = outputOf(stateProperties);
 const lca = (id: string, description: string, effects: Parameters<typeof metadata>[3], output = writeOutput) => metadata(id, 'lca', description, effects, output);
 
+/** Learn which shapes of a reopened model may turn grey (#14770). Only the call that asks for the colours is refused without them. */
+async function readLooks(c: ViewerOperationContext, required: boolean) {
+  try { await readStoredLooks(c.signal); } catch (error) {
+    c.signal?.throwIfAborted();
+    if (required) throw unavailable(error instanceof Error ? error.message : String(error));
+    console.warn('[lca] Elements outside the assessment keep their colour:', error);
+  }
+}
+
 /**
  * Match first, so a refusal changes nothing; then write and bring the colour
  * layer up to date in one commit. The commit checks the models again, since a
  * teardown can run at the checkpoint after the match. Returns the bounded state;
  * `lca.assess` has the lists.
  */
-async function write(c: ViewerOperationContext, change: () => void, matched?: Matched) {
+async function write(c: ViewerOperationContext, change: () => void, matched?: Matched, colours?: boolean) {
   const m = matched ?? await match(c);
+  if (colours ?? useViewerStore.getState().lcaColoursShown) await readLooks(c, colours === true);
   checkpoint(c);
   const result = c.commit(() => { assertCurrent(m); change(); const now = priced(m); syncColours(now); return now; });
   return state(m, result);
@@ -152,5 +165,5 @@ export const analyticsLcaOperations = [
 
   viewerOperation<{ shown: boolean }>(lca('lca.setColours', 'Colour elements by their impact on the current indicator, or remove the colours. Elements not fully calculated are orange, opaque elements outside the assessment light grey. Works with the panel closed: the colours are those of this call\'s assessment until the next lca write, while the open panel keeps them current.', ['configuration', 'view']), {
     type: 'object', properties: { shown: { type: 'boolean' } }, required: ['shown'], additionalProperties: false,
-  } satisfies JSONSchemaType<{ shown: boolean }>, ({ shown }, c) => write(c, () => useViewerStore.getState().setLcaColoursShown(shown))),
+  } satisfies JSONSchemaType<{ shown: boolean }>, ({ shown }, c) => write(c, () => useViewerStore.getState().setLcaColoursShown(shown), undefined, shown)),
 ];

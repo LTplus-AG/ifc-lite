@@ -9,6 +9,7 @@
  * text: a name from the file can hold `#20` too.
  */
 
+import type { ExportWarningDetail } from './export-warning-details.js';
 import { refGroupFromArg } from './reference-line-filter.js';
 import { readStepSlots } from './step-argument-parser.js';
 
@@ -26,11 +27,15 @@ export interface RecordWarning {
 export interface WarningSink {
   readonly warnings: string[];
   readonly recordWarnings: RecordWarning[];
+  /** Which warning a line is, for those that have a code (#14777). */
+  readonly warningDetails?: ExportWarningDetail[];
 }
 
-/** Adds `messages` to the warnings, as lines that apply while one of `recordIds` is in the file. */
-export function warnAboutRecords(sink: WarningSink, recordIds: readonly number[], ...messages: readonly string[]): void {
-  for (const message of messages) {
+/** Adds `lines` to the warnings, as lines that apply while one of `recordIds` is in the file. */
+export function warnAboutRecords(sink: WarningSink, recordIds: readonly number[], ...lines: readonly (string | ExportWarningDetail)[]): void {
+  for (const line of lines) {
+    const message = typeof line === 'string' ? line : line.message;
+    if (typeof line !== 'string') sink.warningDetails?.push(line);
     sink.warnings.push(message);
     for (const recordId of recordIds) sink.recordWarnings.push({ recordId, message });
   }

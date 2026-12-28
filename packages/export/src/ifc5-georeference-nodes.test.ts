@@ -59,6 +59,33 @@ const tree = async (...layers: string[]): Promise<string[]> => {
 const georefMutations = { mapConversion: { eastings: 2600500 } };
 const only = (...ids: number[]): Ifc5ExportOptions => ({ visibleOnly: true, isolatedEntityIds: new Set(ids) });
 
+describe.each(['IFC4', 'IFC5', 'IFC5_DEV'])('existing map conversion in %s STEP (#15314)', schema => {
+  const load = () => fromStep(STEP.replace("FILE_SCHEMA(('IFC4'))", `FILE_SCHEMA(('${schema}'))`));
+  const changes = { changesOnly: true, isolatedEntityIds: new Set<number>() };
+
+  it('writes edited Eastings in a full file and as a change over the source', async () => {
+    const store = await load();
+    const source = write(store).content;
+    expect(await eastings(source)).toBe(2600000);
+    expect(await eastings(write(store, { georefMutations }).content)).toBe(2600500);
+    expect(await eastings(source, write(store, { ...changes, georefMutations }).content)).toBe(2600500);
+  });
+
+  it('reports a direct record edit instead of silently writing the old Eastings', async () => {
+    const store = await load();
+    const view = new MutablePropertyView(store.properties, 'm');
+    view.setAttribute(41, 'Eastings', '2600500');
+    const full = write(store, {}, view);
+    const delta = write(store, changes, view);
+    expect(await eastings(write(store, { applyMutations: false }, view).content)).toBe(2600000);
+    expect.soft({ eastings: await eastings(full.content), leftOut: full.stats.georeferencingLeftOut }).toEqual({
+      eastings: undefined, leftOut: [{ reason: 'recordEdits', attributes: [] }],
+    });
+    expect.soft(carriers(delta.content)).toEqual([]);
+    expect.soft(delta.stats.georeferencingLeftOut).toEqual([{ reason: 'recordEdits', attributes: [] }]);
+  });
+});
+
 describe('the node that carries the georeferencing (#14805)', () => {
   it('is the project', async () => {
     const { content } = write(await fromStep());

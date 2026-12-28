@@ -74,10 +74,10 @@ impl fmt::Display for BoolOp {
 /// Why a boolean operation failed or was skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoolFailureReason {
-    /// HISTORICAL: at least one operand exceeded the deleted legacy BSP CSG
-    /// polygon cap. The pure-Rust exact kernel has no operand cap, so this is
-    /// no longer emitted by the boolean ops; the variant (and its JSON label)
-    /// is kept for the frozen diagnostics surface and void-router plumbing.
+    /// The cut used up a work limit of the kernel (`kernel::budget`, per boolean
+    /// or per element) and was dropped. Carries the triangle counts of its two
+    /// operands. The name and JSON label are from the deleted BSP kernel, which
+    /// had a polygon cap; they stay for the frozen diagnostics surface.
     OperandTooLarge {
         polys_a: usize,
         polys_b: usize,
@@ -128,9 +128,9 @@ pub enum BoolFailureReason {
     KernelError(String),
     /// A polygonal-bounded half-space removed the whole host. That is most often
     /// what the file says, and the result stands. It is on record because the
-    /// kernel takes faces within a few steps of its grid for one (about 0.12 mm
-    /// in a file in metres): a boundary that ends just short of the host removes
-    /// the strip beside it too. Until #14808 this named a half-space whose cut
+    /// kernel takes faces for one that lie within the rounding of the operands: a
+    /// boundary that ends a few micrometres short of the host can remove the strip
+    /// beside it too. Until #14988 that was 0.12 mm in a file in metres. Until #14808 this named a half-space whose cut
     /// was ignored because it emptied a host near its own faces (#821).
     DifferenceEmptiedHost,
     /// A boolean operand's `IfcRepresentationItem` type has no meshing branch
@@ -220,7 +220,7 @@ impl fmt::Display for BoolFailureReason {
         match self {
             BoolFailureReason::OperandTooLarge { polys_a, polys_b } => write!(
                 f,
-                "operand polygon counts ({polys_a}, {polys_b}) exceed BSP cap"
+                "cut stopped at a work limit of the geometry kernel (operands of {polys_a} and {polys_b} triangles)"
             ),
             BoolFailureReason::EmptyOperand => f.write_str("operand mesh empty"),
             BoolFailureReason::DegenerateOperand => f.write_str("operand polygons degenerate"),

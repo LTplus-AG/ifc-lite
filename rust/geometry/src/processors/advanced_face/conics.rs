@@ -5,11 +5,12 @@
 //! Conic edge samplers: axis placement reading plus circle and ellipse arc
 //! discretization for advanced-face edge loops.
 
+use crate::curve_source::TrimBound;
 use crate::math::tol;
 use crate::{scale_segments, Point3, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 
-use super::curves::{resolve_present, Refused};
+use super::curves::{finite_point, resolve_present, Refused};
 use crate::placement::Axis2Placement;
 
 /// Read a conic's `IfcAxis2Placement3D` or `IfcAxis2Placement2D` and return
@@ -43,7 +44,8 @@ pub(super) enum Conic {
 pub(super) enum Span<'a> {
     Full,
     Edge(&'a Point3<f64>, &'a Point3<f64>, bool),
-    Trimmed(&'a Point3<f64>, &'a Point3<f64>, bool),
+    /// `Trim1`, `Trim2` and `SenseAgreement` of an `IfcTrimmedCurve`.
+    Trimmed(TrimBound, TrimBound, bool),
 }
 
 impl Conic {
@@ -53,7 +55,9 @@ impl Conic {
     // invent one for a trimmed ellipse without axes or placement (#14118).
     fn missing(self, span: Span<'_>) -> Vec<Point3<f64>> {
         match (self, span) {
-            (Self::Circle, Span::Trimmed(start, end, _)) => vec![*start, *end],
+            (Self::Circle, Span::Trimmed(TrimBound::Point(start), TrimBound::Point(end), _)) => {
+                vec![start.into(), end.into()]
+            }
             _ => Vec::new(),
         }
     }
@@ -93,12 +97,34 @@ impl Conic {
         let axis_y = axis_z.cross(&axis_x);
         let at = |a: f64| center + axis_x * (r1 * a.cos()) + axis_y * (r2 * a.sin());
 
-        let (start, end, forward) = match span {
+        // `swept`: the angle between two bounds that are both parameters.
+        let (start, end, forward, swept) = match span {
             Span::Full => {
                 let n = scale_segments(24, 8, 96, quality);
                 return Ok((0..=n).map(|i| at(TAU * i as f64 / n as f64)).collect());
             }
-            Span::Edge(a, b, forward) | Span::Trimmed(a, b, forward) => (a, b, forward),
+            Span::Edge(a, b, forward) => (*a, *b, forward, None),
+            // A parameter becomes the point it stands for, so it draws what
+            // the matching point draws (#14574).
+            Span::Trimmed(a, b, forward) => {
+                let to_radians = decoder.plane_angle_to_radians();
+                let point = |bound| match bound {
+                    TrimBound::Point(p) => Point3::from(p),
+                    TrimBound::Parameter(t) => at(t * to_radians),
+                };
+                let swept = match (a, b) {
+                    (TrimBound::Parameter(a), TrimBound::Parameter(b)) => {
+                        Some(swept_angle(b - a, to_radians, forward))
+                    }
+                    _ => None,
+                };
+                let (start, end) = (point(a), point(b));
+                // Two finite parameters can lie further apart than an f64 holds.
+                if !finite_point(&start) || !finite_point(&end) || swept.is_some_and(|s| !s.is_finite()) {
+                    return Err(Refused);
+                }
+                (start, end, forward, swept)
+            }
         };
         // Scale ellipse projections even for equal semi-axes. Circles use
         // the unscaled angle to preserve rounding.
@@ -110,29 +136,68 @@ impl Conic {
                 Self::Ellipse => (y / r2).atan2(x / r1),
             }
         };
-        let a = angle(start);
-        let b = angle(end);
-        let ccw = (b - a).rem_euclid(TAU);
-        let coincident = (start - end).norm() < tol::ARC_COINCIDENT_REL * r1.max(r2).max(1.0);
-        let delta = if coincident || ccw < tol::ARC_SWEEP_MIN {
-            TAU
-        } else if forward {
-            ccw
-        } else {
-            (a - b).rem_euclid(TAU)
-        };
+        let a = angle(&start);
+        let delta = swept.unwrap_or_else(|| {
+            let b = angle(&end);
+            let ccw = (b - a).rem_euclid(TAU);
+            let coincident = (start - end).norm() < tol::ARC_COINCIDENT_REL * r1.max(r2).max(1.0);
+            if coincident || ccw < tol::ARC_SWEEP_MIN {
+                TAU
+            } else if forward {
+                ccw
+            } else {
+                (a - b).rem_euclid(TAU)
+            }
+        });
         let sign = if forward { 1.0 } else { -1.0 };
         let n = scale_segments((delta / tol::EDGE_SEGMENT_ANGLE).ceil() as usize, 2, 32, quality);
         let mut points = Vec::with_capacity(n + usize::from(matches!(span, Span::Trimmed(..))));
-        points.push(*start);
+        points.push(start);
         for i in 1..n {
             let t = delta * i as f64 / n as f64;
             points.push(at(a + sign * t));
         }
         if matches!(span, Span::Trimmed(..)) {
-            points.push(*end);
+            points.push(end);
         }
         Ok(points)
+    }
+}
+
+/// The angle a conic sweeps between two parameters `stated` file units apart,
+/// walked up when `forward`, else down. Two points that nearly meet may be a
+/// whole turn or a sliver; parameters say which, so a short arc of a large
+/// circle stays short, also across the zero angle (#14574). A whole turn is one
+/// the parameters state, or the same parameter twice. It is counted in the
+/// file's unit where a turn is a whole number of them (360 degrees), so a
+/// rounded degree factor does not matter.
+fn swept_angle(stated: f64, to_radians: f64, forward: bool) -> f64 {
+    use std::f64::consts::TAU;
+    let stated = if forward { stated } else { -stated };
+    let turn = stated * to_radians;
+    if !turn.is_finite() {
+        return turn;
+    }
+    let units = TAU / to_radians;
+    // Count whole turns in the file unit when it names an integral number
+    // of them per revolution. A rounded degree conversion must still make
+    // 360 -> 0 a circle in either direction.
+    let period = if units.round() > 0.0 && (units - units.round()).abs() < 0.01 {
+        units.round()
+    } else {
+        units
+    };
+    // Only round a sweep stated WITH the walk. Against it, even a tiny
+    // positive remainder is an explicit interval across zero (#14574).
+    let turns = stated / period;
+    let rounded_turn = turns.round() >= 1.0
+        && (turns - turns.round()).abs() * TAU <= tol::SURFACE_ANGLE_LIMIT_EPS;
+    if stated % period == 0.0 || rounded_turn {
+        TAU
+    } else if stated < 0.0 {
+        stated.rem_euclid(period) * to_radians
+    } else {
+        turn.rem_euclid(TAU)
     }
 }
 

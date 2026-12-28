@@ -208,13 +208,22 @@ test('an edited element outside the sample of 5,000 joins the lists (#15259)', a
 });
 
 /** Every method of the view that writes, once or more, on the walls of {@link walls}. */
-const WRITES: Record<string, (view: MutablePropertyView) => void> = {
+const WRITES: Record<string, (view: MutablePropertyView, store: IfcDataStore) => void> = {
   setProperty: (view) => { view.setProperty(1003, 'New', 'P', 'x', PropertyValueType.String); },
   deleteProperty: (view) => { view.deleteProperty(1003, 'S', 'A'); },
   removePropertyMutation: (view) => { view.setProperty(1003, 'S', 'A', 'x', PropertyValueType.String); view.removePropertyMutation(1003, 'S', 'A'); },
   createPropertySet: (view) => { view.createPropertySet(1003, 'New', [{ name: 'P', value: 'x' }]); },
   deletePropertySet: (view) => { view.deletePropertySet(1003, 'S'); view.deletePropertySet(1004, 'S', { globalId: guid(21_004) }); },
   renameProperty: (view) => { view.renameProperty([1003], { psetName: 'S' }, { psetName: 'Renamed' }); view.renameProperty([1004], { psetName: 'S', propName: 'A' }, { psetName: 'S', propName: 'Z' }); },
+  replayFileUnitProperty: (view, store) => {
+    view.renameProperty([1003], { psetName: 'S', propName: 'A' }, { psetName: 'S', propName: 'Z' });
+    // Record the edit on a copy so only replay changes the cached value on the live view (#15349).
+    const edit = view.snapshotForInspection().setProperty(1003, 'S', 'Z', 'replayed', PropertyValueType.Label);
+    assert.equal(edit.unitFromFile, true);
+    assert.deepEqual(discoverFilterValues(store, view).propertyValues.get(propValueKey('S', 'Z')), ['1003']);
+    assert.equal(view.replayFileUnitProperty(edit), true);
+    assert.equal(view.getPropertyValue(1003, 'S', 'Z'), 'replayed');
+  },
   restoreRenamedRow: (view) => {
     view.renameProperty([1003], { psetName: 'S', propName: 'A' }, { psetName: 'S', propName: 'Z' });
     for (const row of view.getMutationsForEntity(1003)) view.restoreRenamedRow(row, 'before');
@@ -245,6 +254,7 @@ const WRITES: Record<string, (view: MutablePropertyView) => void> = {
   clear: (view) => { view.deleteEntity(1003); view.clear(); },
   setPredefinedSetNames: (view) => { view.setPredefinedSetNames(() => ['S']); },
   setQuantityBaseRevisions: (view) => { view.setQuantityBaseRevisions(null); },
+  setAttributeSource: (view, store) => { view.setAttributeSource(store); },
   setAttributeExtractor: (view) => { view.setAttributeExtractor(() => 'x'); },
   setOnDemandExtractor: (view) => { view.setOnDemandExtractor(() => []); },
   setQuantityExtractor: (view) => { view.setQuantityExtractor(() => []); },
@@ -260,7 +270,7 @@ test('the lists are those of a scan after every method that writes (#15259)', as
     view.setExpressIdWatermark(100_000);
     listsOf(store, view);
     const called = mock.method(view, method as 'setProperty');
-    write(view);
+    write(view, store);
     assert.ok(called.mock.callCount() > 0, method);
     called.mock.restore();
     assert.deepEqual(listsOf(store, view), scanned(store, view), method);

@@ -20,6 +20,9 @@ pub(crate) struct ArcTangents {
 pub(crate) struct IndexedSamples {
     pub(crate) points: Vec<Point3<f64>>,
     pub(crate) arcs: Vec<ArcTangents>,
+    /// Number of points sampled up to the end of each `Segments` entry, or of
+    /// the whole point list without them.
+    pub(crate) segment_ends: Vec<usize>,
 }
 
 impl IndexedSamples {
@@ -103,7 +106,8 @@ impl ProfileProcessor {
             })
             .collect::<Result<_>>()?;
         let Some(segments_attr) = curve.attr(slot::IfcIndexedPolyCurve::SEGMENTS).filter(|a| !a.is_null()) else {
-            return Ok(IndexedSamples { points: all_points, arcs: Vec::new() });
+            let segment_ends = vec![all_points.len()];
+            return Ok(IndexedSamples { points: all_points, arcs: Vec::new(), segment_ends });
         };
         let segments = segments_attr.as_list()
             .ok_or_else(|| Error::geometry("Expected segments list".to_string()))?;
@@ -170,6 +174,7 @@ impl ProfileProcessor {
                     }
                 }
             }
+            result.segment_ends.push(result.points.len());
         }
 
         Ok(result)

@@ -6,7 +6,7 @@
 
 use crate::placement::{sampled, PlacementError, PlacementResult};
 use crate::alignment::station::{
-    admit_station, authored_curve_length, ellipse_arc_length, ellipse_local_sample, StationCurve,
+    admit_station, ellipse_arc_length, ellipse_local_sample, AuthoredDomain, StationCurve,
 };
 use crate::math::tol;
 use crate::profiles::ProfileProcessor;
@@ -20,6 +20,7 @@ pub(crate) enum BasisSample {
 }
 
 enum CachedLinearBasis {
+    Unavailable,
     Gradient(StationCurve),
     Line {
         origin: Point3<f64>,
@@ -41,7 +42,7 @@ enum CachedLinearBasis {
     },
     Polyline {
         samples: Vec<Point3<f64>>,
-        domain_length: f64,
+        domain: Option<AuthoredDomain>,
     },
 }
 
@@ -49,6 +50,7 @@ impl CachedLinearBasis {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn sample(&self, distance_along: f64, projected: bool) -> BasisSample {
         match self {
+            Self::Unavailable => BasisSample::Unresolvable,
             Self::Gradient(alignment) => {
                 // DistanceAlong on an IfcGradientCurve is measured along its
                 // horizontal BaseCurve (IFC 4.3.2.0 §8.9.3.34.1, Brice §8.2.1,
@@ -82,7 +84,7 @@ impl CachedLinearBasis {
                     return BasisSample::Unresolvable;
                 }
                 let circumference = std::f64::consts::TAU * radius;
-                let Ok(s) = admit_station(distance_along, circumference, circumference) else {
+                let Ok(s) = admit_station(distance_along, circumference) else {
                     return BasisSample::OutOfRange;
                 };
                 let theta = s / radius;
@@ -104,7 +106,7 @@ impl CachedLinearBasis {
                 if projected && (x_axis.z != 0.0 || y_axis.z != 0.0) {
                     return BasisSample::Unresolvable;
                 }
-                let Ok(s) = admit_station(distance_along, *perimeter, *perimeter) else {
+                let Ok(s) = admit_station(distance_along, *perimeter) else {
                     return BasisSample::OutOfRange;
                 };
                 let ([lx, ly], [tx, ty]) = ellipse_local_sample(*semi_axis1, *semi_axis2, s, *perimeter);
@@ -118,13 +120,12 @@ impl CachedLinearBasis {
                 // Only an alignment with a projection map can interpret this station.
                 BasisSample::Unresolvable
             }
-            Self::Polyline {
-                samples,
-                domain_length,
-            } => match sample_polyline_at_distance_bounded(samples, distance_along, *domain_length) {
-                Some(sample) => BasisSample::Sample(sample),
-                None => BasisSample::OutOfRange,
-            },
+            Self::Polyline { samples, domain } => {
+                match sample_polyline_at_distance_bounded(samples, distance_along, domain.as_ref()) {
+                    Some(sample) => BasisSample::Sample(sample),
+                    None => BasisSample::OutOfRange,
+                }
+            }
         }
     }
 }
@@ -145,37 +146,58 @@ pub(crate) fn sample_basis(
         crate::resource::check_current().map_err(PlacementError::ProgramStopped)?;
         return Ok(cached.sample(distance_along, projected));
     }
+    // Cache a failed basis too. Otherwise each placement repeats the
+    // entire valid prefix of a refused curve (#15107). Stops and decode
+    // errors still escape via sampled(...)?, before we can cache anything.
+    let fresh = crate::curve_segment::budget::has_full_allowance();
+    let built = build_basis(basis_curve, decoder)?.unwrap_or(CachedLinearBasis::Unavailable);
+    if !fresh && matches!(built, CachedLinearBasis::Unavailable) {
+        return Ok(BasisSample::Unresolvable);
+    }
+    let result = built.sample(distance_along, projected);
+    decoder.cache_linear_basis(basis_curve.id, std::sync::Arc::new(built));
+    Ok(result)
+}
+
+/// Parse or tessellate the curve, independent of any station. `None` when it
+/// cannot be resolved.
+fn build_basis(
+    basis_curve: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+) -> PlacementResult<Option<CachedLinearBasis>> {
+    // Sampling and the station map of one curve spend a single allowance.
+    let _budget = crate::curve_segment::budget::scope();
     let built = match basis_curve.ifc_type {
         IfcType::IfcGradientCurve => {
             let Some(alignment) = sampled(StationCurve::parse(basis_curve, decoder))?.flatten()
             else {
-                return Ok(BasisSample::Unresolvable);
+                return Ok(None);
             };
             CachedLinearBasis::Gradient(alignment)
         }
         IfcType::IfcLine => {
             let Some((origin, tangent)) = sampled(unit_line_basis(basis_curve, decoder))? else {
-                return Ok(BasisSample::Unresolvable);
+                return Ok(None);
             };
             CachedLinearBasis::Line { origin, tangent }
         }
         IfcType::IfcCircle => {
             let Some((center, x_axis, y_axis)) = sampled(linear_conic_frame(basis_curve, decoder))?
             else {
-                return Ok(BasisSample::Unresolvable);
+                return Ok(None);
             };
             let Some(radius) = basis_curve
                 .real_at(ifc_lite_core::slot::IfcCircle::RADIUS)
                 .filter(|r| r.is_finite() && *r > 0.0)
             else {
-                return Ok(BasisSample::Unresolvable);
+                return Ok(None);
             };
             CachedLinearBasis::Circle { center, x_axis, y_axis, radius }
         }
         IfcType::IfcEllipse => {
             let Some((center, x_axis, y_axis)) = sampled(linear_conic_frame(basis_curve, decoder))?
             else {
-                return Ok(BasisSample::Unresolvable);
+                return Ok(None);
             };
             let (Some(semi_axis1), Some(semi_axis2)) = (
                 basis_curve
@@ -185,11 +207,11 @@ pub(crate) fn sample_basis(
                     .real_at(ifc_lite_core::slot::IfcEllipse::SEMI_AXIS2)
                     .filter(|r| r.is_finite() && *r > 0.0),
             ) else {
-                return Ok(BasisSample::Unresolvable);
+                return Ok(None);
             };
             let perimeter = ellipse_arc_length(semi_axis1, semi_axis2, 0.0, std::f64::consts::TAU);
             if !(perimeter.is_finite() && perimeter > 0.0) {
-                return Ok(BasisSample::Unresolvable);
+                return Ok(None);
             }
             CachedLinearBasis::Ellipse { center, x_axis, y_axis, semi_axis1, semi_axis2, perimeter }
         }
@@ -200,22 +222,20 @@ pub(crate) fn sample_basis(
                 TessellationQuality::Medium,
             ))?
             .filter(|pts| pts.len() >= 2) else {
-                return Ok(BasisSample::Unresolvable);
+                return Ok(None);
             };
             let poly_len = polyline_arc_length(&samples);
             if !(poly_len.is_finite() && poly_len > 0.0) {
-                return Ok(BasisSample::Unresolvable);
+                return Ok(None);
             }
-            let authored = authored_curve_length(basis_curve, decoder);
-            CachedLinearBasis::Polyline {
-                samples,
-                domain_length: authored.unwrap_or(0.0).max(poly_len),
-            }
+            let Some(domain) = sampled(AuthoredDomain::spatial(basis_curve, &samples, decoder))?
+            else {
+                return Ok(None);
+            };
+            CachedLinearBasis::Polyline { samples, domain }
         }
     };
-    let result = built.sample(distance_along, projected);
-    decoder.cache_linear_basis(basis_curve.id, std::sync::Arc::new(built));
-    Ok(result)
+    Ok(Some(built))
 }
 
 /// Read an `IfcLine`'s origin and unit orientation while requiring a finite
@@ -317,14 +337,13 @@ pub(in crate::placement) fn sample_polyline_at_distance(
     samples: &[Point3<f64>],
     distance: f64,
 ) -> Option<(Point3<f64>, Vector3<f64>)> {
-    let poly_len = polyline_arc_length(samples);
-    sample_polyline_at_distance_bounded(samples, distance, poly_len)
+    sample_polyline_at_distance_bounded(samples, distance, None)
 }
 
 fn sample_polyline_at_distance_bounded(
     samples: &[Point3<f64>],
     distance: f64,
-    domain_length: f64,
+    domain: Option<&AuthoredDomain>,
 ) -> Option<(Point3<f64>, Vector3<f64>)> {
     if samples.len() < 2 {
         return None;
@@ -333,7 +352,14 @@ fn sample_polyline_at_distance_bounded(
     if !(poly_len.is_finite() && poly_len > 0.0) {
         return None;
     }
-    let d = admit_station(distance, domain_length, poly_len).ok()?;
+    // An authored distance on an arc is longer than its chords.
+    let d = match domain {
+        Some(domain) => {
+            let admitted = admit_station(distance, domain.length.max(poly_len)).ok()?;
+            domain.chord_at(admitted, poly_len)
+        }
+        None => admit_station(distance, poly_len).ok()?,
+    };
 
     let mut acc = 0.0;
     let mut last_tangent = Vector3::new(1.0, 0.0, 0.0);

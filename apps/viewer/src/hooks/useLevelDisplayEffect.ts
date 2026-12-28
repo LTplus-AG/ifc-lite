@@ -14,6 +14,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import { gpuParametricGlobalRevision, subscribeGpuParametricBlobs } from '@/store/gpuParametricQueue';
 import { diffEntityLevelOffsets, type StoreyOffsets } from '@/lib/level-offsets';
+import { readStoredForExploded } from '@/lib/geometry-backing/exploded-residency';
 import { ensureLevelTargetsLoaded, useLevelTargetsModule } from '@/lib/level-targets.entry';
 import type { AppliedEntityLevelOffsets } from '@/store/slices/levelDisplaySlice';
 
@@ -73,9 +74,20 @@ export function useLevelDisplayEffect(): void {
     }
     const target: typeof appliedStoreyOffsets = new Map();
     const targetEntities: AppliedEntityLevelOffsets = new Map();
+    const unread = new Set<string>();
     if (levelDisplayMode === 'exploded' && levelTargets) {
-      for (const modelId of models.keys()) {
-        const next = levelTargets.levelTargetOf(modelId, models, explodedGap, mutationViews.get(modelId), appliedEntityLevelOffsets.get(modelId));
+      for (const [modelId, { ifcDataStore }] of models) {
+        const applied = appliedEntityLevelOffsets.get(modelId), storeys = appliedStoreyOffsets.get(modelId);
+        const next = levelTargets.levelTargetOf(modelId, models, explodedGap, mutationViews.get(modelId), applied);
+        if (next?.liftsStored) {
+          // Lifting what is in memory alone would tear the model apart: it stands as it does until the rest is read (#14770).
+          unread.add(modelId);
+          if (applied && applied.store === ifcDataStore) {
+            targetEntities.set(modelId, applied);
+            if (storeys) target.set(modelId, storeys);
+          }
+          continue;
+        }
         if (next && next.storeys.size > 0) target.set(modelId, next.storeys);
         if (next?.entry) targetEntities.set(modelId, next.entry);
       }
@@ -113,6 +125,7 @@ export function useLevelDisplayEffect(): void {
     // update, and a fresh empty Map each time is a store notification (#6232).
     if (!sameStoreyOffsets(target, appliedStoreyOffsets)) setAppliedStoreyOffsets(target);
     if (!sameEntityOffsets(targetEntities, appliedEntityLevelOffsets)) setAppliedEntityLevelOffsets(targetEntities);
+    readStoredForExploded(unread);
     // Applied offsets are intentionally not deps: the effect writes those
     // snapshots itself. The mutation revision does belong here, since views
     // are mutable and can retain their identity across edits.

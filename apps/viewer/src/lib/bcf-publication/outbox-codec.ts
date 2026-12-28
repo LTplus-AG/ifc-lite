@@ -28,7 +28,8 @@ export function boundOutboxMessage(message: string): string {
 const FAILURES: ReadonlyArray<OutboxFailure['code']> = ['auth', 'permission', 'vocabulary', 'rejected', 'no-response', 'server-error',
   'conflict-exists', 'interrupted', 'confirmed-absent', 'discarded'];
 const CAUSES: ReadonlyArray<NonNullable<OutboxFailure['cause']>> = ['payload-field', 'topic-unknown', 'action-denied',
-  'receipt-id', 'receipt-credential', 'journal-unrecorded', 'server-status', 'server-error', 'server-answer', 'server-unreachable', 'no-reply', 'remote-failure', 'server-denied'];
+  'receipt-id', 'receipt-credential', 'journal-unrecorded', 'server-status', 'server-error', 'server-answer', 'server-unreachable', 'no-reply', 'remote-failure', 'server-denied',
+  'matches-rejected'];
 const NOTE_CODES: ReadonlyArray<NonNullable<OutboxCheck['noteCode']>> = ['list-incomplete', 'other-author', 'flow-title', 'flow-comment',
   'topic-unknown', 'topic-differs'];
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -130,7 +131,7 @@ export function decodeEntry(value: unknown): OutboxEntry | null {
 }
 
 export function decodePublication(value: unknown): BcfPublication | null {
-  if (!isRecord(value) || value.version !== 1 || !isText(value.id, 200) || (value.origin !== 'draft' && value.origin !== 'flow')
+  if (!isRecord(value) || value.version !== 1 || !isText(value.id, 200) || (value.origin !== 'draft' && value.origin !== 'flow' && value.origin !== 'panel')
     || !optional(value.batchId, 200) || !optional(value.batchName, 200) || !isRecord(value.target)
     || !isText(value.target.serverUrl, 2_000) || !isText(value.target.projectId, 500) || !optional(value.target.projectName, 500)
     || !isText(value.target.userId, 500, true) || !isText(value.createdAt, 40) || !isText(value.updatedAt, 40)

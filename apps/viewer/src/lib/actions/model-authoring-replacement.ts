@@ -7,6 +7,7 @@ import { readRelatedLists,readStairDimensions,liveEntityConforms,replaceElementI
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { readSplitPlacement } from '../../../../../packages/create/src/in-store/element-split-placement';
 import { effectiveStoreyId } from '@/lib/effective-storey';
+import type { FederatedModel } from '@/store/types';
 import { ensureStoreyPlacement } from '@/store/slices/storeyPlacement';
 import type { ModelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { nativeLengthUnitAvailable } from './model-authoring-read-target';
@@ -81,11 +82,11 @@ export function verifyReplacementExpected(store:IfcDataStore,editor:StoreEditor,
  if(current.record.attributes[0]!==op.target.globalId||(current.record.attributes[2]??'')!==op.target.name||!liveEntityConforms(store,id,op.target.ifcClass,editor.getMutationView())||!sameSplitSnapshot(current,op.expected))throw new Error('The current native replacement identity, shape, removed flight, placement, mutation revision, type or material differs from expected');
  return current;
 }
-export function writeNativeReplacement(batch:ModelAuthoringBatch,store:IfcDataStore,editor:StoreEditor,id:number,storeyId:number,op:NativeReplacementOp){
+export function writeNativeReplacement(batch:ModelAuthoringBatch,store:IfcDataStore,editor:StoreEditor,id:number,storeyId:number,op:NativeReplacementOp, model: FederatedModel | undefined){
  verifyReplacementExpected(store,editor,id,op);
  const storey=effectiveMetadataRecord(store,storeyId,editor.getMutationView()),guid=storey?.attributes[0];
  if(typeof guid!=='string'||guid!==op.storey.globalId||!uniqueSplitGuid(store,editor,guid)||!liveEntityConforms(store,storeyId,'IfcBuildingStorey',editor.getMutationView()))throw new Error('The current replacement destination storey is unavailable or ambiguous');
- const made=replaceElementInStore(store,editor,id,draft=>{ensureStoreyPlacement(store,draft,storeyId);return resolveSpatialAnchor(store,storeyId,draft.getMutationView());},replacementElement(batch,op));
+ const made=replaceElementInStore(store,editor,id,draft=>{ensureStoreyPlacement(store,draft,storeyId, model);return resolveSpatialAnchor(store,storeyId,draft.getMutationView());},replacementElement(batch,op));
  for(const root of [made.expressId,...(made.flightId===undefined?[]:[made.flightId])]){const guid=effectiveMetadataRecord(store,root,editor.getMutationView())?.attributes[0];if(typeof guid!=='string'||!uniqueSplitGuid(store,editor,guid))throw new Error('Native replacement produced a duplicate Root GlobalId');}
  return made;
 }

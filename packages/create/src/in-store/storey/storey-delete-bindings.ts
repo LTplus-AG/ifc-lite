@@ -4,6 +4,7 @@
 import { StoreEditor } from '@ifc-lite/mutations';
 import type { StoreyRefusal } from './storey-validation.js';
 import { storeyFloorWorld } from './storey-floor-frame.js';
+import { elementUnitRefusal } from '../edit/element-unit-guard.js';
 import type { EditTarget } from '../edit/target.js';
 import { heightRefusal } from '../edit/hosted-opening-refit.js';
 import { attachedKind, attachedTopWorldOrigin, levelTopFaceAbove, linearTopRefusal, readAttachedTop, writeAttachedTop, MIN_ATTACHED_EXTENT, type AttachedKind } from './storey-attached.js';
@@ -61,7 +62,7 @@ function bindingTop(target: EditTarget, binding: DeletionBinding): { from: numbe
     : { from, to: binding.targetWorldZ - origin - levelTopFaceAbove(target, binding.elementId, binding.kind) };
 }
 
-/** Read-only checks shared with the top writer: vertical extent and hosted opening clearance. */
+/** Read-only checks shared with the top writer: vertical extent, hosted opening clearance and the length unit of a column or curtain wall. */
 export function deletionBindingRefusals(inventory: StoreyInventory, bindings: readonly DeletionBinding[]): StoreyRefusal[] {
   if (!bindings.some(binding => binding.targetWorldZ !== null)) return [];
   const target = { dataStore: inventory.store, view: inventory.view, editor: new StoreEditor(inventory.store, inventory.view) };
@@ -75,6 +76,8 @@ export function deletionBindingRefusals(inventory: StoreyInventory, bindings: re
       reason = `it would end ${top.to.toFixed(3)} m tall: the next storey after deletion is not above its base`;
     } else if (binding.kind === 'wall' && Math.abs(top.to - top.from) > 1e-9) {
       reason = heightRefusal(target, binding.elementId, top.to / inventory.scale, inventory.scale);
+    } else if ((binding.kind === 'column' || binding.kind === 'curtainWall') && Math.abs(top.to - top.from) > 1e-9) {
+      reason = elementUnitRefusal(target.dataStore, target.view, binding.elementId);
     }
     return reason ? [{ code: 'dependent' as const, elementIds: [binding.elementId],
       message: `#${binding.elementId} cannot follow the next storey after deletion: ${reason}` }] : [];

@@ -15,6 +15,7 @@ import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import type { IndicatorKey, LcaResult } from '@ifc-lite/lca';
 import { isSeededSnapshot, meshedIdsOf } from '@/lib/object-count';
 import { isPhysicalObjectType } from '@/lib/physical-objects';
+import type { StoredLook } from '@/lib/geometry-backing/stored-looks';
 import type { OverlayLayer, RGBA } from '@/store/slices/overlaySlice';
 import { LCA_OVERLAY_LAYER_ID } from '@/store/slices/lcaSlice';
 
@@ -56,11 +57,11 @@ function notPhysicalElement(ifcType: string | undefined): boolean {
 }
 
 /** Elements that keep their own look: a see-through mesh (glass), where solid grey would hide what is behind, or {@link notPhysicalElement} at any alpha. */
+const hasOwnLook = (m: StoredLook): boolean => m.color[3] < 1 || notPhysicalElement(m.ifcType);
 function ownLookIds(result: GeometryResult): ReadonlySet<number> {
   let ids = ownLookByResult.get(result);
   if (!ids) {
-    const own = result.meshes.filter((m) => m.color[3] < 1 || notPhysicalElement(m.ifcType));
-    ownLookByResult.set(result, (ids = new Set(own.map((m) => m.expressId))));
+    ownLookByResult.set(result, (ids = new Set(result.meshes.filter(hasOwnLook).map((m) => m.expressId))));
   }
   return ids;
 }
@@ -68,14 +69,17 @@ function ownLookIds(result: GeometryResult): ReadonlySet<number> {
 /**
  * The drawn elements {@link NOT_ASSESSED_COLOUR} may paint: every opaque
  * one but a {@link notPhysicalElement}. Instanced-only geometry is opaque. A snapshot reopened without its meshes
- * (OPFS) says nothing else about see-through, so only its instanced elements
- * are painted.
+ * (OPFS) says nothing else about see-through by itself, so of that only its instanced elements
+ * are painted, and the others once their looks are known: `stored` (#14770).
  */
-export function* opaqueDrawnIds(results: readonly (GeometryResult | null | undefined)[]): Generator<number> {
+export function* opaqueDrawnIds(results: readonly (GeometryResult | null | undefined)[], stored: Iterable<StoredLook> = []): Generator<number> {
   // A snapshot's copy is not seeded, so it reads only the instanced evidence restored onto it.
   const known = results.filter((r): r is GeometryResult => !!r).map((r) => (isSeededSnapshot(r) ? { ...r } : r));
-  const ownLook = known.map(ownLookIds);
-  for (const id of meshedIdsOf(known)) if (!ownLook.some((t) => t.has(id))) yield id;
+  const storedOwn = new Set<number>(), storedIds = new Set<number>();
+  for (const look of stored) (hasOwnLook(look) ? storedOwn : storedIds).add(look.expressId);
+  const ownLook = [storedOwn, ...known.map(ownLookIds)], drawn = meshedIdsOf(known);
+  for (const id of drawn) if (!ownLook.some((t) => t.has(id))) yield id;
+  for (const id of storedIds) if (!drawn.has(id) && !ownLook.some((t) => t.has(id))) yield id;
 }
 
 export interface ImpactColours {

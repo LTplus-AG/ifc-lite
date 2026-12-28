@@ -15,6 +15,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { buildStepSeedSource } from './step-seed.js';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { createCollabDoc, seedFromStep, snapshotToIfcx } from '@ifc-lite/collab';
+import { parseIfcx } from '@ifc-lite/ifcx';
 
 function makeFakeStore(): IfcDataStore {
   const rows = new Map<number, { guid: string; name: string; desc: string; objType: string; type: string }>([
@@ -274,5 +276,41 @@ END-ISO-10303-21;
     const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
     const wall = Array.from(buildStepSeedSource(store).entities).find((e) => e.guid === '0WALL00000000000000000')!;
     assert.deepStrictEqual({ ...wall.psets!.Pset_Tracking.Tag as object }, { type: 'IFCINTEGER', value: '1234567890123456789' });
+  });
+});
+
+describe('collab step-seed classifications', () => {
+  it('a joiner sees every code, also two of one system, and a shared one once (#15609)', async () => {
+    const guid = '0WALL00000000000000000';
+    const bytes = new TextEncoder().encode(`ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCWALL('${guid}',$,'Wall',$,$,$,$,$,$);
+#2=IFCWALLTYPE('0TYPE00000000000000000',$,'Type',$,$,$,$,$,$,.STANDARD.);
+#3=IFCRELDEFINESBYTYPE('0REL000000000000000001',$,$,$,(#1),#2);
+#10=IFCCLASSIFICATION($,$,$,'Uniclass',$,$,$);
+#11=IFCCLASSIFICATIONREFERENCE($,'Ss_25','Wall systems',#10,$,$);
+#12=IFCCLASSIFICATIONREFERENCE('https://example.org/Pr_20','Pr_20','Wall products',#10,$,$);
+#13=IFCCLASSIFICATION($,$,$,'OmniClass',$,$,$);
+#14=IFCCLASSIFICATIONREFERENCE($,'21-02','Exterior walls',#13,$,$);
+#20=IFCRELASSOCIATESCLASSIFICATION('0REL000000000000000002',$,$,$,(#1),#11);
+#21=IFCRELASSOCIATESCLASSIFICATION('0REL000000000000000003',$,$,$,(#1,#2),#12);
+#22=IFCRELASSOCIATESCLASSIFICATION('0REL000000000000000004',$,$,$,(#1),#14);
+ENDSEC;
+END-ISO-10303-21;
+`);
+    const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer, { disableWorkerScan: true });
+    const doc = createCollabDoc();
+    seedFromStep(doc, buildStepSeedSource(store));
+
+    // What a joiner without the owner's file is given.
+    const snapshot = new TextEncoder().encode(JSON.stringify(snapshotToIfcx(doc)));
+    const joined = await parseIfcx(snapshot.buffer as ArrayBuffer);
+    const values = joined.properties.getForEntity(joined.pathToId.get(`/${guid}`)!)
+      .flatMap((set) => set.properties.map((property) => property.value));
+    assert.deepStrictEqual(values.filter((value) => ['Ss_25', 'Pr_20', '21-02'].includes(String(value))).sort(), ['21-02', 'Pr_20', 'Ss_25']);
+    assert.ok(values.includes('https://example.org/Pr_20'), 'the code keeps its link');
   });
 });

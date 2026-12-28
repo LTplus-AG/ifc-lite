@@ -11,6 +11,7 @@ import { attrNameTable, convertEntityType, convertStepLine } from './schema-conv
 import { rulesFor } from './schema-converter-value-forms.js';
 import { missingTypeRoute } from './schema-untranslatable.js';
 import { MAX_SOURCE_STEP_ID, skipStepTrivia } from './step-slot-grammar.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 /** What a deferred date slot lost: all of it, its time (kept the date), or nothing but a clock precision it filled (#11199). */
 export type DateLoss = 'dropped' | 'narrowed' | 'filled';
@@ -125,11 +126,11 @@ export class CalendarDates {
     for (const line of added) lines.push(line);
   }
 
-  warnings(): string[] {
+  warnings(details: ExportWarningDetail[] = []): string[] {
+    const records = [...this.omitted].sort(([a], [b]) => a - b).map(([id, type]) => `#${id} (${type})`).join(', ');
     return [
-      ...(this.retained ? [this.retained + ' legacy IFC2X3 date record(s) are still referenced by unconverted slots, so the file is not valid against its header (#10879).'] : []),
-      ...(this.omitted.length ? [`${this.omitted.length} legacy IFC2X3 date record(s) were omitted because no written record references them and the target schema does not declare their type: ${
-        [...this.omitted].sort(([a], [b]) => a - b).map(([id, type]) => `#${id} (${type})`).join(', ')} (#11199).`] : []),
+      ...(this.retained ? [codedLine(details, 'legacyDatesKept', { count: this.retained })] : []),
+      ...(this.omitted.length ? [codedLine(details, 'legacyDatesOmitted', { count: this.omitted.length, records })] : []),
     ];
   }
 }

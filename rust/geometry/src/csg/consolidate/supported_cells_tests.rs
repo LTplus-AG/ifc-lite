@@ -162,3 +162,29 @@ fn issue_8047_coplanar_fans_and_concave_rims_keep_ordinary_cleanup() {
         assert!(find(&source).cells.is_empty(), "non-convex ridge {replacement:?}");
     }
 }
+
+/// #15059. Both short ends have healthy neighbors, as on a 40 × 10 m
+/// slab. A flat or concave join on either edge disqualifies the side.
+#[test]
+fn healthy_ends_must_turn_convexly_15059() {
+    let (a, b, c, d) = (
+        [0., 0., 0.], [4., 0., 0.], [4., 0.0002, 0.], [0., 0.0002, 0.],
+    );
+    for (end, cap, expected) in [
+        ([0., 0., -1.], [2., 0., -1.], 2),
+        ([-1., 0., 0.], [2., 0., -1.], 0),
+        ([0., 0., 1.], [2., 0., -1.], 0),
+        ([0., 0., -1.], [2., -1., 0.], 0),
+        ([0., 0., -1.], [2., 0., 1.], 0), // riser with a concave tread
+    ] {
+        let faces = vec![
+            [a, b, c], [a, c, d],
+            [b, a, cap], [c, b, [4., 0., -1.]],
+            [d, c, [2., 0.0002, -1.]], [a, d, end],
+        ];
+        assert!(faces[2..].iter().all(|t| !tri_is_needle(&t.map(Point3::from))));
+        let source = buckets(&faces);
+        assert!(source.values().all(|tris| nonoverlapping(tris)));
+        assert_eq!(find(&source).cells.len(), expected, "{end:?} {cap:?}");
+    }
+}

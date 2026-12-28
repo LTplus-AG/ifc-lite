@@ -12,7 +12,6 @@
 use std::collections::HashSet;
 
 use super::base::{BaseSets, QSet, Quantity};
-use super::collect::is_type_class;
 use super::cow::{attribute_edit, SharedSetDetachments};
 use super::effective::qsets_for;
 use super::extract::{extract_entity, is_unrepresentable_numeric};
@@ -25,6 +24,10 @@ use super::overlay::{Op, QuantMut};
 use super::pass::Pass;
 use super::readers::{element_quantity_name, has_empty_source_members, property_ids_in_set};
 use super::values::Unwritable;
+
+#[path = "quantity_order.rs"]
+mod order;
+use order::{claimant, pair, renamed_claimant};
 
 /// `IfcPhysicalQuantity.Name`, `IfcPhysicalSimpleQuantity.Unit`, and the value of every simple quantity.
 const NAME_SLOT: usize = 0;
@@ -44,9 +47,14 @@ pub(crate) struct QuantityCopy {
     /// Its Description and MethodOfMeasurement, as the source has them.
     pub(crate) text: Option<String>,
     pub(crate) members: Vec<QuantityMember>,
+    pub(crate) preserve_empty_source: bool,
     pub(crate) replaces: Option<(u32, Vec<u32>)>,
-    /// Source relation whose file position this replacement's relation must keep before a surviving sibling (#15056).
-    pub(crate) anchor_rel: Option<u32>,
+    /// Source set id for preserving edited quantities' `Unit` (`None` when recreated over a deleted set).
+    pub(crate) source_units_set: Option<u32>,
+    /// Original file name when the source set was renamed in the session.
+    pub(crate) source_file_name: Option<String>,
+    /// Source relation and whether to emit before its first surviving set (#15056).
+    pub(crate) anchor_rel: Option<(u32, bool)>,
 }
 
 struct SourceSet {
@@ -85,22 +93,6 @@ fn source_sets(pass: &Pass<'_, '_>, rels: &[(u32, u32)], sets: &[QSet]) -> Vec<S
     found
 }
 
-/// Which of the sets the log gave `name` an edit under it is about, where no set of
-/// the file claims it: the first one with the quantity, or else the first one.
-fn renamed_claimant(sources: &[SourceSet], name: &str, quantity: &str) -> Option<u32> {
-    let mut named = sources.iter().filter(|s| s.renamed && s.name == name);
-    let first = named.clone().next()?;
-    Some(named.find(|s| s.members.iter().any(|m| m == quantity)).unwrap_or(first).id)
-}
-
-/// The set an edit under `name` is about: the base has file names,
-/// and gives a member to the first set of that name that has it.
-fn claimant(base: &[QSet], sources: &[SourceSet], name: &str, quantity: &str) -> Option<u32> {
-    let mut named = base.iter().filter(|s| s.name == name);
-    let Some(first) = named.clone().next() else { return renamed_claimant(sources, name, quantity) };
-    named.find(|s| s.quantities.iter().any(|q| q.name == quantity)).unwrap_or(first).source
-}
-
 /// `withCurrentSetNames`: the base reads the file, so a renamed set still has
 /// its old name there and the edits under the new name stand in a second set.
 fn bring_together(pass: &Pass<'_, '_>, entity: u32, base: &[QSet], sources: &[SourceSet], sets: &mut Vec<QSet>, names: &mut Vec<String>) {
@@ -135,23 +127,6 @@ fn bring_together(pass: &Pass<'_, '_>, entity: u32, base: &[QSet], sources: &[So
             names.push(source.name.clone());
         }
     }
-}
-
-/// `pairSources`: the source of each set, by its record, and by name where
-/// that leaves one set and one source of the name.
-fn pair(sets: &[QSet], sources: &[SourceSet]) -> Vec<Option<usize>> {
-    let mut pairs: Vec<Option<usize>> =
-        sets.iter().map(|set| sources.iter().position(|s| set.source == Some(s.id) && s.name == set.name)).collect();
-    for (at, set) in sets.iter().enumerate() {
-        if pairs[at].is_some() || sets.iter().zip(&pairs).filter(|(other, paired)| paired.is_none() && other.name == set.name).count() > 1 {
-            continue;
-        }
-        let mut free = (0..sources.len()).filter(|&s| sources[s].name == set.name && !pairs.contains(&Some(s)));
-        if let (Some(only), None) = (free.next(), free.next()) {
-            pairs[at] = Some(only);
-        }
-    }
-    pairs
 }
 
 /// `quantityRecord`: class and attributes of a simple quantity.
@@ -251,7 +226,7 @@ fn members_of(
             .is_some_and(|n| pass.is_deleted(n as u32));
         let untouched = !unit_deleted
             && match edit_of(&row.name) {
-                Some(edit) => !edit.names_unit && ty == quantity_entity(row.ty) && value.is_some() && numeric == Some(row.value),
+                Some(edit) => edit.unit.is_none() && !edit.unit_removed && ty == quantity_entity(row.ty) && value.is_some() && numeric == Some(row.value),
                 None => value == Some(row.value) || value_of(in_file.as_ref()) == Some(row.value),
             };
         changed |= !untouched;
@@ -293,9 +268,25 @@ pub(crate) fn collect_quantity_sets(
     rels: &[(u32, u32)],
     detachments: &mut SharedSetDetachments,
 ) -> Result<Vec<QuantityCopy>, Unwritable> {
-    let mut sets = qsets_for(&pass.overlay, base, entity);
+    let mut in_file = base.attached_qsets(entity, rels);
+    let created = pass.overlay.new_qsets.get(&entity).into_iter().flatten();
+    let present: HashSet<_> = in_file.iter().chain(created).map(|s| s.name.as_str()).collect();
+    let mut missing = HashSet::new();
+    for (set, name) in pass.overlay.quant_keys.get(&entity).into_iter().flatten() {
+        if present.contains(set.as_str()) {
+            continue;
+        }
+        let key = (entity, set.clone(), name.clone());
+        if pass.overlay.quants.get(&key).is_some_and(|edit| edit.op == Op::Set) {
+            missing.insert(set.as_str());
+        }
+    }
+    if !missing.is_empty() {
+        // Recover the replay rows for writes that lost their last link (#15532).
+        in_file.extend(base.qsets(entity).into_iter().filter(|s| missing.contains(s.name.as_str())));
+    }
+    let mut sets = qsets_for(&pass.overlay, &in_file, entity);
     let mut sources = source_sets(pass, rels, &sets);
-    let in_file = base.qsets(entity);
     bring_together(pass, entity, &in_file, &sources, &mut sets, &mut names);
     let current: HashSet<String> = sources.iter().map(|s| s.name.clone()).collect();
     let is_deleted = |name: &str| pass.overlay.deleted_qsets.contains(&(entity, name.to_string()));
@@ -312,10 +303,7 @@ pub(crate) fn collect_quantity_sets(
         };
     }
     sets.retain(|s| names.contains(&s.name));
-    // TypeScript refuses an active edit that reaches a type object's related
-    // quantity set, so nothing of the source is kept for one here either.
-    let typed = pass.type_of(entity).is_some_and(|t| is_type_class(&t));
-    let pairs = if typed { vec![None; sets.len()] } else { pair(&sets, &sources) };
+    let pairs = pair(&sets, &sources);
 
     // A set of an element that is not written has nothing to refuse.
     let written = pass.will_be_emitted(entity);
@@ -332,11 +320,20 @@ pub(crate) fn collect_quantity_sets(
             if set.quantities.is_empty() && unpaired.iter().all(|&s| sources[s].empty) { continue; }
             let populated = sources.iter().any(|source| source.name == set.name && !source.empty);
             let unpaired: Vec<_> = unpaired.into_iter().filter(|&s| !populated || !sources[s].empty).collect();
-            let mut texts = unpaired.iter().filter(|_| !typed).map(|&s| text_of(sources[s].id)).collect::<Result<Vec<_>, _>>()?;
+            let mut texts = unpaired.iter().map(|&s| text_of(sources[s].id)).collect::<Result<Vec<_>, _>>()?;
             texts.dedup();
             let text = if texts.len() == 1 { texts.remove(0) } else { None };
             replaced.extend(unpaired);
-            copies.push(QuantityCopy { name: set.name.clone(), text, members: rows_alone(set), replaces: None, anchor_rel: None });
+            copies.push(QuantityCopy {
+                name: set.name.clone(),
+                text,
+                members: rows_alone(set),
+                preserve_empty_source: false,
+                replaces: None,
+                source_units_set: None,
+                source_file_name: None,
+                anchor_rel: None,
+            });
             copy_sources.push(None);
             continue;
         };
@@ -352,22 +349,26 @@ pub(crate) fn collect_quantity_sets(
                 Err(_) => None,
             }
         };
-        // The edit was about the other set of this name.
-        if plan.as_ref().is_some_and(|(_, changed)| !changed) && same_name.count() > 1 && !source.deleted {
+        if plan.as_ref().is_some_and(|(_, changed)| !changed) && same_name.count() > 1 && !order::sandwiched(&sources, at, &replaced) {
             continue;
         }
         replaced.insert(at);
         let members = plan.map_or_else(|| rows_alone(set), |(members, _)| members);
         let text = text_of(source.id)?;
-        copies.push(QuantityCopy { name: set.name.clone(), text, members, replaces: Some((source.id, source.rels.clone())), anchor_rel: None });
+        copies.push(QuantityCopy {
+            name: set.name.clone(),
+            text,
+            members,
+            preserve_empty_source: false,
+            replaces: Some((source.id, source.rels.clone())),
+            source_units_set: (!source.deleted).then_some(source.id),
+            source_file_name: (!source.deleted && source.file_name != set.name)
+                .then(|| source.file_name.clone()),
+            anchor_rel: None,
+        });
         copy_sources.push(Some(at));
     }
-    for (copy, at) in copies.iter_mut().zip(copy_sources) {
-        let Some(at) = at.filter(|&at| !sources[at].deleted) else { continue };
-        if sources.iter().enumerate().any(|(j, other)| j > at && other.name == sources[at].name && !replaced.contains(&j)) {
-            copy.anchor_rel = sources[at].rels.first().copied();
-        }
-    }
+    order::place_copies(&sources, &mut replaced, &mut copies, copy_sources, text_of)?;
     for (_, source) in sources.iter().enumerate().filter(|(s, _)| replaced.contains(s)) {
         for &rel in &source.rels {
             detachments.detach(rel, source.id, entity);
@@ -379,8 +380,8 @@ pub(crate) fn collect_quantity_sets(
 
 /// `retainQuantityMembers`: a replaced set is withheld with all of its
 /// members, so the ones its copy names are written after all.
-pub(crate) fn retain_quantity_members(pass: &mut Pass<'_, '_>, sets: &[(u32, Vec<QuantityCopy>)]) {
-    for id in sets.iter().flat_map(|(_, copies)| copies).flat_map(|copy| &copy.members).filter_map(|m| m.id) {
+pub(crate) fn retain_quantity_members(pass: &mut Pass<'_, '_>, copies: &[QuantityCopy]) {
+    for id in copies.iter().flat_map(|copy| &copy.members).filter_map(|m| m.id) {
         pass.skip.remove(&id);
     }
 }

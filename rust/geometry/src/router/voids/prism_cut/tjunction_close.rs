@@ -13,6 +13,7 @@
 //! at the open-edge endpoints that lie on it, which makes the two subdivisions
 //! agree. For a material interface (#11604), keep the original positions and
 //! require balanced edges at f32 precision and on the 1 mm grid.
+//! A cut whose only defect is such a split is closed the same way (#14552).
 
 use super::super::frame_snap::closed_and_consistently_wound;
 use super::super::geom::mesh_signed_volume;
@@ -23,20 +24,45 @@ use crate::mesh_check::{Degenerate, surface_area, EdgeLedger, Key3, VertexKey};
 /// The 0.1 mm lattice the closure audits key on.
 const LATTICE: VertexKey = VertexKey::GridMul(1.0e4);
 
+/// The most pairs of open edge and split point [`close_split_seams`] compares:
+/// about a thousand of each. A cut with more stays as it is.
+const MAX_SPLIT_PAIRS: usize = 1 << 20;
+
 /// Split hairline seams when the boundary checks for the host frame pass.
 pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
-    if host.origin == [0.0; 3] {
-        return close_material_seams(cut, host);
+    let closed = if host.origin == [0.0; 3] {
+        close_material_seams(cut, host)
+    } else {
+        // The welded pass wants each edge used once each way. Two layers that share
+        // an interface never pass that, whichever frame they are stored in (#14569).
+        close_welded_seams(cut, host).or_else(|| close_material_seams(cut, host))
+    };
+    closed.or_else(|| close_split_seams(cut, host))
+}
+
+/// A cut with no surplus edge use, whose faces only split shared lines at
+/// different points: give both sides the same points (#14552). Consolidation
+/// can leave this around round openings. Accepted only if every edge is then
+/// paired, at f32 precision and on the audit lattice.
+fn close_split_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
+    let ledgers = |mesh: &Mesh| {
+        [VertexKey::BitsZeroFolded, LATTICE].map(|key| EdgeLedger::build(mesh, key, Degenerate::SkipTriangle))
+    };
+    if !ledgers(cut).iter().all(|ledger| ledger.multiplicity_defects().is_clean()) {
+        return None;
     }
-    // The welded pass wants each edge used once each way. Two layers that share
-    // an interface never pass that, whichever frame they are stored in (#14569).
-    close_welded_seams(cut, host).or_else(|| close_material_seams(cut, host))
+    let mut closed = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, VertexKey::BitsZeroFolded, None, MAX_SPLIT_PAIRS)?;
+    // Two of the points can lie closer together than the kernel's grid.
+    if closed.needs_degenerate_cleanup() {
+        closed = super::stored_seam::collapse_short_edge(closed, host)?;
+    }
+    ledgers(&closed).iter().all(EdgeLedger::strictly_paired).then_some(closed)
 }
 
 fn close_welded_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     let welded = dedup_cut_vertices_within(cut, host, true);
     let tol = weld_tolerance(&welded, host, &vec![true; welded.positions.len() / 3], true);
-    let closed = close_t_junctions(&welded, tol, LATTICE, None)?;
+    let closed = close_t_junctions(&welded, tol, LATTICE, None, usize::MAX)?;
     if !closed_and_consistently_wound(&closed) { return None; }
     // The split moves nothing; the weld moves each vertex by at most `tol`, so
     // the enclosed volume can move by at most `tol` times the surface area.
@@ -56,7 +82,7 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
         return None;
     }
     let mut fans = Vec::new();
-    let mut repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact, Some(&mut fans))?;
+    let mut repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact, Some(&mut fans), usize::MAX)?;
     let before_exact = EdgeLedger::build(cut, exact, Degenerate::SkipTriangle);
     let conflicts = |mesh: &Mesh| {
         super::seam_face::Conflicts::between(mesh, [(exact, &before_exact), (grid, &before)])
@@ -158,12 +184,14 @@ fn append_split_attributes(closed: &mut Mesh, cut: &Mesh, attributes: Vec<(u32, 
 
 /// Split open edges at existing endpoints within `tol`. After a weld, ignore
 /// its endpoint band; on the exact keys even a very short sub-edge is real.
-/// Callers certify the resulting boundary in its original frame.
+/// Callers certify the resulting boundary in its original frame. Every open edge
+/// is compared with every endpoint; above `max_pairs` nothing is done.
 fn close_t_junctions(
     cut: &Mesh,
     tol: f64,
     lattice: VertexKey,
     mut fans: Option<&mut Vec<std::ops::Range<usize>>>,
+    max_pairs: usize,
 ) -> Option<Mesh> {
     let exact = lattice == VertexKey::BitsZeroFolded;
     let end_tol = if exact { 0.0 } else { tol };
@@ -186,11 +214,12 @@ fn close_t_junctions(
             }
         }
     }
-    if candidates.is_empty() {
-        return None;
-    }
+    let open_edges = candidates.len() / 2;
     candidates.sort_unstable();
     candidates.dedup();
+    if candidates.is_empty() || open_edges.saturating_mul(candidates.len()) > max_pairs {
+        return None;
+    }
 
     let restored_set = cut.restored_index_set();
     let mut new_restored = Vec::new();
@@ -267,53 +296,5 @@ fn close_t_junctions(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nalgebra::{Point3, Vector3};
-
-    /// A tetrahedron whose face A-B-D is split at M, the midpoint of A-B, while
-    /// the face across A-B is not: one T-junction, 2 open directed edges.
-    fn t_junction_tetrahedron(far: f64) -> Mesh {
-        let mut mesh = Mesh::new();
-        let (a, b, c, d) = ([far, 0.0, 0.0], [far + 1.0, 0.0, 0.0], [far, 1.0, 0.0], [far, 0.0, 1.0]);
-        let m = [far + 0.5, 0.0, 0.0];
-        for p in [a, b, c, d, m] {
-            mesh.add_vertex(Point3::new(p[0], p[1], p[2]), Vector3::zeros());
-        }
-        let (a, b, c, d, m) = (0, 1, 2, 3, 4);
-        for t in [[a, c, b], [a, m, d], [m, b, d], [b, c, d], [a, d, c]] {
-            mesh.add_triangle(t[0], t[1], t[2]);
-        }
-        mesh
-    }
-
-    #[test]
-    fn t_junction_is_split_and_the_cut_closes_5739() {
-        let cut = t_junction_tetrahedron(0.0);
-        assert!(!closed_and_consistently_wound(&cut), "premise: the T-junction leaves it open");
-        let closed = close_welded_seams(&cut, &cut).expect("the seam closes");
-        assert!(closed_and_consistently_wound(&closed));
-        assert_eq!(closed.positions, cut.positions, "no vertex moves or is added");
-        assert_eq!(closed.triangle_count(), cut.triangle_count() + 1);
-    }
-
-    #[test]
-    fn a_missing_face_is_not_papered_over_5739() {
-        let mut cut = t_junction_tetrahedron(0.0);
-        cut.indices.truncate(cut.indices.len() - 3);
-        assert!(close_welded_seams(&cut, &cut).is_none(), "a hole is not a seam");
-    }
-
-    #[test]
-    fn t_junction_split_remaps_restored_needles() {
-        let mut cut = t_junction_tetrahedron(0.0);
-        cut.restored_needles = vec![4];
-        let closed = close_welded_seams(&cut, &cut).expect("the seam closes");
-        assert_eq!(closed.restored_needles, vec![5], "splitting face 0 shifts face 4 to 5");
-
-        let mut cut_split = t_junction_tetrahedron(0.0);
-        cut_split.restored_needles = vec![0, 4];
-        let closed_split = close_welded_seams(&cut_split, &cut_split).expect("the seam closes");
-        assert_eq!(closed_split.restored_needles, vec![0, 1, 5], "split face fans to [0, 1] and shifts 4 -> 5");
-    }
-}
+#[path = "tjunction_close_tests.rs"]
+mod tests;

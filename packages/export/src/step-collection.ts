@@ -41,7 +41,8 @@ import { nominateViewBaseQuantitySets } from './step-derived-quantities.js';
 import { type PropertySetContext } from './step-property-set-readers.js';
 import { applyGeoreferencingMutations, type GeorefContext } from './step-georeferencing.js';
 import { splitRelationsForIfc2x3, type DefinedRelation } from './step-relation-splits.js';
-import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { isDecompositionRelation, isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { writableNamedValue } from './step-earlier-list.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 
 /**
@@ -103,14 +104,11 @@ export function* collectModifications(
       pass.effective,
     );
     applyExportClosure(pass, ctx, visible.roots, visible.hiddenProductIds);
-    pass.warnings.push(
-      ...hostedFeatureExcludedWarnings(
-        visible.excludedHostedFeatureIds,
-        ctx.dataStore,
-        pass.effective,
-        applyMutations ? ctx.mutationView : null,
-      ),
+    const excluded = hostedFeatureExcludedWarnings(
+      visible.excludedHostedFeatureIds, ctx.dataStore, pass.effective, applyMutations ? ctx.mutationView : null,
     );
+    pass.warnings.push(...excluded.map(({ message }) => message));
+    pass.warningDetails.push(...excluded);
   }
 
   let definedRelations: ReadonlyMap<number, DefinedRelation> | undefined;
@@ -135,6 +133,16 @@ export function* collectModifications(
         pass.modifiedAttributes.set(entityId, target);
       }
       for (const [name, value] of attrs) target.set(name, value);
+
+      // #15350. A refused named edit can displace an unlink into earlierLists.
+      // Resolve it exactly as the writer will, unless slot 5 still takes precedence.
+      const input = attrs.get('RelatedObjects');
+      if (input !== undefined && isDecompositionRelation(pass, entityId)
+        && !mutationView.getPositionalMutationsForEntity?.(entityId)?.has(5)) {
+        const members = writableNamedValue(mutationView, entityId, pass.effective.typeOf(entityId)!,
+          pass.sourceSchema, 'RelatedObjects', 5, input);
+        if (Array.isArray(members) && members.length === 0) pass.skipRelationshipIds.add(entityId);
+      }
     }
 
     // Group mutations by entity, separating property vs quantity mutations
@@ -142,6 +150,19 @@ export function* collectModifications(
     const entityPropMutations = new Map<number, Set<string>>();
     const entityQuantMutations = new Map<number, Set<string>>();
     const effectiveChanges = mutationView.getEffectiveChanges?.() ?? [];
+
+    // #15350. The room keeps the relationship for Undo after its final child
+    // leaves. Both STEP classes require at least one RelatedObjects member.
+    // Only an explicit empty list in the current overlay means unlink.
+    for (const { kind, name, entityId } of effectiveChanges) {
+      if ((++processed & 255) === 0) yield;
+      if (kind !== 'attribute' || name !== '@5') continue;
+      const members = mutationView.getPositionalMutationsForEntity(entityId)?.get(5);
+      if (Array.isArray(members) && members.length === 0 && isDecompositionRelation(pass, entityId)) {
+        pass.skipRelationshipIds.add(entityId);
+      }
+    }
+
     const changedSets = new Set(effectiveChanges.filter(change => change.setName !== undefined && change.setGlobalId === undefined)
       .map(change => setKey(change.kind === 'quantity' || change.kind.startsWith('qset-'), change.entityId, change.setName!)));
     const isLiveSet = liveSetReader(ctx.dataStore, mutationView, mutations);

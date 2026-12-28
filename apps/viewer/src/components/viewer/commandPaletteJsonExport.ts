@@ -24,9 +24,10 @@
  * edits.
  */
 
-import { exactTypeName } from '@ifc-lite/data';
+import { exactTypeName, recordSchemaOf } from '@ifc-lite/data';
 import { normalizeIfcTypeName, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { createPerPsetPropertyReader } from '@/lib/onDemandPsetReader';
 
 /**
  * The entity table's rows are the source domain, and every row is exported
@@ -54,8 +55,9 @@ export function buildCommandPaletteJsonEntities(
 ): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   const source = { entityIndex: TABLE_ROWS };
+  const readProperties = createPerPsetPropertyReader(d, view);
   for (const { expressId: id, overlayCreated } of iterateEffectiveEntityIds(source, view, undefined, d.entities.expressId)) {
-    const properties = view ? view.getForEntity(id) : d.properties.getForEntity(id);
+    const properties = readProperties(id);
     const created = overlayCreated ? view?.getNewEntity(id) : null;
     if (created && view) {
       // Effective class and name-relaid attributes, exactly as export writes them.
@@ -63,7 +65,7 @@ export function buildCommandPaletteJsonEntities(
         retype: view.getEntityTypeMutation(id)?.newType,
         named: view.getAttributeMutationsForEntity(id).map(({ name, value }) => [name, value] as const),
         positional: view.getPositionalMutationsForEntity(id) ?? [],
-      }, d.schemaVersion);
+      }, recordSchemaOf(d));
       const field = (name: string) => stepText(record.attributes[record.names.indexOf(name)]);
       out.push({ expressId: id, globalId: field('GlobalId'), name: field('Name'), type: record.type, properties });
       continue;

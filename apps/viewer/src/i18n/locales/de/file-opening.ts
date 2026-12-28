@@ -48,6 +48,7 @@ export const fileOpeningDe = {
   'fileOpening.phase.pointsLoaded': 'Punkte werden geladen ({loaded} / {total})',
   'fileOpening.phase.pointsComplete': 'Punkte vollständig geladen',
   'fileOpening.phase.unboundedHeader': 'IFC-Kopfdaten und erste Bauteile werden gelesen…',
+  'fileOpening.phase.unboundedBuildingIndex': 'IFC-Datei wird indiziert…',
   'fileOpening.phase.unboundedIndexing': { one: '{countDisplay} Entität wird indiziert…', other: '{countDisplay} Entitäten werden indiziert…' },
   'fileOpening.phase.unboundedMergeIndex': 'Externe OPFS-Indizes werden zusammengeführt…',
   // Why a load failed (`lib/load-error-message.ts`). `subject` is the quoted file name or `theModel`

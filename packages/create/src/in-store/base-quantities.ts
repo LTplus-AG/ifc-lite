@@ -34,11 +34,13 @@ import {
   clippedPolygonArea,
   polygonPerimeter,
   sectionMeasures,
+  taperedLinearMeasures,
 } from './base-quantities-measure.js';
 import { polygonArea } from './polygon-2d.js';
 import { asExpressIdRef, readAttributes, resolvePlacementChain } from './edit/placement-core.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { readLinearBodyMeasures } from './edit/linear-element-edit.js';
+import { interpolateProfileSection, startProfileSectionOf } from './edit/tapered-linear-edit.js';
 import { resolveSlabEditChain } from './edit/slab-edit.js';
 import { slabExtrusionFrame } from './edit/slab-edit-frame.js';
 import { localBodyExtent, placedBodyExtent } from './resolve-host.js';
@@ -270,8 +272,24 @@ function uprightAfterTurn(reading: Reading, id: number, solidId: number): boolea
 
 function linearSet(reading: Reading, id: number, type: string): QuantitySet | null {
   const { dataStore, view, editor, scale } = reading;
-  const chain = readLinearBodyMeasures(dataStore, view, editor, id, scale);
+  const chain = readLinearBodyMeasures(dataStore, view, editor, id, scale, { allowTapered: true });
   if (!chain) return null;
+  if (chain.tapered) {
+    const startSec = startProfileSectionOf(chain);
+    const midSec = interpolateProfileSection(startSec, chain.tapered.endProfile, 0.5);
+    const tapered = midSec ? taperedLinearMeasures(startSec, chain.tapered.endProfile, midSec, chain.depth) : null;
+    if (!tapered) return null;
+    const rows: QuantityRow[] = [['Length', QuantityType.Length, chain.depth]];
+    if (tapered.outer !== null) rows.push(['OuterSurfaceArea', QuantityType.Area, tapered.outer]);
+    if (tapered.gross !== null) rows.push(['GrossSurfaceArea', QuantityType.Area, tapered.gross]);
+    rows.push(['GrossVolume', QuantityType.Volume, tapered.volume]);
+    const boxes = openingBoxes(reading, id);
+    if (boxes && boxes.length === 0) {
+      if (tapered.gross !== null) rows.push(['NetSurfaceArea', QuantityType.Area, tapered.gross]);
+      rows.push(['NetVolume', QuantityType.Volume, tapered.volume]);
+    }
+    return toQuantitySet(dataStore, scale, type === 'IFCCOLUMN' ? 'Qto_ColumnBaseQuantities' : 'Qto_BeamBaseQuantities', rows);
+  }
   const section = sectionMeasures(chain.profile, chain.profileWidth, chain.profileHeight);
   if (!section) return null;
   const outer = section.perimeter * chain.depth;

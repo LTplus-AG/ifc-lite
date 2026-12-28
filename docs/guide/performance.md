@@ -48,12 +48,12 @@ These numbers are stamped from the committed benchmark baseline so they cannot d
 <!-- BEGIN GENERATED: perf-numbers -->
 | Model | File size | Entities | Meshes | Total load | Recorded |
 |-------|-----------|----------|--------|-----------|----------|
-| AC20-FZK-Haus | 2.4 MB | 44,249 | 317 | 3.3 s | 2026-07-01 |
-| 01_Snowdon_Towers_Sample_Structural(1) | 8.3 MB | 147,142 | 17,380 | 3.7 s | 2026-07-01 |
+| AC20-FZK-Haus | 2.4 MB | 44,249 | 317 | 1.5 s | 2026-12-28 |
+| 01_Snowdon_Towers_Sample_Structural(1) | 8.3 MB | 147,142 | 17,380 | 2.9 s | 2026-12-28 |
 | ISSUE_053_20181220Holter_Tower_10 | 169.2 MB | 2,807,815 | 108,551 | 11.0 s | 2026-02-21 |
 | O-S1-BWK-BIM architectural - BIM bouwkundig | 326.8 MB | 4,411,807 | 39,146 | 11.9 s | 2026-02-21 |
 
-Source: `tests/benchmark/baseline.json`, the committed viewer-benchmark regression baseline. Rows recorded on 2026-07-01 come from the CI runner (GitHub Actions `ubuntu-latest`, headless Chrome + SwiftShader, production build); earlier rows are reference runs on faster local hardware, so the two groups are not directly comparable. Refresh with `pnpm docs:generate` after recording a new baseline.
+Source: `tests/benchmark/baseline.json`, the committed viewer-benchmark regression baseline. Rows recorded on 2026-12-28 come from the CI runner (GitHub Actions `ubuntu-latest`, headless Chrome + SwiftShader, production build); the other rows are reference runs on faster local hardware, so the two groups are not directly comparable. Refresh with `pnpm docs:generate` after recording a new baseline.
 <!-- END GENERATED: perf-numbers -->
 
 ## Zero-Copy GPU Pipeline

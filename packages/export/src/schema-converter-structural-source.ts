@@ -4,6 +4,7 @@
  * run for, memoized reads of source records, subtype tests, and the property-set
  * carrier some of them write into the target file and read back from the source.
  */
+import type { ExportWarningDetail } from './export-warning-details.js';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { deterministicGlobalId, getCanonicalEntityName, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
 import { getCompleteEntityIndex, replacedRecords } from './entity-iteration.js';
@@ -35,7 +36,7 @@ export const namesWithheld = (args: readonly string[] | undefined, withheld: Rea
  */
 export interface StructuralRewrite {
   readonly body: string | null;
-  readonly losses: readonly string[];
+  readonly losses: readonly ExportWarningDetail[];
   readonly restored?: readonly (readonly [number, readonly string[]])[];
   /** The source attributes the target drops, for the loss preview (the varying constant fallback, #11354). */
   readonly dropped?: readonly string[];

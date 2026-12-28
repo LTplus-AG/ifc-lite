@@ -31,6 +31,13 @@ const cases: { name: string; pr: Partial<PrState>; rule: ReadinessRule; reason: 
     pending: false,
   },
   { name: 'hold label', pr: { labels: ['queue', 'queue:hold'] }, rule: 'hold', reason: 'on hold (queue:hold)', pending: false },
+  {
+    name: 'GitHub native stack',
+    pr: { inGitHubStack: true },
+    rule: 'github-stack',
+    reason: 'PR belongs to a GitHub stack; REST squash merge is rejected (403) — unstack or open a standalone PR',
+    pending: false,
+  },
   { name: 'CLA failed', pr: { checks: { CLA: 'failure', 'PR review signal': 'success' } }, rule: 'required-check', reason: 'CLA failed', pending: false },
   {
     name: 'PR review signal pending',
@@ -113,6 +120,25 @@ describe('readiness: one fixture per rule', () => {
       reason: 'PR review signal pending',
       pending: true,
     });
+  });
+
+  it('inGitHubStack beats pending checks and unverified labels while hold still wins over it', () => {
+    expect(readiness(pr(1, { inGitHubStack: true, checks: { CLA: 'success', 'PR review signal': 'pending' } }), POLICY)).toMatchObject({
+      ready: false,
+      rule: 'github-stack',
+      pending: false,
+    });
+    expect(readiness(pr(1, { inGitHubStack: true, queueLabelUnverified: true, readIncomplete: true }), POLICY)).toMatchObject({
+      ready: false,
+      rule: 'github-stack',
+      pending: false,
+    });
+    expect(readiness(pr(1, { inGitHubStack: true, labels: ['queue', 'queue:hold'] }), POLICY)).toMatchObject({
+      ready: false,
+      rule: 'hold',
+      pending: false,
+    });
+    expect(readiness(pr(1, { inGitHubStack: false }), POLICY)).toEqual({ ready: true });
   });
 
   it('viewer selection skipped or missing does not block', () => {

@@ -8,6 +8,7 @@ import { emitOrdinaryElement, type OrdinaryInStoreElement } from './ordinary-ele
 import { preserveSplitParentPlacement, splitAnchor } from './element-split-placement.js';
 import { keepsFirstPiece } from './edit/split-guid.js';
 import { MIN_WALL_SEGMENT_LENGTH } from './edit/wall-edit.js';
+import { withSplitProductAttributes } from './split-identity.js';
 import type { SplitEnvironment } from './element-split.js';
 /**
  * Cut `expressId` at `distance` metres from its placement origin along its
@@ -44,7 +45,7 @@ export function splitJoinedWallDraft(
     ...env.identity,
     GlobalId: env.newGlobalId,
   } };
-  const addedId = emitOrdinaryElement(env.editor, splitAnchor(env), element);
+  const addedId = withSplitProductAttributes(env.editor, env.source, patched => emitOrdinaryElement(patched, splitAnchor(env), element));
 
   preserveSplitParentPlacement(env, addedId, read.parentPlacementId);
 

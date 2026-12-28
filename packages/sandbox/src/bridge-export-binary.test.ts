@@ -2,9 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { BimContext } from '@ifc-lite/sdk';
+import { acquireQuickJSModule } from './quickjs-module.js';
 import { createSandbox } from './sandbox.js';
+
+// Above vitest's 10 s default for hooks: this file alone, with V8 coverage on,
+// took 6 to 8 s on hosted runners. Still finite, so a hung import fails.
+const COLD_LOAD_HOOK_TIMEOUT_MS = 30_000;
 
 const EXPORT_ONLY = {
   model: false,
@@ -26,6 +31,13 @@ function stubIfcSdk(ifcImpl: () => unknown): BimContext {
 }
 
 describe('bim.export.ifc binary Uint8Array marshaling (#15615)', () => {
+  // `createSandbox` loads the QuickJS WASM and the whole bridge on first use.
+  // Load both once here, so the first case does not pay for them out of its
+  // own 5 s. Each case still creates and disposes its own runtime.
+  beforeAll(async () => {
+    await Promise.all([acquireQuickJSModule(), import('./bridge.js')]);
+  }, COLD_LOAD_HOOK_TIMEOUT_MS);
+
   it('marshals a host Uint8Array as a genuine QuickJS Uint8Array with byteLength and subarray()', async () => {
     const sandbox = await createSandbox(stubIfcSdk(() => new Uint8Array([73, 70, 67])), {
       permissions: EXPORT_ONLY,

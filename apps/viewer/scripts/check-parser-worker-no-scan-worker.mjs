@@ -10,6 +10,9 @@
  * `disableWorkerScan: true`, so carrying the ~22 KB raw scan-worker script
  * inside it is dead weight.
  *
+ * Nor may it bundle the XSD attribute table of `@ifc-lite/data` (~333 KB):
+ * `real-attribute-slots.ts` answers the parser's one question about it.
+ *
  * Runs at the tail of the viewer's `build` script, like check-schema-tables-lazy.
  */
 
@@ -24,6 +27,9 @@ export const SCAN_WORKER_SIGNATURES = [
   'self.onmessage = function(e)',
   'Scan worker error:',
 ];
+
+/** A key of every row of `ifc-schema/generated/attributes.ts`, and of nothing else the worker carries. */
+const ATTRIBUTE_TABLE_SIGNATURE = 'xsdTypesByEntity';
 
 /** Non-vacuity marker confirming we inspected the real built parser worker. */
 const PARSER_WORKER_MARKER = 'IFC4_ADD2_TC1';
@@ -49,11 +55,17 @@ export function checkParserWorkerNoScanWorker(directory) {
       );
     }
   }
+  if (code.includes(ATTRIBUTE_TABLE_SIGNATURE)) {
+    throw new Error(
+      `Built parser worker ${relative(dist, worker.file)} contains the XSD attribute table (${ATTRIBUTE_TABLE_SIGNATURE}). ` +
+        'Do not call `getAttributeXsdTypes` from a module the parser worker reaches; use `isNumberSlot`.',
+    );
+  }
   return { file: relative(dist, worker.file), bytes: Buffer.byteLength(code, 'utf8') };
 }
 
 if (isMainEntry(import.meta.url)) {
   const directory = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), '..', 'dist'));
   const { file, bytes } = checkParserWorkerNoScanWorker(directory);
-  console.log(`parser worker clean: ${file} (${bytes} bytes) does not bundle scan-worker-inline/source`);
+  console.log(`parser worker clean: ${file} (${bytes} bytes) does not bundle scan-worker-inline/source or the attribute table`);
 }

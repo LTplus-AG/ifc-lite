@@ -24,14 +24,28 @@ function yieldBetweenSlices(): Promise<void> {
 /**
  * Build BVH spatial index from geometry meshes
  */
+function isFiniteAABB(bounds: AABB): boolean {
+  return (
+    Number.isFinite(bounds.min[0]) &&
+    Number.isFinite(bounds.min[1]) &&
+    Number.isFinite(bounds.min[2]) &&
+    Number.isFinite(bounds.max[0]) &&
+    Number.isFinite(bounds.max[1]) &&
+    Number.isFinite(bounds.max[2])
+  );
+}
+
 export function buildSpatialIndex(meshes: MeshData[]): BVH {
-  const meshesWithBounds: MeshWithBounds[] = meshes.map(mesh => {
+  const meshesWithBounds: MeshWithBounds[] = [];
+  for (const mesh of meshes) {
     const bounds = computeMeshBounds(mesh);
-    return {
-      expressId: mesh.expressId,
-      bounds,
-    };
-  });
+    if (isFiniteAABB(bounds)) {
+      meshesWithBounds.push({
+        expressId: mesh.expressId,
+        bounds,
+      });
+    }
+  }
 
   return BVH.build(meshesWithBounds);
 }
@@ -55,17 +69,20 @@ export async function buildSpatialIndexAsync(
   if (!Number.isFinite(budgetMs) || budgetMs < 0) {
     throw new RangeError('budgetMs must be a finite, non-negative number');
   }
-  const meshesWithBounds: MeshWithBounds[] = new Array(meshes.length);
+  const meshesWithBounds: MeshWithBounds[] = [];
 
   // Phase 1: compute bounds in time-sliced chunks
   let i = 0;
   while (i < meshes.length) {
     const chunkStart = performance.now();
     while (i < meshes.length) {
-      meshesWithBounds[i] = {
-        expressId: meshes[i].expressId,
-        bounds: computeMeshBounds(meshes[i]),
-      };
+      const bounds = computeMeshBounds(meshes[i]);
+      if (isFiniteAABB(bounds)) {
+        meshesWithBounds.push({
+          expressId: meshes[i].expressId,
+          bounds,
+        });
+      }
       i++;
       if (i % 500 === 0 && performance.now() - chunkStart >= budgetMs) {
         await yieldBetweenSlices();
@@ -74,7 +91,11 @@ export async function buildSpatialIndexAsync(
     }
   }
 
-  for (const box of boxes) meshesWithBounds.push(box);
+  for (const box of boxes) {
+    if (isFiniteAABB(box.bounds)) {
+      meshesWithBounds.push(box);
+    }
+  }
 
   // Phase 2 also yields: its index partition and tree construction scale with
   // the number of meshes, even after the bounds pass is complete.

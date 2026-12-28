@@ -140,6 +140,71 @@
    },
    "verified": "Reports the reference and refuses all checks that need a complete graph. The result is a fail, never a pass with fewer checks.",
    "other": "Both IFClite scanners read all 468 records, because they do not resolve references."
+  },
+  {
+   "id": "instance-identity-edge-loop",
+   "title": "Instance equality (:=:) evaluated as value equality",
+   "kind": "Validator discrepancy",
+   "rule": "IfcEdgeLoop.IsClosed / IsContinuous",
+   "summary": "ISO 10303-11 12.2.2 defines :=: as instance identity. In 42 findings (including real model ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc), edge loops referencing separate vertex instances with identical coordinates violate IsClosed and IsContinuous.",
+   "evidence": {
+    "label": "ISO 10303-11 / IFC4",
+    "code": "(* Separate vertex instances at the same point are NOT :=: equal *)\n#1154=IFCEDGELOOP((#1150, #1151, #1152, #1153));"
+   },
+   "verified": "Compares instance IDs directly in wherevm and reports all 42 violations (21 IsClosed, 21 IsContinuous).",
+   "other": "ifcopenshell.validate 0.9.0.post1 translates :=: to Python == (value comparison), so broken edge loops pass silently."
+  },
+  {
+   "id": "binary64-float-drift",
+   "title": "Binary floating-point rounding flips EXPRESS verdicts",
+   "kind": "Exact arithmetic",
+   "rule": "IfcAsymmetricIShapeProfileDef.ValidFlangeThickness / IfcAxis2Placement3D.AxisToRefDirPosition",
+   "summary": "Decimal values written in STEP are exact rationals: 0.1 + 0.2 < 0.30000000000000001 is mathematically true, and a cross product of magnitude 1.E-200 is non-zero. IEEE-754 binary64 rounds or underflows both.",
+   "evidence": {
+    "label": "conformance-vectors",
+    "code": "0.1 + 0.2 < 0.30000000000000001  (* binary64: FALSE; exact decimal: TRUE *)\ncross((1,0,0), (1,1.E-200,0))     (* binary64 norm² underflows to 0 *)"
+   },
+   "verified": "Evaluates decimals and cross products in exact arbitrary-precision arithmetic (precision/bignat/scale) and returns the exact mathematical verdict.",
+   "other": "ifcopenshell.validate 0.9.0.post1 evaluates in IEEE-754 binary64 and flips both verdicts."
+  },
+  {
+   "id": "set-duplicate-members",
+   "title": "Repeated members in a SET aggregate go unchecked",
+   "kind": "Validator discrepancy",
+   "rule": "SET uniqueness",
+   "summary": "In EXPRESS, a SET aggregate cannot contain duplicate members. Across 3 real corpus models (ISSUE_102_M3D-CON, MiniBIM-3.1-DO_01_VORM, 01_BIMcollab_Example_ARC) plus crafted cases, 203 repeated SET elements appear.",
+   "evidence": {
+    "label": "tests/models/various/01_BIMcollab_Example_ARC.ifc",
+    "code": "#280464 repeats the same instance reference inside a SET attribute"
+   },
+   "verified": "reftypes proves SET-element uniqueness and reports all 203 duplicate-member violations.",
+   "other": "ifcopenshell.validate 0.9.0.post1 does not check SET uniqueness and misses all 203 violations."
+  },
+  {
+   "id": "python-rule-exception",
+   "title": "Python runtime exception logged as a model violation",
+   "kind": "Validator crash",
+   "rule": "IfcRationalBSplineSurfaceWithKnots.WeightValuesGreaterZero",
+   "summary": "Across 7 real models (including FM_ARC_DigitalHub.ifc) and 2 crafted cases, 20 translated rules raise Python TypeError exceptions (e.g. list - int on WeightValuesGreaterZero or list * list in IfcGetBasisSurface) and get logged as rule failures even on valid surfaces.",
+   "evidence": {
+    "label": "tests/models/ara3d/FM_ARC_DigitalHub.ifc",
+    "code": "#127106=IFCRATIONALBSPLINESURFACEWITHKNOTS(...)  (* valid positive weights *)"
+   },
+   "verified": "wherevm is total (#![total], no exceptions possible) and evaluates the weight grid cleanly as pass.",
+   "other": "ifcopenshell.validate 0.9.0.post1 raises TypeError (list - int) and records the valid surface as a violation."
+  },
+  {
+   "id": "ifc2x3-service-life-factor-wr31",
+   "title": "IFC2X3 rule reads an attribute the entity does not declare",
+   "kind": "Schema erratum",
+   "rule": "IfcServiceLifeFactor.WR31",
+   "summary": "In IFC2X3_TC1.exp, IfcServiceLifeFactor.WR31 references SELF\\IfcObject.ObjectType, but IfcServiceLifeFactor inherits from IfcPropertySetDefinition, not IfcObject, and has no ObjectType attribute.",
+   "evidence": {
+    "label": "IFC2X3_TC1.exp",
+    "code": "WR31 : (PredefinedType <> IfcServiceLifeFactorTypeEnum.USERDEFINED) OR\n  EXISTS(SELF\\IfcObject.ObjectType);"
+   },
+   "verified": "expwhere refuses to compile the invalid attribute cast and discloses IFCSERVICELIFEFACTOR.WR31 explicitly in its skipped list.",
+   "other": "ifcopenshell.validate 0.9.0.post1 treats the nonexistent attribute as absent and flags valid USERDEFINED instances."
   }
  ],
  "models": [

@@ -1,7 +1,8 @@
 export EXTRA='cargo test -p ifc-lite-geometry --lib math::tol_tests::;cargo test -p ifc-lite-geometry --lib inline_epsilon_literals_only_go_down;cargo test -p ifc-lite-processing --test module_size_ratchet --test function_length_ratchet;INSTA_UPDATE=no cargo test -p ifc-lite-processing --test mesh_determinism;rustup target add wasm32-unknown-unknown && cargo clippy --target wasm32-unknown-unknown -p ifc-lite-geometry --lib -- -D warnings && cargo clippy --target wasm32-unknown-unknown -p ifc-lite-wasm -- -D warnings;cargo clippy --target wasm32-unknown-unknown -p ifc-lite-core -p ifc-lite-processing --lib -- -D warnings;cargo test -p ifc-lite-wasm --lib;cargo test -p ifc-lite-server --bin ifc-lite-server;node scripts/check-rust-api-surface.mjs;npm install --silent --ignore-scripts --prefix $HOME/dep @changesets/parse@1.1.0 mdast-util-from-markdown@2.0.3 && ln -sfn $HOME/dep/node_modules node_modules && node scripts/check-changesets.mjs'
+export INSTA_UPDATE=no
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 export RED=89346a10f7931049cc378af6002e49d208ab6fe4
-export REDCMDS='cargo test -p ifc-lite-geometry --test issue_14634_units_in_shared_caches --no-fail-fast;git checkout -q --detach f8cbbf47001c994a9c9f5b6312b7771980706e8b && cargo test -p ifc-lite-core project_scopes --no-fail-fast;cargo test -p ifc-lite-geometry mapped_source_class --no-fail-fast'
+export REDCMDS='cargo test -p ifc-lite-geometry --test issue_14634_units_in_shared_caches --no-fail-fast;git fetch -q origin f8cbbf47001c994a9c9f5b6312b7771980706e8b && git checkout -q --detach f8cbbf47001c994a9c9f5b6312b7771980706e8b && cargo test -p ifc-lite-core project_scopes --no-fail-fast;cargo test -p ifc-lite-geometry mapped_source_class --no-fail-fast'
 bash "$(dirname "$0")/../cloud-run.sh" c2-14634l1 5659bc020605c46d4f91a0e03778c1e6205e1818 rust 'ifc-lite-core ifc-lite-geometry ifc-lite-processing'
 
 C=$HOME/job/compact.txt; R=$HOME/job/clean.txt; A=$HOME/job/all.txt

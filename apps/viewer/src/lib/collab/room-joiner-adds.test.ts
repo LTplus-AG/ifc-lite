@@ -13,7 +13,8 @@
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as collab from '@ifc-lite/collab';
-import { QuantityType } from '@ifc-lite/data';
+import { extractGridAxesForStorey, rectangularGridAxes } from '@ifc-lite/create';
+import { QuantityType, RelationshipType } from '@ifc-lite/data';
 import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, getSchemaRegistryForVersion, type IfcDataStore } from '@ifc-lite/parser';
@@ -25,10 +26,15 @@ import { addClassificationAssociation, addMaterialAssociation } from '@/lib/auth
 import { storeyAuthoringFrame } from '@/lib/authoring/storey-authoring-frame.js';
 import { DOOR_PLACE, OPENING_PLACE, WINDOW_PLACE } from '@/lib/commands/modeling/commands/hosted-place.js';
 import type { CommandContext, Workplane } from '@/lib/commands/modeling/types.js';
+import { previewModelAuthoring } from '@/lib/actions/model-authoring-preview.js';
+import type { AuthoringOp } from '@/lib/actions/model-authoring.js';
 import { recordWallTop, resolveWallTop } from '@/lib/commands/modeling/wall-top.js';
 import { recordRun } from '@/lib/model-placement/history.js';
 import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
 import type { AuthoredElement } from '@/store/slices/authoredElement.js';
+import { addCurtainWallIn, addGridIn } from '@/store/slices/mutation-curtain-grid.js';
+import { addGridColumnIn } from '@/store/slices/mutation-grid-column.js';
+import { addRailingIn, addStairIn } from '@/store/slices/mutation-stair-railing.js';
 import { commitStoreyOp, storeyOpRefusals } from '@/store/slices/mutation-storey.js';
 import { editsLostByLeaving } from '@/store/slices/unsent-edit-leave.js';
 import { ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
@@ -328,6 +334,128 @@ describe('someone who joined a shared room adds an element (#14903)', () => {
     assert.equal(editsLostByLeaving(useViewerStore), 1);
     state().undo(room.modelId);
     assert.equal(editsLostByLeaving(useViewerStore), 0);
+  });
+});
+
+type Added = { expressId: number; flightId?: number };
+/** The GlobalIds in the room of what a tool wrote. Read at once: the model is built again a moment later, with other ids. */
+function guidsOf(room: Room, result: Added | { error: string }): { guid: string; flight?: string } {
+  assert.ok('expressId' in result, 'error' in result ? result.error : '');
+  const guidOf = (id: number) => pathForEntity(room.store(), id)!.split('/').pop()!;
+  return { guid: guidOf(result.expressId), ...(result.flightId !== undefined && { flight: guidOf(result.flightId) }) };
+}
+
+const STAIR = { Name: 'Stair', Position: [1, 2, 0] as [number, number, number], NumberOfRisers: 4, RiserHeight: 0.17, TreadLength: 0.28, Width: 1.2 };
+const RAILING = { Name: 'Railing', Path: [[1, 0, 0], [4, 0, 0], [4, 3, 0]] as [number, number, number][], Height: 1.1 };
+const CURTAIN_WALL = { Name: 'Facade', Start: line.Start, End: line.End, Height: 3, UGrid: 2, VGrid: 2 };
+/** Axis 2 is at x = 8 and axis B at y = 7 of the storey. */
+const GRID = { Name: 'Grid', Position: [2, 3, 0] as [number, number, number], ...rectangularGridAxes({ UOffsets: [0, 6], VOffsets: [0, 4] }) };
+const GRID_COLUMN = { Name: 'On 2/B', Position: [8, 7, 0] as [number, number, number], Width: 0.3, Depth: 0.3, Height: 2.5 };
+
+const stairIn = (room: Room) => addStairIn(useViewerStore, room.modelId, room.id(PLACED), STAIR);
+function gridIn(room: Room) {
+  const grid = addGridIn(useViewerStore, room.modelId, room.id(PLACED), GRID);
+  assert.ok('build' in grid, 'error' in grid ? grid.error : '');
+  return grid;
+}
+/** Their own model still has the grid as they added it. */
+function columnOnNewGrid(room: Room) {
+  const { build } = gridIn(room);
+  return addGridColumnIn(useViewerStore, room.modelId, room.id(PLACED), GRID_COLUMN,
+    { GridId: build.gridId, IntersectingAxes: [build.uAxisIds[1], build.vAxisIds[1]] });
+}
+
+const TOOLS: { name: string; parts: number; place: (room: Room) => Added | { error: string } }[] = [
+  { name: 'stair with its flight', parts: 1, place: stairIn },
+  { name: 'railing', parts: 0, place: (room) => addRailingIn(useViewerStore, room.modelId, room.id(PLACED), RAILING) },
+  { name: 'curtain wall with its parts', parts: 1, place: (room) => addCurtainWallIn(useViewerStore, room.modelId, room.id(PLACED), CURTAIN_WALL) },
+  { name: 'grid', parts: 0, place: gridIn },
+  { name: 'column on a grid', parts: 0, place: columnOnNewGrid },
+];
+
+describe('someone who joined a shared room adds a stair, a railing, a curtain wall or a grid (#14903)', () => {
+  /** The element, the storey that has it, and the relationship to its parts with everything they refer to. */
+  const withParts = async (room: Room, guid: string) => {
+    const { element, holders } = await inOwnersFile(room, guid), file = await room.file(), id = byGuid(file, guid);
+    const parts = file.getEntitiesByType('IFCRELAGGREGATES').filter(({ attributes }) => attributes[4] === id);
+    return { element, holders, parts: parts.map((relation) => written(file, relation.expressId)) };
+  };
+
+  for (const [schema, unit] of [['IFC4', 'metre'], ['IFC2X3', 'millimetre'], ['IFC4X3', 'foot']] as const) {
+    for (const { name, parts, place } of TOOLS) {
+      it(`${name}, ${schema} in ${unit}: the owner's file gets what it gets when the owner adds it`, async () => {
+        const file = fileOf(schema, unit), joined = await joinRoom(file, { schema });
+        const { guid } = guidsOf(joined, place(joined));
+        await settleRemesh();
+        const byJoiner = await withParts(joined, guid);
+        leaveRoom();
+        const owner = await joinRoom(file, { schema, owner: true });
+        const own = guidsOf(owner, place(owner));
+        await settleRemesh();
+        assert.deepEqual(byJoiner, await withParts(owner, own.guid));
+        assert.equal(byJoiner.holders.length, 1, 'it is on the storey');
+        assert.equal(byJoiner.parts.length, parts, 'its parts belong to it');
+      });
+    }
+
+    it(`column on a grid of the room after the model was built again, ${schema} in ${unit}`, async () => {
+      const file = fileOf(schema, unit), joined = await joinRoom(file, { schema });
+      gridIn(joined);
+      await joined.rebuilt();
+      const { axes } = extractGridAxesForStorey(joined.store(), joined.id(PLACED), state().mutationViews.get(joined.modelId));
+      const two = axes.find(({ AxisTag }) => AxisTag === '2'), b = axes.find(({ AxisTag }) => AxisTag === 'B');
+      assert.ok(two && b, 'the grid is there to snap to');
+      const { guid } = guidsOf(joined, addGridColumnIn(useViewerStore, joined.modelId, joined.id(PLACED), GRID_COLUMN,
+        { GridId: two.gridId, IntersectingAxes: [two.axisId, b.axisId] }));
+      await settleRemesh();
+      const byJoiner = await inOwnersFile(joined, guid);
+      leaveRoom();
+      const owner = await joinRoom(file, { schema, owner: true });
+      const own = guidsOf(owner, columnOnNewGrid(owner));
+      await settleRemesh();
+      assert.deepEqual(byJoiner, await inOwnersFile(owner, own.guid));
+      assert.match(JSON.stringify(byJoiner.element), /IFCGRIDPLACEMENT/);
+    });
+  }
+
+  it('who joins later has the stair on its storey, and the flight in the stair', async () => {
+    const room = await joinRoom(fileOf()), { guid, flight } = guidsOf(room, stairIn(room));
+    await settleRemesh();
+    assert.ok(flight, 'the stair has a flight');
+    const model = await room.late(), stair = entityForPath(model, roomPath(guid)), part = entityForPath(model, roomPath(flight));
+    assert.ok(stair !== null && part !== null);
+    assert.equal(model.entities.getName(stair), 'Stair');
+    assert.equal(model.spatialHierarchy?.elementToStorey.get(stair), entityForPath(model, roomPath(PLACED)));
+    // A model built from a room has every part below a building element as contained in it.
+    assert.deepEqual(model.relationships.getRelated(stair, RelationshipType.ContainsElements, 'forward'), [part]);
+  });
+
+  it('takes the stair back with undo, its flight and relationships too, and redo brings them back', async () => {
+    const room = await joinRoom(fileOf()), content = () => [...collab.iterEntities(room.doc)].map(([path]) => path).sort(), before = content();
+    const { guid, flight } = guidsOf(room, stairIn(room));
+    await settleRemesh();
+    const added = content().length;
+    assert.ok(flight && collab.hasEntity(room.doc, roomPath(guid)) && collab.hasEntity(room.doc, roomPath(flight)));
+    state().undo(room.modelId);
+    assert.deepEqual(content(), before);
+    state().redo(room.modelId);
+    assert.ok(collab.hasEntity(room.doc, roomPath(guid)) && collab.hasEntity(room.doc, roomPath(flight)));
+    assert.equal(content().length, added);
+  });
+
+  it('the review of a proposed curtain wall, stair or railing takes the schema of the shared file', async () => {
+    const room = await joinRoom(fileOf('IFC4', 'millimetre'));
+    const storey = { modelId: room.modelId, globalId: room.store().entities.getGlobalId(room.id(PLACED)) };
+    const operations: AuthoringOp[] = [
+      { op: 'curtainWall.create', ref: 'facade', storey, params: CURTAIN_WALL },
+      { op: 'stair.create', ref: 'stair', storey, params: STAIR },
+      { op: 'railing.create', ref: 'railing', storey, params: RAILING },
+    ];
+    const { rows } = previewModelAuthoring(state(), {
+      version: 1, kind: 'model.authoring', title: 'Entrance', units: 'm', frame: 'storey-local', operations,
+    });
+    assert.deepEqual(rows.map(({ op, status, issue }) => [op.op, status, issue]),
+      operations.map(({ op }) => [op, 'ready', undefined]));
   });
 });
 

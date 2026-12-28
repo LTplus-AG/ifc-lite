@@ -5,6 +5,7 @@
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
 import { EntityExtractor, resolveEffectiveEntityRecord, type IfcDataStore } from '@ifc-lite/parser';
+import { entityLengthScale } from '@/lib/units/entity-owner-units.js';
 
 /** A canonical IFC class name for one effective STEP type. */
 export function canonicalEffectiveType(type: string): string {
@@ -17,7 +18,7 @@ function elevationInMetres(store: IfcDataStore, value: unknown, expressId: numbe
     : value && typeof value === 'object' && 'real' in value && typeof value.real === 'number'
       ? value.real : undefined;
   return raw !== undefined && Number.isFinite(raw)
-    ? raw * (store.lengthUnitScale ?? 1)
+    ? raw * entityLengthScale(store, expressId)
     : store.spatialHierarchy?.storeyElevations.get(expressId) ?? null;
 }
 

@@ -10,9 +10,10 @@
  */
 
 import { diffModels, initDiff, type DiffCounts, type DiffScope, type EntityFingerprint } from '@ifc-lite/diff';
-import { extractProjectUnits, spatialContainerPath, type IfcDataStore } from '@ifc-lite/parser';
+import { spatialContainerPath, type IfcDataStore } from '@ifc-lite/parser';
 import { buildFileFingerprints, type DiffRef } from '../commands/diff-engine.js';
 import { resolveGeometryScope } from '../commands/diff-geometry.js';
+import { projectUnitsByEntity } from '../commands/diff-project-units.js';
 import { comparableEntities, type ComparableEntity } from '../commands/diff-scope.js';
 import {
   attachStepGeometryFallback,
@@ -247,8 +248,8 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
 
   const baseById = indexComparableEntities(base.store);
   const headById = indexComparableEntities(head.store);
-  const baseUnits = extractProjectUnits(base.store.source, base.store.entityIndex);
-  const headUnits = extractProjectUnits(head.store.source, head.store.entityIndex);
+  const baseUnits = projectUnitsByEntity(base.store);
+  const headUnits = projectUnitsByEntity(head.store);
 
   const added: ElementSummary[] = [];
   const deleted: ElementSummary[] = [];
@@ -269,8 +270,8 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
     if (!attrChanged && !containerChanged && !matChanged && !geomPresenceChanged) return null;
     const [baseEntity, headEntity] = [baseById.get(baseItem.ref), headById.get(headItem.ref)];
     if (!baseEntity || !headEntity) return null;
-    const baseSnap = extractElementSnapshot(base.store, base.parsed, baseEntity, baseUnits);
-    const headSnap = extractElementSnapshot(head.store, head.parsed, headEntity, headUnits);
+    const baseSnap = extractElementSnapshot(base.store, base.parsed, baseEntity, baseUnits(baseEntity.expressId));
+    const headSnap = extractElementSnapshot(head.store, head.parsed, headEntity, headUnits(headEntity.expressId));
     const extraComponents: string[] = [];
     const changeKinds: Array<'data' | 'geometry'> = [];
     if (attrChanged) extraComponents.push('attributes');
@@ -310,8 +311,8 @@ export async function runGitDiff(input: GitDiffInput): Promise<GitDiffResult> {
       const baseEntity = baseById.get(entry.base.ref);
       const headEntity = headById.get(entry.head.ref);
       if (!baseEntity || !headEntity) continue;
-      const baseSnap = extractElementSnapshot(base.store, base.parsed, baseEntity, baseUnits);
-      const headSnap = extractElementSnapshot(head.store, head.parsed, headEntity, headUnits);
+      const baseSnap = extractElementSnapshot(base.store, base.parsed, baseEntity, baseUnits(baseEntity.expressId));
+      const headSnap = extractElementSnapshot(head.store, head.parsed, headEntity, headUnits(headEntity.expressId));
       modified.push(diffElementSnapshots(baseSnap, headSnap, entry));
     } else if (entry.state === 'unchanged' && entry.base && entry.head) {
       const detail = compareExtraChanges(entry.base, entry.head, entry);

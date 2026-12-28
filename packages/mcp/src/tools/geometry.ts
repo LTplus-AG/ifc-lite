@@ -159,7 +159,7 @@ const geometryGet: Tool = {
 
 const geometryBbox: Tool = {
   name: 'geometry_bbox', title: 'Bounding box', annotations: READ_ONLY,
-  description: 'Axis-aligned bounding box for one or many entities, computed from IfcElementQuantity values when available.',
+  description: 'Axis-aligned bounding box for one or many entities, computed from IfcElementQuantity values when available. All sizes are in the file length unit that the response `unit` field names.',
   scope: 'read',
   inputSchema: {
     type: 'object',
@@ -178,29 +178,45 @@ const geometryBbox: Tool = {
     if (ids.length === 0) {
       throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'Provide an entity selector.' });
     }
-    const boxes: Array<{ expressId: number; bbox: { width?: number; height?: number; length?: number } | null }> = [];
+    const target = projectUnit(m.store, 'LENGTHUNIT', 'm');
+    const unconvertibleExpressIds: number[] = [];
+    const boxes: Array<{ expressId: number; bbox: { width?: number; height?: number; length?: number } | null; unconvertible?: true }> = [];
     for (const id of ids) {
       const node = new EntityNode(m.store, id);
       const qsets = node.quantities();
       let length: number | undefined;
       let width: number | undefined;
       let height: number | undefined;
+      let unconvertible = false;
+      const otherProject = otherProjectScale(m.store, 'LENGTHUNIT', 'm', id);
       for (const qset of qsets) {
         for (const q of qset.quantities) {
-          if (q.name === 'Length' || q.name === 'GrossLength') length = q.value;
-          else if (q.name === 'Width' || q.name === 'GrossWidth') width = q.value;
-          else if (q.name === 'Height' || q.name === 'GrossHeight') height = q.value;
+          const side = /^(?:Gross)?(Length|Width|Height)$/.exec(q.name)?.[1];
+          if (!side) continue;
+          const converted = quantityInTargetUnit(q, target, otherProject);
+          if (converted.kind === 'unconvertible') { unconvertible = true; continue; }
+          if (side === 'Length') length = converted.value;
+          else if (side === 'Width') width = converted.value;
+          else height = converted.value;
         }
       }
       const bbox = (length || width || height)
         ? { length: length ?? null, width: width ?? null, height: height ?? null }
         : null;
-      boxes.push({ expressId: id, bbox: bbox as { width?: number; height?: number; length?: number } | null });
+      if (unconvertible) unconvertibleExpressIds.push(id);
+      boxes.push({
+        expressId: id, bbox: bbox as { width?: number; height?: number; length?: number } | null,
+        ...(unconvertible ? { unconvertible: true as const } : {}),
+      });
     }
     const withData = boxes.filter((b) => b.bbox).length;
     return okResult(
-      `Read ${withData}/${boxes.length} bounding boxes from quantity sets.`,
-      { boxes, missing: boxes.length - withData },
+      `Read ${withData}/${boxes.length} bounding boxes from quantity sets, in ${target?.symbol ?? UNIT_NOT_KNOWN}`
+        + `${unconvertibleNote(unconvertibleExpressIds.length, 'a size')}.`,
+      {
+        boxes, missing: boxes.length - withData, unit: target?.symbol ?? null,
+        ...(unconvertibleExpressIds.length ? { unconvertible: unconvertibleExpressIds.length, unconvertibleExpressIds } : {}),
+      },
     );
   },
 };

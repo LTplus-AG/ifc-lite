@@ -13,7 +13,7 @@ import { loadIfcModel } from '../loader.js';
 import { geometryTools } from './geometry.js';
 
 async function measure(
-  toolName: 'geometry_area' | 'geometry_volume',
+  toolName: 'geometry_area' | 'geometry_volume' | 'geometry_bbox',
   units: string,
   quantity = "#11=IFCQUANTITYAREA('NetSideArea',$,$,12.,$);",
   options: { extraLines?: string; qsetMembers?: string; expressIds?: number[] } = {},
@@ -192,5 +192,44 @@ describe('geometry_area in a unit that cannot be read (#14926)', () => {
     });
     expect('unconvertible' in ((mixedVol.structuredContent as { results: Array<Record<string, unknown>> }).results[1])).toBe(false);
     expect(JSON.stringify(mixedVol.content)).toContain('1 more has a volume in a unit that cannot be converted');
+  });
+});
+
+describe('geometry_bbox in the unit of the file (#14634)', () => {
+  const bbox = (units: string, quantity: string, options?: Parameters<typeof measure>[3]) => measure('geometry_bbox', units, quantity, options);
+  const second = (units: string) => ({
+    extraLines: `#30=IFCPROJECT('0Proj000000000000000002',$,'Q',$,$,$,$,$,#31);
+#31=IFCUNITASSIGNMENT((${units}));
+#32=IFCBUILDING('0Build00000000000000032',$,'B',$,$,$,$,$,$,$,$,$);
+#33=IFCRELAGGREGATES('0Rel0000000000000000033',$,$,$,#30,(#32));
+#34=IFCRELCONTAINEDINSPATIALSTRUCTURE('0Rel0000000000000000034',$,$,$,(#20),#32);
+#35=IFCQUANTITYLENGTH('Length',$,$,3000.,$);
+#36=IFCELEMENTQUANTITY('0Qset000000000000000036',$,'Qto_WallBaseQuantities',$,$,(#35));
+#37=IFCRELDEFINESBYPROPERTIES('0Rel0000000000000000037',$,$,$,(#20),#36);`,
+    expressIds: [10, 20],
+  });
+
+  it('names the unit and leaves the numbers of a file with one project alone', async () => {
+    const one = await bbox('#6', "#11=IFCQUANTITYLENGTH('Length',$,$,4000.,$);");
+    expect(one.structuredContent).toEqual({
+      boxes: [{ expressId: 10, bbox: { length: 4000, width: null, height: null } }], missing: 0, unit: 'mm',
+    });
+    const explicit = await bbox('#6', "#11=IFCQUANTITYLENGTH('Length',$,#3,4.,$);");
+    expect(explicit.structuredContent).toMatchObject({ boxes: [{ bbox: { length: 4000 } }], unit: 'mm' });
+  });
+
+  it('converts the sizes of a project in another unit, and says when it cannot', async () => {
+    const wall = "#11=IFCQUANTITYLENGTH('Length',$,$,4.,$);";
+    const mixed = await bbox('#3', wall, second('#6'));
+    expect(mixed.structuredContent).toMatchObject({ missing: 0, unit: 'm' });
+    const { boxes } = mixed.structuredContent as { boxes: Array<{ bbox: { length: number } }> };
+    expect(boxes[0].bbox.length).toBe(4);
+    expect(boxes[1].bbox.length).toBeCloseTo(3, 9);
+    const unread = await bbox('#3', wall, second('#999'));
+    expect(unread.structuredContent).toMatchObject({
+      boxes: [{ expressId: 10, bbox: { length: 4 } }, { expressId: 20, bbox: null, unconvertible: true }],
+      missing: 1, unconvertible: 1, unconvertibleExpressIds: [20], unit: 'm',
+    });
+    expect(JSON.stringify(unread.content)).toContain('1 more has a size in a unit that cannot be converted');
   });
 });

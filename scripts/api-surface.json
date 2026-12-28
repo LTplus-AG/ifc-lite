@@ -5316,6 +5316,7 @@
     "applyStylesInStore: function",
     "applyWallJoinToStore: function",
     "arrayCopyTransforms: function",
+    "assertElementUnit: function",
     "assignClassificationInStore: function",
     "assignCostItemsToScheduleInStore: function",
     "assignMaterialInStore: function",

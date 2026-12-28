@@ -10,6 +10,7 @@ import { planPlacementTransform, type TransformPlan, type TransformRefusal } fro
 import { rotateBy, unrotateBy } from './element-transform-frames.js';
 import { translateProduct, resolvePlacementChain, translatedCoordinates } from './edit/placement-core.js';
 import { rotateProductYaw, resolveRotationState, verticalRefDirectionRefusal } from './edit/placement-rotate.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
 import { toNativeLength } from './anchor.js';
 import { effectiveStoreyId } from './edit/effective-storey.js';
@@ -56,6 +57,7 @@ export function transformElementsInStore(input: ElementTransformInput): ElementT
 }
 
 function transformElementsInDraft(input: ElementTransformInput): ElementTransformResult {
+  assertElementUnit(input.dataStore, input.view, input.selected);
   const opFor = (storeyId: number) => input.operationForStorey?.(storeyId) ?? input.op;
   const storeyOf = input.storeyOf ?? ((id: number) => effectiveStoreyId(input.dataStore, input.view, id) ?? null);
   const plan = planPlacementTransform({ ...input, storeyOf }, (storeyId) => opFor(storeyId).kind);

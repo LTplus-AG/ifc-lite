@@ -13,6 +13,7 @@ import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { firstProjAxis } from '@ifc-lite/data';
 import { asDirectionRatios, asExpressIdRef, readPlacementAttributes, resolvePlacementChain } from './placement-core.js';
 import { ensureOwnedPlacement } from './placement-ownership.js';
+import { elementUnitRefusal } from './element-unit-guard.js';
 
 /**
  * Snapshot of the placement's IfcAxis2Placement3D rotation.
@@ -108,8 +109,8 @@ export function rotateProductYaw(
   if (!chain || !state) {
     return {
       ok: false,
-      reason:
-        'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D chain',
+      reason: elementUnitRefusal(dataStore, view, expressId)
+        ?? 'Entity placement is not a simple IfcLocalPlacement → IfcAxis2Placement3D chain',
     };
   }
   let newYaw: number;

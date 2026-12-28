@@ -17,6 +17,7 @@ import { iterateEffectiveEntities, recordSchemaOf, type EffectiveEntityOverlay }
 import type { IfcAttributeValue, MutablePropertyView } from '@ifc-lite/mutations';
 import type { SpatialAnchor, SpatialAnchorSchema } from './anchor.js';
 import { copyPositionalValue } from './style-entity-reader.js';
+import { assertElementUnit } from './edit/element-unit-guard.js';
 import { projectMeasureScales, readableMeasureScale, writableLengthUnitScale } from './project-measure-scales.js';
 
 export function resolveSpatialAnchor(
@@ -24,6 +25,8 @@ export function resolveSpatialAnchor(
   storeyExpressId: number,
   view?: MutablePropertyView | null,
 ): SpatialAnchor {
+  // Everything is authored in the first project's unit, so nothing may go into a project that has another one.
+  assertElementUnit(store, view, storeyExpressId);
   // Builder params are metres; the file may not be (e.g. millimetre Revit
   // exports). Resolve the length-unit scale here so builders can emit
   // coordinates in the file's native unit — mirrors the read-side

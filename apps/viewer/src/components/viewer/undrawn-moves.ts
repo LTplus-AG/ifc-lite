@@ -13,6 +13,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { materializeCompactMesh } from '@ifc-lite/geometry/compact';
 import { hostsOtherEntities } from '@ifc-lite/renderer/core';
+import { notice } from '@/lib/remesh/remesh-notices';
 import { getGpuParametricEntityIds } from '@/store/gpuParametricQueue';
 import type { FederatedModel } from '@/store/types';
 
@@ -46,6 +47,22 @@ function shapesOf({ geometryResult, idOffset }: FederatedModel, ids: ReadonlySet
   return shapes;
 }
 
+const mergedByMeshList = new WeakMap<readonly MeshData[], { length: number; idOffset: number; ids: ReadonlySet<number> }>();
+
+/** Cache shared membership independently of the current selection and its dedicated arrays. */
+function mergedIds(meshes: readonly MeshData[], idOffset: number): ReadonlySet<number> {
+  const cached = mergedByMeshList.get(meshes);
+  if (cached?.length === meshes.length && cached.idOffset === idOffset) return cached.ids;
+  const ids = new Set<number>();
+  for (const mesh of meshes) {
+    if (!hostsOtherEntities(mesh)) continue;
+    ids.add(mesh.expressId);
+    for (const id of mesh.entityIds ?? []) ids.add(id);
+  }
+  mergedByMeshList.set(meshes, { length: meshes.length, idOffset, ids });
+  return ids;
+}
+
 /**
  * The shapes of `ids` in the store that the scene does not write. `owns`: whether a model has an element, made in the
  * session or not. A drag asks this on every step, so the meshes of a model are only walked if it can have such a shape.
@@ -72,11 +89,27 @@ export function undrawnShapes(
 /** Run `write` once for each vertex array of the {@link undrawnShapes}. Returns how many arrays were written. */
 export function writeUndrawn(
   models: Models, ids: Iterable<number>, owns: (modelId: string, id: number) => boolean, scene: SceneHolds,
-  beforeWrite: (mesh: MeshData) => void, write: (mesh: MeshData) => void,
+  beforeWrite: (mesh: MeshData) => void, write: (mesh: MeshData) => void, warnIfMerged = false,
 ): number {
+  const requested = [...ids];
+  if (warnIfMerged && requested.length) {
+    const modelIds = [...models.keys()];
+    const unowned = new Set(requested.filter((id) => !modelIds.some((other) => owns(other, id))));
+    for (const [modelId, model] of models) {
+      const list = model.geometryResult?.meshes;
+      if (!list) continue;
+      const candidates = requested.filter((id) => unowned.has(id) || owns(modelId, id));
+      if (!candidates.length) continue;
+      const merged = mergedIds(list, model.idOffset);
+      if (candidates.some((id) => merged.has(id))) {
+        notice(modelId, 'remesh.refused.colourMerged');
+      }
+    }
+  }
+
   const written = new Set(scene.arrays);
   let count = 0;
-  for (const mesh of undrawnShapes(models, ids, owns, scene)) {
+  for (const mesh of undrawnShapes(models, requested, owns, scene)) {
     materializeCompactMesh(mesh); // its records describe the place before
     if (mesh.positions.length === 0 || written.has(mesh.positions)) continue;
     beforeWrite(mesh);

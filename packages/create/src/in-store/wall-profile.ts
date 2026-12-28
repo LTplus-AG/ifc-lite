@@ -371,3 +371,17 @@ export function clip({ x, parts }: Stretch, from: number, to: number, tiny: numb
   const t = [lo, hi].map((v) => (v - x[0]) / (x[1] - x[0]));
   return { x: [lo, hi], parts: parts.map((part) => ({ at: [cross(part, t[0]), cross(part, t[1])], air: [mix(...part.air, t[0]), mix(...part.air, t[1])] })) };
 }
+
+/** Between leaves at this point, including their cavity but never extending a mitre to full depth. */
+export function inLayeredProfile(rings: readonly PlanRing[], [x, y]: readonly [number, number], metre: number): boolean {
+  if (rings.length < 2 || rings.reduce((sum, ring) => sum + ring.length, 0) > MAX_POINTS) return false;
+  const tiny = NOISE * metre;
+  return profileOf(rings, metre)?.stretches.some(({ x: [from, to], parts }) => {
+    if (x < from - tiny || x > to + tiny) return false;
+    const t = Math.max(0, Math.min(1, (x - from) / (to - from)));
+    return parts.some((part) => {
+      const [lo, hi] = cross(part, t);
+      return y >= lo - tiny && y <= hi + tiny;
+    });
+  }) ?? false;
+}

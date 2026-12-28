@@ -48,6 +48,7 @@
  * whenever meshes are rebuilt, before the sweep.
  */
 
+import { carryDrift } from './placement-carry';
 import type { CollabSession } from '@ifc-lite/collab';
 import type { LocalPlacement } from '@ifc-lite/collab';
 
@@ -159,7 +160,11 @@ export function collectPlacementDrift(
     if (!baseline) continue;
 
     const key = keyFor(entityId);
-    if (placementChange(baseline, placement, appliedLoc?.get(key), appliedYaw?.get(key))) out.push({ path, entityId, placement });
+    const displayed = appliedLoc?.get(key);
+    if (placementChange(baseline, placement, displayed, appliedYaw?.get(key))
+      || carryDrift(doc, path, rendererDeltaForPlacement(baseline, placement), yawOf(placement) - yawOf(baseline), displayed)) {
+      out.push({ path, entityId, placement });
+    }
   }
   return out;
 }

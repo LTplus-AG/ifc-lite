@@ -47,7 +47,7 @@ import { convertStepLineFlattening } from './schema-style-flatten.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { getNonRelRefListTypes } from './nonrel-ref-list-types.js';
 import { narrowNonRelPositionalRefLists } from './nonrel-positional-ref-narrowing.js';
-import { styleEntityWithheldWarning } from './step-export-types.js';
+import { styleEntityWithheldWarning, type relationshipWithheldWarning } from './step-export-types.js';
 import { retypeArgTokens } from './retype.js';
 import { HAS_PROPERTY_SETS_SLOT, isTypeClass, narrowTypeOwnedPsetLine } from './type-owned-psets.js';
 import { narrowSplitRelation, splitRelationLines } from './step-relation-splits.js';
@@ -84,7 +84,7 @@ export interface OverlayEntitiesContext {
   /** The `relationshipWithheldWarning` message builder (`step-exporter.ts`):
    *  a pure string formatter with no pass dependency, injected here as it is
    *  into `step-source-iteration.ts`. */
-  readonly relationshipWithheldWarning: (expressId: number, type: string) => string;
+  readonly relationshipWithheldWarning: typeof relationshipWithheldWarning;
   /** `StepExporter.propertySetContext`'s allocator, for the relations a split adds (#14583). */
   readonly allocateExpressId: () => number;
 }

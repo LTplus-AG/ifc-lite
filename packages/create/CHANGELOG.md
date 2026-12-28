@@ -1,5 +1,50 @@
 # @ifc-lite/create
 
+## 11.0.0
+
+### Major Changes
+
+- [#15271](https://github.com/LTplus-AG/ifc-lite/pull/15271) [`dd66f84`](https://github.com/LTplus-AG/ifc-lite/commit/dd66f84bebc9037dff32d84324769b73df7e59d1) Thanks [@louistrue](https://github.com/louistrue)! - A door, window or opening placed in an L-shaped, T-shaped, stepped or curved wall now goes into the wall at that spot. Before, the middle and the thickness of the box around the whole wall were used: the door stood beside the wall, and its opening was cut as deep as the box. The preview in the Model workspace follows the same rule. Plain, mitred and layered walls keep their results along their whole length, also with cavities of up to 0.5 m. Solids further apart than that count as two walls, and an opening through both is refused. A layer that starts or ends more than 0.5 m before the wall does, other than at a mitre, counts as a step.
+  
+  Breaking are these refusals of `addOpeningToStore`, `addHostedDoorToStore`, `addHostedWindowToStore` and `addHostedElementInStore`, which now throw:
+  
+  - The opening lies on a corner, a leg or a step of more than 1 cm in the wall, where the wall has no single thickness.
+  - The entire opening lies in a gap between two solids of the wall.
+  - Another part of the same wall lies in line with the opening, as in a C-shaped wall, so the cut would have to stop between the two.
+  
+  `editHostedElementInStore` refuses to move or widen an opening to such a place, if the opening cut its wall cleanly before. As an opening keeps its depth, it also refuses a place where the opening would no longer cut through, such as a thicker part or further along a curved wall. A move that would leave the centre of a door or window outside the wall is refused even when its opening is deep enough.
+  
+  What to change: if your code places, moves or widens openings by itself, catch these errors, and choose another `Offset`, on a straight stretch of the wall and clear of its other parts. They are plain `Error`s; the messages begin with "The wall has a corner, leg or step here", "Another part of this wall lies in line with the opening" and "The opening does not cut through the wall there". A gap gives "There is a gap in the wall here" and a misplaced filling gives "The door or window would stand outside the wall". For a change of wall thickness, place a new opening there instead of moving the old one. Increasing `CutDepth` cannot move a door or window across the wall.
+  
+  In `@ifc-lite/sdk`, `bim.store.addOpening`, `addHostedDoor`, `addHostedWindow` and `editHostedElement` can now throw for placements that used to succeed. Catch these errors and choose a new position as described above.
+  
+  The CLI passes these errors through to scripts using `ifc-lite eval` or `ifc-lite run`. With `eval --type`, each affected entity gets an `error` field.
+  
+  The MCP tools `place_opening`, `place_door`, `place_window` and `edit_hosted_element` return `INVALID_INPUT` with the same message.
+  
+  The refusals need the wall's outline in plan. `resolveHostAnchor` reads it from bodies that are extruded vertically and have no holes in their profile, and returns it as the new optional `hostOutlines`. For other walls, such as meshes, the box around the wall is used as before.
+
+### Patch Changes
+
+- [#15506](https://github.com/LTplus-AG/ifc-lite/pull/15506) [`f9c0411`](https://github.com/LTplus-AG/ifc-lite/commit/f9c0411c483b925a704ad5a79c9bd657af8b7770) Thanks [@louistrue](https://github.com/louistrue)! - Creating or copying IFC records now preserves names, descriptions, tags and other text that looks like STEP syntax. A name that looks like an entity reference stays text even when a copy gets its own geometry.
+  
+  Scripts using builders or structural text edits now save reference-like strings, `.A.`, `*` and `$` as literal text. Use `null` to clear optional structural fields. Named edits and raw positional tokens are unchanged.
+
+- [#15507](https://github.com/LTplus-AG/ifc-lite/pull/15507) [`30a448c`](https://github.com/LTplus-AG/ifc-lite/commit/30a448cde28307b219a36c465cbc6be6efb4ff17) Thanks [@louistrue](https://github.com/louistrue)! - `resolveEffectiveEntityRecord` and `effectiveMetadataRecord` now apply `EntityTypeMutation.predefinedType` (matching `StepExporter`: known enum symbol, `.USERDEFINED.` + `ObjectType`/`ElementType` fallback, or clearing an out-of-domain carried enum). The new piece of a split element now carries the `PredefinedType` of the original (including elements drawn or reassigned in the current session, `.ROOF.`, `.USERDEFINED.`, and unset `$` across IFC2X3 and IFC4). A new room also takes over `CompositionType` and `ElevationWithFlooring` and keeps `Pset_SpaceCommon.IsExternal` in sync with `.EXTERNAL.`. A generated room that was marked as manual by editing its `ObjectType` by attribute name is no longer redrawn when a wall moves, and one marked as generated is.
+
+- [#15332](https://github.com/LTplus-AG/ifc-lite/pull/15332) [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3) Thanks [@louistrue](https://github.com/louistrue)! - The new piece of a split element carries the current name, including one changed in the session, and now also the description, object type and tag (the long name for a space). Previously it got the name from the file and none of the others.
+  
+  Newly created walls, slabs, beams, columns, members, plates, roofs, doors, windows, openings and spaces, split pieces included, now keep a name, description, object type, tag or long name that looks like a STEP reference (number sign and 12), an enumeration (`.A.`), a derived marker (`*`), or null (`$`), including in export warnings and tabular/IFCX exports. Previously such a text was saved as a reference, an enumeration, a derived value or nothing.
+  
+  `@ifc-lite/parser` now exports `SKIP_DISPLAY_ATTRS` so overlay attribute synthesis omits the same non-display slots as loaded entities.
+- Updated dependencies [[`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`a632a9c`](https://github.com/LTplus-AG/ifc-lite/commit/a632a9c6381f6b17608bdabc8d62097536358d36), [`f2c7bca`](https://github.com/LTplus-AG/ifc-lite/commit/f2c7bca37fdb616b21038160dd0531fa6b5b911e), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`a1d57a4`](https://github.com/LTplus-AG/ifc-lite/commit/a1d57a4de365dd6ba6b149fe221ab6814a0a0432), [`2723100`](https://github.com/LTplus-AG/ifc-lite/commit/2723100e8a44e2f0b9547a7fdfdf6bc35c8426f0), [`f4fb541`](https://github.com/LTplus-AG/ifc-lite/commit/f4fb5410c0abed2800bfd1603fa5c212d8695b2b), [`3b3372d`](https://github.com/LTplus-AG/ifc-lite/commit/3b3372d43c40c10a1571c87004eaa4bbb2d668c6), [`4856d03`](https://github.com/LTplus-AG/ifc-lite/commit/4856d032f08ab65bdb652ce28a0a798ded3971d3), [`7b29af1`](https://github.com/LTplus-AG/ifc-lite/commit/7b29af189c96a32549196350d6ce2cb4f33cdef5), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`cca758b`](https://github.com/LTplus-AG/ifc-lite/commit/cca758bde94a9b0e8af5ad3c88f78cd57b6096de), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`4776104`](https://github.com/LTplus-AG/ifc-lite/commit/477610423fcf123f7cfe17aa798b462238179e30), [`30a448c`](https://github.com/LTplus-AG/ifc-lite/commit/30a448cde28307b219a36c465cbc6be6efb4ff17), [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3), [`7cd39bb`](https://github.com/LTplus-AG/ifc-lite/commit/7cd39bb6d4492a7435d73112abf9f2bd1690dff3), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`bf91db1`](https://github.com/LTplus-AG/ifc-lite/commit/bf91db19cf557560160ad882a48e6d87cf3128d3), [`944f264`](https://github.com/LTplus-AG/ifc-lite/commit/944f2648d8e81004197daebf0c0793d83f420ecc)]:
+  - @ifc-lite/mutations@6.2.0
+  - @ifc-lite/parser@11.9.0
+  - @ifc-lite/export@11.2.0
+  - @ifc-lite/ifcx@6.2.2
+  - @ifc-lite/data@7.5.2
+  - @ifc-lite/encoding@2.6.1
+
 ## 10.0.1
 
 ### Patch Changes

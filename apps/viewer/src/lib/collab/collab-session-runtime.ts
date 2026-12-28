@@ -35,8 +35,10 @@ export {
   mirrorProperty,
   mirrorPropertyDelete,
 } from './mutation-bridge';
+export { applyRemoteQuantity, remoteQuantityHandlers } from './remote-apply-sets';
 export { mirrorPropertySet } from './property-set-send';
 export { createRemoteOverlayEntity, deleteRemoteOverlayEntity } from './remote-entity-create';
+export { createRemoteSetDeleter } from './remote-set-delete';
 export { seedGeometryToRoom } from './geometry-sync';
 export { runOwnerSeed } from './owner-seed';
 export { buildOwnerSeedDeps } from './owner-seed-deps';

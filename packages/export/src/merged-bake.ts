@@ -4,7 +4,7 @@
 
 import { IfcParser } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { ChangedValue } from './changed-integer-values.js';
+import { changedValueDetails, type ChangedValue } from './changed-integer-values.js';
 import type { MergeModelInput } from './merged-exporter.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { hasGeorefEdits, isGeorefRefusal } from './step-coordinate-options.js';
@@ -62,6 +62,9 @@ export function needsBake(model: MergeModelInput): boolean {
   return viewHasMutations(model.mutationView) || hasGeorefEdits(model.georefMutations);
 }
 
+/** A changed value of one model, with the entry for its line: the merge lists both only if its file holds the value. */
+export interface BakedChange extends ChangedValue { readonly detail?: ExportWarningDetail }
+
 /**
  * Bake each model's pending edits into its source bytes before merging.
  *
@@ -82,11 +85,11 @@ export function needsBake(model: MergeModelInput): boolean {
  * the bake wrote rounded is in `changedValues`, by model: the merge names only
  * those its finished file holds (#14819).
  */
-export async function bakeMutatedModels(models: readonly MergeModelInput[], targetSchema: IfcSchemaVersion): Promise<{ models: MergeModelInput[]; warnings: string[]; warningDetails: ExportWarningDetail[]; changedValues: Map<string, ChangedValue[]> }> {
+export async function bakeMutatedModels(models: readonly MergeModelInput[], targetSchema: IfcSchemaVersion): Promise<{ models: MergeModelInput[]; warnings: string[]; warningDetails: ExportWarningDetail[]; changedValues: Map<string, BakedChange[]> }> {
   const baked: MergeModelInput[] = [];
   const warnings: string[] = [];
   const warningDetails: ExportWarningDetail[] = [];
-  const changedValues = new Map<string, ChangedValue[]>();
+  const changedValues = new Map<string, BakedChange[]>();
   let parser: IfcParser | null = null;
   for (const model of models) {
     const label = mergeWarningLabel(model, models);
@@ -132,10 +135,12 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
     // records with it (#15019, #14870). A converting bake (IFC2X3 with georeference edits) names its conversion too.
     const reported = result.stats.warnings;
     const changed = result.stats.changedValues ?? [];
-    changedValues.set(model.id, changed.map((change) => ({ ...change, message: `${label}: ${change.message}` })));
+    changedValues.set(model.id, changed.map((change) => ({
+      ...change, message: `${label}: ${change.message}`, detail: modelWarningDetails(label, changedValueDetails([change]))[0],
+    })));
     const changedMessages = new Set(changed.map(({ message }) => message));
     for (const warning of reported) if (!changedMessages.has(warning)) warnings.push(`${label}: ${warning}`);
-    warningDetails.push(...modelWarningDetails(label, result.stats.warningDetails));
+    for (const detail of modelWarningDetails(label, result.stats.warningDetails?.filter(({ message }) => !changedMessages.has(message)))) warningDetails.push(detail);
     parser = parser ?? new IfcParser();
     // slice() yields an exact-length ArrayBuffer-backed copy for the parser.
     const reparsed = await parser.parseColumnar(result.content.slice().buffer, {

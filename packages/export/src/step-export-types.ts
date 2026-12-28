@@ -25,7 +25,7 @@ import type { IfcAttributeValue, IfcSourceHeader } from '@ifc-lite/parser';
 import type { PropertySet, QuantitySet, StepTargetIdentifier } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js'; import type { ChangedValue } from './changed-integer-values.js'; import type { RecordWarning } from './record-warnings.js'; import type { ExportWarningDetail } from './export-warning-details.js'; import type { RoundedSlots } from './rounded-records.js';
+import type { ModificationLedger, SourceLineDelivery } from './delta-modification-ledger.js'; import type { ChangedValue } from './changed-integer-values.js'; import type { RecordWarning } from './record-warnings.js'; import { warningDetail, type ExportWarningDetail } from './export-warning-details.js'; import type { RoundedSlots } from './rounded-records.js';
 import type { EffectiveEntityIndex } from './effective-index.js'; import type { SourceEnumeration } from './step-property-set-enumerations.js';
 // A function, referenced only in type position: `ExportPass.isReadableSourceRef`
 // is `ReturnType<typeof createSourceRefReader>` rather than a restatement of the
@@ -197,8 +197,8 @@ export interface StepExportResult {
  * target's own omission is already the caller's own doing in every reason but
  * the unreadable-ref one, whereas the lost association is the surprise.
  */
-export const relationshipWithheldWarning = (expressId: number, type: string): string =>
-  `Relationship #${expressId} (${type}) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted). Anything else that relationship associated is no longer associated in the output.`;
+export const relationshipWithheldWarning = (expressId: number, type: string): ExportWarningDetail =>
+  warningDetail('relationshipWithheld', { id: expressId, type });
 
 /**
  * Same withholding, for a rescued `IFCSTYLEDITEM` / `IFCSTYLEDREPRESENTATION`
@@ -209,8 +209,8 @@ export const relationshipWithheldWarning = (expressId: number, type: string): st
  * dangling-ref shape it withholds against is identical (a single-valued
  * attribute, e.g. `IfcStyledItem.Item`, naming an entity this export omits).
  */
-export const styleEntityWithheldWarning = (expressId: number, type: string): string =>
-  `Entity #${expressId} (${type}) was withheld from the export: it names at least one entity that has no line in this export, in a slot with no spelling for an omitted reference (a single-valued attribute, or a set whose every member is omitted).`;
+export const styleEntityWithheldWarning = (expressId: number, type: string): ExportWarningDetail =>
+  warningDetail('styleWithheld', { id: expressId, type });
 
 /**
  * The edits queued for a source record were dropped because its own argument

@@ -26,7 +26,7 @@ import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
-import { applyMapConversionOrigin, getGeorefFieldOrigin, type MapConversionField } from './georef-explicit-notes.js';
+import { applyMapConversionOrigin, getGeorefFieldOrigin, previousGeorefValue, type MapConversionField } from './georef-explicit-notes.js';
 import { getModelForRef, isLegacyMutationRef } from '@/sdk/adapters/model-compat';
 import { transientMutationDenialReason } from '../mutation-permission.js';
 import { toast } from '@/components/ui/toast';
@@ -36,6 +36,7 @@ import { mirrorTreeMoves, storeySourcesBeforeReplay } from '@/lib/collab/room-tr
 import { treeBefore } from '@/lib/collab/tree-relations.js';
 import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
 import { mirrorSlotStep } from './mutation-room-slots.js';
+import { mirrorMetadataReplayStep } from '@/sdk/adapters/store-adapter-metadata.js';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -72,10 +73,12 @@ function replayGeorefStep(set: Set, modelId: string, mutation: Mutation, directi
   set((s) => ({ ...moveTop(s, direction, modelId, [mutation]), ...georefPatch(s, modelId, mutation, direction) }));
 }
 
+const POSITION_FIELDS: readonly MapConversionField[] = ['eastings', 'northings', 'orthogonalHeight'];
+
 export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation, direction: Direction): Partial<ViewerState> {
   const [, entityKey, field] = mutation.attributeName!.split('.');
   const entity = entityKey as 'projectedCRS' | 'mapConversion';
-  const value = direction === 'undo' ? mutation.oldValue : mutation.newValue;
+  const value = direction === 'undo' ? previousGeorefValue(mutation) : mutation.newValue;
   const georefMutations = new Map(s.georefMutations);
   const modelMuts = { ...georefMutations.get(modelId) };
   const entityMuts = { ...modelMuts[entity] } as Record<string, unknown>;
@@ -87,8 +90,10 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
     if (value === undefined || value === null) {
       applyMapConversionOrigin(modelMuts, mapField, 'none');
     } else if (note) {
+      // Only position fields downgrade `'none' -> 'implicit'` on undo (#15192: unstated 0 / geographic residue).
+      // Non-position fields such as an authored `scale` return to `note.prev` (`'none'`) so they are not treated as viewer-filled.
       const target = direction === 'undo'
-        ? (note.prev === 'none' && note.next === 'explicit' ? 'implicit' : note.prev)
+        ? (note.prev === 'none' && note.next === 'explicit' && POSITION_FIELDS.includes(mapField) ? 'implicit' : note.prev)
         : note.next;
       applyMapConversionOrigin(modelMuts, mapField, target);
     }
@@ -100,6 +105,8 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
   return { georefMutations };
 }
 
+import { prepareUnlinkReplay } from './mutation-room-slots.js';
+
 /** One undo or redo: the top mutation, or the whole batch it belongs to. */
 export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction): void {
   if (transientMutationDenialReason()) return;
@@ -110,10 +117,13 @@ export function replayHistory(get: Get, set: Set, api: StoreApi<ViewerState>, mo
     const stack = state[stackKeys(direction).source].get(modelId) ?? [];
     const before = store && view ? treeBefore(store, view, recordsOfTop(api, stack, state.mutationBatchTags)) : null;
     const sourceStoreys = session && store && before ? storeySourcesBeforeReplay(session.doc, store, before) : undefined;
-    const mirrorMoves = store && view && before
-      ? () => { mirrorTreeMoves(get(), modelId, store, view, before, { replay: direction, sourceStoreys }); }
+    const publish = session && store && view && state.mutationBatchTags.has(stack.at(-1)?.id ?? '')
+      ? prepareUnlinkReplay(state, modelId, store, view, topStep(api, stack, state.mutationBatchTags))
       : undefined;
-    replayHistoryBatch(get, set, api, modelId, direction, false, mirrorMoves);
+    const mirrorMoves = store && view && before
+      ? () => mirrorTreeMoves(get(), modelId, store, view, before, { replay: direction, sourceStoreys })
+      : undefined;
+    replayHistoryBatch(get, set, api, modelId, direction, false, mirrorMoves, publish && (() => publish(get())));
   };
   if (session) session.transact(replay);
   else replay();
@@ -155,9 +165,11 @@ function replayStep(replay: Replay, mutation: Mutation, direction: Direction): b
     applyUndoToView(get, set, modelId, view, target, stash);
     // What the batch added is on its way out; only the records it edited go back to a value of their own.
     if (created && !created.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
+    if (!created?.has(target.entityId)) mirrorMetadataReplayStep(get(), modelId, view, target);
   } else {
     applyRedoToView(get, set, modelId, view, target);
     if (created) mirrorSlotStep(get(), modelId, view, target, created);
+    mirrorMetadataReplayStep(get(), modelId, view, target);
   }
   return true;
 }
@@ -222,7 +234,7 @@ function reportFailure(direction: Direction, error: unknown, whole: boolean): vo
  * redo that failed had moved: the caller reports, so it says nothing itself. False when it stopped before its end. */
 function replayHistoryBatch(
   get: Get, set: Set, api: StoreApi<ViewerState>, modelId: string, direction: Direction,
-  restoring = false, afterSteps?: () => void,
+  restoring = false, afterSteps?: () => () => void, afterComplete?: () => void,
 ): boolean {
   pruneInverseMutationTargets(api);
   const { source } = stackKeys(direction);
@@ -293,11 +305,18 @@ function replayHistoryBatch(
     }
     moved.push(mutation);
   }
-  if (!failed && afterSteps) {
+  if (!failed && (afterSteps || afterComplete)) {
     // Last, before the stack commits: a parent that comes back is in the room by now, and a failure here rolls back the
     // whole step (view, records and stack) together.
-    try { afterSteps(); }
-    catch (error) { rollback(moved.splice(0).reverse(), error); }
+    let undoMoves: (() => void) | undefined;
+    try {
+      undoMoves = afterSteps?.();
+      if (complete && !restoring) afterComplete?.();
+    } catch (error) {
+      try { undoMoves?.(); }
+      catch (restoreError) { console.error('could not take back tree moves', restoreError); }
+      rollback(moved.splice(0).reverse(), error);
+    }
   }
   if (failed && !rolledBackWhole && afterSteps && !restoring) {
     // A step that failed and could only be taken back in part still left changes in the view; mirror what stayed.

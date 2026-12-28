@@ -62,6 +62,7 @@ export const startupRefusalsEn = {
   'featureRefusal.bcf.actionDenied': 'The server does not allow {action} on this topic.',
   'featureRefusal.bcf.confirmedAbsent': 'The server has no trace of this write.',
   'featureRefusal.bcf.discarded': 'Update discarded after a conflicting remote edit.',
+  'featureRefusal.bcf.matchesRejected': 'Every possible match was ruled out, so this write was closed. Nothing was sent again.',
   'featureRefusal.bcf.interrupted': 'The page closed or reloaded while this write was being sent.',
   'featureRefusal.bcf.receiptId': 'BCF server receipt has no valid identifier.',
   'featureRefusal.bcf.receiptCredential': 'BCF server receipt contains a credential.',

@@ -95,7 +95,7 @@ export function collectTriangles(meshes: MeshData[]): {
 /**
  * Create plane uniform data
  */
-export function createPlaneData(config: SectionPlaneConfig): Float32Array {
+export function createPlaneData(config: SectionPlaneConfig, triangleCount = 0): Float32Array {
   // Always use the unflipped normal — the plane equation describes the same
   // 3D plane regardless of which side is "kept", and the GPU cutter only
   // needs the intersection geometry. `flipped` is honoured separately by
@@ -118,7 +118,7 @@ export function createPlaneData(config: SectionPlaneConfig): Float32Array {
   view.setUint32(16, axisToIndex[axes.u], true); // axisU
   view.setUint32(20, axisToIndex[axes.v], true); // axisV
   data[6] = config.flipped ? -1.0 : 1.0; // flipU
-  data[7] = 0; // padding
+  view.setUint32(28, triangleCount >>> 0, true); // triangleCount
 
   return data;
 }

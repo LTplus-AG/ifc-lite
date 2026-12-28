@@ -837,7 +837,7 @@ fn lenient_batch_on_an_open_host_reads_both_volumes_about_one_point_4693() {
 /// must examine a real promotion proposal; ordinary operands must not spend
 /// that opening-only allowance. Both inputs are closed boxes, independently
 /// of the hole-wall fixture whose policy outputs became equal after #7607.
-fn opening_policy_witness_7024() -> (Mesh, Mesh) {
+pub(crate) fn opening_policy_witness_7024() -> (Mesh, Mesh) {
     use super::super::arrangement::box_mesh;
     (
         tris_to_mesh(&box_mesh([0., 0., 0.], [8., 8., 0.25])),
@@ -925,12 +925,10 @@ fn issue_6940_serialized_replay_keeps_operand_admission_and_exact_payload() {
 fn incidence_work_exhaustion_rejects_single_and_batch_atomically_7024() {
     use crate::csg::{ClippingProcessor, GroupCut, GroupReject};
     use crate::kernel::budget::{self, incidence_work};
-    use super::super::arrangement::box_mesh;
     // #7607 already refuses every movement in the old hole-wall fixture.
     // This near-cap cutter actually reaches proposal admission under both
     // guard implementations, so zero allowance exercises atomic rejection.
-    let host = tris_to_mesh(&box_mesh([0., 0., 0.], [8., 8., 0.25]));
-    let cutter = tris_to_mesh(&box_mesh([1., 1., -0.1], [2., 2., 0.25 + SNAP_GRID]));
+    let (host, cutter) = opening_policy_witness_7024();
     let original = (host.positions.clone(), host.indices.clone(), cutter.positions.clone(), cutter.indices.clone());
     incidence_work::with_limit(0, || {
         let clipper = ClippingProcessor::new();

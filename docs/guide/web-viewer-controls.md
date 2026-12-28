@@ -4,6 +4,13 @@ These controls apply to the first-party web viewer, with one model or a federati
 For [large local IFC files](parsing.md#opening-large-ifc-files-in-the-web-viewer),
 the read-only streaming banner explains which tools are unavailable, including measurement snapping.
 
+In a streamed IFC file, a missing `ObjectPlacement` leaves the object's
+position unknown until the viewer loads its geometry. A placement explicitly
+set to the origin stays there. Empty tiles cannot frame the camera. If eight
+consecutive searches for tiles with unknown positions bring nothing into view,
+move the camera to resume the search. The viewer rebuilds saved indexes from
+before this change on the next open.
+
 | Gesture | Action |
 | --- | --- |
 | Left drag | Orbit, except when the active tool claims the drag |
@@ -271,6 +278,17 @@ For access errors, verify that the project allows the model and that the key is 
 See [privacy](./privacy.md) for what gets shared and stored.
 
 ## Storeys
+
+With multiple models loaded, **Building Storeys** groups floors by relative
+elevation rounded to the nearest half metre. The height beside a row can
+include a geographic offset. Two floors can therefore show the same height
+and name yet occupy separate rows.
+
+To isolate floors manually, expand each building in **Models**. Choose
+**Solo storey** on the first floor, then **Add to Solo** on another floor.
+**Remove from Solo** drops one floor and **Stacked** clears the floor filter.
+You can also Ctrl-click (⌘-click on Mac) multiple floors and choose
+**Solo selected storeys** on a selected row before entering Solo.
 
 In the Model workspace, the storey chip and the plan's storey picker list the
 storeys of the model you are drawing in. Each list ends with **Add storey

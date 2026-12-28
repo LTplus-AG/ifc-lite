@@ -16,7 +16,7 @@ import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/
 import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
 import type { TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import type { SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines.js';
-import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
+import { roomDrawingContextKey, roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
 import { drawingRenderShift } from './drawingRenderShift.js';
 
 export interface DrawingSectionPlaneInput {
@@ -147,12 +147,14 @@ export async function resolveCachedSymbolicLines(params: {
         const symbolic = await roomDrawingSymbolic(symbolicStore!, drawingRtcContext!);
         symbolicLines = symbolic.lines;
         entitiesWithSymbols = symbolic.entities;
-        symbolicCacheRef.current = {
-          lines: symbolicLines,
-          entities: entitiesWithSymbols,
-          sourceId: modelCacheKey,
-          useSymbolic,
-        };
+        if (symbolic.complete && roomDrawingContextKey(symbolicStore!, drawingRtcContext!) === modelCacheKey) {
+          symbolicCacheRef.current = {
+            lines: symbolicLines,
+            entities: entitiesWithSymbols,
+            sourceId: modelCacheKey,
+            useSymbolic,
+          };
+        }
       } catch (error) {
         console.warn('Symbolic parsing failed:', error);
         symbolicLines = [];

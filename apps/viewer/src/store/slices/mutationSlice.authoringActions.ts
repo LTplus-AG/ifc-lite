@@ -58,7 +58,7 @@ function runInStoreElementBuilder(
     const prepareAnchor = (draft: StoreEditor) => {
       // Preserve the UI's existing optional-placement policy, but include its
       // helper writes in the same transaction as the builder (#6232 D5).
-      ensureStoreyPlacement(dataStore, draft, storeyExpressId);
+      ensureStoreyPlacement(dataStore, draft, storeyExpressId, get().models.get(modelId));
       return resolveSpatialAnchor(dataStore, storeyExpressId, draft.getMutationView());
     };
     entityId = recordResolvedModellingCommit(api, target, (editor) => element.kind === 'door'

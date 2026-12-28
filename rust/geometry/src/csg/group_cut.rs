@@ -199,7 +199,12 @@ impl ClippingProcessor {
             // Validate each intermediate BEFORE it becomes the next chunk's host:
             // a non-watertight / invalid intermediate would silently corrupt every
             // subsequent subtraction. Same guard as `subtract_mesh`, per chunk.
-            let (next, closed) = match self.accept_cut(raw, OPENING) {
+            // Enclosed cutters can add complete shells without splitting the
+            // host (#15111). Use the face count only to scope the extra audit.
+            // It proves neither containment nor closure.
+            let check_shells = changed && chunk.len() > 1
+                && raw.triangle_count() == current.triangle_count().saturating_add(chunk_tris);
+            let (next, closed) = match self.accept_cut(raw, OPENING, check_shells) {
                 Ok(accepted) => accepted,
                 Err(refused) => {
                     #[cfg(feature = "opening-perf-trace")]

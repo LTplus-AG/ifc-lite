@@ -54,7 +54,7 @@ async function fetchSource(store: BlobStore, hash: string): Promise<Uint8Array> 
 
 export type ParsedRoomStepSource = Omit<RoomSymbolicSource, 'ownerIds' | 'current' | 'quantityNotes' | keyof RoomNow>;
 
-type RoomNow = Pick<RoomSymbolicSource, 'placements' | 'baselines' | 'points' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
+type RoomNow = Pick<RoomSymbolicSource, 'placements' | 'baselines' | 'points' | 'pointCarrierYaws' | 'nativePoints' | 'structuredPsets' | 'structuredQuantities' | 'structuredAttributes'>;
 
 interface StructuredEntityState {
   attributes: Record<string, unknown>;
@@ -108,11 +108,17 @@ export interface RoomEntityReads {
   placementForPath?: (path: string) => LocalPlacement | null | undefined;
   baselineForPath?: (path: string) => LocalPlacement | null | undefined;
   pointForPath?: (path: string) => [number, number, number] | null | undefined;
+  pointProvenanceForPath?: (path: string) => {
+    carrierYaws: ReadonlyArray<readonly [number, number]> | null;
+    nativePoint: [number, number, number] | null;
+  } | null | undefined;
   structuredForPath?: (path: string) => StructuredEntityState | null | undefined;
   /** Every note on what a quantity measures. */
   declaredQuantities?: () => readonly DeclaredQuantity[];
   /** False once the room has an entity the reconstruction lacks, or the other way round. */
   sameEntities?: () => boolean;
+  /** True when the room slot was seeded with `IfcTypeObject.HasPropertySets` (#15360). */
+  typeOwnPsetsSeeded?: () => boolean;
 }
 
 /** Bind cached portable rows to one current reconstruction's synthetic ids. */
@@ -120,7 +126,10 @@ export function bindRoomStepSource(
   parsed: ParsedRoomStepSource,
   slot: ModelSlotRef & { movesAlong?: 'model' },
   roomPathToId: ReadonlyMap<string, number>,
-  { placementForPath, baselineForPath, pointForPath, structuredForPath, declaredQuantities, sameEntities }: RoomEntityReads = {},
+  {
+    placementForPath, baselineForPath, pointForPath, pointProvenanceForPath,
+    structuredForPath, declaredQuantities, sameEntities, typeOwnPsetsSeeded,
+  }: RoomEntityReads = {},
 ): RoomSymbolicSource {
   const ownerIds = new Map<number, number>(), paths = new Map<number, string>();
   for (const expressId of parsed.seededIds) {
@@ -132,6 +141,8 @@ export function bindRoomStepSource(
   const readRoom = (): RoomNow => {
     const placements = new Map<number, LocalPlacement>(), baselines = new Map<number, LocalPlacement>();
     const points = new Map<number, [number, number, number]>();
+    const pointCarrierYaws = new Map<number, ReadonlyArray<readonly [number, number]>>();
+    const nativePoints = new Map<number, [number, number, number]>();
     const structuredPsets = new Map<number, StructuredEntityState['psets']>();
     const structuredQuantities = new Map<number, StructuredEntityState['quantities']>();
     const structuredAttributes = new Map<number, StructuredEntityState['attributes']>();
@@ -140,6 +151,9 @@ export function bindRoomStepSource(
       if (placement) placements.set(expressId, placement);
       if (baseline) baselines.set(expressId, baseline);
       if (point) points.set(expressId, point);
+      const prov = pointProvenanceForPath?.(path);
+      if (prov?.carrierYaws) pointCarrierYaws.set(expressId, prov.carrierYaws);
+      if (prov?.nativePoint) nativePoints.set(expressId, prov.nativePoint);
       const structured = structuredForPath?.(path);
       if (structured) {
         structuredPsets.set(expressId, structured.psets);
@@ -147,11 +161,17 @@ export function bindRoomStepSource(
         structuredAttributes.set(expressId, structured.attributes);
       }
     }
-    return { placements, baselines, points, structuredPsets, structuredQuantities, structuredAttributes };
+    return { placements, baselines, points, pointCarrierYaws, nativePoints, structuredPsets, structuredQuantities, structuredAttributes };
   };
-  const source: RoomSymbolicSource = { ...parsed, ownerIds, movesAlongModel: slot.movesAlong === 'model', ...readRoom() };
+  const source: RoomSymbolicSource = {
+    ...parsed,
+    ownerIds,
+    movesAlongModel: slot.movesAlong === 'model',
+    typeOwnPsetsSeeded: typeOwnPsetsSeeded?.() === true,
+    ...readRoom(),
+  };
   source.current = () => sameEntities?.() === false ? null
-    : { ...source, ...readRoom(), quantityNotes: declaredQuantities && notesByEntity(declaredQuantities(), paths) };
+    : { ...source, ...readRoom(), typeOwnPsetsSeeded: typeOwnPsetsSeeded?.() === true, quantityNotes: declaredQuantities && notesByEntity(declaredQuantities(), paths) };
   return source;
 }
 

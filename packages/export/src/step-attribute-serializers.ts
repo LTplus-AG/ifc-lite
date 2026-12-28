@@ -10,12 +10,13 @@
  * `step-attribute-mutations.ts` (#3184).
  */
 
+import { earlierSelect, type SelectSource } from './step-earlier-select.js';
 import type { NoteWhole } from './rounded-records.js';
 import { IFC_ENTITY_NAMES, isCompleteStepNumericLiteral } from '@ifc-lite/data';
 import type { IfcAttributeValue } from '@ifc-lite/parser';
 import { getAggregateSlots, getEnumTypedSlots, getNonemptyListSlots, getOptionalListSlots, getRefListTypedSlots, getStringTypedSlots, serializeEnumToken, serializeStringSlot } from './attribute-slot-types.js';
 import { getWholeTypedSlots, isLiteralMarker, isTypedMarker, notANumberReason, typeRegistry } from './attribute-real-slots.js';
-import { serializeNamedSelectSlot, serializeQualifiedSelectSlot } from './select-qualification.js';
+import { serializeNamedSelectSlot, serializeAuthoredSelectSlot } from './select-qualification.js';
 import {
   toStepReal,
   serializeAttributeValue,
@@ -199,12 +200,17 @@ export function serializePositionalOverride(
   schemaVersion: IfcSchemaVersion,
   note?: NoteWhole,
   countSchema?: IfcSchemaVersion,
-  onRejected?: (value: unknown) => void,
+  onRejected?: (reason: string) => void,
+  source?: SelectSource,
 ): string | null {
   const form = { note, registry: typeRegistry(schemaVersion, countSchema) };
+  const qualified = serializeAuthoredSelectSlot(entityType, index, value, form);
+  if (qualified.kind === 'written') return qualified.token;
+  if (qualified.kind === 'rejected') {
+    onRejected?.(qualified.reason);
+    return earlierSelect(source, entityType, index, value, form);
+  }
   if (isTypedMarker(value) && !isLiteralMarker(value)) return serializeSlotValue(value, form);
-  const qualified = serializeQualifiedSelectSlot(entityType, index, value, form);
-  if (qualified !== null) return qualified;
   const whole = getWholeTypedSlots(entityType, schemaVersion, countSchema).has(index);
   const real = !whole && (realSlots.has(index) || tokenIsRealLiteral(currentToken));
   const number = !whole && !real && getWholeTypedSlots(entityType, schemaVersion, 'IFC4X3').has(index);
@@ -217,7 +223,7 @@ export function serializePositionalOverride(
     reject: (bad) => { if (!rejected) rejected = { value: bad }; },
   });
   if (rejected) {
-    onRejected?.(rejected.value);
+    onRejected?.(notANumber(rejected.value, realSlots.has(index)));
     return null;
   }
   return token;

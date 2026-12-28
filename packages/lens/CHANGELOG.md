@@ -1,5 +1,13 @@
 # @ifc-lite/lens
 
+## 2.2.5
+
+### Patch Changes
+
+- [#15476](https://github.com/LTplus-AG/ifc-lite/pull/15476) [`48d81ec`](https://github.com/LTplus-AG/ifc-lite/commit/48d81ecef937d7f975effb62362c51b71e68490e) Thanks [@louistrue](https://github.com/louistrue)! - Trim classification labels without losing leading zeros.
+- Updated dependencies [[`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3), [`073f3a8`](https://github.com/LTplus-AG/ifc-lite/commit/073f3a872278878f8d0197622bde5755247bdb1e)]:
+  - @ifc-lite/rules@0.10.1
+
 ## 2.2.4
 
 ### Patch Changes

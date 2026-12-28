@@ -82,6 +82,10 @@ export function rememberPublishedEdit(mutation: Mutation, session: Session, type
   published.set(mutation, { session: tokenOf(session), ...types });
 }
 
+export function publishedInSession(mutation: Mutation, session: Session): boolean {
+  return published.get(mutation)?.session === tokenOf(session);
+}
+
 const PLACEMENT_RECORD_TYPES = new Set([
   'IFCLOCALPLACEMENT',
   'IFCAXIS2PLACEMENT2D',
@@ -164,7 +168,15 @@ function publishStep(state: ViewerState, modelId: string, mutation: Mutation, ed
     }
     // Otherwise an undefined prior was never recorded. An unset prior publishes the clear sentinel.
     if (edit.attributePrior === undefined) return false;
-    state.mirrorAttributeEdit(modelId, entityId, attributeName, edit.attributePrior ?? '$');
+    // A literal '$' from the file is NOT the clear sentinel: publish `{ literal: '$' }` under the canonical room key so `roomAttributeEdit` keeps it as literal '$' rather than null (#14996, #14568).
+    const isPropertyAttr = !attributeName.includes('::') || attributeName.startsWith('bsi::ifc::prop::');
+    const literalFileDollar = mutation.oldFromFile === true && edit.attributePrior === '$' && isPropertyAttr;
+    state.mirrorAttributeEdit(
+      modelId,
+      entityId,
+      literalFileDollar && !attributeName.includes('::') ? `bsi::ifc::prop::${attributeName}` : attributeName,
+      literalFileDollar ? { literal: '$' } : (edit.attributePrior ?? '$'),
+    );
     return true;
   }
   if (mutation.type === 'CREATE_PROPERTY_SET' || mutation.type === 'DELETE_PROPERTY_SET') {

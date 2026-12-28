@@ -6,6 +6,8 @@
  * One outbox entry with its state, receipt and the only actions its state
  * allows (#6896): an unknown outcome can be checked against the server, a
  * checked candidate chosen, or — after a check found nothing — sent again.
+ * For a panel topic every candidate can also be ruled out, which closes the entry,
+ * unless the server may hold matches that are not listed.
  * There is no "retry" for an unknown outcome.
  */
 
@@ -13,7 +15,7 @@ import { useState } from 'react';
 import { useAsyncRun } from '@/hooks/useAsyncRun';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
-import { checkEntry, requeueAfterCheck, resolveWithCandidate, settleRemoteConflict } from '@/lib/bcf-publication/outbox-check';
+import { checkEntry, rejectCandidates, requeueAfterCheck, resolveWithCandidate, settleRemoteConflict } from '@/lib/bcf-publication/outbox-check';
 import { failureRefusal, noteRefusal } from '@/lib/bcf-publication/outbox-text';
 import { refusal, RefusalError, shownRefusal, type Refusal } from '@/lib/refusal';
 import { startupRefusal } from '@/lib/startup-refusals';
@@ -39,6 +41,8 @@ export interface BCFOutboxEntryProps {
   label: string;
   /** Null when not connected to this record's server and account. */
   connection: PublicationConnection | null;
+  /** False when rendered outside a live panel destination (for example OutboxAttention after reload). */
+  allowOverwrite?: boolean;
 }
 
 function serverHostOf(url: string): string | undefined {
@@ -63,7 +67,7 @@ function entryActionRefusal(cause: unknown, serverUrl: string): Refusal {
     : startupRefusal('bcf.serverUnreachableNoHost');
 }
 
-export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEntryProps) {
+export function BCFOutboxEntry({ record, entry, label, connection, allowOverwrite = true }: BCFOutboxEntryProps) {
   const { t } = useTranslation();
   // One entry action at a time (C-2): a same-tick double press is refused
   // before it settles, checks or requeues the entry twice.
@@ -81,6 +85,7 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
   });
   const checkable = entry.state === 'uncertain' || entry.state === 'blocked' && entry.blocked === 'imported';
   const check = entry.check;
+  const canRuleOut = checkable && record.origin === 'panel' && check?.result === 'ambiguous';
   const note = check && noteRefusal(check);
   const serverHost = serverHostOf(record.target.serverUrl);
   return (
@@ -95,8 +100,10 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
       {entry.blocked === 'remote-conflict' && (
         <div className="flex flex-wrap items-center gap-1 text-2xs">
           <span>{t('bcfDrafts.entry.remoteConflict')}</span>
-          <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
-            onClick={() => void run(() => settleRemoteConflict(record.id, entry.id, 'overwrite'))}>{t('bcfDrafts.entry.overwrite')}</Button>
+          {allowOverwrite && (
+            <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
+              onClick={() => void run(() => settleRemoteConflict(record.id, entry.id, 'overwrite'))}>{t('bcfDrafts.entry.overwrite')}</Button>
+          )}
           <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy}
             onClick={() => void run(() => settleRemoteConflict(record.id, entry.id, 'discard'))}>{t('bcfDrafts.entry.discard')}</Button>
         </div>
@@ -120,7 +127,9 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
                 const outcome = await requeueAfterCheck(record.id, entry.id, connection);
                 if (!outcome.ok) setError(refusal('bcfDrafts.entry.actionNotSaved'));
               })}>
-              {record.origin === 'flow' ? t('bcfDrafts.entry.releaseFlow') : t('bcfDrafts.entry.sendAgain')}
+              {record.origin === 'flow' ? t('bcfDrafts.entry.releaseFlow')
+                : record.origin === 'panel' ? t('bcfDrafts.entry.releasePanel')
+                : t('bcfDrafts.entry.sendAgain')}
             </Button>
           )}
         </div>
@@ -142,6 +151,19 @@ export function BCFOutboxEntry({ record, entry, label, connection }: BCFOutboxEn
                 </li>
               ))}
             </ul>
+          )}
+          {canRuleOut && check.noteCode === 'list-incomplete' && <p className="mt-1">{t('bcfDrafts.entry.matchesIncomplete')}</p>}
+          {canRuleOut && check.noteCode !== 'list-incomplete' && (
+            <div className="mt-1 flex flex-col items-start gap-0.5">
+              <Button size="sm" variant="outline" className="h-6 px-2 text-2xs" disabled={busy || !connection}
+                onClick={() => void run(async () => {
+                  if (!connection) return;
+                  const outcome = await rejectCandidates(record.id, entry.id, check, connection);
+                  if (!outcome.ok) setError(refusal('bcfDrafts.entry.actionNotSaved'));
+                  else if (outcome.matchesChanged) setError(refusal('bcfDrafts.entry.matchesChanged'));
+                })}>{t('bcfDrafts.entry.noneOfThese')}</Button>
+              <span className="text-muted-foreground">{t('bcfDrafts.entry.noneOfTheseHint')}</span>
+            </div>
           )}
         </output>
       )}

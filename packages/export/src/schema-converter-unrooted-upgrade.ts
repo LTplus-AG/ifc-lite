@@ -13,10 +13,12 @@ import { convertEntityType, convertStepLine, type IfcSchemaVersion } from './sch
 import { EnumReconciliation } from './schema-converter-enums.js';
 import { getCompleteEntityIndex, getMaxExpressId } from './entity-iteration.js';
 import { SourceRecords, type SourceStore } from './schema-converter-structural-source.js';
+import type { ExportWarningDetail as UpgradeWarningDetail } from './export-warning-details.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 import { isStepValue, skipStepTrivia } from './step-slot-grammar.js';
 import { recordsNamedBy } from './record-warnings.js';
 import { isOmittedQuantityNumber, omittedQuantityWarnings, omitsQuantityNumber } from './quantity-number-omission.js';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 
 type OutputRecord = { id: number; type: string; line: string; raw: string; frame: StepRecordFrame | null };
 type Attribute = { optional: boolean; isList: boolean; isSet: boolean; arrayBounds?: readonly [number, number] };
@@ -200,27 +202,33 @@ function rewrite(rec: OutputRecord, dropped: ReadonlySet<number>, to: RegistrySc
 }
 
 /** A line about an omitted record, and the kept records it matters to: the elements of its set or relation. */
-type PruneWarning = { message: string; recordIds: readonly number[]; quantityId?: number };
+type PruneWarning = { line: string | ExportWarningDetail; recordIds: readonly number[]; quantityId?: number };
+
+/** Quantity warnings need the model labels and the values before records are pruned. */
+interface PruneSeeds {
+  ids: ReadonlySet<number>;
+  details: UpgradeWarningDetail[];
+  labels?: ReadonlyMap<number, string>;
+}
 
 /** Run after conversion so every reference is in the final id space and slot. */
-function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchemaVersion, onOmitted?: (id: number) => void, issue = to === 'IFC4' ? 10970 : 10971): PruneWarning[] {
+function pruneUpgrade(lines: string[], { ids: seeds, details, labels }: PruneSeeds, to: IfcSchemaVersion, onOmitted?: (id: number) => void, issue = to === 'IFC4' ? 10970 : 10971): PruneWarning[] {
   if (seeds.size === 0) return [];
   // IFC5-labelled STEP uses IFC4X3 mappings. Only the assignment pass has
   // concrete omitted IDs for this target; there is no IFC5 EXPRESS registry.
   const layout = to === 'IFC5' ? 'IFC4X3' : to;
   const records = lines.map(record);
   const dropped = cascadeOmissions(records, seeds, layout);
-  const quantities = omittedQuantityWarnings(records, seeds, to);
+  const quantities = omittedQuantityWarnings(records, seeds, to, details, labels);
   const warnings: PruneWarning[] = [];
   let next = 0;
   for (const [index, rec] of records.entries()) {
     if (rec && dropped.has(rec.id)) {
       onOmitted?.(rec.id);
       const quantityWarning = quantities.warnings.get(rec.id);
-      const reason = seeds.has(rec.id) ? `the ${to} schema does not declare its type` : `a required ${to} attribute lost a reference`;
-      const message = quantityWarning ?? `#${rec.id} (${rec.type}) was omitted because ${reason} (#${issue}).`;
+      const line = quantityWarning ?? warningDetail(seeds.has(rec.id) ? 'recordUndeclared' : 'recordLostReference', { id: rec.id, type: rec.type, schema: to, issue });
       const recordIds = quantities.owners.get(rec.id) ?? (rec.type.startsWith('IFCREL') ? recordsNamedBy(rec.line, (id) => dropped.has(id)) : []);
-      warnings.push({ message, recordIds, quantityId: quantityWarning === undefined ? undefined : rec.id });
+      warnings.push({ line, recordIds, quantityId: quantityWarning === undefined ? undefined : rec.id });
     } else {
       lines[next++] = rec ? rewrite(rec, dropped, layout) : lines[index];
     }
@@ -232,22 +240,23 @@ function pruneUpgrade(lines: string[], seeds: ReadonlySet<number>, to: IfcSchema
 /** Keep records that will be omitted out of the next model's GlobalId reconciliation. */
 export class MergedUpgradePruning {
   private readonly varying = new Set<number>();
-  private readonly seeds = new Set<number>();
-  private readonly quantityLabels = new Map<number, string>();
+  private readonly seeds = { ids: new Set<number>(), labels: new Map<number, string>(), details: new Array<UpgradeWarningDetail>() };
+
+  get upgradeDetails(): readonly UpgradeWarningDetail[] { return this.seeds.details; }
   private omitted = new Set<number>();
 
   constructor(private readonly target: IfcSchemaVersion) {}
 
-  noteOmitted(id: number): void { this.seeds.add(id); }
+  noteOmitted(id: number): void { this.seeds.ids.add(id); }
 
   note(line: string, from: IfcSchemaVersion, label: string): void {
     if (isOmittedQuantityNumber(line, this.target)) {
       const id = outputRecordId(line);
-      this.seeds.add(id);
-      this.quantityLabels.set(id, label);
+      this.seeds.ids.add(id);
+      this.seeds.labels.set(id, label);
       return;
     }
-    noteResourceUpgrade(line, this.seeds, from, this.target, this.varying);
+    noteResourceUpgrade(line, this.seeds.ids, from, this.target, this.varying);
   }
 
   /**
@@ -261,9 +270,9 @@ export class MergedUpgradePruning {
     guids: Map<string, T> & { releaseOmitted?(omitted: ReadonlySet<number>): void },
     claims: InverseClaims,
   ): void {
-    if (!this.seeds.size || this.target === 'IFC5') return;
+    if (!this.seeds.ids.size || this.target === 'IFC5') return;
     const previousCount = this.omitted.size;
-    for (const id of this.seeds) this.omitted.add(id);
+    for (const id of this.seeds.ids) this.omitted.add(id);
     // Model offsets keep emitted ids disjoint. Remaps can refer back to an
     // earlier model, so index this model with the omissions already known.
     this.omitted = cascadeOmissions(lines.slice(start).map(record), this.omitted, this.target);
@@ -278,15 +287,18 @@ export class MergedUpgradePruning {
     lines: string[],
     claims?: InverseClaims,
     guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void },
+    details: ExportWarningDetail[] = [],
   ): { warnings: string[]; quantityWarnings: string[] } {
     const pruned = new Set<number>();
     const warnings: string[] = [];
     const quantityWarnings: string[] = [];
     if (this.target !== 'IFC5') {
-      for (const { message, quantityId } of pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id))) {
+      for (const { line, quantityId } of pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id))) {
+        const message = typeof line === 'string' ? line : line.message;
+        if (typeof line !== 'string') details.push(line);
         if (quantityId === undefined) warnings.push(message);
         else {
-          const label = this.quantityLabels.get(quantityId);
+          const label = this.seeds.labels.get(quantityId);
           quantityWarnings.push(label === undefined ? message : `${label}: ${message}`);
         }
       }
@@ -295,7 +307,19 @@ export class MergedUpgradePruning {
       claims?.releaseOmitted(pruned);
       guids?.releaseOmitted?.(pruned);
     }
-    if (this.varying.size) finishEffectiveVarying(lines, true, warning => warnings.push(warning), this.varying);
+    if (this.varying.size) {
+      // A merge lists each structural warning once. Count its occurrences before the Set drops repeats.
+      const losses = new Map<string, { detail: UpgradeWarningDetail; total: number }>();
+      finishEffectiveVarying(lines, true, detail => {
+        const entry = losses.get(detail.message);
+        if (entry) entry.total++;
+        else losses.set(detail.message, { detail, total: 1 });
+      }, this.varying);
+      for (const { detail, total } of losses.values()) {
+        warnings.push(detail.message);
+        this.seeds.details.push({ ...detail, params: { ...detail.params, total } });
+      }
+    }
     return { warnings, quantityWarnings };
   }
 }
@@ -305,10 +329,10 @@ export class MergedUpgradePruning {
  * `assignments`: ids to leave out whatever the schemas, such as a type assignment
  * a retype broke (#11500) or a quantity the target has no class for (#14882).
  */
-export function pruneUpgradeFromSource(lines: string[], from: IfcSchemaVersion, to: IfcSchemaVersion, omitted: Iterable<number>, assignments: ReadonlySet<number>, onOmitted: (id: number) => void, issue: number): PruneWarning[] {
-  if (!removesObsoleteResources(from, to)) return pruneUpgrade(lines, assignments, to, onOmitted, issue);
+export function pruneUpgradeFromSource(lines: string[], from: IfcSchemaVersion, to: IfcSchemaVersion, omitted: Iterable<number>, assignments: ReadonlySet<number>, details: UpgradeWarningDetail[], onOmitted: (id: number) => void, issue: number): PruneWarning[] {
+  if (!removesObsoleteResources(from, to)) return pruneUpgrade(lines, { ids: assignments, details }, to, onOmitted, issue);
   const seeds = new Set(omitted);
   for (const id of assignments) seeds.add(id);
   for (const line of lines) noteResourceUpgrade(line, seeds, from, to);
-  return pruneUpgrade(lines, seeds, to, onOmitted);
+  return pruneUpgrade(lines, { ids: seeds, details }, to, onOmitted);
 }

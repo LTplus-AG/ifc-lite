@@ -22,7 +22,7 @@ import { assertPortableMergeSupported, packagePortableIfcAsync } from '@/lib/exp
 import { mergedExportSummary, stepExportSummary } from '@/lib/export/step-export-summary';
 import { stepExportProgress } from '@/lib/export/step-progress.js';
 import { sectionMergeInputs } from '@/lib/export/section-export';
-import { mergedOmissions, roomMergeVisibility } from '@/lib/collab/room-merged-export';
+import { roomMergeVisibility } from '@/lib/collab/room-merged-export';
 import { roomExportPathPrefix } from '@/lib/collab/room-export-paths';
 import { writesGeoreferencing } from '@/lib/geo/georef-changes';
 import { ifcxGeorefEdits, pendingGeoreferencing } from '@/lib/geo/georef-in-file';
@@ -87,24 +87,25 @@ export interface CountExportModificationsParams {
 
 /** Count property, georeferencing, and schedule edits included in the selected export scope. */
 export function countExportModifications(p: CountExportModificationsParams): number {
-  void p.mutationVersion;
-  // A single-model export writes only the selected model, so the pending changes banner and the "N modifications"
-  // file header must reflect that one model's count, not every loaded model's (getModifiedEntityCount).
-  // A merged export writes all models, so it keeps the aggregate count.
-  // The JSON delta is always one model's, and its count follows its own records.
-  const isJson = p.changesOnly && p.schema !== 'IFC5';
-  if (p.exportScope === 'single' || isJson) {
-    const view = p.getMutationView(p.selectedModelId);
-    let count = isJson ? changesJsonCount(p.selectedModelId, view, useViewerStore) : view?.getModifiedEntityCount() ?? 0;
-    // The model's georeferencing edits, when the file gets any of them (+1). What it does not get the dialog says (#14805).
-    if (!isJson && pendingGeoreferencing(p.schema, p.selectedDataStore, p.georefMutations.get(p.selectedModelId), view).written) count += 1;
-    if (!isJson && writesScheduleChanges(p.selectedModelId, p.schema, p.selectedDataStore, { ...p, loadedModelCount: p.models.size }, view)) {
-      count += countGeneratedTasks(p.scheduleData) || 1;
+  if (p.changesOnly && p.schema !== 'IFC5') return changesJsonCount(p.selectedModelId, p.getMutationView(p.selectedModelId), useViewerStore);
+  if (p.exportScope === 'single') {
+    const view = p.getMutationView(p.selectedModelId), store = p.selectedDataStore;
+    let count = view?.getModifiedEntityCount() ?? 0;
+    if (view && p.schema === 'IFC5' && store?.sourceKind === 'step') {
+      for (const id of view.getAttributeOverrideEntityIds()) {
+        // @raw-entity-enumeration-ok IFCX omits raw conversion edits even when the table calls the scaled STEP record Unknown (#14804).
+        const record = store.entityIndex?.byId.get(id) ?? store.deferredEntityIndex?.get(id);
+        const type = (record?.type ?? store.entities.getTypeName(id)).toUpperCase();
+        if (type !== 'IFCMAPCONVERSION' && type !== 'IFCMAPCONVERSIONSCALED') continue;
+        const edits = view.getEffectiveChanges(id);
+        if (edits.length && edits.every(edit => edit.kind === 'attribute')) count--;
+      }
     }
+    if (pendingGeoreferencing(p.schema, store, p.georefMutations.get(p.selectedModelId), view).written) count += 1;
+    if (writesScheduleChanges(p.selectedModelId, p.schema, store, { ...p, loadedModelCount: p.models.size }, view)) count += countGeneratedTasks(p.scheduleData) || 1;
     return count;
   }
-  // A merged export writes only the models `buildMergeInputs` keeps: their overlay edits, and their georeferencing
-  // edits unless an IFC2X3 target cannot hold them. It splices no schedule (#10669).
+  // Merged STEP counts included models and writable georeferencing, but splices no schedule (#10669).
   return mergedModels(p.models).reduce((count, { id, ifcDataStore }) => count + (p.getMutationView(id)?.getModifiedEntityCount() ?? 0)
     + (p.schema !== 'IFC2X3' && writesGeoreferencing(ifcDataStore, p.georefMutations.get(id), p.getMutationView(id)) ? 1 : 0), 0);
 }
@@ -213,7 +214,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
         model,
         dataStore: await ensureModelExportReady(model.id),
       })));
-      const { inputs: mergeInputs, portableByModel, skipped, warnings } = buildMergeInputs(hydratedModels, {
+      const { inputs: mergeInputs, portableByModel, skipped } = buildMergeInputs(hydratedModels, {
         // georefMutations read at export time: this callback does not re-memoize on georef edits.
         applyMutations, getMutationView, georefMutations: useViewerStore.getState().georefMutations,
       });
@@ -226,7 +227,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
 
       const prepared = await sectionMergeInputs(mergeInputs, visibility, schema, sectionOptions);
       // Loaded on use: the merged export is its own lazy chunk, off the startup bundle.
-      const [{ MergedExporter }, { exportWarnings }] = await Promise.all([import('@ifc-lite/export/merged-exporter'), import('@/lib/export/export-warnings')]);
+      const [{ MergedExporter }, { exportWarnings }, { shownRoomWarnings }] = await Promise.all([import('@ifc-lite/export/merged-exporter'), import('@/lib/export/export-warnings'), import('@/lib/export/room-warnings')]);
       const mergedExporter = new MergedExporter(prepared.inputs);
       // Assemble the merged download off-heap so it does not materialise as
       // one contiguous Uint8Array on the JS heap.
@@ -251,7 +252,7 @@ export async function executeExportDialog(params: ExecuteExportDialogParams): Pr
       if (applyMutations) reportMergedScheduleRefusal(mergeInputs, schema, { ...useViewerStore.getState(), loadedModelCount: models.size });
       const msg = mergedExportSummary(result.stats, mergeSkipNotice(skipped, t), prepared.warnings.length > 0, t);
       exportedFormat = 'ifc';
-      return stepExportResult(msg, [...prepared.shownWarnings, ...exportWarnings(result.stats), ...warnings, ...mergedOmissions(portableByModel)], t);
+      return stepExportResult(msg, [...prepared.shownWarnings, ...exportWarnings(result.stats), ...shownRoomWarnings(portableByModel)], t);
     }
 
     if (!selectedModel) {

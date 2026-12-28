@@ -32,6 +32,10 @@ import type { BrowserLayerStore } from './browser-store';
 
 const V5A_PREFIX = 'bsi::ifc::v5a::';
 
+/** The key `parseV5aKey` splits into `set` and `member`, also for a set name that ends in ":". */
+const v5aKey = (set: string, member: string): string =>
+  `${V5A_PREFIX}${set.endsWith(':') ? `::${set.slice(0, -1)}` : set}::${member}`;
+
 /**
  * Canonical wire shape for property values (#1031): scalars wrap in the
  * typed record the collab pipeline emits, so equivalent edits hash
@@ -54,14 +58,14 @@ function wireEntry(
 ): { key: string; value: unknown } | null {
   if (componentKey.startsWith('pset:')) {
     const set = componentKey.slice('pset:'.length);
-    return { key: `${V5A_PREFIX}${set}::${member}`, value: value === null ? null : typedPropertyRecord(value) };
+    return { key: v5aKey(set, member), value: value === null ? null : typedPropertyRecord(value) };
   }
   if (componentKey.startsWith('qset:')) {
     const set = componentKey.slice('qset:'.length);
     // The quantities branch stores plain finite numbers (inflation
     // unwraps typed records under Qto_* anyway).
     const wire = typeof value === 'number' && Number.isFinite(value) ? value : value === null ? null : typedPropertyRecord(value);
-    return { key: `${V5A_PREFIX}${set}::${member}`, value: wire };
+    return { key: v5aKey(set, member), value: wire };
   }
   if (componentKey === 'attr:core') {
     // Core attributes travel RAW: the IFCX entity/hierarchy extractors

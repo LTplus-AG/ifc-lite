@@ -19,7 +19,7 @@ const widthKey = 'ifcxparam::value::org.example::test.block::width';
 const stamp = {
   inputsHash: digest(`{"attributes":{"ifcxparam::ref":${JSON.stringify(pin)},"${widthKey}":1},"v":"ifcx-param-inputs/1"}`),
   sourceHash: digest('source at width 1'),
-  evaluator: 'fixture',
+  evaluator: 'fixture@1.0.0',
 };
 const triangle = { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] };
 

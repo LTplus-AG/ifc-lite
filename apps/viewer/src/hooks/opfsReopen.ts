@@ -42,6 +42,7 @@ import { checkCacheSource } from './cacheTier.js';
 import { holdStoredModel } from './ingest/storedModelUse.js';
 import { attestAdoptedShards, commitOpfsSceneSnapshot, waitRendererReady } from './sceneSnapshotLoad.js';
 import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
+import { isAbortError } from '../lib/runs/abort.js';
 import { isOutOfMemory } from '../services/opfs-cache/out-of-memory.js';
 import {
   deleteOpfsSnapshotEntry, isDefiniteOpfsMissSync, lookupOpfsSnapshot, peekOpfsMtimeCandidate,
@@ -97,11 +98,12 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   let retainedRead: RetainedOpfsRead | null = null;
   let sceneRead: ReturnType<typeof storedSceneDrawn> | undefined; // ends the wait of whoever needs the drawn model's shapes
   const loading = new AbortController();
+  let interrupted = false;
 
   const cleanupOnMiss = async (purge: boolean) => {
     if (committedAdoption) { clearDirectSnapshotOwner({ modelId, adoption: committedAdoption }); noteInstancedShardsWithdrawn(modelId, committedShards); forgetStoredOccurrences(modelId, committedFor); }
     if (typeToken) clearSnapshotTypeIndex(typeToken);
-    if (!purge || !matchedEntry || retainedRead?.outOfMemory()) return;
+    if (!purge || !matchedEntry || retainedRead?.interrupted()) return;
     const { key, dirName } = matchedEntry;
     matchedEntry = null; // nothing left for the late check
     await deleteOpfsSnapshotEntry(key, dirName);
@@ -117,7 +119,6 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       mergeLayers: mergeLayersAtLoad, skipSmallCuts: skipSmallCutsAtLoad, tessellationTier: loadTessellationTier, compact,
     });
 
-    // Speculatively start OPFS worker SyncAccessHandle read in parallel with 4 KB header check!
     const specEntry = peekOpfsMtimeCandidate(file, optKey(compactKey))
       ?? (compactKey ? peekOpfsMtimeCandidate(file, optKey(false)) : null);
     retainedRead = specEntry ? readOpfsSnapshotFiles(specEntry) : null;
@@ -163,7 +164,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     if (isStale()) return 'stale';
     if (!serve) {
       console.warn(`[OPFS Cache] stale entry (source changed) — purging "${file.name}"`);
-      await deleteOpfsSnapshotEntry(entry.key, entry.dirName);
+      matchedEntry = null; await deleteOpfsSnapshotEntry(entry.key, entry.dirName);
       return 'miss';
     }
 
@@ -178,7 +179,6 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
       console.warn('[OPFS Cache] Georeference facts unavailable:', error);
     });
-    // Load the metadata-decode half only on a confirmed OPFS cache hit, in parallel with GPU read.
     // Never rejects: a chunk that does not load gives null, and says nothing about the stored copy, which stays.
     const sectionsModPromise = importOptionalChunk(() => import('./opfsReopenSections.js'), error => {
       console.warn('[OPFS Cache] Metadata decoder unavailable; reading the file instead:', error);
@@ -386,10 +386,12 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       await cleanupOnMiss(false); // do not purge a valid OPFS entry on a beforePrimaryReset guard refusal
       throw err;
     }
-    console.warn(`[OPFS Cache] Instant reopen failed for "${file.name}"; falling back to cold parse:`, err);
-    await cleanupOnMiss(!isOutOfMemory(err));
-    return 'miss';
+    interrupted = isAbortError(err) || isOutOfMemory(err);
+    if (!isAbortError(err)) console.warn(`[OPFS Cache] Instant reopen failed for "${file.name}"; falling back to cold parse:`, err);
+    await cleanupOnMiss(!interrupted);
+    return isStale() ? 'stale' : 'miss';
   } finally {
+    if (matchedEntry && (interrupted || retainedRead?.interrupted()) && !isStale()) params.keepStoredCopy?.();
     loading.abort(); sceneRead?.(false); if (retainedRead) endUnusedOpfsRead(retainedRead, matchedEntry);
   }
 }

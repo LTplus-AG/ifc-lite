@@ -115,7 +115,7 @@ export function PropertiesTabsContent(props: PropertiesTabsContentProps) {
           {data.singleSelectedTaskGlobalId && (
             <div className="border-b border-border p-2">
               <ChunkErrorBoundary label="Task editor">
-                <Suspense fallback={null}><TaskEditCard taskGlobalId={data.singleSelectedTaskGlobalId} /></Suspense>
+                <Suspense fallback={null}><TaskEditCard key={data.singleSelectedTaskGlobalId} taskGlobalId={data.singleSelectedTaskGlobalId} /></Suspense>
               </ChunkErrorBoundary>
             </div>
           )}

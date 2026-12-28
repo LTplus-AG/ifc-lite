@@ -104,14 +104,11 @@ export function* collectModifications(
       pass.effective,
     );
     applyExportClosure(pass, ctx, visible.roots, visible.hiddenProductIds);
-    pass.warnings.push(
-      ...hostedFeatureExcludedWarnings(
-        visible.excludedHostedFeatureIds,
-        ctx.dataStore,
-        pass.effective,
-        applyMutations ? ctx.mutationView : null,
-      ),
+    const excluded = hostedFeatureExcludedWarnings(
+      visible.excludedHostedFeatureIds, ctx.dataStore, pass.effective, applyMutations ? ctx.mutationView : null,
     );
+    pass.warnings.push(...excluded.map(({ message }) => message));
+    pass.warningDetails.push(...excluded);
   }
 
   let definedRelations: ReadonlyMap<number, DefinedRelation> | undefined;

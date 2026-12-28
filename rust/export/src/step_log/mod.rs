@@ -22,6 +22,7 @@
 //! - `overlay`: the replay (`applyMutationsBatch` + the view's setters);
 //! - `effective`: the merged sets (`getForEntity` / `getQuantitiesForEntity`);
 //! - `collect` / `generate`: the property-set phases of `StepExporter.export`;
+//! - `relation_splits`: the property relations an edit takes elements off;
 //! - `attrs` / `nominal` / `lines` / `readers` / `units`: the serializers and
 //!   text readers those phases call;
 //! - `ledger`: the header's modification count;
@@ -49,15 +50,20 @@ mod ledger;
 mod lines;
 pub(crate) use lines::{read_slots, replace_argument};
 mod merged;
+mod named_units;
 mod nominal;
 mod overlay;
 mod pass;
 mod property_value;
 mod quantity_sources;
+mod quantity_unit_replay;
 mod readers;
 mod record;
 mod ref_lists;
 mod refilter;
+mod relation_split_ids;
+pub(crate) use relation_split_ids::split_global_id;
+mod relation_splits;
 mod refs;
 mod live_members;
 mod retype;
@@ -65,6 +71,8 @@ mod replay;
 mod rounded;
 mod select_named;
 mod source;
+mod unit_resolve;
+mod unit_writer;
 mod units;
 mod values;
 pub mod wire;
@@ -72,6 +80,7 @@ mod write;
 
 pub use wire::{GeorefMutations, LogMutation, LogNewEntity, MutationKind, MutationLog};
 pub use merged::export_merged_models_with_logs;
+pub(crate) use refilter::{withheld, STYLE_RESCUE_TYPES};
 pub use write::{export_step_with_log, export_step_with_log_to_writer, LogExportStats, StepCounters};
 
 #[cfg(test)]

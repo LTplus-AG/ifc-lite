@@ -214,4 +214,27 @@ describe('resolveEffectiveEntityRecord predefinedType parity (#14891, #14993)', 
     expect(roofRecord?.type).toBe('IfcRoof');
     expect(roofRecord?.attributes[8]).toBeNull();
   });
+
+  it('trims and uppercases padded positional enum tokens while keeping literal strings verbatim (#14993)', () => {
+    const unit = { type: 'IfcSIUnit', attributes: ['*', '.LENGTHUNIT.', null, '.METRE.'] };
+    const edited = resolveEffectiveEntityRecord(unit, {
+      named: [],
+      positional: [[1, ' .timeunit. '], [3, ' .second. ']],
+    }, 'IFC4');
+    expect(edited.attributes[1]).toBe('.TIMEUNIT.');
+    expect(edited.attributes[3]).toBe('.SECOND.');
+
+    const wallWithLiteral = {
+      type: 'IfcWall',
+      attributes: ['0000000000000000000006', null, ' .second. ', null, null, null, null, null, null],
+    };
+    const untouched = resolveEffectiveEntityRecord(wallWithLiteral, { named: [], positional: [] }, 'IFC4');
+    expect(untouched.attributes[2]).toBe(' .second. ');
+
+    const literalPositional = resolveEffectiveEntityRecord(wallWithLiteral, {
+      named: [],
+      positional: [[2, { literal: ' .second. ' }]],
+    }, 'IFC4');
+    expect(literalPositional.attributes[2]).toBe(' .second. ');
+  });
 });

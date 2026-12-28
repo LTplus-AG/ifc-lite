@@ -27,7 +27,7 @@
  */
 
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
-import { Grip, ChevronRight, Rows2, X, Check, GripHorizontal } from 'lucide-react';
+import { Grip, ChevronRight, Rows2, X, Check, GripHorizontal, MonitorUp } from 'lucide-react';
 import { PlainButton } from '@/components/ui/plain-button';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -61,7 +61,11 @@ const SIDE_PANELS = WORKSPACE_PANELS.filter((p) => p.region === 'side');
 /** Dropdown that picks / switches / removes the lower split panel (#1266). */
 function SplitMenu({ primaryId }: { primaryId: WorkspacePanelId }) {
   const { t } = useTranslation();
-  const secondary = useViewerStore((s) => s.sidebarSecondaryPanel);
+  const secondaryPanel = useViewerStore((s) => s.sidebarSecondaryPanel);
+  // The lower panel has the pane to itself while the upper one is detached: no split then.
+  const alone = secondaryPanel === primaryId;
+  const secondary = alone ? null : secondaryPanel;
+  const showWorkspacePanel = useViewerStore((s) => s.showWorkspacePanel);
   const setSecondary = useViewerStore((s) => s.setSidebarSecondaryPanel);
   const closeFloatingPanel = useViewerStore((s) => s.closeFloatingPanel);
   const setPanelPoppedOut = useViewerStore((s) => s.setPanelPoppedOut);
@@ -70,6 +74,8 @@ function SplitMenu({ primaryId }: { primaryId: WorkspacePanelId }) {
   const pick = (id: WorkspacePanelId) => {
     closeFloatingPanel(id);
     setPanelPoppedOut(id, false);
+    // A panel below the lone one makes that one the upper half.
+    if (alone) showWorkspacePanel(primaryId);
     setSecondary(id);
   };
 
@@ -130,6 +136,7 @@ function PanelChromeBar({ detachId }: { detachId: WorkspacePanelId }) {
   const { t } = useTranslation();
   const setSidebarMode = useViewerStore((s) => s.setSidebarMode);
   const onPointerDown = usePanelDetachDrag(detachId);
+  const { popOutPanel } = usePanelControls();
 
   return (
     <div
@@ -145,6 +152,20 @@ function PanelChromeBar({ detachId }: { detachId: WorkspacePanelId }) {
       <span className="flex-1" />
       <PanelTourButton panelId={detachId} />
       <SplitMenu primaryId={detachId} />
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PlainButton
+            data-chrome-btn
+            data-no-drag
+            aria-label={t('shellChrome.activityBar.popOutToAnotherScreen')}
+            onClick={() => popOutPanel(detachId)}
+            className="h-6 w-6 inline-flex items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          >
+            <MonitorUp className="h-3.5 w-3.5" />
+          </PlainButton>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{t('shellChrome.activityBar.popOutToAnotherScreen')}</TooltipContent>
+      </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
           <PlainButton

@@ -209,7 +209,7 @@ With two or more workers and shard scanning enabled, the workers assemble the
 block-compressed source using raw LZ4 and verbatim blocks. If shard scanning is
 disabled, the pool reads the file into a shared buffer for the serial pre-pass.
 
-A host that rolls the flag out itself (the viewer's `perf-ooc` ramp) sets `GeometryProcessor.outOfCore`
+A host that decides per load (as the viewer does) sets `GeometryProcessor.outOfCore`
 (`ProcessParallelOptions.outOfCore`) for each load. `onOutOfCoreDecision(ran)` then hears once per pool
 load whether it meshed out of core: `false` at the start
 of a load that does not, or the pre-pass scan's outcome (sparse sources, or the whole-file index for a file the
@@ -220,6 +220,7 @@ arena cannot serve).
 - `@ifc-lite/geometry/world-frame`: render frame to IFC world coordinates and back (`ifcToViewerAxes`, `viewerToIfcAxes`, `renderFrameWorldOffset`)
 - `@ifc-lite/geometry/rtc-rebase`: move already-loaded models onto a federation's shared RTC anchor
 - `@ifc-lite/geometry/geometry-class`: the per-mesh `geometryClass` tags (`GEOM_CLASS_OCCURRENCE`, `GEOM_CLASS_INSTANCED_TYPE`, ..., `geometryClassOf`)
+- `@ifc-lite/geometry/linear-map`: what a stretching or mirroring map does to normals and to the order of triangles (`normalMap`, `transformNormals`, `linearDeterminant`, `reverseTriangles`)
 - `@ifc-lite/geometry/remesh`: `RemeshClient` re-meshes edited elements in a long-lived wasm worker, in the frame and style of the model's load
 - `@ifc-lite/geometry/rhino-export`: `exportRhinoScene(bytes, options)` builds the encoded Rhino scene (manifest JSON and binary blob) that `@ifc-lite/rhino3dm` writes as `.3dm`, plus its option types and value lists
 - `@ifc-lite/geometry/scan-segmentation`: `segmentScan` detects planes and cylinders in a point cloud (Rust via wasm)

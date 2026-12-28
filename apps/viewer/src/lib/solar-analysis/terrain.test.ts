@@ -119,6 +119,23 @@ test('#13853 preserve a nested courtyard and reject missing ring references', ()
   assert.throws(() => normaliseOsm(JSON.stringify({elements:[parent]})), /nested OSM/);
 });
 
+// Dam square, Amsterdam: relation 3581185 lists the courtyard building 3581187 without a role.
+test('Dam square: a building group keeps its relation members as references', () => {
+  const square = (r: number) => [[-r,-r],[r,-r],[r,r],[-r,r],[-r,-r]].map(([lat,lon]) => ({lat,lon}));
+  const group = (...roles: string[]) => ({type:'relation',id:1,tags:{building:'yes',type:'building'},
+    members:roles.map(role => ({type:'relation',ref:2,role}))});
+  const child = {type:'relation',id:2,tags:{building:'commercial',type:'multipolygon'},members:[
+    {type:'way',ref:3,role:'outer',geometry:square(2)}, {type:'way',ref:4,role:'inner',geometry:square(1)},
+  ]};
+  for (const role of ['', 'outline', 'part']) {
+    const data = JSON.parse(normaliseOsm(JSON.stringify({elements:[group(role),child]})));
+    assert.deepEqual(data.elements, [group(role),child]);
+    assert.equal(normaliseOsm(JSON.stringify(data)),JSON.stringify(data));
+  }
+  // An outline that is not itself a building would be lost, so it is still refused.
+  assert.throws(() => normaliseOsm(JSON.stringify({elements:[group('outline'),{...child,tags:{type:'multipolygon'}}]})), /no geometry/);
+});
+
 test('#13853 download requests direct child relations with inline geometry', async (t) => {
   let query = '';
   t.mock.method(globalThis, 'fetch', async (url: URL) => {

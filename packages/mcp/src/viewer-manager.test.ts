@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { closeSync, constants, openSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +43,55 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `;
+
+// The viewer can start long after load. Its file binding must still belong to that model (#11534).
+describe('viewer model source', () => {
+  it.for(['different file before open', 'different file', 'custom registry', 'symlink', 'FIFO', 'directory', 'missing'])(
+    'refuses a replacement (%s) and serves the restored model on the same port',
+    async (change, { skip }) => {
+      if (change === 'FIFO' && process.platform === 'win32') skip('mkfifo requires POSIX');
+      const dir = await mkdtemp(join(tmpdir(), 'viewer-model-'));
+      const path = join(dir, 'model.ifc');
+      const original = join(dir, 'original.ifc');
+      const vm = new ViewerManager(() => null);
+      let release: NodeJS.Timeout | undefined;
+      try {
+        await writeFile(path, MODEL);
+        const model = await loadIfcModel(path);
+        if (change === 'different file before open') {
+          await rename(path, original);
+          await writeFile(path, 'replacement');
+        }
+        // A custom registry can return a new object without the loader's provenance.
+        const { url } = await vm.open(change === 'custom registry' ? { ...model } : model);
+        const get = () => fetch(new URL('/model.ifc', url), { signal: AbortSignal.timeout(2500) });
+        if (change !== 'different file before open') {
+          await rename(path, original);
+          if (change === 'symlink') await symlink(original, path);
+          if (change === 'different file' || change === 'custom registry') await writeFile(path, 'replacement');
+          if (change === 'directory') await mkdir(path);
+          if (change === 'FIFO') {
+            execFileSync('mkfifo', [path]);
+            release = setTimeout(() => closeSync(openSync(path, constants.O_RDWR | constants.O_NONBLOCK)), 1000);
+          }
+        }
+        const refusal = await get();
+        clearTimeout(release);
+        expect(refusal.status).toBe(403);
+        expect(await refusal.text()).toBe('Model unavailable');
+        await rm(path, { recursive: true, force: true });
+        await rename(original, path);
+        const restored = await get();
+        expect(restored.status).toBe(200);
+        expect(await restored.text()).toBe(MODEL);
+      } finally {
+        clearTimeout(release);
+        vm.close();
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});
 
 describe('ViewerManager silent catches', () => {
   let warnSpy: ReturnType<typeof vi.spyOn>;

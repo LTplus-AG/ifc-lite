@@ -4,7 +4,7 @@
 
 import type { TextFont, DocumentValidationError } from './types.js';
 import { truncateToWidth } from './compose-text.js';
-import { REPORT_MARGIN } from '../export/report/compose.js';
+import { REPORT_MARGIN } from '../export/report/report-constants.js';
 import { validatePageBand, type PageBand } from './page-band.js';
 
 export type PageHeading = PageBand;

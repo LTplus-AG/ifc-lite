@@ -119,16 +119,26 @@ pub(crate) fn drop_enclosed_cavities(mesh: &mut Mesh, weld_eps: f32) -> CavitySt
     }
 
     // -- Apply: index subset, vertex buffer untouched.
+    let restored_set = mesh.restored_index_set();
+    let mut new_restored = Vec::new();
     let mut kept: Vec<u32> = Vec::with_capacity(mesh.indices.len());
     let mut triangles_dropped = 0u32;
-    for (tri, &ci) in mesh.indices.chunks_exact(3).zip(&by_triangle) {
+    for (n, (tri, &ci)) in mesh.indices.chunks_exact(3).zip(&by_triangle).enumerate() {
         if ci != UNASSIGNED && drop[ci] {
             triangles_dropped += 1;
         } else {
+            if let Some(ref set) = restored_set {
+                if set.contains(&(n as u32)) {
+                    new_restored.push((kept.len() / 3) as u32);
+                }
+            }
             kept.extend_from_slice(tri);
         }
     }
     mesh.indices = kept;
+    if restored_set.is_some() {
+        mesh.restored_needles = new_restored;
+    }
     CavityStats {
         components_dropped,
         triangles_dropped,

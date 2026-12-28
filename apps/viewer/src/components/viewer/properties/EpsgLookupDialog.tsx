@@ -26,6 +26,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { EpsgLookupError } from './EpsgLookupError';
 import { EpsgAreaOfUseLine } from './epsg-area-of-use';
 
@@ -154,7 +155,13 @@ export function EpsgLookupDialog({ onSelect, children, onCity }: EpsgLookupDialo
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
-        if (!nextOpen) resetSearchState();
+        if (nextOpen) {
+          void ensureMutationAuthoringRuntime().catch((err: unknown) => {
+            console.warn('[EpsgLookupDialog] mutation runtime unavailable:', err);
+          });
+        } else {
+          resetSearchState();
+        }
       }}
     >
       <DialogTrigger asChild>

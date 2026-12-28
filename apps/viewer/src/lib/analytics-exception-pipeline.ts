@@ -16,21 +16,27 @@ import { frameCount } from './analytics-noise.js';
 // filtered, grouped, and suppressed centrally instead of triaged one by one.
 // Unrecognised exceptions (`unknown`) are left untagged so an unrelated app
 // failure is never mislabelled as a geometry/load error. See ./load-errors.ts.
-const exceptionMessage = (
+const exceptionEntry = (
   props: Record<string, unknown> | undefined,
-): string | undefined => {
+): { value: string; type?: unknown; synthetic: boolean } | undefined => {
   if (!props) return undefined;
   const list = props.$exception_list;
   if (Array.isArray(list)) {
     for (const e of list) {
-      const v = (e as { value?: unknown })?.value;
-      if (typeof v === 'string' && v) return v;
+      const entry = e as { type?: unknown; value?: unknown; mechanism?: { synthetic?: unknown } } | null;
+      if (entry && typeof entry.value === 'string' && entry.value) {
+        return { value: entry.value, type: entry.type, synthetic: entry.mechanism?.synthetic === true };
+      }
     }
   }
   const values = props.$exception_values;
-  if (Array.isArray(values) && typeof values[0] === 'string') return values[0] as string;
+  if (Array.isArray(values) && typeof values[0] === 'string') return { value: values[0] as string, synthetic: false };
   return undefined;
 };
+
+const exceptionMessage = (
+  props: Record<string, unknown> | undefined,
+): string | undefined => exceptionEntry(props)?.value;
 
 export const tagErrorKind = (
   event: { event?: string; properties?: Record<string, unknown> },
@@ -38,9 +44,13 @@ export const tagErrorKind = (
   if (event.event !== '$exception' || !event.properties) return;
   // Don't clobber an explicit kind set at the capture site.
   if (typeof event.properties.error_kind === 'string') return;
-  const message = exceptionMessage(event.properties);
-  if (message === undefined) return;
-  const kind = classifyLoadError(message, event.properties.context);
+  const entry = exceptionEntry(event.properties);
+  if (entry === undefined) return;
+  const kind = classifyLoadError(
+    entry.value,
+    event.properties.context,
+    { type: entry.type, synthetic: entry.synthetic },
+  );
   // Only tag recognised families — never stamp `unknown` onto an unrelated
   // exception (that would mislabel it as a triaged load error).
   if (kind === 'unknown') return;

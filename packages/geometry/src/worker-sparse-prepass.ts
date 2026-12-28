@@ -349,7 +349,8 @@ export function runSparsePrepass(
       typeJobIds = stage3.typeJobIds;
     }
 
-    // All stages succeeded with zero unresolved misses: emit canonical event stream.
+    // All stages succeeded with zero unresolved misses: emit held unit reports once and stream events.
+    api.sparsePrepass(4, EMPTY_U32, EMPTY_F64);
     emit(metaResult.meta);
     emit(metaResult.sparseFacts);
     emit(stage2.styles);

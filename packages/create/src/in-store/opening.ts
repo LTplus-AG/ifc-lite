@@ -13,7 +13,8 @@
  *
  *   - wall host: the profile sits in the wall's XZ plane (X along the axis,
  *     Z up) and is extruded across the wall's local Y, centred on the wall's
- *     body, by `CutDepth` (default: body thickness plus 50 mm per side)
+ *     body at the opening, by `CutDepth` (default: the thickness there plus
+ *     50 mm per side); refused on a corner, leg or step of the wall (#15251)
  *   - slab host: the profile sits in the slab's XY plane and is extruded along
  *     +Z from 50 mm below the body to 50 mm above it
  *
@@ -23,6 +24,7 @@
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { toNativeLength, type HostAnchor } from './anchor.js';
+import { hostSection, NOISE, SECTION_REFUSAL } from './wall-section.js';
 import {
   assertPositiveFinite,
   emitBodyRepresentation,
@@ -127,11 +129,12 @@ interface OpeningGeometry {
 function resolveCutDepth(host: HostAnchor, thickness: number | null, requested: number | undefined, op: string): number {
   if (requested !== undefined) {
     assertPositiveFinite([requested], `${op}: CutDepth must be positive`);
-    const cut = toNativeLength(host, requested);
-    if (thickness !== null && cut < thickness) {
+    // Both in metres: the caller's depth is rounded to the file's unit, the thickness is not. One that is meant to be the thickness is.
+    const scale = host.lengthUnitScale || 1, rounding = 1e-9 * Math.max(1, scale);
+    if (thickness !== null && requested < thickness * scale - NOISE - rounding) {
       throw new Error(`${op}: CutDepth ${requested} is shallower than the host #${host.hostId} body; the opening would not cut through`);
     }
-    return cut;
+    return Math.max(toNativeLength(host, requested), thickness ?? 0);
   }
   if (thickness === null) {
     throw new Error(`${op}: cannot read the thickness of host #${host.hostId} from its Body geometry; pass CutDepth`);
@@ -146,11 +149,13 @@ function wallOpeningGeometry(editor: StoreEditor, host: HostAnchor, params: Open
   const sill = params.Sill ?? 0;
   if (!Number.isFinite(params.Offset) || !Number.isFinite(sill)) throw new Error(`${op}: Offset and Sill must be finite`);
 
-  const bounds = host.hostBounds;
-  const thickness = bounds ? bounds.max[1] - bounds.min[1] : null;
-  const cutDepth = resolveCutDepth(host, thickness, params.CutDepth, op);
-  const centreY = bounds ? (bounds.min[1] + bounds.max[1]) / 2 : 0;
   const width = toNativeLength(host, params.Width);
+  const offset = toNativeLength(host, params.Offset);
+  const section = hostSection(host, offset - width / 2, offset + width / 2);
+  if (typeof section === 'string') throw new Error(SECTION_REFUSAL[section]);
+  const thickness = section ? section[1] - section[0] : null;
+  const cutDepth = resolveCutDepth(host, thickness, params.CutDepth, op);
+  const centreY = section ? (section[0] + section[1]) / 2 : 0;
   const height = toNativeLength(host, params.Height);
 
   // Local Z (extrusion) = wall -Y, local X = wall X, so local Y = wall Z (up)
@@ -159,7 +164,7 @@ function wallOpeningGeometry(editor: StoreEditor, host: HostAnchor, params: Open
   const placementId = emitLocalPlacement(
     editor,
     host.hostPlacementId,
-    [toNativeLength(host, params.Offset), centreY + cutDepth / 2, toNativeLength(host, sill)],
+    [offset, centreY + cutDepth / 2, toNativeLength(host, sill)],
     [0, -1, 0],
     [1, 0, 0],
   );

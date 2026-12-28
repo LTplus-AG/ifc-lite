@@ -121,7 +121,7 @@ it('shows the replacement after a completion recolour swaps the mesh array (#702
   renderInViewport(<Probe />);
   const a = mesh(), b = mesh();
   append('m', [a, b]);
-  act(() => { useViewerStore.getState().updateMeshColors(new Map([[b.expressId, [0, 1, 0, 1]]])); });
+  act(() => { useViewerStore.getState().updateMeshColors(useViewerStore.getState().activeModelId, new Map([[b.expressId, [0, 1, 0, 1]]])); });
   assert.deepEqual(ids(seen!.merged), [a.expressId, b.expressId]);
   assert.deepEqual(seen!.merged[1].color, [0, 1, 0, 1]);
   assert.equal(seen!.merged[1].modelIndex, 0);
@@ -263,7 +263,7 @@ for (const replacement of ['colors', 'peer', 'clear'] as const) it(`empties fede
   act(() => {
     useViewerStore.getState().releaseGeometryMemory();
     if (replacement === 'clear') useViewerStore.getState().clearAllModels();
-    else if (replacement === 'colors') useViewerStore.getState().updateMeshColors(new Map([[first.expressId, [0, 1, 0, 1]]]));
+    else if (replacement === 'colors') useViewerStore.getState().updateMeshColors(useViewerStore.getState().activeModelId, new Map([[first.expressId, [0, 1, 0, 1]]]));
     else {
       const state = useViewerStore.getState(), model = state.models.get('b')!, fresh = mesh();
       useViewerStore.setState({ models: new Map(state.models).set('b', { ...model, geometryResult: { ...model.geometryResult!, meshes: [fresh] } }) });
@@ -284,7 +284,7 @@ it('releases previously retained federation wrappers after an earlier recolour (
   startLoad('b'); const peer = mesh(); append('b', [peer]);
   act(() => { useViewerStore.getState().setActiveModel('a'); useViewerStore.setState({ boundedGeometryMode: true }); });
   const retained = seen!.merged.find(m => m.expressId === first.expressId)!;
-  act(() => useViewerStore.getState().updateMeshColors(new Map([[first.expressId, [0, 1, 0, 1]]])));
+  act(() => useViewerStore.getState().updateMeshColors(useViewerStore.getState().activeModelId, new Map([[first.expressId, [0, 1, 0, 1]]])));
   assert.equal(retained.positions.length, 9, 'recolour itself retains uploadable geometry');
   act(() => useViewerStore.getState().releaseGeometryMemory());
   assert.equal(retained.positions.length, 0, 'a preceding immutable replacement cannot strand a retained alias');
@@ -347,7 +347,7 @@ it('colour reset preserves release ownership of retained viewport copies (#6584)
   startLoad('b'); append('b', [mesh()]);
   act(() => useViewerStore.getState().setActiveModel('a'));
   const retained = seen!.merged.find(mesh => mesh.modelIndex === seen!.indices.get('a'))!;
-  act(() => useViewerStore.getState().updateMeshColors(new Map([[retained.expressId, [0, 1, 0, 1]]]), { override: true }));
+  act(() => useViewerStore.getState().overrideMeshColors(new Map([[retained.expressId, [0, 1, 0, 1]]])));
   act(() => useViewerStore.getState().resetMeshColors());
   act(() => { useViewerStore.setState({ boundedGeometryMode: true }); useViewerStore.getState().releaseGeometryMemory(); });
   assert.equal(retained.positions.length, 0);

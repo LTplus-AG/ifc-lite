@@ -51,7 +51,7 @@ function libraryRevision(expected: number) { if (useViewerStore.getState().valid
 const runInput = { type: 'object' as const, properties: { run_id: { type: 'string' as const, minLength: 1, maxLength: 100 } }, required: ['run_id' as const], additionalProperties: false as const };
 export const nativeValidationOperations = [
   viewerOperation(meta('validation.state', 'Inspect current native IDS/rule definitions, active drafts, definition revision and live report summary.'), emptySchema, () => {
-    const s = useViewerStore.getState(); return out({ definitions: s.validationDefinitions, revision: s.validationDefinitionRevision, errors: s.validationDefinitionsError,
+    const s = useViewerStore.getState(); return out({ definitions: s.validationDefinitions, revision: s.validationDefinitionRevision, errors: s.validationDefinitionsError?.reason ?? null,
       validationDefinitionsHydrating: s.validationDefinitionsHydrating,
       ruleDraft: s.validationRuleSetDraft, ruleEditing: s.validationRuleSetEditing, idsDocument: s.idsDocument, reportSummary: s.idsValidationReport?.summary ?? null });
   }),
@@ -73,21 +73,21 @@ export const nativeValidationOperations = [
         if (i.action === 'rules.draft') s.setValidationRuleSetDraft(parsed.file);
         else if (!i.id && s.validationDefinitions.entries.length >= MAX_DEFINITIONS)
           throw unavailable('The native validation definition library is full.');
-        else if (!s.addValidationDefinition({ kind: 'rules', file: parsed.file }, i.id || undefined)) throw invalidInput('refused', s.validationDefinitionsError ?? 'Native definition was refused.');
-        return { revision: useViewerStore.getState().validationDefinitionRevision, storageError: useViewerStore.getState().validationDefinitionsError };
+        else if (!s.addValidationDefinition({ kind: 'rules', file: parsed.file }, i.id || undefined)) throw invalidInput('refused', s.validationDefinitionsError?.reason ?? 'Native definition was refused.');
+        return { revision: useViewerStore.getState().validationDefinitionRevision, storageError: useViewerStore.getState().validationDefinitionsError?.reason ?? null };
       }));
     }
     if (i.action === 'ids.import') {
       const document = decodedInput('content', () => parseIDS(i.content)); return out(c.commit(() => { libraryRevision(i.definition_revision); const s = useViewerStore.getState();
         if (!i.id && s.validationDefinitions.entries.length >= MAX_DEFINITIONS)
           throw unavailable('The native validation definition library is full.');
-        if (!s.addValidationDefinition({ kind: 'ids', xml: i.content, document }, i.id || undefined)) throw invalidInput('refused', s.validationDefinitionsError ?? 'Native IDS definition was refused.');
-        return { revision: useViewerStore.getState().validationDefinitionRevision, storageError: useViewerStore.getState().validationDefinitionsError };
+        if (!s.addValidationDefinition({ kind: 'ids', xml: i.content, document }, i.id || undefined)) throw invalidInput('refused', s.validationDefinitionsError?.reason ?? 'Native IDS definition was refused.');
+        return { revision: useViewerStore.getState().validationDefinitionRevision, storageError: useViewerStore.getState().validationDefinitionsError?.reason ?? null };
       }));
     }
     return out(c.commit(() => { libraryRevision(i.definition_revision); const s = useViewerStore.getState();
       if (i.action === 'activate') s.selectValidationDefinition(i.id); else if (i.action === 'remove') s.removeValidationDefinition(i.id); else s.deactivateValidationDefinition(i.kind);
-      return { revision: useViewerStore.getState().validationDefinitionRevision, storageError: useViewerStore.getState().validationDefinitionsError };
+      return { revision: useViewerStore.getState().validationDefinitionRevision, storageError: useViewerStore.getState().validationDefinitionsError?.reason ?? null };
     }));
   }),
   operation<{ xml: string; scope: 'whole' | 'subset'; entity_ids: number[] }>(meta('validation.ids.run', 'Execute canonical IDS XML through the panel’s shared native IDS runner, including pending edits and explicit whole/subset scope. Produces the same revision-bound run handles as information rules.'), {

@@ -5,6 +5,7 @@
 import { NativeReviewCaptures, createNativeReviewIdentityTable, type NativeReviewModel } from '@ifc-lite/sdk/review';
 import { modelAllowed, scopeAllows } from '../auth/scope.js';
 import type { LoadedModel, ModelRegistry, ToolContext } from '../context.js';
+import type { Kept } from '../safe-read.js';
 
 // Registries are transport-session owned. Explicit principal/session keys also
 // isolate hand-built servers that intentionally share a registry between callers.
@@ -19,6 +20,18 @@ export function reviewCaptures(ctx: ToolContext): NativeReviewCaptures {
     captures = new NativeReviewCaptures(); sessions.set(key, captures);
   }
   return captures;
+}
+
+/** Keeps the report of `token` for `review_findings`, once the files it was made from have passed their last check. */
+export function retainedReport(ctx: ToolContext, token: Parameters<NativeReviewCaptures['finish']>[0], report: Parameters<NativeReviewCaptures['finish']>[1]): Kept {
+  const captures = reviewCaptures(ctx);
+  return {
+    store() {
+      if (ctx.signal.aborted) throw new DOMException('Validation aborted', 'AbortError');
+      captures.finish(token, report);
+    },
+    drop: () => captures.abandon(token, ctx.signal.aborted ? 'aborted' : 'producer-failed'),
+  };
 }
 
 export function nativeReviewModel(model: LoadedModel): NativeReviewModel {

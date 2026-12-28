@@ -10,6 +10,7 @@ use crate::Point3;
 /// Emit the right end of each accepted chord in increasing parameter order.
 /// Depth is bounded by log2(MAX_BSPLINE_EDGE_SEGMENTS * density), at most
 /// nine subdivisions on a path. No file references are followed here.
+/// `at` is the curve's evaluator for the sampled range.
 /// `mid` is the span's middle sample when its parent already evaluated it.
 ///
 /// A middle on the chord is not yet a straight span: an S has one too. The
@@ -20,6 +21,7 @@ use crate::Point3;
 /// halving, which a periodic curve cannot all put on its axis, are tested.
 pub(super) fn refine_span(
     curve: &BSplineCurve,
+    at: &impl Fn(f64) -> Point3<f64>,
     lo: (f64, Point3<f64>),
     hi: (f64, Point3<f64>),
     mid: Option<(f64, Point3<f64>)>,
@@ -28,7 +30,7 @@ pub(super) fn refine_span(
     emit: &mut impl FnMut(f64, Point3<f64>),
 ) {
     if depth > 0 {
-        let probe = |t: f64| (t, curve.at(t));
+        let probe = |t: f64| (t, at(t));
         let off = |p: &(f64, Point3<f64>)| off_chord(&p.1, &lo.1, &hi.1);
         let mid = mid.unwrap_or_else(|| probe(f64::midpoint(lo.0, hi.0)));
         let (mut left, mut right) = (None, None);
@@ -51,8 +53,8 @@ pub(super) fn refine_span(
             }
         }
         if split {
-            refine_span(curve, lo, mid, left, depth - 1, off_chord, emit);
-            refine_span(curve, mid, hi, right, depth - 1, off_chord, emit);
+            refine_span(curve, at, lo, mid, left, depth - 1, off_chord, emit);
+            refine_span(curve, at, mid, hi, right, depth - 1, off_chord, emit);
             return;
         }
     }

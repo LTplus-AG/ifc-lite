@@ -1,0 +1,39 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>Change it. Check it.</title>
+<lead>
+  <p>Edit properties, attributes and geometry. Validate, find clashes and send the issues on.</p>
+</lead>
+<what>
+  <dl class="rows">
+    <div><dt>Edit</dt><dd>Kept as a layer until you export. The viewer has undo.</dd></div>
+    <div><dt>IDS</dt><dd>Check against information requirements.</dd></div>
+    <div><dt>Clash</dt><dd>Hard clashes and clearances, by rule.</dd></div>
+    <div><dt>BCF</dt><dd>Read and write issues with viewpoints.</dd></div>
+  </dl>
+</what>
+<how>
+  <x-code lang="ts" title="Edit, and see what changed">
+import { extractPropertiesOnDemand as read }
+  from '@ifc-lite/parser';
+import { MutablePropertyView }
+  from '@ifc-lite/mutations';
+
+const wall = store.entityIndex.byType
+  .get('IFCWALL')![0];
+const view = new MutablePropertyView(null, 'a');
+view.setOnDemandExtractor((id) => read(store, id));
+view.setProperty(wall,
+  'Pset_WallCommon', 'FireRating', 'REI 60');
+view.getMutations(); // old and new values
+  </x-code>
+  <x-code lang="sh" title="Check, in the terminal">
+ifc-lite ids model.ifc requirements.ids
+  </x-code>
+</how>
+<proof>
+  <dl class="nums">
+    <div><dt>{{ids.agree}} of {{ids.cases}}</dt><dd>buildingSMART IDS test cases give the expected result</dd></div>
+  </dl>
+  <p>The table is rebuilt from the test run and lists every case, beside other validators.</p>
+  <p class="more"><a href="/docs/guide/ids-conformance/">IDS conformance</a> <a href="/docs/guide/mutations/">Editing</a> <a href="/docs/guide/clash-detection/">Clash</a> <a href="/docs/guide/bcf/">BCF</a></p>
+</proof>

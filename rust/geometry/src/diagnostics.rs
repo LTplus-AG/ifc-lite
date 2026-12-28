@@ -74,15 +74,16 @@ impl fmt::Display for BoolOp {
 /// Why a boolean operation failed or was skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoolFailureReason {
-    /// HISTORICAL: at least one operand exceeded the deleted legacy BSP CSG
-    /// polygon cap. The pure-Rust exact kernel has no operand cap, so this is
-    /// no longer emitted by the boolean ops; the variant (and its JSON label)
-    /// is kept for the frozen diagnostics surface and void-router plumbing.
+    /// The cut used up a work limit of the kernel (`kernel::budget`, per boolean
+    /// or per element) and was dropped. Carries the triangle counts of its two
+    /// operands. The name and JSON label are from the deleted BSP kernel, which
+    /// had a polygon cap; they stay for the frozen diagnostics surface.
     OperandTooLarge {
         polys_a: usize,
         polys_b: usize,
     },
-    /// One or both operand meshes were empty before polygon extraction.
+    /// An operand mesh came out empty and nothing explains it. One that is empty
+    /// as authored, like the intersection of two solids apart, is no failure (#14799).
     EmptyOperand,
     /// Polygon extraction yielded an empty list (degenerate / non-finite vertices).
     DegenerateOperand,
@@ -125,14 +126,12 @@ pub enum BoolFailureReason {
     },
     /// Catch-all for kernel-specific errors (free-form string).
     KernelError(String),
-    /// `IfcBooleanResult.DIFFERENCE` produced an empty mesh from a non-empty
-    /// host. Almost always a buggy export — a clip plane authored AT the
-    /// wall's top with `AgreementFlag = .T.` (issue #821, Revit IFC2x3
-    /// TallBuilding.ifc) makes the half-space material region exactly cover
-    /// the wall body, so the strict-spec subtract yields nothing. The caller
-    /// falls back to the un-cut host (matching what BIMVision and similar
-    /// viewers do in practice) and records this so the loss surfaces in
-    /// diagnostics rather than as a silently missing element.
+    /// A polygonal-bounded half-space removed the whole host. That is most often
+    /// what the file says, and the result stands. It is on record because the
+    /// kernel takes faces within a few steps of its grid for one (about 0.12 mm
+    /// in a file in metres): a boundary that ends just short of the host removes
+    /// the strip beside it too. Until #14808 this named a half-space whose cut
+    /// was ignored because it emptied a host near its own faces (#821).
     DifferenceEmptiedHost,
     /// A boolean operand's `IfcRepresentationItem` type has no meshing branch
     /// in `BooleanClippingProcessor::leaf_operand`, so the operand resolved
@@ -225,7 +224,7 @@ impl fmt::Display for BoolFailureReason {
         match self {
             BoolFailureReason::OperandTooLarge { polys_a, polys_b } => write!(
                 f,
-                "operand polygon counts ({polys_a}, {polys_b}) exceed BSP cap"
+                "cut stopped at a work limit of the geometry kernel (operands of {polys_a} and {polys_b} triangles)"
             ),
             BoolFailureReason::EmptyOperand => f.write_str("operand mesh empty"),
             BoolFailureReason::DegenerateOperand => f.write_str("operand polygons degenerate"),
@@ -249,7 +248,7 @@ impl fmt::Display for BoolFailureReason {
                 "boolean operand walk exhausted its per-item node visit budget; the item is dropped",
             ),
             BoolFailureReason::DifferenceEmptiedHost => f.write_str(
-                "DIFFERENCE removed the entire host; reverted to un-cut",
+                "a bounded half-space removed the entire host",
             ),
             BoolFailureReason::ManifoldOutputDegenerate {
                 host_tris,

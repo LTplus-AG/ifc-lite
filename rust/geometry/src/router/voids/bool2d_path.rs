@@ -82,6 +82,7 @@ pub fn take_bool2d_stats() -> (u64, u64) {
 /// Captured 2D-subtraction data for a host + its openings, sufficient to build
 /// the cut mesh WITHOUT the decoder (so the numerical execution can run it on
 /// pure geometry). Captured by the owned planar opening control.
+#[derive(Clone)]
 pub(crate) struct Bool2dCut {
     /// Host profile (outer + any existing holes) in the solid's profile plane.
     pub(crate) host_profile: Profile2D,

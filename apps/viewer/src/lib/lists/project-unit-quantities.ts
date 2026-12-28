@@ -9,8 +9,9 @@
  * square-metre project) is stored raw, so without this step it is summed as if
  * it were 5,000,000 m2. Re-express such a quantity in the project's unit.
  *
- * A member `Unit` that does not resolve yields NaN (never an inherited guess);
- * the list engine renders a non-finite quantity as an empty cell.
+ * Where the member's `Unit` or the project's cannot be read there is no such
+ * number. The quantity then keeps the one it has, marked `explicitUnitUnresolved`,
+ * and the list engine shows it as text that no sum counts (#14926).
  *
  * The conversion lives in `createProjectUnitListDataProvider`, used where list
  * and schedule values are produced. The plain `createListDataProvider` keeps
@@ -20,10 +21,13 @@
 
 import { ProjectUnits, extractProjectUnits, quantitySiScale } from '@ifc-lite/parser';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import type { Quantity, QuantitySet } from '@ifc-lite/data';
+import { exactTypeName, type Quantity, type QuantitySet } from '@ifc-lite/data';
 import type { ListDataProvider } from '@ifc-lite/lists';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { isTypeObjectClass } from '@ifc-lite/rules';
+import { createNamedSourceSetReader } from '../named-source-sets.js';
 import { createListDataProvider, type ZoneListContext } from './adapter.js';
+import { effectiveListTypeName } from './effective-provider-entities.js';
 
 const unitsByStore = new WeakMap<IfcDataStore, ProjectUnits>();
 
@@ -54,6 +58,7 @@ function quantitySetsInProjectUnits(store: IfcDataStore, sets: QuantitySet[]): Q
       const { explicitUnitSiScale: _scale, explicitUnitUnresolved: _unresolved, explicitUnit: _symbol, ...own } = quantity;
       // `own` carries no explicit unit, so this is the project's scale for the quantity's type.
       const projectScale = quantitySiScale(own, units);
+      if (Number.isNaN(ownScale) || Number.isNaN(projectScale)) return { ...quantity, explicitUnitUnresolved: true };
       // Keep the precision of the numeric cell used by sums and exports.
       const value = ownScale === projectScale ? quantity.value : quantity.value * (ownScale / projectScale);
       return { ...own, value };
@@ -78,4 +83,42 @@ export function createProjectUnitListDataProvider(
     getQuantitySets: (id) => quantitySetsInProjectUnits(store, provider.getQuantitySets(id)),
     getTypeQuantitySets: provider.getTypeQuantitySets && ((id) => quantitySetsInProjectUnits(store, provider.getTypeQuantitySets!(id))),
   };
+}
+
+export type NamedListSetReads = Pick<ListDataProvider, 'getPropertySetsByName' | 'getQuantitySetsByName'>;
+
+/**
+ * Named reads for one list run, or undefined when the provider's own set
+ * methods do not read this store. A host can replace those methods while the
+ * run waits, so every read asks `isNative` and otherwise leaves the answer to
+ * the provider.
+ */
+export function namedListSetReads(
+  provider: ListDataProvider,
+  isNative: () => boolean,
+  store: IfcDataStore,
+  view?: MutablePropertyView,
+): NamedListSetReads | undefined {
+  const named = isNative() ? createNamedSourceSetReader(store, view) : undefined;
+  if (!named) return undefined;
+  // The provider reads the sets a type owns in its own way (#15341).
+  const isTypeObject = (id: number) => isTypeObjectClass(view ? effectiveListTypeName(store, view, id) : exactTypeName(store.entities, id));
+  const reads: NamedListSetReads = {
+    getPropertySetsByName: (id, name) => {
+      if (!isNative()) return provider.getPropertySetsByName?.(id, name);
+      // A deleted parent can still be reached by an inherited condition, and the view keeps its added sets.
+      if (view?.isDeleted(id)) return [];
+      if (isTypeObject(id)) return undefined;
+      named.forElement(id);
+      return named.propertySets?.(id, name);
+    },
+  };
+  if (!view) reads.getQuantitySetsByName = (id, name) => {
+    if (!isNative()) return provider.getQuantitySetsByName?.(id, name);
+    if (isTypeObject(id)) return undefined;
+    named.forElement(id);
+    const sets = named.quantitySets?.(id, name);
+    return sets && quantitySetsInProjectUnits(store, sets);
+  };
+  return reads;
 }

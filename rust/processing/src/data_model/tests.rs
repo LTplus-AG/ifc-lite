@@ -4,6 +4,11 @@
 
 use super::*;
 
+#[path = "refused_tests.rs"]
+mod refused_tests;
+#[path = "refused_container_tests.rs"]
+mod refused_container_tests;
+
 /// `extract_data_model`, plus the #3973 structural invariant
 /// (`spatial::spatial_hierarchy_consistency_violations`) asserted over the
 /// resulting `spatial_hierarchy` on every call. Every existing spatial
@@ -882,13 +887,13 @@ fn buckets_contained_elements_by_the_correct_spatial_container_kind() {
     // of the other three (the swapped/wrong-bucket mutation this pins).
     assert_eq!(sh.element_to_site, vec![(10, 2)], "site bucket");
     assert_eq!(sh.element_to_building, vec![(11, 3)], "building bucket");
-    // #11468: the chair in the space the storey aggregates is on that storey too.
-    assert_eq!(sh.element_to_storey, vec![(12, 4), (13, 4)], "storey bucket");
+    // #11468, #14643: the space the storey aggregates and the chair in it are on that storey too.
+    assert_eq!(sh.element_to_storey, vec![(12, 4), (5, 4), (13, 4)], "storey bucket");
     assert_eq!(sh.element_to_space, vec![(13, 5)], "space bucket");
 
     assert_eq!(sh.element_to_site.len(), 1);
     assert_eq!(sh.element_to_building.len(), 1);
-    assert_eq!(sh.element_to_storey.len(), 2);
+    assert_eq!(sh.element_to_storey.len(), 3);
     assert_eq!(sh.element_to_space.len(), 1);
 }
 
@@ -1376,28 +1381,22 @@ fn spurious_back_edge_ifc(order: &str) -> String {
     )
 }
 
-/// #4285 review: the back-edge check is bounded by an upload-wide visit
-/// budget. Once spent, contested children resolve plain first-declared (the
-/// pre-#4285 answer) instead of the parse stalling on a crafted graph - and a
-/// partial descendant walk is never used as "no cycle".
+/// #4285 review: a crafted graph must not make the parse stall. Every part of
+/// this ring has two parents, and the check stays linear and exact (#14614).
 #[test]
-fn back_edge_cycle_check_falls_back_to_first_declared_once_budget_is_spent() {
+fn every_child_of_a_ring_keeps_the_parent_outside_it() {
     let rel = |rel_id: u32, relating_id: u32, related_id: u32| Relationship {
         rel_type: "IfcRelAggregates".to_string(),
         rel_id,
         relating_id,
         related_id,
     };
-    // Storey(#3) -> Building(#2) spurious back-edge declared FIRST, then the
-    // real Project(#1) -> Building(#2) and Building(#2) -> Storey(#3).
-    let relationships = vec![rel(10, 3, 2), rel(11, 1, 2), rel(12, 2, 3)];
-
+    const PARTS: u32 = 100_000;
+    let ring = (0..PARTS).map(|i| rel(10, 100 + i, 100 + (i + 1) % PARTS));
+    let relationships: Vec<Relationship> = ring.chain((0..PARTS).map(|i| rel(11, 1, 100 + i))).collect();
     let resolved = spatial::resolve_aggregate_canonical_parents_for_tests(&relationships);
-    assert_eq!(resolved.get(&2), Some(&1), "default budget: the cycle is broken");
-
-    let starved = spatial::resolve_aggregate_canonical_parents_with_budget(&relationships, 0);
-    assert_eq!(starved.get(&2), Some(&3), "budget spent: first-declared edge wins");
-    assert_eq!(starved.get(&3), Some(&2));
+    assert_eq!(resolved.len(), PARTS as usize);
+    assert!(resolved.values().all(|&parent| parent == 1));
 }
 
 #[test]
@@ -2436,6 +2435,19 @@ fn material_layer_thickness_uses_owning_project_units_5296() {
     assert!((same_unit_type.thickness.unwrap() - 0.2).abs() < 1e-9);
 }
 
+/// The second project's unit has an unknown prefix. That is not the first
+/// project's millimetre either, so its 300 stays unconverted.
+#[test]
+fn material_layer_of_a_project_with_an_unknown_unit_prefix_stays_unconverted() {
+    let ifc = MIXED_PROJECT_MATERIAL_UNITS_IFC
+        .replace("#103=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,", "#103=IFCSIUNIT(*,.LENGTHUNIT.,.BANANA.,")
+        .replace("#3=IFCSIUNIT(*,.LENGTHUNIT.,$,", "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,");
+    let dm = extract_data_model_checked(&ifc);
+    let of = |id| dm.materials.iter().find(|m| m.element_id == id).and_then(|m| m.thickness).expect("thickness");
+    assert!((of(11) - 0.0002).abs() < 1e-12, "first project: millimetres");
+    assert!((of(111) - 300.0).abs() < 1e-9, "second project: unconverted");
+}
+
 /// Issue #5475: an `IfcPropertyReferenceValue` reads as the referenced
 /// object's `Name`, else its `Identification`, else `#<id>`, the same as
 /// `resolvePropertyReferenceValue` on the browser side. The reference is
@@ -3015,10 +3027,113 @@ fn space_contained_elements_map_to_the_storey_aggregating_the_space() {
     assert_eq!(storey_of(&dm, 9), Some(4), "direct containment unchanged");
     // The space lookup is unchanged and rows are not duplicated.
     assert!(dm.spatial_hierarchy.element_to_space.contains(&(7, 6)));
-    for id in [7, 8, 9, 14] {
+    for id in [6, 7, 8, 9, 13, 14] {
         let n = dm.spatial_hierarchy.element_to_storey.iter().filter(|(e, _)| *e == id).count();
         assert_eq!(n, 1, "one storey row for #{id}");
     }
+}
+
+#[test]
+fn issue_14643_spaces_nested_in_spaces_map_to_the_storey_above_them() {
+    // Zone #15 is in room #13, which is in room #6 on storey #4. Nothing is contained in it.
+    let nested = SPACE_CONTAINED_IFC.replace(
+        "#30=",
+        "#15=IFCSPATIALZONE('Zone0000000000000000001',$,'Zone',$,$,$,$,$,$);\n\
+         #23=IFCRELAGGREGATES('Agg00000000000000000013',$,$,$,#13,(#15));\n#30=",
+    );
+    let dm = extract_data_model_checked(&nested);
+    for id in [6, 13, 15] {
+        assert_eq!(storey_of(&dm, id), Some(4), "space #{id}");
+    }
+    // Without any contained element the spaces still have a storey.
+    let empty: String = nested
+        .lines()
+        .filter(|line| !line.contains("IFCRELCONTAINEDINSPATIALSTRUCTURE"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let dm = extract_data_model_checked(&empty);
+    let mut rows = dm.spatial_hierarchy.element_to_storey.clone();
+    rows.sort_unstable();
+    assert_eq!(rows, vec![(6, 4), (13, 4), (15, 4)]);
+}
+
+#[test]
+fn issue_14643_a_space_held_by_rel_nests_is_on_the_storey_above_it() {
+    // Room #13, with chair #14, is nested in room #6 on storey #4 through IfcRelNests only.
+    let nested = SPACE_CONTAINED_IFC.replace("#21=IFCRELAGGREGATES", "#21=IFCRELNESTS");
+    assert_ne!(nested, SPACE_CONTAINED_IFC);
+    let dm = extract_data_model_checked(&nested);
+    for id in [6, 13, 14] {
+        assert_eq!(storey_of(&dm, id), Some(4), "#{id}");
+    }
+    let nodes = &dm.spatial_hierarchy.nodes;
+    let room = nodes
+        .iter()
+        .find(|n| n.entity_id == 13)
+        .expect("room #13 is a node");
+    assert_eq!(
+        (room.parent_id, room.level),
+        (6, 5),
+        "it is in the tree under room #6"
+    );
+    // The relationship itself is still reported as the file has it.
+    assert!(dm.relationships.iter().any(|r| {
+        r.rel_type.eq_ignore_ascii_case("IFCRELNESTS") && (r.relating_id, r.related_id) == (6, 13)
+    }));
+}
+
+#[test]
+fn issue_14643_a_space_of_the_building_is_on_the_storey_that_contains_it() {
+    // Room #6, with room #13, is part of building #3 instead of storey #4.
+    let model = |contained: &str| {
+        SPACE_CONTAINED_IFC
+            .replace("$,$,$,#4,(#6));", "$,$,$,#3,(#6));")
+            .replace("#30=", &format!("{contained}\n#30="))
+    };
+    let storeys = |contained: &str| {
+        let dm = extract_data_model_checked(&model(contained));
+        [6, 7, 13, 14].map(|id| storey_of(&dm, id))
+    };
+    let in_storey = |id: u32, storey: u32| {
+        format!("#{id}=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con000000000000000000{id}',$,$,$,(#6),#{storey});")
+    };
+    assert_eq!(storeys(""), [None; 4]);
+    assert_eq!(storeys(&in_storey(40, 5)), [Some(5); 4]);
+    // Contained in two storeys: the first declared.
+    let both = format!("{}\n{}", in_storey(40, 5), in_storey(41, 4));
+    assert_eq!(storeys(&both), [Some(5); 4]);
+}
+
+#[test]
+fn issue_14643_nesting_other_than_a_space_stays_out_of_the_tree() {
+    // Storey #4 nests wall #15, which nothing else holds.
+    let model = SPACE_CONTAINED_IFC.replace(
+        "#30=",
+        "#15=IFCWALL('Wall0000000000000000002',$,'Loose',$,$,$,$,$,$);\n\
+         #23=IFCRELNESTS('Nst00000000000000000001',$,$,$,#4,(#15));\n#30=",
+    );
+    let dm = extract_data_model_checked(&model);
+    // The storey lists it as an element, as the parser does (#14614).
+    assert_eq!(storey_of(&dm, 15), Some(4));
+    let storey = dm.spatial_hierarchy.nodes.iter().find(|n| n.entity_id == 4).expect("storey #4");
+    assert!(storey.element_ids.contains(&15) && !storey.children_ids.contains(&15));
+    assert!(dm.spatial_hierarchy.nodes.iter().all(|n| n.entity_id != 15));
+}
+
+// Malformed: room #14 is aggregated by room #6 on storey #5 first and by room
+// #13 on storey #4 second. A space has one parent, the first declared, so its
+// storey is the one the tree shows it under.
+#[test]
+fn issue_14643_a_space_in_rooms_on_two_storeys_follows_its_one_tree_parent() {
+    let model = SPACE_CONTAINED_TWO_STOREYS_IFC.replace(
+        "#30=",
+        "#14=IFCSPACE('Spac0000000000000000003',$,'Inner',$,$,$,$,$,$,$,$);\n\
+         #23=IFCRELAGGREGATES('Agg00000000000000000013',$,$,$,#6,(#14));\n\
+         #24=IFCRELAGGREGATES('Agg00000000000000000014',$,$,$,#13,(#14));\n#30=",
+    );
+    let dm = extract_data_model_checked(&model);
+    assert_eq!(storey_of(&dm, 14), Some(5));
+    assert_eq!(storey_of(&dm, 7), Some(4), "an element in both rooms keeps the lowest storey id");
 }
 
 const SPACE_CONTAINED_DIRECT_WINS_IFC: &str = r#"ISO-10303-21;
@@ -3265,4 +3380,104 @@ END-ISO-10303-21;
     assert_eq!(nodes.len(), 3);
     let storey = nodes.iter().find(|n| n.entity_id == 2).unwrap();
     assert_eq!(storey.children_ids, [3]);
+}
+
+/// Storey #2 holds room #3; elements are #10 and up.
+fn aggregated_elements_model(records: &str) -> DataModel {
+    extract_data_model_checked(&format!(
+        r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('Proj000000000000000001',$,'Project',$,$,$,$,$,$);
+#2=IFCBUILDINGSTOREY('Stor000000000000000001',$,'Storey',$,$,$,$,$,.ELEMENT.,$);
+#3=IFCSPACE('Spac000000000000000001',$,'Room',$,$,$,$,$,.ELEMENT.,$,$);
+#10=IFCELEMENTASSEMBLY('Assm000000000000000001',$,'A',$,$,$,$,$,$,$);
+#11=IFCBEAM('Beam000000000000000001',$,'B',$,$,$,$,$,$);
+#12=IFCBEAM('Beam000000000000000002',$,'C',$,$,$,$,$,$);
+#100=IFCRELAGGREGATES('Agg0000000000000000001',$,$,$,#1,(#2));
+#101=IFCRELAGGREGATES('Agg0000000000000000002',$,$,$,#2,(#3));
+{records}
+ENDSEC;
+END-ISO-10303-21;
+"#
+    ))
+}
+
+/// The nodes of the tree, by id, and the elements the storey and the room list.
+fn aggregated_elements_tree(dm: &DataModel) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+    let nodes = &dm.spatial_hierarchy.nodes;
+    let mut ids: Vec<u32> = nodes.iter().map(|n| n.entity_id).collect();
+    ids.sort_unstable();
+    let elements = |id| nodes.iter().find(|n| n.entity_id == id).unwrap().element_ids.clone();
+    (ids, elements(2), elements(3))
+}
+
+#[test]
+fn elements_a_container_aggregates_are_its_elements_not_nodes_14614() {
+    let dm = aggregated_elements_model(
+        "#102=IFCRELAGGREGATES('Agg0000000000000000003',$,$,$,#2,(#10));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#10,(#11));
+#104=IFCRELAGGREGATES('Agg0000000000000000005',$,$,$,#3,(#12));",
+    );
+    assert_eq!(aggregated_elements_tree(&dm), (vec![1, 2, 3], vec![10], vec![12]));
+    assert_eq!([10, 11, 12].map(|id| storey_of(&dm, id)), [Some(2); 3]);
+    assert_eq!(dm.spatial_hierarchy.element_to_space, [(12, 3)]);
+}
+
+#[test]
+fn an_aggregated_element_is_listed_once_and_containment_wins_14614() {
+    let dm = aggregated_elements_model(
+        "#102=IFCRELAGGREGATES('Agg0000000000000000003',$,$,$,#2,(#10,#11,#12,#12));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#3,(#12));
+#104=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con0000000000000000001',$,$,$,(#10),#2);
+#105=IFCRELCONTAINEDINSPATIALSTRUCTURE('Con0000000000000000002',$,$,$,(#11),#3);",
+    );
+    assert_eq!(aggregated_elements_tree(&dm), (vec![1, 2, 3], vec![10, 12], vec![11]));
+    assert_eq!(dm.spatial_hierarchy.element_to_space, [(11, 3)]);
+}
+
+/// Which whole an element belongs to is decided as in `packages/parser`: the
+/// first link that names it, nesting included, that closes no cycle.
+#[test]
+fn an_element_with_several_wholes_belongs_to_the_first_that_is_not_its_part_14614() {
+    let tree = |records: &str| {
+        let (_, storey, room) = aggregated_elements_tree(&aggregated_elements_model(records));
+        (storey, room)
+    };
+    // #10 and #11 hold each other; the storey is the only whole outside the loop.
+    let looped = "#102=IFCRELAGGREGATES('Agg0000000000000000003',$,$,$,#11,(#10));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#10,(#11));
+#104=IFCRELAGGREGATES('Agg0000000000000000005',$,$,$,#2,(#10));";
+    assert_eq!(tree(looped), (vec![10], vec![]));
+    let nested_first = "#102=IFCRELNESTS('Nst0000000000000000003',$,$,$,#10,(#11));
+#103=IFCRELAGGREGATES('Agg0000000000000000004',$,$,$,#2,(#11));
+#104=IFCRELAGGREGATES('Agg0000000000000000005',$,$,$,#3,(#12));
+#105=IFCRELNESTS('Nst0000000000000000006',$,$,$,#10,(#12));";
+    assert_eq!(tree(nested_first), (vec![], vec![12]));
+}
+
+#[test]
+fn a_container_has_geometry_only_with_a_representation_of_its_own_14614() {
+    let dm = extract_data_model_checked(
+        r#"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('Proj000000000000000001',$,'Project',$,$,$,'Phase',$,$);
+#2=IFCSITE('Site000000000000000001',$,'Terrain',$,$,$,#30,$,.ELEMENT.,$,$,$,$,$);
+#3=IFCBUILDING('Bldg000000000000000001',$,'Empty',$,$,$,$,$,.ELEMENT.,$,$,$);
+#4=IFCBUILDINGSTOREY('Stor000000000000000001',$,'Slab',$,$,$,#30,$,.ELEMENT.,$);
+#5=IFCBUILDINGSTOREY('Stor000000000000000002',$,'Bare',$,$,$,$,$,.ELEMENT.,$);
+#6=IFCSPACE('Spac000000000000000001',$,'Room',$,$,$,$,$,.ELEMENT.,$,$);
+#30=IFCPRODUCTDEFINITIONSHAPE($,$,());
+ENDSEC;
+END-ISO-10303-21;
+"#,
+    );
+    let with_geometry: Vec<u32> =
+        dm.entities.iter().filter(|e| e.has_geometry && e.entity_id < 30).map(|e| e.entity_id).collect();
+    assert_eq!(with_geometry, [2, 4]);
 }

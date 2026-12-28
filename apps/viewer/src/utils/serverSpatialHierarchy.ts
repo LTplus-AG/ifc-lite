@@ -126,20 +126,22 @@ export function buildSpatialHierarchy(
     }
   }
 
-  // The server serializes direct element containment separately from the
-  // spatial-node tree, so space-like child nodes are not present in its
+  // TODO(remove-by: servers older than `-datamodel-v15` are out of use, maintainers):
+  // a server older than that payload leaves spaces out of its
   // element_to_storey table. Restore the parser path's contract here: an
-  // IfcSpace / IfcSpatialZone directly below a storey resolves to that storey.
+  // IfcSpace / IfcSpatialZone below a storey, directly or through other spaces,
+  // resolves to that storey (#14643).
   const elementToStorey = new Map<number, number>(dataModel.spatialHierarchy.element_to_storey);
   for (const node of dataModel.spatialHierarchy.nodes) {
-    const parent = nodesMap.get(node.parent_id);
-    if (
-      !elementToStorey.has(node.entity_id)
-      && isSpaceLikeSpatialType(IfcTypeEnumFromString(node.type_name))
-      && parent
-      && isStoreyLikeSpatialType(IfcTypeEnumFromString(parent.type_name))
-    ) {
-      elementToStorey.set(node.entity_id, parent.entity_id);
+    if (elementToStorey.has(node.entity_id)) continue;
+    let ancestor: ServerSpatialNode | undefined = node;
+    const climbed = new Set<number>();
+    while (ancestor && !climbed.has(ancestor.entity_id) && isSpaceLikeSpatialType(IfcTypeEnumFromString(ancestor.type_name))) {
+      climbed.add(ancestor.entity_id);
+      ancestor = nodesMap.get(ancestor.parent_id);
+    }
+    if (climbed.size > 0 && ancestor && isStoreyLikeSpatialType(IfcTypeEnumFromString(ancestor.type_name))) {
+      elementToStorey.set(node.entity_id, ancestor.entity_id);
     }
   }
 

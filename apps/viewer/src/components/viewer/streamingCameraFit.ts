@@ -7,6 +7,7 @@
  * linear-infrastructure hint toast shared with post-stream finalization.
  */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { MutableRefObject } from 'react';
 import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
@@ -23,7 +24,7 @@ let linearFitHintShown = false;
 export function notifyLinearFitHint(): void {
   if (linearFitHintShown) return;
   linearFitHintShown = true;
-  toast.info('Linear infrastructure — pan along the alignment, or select an element and press F to zoom in');
+  toast.info(translate('notices.load.linearHint'));
 }
 
 export interface FitInitialStreamingCameraArgs {

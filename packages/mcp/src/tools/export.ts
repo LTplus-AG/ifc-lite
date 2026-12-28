@@ -11,10 +11,11 @@
  * `export_ifcx` and `export_usd` export the current model via Rust too.
  */
 
-import { withIfcBytes, refusingEmpty } from './export-source.js';
+import { exportWarnings, withIfcBytes, refusingEmpty } from './export-source.js';
 import { loadIfcModelFromBytes } from '../loader.js';
-import { writeTransformOutput } from './transform-schema.js';
+import { EDIT_WARNINGS, writeTransformOutput } from './transform-schema.js';
 import { cityAndEnergyExportTools } from './export-city-energy.js';
+import { exportUsdzTool } from './export-usdz.js';
 import { export3dmTool } from './export-3dm.js';
 import { checkStoreyBeforeBaking, hasExportFilter, selectExportEntities, exportIsolation, exportFilterProperties } from './export-selection.js';
 import { basename } from 'node:path';
@@ -88,15 +89,18 @@ const exportIfc: Tool = {
         throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'Export filters matched no entities - nothing to export.' });
       }
     }
-    const content = m.bim.export.ifc(refs, { schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3' });
+    const warnings: string[] = [];
+    const content = m.bim.export.ifc(refs, { schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3', onWarnings: list => { warnings.push(...list); } });
     const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
     await writeOutputFile(filePath, text, ctx, { encoding: 'utf-8' });
+    const reported = exportWarnings(warnings);
     return okResult(
-      `Wrote ${fmtInt(text.length)} bytes to ${filePath}.`,
+      `Wrote ${fmtInt(text.length)} bytes to ${filePath}.${reported.text}`,
       {
         filePath,
         bytes: text.length,
         schema,
+        ...reported.fields,
         exportedCount: refs?.length ?? m.store.entityCount,
         ...(unmatched.length > 0 ? { unmatchedGlobalIds: unmatched } : {}),
       },
@@ -180,7 +184,7 @@ function artifactTool(name: keyof typeof artifactFormats, description: string): 
     annotations: FILE_WRITE,
     outputSchema: {
       type: 'object',
-      properties: { filePath: { type: 'string' }, bytes: { type: 'integer' } },
+      properties: { filePath: { type: 'string' }, bytes: { type: 'integer' }, warnings: EDIT_WARNINGS },
       required: ['filePath', 'bytes'],
       additionalProperties: false,
     },
@@ -202,7 +206,7 @@ function artifactTool(name: keyof typeof artifactFormats, description: string): 
       const filePath = await resolveSafePath(input.file_path, ctx, 'write');
       checkStoreyBeforeBaking(model, input);
       const reparseSelection = hasExportFilter(input) && model.backend.hasPendingChanges();
-      const artifact = await withIfcBytes(model, async (bytes) => {
+      const { artifact, reported } = await withIfcBytes(model, async (bytes, warnings) => {
         let isolated;
         if (reparseSelection) {
           // Isolation IDs must name the records in the STEP bytes the engine
@@ -232,13 +236,13 @@ function artifactTool(name: keyof typeof artifactFormats, description: string): 
           if (result == null) {
             throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: `${label} export produced no output.` });
           }
-          return result;
+          return { artifact: result, reported: exportWarnings(warnings) };
         } finally {
           processor.dispose();
         }
       });
       await writeTransformOutput(ctx, [model], await resolveSafePath(filePath, ctx, 'write'), artifact);
-      const result = okResult(`Wrote ${fmtInt(artifact.length)} bytes to ${filePath}.`, { filePath, bytes: artifact.length });
+      const result = okResult(`Wrote ${fmtInt(artifact.length)} bytes to ${filePath}.${reported.text}`, { filePath, bytes: artifact.length, ...reported.fields });
       if (name === 'gltf' || name === 'jsonld') {
         result.content.push({ type: 'resource_link', uri: pathToFileURL(filePath).href, name: basename(filePath), mimeType, size: artifact.length });
       }
@@ -269,7 +273,7 @@ const exportIfcx: Tool = {
   async handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
-    return withIfcBytes(m, async (bytes) => {
+    return withIfcBytes(m, async (bytes, warnings) => {
       const gp = new GeometryProcessor();
       try {
         await gp.init();
@@ -279,7 +283,8 @@ const exportIfcx: Tool = {
           throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: 'IFCX export produced no output.' });
         }
         await writeOutputFile(filePath, ifcx, ctx);
-        return okResult(`Wrote ${fmtInt(ifcx.length)} bytes to ${filePath}.`, { filePath, bytes: ifcx.length });
+        const reported = exportWarnings(warnings);
+        return okResult(`Wrote ${fmtInt(ifcx.length)} bytes to ${filePath}.${reported.text}`, { filePath, bytes: ifcx.length, ...reported.fields });
       } finally {
         gp.dispose();
       }
@@ -303,7 +308,7 @@ const exportUsd: Tool = {
   async handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
-    return withIfcBytes(m, async (bytes) => {
+    return withIfcBytes(m, async (bytes, warnings) => {
       const gp = new GeometryProcessor();
       try {
         await gp.init();
@@ -317,7 +322,8 @@ const exportUsd: Tool = {
           throw new ToolExecutionError({ code: ToolErrorCode.INTERNAL_ERROR, message: 'USD export produced no output.' });
         }
         await writeOutputFile(filePath, usd, ctx);
-        return okResult(`Wrote ${fmtInt(usd.length)} bytes to ${filePath}.`, { filePath, bytes: usd.length });
+        const reported = exportWarnings(warnings);
+        return okResult(`Wrote ${fmtInt(usd.length)} bytes to ${filePath}.${reported.text}`, { filePath, bytes: usd.length, ...reported.fields });
       } finally {
         gp.dispose();
       }
@@ -325,4 +331,4 @@ const exportUsd: Tool = {
   },
 };
 
-export const exportTools: Tool[] = [exportIfc, exportCsv, exportJson, exportGlb, exportGltf, exportObj, exportJsonld, exportIfcx, exportUsd, export3dmTool, ...cityAndEnergyExportTools];
+export const exportTools: Tool[] = [exportIfc, exportCsv, exportJson, exportGlb, exportGltf, exportObj, exportJsonld, exportIfcx, exportUsd, exportUsdzTool, export3dmTool, ...cityAndEnergyExportTools];

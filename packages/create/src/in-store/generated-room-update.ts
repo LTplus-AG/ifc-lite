@@ -13,15 +13,20 @@ import { existingSpaceFootprintEntriesByStorey } from './space-footprints.js';
 import { offsetRoomFootprint, type BoundaryMode } from './room-footprint-offset.js';
 import { pointInPolygon, polygonArea } from './polygon-2d.js';
 import { roomChainInStore, rewriteRoomOutlineInStore } from './room-store.js';
-import { readAttributes } from './edit/placement-core.js';
+import { createStyleEntityReader } from './style-entity-reader.js';
 import { interiorPoint } from './room-candidates.js';
+
+/** Whether a space is a generated room, by the ObjectType export writes: marking it by attribute name counts too (#14891). */
+export function generatedRoomTest(store: IfcDataStore, editor: StoreEditor): (id: number) => boolean {
+  const read = createStyleEntityReader(store, editor, 'exported');
+  return id => read(id)?.attributes[4] === GENERATED_SPACE_OBJECTTYPE;
+}
 
 export function prepareGeneratedRoomUpdate(store: IfcDataStore, editor: StoreEditor, storeyIds: readonly number[], notices: string[] = []): () => number[] {
   if (!storeyIds.length) return () => [];
   const report = (message: string) => { notices.push(message); console.warn(`[auto-spaces] ${message}`); };
-  const view = editor.getMutationView();
-  const hasGenerated = [...iterateEffectiveEntities(store, view, ['IFCSPACE'])]
-    .some(({ expressId }) => readAttributes(store, view, editor, expressId)?.[4] === GENERATED_SPACE_OBJECTTYPE);
+  const view = editor.getMutationView(), isGenerated = generatedRoomTest(store, editor);
+  const hasGenerated = [...iterateEffectiveEntities(store, view, ['IFCSPACE'])].some(({ expressId }) => isGenerated(expressId));
   if (!hasGenerated) return () => [];
   const spaces = existingSpaceFootprintEntriesByStorey(store, view);
   const detectUncached = (storeyId: number, snapTolerance: number, minArea: number) => {
@@ -43,7 +48,7 @@ export function prepareGeneratedRoomUpdate(store: IfcDataStore, editor: StoreEdi
     return regions;
   };
   const plans = [...new Set(storeyIds)].flatMap(storeyId => {
-    const generated = (spaces.get(storeyId) ?? []).filter(space => readAttributes(store, view, editor, space.expressId)?.[4] === GENERATED_SPACE_OBJECTTYPE);
+    const generated = (spaces.get(storeyId) ?? []).filter(space => isGenerated(space.expressId));
     if (!generated.length) return [];
     return generated.flatMap(space => {
       const snap = view.getPropertyValue(space.expressId, 'IfcLite_SpaceGeneration', 'SnapTolerance');

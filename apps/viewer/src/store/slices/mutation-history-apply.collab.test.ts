@@ -27,6 +27,7 @@ beforeEach(async () => {
     collabRoomId: 'room-a', collabSession: session(), collabRoomModels: new Map([['hello', { slotId: 'm0', pathPrefix: '/m0' }]]),
     mirrorPropertyEdit: (...args) => { mirrored.push(['edit', ...args]); },
     mirrorPropertyDelete: (...args) => { mirrored.push(['delete', ...args]); },
+    mirrorPropertySet: (...args) => { mirrored.push(['set', ...args]); },
     mirrorAttributeEdit: (...args) => { mirrored.push(['attribute', ...args]); },
     mirrorPlacementEdit: (...args) => { mirrored.push(['placement', ...args]); },
   });
@@ -213,5 +214,30 @@ ENDSEC;END-ISO-10303-21;
     state().redo('hello');
     assert.deepEqual(take(), [['attribute', 'hello', WALL_ID, 'Description', '$']]);
     assert.deepEqual(view().getAttributeMutationsForEntity(WALL_ID), [{ name: 'Description', value: '$' }]);
+  });
+});
+
+describe('a whole property set reaches the room (#14867)', () => {
+  it('a deleted property set, its undo and its redo', () => {
+    state().setProperty('hello', WALL_ID, 'Pset_Custom', 'FireRating', 'REI30', PropertyValueType.String);
+    assert.equal(take().length, 1);
+    assert.ok(state().deletePropertySet('hello', WALL_ID, 'Pset_Custom'));
+    assert.ok(!state().getMutationView('hello')!.getForEntity(WALL_ID).some(set => set.name === 'Pset_Custom'));
+    const sent = [['set', 'hello', WALL_ID, 'Pset_Custom']];
+    assert.deepEqual(take(), sent);
+    state().undo('hello');
+    assert.deepEqual(take(), sent);
+    state().redo('hello');
+    assert.deepEqual(take(), sent);
+  });
+
+  it('a new property set, its undo and its redo', () => {
+    assert.ok(state().createPropertySet('hello', WALL_ID, 'Pset_New', [{ name: 'A', value: 'b', type: PropertyValueType.String }]));
+    const sent = [['set', 'hello', WALL_ID, 'Pset_New']];
+    assert.deepEqual(take(), sent);
+    state().undo('hello');
+    assert.deepEqual(take(), sent);
+    state().redo('hello');
+    assert.deepEqual(take(), sent);
   });
 });

@@ -102,7 +102,7 @@ async function run() {
     await hook!.runComparison();
   });
   const result = useViewerStore.getState().compareResult;
-  assert.ok(result, `comparison must publish (error: ${useViewerStore.getState().compareError})`);
+  assert.ok(result, `comparison must publish (error: ${useViewerStore.getState().compareError?.reason})`);
   const byKey = new Map(result.diff.entries.map((e) => [e.key, e]));
   return { result, byKey };
 }

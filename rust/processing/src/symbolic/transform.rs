@@ -23,7 +23,7 @@ pub(super) use operator::resolve_mapping_target;
 
 /// Whether a decode failed because input admission refused the record (#7678).
 pub(super) fn is_refused(error: &ifc_lite_core::Error) -> bool {
-    matches!(error, ifc_lite_core::Error::UnrepresentableReal(_))
+    error.refused_record().is_some()
 }
 
 /// Push a plan-space `(x, y)` pair onto a point buffer, but only if BOTH

@@ -45,6 +45,8 @@ import { PlainButton } from '@/components/ui/plain-button';
 import { FilterGroupEditor, type FilterGroupEditorModel, type FilterGroupEditorState } from './FilterGroupEditor';
 import { SearchModalFilterSelector, useActiveSchemaVersion } from './SearchModal.filter.selector';
 import { readSelector } from '@/lib/search/selector-to-rules';
+import { selectorProblems } from '@/lib/search/selector-problems';
+import { shownRefusal } from '@/lib/refusal';
 import { useTranslation } from '@/i18n';
 
 export function SearchModalFilterBuilder() {
@@ -136,7 +138,7 @@ export function SearchModalFilterBuilder() {
       return;
     }
     if (reading.rules.length === 0) {
-      toast.error(t('searchModal.filterBuilder.noRuleMapped', { unsupported: reading.unsupported.join('; ') }));
+      toast.error(t('searchModal.filterBuilder.noRuleMapped', { unsupported: shownRefusal(selectorProblems(reading.unsupported), t) }));
       return;
     }
     // A `+` union is refused here rather than silently promoting only
@@ -154,7 +156,7 @@ export function SearchModalFilterBuilder() {
     }
     for (const rule of reading.rules) addFilterRule(rule);
     if (reading.unsupported.length > 0) {
-      toast.info(t('searchModal.filterBuilder.addedWithoutParts', { unsupported: reading.unsupported.join('; ') }));
+      toast.info(t('searchModal.filterBuilder.addedWithoutParts', { unsupported: shownRefusal(selectorProblems(reading.unsupported), t) }));
     }
   }, [addFilterRule, schemaVersion, searchQuery, t]);
 

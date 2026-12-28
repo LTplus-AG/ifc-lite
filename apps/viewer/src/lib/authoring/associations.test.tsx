@@ -22,6 +22,11 @@ import { StepExporter } from '@ifc-lite/export';
 import { useViewerStore } from '@/store/index.js';
 import { resolveEntityRef } from '@/store/resolveEntityRef.js';
 import { pathForEntity, pathForGuid, registerEntityPath, registerStoreSlot } from '@/lib/collab/entity-paths.js';
+import { ExpressIdsExhaustedError } from '@ifc-lite/mutations';
+import { federationRegistry } from '@ifc-lite/renderer';
+import { dismiss, getToasts, toast } from '@/components/ui/toast-store.js';
+import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view.js';
+import { recordModellingEdit } from '@/store/slices/mutation-modelling-records.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { cleanup, click, render, settle, type as typeInput } from '@/test/render.js';
 import { AddMaterialDialog } from '@/components/viewer/PropertyEditor.js';
@@ -154,6 +159,48 @@ describe('Add Classification / Add Material create real IFC entities (#5876)', (
     assert.deepEqual(extractAllMaterialsOnDemand(reparsed, 10).map((m) => m.name), ['Steel']);
   });
 
+  it('says so once when the model has too few ids left for what is added (#14699)', async () => {
+    federationRegistry.clear();
+    try {
+      federationRegistry.registerModel('m', 42);
+      store = await seed(IFC4);
+      const view = getOrCreateMutationView({ getState: useViewerStore.getState } as never, 'm')!;
+      view.setExpressIdWatermark(1_000_041); // One left: the first record fits, the next does not.
+      const said = () => getToasts().filter(({ message }) => /not have enough safe entity IDs/.test(message));
+      // The classification dialog does not catch the error.
+      assert.throws(() => api().addClassificationAssociation('m', 10, { system: 'Uniclass', identification: 'Ss_25' }), ExpressIdsExhaustedError);
+      await settle();
+      assert.deepEqual(said().map(({ count }) => count), [1]);
+      for (const { id } of said()) dismiss(id);
+      // A tool that catches it later, and shows its text then, adds to the message on screen instead of a second one.
+      await (async () => {
+        try { api().addClassificationAssociation('m', 10, { system: 'Uniclass', identification: 'Ss_25' }); }
+        catch (error) { for (let i = 0; i < 5; i++) await settle(); toast.error((error as Error).message); }
+      })();
+      assert.equal(said().length, 1);
+      for (const { id } of said()) dismiss(id);
+      // The same in a shared room, where the edit is prepared before it is published.
+      const { collabRoomId, collabRoomModels } = useViewerStore.getState();
+      registerStoreSlot(store, { slotId: 'm0', pathPrefix: '/m0' });
+      useViewerStore.setState({ collabRoomId: 'room', collabRoomModels: new Map([['m', { slotId: 'm0', pathPrefix: '/m0' }]]) });
+      const addTwo = () => recordModellingEdit(useViewerStore, 'm', (_methods, draft) => { draft.addEntity('IfcMaterial', ['A']); draft.addEntity('IfcMaterial', ['B']); });
+      assert.throws(addTwo, ExpressIdsExhaustedError);
+      useViewerStore.setState({ collabRoomId, collabRoomModels });
+      await settle();
+      assert.deepEqual(said().map(({ count }) => count), [1]);
+      for (const { id } of said()) dismiss(id);
+      // The material dialog shows the text of the error itself.
+      const container = render(<AddMaterialDialog modelId="m" entityId={10} entityType="IfcWall" />);
+      click([...container.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Add material')!);
+      typeInput([...document.body.querySelectorAll('input')].find((i) => i.placeholder === 'e.g., Concrete C30/37') as HTMLInputElement, 'Steel');
+      click([...document.body.querySelectorAll('button')].find((b) => b.textContent === 'Add Material')!);
+      await settle();
+      cleanup();
+      assert.deepEqual(said().map(({ count }) => count), [1]);
+      assert.equal(view.getNewEntityCount(), 0);
+    } finally { federationRegistry.clear(); }
+  });
+
   describe('IFC4', () => {
     beforeEach(async () => { store = await seed(IFC4); });
 
@@ -266,13 +313,13 @@ describe('Add Classification / Add Material create real IFC entities (#5876)', (
     it('mirrors authored relationships and source material extensions only for the shared model', () => {
       registerStoreSlot(store, { slotId: 'm0', pathPrefix: '/m0' });
       const original = useViewerStore.getState();
-      const creates: Array<{ id: number; type: string }> = [];
+      const creates: Array<{ id: number; type: string; sourceExpressId?: number }> = [];
       const attributes: Array<{ id: number; name: string; value: unknown }> = [];
       useViewerStore.setState({
         collabRoomId: 'room',
         collabRoomModels: new Map([['m', { slotId: 'm0', pathPrefix: '/m0' }]]),
-        mirrorEntityCreate: (_modelId, id, type, roomKey) => {
-          creates.push({ id, type });
+        mirrorEntityCreate: (_modelId, id, type, roomKey, _mesh, _attrs, sourceExpressId) => {
+          creates.push({ id, type, sourceExpressId });
           if (roomKey) registerEntityPath(store, id, pathForGuid(store, roomKey));
         },
         mirrorAttributeEdit: (_modelId, id, name, value) => {
@@ -291,8 +338,17 @@ describe('Add Classification / Add Material create real IFC entities (#5876)', (
         assert.ok(attributes.some((call) => call.name === 'bsi::ifc::prop::RelatedObjects'
           && hasWallRoomPath(call.value)), 'relationship references are room paths, not sender-local ids');
         const beforeExtension = creates.length;
+        const overlayBeforeExtension = view().getNewEntities().length;
         assert.deepEqual(api().addMaterialAssociation('m', 10, { name: 'Concrete' }), { ok: true });
-        assert.equal(creates.length, beforeExtension, 'extending source IfcRelAssociatesMaterial creates no duplicate entity');
+        assert.equal(view().getNewEntities().length, overlayBeforeExtension, 'extending source IfcRelAssociatesMaterial creates no duplicate overlay entity');
+        assert.deepEqual(
+          creates.slice(beforeExtension).map((call) => [call.id, call.type.toUpperCase(), call.sourceExpressId]),
+          [[21, 'IFCRELASSOCIATESMATERIAL', 21], [20, 'IFCMATERIAL', 20]],
+          'extending an unmaterialized source IfcRelAssociatesMaterial materializes source #21 and #20 without duplicating them',
+        );
+        const afterMaterialize = creates.length;
+        assert.deepEqual(api().addMaterialAssociation('m', 12, { name: 'Concrete' }), { ok: true });
+        assert.equal(creates.length, afterMaterialize, 'further extensions of the materialized source IfcRelAssociatesMaterial create no additional room entities');
         assert.ok(attributes.some((call) => call.id === 21 && call.name === 'bsi::ifc::prop::RelatedObjects'
           && hasWallRoomPath(call.value)), 'the source relationship extension is mirrored');
       } finally {

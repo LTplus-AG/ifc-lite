@@ -346,3 +346,103 @@ fn is_watertight_is_the_strict_grid_definition() {
     assert!(!super::is_watertight(&flipped));
     assert!(!super::is_watertight(&Mesh::new()), "empty is not watertight");
 }
+
+// ---------------------------------------------------------------------------
+// #14048 packet A023: the ledger, closure and measure fixes.
+// ---------------------------------------------------------------------------
+
+/// A rejected walk stops at the degenerate triangle, so the closed tetrahedron
+/// before it is all the ledger saw. Its defect counts must not read that
+/// prefix as a clean mesh.
+#[test]
+fn a_rejected_ledger_reports_no_clean_counts_14048() {
+    use super::{Degenerate, EdgeLedger, VertexKey};
+    let mut mesh = tetrahedron();
+    mesh.indices.extend_from_slice(&[0, 0, 1]);
+    let ledger = EdgeLedger::build(&mesh, VertexKey::Bits, Degenerate::Reject);
+    assert!(ledger.rejected());
+    assert!(!ledger.directed_closed(), "control: the all-edges predicates already refuse");
+    assert_eq!(ledger.undirected_defects(), usize::MAX);
+    assert!(!ledger.multiplicity_defects().is_clean());
+    // The same mesh walked without rejection still counts normally.
+    let skip = EdgeLedger::build(&mesh, VertexKey::Bits, Degenerate::SkipTriangle);
+    assert_eq!(skip.undirected_defects(), 0);
+    assert!(skip.multiplicity_defects().is_clean());
+}
+
+/// A subnormal metres-per-unit scale divides the 0.1 mm pitch past
+/// `f64::MAX`. The verdict falls back to the metre grid instead of keying every
+/// vertex to 0 and calling a closed tetrahedron open.
+#[test]
+fn a_subnormal_unit_scale_keeps_the_metre_grid_14048() {
+    let mesh = tetrahedron();
+    let subnormal = f64::from_bits(1);
+    assert!(ClosureVerdict::for_mesh(&mesh).is_directed_closed());
+    let verdict = ClosureVerdict::for_mesh_in_units(&mesh, subnormal);
+    assert!(verdict.is_directed_closed());
+    assert!(verdict.closed_enough_to_emit());
+}
+
+/// `directed_closed_exact` keys on raw bits, so a NaN or infinite corner pairs
+/// with itself; a partial trailing triangle and a lone partial triangle have no
+/// edges. None of them is a closed shell.
+#[test]
+fn directed_closed_exact_refuses_partial_and_non_finite_shells_14048() {
+    use super::directed_closed_exact;
+    assert!(directed_closed_exact(&tetrahedron()), "control");
+
+    let mut trailing = tetrahedron();
+    trailing.indices.push(0);
+    assert!(!directed_closed_exact(&trailing), "a trailing partial triangle");
+
+    let mut lone = tetrahedron();
+    lone.indices = vec![0, 1];
+    assert!(!directed_closed_exact(&lone), "only a partial triangle");
+
+    for bad in [f32::NAN, f32::INFINITY] {
+        let mut apex = tetrahedron();
+        apex.positions[11] = bad;
+        assert!(!directed_closed_exact(&apex), "apex z = {bad}");
+    }
+}
+
+/// An unreferenced position far from the surface (left behind by a triangle
+/// cleanup) is not part of the operand's extent. Counted, it moved the volume
+/// reference half a kilometre away and the closed sum lost its precision.
+#[test]
+fn volume_reference_ignores_unreferenced_positions_14048() {
+    use super::{signed_volume, volume_reference};
+    let clean = tetrahedron();
+    let mut orphaned = tetrahedron();
+    orphaned.positions.extend_from_slice(&[1.0e6, 1.0e6, 1.0e6]);
+    orphaned.normals.extend_from_slice(&[0.0, 0.0, 1.0]);
+    assert_eq!(volume_reference(&orphaned), volume_reference(&clean));
+    assert_eq!(signed_volume(&orphaned).to_bits(), signed_volume(&clean).to_bits());
+    assert!((signed_volume(&clean) - 1.0 / 6.0).abs() < 1.0e-12);
+
+    // No triangle references anything: the whole buffer is the extent.
+    let mut bare = tetrahedron();
+    bare.indices.clear();
+    assert_eq!(volume_reference(&bare), [0.5, 0.5, 0.5]);
+}
+
+/// `surface_area` reads whole triangles; a trailing index it cannot check is
+/// invalid geometry, which has no measurement.
+#[test]
+fn surface_area_refuses_a_trailing_partial_triangle_14048() {
+    use super::surface_area;
+    let mesh = tetrahedron();
+    assert!(surface_area(&mesh).is_some_and(|a| a > 0.0), "control");
+    let mut trailing = tetrahedron();
+    trailing.indices.extend_from_slice(&[0, 99]);
+    assert_eq!(surface_area(&trailing), None);
+}
+
+#[test]
+fn exact_closure_rejects_missing_vertices_before_the_edge_walk_14122() {
+    let mut mesh = tetrahedron();
+    for missing in [4, u32::MAX] {
+        mesh.indices = vec![0, 1, missing];
+        assert!(!super::directed_closed_exact(&mesh));
+    }
+}

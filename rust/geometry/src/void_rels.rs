@@ -60,21 +60,23 @@ pub fn fold_aggregate_rels(
     aggregate_children
 }
 
-/// Canonicalise each host's opening order (#2019). The scan pushes in
+/// Canonicalise each host's openings (#2019). The scan pushes in
 /// statement order, aggregate propagation in hashmap-walk order; neither is a
 /// property of the model. Sequential void cuts are not associative (each pass
 /// snaps f64->f32), so reordering them moves the world geometry hash on a
-/// re-export that only shuffled statements.
+/// re-export that only shuffled statements. An opening that two
+/// relationships give to one host is one opening, so it is cut once.
 pub(crate) fn canonicalize_void_order(void_index: &mut FxHashMap<u32, Vec<u32>>) {
     for openings in void_index.values_mut() {
         openings.sort_unstable();
+        openings.dedup();
     }
 }
 
 /// The production host → openings index: fold the void relationships,
-/// propagate them through the aggregate tree (#845), then sort each host's
-/// openings (`canonicalize_void_order`). The aggregate spans are decoded only
-/// when there is a void to propagate.
+/// propagate them through the aggregate tree (#845), then sort and
+/// deduplicate each host's openings (`canonicalize_void_order`). The aggregate
+/// spans are decoded only when there is a void to propagate.
 pub fn resolve_void_index(
     void_spans: &[(u32, usize, usize)],
     aggregate_spans: &[(u32, usize, usize)],

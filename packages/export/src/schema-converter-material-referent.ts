@@ -24,6 +24,7 @@ import { SourceRecords, slotRef, slotUnset, type SourceStore } from './schema-co
 import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
 import { frameArgs, stepRecordFrame, stepRecordHead, withFrameArgs } from './step-record-frame.js';
 import { remapEntityText } from './merged-remap.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 /** The member lists of the IFC4 material sets. */
 const MEMBERS = ['MaterialLayers', 'MaterialProfiles', 'MaterialConstituents'];
@@ -146,15 +147,17 @@ export class MaterialReferents {
   /** Whether `apply` left record `id` out. */
   leftOut(id: number): boolean { return this.dropped.has(id) || this.ifc5Omitted?.has(id) === true; }
 
-  warnings(): string[] {
+  warnings(details: ExportWarningDetail[] = []): string[] {
     const warnings: string[] = [];
     if (this.dropped.size) {
-      const sites = [...this.dropped].sort(([a], [b]) => a - b).map(([id, type]) => `#${id} (${type})`);
-      warnings.push(`${this.dropped.size} IfcMaterialProperties record(s) were not written: IFC2X3 IfcExtendedMaterialProperties.Material must name one IfcMaterial, and theirs does not: ${sites.join(', ')} (#10763).`);
+      const sites = [...this.dropped].sort(([a], [b]) => a - b);
+      warnings.push(codedLine(details, 'materialProperties', {
+        count: sites.length, listEn: sites.map(([id, type]) => `#${id} (${type})`).join(', '), ids: sites.map(([id]) => `#${id}`).join(', '),
+      }));
     }
     if (this.ifc5Omitted) {
       const sites = [...this.ifc5Omitted].sort((a, b) => a - b).map((id) => `#${id}`);
-      warnings.push(`${this.ifc5Omitted.size} IfcMaterialProperties record(s) were not written because ${IFC5_MATERIAL_LAYOUT_MISSING}: ${sites.join(', ')} (#11132).`);
+      warnings.push(codedLine(details, 'materialPropertiesIfc5', { count: sites.length, ids: sites.join(', ') }));
     }
     return warnings;
   }

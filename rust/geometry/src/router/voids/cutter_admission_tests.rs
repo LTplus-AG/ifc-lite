@@ -139,9 +139,10 @@ fn accept_cut_reads_removal_independent_of_host_winding_14048() {
     let over_cut = GeometryRouter::make_box_mesh(Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 1.0, 1.0));
     for start in [host, inward] {
         let mut result = start.clone();
-        assert!(!admission::accept_cut(&mut result, over_cut.clone(), 1.0), "8 m³ removed > 1 m³ bound");
+        let start_count = start.triangle_count();
+        assert!(!admission::accept_cut(&mut result, over_cut.clone(), start_count, 1.0), "8 m³ removed > 1 m³ bound");
         assert_eq!(result.positions, start.positions);
-        assert!(admission::accept_cut(&mut result, over_cut.clone(), 8.5), "8 m³ removed <= 8.5 m³ bound");
+        assert!(admission::accept_cut(&mut result, over_cut.clone(), start_count, 8.5), "8 m³ removed <= 8.5 m³ bound");
     }
 }
 
@@ -160,9 +161,10 @@ fn accept_cut_keeps_the_sign_of_a_cut_whose_net_volume_turned_negative_14048() {
         mesh
     });
     let mut result = host.clone();
-    assert!(!admission::accept_cut(&mut result, over_cut.clone(), 3.5), "9 m³ removed > 3.5 m³ bound");
+    let start_count = host.triangle_count();
+    assert!(!admission::accept_cut(&mut result, over_cut.clone(), start_count, 3.5), "9 m³ removed > 3.5 m³ bound");
     assert_eq!(result.positions, host.positions);
-    assert!(admission::accept_cut(&mut result, over_cut, 9.5), "9 m³ removed <= 9.5 m³ bound");
+    assert!(admission::accept_cut(&mut result, over_cut, start_count, 9.5), "9 m³ removed <= 9.5 m³ bound");
 }
 
 #[test]

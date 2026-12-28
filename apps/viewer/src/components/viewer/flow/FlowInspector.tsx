@@ -17,6 +17,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { removeNode, setLacing, setParam, setTracking, toggleInput, toggleOutput, updateNode } from '@/lib/flow/editor-ops';
 import { KIND_COLOR, describeData } from '@/lib/flow/view-model';
+import { nodeRefusal } from '@/lib/flow/run-refusals';
+import { shownRefusal } from '@/lib/refusal';
 import { FlowFileSlotsEditor } from './FlowFileSlotsEditor';
 import { FlowAutomationEditor } from './FlowAutomationEditor';
 import { FlowCodeParam } from './FlowCodeParam';
@@ -100,6 +102,7 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
   if (!node) return <div className="w-64 shrink-0 border-l border-border p-2 text-xs text-muted-foreground">{t('flowPanel.inspector.empty')}</div>;
   const def = registry.get(node.type);
   const report = lastRun?.reports.find((r) => r.nodeId === node.id);
+  const failure = nodeRefusal(lastRun, report);
   const outputs = lastRun?.outputs.get(node.id);
   const hasItemPort = def?.inputs.some((p) => p.type.access === 'item') ?? false;
 
@@ -189,7 +192,7 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
                   <span className="inline-block h-2 w-2 rounded-full" style={{ background: KIND_COLOR[p.type.kind] }} />
                   <span>{p.name}</span>
                   <span className="text-2xs text-muted-foreground">{p.type.kind}/{p.type.access}</span>
-                  <span className="ml-auto text-2xs text-muted-foreground">{describeData(data)}</span>
+                  <span className="ml-auto text-2xs text-muted-foreground">{describeData(data, t)}</span>
                   <label htmlFor={outputCheckboxId} className="inline-flex items-center gap-1 text-2xs text-muted-foreground" title={t('flowPanel.inspector.isOutput')}>
                     <Checkbox id={outputCheckboxId} aria-label={`${t('flowPanel.inspector.isOutput')}: ${p.name}`} checked={isOutput} onCheckedChange={() => onDocChange(toggleOutput(doc, node.id, p.name, `${node.label ?? def.title}: ${p.name}`))} className="accent-status-ok" />▪
                   </label>
@@ -205,7 +208,7 @@ export function FlowInspector({ doc, registry, nodeId, lastRun, onDocChange, onS
         <div className="text-2xs text-muted-foreground">
           <div>{t('flowPanel.inspector.lastRun')}: {t(`flowPanel.status.${report.status}` as const)} · {t('flowPanel.inspector.lanes', { count: report.lanes })}{report.laneErrors > 0 ? ` · ${t('flowPanel.inspector.laneErrors', { count: report.laneErrors })}` : ''}</div>
           {report.tracking && <div>{t('flowPanel.inspector.tracked', report.tracking)}</div>}
-          {report.error && <div className="text-danger">{report.error}</div>}
+          {failure && <div className="text-danger">{shownRefusal(failure, t)}</div>}
         </div>
       )}
 

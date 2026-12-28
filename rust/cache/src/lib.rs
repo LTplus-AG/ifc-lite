@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Native writer for the browser-readable `.ifclite` cache, format v30
+//! Native writer for the browser-readable `.ifclite` cache, format v31
 //! (`@ifc-lite/cache`, `packages/cache/src/types.ts` `FORMAT_VERSION`), so a
 //! server or function can build the cache a browser then only reads (#9584).
 //!

@@ -4,6 +4,8 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 import { prewarmAdapterWithTimeout } from '@ifc-lite/renderer/core';
+import { startupRefusal } from '@/lib/startup-refusals';
+import { refusalFrom, type Refusal } from '@/lib/refusal';
 
 /**
  * Why WebGPU is unavailable, grouped by the remedy that actually applies —
@@ -30,7 +32,8 @@ export type WebGPUUnavailableReason = 'insecure-context' | 'no-api' | 'no-gpu';
 export interface WebGPUStatus {
   supported: boolean;
   checking: boolean;
-  reason: string | null;
+  /** Worded where it is shown (#14777). */
+  reason: Refusal | null;
   category: WebGPUUnavailableReason | null;
 }
 
@@ -87,20 +90,20 @@ function probeWebGPU(force = false): Promise<WebGPUStatus> {
   const result = (async (): Promise<WebGPUStatus> => {
     if (!gpu) {
       return secureContext
-        ? { supported: false, checking: false, reason: 'WebGPU API not available in this browser', category: 'no-api' }
-        : { supported: false, checking: false, reason: 'This page is not a secure context (WebGPU requires https:// or http://localhost)', category: 'insecure-context' };
+        ? { supported: false, checking: false, reason: startupRefusal('start.noApi'), category: 'no-api' }
+        : { supported: false, checking: false, reason: startupRefusal('start.insecure'), category: 'insecure-context' };
     }
 
     try {
       const adapter = await prewarmAdapterWithTimeout(gpu); // #9076: a hung request reports no-gpu, Retry asks again
       return adapter
         ? { supported: true, checking: false, reason: null, category: null }
-        : { supported: false, checking: false, reason: 'No compatible GPU adapter found', category: 'no-gpu' };
+        : { supported: false, checking: false, reason: startupRefusal('start.noAdapter'), category: 'no-gpu' };
     } catch (error) {
       return {
         supported: false,
         checking: false,
-        reason: error instanceof Error ? error.message : 'Failed to initialize WebGPU',
+        reason: error instanceof Error ? refusalFrom(error) : startupRefusal('start.webgpu'),
         category: 'no-gpu',
       };
     }

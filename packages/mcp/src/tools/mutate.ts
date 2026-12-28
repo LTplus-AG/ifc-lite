@@ -52,6 +52,7 @@ import { storeyFollowUpTools } from './storey-follow-ups.js';
 import { storeyTools } from './storeys.js';
 import { georeferencingWriteTool } from './georef.js';
 import { georeferencingFixTool } from './georef-doctor.js';
+import { exportWarnings } from './export-source.js';
 import { DESTRUCTIVE, DESTRUCTIVE_NOT_IDEMPOTENT, FILE_WRITE, READ_ONLY } from './annotations.js';
 
 interface MutationContext {
@@ -172,11 +173,11 @@ const entityDeleteProperty: Tool = {
 
 const entitySetAttribute: Tool = {
   name: 'entity_set_attribute', title: 'Set attribute', annotations: DESTRUCTIVE,
-  description: 'Set a top-level IFC attribute (Name, Description, ObjectType, Tag).',
+  description: 'Set a top-level IFC attribute (Name, Description, ObjectType, Tag). Pass "$" to clear an optional attribute to STEP unset.',
   scope: 'mutate',
   inputSchema: entityTargetSchema({
     attribute: { type: 'string', enum: ['Name', 'Description', 'ObjectType', 'Tag'] },
-    value: { type: 'string' },
+    value: { type: 'string', description: 'Attribute value. Pass "$" to clear an optional attribute to STEP unset.' },
   }, ['attribute', 'value']),
   handler(input, ctx) {
     const m = resolveModel(ctx, input.model_id as string | undefined);
@@ -305,7 +306,7 @@ const mutationDiff: Tool = {
     if (!view) {
       return okResult('No pending mutations.', { count: 0, mutations: [] });
     }
-    const history = view.getMutations();
+    const history = view.getMutations().map((row) => { const copy = { ...row }; delete copy.rows; return copy; }); // Rows that only undo needs.
     return okResult(`${history.length} pending mutation(s).`, { count: history.length, mutations: history });
   },
 };
@@ -354,13 +355,16 @@ const modelSave: Tool = {
     }
     const filePath = await resolveSafePath(input.file_path, ctx, 'write');
     const schema = (input.schema as string | undefined) ?? m.store.schemaVersion;
-    const content = m.bim.export.ifc(undefined, { schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3' }); // no ref list: whole model (#4738)
+    const warnings: string[] = [];
+    const content = m.bim.export.ifc(undefined, { schema: schema as 'IFC2X3' | 'IFC4' | 'IFC4X3', onWarnings: list => { warnings.push(...list); } }); // no ref list: whole model (#4738)
     const text = typeof content === 'string' ? content : new TextDecoder().decode(content);
     await writeOutputFile(filePath, text, ctx, { encoding: 'utf-8' });
-    return okResult(`Wrote ${fmtInt(text.length)} bytes to ${filePath}.`, {
+    const reported = exportWarnings(warnings);
+    return okResult(`Wrote ${fmtInt(text.length)} bytes to ${filePath}.${reported.text}`, {
       filePath,
       bytes: text.length,
       schema,
+      ...reported.fields,
     });
   },
 };

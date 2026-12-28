@@ -4,9 +4,10 @@
 
 //! Quantity set extraction.
 
+use super::refused::RefusedRecords;
 use super::jobs::SplitDecoder;
 use super::types::{EntityJob, Quantity, QuantitySet};
-use ifc_lite_core::{slot, DecodedEntity};
+use ifc_lite_core::{slot, AttributeValue, DecodedEntity};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -15,6 +16,7 @@ pub(super) fn extract_quantities(
     qset_jobs: &[&EntityJob],
     content: &[u8],
     entity_index: &Arc<ifc_lite_core::EntityIndex>,
+    refused: &RefusedRecords,
 ) -> Vec<QuantitySet> {
     // A set id is read once, at its LAST record: the one core's entity index
     // resolves the id to (keep-last, #7682), exactly as `extract_properties`
@@ -29,7 +31,7 @@ pub(super) fn extract_quantities(
     qset_jobs
         .par_iter()
         .map_init(
-            || SplitDecoder::new(content, entity_index),
+            || SplitDecoder::new(content, entity_index).reporting_to(refused),
             |split, job| {
                 let local_decoder = split.next_job(job);
                 let entity = local_decoder.decode_at(job.start, job.end).ok()?;
@@ -99,5 +101,12 @@ fn extract_quantity_value(entity: &DecodedEntity) -> Option<Quantity> {
         quantity_name,
         quantity_value,
         quantity_type: quantity_type.to_string(),
+        unit_scale: None,
+        unit_status: None,
+        unit_symbol: None,
+        unit_ref: entity.get_ref(slot::IfcPhysicalSimpleQuantity::UNIT.index()),
+        invalid_unit_ref: entity
+            .get(slot::IfcPhysicalSimpleQuantity::UNIT.index())
+            .is_some_and(|unit| !matches!(unit, AttributeValue::Null) && unit.as_entity_ref().is_none()),
     })
 }

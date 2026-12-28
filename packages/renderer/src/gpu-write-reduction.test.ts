@@ -14,6 +14,7 @@
 import { before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DecodedInstancedShard, MeshData } from '@ifc-lite/geometry';
+import { encodeExpandFlatIndices } from './gpu-topology-dict.js';
 import { Renderer } from './index.js';
 import { Scene } from './scene.js';
 import { decodeSceneSnapshot, encodeSceneSnapshot, type SceneSnapshot } from './scene-snapshot.js';
@@ -338,16 +339,16 @@ describe('GPU write reduction pipeline', () => {
     const large = makeBox(2, 0);
     large.positions = new Float32Array(24 * 3 * 700);
     large.normals = new Float32Array(large.positions.length);
-    large.indices = new Uint32Array(36 * 4000);
+    large.indices = new Uint32Array(36 * 8000);
     for (let i = 0; i < 700; i++) {
       large.positions.set(original.positions, i * 72);
       large.normals.set(original.normals, i * 72);
     }
-    for (let i = 0; i < 4000; i++) large.indices.set(original.indices, i * 36);
+    for (let i = 0; i < 8000; i++) large.indices.set(original.indices, i * 36);
     rejectGrowth = true;
     upload(large);
     const growth = mock.copies.slice();
-    assert.deepEqual(growth.map(c => c.src.label), ['vert-dict-16b', 'topo-dict-u16']);
+    assert.deepEqual(growth.map(c => c.src.label), ['vert-dict-16b', 'topo-dict-packed']);
     rejectGrowth = false;
     upload(original);
     assert.equal(mock.copies.length, growth.length);
@@ -361,6 +362,59 @@ describe('GPU write reduction pipeline', () => {
     assert.ok(growth.every(c => c.src.destroyed && c.dst.destroyed));
   });
 
+  it('preserves every rebased index across 17,380 streamed meshes with mixed widths (#14388)', () => {
+    const mock = createComputeMockDevice();
+    const { device } = mock;
+    const encoder = device.createCommandEncoder();
+    const pool = new Uint8Array(256 * 1024);
+    const box = makeBox(1, 0);
+    // Twenty batches share the same 869 ordered topologies. Include odd triangle
+    // counts, padding, the width boundary and the largest legal u16 index.
+    const meshes = Array.from({ length: 869 }, (_, i) => {
+      const max = i === 867 ? 256 : i === 868 ? 65535 : 255;
+      const indices = new Uint32Array(39);
+      indices.set(box.indices);
+      indices.set([i & 255, i >>> 8, max], 36);
+      return { ...box, expressId: i + 1, indices, positions: new Float32Array((max + 1) * 3) };
+    });
+    const order = Uint32Array.from(meshes, (_, i) => meshes.length - 1 - i);
+    const total = meshes.length * 39;
+    const dst = device.createBuffer({ size: total * 4, usage: GPUBufferUsage.STORAGE });
+    for (let batch = 0; batch < 20; batch++) {
+      const start = mock.writes.length;
+      assert.ok(encodeExpandFlatIndices(device, encoder, meshes, total, dst, [], [], order));
+      const writes = mock.writes.slice(start);
+      const upload = writes.find(w => w.label === 'topo-dict-packed');
+      if (batch === 0) {
+        assert.ok(upload);
+        assert.equal(upload.bytes, 867 * 40 + 2 * 80);
+        pool.set(upload.data, upload.offset);
+      } else assert.equal(upload, undefined, 'reuse earlier dictionary entries');
+      const desc = writes.find(w => w.label === 'topo-expand-descs')!;
+      const words = new Uint32Array(desc.data.buffer);
+      const view = new DataView(pool.buffer);
+      let base = meshes.reduce((sum, mesh) => sum + mesh.positions.length / 3, 0);
+      for (const [i, m] of order.entries()) {
+        const mesh = meshes[m]!;
+        base -= mesh.positions.length / 3;
+        const tag = words[4 * i]!;
+        const offset = (tag & 0x7fffffff) * 4;
+        assert.equal(words[4 * i + 1], (i + 1) * 39);
+        assert.equal(words[4 * i + 2], i * 39);
+        for (const [j, expected] of mesh.indices.entries()) {
+          const local = tag >>> 31 ? view.getUint8(offset + j) : view.getUint16(offset + 2 * j, true);
+          assert.equal(local + words[4 * i + 3]!, base + expected);
+        }
+      }
+    }
+    const metadata = 20 * (16 + 869 * 16);
+    const previous = 869 * 80 + metadata;
+    assert.equal(mock.totalBytes(), previous - 867 * 40);
+    const tooWide = { ...box, indices: new Uint32Array(36).fill(65536) };
+    assert.equal(encodeExpandFlatIndices(device, encoder, [tooWide], 36, dst, [], []), false);
+    assert.equal(mock.totalBytes(), previous - 867 * 40);
+  });
+
   it('compresses repeated flat batches far below raw vertex + index upload size', () => {
     const mock = createComputeMockDevice();
     const meshes = Array.from({ length: 40 }, (_, i) => makeBox(i + 1, i * 1.0, 0, 0));
@@ -372,7 +426,7 @@ describe('GPU write reduction pipeline', () => {
     assert.ok(mock.totalBytes() < rawQuantBytes * 0.25,
       `expected GPU writes (${mock.totalBytes()} B) to be <25% of raw (${rawQuantBytes} B)`);
     assert.ok(mock.dispatches.some((d) => d.pass === 'vert-expand-quant-pass'), 'dispatches quantized vertex expander');
-    assert.ok(mock.dispatches.some((d) => d.pass === 'topo-expand-pass'), 'dispatches u16 topology expander');
+    assert.ok(mock.dispatches.some((d) => d.pass === 'topo-expand-pass'), 'dispatches packed topology expander');
     assert.equal(mock.getSubmits(), 1, 'submits vertex + index expansion in one encoder');
   });
 
@@ -510,8 +564,8 @@ describe('GPU write reduction pipeline', () => {
         id: 1, colorKey: 'k', origin: [0, 0, 0], quantized: 'auto', lod: false,
       }, 'k');
     }
-    const topoA = devA.buffers.find((b) => b.label === 'topo-dict-u16');
-    const topoB = devB.buffers.find((b) => b.label === 'topo-dict-u16');
+    const topoA = devA.buffers.find((b) => b.label === 'topo-dict-packed');
+    const topoB = devB.buffers.find((b) => b.label === 'topo-dict-packed');
     assert.ok(topoA && topoB, 'both devices allocate topology dictionaries');
 
     sceneA.clear();
@@ -1352,6 +1406,40 @@ describe('GPU write reduction pipeline', () => {
     assert.deepEqual(scene.prepareDeviceRecovery(), { ok: false, reason: 'cpu-geometry-released' });
   });
 
+  it('changes only the topology payload for equivalent instanced triangles (#14388)', () => {
+    const upload = (wide: boolean) => {
+      const mock = createComputeMockDevice();
+      const shard = makeInstancedShard(1, 32);
+      const template = shard.templates[0]!;
+      // Duplicate vertex zero at 256, so both index streams address the same
+      // positions and normals while only one requires a two-byte index.
+      const duplicate = (src: Float32Array) => {
+        const result = new Float32Array(257 * 3);
+        result.set(src);
+        result.set(src.subarray(0, 3), 256 * 3);
+        return result;
+      };
+      const positions = duplicate(template.positions), normals = duplicate(template.normals);
+      const indices = template.indices.map(i => wide && i === 0 ? 256 : i);
+      new Scene().addInstancedShard(mock.device, {
+        ...shard, templates: [{ ...template, positions, normals, indices }],
+      }, 0);
+      const input = mock.writes.find(w => w.label === 'topo-transient-packed')!;
+      const desc = mock.writes.find(w => w.label === 'topo-expand-descs')!;
+      const tag = new DataView(desc.data.buffer).getUint32(0, true);
+      assert.equal(tag, wide ? 0 : 0x80000000);
+      const data = new DataView(input.data.buffer);
+      for (const [j, index] of indices.entries()) {
+        assert.equal(wide ? data.getUint16(j * 2, true) : data.getUint8(j), index);
+      }
+      assert.equal(input.bytes, wide ? 72 : 36);
+      const other = mock.writes.filter(w => w !== input && w !== desc);
+      assert.ok(other.some(w => w.label === 'inst-rec-40b'));
+      return other.map(({ label, offset, data }) => ({ label, offset, data }));
+    };
+    assert.deepEqual(upload(false), upload(true), 'same vertices, transforms, pick IDs, colors and uniforms');
+  });
+
   it('isolates topology inputs across independently submitted instanced shards (#12953)', () => {
     const mock = createComputeMockDevice();
     mock.device.pushErrorScope = () => {};
@@ -1362,19 +1450,19 @@ describe('GPU write reduction pipeline', () => {
     second.templates[0]!.indices.reverse();
     scene.addInstancedShard(mock.device, first, 0);
     scene.addInstancedShard(mock.device, second, 0);
-    const inputs = mock.writes.filter((write) => write.label === 'topo-transient-u16');
+    const inputs = mock.writes.filter((write) => write.label === 'topo-transient-packed');
     const expansions = mock.dispatches.filter((dispatch) => dispatch.pass === 'topo-expand-pass');
     assert.equal(inputs.length, 2);
     assert.equal(expansions.length, 2);
     assert.notEqual(inputs[0]!.buffer, inputs[1]!.buffer);
-    assert.equal(mock.buffers.some((buffer) => buffer.label === 'topo-dict-u16'), false);
+    assert.equal(mock.buffers.some((buffer) => buffer.label === 'topo-dict-packed'), false);
     for (const [i, shard] of [first, second].entries()) {
       const input = inputs[i]!;
       const indices = shard.templates[0]!.indices;
       const packed = new DataView(input.data.buffer, input.data.byteOffset, input.bytes);
       assert.equal(expansions[i]!.buffers[2], input.buffer);
       assert.equal(expansions[i]!.buffers[3], scene.getInstancedTemplates()[i]!.indexBuffer);
-      for (let j = 0; j < indices.length; j++) assert.equal(packed.getUint16(j * 2, true), indices[j]);
+      for (let j = 0; j < indices.length; j++) assert.equal(packed.getUint8(j), indices[j]);
     }
   });
 

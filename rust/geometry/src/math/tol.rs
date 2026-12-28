@@ -35,9 +35,8 @@
 //!   large-coordinate files can miss coincidences. C3 decides whether
 //!   these become metres (scaled by `length_unit_scale`) or relative to the
 //!   coordinate magnitude.
-//! - [`PARTIAL_VOID_EPS`] and [`MIN_PROFILE_DIMENSION`] are 1e-3 *model
-//!   units* but are written (and were commented) as 1 mm: a micrometre in a
-//!   mm file. C3 decides whether they take `length_unit_scale`.
+//! - [`PARTIAL_VOID_EPS`] is 1e-3 *model units* but is written as 1 mm: a
+//!   micrometre in a mm file. C3 decides whether it takes `length_unit_scale`.
 //! - The `clash` crate keeps its own copies of [`F32_ULP_SCALE`] and
 //!   [`MIN_SIN_THETA`] (D21: clash does not depend on geometry). A test in
 //!   `tol_tests` reads clash's source and fails if either value moves.
@@ -201,13 +200,13 @@ pub const SAMPLE_COINCIDENT_SQ: f64 = 1e-12;
 /// end (1e-9 model units). Unit: length^2.
 pub const SAMPLE_END_COINCIDENT_SQ: f64 = 1e-18;
 
-/// A trim span of at most this is empty and falls back to the full domain.
-/// Unit: curve parameter units, scaled by a domain shorter than one.
+/// Historical trim cutoff in parameter units. Any positive span can contain a bend.
 pub const TRIM_SPAN_MIN: f64 = 1e-12;
+/// Stop point inversion when its whole control box is this fraction of the curve size.
+pub(crate) const TRIM_SEARCH_REL: f64 = 1e-9;
 
-/// The last sampled surface parameter stays this far inside the span end so
-/// the evaluator never reads on the closing knot. Unit: parameter units,
-/// scaled by a domain shorter than one.
+/// Surface samples stay this far inside the closing knot. Unit: parameter
+/// units, scaled by a domain shorter than one.
 pub const PARAM_END_MARGIN: f64 = 1e-6;
 
 /// A B-spline basis value or surface weight sum below this is zero. No unit.
@@ -318,8 +317,9 @@ pub const CHORD_TOL_M: f64 = 5.0e-4;
 /// questions).
 pub const PARTIAL_VOID_EPS: f64 = 0.001;
 
-/// Smallest profile width or height that extrudes. Unit: model units,
-/// commented as 1 mm (see the open policy questions).
+/// Formerly the profile width or height below which the aspect-ratio limit on
+/// end caps did not apply. That limit is gone (#15210). Unit: model units.
+#[deprecated(note = "no longer used: every extrusion gets its end caps, whatever its proportions")]
 pub const MIN_PROFILE_DIMENSION: f64 = 0.001;
 
 /// An extrusion direction component below this is zero (the extrusion is

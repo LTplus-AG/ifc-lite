@@ -44,6 +44,11 @@ fn lookup(schema: &str, name: &str) -> Option<Info> {
     in_schema(table, &upper).or_else(|| in_schema("IFC4", &upper))
 }
 
+/// The attributes `lookup` lays a record of class `name` out by.
+pub(crate) fn layout(schema: &str, name: &str) -> Option<&'static [&'static str]> {
+    lookup(schema, name).map(|info| info.attributes)
+}
+
 fn enum_value(token: &str) -> Option<&str> {
     let t = token.trim();
     (t.len() >= 2 && t.starts_with('.') && t.ends_with('.')).then(|| &t[1..t.len() - 1])

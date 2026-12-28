@@ -48,9 +48,8 @@ import {
   getAttributeNamesAcrossSchemas,
   parseAuthoredKeySpec,
   spatialContainerPath,
-  quantitySiScale,
-  roundToScale,
   scaledPropertyValue,
+  scaledQuantityValue,
   type IfcDataStore,
   type ProjectUnits,
 } from '@ifc-lite/parser';
@@ -243,7 +242,7 @@ function buildDataInput(
     name: set.name,
     properties: set.properties.map((property) => ({
       name: property.name,
-      value: scaledPropertyValue(property.value, property.dataType, units),
+      value: scaledPropertyValue(property.value, property.dataType, units, property, store),
     })),
   }));
 
@@ -258,7 +257,7 @@ function buildDataInput(
       // the viewer: re-exporting a model with sub-tolerance float jitter must
       // not flip the data hash on an otherwise identical element, which on
       // this path would cost the pair its match.
-      value: roundToScale(quantity.value * quantitySiScale(quantity, units)),
+      value: scaledQuantityValue(quantity, units),
     })),
   }));
 

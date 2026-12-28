@@ -10,6 +10,7 @@
  */
 
 import { useViewerStore } from '@/store';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { pointCloudRenderer } from './pointCloudRenderer.js';
 import { identifyLoadedPlacementSource } from '@/lib/model-placement/loaded-source-identity';
 import { captureModelLoaded } from '../../utils/loadTelemetry.js';
@@ -21,6 +22,7 @@ import { removePointCloudScanCache } from './pointCloudScanCache.js';
 import { stopCopcLodStream } from './copc/copcLodStream.js';
 import { hasRegisteredPointCloudAlignment, unregisterPointCloudAlignment, type PointCloudSourceUnit } from './pointCloudAlignment.js';
 import type { LoadBranchContext } from './modelFinalize.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 export interface PointCloudModelLoadOptions extends LoadBranchContext {
   format: PointCloudFormat;
@@ -38,7 +40,7 @@ export async function loadPointCloudModel(opts: PointCloudModelLoadOptions): Pro
   const updatePointCloudError = (loadError: string) => updateModel(modelId, { loadState: 'error', loadError });
   const renderer = await pointCloudRenderer({ isStale, showLoadError, settleLoadUi, updateModelError: updatePointCloudError });
   if (!renderer) return;
-  setProgress({ phase: `Streaming ${format.toUpperCase()}`, percent: 5 });
+  setProgress({ ...loadPhase('pointCloud', { format: format.toUpperCase() }), percent: 5 });
   const blob = file;
   const incCount = useViewerStore.getState().incrementPointCloudAssetCount;
   const setClassCounts = useViewerStore.getState().setPointCloudClassCounts;
@@ -125,6 +127,20 @@ export async function loadPointCloudModel(opts: PointCloudModelLoadOptions): Pro
       setActiveStreamCanceller(null);
     }
   };
+  const { rendererHandle } = ingest;
+  // Only a registered model's scan is freed with its model. One that never gets there is dropped
+  // here, whole. The count is read back, not lowered: a failed ingest has already lowered it, and
+  // a new primary's reset may have cleared it.
+  const dropScan = () => {
+    stopCopcLodStream(rendererHandle.id);
+    renderer.removePointCloudAsset(rendererHandle);
+    setClassCounts(rendererHandle.id, null);
+    unregisterPointCloudAlignment(rendererHandle.id);
+    setAlignmentAvailable(hasRegisteredPointCloudAlignment());
+    removePointCloudScanCache(rendererHandle.id);
+    useViewerStore.getState().setPointCloudAssetCount((getGlobalRenderer() ?? renderer).getPointCloudAssetCount());
+    renderer.requestRender();
+  };
   // ingestPointCloud's onError callback already runs renderer cleanup
   // + incCount(-1); the outer catch must NOT repeat them or the
   // pointCloudAssetCount will go negative.
@@ -132,15 +148,8 @@ export async function loadPointCloudModel(opts: PointCloudModelLoadOptions): Pro
     await ingest.done;
   } catch (err) {
     settlePointCloudLoadFailure(err, {
-      format, fileName: file.name, modelId, stage: 'ingest', handleId: ingest.rendererHandle.id, isStale,
-      onStale: () => {
-        renderer.removePointCloudAsset(ingest.rendererHandle);
-        setClassCounts(ingest.rendererHandle.id, null);
-        unregisterPointCloudAlignment(ingest.rendererHandle.id);
-        setAlignmentAvailable(hasRegisteredPointCloudAlignment());
-        removePointCloudScanCache(ingest.rendererHandle.id); stopCopcLodStream(ingest.rendererHandle.id);
-        clearOwnedCanceller();
-      },
+      format, fileName: file.name, modelId, stage: 'ingest', handleId: rendererHandle.id, isStale,
+      onStale: () => { dropScan(); clearOwnedCanceller(); },
       onCancelled: onPointCloudCancelled, updateModelError: updatePointCloudError,
       showLoadError, onSettled: clearOwnedCanceller, settleLoadUi,
     });
@@ -150,14 +159,8 @@ export async function loadPointCloudModel(opts: PointCloudModelLoadOptions): Pro
   if (isStale()) {
     // A newer load already began. Drop our streamed asset and
     // skip every store/UI mutation so we don't overwrite the
-    // newer model's state. The completed stream already published
-    // its histogram under this handle and no model was registered
-    // for the lifecycle hook to clean up, so drop the counts too.
-    renderer.removePointCloudAsset(ingest.rendererHandle);
-    setClassCounts(ingest.rendererHandle.id, null);
-    unregisterPointCloudAlignment(ingest.rendererHandle.id);
-    setAlignmentAvailable(hasRegisteredPointCloudAlignment());
-    removePointCloudScanCache(ingest.rendererHandle.id); stopCopcLodStream(ingest.rendererHandle.id);
+    // newer model's state.
+    dropScan();
     return;
   }
   // Primary owns the active-model slots; a federated add must not touch
@@ -166,13 +169,19 @@ export async function loadPointCloudModel(opts: PointCloudModelLoadOptions): Pro
     setGeometryResult(ingest.geometryResult);
     setIfcDataStore(ingest.dataStore);
   }
-  await finalize(ingest.dataStore, ingest.geometryResult, ingest.schemaVersion, {
-    pointCloudHandleId: ingest.rendererHandle.id, loadPath: 'point-cloud',
-    ...(sourceSpatialReference ? { spatialReference: sourceSpatialReference } : {}),
-  });
+  try {
+    await finalize(ingest.dataStore, ingest.geometryResult, ingest.schemaVersion, {
+      pointCloudHandleId: rendererHandle.id, loadPath: 'point-cloud',
+      ...(sourceSpatialReference ? { spatialReference: sourceSpatialReference } : {}),
+    });
+  } finally {
+    // Cancelled or replaced while finalize waited (for the primary's ids, say), or it threw. The
+    // model decides, not `isStale`: a scan that did register stays, whoever owns the load UI now.
+    if (useViewerStore.getState().models.get(modelId)?.pointCloudHandleId !== rendererHandle.id) dropScan();
+  }
   // Every streamed format, primary or federated: the asset takes the
   // global id and model index the model was registered under (#6887).
-  bindPointCloudIdentity(renderer, ingest.rendererHandle, modelId, useViewerStore.getState().models);
+  bindPointCloudIdentity(renderer, rendererHandle, modelId, useViewerStore.getState().models);
   // finalizeModel may await federated alignment. Its completion belongs
   // to this session only; do not publish completion telemetry/UI state
   // into a newer load after that await.

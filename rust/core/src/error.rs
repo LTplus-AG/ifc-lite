@@ -46,6 +46,13 @@ pub enum Error {
     #[error("Entity #{0} is malformed geometry input; refused")]
     MalformedRecord(u32),
 
+    /// The record holds more attributes or values than one STEP record may
+    /// (`limits::MAX_STEP_RECORD_ATTRIBUTES`, `limits::MAX_STEP_RECORD_TOKENS`),
+    /// refused before the rest of it is built (#13610). Counted with the
+    /// unrepresentable reals in `EntityDecoder::refused_records`.
+    #[error("Entity #{id} holds more than {limit}, the most one STEP record may hold; refused")]
+    RecordTooWide { id: u32, limit: RecordWidthLimit },
+
     /// A declared conversion-based length unit whose factor (the
     /// `IFCMEASUREWITHUNIT` `factor`) is not a positive finite number, so no
     /// metre scale is right for the model (#7678, CORE-15). `overflowed`: the
@@ -54,7 +61,33 @@ pub enum Error {
     UnusableUnitFactor { factor: u32, overflowed: bool },
 }
 
+/// Which bound an [`Error::RecordTooWide`] record passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordWidthLimit {
+    Attributes,
+    Tokens,
+}
+
+impl std::fmt::Display for RecordWidthLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Attributes => write!(f, "{} attributes", crate::limits::MAX_STEP_RECORD_ATTRIBUTES),
+            Self::Tokens => write!(f, "{} values", crate::limits::MAX_STEP_RECORD_TOKENS),
+        }
+    }
+}
+
 impl Error {
+    /// The record input admission refused, when that is why the decode failed:
+    /// an unrepresentable REAL or a record too wide to build. Every consumer
+    /// that separates a refusal from a malformed record asks here.
+    pub fn refused_record(&self) -> Option<u32> {
+        match self {
+            Self::UnrepresentableReal(id) | Self::RecordTooWide { id, .. } => Some(*id),
+            _ => None,
+        }
+    }
+
     pub fn parse(position: usize, message: impl Into<String>) -> Self {
         Self::ParseError {
             position,

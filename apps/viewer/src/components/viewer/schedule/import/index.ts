@@ -10,6 +10,8 @@
  * UI a single entry point regardless of which file the user dropped in.
  */
 
+import { featureRefusal } from '@/lib/feature-refusals';
+import { RefusalError } from '@/lib/refusal';
 import type { ScheduleExtraction } from '@ifc-lite/parser';
 import { buildScheduleExtraction } from './build.js';
 import { parseScheduleCsv } from './csv.js';
@@ -72,7 +74,7 @@ function detectFormat(fileName: string, text: string): 'mspdi' | 'csv' {
  * titled "Project1") still get distinct seeds because the file name differs.
  *
  * Parser errors (malformed XML, missing columns, empty file) are rethrown
- * unchanged — the UI surfaces `Error#message` directly.
+ * unchanged — the UI shows them in the chosen language.
  */
 export function importScheduleFromText(
   fileName: string,
@@ -87,10 +89,7 @@ export function importScheduleFromText(
   // entirely. Checking the extension up front gives the user the actual
   // reason and the fix (Save As → XML) instead.
   if (fileName.toLowerCase().endsWith('.mpp')) {
-    throw new Error(
-      `"${fileName}" is a Microsoft Project .mpp file, which this importer does not read (it's a closed, binary ` +
-      'format). In MS Project, use File → Save As → XML and import that file instead.',
-    );
+    throw new RefusalError(featureRefusal('schedule.mpp', { file: fileName }));
   }
   const format = detectFormat(fileName, text);
   const source = format === 'mspdi' ? parseMspdi(text) : parseScheduleCsv(text);

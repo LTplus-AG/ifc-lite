@@ -12,6 +12,7 @@
  * model is never eligible.
  */
 import { isEntityVisible } from '@ifc-lite/renderer/core';
+import { isSeededSnapshot, sharedMeshedIds } from '@/lib/object-count';
 
 export type PickRole = 'source' | 'target';
 
@@ -166,10 +167,14 @@ export function* modelEntityIds(
   } | null } | undefined,
   instances: Iterable<number> = [],
 ): Generator<number> {
-  for (const mesh of model?.geometryResult?.meshes ?? []) {
+  const result = model?.geometryResult;
+  if (result && isSeededSnapshot(result)) {
+    yield* sharedMeshedIds(result);
+  }
+  for (const mesh of result?.meshes ?? []) {
     if (mesh.entityIds) for (let i = 0; i < mesh.entityIds.length; i++) yield mesh.entityIds[i];
     else yield mesh.expressId;
   }
-  for (const cloud of model?.geometryResult?.pointClouds ?? []) yield cloud.expressId;
+  for (const cloud of result?.pointClouds ?? []) yield cloud.expressId;
   yield* instances;
 }

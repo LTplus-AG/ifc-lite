@@ -14,6 +14,7 @@ import proj4 from 'proj4';
 import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import { clearWorldwideContextPlanCache } from '@/lib/site-context/worldwide-context-plan';
 import type { StreetscapePlan } from '@/lib/site-context/streetscape-plan';
+import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { installFakeWorker, type FakeWorker } from '@/test/race';
 import { cleanup, click, render, settle, waitFor } from '@/test/render';
@@ -66,7 +67,7 @@ for (const { place, east, north, trees } of [
     assert.deepEqual(links(sources).slice(-3), OSM_LINKS);
     assert.equal(fetched.mock.callCount(), 0);
 
-    const checkbox = [...container.querySelectorAll('label')].find(label => label.textContent?.includes('Load site plan'));
+    const checkbox = [...container.querySelectorAll('label')].find(label => label.textContent?.includes(resolve('siteContext.plan.load')));
     assert.ok(checkbox);
     click(checkbox);
     assert.equal(list(), null, 'nothing is asked without the plan');
@@ -262,14 +263,14 @@ for (const { what, change } of [
 test('a plan that fails for one project leaves the plan of another, and no load of the plan changes the chosen layers', async t => {
   const { root, load, finish } = await openPlan(t);
   const choice = { radius: 300, categories: ['parcel'], imagery: true } as const;
-  useViewerStore.setState({ siteContextLastChoice: { ...choice, categories: [...choice.categories] } });
+  useViewerStore.setState({ swissContextChoice: choice });
   const own = { ...PLAN, modelId: 'other', declaration: '', radius: 100 };
   useViewerStore.setState({ siteStreetscapePlan: own });
   const worker = await load();
   await finish(() => worker.crash('out of memory'));
   assert.equal(state().siteStreetscapePlan, own);
   assert.deepEqual(alerts(root), ['The site plan could not be loaded.']);
-  assert.deepEqual(state().siteContextLastChoice, choice);
+  assert.deepEqual(state().swissContextChoice, choice);
 });
 
 test('before loading, the panel states how far a service reaches', async t => {

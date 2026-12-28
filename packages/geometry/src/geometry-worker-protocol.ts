@@ -249,7 +249,7 @@ export interface GeometryWorkerShardResultMessage {
   classes: Uint8Array;
   handoff: number;
   oversizedIdStarts?: Uint32Array;
-  malformedStart?: number;
+  malformedStarts?: Uint32Array;
   typeIndices?: Uint16Array;
   typeStrings?: string[];
   compressedBlocks?: Uint8Array;

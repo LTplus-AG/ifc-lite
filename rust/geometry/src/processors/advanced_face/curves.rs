@@ -16,6 +16,10 @@ use super::bspline_parse::{expand_knots, numbers, point_row};
 use super::curve_breaks::{bend_test, chord_distance, span_depths, turns_at, with_knot_breaks};
 use super::curve_refine::refine_span;
 
+pub(super) fn finite_point(p: &Point3<f64>) -> bool {
+    p.x.is_finite() && p.y.is_finite() && p.z.is_finite()
+}
+
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
 pub(super) fn extract_vertex_coords(vertex: &DecodedEntity, decoder: &mut EntityDecoder) -> Option<Point3<f64>> {
     let point_attr = vertex.get(slot::IfcVertexPoint::VERTEX_GEOMETRY.index())?;
@@ -157,7 +161,7 @@ impl BSplineCurve {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(super) fn at(&self, t: f64) -> Point3<f64> {
         let point = evaluate_bspline_curve(t, self.degree, &self.control_points, self.weights.as_deref(), &self.knots);
-        if !point.coords.iter().all(|c| c.is_finite()) {
+        if !finite_point(&point) {
             self.overflowed.set(true);
         }
         point
@@ -312,17 +316,17 @@ fn sample_between(
     tolerance: f64,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
-
     // Restrict to the trim subrange when one was authored; degenerate or
     // out-of-span trims fall back to the full valid span.
     let (t_lo, t_hi) = match trim_range {
         Some((a, b)) => {
             let lo = a.min(b).max(t_min);
             let hi = a.max(b).min(t_max);
-            if hi - lo > tol::TRIM_SPAN_MIN * (t_max - t_min).min(1.0) { (lo, hi) } else { (t_min, t_max) }
+            if hi > lo { (lo, hi) } else { (t_min, t_max) }
         }
         None => (t_min, t_max),
     };
+    let at = parsed.evaluator(trim_range.is_some());
 
     // Refine each span independently within its share of the edge budget.
     // The uniform grid remains the seed when no bending knots intervene.
@@ -340,7 +344,7 @@ fn sample_between(
         let sagitta = chord_distance(p, a, b);
         sagitta > tolerance && sagitta > turn_ratio * (b - a).norm()
     };
-    let bends = bend_test(|t| parsed.at(t), &off_chord);
+    let bends = bend_test(&at, &off_chord);
     // A knot repeated past the degree lets the curve jump, a corner anyway.
     let p = parsed.degree;
     let corner = |last: usize, count: usize| count > p || turns_at(&parsed.control_points, last.saturating_sub(p));
@@ -351,11 +355,11 @@ fn sample_between(
     // distance comparisons. The next edge supplies the closing vertex.
     let mut points = Vec::with_capacity(breaks.len());
     points.push(*start);
-    let mut lo = (t_lo, parsed.at(t_lo));
+    let mut lo = (t_lo, at(t_lo));
     let mut prev = lo.1;
     for (&t, &depth) in breaks[1..].iter().zip(&depths) {
-        let hi = (t, parsed.at(t));
-        refine_span(parsed, lo, hi, None, depth, &off_chord, &mut |t, pt| {
+        let hi = (t, at(t));
+        refine_span(parsed, &at, lo, hi, None, depth, &off_chord, &mut |t, pt| {
             if t < t_hi && (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
                 points.push(pt);
                 prev = pt;
@@ -368,6 +372,9 @@ fn sample_between(
     }
     points
 }
+
+mod trimmed;
+pub(super) use trimmed::sample_bspline_trimmed;
 
 #[cfg(test)]
 #[path = "curves_tests.rs"]

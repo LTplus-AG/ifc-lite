@@ -193,4 +193,32 @@ describe('mapNamedProperties', () => {
   it('returns an empty list for no properties', () => {
     expect(mapNamedProperties([])).toEqual([]);
   });
+
+  it('passes quantity explicit unit fields through only when present (#15257)', () => {
+    expect(
+      mapNamedProperties([
+        { name: 'NetFloorArea', value: 12, type: 1, explicitUnit: 'm²', explicitUnitSiScale: 1 },
+        { name: 'CustomArea', value: 50, type: 1, explicitUnitUnresolved: true },
+        { name: 'UnitlessArea', value: 129.17, type: 1 },
+      ]),
+    ).toEqual([
+      {
+        name: 'NetFloorArea', Name: 'NetFloorArea',
+        value: 12, Value: 12, NominalValue: 12,
+        type: 1, Type: 1,
+        explicitUnit: 'm²', explicitUnitSiScale: 1,
+      },
+      {
+        name: 'CustomArea', Name: 'CustomArea',
+        value: 50, Value: 50, NominalValue: 50,
+        type: 1, Type: 1,
+        explicitUnitUnresolved: true,
+      },
+      {
+        name: 'UnitlessArea', Name: 'UnitlessArea',
+        value: 129.17, Value: 129.17, NominalValue: 129.17,
+        type: 1, Type: 1,
+      },
+    ]);
+  });
 });

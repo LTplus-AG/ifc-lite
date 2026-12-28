@@ -75,9 +75,10 @@ export function findQuantityInSets<Q extends Named>(
   }
   // IFC2X3 has no `Qto_*BaseQuantities` sets: the same quantities travel in a
   // set named `BaseQuantities`. An exact `Qto_` hit above always wins.
-  if (LEGACY_BASE_QTO_NAME.test(setName)) {
+  const legacyName = legacyQuantitySetName(setName);
+  if (legacyName !== undefined) {
     for (const set of sets) {
-      if (set.name !== LEGACY_BASE_QUANTITIES) continue;
+      if (set.name !== legacyName) continue;
       const match = set.quantities.find((q) => q.name === quantityName);
       if (match) return match;
     }
@@ -85,8 +86,12 @@ export function findQuantityInSets<Q extends Named>(
   return undefined;
 }
 
-const LEGACY_BASE_QUANTITIES = 'BaseQuantities';
 const LEGACY_BASE_QTO_NAME = /^Qto_[A-Za-z0-9]+BaseQuantities$/;
+
+/** Include this alternate set when fetching candidates for findQuantityInSets. */
+export function legacyQuantitySetName(setName: string): string | undefined {
+  return LEGACY_BASE_QTO_NAME.test(setName) ? 'BaseQuantities' : undefined;
+}
 
 /**
  * Find EVERY property named `propName`, across EVERY same-named

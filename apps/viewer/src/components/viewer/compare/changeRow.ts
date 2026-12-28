@@ -178,6 +178,7 @@ export function bcfTextFromChange(
   if (detail?.geometry) {
     if (detail.geometry.movedDistance > 0) lines.push(`Moved ${detail.geometry.movedDistance.toFixed(3)} m.`);
     if (detail.geometry.reshaped) lines.push('Bounding box reshaped.');
+    if (detail.geometry.unmeasured) lines.push('Geometry changed; its position and size could not be compared.');
   }
   if (detail?.data?.length) {
     lines.push('', 'Data changes:');

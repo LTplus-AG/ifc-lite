@@ -107,7 +107,10 @@ pub struct OrientVerdict {
     /// stale. Exactly the `bool` [`orient_mesh_outward`] returns.
     pub flipped: bool,
     /// EVERY connected component is closed (no boundary edge, no non-manifold
-    /// edge). False if there are no components at all — see [`Self::INDETERMINATE`].
+    /// edge) and has more than one triangle, so a lone needle or collapsed
+    /// triangle is not a closed shell. False if there are no components at all
+    /// — see [`Self::INDETERMINATE`] — and, with `all_orientable`, when a
+    /// referenced corner is NaN, infinite or too large to key exactly.
     pub all_closed: bool,
     /// EVERY connected component is orientable (consistent winding propagated
     /// without contradiction). Independent of `all_closed`: a Klein-bottle-like
@@ -145,6 +148,17 @@ impl OrientVerdict {
     pub fn is_single_closed_solid(&self) -> bool {
         self.components == 1 && self.all_closed && self.all_orientable
     }
+
+    /// Clear both topology claims unless the weld keyed every referenced
+    /// corner exactly. A NaN or off-grid corner is welded onto an unrelated
+    /// vertex, so the adjacency the claims were read from is not this mesh's.
+    /// The flips stand: no flip decision reads the verdict.
+    fn withdraw_topology_unless(&mut self, exact_weld: bool) {
+        if !exact_weld {
+            self.all_closed = false;
+            self.all_orientable = false;
+        }
+    }
 }
 
 /// Orient every connected component of `mesh` consistently and outward, in place.
@@ -166,7 +180,7 @@ pub fn orient_mesh_outward(mesh: &mut Mesh) -> bool {
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     let ntri = mesh.indices.len() / 3;
-    if ntri < 2 {
+    if ntri < 2 || !mesh.indices.len().is_multiple_of(3) {
         return OrientVerdict::INDETERMINATE;
     }
     // Bail cleanly on malformed buffers instead of panicking on an out-of-range
@@ -187,7 +201,7 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     // is mutated.
     let mut scratch = ORIENT_SCRATCH.with(|c| c.borrow_mut().take()).unwrap_or_default();
     let OrientScratch { vid_of, vpos, corner, edge_tris, flip, visited, comp, stack, closed_tris, closed_spans } = &mut scratch;
-    let tv = weld::triangle_vertices(mesh, vertex_count, vid_of, vpos, corner);
+    let (tv, exact_weld) = weld::triangle_vertices(mesh, vertex_count, vid_of, vpos, corner);
 
     // A triangle's welded corners, wound as `flipped` says.
     let corners = |t: usize, flipped: bool| {
@@ -215,8 +229,8 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     let mut any_flip = false;
     // The verdict, folded across components as they are discovered. `all_*`
     // start TRUE because they are conjunctions over the components; a mesh with
-    // zero components never reaches here (`ntri < 2` bailed above), so they can
-    // never be reported vacuously true.
+    // zero components never reaches here (`ntri < 2` bailed above), and a
+    // vacuously closed component or an inexact weld clears them below.
     let mut verdict = OrientVerdict {
         flipped: false,
         all_closed: true,
@@ -277,7 +291,9 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
             }
         }
 
-        verdict.all_closed &= closed;
+        // A lone needle or collapsed triangle is closed only vacuously (it
+        // pairs with itself or has no edge); the flips keep the plain answer.
+        verdict.all_closed &= closed && comp.len() > 1;
         verdict.all_orientable &= orientable;
 
         if !orientable || !closed {
@@ -304,6 +320,7 @@ pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
         }
     }
     verdict.flipped = any_flip;
+    verdict.withdraw_topology_unless(exact_weld);
     // Field borrows have ended (NLL); hand the now-warm scratch back to this worker.
     ORIENT_SCRATCH.with(|c| *c.borrow_mut() = Some(scratch));
     verdict

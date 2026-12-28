@@ -17,6 +17,7 @@
  */
 
 import type { RandomSource } from '@ifc-lite/encoding';
+import type { ExportWarningDetail } from './export-warning-details.js';
 
 /**
  * Which relationship kinds `collectRelatedEntities` expands from the seed
@@ -29,6 +30,12 @@ import type { RandomSource } from '@ifc-lite/encoding';
 export interface RelatedEntityOptions {
   /** Openings of an included host element. Default `true`. */
   IfcRelVoidsElement?: boolean;
+  /** The projections of an included host element, and the host of an included
+   *  projection. Default `true`. */
+  IfcRelProjectsElement?: boolean;
+  /** The surface features of an included host element (IFC4X3), and the host of
+   *  an included surface feature. Default `true`. */
+  IfcRelAdheresToElement?: boolean;
   /** The filler↔opening↔host chain (a window/door and the wall it sits in).
    *  Default `true`. */
   IfcRelFillsElement?: boolean;
@@ -266,5 +273,7 @@ export interface AnonymizeResult {
      *  fully deliver. Same `string[]` shape as
      *  `StepExportResult.stats.warnings`. */
     warnings: string[];
+    /** Which warning a line of `warnings` is and the values in it, for those that have a code (#14777). */
+    warningDetails?: ExportWarningDetail[];
   };
 }

@@ -112,31 +112,39 @@ function NewTypeRow({ placeholder, onCreate, onCancel }: { placeholder: string; 
   const { t } = useTranslation();
   const id = useId();
   const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (name.trim()) onCreate(name.trim());
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    if (trimmed === '$') { setError(t('properties.panel.attributeEditor.reservedDollar')); return; }
+    onCreate(trimmed);
   };
   return (
     <form onSubmit={submit}>
       <InspectorRow label={t('modelInspector.type.newName')} htmlFor={id}>
-        <div className="flex items-center gap-1">
-          <Input
-            id={id}
-            ref={input}
-            value={name}
-            placeholder={placeholder}
-            onChange={(event) => setName(event.target.value)}
-            onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Escape') onCancel(); }}
-            className="h-7 flex-1 text-xs"
-          />
-          <Button type="submit" size="sm" variant="outline" disabled={!name.trim()} className="h-7 px-2 text-2xs">
-            {t('common.create')}
-          </Button>
-          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-2xs" onClick={onCancel}>
-            {t('common.cancel')}
-          </Button>
+        <div className="space-y-1">
+          <div className="flex items-center gap-1">
+            <Input
+              id={id}
+              ref={input}
+              value={name}
+              placeholder={placeholder}
+              aria-invalid={error !== null || undefined}
+              onChange={(event) => { setName(event.target.value); if (error) setError(null); }}
+              onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Escape') onCancel(); }}
+              className="h-7 flex-1 text-xs"
+            />
+            <Button type="submit" size="sm" variant="outline" disabled={!name.trim()} className="h-7 px-2 text-2xs">
+              {t('common.create')}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-2xs" onClick={onCancel}>
+              {t('common.cancel')}
+            </Button>
+          </div>
+          {error && <p role="alert" className="text-2xs text-danger">{error}</p>}
         </div>
       </InspectorRow>
     </form>

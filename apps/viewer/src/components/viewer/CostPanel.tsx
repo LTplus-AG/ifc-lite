@@ -32,17 +32,16 @@
  * this same guard).
  */
 
-import { Coins, Download, X } from 'lucide-react';
+import { Coins, Download } from 'lucide-react';
 import { useCallback, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { IconButton } from '@/components/ui/icon-button';
+import { PanelHeader } from '@/components/ui/panel-header';
 import { useTranslation } from '@/i18n/useTranslation';
 import { buildCostCsvReport } from '@/lib/analysis/export-csv';
 import { selectCostTargets } from '@/lib/cost/select-targets';
 import type { EntityRefLike } from '@/lib/cost/cost-tree';
 import { downloadFile } from '@/lib/export/download';
 import { trackExportCompleted } from '@/lib/analytics';
-import { AssistantAction } from './assistant/AssistantAction';
+import { useAssistantAction } from './assistant/AssistantAction';
 import { CostDetail } from './cost/CostDetail';
 import { CostTreeView } from './cost/CostTreeView';
 import { useCostBackend } from './cost/useCostBackend';
@@ -54,6 +53,7 @@ export interface CostPanelProps {
 
 export function CostPanel({ onClose }: CostPanelProps) {
   const { t } = useTranslation();
+  const assistantAction = useAssistantAction();
   const entries = useCostModels();
   const backend = useCostBackend();
 
@@ -82,20 +82,16 @@ export function CostPanel({ onClose }: CostPanelProps) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b p-3">
-        <Coins className="h-4 w-4 text-muted-foreground" />
-        <span className="flex-1 text-sm font-medium">{t('costPanel.title')}</span>
-        <Button variant="ghost" size="sm" className="h-7 gap-1 px-2" onClick={handleExport}
-          disabled={!entries.some((entry) => (entry.graph?.CostItems.length ?? 0) > 0)}>
-          <Download className="h-3.5 w-3.5" /> {t('costPanel.exportCsv')}
-        </Button>
-        <AssistantAction />
-        {onClose && (
-          <IconButton label={t('common.close')} className="h-6 w-6" onClick={onClose}>
-            <X className="h-3.5 w-3.5" />
-          </IconButton>
-        )}
-      </div>
+      <PanelHeader
+        icon={<Coins />}
+        title={t('costPanel.title')}
+        actions={[
+          { id: 'cost-export', label: t('costPanel.exportCsv'), icon: <Download className="h-4 w-4" />, onSelect: handleExport,
+            disabled: !entries.some((entry) => (entry.graph?.CostItems.length ?? 0) > 0) },
+          assistantAction,
+        ]}
+        onClose={onClose}
+      />
       {exportError && <div role="alert" className="px-3 py-1 text-xs text-destructive">{exportError}</div>}
       <div className="flex flex-1 overflow-hidden">
         <div className="w-1/2 overflow-y-auto border-r">

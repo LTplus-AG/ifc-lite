@@ -32,13 +32,11 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { computeValidationIssues, type ValidationIssue } from '@ifc-lite/sdk/headless/delivery';
+import { computeValidationIssuesAsync, type ValidationIssue } from '@ifc-lite/sdk/headless/read';
 import type { FindingCategory, NotEvaluated, ValidationFinding, ValidationReport } from '@ifc-lite/validate';
 import { loadIfcFile, parseIfcBytes } from '../loader.js';
 import { openModelInput } from '../model-input.js';
 import { fatal, printJson } from '../output.js';
-
-export { computeValidationIssues, namedElementTypes, quantifiableTypes, NAMED_ELEMENT_BASE_TYPES, QUANTIFIABLE_BASE_TYPES, type ValidationIssue } from '@ifc-lite/sdk/headless/delivery';
 
 const USAGE = 'Usage: ifc-lite validate <file.ifc> [--express] [--json]';
 
@@ -283,7 +281,7 @@ export async function validateCommand(args: string[], deps?: ValidateCommandDeps
     store = await loadIfcFile(filePath);
   }
 
-  const structuralIssues = computeValidationIssues(store);
+  const structuralIssues = await computeValidationIssuesAsync(store);
   const express = wantsExpress ? await runExpressValidation(store, deps?.validateExpress) : undefined;
   const issues: ExpressValidationIssue[] = express
     ? [...structuralIssues, ...expressSummaryToIssues(express)]

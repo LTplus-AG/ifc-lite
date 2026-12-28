@@ -143,6 +143,7 @@ impl CutterEdges {
             if !is_arris(edge) { continue; }
             let [a, b] = edge.ends;
             let [Some(first), Some(second)] = edge.sides else {
+                // `is_arris` accepts only edges with both sides.
                 unreachable!()
             };
             let thirds = [first.third, second.third];

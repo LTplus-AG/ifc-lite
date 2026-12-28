@@ -3,9 +3,14 @@
  * rows; enumeration and explicit array rewrites still cost the rows requested. */
 import type { Mutation } from './types.js';
 import type { CompoundInverse } from './compound-inverse.js';
+import { observeMutationRow } from './mutation-row-barrier.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
 
 type Node = { row: Mutation; previous: string | null; next: string | null; position: number };
+/** One entity's rows in journal order, and those of them that are not undone. `members`: the rows by the set
+ * and member they name, once one is asked for; the edits of a whole set stand under the set alone. */
+type EntityRows = { all: string[]; live: string[]; members?: Map<string, string[]> };
+const memberKey = ({ psetName, propName, setOverlay }: Pick<Mutation, 'psetName' | 'propName' | 'setOverlay'>): string => JSON.stringify(setOverlay ? [psetName] : [psetName, propName ?? null]);
 const stores = new WeakMap<Mutation[], History>();
 class History {
   readonly nodes = new Map<string, Node>();
@@ -14,25 +19,36 @@ class History {
   readonly entities = new Map<number, string | Set<string>>();
   readonly reads = new Map<string, Mutation>();
   readonly removed = new Map<string, { mutation: Mutation; beforeId: string | null }>();
+  /** The entities whose rows were asked for in order, so that an undo does not collect and sort them again.
+   * Every method that adds, removes or replaces a row keeps these current. */
+  private readonly ordered = new Map<number, EntityRows>();
   head: string | null = null;
   tail: string | null = null;
   length: number;
   position: number;
+  rewrites: number;
+  untrusted: boolean;
   base?: History;
   private order?: string[];
   private inheritedTail: string | null;
-  constructor(base?: History) {
+  constructor(base?: History, initialRewrites = 0) {
     this.base = base; this.length = base?.length ?? 0; this.position = base?.position ?? 0;
+    this.rewrites = base?.rewrites ?? initialRewrites;
+    this.untrusted = base?.untrusted ?? false;
     this.inheritedTail = base?.last() ?? null;
   }
+  private readonly onRowMutate = (): void => { this.rewrites++; };
+  private readonly onRowUntrusted = (): void => { this.untrusted = true; this.rewrites++; };
   has(id: string): boolean { return this.nodes.has(id) || (!this.removed.has(id) && !!this.base?.has(id)); }
   get(id: string): Mutation {
     const own = this.nodes.get(id)?.row;
     if (own) return own;
     let row = this.reads.get(id);
-    if (!row) { row = structuredClone(this.base!.get(id)); this.reads.set(id, row); }
+    if (!row) { row = observeMutationRow(structuredClone(this.base!.get(id)), this.onRowMutate, this.onRowUntrusted); this.reads.set(id, row); }
     return row;
   }
+  /** A row to look at only: reading it in a draft makes no copy. */
+  peek(id: string): Mutation { return this.nodes.get(id)?.row ?? this.reads.get(id) ?? this.base!.peek(id); }
   first(): string | null {
     let id = this.base?.first() ?? null;
     while (id !== null && this.removed.has(id)) id = this.base!.next(id);
@@ -81,14 +97,43 @@ class History {
   }
   append(row: Mutation): void {
     if (this.has(row.id)) throw new Error('Duplicate mutation journal identity');
-    const node: Node = { row, previous: this.tail, next: null, position: ++this.position };
-    if (this.tail !== null) this.nodes.get(this.tail)!.next = row.id;
-    else this.head = row.id;
-    this.tail = row.id; this.nodes.set(row.id, node);
-    this.indexEntity(row.entityId, row.id); this.length++; this.order = undefined;
+    const stored = observeMutationRow(row, this.onRowMutate, this.onRowUntrusted);
+    const node: Node = { row: stored, previous: this.tail, next: null, position: ++this.position };
+    if (this.tail !== null) this.nodes.get(this.tail)!.next = stored.id;
+    else this.head = stored.id;
+    this.tail = stored.id; this.nodes.set(stored.id, node);
+    this.indexEntity(stored.entityId, stored.id); this.length++; this.order = undefined;
+    const rows = this.ordered.get(stored.entityId);
+    rows?.all.push(stored.id);
+    if (!stored.undone) rows?.live.push(stored.id);
+    if (rows?.members) this.addMember(rows.members, stored);
+  }
+  private addMember(members: Map<string, string[]>, row: Mutation): void {
+    const key = memberKey(row), ids = members.get(key);
+    if (ids) ids.push(row.id); else members.set(key, [row.id]);
+  }
+  /** Cancel the removal of a base row, so it never left its place. */
+  reinstate(row: Mutation): boolean {
+    const id = row.id;
+    if (!this.removed.delete(id)) return false;
+    this.reads.set(id, observeMutationRow(row, this.onRowMutate, this.onRowUntrusted));
+    let next = this.base!.next(id);
+    while (next !== null && this.removed.has(next)) next = this.base!.next(next);
+    if (next === null) this.inheritedTail = id;
+    // Rows removed from just before it named a successor beyond it.
+    const between = new Set<string>();
+    for (let at = this.base!.previous(id); at !== null; at = this.base!.previous(at)) {
+      const gone = this.removed.get(at);
+      if (!gone) break;
+      if (gone.beforeId === null || !between.has(gone.beforeId)) gone.beforeId = id;
+      between.add(at);
+    }
+    this.length++; this.rewrites++; this.order = undefined; this.ordered.delete(row.entityId);
+    return true;
   }
   erase(id: string): void {
     const own = this.nodes.get(id);
+    if (this.has(id)) this.ordered.delete(this.peek(id).entityId);
     if (own) {
       if (own.previous !== null) this.nodes.get(own.previous)!.next = own.next;
       else this.head = own.next;
@@ -99,27 +144,67 @@ class History {
     } else if (this.base?.has(id) && !this.removed.has(id)) {
       const next = this.next(id);
       if (id === this.inheritedTail) this.inheritedTail = this.previous(id);
-      this.removed.set(id, { mutation: structuredClone(this.base.get(id)), beforeId: next !== null && this.base.has(next) ? next : null });
+      // A restored row keeps its id but sits in this draft's tail, so it is no base successor.
+      const inBase = next !== null && !this.nodes.has(next) && this.base.has(next);
+      this.removed.set(id, { mutation: structuredClone(this.base.get(id)), beforeId: inBase ? next : null });
       this.reads.delete(id);
     } else return;
-    this.length--; this.order = undefined;
+    this.length--; this.rewrites++; this.order = undefined;
   }
   replaceRow(id: string, row: Mutation): void {
     const own = this.nodes.get(id);
+    if (!own && !this.has(id)) return;
+    this.rewrites++;
+    const stored = observeMutationRow(row, this.onRowMutate, this.onRowUntrusted);
+    const old = own?.row ?? this.peek(id), { entityId } = old, rows = this.ordered.get(entityId);
+    if (rows?.members && memberKey(old) !== memberKey(stored)) rows.members = undefined;
     if (own) {
-      if (own.row.entityId !== row.entityId) {
-        this.unindexEntity(own.row.entityId, id);
-      }
-      own.row = row;
-    } else this.reads.set(id, row);
-    this.indexEntity(row.entityId, id);
+      if (entityId !== stored.entityId) this.unindexEntity(entityId, id);
+      own.row = stored;
+    } else this.reads.set(id, stored);
+    if (!own || entityId !== stored.entityId) this.indexEntity(stored.entityId, id);
+    if (entityId !== stored.entityId) { this.ordered.delete(entityId); this.ordered.delete(stored.entityId); return; }
+    const live = rows?.live;
+    if (!live) return;
+    const at = this.placeOf(live, id), listed = live[at] === id;
+    if (listed && stored.undone) live.splice(at, 1);
+    else if (!listed && !stored.undone) live.splice(at, 0, id);
   }
-  entityIds(id: number): string[] {
-    const ids = new Set(this.base?.entityIds(id));
+  /** Where a row stands among `ids`, which are in journal order, or where it belongs. */
+  placeOf(ids: readonly string[], id: string): number {
+    const position = this.positionOf(id);
+    let low = 0, high = ids.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (this.positionOf(ids[middle]) < position) low = middle + 1; else high = middle;
+    }
+    return low;
+  }
+  /** Whether the entity has no other row than its own one here, as most have (#8452): then none is before or after it. */
+  isLone(id: number): boolean { return !this.base && typeof this.entities.get(id) === 'string'; }
+  rowsOf(id: number): EntityRows {
+    const known = this.ordered.get(id);
+    if (known) return known;
+    const all = this.entityIds(id), rows: EntityRows = { all, live: all.filter(key => !this.peek(key).undone) };
+    if (all.length > 1) this.ordered.set(id, rows); // Most entities have a single row (#8452).
+    return rows;
+  }
+  /** The rows of one member and of its whole set, in journal order, without visiting those of other members. */
+  rowsOfMember(id: number, psetName: string, propName: string): string[] {
+    const rows: EntityRows = this.rowsOf(id);
+    if (!rows.members) {
+      rows.members = new Map();
+      for (const key of rows.all) this.addMember(rows.members, this.peek(key));
+    }
+    const own = rows.members.get(memberKey({ psetName, propName })) ?? [], whole = rows.members.get(JSON.stringify([psetName]));
+    return whole ? [...own, ...whole].sort((a, b) => this.positionOf(a) - this.positionOf(b)) : own;
+  }
+  private entityIds(id: number): string[] {
+    const ids = new Set(this.base?.rowsOf(id).all);
     const bucket = this.entities.get(id);
     if (typeof bucket === 'string') ids.add(bucket);
     else for (const key of bucket ?? []) ids.add(key);
-    return [...ids].filter(key => this.has(key) && this.get(key).entityId === id)
+    return [...ids].filter(key => this.has(key) && this.peek(key).entityId === id)
       .sort((a, b) => this.positionOf(a) - this.positionOf(b));
   }
   positionOf(id: string): number { return this.nodes.get(id)?.position ?? this.base!.positionOf(id); }
@@ -147,8 +232,8 @@ class History {
     return out;
   }
   replace(rows: Mutation[]): void {
-    this.base = undefined; this.inheritedTail = null; this.nodes.clear(); this.entities.clear(); this.reads.clear(); this.removed.clear();
-    this.head = this.tail = null; this.length = this.position = 0; this.order = undefined;
+    this.base = undefined; this.inheritedTail = null; this.nodes.clear(); this.entities.clear(); this.reads.clear(); this.removed.clear(); this.ordered.clear();
+    this.head = this.tail = null; this.length = this.position = 0; this.rewrites++; this.order = undefined;
     for (const row of rows) this.append(row);
   }
 }
@@ -193,20 +278,68 @@ function facade(store: History): Mutation[] {
   stores.set(view, store); return view;
 }
 
-export function indexedHistory(rows: Mutation[]): Mutation[] {
+export function indexedHistory(rows: Mutation[], initialRewrites = 0): Mutation[] {
   if (stores.has(rows)) return rows;
-  const store = new History(); for (const row of rows) store.append(row);
+  const store = new History(undefined, initialRewrites); for (const row of rows) store.append(row);
   return facade(store);
 }
+export function historyRewriteCount(rows: Mutation[]): number {
+  const s = stores.get(rows);
+  return s?.untrusted ? -1 : (s?.rewrites ?? 0);
+}
+export function bumpHistoryRewrites(rows: Mutation[], minRewrites: number): void { const s = stores.get(rows); if (s && s.rewrites < minRewrites) s.rewrites = minRewrites; }
 export function materializeHistory(rows: Mutation[]): Mutation[] { return stores.has(rows) ? [...rows] : rows; }
 export function historyForEntity(rows: Mutation[], entityId: number): Mutation[] {
   const store = stores.get(rows);
-  return store ? store.entityIds(entityId).map(id => store.get(id)) : rows.filter(row => row.entityId === entityId);
+  return store ? store.rowsOf(entityId).all.map(id => store.get(id)) : rows.filter(row => row.entityId === entityId);
 }
-export function purgeEntityHistory(rows: Mutation[], entityId: number): Mutation[] {
+function storeOf(rows: Mutation[]): History {
   const store = stores.get(rows);
   if (!store) throw new Error('Expected an indexed mutation journal');
-  const removed = historyForEntity(rows, entityId);
+  return store;
+}
+/** The rows of an entity that wrote one member of a set, or the whole set. */
+export function historyForMember(rows: Mutation[], entityId: number, psetName: string, propName: string): Mutation[] {
+  const store = storeOf(rows);
+  return store.rowsOfMember(entityId, psetName, propName).map(id => store.get(id));
+}
+/** The journal's own row of that number, if it still has one. */
+export function historyRow(rows: Mutation[], id: string): Mutation | undefined {
+  const store = storeOf(rows);
+  return store.nodes.get(id)?.row ?? (store.has(id) ? store.get(id) : undefined);
+}
+/** The rows of the same entity before `row`, newest first; only those asked for are visited. */
+export function* historyBefore(rows: Mutation[], { id, entityId }: Mutation): IterableIterator<Mutation> {
+  const store = storeOf(rows);
+  if (store.isLone(entityId)) return;
+  const { all } = store.rowsOf(entityId);
+  for (let at = store.placeOf(all, id) - 1; at >= 0; at--) yield store.get(all[at]);
+}
+/** The rows of the same entity after `row` that are not undone, without visiting the undone ones. */
+export function liveHistoryAfter(rows: Mutation[], { id, entityId }: Mutation): Mutation[] {
+  const store = storeOf(rows);
+  if (store.isLone(entityId)) return [];
+  const { live } = store.rowsOf(entityId), at = store.placeOf(live, id);
+  return live.slice(live[at] === id ? at + 1 : at).map(key => store.get(key));
+}
+/** For each of one entity's rows, the next row of another entity; null at the end. */
+export function entityHistoryAnchors(rows: Mutation[], entityId: number): Array<string | null> {
+  const store = storeOf(rows);
+  const ids = store.rowsOf(entityId).all, own = new Set(ids), anchors = new Map<string, string | null>();
+  for (const id of [...ids].reverse()) {
+    const next = store.next(id);
+    anchors.set(id, next !== null && own.has(next) ? anchors.get(next) ?? null : next);
+  }
+  return ids.map(id => anchors.get(id) ?? null);
+}
+/** Exchange the row with the same id for `row`; its position stays. */
+export function replaceHistoryRow(rows: Mutation[], row: Mutation): void {
+  storeOf(rows).replaceRow(row.id, row);
+}
+/** Take one entity's rows out of the journal, or only those of `type`, without visiting other rows. */
+export function purgeEntityHistory(rows: Mutation[], entityId: number, type?: Mutation['type']): Mutation[] {
+  const store = storeOf(rows);
+  const removed = historyForEntity(rows, entityId).filter(row => type === undefined || row.type === type);
   for (const row of removed) store.erase(row.id);
   return removed;
 }
@@ -234,7 +367,17 @@ export function finishHistory(original: Mutation[], next: Mutation[]) {
       for (const [id] of deleted) base.erase(id);
       for (const [id, row] of updates) base.replaceRow(id, row);
       for (const row of added) base.append(row);
+      if (draft.rewrites > base.rewrites) base.rewrites = draft.rewrites;
+      if (draft.untrusted) base.untrusted = true;
       return original;
     },
   };
+}
+
+/** Undo of a purge. Rows purged since the draft began return to their places;
+ * older ones are new to the draft, so a recorded step owns them as its own. */
+export function restoreEntityHistory(rows: Mutation[], entityId: number, entries: Mutation[]): void {
+  const store = storeOf(rows);
+  purgeEntityHistory(rows, entityId, 'DELETE_ENTITY');
+  for (const row of entries) if (!store.reinstate(row)) store.append(row);
 }

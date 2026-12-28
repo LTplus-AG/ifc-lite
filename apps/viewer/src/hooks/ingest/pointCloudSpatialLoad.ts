@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { resolve as translate } from '@/i18n/registry';
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
 import {
   extractWktSpatialMetadata,
@@ -20,6 +21,7 @@ import { findReferenceSpatialModel } from './federationAlign';
 import { canonicalRendererPlacement } from './federationCanonicalReference';
 import type { PointCloudFormat } from './pointCloudIngest';
 import { hasUsableLasWktFrame, spatialReferenceFromLasBlob, spatialReferenceFromSourceMetadata } from './sourceSpatialReference';
+import { fileOpeningText, loadPhase } from '@/lib/file-opening-text';
 
 export function pointCloudSpatialReferenceFromMetadata(
   format: PointCloudFormat,
@@ -78,7 +80,7 @@ export async function preparePointCloudSpatialLoad(
       ) ?? undefined
       : undefined;
   if (isCurrent() && reference && !sameFrame && (format === 'las' || format === 'laz' || format === 'e57')) {
-    toast.info(`${format.toUpperCase()} CRS is missing or differs from the federation anchor; automatic placement was refused.`);
+    toast.info(translate('notices.scan.crsRefused', { format: format.toUpperCase() }));
   }
   return { sourceSpatialReference, alignment };
 }
@@ -120,10 +122,10 @@ export function settlePointCloudLoadFailure(err: unknown, opts: PointCloudLoadFa
     opts.showLoadError(
       kind === 'invalid_input' || kind === 'file_unreadable'
         ? formatLoadError(err, opts.fileName, 'ifc_model_load')
-        : `${opts.format.toUpperCase()} parsing failed: ${message}`,
+        : fileOpeningText('error.parsing', { format: opts.format.toUpperCase(), reason: message }),
       kind === 'file_unreadable' ? 'file_unreadable' : `${opts.format}_parse_failed`,
     );
   }
   opts.onSettled?.();
-  opts.settleLoadUi(isAbort ? { phase: 'Cancelled', percent: 0 } : null);
+  opts.settleLoadUi(isAbort ? { ...loadPhase('cancelled'), percent: 0 } : null);
 }

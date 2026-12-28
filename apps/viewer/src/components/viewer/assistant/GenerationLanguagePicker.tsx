@@ -21,10 +21,10 @@ export function GenerationLanguagePicker({ disabled }: { disabled: boolean }) {
     if (!tags.includes(generation)) tags.unshift(generation);
     return tags.map((tag) => ({ tag, name: languageName(tag, locale) }));
   }, [generation, locale]);
-  return <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+  return <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
     <label htmlFor="assistant-generation-language" className="shrink-0">{t('assistantLanguage.label')}</label>
     <select id="assistant-generation-language" aria-describedby="assistant-generation-language-hint" value={generation} disabled={disabled}
-      className="h-7 min-w-0 rounded border border-input bg-background px-1 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      className="h-7 min-w-0 max-w-full rounded border border-input bg-background px-1 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       onChange={(event) => setConversationGenerationLanguage(event.target.value)}>
       {options.map(({ tag, name }) => <option key={tag} value={tag} lang={tag}>{name}</option>)}
     </select>

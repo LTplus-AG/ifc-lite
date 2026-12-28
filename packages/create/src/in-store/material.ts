@@ -18,8 +18,8 @@
 import { generateIfcGuid } from '@ifc-lite/encoding';
 import type { StoreEditor } from '@ifc-lite/mutations';
 import { toNativeLength } from './anchor.js';
-import { assertPositiveFinite, ownerHistoryRef, type SurfaceStyleColor } from './_emit-helpers.js';
-import { emitMaterialAppearance, materialText, parseMaterialColor } from './material-appearance.js';
+import { assertPositiveFinite, ownerHistoryRef, stepText, type SurfaceStyleColor } from './_emit-helpers.js';
+import { emitMaterialAppearance, parseMaterialColor } from './material-appearance.js';
 import { conformsTo, schemaAttributes, schemaRegistry } from './schema-attributes.js';
 import { relateOneToManyInStore, type OneToManyResult } from './relate.js';
 import type { AuthoringAnchor } from './element-type.js';
@@ -103,7 +103,7 @@ export function addMaterialToStore(
   const contextId = options.representationContextId ?? null;
   if (color && contextId === null) throw new Error(`${op}: Color needs a geometric representation context, and the model has none`);
   const values = schemaAttributes(registry, 'IfcMaterial', attributes, op);
-  const materialId = add(editor, 'IfcMaterial', values.map(value => typeof value === 'string' ? materialText(value) : value));
+  const materialId = add(editor, 'IfcMaterial', values.map(value => typeof value === 'string' ? stepText(value) : value));
   if (!color || contextId === null) return { materialId };
   const { definitionRepresentationId } = emitMaterialAppearance(editor, anchor.schema ?? 'IFC4', materialId, params.Name, color, contextId);
   return { materialId, definitionRepresentationId };

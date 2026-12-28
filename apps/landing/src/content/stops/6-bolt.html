@@ -1,0 +1,29 @@
+<!-- This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<title>Cut exactly.</title>
+<lead>
+  <p>Openings, clippings and joints are cut with exact arithmetic. Whether a point lies on a plane is decided, not estimated.</p>
+</lead>
+<what>
+  <p>One geometry kernel, written in Rust. The server, the command line, Python and the browser use the same kernel.</p>
+  <p>Exact costs time. On models with many openings, cutting is the largest part of the work.</p>
+</what>
+<how>
+  <x-code lang="py" title="The kernel in Python">
+# pip install ifclite-geom
+import ifclite_geom
+
+with open("model.ifc", "rb") as f:
+    data = f.read()
+
+# welded, Z up, world metres, keyed by STEP id
+model = ifclite_geom.geometry_data_buffers(data)
+  </x-code>
+  <p class="more"><a href="/docs/api/python/">Python API</a> <a href="/docs/api/rust/">Rust API</a></p>
+</how>
+<proof>
+  <dl class="rows">
+    <div><dt>Against IfcOpenShell</dt><dd>Each geometry change is compared element by element: bounds within 1 mm, volume within 1%. Accepted differences are listed with a reason.</dd></div>
+    <div><dt>When a cut fails</dt><dd>The opening is cut as a box or left out, and the failure is recorded for that element.</dd></div>
+  </dl>
+  <p class="more"><a href="https://github.com/LTplus-AG/ifc-lite/tree/main/tools/ifcopenshell_reference">Parity harness</a> <a href="/docs/architecture/geometry-pipeline/">Geometry pipeline</a></p>
+</proof>

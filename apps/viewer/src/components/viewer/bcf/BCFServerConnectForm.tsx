@@ -33,6 +33,7 @@ import {
   type BcfServerConfig,
 } from '@/services/bcf-server';
 import { useTranslation } from '@/i18n';
+import '@/lib/panel-hints';
 import {
   AUTH_METHOD_LABELS,
   BCF_SERVER_PRESETS,
@@ -217,12 +218,12 @@ export function BCFServerConnectForm({
           <SelectContent>
             {BCF_SERVER_PRESETS.map((entry) => (
               <SelectItem key={entry.id} value={entry.id}>
-                {entry.label}
+                {entry.label || t('panelHint.bcf.custom')}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        {preset.note && <p className="text-xs text-muted-foreground">{preset.note}</p>}
+        {preset.note && <p className="text-xs text-muted-foreground">{t(preset.note)}</p>}
       </div>
 
       <div className="flex flex-col gap-1.5">
@@ -252,7 +253,7 @@ export function BCFServerConnectForm({
             <SelectContent>
               {preset.authMethods.map((method) => (
                 <SelectItem key={method} value={method}>
-                  {AUTH_METHOD_LABELS[method]}
+                  {t(AUTH_METHOD_LABELS[method])}
                 </SelectItem>
               ))}
             </SelectContent>

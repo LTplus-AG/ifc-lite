@@ -15,6 +15,7 @@ import {
     QuantityType,
 } from '@ifc-lite/data';
 import { getAllConcreteRelationshipTypes } from './relationship-schema-slots.js';
+export { SKIP_DISPLAY_ATTRS } from './attribute-helpers.js';
 
 /**
  * Entity-by-ID lookup interface. Supports both Map<number, EntityRef> (legacy)
@@ -232,7 +233,8 @@ export function getHierarchyRelTypes(): ReadonlySet<string> {
 }
 
 // Attributes to skip in extractAllEntityAttributes (shown elsewhere or non-displayable)
-export const SKIP_DISPLAY_ATTRS = new Set(['GlobalId', 'OwnerHistory', 'ObjectPlacement', 'Representation', 'HasPropertySets', 'RepresentationMaps']);
+// Non-display attribute names live in `attribute-helpers.ts` (re-exported above) so
+// core/properties chunks can read `SKIP_DISPLAY_ATTRS` without pulling `parser-lazy`.
 
 // Property-related entity types for on-demand extraction
 export const PROPERTY_ENTITY_TYPES = new Set([
@@ -248,6 +250,17 @@ export const PROPERTY_ENTITY_TYPES = new Set([
 export const PROPERTY_CONTAINER_TYPES = new Set([
     'IFCPROPERTYSET',
     'IFCELEMENTQUANTITY',
+]);
+
+/** Helper records the load only indexes, but still reports when they are too
+ * wide to build: properties and quantities that group others (#14546), and what
+ * only the georeferencing step reads. A direct parse leaves that step to its
+ * caller, who runs it after the load has reported, so only a list can name
+ * those here; the worker counts what the step refuses, of any type (#14738). */
+export const REPORTED_HELPER_TYPES = new Set([
+    'IFCCOMPLEXPROPERTY', 'IFCPHYSICALCOMPLEXQUANTITY',
+    'IFCRIGIDOPERATION', 'IFCMAPCONVERSIONSCALED', 'IFCGEOGRAPHICCRS', 'IFCWELLKNOWNTEXT',
+    'IFCCONVERSIONBASEDUNITWITHOFFSET', 'IFCCONTEXTDEPENDENTUNIT', 'IFCMONETARYUNIT',
 ]);
 
 export function isIfcTypeLikeEntity(typeUpper: string): boolean {

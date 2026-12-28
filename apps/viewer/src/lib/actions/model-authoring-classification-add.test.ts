@@ -97,6 +97,18 @@ test('#7271 reviewed classification preserves existing metadata through native e
   assert.deepEqual(extractClassificationsOnDemand(redone, target).map(row => row.identification).sort(), ['WALL-001', 'WALL-002']);
 });
 
+test('a preview for which the model has too few ids left refuses the row and shows no message of its own (#14699)', async () => {
+  const { view } = await nativeControl();
+  const last = view.peekNextExpressId();
+  let told = 0;
+  // One left: the first record fits, the next does not.
+  view.configureExpressIdAllocator(() => 1, undefined, { mayGive: (id) => id <= last, onDraftRefused: () => { told++; } });
+  const [row] = previewModelAuthoring(useViewerStore.getState(), reviewedAdd()).rows;
+  assert.equal(row.status, 'invalid');
+  assert.match(row.issue ?? '', /not have enough safe entity IDs/);
+  assert.equal(told, 0);
+});
+
 test('#7271 classification metadata preflight refuses stale identity, wrong schema spelling and STEP tokens without publishing', async () => {
   const { dataStore, view, target } = await nativeControl();
   const valid = reviewedAdd();

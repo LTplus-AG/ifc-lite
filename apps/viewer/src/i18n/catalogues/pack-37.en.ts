@@ -93,10 +93,14 @@ export const pack37En = {
     'A real Z-up OpenUSD ASCII ({usdaExt}) stage for usdview / Blender / Omniverse',
   'geometryExport.usd.selectModelPlaceholder': 'Select model',
   'geometryExport.usd.outputLabel': 'Output',
+  'geometryExport.usd.formatLabel': 'Output format',
   'geometryExport.usd.outputFormat': 'OpenUSD Stage',
+  'geometryExport.usd.usdzOutputFormat': 'Phone USDZ Package',
   'geometryExport.usd.fileExtension': '.usda',
   'geometryExport.usd.blurb':
     'Emits a Z-up USD stage ({upAxis}, {metersPerUnit}) mirroring the IFC spatial hierarchy as {xform} prims, with {usdGeomMesh} geometry, {usdPreviewSurface} materials, and IFC metadata as custom attributes. Repeated mapped geometry is authored once as a referenced prototype; openings and spaces are tagged {purposeGuide}. Distinct from IFCX, which is USD-flavored JSON rather than a USD file.',
+  'geometryExport.usd.usdzBlurb':
+    'Packages an uncompressed, 64-byte-aligned USDZ archive for phone viewing ({upAxis}, {metersPerUnit}) with embedded surface textures.',
   'geometryExport.usd.noSourceTitle': 'No source available',
   'geometryExport.usd.noSourceDescription': 'USD export needs the original IFC file. Re-open the model from disk to enable it.',
   'geometryExport.usd.successTitle': 'Success',
@@ -106,6 +110,18 @@ export const pack37En = {
   'geometryExport.usd.failedMessage': 'USD export failed: {reason}',
   'geometryExport.usd.exportingButton': 'Exporting...',
   'geometryExport.usd.exportButton': 'Export',
+  'geometryExport.usd.warnElementSkipped':
+    'The shape of element #{id} has invalid coordinates and is missing from the file. Check the element in the authoring software.',
+  'geometryExport.usd.errorNoGeometry':
+    'The model has no shapes to export. Check that it contains building elements with a 3D shape.',
+  'geometryExport.usd.errorTooLarge':
+    'The model is too large for this export. Export part of it as its own IFC file, open that file and try again.',
+  'geometryExport.usd.errorTexture':
+    'A texture image is missing or cannot be used ({detail}). Put the IFC file and its PNG or JPEG images into one .ifczip file, open it and try again.',
+  'geometryExport.usd.errorTexturePath':
+    'A texture points to a web address or to a folder outside the model ({detail}). Put the image next to the IFC file in an .ifczip file and refer to it by its file name.',
+  'geometryExport.usd.errorInternal':
+    'The exporter stopped at an internal check. Load the model again and retry. If it happens again, report it with this detail: {detail}',
   // --- EnergyModelExportDialog.tsx ---
   'geometryExport.energy.triggerButton': 'Energy Model',
   'geometryExport.energy.dialogTitle': 'Export Energy Model',
@@ -132,6 +148,7 @@ export const pack37En = {
   // --- GeometryEditCard.tsx ---
   'geometryExport.editCard.header': 'Geometry',
   'geometryExport.editCard.positionSectionLabel': 'Storey-local position in m (IFC Z-up)',
+  'geometryExport.editCard.turnedModelHint': 'X, Y and Z follow the placement in the file. In this view they are turned.',
   'geometryExport.editCard.nudgeStepAriaLabel': 'Nudge step in metres',
   'geometryExport.editCard.nudgeStepOption': '±{step} m',
   'geometryExport.editCard.nonStandardPlacementHint':

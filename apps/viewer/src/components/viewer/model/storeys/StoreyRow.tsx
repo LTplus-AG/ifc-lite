@@ -9,6 +9,7 @@
  * field or action makes it the storey to draw on.
  */
 
+import { shownRefusal } from '@/lib/refusal';
 import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, Check, Trash2 } from 'lucide-react';
 import type { StoreySummary } from '@ifc-lite/create';
@@ -55,7 +56,7 @@ export function StoreyRow({
 }: StoreyRowProps) {
   const { t } = useTranslation();
   const storey = row.Name;
-  const fieldError = (field: LevelField) => (draft?.storeyId === row.expressId && draft.field === field ? draft.error : null);
+  const fieldError = (field: LevelField) => (draft?.storeyId === row.expressId && draft.field === field && draft.error ? shownRefusal(draft.error, t) : null);
   const onRadioKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') { event.preventDefault(); onArrow(-1); }
     if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); onArrow(1); }

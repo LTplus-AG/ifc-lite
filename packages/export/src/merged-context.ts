@@ -33,7 +33,7 @@
  * same.
  */
 
-import { extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { extractGeoreferencingOnDemand, mapAxisPair, type IfcDataStore } from '@ifc-lite/parser';
 import { viewerAxisScales } from './viewer-georef-scale.js';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
 import { COORDINATE_OPERATION_STEP_TYPES } from './georef-closure.js';
@@ -178,7 +178,7 @@ function resolveModelContextGeorefSignature(dataStore: IfcDataStore, lengthUnitS
   return {
     placement: JSON.stringify([op.operation ?? 'mapConversion', crs?.kind, crs?.name, crs?.geodeticDatum, crs?.verticalDatum,
       crs?.mapProjection, crs?.mapZone, crs?.wellKnownText, op.eastings, op.northings, op.orthogonalHeight,
-      op.xAxisAbscissa ?? 1, op.xAxisOrdinate ?? 0, ...viewerAxisScales(op, crs?.mapUnitScale, lengthUnitScale)]),
+      ...mapAxisPair(op.xAxisAbscissa, op.xAxisOrdinate), ...viewerAxisScales(op, crs?.mapUnitScale, lengthUnitScale)]),
     unitScale: crs?.mapUnitResolved === false || crs?.kind === 'geographic' ? null : crs?.mapUnitScale ?? 1,
   };
 }

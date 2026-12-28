@@ -9,6 +9,7 @@
 
 import type { ScheduleExtraction, ScheduleTaskInfo, WorkScheduleInfo } from '@ifc-lite/parser';
 import { deterministicGlobalId, serializeScheduleToStep } from '@ifc-lite/parser';
+import type { UseTranslationResult } from '@/i18n';
 import type { GanttTimeScale } from '@/store';
 
 export interface FlattenedTask {
@@ -17,6 +18,14 @@ export interface FlattenedTask {
   hasChildren: boolean;
   expanded: boolean;
 }
+
+/** The question before unsaved schedule work goes: it has no undo. */
+export const discardScheduleQuestion = (t: UseTranslationResult['t']) => ({
+  title: t('schedule.toolbar.discardChanges'),
+  description: t('schedule.toolbar.discardQuestion'),
+  confirmLabel: t('schedule.toolbar.discardConfirm'),
+  destructive: true,
+});
 
 /** Calendar-only refreshes must not replace an edited/generated task graph. */
 export function shouldApplyExtractedSchedule(

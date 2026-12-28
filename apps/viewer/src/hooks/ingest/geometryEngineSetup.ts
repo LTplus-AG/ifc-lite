@@ -31,8 +31,6 @@ export interface GeometryEngineContext {
   loadTessellationTier: TessellationQuality | undefined;
   skipSmallCutsAtLoad: boolean;
   mergeLayersAtLoad: boolean;
-  /** A resource retry or an explicit tier: out-of-core keeps the arm it ran under. */
-  retry: boolean;
   compactSizeForLoad(): Promise<number | undefined>;
   /** Receives the processor's handle as soon as it is armed, before init. */
   onDisposer(handle: GeometryProcessorDisposer): void;
@@ -43,7 +41,7 @@ export interface GeometryEngineContext {
 export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
   const {
     targetKind, fileSizeMB, loadedBufferByteLength, trace, isStale, isCurrent, geometryKernel, streamingFileOoc, loadTessellationTier, skipSmallCutsAtLoad, mergeLayersAtLoad,
-    retry, compactSizeForLoad, onDisposer, setStage,
+    compactSizeForLoad, onDisposer, setStage,
   } = ctx;
   // Initialize geometry processor first (WASM init is fast if already loaded)
   // Reuses the merge-layers snapshot taken above for the cache key so the
@@ -78,7 +76,7 @@ export async function setUpGeometryEngine(ctx: GeometryEngineContext) {
   // Armed BEFORE init() so an engine-init failure still frees whatever the
   // partially-initialised bridge allocated (dispose() is a no-op when it
   // allocated nothing).
-  const geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose()); onDisposer(geometryHandle); configureOutOfCore(geometryProcessor, { primary: targetKind === 'primary', retry, isCurrent }); // out-of-core incl. its PostHog ramp, for this load's pool only
+  const geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose()); onDisposer(geometryHandle); configureOutOfCore(geometryProcessor, { primary: targetKind === 'primary', isCurrent }); // out-of-core, for this load's pool only
   if (streamingFileOoc) { geometryProcessor.outOfCore = true; geometryProcessor.globalInstancing = false; } // a streamed load read no whole file: keep the arm it streamed under
   setStage('engine-init');
   // Preserve the File-based prewarm threshold. Charge private copies for the unwrapped source.

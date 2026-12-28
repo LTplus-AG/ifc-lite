@@ -44,14 +44,16 @@ test('queueRefExpression spells both prefixes for a workflow', () => {
 
 test('every workflow that names the Mergify prefix names the queue/ prefix on the same ref', () => {
   // Exact per-file counts of paired guards: a guard dropped (or added) in any
-  // workflow fails here, not only an unpaired prefix.
+  // workflow fails here, not only an unpaired prefix. test.yml has one fewer
+  // since the queue-only viewer timing check is gone: a daily check reports
+  // missing timings now (viewer-timing-coverage.yml).
   const expected = {
     'claude-review.yml': 1,
     'issue-queue.yml': 1,
     'pr-review-signal.yml': 1,
     'pr-risk-label.yml': 1,
     'pr-unresolved-threads.yml': 1,
-    'test.yml': 8,
+    'test.yml': 7,
   };
   const dir = join(ROOT, '.github', 'workflows');
   const seen = {};

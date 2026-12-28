@@ -20,9 +20,10 @@ export function captureSettledGeometry(state: ViewerState) {
     const count = meshes.length;
     let prefix: MeshData[];
     let readRevision = -1;
-    const snapshot: GeometryResult = {
-      ...source,
-      get meshes() {
+    // Descriptors, not a spread: a reopened snapshot's evidence maps are accessors that build on first read.
+    const snapshot: GeometryResult = Object.defineProperties({} as GeometryResult, {
+      ...Object.getOwnPropertyDescriptors(source),
+      ...Object.getOwnPropertyDescriptors({ get meshes() {
         if (readRevision === bufferRevision) return prefix;
         prefix = meshes.slice(0, count);
         if (bufferRevision > 0) {
@@ -34,8 +35,8 @@ export function captureSettledGeometry(state: ViewerState) {
         }
         readRevision = bufferRevision;
         return prefix;
-      },
-    };
+      } }),
+    });
     geometries.set(source, snapshot);
     return snapshot;
   };
@@ -48,7 +49,8 @@ export function captureSettledGeometry(state: ViewerState) {
   }
 
   const preserve = (buffer: Float32Array) => {
-    if (buffers.has(buffer)) return;
+    // Nothing is written to an empty one, and a released mesh is known by it (#14908).
+    if (buffer.length === 0 || buffers.has(buffer)) return;
     buffers.set(buffer, buffer.slice());
     bufferRevision++;
   };

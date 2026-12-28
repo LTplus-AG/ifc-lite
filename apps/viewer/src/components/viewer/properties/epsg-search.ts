@@ -5,7 +5,7 @@ import { lookupEpsgByCode, searchEpsgIndex } from '@ifc-lite/data';
 import { COMMON_CRS, toDialogResult, type EpsgResult } from './epsg-lookup-results';
 /** Shared offline EPSG index lookup, including the panel's starter-code preference and de-duplication. */
 export async function searchViewerEpsg(query: string, signal?: AbortSignal, onLocal?: (results: EpsgResult[]) => void): Promise<EpsgResult[]> {
-  signal?.throwIfAborted(); const trimmed = query.trim(); if (!trimmed) return [];
+  signal?.throwIfAborted(); const trimmed = query.trim().replace(/^epsg[\s:]*(?=\d+$)/i, ''); if (!trimmed) return [];
   const code = /^\d+$/.test(trimmed), lower = trimmed.toLowerCase();
   const local = COMMON_CRS.filter(crs => code ? crs.code.startsWith(trimmed) : `${crs.code} ${crs.name} ${crs.area} ${crs.datum ?? ''} ${crs.projection ?? ''}`.toLowerCase().includes(lower)).slice(0, 10);
   onLocal?.(local);

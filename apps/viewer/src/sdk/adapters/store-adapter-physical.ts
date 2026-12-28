@@ -13,7 +13,7 @@ import { mutationDenial } from '@/store/mutation-permission';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { copyElements } from '@/lib/commands/modeling/copy-elements';
 import { effectiveStoreyId } from '@/lib/effective-storey';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy';
 
 type Methods = ReturnType<typeof createModellingStoreBackend>;
 
@@ -106,7 +106,7 @@ export function completePhysicalEdit(store: StoreApi, modelId: string, undoBefor
     if (data?.spatialHierarchy && view) for (const id of ids) {
       const record = view.getNewEntity(id);
       const storeyId = effectiveStoreyId(data, view, id);
-      if (record && storeyId !== undefined) registerAuthoredElement(data.spatialHierarchy, storeyId, id, record.type.toUpperCase(), typeof record.attributes[2] === 'string' ? record.attributes[2] : '');
+      if (record && storeyId !== undefined) registerAuthoredElement(data.spatialHierarchy, storeyId, id, record.type.toUpperCase(), authoredElementName(record));
     }
     remeshAfterCommit(store.getState, modelId, last ? state.mutationBatchTags.get(last.id) ?? null : null, [...ids], cause);
 }

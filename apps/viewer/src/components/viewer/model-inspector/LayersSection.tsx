@@ -100,6 +100,7 @@ export function LayersSection({ modelId, live, kind, initial, inheritedFromType,
     const parsed = rows.map((r) => ({ thickness: parseMetres(r.thickness), material: r.material, name: r.newName.trim(), colour: r.colour }));
     if (parsed.some((l) => l.thickness === null)) { toast.error(t('modelInspector.layers.needLayer')); return; }
     if (parsed.some((l) => l.material === NEW && (!l.name || !/^#[0-9a-f]{6}$/i.test(l.colour)))) { toast.error(t('modelInspector.layers.needName')); return; }
+    if (parsed.some((l) => l.material === NEW && l.name === '$')) { toast.error(t('properties.panel.attributeEditor.reservedDollar')); return; }
     const layers: LayerInput[] = parsed.map((l) => ({
       thickness: l.thickness ?? 0,
       material: l.material === NEW ? { name: l.name, color: l.colour } : l.material === NONE ? null : { id: Number(l.material) },

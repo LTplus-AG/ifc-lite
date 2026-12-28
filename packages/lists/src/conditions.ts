@@ -45,6 +45,12 @@ export function matchesCondition(
     return false;
   }
 
+  // A quantity reads as text only where its unit is not known. Whether it is above 3 has no answer then, and a list
+  // that leaves the element out would look complete (#14926).
+  if (condition.source === 'quantity' && typeof actualValue === 'string' && condition.operator !== 'contains') {
+    throw new Error(`The condition on ${condition.psetName ?? ''}.${condition.propertyName} cannot be checked for ${provider.getEntityName(entityId) || `#${entityId}`}: the unit of ${actualValue} in the model cannot be read.`);
+  }
+
   switch (condition.operator) {
     case 'equals':
       return equalsIgnoringBooleanCase(actualValue, condition.value);

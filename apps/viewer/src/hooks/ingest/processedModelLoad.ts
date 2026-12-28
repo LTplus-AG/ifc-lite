@@ -21,6 +21,7 @@ import { useViewerStore, type FederatedModel } from '@/store';
 import type { ProcessedModelRecord } from '@/lib/processed-model';
 import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
 import { handleServerLoadAttempt } from './serverLoadAttempt.js';
+import { waitForPrimaryIds } from './pendingPrimarySession.js';
 import { joinFederationFrame } from './servedFederationFrame.js';
 import { describeProcessedModelFailure, failedFederatedProcessedModel, ProcessedModelUnavailable } from './processedModel.js';
 
@@ -54,6 +55,8 @@ export async function servedModelParts(
   const ifcDataStore = await served.properties?.(signal) ?? null;
   if (isStale()) return null;
   if (!ifcDataStore) throw new ProcessedModelUnavailable('no-properties');
+  // A primary still loading may not have its frame yet.
+  if (!await waitForPrimaryIds(signal) || isStale()) return null;
   // The server shifted this file on its own: join the frame the models already loaded are drawn in.
   const others = [...useViewerStore.getState().models.values()].filter(model => model.id !== modelId);
   const instancedShards = joinFederationFrame(served.geometry, served.instancedShards, sharedRenderFrame(others), modelId);

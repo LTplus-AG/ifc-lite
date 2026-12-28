@@ -30,3 +30,18 @@ export class DaluxHttpError extends Error {
     this.name = 'DaluxHttpError';
   }
 }
+
+/** Errors `fetch` itself rejected with. They are plain TypeErrors, which a malformed answer can
+ * cause too while it is decoded, so the client notes which ones came from the connection. */
+const connectionErrors = new WeakSet<TypeError>();
+
+/** Passes on, unchanged, what `fetch` or reading its body rejected with. */
+export function rethrowTransportError(error: unknown): never {
+  if (error instanceof TypeError) connectionErrors.add(error);
+  throw error;
+}
+
+/** Whether the connection failed before the whole answer arrived. */
+export function isConnectionError(error: unknown): boolean {
+  return error instanceof TypeError && connectionErrors.has(error);
+}

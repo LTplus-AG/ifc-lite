@@ -6,6 +6,7 @@ import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand, extractPsetsFromIds } from './columnar-parser.js';
 import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
+import { isTypeObjectEntity } from './current-property-sets.js';
 import { directDefinedSetIds } from './defined-set-order.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { entityAccessors } from './entity-source.js';
@@ -49,6 +50,9 @@ export function attachDataStoreAccessors(
   Object.assign(full, entityAccessors(() => full));
   full.getProperties = (expressId) => {
     if (directLazyLookup && full.source.length > 0 && isUnmaterializedLazyMap(full, 'onDemandPropertyMap')) {
+      if (isTypeObjectEntity(full, expressId)) {
+        return extractPropertiesOnDemand(full, expressId) as PropertySet[];
+      }
       const ids = directDefinedSetIds(full, expressId, 'IFCPROPERTYSET');
       if (ids !== null) {
         if (ids.length > 0) return extractPsetsFromIds(full, new EntityExtractor(full.source), ids) as PropertySet[];
@@ -58,6 +62,9 @@ export function attachDataStoreAccessors(
     if (full.onDemandPropertyMap && full.onDemandPropertyMap.size > 0) {
       // extractPropertiesOnDemand returns a richer pset shape (extra type/value
       // metadata); narrow to the PropertySet[] the store contract exposes.
+      return extractPropertiesOnDemand(full, expressId) as PropertySet[];
+    }
+    if (full.source.length > 0 && full.properties.count === 0 && isTypeObjectEntity(full, expressId)) {
       return extractPropertiesOnDemand(full, expressId) as PropertySet[];
     }
     return full.properties.getForEntity(expressId);

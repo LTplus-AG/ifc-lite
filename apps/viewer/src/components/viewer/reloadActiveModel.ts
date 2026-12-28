@@ -13,26 +13,34 @@
 import { useViewerStore } from '@/store';
 
 export async function reloadActiveModelInPlace(
-  loadFile: (file: File) => Promise<void>,
+  loadFile: (file: File, onReplaced: () => void) => Promise<void>,
   /** The active model was opened by reference from the processing server. */
   onServerProcessed: () => void,
+  file = useViewerStore.getState().getActiveModel()?.sourceFile,
 ): Promise<void> {
+  const { mergeLayersPendingReload, geometryModePendingReload, getActiveModel } = useViewerStore.getState();
+  const model = getActiveModel();
   // The loader snapshots both settings. A change during the reload can raise a fresh prompt.
-  useViewerStore.setState({ mergeLayersPendingReload: false, geometryModePendingReload: false });
-  const model = useViewerStore.getState().getActiveModel();
-  const file = model?.sourceFile;
+  if (file || model?.processedModel) useViewerStore.setState({ mergeLayersPendingReload: false, geometryModePendingReload: false });
   if (file) {
+    let replaced = false;
     try {
-      await loadFile(file);
+      await loadFile(file, () => { replaced = true; });
     } catch (err) {
       console.error('[geometry-settings-reload] loadFile threw:', err);
     }
+    // The model is still open without the new settings, so the offer to load it again comes back (#14927).
+    if (!replaced && useViewerStore.getState().activeModelId === model?.id) useViewerStore.setState((now) => ({
+      mergeLayersPendingReload: mergeLayersPendingReload || now.mergeLayersPendingReload,
+      geometryModePendingReload: geometryModePendingReload || now.geometryModePendingReload,
+    }));
   } else if (model?.processedModel) {
     // The server made this geometry and no source bytes are here to re-tessellate, so the
     // setting cannot change it. A page reload would drop a model a host opened in code.
     onServerProcessed();
   } else if (typeof window !== 'undefined') {
-    // No retained File (e.g. a blank/new model): fall back to a full reload; the setting is persisted.
+    // No retained File (e.g. a blank/new model): fall back to a full reload; the setting is persisted. The
+    // browser asks when unexported edits would go, and whoever stays keeps the offer to reload.
     console.warn('[geometry-settings-reload] no active sourceFile — falling back to window.location.reload()');
     window.location.reload();
   }

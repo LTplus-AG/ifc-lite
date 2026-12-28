@@ -4,6 +4,7 @@
 
 /** Read-only checks over the same copy and transform planners as the tools (#8947). */
 import { createCopyContext, copySourcesInStore, productStoreyOrigin } from '@ifc-lite/create';
+import { declaredProjectUnits, extractProjectUnits, measureUnitTypes, type IfcDataStore } from '@ifc-lite/parser';
 import type { TranslationKey } from '@/i18n';
 import type { ViewerState } from '@/store';
 import { readModelEditTarget } from '@/store/slices/mutation-modelling-records';
@@ -11,6 +12,7 @@ import { readTransformSelection } from '@/lib/commands/modeling/commands/element
 import { selectedElements, readCopyClipboard } from '@/lib/commands/modeling/copy-clipboard-store';
 import { modelStoreys, sessionWorkplaneBlock } from '@/lib/commands/modeling/workspace-storeys';
 import { modelWorkspaceTarget } from '@/lib/commands/modeling/workspace-target';
+import '@/lib/commands/modeling/builtin-resolvers';
 import { resolveWorkplane } from '@/lib/commands/modeling/registry';
 import { elementStoreyId } from '@/lib/commands/modeling/workplane';
 
@@ -49,6 +51,18 @@ function readCopyContext(s: ViewerState, modelId: string) {
   return context;
 }
 
+/** Mirror `writableLengthUnitScale` so palette availability names unit refusals instead of a placement error (#14777). */
+function copyUnitBlock(store: IfcDataStore): TranslationKey | null {
+  if (!store.entityIndex) return null;
+  const stated = declaredProjectUnits(store.entityIndex);
+  if (stated && !measureUnitTypes().some((type) => stated.resolvedForUnitType(type))) {
+    return 'commandPalette.availability.copyUnknownSharedUnits';
+  }
+  if (!stated && store.source.byteLength === 0) return null;
+  const units = stated ?? (store.lengthUnitSource === 'declared' ? null : extractProjectUnits(store.source, store.entityIndex));
+  return units?.isUnreadable('LENGTHUNIT') ? 'commandPalette.availability.copyUnreadableLengthUnit' : null;
+}
+
 export function paletteModelBlock(id: string, s: ViewerState): TranslationKey | null {
   if (!modelEditIds.has(id)) return null;
   const inWorkspace = s.workspaceMode === 'model' && s.session !== null;
@@ -84,6 +98,8 @@ export function paletteModelBlock(id: string, s: ViewerState): TranslationKey | 
   if (selected.modelId !== target.modelId) return paste ? 'copyArray.paste.otherModel' : 'commandPalette.availability.selection';
   const context = readCopyContext(s, selected.modelId);
   if (!context) return 'commandPalette.availability.ifc';
+  const unitBlock = copyUnitBlock(context.store);
+  if (unitBlock) return unitBlock;
   const sources = copySourcesInStore(context, selected.ids);
   if ('refusal' in sources) return paste ? 'copyArray.paste.stale' : 'commandPalette.availability.copyTarget';
   if (id === 'tool:array') {

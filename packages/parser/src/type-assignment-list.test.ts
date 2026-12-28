@@ -122,8 +122,18 @@ it.each([
   ['the type in a list', ['#20'], 20],
   ['quoted text', { literal: '#20' }, null],
   ['a number in a list', [20], null],
+  ['the type with spaces', ' #20 ', 20],
+  ['the type with spaces in a list', [' #20 '], 20],
+  ['the type with a leading zero', '#020', 20],
+  ['the type with a leading zero in a list', ['#020'], 20],
 ])('reads an added row that names %s', async (_name, target, type) => {
   const { editor, typeOf } = await open();
   editor.addEntity('IfcRelDefinesByType', [guid(40), null, null, null, ['#10'], target]);
   expect(typeOf()).toBe(type);
+});
+
+it.each([' #10 ', '#010'])('reads an added row that names its element as "%s"', async member => {
+  const { editor, typeOf } = await open();
+  editor.addEntity('IfcRelDefinesByType', [guid(40), null, null, null, [member], '#20']);
+  expect(typeOf()).toBe(20);
 });

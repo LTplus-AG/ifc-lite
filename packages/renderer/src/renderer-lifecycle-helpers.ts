@@ -98,6 +98,7 @@ export interface RendererTeardownHost {
     clearRasterResolve(): void;
     readonly hoverMeshes: { release(): void };
     readonly hoverBatches: { clear(): void };
+    readonly entityLayers: { clear(): void };
     getSkyPass(): Destroyable | null;
     clearSkyPass(): void;
     getShadowPass(): Destroyable | null;
@@ -222,6 +223,7 @@ export function teardownRendererResources(host: RendererTeardownHost): void {
     host.clearRasterResolve();
     host.hoverMeshes.release();
     host.hoverBatches.clear();
+    host.entityLayers.clear();
     host.getSkyPass()?.destroy();
     host.clearSkyPass();
     host.getShadowPass()?.destroy();

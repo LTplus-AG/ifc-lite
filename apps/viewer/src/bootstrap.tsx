@@ -70,6 +70,7 @@ import { applyView, captureView, onViewSaved, type HostViewApplyReport, type Hos
 import type { HostSavedView } from './lib/host-view/host-view';
 import { onClashDecision, type ClashDecisionInput, type ClashDecisionListener } from './lib/clash/host-decisions';
 import { applyClashDecisions } from './lib/clash/host-decisions-apply';
+import { afterSceneSettled, isSceneSettled } from './lib/scene-settled';
 
 export type { FileSourceProviderFactory } from './services/sources/source-host';
 export type { ViewerRuntimeConfig } from './lib/features/runtime-config';
@@ -161,11 +162,13 @@ export function prepareViewer(): void {
   if (prepared) return;
   prepared = true;
   initializeUserContent();
+
   // WASM engine-binary recovery — the sibling of the chunk recovery below for the
   // `ifc-lite_bg.wasm` binary, which wasm-bindgen fetches inside a worker and so
   // is invisible to Vite's `vite:preloadError`. When a deploy rotates the hashed
   // wasm under an open tab the lazy fetch 404s (served as text/plain) and the
-  // engine throws an `application/wasm` MIME error (#1363); reload once, debounced,
+  // engine throws an `application/wasm` MIME error (#1363); reload at most once, and only onto a
+  // newer version with nothing open (#14702, lib/missing-file.ts),
   // to pull the current deployment's assets.
   installWasmVersionSkewRecovery();
 
@@ -173,7 +176,7 @@ export function prepareViewer(): void {
   // index.html. The boot watchdog handles the ENTRY failing to load; this handles
   // a LAZY chunk (exporters / ids / bcf / sandbox …) 404ing after a newer deploy
   // ships fresh hashes mid-session. Vite dispatches `vite:preloadError` for that;
-  // reload once (sessionStorage-bounded) to pull the matching new chunks. See
+  // reload at most once (sessionStorage-bounded) to pull the matching new chunks. See
   // chunk-version-skew.ts for why the reload must NOT suppress Vite's re-throw.
   installChunkVersionSkewRecovery();
 }
@@ -221,12 +224,32 @@ export function mountViewer(container: HTMLElement, options: ViewerBootstrapOpti
     import('./lib/a2ui/demo').then((m) => m.armA2uiDemo(useViewerStore), (error: unknown) => console.warn('[a2ui] demo unavailable', error));
   }
 
-  // Wait for a model before downloading the idle schema warmer and its tables.
-  const startSchemaWarm = ({ loading, geometryStreamingActive, models, ifcDataStore }: ReturnType<typeof useViewerStore.getState>) => {
-    if (loading || geometryStreamingActive || (models.size === 0 && !ifcDataStore)) return;
+  // Wait for the first model to settle, draw, and go idle before downloading the schema warmer and its tables.
+  let schemaWarmScheduled = false;
+  let cancelSchemaWarm: (() => void) | null = null;
+  const runSchemaWarm = () => {
+    const state = useViewerStore.getState();
+    if (!isSceneSettled(state) || (state.models.size === 0 && !state.ifcDataStore)) {
+      schemaWarmScheduled = false;
+      return;
+    }
     unsubscribeSchemaWarm();
     void import('./lib/schema-tables/warm-schema-tables').then(({ startSchemaTableWarm }) => { startSchemaTableWarm(); })
       .catch((err: unknown) => { console.warn('[schema-table warm] not started:', err); });
+  };
+  const startSchemaWarm = (state: ReturnType<typeof useViewerStore.getState>) => {
+    if (schemaWarmScheduled || !isSceneSettled(state) || (state.models.size === 0 && !state.ifcDataStore)) return;
+    schemaWarmScheduled = true;
+    cancelSchemaWarm?.();
+    cancelSchemaWarm = afterSceneSettled((settled) => {
+      cancelSchemaWarm = null;
+      if (!settled) { schemaWarmScheduled = false; return; }
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(runSchemaWarm, { timeout: 2000 });
+      else setTimeout(runSchemaWarm, 1500);
+    }, () => {
+      const current = useViewerStore.getState();
+      return current.models.size > 0 || current.ifcDataStore !== null;
+    });
   };
   const unsubscribeSchemaWarm = useViewerStore.subscribe(startSchemaWarm);
   startSchemaWarm(useViewerStore.getState());

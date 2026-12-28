@@ -9,7 +9,7 @@ import type { ThreeDBagAreaOptions } from '../src/index.js';
 
 const { fetchThreeDBagArea, readDutchBagFootprints } = siteContext;
 const bounds: ThreeDBagAreaOptions['bounds'] = [120600, 487100, 120800, 487300];
-const item = 'https://api.3dbag.nl/collections/pand/items';
+const item = 'https://archive.3dbag.nl/v20250903/api/features/collections/pand/items';
 const first = 'NL.IMBAG.Pand.0363100012168595';
 const second = 'NL.IMBAG.Pand.0363100012168597';
 
@@ -79,7 +79,7 @@ describe('3DBAG area query', () => {
 
   it('rejects foreign, widened or repeated pagination links without requesting them', async () => {
     for (const edit of [
-      (url: string) => url.replace('api.3dbag.nl', 'example.com'),
+      (url: string) => url.replace('archive.3dbag.nl', 'example.com'),
       (url: string) => url.replace('120600', '120000'),
       (url: string) => url.replace('offset=101', 'offset=1'),
       (url: string) => url + '&limit=100',
@@ -125,12 +125,18 @@ describe('3DBAG area query', () => {
         const objects = fixture.features[0].CityObjects;
         objects[first + '-1'] = objects[first + '-0'];
         delete objects[first + '-0'];
+        Object.assign(objects[first], { children: [first + '-1'] });
+        fixture.features[0].vertices = [[50, 60, 0], [70, 60, 0], [50, 80, 0]];
         return Response.json(fixture);
       })
       .mockImplementation(async () => Response.json(page([second], 1)));
     const result = await fetchThreeDBagArea({ bounds, fetch });
     expect(result.source.provenance).toMatchObject({ uniqueParents: 2, uniqueParts: 2, overlaps: 2 });
     expect(result.coverage.reasons.join(' ')).toMatch(/conflicting parts.*first whole building/);
+    const pages = result.pages.map(bytes => JSON.parse(new TextDecoder().decode(bytes)));
+    expect(pages.flatMap(({ CityObjects }) => Object.keys(CityObjects))).toEqual([first, first + '-0', second, second + '-0']);
+    expect(pages.flatMap(({ CityObjects }) => CityObjects[first]?.children ?? [])).toEqual([first + '-0']);
+    expect(pages.flatMap(({ vertices }) => vertices)).toEqual([...feature(first).vertices, ...feature(second).vertices]);
     expect(result.coverage.status).toBe('partial');
   });
 

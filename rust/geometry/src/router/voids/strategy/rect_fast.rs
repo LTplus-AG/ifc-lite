@@ -5,6 +5,7 @@
 //! RectFast (stage B, after the facet weld): the analytic cellular cut of an
 //! axis-aligned box host whose openings are all axis-aligned rectangles.
 
+use super::super::frame_snap::frame_snap_tolerance;
 use super::super::{CutterKind, VoidContext};
 use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3};
@@ -20,20 +21,30 @@ use crate::{Mesh, Point3};
 pub(in crate::router::voids) fn try_cut(
     execution: &Execution,
     host: &Mesh,
+    unwelded: &Mesh,
     ctx: &VoidContext,
     element_id: u32,
     host_bounds: ((f32, f32, f32), (f32, f32, f32)),
-    tris_before: usize,
+    turned: bool,
 ) -> Option<Mesh> {
     if !crate::rect_fast::enabled() {
         return None;
     }
-    let fast = execution.try_rect_fast(host, ctx)?;
+    // A turned wall and its openings were rounded in the world before they came
+    // into this frame. Any other wall still shows its rounding in its coordinates.
+    let world_rounding = if turned {
+        let (min, max) = host_bounds;
+        let world = [min.0, min.1, min.2, max.0, max.1, max.2];
+        frame_snap_tolerance(world.iter().fold(0.0, |m, v| f64::from(v.abs()).max(m)))
+    } else {
+        0.0
+    };
+    let fast = execution.try_rect_fast(host, unwelded, ctx, world_rounding)?;
     // Same per-host cut-effect snapshot the exact path records, so
     // fast-path hosts aren't missing from the diagnostics.
     execution.record_host_cut_effect(
         element_id,
-        tris_before,
+        unwelded.triangle_count(),
         fast.triangle_count(),
         ctx.rect_opening_count(),
         host_bounds,
@@ -47,7 +58,13 @@ impl Execution {
     /// through-cut and the host is a clean axis-aligned box; otherwise `None`
     /// (→ the exact kernel handles it). A mixed opening set defers the whole
     /// host rather than composing analytic + exact cuts.
-    fn try_rect_fast(&self, host: &Mesh, ctx: &VoidContext) -> Option<Mesh> {
+    fn try_rect_fast(
+        &self,
+        host: &Mesh,
+        unwelded: &Mesh,
+        ctx: &VoidContext,
+        world_rounding: f64,
+    ) -> Option<Mesh> {
         let (wmn, wmx) = host.bounds();
         let wall_min = Point3::new(wmn.x as f64, wmn.y as f64, wmn.z as f64);
         let wall_max = Point3::new(wmx.x as f64, wmx.y as f64, wmx.z as f64);
@@ -68,7 +85,9 @@ impl Execution {
             }
         }
         let mut stats = crate::rect_fast::RectFastStats::default();
-        let out = crate::rect_fast::subtract_rect_openings(host, &boxes, &mut stats);
+        let out = crate::rect_fast::subtract_rect_openings_from_world(
+            host, unwelded, &boxes, world_rounding, &mut stats,
+        );
         self.record_rect_fast(&stats);
         // The cellular cut conformingly splits EVERY face by ALL grid lines (so
         // adjacent cells share edges → watertight), which over-fragments faces an

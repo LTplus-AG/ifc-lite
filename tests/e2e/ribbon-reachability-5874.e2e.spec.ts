@@ -10,7 +10,7 @@ test.use({ viewport: { width: 1280, height: 900 } });
 const TAB_BUTTON_COUNTS = [
   ['File', 17], // Model, Federation (Reposition + setup/tags), IFC split + everyday exports + More formats (incl. #12437, #12438), Help
   ['Home', 9], // Select #1, Walk split button, Measure/Section/Annotate, Home/Fit all/Show all
-  ['View', 18], // Camera (Orthographic, Views menu, 2x2 zoom/rotate), Display (incl. Sun study), Site, Structural menu, Interface
+  ['View', 19], // Camera (Orthographic, Views menu, 2x2 zoom/rotate), Display (incl. Sun study), Site (incl. Site panel), Structural menu, Interface
   ['Elements', 14], // Selection-first (Isolate/Hide/Frame/Show all + Transparent/Opacity/Reset transparency #13179 + Copy/Actions), Visibility + Tree view menu
   ['Analyze', 20], // Browse panels + 1:1 PANEL_GROUPS shortcuts (incl. BCF Topics in Check, Lists in Quantify, IDS Studio, and Solar analysis)
   ['Author', 9], // Edit (Undo/Redo/Change sets/Changes), Surface, Properties, Customize (Extensions + Profiles); Model stays in tab row (#9296)
@@ -98,6 +98,7 @@ test(`authored IFC keeps all ${RIBBON_COMMAND_TOTAL} ribbon commands and panel b
   const browserCount = visited.Analyze.filter((name) => name === 'Browse panels').length;
   expect(visited.View, 'View includes the selected-source centreline command (#5778)').toContain('Centreline');
   expect(visited.View, 'View includes the Sun study command').toContain('Sun study');
+  expect(visited.View, 'View includes the Site panel command').toContain('Site');
   expect(browserCount, 'Analyze has one panel-browser content trigger').toBe(BROWSE_PANELS_TRIGGERS);
   expect(Object.values(visited).reduce((total, names) => total + names.length, 0) - browserCount).toBe(RIBBON_COMMAND_TOTAL);
   // #7619: Presentation layers stays reachable from Elements via Tree view and

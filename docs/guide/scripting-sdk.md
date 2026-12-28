@@ -30,6 +30,46 @@ axis-aligned world bounds in IFC Z-up metres. The reference identifies the
 owning model and local EXPRESS ID. The method returns `null` when no
 bounds are available.
 
+`bim.model.units(modelId?)` returns the project's `length`, `area`, and `volume`
+units (`{ symbol, siScale }` or `{ unresolved: true }` when the file's
+declaration cannot be read or multiple projects in one file disagree),
+defaulting to the active model and returning `null` when no matching model is
+loaded. Per-quantity `IfcPhysicalSimpleQuantity.Unit` overrides, IFCX stated
+units, and owning-project units in multi-project files travel on each entry
+returned by `bim.query.quantities(entity)` / `bim.quantities(ref)` as
+`explicitUnit`, `explicitUnitSiScale`, and `explicitUnitUnresolved`.
+`bim.export.csv(entities, { columns, targetUnits, quantityColumns, filename })`
+requires an options object with a `columns` array of strings. Use `columns: []`
+for planned quantity columns alone. The sandbox throws an error if you omit
+the options or supply invalid columns.
+The method accepts optional host-side `targetUnits` (`length`, `area`, `volume`) and
+`quantityColumns` (`nameIncludes`, `maxColumns`, `includeOpeningDimensions`) so
+quantity columns (and door/window `OverallWidth`/`OverallHeight` fallbacks) are
+planned and converted on the host over all exported entities, readable zeros
+stay `0`, colliding unit symbols with different scales get disambiguated
+headers (for example `GrossWeight (ton, 907.18474 kg)`), and unreadable,
+mixed-unit, or `maxColumns`-truncated columns are reported without changing
+existing `bim.export.csv()` callers. In the host SDK you can pass an
+`onWarnings` callback to receive those warnings; inside the script sandbox,
+callbacks cannot cross the sandbox boundary so CSV warnings are emitted
+automatically to the script log (`warn`) and to the host's `onExportWarnings`
+callback:
+
+```ts
+const units = bim.model.units();
+if (!units || units.length.unresolved === true || units.area.unresolved === true || units.volume.unresolved === true) {
+  console.warn('Cannot export converted CSV: one or more project units could not be read.');
+} else {
+  const walls = bim.query().byType('IfcWall').toArray().map((e) => e.ref);
+  bim.export.csv(walls, {
+    columns: ['Name', 'Type', 'GlobalId'],
+    targetUnits: { length: units.length, area: units.area, volume: units.volume },
+    quantityColumns: { includeOpeningDimensions: true },
+    onWarnings: (warnings) => warnings.forEach((w) => console.warn(w)),
+  });
+}
+```
+
 On top of the namespaces, `BimContext` exposes direct helpers for the hot paths, so you rarely reach into internals: `bim.query()`, `bim.entity(ref)`, `bim.properties(ref)`, `bim.quantities(ref)`, `bim.materials(ref)`, `bim.classifications(ref)`, `bim.storeys()`, `bim.contains(ref)`, `bim.containedIn(ref)`, `bim.storey(ref)`, `bim.path(ref)`, and more.
 
 ```js
@@ -174,10 +214,8 @@ const walls = bim.query().byType('IfcWall').toArray();
 console.log(`Found ${walls.length} walls`);
 
 for (const wall of walls) {
-  const psets = bim.properties(wall.ref);
-  const common = psets.find(p => p.name === 'Pset_WallCommon');
-  const isExternal = common?.properties.find(p => p.name === 'IsExternal');
-  console.log(`  ${wall.name}: external=${isExternal?.value ?? 'unknown'}`);
+  const isExternal = bim.property(wall.ref, 'Pset_WallCommon', 'IsExternal');
+  console.log(`  ${wall.name}: external=${isExternal ?? 'unknown'}`);
 }
 ```
 
@@ -385,6 +423,29 @@ empty array to mean the whole model, `bim.export.ifc([], options)`, becomes
 The same distinction holds in a sandboxed script (`bim.export.ifc()` with no
 arguments) and behind the CLI's `--format ifc`, which refuses a zero-match
 `--type`/`--where`/`--storey`/`--limit` rather than exporting everything.
+
+### Warnings of an IFC export
+
+An export can leave out or change a value that the target schema cannot hold. In the
+headless SDK, pass `onWarnings` to receive those messages:
+
+```ts
+bim.export.ifc(undefined, {
+  schema: 'IFC4',
+  onWarnings: (warnings) => console.log(warnings.join('\n')),
+});
+```
+
+Without it, the headless SDK prints each message with `console.warn`.
+
+`onWarnings` does not exist in a script that runs in the viewer. There the export
+shows a notice and prints each message to the browser console. `ifc-lite export`
+prints them to stderr.
+
+The messages also name a value that was saved without its unit. A sandboxed script
+finds them in its log at level `warn`. Another host of the sandbox can receive them
+through `onExportWarnings` in the sandbox configuration. The MCP tools that write a
+file return them as `warnings`.
 
 ### Textured IFC exports in the web viewer
 
@@ -675,3 +736,34 @@ provides adjacency evidence and does not add a traversal edge. The
 `work_limit_reached` flag identifies partial spatial analysis, including a door
 that stopped at the work limit. Both `found` and `no_known_route` results carry
 the same flag; when it is true, a shorter route may exist.
+
+## Ground Investigation Data (AGS 4 to IFC4X3)
+
+Convert AGS 4 ground investigation files into IFC4X3 models with `IfcBorehole`
+and `IfcGeotechnicalStratum` geometry, property sets (location, geology,
+samples, in-situ and lab tests, water levels), base quantities, materials,
+`IfcProjectedCRS` + `IfcMapConversion` georeferencing, and spatial/aggregation
+links. Every group in the AGS 4 file that the converter does not map is returned
+in `unusedGroups`.
+
+```ts
+import { ags4ToIfc } from '@ifc-lite/sdk';
+
+const agsText = [
+  '"GROUP","LOCA"',
+  '"HEADING","LOCA_ID","LOCA_NATE","LOCA_NATN","LOCA_GREF","LOCA_GL","LOCA_FDEP"',
+  '"UNIT","","m","m","","m","m"',
+  '"TYPE","ID","2DP","2DP","X","2DP","2DP"',
+  '"DATA","BH01","530120.50","180450.25","EPSG:27700","14.20","12.00"',
+].join('\n');
+
+const result = ags4ToIfc(agsText, {
+  sourceFileName: 'site-gi.ags',
+  defaultDiameterMeters: 0.15,
+});
+
+// result.content is an IFC4X3_ADD2 STEP string
+console.log(result.coverage.boreholes, result.coverage.strata, result.unusedGroups);
+```
+
+In the direct `@ifc-lite/sdk` (Node, headless scripts, or bundled TypeScript — not the viewer's sandboxed script console), the same IFC4X3 conversion is available on `bim.create.fromAgs4(input, options)`, and raw AGS 4 parsing into an `Ags4Document` is available on `bim.create.parseAgs4(input, options)`. Invalid syntax, unsupported length units, inverted depth intervals, conflicting CRS declarations, and inputs exceeding `DEFAULT_AGS4_LIMITS` throw a named `Ags4Error` with a `.code`.

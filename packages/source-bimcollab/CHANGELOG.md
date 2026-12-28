@@ -1,5 +1,13 @@
 # @ifc-lite/source-bimcollab
 
+## 0.3.0
+
+### Minor Changes
+
+- [#14508](https://github.com/LTplus-AG/ifc-lite/pull/14508) [`941a4e5`](https://github.com/LTplus-AG/ifc-lite/commit/941a4e5ceff92affd28dfa6bc7bdc4f00f72d26e) Thanks [@louistrue](https://github.com/louistrue)! - Add BIMcollab's UK region to the Documents source. This is built in but not yet confirmed on a real UK space. The provider asks the EU Documents host first. After a 404 or 403 for the space it asks the UK host, and it keeps to the region that serves the space. The user's access token and space ID can therefore reach both regions.
+  
+  `DirectBimcollabTransport` now accepts only the two BIMcollab Documents origins as its optional second argument and throws for any other. A relay needs the new `docs/uk/<spaceGuid>/…` route to serve UK spaces.
+
 ## 0.2.3
 
 ### Patch Changes

@@ -25,11 +25,13 @@ import { toGlobalIdFromModels } from '@/store/globalId';
 import { parseUrlParams, assertFetchableUrl } from '../bridge/urlParams.js';
 import { initBridge, destroyBridge, emitEvent } from '../bridge/handler.js';
 import { aroundDestructiveLoad } from '../bridge/cameraIntent.js';
+import { addFederatedModel, loadPrimaryModel } from '../bridge/loadModel.js';
 import { mountBridgeLifecycle, unmountBridgeLifecycle } from '../bridge/lifecycle.js';
 import { useEmbedBridgeEvents } from './useEmbedBridgeEvents.js';
 import { useEmbedPostLoad } from './useEmbedPostLoad.js';
 import { useEmbedUrlParams, useHostHiddenIfcTypes } from './useEmbedUrlParams.js';
 import { useEmbedRuntimeOverlays } from './useEmbedRuntimeOverlays.js';
+import { WebGPUNotice } from './WebGPUNotice.js';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 
 export function EmbedViewer() {
@@ -108,25 +110,11 @@ export function EmbedViewer() {
           const buffer = await response.arrayBuffer();
           const filename = url.split('/').pop() || 'model.ifc';
           const file = new File([buffer], filename);
-          await loadFile(file);
-          const state = useViewerStore.getState();
-          const gr = state.geometryResult;
-          return {
-            entities: state.ifcDataStore?.entities?.count ?? 0,
-            triangles: gr?.totalTriangles ?? 0,
-            vertices: gr?.totalVertices ?? 0,
-          };
+          return loadPrimaryModel(loadFile, file);
         },
         loadModelFromBuffer: async (buffer: ArrayBuffer, name?: string) => {
           const file = new File([buffer], name || 'model.ifc');
-          await loadFile(file);
-          const state = useViewerStore.getState();
-          const gr = state.geometryResult;
-          return {
-            entities: state.ifcDataStore?.entities?.count ?? 0,
-            triangles: gr?.totalTriangles ?? 0,
-            vertices: gr?.totalVertices ?? 0,
-          };
+          return loadPrimaryModel(loadFile, file);
         },
         addModelFromUrl: async (url: string, name?: string) => {
           // Federation-aware add: routes through useIfcFederation's addModel,
@@ -139,15 +127,7 @@ export function EmbedViewer() {
           const buffer = await response.arrayBuffer();
           const filename = url.split('/').pop() || 'model.ifc';
           const file = new File([buffer], name || filename);
-          const modelId = await addModel(file);
-          if (!modelId) throw new Error('Failed to add model');
-          const added = useViewerStore.getState().models.get(modelId);
-          return {
-            modelId,
-            entities: added?.ifcDataStore?.entities?.count ?? 0,
-            triangles: added?.geometryResult?.totalTriangles ?? 0,
-            vertices: added?.geometryResult?.totalVertices ?? 0,
-          };
+          return addFederatedModel(addModel, file);
         },
         setBackgroundColor: (bg: string | undefined) => setCustomBgHex(bg),
         setOverlays,
@@ -187,7 +167,7 @@ export function EmbedViewer() {
           const buffer = await response.arrayBuffer();
           const filename = urlParams.modelUrl!.split('/').pop() || 'model.ifc';
           const file = new File([buffer], filename);
-          await loadFile(file);
+          await loadPrimaryModel(loadFile, file);
         });
       } catch (err) {
         emitEvent('MODEL_ERROR', {
@@ -301,19 +281,7 @@ export function EmbedViewer() {
       }}
     >
       {/* WebGPU check */}
-      {!webgpu.checking && !webgpu.supported && (
-        <div style={{
-          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontFamily: 'system-ui', color: theme === 'dark' ? '#a9b1d6' : '#333',
-        }}>
-          <div style={{ textAlign: 'center', padding: '2rem' }}>
-            <p style={{ fontSize: '1.2rem', fontWeight: 700 }}>WebGPU Not Available</p>
-            <p style={{ fontSize: '0.85rem', opacity: 0.7, marginTop: '0.5rem' }}>
-              {webgpu.reason || 'This viewer requires WebGPU support.'}
-            </p>
-          </div>
-        </div>
-      )}
+      {!webgpu.checking && !webgpu.supported && <WebGPUNotice reason={webgpu.reason} dark={theme === 'dark'} />}
 
       {/* Loading indicator */}
       {loading && (

@@ -8,6 +8,7 @@ import type { MouseHandlerContext } from './mouseHandlerTypes.js';
 import { cancelMeasureRaycast, moveRubberBand, syncMeasureScreenCoords } from './measureHandlers.js';
 import { hoverMeasurePoint } from './measurePointMode.js';
 import { measureCursor, type MeasureCursor } from './measureCursor.js';
+import { viaReadback } from './measureReadback.js';
 import { flySpeedStore } from './flySpeedStore.js';
 import { viewportPicksAwaitLiveFrame } from '@/lib/viewport-capture';
 
@@ -79,13 +80,20 @@ function cursorToRepick(ctx: MouseHandlerContext, passSnap: boolean): MeasureCur
 /** Re-pick the live preview at `cursor` through `picking`, through the move's own pick. */
 function repickAt(ctx: MouseHandlerContext, cursor: MeasureCursor, picking: MouseHandlerContext): void {
   const point = useViewerStore.getState().measureMode === 'point';
-  // Bring the pass up to the picking setting first (the Point hover does so itself), so the next frame keeps
-  // its state and the next toggle still finds the cursor's view current.
-  if (point) hoverMeasurePoint(picking, cursor.x, cursor.y);
-  else {
-    syncMeasureScreenCoords(picking);
-    moveRubberBand(picking, cursor.x, cursor.y, cursor.orthogonal);
-  }
-  // In place, as Shift is noted: a Point retry the re-pick armed (a capture holding the frame, #9031) keeps its record
+  // Advance the camera-state pass and cursor view to the new Snap setting before deferring,
+  // so a frame rendered while readback is pending does not invalidate `cursor.view` before a second toggle.
+  syncMeasureScreenCoords(picking);
   cursor.view = ctx.lastCameraStateRef.current;
+  const run = () => {
+    // Bring the pass up to the picking setting first (the Point hover does so itself), so the next frame keeps
+    // its state and the next toggle still finds the cursor's view current.
+    if (point) hoverMeasurePoint(picking, cursor.x, cursor.y);
+    else {
+      syncMeasureScreenCoords(picking);
+      moveRubberBand(picking, cursor.x, cursor.y, cursor.orthogonal);
+    }
+    // In place, as Shift is noted: a Point retry the re-pick armed (a capture holding the frame, #9031) keeps its record
+    cursor.view = ctx.lastCameraStateRef.current;
+  };
+  if (!viaReadback(picking, point ? 'hover' : 'drag', run, cursor.x, cursor.y)) run();
 }

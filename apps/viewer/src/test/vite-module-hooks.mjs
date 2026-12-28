@@ -38,6 +38,8 @@
 import { register } from 'node:module';
 // Viewer tests run offline; see the module for the shard-12 timeout it ends.
 import './no-external-network.mjs';
+// A failed assertion on a DOM node must not print the whole tree.
+import './dom-assert.mjs';
 
 // The hooks themselves live in a sibling module because they run on the loader
 // thread, which cannot import from here.

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
+import { createPerPsetPropertyReader } from '@/lib/onDemandPsetReader';
 import { operation, type OperationContext } from './contract';
 import { resolveRef } from '../refs';
 import { assertToolActive } from '../cancellation';
@@ -10,17 +11,17 @@ import { invalidInput, stale } from './refusals';
 const outputSchema = { type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false };
 const out = (value: unknown) => ({ native_json: JSON.stringify(value) });
 // A refusal throws inside commit, so it is not recorded as a committed write.
-const commitOrRefuse = (c: OperationContext, write: (onError: (reason: string) => void) => boolean, fallback: string) => c.commit(() => {
+const commitOrRefuse = (c: OperationContext, write: (onError: (refused: { reason: string }) => void) => boolean, fallback: string) => c.commit(() => {
   let refusal = fallback;
-  if (!write(reason => { refusal = reason; })) throw invalidInput('refused', refusal);
+  if (!write(({ reason }) => { refusal = reason; })) throw invalidInput('refused', refusal);
 });
 const meta = (id: string, description: string, write = false) => ({ id, owner: 'properties', description, effects: write ? ['model'] as const : ['read'] as const,
   capability: write ? 'commands-and-edits' as const : 'read' as const, implementation: 'native-store' as const, outputSchema, policy: write ? { model: 'native-reviewed' as const } : undefined });
 async function inspect(c: OperationContext, id: number) {
   resolveRef(c.model, { express_id: id });
   const { effectiveTypeProperties } = await import('@/components/viewer/properties/effectiveTypeProperties'); assertToolActive(c);
-  const s = useViewerStore.getState(), view = s.mutationViews.get(c.model.id);
-  const properties = view?.getForEntity(id) ?? c.model.store.properties.getForEntity(id);
+  const view = useViewerStore.getState().getMutationView(c.model.id);
+  const properties = createPerPsetPropertyReader(c.model.store, view)(id);
   const inherited = effectiveTypeProperties(c.model.store, id, view);
   const entity = c.model.bim.entity({ modelId: c.model.id, expressId: id }); if (!entity) throw stale('Native entity is no longer available.');
   return { properties, inherited, IfcClass: entity.type };

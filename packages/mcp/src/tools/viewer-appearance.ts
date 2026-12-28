@@ -11,7 +11,7 @@ import type { Tool } from './types.js';
 import { okResult, resolveModel } from './util.js';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { VIEWER_DISPLAY } from './annotations.js';
-import { requireViewer } from './viewer-selection.js';
+import { hiddenViewerAnswer, requireViewer } from './viewer-selection.js';
 
 export function parseColor(input: unknown): [number, number, number, number] {
   if (Array.isArray(input)) {
@@ -67,6 +67,8 @@ export const viewerSetSection: Tool = {
   async handler(input, ctx) {
     const viewer = requireViewer(ctx);
     if (!viewer.isOpen()) throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'Viewer is not open.' });
+    const hidden = hiddenViewerAnswer(ctx);
+    if (hidden) return hidden;
     await viewer.sendCommand('section', {
       section: { axis: input.axis, position: input.position, flipped: input.flipped ?? false, enabled: input.enabled ?? true },
     });
@@ -82,6 +84,8 @@ export const viewerClearSection: Tool = {
   async handler(_input, ctx) {
     const viewer = requireViewer(ctx);
     if (!viewer.isOpen()) throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'Viewer is not open.' });
+    const hidden = hiddenViewerAnswer(ctx);
+    if (hidden) return hidden;
     await viewer.sendCommand('clearSection');
     return okResult('Section cleared.', {});
   },
@@ -97,6 +101,8 @@ export const viewerColorByStorey: Tool = {
   async handler(_input, ctx) {
     const viewer = requireViewer(ctx);
     if (!viewer.isOpen()) throw new ToolExecutionError({ code: ToolErrorCode.UNSUPPORTED_OPERATION, message: 'Viewer is not open.' });
+    const hidden = hiddenViewerAnswer(ctx);
+    if (hidden) return hidden;
     await viewer.sendCommand('colorByStorey');
     return okResult('Colored by storey.', {});
   },

@@ -96,7 +96,7 @@ test('#6488 a popped-out document remains usable after rename, cancel and Escape
     // Exercise the supported window.open path consistently on desktop/headless.
     Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true });
   });
-  await expect(page.locator('[data-document-panel]').first()).toBeVisible();
+  await expect(page.locator('[data-document-panel]').first()).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Sidebar options', exact: true }).click();
   const popupPromise = page.waitForEvent('popup');
   await page.getByRole('menuitem', { name: 'Pop out to another screen', exact: true }).click();

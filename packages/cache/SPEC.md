@@ -1,6 +1,6 @@
 # `.ifclite` binary cache format
 
-> - **Current format version: 29** (`FORMAT_VERSION`, `src/types.ts:165`).
+> - **Current format version: 31** (`FORMAT_VERSION`, `src/types.ts:165`).
 > - **Status:** descriptive contract of the format as written and read by `@ifc-lite/cache` on `main`.
 >   Where this document and the code disagree, the code is the bug report: fix one of them in the same PR.
 > - **Change policy:** bump `FORMAT_VERSION` and update this file (§13 history, §11 gates) in the same PR
@@ -463,7 +463,7 @@ pinned in `src/cache.test.ts:471` and `src/sections/*.test.ts`.
 
 ## 11. Reader compatibility (current reader)
 
-`readHeader` accepts any `version <= 29` (`src/sections/header.ts:82`). `read()` then decodes each section with
+`readHeader` accepts any `version <= 31` (`src/sections/header.ts:82`). `read()` then decodes each section with
 the current layout plus the version gates below. Only `read()`'s geometry path refuses old versions outright:
 `version < 13` with `HasGeometry`, a Geometry section and `!skipGeometry` throws
 `… geometry is no longer readable (v13+ only); discard and rebuild` (`src/reader.ts:153-161`). The viewer refuses
@@ -480,6 +480,7 @@ any `version < 13` before decoding (`apps/viewer/src/hooks/ifcCacheDecode.ts:141
 | Provenance + head pool | v19 | `src/sections/geometry.ts:296`, `src/sections/geometry-chunks.ts:254` | no `appearanceSource` |
 | Finish trailer | v22 | `src/sections/geometry.ts:297` | no `material` |
 | Mesh-metadata trailer | v25 | `src/sections/geometry.ts:298` | fields absent |
+| Mesh `appearanceStyleId` | v30 | `src/sections/mesh-metadata.ts:69` | absent |
 | `wasmRtcFrame` | v20 | `src/sections/coordinate-info.ts:101` | undefined |
 | Recovery count, `lengthUnitScale` | v24 | `src/sections/coordinate-info.ts:117` | undefined |
 | `siteOrigin` | v27 | `src/sections/coordinate-info.ts:122` | absent |
@@ -551,3 +552,5 @@ Every bump changes the viewer's cache key, so entries written by an older versio
 | 27 | CoordinateInfo `siteOrigin` (#9480) | yes | `src/types.ts:166` |
 | 28 | Parser relationship-coverage trailer in the EntityIndex section (#9947) | yes | `src/types.ts:165` |
 | 29 | Compact GPU-record rows in a chunk flagged `CompactRows` (§9.4.1); other chunks unchanged | flagged chunks | `src/types.ts:165` |
+| 30 | Optional winning `appearanceStyleId` in per-mesh metadata trailer (#12436) | yes | `src/types.ts:166` |
+| 31 | Reparse older entries to populate `EntityTable.description` for ordinary elements (#14993) | no | `src/types.ts:165` |

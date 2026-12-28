@@ -24,6 +24,7 @@ import { applyInitialHiddenState } from './initialHiddenState.js';
 import { useViewerStore } from '@/store';
 import { prepareRhinoViewerModel } from './rhinoViewerModel.js';
 import type { ViewerModelPayload } from './viewerModelIngest.js';
+import { loadPhase } from '@/lib/file-opening-text';
 
 export interface RhinoLoadOptions {
   /** The load's own source buffer, as loaded. It becomes the store's `source`, unshared first if it is a `SharedArrayBuffer`. */
@@ -60,7 +61,7 @@ export interface RhinoLoadOptions {
 
 export async function loadRhino3dmModel(options: RhinoLoadOptions): Promise<void> {
   const { isStale, setProgress, settleLoadUi } = options;
-  setProgress({ phase: 'Reading Rhino .3dm', percent: 10 });
+  setProgress({ ...loadPhase('rhino'), percent: 10 });
   try {
     const result = await prepareRhinoViewerModel(options.buffer, options.fileName, setProgress, options.signal);
     // Stale-guard-after-await (as on the IFCX branch): the read is the only

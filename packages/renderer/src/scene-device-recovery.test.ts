@@ -385,6 +385,16 @@ describe('Scene device recovery (#4885)', () => {
     assert.deepStrictEqual(flags, [3], 'selected and hidden flags must survive the global override rebuild');
   });
 
+  it('keeps a template\'s place in the draw order, for a hidden element too (#14934)', () => {
+    const scene = new Scene();
+    scene.addInstancedShard(device().gpu, shard());
+    const placeOf = () => scene.getInstancedTemplates().map((template) => template.firstEntityId);
+    assert.deepStrictEqual(placeOf(), [42]);
+    scene.discardGpuResourcesForRecovery();
+    scene.restoreGpuResourcesAfterRecovery(device().gpu, {} as RenderPipeline);
+    assert.deepStrictEqual(placeOf(), [42]);
+  });
+
   it('preserves distinct occurrence colours for a shared express ID', () => {
     const scene = new Scene(), first = device();
     scene.addInstancedShard(first.gpu, repeatedEntityShard(), 9);

@@ -66,13 +66,13 @@ export async function ingestDxfFile(file: File, options: DxfIngestOptions = {}):
     text = await file.text();
   } catch (err) {
     console.error(`[dxfIngest] reading "${file.name}" failed:`, err);
-    toast.error(`Couldn't read "${file.name}".`);
+    toast.error(resolve('notices.dxf.unreadable', { file: file.name }));
     return null;
   }
 
   const reader = await loadDrawing2DHeavy().catch((err: unknown) => {
     console.error(`[dxfIngest] loading the DXF reader for "${file.name}" failed:`, err);
-    toast.error(`DXF import failed for "${file.name}": the DXF reader did not load.`);
+    toast.error(resolve('notices.dxf.readerNotLoaded', { file: file.name }));
     return null;
   });
   return reader && ingestDxfText(reader, text, file.name, capturedOptions);
@@ -105,7 +105,7 @@ export function ingestDxfText(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[dxfIngest] parsing "${filename}" failed:`, err);
-    toast.error(`DXF import failed for "${filename}": ${message}`);
+    toast.error(resolve('notices.dxf.fileFailed', { file: filename, reason: message }));
     return null;
   }
 
@@ -115,7 +115,7 @@ export function ingestDxfText(
   }
   if (count === 0) {
     console.warn(`[dxfIngest] "${filename}" contained no drawable 2D entities`, underlay.skipped, underlay.warnings);
-    toast.error(`"${filename}" contains no drawable 2D entities.`);
+    toast.error(resolve('notices.dxf.empty', { file: filename }));
     return null;
   }
   if (underlay.warnings.length > 0) {
@@ -163,21 +163,17 @@ export function ingestDxfText(
       anchorModelIdOverride: store.anchorModelIdOverride,
       georefMutations: store.georefMutations,
     });
-  const unitsNote = assumedMm
-    ? ' (unitless file, assumed mm — georeference alignment left off to avoid compounding the unit guess with a map-coordinate subtraction; enable it manually once you\'ve confirmed the units)'
-    : '';
-  const georefNote = georeference ? ', aligned to the model georeference' : '';
+  const notes = [
+    ...(assumedMm ? [resolve('notices.dxf.assumedMillimetres')] : []),
+    ...(georeference ? [resolve('notices.dxf.alignedToModel')] : []),
+  ];
   if (store.models.size > 0) {
     // Surface the result immediately: the underlay renders in the 2D
     // drawing panel, so open it (the user still picks/moves the section).
     store.openPanelInHome('drawing', 'programmatic');
-    toast.success(
-      `"${filename}" imported as reference layer: ${count} elements on ${layerCount} layer${layerCount === 1 ? '' : 's'}${unitsNote}${georefNote}.`,
-    );
+    toast.success([resolve('notices.dxf.imported', { file: filename, elements: count, layers: layerCount }), ...notes].join(' '));
   } else {
-    toast.success(
-      `"${filename}" imported as reference layer${unitsNote}. Load a model and open the 2D section view to see it.`,
-    );
+    toast.success([resolve('notices.dxf.importedNoModel', { file: filename }), ...notes].join(' '));
   }
   return id;
 }

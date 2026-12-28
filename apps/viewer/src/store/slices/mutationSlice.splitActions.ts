@@ -8,6 +8,7 @@
  * overlays draw from, and the wall, linear and slab split commits.
  */
 
+import { refused } from '@/lib/refusal';
 import { effectiveStoreyId } from '@/lib/effective-storey';
 import {
   resolveWallEditChain,
@@ -22,7 +23,7 @@ import { readWallMetres, refreshWallMeshIn, resizeWallMetres } from './mutation-
 import { resolveSplitTarget, splitUnavailableKey } from '@/lib/split-target.js';
 import { splitLinear, splitWall } from './mutation-split.js';
 import { splitSlab } from './mutation-split-slab.js';
-import { mutationDenial, mutationDenialKey, mutationPermission } from '../mutation-permission.js';
+import { modelUnavailable, mutationRefusal, mutationDenialKey, mutationPermission } from '../mutation-permission.js';
 import {
   alongAxis,
   getOrCreateStoreEditor,
@@ -41,14 +42,14 @@ type SplitActions = Pick<MutationSlice,
 
 export const createSplitActions = (set: MutationSet, get: MutationGet, api: MutationApi): SplitActions => ({
   resizeWall: (modelId, expressId, newStart, newEnd, batchId) => {
-    const denial = mutationDenial(get(), modelId);
-    if (denial) return { ok: false, reason: denial };
+    const denial = mutationRefusal(get(), modelId);
+    if (denial) return refused(denial);
     const view = writeView(get, modelId);
-    if (!view) return { ok: false, reason: 'Model has no editable mutation view yet' };
+    if (!view) return refused(modelUnavailable(modelId));
     const editor = getOrCreateStoreEditor(get, set, modelId);
-    if (!editor) return { ok: false, reason: 'Failed to resolve store editor' };
+    if (!editor) return refused(modelUnavailable(modelId));
     const dataStore = get().models.get(modelId)?.ifcDataStore;
-    if (!dataStore) return { ok: false, reason: `No model loaded for id "${modelId}"` };
+    if (!dataStore) return refused(modelUnavailable(modelId));
     const result = resizeWallMetres(api, { dataStore, view, editor }, modelId, expressId, newStart, newEnd, batchId);
     // A drag rebuilds the mesh once, on release; a one-off resize right away.
     if (result.ok && batchId === undefined) get().refreshWallMesh(modelId, expressId);

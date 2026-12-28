@@ -15,6 +15,7 @@
  * intersections once placed.
  */
 
+import { quotedRefusalError } from '@/lib/edit-refusals';
 import { GridPlaceBar } from '@/components/viewer/tools/command/GridPlaceBar';
 import { GridPlacePlan } from '@/components/viewer/tools/command/GridPlacePlan';
 import { GridPlaceScene } from '@/components/viewer/tools/command/GridPlaceScene';
@@ -76,7 +77,7 @@ export const GRID_PLACE: ModelingCommand<GridPlaceGesture> = {
     const plan = planGrid(g, planeZ(tx.workplane));
     if (!plan.ok || tx.storeyId === null) throw new Error('No grid to place');
     const made = addGridIn(useViewerStore, tx.modelId, tx.storeyId, plan.params);
-    if ('error' in made) throw new Error(`Couldn't add the grid: ${made.error}`);
+    if ('error' in made) throw quotedRefusalError('editRefusal.add.grid', made);
     // A grid has no body to mesh: it draws from its axes.
     return { created: [made.expressId], deleted: [], remesh: [], select: [made.expressId] };
   },

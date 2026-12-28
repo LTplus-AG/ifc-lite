@@ -71,11 +71,11 @@ const FOOTPRINT_BASELINE_DESCRIPTOR: ContextDatasetDescriptor = {
   frame: { crs: 'EPSG:4326', verticalCrs: null, horizontalUnitToMetres: null, verticalUnitToMetres: null, axes: ['east', 'north', 'up'] },
   attribution: [{
     datasetId: 'overture-footprints-preview',
-    text: 'Overture Maps Foundation (configured finite source scope)',
-    licence: 'ODbL / CDLA-Permissive-2.0 (artifact-specific review required)',
-    termsUrl: 'https://overturemaps.org/licensing/',
+    text: '© OpenStreetMap contributors, Overture Maps Foundation',
+    licence: 'ODbL-1.0',
+    termsUrl: 'https://docs.overturemaps.org/attribution/',
     restrictions: ['Visualization plane or opt-in estimated massing; offline/export requires explicit rights approval.'],
-    termsVerifiedOn: null,
+    termsVerifiedOn: '2026-12-19',
   }],
   policyId: 'overture-review-required',
   rights: { display: 'allow', analysis: 'unknown', export: 'unknown', offline: 'unknown', cache: 'unknown' },
@@ -88,7 +88,7 @@ const FOOTPRINT_BASELINE_DESCRIPTOR: ContextDatasetDescriptor = {
 
 export const WORLDWIDE_CONTEXT_CATALOG: ContextCatalog = {
   schemaVersion: 1,
-  revision: 'worldwide-context-2026-12-16.3',
+  revision: 'worldwide-context-2026-12-25.1',
   datasets: [
     ...SWISS_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 20 })),
     ...THREE_D_BAG_CONTEXT_CATALOG.datasets.map((d) => ({ ...d, priority: 15 })),

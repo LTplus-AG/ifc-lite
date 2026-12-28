@@ -164,7 +164,7 @@ pub(super) fn opening_obb_if_malformed(m: &Mesh) -> Option<OpeningBox> {
         .enumerate()
         .map(|(i, v)| ((v - med).norm(), i))
         .collect();
-    dist.sort_by(|a, b| a.0.total_cmp(&b.0));
+    super::geom::sort_by_value(&mut dist);
     // The garbage "fins" of these broken cutters sit METRES from the opening
     // (≈9 m here), far beyond any legitimate opening vertex (even a big garage
     // door is ≲3 m). Detect malformity ONLY by an ABSOLUTE far cluster — a

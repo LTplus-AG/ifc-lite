@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
+import { MAP_CONVERSION_FIELDS, PROJECTED_CRS_FIELDS } from '@/lib/geo/pending-georef-fields';
 import { invalidInput } from './refusals';
 import { parseRecordInput } from './schema-parsers';
 
@@ -66,12 +67,6 @@ export function parseGeorefEditInput(raw: unknown): GeorefEditInput {
   return { entity: rec.entity, fields: rec.fields.map(parseGeorefFieldEdit) };
 }
 
-const mapConversionFields = [
-  'eastings', 'northings', 'orthogonalHeight', 'xAxisAbscissa', 'xAxisOrdinate', 'scale', 'factorX', 'factorY', 'factorZ',
-] as const satisfies readonly (keyof MapConversion)[];
-const projectedCrsFields = [
-  'name', 'description', 'geodeticDatum', 'verticalDatum', 'mapProjection', 'mapZone', 'mapUnit',
-] as const satisfies readonly (keyof ProjectedCRS)[];
 type FieldRefusal = { kind: 'invalid' | 'stale'; message: string };
 
 const positiveFields = new Set<string>(['scale', 'factorX', 'factorY', 'factorZ']);
@@ -109,7 +104,7 @@ export function checkGeorefEditFields(
   effective: { mapConversion?: MapConversion; projectedCRS?: ProjectedCRS } | null,
 ): FieldRefusal | null {
   if (input.entity === 'mapConversion') {
-    return checkFields(effective?.mapConversion, input.fields, mapConversionFields, 'number');
+    return checkFields(effective?.mapConversion, input.fields, MAP_CONVERSION_FIELDS, 'number');
   }
-  return checkFields(effective?.projectedCRS, input.fields, projectedCrsFields, 'string');
+  return checkFields(effective?.projectedCRS, input.fields, PROJECTED_CRS_FIELDS, 'string');
 }

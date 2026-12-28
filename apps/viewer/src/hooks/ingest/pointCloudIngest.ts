@@ -42,6 +42,7 @@ import {
 } from './pointCloudIngestHelpers.js';
 
 import type { PointCloudFormat } from './pointCloudFormat.js';
+import { loadPhase } from '@/lib/file-opening-text';
 export type { PointCloudFormat } from './pointCloudFormat.js';
 
 export interface PointCloudIngestResult {
@@ -212,9 +213,9 @@ export function ingestPointCloud(opts: PointCloudIngestOptions): PointCloudInges
         syncPointCloudRenderFrame(opts.renderer);
         if (info.originOffset) { retargetPointCloudDecodeOrigin(opts.renderer, handle, info.originOffset); setPointCloudScanCacheOrigin(handle.id, info.originOffset); }
         opts.onProgress?.({
-          phase: info.stride > 1
-            ? `Streaming (${info.stride}× downsampled, ${info.totalPointCount.toLocaleString()} pts)`
-            : `Streaming (${info.totalPointCount.toLocaleString()} pts)`,
+          ...(info.stride > 1
+            ? loadPhase('pointsDownsampled', { stride: info.stride, points: info.totalPointCount.toLocaleString() })
+            : loadPhase('points', { points: info.totalPointCount.toLocaleString() })),
           percent: 10,
         });
       },
@@ -238,14 +239,14 @@ export function ingestPointCloud(opts: PointCloudIngestOptions): PointCloudInges
       onProgress: (loaded, total) => {
         const pct = total > 0 ? Math.min(99, 10 + Math.floor((loaded / total) * 89)) : 50;
         opts.onProgress?.({
-          phase: `Streaming (${loaded.toLocaleString()} / ${total.toLocaleString()})`,
+          ...loadPhase('pointsLoaded', { loaded: loaded.toLocaleString(), total: total.toLocaleString() }),
           percent: pct,
         });
       },
       onComplete: () => {
         opts.renderer.endPointCloudStream(handle);
         classCountsTracker.flush();
-        opts.onProgress?.({ phase: 'Streaming complete', percent: 100 });
+        opts.onProgress?.({ ...loadPhase('pointsComplete'), percent: 100 });
       },
       onError: () => {
         cleanupPointCloudIngest(opts.renderer, handle, onCountChange, clearClassCounts);

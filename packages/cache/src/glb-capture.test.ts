@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { Buffer } from 'node:buffer';
 import { describe, it, expect } from 'vitest';
 import { parseGLBToMeshData } from './glb.js';
 import { parseGLBImageResources } from './glb-images.js';
@@ -23,6 +24,15 @@ function capture(png = new Uint8Array([137,80,78,71,13,10,26,10])): { json: GLTF
 }
 
 describe('captured GLB appearance #4380', () => {
+  it('copies embedded image bytes out of a Node Buffer (#14991)', () => {
+    const { json, bin } = capture();
+    const input = Buffer.from(bin);
+    const image = parseGLBImageResources(json, input).get('textures/glb-image-0.png');
+    expect(Array.from(image ?? [])).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    image!.fill(0);
+    expect(input).toEqual(Buffer.from(bin));
+  });
+
   it('keeps seam UVs, encoded bytes, tint, and georeferenced TRS with inverse-transpose normals', () => {
     const {json,bin}=capture(); const [mesh]=parseGLBToMeshData(json,bin);
     expect([...mesh.uvs!]).toEqual([0,0,0.5,0,0.5,1,1,0,1,1,0.5,0]);

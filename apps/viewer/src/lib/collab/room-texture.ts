@@ -6,6 +6,7 @@ import type { MeshData, MeshTexture } from '@ifc-lite/geometry';
 import type { BlobStore } from '@ifc-lite/collab';
 import { decodeMesh, type RoomTextureRef } from './mesh-codec';
 import { putBlobWithRetry } from './blob-upload';
+import { collabNotice } from './collab-notices';
 
 // A single decoded image is bounded independently of mesh size. Keep below
 // the room blob endpoint's default 100 MiB limit, including our 12-byte header.
@@ -20,7 +21,7 @@ export class TextureSharingError extends Error {}
 
 function pixelBytes(width: number, height: number): number {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION || width * height > MAX_PIXELS) {
-    throw new TextureSharingError('Texture dimensions must fit 8192 pixels per side and 16,777,216 pixels total. Resize the source image, reload the IFCZIP, and share again.');
+    throw new TextureSharingError(collabNotice.textureTooLarge());
   }
   return width * height * 4;
 }

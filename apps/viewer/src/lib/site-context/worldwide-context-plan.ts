@@ -14,7 +14,6 @@ import {
   FOOTPRINT_PREVIEW_ADAPTER_ID,
   GLOBAL_ELEVATION_ADAPTER_ID,
   planContext,
-  THREE_D_BAG_AREA_ADAPTER_ID,
   validateThreeDBagAreaBounds,
   WORLDWIDE_CONTEXT_CATALOG,
   type ContextPlan,
@@ -26,12 +25,14 @@ import { restartCrsNetwork } from '@/lib/geo/crs-network';
 import { resolveProjectionId } from '@/lib/geo/reproject';
 import { useViewerStore } from '@/store';
 import { configuredContextServices, contextServiceCapabilities, footprintGroundPolicy } from './context-services';
+import { declarableHeightReferences } from './regional-coverage';
 import { registerSiteContextCleanup } from './session-cleanup';
-import type { TerrainGroundGrid } from '@/hooks/ingest/regionalContextClient';
+import { AREA_ADAPTERS, DEFAULT_ADAPTERS, DEFAULT_CAPABILITIES } from './worldwide-adapters';
+import type { TerrainGroundGrid } from '@/hooks/ingest/terrainGroundGrid';
 import type { StreetscapeArea } from './streetscape-plan';
 import { planStreetscapeQueries, streetscapeArea, type StreetscapeQueries } from './streetscape-queries';
 import { extractTerrainGroundGrid } from './terrain-ground-grid';
-import { geographicBox, projectedBox, requestCell, type RequestBox } from './request-boxes';
+import { geographicBox, projectedBox, requestCell, type LayerRequest, type RequestArea, type RequestBox } from './request-boxes';
 import { captureSiteContextAnchorInputs, modelPlacement } from './site-context-anchor';
 
 export interface WorldwideContextPlanResult {
@@ -40,7 +41,11 @@ export interface WorldwideContextPlanResult {
   crs: string;
   projectedCenter?: readonly [number, number];
   bounds: [number, number, number, number];
+  /** What this plan asks for, to compare with what a loaded layer was asked for. */
+  area: RequestArea;
   verticalCrs: string | null;
+  /** Height references the user may declare; empty unless the IFC names none at all. */
+  heightReferences?: string[];
   placementKey: string;
   layers: WorldwideLayer[];
   /** Kinds whose detailed source could not be placed; the planned layer, if any, is the approximate one. */
@@ -59,14 +64,10 @@ export interface WorldwideLayer {
   fallback?: WorldwideLayer;
 }
 
-const AREA_ADAPTERS: Readonly<Record<string, { provider: string; maxWidth: number }>> = {
-  'berlin-lod2': { provider: 'berlin-lod2', maxWidth: 1000 },
-  'berlin-dgm1': { provider: 'berlin-dgm1', maxWidth: 1000 },
-  'helsinki-v1': { provider: 'helsinki', maxWidth: 1000 },
-  'ea-dtm-cog-v1': { provider: 'england-cog', maxWidth: 1000 },
-  'ign-france-v1': { provider: 'ign-france', maxWidth: 2000 },
-  [THREE_D_BAG_AREA_ADAPTER_ID]: { provider: '3dbag-area', maxWidth: 2000 },
-};
+/** What a measured layer is asked for; an approximate one is never kept, so nothing compares it. */
+export function layerRequest({ dataset, bounds, approximatePreview }: WorldwideLayer, { cell, radius }: RequestArea): { request?: LayerRequest } {
+  return approximatePreview || !dataset.frame.crs ? {} : { request: { cell, radius, crs: dataset.frame.crs, bounds } };
+}
 
 export function buildWorldwideLayerFile(
   layer: WorldwideLayer,
@@ -86,9 +87,6 @@ export function buildWorldwideLayerFile(
   if (adapter.provider === '3dbag-area') return buildThreeDBagAreaRequestFile(layer.bounds);
   return new File([JSON.stringify({ type: 'IfcLiteContextSource', version: 1, provider: adapter.provider, bounds: layer.bounds, layer: layer.kind })], `${adapter.provider}.context.json`, { type: 'application/json' });
 }
-
-const DEFAULT_ADAPTERS = [...Object.keys(AREA_ADAPTERS), GLOBAL_ELEVATION_ADAPTER_ID, FOOTPRINT_PREVIEW_ADAPTER_ID];
-const DEFAULT_CAPABILITIES = ['cityjson-2.0', '3dbag-rd-area', 'citygml-1.0', 'height-grid', 'ea-dtm-cog-v1'];
 
 /** Worldwide sources whose heights and outlines are approximate, whoever serves them. */
 const isApproximate = (dataset: Dataset) => dataset.adapterId === GLOBAL_ELEVATION_ADAPTER_ID || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID;
@@ -146,6 +144,7 @@ export async function resolveWorldwideContextPlan(
   const geoBounds = geographicBox(cell, radiusMetres);
   const height = frame.spatialReference.vertical?.id;
   const verticalCrs = height && own.spatialReference.vertical?.id === height ? height : null;
+  const heightReferences = declarableHeightReferences(own.spatialReference, geoBounds, height);
   const capabilities = [...DEFAULT_CAPABILITIES, ...contextServiceCapabilities()];
   const unreachable = new Set<WorldwideLayer['kind']>();
   const configured = configuredContextServices();
@@ -164,6 +163,7 @@ export async function resolveWorldwideContextPlan(
         && (dataset.frame.verticalCrs === verticalCrs || dataset.adapterId === FOOTPRINT_PREVIEW_ADAPTER_ID)))),
   });
   const layers: WorldwideLayer[] = [];
+  const requestBoxes: Record<string, RequestBox> = {};
   for (const { kind, patches } of plan.layers) {
     if (kind !== 'terrain' && kind !== 'buildings') continue;
     // Measured sources first; the approximate worldwide ones stand in where none can be used.
@@ -173,7 +173,7 @@ export async function resolveWorldwideContextPlan(
       if (!patches.every(patch => patch.choices.some(choice =>
         choice.providerId === dataset.providerId && choice.datasetId === dataset.datasetId))) continue;
       try {
-        const extent = await layerBounds(dataset, cell, geoBounds, radiusMetres);
+        const extent = await layerBounds(dataset, cell, geoBounds, radiusMetres, requestBoxes);
         if (!extent) continue;
         const candidate: WorldwideLayer = { kind, dataset, bounds: extent, ...(isApproximate(dataset) ? { approximatePreview: true } : {}) };
         if (preferred) { preferred.fallback = candidate; break; }
@@ -192,19 +192,20 @@ export async function resolveWorldwideContextPlan(
   if (cache && streetscape.unplaced.length) cache.expires = 0;
   const unavailable = [...unreachable].filter(kind => layers.every(layer => layer.kind !== kind || layer.approximatePreview));
   return captureSiteContextAnchorInputs(modelId).placement === inputs.placement
-    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, bounds: geoBounds, placementKey: inputs.placement, layers, unavailable,
+    ? { lon, lat, crs, projectedCenter: [projected[0], projected[1]], verticalCrs, heightReferences, bounds: geoBounds, area: { cell, radius: radiusMetres, projected: requestBoxes }, placementKey: inputs.placement, layers, unavailable,
         streetscape, streetscapeFallback: streetscapeArea(cell, radiusMetres, 'osm') }
     : null;
 }
 
-/** The box to ask `dataset` for, or null where it does not serve one that holds the whole radius. */
-async function layerBounds(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number): Promise<RequestBox | null> {
+/** The box to ask `dataset` for, or null where it does not serve one that holds the whole radius. Notes the box in `projected`. */
+async function layerBounds(dataset: Dataset, cell: RequestBox, wgs84: RequestBox, radius: number, projected: Record<string, RequestBox>): Promise<RequestBox | null> {
   const adapter = AREA_ADAPTERS[dataset.adapterId];
   if (!adapter) return wgs84;
   const { crs, horizontalUnitToMetres } = dataset.frame;
   if (!crs || horizontalUnitToMetres !== 1) return null;
-  const [west, south, east, north] = await projectedBox(cell, radius, crs);
-  return Math.max(east - west, north - south) <= adapter.maxWidth ? [west, south, east, north] : null;
+  const box = projected[crs] ??= await projectedBox(cell, radius, crs);
+  const [west, south, east, north] = box;
+  return Math.max(east - west, north - south) <= adapter.maxWidth ? box : null;
 }
 
 export function buildThreeDBagAreaRequestFile(bounds: [number, number, number, number]): File {

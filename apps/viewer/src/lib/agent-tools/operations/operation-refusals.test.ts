@@ -24,7 +24,7 @@ import { viewerOperation } from './registry';
 const initial = useViewerStore.getState();
 afterEach(() => { useViewerStore.setState(initial); resetFeaturesForTest(); });
 const anon = { target_model_id: 'missing', seed_ids: [1], excluded_ids: [], excluded_types: [], file_stem: 'anonymous', anonymize: { ...DEFAULT_ANONYMIZE_TOGGLES },
-  relations: { IfcRelVoidsElement: false, IfcRelFillsElement: false, IfcRelAggregates: 'none', IfcRelNests: 'none', IfcRelDefinesByType: false, IfcRelAssociatesMaterial: false, IfcRelContainedInSpatialStructure: false, IfcRelDefinesByProperties: false, IfcRelConnectsPathElementsDepth: 0 } };
+  relations: { IfcRelVoidsElement: false, IfcRelProjectsElement: false, IfcRelAdheresToElement: false, IfcRelFillsElement: false, IfcRelAggregates: 'none', IfcRelNests: 'none', IfcRelDefinesByType: false, IfcRelAssociatesMaterial: false, IfcRelContainedInSpatialStructure: false, IfcRelDefinesByProperties: false, IfcRelConnectsPathElementsDepth: 0 } };
 const reason = (result: AgentToolResult) => (result.structured as { reason?: string } | null)?.reason;
 
 describe('operation refusals carry an executor code and a reason (#10871)', () => {

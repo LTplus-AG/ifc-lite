@@ -20,6 +20,9 @@ export const WORKFLOW_PATHS: readonly string[] = ['.github/workflows/**'];
 
 export const WORKFLOW_HOLD_REASON = 'Workflow change: waiting for maintainer confirmation (/queue approve-workflows)';
 
+/** Check entries (check runs and statuses, restarts included) the GitHub layer reads per head. More are never read in full. */
+export const MAX_CHECK_ENTRIES = 1_100;
+
 export type ReadinessRule =
   | 'base-branch'
   | 'draft'
@@ -86,7 +89,13 @@ export function signalReadiness(pr: PrState, policy: QueuePolicy, baseSha?: stri
   if (known) return known;
 
   // A green check on a page read may have a red duplicate on a page not read.
-  if (pr.checksIncomplete) return blocked('required-check', 'check results could not be read in full', true);
+  if (pr.checksIncomplete) {
+    const entries = pr.checkEntries ?? 0;
+    const reason = entries > MAX_CHECK_ENTRIES
+      ? `this commit has ${entries} check entries, the queue reads at most ${MAX_CHECK_ENTRIES}; push a new commit to continue`
+      : 'check results could not be read in full';
+    return blocked('required-check', reason, true);
+  }
   // A regenerated train can retain its queue label and be marked ready by
   // a previous workflow. Require the head's fence verdict on every tick,
   // including the final revalidation before landing (#14086).

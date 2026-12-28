@@ -42,6 +42,7 @@ interface BoundedModel {
 
 /** A model entry's slice that storey collection reads. */
 interface StoreyModel {
+  visible?: boolean;
   ifcDataStore: IfcDataStore | null;
   geometryResult?: Pick<GeometryResult, 'coordinateInfo'> | null;
 }
@@ -206,7 +207,10 @@ export function collectStoreys(
     }
   };
   if (models.size > 0) {
-    for (const [modelId, model] of models) collect(modelId, model.ifcDataStore, model.geometryResult?.coordinateInfo);
+    for (const [modelId, model] of models) {
+      if (model.visible === false) continue;
+      collect(modelId, model.ifcDataStore, model.geometryResult?.coordinateInfo);
+    }
   } else {
     collect('legacy', legacy, legacyGeometry?.coordinateInfo);
   }

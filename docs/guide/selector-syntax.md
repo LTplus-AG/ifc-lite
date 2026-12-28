@@ -130,9 +130,9 @@ bare GlobalId term (`325Q7Fhnf67OZC$$r43uzK`) — see the grammar table above.
 ### How far `location=` reaches
 
 `location="Level 3"` becomes a storey-name rule, and that rule matches an element the
-storey **contains directly**, the spaces it aggregates, an element inside an
-`IfcSpace`/`IfcSpatialZone` the storey aggregates (also through a space nested in
-another space, #11468), and the aggregated parts of those elements. So IfcOpenShell's
+storey **contains directly**, the spaces it aggregates (a space nested in another
+space too, #14643), an element inside any of those `IfcSpace`/`IfcSpatialZone`
+objects (#11468), and the aggregated parts of those elements. So IfcOpenShell's
 example `IfcPump, location="Level 3"` — a pump in a room on Level 3 — finds the pump
 in IFClite too. This is measured, not assumed: see `storey rule reach` in
 `@ifc-lite/rules`'s `filter-evaluate.test.ts`.

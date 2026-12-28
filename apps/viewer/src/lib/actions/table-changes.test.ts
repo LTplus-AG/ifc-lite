@@ -97,6 +97,16 @@ test('a unit that does not fit the target and an existing value are reported, no
   assert.equal(conversion.total, 0);
 });
 
+test('a cell over the text limit is reported in English and carries the text to translate (#14777)', async () => {
+  await installSampleModel();
+  const conversion = tableToModelChanges(useViewerStore.getState(), { modelId: 'sample',
+    rows: [{ GlobalId: W.rightFront, Fire: 'x'.repeat(2001) }],
+    mapping: mapping({ columns: [{ column: 'Fire', target: 'property', pset: 'Pset_WallCommon', name: 'FireRating', valueType: 'text' }] }) });
+  assert.deepEqual(conversion.issues.map(({ kind, detail, message }) => [kind, detail, message?.labelKey]),
+    [['invalid-value', 'longer than 2000 characters', 'featureRefusal.table.tooLong']]);
+  assert.equal(conversion.total, 0);
+});
+
 test('a value changed after the table was read is a conflict in review and is not overwritten', async () => {
   const { data, view } = await installSampleModel();
   const conversion = tableToModelChanges(useViewerStore.getState(), { modelId: 'sample', rows: rows.slice(0, 2), mapping: mapping() });

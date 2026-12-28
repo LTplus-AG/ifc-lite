@@ -35,47 +35,16 @@ pub(crate) fn extrude_rings_into<S: GeomScalar, M: MeshSink<S>>(
 ) -> Result<()> {
     crate::extrusion::validate_extrusion(depth.value(), outer.iter().chain(holes.iter().flatten()))?;
 
-    // Check if profile has extreme aspect ratio (very elongated)
-    // This detects profiles like railings that span building perimeters
-    // and would create stretched triangles when triangulated
-    let should_skip_caps = profile_has_extreme_aspect_ratio(outer);
+    let tri = crate::profile::triangulate_rings(outer, holes)?;
 
-    // Triangulate profile (only if we need caps)
-    let triangulation = if should_skip_caps {
-        None
-    } else {
-        Some(crate::profile::triangulate_rings(outer, holes)?)
-    };
+    let total_vertices = tri.points.len() * 2 + outer.len() * 2;
+    mesh.reserve(total_vertices, tri.indices.len() * 2 + outer.len() * 6);
 
-    // Create mesh
-    let cap_vertex_count = triangulation
-        .as_ref()
-        .map(|t| t.points.len() * 2)
-        .unwrap_or(0);
-    let side_vertex_count = outer.len() * 2;
-    let total_vertices = cap_vertex_count + side_vertex_count;
-
-    let cap_index_count = triangulation
-        .as_ref()
-        .map(|t| t.indices.len() * 2)
-        .unwrap_or(0);
-    mesh.reserve(total_vertices, cap_index_count + outer.len() * 6);
-
-    // Create top and bottom caps (skip for extreme aspect ratio profiles)
-    if let Some(ref tri) = triangulation {
-        create_cap_mesh(
-            tri,
-            S::from_f64(0.0),
-            Vector3::new(S::from_f64(0.0), S::from_f64(0.0), S::from_f64(-1.0)),
-            mesh,
-        );
-        create_cap_mesh(
-            tri,
-            depth,
-            Vector3::new(S::from_f64(0.0), S::from_f64(0.0), S::from_f64(1.0)),
-            mesh,
-        );
-    }
+    // Bottom and top caps, whatever the profile's proportions: a solid without
+    // them is open and has the wrong volume.
+    let up = |z: f64| Vector3::new(S::from_f64(0.0), S::from_f64(0.0), S::from_f64(z));
+    create_cap_mesh(&tri, S::from_f64(0.0), up(-1.0), mesh);
+    create_cap_mesh(&tri, depth, up(1.0), mesh);
 
     // Create side walls
     create_side_walls(outer, S::from_f64(0.0), depth, Ring::Outer, mesh);
@@ -91,60 +60,6 @@ pub(crate) fn extrude_rings_into<S: GeomScalar, M: MeshSink<S>>(
     }
 
     Ok(())
-}
-
-/// Check if a profile has an extreme aspect ratio (very elongated shape)
-/// Returns true if the profile is so disproportionate the extrusion caps
-/// can't be emitted as a meaningful filled face.
-///
-/// Originally the threshold was 100:1 — that catches NORMAL residential
-/// walls (a 115 mm × 11.8 m wall profile has ratio 103) and drops their
-/// top/bottom caps, which then makes the wall a hollow tube and breaks
-/// downstream boolean cuts (the opening AABB clip can no longer find
-/// triangles to remove on the cap faces — see advanced_model #612315 /
-/// calibration class 3). Long thin building elements (curtain-wall
-/// mullions, railings, MEP runs) routinely have aspect ratios in the
-/// 100–1000 range.
-///
-/// Raised to 10000:1 so only genuinely pathological profiles (e.g. a
-/// 1 mm × 10 m strip that signals an authoring bug, not a real cross-
-/// section) trigger cap-skipping. The existing 1 mm absolute-dimension
-/// floor below still rejects degenerate input.
-#[inline]
-pub(crate) fn profile_has_extreme_aspect_ratio<S: GeomScalar>(outer: &[Point2<S>]) -> bool {
-    if outer.len() < 3 {
-        return false;
-    }
-
-    // Calculate bounding box
-    let mut min_x = S::from_f64(f64::MAX);
-    let mut max_x = S::from_f64(f64::MIN);
-    let mut min_y = S::from_f64(f64::MAX);
-    let mut max_y = S::from_f64(f64::MIN);
-
-    for p in outer {
-        min_x = min_x.min(p.x);
-        max_x = max_x.max(p.x);
-        min_y = min_y.min(p.y);
-        max_y = max_y.max(p.y);
-    }
-
-    let width = max_x - min_x;
-    let height = max_y - min_y;
-
-    // Skip if dimensions are too small to measure
-    if width.value() < tol::MIN_PROFILE_DIMENSION || height.value() < tol::MIN_PROFILE_DIMENSION {
-        return false;
-    }
-
-    let aspect_ratio = (width / height).max(height / width);
-
-    // Skip caps only for truly pathological profiles. Real building
-    // elements (walls, slabs, mullions, railings) routinely sit in the
-    // 100–1000 range; only profiles 4 orders of magnitude apart in
-    // their two dimensions are likely authoring artefacts where the
-    // caps wouldn't survive numerical precision anyway.
-    aspect_ratio.value() > 10000.0
 }
 
 /// Create a cap mesh (top or bottom) from triangulation

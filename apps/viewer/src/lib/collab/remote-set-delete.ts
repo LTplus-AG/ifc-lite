@@ -13,7 +13,7 @@ import { collabNotice } from './collab-notices.js';
 import { describeEdit, droppedEditKey, droppedEditsNotice } from './dropped-edits-notice.js';
 import type { ScalarValue } from './mutation-bridge.js';
 import { roomMutationViewFor, roomStoreFor } from './room-model-target.js';
-import { isWholeSetDelete } from './sent-rename-chains.js';
+import { createdMembers, isWholeSetDelete } from './sent-rename-chains.js';
 import { dropSetEdits, wasDropped, type SetGroup } from './sent-edits.js';
 
 interface Replacement { value: unknown; type?: string; quantityType?: QuantityType; unit?: string }
@@ -107,7 +107,7 @@ function isPreservedByReplacement(
   return typeof remoteType === 'string' && (type === undefined || type.toUpperCase() === remoteType.toUpperCase());
 }
 
-function reapplyPropertyEdit(view: MutablePropertyView, n: Mutation): void {
+function reapplyPropertyEdit(view: MutablePropertyView, n: Mutation, baseMaskedBefore: boolean): void {
   if (!n.psetName) return;
   if (n.type === 'DELETE_PROPERTY' && n.propName !== undefined) {
     view.deleteProperty(n.entityId, n.psetName, n.propName, true);
@@ -115,11 +115,25 @@ function reapplyPropertyEdit(view: MutablePropertyView, n: Mutation): void {
     const unit = n.unitRemoved ? null : n.unit;
     view.setProperty(n.entityId, n.psetName, n.propName, n.newValue, n.valueType, unit, true, n.dataType);
   } else if (n.type === 'CREATE_PROPERTY_SET' && Array.isArray(n.newValue)) {
-    for (const row of n.newValue) {
-      const item = row as { name?: unknown; value?: Mutation['newValue']; type?: Mutation['valueType']; dataType?: string; unit?: Mutation['unit'] } | null;
-      if (typeof item?.name === 'string' && item.value !== undefined) {
-        view.setProperty(n.entityId, n.psetName, item.name, item.value, item.type, item.unit, true, item.dataType);
+    const rows = (createdMembers(n) ?? []).filter(
+      (item): item is typeof item & { value: Exclude<Mutation['newValue'], undefined> } => item.value !== undefined,
+    );
+    // Match `createPropertySetOverlay` / `dropReplacedProperties`: when no unmasked base set
+    // exists (session-only set or base already masked before the rename), a whole-set create
+    // replaces prior in-session members instead of leaving them beside the new ones.
+    const hasUnmaskedBase = !baseMaskedBefore
+      && view.getBasePropertiesForEntity(n.entityId).some((set) => set.name === n.psetName && !set.predefined);
+    if (!hasUnmaskedBase) {
+      const nextNames = new Set(rows.map((row) => row.name));
+      for (const set of view.getForEntity(n.entityId)) {
+        if (set.name !== n.psetName || set.predefined) continue;
+        for (const prop of set.properties) {
+          if (!nextNames.has(prop.name)) view.deleteProperty(n.entityId, n.psetName, prop.name, true);
+        }
       }
+    }
+    for (const item of rows) {
+      view.setProperty(n.entityId, n.psetName, item.name, item.value, item.type, item.unit, true, item.dataType);
     }
   }
 }
@@ -143,9 +157,11 @@ function rollbackDroppedSiblings(
     } else if (later.length === 0 && m.setOverlay) {
       view.restoreSetOverlay(m.setOverlay.before);
     } else if (m.type === 'DELETE_PROPERTY_SET' && m.setOverlay && !later.some((n) => isWholeSetDelete(n))) {
-      // Un-delete the source set and replay surviving later edits (e.g. a new member written after the rename).
+      // Un-delete the source set and replay surviving later edits (e.g. a new member or set written after the rename).
+      // Replay each surviving record through `replayRecord(..., 'redo')` so `restoreSetOverlay` cannot leave it marked undone.
+      const baseMaskedBefore = m.setOverlay.before.masked;
       view.restoreSetOverlay(m.setOverlay.before);
-      for (const n of later) reapplyPropertyEdit(view, n);
+      for (const n of later) view.replayRecord(n, 'redo', () => reapplyPropertyEdit(view, n, baseMaskedBefore));
     } else if (m.type === 'CREATE_PROPERTY_SET' && Array.isArray(m.newValue)) {
       for (const row of m.newValue) {
         const name = (row as { name?: unknown } | null)?.name;
@@ -219,7 +235,7 @@ export function createRemoteSetDeleter(api: StoreApi<ViewerState>): RemoteSetDel
       if (!view) return;
       const store = roomStoreFor(state, modelId);
       const priorNotice = state.collabGeometryNotice;
-      const priorCount = view.getMutationCount();
+      const priorHistory = view.getMutations();
       // Read-only snapshot of effective units/types before deletion so value-only
       // edits that inherited a file member's unit compare against their true unit.
       const effectiveBefore = kept ? snapshotEffectiveMembers(view, entityId, group, setName) : undefined;
@@ -229,8 +245,8 @@ export function createRemoteSetDeleter(api: StoreApi<ViewerState>): RemoteSetDel
       else view.deleteQuantitySet(entityId, setName);
       const reverted = revertedMutationIds(api, modelId);
       const siblingDrops: Mutation[] = [];
-      const dropped = dropSetEdits(view, entityId, group, setName, reverted, priorCount, siblingDrops);
-      rollbackDroppedSiblings(view, view.getMutations().slice(0, priorCount), siblingDrops, reverted);
+      const dropped = dropSetEdits(view, entityId, group, setName, reverted, priorHistory, siblingDrops);
+      rollbackDroppedSiblings(view, priorHistory, siblingDrops, reverted);
       const lost = dropped.filter((mutation) => !isPreservedByReplacement(mutation, setName, kept, effectiveBefore));
       const entries = store
         ? lost.map((mutation) => [droppedEditKey(modelId, mutation), describeEdit(mutation, view, store)] as const)

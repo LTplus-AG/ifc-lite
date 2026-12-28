@@ -1481,6 +1481,114 @@ describe('#15110 Pop A9 pre-MQ audit regressions', () => {
     }
   });
 
+  it('still publishes the dropped-edit notice on remote whole-set delete after an undone DETACH_PROPERTY_SET (#discussion_r5072218404)', async (t) => {
+    const room = await joinTwoPeers(t);
+    const wall1 = room.id(WALL);
+    const view = room.view();
+    // Record a DETACH_PROPERTY_SET and undo it so raw mutationHistory is longer than live getMutations().
+    const beforeDetach = view.getMutationCount();
+    view.applyMutations([{
+      id: 'detach-pset-second',
+      type: 'DETACH_PROPERTY_SET',
+      timestamp: Date.now(),
+      modelId: room.modelId,
+      entityId: wall1,
+      psetName: 'Pset_Second',
+      setGlobalId: '0pset20000000000000000',
+    }]);
+    const detach = view.getMutations(beforeDetach)[0];
+    assert.ok(detach?.setOverlay?.before, 'detach recorded overlay snapshot');
+    view.restoreSetOverlay(detach.setOverlay.before);
+    assert.ok(
+      view.getMutationCount() > view.getMutations().length,
+      'precondition: undone detach leaves raw mutationHistory longer than live getMutations()',
+    );
+
+    view.setProperty(wall1, 'Pset_Own', 'Note', 'AfterUndoneDetach', PropertyValueType.Label);
+    room.peerBDeletesPset('Pset_Own', ['Status', 'Note']);
+
+    assert.equal(
+      state().collabGeometryNotice,
+      droppedEditsNotice(['Wall (Pset_Own.Note)']),
+      'live notice must not be skipped when an undone detach precedes the remote delete',
+    );
+    assert.equal(room.propValue('Pset_Own', 'Note'), null);
+    assert.deepEqual(room.activeUnsent(), []);
+
+    useViewerStore.setState({ collabGeometryNotice: null });
+    await room.rebuildFromRoom();
+    assert.equal(room.propValue('Pset_Own', 'Note'), null);
+    assert.equal(state().collabGeometryNotice, null);
+  });
+
+  it('matches rebuild when rolling back a dropped whole-set rename followed by CREATE_PROPERTY_SET on session-only, masked, and base source sets', async (t) => {
+    // 1. Session-only source set: CREATE_PROPERTY_SET replaces prior in-session member A with only B live and on rebuild.
+    {
+      const room = await joinTwoPeers(t);
+      const wall1 = room.id(WALL);
+      const view = room.view();
+      view.createPropertySet(wall1, 'Pset_Src', [{ name: 'A', value: '1', type: PropertyValueType.Label }]);
+      view.deletePropertySet(wall1, 'Pset_Second');
+      view.renameProperty([wall1], { psetName: 'Pset_Src' }, { psetName: 'Pset_Second' });
+      view.createPropertySet(wall1, 'Pset_Src', [{ name: 'B', value: '2', type: PropertyValueType.Label }]);
+
+      room.peerBDeletesPset('Pset_Second', ['Tag']);
+      assert.equal(room.propValue('Pset_Src', 'A'), null, 'session-only live: prior member A is replaced');
+      assert.equal(room.propValue('Pset_Src', 'B'), '2', 'session-only live: new member B stays');
+
+      useViewerStore.setState({ collabGeometryNotice: null });
+      await room.rebuildFromRoom();
+      assert.equal(room.propValue('Pset_Src', 'A'), null, 'session-only rebuild: prior member A stays gone');
+      assert.equal(room.propValue('Pset_Src', 'B'), '2', 'session-only rebuild: new member B stays');
+    }
+
+    // 2. Base set already masked locally before rename: CREATE_PROPERTY_SET replaces prior in-session A with only B live and on rebuild.
+    {
+      const room = await joinTwoPeers(t);
+      const wall1 = room.id(WALL);
+      const view = room.view();
+      view.deletePropertySet(wall1, 'Pset_Own');
+      view.createPropertySet(wall1, 'Pset_Own', [{ name: 'A', value: '1', type: PropertyValueType.Label }]);
+      view.deletePropertySet(wall1, 'Pset_Second');
+      view.renameProperty([wall1], { psetName: 'Pset_Own' }, { psetName: 'Pset_Second' });
+      view.createPropertySet(wall1, 'Pset_Own', [{ name: 'B', value: '2', type: PropertyValueType.Label }]);
+
+      room.peerBDeletesPset('Pset_Second', ['Tag']);
+      assert.equal(room.propValue('Pset_Own', 'Status'), null, 'masked-base live: base Status stays masked');
+      assert.equal(room.propValue('Pset_Own', 'Note'), null, 'masked-base live: base Note stays masked');
+      assert.equal(room.propValue('Pset_Own', 'A'), null, 'masked-base live: prior in-session A is replaced');
+      assert.equal(room.propValue('Pset_Own', 'B'), '2', 'masked-base live: new member B stays');
+
+      useViewerStore.setState({ collabGeometryNotice: null });
+      await room.rebuildFromRoom();
+      assert.equal(room.propValue('Pset_Own', 'Status'), null, 'masked-base rebuild: base Status stays masked');
+      assert.equal(room.propValue('Pset_Own', 'Note'), null, 'masked-base rebuild: base Note stays masked');
+      assert.equal(room.propValue('Pset_Own', 'A'), null, 'masked-base rebuild: prior in-session A stays gone');
+      assert.equal(room.propValue('Pset_Own', 'B'), '2', 'masked-base rebuild: new member B stays');
+    }
+
+    // 3. Unmasked base source set: rolling back the dropped rename restores unmasked base members beside the later CREATE_PROPERTY_SET, matching rebuild.
+    {
+      const room = await joinTwoPeers(t);
+      const wall1 = room.id(WALL);
+      const view = room.view();
+      view.deletePropertySet(wall1, 'Pset_Second');
+      view.renameProperty([wall1], { psetName: 'Pset_Own' }, { psetName: 'Pset_Second' });
+      view.createPropertySet(wall1, 'Pset_Own', [{ name: 'NewProp', value: 'V1', type: PropertyValueType.Label }]);
+
+      room.peerBDeletesPset('Pset_Second', ['Tag']);
+      assert.equal(room.propValue('Pset_Own', 'Status'), 'New', 'unmasked-base live: restored base Status matches rebuild');
+      assert.equal(room.propValue('Pset_Own', 'Note'), 'Initial', 'unmasked-base live: restored base Note matches rebuild');
+      assert.equal(room.propValue('Pset_Own', 'NewProp'), 'V1', 'unmasked-base live: new member stays');
+
+      useViewerStore.setState({ collabGeometryNotice: null });
+      await room.rebuildFromRoom();
+      assert.equal(room.propValue('Pset_Own', 'Status'), 'New', 'unmasked-base rebuild: base Status stays');
+      assert.equal(room.propValue('Pset_Own', 'Note'), 'Initial', 'unmasked-base rebuild: base Note stays');
+      assert.equal(room.propValue('Pset_Own', 'NewProp'), 'V1', 'unmasked-base rebuild: new member stays');
+    }
+  });
+
   it('counts dropped unsent edits separately for two distinct walls with the same name (live and rebuild)', async (t) => {
     const room = await joinTwoPeers(t);
     // Give both walls the exact same display name 'Wall' via the room document so rebuild sees it too.

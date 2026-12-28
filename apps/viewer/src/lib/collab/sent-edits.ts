@@ -294,10 +294,10 @@ export function dropSetEdits(
   group: SetGroup,
   set: string,
   reverted: ReadonlySet<string>,
-  limit?: number,
+  priorHistory?: readonly Mutation[],
   siblingDrops?: Mutation[],
 ): Mutation[] {
-  const history = limit === undefined ? view.getMutations() : view.getMutations().slice(0, limit);
+  const history = priorHistory ?? view.getMutations();
   const { toDrop, lost } = scanSetEdits(history, view, entityId, group, set, reverted, siblingDrops);
   if (toDrop.length > 0) noteOrigin(view, toDrop, 'dropped');
   return lost;

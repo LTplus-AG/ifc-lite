@@ -14,7 +14,7 @@ import { parseRefList, splitStepArgs, unescapeStepString, type DecodedStepRecord
 export interface ScoutUnitScales {
   lengthScale: number;
   planeAngleToRadians: number;
-  /** The length unit is declared, but a conversion factor is unusable, so the size of the model is unknown. */
+  /** The length unit is declared, but a conversion factor is unusable or its units lead to no metre, so the size of the model is unknown. */
   lengthUnitRefused: boolean;
   /** What the parser assumed about these units, for instance about an SI prefix that IFC does not define (#14565). */
   unitReports: string[];

@@ -1211,7 +1211,7 @@ Most read one entity from an `IfcDataStore`. The table lists the common ones;
 | `extractTypeEntityOwnProperties(store, typeEntityId, view?)` | A type's own property sets, the property counterpart of `extractTypeEntityOwnQuantities` |
 | `mergeInheritedQuantitySets(ownSets, inheritedSets)` | Occurrence quantity sets merged over inherited ones, the quantity counterpart of `mergeInheritedPropertySets` |
 | `extractProjectUnits(source, entityIndex, projectId?)` | The project's unit assignment, read from source bytes without a full store |
-| `resolveLengthUnit(source, entityIndex, projectId?, onDiagnostic?)` | The project's length unit as geometry reads it (`ResolvedLengthUnit`): `scale` in metres, `source`, and `unusableFactor: true` when a conversion factor in its chain is unusable, so that no geometry can be built |
+| `resolveLengthUnit(source, entityIndex, projectId?, onDiagnostic?)` | The project's length unit as geometry reads it (`ResolvedLengthUnit`): `scale` in metres, `source`, and `unusableFactor: true` when a conversion factor in its chain is unusable or the chain cannot be followed to metres, so that no geometry can be built |
 | `declaredPlaneAngleToRadians(source, entityIndex, projectId, onDiagnostic?)` | The size of the project's angle unit in radians as geometry reads it, or `undefined` when it declares none that can be used, where the radian applies |
 | `extractCostOnDemand(store, options?)` | The 5D cost graph (`CostGraphExtraction`) |
 
@@ -1290,7 +1290,8 @@ worker transport preserves these fields when reconstructing a store.
 `'declared'` when the first `IFCPROJECT`'s `IFCUNITASSIGNMENT` declares a
 `LENGTHUNIT` that resolves, and `'default'` when the scale is the unconfirmed
 `1.0` (metres) assumed otherwise, for example with no `IFCPROJECT`, no
-`UnitsInContext` or no `LENGTHUNIT`. An SI prefix IFC does not define, such as
+`UnitsInContext` or no `LENGTHUNIT`, or with a conversion-based unit whose chain
+of units is broken, loops or is too long. An SI prefix IFC does not define, such as
 `.BANANA.`, is left out and also gives `'default'`; if a conversion factor is
 stated in such a unit, `lengthUnitScale` is that factor rather than `1.0`.
 Prefixes and unit types are read in any case. A defaulted unit is also reported once per

@@ -329,7 +329,7 @@ hierarchy:
 | `Io`, `Utf8` | Wrapped I/O and UTF-8 errors |
 | `UnrepresentableReal(u32)` | A `REAL` outside the double range, refused as geometry input |
 | `MalformedRecord(u32)` | A point/direction or reference slot that is not valid geometry input |
-| `UnusableUnitFactor { factor, overflowed }` | A length unit factor that is not a positive finite number |
+| `UnusableUnitFactor { factor, overflowed }` | A length unit factor that gives no positive finite size in metres: its number is unusable, or its chain of units is broken, loops or is too long |
 
 ### Error Recovery
 

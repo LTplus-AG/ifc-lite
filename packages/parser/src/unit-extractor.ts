@@ -16,7 +16,7 @@ import { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.
 import { extractProjectUnits } from './project-units.js';
 import { declaredLengthUnitScale } from './declared-length-unit.js';
 import { conversionFactorScale, enumAt, lengthConversion, namedLengthFactor, referenceAt, unitRecordReader } from './conversion-factor-scale.js';
-import { declared, defaulted, unknownPrefixReason, unknownUnitMessage, unusableFactor, withoutPrefix, type ResolvedLengthUnit } from './length-unit-source.js';
+import { declared, defaulted, unknownPrefixReason, unknownUnitMessage, unfollowedChain, unusableFactor, withoutPrefix, type ResolvedLengthUnit } from './length-unit-source.js';
 
 export { resolveOwningIfcProjectId, type RelatedLookup } from './owning-project.js';
 export type { LengthUnitSource, ResolvedLengthUnit } from './length-unit-source.js';
@@ -267,6 +267,7 @@ function resolveLengthUnitForProjectId(
       const scale = conversionFactorScale(read, factor, 'LENGTHUNIT', onUnknownPrefix);
       // Parity with Rust, whose geometry refuses to mesh against an unusable factor: the unit is unknown.
       if (scale === undefined) return unusableFactor();
+      if (scale === 'unfollowed') return unfollowedChain();
       return unknownPrefix === undefined ? declared(scale) : withoutPrefix(unknownPrefixReason(unknownPrefix), scale);
     }
   }

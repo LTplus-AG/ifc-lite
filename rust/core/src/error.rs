@@ -56,8 +56,10 @@ pub enum Error {
     /// A declared conversion-based length unit whose factor (the
     /// `IFCMEASUREWITHUNIT` `factor`) is not a positive finite number, so no
     /// metre scale is right for the model (#7678, CORE-15). `overflowed`: the
-    /// factor read as `+inf` (`1.E400`), which main used as the scale.
-    #[error("Length unit factor #{factor} is not a positive finite number; geometry refused")]
+    /// factor read as `+inf` (`1.E400`), which main used as the scale. Also a
+    /// factor given in a unit that cannot be followed to metres: one that is
+    /// missing or no length, or a chain that loops or is too long (#15458).
+    #[error("Length unit factor #{factor} gives no positive finite size in metres; geometry refused")]
     UnusableUnitFactor { factor: u32, overflowed: bool },
 }
 

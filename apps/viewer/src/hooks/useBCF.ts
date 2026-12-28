@@ -104,6 +104,8 @@ export function useBCF(options: UseBCFOptions = {}): UseBCFResult {
   const models = useViewerStore((s) => s.models);
   // Legacy single-model data store (used when models Map is empty)
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
+  const mutationViews = useViewerStore((s) => s.mutationViews);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
 
   /**
    * Get the canvas element (local ref or global)
@@ -161,9 +163,11 @@ export function useBCF(options: UseBCFOptions = {}): UseBCFResult {
    * Returns { expressId, modelId } or null if not found
    */
   const globalIdToExpressId = useCallback(
-    (globalIdString: string): { expressId: number; modelId: string } | null =>
-      globalIdToExpressIdLookup(globalIdString, models, ifcDataStore),
-    [models, ifcDataStore]
+    (globalIdString: string): { expressId: number; modelId: string } | null => {
+      void mutationVersion;
+      return globalIdToExpressIdLookup(globalIdString, models, ifcDataStore, mutationViews);
+    },
+    [models, ifcDataStore, mutationViews, mutationVersion]
   );
 
   /**

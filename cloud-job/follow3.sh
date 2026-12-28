@@ -1,0 +1,11 @@
+#!/bin/bash
+# Changeset check for every candidate, plus the results the run logs cut off.
+W=$HOME/follow; mkdir -p $W; cd "$(git rev-parse --show-toplevel)"
+npm install --silent --ignore-scripts --prefix $W/dep node@22.23.2 pnpm@10.8.1 @changesets/parse@1.1.0 mdast-util-from-markdown@2.0.3 >$W/npm.log 2>&1; echo "dep rc=$?"
+export PATH="$W/dep/node_modules/.bin:$PATH"; echo "node $(node -v) pnpm $(pnpm -v)"
+git worktree add -q --detach $W/repo HEAD && cd $W/repo && ln -s $W/dep/node_modules node_modules
+for p in s3-14918:a6c91511316eaadd7fc18d539bbae38020d76f05 n10-14673:f785496aeb54bd8d032e4f48e97ed3978dd8a6d5 c6-15035:9e7ed235cb3df00366190ff84ca86a42650573c8 c5-15248:a47e8a54659f22b9ea622e4d430fee9ab9ef4497 c6-14697:168f27406e77fbf8b1793de789cf8d1800264b61 a3-15107:a4ecb46f392f3b4d116d104781b1ab91a94084f8 c4-14843:c43556108e5a2e36060b7eb0343469564e5ad44c n15-15128:8dc7434d62029e570b752953a522dbfbdb91fddc a2-15161:6b62e8514aafd393aa94f1823ab2b380fadd6103 r1-14762:cdd97b47fcad64c27ac6de3dd145b53baac84143 r1-14855:735485cc08fc3e860daf6a81550914b34fd8e287 n11-15466:925a95b1acf1ef379bfdde765f2f264085d056bc s3ff-14918:763f86a17fbff3f3d09e95b940ac7be744055441 a3-15065:26def26c4aa82f9bf3503c4c9f531cb6b86fbf3f a9-15104:3db8ca801f8c4fddd45c0a2952e2a9d31c6f8f2f c1-14634:6191f581b638121b974e4fe0b1f87a402b3fc7c0 c3-14824:34b3733cd92ddeb550bcd502aba738220f2e460a c1-15450:8107cf80af0c1bf8ddd89853d152369e084a1eb9 a2-14988:630e050e486ba86edfe396607b1448988e340189 c4-14590:7ad8bd044394b3cc2a3f3f922d94660a2a3140ce a1-14657:ac0777ec7640985fc4b865ab1cd4fdc60aa69d65 n13-14671:998c0019b4cf8cc3938ba0d836ad0dbdcbcf4263 n2-15025:07dd8e6196158b051f480cf5dfc0730df388ace5 combo:9803ba3f4d84ee49d7d9810f973edab6d0fb1db3 n15r2:bd673e992d5576d12304c13e9fcc17596c3c140f c5r4:6d84387a569a7aacee73db02ddde483aae6cef55 n10r5:4cf95f33129b261074f80ceb4054984f371a9f27 r1r3:8a905d6d40d3f8ebae768bfb60238702e55c1392 c6r5:25eba752924acdfb648f90a7216dc028e4a3239d c4-15467:d10534876b57a570dd443254869d23b87a1411f6; do t=${p%%:*}; s=${p#*:}
+  git cat-file -e "$s^{commit}" 2>/dev/null || git fetch -q origin "$s" 2>/dev/null
+  git checkout -q -f --detach "$s" || { echo "CS $t no-checkout"; continue; }
+  node scripts/check-changesets.mjs >$W/cs-$t.log 2>&1; rc=$?; echo "CS $t rc=$rc"; [ $rc = 0 ] || tail -4 $W/cs-$t.log | cut -c1-160
+done

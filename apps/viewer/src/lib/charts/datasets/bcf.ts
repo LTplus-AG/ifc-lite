@@ -65,19 +65,22 @@ function dueBucket(due: string | undefined, now: number): string {
 }
 
 /** Renderer ids of every component any viewpoint of the topic selects, resolvable in the loaded models. */
-export function topicElementIds(topic: BCFTopic, state: Pick<ViewerState, 'models' | 'ifcDataStore'>): number[] {
+export function topicElementIds(
+  topic: BCFTopic,
+  state: Pick<ViewerState, 'models' | 'ifcDataStore'> & Partial<Pick<ViewerState, 'mutationViews'>>,
+): number[] {
   const ids = new Set<number>();
   for (const viewpoint of topic.viewpoints) {
     for (const component of viewpoint.components?.selection ?? []) {
       if (!component.ifcGuid) continue;
-      const hit = globalIdToExpressId(component.ifcGuid, state.models, state.ifcDataStore);
+      const hit = globalIdToExpressId(component.ifcGuid, state.models, state.ifcDataStore, state.mutationViews);
       if (hit) ids.add(hit.expressId);
     }
   }
   return [...ids];
 }
 
-export type BcfDatasetState = Pick<ViewerState, 'bcfProject' | 'models' | 'ifcDataStore'>;
+export type BcfDatasetState = Pick<ViewerState, 'bcfProject' | 'models' | 'ifcDataStore'> & Partial<Pick<ViewerState, 'mutationViews'>>;
 
 export function buildBcfDataset(state: BcfDatasetState, now = Date.now()): ChartDataset {
   const project = state.bcfProject;

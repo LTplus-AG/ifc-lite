@@ -11,18 +11,18 @@
  * is never counted or named in a warning. Twin of Rust `schema_legacy_losses.rs`.
  */
 
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
+import { schemaAttributeNames } from './schema-attribute-names.js';
 import { holdsValue } from './step-comment-skip.js';
 
 interface LegacyTypeSpec {
   readonly type: string;
-  readonly intro: string;
-  readonly suffix: string;
-  readonly masks: (args: readonly string[]) => number;
+  readonly name: string;
+  readonly code: 'scheduleNotConverted' | 'scheduleAsTask';
+  /** The slots of each attribute group. Group `k` is bit `k` of a mask. */
+  readonly groups: readonly (readonly number[])[];
   readonly describe: (mask: number) => readonly [phrase: string, plural: boolean];
 }
-
-const anySet = (args: readonly string[], indices: readonly number[]): boolean =>
-  indices.some((i) => i < args.length && holdsValue(args[i]));
 
 function joinList(parts: readonly string[]): string {
   if (parts.length <= 1) return parts[0] ?? '';
@@ -32,13 +32,9 @@ function joinList(parts: readonly string[]): string {
 const SPECS: readonly LegacyTypeSpec[] = [
   {
     type: 'IFCSCHEDULETIMECONTROL',
-    intro: 'IfcScheduleTimeControl record(s) were not converted: the ',
-    suffix: ' of their tasks',
-    masks: (args) =>
-      (anySet(args, [5, 6, 7, 8, 9, 10, 11, 12, 19]) ? 1 : 0) |
-      (anySet(args, [13, 14, 15, 16, 17, 20, 21]) ? 2 : 0) |
-      (anySet(args, [18]) ? 4 : 0) |
-      (anySet(args, [22]) ? 8 : 0),
+    name: 'IfcScheduleTimeControl',
+    code: 'scheduleNotConverted',
+    groups: [[5, 6, 7, 8, 9, 10, 11, 12, 19], [13, 14, 15, 16, 17, 20, 21], [18], [22]],
     describe: (mask) => {
       const parts: string[] = [];
       if (mask & 1) parts.push('dates');
@@ -46,17 +42,14 @@ const SPECS: readonly LegacyTypeSpec[] = [
       if (mask & 4) parts.push('criticality');
       if (mask & 8) parts.push('progress');
       const plural = parts.length > 1 || (mask & (1 | 2)) !== 0;
-      return [joinList(parts), plural];
+      return [`the ${joinList(parts)} of their tasks`, plural];
     },
   },
   {
     type: 'IFCMOVE',
-    intro: 'IfcMove record(s) were written as IfcTask: ',
-    suffix: '',
-    masks: (args) =>
-      (anySet(args, [10]) ? 1 : 0) |
-      (anySet(args, [11]) ? 2 : 0) |
-      (anySet(args, [12]) ? 4 : 0),
+    name: 'IfcMove',
+    code: 'scheduleAsTask',
+    groups: [[10], [11], [12]],
     describe: (mask) => {
       const parts: string[] = [];
       if ((mask & 3) === 3) parts.push('the places they move from and to');
@@ -69,19 +62,16 @@ const SPECS: readonly LegacyTypeSpec[] = [
   },
   {
     type: 'IFCORDERACTION',
-    intro: 'IfcOrderAction record(s) were written as IfcTask: ',
-    suffix: '',
-    masks: (args) => (anySet(args, [10]) ? 1 : 0),
+    name: 'IfcOrderAction',
+    code: 'scheduleAsTask',
+    groups: [[10]],
     describe: () => ['their action IDs', true],
   },
   {
     type: 'IFCTIMESERIESSCHEDULE',
-    intro: 'IfcTimeSeriesSchedule record(s) were not converted: ',
-    suffix: '',
-    masks: (args) =>
-      (anySet(args, [5]) ? 1 : 0) |
-      (anySet(args, [6]) ? 2 : 0) |
-      (anySet(args, [7]) ? 4 : 0),
+    name: 'IfcTimeSeriesSchedule',
+    code: 'scheduleNotConverted',
+    groups: [[5], [6], [7]],
     describe: (mask) => {
       const parts: string[] = [];
       if (mask & 1) parts.push('their dates');
@@ -93,11 +83,9 @@ const SPECS: readonly LegacyTypeSpec[] = [
   },
   {
     type: 'IFCPROJECTORDERRECORD',
-    intro: 'IfcProjectOrderRecord record(s) were not converted: ',
-    suffix: '',
-    masks: (args) =>
-      (anySet(args, [6]) ? 1 : 0) |
-      (anySet(args, [5]) ? 2 : 0),
+    name: 'IfcProjectOrderRecord',
+    code: 'scheduleNotConverted',
+    groups: [[6], [5]],
     describe: (mask) => {
       const parts: string[] = [];
       if (mask & 1) parts.push('their type');
@@ -112,27 +100,46 @@ const SPEC_BY_TYPE = new Map(SPECS.map((spec, index) => [spec.type, { spec, inde
 export class LegacyScheduleLosses {
   private readonly counts = new Array<number>(SPECS.length).fill(0);
   private readonly masks = new Array<number>(SPECS.length).fill(0);
+  /** The slots that held a value, by type. */
+  private readonly slots = SPECS.map(() => new Set<number>());
 
   /** Record an upgraded IFC2X3 entity if any of its target-less own slots holds a value. */
   record(type: string, args: readonly string[]): void {
     const found = SPEC_BY_TYPE.get(type);
     if (!found) return;
-    const mask = found.spec.masks(args);
+    let mask = 0;
+    found.spec.groups.forEach((slots, group) => {
+      for (const slot of slots) if (slot < args.length && holdsValue(args[slot])) {
+        mask |= 1 << group;
+        this.slots[found.index].add(slot);
+      }
+    });
     if (mask === 0) return;
     this.counts[found.index] += 1;
     this.masks[found.index] |= mask;
   }
 
-  /** One line per affected legacy type, naming only the attribute groups populated in the source. */
+  /**
+   * One line per affected legacy type, naming only the attribute groups populated in the source.
+   * Which warnings they are is {@link legacyLossDetails} of the returned list.
+   */
   warnings(): string[] {
-    const out: string[] = [];
-    for (let i = 0; i < SPECS.length; i++) {
+    const details = SPECS.flatMap((spec, i): ExportWarningDetail[] => {
       const count = this.counts[i];
-      if (count === 0) continue;
-      const spec = SPECS[i];
+      if (count === 0) return [];
       const [phrase, plural] = spec.describe(this.masks[i]);
-      out.push(`${count} ${spec.intro}${phrase}${spec.suffix} ${plural ? 'are' : 'is'} missing from the exported file.`);
-    }
-    return out;
+      const names = schemaAttributeNames(spec.type, 'IFC2X3');
+      const attributes = [...this.slots[i]].sort((a, b) => a - b).map((slot) => names[slot] ?? String(slot)).join(', ');
+      return [warningDetail(spec.code, { count, type: spec.name, lostEn: `${phrase} ${plural ? 'are' : 'is'}`, attributes })];
+    });
+    const lines = details.map(({ message }) => message);
+    detailsOfLines.set(lines, details);
+    return lines;
   }
 }
+
+/** Kept beside the list of lines: the conversion hands only that list on. */
+const detailsOfLines = new WeakMap<readonly string[], ExportWarningDetail[]>();
+
+/** Which warnings `lines` are, for a list that {@link LegacyScheduleLosses.warnings} returned (#14777). */
+export const legacyLossDetails = (lines: readonly string[]): readonly ExportWarningDetail[] => detailsOfLines.get(lines) ?? [];

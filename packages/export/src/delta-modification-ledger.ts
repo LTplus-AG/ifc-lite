@@ -82,6 +82,8 @@
  * being patched. That carve-out is right, and orthogonal to this count.
  */
 
+import { warningDetail, type ExportWarningCode, type ExportWarningDetail } from './export-warning-details.js';
+
 /**
  * What was edited about a host. Every value here is a distinction the exporter
  * can actually make at its own nomination sites — no finer, because a kind the
@@ -147,36 +149,15 @@ const KIND_ORDER: readonly ModificationKind[] = [
  */
 const UNDELIVERED_IDS_IN_WARNING = 5;
 
-/** Plural noun and the reason a delta cannot carry that kind, per kind. */
-const KIND_REPORT: Record<ModificationKind, { nouns: string; why: string }> = {
-  attribute: {
-    nouns: 'attribute edits',
-    why: 'a full export applies one by rewriting the entity\'s own line, and a delta contains no source lines',
-  },
-  georeferencing: {
-    nouns: 'georeferencing edits',
-    why: 'they are queued as attribute edits on the existing IfcProjectedCRS / IfcMapConversion, '
-      + 'which a full export applies by rewriting that entity\'s own line',
-  },
-  retype: {
-    nouns: 'retypes',
-    why: 'a full export applies one by rewriting the entity\'s own line, and a delta contains no source lines',
-  },
-  positional: {
-    nouns: 'positional edits',
-    why: 'a full export applies one by rewriting the entity\'s own line, and a delta contains no source lines',
-  },
-  'property-set': {
-    nouns: 'property-set changes',
-    why: 'a removal produces no replacement content for a delta to carry (a full export applies it by '
-      + 'omitting the removed lines)',
-  },
-  'quantity-set': {
-    nouns: 'quantity-set changes',
-    why: 'a removal produces no replacement content for a delta to carry (a full export applies it by '
-      + 'omitting the removed lines)',
-  },
-};
+/** The warning for each kind a delta left out; its text also says why a delta cannot carry that kind. */
+const KIND_WARNING = {
+  attribute: 'deltaAttributes',
+  georeferencing: 'deltaGeoreferencing',
+  retype: 'deltaRetypes',
+  positional: 'deltaPositional',
+  'property-set': 'deltaPropertySets',
+  'quantity-set': 'deltaQuantitySets',
+} as const satisfies Record<ModificationKind, ExportWarningCode>;
 
 export interface ModificationLedger {
   /** This host has an edit of `kind` that would make it count as modified. */
@@ -205,7 +186,8 @@ export interface ModificationLedger {
   settle(): { modifiedEntityCount: number; warnings: string[] };
 }
 
-export function createModificationLedger(deltaOnly: boolean): ModificationLedger {
+/** `details` receives which warning each line of `settle` is. */
+export function createModificationLedger(deltaOnly: boolean, details: ExportWarningDetail[] = []): ModificationLedger {
   // Per kind, in nomination order - the warning lists ids in the order the
   // session produced them. Both modes keep the same books; what differs is
   // which kinds a nomination delivers on its own, and whether an undelivered
@@ -274,7 +256,11 @@ export function createModificationLedger(deltaOnly: boolean): ModificationLedger
         // set the host never had. There is no other flag to re-export with and
         // nothing for the caller to do, so it is reported by the count alone:
         // zero modifications over a file this export did not change.
-        if (deltaOnly && undelivered.length > 0) warnings.push(undeliveredWarning(kind, undelivered));
+        if (deltaOnly && undelivered.length > 0) {
+          const detail = undeliveredWarning(kind, undelivered);
+          warnings.push(detail.message);
+          details.push(detail);
+        }
       }
       return { modifiedEntityCount: deliveredEntities.size, warnings };
     },
@@ -326,17 +312,12 @@ export function recordSourceLineDelivery(
   if (mutated.positional) ledger.recordEmitted(entityId, 'positional');
 }
 
-function undeliveredWarning(kind: ModificationKind, undelivered: number[]): string {
-  const shown = undelivered
-    .slice(0, UNDELIVERED_IDS_IN_WARNING)
-    .map((id) => `#${id}`)
-    .join(', ');
+function undeliveredWarning(kind: ModificationKind, undelivered: readonly number[]): ExportWarningDetail {
+  const shown = undelivered.slice(0, UNDELIVERED_IDS_IN_WARNING).map((id) => `#${id}`).join(', ');
   const rest = undelivered.length - UNDELIVERED_IDS_IN_WARNING;
-  const subject = undelivered.length === 1 ? 'entity' : 'entities';
-  const { nouns, why } = KIND_REPORT[kind];
-  return (
-    `deltaOnly export carried no ${nouns} for ${undelivered.length} existing ${subject} `
-    + `(${shown}${rest > 0 ? `, +${rest} more` : ''}): ${why}. `
-    + `Export with deltaOnly disabled to apply ${undelivered.length === 1 ? 'it' : 'them'}.`
-  );
+  return warningDetail(KIND_WARNING[kind], {
+    count: undelivered.length,
+    ids: `${shown}${rest > 0 ? `, … (+${rest})` : ''}`,
+    idsEn: `${shown}${rest > 0 ? `, +${rest} more` : ''}`,
+  });
 }

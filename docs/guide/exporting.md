@@ -811,6 +811,15 @@ whether a model was kept as its own project or a unit such as that of mass was n
 converted, have none. Neither have the reasons why `normalizeMapGeometry` left a model as
 it is. Show the English line for the others.
 
+Besides these, lines about single edits and records have an entry: values written rounded
+or left out (`propertyRounded`, `attributeNotWhole`), schedule records IFC4 has no place
+for (`scheduleNotConverted`, `scheduleAsTask`), edits a delta cannot carry
+(`deltaAttributes`), and relationships that lost an element or a name (`typeAssignmentLost`,
+`relationEditDropped`). An anonymized export has `stats.warningDetails` too; its codes start
+with `anonymize`. A value whose name ends in `En` holds English words for the English line,
+and another value gives the same without words. The lines about quantities left out have no
+entry, nor have the lines about schedule records in a merged export.
+
 #### Editing the coordinate reference system in STEP
 
 For a model with an `IfcMapConversion`, a projected CRS edit in

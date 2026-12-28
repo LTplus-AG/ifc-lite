@@ -1,0 +1,528 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/** Elements that several people in a room move at once end up in one place, in the tree and in every file (#14789). */
+
+import 'fake-indexeddb/auto';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import * as collab from '@ifc-lite/collab';
+import { reassignElementsToStoreyInStore } from '@ifc-lite/create';
+import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
+import { useViewerStore } from '@/store';
+import { createStoreAdapter } from '@/sdk/adapters/store-adapter.js';
+import { recordModellingCommit } from '@/store/slices/mutation-modelling-records.js';
+import { exportModelStep } from '@/lib/export/model-step-export.js';
+import { download, joiner, ownerShare, roomYjs, type RoomDoc } from '@/test/collab-room-harness.js';
+import { joinRoom, leaveRoom, roomPath, stepFile } from '@/test/room-viewer-harness.js';
+import { entityForPath, registerEntityPath, registerStoreSlot } from './entity-paths.js';
+import { roomSlotPath, roomSlotRef } from './model-slot-ref.js';
+
+const SLOT = roomSlotRef(0);
+const LOWER = 30, UPPER = 31, TOP = 32, FOURTH = 33;
+const STOREYS: Record<string, string> = {
+  'Level 0': '0storey000000000000000', 'Level 1': '1storey000000000000000',
+  'Level 2': '2storey000000000000000', 'Level 3': '3storey000000000000000',
+};
+const WALLS: Record<string, string> = { A: '0wall00000000000000000', B: '1wall00000000000000000', C: '2wall00000000000000000' };
+const IDS = { A: 50, B: 51, C: 52 };
+const RECORD = roomPath('ifc-lite-ref-41');
+
+const HEADER_RECORDS = [
+  "#1=IFCPROJECT('0proj00000000000000000',$,'P',$,$,$,$,(#7),#9);",
+  "#16=IFCORGANIZATION($,'O',$,$,$);", "#17=IFCPERSON($,'P',$,$,$,$,$,$);", '#4=IFCPERSONANDORGANIZATION(#17,#16,$);',
+  "#3=IFCAPPLICATION(#16,'1','App','app');", '#2=IFCOWNERHISTORY(#4,#3,$,.ADDED.,$,$,$,0);',
+  "#7=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#6,$);",
+  '#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#9=IFCUNITASSIGNMENT((#8));',
+  ...Object.entries(STOREYS).flatMap(([name, guid], i) => [
+    `#${70 + i}=IFCCARTESIANPOINT((0.,0.,${3 * i}.));`, `#${i ? 10 + i : 6}=IFCAXIS2PLACEMENT3D(#${70 + i},$,$);`,
+    `#${20 + i}=IFCLOCALPLACEMENT($,#${i ? 10 + i : 6});`, `#${30 + i}=IFCBUILDINGSTOREY('${guid}',$,'${name}',$,$,#${20 + i},$,$,.ELEMENT.,${3 * i}.);`,
+  ]),
+  '#60=IFCLOCALPLACEMENT(#20,#6);', '#61=IFCLOCALPLACEMENT(#20,#6);', '#62=IFCLOCALPLACEMENT(#20,#6);',
+  ...Object.entries(WALLS).map(([name, guid], i) => `#${50 + i}=IFCWALL('${guid}',$,'${name}',$,$,#${60 + i},$,$,$);`),
+  "#40=IFCRELAGGREGATES('0relagg000000000000000',$,$,$,#1,(#30,#31,#32,#33));",
+];
+const STEP_MULTI = stepFile([...HEADER_RECORDS, "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50,#51,#52),#30);"]);
+const STEP_SINGLE_A = stepFile([...HEADER_RECORDS, "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',#2,$,$,(#50),#30);"]);
+/** B is on two storeys in the file itself. */
+const STEP_SHARED = stepFile([...HEADER_RECORDS, "#41=IFCRELCONTAINEDINSPATIALSTRUCTURE('0relcon000000000000000',$,$,$,(#50,#51,#52),#30);",
+  "#42=IFCRELCONTAINEDINSPATIALSTRUCTURE('1relcon000000000000000',$,$,$,(#51),#32);"]);
+const CONTAINED = 'IFCRELCONTAINEDINSPATIALSTRUCTURE';
+
+const state = () => useViewerStore.getState();
+const parseStep = (text: string | Uint8Array) => new IfcParser().parseColumnar(
+  (typeof text === 'string' ? new TextEncoder().encode(text) : Uint8Array.from(text)).buffer,
+  { disableWorkerScan: true },
+);
+
+async function seedBase(file: string): Promise<{ update: Uint8Array; blobs: collab.MemoryBlobStore }> {
+  const store = await parseStep(file), doc: RoomDoc = collab.createCollabDoc(), blobs = new collab.MemoryBlobStore();
+  registerStoreSlot(store, SLOT);
+  await ownerShare(doc, blobs, [{
+    modelId: 'owner', name: 'walls.ifc', store, isIfcx: false, meshes: [], idOffset: 0, schemaVersion: 'IFC4', fileName: 'walls.ifc',
+  }], new Map([['owner', SLOT]]));
+  return { update: roomYjs.encodeStateAsUpdate(doc), blobs };
+}
+
+function storeyOf(model: IfcDataStore, name: keyof typeof WALLS): string {
+  const file = download(model), id = entityForPath(model, roomPath(WALLS[name]));
+  assert.ok(id !== null && file.has(name), `${name} is present`);
+  const storeyId = model.spatialHierarchy?.elementToStorey.get(id);
+  const shown = storeyId === undefined ? undefined : model.entities.getName(storeyId);
+  assert.equal(file.get(name), shown, `IFCX download agrees with tree for ${name}`);
+  return shown?.at(-1) ?? '-';
+}
+
+/** What holds a wall for a viewer that reads the edges of `file` only; by default, of the document as it is. */
+function olderViewerHolders(doc: RoomDoc, wallPath: string, file = collab.snapshotToIfcx(doc)): string[] {
+  const edges = new Map<string, Record<string, string | null>>(), gone = new Set<string>();
+  for (const { path, children, attributes } of file.data) {
+    if (children) edges.set(path, { ...edges.get(path), ...children });
+    if (attributes?.['ifclite::deleted'] === true) gone.add(path);
+  }
+  return [...edges].filter(([h, held]) => !gone.has(h) && Object.values(held).includes(wallPath)).map(([h]) => h).sort();
+}
+
+interface RoomRecord { path: string; parent?: string; children: string[]; attributes: Record<string, unknown> }
+const ref = (path: string) => ({ 'ifc-lite::entityPath': path }), HISTORY = 'bsi::ifc::prop::OwnerHistory';
+const refersTo = (value: unknown): string | undefined => (value as Record<string, string> | undefined)?.['ifc-lite::entityPath'];
+
+/** The containment records of the document that name a wall. */
+function recordsOf(doc: RoomDoc, wallPath: string): RoomRecord[] {
+  return [...collab.iterEntities(doc)].flatMap(([path, entity]) => {
+    const attributes = collab.entityToJSON(entity).attributes ?? {}, listed = attributes['bsi::ifc::prop::RelatedElements'];
+    if ((attributes['bsi::ifc::class'] as { code?: string } | undefined)?.code?.toUpperCase() !== CONTAINED || !Array.isArray(listed)) return [];
+    const children = listed.flatMap((item) => refersTo(item) ?? []);
+    return children.includes(wallPath) ? [{ path, parent: refersTo(attributes['bsi::ifc::prop::RelatingStructure']), children, attributes }] : [];
+  });
+}
+/** What someone who reads `doc` finds there. */
+function asRead(doc: RoomDoc): RoomDoc {
+  const read: RoomDoc = collab.createCollabDoc();
+  collab.seedFromIfcx(read, collab.readableSnapshot(collab.snapshotToIfcx(doc), doc));
+  return read;
+}
+const containmentAttributes = (parent: string, children: string[], history?: string) => ({
+  'bsi::ifc::class': { code: 'IfcRelContainedInSpatialStructure' }, 'bsi::ifc::prop::RelatingStructure': ref(parent),
+  'bsi::ifc::prop::RelatedElements': children.map(ref), ...(history ? { [HISTORY]: ref(history) } : {}),
+});
+const containmentRecordParents = (doc: RoomDoc, wallPath: string) => recordsOf(doc, wallPath).map(({ parent }) => parent).sort();
+
+/** The storeys that the relationship records of someone's model give a wall. */
+function recordedStoreys(model: IfcDataStore, name: keyof typeof WALLS): string[] {
+  const idOf = (value: unknown) => Number(String(value).replace('#', '')), wall = entityForPath(model, roomPath(WALLS[name]));
+  return model.getEntitiesByType(CONTAINED).filter(({ attributes }) => Array.isArray(attributes[4]) && attributes[4].some((item) => idOf(item) === wall))
+    .map(({ attributes }) => model.entities.getName(idOf(attributes[5]))).sort();
+}
+
+async function stepContainmentStoreys(modelId: string, wallName: string): Promise<string[]> {
+  const dataStore = state().models.get(modelId)?.ifcDataStore;
+  assert.ok(dataStore, 'owner dataStore is loaded');
+  const exported = await exportModelStep({
+    dataStore, modelId, mutationView: state().mutationViews.get(modelId),
+    options: { schema: 'IFC4', applyMutations: true }, scheduleState: null,
+  });
+  const parsed = await parseStep(exported.content);
+  const wallId = (parsed.entityIndex.byType.get('IFCWALL') ?? []).find((id) => parsed.entities.getName(id) === wallName);
+  assert.ok(wallId !== undefined, `wall ${wallName} is present in STEP export`);
+  const storeys: string[] = [];
+  for (const relId of parsed.entityIndex.byType.get('IFCRELCONTAINEDINSPATIALSTRUCTURE') ?? []) {
+    const attrs = parsed.getEntity(relId)?.attributes;
+    if (Array.isArray(attrs?.[4]) && attrs[4].includes(wallId) && typeof attrs[5] === 'number') {
+      storeys.push(parsed.entities.getName(attrs[5]));
+    }
+  }
+  return storeys.sort();
+}
+
+async function recordEditorMove(
+  file: string, seededRoom: { update: Uint8Array; blobs: collab.MemoryBlobStore }, from: number, to: number, clientID?: number,
+): Promise<Uint8Array> {
+  const room = await joinRoom(file, { owner: true, seededRoom });
+  if (clientID !== undefined) room.doc.clientID = clientID;
+  recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], from, to));
+  const update = roomYjs.encodeStateAsUpdate(room.doc);
+  leaveRoom();
+  return update;
+}
+
+/** Someone moves A to Level 1 while someone else lists B in the relationship that A is in: whose copy of it wins. */
+const SCRIPT_CASES = [
+  { label: 'the mover wins', mover: 200, script: 100, inRoom: false, expected: ['Level 1', WALLS.A] },
+  { label: 'the script wins', mover: 100, script: 200, inRoom: false, expected: ['Level 0', WALLS.B] },
+  { label: 'the room had it before', mover: 200, script: 100, inRoom: true, expected: ['Level 1', WALLS.A] },
+];
+
+/** The room of a case before both edits, and what each of the two sends. */
+async function scriptCase(base: Awaited<ReturnType<typeof seedBase>>, { mover, script, inRoom }: (typeof SCRIPT_CASES)[number]) {
+  const edit = createStoreAdapter(useViewerStore);
+  let seeded = base;
+  if (inRoom) {
+    const pre = await joinRoom(STEP_SINGLE_A, { owner: true, seededRoom: base });
+    edit.setPositionalAttribute({ modelId: pre.modelId, expressId: 41 }, 4, ['#50']);
+    seeded = { update: roomYjs.encodeStateAsUpdate(pre.doc), blobs: base.blobs };
+    leaveRoom();
+  }
+  /** Join as one of the two and make their edit, which gives the same update each time. */
+  const joinAs = async (who: 'mover' | 'script') => {
+    const clientID = who === 'mover' ? mover : script;
+    const room = await joinRoom(STEP_SINGLE_A, { owner: true, seededRoom: seeded, beforeJoin: (doc) => {
+      // Another model of the room has a record with an OwnerHistory of its own.
+      const there = (guid: string) => roomSlotPath(roomSlotRef(1), guid);
+      collab.createEntity(doc, there('0other0000000000000000'), { attributes: containmentAttributes(there(STOREYS['Level 0']), [there(WALLS.A)], there('ifc-lite-ref-2')) });
+    } });
+    room.doc.clientID = clientID;
+    if (inRoom) registerEntityPath(state().models.get(room.modelId)!.ifcDataStore!, 41, RECORD);
+    if (who === 'script') edit.setPositionalAttribute({ modelId: room.modelId, expressId: 41 }, 4, ['#50', '#51']);
+    else recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    return room;
+  };
+  const updateOf = async (who: 'mover' | 'script') => {
+    const update = roomYjs.encodeStateAsUpdate((await joinAs(who)).doc);
+    leaveRoom();
+    return update;
+  };
+  return { seeded, joinAs, moved: await updateOf('mover'), scripted: await updateOf('script') };
+}
+
+afterEach(leaveRoom);
+
+describe('concurrent storey moves and scripted containment reconciliation (#14789)', () => {
+  it('converges 2 and 3 concurrent movers across every delivery order with record and tree parity', async () => {
+    const base = await seedBase(STEP_MULTI);
+    const u1 = await recordEditorMove(STEP_MULTI, base, LOWER, UPPER);
+    const u2 = await recordEditorMove(STEP_MULTI, base, LOWER, TOP);
+    const u3 = await recordEditorMove(STEP_MULTI, base, LOWER, FOURTH);
+    const wallA = roomPath(WALLS.A), expected = roomPath(STOREYS['Level 1']);
+
+    for (const [label, updates] of [
+      ['1-2-3', [u1, u2, u3]], ['1-3-2', [u1, u3, u2]], ['2-1-3', [u2, u1, u3]],
+      ['2-3-1', [u2, u3, u1]], ['3-1-2', [u3, u1, u2]], ['3-2-1', [u3, u2, u1]],
+    ] as const) {
+      const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+      for (const update of updates) roomYjs.applyUpdate(room.doc, update);
+      assert.deepEqual(olderViewerHolders(room.doc, wallA), [expected], `${label}: older viewer`);
+      assert.deepEqual(containmentRecordParents(room.doc, wallA), [expected], `${label}: record/tree parity`);
+      assert.equal(storeyOf(await room.late(), 'A'), '1', `${label}: late joiner tree + IFCX`);
+      assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 1'], `${label}: STEP export`);
+      leaveRoom();
+    }
+  });
+
+  it('prefers the unique holder named by a reused relationship record over path order', async () => {
+    const base = await seedBase(STEP_SINGLE_A);
+    const u1 = await recordEditorMove(STEP_SINGLE_A, base, LOWER, UPPER, 100);
+    const u2 = await recordEditorMove(STEP_SINGLE_A, base, LOWER, TOP, 200);
+    const wallA = roomPath(WALLS.A), expected = roomPath(STOREYS['Level 2']);
+
+    for (const [label, updates] of [['1 then 2', [u1, u2]], ['2 then 1', [u2, u1]]] as const) {
+      const room = await joinRoom(STEP_SINGLE_A, { owner: true, seededRoom: base });
+      for (const update of updates) roomYjs.applyUpdate(room.doc, update);
+      assert.deepEqual(olderViewerHolders(room.doc, wallA), [expected], `${label}: older viewer`);
+      assert.deepEqual(containmentRecordParents(room.doc, wallA), [expected], `${label}: record/tree parity`);
+      assert.equal(storeyOf(await room.late(), 'A'), '2', `${label}: late joiner`);
+      assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 2'], `${label}: STEP export`);
+      leaveRoom();
+    }
+  });
+
+  it('never orphans an element under concurrent cleanup and move (1 -> 2 while cleanup drops 2)', async () => {
+    const base = await seedBase(STEP_MULTI);
+    const u1 = await recordEditorMove(STEP_MULTI, base, LOWER, UPPER);
+    const u2 = await recordEditorMove(STEP_MULTI, base, LOWER, TOP);
+    const wallA = roomPath(WALLS.A);
+
+    const cleanerRoom = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+    roomYjs.applyUpdate(cleanerRoom.doc, u1);
+    roomYjs.applyUpdate(cleanerRoom.doc, u2);
+    assert.deepEqual(olderViewerHolders(cleanerRoom.doc, wallA), [roomPath(STOREYS['Level 1'])]);
+    const cleanUpdate = roomYjs.encodeStateAsUpdate(cleanerRoom.doc);
+    leaveRoom();
+
+    const moverRoom = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+    recordModellingCommit(useViewerStore, moverRoom.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    collab.setChild(moverRoom.doc, roomPath(STOREYS['Level 2']), wallA, wallA);
+    recordModellingCommit(useViewerStore, moverRoom.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], UPPER, TOP));
+    const moveUpdate = roomYjs.encodeStateAsUpdate(moverRoom.doc);
+    leaveRoom();
+
+    const places: string[][] = [];
+    for (const [label, updates] of [['clean then move', [cleanUpdate, moveUpdate]], ['move then clean', [moveUpdate, cleanUpdate]]] as const) {
+      const merged = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+      for (const update of updates) roomYjs.applyUpdate(merged.doc, update);
+      const holders = olderViewerHolders(merged.doc, wallA);
+      // Which edges are left of the four that were written and removed depends on the client ids, down to none.
+      assert.equal(holders.length, 1, `${label}: one place`);
+      assert.deepEqual(containmentRecordParents(merged.doc, wallA), holders, `${label}: and a record of it`);
+      places.push(holders);
+      leaveRoom();
+    }
+    assert.deepEqual(places[0], places[1], 'the same in both orders');
+  });
+
+  it('performs zero writes during initial load/catch-up and never alters original-file multi-parent elements', async () => {
+    const base = await seedBase(STEP_MULTI);
+    const u1 = await recordEditorMove(STEP_MULTI, base, LOWER, UPPER);
+    const u2 = await recordEditorMove(STEP_MULTI, base, LOWER, TOP);
+    const wallB = roomPath(WALLS.B), s0 = roomPath(STOREYS['Level 0']), s2 = roomPath(STOREYS['Level 2']);
+
+    const preloaded: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(preloaded, base.update);
+    preloaded.transact(() => { collab.setChild(preloaded, s2, wallB, wallB); }, collab.SEED_ORIGIN);
+    roomYjs.applyUpdate(preloaded, u1);
+    roomYjs.applyUpdate(preloaded, u2);
+    const preUpdate = roomYjs.encodeStateAsUpdate(preloaded);
+
+    const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: { update: preUpdate, blobs: base.blobs } });
+    assert.equal(olderViewerHolders(room.doc, roomPath(WALLS.A)).length, 2, 'zero cleanup writes during initial load');
+    assert.deepEqual(olderViewerHolders(room.doc, wallB), [s0, s2], 'original-file multi-parent intact on join');
+
+    const unrelated: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(unrelated, preUpdate);
+    unrelated.transact(() => { collab.setAttribute(unrelated, roomPath(WALLS.C), 'bsi::ifc::prop::Name', 'C-renamed'); });
+    roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(unrelated));
+    assert.deepEqual(olderViewerHolders(room.doc, wallB), [s0, s2], 'original-file multi-parent stays untouched');
+  });
+
+  it('leaves a wall that the file has on two storeys there when its neighbours leave the relationship', async () => {
+    const base = await seedBase(STEP_SHARED), wallA = roomPath(WALLS.A), wallB = roomPath(WALLS.B);
+    const both = [roomPath(STOREYS['Level 0']), roomPath(STOREYS['Level 2'])];
+    const u1 = await recordEditorMove(STEP_SHARED, base, LOWER, UPPER), u2 = await recordEditorMove(STEP_SHARED, base, LOWER, TOP);
+    const room = await joinRoom(STEP_SHARED, { owner: true, seededRoom: base });
+    assert.deepEqual(olderViewerHolders(room.doc, wallB), both, 'the file has B on both');
+    for (const [label, update] of [['one move', u1], ['a second at the same time', u2]] as const) {
+      roomYjs.applyUpdate(room.doc, update);
+      assert.deepEqual(containmentRecordParents(room.doc, wallB), [both[0]], `${label}: the room has the relationship that A left`);
+      assert.deepEqual(olderViewerHolders(room.doc, wallB), both, `${label}: B in the room`);
+      assert.deepEqual(olderViewerHolders(room.doc, wallB, collab.readableSnapshot(collab.snapshotToIfcx(room.doc))), both, `${label}: B for a reader`);
+      assert.deepEqual(await stepContainmentStoreys(room.modelId, 'B'), ['Level 0', 'Level 2'], `${label}: B in STEP`);
+      assert.deepEqual(olderViewerHolders(room.doc, wallA), [roomPath(STOREYS['Level 1'])], `${label}: A`);
+      assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 1'], `${label}: A in STEP`);
+    }
+    leaveRoom();
+    const mover = await joinRoom(STEP_SHARED, { owner: true, seededRoom: base });
+    recordModellingCommit(useViewerStore, mover.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, UPPER));
+    roomYjs.applyUpdate(mover.doc, u2);
+    assert.deepEqual(olderViewerHolders(mover.doc, wallB), both, 'for who moved A');
+    assert.deepEqual(await stepContainmentStoreys(mover.modelId, 'B'), ['Level 0', 'Level 2'], 'and in their file');
+  });
+
+  it('leaves a wall on both storeys when the relationship is one of an IFCX file, with a GlobalId for a path', async () => {
+    const base = await seedBase(STEP_SHARED), [a, b, s0, s1, s2] = [WALLS.A, WALLS.B, STOREYS['Level 0'], STOREYS['Level 1'], STOREYS['Level 2']].map(roomPath);
+    const relation = roomPath('7relcon000000000000000'), peer: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peer, base.update);
+    collab.seedFromIfcx(peer, { ...collab.snapshotToIfcx(peer), data: [{ path: relation, attributes: containmentAttributes(s0, [a, b]) }] });
+    const room = await joinRoom(STEP_SHARED, { owner: true, seededRoom: { update: roomYjs.encodeStateAsUpdate(peer), blobs: base.blobs } });
+    peer.transact(() => {
+      collab.setChild(peer, s1, a, a);
+      collab.removeChild(peer, s0, a);
+      collab.setAttribute(peer, relation, 'bsi::ifc::prop::RelatedElements', [ref(b)]);
+      collab.createEntity(peer, roomPath('8relcon000000000000000'), { attributes: containmentAttributes(s1, [a]) });
+    });
+    roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(peer));
+    for (const doc of [room.doc, asRead(room.doc)]) {
+      assert.deepEqual([olderViewerHolders(doc, a), olderViewerHolders(doc, b)], [[s1], [s0, s2]]);
+      assert.deepEqual(recordsOf(doc, b).map(({ path }) => path), [relation]);
+    }
+  });
+
+  it('gives a wall that lost its only edge one back beside the others, and no history of another model', async () => {
+    const base = await seedBase(STEP_MULTI), [a, b, s0, s1, s2] = [WALLS.A, WALLS.B, STOREYS['Level 0'], STOREYS['Level 1'], STOREYS['Level 2']].map(roomPath);
+    const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base }), peer: RoomDoc = collab.createCollabDoc();
+    const relation = roomPath('7relcon000000000000000'), foreign = roomSlotPath(roomSlotRef(1), 'ifc-lite-ref-2');
+    const held = () => collab.entityToJSON(collab.getEntity(room.doc, s2)!).children;
+    const send = (edit: () => void) => {
+      roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(room.doc));
+      peer.transact(edit);
+      roomYjs.applyUpdate(room.doc, roomYjs.encodeStateAsUpdate(peer));
+    };
+    send(() => {
+      // The edge of B has the name that A would get.
+      for (const [name, wall] of [[a, b], ['other', a]]) { collab.setChild(peer, s2, name, wall); collab.removeChild(peer, s0, wall); }
+      collab.createEntity(peer, relation, { attributes: containmentAttributes(s2, [a, b], foreign) });
+    });
+    assert.deepEqual(held(), { [a]: b, other: a });
+    send(() => { collab.removeChild(peer, s2, 'other'); });
+    assert.deepEqual(held(), { [a]: b, [`${a}#2`]: a });
+    assert.deepEqual(recordsOf(room.doc, a).map(({ path }) => path), [relation]);
+    send(() => {
+      collab.setChild(peer, s1, a, a);
+      collab.removeChild(peer, s2, `${a}#2`);
+      collab.setAttribute(peer, relation, 'bsi::ifc::prop::RelatedElements', [ref(b), ref(a)]);
+    });
+    const [made, ...more] = recordsOf(room.doc, a);
+    assert.deepEqual([made.parent, made.attributes[HISTORY], more.length], [s1, undefined, 0]);
+    assert.deepEqual(recordsOf(room.doc, b).map(({ path, attributes }) => [path, attributes[HISTORY]]), [[relation, ref(foreign)]]);
+  });
+
+  it('keeps the move that stays in the history of who made it, and takes the other out of theirs', async () => {
+    const base = await seedBase(STEP_MULTI), wallA = roomPath(WALLS.A);
+    const everywhere = async (room: Awaited<ReturnType<typeof joinRoom>>, level: string, when: string) => {
+      assert.deepEqual(olderViewerHolders(room.doc, wallA), [roomPath(STOREYS[level])], `${when}: tree`);
+      assert.deepEqual(containmentRecordParents(room.doc, wallA), [roomPath(STOREYS[level])], `${when}: one record`);
+      assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), [level], `${when}: STEP`);
+    };
+    const steps = (modelId: string) => (state().undoStacks.get(modelId) ?? []).length;
+    for (const [own, other, stays] of [[UPPER, TOP, true], [TOP, UPPER, false]] as const) {
+      const theirs = await recordEditorMove(STEP_MULTI, base, LOWER, other, 300);
+      const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+      room.doc.clientID = 200;
+      recordModellingCommit(useViewerStore, room.modelId, (editor, store) => reassignElementsToStoreyInStore(store, editor, [IDS.A], LOWER, own));
+      const before = steps(room.modelId), shared = state().collabSession!.undoController.manager.undoStack.length;
+      assert.ok(before > 0);
+      roomYjs.applyUpdate(room.doc, theirs);
+      await everywhere(room, 'Level 1', 'both moves');
+      assert.equal(steps(room.modelId), stays ? before : 0, 'steps to undo');
+      assert.equal(state().collabSession!.undoController.manager.undoStack.length, shared, 'putting it right is no step of its own');
+      state().undo(room.modelId);
+      await everywhere(room, stays ? 'Level 0' : 'Level 1', 'undo');
+      state().redo(room.modelId);
+      await everywhere(room, 'Level 1', 'redo');
+      leaveRoom();
+    }
+  });
+
+  it('lets read-only participants see and export the exact same single storey with zero writes', async () => {
+    const base = await seedBase(STEP_MULTI);
+    const u1 = await recordEditorMove(STEP_MULTI, base, LOWER, UPPER);
+    const u2 = await recordEditorMove(STEP_MULTI, base, LOWER, TOP);
+
+    for (const [label, updates] of [['1 then 2', [u1, u2]], ['2 then 1', [u2, u1]]] as const) {
+      const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+      useViewerStore.setState({ collabRole: 'viewer', editEnabled: false });
+      let localWrites = 0;
+      room.doc.on('update', (_u, _o, _d, txn) => { if (txn.local) localWrites += 1; });
+      for (const update of updates) roomYjs.applyUpdate(room.doc, update);
+      assert.equal(localWrites, 0, `${label}: zero writes`);
+      assert.equal(storeyOf(await room.late(), 'A'), '1', `${label}: read-only tree + IFCX`);
+      assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 1'], `${label}: read-only STEP`);
+      leaveRoom();
+    }
+  });
+
+  it('is idempotent with zero ping-pong across re-delivery and three concurrent cleaners', async () => {
+    const base = await seedBase(STEP_MULTI);
+    const u1 = await recordEditorMove(STEP_MULTI, base, LOWER, UPPER);
+    const u2 = await recordEditorMove(STEP_MULTI, base, LOWER, TOP);
+
+    const cleanUpdates: Uint8Array[] = [];
+    for (let i = 0; i < 3; i++) {
+      const cleaner = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+      let writes = 0;
+      cleaner.doc.on('update', (_u, _o, _d, txn) => { if (txn.local) writes += 1; });
+      roomYjs.applyUpdate(cleaner.doc, u1);
+      roomYjs.applyUpdate(cleaner.doc, u2);
+      assert.equal(writes, 1, `cleaner ${i + 1} reconciled once`);
+      cleanUpdates.push(roomYjs.encodeStateAsUpdate(cleaner.doc));
+      leaveRoom();
+    }
+
+    const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+    roomYjs.applyUpdate(room.doc, u1);
+    roomYjs.applyUpdate(room.doc, u2);
+    let followUpWrites = 0;
+    room.doc.on('update', (_u, _o, _d, txn) => { if (txn.local) followUpWrites += 1; });
+    for (const clean of [...cleanUpdates, ...cleanUpdates, u1, u2]) roomYjs.applyUpdate(room.doc, clean);
+    assert.equal(followUpWrites, 0, 'zero further writes after convergence');
+  });
+
+  it('detaches on room leave and handles a 50,000-element room without scanning all entities', async () => {
+    const base = await seedBase(STEP_MULTI);
+    const u1 = await recordEditorMove(STEP_MULTI, base, LOWER, UPPER);
+    const u2 = await recordEditorMove(STEP_MULTI, base, LOWER, TOP);
+
+    const room = await joinRoom(STEP_MULTI, { owner: true, seededRoom: base });
+    const s0 = roomPath(STOREYS['Level 0']);
+    room.doc.transact(() => {
+      const s0Children = collab.getEntity(room.doc, s0)!.get('children') as { set(k: string, v: string): void };
+      for (let i = 0; i < 50_000; i++) {
+        const path = roomPath(`bulk-wall-${i}`);
+        collab.createEntity(room.doc, path, { ifcClass: 'IfcWall', stampCreatedAt: false });
+        s0Children.set(path, path);
+      }
+    }, collab.SEED_ORIGIN);
+
+    const entities = room.doc.getMap('entities');
+    assert.ok(entities.size > 50_000);
+    const origForEach = entities.forEach.bind(entities);
+    let scans = 0;
+    entities.forEach = (visit) => { scans += 1; origForEach(visit); };
+    try {
+      roomYjs.applyUpdate(room.doc, u1);
+      roomYjs.applyUpdate(room.doc, u2);
+      assert.equal(scans, 0, 'zero whole-room scans');
+      assert.deepEqual(olderViewerHolders(room.doc, roomPath(WALLS.A)), [roomPath(STOREYS['Level 1'])]);
+    } finally {
+      entities.forEach = origForEach;
+    }
+
+    const oldDoc = room.doc;
+    leaveRoom();
+    let writesAfterLeave = 0;
+    oldDoc.on('update', (_u, _o, _d, txn) => { if (txn.local) writesAfterLeave += 1; });
+    const peer: RoomDoc = collab.createCollabDoc();
+    roomYjs.applyUpdate(peer, roomYjs.encodeStateAsUpdate(oldDoc));
+    peer.transact(() => { collab.setChild(peer, roomPath(STOREYS['Level 2']), roomPath(WALLS.A), roomPath(WALLS.A)); });
+    roomYjs.applyUpdate(oldDoc, roomYjs.encodeStateAsUpdate(peer));
+    assert.equal(writesAfterLeave, 0, 'observer detached on room leave');
+  });
+
+  it('has the tree and the records say the same when a script lists another wall in the relationship that one leaves', async () => {
+    const base = await seedBase(STEP_SINGLE_A), wallA = roomPath(WALLS.A), wallB = roomPath(WALLS.B);
+    for (const each of SCRIPT_CASES) {
+      const { joinAs, moved, scripted } = await scriptCase(base, each), [storey, listed] = each.expected;
+      const check = async (room: Awaited<ReturnType<typeof joinRoom>>, when: string) => {
+        const label = `${each.label}, ${when}`, model = await room.late();
+        assert.deepEqual([storeyOf(model, 'A'), storeyOf(model, 'B')], ['1', '0'], `${label}: tree and IFCX`);
+        assert.deepEqual(await stepContainmentStoreys(room.modelId, 'A'), ['Level 1'], `${label}: A in STEP`);
+        assert.deepEqual(await stepContainmentStoreys(room.modelId, 'B'), ['Level 0'], `${label}: B in STEP`);
+        const [a, ...moreA] = recordsOf(room.doc, wallA), [b, ...moreB] = recordsOf(room.doc, wallB);
+        assert.deepEqual([a.parent, b.parent, moreA.length + moreB.length], [roomPath(STOREYS['Level 1']), roomPath(STOREYS['Level 0']), 0], `${label}: records`);
+        const kept = [a, b].find(({ path }) => path === RECORD), made = [a, b].find(({ path }) => path !== RECORD);
+        assert.deepEqual([kept?.parent, kept?.children], [roomPath(STOREYS[storey]), [roomPath(listed)]], `${label}: whose copy won`);
+        assert.deepEqual(made?.attributes[HISTORY], ref(roomPath('ifc-lite-ref-2')), `${label}: the history of the file`);
+        assert.equal(collab.entityToJSON(collab.getEntity(room.doc, made!.path)!).meta['ifc-lite::stepRecord'], 1, `${label}: can go into an IFC download`);
+        return made?.path;
+      };
+      // Each of the two right after the other's edit, before anyone's repair arrives.
+      const script = await joinAs('script');
+      roomYjs.applyUpdate(script.doc, moved);
+      const path = await check(script, 'who ran the script'), repaired = roomYjs.encodeStateAsUpdate(script.doc);
+      leaveRoom();
+      const mover = await joinAs('mover');
+      roomYjs.applyUpdate(mover.doc, scripted);
+      assert.equal(await check(mover, 'who moved'), path, `${each.label}: the same new record`);
+      roomYjs.applyUpdate(mover.doc, repaired);
+      assert.equal(await check(mover, 'after the repair of the other'), path);
+      leaveRoom();
+    }
+  });
+
+  it('gives someone who joins later, and may only read, the same tree and records without a write', async () => {
+    const base = await seedBase(STEP_SINGLE_A);
+    for (const each of SCRIPT_CASES) {
+      const { seeded, joinAs, moved, scripted } = await scriptCase(base, each), doc: RoomDoc = collab.createCollabDoc();
+      for (const update of [seeded.update, moved, scripted]) roomYjs.applyUpdate(doc, update);
+      const before = roomYjs.encodeStateAsUpdate(doc), { reconstructor, store, notices } = joiner(doc, seeded.blobs, 'reader');
+      await reconstructor.reconstruct();
+      const model = [...store.get().models.values()][0]?.ifcDataStore;
+      assert.ok(model);
+      assert.deepEqual([storeyOf(model, 'A'), storeyOf(model, 'B')], ['1', '0'], `${each.label}: tree and IFCX`);
+      assert.deepEqual(recordedStoreys(model, 'A'), ['Level 1'], `${each.label}: A in the records`);
+      assert.deepEqual(recordedStoreys(model, 'B'), ['Level 0'], `${each.label}: B in the records`);
+      assert.deepEqual(notices, []);
+      assert.deepEqual(roomYjs.encodeStateAsUpdate(doc), before, `${each.label}: nothing written`);
+      const editor = await joinAs('mover'), read = asRead(doc);
+      roomYjs.applyUpdate(editor.doc, scripted);
+      for (const name of ['A', 'B']) {
+        const [found, settled] = [read, editor.doc].map((of) => recordsOf(of, roomPath(WALLS[name]))
+          .map(({ path, parent, children, attributes }) => ({ path, parent, children, history: attributes[HISTORY] })));
+        assert.equal(settled.length, 1);
+        assert.deepEqual(found, settled, `${each.label}: the record of ${name} that an editor writes`);
+        assert.deepEqual(olderViewerHolders(read, roomPath(WALLS[name])), olderViewerHolders(editor.doc, roomPath(WALLS[name])));
+      }
+      leaveRoom();
+    }
+  });
+});

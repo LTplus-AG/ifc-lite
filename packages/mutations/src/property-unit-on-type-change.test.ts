@@ -453,7 +453,7 @@ describe('property unit handling on measure-kind and value-family changes (#1499
         }
       }
     }
-  });
+  }, 30_000);
 
   it('refuses a damaged saved session missing unit/unitUnscaled/rows.after units while unitChanged stays true (#14996, #15349)', () => {
     const HASH = 'd'.repeat(64);

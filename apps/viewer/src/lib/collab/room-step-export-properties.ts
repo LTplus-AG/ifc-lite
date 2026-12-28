@@ -12,7 +12,7 @@ import { roundedPropertyValue, type Property, type PropertyValue } from '@ifc-li
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { detachedMembers, omissionKey, omitProperty, SkippedRenames, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason } from './room-property-omissions';
+import { dependentSnapshotWrites, cancelPriorQueued, withoutSelectedMembers, detachedMembers, omissionKey, omitProperty, SkippedRenames, UNSEEDED_SET, UNSHARED_NAME, unsharedSetReason } from './room-property-omissions';
 
 export const DUPLICATE_PROP_REASON = 'the set or property name appears more than once';
 export const LEGACY_ROOM_REASON = 'the shared model is from an older version, kept as in the file';
@@ -206,25 +206,17 @@ function roomViewMatchesOriginal(
   return roomProp !== undefined && matchesSeededOriginal(store, sourceId, psetName, roomProp, original);
 }
 
-function cancelPriorQueued(
-  mutations: Mutation[], sourceId: number, psetName: string, selects?: (member: string) => boolean,
-): void {
-  const dropRenameOps = new Set<string>();
-  const matchesTarget = (m: Mutation): boolean => {
-    if (m.entityId !== sourceId || m.psetName !== psetName) return false;
-    if (m.type === 'CREATE_PROPERTY_SET') return !selects;
-    return (m.type === 'CREATE_PROPERTY' || m.type === 'UPDATE_PROPERTY' || m.type === 'DELETE_PROPERTY')
-      && (!selects || (m.propName !== undefined && selects(m.propName)));
-  };
-  for (const m of mutations) {
-    if (matchesTarget(m) && m.renamedPath) dropRenameOps.add(m.renamedPath.operation);
+// A peer can reuse the source name before export. The journal, not the
+// presence of that name in the final snapshot, identifies ambiguous moves.
+export function snapshotRenameConflicts(sets: SourcePropertySets, edits: readonly Mutation[]) {
+  const ambiguous = new Set<string>();
+  for (const edit of edits) {
+    if (!edit.renamedPath) continue;
+    const name = edit.renamedPath.from.psetName;
+    if (!ambiguous.has(name) && hasMultipleSetsWithName(sets, name)) ambiguous.add(name);
   }
-  for (let i = mutations.length - 1; i >= 0; i--) {
-    const m = mutations[i]!;
-    if (matchesTarget(m) || (m.entityId === sourceId && m.renamedPath && dropRenameOps.has(m.renamedPath.operation))) {
-      mutations.splice(i, 1);
-    }
-  }
+  if (!ambiguous.size) return undefined;
+  return dependentSnapshotWrites(edits, ambiguous, edit => createdSetEffect(edit).written);
 }
 
 export interface FilteredReplayResult {
@@ -275,6 +267,13 @@ export function filterReplayedPropertyMutations(input: {
   // Cancel writes only. A snapshot deletion of the last shared member must survive.
   const discardWrites = (id: number, name: string, selects?: (member: string) => boolean) => {
     cancelPriorQueued(mutations, id, name, selects);
+    if (selects) for (let i = mutations.length - 1; i >= 0; i--) {
+      const prior = mutations[i]!;
+      if (prior.entityId !== id || prior.psetName !== name || prior.type !== 'CREATE_PROPERTY_SET') continue;
+      const kept = withoutSelectedMembers(prior, selects);
+      if (createdSetEffect(kept).touched.length) mutations[i] = kept;
+      else mutations.splice(i, 1);
+    }
     for (const prop of snapshotWrittenProps.get(`${id}:${name}`) ?? []) {
       if (!selects || selects(prop)) view.removePropertyMutation(id, name, prop);
     }

@@ -18,7 +18,7 @@ import { attributeNamesForStore, listAttributeSlotsForStore, referenceAttributeS
 import {
   DUPLICATE_PROP_REASON,
   LEGACY_ROOM_REASON,
-  filterReplayedPropertyMutations,
+  filterReplayedPropertyMutations, snapshotRenameConflicts,
   isAmbiguousPropertyTarget,
   lastSeededProperty,
   matchesSeededOriginal,
@@ -91,13 +91,14 @@ function reconcileOwnerProperties(
   portable: NonNullable<ReturnType<typeof roomSymbolicSource>>,
   sourceId: number,
   roomId: number,
-  propertyOwners: ReadonlySet<number>,
+  propertyEdits: readonly Mutation[] | undefined,
   snapshot: RoomSnapshot,
 ): void {
   const { view, legacyProtectedNames, originalPsetsBySource, snapshotWrittenProps, omittedProperties } = snapshot;
   const originalPsets = portable.dataStore.getProperties(sourceId);
-  if (propertyOwners.has(roomId)) originalPsetsBySource.set(sourceId, originalPsets);
+  if (propertyEdits) originalPsetsBySource.set(sourceId, originalPsets);
   const roomPsets = portable.structuredPsets.get(sourceId) ?? {};
+  const conflicts = propertyEdits?.length ? snapshotRenameConflicts(originalPsets, propertyEdits) : undefined;
   // @raw-entity-enumeration-ok point class lookup for one portable STEP source entity
   const rawType = portable.dataStore.entityIndex.byId.get(sourceId)?.type
     ?? portable.dataStore.entities.getTypeName(sourceId);
@@ -140,7 +141,7 @@ function reconcileOwnerProperties(
       }
       continue;
     }
-    if (!current) {
+    if (!current && !conflicts?.sources.has(pset.name)) {
       const reason = unsharedSetReason(originalPsets, pset.name);
       if (reason === UNSEEDED_SET) omitProperty(omittedProperties, sourceId, pset.name, reason);
       else if (!reason) view.deletePropertySet(sourceId, pset.name, { besidePredefined: true });
@@ -152,16 +153,17 @@ function reconcileOwnerProperties(
         omitProperty(omittedProperties, sourceId, pset.name, UNSHARED_NAME, prop.name);
         continue;
       }
-      if (!current || !Object.hasOwn(current, prop.name)) {
-        if (isAmbiguousPropertyTarget(originalPsets, pset.name, prop.name)) {
-          omitProperty(omittedProperties, sourceId, pset.name, DUPLICATE_PROP_REASON, prop.name);
-          continue;
-        }
-        view.deleteProperty(sourceId, pset.name, prop.name);
+      if (current && Object.hasOwn(current, prop.name)) continue;
+      if (conflicts?.sources.get(pset.name)?.has(prop.name)) continue;
+      if (isAmbiguousPropertyTarget(originalPsets, pset.name, prop.name)) {
+        omitProperty(omittedProperties, sourceId, pset.name, DUPLICATE_PROP_REASON, prop.name);
+        continue;
       }
+      view.deleteProperty(sourceId, pset.name, prop.name);
     }
   }
   for (const [psetName, properties] of Object.entries(roomPsets)) for (const [propName, value] of Object.entries(properties)) {
+    if (conflicts?.blocked.blocksWrite(roomId, psetName, propName)) continue;
     const original = lastSeededProperty(originalPsets, psetName, propName);
     const scalar = value.value;
     let declaration: ReturnType<typeof validatePropertyDataType> | undefined;
@@ -197,7 +199,7 @@ function snapshotView(
   unplaced: string[],
   localNamedEdits: ReadonlySet<string>,
   stayed: string[],
-  propertyOwners: ReadonlySet<number>,
+  propertyOwners: ReadonlyMap<number, Mutation[]>,
   sourceIdByRoomId: ReadonlyMap<number, number>,
 ): RoomSnapshot {
   const attributeWarnings: string[] = [];
@@ -277,7 +279,7 @@ function snapshotView(
       }
     }
 
-    reconcileOwnerProperties(portable, sourceId, roomId, propertyOwners, snapshot);
+    reconcileOwnerProperties(portable, sourceId, roomId, propertyOwners.get(roomId), snapshot);
 
     quantities.takeRoom(sourceId, roomId, portable.structuredQuantities.get(sourceId) ?? {}, portable.quantityNotes);
 
@@ -346,15 +348,16 @@ export function roomStepExportSource(
     }
     return out;
   };
-  const omittedPlacements: string[] = [];
-  const stayedFollowers: string[] = [];
+  const omittedPlacements: string[] = [], stayedFollowers: string[] = [];
   const liveEdits = editsInEffect(roomView);
-  const propertyOwners = new Set<number>();
+  const propertyOwners = new Map<number, Mutation[]>();
   const localNamedEdits = new Set<string>();
   for (const mutation of liveEdits) {
     // Quantity edits also carry psetName, but only property replay needs the decoded source sets.
     if (mutation.renamedPath || mutation.type.endsWith('_PROPERTY') || mutation.type.endsWith('_PROPERTY_SET')) {
-      propertyOwners.add(mutation.entityId);
+      const propertyEdits = propertyOwners.get(mutation.entityId) ?? [];
+      propertyEdits.push(mutation);
+      propertyOwners.set(mutation.entityId, propertyEdits);
     }
     if (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName) {
       const sourceId = sourceIdByRoomId.get(mutation.entityId);

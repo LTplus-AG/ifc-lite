@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { PropertySet } from '@ifc-lite/data';
-import type { Mutation, PropertyPath } from '@ifc-lite/mutations';
+import type { Mutation, PropertyPath, SetOverlaySnapshot } from '@ifc-lite/mutations';
 import { unitChoices, type IfcDataStore } from '@ifc-lite/parser';
 
 /** Check explicit room changes against the same units the STEP writer can name.
@@ -89,6 +89,13 @@ export class SkippedRenames {
     return member === undefined ? missing.size > 0 : missing.has(member);
   }
 
+  // A snapshot can also carry unrelated edits. Defer only names actually
+  // written by the skipped move or by dependent edits during its lifetime.
+  blocksWrite(owner: number, set: string, member: string): boolean {
+    const key = omissionKey(owner, set);
+    return !!(this.sets.get(key)?.has(member) || this.members.get(key)?.has(member));
+  }
+
   skipRename(owner: number, rename: Rename, reason: string | undefined, vacated: boolean, created: readonly string[]): boolean {
     const { from, to, operation } = rename;
     const key = JSON.stringify([owner, operation]);
@@ -147,5 +154,89 @@ export class SkippedRenames {
       omitProperty(this.omitted, owner, psetName, DEPENDENT_EDIT, propName);
     }
     return true;
+  }
+}
+
+/** Preview one room owner's journal before writing its final snapshot. A
+ * second move can carry a blocked value through an otherwise unique name.
+ * Only the real replay, against the surviving source sets, reports omissions. */
+export function dependentSnapshotWrites(
+  edits: readonly Mutation[], ambiguous: ReadonlySet<string>, written: (edit: Mutation) => string[],
+) {
+  const sources = new Map<string, Set<string>>();
+  const blocked = new SkippedRenames(new Map());
+  const creates = new Map<string, string[]>();
+  const vacated = new Set<string>();
+  // Either half of a move can arrive first.
+  for (const edit of edits) {
+    if (!edit.renamedPath) continue;
+    const { operation } = edit.renamedPath;
+    if (edit.renameRemoval === 'vacated') vacated.add(operation);
+    if (edit.type === 'CREATE_PROPERTY_SET') creates.set(operation, written(edit));
+  }
+  for (const edit of edits) {
+    const path = edit.renamedPath;
+    if (path) {
+      const { psetName, propName } = path.from;
+      const copied = creates.get(path.operation) ?? [];
+      const reason = ambiguous.has(psetName) ? DEPENDENT_EDIT : undefined;
+      if (reason) {
+        // A missing moved member is not a separate deletion. Keep unrelated
+        // deletions and any new values written under the reused source name.
+        const moved = sources.get(psetName) ?? new Set<string>();
+        for (const name of propName === undefined ? copied : [propName]) moved.add(name);
+        sources.set(psetName, moved);
+      }
+      blocked.skipRename(edit.entityId, path, reason, vacated.has(path.operation), copied);
+    } else {
+      // A deletion, explicit recreation or final member removal frees the path.
+      blocked.skipEdit(edit.entityId, edit);
+    }
+  }
+  return { sources, blocked };
+}
+
+// A whole-set write can also replay members from its journal, even after
+// removing them from newValue. Filter a private copy of both representations.
+// Snapshot keys still use the room owner, before the STEP id translation.
+export function withoutSelectedMembers(mutation: Mutation, selects: (name: string) => boolean): Mutation {
+  const { newValue, setOverlay } = mutation;
+  const keep = (row: unknown) => !(row && typeof row === 'object' && 'name' in row
+    && typeof row.name === 'string' && selects(row.name));
+  const write = { ...mutation, newValue: Array.isArray(newValue) ? newValue.filter(keep) : newValue };
+  if (!setOverlay) return write;
+  const filter = (side: SetOverlaySnapshot) => {
+    if (side.kind !== 'property') return;
+    const prefix = `${side.entityId}:${side.setName}:`;
+    side.entries = side.entries.filter(([key]) => !key.startsWith(prefix) || !selects(key.slice(prefix.length)));
+    if (side.created) side.created.properties = side.created.properties.filter(keep);
+  };
+  write.setOverlay = structuredClone(setOverlay);
+  for (const pair of [write.setOverlay, write.setOverlay.recorded]) {
+    if (!pair) continue;
+    filter(pair.before);
+    filter(pair.after);
+  }
+  return write;
+}
+
+export function cancelPriorQueued(
+  mutations: Mutation[], sourceId: number, psetName: string, selects?: (member: string) => boolean,
+): void {
+  const dropRenameOps = new Set<string>();
+  const matchesTarget = (m: Mutation): boolean => {
+    if (m.entityId !== sourceId || m.psetName !== psetName) return false;
+    if (m.type === 'CREATE_PROPERTY_SET') return !selects;
+    return (m.type === 'CREATE_PROPERTY' || m.type === 'UPDATE_PROPERTY' || m.type === 'DELETE_PROPERTY')
+      && (!selects || (m.propName !== undefined && selects(m.propName)));
+  };
+  for (const m of mutations) {
+    if (matchesTarget(m) && m.renamedPath) dropRenameOps.add(m.renamedPath.operation);
+  }
+  for (let i = mutations.length - 1; i >= 0; i--) {
+    const m = mutations[i]!;
+    if (matchesTarget(m) || (m.entityId === sourceId && m.renamedPath && dropRenameOps.has(m.renamedPath.operation))) {
+      mutations.splice(i, 1);
+    }
   }
 }

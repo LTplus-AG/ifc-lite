@@ -205,12 +205,75 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
     });
   }
 
-  it('keeps an edit on the other GlobalId when a mixed namesake cannot be detached (#15360)', async () => {
+  async function checkPublishedRename(peer: 'absent' | 'restored' | 'edited') {
+    const { doc, blobs, slot } = await shareRoom();
+    const path = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;
+    const from = 'Pset_SharedName', to = 'Pset_Fresh';
+    const saved = await exportStepFromRoom(doc, blobs, 'shared-rename', (view, idOf) => {
+      view.renameProperty([idOf(WALL_TYPE_GUID)], { psetName: from }, { psetName: to });
+      // A local rename and its already published room state reach export together.
+      for (const name of ['PropA', 'PropB', 'SameKey']) {
+        const value = collab.getPropertyValue(doc, path, from, name);
+        assert.ok(value);
+        collab.setPropertyValue(doc, path, to, name, value);
+        assert.ok(collab.deletePropertyValue(doc, path, from, name));
+      }
+      // A peer can restore one key or make an independent edit after the move.
+      if (peer !== 'absent') collab.setPropertyValue(doc, path, from, 'SameKey', { type: 'IfcLabel', value: 'FromRel' });
+      if (peer === 'edited') collab.setPropertyValue(doc, path, from, 'PropA', { type: 'IfcLabel', value: 'Peer' });
+    });
+    assert.equal(saved.omittedProperties.length, 1);
+    assert.match(saved.omittedProperties[0]!, /Pset_SharedName -> Pset_Fresh .*appears more than once/);
+    const written = saved.psetsForGuid(WALL_TYPE_GUID);
+    assert.ok(!written.some(set => set.name === to));
+    const sets = written.filter(set => set.name === from);
+    assert.equal(sets.length, 2);
+    const own = [['PropA', peer === 'edited' ? 'Peer' : 'FromOwn'], ['SameKey', 'FromOwn']];
+    const related = [['PropB', 'FromRel'], ['SameKey', 'FromRel']];
+    if (peer === 'edited') {
+      // The replay view still identifies each original set by its GlobalId.
+      const replayed = saved.viewPsetsForSource(64).filter(set => set.name === from);
+      assert.equal(replayed.length, 2);
+      const byId = (id: string) => replayed.find(set => set.globalId === id)
+        ?.properties.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => [p.name, p.value]);
+      assert.deepEqual(byId('0psets1000000000000000'), own);
+      assert.deepEqual(byId('0psets2000000000000000'), related);
+
+      // STEP regenerates both namesakes. Match each exported set by its unique member.
+      assert.equal(new Set(sets.map(set => set.globalId).filter(Boolean)).size, 2);
+      const byMember = (name: string) => sets.find(set => set.properties.some(p => p.name === name))
+        ?.properties.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => [p.name, p.value]);
+      assert.deepEqual(byMember('PropA'), own);
+      assert.deepEqual(byMember('PropB'), related);
+      return;
+    }
+    const members = (id: string) => sets.find(set => set.globalId === id)?.properties.map(p => [p.name, p.value]);
+    assert.deepEqual(members('0psets1000000000000000'), own);
+    assert.deepEqual(members('0psets2000000000000000'), related);
+  }
+
+  it('preserves both source sets when the shared snapshot already reflects a namesake rename (#15360)', async () => {
+    await checkPublishedRename('absent');
+  });
+
+  it('protects moved members when a peer reuses the source name of a skipped rename (#15360)', async () => {
+    await checkPublishedRename('restored');
+    await checkPublishedRename('edited');
+  });
+
+  async function checkMixedDetachment(write: 'member' | 'whole-set') {
     const { doc, blobs } = await shareRoom(STEP.replace("'SameKey',$,IFCLABEL('FromOwn')", "'U::Value',$,IFCLABEL('FromOwn')"));
     const saved = await exportStepFromRoom(doc, blobs, 'mixed-detach', (view, idOf) => {
       const id = idOf(WALL_TYPE_GUID);
-      view.setProperty(id, 'Pset_SharedName', 'PropA', 'Stale', PropertyValueType.Label);
-      view.setProperty(id, 'Pset_SharedName', 'PropB', 'Changed', PropertyValueType.Label);
+      if (write === 'whole-set') {
+        view.createPropertySet(id, 'Pset_SharedName', [
+          { name: 'PropA', value: 'Stale', type: PropertyValueType.Label },
+          { name: 'PropB', value: 'Changed', type: PropertyValueType.Label },
+        ]);
+      } else {
+        view.setProperty(id, 'Pset_SharedName', 'PropA', 'Stale', PropertyValueType.Label);
+        view.setProperty(id, 'Pset_SharedName', 'PropB', 'Changed', PropertyValueType.Label);
+      }
       view.applyMutations([{ id: 'detach', timestamp: 1, modelId: 'types', entityId: id,
         type: 'DETACH_PROPERTY_SET', psetName: 'Pset_SharedName', setGlobalId: '0psets1000000000000000' }]);
     });
@@ -231,7 +294,12 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
       ?.properties.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => [p.name, p.value]);
     assert.deepEqual(members('PropA'), [['PropA', 'FromOwn'], ['U::Value', 'FromOwn']]);
     assert.deepEqual(members('PropB'), [['PropB', 'Changed'], ['SameKey', 'FromRel']]);
-  });
+  }
+
+  it('keeps an edit on the other GlobalId when a mixed namesake cannot be detached (#15360)',
+    () => checkMixedDetachment('member'));
+  it('keeps only whole-set edits for the other GlobalId after a refused detachment (#15360)',
+    () => checkMixedDetachment('whole-set'));
 
   const widthStep = STEP.replace("#60=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCREAL(0.24),$);",
     "#110=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#60=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(250),#110);");
@@ -550,12 +618,32 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
     assert.ok(saved.omittedProperties.some(message => message.includes('T.Moved') && message.includes('skipped rename')));
   });
 
+  it('omits a published new member of a skipped rename destination (#15360)', async () => {
+    const { doc, blobs, slot } = await shareRoom();
+    const path = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;
+    const saved = await exportStepFromRoom(doc, blobs, 'published-extra', (view, idOf) => {
+      const id = idOf(WALL_TYPE_GUID);
+      view.renameProperty([id], { psetName: 'Pset_SharedName' }, { psetName: 'T' });
+      view.setProperty(id, 'T', 'Extra', 'Partial', PropertyValueType.Label);
+      for (const name of ['PropA', 'PropB', 'SameKey']) {
+        const value = collab.getPropertyValue(doc, path, 'Pset_SharedName', name);
+        assert.ok(value);
+        collab.setPropertyValue(doc, path, 'T', name, value);
+        assert.ok(collab.deletePropertyValue(doc, path, 'Pset_SharedName', name));
+      }
+      collab.setPropertyValue(doc, path, 'T', 'Extra', { type: 'IfcLabel', value: 'Partial' });
+    });
+    assert.ok(saved.omittedProperties.some(message => message.includes('T.Extra') && message.includes('skipped rename')));
+    assert.ok(!saved.psetNamesForGuid(WALL_TYPE_GUID).includes('T'));
+  });
+
   it('allows a fresh member in a skipped set after moving the set or its last member away (#15360)', async () => {
     // Two source sets collapse to one room set with one visible member.
     const step = STEP.replace('(#72,#77)', '(#77)').replace('(#74,#78)', '(#78)');
-    const { doc, blobs } = await shareRoom(step);
-    for (const wholeSet of [true, false]) {
-      const saved = await exportStepFromRoom(doc, blobs, `released-set-${wholeSet}`, (view, idOf) => {
+    for (const published of [false, true]) for (const wholeSet of [true, false]) {
+      const { doc, blobs, slot } = await shareRoom(step);
+      const path = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;
+      const saved = await exportStepFromRoom(doc, blobs, `released-set-${wholeSet}-${published}`, (view, idOf) => {
         const id = idOf(WALL_TYPE_GUID);
         view.renameProperty([id], { psetName: 'Pset_SharedName' }, { psetName: 'T' });
         if (wholeSet) {
@@ -565,6 +653,11 @@ describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySet
         }
         view.setProperty(id, 'V', 'SameKey', 'Partial', PropertyValueType.Label);
         view.setProperty(id, 'T', 'Fresh', 'Independent', PropertyValueType.Label);
+        if (!published) return;
+        // The final snapshot contains both the blocked write and a reuse of T.
+        assert.ok(collab.deletePropertyValue(doc, path, 'Pset_SharedName', 'SameKey'));
+        collab.setPropertyValue(doc, path, 'V', 'SameKey', { type: 'IfcLabel', value: 'Partial' });
+        collab.setPropertyValue(doc, path, 'T', 'Fresh', { type: 'IfcLabel', value: 'Independent' });
       });
       const sets = saved.psetsForGuid(WALL_TYPE_GUID);
       assert.ok(!sets.some(set => set.name === 'V'));

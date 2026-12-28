@@ -12,16 +12,18 @@
  * members, and all of them stay.
  */
 
+import type { PropertySet } from '@ifc-lite/data';
 import { isReadOnly } from './detached-sets.js';
 import type { PropertyOverlayContext } from './property-overlay-ops.js';
 import type { QuantityOverlayContext } from './quantity-overlay-ops.js';
 import { overlayRowKey } from './overlay-row-key.js';
 
-export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: number, psetName: string): void {
+export function dropReplacedProperties(ctx: PropertyOverlayContext, entityId: number, psetName: string, preloadedBaseSets?: PropertySet[]): void {
   const replaced = ctx.newPsets.get(entityId)?.get(psetName);
   if (!replaced || !ctx.hasPropertyBase()) return;
   // A read-only set stands beside an ordinary one of its name.
-  const inFile = ctx.getBasePropertiesForEntity(entityId).filter(set => set.name === psetName && !isReadOnly('property', set));
+  const baseSets = preloadedBaseSets ?? ctx.getBasePropertiesForEntity(entityId, name => name === psetName);
+  const inFile = baseSets.filter(set => set.name === psetName && !isReadOnly('property', set));
   if (inFile.length && !ctx.deletedPsets.has(`${entityId}:${psetName}`)) return;
   for (const { name } of replaced.properties) {
     const key = overlayRowKey(entityId, psetName, name);

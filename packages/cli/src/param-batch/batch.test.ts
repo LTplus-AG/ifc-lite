@@ -146,6 +146,17 @@ describe('one file or more (LTplus-AG/ifcx-param#94)', () => {
     // Split part 2 holds only row C at its offset x, so its header.id must not collide with a standalone --rows C run at x=0.
     const standalone = runBatch({ ...input, rows: ['C'] });
     expect(files[1]!.header.id).not.toBe(standalone.file!.header.id);
+
+    // Sub-millimetre differences in earlier parts that change a later part's rounded translation also produce distinct header.ids.
+    const subMm = batch('charging-device', ['A', 'B', 'C']);
+    const subRows = rowsIn(subMm);
+    subRows.A!.width = { q: '310.1', u: 'mm' };
+    subRows.B!.width = { q: '310.4', u: 'mm' };
+    subRows.C!.width = { q: '310.6', u: 'mm' };
+    const ac = runBatch({ ...subMm, rows: ['A', 'C'], maxPoints: 1 });
+    const bc = runBatch({ ...subMm, rows: ['B', 'C'], maxPoints: 1 });
+    expect(xOf(ac.files[1]!, ac.report.rows[1]!.occurrence!)).not.toBe(xOf(bc.files[1]!, bc.report.rows[1]!.occurrence!));
+    expect(ac.files[1]!.header.id).not.toBe(bc.files[1]!.header.id);
   });
 
   it('holds a body in each file that needs it, also when an earlier file has it', () => {

@@ -108,8 +108,7 @@ function extent(children: readonly IfcxParamBakedChild[]): [number, number] {
 export function createScene(definition: BatchDefinition, pack: { id: string; text: string; digest: string; properties: Readonly<Record<string, Schema>>; propertyTypes: ReadonlyMap<string, string> }, evaluator: string): Scene {
   const named = (what: string) => uuidV5(URLS, `urn:ifc-lite:param-batch:${pack.id}:${what}`);
   const documents = [definition, pack].map(({ digest, text }) => ({ digest, text, path: uuidV5(IDENTITY, `definition/${digest}`) }));
-  let x = 0;
-  const emptyFile = () => ({ occurrences: Object.create(null) as Record<string, string>, bytes: 0, keys: new Set<string>(), nodes: [] as IfcxNode[], shared: new Set<string>(), points: 0, startX: x });
+  const emptyFile = () => ({ occurrences: Object.create(null) as Record<string, string>, bytes: 0, keys: new Set<string>(), nodes: [] as IfcxNode[], shared: new Set<string>(), points: 0, placements: [] as [string, number][] });
   /** What every file of the batch starts with. */
   const root = (occurrences: Record<string, string>): IfcxNode[] => [
     {
@@ -122,12 +121,13 @@ export function createScene(definition: BatchDefinition, pack: { id: string; tex
   ];
   const schemas: Record<string, Schema> = { ...Object.fromEntries(definition.inputKeys), ...pack.properties };
   let file = emptyFile();
+  let x = 0;
 
-  function assemble(occurrences: Record<string, string>, nodes: IfcxNode[], timestamp: string, part: number, startX: number): IfcxFile {
+  function assemble(occurrences: Record<string, string>, nodes: IfcxNode[], timestamp: string, part: number, placements: readonly [string, number][]): IfcxFile {
     const data = [...root(occurrences), ...nodes];
     return {
       // Another version of a document, part, placement or row set is another file.
-      header: { id: named(`file:${digestOf([definition.digest, pack.digest, evaluator, part, Math.round(startX * 1000) / 1000, Object.keys(occurrences)])}`), ifcxVersion: IFCX_VERSION, dataVersion: '1.0.0', author: 'ifc-lite param batch', timestamp },
+      header: { id: named(`file:${digestOf([definition.digest, pack.digest, evaluator, part, placements])}`), ifcxVersion: IFCX_VERSION, dataVersion: '1.0.0', author: 'ifc-lite param batch', timestamp },
       imports: [],
       schemas: schemasFor(data.flatMap((node) => Object.keys(node.attributes ?? {})), schemas),
       data,
@@ -138,7 +138,7 @@ export function createScene(definition: BatchDefinition, pack: { id: string; tex
   // schema contributes its JSON member and a comma, except for the first child.
   function fits(start: number, row: string, path: string, timestamp: string, limit: number): boolean {
     if (!start) {
-      const empty = assemble({}, [], timestamp, 0, 0);
+      const empty = assemble({}, [], timestamp, 0, []);
       file.bytes = bytes(empty) + 1; // trailing newline
       file.keys = new Set(Object.keys(empty.schemas));
     }
@@ -186,13 +186,14 @@ export function createScene(definition: BatchDefinition, pack: { id: string; tex
         attributes: { 'bsi::ifc::class': code, ...type, ...(definition.ifc.type && { 'ifcxparam::ifc': { type: definition.ifc.type } }), ...placed('type') },
       });
       const [low, high] = extent(children);
+      const tx = Math.round((x - low) * 1000) / 1000;
       file.nodes.push({
         path,
         inherits: { [typeEdge(definition.class)]: typePath },
         children: Object.fromEntries(children.map((child) => [child.name, child.path])),
         attributes: {
           'bsi::ifc::class': code,
-          'usd::xformop': { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [Math.round((x - low) * 1000) / 1000, 0, 0, 1]] },
+          'usd::xformop': { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [tx, 0, 0, 1]] },
           'ifcxparam::derived': {
             inputsHash: inputsHash(type), sourceHash,
             ...(definition.readsHandedness && { context: { handedness: 'normal' } }),
@@ -214,12 +215,13 @@ export function createScene(definition: BatchDefinition, pack: { id: string; tex
       }
       x += high - low + GAP;
       file.occurrences[row] = path;
+      file.placements.push([row, tx]);
       return { type: typePath, occurrence: path };
     },
     finish(timestamp, part) {
-      const { occurrences, nodes, startX } = file;
+      const { occurrences, nodes, placements } = file;
       file = emptyFile();
-      const whole = assemble(occurrences, nodes, timestamp, part, startX);
+      const whole = assemble(occurrences, nodes, timestamp, part, placements);
       const wrong = storedBakeDiagnostics([whole]);
       if (wrong.length > 0) throw new InputError(`the baked file does not match its own digests: ${wrong[0]!.path} ${wrong[0]!.message}. ${VERSIONS}`);
       return whole;

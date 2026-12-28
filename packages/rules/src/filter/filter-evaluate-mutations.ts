@@ -24,6 +24,7 @@ import type { PropertyValueType, QuantitySet } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { AttrRows } from './filter-match.js';
 import { createdFilterRecord } from './effective-filter-fields.js';
+import { rootTextEdits, resolvedRetypeSlots, singleAttributeEdit } from './filter-root-edits.js';
 
 type PsetSets = ReturnType<typeof extractPropertiesOnDemand>;
 
@@ -170,24 +171,38 @@ function sourceAttributeRows(store: IfcDataStore, expressId: number): AttrRows {
   return rows;
 }
 
-/** The occurrence's root attributes, an edited one overriding its base value
- *  by name (order otherwise kept) — same merge `element-field-reader.ts`'s
- *  `attrsFor` does. */
+// Keep non-text fields on their existing reader. Apply the same root text
+// overrides as the dedicated Name and GlobalId predicates, including clears.
 export function attributesFor(store: IfcDataStore, expressId: number, mutationView: MutablePropertyView | undefined): AttrRows {
+  if (!mutationView) return sourceAttributeRows(store, expressId);
   const created = createdFilterRecord(store, mutationView, expressId);
+  const edits = mutationView.getAttributeMutationsForEntity(expressId);
+  const base = created ? [] : sourceAttributeRows(store, expressId);
+  const text = rootTextEdits(store, mutationView, expressId, created?.names, edits, base);
   if (created) {
-    return created.names.flatMap((name, index) => {
+    return created.names.flatMap<AttrRows[number]>((name, index) => {
+      if (text?.has(name)) {
+        const value = text.get(name);
+        return value === undefined ? [] : [{ name, value }];
+      }
       const value = created.attributes[index];
       return (typeof value === 'string' && value !== '$') || typeof value === 'number' || typeof value === 'boolean'
         ? [{ name, value }] : [];
     });
   }
-  const base = sourceAttributeRows(store, expressId);
-  const edits = mutationView?.getAttributeMutationsForEntity(expressId);
-  if (!edits || edits.length === 0) return base;
+  const retypeSlots = resolvedRetypeSlots(store, mutationView, expressId);
+  if (!edits.length && !text?.size && !retypeSlots) return base;
   const merged = new Map<string, AttrRows[number]>();
-  for (const a of base) merged.set(a.name, a);
-  for (const e of edits) merged.set(e.name, e);
+  for (const a of base) {
+    if (!retypeSlots?.dropBase || retypeSlots.target?.includes(a.name)) merged.set(a.name, a);
+  }
+  for (const e of edits) {
+    if (!retypeSlots || retypeSlots.target?.includes(e.name)) merged.set(e.name, e);
+  }
+  for (const [name, value] of text ?? []) {
+    if (value === undefined) merged.delete(name);
+    else merged.set(name, { name, value });
+  }
   return [...merged.values()];
 }
 
@@ -197,5 +212,5 @@ export function attributesFor(store: IfcDataStore, expressId: number, mutationVi
  *  (`resolveEntityPredefinedType`). `undefined` means "no edit" — the caller
  *  falls through to its base read, same as an unedited `attributesFor` row. */
 export function mutatedAttributeValue(mutationView: MutablePropertyView | undefined, expressId: number, attrName: string): string | undefined {
-  return mutationView?.getAttributeMutationsForEntity(expressId).find((e) => e.name === attrName)?.value;
+  return mutationView && singleAttributeEdit(mutationView, expressId, attrName);
 }

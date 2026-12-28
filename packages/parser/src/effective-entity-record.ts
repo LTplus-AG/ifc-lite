@@ -124,6 +124,13 @@ function applyRetypePredefinedType(
   }
 }
 
+function normalizePositionalToken(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const token = value.trim();
+  if (token === '$' || token === '*') return token;
+  return /^\.[A-Z0-9_]+\.$/i.test(token) ? token.toUpperCase() : value;
+}
+
 /**
  * One entity record as export will write it: retype first (name-based
  * re-layout plus `PredefinedType` normalization/sanitization), then named
@@ -158,7 +165,7 @@ export function resolveEffectiveEntityRecord(
     const index = names.indexOf(name);
     if (index >= 0) attributes[index] = value;
   }
-  for (const [index, value] of edits.positional) attributes[index] = value;
+  for (const [index, value] of edits.positional) attributes[index] = normalizePositionalToken(value);
   const checkArray = beforeMaterialize?.(attributes);
   return { type, attributes: literalReadValues(attributes, checkArray), names };
 }

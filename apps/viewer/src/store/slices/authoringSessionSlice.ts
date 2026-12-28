@@ -2,8 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { isLazyEditCommand, loadEditCommand } from '@/lib/commands/modeling/lazy-edit-commands';
-import { isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
+import { isCommandRuntimeLoaded, isLazyEditCommand, loadEditCommand } from '@/lib/commands/modeling/lazy-edit-commands';
 import { getSplitWidth, splitFits } from '@/components/viewer/model/model-layout';
 
 /**
@@ -26,10 +25,12 @@ import type { ViewerState } from '../index.js';
 import { defineSliceTeardown } from '../teardown.js';
 import { isFeatureEnabled } from '@/lib/features';
 import { hasUnboundedStreamingModel } from '../unboundedStreaming.js';
+import { endCommandShapes, readCommandShapes } from '../../lib/geometry-backing/tool-shapes.js';
 import { modelWorkspaceTarget } from '@/lib/commands/modeling/workspace-target';
 import { getModelingCommand, resolveRoofHeight, resolveWorkplane } from '@/lib/commands/modeling/registry';
 import {
   beginCommandRuntime,
+  dismissCommandRefusals,
   endCommandRuntime,
   getCommandRuntime,
   rebindCommandContext,
@@ -164,6 +165,12 @@ function launch(set: Set, get: Get, api: StoreApi<ViewerState>, id: CommandId): 
       onExit: () => get().endCommand('cancel'),
     },
   );
+  // A reopened model has the shapes this works on in its stored copy. A command measures as it starts, so it starts
+  // again with them there; a gesture that has begun goes on instead (#14770).
+  readCommandShapes(api, id, session.modelId, () => {
+    const now = get().session;
+    if (now?.entry === session.entry && now.activeCommandId === id && now.phase === 'idle') launch(set, get, api, id);
+  });
 }
 
 /** A layout pick changes the session object without changing the drawing context. */
@@ -178,6 +185,8 @@ function sameCommandContext(before: AuthoringSession | null, after: AuthoringSes
 /** Keep the runtime in step with the tool and the session, whoever changed them. */
 function syncRuntime(api: StoreApi<ViewerState>): void {
   api.subscribe((s, prev) => {
+    // A refusal can outlive its command (`releaseCommandDrag`), but not the work on its model.
+    if (prev.session && s.session?.modelId !== prev.session.modelId) dismissCommandRefusals();
     if (drawingRoof(s) !== drawingRoof(prev)) settleRoofPlane(api.setState, api.getState);
     if (s.models !== prev.models && hasUnboundedStreamingModel(s.models)) {
       if (s.anonymizedExportRequested) api.getState().setAnonymizedExportRequested(false);
@@ -197,6 +206,7 @@ function syncRuntime(api: StoreApi<ViewerState>): void {
         return;
       }
     }
+    if (prev.session?.activeCommandId && s.session?.activeCommandId !== prev.session.activeCommandId) endCommandShapes();
     const running = getCommandRuntime().command;
     const commandTool = s.activeTool === 'command';
     if (running && (!commandTool || s.session?.activeCommandId !== running.id)) endCommandRuntime();
@@ -289,7 +299,9 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
     startCommand: (id) => {
       ++editCommandGeneration;
       const command = getModelingCommand(id);
-      if ((!command && isLazyEditCommand(id)) || (command && !isMutationAuthoringRuntimeLoaded())) {
+      // A registered command can still be waiting for the snap chunk. Only
+      // command launch needs it, so a failed download cannot block other edits.
+      if (command ? !isCommandRuntimeLoaded() : isLazyEditCommand(id)) {
         if (!get().session && !get().enterModelWorkspace()) return;
         get().endCommand('switch');
         const generation = ++editCommandGeneration;

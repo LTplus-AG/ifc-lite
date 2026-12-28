@@ -1,5 +1,60 @@
 # @ifc-lite/parser
 
+## 11.9.0
+
+### Minor Changes
+
+- [#15499](https://github.com/LTplus-AG/ifc-lite/pull/15499) [`a632a9c`](https://github.com/LTplus-AG/ifc-lite/commit/a632a9c6381f6b17608bdabc8d62097536358d36) Thanks [@louistrue](https://github.com/louistrue)! - CLI and MCP content comparisons distinguish 2 m from 2 mm and 2 m² while recognising 2000 mm as 2 m. The parser's scaledPropertyValue accepts an extracted property and its source store to include the dimension in comparisons.
+
+- [#15446](https://github.com/LTplus-AG/ifc-lite/pull/15446) [`cca758b`](https://github.com/LTplus-AG/ifc-lite/commit/cca758bde94a9b0e8af5ad3c88f78cd57b6096de) Thanks [@louistrue](https://github.com/louistrue)! - Reuse schema name indexes across property edits while keeping bundled registries mutable and directly cloneable with `structuredClone` and `postMessage`. Lookups continue to respect the first matching name in registry order ([#15344](https://github.com/LTplus-AG/ifc-lite/issues/15344)).
+
+- [#15332](https://github.com/LTplus-AG/ifc-lite/pull/15332) [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3) Thanks [@louistrue](https://github.com/louistrue)! - The new piece of a split element carries the current name, including one changed in the session, and now also the description, object type and tag (the long name for a space). Previously it got the name from the file and none of the others.
+  
+  Newly created walls, slabs, beams, columns, members, plates, roofs, doors, windows, openings and spaces, split pieces included, now keep a name, description, object type, tag or long name that looks like a STEP reference (number sign and 12), an enumeration (`.A.`), a derived marker (`*`), or null (`$`), including in export warnings and tabular/IFCX exports. Previously such a text was saved as a reference, an enumeration, a derived value or nothing.
+  
+  `@ifc-lite/parser` now exports `SKIP_DISPLAY_ATTRS` so overlay attribute synthesis omits the same non-display slots as loaded entities.
+
+### Patch Changes
+
+- [#15314](https://github.com/LTplus-AG/ifc-lite/pull/15314) [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e) Thanks [@louistrue](https://github.com/louistrue)! - Keep federated IFCX exports aligned with the layers that produced the model, even when progress callbacks add overlays. With all layers off, the viewer can still write newly created rows to JSON and IFCX. Exports that need STEP bytes refuse the retained IFCX base. Full and changes-only exports also honor clearing an already-empty IFCX `Description`, `ObjectType`, `Tag`, or `LongName`.
+
+- [#15314](https://github.com/LTplus-AG/ifc-lite/pull/15314) [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e) Thanks [@louistrue](https://github.com/louistrue)! - Keep every IFCX layer on the store when `buildIfcxDataStore` receives a federated parse result, so a later export can read overlay edits and nulls.
+
+- [#15507](https://github.com/LTplus-AG/ifc-lite/pull/15507) [`30a448c`](https://github.com/LTplus-AG/ifc-lite/commit/30a448cde28307b219a36c465cbc6be6efb4ff17) Thanks [@louistrue](https://github.com/louistrue)! - `resolveEffectiveEntityRecord` and `effectiveMetadataRecord` now apply `EntityTypeMutation.predefinedType` (matching `StepExporter`: known enum symbol, `.USERDEFINED.` + `ObjectType`/`ElementType` fallback, or clearing an out-of-domain carried enum). The new piece of a split element now carries the `PredefinedType` of the original (including elements drawn or reassigned in the current session, `.ROOF.`, `.USERDEFINED.`, and unset `$` across IFC2X3 and IFC4). A new room also takes over `CompositionType` and `ElevationWithFlooring` and keeps `Pset_SpaceCommon.IsExternal` in sync with `.EXTERNAL.`. A generated room that was marked as manual by editing its `ObjectType` by attribute name is no longer redrawn when a wall moves, and one marked as generated is.
+
+- [#15485](https://github.com/LTplus-AG/ifc-lite/pull/15485) [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c) Thanks [@louistrue](https://github.com/louistrue)! - Preserve exact integer digits through property storage and cache.
+
+- [#15510](https://github.com/LTplus-AG/ifc-lite/pull/15510) [`944f264`](https://github.com/LTplus-AG/ifc-lite/commit/944f2648d8e81004197daebf0c0793d83f420ecc) Thanks [@louistrue](https://github.com/louistrue)! - Geometry now uses the declared length conversion for an IfcConversionBasedUnitWithOffset with zero offset, including when another unit refers to it. A one-yard cube measures 0.9144 metres on each side. A nonzero or unreadable offset or a context-dependent length unit now triggers the existing unusable-unit warning and stops geometry generation.
+- Updated dependencies [[`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`85a028e`](https://github.com/LTplus-AG/ifc-lite/commit/85a028e64b9b3de02d271b83259b382f7b8cfdf4), [`5f7b097`](https://github.com/LTplus-AG/ifc-lite/commit/5f7b0975117089fec071d41c97fbc8853e4308b8), [`e1effe5`](https://github.com/LTplus-AG/ifc-lite/commit/e1effe5537bf7dd8444b7da7228229317e236e9d), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3), [`2723100`](https://github.com/LTplus-AG/ifc-lite/commit/2723100e8a44e2f0b9547a7fdfdf6bc35c8426f0), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`e1effe5`](https://github.com/LTplus-AG/ifc-lite/commit/e1effe5537bf7dd8444b7da7228229317e236e9d), [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`800e877`](https://github.com/LTplus-AG/ifc-lite/commit/800e877f74673fe00ef6ea39df9f493b1d2023ab), [`944f264`](https://github.com/LTplus-AG/ifc-lite/commit/944f2648d8e81004197daebf0c0793d83f420ecc)]:
+  - @ifc-lite/wasm@19.2.0
+  - @ifc-lite/ifcx@6.2.2
+  - @ifc-lite/data@7.5.2
+  - @ifc-lite/encoding@2.6.1
+
+## 11.8.1
+
+### Patch Changes
+
+- [#15388](https://github.com/LTplus-AG/ifc-lite/pull/15388) [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120) Thanks [@louistrue](https://github.com/louistrue)! - A property or quantity filter rule without a class rule naming a type class no longer returns `IfcTypeObject` rows (including for missing-property rules like `isNotSet`, even before any element is selected), keeping results identical without a mutation view, with an untouched view, and after an unrelated edit ([#15341](https://github.com/LTplus-AG/ifc-lite/issues/15341)). A rule set that explicitly names a type class now evaluates the type object's own property and quantity sets identically across all three states, and `extractTypeEntityOwnProperties`, `extractTypePropertiesOnDemand`, and `extractTypeEntityOwnQuantities` validate `HasPropertySets` with the same checked reference reader across source and live view reads.
+  
+  In the viewer, Lens auto-colour and discovery leave `IfcTypeObject` rows out across all three states, typed Lists targeting a type class read the type object's own property and quantity sets consistently (including filtered lists), and Search schema discovery includes type-object property and quantity sets only when the filter names a type class.
+  
+  `@ifc-lite/rules` adds `isTypeObjectClass`, `ownTypeObjectPropertySetsFor`, and `ownTypeObjectQuantitySetsFor` as the shared helpers for reading a type object's own property and quantity sets.
+
+- [#15414](https://github.com/LTplus-AG/ifc-lite/pull/15414) [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff) Thanks [@louistrue](https://github.com/louistrue)! - **Note for existing files:** If a file declares a length unit (such as millimetres) without declaring an area or volume unit, any area or volume quantities written into it by an earlier version of ifc-lite were stored in `m²` and `m³` and will now appear far too small (for example, `38.7 m²` read as `38.7 mm²`). Write those quantities again so they are saved in the derived unit.
+  
+  When an IFC file declares a length unit without declaring an area or volume unit, omitted area and volume units now follow the square and cube of the length unit everywhere (properties panel, room tags, zone volumes and write-back, drawn walls/slabs/beams/roofs, MCP, SDK, and merged-export unit checks, in both TypeScript and Rust), matching lists, `stats`, IDS, rules, and compare ([#14995](https://github.com/LTplus-AG/ifc-lite/issues/14995)).
+  
+  In copy, Duplicate, array, copy to storeys, and assistant preview, refusing an element in a file whose declared length unit cannot be read (or a shared model with unknown units) now reports the unit refusal instead of claiming the element has no placement to copy from.
+
+- [#15432](https://github.com/LTplus-AG/ifc-lite/pull/15432) [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94) Thanks [@louistrue](https://github.com/louistrue)! - Reduce temporary allocations when reading GlobalId and Name from contiguous STEP records by extracting plain ASCII strings in a single pass.
+
+- [#15432](https://github.com/LTplus-AG/ifc-lite/pull/15432) [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94) Thanks [@louistrue](https://github.com/louistrue)! - Reuse type classification and index lists while preparing STEP records, reducing repeated lookups when opening large IFC models.
+- Updated dependencies [[`e3b2404`](https://github.com/LTplus-AG/ifc-lite/commit/e3b2404639d113f366da3576e90c21ace5626cbf), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`b73e565`](https://github.com/LTplus-AG/ifc-lite/commit/b73e565dd15273311d7926b305fb1bff6511ce42), [`400d96e`](https://github.com/LTplus-AG/ifc-lite/commit/400d96e029548655b45eefcc3436763e8a4f794f), [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff), [`5d02111`](https://github.com/LTplus-AG/ifc-lite/commit/5d02111ed060c91dda248aaf4d408845c81c5283), [`73ad887`](https://github.com/LTplus-AG/ifc-lite/commit/73ad88775dfc31422df79eabbbcd5a85ace5ed0f), [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d), [`3f08e9b`](https://github.com/LTplus-AG/ifc-lite/commit/3f08e9b26d475aeaa7474b22b94919337e90db95), [`262c7d8`](https://github.com/LTplus-AG/ifc-lite/commit/262c7d8ec57288d7a2058e5d63c3b7822ad31b92)]:
+  - @ifc-lite/ifcx@6.2.1
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/wasm@19.1.1
+
 ## 11.8.0
 
 ### Minor Changes

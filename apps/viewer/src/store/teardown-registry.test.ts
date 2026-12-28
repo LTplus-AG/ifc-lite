@@ -133,6 +133,7 @@ const PINNED_ALL_MODELS_CLEARED_KEYS: readonly string[] = [
   'hierarchyBasketSelection', 'hoverState', 'ifcDataStore', 'isolatedEntities',
   'layerDiffBusy', 'layerStack', 'layerStackDiff', 'layerStackModelId', 'layerStackPathToId',
   'meshColorBackup', 'models', 'pinboardEntities', 'sceneState', // #5893: every model gone is a new scene too
+  'searchModelFilter', // #15626 full unload drops any per-model text search restriction
   'selectedEntities', 'selectedEntitiesSet',
   'selectedEntity', 'selectedEntityId', 'selectedEntityIds', 'selectedLandXmlSource', 'selectedModelId', 'selectedStoreys', 'selectionRevision',
   'validationRuleSetDraft', 'validationRuleSetEditing', // #5825 full unload discards the unsaved editor
@@ -190,6 +191,7 @@ const PINNED_MODEL_REMOVED_KEYS: readonly string[] = [
   'measure2DCurrent', 'measure2DResults', 'measure2DSnapPoint', 'measure2DStart', 'meshColorBackup', 'models', 'pinboardEntities',
   'pointCloudDeviationStatistics', // #6833 the run measured scan points against the removed model's meshes
   'polygonArea2DPoints', 'polygonArea2DResults',
+  'searchModelFilter', // #15626 removing a model reconciles stale model filter restrictions
   'selectedAnnotation2D', 'selectedEntities', 'selectedEntitiesSet',
   'selectedEntity', 'selectedEntityId', 'selectedEntityIds', 'selectedModelId', 'selectedStoreys', 'selectionRevision',
   'textAnnotation2DEditing', 'textAnnotations2D', 'tagAnnotations2D', 'dimension2DPoints', 'dimensions2D', 'dimension2DUndo', 'dimension2DRedo',
@@ -238,6 +240,8 @@ function modelRemovedFixture() {
     modelTagAssignments: new Map([['A', new Set(['tag-1'])]]),
     // #6833: a stored deviation run, measured against A's meshes among others.
     pointCloudDeviationStatistics: { revision: 0, clipRange: 1, overall: {}, assets: [], withinTolerance: null },
+    // #15626: model filter naming removed model 'A'.
+    searchModelFilter: new Set(['A']),
   } as unknown as Parameters<typeof modelRemovedScope>[0];
 }
 

@@ -1,5 +1,85 @@
 # @ifc-lite/export
 
+## 11.2.0
+
+### Minor Changes
+
+- [#15445](https://github.com/LTplus-AG/ifc-lite/pull/15445) [`f2c7bca`](https://github.com/LTplus-AG/ifc-lite/commit/f2c7bca37fdb616b21038160dd0531fa6b5b911e) Thanks [@louistrue](https://github.com/louistrue)! - Large asynchronous IFC exports give the page time to respond while writing records. Use `StepExporter.exportSnapshotAsync` to save the edits present at confirmation, even if editing continues during the upload.
+  
+  Use `MutablePropertyView.onExportSnapshot` to keep reader settings consistent throughout an asynchronous STEP export. The viewer now keeps the same quantity refresh setting for every element in a save.
+
+### Patch Changes
+
+- [#15314](https://github.com/LTplus-AG/ifc-lite/pull/15314) [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e) Thanks [@louistrue](https://github.com/louistrue)! - Keep federated IFCX exports aligned with the layers that produced the model, even when progress callbacks add overlays. With all layers off, the viewer can still write newly created rows to JSON and IFCX. Exports that need STEP bytes refuse the retained IFCX base. Full and changes-only exports also honor clearing an already-empty IFCX `Description`, `ObjectType`, `Tag`, or `LongName`.
+
+- [#15314](https://github.com/LTplus-AG/ifc-lite/pull/15314) [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e) Thanks [@louistrue](https://github.com/louistrue)! - Preserve `Description`, `ObjectType`, `Tag`, and `LongName` from STEP models (including session edits and `changesOnly` removals) in IFC5 (IFCX) export, write an empty `Name` when the session clears it and keep that empty Name on a later export, keep a flat root value that is not text as a property without overwriting an edited Name, apply a later `IFC Properties` set write over an earlier attribute edit, and export property sets owned by `IfcTypeObject` via `HasPropertySets` when type objects are included.
+
+- [#15516](https://github.com/LTplus-AG/ifc-lite/pull/15516) [`a1d57a4`](https://github.com/LTplus-AG/ifc-lite/commit/a1d57a4de365dd6ba6b149fe221ab6814a0a0432) Thanks [@louistrue](https://github.com/louistrue)! - When a STEP file declares IFC5 or IFC5_DEV, IFCX export now reports direct edits to georeferencing records as `recordEdits` and omits stale coordinates. Use `georefMutations` to write the edited coordinates.
+
+- [#15523](https://github.com/LTplus-AG/ifc-lite/pull/15523) [`f4fb541`](https://github.com/LTplus-AG/ifc-lite/commit/f4fb5410c0abed2800bfd1603fa5c212d8695b2b) Thanks [@louistrue](https://github.com/louistrue)! - Keep IfcPresentationLayerWithStyle in STEP exports when its last style is removed and assigned items remain.
+
+- [#15526](https://github.com/LTplus-AG/ifc-lite/pull/15526) [`4856d03`](https://github.com/LTplus-AG/ifc-lite/commit/4856d032f08ab65bdb652ce28a0a798ded3971d3) Thanks [@louistrue](https://github.com/louistrue)! - When an editor unlinks the last child of an IfcRelAggregates or IfcRelNests relationship, a saved IFC file now omits that relationship and keeps the child. The room retains the relationship so later edits can restore its members.
+
+- [#15517](https://github.com/LTplus-AG/ifc-lite/pull/15517) [`7b29af1`](https://github.com/LTplus-AG/ifc-lite/commit/7b29af189c96a32549196350d6ce2cb4f33cdef5) Thanks [@louistrue](https://github.com/louistrue)! - When you pass a mutation view to `ParquetExporter`, the entities table now
+  reflects edits to `GlobalId`, `Name`, `Description` and `ObjectType` on file
+  elements and newly created elements. Literal text keeps its leading hash
+  signs and apostrophes.
+
+- [#15485](https://github.com/LTplus-AG/ifc-lite/pull/15485) [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c) Thanks [@louistrue](https://github.com/louistrue)! - Keep exact IfcNumericMeasure digits alongside finite rounded values in Parquet and BOS, including after edits. Preserve bounded display text through property tables and cache reads. Bounded displays and numbers outside the finite double range leave ValueReal null.
+
+- [#15502](https://github.com/LTplus-AG/ifc-lite/pull/15502) [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b) Thanks [@louistrue](https://github.com/louistrue)! - Shared rooms and STEP export keep the latest writable list or explicit clear through Undo, Redo and snapshot restore. A refused edit reports a warning. Visible-only exports use the same list references as full exports.
+
+- [#15471](https://github.com/LTplus-AG/ifc-lite/pull/15471) [`4776104`](https://github.com/LTplus-AG/ifc-lite/commit/477610423fcf123f7cfe17aa798b462238179e30) Thanks [@louistrue](https://github.com/louistrue)! - Preserve signed integer properties in standalone Parquet tables and BOS archives. Large counts such as 4,294,967,297 now keep their value in both populated and on-demand property tables. Exact digits that exceed Int64 remain available in ValueString.
+
+- [#15332](https://github.com/LTplus-AG/ifc-lite/pull/15332) [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3) Thanks [@louistrue](https://github.com/louistrue)! - The new piece of a split element carries the current name, including one changed in the session, and now also the description, object type and tag (the long name for a space). Previously it got the name from the file and none of the others.
+  
+  Newly created walls, slabs, beams, columns, members, plates, roofs, doors, windows, openings and spaces, split pieces included, now keep a name, description, object type, tag or long name that looks like a STEP reference (number sign and 12), an enumeration (`.A.`), a derived marker (`*`), or null (`$`), including in export warnings and tabular/IFCX exports. Previously such a text was saved as a reference, an enumeration, a derived value or nothing.
+  
+  `@ifc-lite/parser` now exports `SKIP_DISPLAY_ATTRS` so overlay attribute synthesis omits the same non-display slots as loaded entities.
+
+- [#15508](https://github.com/LTplus-AG/ifc-lite/pull/15508) [`7cd39bb`](https://github.com/LTplus-AG/ifc-lite/commit/7cd39bb6d4492a7435d73112abf9f2bd1690dff3) Thanks [@louistrue](https://github.com/louistrue)! - STEP export now keeps an empty property set explicitly reattached after deletion through a type's property set list or an existing property relationship. Other attachments stay deleted, even when their sets have the same name.
+
+- [#15502](https://github.com/LTplus-AG/ifc-lite/pull/15502) [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b) Thanks [@louistrue](https://github.com/louistrue)! - STEP export writes a named reference to a list attribute as a list, including when the element type is a mixed SELECT. It warns when a named value cannot represent the list and keeps the original slot. Use a positional array to edit text, numeric or nested lists.
+- Updated dependencies [[`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`a632a9c`](https://github.com/LTplus-AG/ifc-lite/commit/a632a9c6381f6b17608bdabc8d62097536358d36), [`f2c7bca`](https://github.com/LTplus-AG/ifc-lite/commit/f2c7bca37fdb616b21038160dd0531fa6b5b911e), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3), [`2723100`](https://github.com/LTplus-AG/ifc-lite/commit/2723100e8a44e2f0b9547a7fdfdf6bc35c8426f0), [`3b3372d`](https://github.com/LTplus-AG/ifc-lite/commit/3b3372d43c40c10a1571c87004eaa4bbb2d668c6), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`cca758b`](https://github.com/LTplus-AG/ifc-lite/commit/cca758bde94a9b0e8af5ad3c88f78cd57b6096de), [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b), [`30a448c`](https://github.com/LTplus-AG/ifc-lite/commit/30a448cde28307b219a36c465cbc6be6efb4ff17), [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3), [`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`bf91db1`](https://github.com/LTplus-AG/ifc-lite/commit/bf91db19cf557560160ad882a48e6d87cf3128d3), [`944f264`](https://github.com/LTplus-AG/ifc-lite/commit/944f2648d8e81004197daebf0c0793d83f420ecc)]:
+  - @ifc-lite/mutations@6.2.0
+  - @ifc-lite/parser@11.9.0
+  - @ifc-lite/ifcx@6.2.2
+  - @ifc-lite/data@7.5.2
+  - @ifc-lite/codegen@1.21.7
+  - @ifc-lite/encoding@2.6.1
+
+## 11.1.0
+
+### Minor Changes
+
+- [#15389](https://github.com/LTplus-AG/ifc-lite/pull/15389) [`6ef634e`](https://github.com/LTplus-AG/ifc-lite/commit/6ef634eae6d44c1caa7d9b2e8cef741e9223cad1) Thanks [@louistrue](https://github.com/louistrue)! - Warnings about georeferencing and map units after an export are now shown in the chosen language. So are the notes about the schema and the georeferencing of merged models that were converted to one length unit. `stats.warningDetails` of a STEP or merged export says which warning a line is, with the values in it, so that other applications can translate it too. The lines in `stats.warnings` stay English. Still in English are the warnings that merged models have different units, whether a model was kept as its own project or a unit such as that of mass was not converted, and the reason why the geometry of a model could not be moved to its map conversion, as in an upload to Cesium ion ([#14777](https://github.com/LTplus-AG/ifc-lite/issues/14777)).
+
+- [#15435](https://github.com/LTplus-AG/ifc-lite/pull/15435) [`db36709`](https://github.com/LTplus-AG/ifc-lite/commit/db3670920185eef734be2366c3db340698a3f1f8) Thanks [@louistrue](https://github.com/louistrue)! - Enter edit mode faster with a selected element. Looking up a wall join or hosted opening now reads only the relevant STEP relationships. Reverse reference readers accept an optional source class.
+
+- [#15333](https://github.com/LTplus-AG/ifc-lite/pull/15333) [`2f6ea40`](https://github.com/LTplus-AG/ifc-lite/commit/2f6ea40b795a413bb606a71497b477c5200bff07) Thanks [@louistrue](https://github.com/louistrue)! - Add phone-ready USDZ (`.usdz`) export across `@ifc-lite/export`, `@ifc-lite/sdk`, `@ifc-lite/cli`, `@ifc-lite/mcp`, and the viewer's USD export dialog: uncompressed 64-byte-aligned OpenUSD archives with Y-up / centimetres or metres conversion, origin centering (including instanced prototypes while excluding guide meshes), and embedded PNG/JPEG surface textures.
+
+### Patch Changes
+
+- [#15393](https://github.com/LTplus-AG/ifc-lite/pull/15393) [`5680b61`](https://github.com/LTplus-AG/ifc-lite/commit/5680b61237effa2792d59e8c5a05fa7e665b3f02) Thanks [@louistrue](https://github.com/louistrue)! - Name the model in TypeScript and Rust merge warnings for omitted `IfcQuantityNumber` records. Each omitted quantity gets its own warning. For a blank model name, TypeScript uses the ID or the input index if the ID is also blank ([#15066](https://github.com/LTplus-AG/ifc-lite/issues/15066)).
+
+- [#15414](https://github.com/LTplus-AG/ifc-lite/pull/15414) [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff) Thanks [@louistrue](https://github.com/louistrue)! - **Note for existing files:** If a file declares a length unit (such as millimetres) without declaring an area or volume unit, any area or volume quantities written into it by an earlier version of ifc-lite were stored in `m²` and `m³` and will now appear far too small (for example, `38.7 m²` read as `38.7 mm²`). Write those quantities again so they are saved in the derived unit.
+  
+  When an IFC file declares a length unit without declaring an area or volume unit, omitted area and volume units now follow the square and cube of the length unit everywhere (properties panel, room tags, zone volumes and write-back, drawn walls/slabs/beams/roofs, MCP, SDK, and merged-export unit checks, in both TypeScript and Rust), matching lists, `stats`, IDS, rules, and compare ([#14995](https://github.com/LTplus-AG/ifc-lite/issues/14995)).
+  
+  In copy, Duplicate, array, copy to storeys, and assistant preview, refusing an element in a file whose declared length unit cannot be read (or a shared model with unknown units) now reports the unit refusal instead of claiming the element has no placement to copy from.
+
+- [#15343](https://github.com/LTplus-AG/ifc-lite/pull/15343) [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d) Thanks [@louistrue](https://github.com/louistrue)! - STEP export keeps an empty source property or occurrence quantity set when editing a populated namesake. Filling the only source set reuses its identity when ownership permits. A name-wide property-set deletion removes the empty definitions that owner named when the edit was made. The Rust writer also skips undone journal rows. Editing quantities directly owned by a type through Rust is tracked separately in [#15104](https://github.com/LTplus-AG/ifc-lite/issues/15104).
+  
+  Importing a journal after restoring an entity with its original creation token now keeps the creation in journal order. STEP export uses that order when a relationship is created after a property-set deletion.
+
+- [#15418](https://github.com/LTplus-AG/ifc-lite/pull/15418) [`084ad84`](https://github.com/LTplus-AG/ifc-lite/commit/084ad844fcf94142d7bd1db7fb1278f5df629553) Thanks [@louistrue](https://github.com/louistrue)! - Remove old property and quantity members that were retained only for a hidden edited element during visible-only STEP export. Members still referenced by the exported file are preserved.
+- Updated dependencies [[`e3b2404`](https://github.com/LTplus-AG/ifc-lite/commit/e3b2404639d113f366da3576e90c21ace5626cbf), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`b6d413a`](https://github.com/LTplus-AG/ifc-lite/commit/b6d413ac6a7c4222abfb74ca6b1f5813276a0f39), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528), [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff), [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94), [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94), [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d)]:
+  - @ifc-lite/ifcx@6.2.1
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/mutations@6.1.0
+  - @ifc-lite/parser@11.8.1
+  - @ifc-lite/geometry@12.1.1
+
 ## 11.0.0
 
 ### Major Changes

@@ -15,6 +15,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { FederatedModel } from '../../store/types.js';
+import { entityLengthScale } from '../units/entity-owner-units.js';
 import type { CompareRef } from './buildFingerprints.js';
 import { composeWorldPlacement } from './worldPlacement.js';
 
@@ -231,10 +232,11 @@ export function placementMoveSummary(
   const wa = composeWorldPlacement(aStore, aRef.localId);
   const wb = composeWorldPlacement(bStore, bRef.localId);
   if (!wa || !wb) return null;
+  const aScale = entityLengthScale(aStore, aRef.localId), bScale = entityLengthScale(bStore, bRef.localId);
   // Row-major 4x4: translation at indices 3, 7, 11, in IFC's Z-up frame.
-  const dx = wb[3]! * (bStore.lengthUnitScale ?? 1) - wa[3]! * (aStore.lengthUnitScale ?? 1);
-  const dy = wb[7]! * (bStore.lengthUnitScale ?? 1) - wa[7]! * (aStore.lengthUnitScale ?? 1);
-  const dz = wb[11]! * (bStore.lengthUnitScale ?? 1) - wa[11]! * (aStore.lengthUnitScale ?? 1);
+  const dx = wb[3]! * bScale - wa[3]! * aScale;
+  const dy = wb[7]! * bScale - wa[7]! * aScale;
+  const dz = wb[11]! * bScale - wa[11]! * aScale;
   const rawMoved = Math.hypot(dx, dy, dz);
   const movedDistance = rawMoved < MOVE_EPS ? 0 : rawMoved;
   const zero = { x: 0, y: 0, z: 0 };

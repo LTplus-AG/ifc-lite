@@ -7,6 +7,16 @@
 
 The `@ifc-lite/diff` package compares two revisions of a model and classifies every entity as **added**, **modified**, **deleted**, or **unchanged**. It is a pure, headless, store-agnostic engine: you supply fingerprints, it matches and classifies. The viewer's Compare UI and the [CLI](cli.md) both build on the same core.
 
+For local STEP files, the CLI’s `diff --by-content` and MCP’s `model_diff` compare
+numeric properties in SI using the property's explicit `Unit` when present.
+For example, 2 m and 2000 mm compare equal even within a metre project,
+while 2 m² differs from either. For fingerprints, use
+`scaledPropertyValue(value, dataType, projectUnits, property, store)` from
+`@ifc-lite/parser`. The property argument keeps the unit dimension alongside
+the scaled number. The source store identifies the unit of a generic
+`IfcReal` even when the file uses a custom unit name. An unreadable explicit
+unit stays unknown. The three-argument form still returns a scalar.
+
 ## Filtering viewer results
 
 After running **Compare models**, click **Changed**, **Added**, **Deleted**, or

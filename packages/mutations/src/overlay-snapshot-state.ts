@@ -29,12 +29,14 @@ function forgottenRows(id: number, rows: ForgottenEntityOverlay, state: OverlayS
     createdSets: { property: [...(rows.newPsets?.values() ?? [])], quantity: [...(rows.newQsets?.values() ?? [])] },
     deletedSets: { property: rows.deletedPsetKeys.map(setName), quantity: rows.deletedQsetKeys.map(setName) },
     ...(rows.detachedSets && { detachedSets: [...rows.detachedSets.values()] }),
+    ...(rows.createdEntity && { createdEntity: rows.createdEntity }),
     journal: rows.historyEntries,
   };
 }
 
 export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state'] {
   return {
+    attributeRows: 'effective', propertyRows: 'aligned',
     properties: memberRows(state.propertyMutations, state.propertyTargets, entityId),
     quantities: memberRows(state.quantityMutations, state.quantityTargets, entityId),
     attributes: [...state.attributeMutations].map(([key, row]) => [entityId(key), attributeName(key), row]),
@@ -52,6 +54,7 @@ export function snapshotRows(state: OverlaySnapshot): OverlaySnapshotV1['state']
     },
     createdEntities: [...state.newEntities.values()],
     ...(state.creationPositions.size && { creationPositions: [...state.creationPositions] }),
+    ...(state.blindPropertyEntities.size && { blindPropertyEntities: [...state.blindPropertyEntities] }),
     tombstones: [...state.tombstones], aliases: [...state.entityAliases],
     forgotten: [...state.forgottenCreatedEntities].map(id => ({ expressId: id, rows: state.forgottenEntityOverlay.has(id) ? forgottenRows(id, state.forgottenEntityOverlay.get(id)!, state) : null })),
   };
@@ -100,6 +103,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
     state.nextAllocatedId = Math.max(state.nextAllocatedId, row.expressId);
   }
   for (const id of dto.state.tombstones) { if (state.tombstones.has(id) || state.newEntities.has(id)) throw new Error('Conflicting entity tombstone.'); state.tombstones.add(id); }
+  for (const id of dto.state.blindPropertyEntities ?? []) state.blindPropertyEntities.add(id);
   for (const [id, source] of dto.state.aliases) unique(state.entityAliases, id, source);
   for (const { expressId: id, rows } of dto.state.forgotten) {
     if (state.newEntities.has(id) || state.forgottenCreatedEntities.has(id)) throw new Error('Conflicting forgotten entity.');
@@ -112,6 +116,7 @@ export function restoreRows(dto: OverlaySnapshotV1, state: OverlaySnapshot): Ove
       newQsets: rows.createdSets.quantity.length ? new Map(rows.createdSets.quantity.map(row => [row.name, row])) : null,
       deletedPsetKeys: rows.deletedSets.property.map(name => id + ':' + name), deletedQsetKeys: rows.deletedSets.quantity.map(name => id + ':' + name),
       ...(rows.detachedSets && { detachedSets: new Map(rows.detachedSets.map(row => [detachKey(row), row])) }),
+      ...(rows.createdEntity && { createdEntity: rows.createdEntity }),
       historyEntries: rows.journal,
     });
     state.nextAllocatedId = Math.max(state.nextAllocatedId, id);

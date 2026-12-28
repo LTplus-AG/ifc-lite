@@ -1448,3 +1448,105 @@ fn a_1mm_aligned_overlap_through_the_probe_is_hard_far_out_on_an_orthogonal_axis
         assert!((result.records[0].distance + 0.001).abs() < 1e-5, "offset {off:?}: {}", result.records[0].distance);
     }
 }
+
+fn merge_parts(parts: &[(Vec<f32>, Vec<u32>, Vec<f32>)]) -> (Vec<f32>, Vec<u32>, Vec<f32>) {
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for (p, i, a) in parts {
+        let base = (positions.len() / 3) as u32;
+        positions.extend_from_slice(p);
+        indices.extend(i.iter().map(|&idx| idx + base));
+        for ((lo, hi), (&a_lo, &a_hi)) in min
+            .iter_mut()
+            .zip(&mut max)
+            .zip(a[0..3].iter().zip(&a[3..6]))
+        {
+            *lo = lo.min(a_lo);
+            *hi = hi.max(a_hi);
+        }
+    }
+    (positions, indices, vec![min[0], min[1], min[2], max[0], max[1], max[2]])
+}
+
+#[test]
+fn buried_shell_with_sibling_outside_host_aabb_is_hard_clash_15596() {
+    // Issue #15596 counterexample: host B is [0,4]^3; element A combines
+    // closed cube [1,2]^3 (buried inside B) and [6,7]x[1,2]^2 (outside B).
+    let host_b = box_hxyz(2.0, 2.0, 2.0, 2.0, 2.0, 2.0);
+    let multi_a = merge_parts(&[
+        box_hxyz(1.5, 1.5, 1.5, 0.5, 0.5, 0.5),
+        box_hxyz(6.5, 1.5, 1.5, 0.5, 0.5, 0.5),
+    ]);
+
+    for pair in [&[multi_a.clone(), host_b.clone()], &[host_b, multi_a]] {
+        let result = session_of_parts(pair).run_rule(&[0, 1], None, HARD, 0.001, 0.0, false);
+        assert_eq!(result.records.len(), 1);
+        let rec = &result.records[0];
+        assert_eq!(rec.status, ClashStatus::Hard);
+        assert_eq!(rec.distance_kind, DistanceKind::Estimate);
+        assert!((rec.distance + 1.0).abs() < 1e-6, "distance={}", rec.distance);
+        assert_eq!(rec.point, [1.5, 1.5, 1.5]);
+        assert_eq!(rec.bounds, [1.0, 1.0, 1.0, 2.0, 2.0, 2.0]);
+    }
+}
+
+#[test]
+fn unshared_flat_shaded_buried_shell_with_outside_sibling_is_hard_clash_15596() {
+    let host_b = box_hxyz(2.0, 2.0, 2.0, 2.0, 2.0, 2.0);
+    let multi = merge_parts(&[
+        box_hxyz(1.5, 1.5, 1.5, 0.5, 0.5, 0.5),
+        box_hxyz(6.5, 1.5, 1.5, 0.5, 0.5, 0.5),
+    ]);
+    let mut flat_pos = Vec::with_capacity(multi.1.len() * 3);
+    let mut flat_idx = Vec::with_capacity(multi.1.len());
+    for (k, &vi) in multi.1.iter().enumerate() {
+        let o = (vi as usize) * 3;
+        flat_pos.extend_from_slice(&multi.0[o..o + 3]);
+        flat_idx.push(k as u32);
+    }
+    let flat_a = (flat_pos, flat_idx, multi.2);
+    let result = session_of_parts(&[flat_a, host_b]).run_rule(&[0, 1], None, HARD, 0.001, 0.0, false);
+    assert_eq!(result.records.len(), 1);
+    assert_eq!(result.records[0].status, ClashStatus::Hard);
+    assert_eq!(result.records[0].point, [1.5, 1.5, 1.5]);
+}
+
+#[test]
+fn shell_in_concave_notch_with_outside_sibling_is_not_buried_15596() {
+    let notch_and_far = merge_parts(&[
+        box_hxyz(1.5, 1.5, 0.5, 0.3, 0.3, 0.3),
+        box_hxyz(4.5, 0.5, 0.5, 0.3, 0.3, 0.3),
+    ]);
+    let result = session_of_parts(&[l_part(), notch_and_far]).run_rule(&[0, 1], None, HARD, 0.001, 0.0, false);
+    assert!(result.records.is_empty(), "expected no clash for notch shell");
+}
+
+#[test]
+fn solid_exactly_filling_closed_cavity_is_not_buried_15596() {
+    // Hollow host H = outer [0,10]^3 with inner cavity shell [3,6]^3.
+    // Solid A = [3,6]^3 (and also with an outside sibling [12,13]^3) exactly
+    // fills the cavity without sharing solid volume: must never report Hard
+    // in either element order.
+    let hollow_h = merge_parts(&[
+        box_hxyz(5.0, 5.0, 5.0, 5.0, 5.0, 5.0),
+        box_hxyz(4.5, 4.5, 4.5, 1.5, 1.5, 1.5),
+    ]);
+    let plug_only = box_hxyz(4.5, 4.5, 4.5, 1.5, 1.5, 1.5);
+    let plug_and_far = merge_parts(&[
+        box_hxyz(4.5, 4.5, 4.5, 1.5, 1.5, 1.5),
+        box_hxyz(12.5, 4.5, 4.5, 0.5, 0.5, 0.5),
+    ]);
+
+    for candidate in [plug_only, plug_and_far] {
+        for pair in [&[hollow_h.clone(), candidate.clone()], &[candidate, hollow_h.clone()]] {
+            let result = session_of_parts(pair).run_rule(&[0, 1], None, HARD, 0.001, 0.0, false);
+            assert!(
+                result.records.is_empty(),
+                "cavity plug must not report hard clash: {:?}",
+                result.records.iter().map(|r| (r.status, r.distance)).collect::<Vec<_>>()
+            );
+        }
+    }
+}

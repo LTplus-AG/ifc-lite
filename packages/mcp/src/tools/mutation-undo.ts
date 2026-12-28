@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Revert recorded compound commits and raw mutation operations (#6232 D5). */
-import { PropertyValueType } from '@ifc-lite/data';
+import { largeIntegerDigits, PropertyValueType } from '@ifc-lite/data';
 import { validatePropertyDataType } from '@ifc-lite/export';
 import { replayPropertyMutation, undoRecordedMutationOperations, type MutablePropertyView, type Mutation, type PropertyValue } from '@ifc-lite/mutations';
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
@@ -52,6 +52,8 @@ function rawOldValueFitsType(oldValue: PropertyValue, valueType: PropertyValueTy
     return false;
   }
   if (typeof oldValue === 'string') {
+    // Wide IFC integers travel as their exact digits. Replay the string without rounding it (#14356).
+    if (valueType === PropertyValueType.Integer) return largeIntegerDigits(oldValue) !== null;
     return valueType === PropertyValueType.String
       || valueType === PropertyValueType.Label
       || valueType === PropertyValueType.Identifier
@@ -92,10 +94,17 @@ function revertMutation(view: MutationView, mutation: Mutation): void {
       return;
     case 'UPDATE_ATTRIBUTE':
       if (mutation.attributeName) {
-        if (mutation.oldValue !== undefined && mutation.oldValue !== null) {
-          view.setAttribute(mutation.entityId, mutation.attributeName, String(mutation.oldValue), undefined, true);
-        } else {
+        const displaced = mutation.displacedAttribute;
+        if (displaced && 'index' in displaced) {
+          view.setPositionalAttribute(mutation.entityId, displaced.index, displaced.value, true);
+        } else if (
+          mutation.oldValue === undefined
+          || mutation.oldValue === null
+          || (mutation.oldFromFile && typeof mutation.oldValue === 'string' && mutation.oldValue.trim() === '$')
+        ) {
           view.removeAttributeMutation(mutation.entityId, mutation.attributeName);
+        } else {
+          view.setAttribute(mutation.entityId, mutation.attributeName, String(mutation.oldValue), undefined, true);
         }
       }
       return;

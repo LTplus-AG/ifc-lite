@@ -85,7 +85,7 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
    * Side-channel for the same reason as `mutationBatchTags`: keeps
    * the renderer coupling out of the published Mutation interface.
    */
-  mutationMeshTranslations: Map<string, { globalId: number; rendererDelta: [number, number, number] }>;
+  mutationMeshTranslations: Map<string, { globalId: number; rendererDelta: [number, number, number]; extraGlobalIds?: readonly number[] }>;
   /** Models with unsaved changes */
   dirtyModels: Set<string>;
   /** Version counter to trigger re-renders when mutations change */
@@ -109,6 +109,8 @@ export interface MutationSlice extends CostUndoMethods, MutationGeometryActions 
     fields: Array<{ field: string; value: string | number; oldValue?: string | number; explicit?: boolean }>,
     /** One undo step with other writes made under the same id (the EPSG pick writes the CRS and its conversion). */
     batch?: string,
+    /** A CRS pick converts the offsets and scale. Direct unit edits keep the entered offsets. */
+    options?: { keepPlace?: boolean },
   ) => Refusal | null;
   /** Get merged georef mutations for a model */
   getGeorefMutations: (modelId: string) => GeorefMutationData | undefined;

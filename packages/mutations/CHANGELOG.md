@@ -1,5 +1,49 @@
 # @ifc-lite/mutations
 
+## 6.2.0
+
+### Minor Changes
+
+- [#15502](https://github.com/LTplus-AG/ifc-lite/pull/15502) [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b) Thanks [@louistrue](https://github.com/louistrue)! - The latest named or positional edit of an IFC attribute now wins in shared rooms, in the viewer, and in saved files. Undo restores the previous override in its original form, including an explicit clear ([#15337](https://github.com/LTplus-AG/ifc-lite/issues/15337)).
+  
+  Reverting an older edit in the Changes drawer preserves a newer edit to the same attribute. Properties shows scalar edits to fields that were unset in the file.
+
+- [#15445](https://github.com/LTplus-AG/ifc-lite/pull/15445) [`f2c7bca`](https://github.com/LTplus-AG/ifc-lite/commit/f2c7bca37fdb616b21038160dd0531fa6b5b911e) Thanks [@louistrue](https://github.com/louistrue)! - Large asynchronous IFC exports give the page time to respond while writing records. Use `StepExporter.exportSnapshotAsync` to save the edits present at confirmation, even if editing continues during the upload.
+  
+  Use `MutablePropertyView.onExportSnapshot` to keep reader settings consistent throughout an asynchronous STEP export. The viewer now keeps the same quantity refresh setting for every element in a save.
+
+### Patch Changes
+
+- [#15490](https://github.com/LTplus-AG/ifc-lite/pull/15490) [`3b3372d`](https://github.com/LTplus-AG/ifc-lite/commit/3b3372d43c40c10a1571c87004eaa4bbb2d668c6) Thanks [@louistrue](https://github.com/louistrue)! - Preserve list member boundaries when matching CSV rows to properties. A row keyed by two members no longer edits an object whose single member contains a semicolon.
+
+- [#15502](https://github.com/LTplus-AG/ifc-lite/pull/15502) [`ded5af2`](https://github.com/LTplus-AG/ifc-lite/commit/ded5af2bf2f1c426999f6e1358a9882748823e1b) Thanks [@louistrue](https://github.com/louistrue)! - Shared rooms and STEP export keep the latest writable list or explicit clear through Undo, Redo and snapshot restore. A refused edit reports a warning. Visible-only exports use the same list references as full exports.
+
+- [#15406](https://github.com/LTplus-AG/ifc-lite/pull/15406) [`bf91db1`](https://github.com/LTplus-AG/ifc-lite/commit/bf91db19cf557560160ad882a48e6d87cf3128d3) Thanks [@louistrue](https://github.com/louistrue)! - STEP models opened with on-demand properties now show and export their property sets before the first property edit across the Properties panel (including `IfcSite`/`IfcBuilding` coordinates and metadata), command-palette JSON export, site-context subject/anchor readers, and agent property inspection.
+  
+  The edit view now preserves the individual members of `IfcComplexProperty` and the value types of mixed lists and tables.
+- Updated dependencies [[`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c)]:
+  - @ifc-lite/data@7.5.2
+
+## 6.1.0
+
+### Minor Changes
+
+- [#15448](https://github.com/LTplus-AG/ifc-lite/pull/15448) [`b6d413a`](https://github.com/LTplus-AG/ifc-lite/commit/b6d413ac6a7c4222abfb74ca6b1f5813276a0f39) Thanks [@louistrue](https://github.com/louistrue)! - Copy shared placement records before moving or rotating an element.
+  
+  Real IFC files frequently share a single `(0, 0, 0)` `IfcCartesianPoint`, `IfcDirection`, `IfcAxis2Placement3D`, or `IfcLocalPlacement` across many elements and spatial containers, and duplicating an element also shares `IfcDirection` records between the original and the copy. Moving or rotating one such element previously mutated the shared record in place, silently shifting or turning unrelated elements (and sometimes the site, building, and storeys) in exported IFC files while the live 3D view only moved the selected element.
+  
+  Files exported by earlier versions after moving, repositioning, or rotating elements with shared placement records may contain wrongly moved or turned elements. Comparing exported element placements against the original file (or checking whether `IfcSite`, `IfcBuilding`, or `IfcBuildingStorey` moved from their original coordinates) reveals affected exports.
+  
+  `translateProduct`, `setProductPosition`, `rotateProductYaw`, `resizeRectangleWall`, and the viewer's move, position, rotate, attached-target, and generated-room placement actions now clone any shared `IfcCartesianPoint`, `IfcDirection`, `IfcAxis2Placement3D`, or `IfcLocalPlacement` first in one undoable batch so only the edited element (and its unambiguously owned openings, fillings, and non-spatial parts) moves or rotates.
+
+### Patch Changes
+
+- [#15343](https://github.com/LTplus-AG/ifc-lite/pull/15343) [`a1c70ab`](https://github.com/LTplus-AG/ifc-lite/commit/a1c70ab08e765604feb2a962903ffa844df2897d) Thanks [@louistrue](https://github.com/louistrue)! - STEP export keeps an empty source property or occurrence quantity set when editing a populated namesake. Filling the only source set reuses its identity when ownership permits. A name-wide property-set deletion removes the empty definitions that owner named when the edit was made. The Rust writer also skips undone journal rows. Editing quantities directly owned by a type through Rust is tracked separately in [#15104](https://github.com/LTplus-AG/ifc-lite/issues/15104).
+  
+  Importing a journal after restoring an entity with its original creation token now keeps the creation in journal order. STEP export uses that order when a relationship is created after a property-set deletion.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3)]:
+  - @ifc-lite/data@7.5.1
+
 ## 6.0.0
 
 ### Major Changes

@@ -7,7 +7,7 @@
 //! region and inside the pre-cut host.
 
 use super::cap_cdt::{cap_cdt, cap_cdt_xor, emit_cap};
-use super::extension::point_inside;
+use super::coplanar::CoplanarHost;
 use super::face::Seam;
 use super::frame::{Face, PrismFrame};
 use super::kit::{add, scale, V2, V3};
@@ -52,6 +52,7 @@ pub(super) fn cap_plane_breakpoints(pf: &PrismFrame, j: usize) -> Vec<V2> {
 /// face's exposed region AND inside the (pre-cut) host solid by ray parity.
 /// Emitted oriented for the RESULT (normal pointing INTO the removed void).
 /// Returns false on CDT failure.
+#[cfg(test)]
 pub(super) fn build_face_cap(
     pf: &PrismFrame,
     face: Face,
@@ -59,6 +60,25 @@ pub(super) fn build_face_cap(
     plane_pts: &[Vec<V2>],
     host: &[PTri],
     aabbs: &[(V3, V3)],
+    caps: &mut Vec<PTri>,
+) -> bool {
+    let band = super::coplanar::coplanar_band(pf);
+    build_face_cap_mode(pf, 0, face, seams, plane_pts, host, aabbs, &[], band, &mut false, caps)
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_face_cap_mode(
+    pf: &PrismFrame,
+    fi: usize,
+    face: Face,
+    seams: &[Seam],
+    plane_pts: &[Vec<V2>],
+    host: &[PTri],
+    aabbs: &[(V3, V3)],
+    coplanar_hits: &[(usize, usize)],
+    band: f64,
+    used_ext: &mut bool,
     caps: &mut Vec<PTri>,
 ) -> bool {
     match face {
@@ -89,6 +109,7 @@ pub(super) fn build_face_cap(
             let n2 = [e2[1] / len, -e2[0] / len];
             let outward = add(scale(pf.u, n2[0]), scale(pf.v, n2[1]));
             let desired = scale(outward, -1.0);
+            let coplanar = CoplanarHost::new(fi, coplanar_hits, band);
             // Inject the canonical breakpoints of BOTH bounding cap planes
             // that lie on this strip's edge line, so the strip subdivides its
             // shared boundary exactly like the neighbouring caps do.
@@ -111,16 +132,18 @@ pub(super) fn build_face_cap(
                 // Parity is constant across an uncut strip. With injected
                 // points the CDT still has to match the adjacent caps.
                 let mid = |kk: usize| (ring3[0][kk] + ring3[2][kk]) * 0.5;
-                if !point_inside(host, aabbs, [mid(0), mid(1), mid(2)]) {
+                if !coplanar.cap_point_inside([mid(0), mid(1), mid(2)], desired, host, aabbs) {
+                    *used_ext |= coplanar.changed_decision();
                     return true;
                 }
+                *used_ext |= coplanar.changed_decision();
                 if inject.is_empty() {
                     emit_cap(caps, ring3[0], ring3[1], ring3[2], desired, true);
                     emit_cap(caps, ring3[0], ring3[2], ring3[3], desired, true);
                     return true;
                 }
             }
-            cap_cdt(
+            let ok = cap_cdt(
                 pf,
                 &ring2,
                 &ring3,
@@ -131,24 +154,35 @@ pub(super) fn build_face_cap(
                 desired,
                 true,
                 |q| pip(q, &ring2),
+                &coplanar,
                 host,
                 aabbs,
                 caps,
-            )
+            );
+            *used_ext |= coplanar.changed_decision();
+            ok
         }
-        Face::Cap { j } => build_plane_cap(pf, j, seams, plane_pts, host, aabbs, caps),
+        Face::Cap { j } => build_plane_cap(
+            pf, fi, j, seams, plane_pts, host, aabbs, coplanar_hits, band, used_ext, caps,
+        ),
     }
 }
 
 /// The exposed region on a depth plane is the symmetric difference of
 /// the two adjacent slab profiles. An outer plane has only one neighbour.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn build_plane_cap(
     pf: &PrismFrame,
+    fi: usize,
     j: usize,
     seams: &[Seam],
     plane_pts: &[Vec<V2>],
     host: &[PTri],
     aabbs: &[(V3, V3)],
+    coplanar_hits: &[(usize, usize)],
+    band: f64,
+    used_ext: &mut bool,
     caps: &mut Vec<PTri>,
 ) -> bool {
     let wdepth = pf.planes[j];
@@ -190,21 +224,25 @@ fn build_plane_cap(
     // "+d" branch and the emitter flips for the −d case.
     let in_lower = |q: V2| j > 0 && pip(q, &pf.profiles[j - 1]);
     let in_upper = |q: V2| j < pf.profiles.len() && pip(q, &pf.profiles[j]);
+    let coplanar = CoplanarHost::new(fi, coplanar_hits, band);
     // Fast skip for the OUTERMOST caps with no seams (the common
     // extended-cap case): probe the adjacent slab interior.
     if seams.is_empty() && (j == 0 || j == pf.profiles.len()) {
         let k = if j == 0 { 0 } else { pf.profiles.len() - 1 };
         let interior = pf.slab_interior[k];
         let probe = pf.lift(interior[0], interior[1], wdepth);
-        if !point_inside(host, aabbs, probe) {
+        let desired = if j == 0 { pf.d } else { scale(pf.d, -1.0) };
+        if !coplanar.cap_point_inside(probe, desired, host, aabbs) {
+            *used_ext |= coplanar.changed_decision();
             return true;
         }
+        *used_ext |= coplanar.changed_decision();
     }
     let inject: Vec<(V2, V3)> = plane_pts[j]
         .iter()
         .map(|&q| (q, pf.lift(q[0], q[1], wdepth)))
         .collect();
-    cap_cdt_xor(
+    let ok = cap_cdt_xor(
         pf,
         &ring2,
         &ring3,
@@ -213,8 +251,11 @@ fn build_plane_cap(
         &inject,
         in_lower,
         in_upper,
+        &coplanar,
         host,
         aabbs,
         caps,
-    )
+    );
+    *used_ext |= coplanar.changed_decision();
+    ok
 }

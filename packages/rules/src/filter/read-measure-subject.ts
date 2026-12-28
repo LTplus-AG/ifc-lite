@@ -42,7 +42,7 @@ import { QuantityType, RelationshipType } from '@ifc-lite/data';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertyRule, QuantityRule } from './filter-rules.js';
 import { nameMatches, propertyCandidates, stringifyValue } from './filter-match.js';
-import { ownUnitSiScale, projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
+import { measureDimension, ownUnitSiScale, projectSiScale, projectUnitSymbol, quantityValueSiScale, QUANTITY_MEASURE_TYPE } from './measure-units.js';
 import { isTypeObjectClass, ownPropertySetsFor, ownTypeObjectPropertySetsFor, ownTypeObjectQuantitySetsFor, quantitySetsFor, typePropertySetsFor } from './filter-evaluate-mutations.js';
 import { cachedGet, cachedPsets, storeCacheOf, type RunCache } from '../engine/run-cache.js';
 
@@ -55,8 +55,16 @@ export interface MeasureValue {
   valueUnits: ReadonlyArray<string | undefined>;
   /** `NaN` for a value whose unit cannot be read. */
   valueSiScales: ReadonlyArray<number | undefined>;
+  /** Physical dimension token aligned with `values`, when known. */
+  valueDimensions?: ReadonlyArray<string | undefined>;
   /** Properties only: one display value per matched property, a list or table as its joined text. */
   displayValues?: ReadonlyArray<string>;
+  /** Properties only: unit aligned with `displayValues`. */
+  displayValueUnits?: ReadonlyArray<string | undefined>;
+  /** Properties only: SI factor aligned with `displayValues` (`NaN` when unreadable). */
+  displayValueSiScales?: ReadonlyArray<number | undefined>;
+  /** Properties only: physical dimension token aligned with `displayValues`. */
+  displayValueDimensions?: ReadonlyArray<string | undefined>;
 }
 
 /** `expressId`'s type-level property sets via `IfcRelDefinesByType`, the type's edits on top when `mutationView` has any. */
@@ -140,25 +148,44 @@ function readProperty(
   const values: string[] = [];
   const valueUnits: Array<string | undefined> = [];
   const valueSiScales: Array<number | undefined> = [];
+  const valueDimensions: Array<string | undefined> = [];
   const displayValues: string[] = [];
+  const displayValueUnits: Array<string | undefined> = [];
+  const displayValueSiScales: Array<number | undefined> = [];
+  const displayValueDimensions: Array<string | undefined> = [];
   for (const set of merged) {
     if (!nameMatches(subject.setName, set.name, subject.setNameKind)) continue;
     const named = set.properties.filter((p) => nameMatches(subject.propertyName, p.name, subject.propertyNameKind));
     for (const p of named.flatMap((property) => complexMembers(property, subject.memberPath))) {
       // Every candidate of a list, enumerated or table value (#5475); they
       // share the property's unit.
-      const unit = p.unit ?? projectUnitSymbol(store, p.dataType);
+      const unit = p.unit ?? projectUnitSymbol(store, p.dataType, expressId);
       // A unit with an offset (°F) has no SI factor alone: the value stays as written.
-      const siScale = p.unit !== undefined ? ownUnitSiScale(store, { ...p, unit: p.unit }) : projectSiScale(store, p.dataType);
+      const siScale = p.unit !== undefined ? ownUnitSiScale(store, { ...p, unit: p.unit }) : projectSiScale(store, p.dataType, expressId);
+      const dim = measureDimension(p.dataType);
       displayValues.push(stringifyValue(p.value));
+      displayValueUnits.push(unit);
+      displayValueSiScales.push(siScale);
+      displayValueDimensions.push(dim);
       for (const value of propertyCandidates(p)) {
         values.push(value);
         valueUnits.push(unit);
         valueSiScales.push(siScale);
+        valueDimensions.push(dim);
       }
     }
   }
-  return { present: values.some((v) => v.trim().length > 0), values, valueUnits, valueSiScales, displayValues };
+  return {
+    present: values.some((v) => v.trim().length > 0),
+    values,
+    valueUnits,
+    valueSiScales,
+    valueDimensions,
+    displayValues,
+    displayValueUnits,
+    displayValueSiScales,
+    displayValueDimensions,
+  };
 }
 
 /**
@@ -197,18 +224,21 @@ function readQuantity(
   const values: number[] = [];
   const valueUnits: Array<string | undefined> = [];
   const valueSiScales: Array<number | undefined> = [];
+  const valueDimensions: Array<string | undefined> = [];
   for (const qset of sets) {
     if (!nameMatches(subject.setName, qset.name, subject.setNameKind)) continue;
     for (const q of qset.quantities) {
       if (!nameMatches(subject.quantityName, q.name, subject.quantityNameKind)) continue;
+      const measureType = QUANTITY_MEASURE_TYPE[q.type as QuantityType];
       values.push(q.value);
       // An explicit `IfcPhysicalSimpleQuantity.Unit` overrides the project
       // assignment, for display as much as for the check.
-      valueUnits.push(q.explicitUnit ?? projectUnitSymbol(store, QUANTITY_MEASURE_TYPE[q.type as QuantityType]));
-      valueSiScales.push(quantityValueSiScale(store, q));
+      valueUnits.push(q.explicitUnit ?? projectUnitSymbol(store, measureType, expressId));
+      valueSiScales.push(quantityValueSiScale(store, q, expressId));
+      valueDimensions.push(measureDimension(measureType));
     }
   }
-  return { present: values.length > 0, values, unit: valueUnits.find((u) => u !== undefined), valueUnits, valueSiScales };
+  return { present: values.length > 0, values, unit: valueUnits.find((u) => u !== undefined), valueUnits, valueSiScales, valueDimensions };
 }
 
 function readOwn(

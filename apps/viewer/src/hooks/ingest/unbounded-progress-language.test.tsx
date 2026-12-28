@@ -51,6 +51,37 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'Worker');
 });
 
+it('#14726 the status bar follows the streamed index after the preview releases the loading UI', async () => {
+  const root = render(<StatusBar />);
+  const status = () => root.querySelector('footer > div > span')?.textContent;
+  act(() => {
+    state().setLoading(false);
+    state().upsertModel({
+      id: 'large', name: 'large.ifc', ifcDataStore: null, geometryResult: null,
+      visible: true, collapsed: false, schemaVersion: 'IFC4', loadedAt: 0, fileSize: 13,
+      idOffset: 0, maxExpressId: 0xffffffff, loadState: 'complete', isUnboundedStreaming: true,
+      metadataLoadState: 'bootstrapping', geometryLoadState: 'streaming', interactiveReady: false,
+    });
+  });
+  await settle();
+  assert.equal(status(), 'Indexing IFC file…');
+  act(() => { setLocale('de'); });
+  await settle();
+  assert.equal(status(), 'IFC-Datei wird indiziert…');
+  act(() => {
+    setLocale('en');
+    state().updateModel('large', { metadataLoadState: 'lazy', interactiveReady: true });
+  });
+  await settle();
+  assert.equal(status(), 'Ready');
+  act(() => { state().updateModel('large', { loadState: 'error', metadataLoadState: 'error' }); });
+  await settle();
+  assert.equal(status(), 'Failed');
+  act(() => { state().clearAllModels(); });
+  await settle();
+  assert.equal(status(), 'Ready');
+});
+
 it('#14777 loadUnboundedIfc cold-start header progress translates live and keeps English phase', async () => {
   const opfs = new MemoryOpfs();
   Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
@@ -158,7 +189,7 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
   };
   const opfs: Options['opfs'] = {
     deferAbortForRollback() { return undefined; },
-    async beginCold() {},
+    async beginCold() { return { folder: 'm_i18n-test' }; },
     appendScan() {
       return new Promise<void>((ack) => { acks.push(ack); });
     },
@@ -260,6 +291,29 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
   }
   assert.equal(state().progress?.phase, grouped.en);
 
+  // Duplicate-record replay pass: translates across all five locales while keeping English `phase`
+  for (const ack of acks) ack();
+  acks.length = 0;
+  send({ kind: 'scanReplay' });
+  await waitFor(() => acks.length > 0, 'replay reset ack queued');
+  acks.shift()?.();
+  await settle();
+  send({ kind: 'scanBatch', batch: { propKeys: Uint32Array.of(9), propVals: Uint32Array.of(10) }, bytesScanned: 10, totalEntities: 1_234_567 });
+  acks.shift()?.();
+  const replaying = {
+    en: 'Rebuilding the IFC index with the final record definitions…',
+    de: 'IFC-Index wird mit den endgültigen Datensatzdefinitionen neu aufgebaut …',
+    fr: 'Reconstruction de l’index IFC avec les définitions finales des enregistrements…',
+    it: 'Ricostruzione dell’indice IFC con le definizioni finali dei record…',
+    ru: 'Перестроение индекса IFC по последним определениям записей…',
+  };
+  for (const [tag, text] of Object.entries(replaying)) {
+    act(() => setLocale(tag));
+    await settle();
+    assert.ok(root.textContent?.includes(text), `replay ${tag}: ${root.textContent}`);
+  }
+  assert.equal(state().progress?.phase, replaying.en);
+
   // Merge OPFS indices phase
   for (const ack of acks) ack();
   send({
@@ -269,6 +323,7 @@ it('#14777 background scan indexing and OPFS merge phases translate across local
       stripeHashes: ['0000000000000000'], knownRepMapIds: empty,
       blocks, tiles: [], boundsMinYup: [0, 0, 0], boundsMaxYup: [0, 0, 0],
       spatialTree: { nodes: [], truncated: false },
+      shadowedRecords: new File([new Uint8Array(1)], 'shadowed.bin'),
     },
   });
   await scanPromise;

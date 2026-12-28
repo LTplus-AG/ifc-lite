@@ -11,7 +11,9 @@ import type { WebGPUDevice } from './device.js';
 import type { Mesh, PickResult, PickClipState } from './types.js';
 import { resolvePickSample, resolvePickedExpressId } from './pick-resolve.js';
 import type { InstancedTemplateGPU } from './scene.js';
-import { decodePickSample, type PointPickNode } from './point-picker.js';
+import type { PointPickNode } from './point-picker.js';
+import { decodePickSample, decodeWidePickSample, isWidePickSample } from './pick-sample.js';
+import { PickVisibilityTable, type PickVisibility } from './pick-visibility.js';
 import type { RelativeToEyeSnapshot } from './relative-to-eye.js';
 import { isReadbackAbort, PickerReadbackOwner } from './picker-readbacks.js';
 import { PickDepthSample } from './picker-depth-sample.js';
@@ -19,7 +21,7 @@ import { restoreRtePickWorld, unprojectPickSample } from './pick-world-position.
 import type { GpuInstancePool } from './gpu-instance-pool.js';
 import { LanePickPass, type LanePickInput } from './lane-pick-pass.js';
 import { mergePickRectSamples, type ExternalPickRectPrePass } from './external-tile-layer.js';
-import { PickerPass, type PointPickSizing } from './picker-pass.js';
+import { PickerPass, type PickPassInput, type PointPickSizing } from './picker-pass.js';
 
 export type { PointPickSizing } from './picker-pass.js';
 
@@ -28,6 +30,7 @@ export class Picker {
   private readonly pass: PickerPass;
   private readonly readbacks: PickerReadbackOwner;
   private readonly depthSample: PickDepthSample;
+  private readonly visibility: PickVisibilityTable;
   /** GPU-driven instancing: the scene's pool, when that path is on. */
   private instancePoolProvider: (() => GpuInstancePool | null) | null = null;
   /** Set by `destroy()`; makes it idempotent and turns `pick`/`pickRect` into no-ops. */
@@ -40,6 +43,7 @@ export class Picker {
     this.device = device.getDevice();
     this.readbacks = new PickerReadbackOwner(this.device);
     this.depthSample = new PickDepthSample(this.device);
+    this.visibility = new PickVisibilityTable(this.device, () => !this.destroyed && !this.readbacks.deviceLost);
     sectionExclusions(this.device).retain();
     this.pass = new PickerPass(device);
     // Also an add-on: without it, models over the pick-mesh budget keep the CPU raycast.
@@ -52,19 +56,38 @@ export class Picker {
   }
 
   /**
-   * Wait for a pending growth of the shared visibility table, which a
-   * batch pick's image may need: an unconfirmed table is never bound, and a
-   * pick must not fail only because its allocation is still settling. False
-   * once the picker can no longer pick. A rejected growth still makes
-   * `PickerPass.encode` throw, as an over-limit image does.
+   * The whole ids behind the wide samples of `input.readRegion`: the same pass
+   * once more, writing only those (`pick-sample.ts`). Rows are padded as in the
+   * first readback. Null when the picker or device went away. The external
+   * prepass is left out: it can only cover texels that did not read wide.
    */
-  private async settleLaneVisibility(lanes: LanePickInput | undefined): Promise<boolean> {
-    while (!this.destroyed && !this.readbacks.deviceLost) {
-      if (!lanes || !this.lanePass || this.lanePass.writeVisibility(lanes)) return true;
-      const pending = sectionExclusions(this.device).visibilityPending;
-      if (!pending || !(await pending)) break;
+  private async readWholeIds(input: PickPassInput, region: NonNullable<PickPassInput['readRegion']>, filter: PickVisibility | undefined): Promise<Uint32Array | null> {
+    // Another pick may have written its own filter while the first readback mapped.
+    if (!(await this.visibility.settle(filter)) || this.destroyed || this.readbacks.deviceLost) return null;
+    this.visibility.prepare(filter);
+    const { encoder, targets } = this.pass.encode({ ...input, externalPrePass: undefined, wholeIds: true });
+    const bytesPerRow = Math.ceil((region.width * 4) / 256) * 256;
+    const buffer = this.device.createBuffer({
+      size: bytesPerRow * region.height,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    this.readbacks.track(buffer);
+    try {
+      encoder.copyTextureToBuffer(
+        { texture: targets.color, origin: { x: region.x, y: region.y, z: 0 } },
+        { buffer, bytesPerRow, rowsPerImage: region.height },
+        { width: region.width, height: region.height },
+      );
+      this.device.queue.submit([encoder.finish()]);
+      await buffer.mapAsync(GPUMapMode.READ);
+      if (this.destroyed || this.readbacks.deviceLost) return null;
+      return new Uint32Array(buffer.getMappedRange()).slice();
+    } catch (err) {
+      if (!this.readbacks.deviceLost && !isReadbackAbort(err)) throw err;
+      return null;
+    } finally {
+      this.readbacks.release(buffer);
     }
-    return !this.destroyed && !this.readbacks.deviceLost;
   }
 
   /** Let instanced picks draw from the scene's GPU-driven pool when it exists. */
@@ -93,8 +116,10 @@ export class Picker {
    *
    * When `pointNodes` is non-empty the picker draws point splats into
    * the same r32uint target as the meshes (sharing the depth buffer so
-   * occlusion is correct). Point hits set bit 31 of the readback value;
-   * the decoder distinguishes mesh vs point from that flag.
+   * occlusion is correct); `pick-sample.ts` says how a texel names its hit.
+   *
+   * `filter` hides instanced occurrences for this pick only; without it (and
+   * without `lanes`, which carries its own) every occurrence is pickable.
    *
    * Returns `PickResult` with `{expressId, modelIndex}` for both kinds.
    * For point hits, expressId is the federated globalId of the asset
@@ -116,12 +141,15 @@ export class Picker {
     clip?: PickClipState | null,
     pointRteSnapshot?: RelativeToEyeSnapshot,
     lanes?: LanePickInput,
+    filter?: PickVisibility,
   ): Promise<PickResult | null> {
-    if (!(await this.settleLaneVisibility(lanes)) || this.destroyed || this.readbacks.deviceLost) return null;
+    const visibility = lanes ?? (instancedTemplates?.length ? filter ?? {} : undefined);
+    if (!(await this.visibility.settle(visibility)) || this.destroyed || this.readbacks.deviceLost) return null;
     // Border clicks and pointer-captured drags use the same clamped ID/depth texel.
     const sampleX = Math.max(0, Math.min(width - 1, Math.floor(x)));
     const sampleY = Math.max(0, Math.min(height - 1, Math.floor(y)));
-    const { encoder, targets } = this.pass.encode({
+    const readRegion = { x: sampleX, y: sampleY, width: 1, height: 1 };
+    const input: PickPassInput = {
       width,
       height,
       meshes,
@@ -134,8 +162,10 @@ export class Picker {
       lanes,
       lanePass: this.lanePass,
       instancePoolProvider: this.instancePoolProvider,
-      readRegion: { x: sampleX, y: sampleY, width: 1, height: 1 },
-    });
+      readRegion,
+    };
+    this.visibility.prepare(visibility);
+    const { encoder, targets } = this.pass.encode(input);
 
     // Read pixel at click position. WebGPU requires bytesPerRow to be a
     // multiple of 256 for copyTextureToBuffer, even for a 1×1 read.
@@ -177,7 +207,8 @@ export class Picker {
       this.readbacks.release(readBuffer, ...depthResources);
     }
 
-    const decoded = decodePickSample(sample);
+    const wholeIds = isWidePickSample(sample) ? await this.readWholeIds(input, readRegion, visibility) : null;
+    const decoded = wholeIds ? decodeWidePickSample(sample, wholeIds[0]!) : decodePickSample(sample);
     if (decoded.kind === 'none') return null;
 
     // Decode reverse-Z depth with the immutable RTE projection used to rasterise.
@@ -234,8 +265,10 @@ export class Picker {
     pointRteSnapshot?: RelativeToEyeSnapshot,
     lanes?: LanePickInput,
     externalPrePass?: ExternalPickRectPrePass,
+    filter?: PickVisibility,
   ): Promise<Set<number>> {
-    if (!(await this.settleLaneVisibility(lanes)) || this.destroyed || this.readbacks.deviceLost) return new Set();
+    const visibility = lanes ?? (instancedTemplates?.length ? filter ?? {} : undefined);
+    if (!(await this.visibility.settle(visibility)) || this.destroyed || this.readbacks.deviceLost) return new Set();
     // Normalise + clip rect to texture bounds.
     const lx = Math.max(0, Math.floor(Math.min(x0, x1)));
     const ly = Math.max(0, Math.floor(Math.min(y0, y1)));
@@ -245,7 +278,8 @@ export class Picker {
     const rectH = hy - ly + 1;
     if (rectW <= 0 || rectH <= 0) return new Set();
 
-    const { encoder, targets, extReadback } = this.pass.encode({
+    const readRegion = { x: lx, y: ly, width: rectW, height: rectH };
+    const input: PickPassInput = {
       width,
       height,
       meshes,
@@ -258,9 +292,11 @@ export class Picker {
       lanes,
       lanePass: this.lanePass,
       instancePoolProvider: this.instancePoolProvider,
-      readRegion: { x: lx, y: ly, width: rectW, height: rectH },
+      readRegion,
       externalPrePass,
-    });
+    };
+    this.visibility.prepare(visibility);
+    const { encoder, targets, extReadback } = this.pass.encode(input);
 
     // copyTextureToBuffer requires bytesPerRow to be a multiple of 256 (r32uint = 4 B/texel).
     const rowStride = Math.ceil((rectW * 4) / 256) * 256;
@@ -269,6 +305,8 @@ export class Picker {
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
     this.readbacks.track(readBuffer);
+    let hits: Set<number>;
+    let samples: Uint32Array | null = null;
     try {
       encoder.copyTextureToBuffer(
         { texture: targets.color, origin: { x: lx, y: ly, z: 0 } },
@@ -282,10 +320,15 @@ export class Picker {
       ]);
       if (this.destroyed || this.readbacks.deviceLost || (extReadback && !extView)) return new Set();
       const view = new Uint32Array(readBuffer.getMappedRange());
-      return mergePickRectSamples(
+      let anyWide = false;
+      hits = mergePickRectSamples(
         view, rowStride / 4, extView, extReadback ? extReadback.rowStride / 4 : 0, rectW, rectH,
-        (sample) => resolvePickedExpressId(decodePickSample(sample), meshes),
+        (sample) => {
+          if (isWidePickSample(sample)) anyWide = true;
+          return resolvePickedExpressId(decodePickSample(sample), meshes);
+        },
       );
+      if (anyWide) samples = view.slice(); // the mapped range is gone once the buffer is released
     } catch (err) {
       if (!this.readbacks.deviceLost && !isReadbackAbort(err)) throw err;
       return new Set();
@@ -293,6 +336,15 @@ export class Picker {
       this.readbacks.release(readBuffer);
       extReadback?.cleanup();
     }
+    if (!samples) return hits;
+    const wholeIds = await this.readWholeIds(input, readRegion, visibility);
+    if (!wholeIds) return new Set();
+    for (let i = 0; i < samples.length; i++) {
+      if (!isWidePickSample(samples[i]!)) continue;
+      const id = resolvePickedExpressId(decodeWidePickSample(samples[i]!, wholeIds[i]!), meshes);
+      if (id !== null) hits.add(id);
+    }
+    return hits;
   }
 
   /** The id/depth targets while allocated, for render-target telemetry. */

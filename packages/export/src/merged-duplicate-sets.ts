@@ -24,6 +24,7 @@ import { isPropertySetDefinition } from './merged-content-key.js';
 import { withoutComments } from './step-comment-skip.js';
 import { stepRecordFrame, frameArgs } from './step-record-frame.js';
 import { refsOutsideStrings } from './step-subset-relations.js';
+import { codedLine, type ExportWarningDetail } from './export-warning-details.js';
 
 /** How many elements or GlobalIds each warning names. */
 const NAMED_ELEMENTS = 3;
@@ -60,6 +61,7 @@ export function keptApartWarnings(
   retyped: readonly (readonly [number, number, number])[],
   modelOffsets: ReadonlyMap<string, number>,
   guidOf: (line: string) => string | null,
+  details: ExportWarningDetail[] = [],
 ): string[] {
   if (keptApartById.size === 0) return [];
   const names = new Map<number, string>(), setsOf = new Map<number, number[]>(), lineOf = new Map<number, string>();
@@ -95,7 +97,7 @@ export function keptApartWarnings(
   }
   if (keptApart.size === 0) return [];
   const namedGuids = [...keptGuids].sort().slice(0, NAMED_ELEMENTS).join(', ');
-  const headline = `${keptApart.size} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${namedGuids}`;
+  const headline = codedLine(details, 'mergeKeptApart', { count: keptApart.size, guids: namedGuids });
   const label = modelLabel(modelOffsets);
   const guid = (id: number) => guidOf(lineOf.get(id) ?? '') ?? `#${id}`;
   const entries = new Set<string>(), elements = new Set<number>();

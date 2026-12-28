@@ -119,6 +119,8 @@ const bos = await exporter.exportBOS();
 //   tableName ∈ entities|properties|quantities|relationships|strings|vertices|indices|meshes
 const entities = await exporter.exportTable('entities');
 
+// In the quantities table, Value * UnitSiScale is the size in SI units
+
 // Parquet is columnar and compressed, so tables are much smaller than JSON
 // Loadable directly from DuckDB, Polars, pandas, BigQuery, …
 ```

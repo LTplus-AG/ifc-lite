@@ -117,6 +117,18 @@ buffers can be transferred to the host with `postMessage`. Other outcomes are
 `load-error`, `evaluation-error` and `pending`, with a diagnostic message and
 the upstream error code and field path when available.
 
+To evaluate the parametric occurrences of a file, create one
+`IfcxParamFile(documents, meshes)` with the strings of its `ifcxparam::definition`
+and `ifcxparam::mesh` attributes, and call
+`evaluate(definitionDigest, path, nodesJson, profile)` for each occurrence, in the
+order of their paths. `nodesJson` holds the occurrence and every node it inherits
+from, by path, each with its own `attributes` and `inherits`. ifcx-param resolves
+the values itself, so it also checks their kinds, the row of a type node and the
+packages it pins. An error of a node has the registry code of ifcx-param and
+names the node and the key in its message. Loaded documents and the per-file
+limits last until `free()`. An evaluation that needs more than about 1 GiB, or a
+file past its limits, gives `pending`.
+
 ## IfcAPI Class
 
 Main entry point for WASM functionality.

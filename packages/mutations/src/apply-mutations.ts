@@ -8,14 +8,18 @@
  * is a large dispatcher. Narrow callbacks handle private overlay state.
  */
 
+import { detachSet, type DetachContext } from './detached-sets.js';
+import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import type { QuantityType } from '@ifc-lite/data';
 import { formatRenameMutationPath, replayOrder, SkippedRenames } from './rename-replay.js';
+import { replayedPropertyUnit, shouldReplayRenamedOverlay, validatePropertyUnitMarks } from './property-replay.js';
 import { replayQuantityMutation } from './quantity-replay.js';
 import { recordsInEffect } from './settled-journal.js';
+import { recordRestoredCreation } from './retained-journal-rows.js';
 import { recordedSetOverlay, replaySetOverlay, type SetReplayTarget } from './set-overlay-replay.js';
-import { propertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
+import { lastPropertyRows, quantityRows, type PropertyRow, type QuantityRow } from './set-history-rows.js';
 import type { QuantitySet, PropertyValueType } from '@ifc-lite/data';
-import { quantityKey, type IfcAttributeValue, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
+import { quantityKey, type IfcAttributeValue, type PropertyMutation, type PropertyValue, type PropertyPath, type Mutation } from './types.js';
 
 /**
  * The subset of `MutablePropertyView`'s public API `applyMutationsBatch`
@@ -34,6 +38,8 @@ export interface MutationApplyTarget extends SetReplayTarget {
     dataType?: string,
   ): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string): unknown;
+  getPropertyMutation?(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined;
+  replayFileUnitProperty?(mutation: Mutation, skipHistory?: boolean): boolean;
   deletePropertySet(entityId: number, psetName: string, options?: { besidePredefined: true }): unknown;
   deleteQuantitySet(entityId: number, qsetName: string): unknown;
   deleteQuantity(entityId: number, qsetName: string, quantName: string): unknown;
@@ -92,11 +98,14 @@ export function applyMutationsBatch(
     retainHistory: boolean,
   ) => void,
   detach?: (id: number, kind: 'property' | 'quantity', name: string, guid: string, record?: number) => void,
+  recordCreation?: (mutation: Mutation) => boolean,
+  markPropertyDeleted?: (mutation: Mutation) => void,
 ): void {
   mutations = recordsInEffect(mutations); // getMutations() also lists undone ones, an exported journal none (#14640).
   // A legacy two-argument delete method silently ignores extra arguments.
   // Validate the whole batch before dispatching any destructive operations.
   for (const row of mutations) {
+    validatePropertyUnitMarks(row);
     if (row.type === 'DETACH_PROPERTY_SET' || row.type === 'DETACH_QUANTITY_SET') {
       if (row.setExpressId !== undefined && (!Number.isSafeInteger(row.setExpressId) || row.setExpressId <= 0)) {
         throw new TypeError('Invalid detached set EXPRESS ID.');
@@ -106,33 +115,17 @@ export function applyMutationsBatch(
       }
     } else if (row.setGlobalId !== undefined || row.setExpressId !== undefined) throw new Error('Unexpected GlobalId on a non-detach mutation.');
   }
-  // CREATE_ENTITY records are skipped (callers must restore the
-  // payload via restoreNewEntity). Track the ids we've skipped so a
-  // matching DELETE_ENTITY in the same batch doesn't tombstone an
-  // entity that never made it into this view — that stale tombstone
-  // would later suppress a freshly-allocated overlay entity reusing
-  // the same expressId.
-  // Pass 1: collect every CREATE_ENTITY id up front, over the whole
-  // array, before applying anything. CREATE_ENTITY is unconditionally
-  // skipped below (every id it's called for lands here) — but a caller
-  // supplying an arbitrary (e.g. imported/merged) Mutation[] may not have
-  // its CREATE_ENTITY appear before the mutations that depend on it. A
-  // single incremental forward pass would only "see" a create once the
-  // loop reaches it, so a dependent mutation earlier in the array would
-  // replay before its own entity's creation was known to be skipped —
-  // reproducing the orphaned-pset bug via ordering instead of via the
-  // original bug shape. Doing the full collection first makes the result
-  // order-independent.
-  const skippedCreateIds = new Set<number>();
+  // Collect creation IDs first: earlier dependent edits must also be skipped
+  // when the importer did not restore the entity payload. A skipped delete
+  // cannot leave a tombstone on an express ID a later creation might reuse.
+  const creationIds = new Set<number>();
   for (const mutation of mutations) {
     if (mutation.type === 'CREATE_ENTITY') {
-      skippedCreateIds.add(mutation.entityId);
+      creationIds.add(mutation.entityId);
     }
   }
 
-  // Dependent edits on a skipped CREATE_ENTITY are skipped unless the caller
-  // restored its payload via restoreNewEntity before replaying the batch.
-  const orphaned = (id: number) => skippedCreateIds.has(id) && !hasNewEntity(id);
+  const orphaned = (id: number) => creationIds.has(id) && !hasNewEntity(id);
 
   if (!target.renameProperty) {
     const renameMutation = mutations.find(
@@ -182,14 +175,19 @@ export function applyMutationsBatch(
       case 'CREATE_PROPERTY':
       case 'UPDATE_PROPERTY':
         if (mutation.psetName && mutation.propName && mutation.newValue !== undefined) {
-          if (mutation.dataType !== undefined || mutation.unit !== undefined || mutation.unitRemoved) {
+          if (shouldReplayRenamedOverlay(target.getPropertyMutation?.(mutation.entityId, mutation.psetName, mutation.propName), mutation)
+            && target.replayFileUnitProperty?.(mutation, false)) {
+            break;
+          }
+          const unit = replayedPropertyUnit(target, mutation);
+          if (mutation.dataType !== undefined || unit !== undefined) {
             target.setProperty(
               mutation.entityId,
               mutation.psetName,
               mutation.propName,
               mutation.newValue,
               mutation.valueType,
-              mutation.unitRemoved ? null : mutation.unit,
+              unit,
               false,
               mutation.dataType,
             );
@@ -207,7 +205,8 @@ export function applyMutationsBatch(
 
       case 'DELETE_PROPERTY':
         if (mutation.psetName && mutation.propName) {
-          target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName);
+          // A target that cannot see the property keeps the deletion for an export, which can (#14977).
+          if (target.deleteProperty(mutation.entityId, mutation.psetName, mutation.propName) === null) markPropertyDeleted?.(mutation);
         }
         break;
 
@@ -337,22 +336,14 @@ export function applyMutationsBatch(
           const { entityId, psetName, newValue } = mutation;
           const recorded = target.restoreSetOverlay ? recordedSetOverlay(mutation, 'property') : null;
           replaySetOverlay(target, mutation, recorded,
-            () => target.createPropertySet(entityId, psetName, propertyRows(newValue, psetName), recorded?.after.created === null));
+            () => target.createPropertySet(entityId, psetName, lastPropertyRows(newValue, psetName), mutation.besidePredefined === true || recorded?.after.created === null));
         }
         break;
 
       case 'CREATE_ENTITY': {
-        // Replay creates rely on the importer providing the entity body
-        // via `restoreNewEntity` separately. The history record alone
-        // doesn't carry the type+attributes payload — applying a bare
-        // CREATE_ENTITY would lose the entity. We log and skip rather
-        // than silently dropping it, so callers see they need to
-        // restore the payload through the dedicated path. Unless the
-        // caller already restored it, every other mutation recorded
-        // against this id in this batch is dropped too (see the guard
-        // above this switch) — otherwise the entity is gone but its edits
-        // survive as an orphan. (skippedCreateIds was already fully
-        // populated in pass 1, above.)
+        if (recordCreation?.(mutation)) break;
+        // A journal row carries no body. Only a separately restored body can
+        // supply a record, and only a matching one supplies its chronology.
         console.warn(
           `applyMutations: CREATE_ENTITY for #${mutation.entityId} requires a NewEntity payload — ` +
             `restore via restoreNewEntity(). Skipping the record; dependent mutations recorded against ` +
@@ -374,4 +365,28 @@ export function applyMutationsBatch(
         break;
     }
   }
+}
+
+/** Replay a journal inside an overlay draft, taking each prior value from that draft. */
+export function replayOverlayMutations(
+  target: MutationApplyTarget,
+  context: () => DetachContext & EntityOverlayStateRefs,
+  mutations: Mutation[],
+  ensureQuantityDeletion: Parameters<typeof applyMutationsBatch>[4],
+  markPropertyDeleted: (mutation: Mutation) => void,
+): void {
+  const revision = context().markOverlayChanged;
+  for (const mutation of mutations) revision(mutation.entityId);
+  applyMutationsBatch(target, mutations,
+    id => context().newEntities.has(id),
+    (id, name) => context().deletedQsets.add(`${id}:${name}`),
+    ensureQuantityDeletion,
+    // A read-only set stays visible whatever a selector names (#14584).
+    (id, kind, name, guid, record) => detachSet({ ...context(), refusePredefinedSet: () => {} }, id, kind, name, guid, record, true),
+    mutation => {
+      const { mutationHistory, modelId, newEntities } = context();
+      return recordRestoredCreation(mutationHistory, mutation, newEntities.peek(mutation.entityId), modelId);
+    },
+    markPropertyDeleted,
+  );
 }

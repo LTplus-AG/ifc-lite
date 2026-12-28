@@ -23,6 +23,7 @@ import {
   matrixSkipAliases,
   missingLanes,
   noVerdictReviews,
+  lanesBehindUnfinishedJobs,
   pollForLanes,
   parseWorkflowJobs,
   rollupSettled,
@@ -32,6 +33,8 @@ import {
   SETTLE_HOLD_SECONDS,
   pullRequestBranchFilterKeys,
   wholesaleSkippedTemplates,
+  upstreamLanes,
+  workflowName,
 } from './pr-review-signal.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -91,7 +94,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
   // so bumping it is a deliberate act: add the new name to the list below as
   // well, or the count alone would pass while asserting nothing about identity.
   const names = expandJobNames(readFileSync(join(REPO_ROOT, '.github/workflows/test.yml'), 'utf8'));
-  for (const observed of [
+  const expected = [
     'Detect changes',
     'Build packages + WASM',
     // The checks that read the build but no test lane needs, beside the lanes.
@@ -113,10 +116,12 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // CI redesign step 5: the feature legs of the Rust lane, off the PR and
     // judged in the merge queue. On a PR its check run is `skipped`.
     'Rust tests (feature builds)',
+    'Rust tests (feature builds (geometry))',
     // CI redesign step 4: provenance's 353 s merge battery in its own job,
     // and the viewer suite at eight shards instead of four.
     'Provenance tests',
     'Rust tests',
+    'Rust tests (integration files)',
     // #7955: the opt-in retained legs, split out so `Rust tests` fits its cap.
     'Rust tests (retained browser)',
     'Rust tests (retained cli)',
@@ -134,6 +139,8 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // The silent-revert guard (#8377): git only, judged by the required aggregate.
     'Silent revert guard',
     'Build + WASM + Rust + Node',
+    'Geometry watertightness census',
+    'Plato clash-math freshness',
     // #3878: each CSG feature combination has its own check.
     'CSG accept gates (manifold)',
     'CSG accept gates (topology)',
@@ -168,10 +175,11 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // Moved in from its own optional workflow (#13305); `skipped` unless the
     // PR touches the canary's package closure.
     'SDK canary bundles',
-  ]) {
+  ];
+  for (const observed of expected) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 77);
+  assert.equal(names.length, new Set(expected).size);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {
@@ -577,13 +585,15 @@ function driver(readsAt, { pollMs = 15_000, startMs = 0 } = {}) {
 /** Lanes that are `in_progress` until `atMs`, complete from then on. */
 const completesAt = (atMs) => (clock) => (clock >= atMs ? POLL_COMPLETE : POLL_MOVING);
 
-function poll(d, { deadline = 900_000, pollSeconds = 15, required, aliases, settleHoldSeconds } = {}) {
+function poll(d, { deadline = 900_000, pollSeconds = 15, required, aliases, upstream, workflow, settleHoldSeconds } = {}) {
   return pollForLanes({
     required: required ?? POLL_REQUIRED,
     // EXPLICIT, because `pollForLanes` refuses a missing map. These fixtures use
     // plain lane names with no matrix job, so an empty map is the true answer
     // here -- not a default standing in for one nobody thought about.
     aliases: aliases ?? new Map(),
+    upstream,
+    workflow,
     initialState: d.state(),
     fetchState: d.state,
     deadline,
@@ -643,6 +653,98 @@ test('THE TIMEOUT PATH: a deadline already in the past times out on the FIRST re
   const r = poll(d, { deadline: -1 });
   assert.equal(r.timedOut, true);
   assert.deepEqual(d.slept, [], 'an expired budget must not buy another poll');
+});
+
+const UPSTREAM = new Map([['Lint', ['Changes', 'Build']], ['Node tests', ['Changes', 'Build']]]);
+/** Check runs of one `Test` run, written `'<job> <state>'`. */
+const testRun = (runId, ...jobs) => jobs.map((job) => {
+  const at = job.lastIndexOf(' ');
+  return { name: job.slice(0, at), state: job.slice(at + 1), workflow: 'Test', runId };
+});
+const pollBehind = (lanes) => {
+  const d = driver(() => lanes);
+  // 120 s covers the settle hold, so a settled absence can be told from a timeout.
+  return { ...poll(d, { upstream: UPSTREAM, workflow: 'Test', deadline: 120_000 }), waited: d.slept.length > 0 };
+};
+
+test('the poll ends at once when every missing lane waits for a queued or running job, and names it', () => {
+  for (const state of ['queued', 'in_progress']) {
+    const r = pollBehind(testRun(7, 'Changes success', 'Typecheck success', `Build ${state}`));
+    assert.equal(r.waited, false);
+    assert.equal(r.timedOut, true, 'unknown, never "all lanes appeared"');
+    assert.deepEqual([...r.behind], [['Lint', 'Build'], ['Node tests', 'Build']]);
+  }
+});
+
+test('a job missing for any other reason is waited for, and red once the run has settled', () => {
+  // Typecheck needs nothing, so nothing explains why it is absent.
+  const moving = pollBehind(testRun(7, 'Changes success', 'Build in_progress'));
+  assert.equal(moving.waited, true);
+  assert.equal(moving.behind, undefined);
+  // Everything finished and Lint never came: an answer, not a timeout.
+  const settled = pollBehind(testRun(7, 'Changes success', 'Build success', 'Typecheck success', 'Node tests success'));
+  assert.equal(settled.waited, true);
+  assert.equal(settled.timedOut, false);
+  assert.equal(settled.behind, undefined);
+});
+
+test('a cancelled or failed run never ends the poll early, and is red once it has settled', () => {
+  for (const state of ['cancelled', 'failure', 'timed_out']) {
+    const stopping = pollBehind(testRun(7, 'Changes success', `Typecheck ${state}`, 'Build in_progress'));
+    assert.equal(stopping.waited, true, state);
+    assert.equal(stopping.behind, undefined, state);
+    const stopped = pollBehind(testRun(7, 'Changes success', 'Typecheck success', `Build ${state}`));
+    assert.equal(stopped.timedOut, false, state);
+    assert.equal(stopped.behind, undefined, state);
+  }
+});
+
+test('only the newest run of the workflow counts, and null workflow disables early exit', () => {
+  const going = ['Changes success', 'Typecheck success', 'Build in_progress'];
+  const cancelled = ['Changes success', 'Typecheck success', 'Build cancelled'];
+  assert.ok(pollBehind([...testRun(7, ...cancelled), ...testRun(8, ...going)]).behind);
+  assert.equal(pollBehind([...testRun(7, ...going), ...testRun(8, ...cancelled)]).behind, undefined);
+  // The same job name in another workflow, or without a run, explains nothing.
+  const done = testRun(7, 'Changes success', 'Typecheck success', 'Build success');
+  for (const other of [{ workflow: 'Release', runId: 9 }, { workflow: 'Test', runId: NaN }, {}]) {
+    assert.equal(pollBehind([...done, { name: 'Build', state: 'in_progress', ...other }]).behind, undefined);
+  }
+  // `workflow: null` must disable condition 3 even if a lane carries `workflow: null`.
+  assert.equal(
+    lanesBehindUnfinishedJobs(['Lint'], [{ name: 'Build', state: 'in_progress', workflow: null, runId: 7 }], UPSTREAM, null),
+    null,
+  );
+});
+
+test('upstreamLanes follows needs through other jobs, matrices and exclusions, omitting root jobs', () => {
+  const text = [
+    'jobs:', '  changes:', '    name: Changes', '    steps: []',
+    // GitHub Actions workflow fixture uses literal `${{ ... }}` expression syntax.
+    // eslint-disable-next-line no-template-curly-in-string
+    '  shard:', '    name: Shard ${{ matrix.n }}', '    needs: changes', '    strategy:', '      matrix:', '        n: [1, 2]',
+    // GitHub Actions workflow fixture uses literal `${{ ... }}` expression syntax.
+    // eslint-disable-next-line no-template-curly-in-string
+    '  advisory:', '    name: ${{ github.sha }}', '    needs: changes',
+    '  last:', '    name: Last', '    needs: [shard, advisory]', '',
+  ].join('\n');
+  assert.deepEqual([...upstreamLanes(text, { exclude: ['advisory'] })], [
+    ['Last', ['Shard 1', 'Shard 2']],
+  ]);
+});
+
+test('the real workflow: early exit works behind Build packages + WASM, never behind root Detect changes', () => {
+  const text = readFileSync(new URL('../../.github/workflows/test.yml', import.meta.url), 'utf8');
+  const { excludeJobKeys: exclude } = JSON.parse(readFileSync(new URL('../pr-review-signal.config.json', import.meta.url), 'utf8'));
+  const upstream = upstreamLanes(text, { exclude });
+  const behindBuild = [...upstream].filter(([, lanes]) => lanes.includes('Build packages + WASM')).map(([name]) => name);
+  assert.ok(behindBuild.length > 20, `only ${behindBuild.length} lanes wait for the build`);
+  const running = testRun(7, 'Detect changes success', 'Build packages + WASM in_progress');
+  assert.equal(lanesBehindUnfinishedJobs(behindBuild, running, upstream, workflowName(text))?.size, behindBuild.length);
+  // A job that needs nothing (or only root `Detect changes`) is never early-exited behind `Detect changes`.
+  assert.equal(lanesBehindUnfinishedJobs([...behindBuild, 'Detect changes'], running, upstream, workflowName(text)), null);
+  const stillDetecting = testRun(7, 'Detect changes in_progress', 'Queue ref CI off (nothing tested) skipped');
+  assert.equal(lanesBehindUnfinishedJobs(behindBuild, stillDetecting, upstream, workflowName(text)), null);
+  assert.equal(upstream.has('Build packages + WASM'), false, 'direct child of root Detect changes must wait for it');
 });
 
 test('the poll treats an EMPTY rollup as "nothing has appeared yet", never as settled', () => {

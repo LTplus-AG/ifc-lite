@@ -1,5 +1,30 @@
 # @ifc-lite/ids
 
+## 5.1.2
+
+### Patch Changes
+
+- [#15475](https://github.com/LTplus-AG/ifc-lite/pull/15475) [`29d5584`](https://github.com/LTplus-AG/ifc-lite/commit/29d5584ce6b62405bbc460ce84b9a1dcff7e7683) Thanks [@louistrue](https://github.com/louistrue)! - Preserve leading zeros when matching classification codes and system names against IDS simple values and enumerations. A code of `03` no longer satisfies a requirement for `3`.
+
+- [#15332](https://github.com/LTplus-AG/ifc-lite/pull/15332) [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3) Thanks [@louistrue](https://github.com/louistrue)! - The new piece of a split element carries the current name, including one changed in the session, and now also the description, object type and tag (the long name for a space). Previously it got the name from the file and none of the others.
+  
+  Newly created walls, slabs, beams, columns, members, plates, roofs, doors, windows, openings and spaces, split pieces included, now keep a name, description, object type, tag or long name that looks like a STEP reference (number sign and 12), an enumeration (`.A.`), a derived marker (`*`), or null (`$`), including in export warnings and tabular/IFCX exports. Previously such a text was saved as a reference, an enumeration, a derived value or nothing.
+  
+  `@ifc-lite/parser` now exports `SKIP_DISPLAY_ATTRS` so overlay attribute synthesis omits the same non-display slots as loaded entities.
+- Updated dependencies [[`a632a9c`](https://github.com/LTplus-AG/ifc-lite/commit/a632a9c6381f6b17608bdabc8d62097536358d36), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`476f276`](https://github.com/LTplus-AG/ifc-lite/commit/476f2766964c58a1186bcbafac545e74dc7b971e), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`cca758b`](https://github.com/LTplus-AG/ifc-lite/commit/cca758bde94a9b0e8af5ad3c88f78cd57b6096de), [`30a448c`](https://github.com/LTplus-AG/ifc-lite/commit/30a448cde28307b219a36c465cbc6be6efb4ff17), [`013fac8`](https://github.com/LTplus-AG/ifc-lite/commit/013fac89e9c953026ea9232b940d2a65ee1ed4b3), [`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`944f264`](https://github.com/LTplus-AG/ifc-lite/commit/944f2648d8e81004197daebf0c0793d83f420ecc)]:
+  - @ifc-lite/parser@11.9.0
+  - @ifc-lite/data@7.5.2
+  - @ifc-lite/codegen@1.21.7
+  - @ifc-lite/encoding@2.6.1
+
+## 5.1.1
+
+### Patch Changes
+
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120), [`23a5f06`](https://github.com/LTplus-AG/ifc-lite/commit/23a5f06c70bce1ff9f7954b1505cefcd94eec6ff), [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94), [`cd1893e`](https://github.com/LTplus-AG/ifc-lite/commit/cd1893eae732cf2b0304ed94a0eed578348fec94)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/parser@11.8.1
+
 ## 5.1.0
 
 ### Minor Changes

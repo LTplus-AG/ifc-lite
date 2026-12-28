@@ -4,7 +4,7 @@
 
 import { IfcParser } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { ChangedValue } from './changed-integer-values.js';
+import { changedValueDetails, type ChangedValue } from './changed-integer-values.js';
 import type { MergeModelInput } from './merged-exporter.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { hasGeorefEdits, isGeorefRefusal } from './step-coordinate-options.js';
@@ -23,7 +23,12 @@ import { georefRefusal, leftOutDetail, modelWarningDetails, type ExportWarningDe
  */
 function viewHasMutations(view: MutablePropertyView | undefined): boolean {
   if (!view) return false;
-  if (typeof view.hasPendingChanges === 'function') return view.hasPendingChanges();
+  if (typeof view.hasPendingChanges === 'function') {
+    // An active name-wide delete can reach an empty file set absent from the property view.
+    return view.hasPendingChanges() || view.getMutations?.().some(
+      row => !row.undone && row.type === 'DELETE_PROPERTY_SET' && row.setGlobalId === undefined,
+    ) === true;
+  }
   // Legacy fallback (older MutablePropertyView without hasPendingChanges).
   const muts = typeof view.getMutations === 'function' ? view.getMutations() : [];
   if (muts.length > 0) return true;
@@ -35,20 +40,30 @@ const GEOREF_NOT_WRITTEN = 'Georeferencing edits were not written.';
 
 /**
  * The name a merge warning gives `model`, unique among `models` (ids unique) since the warnings reach a
- * de-duplicated list: its name, or `name (id)` when another model has that name or that name is another model's
- * `name (id)` ("Same (a)"). An id holding `(`, `)` or `"` is written as a JSON string, so `name (id)` always
- * reads back to one id and two qualified labels never agree.
+ * de-duplicated list: use its name, id, or input index, in that order. Use `base (id)` when another model has
+ * that base or that base is another model's `base (id)` ("Same (a)"). An id holding `(`, `)` or `"` is written as
+ * a JSON string, so `base (id)` always reads back to one id and two qualified labels never agree.
  */
 export function mergeWarningLabel(model: Pick<MergeModelInput, 'id' | 'name'>, models: readonly Pick<MergeModelInput, 'id' | 'name'>[]): string {
-  const qualified = (entry: Pick<MergeModelInput, 'id' | 'name'>) => `${entry.name} (${/[()"]/.test(entry.id) ? JSON.stringify(entry.id) : entry.id})`;
-  return models.some(other => other.id !== model.id && (other.name === model.name || qualified(other) === model.name))
-    ? qualified(model) : model.name;
+  const base = (entry: Pick<MergeModelInput, 'id' | 'name'>) => {
+    if (entry.name.trim()) return entry.name;
+    if (entry.id.trim()) return entry.id;
+    const index = models.findIndex(other => other.id === entry.id);
+    return index < 0 ? 'Unnamed model' : `Model ${index}`;
+  };
+  const qualified = (entry: Pick<MergeModelInput, 'id' | 'name'>) => `${base(entry)} (${/[()"]/.test(entry.id) ? JSON.stringify(entry.id) : entry.id})`;
+  const label = base(model);
+  return models.some(other => other.id !== model.id && (base(other) === label || qualified(other) === label))
+    ? qualified(model) : label;
 }
 
 /** True when `model` carries edits that only a bake through {@link StepExporter} can apply. */
 export function needsBake(model: MergeModelInput): boolean {
   return viewHasMutations(model.mutationView) || hasGeorefEdits(model.georefMutations);
 }
+
+/** A changed value of one model, with the entry for its line: the merge lists both only if its file holds the value. */
+export interface BakedChange extends ChangedValue { readonly detail?: ExportWarningDetail }
 
 /**
  * Bake each model's pending edits into its source bytes before merging.
@@ -70,11 +85,11 @@ export function needsBake(model: MergeModelInput): boolean {
  * the bake wrote rounded is in `changedValues`, by model: the merge names only
  * those its finished file holds (#14819).
  */
-export async function bakeMutatedModels(models: readonly MergeModelInput[], targetSchema: IfcSchemaVersion): Promise<{ models: MergeModelInput[]; warnings: string[]; warningDetails: ExportWarningDetail[]; changedValues: Map<string, ChangedValue[]> }> {
+export async function bakeMutatedModels(models: readonly MergeModelInput[], targetSchema: IfcSchemaVersion): Promise<{ models: MergeModelInput[]; warnings: string[]; warningDetails: ExportWarningDetail[]; changedValues: Map<string, BakedChange[]> }> {
   const baked: MergeModelInput[] = [];
   const warnings: string[] = [];
   const warningDetails: ExportWarningDetail[] = [];
-  const changedValues = new Map<string, ChangedValue[]>();
+  const changedValues = new Map<string, BakedChange[]>();
   let parser: IfcParser | null = null;
   for (const model of models) {
     const label = mergeWarningLabel(model, models);
@@ -120,10 +135,12 @@ export async function bakeMutatedModels(models: readonly MergeModelInput[], targ
     // records with it (#15019, #14870). A converting bake (IFC2X3 with georeference edits) names its conversion too.
     const reported = result.stats.warnings;
     const changed = result.stats.changedValues ?? [];
-    changedValues.set(model.id, changed.map((change) => ({ ...change, message: `${label}: ${change.message}` })));
+    changedValues.set(model.id, changed.map((change) => ({
+      ...change, message: `${label}: ${change.message}`, detail: modelWarningDetails(label, changedValueDetails([change]))[0],
+    })));
     const changedMessages = new Set(changed.map(({ message }) => message));
     for (const warning of reported) if (!changedMessages.has(warning)) warnings.push(`${label}: ${warning}`);
-    warningDetails.push(...modelWarningDetails(label, result.stats.warningDetails));
+    for (const detail of modelWarningDetails(label, result.stats.warningDetails?.filter(({ message }) => !changedMessages.has(message)))) warningDetails.push(detail);
     parser = parser ?? new IfcParser();
     // slice() yields an exact-length ArrayBuffer-backed copy for the parser.
     const reparsed = await parser.parseColumnar(result.content.slice().buffer, {

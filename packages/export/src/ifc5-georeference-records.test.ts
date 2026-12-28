@@ -9,6 +9,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
 import { Ifc5Exporter } from './ifc5-exporter.js';
+import { resolveIfc5Georeference } from './ifc5-georeference.js';
 import type { Ifc5ExportOptions } from './ifc5-types.js';
 
 const step = (records: string): string => `ISO-10303-21;
@@ -68,6 +69,41 @@ async function reasons(records: string, edit: Edit, options: Ifc5ExportOptions =
 const NAMED = ['recordEdits'];
 
 describe('records the georeferencing depends on (#14805)', () => {
+  it.each<[string, string, Edit, number[]]>([
+    ['unit dependencies', ENTITIES, view => {
+      view.setPositionalAttribute(1, 8, '#37');
+      view.setPositionalAttribute(29, 0, ['#30']);
+      view.setPositionalAttribute(32, 2, 'INCH');
+      view.setPositionalAttribute(35, 0, 0.5);
+      view.setPositionalAttribute(36, 2, '.MILLI.');
+    }, []],
+    ['georeferencing properties', SETS, view => {
+      view.setPositionalAttribute(60, 2, 5);
+      view.setPositionalAttribute(63, 4, ['#60']);
+    }, []],
+    ['a new georeferencing set', property(60, 'Eastings', 'IFCLENGTHMEASURE(1.)'), view => {
+      view.createEntity('IFCPROPERTYSET', ['0Pset00000000000000090', null, 'ePset_MapConversion', null, ['#60']]);
+    }, []],
+    ['direct records alongside a unit edit', ENTITIES, view => {
+      view.setPositionalAttribute(35, 0, 0.5);
+      view.setAttribute(40, 'Name', 'EPSG:25832');
+      view.deleteEntity(41);
+      view.setPositionalAttribute(42, 2, 9);
+      view.setPositionalAttribute(42, 3, 8);
+    }, [40, 41, 42]],
+  ])('#14804 onOmittedRecord reports only missing direct records for %s', async (_name, records, edit, expected) => {
+    const source = records === SETS ? step(records).replace('IFC4', 'IFC2X3') : step(records);
+    const dataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(source).buffer, { disableWorkerScan: true });
+    const mutationView = new MutablePropertyView(dataStore.properties, 'm');
+    mutationView.setExpressIdWatermark(100);
+    edit(mutationView);
+    const omitted: number[] = [];
+    const input = { dataStore, mutationView, changesOnly: true, onOmittedRecord: (id: number) => { omitted.push(id); } };
+    const result = resolveIfc5Georeference(input);
+    expect(result.leftOut.map(({ reason }) => reason)).toEqual(NAMED);
+    expect(omitted.sort((a, b) => a - b)).toEqual(expected);
+  });
+
   it.each<[string, string, Edit]>([
     ['the units of the project', ENTITIES, (view) => { view.setPositionalAttribute(1, 8, '#37'); }],
     ['the units of the project, by name', ENTITIES, (view) => { view.setAttribute(1, 'UnitsInContext', '#37'); }],

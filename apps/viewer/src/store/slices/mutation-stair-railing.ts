@@ -34,7 +34,7 @@ import {
   type StairInStoreParams,
 } from '@ifc-lite/create';
 import type { StoreEditor } from '@ifc-lite/mutations';
-import { registerAuthoredElement } from '@/utils/spatialHierarchy.js';
+import { authoredElementName, registerAuthoredElement } from '@/utils/spatialHierarchy.js';
 import { remeshAfterCommit } from '@/lib/remesh/remesh-registry';
 import { modelUnavailable, mutationRefusal } from '../mutation-permission.js';
 import type { ViewerState } from '../index.js';
@@ -80,8 +80,8 @@ function write(
     written = recordModellingEdit(store, modelId, (_methods, draft) => {
       const target = modelEditTarget(get(), modelId);
       if (!target) throw new Error(`No model loaded for id "${modelId}"`);
-      // A storey with no placement of its own still takes elements: give it the origin one.
-      ensureStoreyPlacement(target.dataStore, draft, storeyId);
+      // A storey with no placement of its own still takes elements: give it one at its floor.
+      ensureStoreyPlacement(target.dataStore, draft, storeyId, get().models.get(modelId));
       return build(draft, resolveSpatialAnchor(target.dataStore, storeyId, draft.getMutationView()));
     });
   } catch (error) {
@@ -106,8 +106,8 @@ export function completeStairRailingGeometry(
   const target = modelEditTarget(get(), modelId);
   const hierarchy = target?.dataStore.spatialHierarchy;
   if (hierarchy) {
-    const name = target?.view.getNewEntity(written.expressId)?.attributes?.[2];
-    registerAuthoredElement(hierarchy, storeyId, written.expressId, ifcType, typeof name === 'string' ? name : '');
+    const name = authoredElementName(target?.view.getNewEntity(written.expressId));
+    registerAuthoredElement(hierarchy, storeyId, written.expressId, ifcType, name);
     // The flight is the stair's aggregated part: it sits on the storey through the stair.
     if (written.flightId !== undefined) hierarchy.elementToStorey.set(written.flightId, storeyId);
   }

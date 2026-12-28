@@ -19,7 +19,7 @@ import type { MintedRecords, GeorefNormalizePlan } from './merged-georef-normali
 import type { WrittenApplications } from './merged-application.js';
 import type { ModelOrigin } from './merged-content-guids.js';
 import type { InverseClaims } from './merged-inverse-claims.js';
-import type { ModelStoreys } from './merged-storey-match.js';
+import type { ModelStoreys, MovedStorey } from './merged-storey-match.js';
 
 /** Lookup tables for matching spatial entities from the first model. */
 export interface SpatialLookup {
@@ -50,7 +50,7 @@ export interface MergeSetup {
   applications: WrittenApplications;
   keptContexts: number[];
   /** The later storeys that joined one at another height, for the warning. */
-  movedStoreys: string[];
+  movedStoreys: MovedStorey[];
   minted: MintedRecords;
   firstProjectIds: number[];
   spatialLookup: SpatialLookup;
@@ -121,7 +121,6 @@ export interface ModelVisibility {
  */
 export interface MergeStoreAccess {
   findEntitiesByType: (dataStore: IfcDataStore, typeUpper: string) => number[];
-  findInfrastructureEntities: (dataStore: IfcDataStore) => Map<string, number[]>;
   extractStepAttribute: (expressId: number, dataStore: IfcDataStore, attrIndex: number) => string | null;
   computeIncludedEntityIds: (
     model: MergeModelInput,

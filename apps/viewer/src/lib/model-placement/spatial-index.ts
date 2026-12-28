@@ -56,7 +56,7 @@ export function buildPlacedSpatialIndex(asked: ViewerState, modelId: string): Pr
 /** The flat elements a reopened model keeps in its stored copy, as placed boxes: no shape is read for the index (#14770). */
 function storedBoxes(state: ViewerState, model: FederatedModel) {
   const [x, y, z] = toRenderTranslation(displayedTranslation(state.modelPlacement, model.id));
-  return Array.from(storedFlatElements(state, model), ({ globalId, renderBox: box }) => box && { expressId: globalId, bounds: {
+  return Array.from(storedFlatElements(state, model, 'piece'), ({ globalId, renderBox: box }) => box && { expressId: globalId, bounds: {
     min: [box.min[0] + x, box.min[1] + y, box.min[2] + z] as [number, number, number],
     max: [box.max[0] + x, box.max[1] + y, box.max[2] + z] as [number, number, number],
   } }).filter((entry) => entry !== undefined);

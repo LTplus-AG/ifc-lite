@@ -1,5 +1,24 @@
 # @ifc-lite/lists
 
+## 3.6.2
+
+### Patch Changes
+
+- [#15484](https://github.com/LTplus-AG/ifc-lite/pull/15484) [`f306bc8`](https://github.com/LTplus-AG/ifc-lite/commit/f306bc854ea88a00f3aecab38814b4e54abb7040) Thanks [@louistrue](https://github.com/louistrue)! - Count each quantity once in group and overall totals when a saved list repeats a sum column ID.
+  Repeated grouping column IDs now produce one level per column, preserving the first occurrence.
+- Updated dependencies [[`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`073f3a8`](https://github.com/LTplus-AG/ifc-lite/commit/073f3a872278878f8d0197622bde5755247bdb1e)]:
+  - @ifc-lite/rules@0.10.1
+  - @ifc-lite/data@7.5.2
+  - @ifc-lite/encoding@2.6.1
+
+## 3.6.1
+
+### Patch Changes
+
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/rules@0.10.0
+
 ## 3.6.0
 
 ### Minor Changes

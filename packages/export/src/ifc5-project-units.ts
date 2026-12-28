@@ -124,6 +124,15 @@ export class Ifc5ProjectUnits {
     return this.occurrencesOf;
   }
 
+  /**
+   * A later project that leaves out its length unit does not say that its numbers are metres. The kinds it leaves out
+   * are those of the first project, as in the geometry (#15690) and in IDS checks (#14634). One that is deleted since
+   * then leaves them unknown.
+   */
+  private get fileProject(): number | undefined {
+    return this.opened[0] ?? this.projects[0];
+  }
+
   private read(project: number | undefined, unitType: string, edited: boolean): ProjectUnit | null {
     const { store, view } = this;
     // Without its source a model knows only the size of its length unit, and `default` or nothing means that none was read.
@@ -137,6 +146,9 @@ export class Ifc5ProjectUnits {
     // refuse areas that have a unit of their own.
     if (edited && LENGTH_POWER[unitType] && units?.isOmitted(unitType)) units = current(unitType, 'LENGTHUNIT');
     if (!units) return null;
+    if (project !== this.fileProject && units.isOmitted(unitType) && (edited ? current('LENGTHUNIT') : units)?.isOmitted('LENGTHUNIT')) {
+      return this.readOnce(this.fileProject, unitType, !edited);
+    }
     const siScale = projectUnitSiScale(units, unitType);
     return Number.isFinite(siScale) ? { ...units.resolvedForUnitType(unitType), siScale } : null;
   }

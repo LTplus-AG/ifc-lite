@@ -15,7 +15,7 @@
 import type { MetadataReadView } from './effective-metadata-record.js';
 import type { IfcAttributeValue, IfcEntity } from './types.js';
 import type { EntityExtractor } from './entity-extractor.js';
-import { PropertyValueType } from '@ifc-lite/data';
+import { holdsInteger, PropertyValueType } from '@ifc-lite/data';
 import type { PropertyValue } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import { typedIntegerDigits } from './decoded-step-kind.js';
@@ -257,7 +257,11 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
                     // the source explicitly tagged the value, so don't
                     // re-infer from JS number-ness (which would
                     // misclassify e.g. `IFCREAL(0.0)` as integer).
-                    if (typeName === 'IFCINTEGER' || typeName === 'IFCCOUNTMEASURE') {
+                    // IfcCountMeasure is NUMBER through IFC4X2. Fractional counts
+                    // need the Real column to avoid truncation in the Integer column.
+                    const integer = typeName === 'IFCINTEGER' ||
+                        (typeName === 'IFCCOUNTMEASURE' && Number.isInteger(innerValue));
+                    if (integer) {
                         type = PropertyValueType.Integer;
                     } else if (
                         typeName === 'IFCREAL' ||
@@ -270,7 +274,10 @@ export function parsePropertyValue(propEntity: IfcEntity): ParsedIfcPropertyValu
                     } else {
                         type = PropertyValueType.Real;
                     }
-                    value = innerValue;
+                    // The decoder keeps digits on the original tuple, before attrs maps it.
+                    value = holdsInteger(typeName)
+                        ? typedIntegerDigits(propEntity.attributes?.[2]) ?? innerValue
+                        : innerValue;
                 } else {
                     type = PropertyValueType.String;
                     value = String(innerValue);

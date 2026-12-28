@@ -29,6 +29,7 @@
 import { effectiveReferencers } from '@ifc-lite/export';
 import { StoreEditor } from '@ifc-lite/mutations';
 import { walkPlacementChain } from '@ifc-lite/data';
+import { elementUnitRefusal } from '../edit/element-unit-guard.js';
 import { refId, type Vec3 } from '../host-geometry-frame.js';
 import {
   crossStoreyRefusal, siblingStoreys, walkStoreyContents, storeyNeighbour, storeyRecord, storeyTooLarge,
@@ -179,6 +180,13 @@ export interface StoreyLevelPlanOptions {
 }
 
 export function planStoreyLevelEdit(inventory: StoreyInventory, edit: StoreyLevelEdit, options: StoreyLevelPlanOptions = {}): StoreyLevelPlan {
+  if (inventory.store?.sharedFile) {
+    return emptyPlan(edit, [{
+      code: 'dependent',
+      elementIds: [edit.storeyId],
+      message: `#${edit.storeyId} cannot be moved by a room joiner without the shared model's source file`,
+    }]);
+  }
   const deltas = storeyDeltas(inventory, edit);
   if (Array.isArray(deltas)) return emptyPlan(edit, deltas);
   if ([...deltas.values()].every((delta) => Math.abs(delta) < EPS)) return emptyPlan(edit, []);
@@ -187,6 +195,8 @@ export function planStoreyLevelEdit(inventory: StoreyInventory, edit: StoreyLeve
   for (const storeyId of deltas.keys()) if (!walkStoreyContents(inventory, storeyId)) {
     return emptyPlan(edit, [storeyTooLarge(storeyRecord(inventory, storeyId))]);
   }
+  const otherUnit = elementUnitRefusal(inventory.store, inventory.view, deltas.keys());
+  if (otherUnit) return emptyPlan(edit, [{ code: 'dependent', message: otherUnit }]);
   const { reader, scale } = inventory;
   const planning = storeyPlanningInventory(inventory);
   const inventoryProducts = planning.inventoryProducts;

@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { wallDependency } from '@/lib/collab/room-hosted.js';
+import { stepString } from '@ifc-lite/data';
 import { noteSentTogether } from '@/lib/collab/sent-edits.js';
 import { StoreEditor } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -15,6 +17,7 @@ import {
   type ReferenceTraversalBudget,
 } from '@/lib/collab/entity-reference-wire.js';
 import { entityForPath, pathForEntity, pathForGuid, unregisterEntityPath } from '@/lib/collab/entity-paths.js';
+import { omitFileRecordSlot } from '@/lib/collab/file-records.js';
 import { rememberRoomAttributes } from '@/lib/collab/room-attribute-restore.js';
 import { mirrorTreeMoves } from '@/lib/collab/room-tree-moves.js';
 import { treeBefore } from '@/lib/collab/tree-relations.js';
@@ -43,7 +46,7 @@ export function initialRoomAttributes(
     const name = names[index];
     if (name && name !== 'GlobalId' && value !== undefined) {
       attributes[`bsi::ifc::prop::${name}`] = encodeRoomAttributeValue(
-        dataStore, normalizeStepRealAttribute(type, name, value), referenceSlots[index] ?? false, resolvePath, budget,
+        dataStore, normalizeStepRealAttribute(type, name, value === '$' ? null : value), referenceSlots[index] ?? false, resolvePath, budget,
       );
     }
   });
@@ -160,11 +163,15 @@ export function ensureSourceRoomEntities(
     const referenceSlots = referenceAttributeSlotsForStore(dataStore, entity.type);
     const edited = new Map<number, unknown>(mutationView?.getPositionalMutationsForEntity(expressId) ?? []);
     if (pendingOverride?.expressId === expressId) edited.set(pendingOverride.index, pendingOverride.value);
-    // The parser gives a reference as a bare number; skip slots already replaced by an edit.
+    // The parser gives a reference as a bare number; skip slots already replaced by an edit
+    // and omit IfcOwnerHistory reference slots (people, organisations, applications) (#14903).
     const values: unknown[] = overlay ? [...entity.attributes]
-      : entity.attributes.map((value, index) => edited.has(index)
-        ? edited.get(index)
-        : withStepReferences(value, referenceSlots[index] ?? false, budget));
+      : entity.attributes.map((value, index) => {
+        if (edited.has(index)) return edited.get(index);
+        const mayRefer = referenceSlots[index] ?? false;
+        if (omitFileRecordSlot(entity.type, mayRefer)) return undefined;
+        return value === '$' ? stepString('$') : withStepReferences(value, mayRefer, budget);
+      });
     for (const [index, value] of edited) values[index] = value;
     const base = { expressId, type: entity.type, names, values };
     const roomKey = overlay
@@ -213,8 +220,10 @@ export function ensureSourceRoomEntities(
   const publish = (): boolean => {
     const registered: number[] = [];
     try {
+      const session = store.getState().collabSession;
+      const host = dataStore.sharedFile && session ? wallDependency(session.doc.getMap('entities'), entries.map(e => e.type), encoded) : undefined;
       for (const entry of entries) {
-        store.getState().mirrorEntityCreate(modelId, entry.expressId, entry.type, entry.roomKey, null, {}, entry.sourceExpressId);
+        store.getState().mirrorEntityCreate(modelId, entry.expressId, entry.type, entry.roomKey, null, {}, entry.sourceExpressId, host);
         if (pathForEntity(dataStore, entry.expressId) !== candidates.get(entry.expressId)) {
           throw new RoomShellUnavailableError('A room entity shell was not registered');
         }

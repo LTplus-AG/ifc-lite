@@ -19,8 +19,8 @@ import { isUnrepresentableNumericValue, type IfcEntity } from '@ifc-lite/parser'
 import { retainReusedMember } from './step-shared-atom-retention.js';
 import type { ExportPass } from './step-export-types.js';
 import { readLeadingGuid } from './merged-guid.js';
-import { currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
-import { entityLineText, getElementQuantityName, getPropertyIdsInSet, type PropertySetContext } from './step-property-set-readers.js';
+import { attributeEdit, currentSetLine, decodeNativeSetLine, setNameOfLine } from './step-native-set-record.js';
+import { entityLineText, getElementQuantityName, getPropertyIdsInSet, hasEmptySourceMembers, type PropertySetContext } from './step-property-set-readers.js';
 import { sameSourceText, sourceSetText, type SourceSetText } from './step-property-set-source-text.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { quantitySetDeleted } from './step-renamed-quantity-sets.js';
@@ -35,7 +35,7 @@ export type QuantityEdits = (name: string) => ReturnType<ReturnType<typeof edits
 
 type NewQuantitySet = ExportPass['newQuantitySets'][number];
 
-interface SourceSet { readonly setId: number; readonly relIds: number[]; readonly name: string; readonly globalIds: ReadonlySet<string>; readonly deleted: boolean }
+interface SourceSet { readonly setId: number; readonly relIds: number[]; readonly name: string; readonly globalIds: ReadonlySet<string>; readonly deleted: boolean; readonly empty: boolean }
 
 /** The quantity sets the element reaches, one entry per record. */
 function sourceSetsOf(ctx: PropertySetContext, entityId: number, rels: readonly { relId: number; psetId: number }[], sets: readonly QuantitySet[]): SourceSet[] {
@@ -49,7 +49,9 @@ function sourceSetsOf(ctx: PropertySetContext, entityId: number, rels: readonly 
     // A view of the file alone still gives a GlobalId the session has changed.
     const globalIds = new Set([entityLineText(ctx, psetId), readable(() => currentSetLine(ctx, psetId))]
       .map(line => line === null ? null : readLeadingGuid(line)).filter((guid): guid is string => guid !== null));
-    found.set(psetId, { setId: psetId, relIds: [relId], name, globalIds, deleted: quantitySetDeleted(ctx, entityId, psetId, name, sets, names) });
+    const empty = hasEmptySourceMembers(ctx, psetId, 'IFCELEMENTQUANTITY')
+      && (!ctx.mutationView || attributeEdit(ctx.mutationView, psetId, 5, 'Quantities') === undefined);
+    found.set(psetId, { setId: psetId, relIds: [relId], name, globalIds, empty, deleted: quantitySetDeleted(ctx, entityId, psetId, name, sets, names) });
   }
   return [...found.values()];
 }
@@ -188,13 +190,20 @@ export function collectElementQuantitySets(
   const textOf = (source: SourceSet) => sourceSetText(ctx, source.setId, true, !written);
   // Withheld without a replacement only when the session deleted the set: an undone edit still names it (#2487).
   const replaced = new Set(sources.filter(source => source.deleted));
-  const added: Array<{ entry: NewQuantitySet; source?: SourceSet }> = [];
+  const added: Array<{ entry: NewQuantitySet; source: SourceSet }> = [];
+  const sandwiched = (source: SourceSet) => {
+    const pos = sources.indexOf(source);
+    return source.relIds.some(relId =>
+      sources.some((ed, j) => j < pos && ed.name === source.name && replaced.has(ed) && !ed.deleted && ed.relIds[0] === relId
+        && sources.some((ear, k) => k < j && ear.name === source.name && !replaced.has(ear) && ear.relIds.includes(relId))));
+  };
   for (const qset of qsets) {
     const source = pairs.get(qset);
     const sameName = sources.filter(({ name }) => name === qset.name);
     const sourceText = new Map<string, SourceSetText>();
     const entry: NewQuantitySet = { entityId, qsets: [qset], replaces: new Map(source ? [[qset.name, source]] : []), sourceText };
     if (source) {
+      if (source.empty && !source.deleted && qset.quantities.length === 0) continue;
       // A view of the file alone records an edit under the set's old name (#14842).
       const oldName = setNameOfLine(entityLineText(ctx, source.setId), 'IFCELEMENTQUANTITY') ?? qset.name;
       const editOf: QuantityEdits = name => editIn(qset, name)
@@ -206,11 +215,7 @@ export function collectElementQuantitySets(
       // relation already has a surviving earlier same-name sibling there, so keeping this one on that relation
       // would place it ahead of the edited middle set (#15056). In that Z,A,B edge case B is emitted as a copy
       // (so deltaOnly carries it and a shared relation mints a fresh GlobalId for the detached host).
-      const pos = sources.indexOf(source);
-      const sandwiched = source.relIds.some(relId =>
-        sources.some((ed, j) => j < pos && ed.name === source.name && replaced.has(ed) && !ed.deleted && ed.relIds[0] === relId
-          && sources.some((ear, k) => k < j && ear.name === source.name && !replaced.has(ear) && ear.relIds.includes(relId))));
-      if (plan && !plan.changed && sameName.length > 1 && !source.deleted && !sandwiched) continue;
+      if (plan && !plan.changed && sameName.length > 1 && !source.deleted && !sandwiched(source)) continue;
       const text = textOf(source);
       if (text) sourceText.set(qset.name, text);
       replaced.add(source);
@@ -221,14 +226,32 @@ export function collectElementQuantitySets(
     }
     // Nothing says which source this one replaces. They all go, and only a text they share stays.
     const unpaired = sameName.filter(candidate => ![...pairs.values()].includes(candidate));
-    const [first, ...others] = unpaired.map(textOf);
+    if (qset.quantities.length === 0 && unpaired.every(candidate => candidate.empty)) continue;
+    const replaces = unpaired.filter(candidate => !candidate.empty || !sameName.some(peer => !peer.empty));
+    const [first, ...others] = replaces.map(textOf);
     if (first && others.every(text => sameSourceText(first, text))) sourceText.set(qset.name, first);
-    for (const candidate of unpaired) replaced.add(candidate);
+    for (const candidate of replaces) replaced.add(candidate);
     pass.newQuantitySets.push(entry);
+  }
+  // A source-empty set has no projected quantity rows. Copy it here when it
+  // follows an edited sibling on the same relationship, preserving the file's empty aggregate.
+  for (const [pos, source] of sources.entries()) {
+    if (!source.empty || replaced.has(source) || !sandwiched(source)) continue;
+    const text = textOf(source);
+    const entry: NewQuantitySet = {
+      entityId, qsets: [{ name: source.name, quantities: [] }],
+      replaces: new Map([[source.name, source]]), sourceText: text ? new Map([[source.name, text]]) : undefined,
+      preserveEmptySource: true,
+    };
+    const later = added.find(({ source: next }) => sources.indexOf(next) > pos);
+    if (later) pass.newQuantitySets.splice(pass.newQuantitySets.indexOf(later.entry), 0, entry);
+    else pass.newQuantitySets.push(entry);
+    added.push({ entry, source });
+    replaced.add(source);
   }
   // Preserve relationship order when an untouched same-name sibling stays later in the file (#15056).
   for (const { entry, source } of added) {
-    if (!source || source.deleted || source.relIds.length === 0) continue;
+    if (source.deleted || source.relIds.length === 0) continue;
     const pos = sources.indexOf(source);
     const later = sources.filter((other, i) => i > pos && other.name === source.name && !replaced.has(other));
     if (later.length === 0) continue;

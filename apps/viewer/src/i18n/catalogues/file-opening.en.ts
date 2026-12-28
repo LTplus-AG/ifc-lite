@@ -48,6 +48,7 @@ export const fileOpeningEn = {
   'fileOpening.phase.pointsLoaded': 'Streaming ({loaded} / {total})',
   'fileOpening.phase.pointsComplete': 'Streaming complete',
   'fileOpening.phase.unboundedHeader': 'Reading the IFC header and first products…',
+  'fileOpening.phase.unboundedBuildingIndex': 'Indexing IFC file…',
   'fileOpening.phase.unboundedIndexing': { one: 'Indexing {countDisplay} entity…', other: 'Indexing {countDisplay} entities…' },
   'fileOpening.phase.unboundedMergeIndex': 'Merging external OPFS indices…',
   // Why a load failed (`lib/load-error-message.ts`). `subject` is the quoted file name or `theModel`

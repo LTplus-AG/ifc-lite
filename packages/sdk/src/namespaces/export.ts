@@ -20,11 +20,41 @@ import {
 } from '@ifc-lite/export';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
 import type { BimBackend, EntityRef, EntityData, EntityAttributeData, PropertySetData, QuantitySetData } from '../types.js';
+import { buildTargetUnitsCsv, validateQuantityColumnsOptions } from './export-csv-plan.js';
 
 export interface ExportCsvOptions {
   columns: string[];
   filename?: string;
   separator?: string;
+  /**
+   * Optional target units for length, area and volume quantity columns.
+   * When omitted, `csv()` emits raw values unchanged for existing scripts.
+   * When provided, quantity cells (and door/window `OverallWidth`/`OverallHeight`
+   * fallbacks) are converted on the host, readable zeros stay `0`, and values
+   * with unreadable or uncertain units are left blank and reported via `onWarnings`.
+   */
+  targetUnits?: {
+    length: { symbol: string; siScale: number };
+    area: { symbol: string; siScale: number };
+    volume: { symbol: string; siScale: number };
+  };
+  /**
+   * Optional host-side quantity column planner (requires `targetUnits`).
+   * Scans all exported entities once and appends structured quantity columns
+   * (disambiguating colliding unit symbols by scale, keeping readable `0`, and
+   * optionally including Door/Window `OverallWidth`/`OverallHeight` fallbacks).
+   */
+  quantityColumns?: {
+    nameIncludes?: string[];
+    maxColumns?: number;
+    includeOpeningDimensions?: boolean;
+  };
+  /**
+   * Called once with any warnings produced during CSV export (for example,
+   * quantity cells left blank because their unit was unreadable or mixed, or
+   * quantity columns cut off by `quantityColumns.maxColumns`).
+   */
+  onWarnings?: (warnings: readonly string[]) => void;
 }
 
 export interface ExportStepOptions {
@@ -74,55 +104,61 @@ export class ExportNamespace {
    * property paths (Pset_WallCommon.FireRating).
    */
   csv(refs: EntityRef[], options: ExportCsvOptions): string {
-    const rows: string[][] = [];
+    const targetUnits = options.targetUnits;
+    const qtyPlanOpts = options.quantityColumns;
+    if (qtyPlanOpts) validateQuantityColumnsOptions(qtyPlanOpts, targetUnits);
 
-    // Check if any columns need property/quantity lookups (Set.Value paths)
     const hasDotColumns = options.columns.some(c => c.indexOf('.') > 0);
+    const sep = options.separator ?? ',';
 
-    // Header row
-    rows.push(options.columns);
+    if (targetUnits) {
+      const { rows, omittedUnreadable, omittedMixed, truncatedHeaders } = buildTargetUnitsCsv(
+        this.backend,
+        refs,
+        options.columns,
+        targetUnits,
+        qtyPlanOpts,
+        (data, col, getAttrs) => this.openingDimension(data, col, getAttrs),
+      );
+      const csvString = rows.map(r => r.map(cell => this.escapeCsv(cell, sep)).join(sep)).join('\n');
+      const warnings: string[] = [];
+      if (omittedUnreadable > 0) {
+        warnings.push(`CSV export omitted ${omittedUnreadable} quantity value${omittedUnreadable === 1 ? '' : 's'} with an unreadable unit.`);
+      }
+      if (omittedMixed > 0) {
+        warnings.push(`CSV export omitted ${omittedMixed} quantity value${omittedMixed === 1 ? '' : 's'} in mixed units (add a unit suffix to the column header to keep them separate).`);
+      }
+      if (truncatedHeaders.length > 0) {
+        const n = truncatedHeaders.length;
+        warnings.push(`CSV export truncated ${n} quantity column${n === 1 ? '' : 's'} due to maxColumns (${qtyPlanOpts?.maxColumns}): ${truncatedHeaders.join(', ')}.`);
+      }
+      if (warnings.length > 0 && options.onWarnings) options.onWarnings(warnings);
+      if (options.filename) this.backend.export.download(csvString, options.filename, 'text/csv;charset=utf-8;');
+      return csvString;
+    }
 
-    // Data rows
+    const rows: string[][] = [options.columns];
     for (const ref of refs) {
       const data = this.backend.query.entityData(ref);
       if (!data) continue;
-
-      // Fetch properties/quantities once per entity (not per column)
-      let psets: PropertySetData[] | null = null;
-      let qsets: QuantitySetData[] | null = null;
+      const psets = hasDotColumns ? this.backend.query.properties(ref) : null;
+      const qsets = hasDotColumns ? this.backend.query.quantities(ref) : null;
       let attrs: EntityAttributeData[] | null = null;
-      if (hasDotColumns) {
-        psets = this.backend.query.properties(ref);
-        qsets = this.backend.query.quantities(ref);
-      }
-
       const row: string[] = [];
       for (const col of options.columns) {
-        // IFC PascalCase attribute names (per IFC EXPRESS schema) — also accept legacy camelCase
         if (col === 'Name' || col === 'name') { row.push(data.name); continue; }
         if (col === 'Type' || col === 'type') { row.push(data.type); continue; }
         if (col === 'GlobalId' || col === 'globalId') { row.push(data.globalId); continue; }
         if (col === 'Description' || col === 'description') { row.push(data.description); continue; }
         if (col === 'ObjectType' || col === 'objectType') { row.push(data.objectType); continue; }
-
-        // Property/Quantity path: "SetName.ValueName"
         const dotIdx = col.indexOf('.');
         if (dotIdx > 0) {
           const setName = col.slice(0, dotIdx);
           const valueName = col.slice(dotIdx + 1);
-
-          // Try property sets first
-          if (psets) {
-            const prop = findPropertyInSets(psets, setName, valueName);
-            if (prop?.value != null) { row.push(String(prop.value)); continue; }
-          }
-
-          // Fall back to quantity sets
-          if (qsets) {
-            const qty = findQuantityInSets(qsets, setName, valueName);
-            if (qty?.value != null) { row.push(String(qty.value)); continue; }
-          }
-
+          const prop = psets ? findPropertyInSets(psets, setName, valueName) : null;
+          if (prop?.value != null) { row.push(String(prop.value)); continue; }
+          const qty = qsets ? findQuantityInSets(qsets, setName, valueName) : null;
+          if (qty?.value != null) { row.push(String(qty.value)); continue; }
           row.push(String(this.openingDimension(data, col, () => attrs ??= this.backend.query.attributes(ref)) ?? ''));
         } else {
           row.push('');
@@ -130,15 +166,8 @@ export class ExportNamespace {
       }
       rows.push(row);
     }
-
-    const sep = options.separator ?? ',';
     const csvString = rows.map(r => r.map(cell => this.escapeCsv(cell, sep)).join(sep)).join('\n');
-
-    // Trigger browser download if filename specified
-    if (options.filename) {
-      this.backend.export.download(csvString, options.filename, 'text/csv;charset=utf-8;');
-    }
-
+    if (options.filename) this.backend.export.download(csvString, options.filename, 'text/csv;charset=utf-8;');
     return csvString;
   }
 

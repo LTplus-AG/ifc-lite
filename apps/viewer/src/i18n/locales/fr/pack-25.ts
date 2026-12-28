@@ -282,6 +282,10 @@ export const pack25Fr = {
     many: '« {name} » : {count} de définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
     other: '« {name} » : {count} définitions de type n’ont pas pu être lues ; leur géométrie de type a donc été omise.',
   },
+  "loadReportPanel.unreadableLength": "Impossible de lire l’unité de longueur de « {name} ». La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
+  "loadReportPanel.invalidLengthFactor": "Le facteur de conversion des longueurs de « {name} » est invalide. La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
+  "loadReportPanel.refusedLength": "L’unité de longueur de « {name} » est illisible ou son facteur de conversion est invalide. La géométrie 3D ne s’affiche pas. Les propriétés et la hiérarchie restent disponibles.",
+  "loadReportPanel.unreadableProjectLength": "Impossible de lire l’unité de longueur du projet nº {id} dans « {name} ». Vérifiez les dimensions avant d’utiliser le modèle.",
   'loadReportPanel.mixedLengthUnits':
     '« {name} » contient des projets dans des unités de longueur différentes ({units}). La vue 3D dessine tout dans une seule unité ({drawn}) ; les objets des projets dans une autre unité peuvent donc avoir une taille et une position incorrectes. Pour les voir correctement, ouvrez plutôt les fichiers source.',
   'loadReportPanel.mixedAngleUnits':

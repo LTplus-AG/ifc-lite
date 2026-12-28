@@ -16,12 +16,15 @@ use ifc_lite_core::slot;
 use super::finished::Changed;
 use super::ledger::{Delivery, Ledger, Nominees};
 use super::overlay::Overlay;
+use super::relation_splits::RelationSplit;
 use super::source::Source;
 
 pub(crate) struct Pass<'s, 'a> {
     pub(crate) src: &'s Source<'a>,
     /// Source schema family (`IFC2X3` / `IFC4` / `IFC4X3` / `IFC5`).
     pub(crate) schema: &'static str,
+    /// Target schema family governing count rounding and `IfcQuantityNumber` omission.
+    pub(crate) count_schema: &'static str,
     /// The finished file holds counts as whole numbers only (#14817): its schema decides, in a merge the merged file's.
     pub(crate) whole_counts: bool,
     pub(crate) overlay: Overlay,
@@ -42,19 +45,27 @@ pub(crate) struct Pass<'s, 'a> {
     pub(super) omitted_type_assignments: HashSet<u32>,
     pub(crate) withheld_created: Vec<u32>,
     pub(super) assignment_retype_delivered: HashMap<u32, bool>,
-    /// Shared relation -> elements copied on write off its `RelatedObjects`
-    /// (`pass.detachedRelatedObjects`, #5794).
-    pub(crate) detached: HashMap<u32, HashSet<u32>>,
+    /// Property relation -> how its elements part once some of them left some
+    /// of its sets (`pass.relationSplits`, #14625).
+    pub(crate) splits: HashMap<u32, RelationSplit>,
+    /// Source relation -> the lines its split adds, written right after it.
+    pub(crate) split_lines: HashMap<u32, Vec<(u32, String)>>,
+    /// This export writes another schema than the source's.
+    pub(crate) converting: bool,
+    /// This export writes IFC2X3, whose relations name one set each.
+    pub(crate) target_ifc2x3: bool,
     /// Type objects whose line is written after the generated sets.
     pub(crate) rewritten: HashSet<u32>,
     pub(crate) rewritten_lines: Vec<(u32, String)>,
     pub(crate) type_owned_names: Vec<(u32, Vec<String>)>,
     pub(crate) type_owned_ids: HashMap<u32, Vec<u32>>,
+    pub(crate) retained_empty_type_psets: HashMap<u32, HashSet<u32>>,
+    pub(crate) type_owned_quantities: super::type_owned_quantities::TypeOwnedQuantities,
     /// Generated property and quantity set records, `(id, line)`, in the
     /// source schema's layout: the writer converts them like any other.
     pub(crate) generated: Vec<(u32, String)>,
     /// Generated replacement relations placed at a source relation's position to preserve same-name set order (#15056).
-    pub(crate) anchored_generated: HashMap<u32, Vec<usize>>,
+    pub(crate) anchored_generated: HashMap<(u32, bool), Vec<usize>>,
     pub(crate) anchored_generated_set: HashSet<usize>,
     /// Records the georeferencing edits create, `(id, line)`, in allocation order.
     pub(crate) georef_lines: Vec<(u32, String)>,
@@ -82,6 +93,7 @@ impl<'s, 'a> Pass<'s, 'a> {
         Pass {
             src,
             schema,
+            count_schema: schema,
             whole_counts: super::counts::are_whole(schema),
             overlay,
             ledger: Ledger::default(),
@@ -94,11 +106,16 @@ impl<'s, 'a> Pass<'s, 'a> {
             omitted_type_assignments: HashSet::new(),
             withheld_created: Vec::new(),
             assignment_retype_delivered: HashMap::new(),
-            detached: HashMap::new(),
+            splits: HashMap::new(),
+            split_lines: HashMap::new(),
+            converting: false,
+            target_ifc2x3: false,
             rewritten: HashSet::new(),
             rewritten_lines: Vec::new(),
             type_owned_names: Vec::new(),
             type_owned_ids: HashMap::new(),
+            retained_empty_type_psets: HashMap::new(),
+            type_owned_quantities: Default::default(),
             generated: Vec::new(),
             anchored_generated: HashMap::new(),
             anchored_generated_set: HashSet::new(),
@@ -118,7 +135,7 @@ impl<'s, 'a> Pass<'s, 'a> {
     }
 
     /// Record a generated relation's index at a source relation's anchor position (#15056).
-    pub(crate) fn anchor_generated(&mut self, anchor: u32, idx: usize) {
+    pub(crate) fn anchor_generated(&mut self, anchor: (u32, bool), idx: usize) {
         self.anchored_generated.entry(anchor).or_default().push(idx);
         self.anchored_generated_set.insert(idx);
     }

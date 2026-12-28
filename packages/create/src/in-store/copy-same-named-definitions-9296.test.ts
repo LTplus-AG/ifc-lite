@@ -68,3 +68,24 @@ it('#9296 copying edited #40 retains distinct same-named #71 and untouched share
   expect(undone.entities.getTypeName(copy)).toBe('Unknown');
   expect(sets(undone, 20).map(set => set.properties)).toEqual(sets(reopened, 20).map(set => set.properties));
 });
+
+it.each(['update', 'delete'] as const)('preserves untouched property classes on readerless copies after %s (#14977)', async edit => {
+  const parse = (bytes: Uint8Array) => new IfcParser().parseColumnar(bytes.slice().buffer as ArrayBuffer, { disableWorkerScan: true });
+  const store = await parse(new TextEncoder().encode(IFC));
+  const view = new MutablePropertyView(null, 'm');
+  // #21 has just the first set. Its six other members each use a different IfcProperty subtype.
+  view.setProperty(21, 'Custom_B', 'B1', 'edited');
+  if (edit === 'delete') view.deleteProperty(21, 'Custom_B', 'B1');
+  const copy = (id: number) => copyBatchInStore(store, new StoreEditor(store, view), [id], [{ offset: [0, 3, 0] }])[0].copyId;
+  const first = copy(21), second = copy(first);
+  const saved = await parse(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+  const original = extractPropertiesOnDemand(store, 21)[0].properties;
+  const untouched = original.filter(p => p.name !== 'B1');
+  expect(untouched.find(p => p.name === 'Layers')).toMatchObject({ structure: 'list', values: ['p', 'q'] });
+  for (const id of [21, first, second]) {
+    const members = extractPropertiesOnDemand(saved, id).flatMap(s => s.properties);
+    expect.soft(members.filter(p => p.name === 'B1').map(p => p.value), `B1 of #${id}`).toEqual(edit === 'delete' ? [] : ['edited']);
+    expect.soft(members.filter(p => p.name !== 'B1'), `other members of #${id}`).toEqual(untouched);
+  }
+  expect(extractPropertiesOnDemand(saved, 22)[0].properties).toEqual(original);
+});

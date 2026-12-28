@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use super::*;
-use crate::diagnostics::{BoolFailureReason, BoolOp};
+use crate::diagnostics::BoolFailureReason;
 use crate::{Mesh, Result, TessellationQuality};
 use ifc_lite_core::{EntityDecoder, IfcSchema};
 use crate::router::GeometryProcessor;
@@ -1124,18 +1124,28 @@ fn solo_step_batched_suffix_defect_is_active_on_a_synthetic_bowtie_cutter() {
 /// short, and the nesting depth is `levels`, so neither the cycle set, the
 /// path bound nor `MAX_BOOLEAN_DEPTH` fires; the walk simply enters the
 /// next-level root `m` times per level, `m^levels` in all.
-fn fan_out_fixture(m: u32, levels: u32) -> String {
-    // The base is a 2 m block and the cutter a 1 m block in its corner, so
-    // every level's result is a non-empty solid that does not engulf the
-    // next base: an emptied intermediate would end a spine early and hide
-    // the fan-out (an identical-block fixture did exactly that).
-    let mut data = String::from("#1=IFCBLOCK($,2.,2.,2.);\n#2=IFCBLOCK($,1.,1.,1.);\n");
+fn fan_out_fixture(m: u32, levels: u32, disjoint: bool) -> String {
+    let mut data = String::from("#1=IFCBLOCK($,2.,2.,2.);\n");
+    if disjoint {
+        data.push_str(
+            "#2=IFCBLOCK(#4,1.,1.,1.);\n\
+#3=IFCCARTESIANPOINT((4.,0.,0.));\n\
+#4=IFCAXIS2PLACEMENT3D(#3,$,$);\n",
+        );
+    } else {
+        // The cutter clips the corner of the base, so no intermediate empties
+        // and ends a spine early.
+        data.push_str("#2=IFCBLOCK($,1.,1.,1.);\n");
+    }
     for level in 0..levels {
         let base = 100 * (level + 1);
-        let next_root = if level + 1 == levels { 2 } else { 100 * (level + 2) };
+        // Alternating two disjoint blocks makes each subtraction a cheap
+        // bounds miss, and the uncut base is returned to the level above.
+        let (host, cutter) = if disjoint && level % 2 == 1 { (2, 1) } else { (1, 2) };
+        let next_root = if level + 1 == levels { cutter } else { 100 * (level + 2) };
         for i in 0..m {
             let id = base + i;
-            let first = if i + 1 == m { 1 } else { id + 1 };
+            let first = if i + 1 == m { host } else { id + 1 };
             data.push_str(&format!(
                 "#{id}=IFCBOOLEANRESULT(.DIFFERENCE.,#{first},#{next_root});\n"
             ));
@@ -1144,40 +1154,33 @@ fn fan_out_fixture(m: u32, levels: u32) -> String {
     wrap_ifc(&data)
 }
 
-/// Pins the operand work budget (`MAX_OPERAND_VISITS`): four spine nodes per
-/// level over six levels is `sum(4^i, i < 6)` entries into
-/// the boolean continuation, each with up to four exact subtracts, from 26 STEP
-/// entities. Without the budget the walk runs them all (the 60 s timeout is
-/// the assertion for that); with it the element is refused past the budget
-/// and the refusal is on record.
+/// #15364: The root and three complete subtrees use 1 + 3 * 341 = 1024
+/// visits. The fourth visit to #200 must refuse and record the exhaustion.
 #[test]
 fn a_shared_second_operand_fan_out_is_refused_at_the_visit_budget() {
-    let content = fan_out_fixture(4, 6);
-    let (tx, rx) = std::sync::mpsc::channel();
-    let handle = std::thread::spawn(move || {
-        let mut decoder = EntityDecoder::new(&content);
-        let entity = decoder.decode_by_id(100).expect("decode #100");
-        let processor = BooleanClippingProcessor::new();
-        let schema = IfcSchema::new();
-        let result = processor.process(&entity, &mut decoder, &schema, Default::default());
-        let failures = processor.take_failures();
-        let _ = tx.send((result.map(|m| m.triangle_count()).map_err(|e| e.to_string()), failures));
-    });
-    let (result, failures) = crate::test_support::recv_or_diagnose(
-        &rx,
-        std::time::Duration::from_secs(60),
-        "the operand fan-out walk did not terminate within 60 s (no work budget?)",
-        "the operand fan-out worker PANICKED (not a hang); its panic is printed above",
-    );
-    let _ = handle.join();
-    let err = result.expect_err("an over-budget operand walk must be refused, not rendered");
+    let content = fan_out_fixture(4, 6, true);
+    let mut decoder = EntityDecoder::new(&content);
+    let entity = decoder.decode_by_id(100).expect("decode #100");
+    let processor = BooleanClippingProcessor::new();
+    let err = processor
+        .process(&entity, &mut decoder, &IfcSchema::new(), TessellationQuality::Medium)
+        .expect_err("an over-budget operand walk must be refused, not rendered");
     assert!(
-        err.contains("operand walk exceeds"),
-        "expected the visit budget to be named, got: {err}"
+        err.to_string().contains(&format!(
+            "operand walk exceeds {MAX_OPERAND_VISITS} node visits at #200"
+        )),
+        "expected the visit budget to refuse the fourth visit to #200, got: {err}"
     );
+
+    let failures = processor.take_failures();
+    let (refusal, misses) = failures.split_last().expect("the refusal must be on record");
+    assert!(matches!(refusal.reason, BoolFailureReason::OperandBudgetExhausted));
+    // Each completed subtree performs 4 * 341 bounds checks, then the root
+    // performs one more. Count them to pin when the walk stops.
+    assert_eq!(misses.len(), 3 * (4 * 341 + 1));
     assert!(
-        failures.iter().any(|f| matches!(f.reason, BoolFailureReason::OperandBudgetExhausted)),
-        "the refusal must be on record; got {failures:?}"
+        misses.iter().all(|f| matches!(f.reason, BoolFailureReason::NoBoundsOverlap)),
+        "every subtraction before the refusal must have missed by bounds"
     );
 }
 
@@ -1185,7 +1188,7 @@ fn a_shared_second_operand_fan_out_is_refused_at_the_visit_budget() {
 /// of three resolves with nothing on record.
 #[test]
 fn a_small_shared_second_operand_fan_out_still_resolves() {
-    let content = fan_out_fixture(3, 3);
+    let content = fan_out_fixture(3, 3, false);
     let mut decoder = EntityDecoder::new(&content);
     let entity = decoder.decode_by_id(100).expect("decode #100");
     let processor = BooleanClippingProcessor::new();
@@ -1433,18 +1436,43 @@ fn emptied_intermediate_chain(op: &str) -> String {
     )
 }
 
-/// A UNION over the emptied intermediate: the second operand survives and
-/// the emptied first operand is recorded as `EmptyOperand` under UNION.
+/// A UNION over the empty intermediate: the second operand survives. Both
+/// blocks were read and they share only a face, so the intersection is empty as
+/// authored: nothing was lost and nothing is recorded (#14799).
 #[test]
-fn a_union_over_an_emptied_intermediate_records_the_loss_once() {
+fn a_union_over_an_intersection_empty_as_authored_records_nothing() {
     let (out, failures) = process_root(&emptied_intermediate_chain("UNION"), 11);
     let mesh = out.expect("UNION(empty intersection, B) is B");
     assert_eq!(mesh.triangle_count(), 12, "the second operand's block must survive");
-    let empty_unions = failures
-        .iter()
-        .filter(|f| f.op == BoolOp::Union && matches!(f.reason, BoolFailureReason::EmptyOperand))
-        .count();
-    assert_eq!(empty_unions, 1, "the emptied first operand is on record once: {failures:?}");
+    assert!(failures.is_empty(), "no loss, no record: {failures:?}");
+}
+
+/// The same for a cutter: `#1 - (#1 ∩ #2)` cuts nothing here,
+/// and `#1 - (#2 - #2)` neither. Both used to count as a lost cutter (#14799).
+#[test]
+fn a_cutter_empty_as_authored_records_nothing() {
+    for cutter in ["INTERSECTION.,#1,#2", "DIFFERENCE.,#2,#2"] {
+        let data = format!(
+            "{TWO_BLOCKS}#10=IFCBOOLEANRESULT(.{cutter});\n#11=IFCBOOLEANRESULT(.DIFFERENCE.,#1,#10);\n"
+        );
+        let (out, failures) = process_root(&data, 11);
+        assert_eq!(out.expect("resolves").triangle_count(), 12, "{cutter}: the host stays whole");
+        assert!(failures.is_empty(), "{cutter}: no loss, no record: {failures:?}");
+    }
+}
+
+/// An intersection whose kernel run was refused is empty too, but that says
+/// nothing about the operands: the step above records it.
+#[test]
+fn a_cutter_emptied_by_a_refused_kernel_run_is_recorded() {
+    let data = format!(
+        "{TWO_BLOCKS}#10=IFCBOOLEANRESULT(.INTERSECTION.,#1,#1);\n#11=IFCBOOLEANRESULT(.DIFFERENCE.,#1,#10);\n"
+    );
+    let profile = crate::kernel::budget::TestProfile::new();
+    profile.set_cap(Some(1));
+    let (out, failures) = process_root(&data, 11);
+    assert_eq!(out.expect("resolves").triangle_count(), 12, "the host comes back un-cut");
+    assert_eq!(dropped_operand_records(&failures), (0, 1), "{failures:?}");
 }
 
 /// The counter-case: an emptied intermediate still empties a DIFFERENCE
@@ -1464,7 +1492,7 @@ fn a_union_above_an_emptied_difference_still_keeps_its_second_operand() {
     let (out, failures) = process_root(&emptied_intermediate_chain("DIFFERENCE"), 12);
     let mesh = out.expect("UNION(DIFFERENCE(empty, x), B) is B");
     assert_eq!(mesh.triangle_count(), 12, "the second operand's block must survive: {failures:?}");
-    assert_eq!(dropped_operand_records(&failures), (0, 1), "the emptied operand is on record once: {failures:?}");
+    assert!(failures.is_empty(), "empty as authored, so no record (#14799): {failures:?}");
 }
 
 /// An INTERSECTION whose cutter has no mesher records `UnsupportedOperand`

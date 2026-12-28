@@ -1,5 +1,23 @@
 # @ifc-lite/data
 
+## 7.5.2
+
+### Patch Changes
+
+- [#15485](https://github.com/LTplus-AG/ifc-lite/pull/15485) [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c) Thanks [@louistrue](https://github.com/louistrue)! - Keep exact IfcNumericMeasure digits alongside finite rounded values in Parquet and BOS, including after edits. Preserve bounded display text through property tables and cache reads. Bounded displays and numbers outside the finite double range leave ValueReal null.
+
+- [#15485](https://github.com/LTplus-AG/ifc-lite/pull/15485) [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c) Thanks [@louistrue](https://github.com/louistrue)! - Preserve exact integer digits through property storage and cache.
+- Updated dependencies [[`943022b`](https://github.com/LTplus-AG/ifc-lite/commit/943022bec77b8cc75a1d4b5625c3c258ce14b511)]:
+  - @ifc-lite/encoding@2.6.1
+
+## 7.5.1
+
+### Patch Changes
+
+- [#15430](https://github.com/LTplus-AG/ifc-lite/pull/15430) [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3) Thanks [@louistrue](https://github.com/louistrue)! - Avoid sorting compact ranges of IFC express IDs when building forward and inverse relationship graphs. A bounded typed array counts edges while preserving row order, edge order and duplicate relationship IDs.
+
+- [#15430](https://github.com/LTplus-AG/ifc-lite/pull/15430) [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3) Thanks [@louistrue](https://github.com/louistrue)! - Reduce repeated string lookups and temporary allocations when reading an entity's property and quantity sets from live or cached tables. Set instances and their members retain their original order.
+
 ## 7.5.0
 
 ### Minor Changes

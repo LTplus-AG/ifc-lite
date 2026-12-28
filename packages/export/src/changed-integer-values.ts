@@ -13,6 +13,7 @@
 
 import { PropertyValueType, type Property } from '@ifc-lite/data';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
 import type { RecordWarning } from './record-warnings.js';
 
 /** One value the export did not write as given. */
@@ -56,15 +57,31 @@ export function isGivenValue(value: unknown, digits: string): boolean {
   return /^\s*0(?:x[\da-f]+|o[0-7]+|b[01]+)\s*$/i.test(value) && BigInt(value) === BigInt(digits);
 }
 
-/** The line for a value written as another whole number, or (`digits` null) left out: too large, no number, or not finite. */
-export function changedValueMessage(where: string, value: unknown, digits: string | null, holder: 'property' | 'attribute' | 'quantity'): string {
-  const given = typeof value === 'string' ? JSON.stringify(value) : String(value);
-  if (digits === null && typeof value === 'number' && !Number.isFinite(value)) {
-    return `${where}: ${given} is not a finite number, so the ${holder} was written without a value.`;
-  }
-  return digits === null
-    ? `${where}: ${given} cannot be written as a whole number, so the ${holder} was written without a value.`
-    : `${where}: ${given} was written as ${digits}, because this ${holder} holds whole numbers only.`;
+/** A value left out because it is `NaN` or infinite, and not because it is no whole number. */
+export const isNotFinite = (value: unknown): boolean => typeof value === 'number' && !Number.isFinite(value);
+
+/** The value as given: text in quotes. */
+export const givenText = (value: unknown): string => typeof value === 'string' ? JSON.stringify(value) : String(value);
+
+/** `#id`, with the GlobalId if there is one. */
+export function elementLabel(store: IfcDataStore, id: number): string {
+  const globalId = store.entities.getGlobalId(id);
+  return `#${id}${globalId ? ` (${globalId})` : ''}`;
+}
+
+/** Which warning the `message` of a change is (#14777). Kept beside the change, whose fields are `stats.changedValues`. */
+const changeDetails = new WeakMap<ChangedValue, ExportWarningDetail>();
+
+/** The change that `detail` describes. */
+export function changedValue(change: Omit<ChangedValue, 'message'>, detail: ExportWarningDetail): ChangedValue {
+  const named = { ...change, message: detail.message };
+  changeDetails.set(named, detail);
+  return named;
+}
+
+/** The entries of `stats.warningDetails` for `changes` of {@link changedValue}. */
+export function changedValueDetails(changes: readonly ChangedValue[]): ExportWarningDetail[] {
+  return changes.flatMap((change) => changeDetails.get(change) ?? []);
 }
 
 /**
@@ -88,10 +105,8 @@ export function changedIntegerProperty(
   const digits = /^\w+\(([+-]?\d+)\)$/.exec(token)?.[1];
   if (token !== '$' && (digits === undefined || isGivenValue(value, digits))) return null;
 
-  const globalId = store.entities.getGlobalId(entityId);
-  const where = `Property '${property.name}' in '${setName}' of #${entityId}${globalId ? ` (${globalId})` : ''}`;
-  return {
-    entityId, recordId, attribute: 'NominalValue', written: digits ?? null,
-    message: changedValueMessage(where, value, digits ?? null, 'property'),
-  };
+  const at = { name: property.name, set: setName, element: elementLabel(store, entityId), value: givenText(value) };
+  return changedValue({ entityId, recordId, attribute: 'NominalValue', written: digits ?? null },
+    digits !== undefined ? warningDetail('propertyRounded', { ...at, written: digits })
+      : warningDetail(isNotFinite(value) ? 'propertyNotFinite' : 'propertyNotWhole', at));
 }

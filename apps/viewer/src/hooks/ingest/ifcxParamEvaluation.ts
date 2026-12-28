@@ -15,7 +15,7 @@ import type { IfcxParseOptions, ParamDiagnostic } from '@ifc-lite/ifcx';
 import { toast } from '../../components/ui/toast.js';
 
 type ParamOptions = Required<Pick<IfcxParseOptions, 'evaluator' | 'onParamDiagnostic'>>;
-type SessionEvaluator = ParamOptions['evaluator'] & { dispose(): void };
+type SessionEvaluator = Required<ParamOptions['evaluator']> & { dispose(): void };
 type EvaluatorOptions = Parameters<typeof import('@ifc-lite/param-runtime').createIfcxEvaluator>[0];
 
 let session: Promise<SessionEvaluator> | undefined;
@@ -64,8 +64,12 @@ export interface IfcxParamEvaluationOptions {
 const NOTIFIED = new Set<ParamDiagnostic['status']>(['failed', 'pending', 'stale', 'invalid']);
 /** A bake that matches its stamps and was not evaluated: the normal state of a current file. */
 const isMatching = ({ status, code }: ParamDiagnostic) => status === 'unverified' && code === undefined;
-const isNotified = ({ status, code }: ParamDiagnostic) =>
-  NOTIFIED.has(status) || ((status === 'unverified' || status === 'unresolved') && code !== undefined);
+/** What concerns the stored ports only is logged: the viewer shows nothing that uses them. */
+function isNotified({ status, code, pointer }: ParamDiagnostic): boolean {
+  if (code === 'portShape' || code === 'portDigest') return false;
+  if (status === 'unverified' && code === 'unverified' && pointer === '/ports') return false;
+  return NOTIFIED.has(status) || ((status === 'unverified' || status === 'unresolved') && code !== undefined);
+}
 const LISTED = 20;
 const CANCELLED = { status: 'pending', message: 'Evaluation was cancelled' } as const;
 
@@ -103,6 +107,9 @@ export async function withIfcxParamEvaluation<T>(
       if (!isCurrent()) return CANCELLED;
       const evaluator = await sessionEvaluator();
       return isCurrent() ? evaluator.evaluate(request) : CANCELLED;
+    },
+    release: (file) => {
+      void session?.then((evaluator) => evaluator.release(file), () => { /* swallow-ok: a failed import holds no file */ });
     },
   };
   const result = await parse({ evaluator, onParamDiagnostic: (d) => diagnostics.push(d) });

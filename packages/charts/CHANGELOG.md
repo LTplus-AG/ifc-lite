@@ -1,5 +1,24 @@
 # @ifc-lite/charts
 
+## 0.10.3
+
+### Patch Changes
+
+- [#15478](https://github.com/LTplus-AG/ifc-lite/pull/15478) [`ff1cb0d`](https://github.com/LTplus-AG/ifc-lite/commit/ff1cb0dcbb9c4a94474e425e864e30427a7bae77) Thanks [@louistrue](https://github.com/louistrue)! - Distinguish narrow histogram intervals in labels and colors.
+- Updated dependencies [[`73e4878`](https://github.com/LTplus-AG/ifc-lite/commit/73e48788f2f440f0af5d14c35a826f82db0381e3), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`48d81ec`](https://github.com/LTplus-AG/ifc-lite/commit/48d81ecef937d7f975effb62362c51b71e68490e), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`073f3a8`](https://github.com/LTplus-AG/ifc-lite/commit/073f3a872278878f8d0197622bde5755247bdb1e)]:
+  - @ifc-lite/rules@0.10.1
+  - @ifc-lite/data@7.5.2
+  - @ifc-lite/lens@2.2.5
+
+## 0.10.2
+
+### Patch Changes
+
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`6214c8f`](https://github.com/LTplus-AG/ifc-lite/commit/6214c8f1eb50141c2e661e8dcc068613bf19b120)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/rules@0.10.0
+  - @ifc-lite/lens@2.2.4
+
 ## 0.10.1
 
 ### Patch Changes

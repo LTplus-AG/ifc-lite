@@ -121,9 +121,10 @@ export function HierarchyPanel() {
     groupFilter,
     setGroupFilter,
     groupingReady,
-    presentationLayerError,
-    retryPresentationLayers,
+    groupingError,
+    retryGrouping,
     filteredNodes: rawFilteredNodes,
+    unifiedStoreys,
     storeysNodes: rawStoreysNodes,
     modelsNodes: rawModelsNodes,
     toggleExpand,
@@ -196,6 +197,7 @@ export function HierarchyPanel() {
   } = useHierarchyActions({
     models,
     planModels,
+    unifiedStoreys,
     groupingMode,
     selectionRows,
     getNodeElements,
@@ -349,9 +351,9 @@ export function HierarchyPanel() {
           {groupingMode === 'spatial' && <StoreyDisplayControls />}
 
           {/* Tree */}
-          {presentationLayerError ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />}
-            title={t('hierarchy.panel.presentationLayersError')}
-            action={<Button variant="outline" onClick={retryPresentationLayers}>{t('common.retry')}</Button>} />
+          {groupingError ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />}
+            title={t(groupingMode === 'presentation-layers' ? 'hierarchy.panel.presentationLayersError' : 'hierarchy.panel.groupingError')}
+            action={<Button variant="outline" onClick={retryGrouping}>{t('common.retry')}</Button>} />
             : searchEmptyState ?? (groupingReady && groupingMode === 'presentation-layers' && filteredNodes.length === 0
             ? <EmptyState className="flex-1" icon={<Layers3 className="size-8" />} title={t('hierarchy.panel.noPresentationLayersTitle')} description={t('hierarchy.panel.noPresentationLayersHint')} />
             : <div ref={parentRef} role="tree" aria-busy={!groupingReady} tabIndex={legacyTreeKeyboard.containerTabIndex} aria-label={singleTreeSectionTitle} onKeyDown={legacyTreeKeyboard.onKeyDown} className="flex-1 overflow-auto scrollbar-thin bg-background">

@@ -24,10 +24,12 @@ import { ownsExpressId } from '@/store/overlay-capacity';
 import { roomMutationViewFor } from './room-model-target';
 import { applyRoomModelData } from './room-model-apply';
 import { registerEntityMaps, registerStoreSlot } from './entity-paths';
+import { attachSharedHelperIds, splitSharedHelperNodes } from './file-records';
 import { buildGeometryResultFromMeshes, hydrateGeometryFromRoom, type CollabGeomApi } from './geometry-sync';
 import { missingRoomGeometryMessage, readGeometrySeedMarker } from './geometry-seed-signal';
 import { highestExpressId, raisedMaxExpressId } from './express-id-bounds';
 import { clearAppliedPlacements, clearPendingPlacementQueues, sweepPlacements, type PlacementSweepApi } from './placement-sweep';
+import { savedPlacementPointProvenance } from './placement-carry';
 import { pathInRoomSlot, roomModelIdFor, roomModelNameFor } from './model-slot-ref';
 import { RoomEntityIds } from './room-entity-ids';
 import { dropReplacedMeshes, geometryCount, sameShapes, shapesIn, slotGeometry } from './room-slot-shapes';
@@ -36,23 +38,23 @@ import { applyRoomSpatialContext, currentSpatialFacts } from './room-spatial-con
 import { applyRoomUnits } from './room-units';
 import { applyRoomQuantityTypes } from './room-quantity-types';
 import { attachRoomStepSource } from './room-step-attach';
+import { hasStepTypeOwnPsetsSeeded } from './step-seed';
 import { cleanupRoomModels } from './room-reconstruct-cleanup';
 import { hydrateStructuredEntityAttributes } from './room-structured-attributes';
 import { droppedEditsNotice } from './dropped-edits-notice';
 import { collabNotice, isRoomNoticeError } from './collab-notices';
 import { createCoalescingRunner } from './coalescing-runner';
 import { createRoomFollower } from './room-follow';
+import { includeHostedProducts, RoomHosts, hostedWarnings } from './room-hosted';
 import { snapshotForRecipient } from './room-property-snapshot';
 /** The slice of the collab runtime the reconstruct needs. */
 export type RoomReconstructRuntime = Pick<typeof import('@ifc-lite/collab'),
   'snapshotToIfcx' | 'readableSnapshot' | 'withOlderAttributeEdits' | 'listModelSlots' | 'listDeclaredQuantities' | 'getEntity' | 'entityToJSON'>;
 /** The store actions and reads the reconstruct goes through (a narrow view of `ViewerState`). */
-export type RoomReconstructState = Pick<
-  ViewerState,
-  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'rebuildRoomModel'
-> &
-  Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0] &
-  Parameters<typeof clearPendingPlacementQueues>[0];
+export type RoomReconstructState = Pick<ViewerState,
+  'collabRoomId' | 'models' | 'upsertModel' | 'updateModel' | 'removeModel' | 'registerModelOffset' | 'rebuildRoomModel'>
+  & Parameters<typeof applyRoomModelData>[0] & Parameters<typeof roomMutationViewFor>[0]
+  & Parameters<typeof clearPendingPlacementQueues>[0];
 export interface RoomReconstructDeps {
   roomId: string;
   session: CollabSession;
@@ -68,10 +70,7 @@ export interface RoomReconstructDeps {
   /** One-shot user notice (the slice routes it to the toast channel). */
   notify: (message: string) => void;
   /** The live placement bookkeeping, keyed by federation GLOBAL id. */
-  applied: () => {
-    loc: Map<number, [number, number, number]> | null;
-    yaw: Map<number, number> | null;
-  };
+  applied: () => { loc: Map<number, [number, number, number]> | null; yaw: Map<number, number> | null };
   /** The slice's live reconciler — moves one entity's mesh to `placement`. */
   reconcile: (modelId: string, store: IfcDataStore, entityId: number, placement: LocalPlacement) => void;
 }
@@ -111,7 +110,6 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   const geomCache = new Map<string, MeshData>();
   const symbolicSources = new Map<string, Promise<ParsedRoomStepSource>>();
   const pendingAppearanceModels = new Set<string>();
-
   const shifted = new WeakSet<MeshData>();
   const rehome = (meshes: readonly MeshData[], idOffset: number): MeshData[] => {
     for (const m of meshes) {
@@ -145,29 +143,32 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
   };
 
   /** One slot's snapshot as a model of its own, not yet registered. Null once the room is left. */
-  const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<ViewerModelPayload | null> => {
+  const parseSlot = async (slot: ModelSlot, modelId: string, ids: RoomEntityIds): Promise<{ payload: ViewerModelPayload; helperClasses: Map<number, string> } | null> => {
     const shown = pathsOf(slot);
-    const ifcxFile = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify);
-    const buffer = new TextEncoder().encode(JSON.stringify(ifcxFile)).buffer as ArrayBuffer;
-    const payload = await deps.parseIfcx(buffer, ids.known);
+    const hosts = new RoomHosts(session.doc.getMap('entities')), { held } = hosts.refresh();
+    const snapshot = snapshotForRecipient(collab.readableSnapshot(collab.snapshotToIfcx(session.doc, { slot })), deps.notify);
+    const { filtered, helpers } = splitSharedHelperNodes(slot, held.size
+      ? { ...snapshot, data: snapshot.data.filter(node => !held.has(node.path)) } : snapshot);
+    const payload = await deps.parseIfcx(new TextEncoder().encode(JSON.stringify(filtered)).buffer as ArrayBuffer, ids.known);
     if (!live()) return null;
+    hosts.remember(payload.dataStore, path => pathInRoomSlot(slot, path));
+    for (const message of hostedWarnings(payload.dataStore)) deps.notify(message);
+    const helperClasses = attachSharedHelperIds(helpers, ids.known, payload.pathToId, payload.idToPath);
     if (slot.stepSourceBlobHash && payload.pathToId) {
       const key = `${slot.slotId}:${slot.stepSourceBlobHash}`;
       try {
         pendingAppearanceModels.add(modelId);
         await attachRoomStepSource({
-          payload,
-          modelId,
-          slot,
-          blobStore,
-          sources: symbolicSources,
+          payload, modelId, slot, blobStore, sources: symbolicSources,
           reads: {
             placementForPath: path => sweepApi.getEntityPlacement(session.doc, path),
             baselineForPath: path => sweepApi.getPlacementBaseline(session.doc, path),
             pointForPath: path => sweepApi.getPlacementPoint(session.doc, path),
-            structuredForPath,
+            pointProvenanceForPath: path => savedPlacementPointProvenance(session.doc, path),
+            structuredForPath, heldWalls: new Set([...held.values()].map(host => host.wall)),
             declaredQuantities: () => collab.listDeclaredQuantities(session.doc),
             sameEntities: () => { const now = pathsOf(slot); return now.size === shown.size && [...now].every(path => shown.has(path)); },
+            typeOwnPsetsSeeded: () => hasStepTypeOwnPsetsSeeded(session.doc, slot),
           },
           live,
         });
@@ -181,7 +182,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
       }
       if (!live()) return null;
     }
-    return payload;
+    return { payload, helperClasses };
   };
 
   /** One slot: snapshot → parse → register/refresh the model, then geometry and placements. False once the room is left. */
@@ -189,15 +190,16 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     const modelId = roomModelIdFor(roomId, slot.slotId);
     let state = slots.get(modelId);
     if (!state) slots.set(modelId, state = { modelId, created: false, ids: new RoomEntityIds(), meshCount: 0 });
-    let payload: ViewerModelPayload | null;
+    let parsed: { payload: ViewerModelPayload; helperClasses: Map<number, string> } | null;
     const lastGiven = () => (roomMutationViewFor(deps.get(), modelId)?.peekNextExpressId() ?? 1) - 1;
     do {
       state.ids.adopt(lastGiven());
-      payload = await parseSlot(slot, modelId, state.ids);
-      if (!payload) return false;
+      parsed = await parseSlot(slot, modelId, state.ids);
+      if (!parsed) return false;
       // Elements added while that ran keep the numbers they have on screen; one that needs the same number is given another.
       state.ids.adopt(lastGiven());
-    } while (!state.ids.fits(payload.pathToId));
+    } while (!state.ids.fits(parsed.payload.pathToId));
+    const { payload, helperClasses } = parsed;
     if (state.created && !ownsExpressId(modelId, highestExpressId(payload.idToPath))) {
       // More elements were added and deleted than there are numbers for: past the last one they would be the next
       // model's. What is on screen stays as it is, and joining again numbers the elements afresh.
@@ -207,13 +209,10 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     }
     // No `await` from here until the model is registered: what is added in between would go by unnoticed.
     state.ids.install(payload.dataStore, payload.pathToId);
-    // Register the IFCX path maps so the recipient's outbound mirror and
-    // inbound apply can resolve entity↔path (the reconstructed store has no
-    // STEP `entityIndex.byId`). The snapshot's paths are the doc's, already
-    // slot-qualified. Without this, recipient edits don't sync.
+    // Register IFCX path maps and hydrate structured attributes (and stripped helper records) onto the store.
     if (payload.idToPath && payload.pathToId) {
       registerEntityMaps(payload.dataStore, payload.idToPath, payload.pathToId);
-      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath);
+      const diagnostics = hydrateStructuredEntityAttributes(payload.dataStore, payload.pathToId, structuredForPath, slot.schemaVersion, helperClasses);
       for (const diagnostic of diagnostics) deps.notify(collabNotice.roomAttribute(diagnostic));
     }
     applyRoomSpatialContext(payload, currentSpatialFacts(session.doc, slot), deps.notify);
@@ -270,6 +269,7 @@ export function createRoomReconstructor(deps: RoomReconstructDeps): RoomReconstr
     }
 
     const slotApi = slotGeometry(geomApi, slot, payload.pathToId), shapes = shapesIn(slotApi, session.doc, payload.pathToId);
+    includeHostedProducts(payload.dataStore, shapes);
     const hydrated = firstBuild || !sameShapes(shapes, state.drawn) || (state.failedAt !== undefined && state.failedAt !== count);
     if (hydrated) {
       state.failedAt = undefined;

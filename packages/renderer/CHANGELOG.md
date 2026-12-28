@@ -1,5 +1,34 @@
 # @ifc-lite/renderer
 
+## 9.7.0
+
+### Minor Changes
+
+- [#15443](https://github.com/LTplus-AG/ifc-lite/pull/15443) [`c2ae14d`](https://github.com/LTplus-AG/ifc-lite/commit/c2ae14d0679a28ad300612413ccdd64b8cb3ed1d) Thanks [@louistrue](https://github.com/louistrue)! - If memory runs out while a whole model is moved (`setModelTranslation`), its shapes, their batches and their boxes now all stay at the old place or all stand at the new one. Whatever is still missing is finished by the next call, also when it names the same place. Before, such a call was skipped, part of the model stayed at its old place, and shapes that arrived in between could be drawn or picked in the wrong place ([#14787](https://github.com/LTplus-AG/ifc-lite/issues/14787)).
+  
+  `Scene.demoteCompact` can now be given the ids of the entities whose compact meshes are to be drawn from buckets again; without them it still moves every one.
+  
+  `Scene.withEntityMoves` groups a synchronous edit of drawn and hidden meshes so retrying an interrupted move applies its displacement once. The scene also retries unfinished instance uploads at an unchanged model pose.
+
+### Patch Changes
+
+- Updated dependencies [[`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c), [`07659e9`](https://github.com/LTplus-AG/ifc-lite/commit/07659e9a60f636e7c31ae88f5391ccc3063cda3c)]:
+  - @ifc-lite/data@7.5.2
+
+## 9.6.1
+
+### Patch Changes
+
+- [#15427](https://github.com/LTplus-AG/ifc-lite/pull/15427) [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2) Thanks [@louistrue](https://github.com/louistrue)! - Reuse staging memory and upload lane-picking uniforms once per pass across all drawable batches.
+
+- [#15427](https://github.com/LTplus-AG/ifc-lite/pull/15427) [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2) Thanks [@louistrue](https://github.com/louistrue)! - Reuse colour-override routing for unchanged transparent batches and allocate promotion sets only when a batch needs separate draws.
+
+- [#15427](https://github.com/LTplus-AG/ifc-lite/pull/15427) [`a1a62d1`](https://github.com/LTplus-AG/ifc-lite/commit/a1a62d1e7f515a7faad93982ce5fae12f287c4d2) Thanks [@louistrue](https://github.com/louistrue)! - Avoid rebuilding the list of faded instanced entities on every camera move when the X-Ray exemptions are unchanged.
+- Updated dependencies [[`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7b3276f`](https://github.com/LTplus-AG/ifc-lite/commit/7b3276fd98fd1d044db69b44155ea50c146641c3), [`7939000`](https://github.com/LTplus-AG/ifc-lite/commit/79390005aeda8755556832123dc80c171624e528), [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db), [`a8606c0`](https://github.com/LTplus-AG/ifc-lite/commit/a8606c0ec7443218d732fb7710d618aa034d38db)]:
+  - @ifc-lite/data@7.5.1
+  - @ifc-lite/geometry@12.1.1
+  - @ifc-lite/spatial@1.16.5
+
 ## 9.6.0
 
 ### Minor Changes

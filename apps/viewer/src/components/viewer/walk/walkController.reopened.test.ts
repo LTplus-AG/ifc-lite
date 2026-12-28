@@ -22,6 +22,7 @@ import { getOpfsAnalysisBacking, setOpfsAnalysisBacking } from '@/services/opfs-
 import { useViewerStore } from '@/store';
 import { discardInstancedShards } from '@/store/instancedShardQueue';
 import { addStoredModel, disk, firstOpening, installBrowser, MODEL, OCCURRENCES, reopen, restoreBrowser } from '@/test/reopened-model-fixture';
+import { rebuildScene, turnModel } from '@/test/reopened-model-control';
 import { setFlySpeedState } from '../flySpeedStore.js';
 import { createWalkController, type WalkController } from './walkController.js';
 import { walkStatusStore } from './walkStatusStore.js';
@@ -152,22 +153,20 @@ describe('Walk mode on reopened models (#14770)', () => {
     assert.equal(hook()?.feet, null, 'must not spawn the walker without its stored flat shapes');
   });
 
-  it('refuses a turned reopened model instead of colliding with unrotated stored shapes', async () => {
+  it('#14787 stands on the floor of a turned reopened model where it is now', async () => {
     await firstOpening(OCCURRENCES, [elevatedFlatFloor()]);
-    const scene = await reopen();
-    scene.setModelRotation(0, Math.PI / 2, [0, 0, 0]);
-    useViewerStore.setState({
-      modelPlacement: importPlacements(
-        emptyPlacementState(),
-        new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] }, locked: false }]]),
-      ),
-    });
-    const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
+    await reopen();
+    await turnModel(MODEL, Math.PI / 2);
+    rebuildScene(); // as the viewport does after a turn
+    // The slab lay at x=[10..18], z=[-4..4]: turned by 90 degrees about the origin it lies 10 to 18 m along z, and nothing is left at x=14.
+    const slab = useViewerStore.getState().models.get(MODEL)?.geometryResult?.meshes.find(({ expressId, ifcType }) => expressId === 2 && ifcType === 'IfcSlab');
+    const side = Math.sign((slab?.positions[2] ?? 0) + (slab?.origin?.[2] ?? 0));
+    assert.notEqual(side, 0);
+    const rig = makeWalkRenderer({ x: 0, y: 5.9, z: side * 14 }, { x: 5, y: 5.9, z: side * 14 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await settleWalk(() => !walkStatusStore.get().loading && walkStatusStore.get().error !== null, 'turned model reports refusal');
-    assert.match(walkStatusStore.get().error ?? '', /“house” was turned, or moved to line up with another model/);
-    assert.equal(hook()?.world, null);
-    assert.equal(hook()?.feet, null);
+    await settleWalk(() => !walkStatusStore.get().loading && !!hook()?.feet, 'walker spawns on the turned slab');
+    assert.equal(walkStatusStore.get().error, null);
+    assert.ok(Math.abs(hook()!.feet!.y - 4.3) < 0.05, `walker stands on the turned slab (y=${hook()!.feet!.y})`);
   });
 
   it('ignores a hidden reopened model with an unreadable copy', async () => {
@@ -222,29 +221,22 @@ describe('Walk mode on reopened models (#14770)', () => {
     }
   });
 
-  it('re-spawns from the current camera instead of (0,0,0) after recovering from a turned model refusal', async () => {
+  it('re-spawns from the current camera instead of (0,0,0) after recovering from a refusal', async () => {
     await firstOpening(OCCURRENCES, [elevatedFlatFloor()]);
-    const scene = await reopen();
+    await reopen();
     const rig = makeWalkRenderer({ x: 14, y: 5.9, z: 0 }, { x: 14, y: 5.9, z: 5 });
     controller = createWalkController(rig.renderer, () => true, () => 0);
-    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null, 'initial walker spawn');
+    await settleWalk(() => !walkStatusStore.get().loading && !!hook()?.feet, 'initial walker spawn');
     assert.ok(Math.abs(hook()!.feet!.y - 4.3) < 0.05);
 
-    // Turning the reopened model refuses and tears down the session.
-    scene.setModelRotation(0, Math.PI / 2, [0, 0, 0]);
-    useViewerStore.setState({
-      modelPlacement: importPlacements(
-        emptyPlacementState(),
-        new Map([[MODEL, { translation: [0, 0, 0], rotation: { angle: Math.PI / 2, pivot: [0, 0, 0] }, locked: false }]]),
-      ),
-    });
-    await settleWalk(() => walkStatusStore.get().error !== null, 'turned model refusal');
+    // Another model whose copy cannot be read refuses and tears down the session.
+    addStoredModel('annex', null);
+    await settleWalk(() => walkStatusStore.get().error !== null, 'unreadable model refusal');
     assert.equal(hook()?.world, null);
 
-    // Undoing the turn recovers and spawns at the current camera (14, 5.9, 0) -> feet.y = 4.3, not (0,0,0).
-    scene.setModelRotation(0, 0, [0, 0, 0]);
-    useViewerStore.setState({ modelPlacement: emptyPlacementState() });
-    await settleWalk(() => !walkStatusStore.get().loading && hook()?.feet !== null, 'recovered walker spawn');
+    // Closing it recovers and spawns at the current camera (14, 5.9, 0) -> feet.y = 4.3, not (0,0,0).
+    useViewerStore.setState(({ models }) => ({ models: new Map([...models].filter(([id]) => id !== 'annex')) }));
+    await settleWalk(() => !walkStatusStore.get().loading && !!hook()?.feet, 'recovered walker spawn');
     assert.equal(walkStatusStore.get().error, null);
     const feet = hook()!.feet!;
     assert.ok(Math.abs(feet.x - 14) < 0.05 && Math.abs(feet.y - 4.3) < 0.05,

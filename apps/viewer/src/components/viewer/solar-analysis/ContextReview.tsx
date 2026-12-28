@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -99,12 +99,23 @@ export function ContextReview({ view, snapshot, site, revise }: {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const { settings } = snapshot;
-  const excluded = new Set(settings.excluded);
-  const estimated = view.buildings.filter(building => building.estimated && building.triangles.length).length;
-  const duplicates = view.buildings.filter(building => building.duplicate).length;
+  const excluded = useMemo(() => new Set(settings.excluded), [settings.excluded]);
+  const { estimated, duplicates } = useMemo(() => {
+    let estimatedCount = 0;
+    let duplicateCount = 0;
+    for (const building of view.buildings) {
+      if (building.estimated && building.triangles.length) estimatedCount++;
+      if (building.duplicate) duplicateCount++;
+    }
+    return { estimated: estimatedCount, duplicates: duplicateCount };
+  }, [view.buildings]);
   const search = query.trim().toLocaleLowerCase(locale);
-  const matches = view.buildings.filter(building =>
-    building.name.toLocaleLowerCase(locale).includes(search) || building.key.toLocaleLowerCase(locale).includes(search));
+  const matches = useMemo(() => {
+    if (!search) return view.buildings;
+    return view.buildings.filter(building =>
+      building.name.toLocaleLowerCase(locale).includes(search) ||
+      building.key.toLocaleLowerCase(locale).includes(search));
+  }, [view.buildings, locale, search]);
 
   return <section className="space-y-3 text-xs" aria-label={t('solarAnalysis.reviewTitle')}>
     <ContextReviewMap view={view} snapshot={snapshot} site={site} />

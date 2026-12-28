@@ -15,7 +15,7 @@
  */
 
 import type { ViewerState } from '@/store';
-import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
+import { modelStoreys, storeyRise } from '@/lib/commands/modeling/workspace-storeys';
 import type { PushPullFace, PushPullTarget } from './push-pull-target';
 
 /** The size step of a snapped drag, and the finer one with Shift (metres). */
@@ -42,7 +42,7 @@ export interface SnapOptions {
 export function levelHeights(s: ViewerState, target: PushPullTarget): number[] {
   const storeys = modelStoreys(s, target.modelId);
   const own = storeys.find((storey) => storey.expressId === target.storeyId);
-  return own ? storeys.filter((storey) => storey !== own).map((storey) => storey.elevation - own.elevation) : [];
+  return own ? storeys.filter((storey) => storey !== own).map((storey) => storeyRise(own, storey)) : [];
 }
 
 /** `raw` (the dimension the pointer asks for), snapped, and never below the minimum. */

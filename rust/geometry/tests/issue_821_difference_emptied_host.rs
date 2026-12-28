@@ -243,9 +243,8 @@ fn a_half_space_up_to_the_walls_top_leaves_no_volume() {
 }
 
 /// 2^-18 m below the top a layer of 3.8 micrometres is left, 16 steps of an f32
-/// at 3 m; along the top nothing is. In metres the kernel's grid is coarser and
-/// takes both for the same cut, so its empty result must not count for the
-/// layer: that one stays, on record. In millimetres the grid tells them apart.
+/// at 3 m; along the top nothing is. Whether the bounded cut leaves the layer or
+/// the plane stands in for it, an empty result must not count for it.
 #[test]
 fn a_thin_layer_above_a_bounded_cut_is_not_dropped() {
     let below = 2.0_f64.powi(-18);
@@ -253,27 +252,45 @@ fn a_thin_layer_above_a_bounded_cut_is_not_dropped() {
         let (along_the_top, _) = clip(&WALL, 3.0, "T", Cutter::Bounded, unit);
         assert_eq!(along_the_top.triangle_count(), 0, "unit {unit}: along the top");
 
-        let (mesh, failures) = clip(&WALL, 3.0 - below, "T", Cutter::Bounded, unit);
+        let (mesh, _) = clip(&WALL, 3.0 - below, "T", Cutter::Bounded, unit);
         let z = |pick: fn(f32, f32) -> f32| mesh.positions.chunks_exact(3).map(|p| p[2]).reduce(pick);
         let (lo, hi) = (z(f32::min).expect("a layer is left"), z(f32::max).expect("a layer is left"));
         assert_eq!(f64::from(hi), 3.0 * unit, "unit {unit}: the wall's own top");
         let height = (f64::from(hi) - f64::from(lo)) / unit;
         assert!((height - below).abs() < 1e-6, "unit {unit}: from {lo} to {hi}, exact height {below} m");
-        if unit == 1.0 {
-            assert!(
-                failures.iter().any(|f| f.reason == BoolFailureReason::PolygonalBoundedHalfSpaceFallback),
-                "the plane stood in for the bounded cut: {failures:?}",
-            );
-        }
     }
 }
 
-/// The kernel takes a side 2^-18 m beyond the wall's end and one as much before
-/// it for the same side, so nothing is left of the wall in either case. The
-/// second should leave a strip of 3.8 micrometres: both are on record.
+/// 2^-19 m, 1.9 micrometres, is within the rounding of a cutter that reaches 10 m, so
+/// the bounded cut leaves nothing on the finer grid either. The plane has the layer,
+/// and that it stood in for the bounded cut is on record.
+#[test]
+fn a_layer_within_the_rounding_comes_from_the_plane_on_record() {
+    let below = 2.0_f64.powi(-19);
+    let (mesh, failures) = clip(&WALL, 3.0 - below, "T", Cutter::Bounded, 1.0);
+    let z = |pick: fn(f32, f32) -> f32| mesh.positions.chunks_exact(3).map(|p| p[2]).reduce(pick);
+    let (lo, hi) = (
+        z(f32::min).expect("a layer is left"),
+        z(f32::max).expect("a layer is left"),
+    );
+    assert_eq!(f64::from(hi), 3.0, "the wall's own top");
+    let height = f64::from(hi) - f64::from(lo);
+    assert!(
+        (height - below).abs() < 0.5e-6,
+        "from {lo} to {hi}, exact height {below} m"
+    );
+    assert_eq!(
+        reasons(&failures),
+        [&BoolFailureReason::PolygonalBoundedHalfSpaceFallback]
+    );
+}
+
+/// The kernel takes a side beyond the wall's end and one less than the operands'
+/// rounding before it for the same side, so nothing is left of the wall in either
+/// case. The second should leave a strip of 0.95 micrometres: both are on record.
 #[test]
 fn a_wall_that_reaches_past_the_boundary_does_not_go_without_a_record() {
-    let step = 2.0_f64.powi(-18);
+    let step = 2.0_f64.powi(-20);
     for right in [4.0 + step, 4.0 - step] {
         let (mesh, failures) = clip(&WALL, 3.0001, "T", Cutter::BoundedTo(right), 1.0);
         assert_eq!(mesh.triangle_count(), 0, "right side at {right}");

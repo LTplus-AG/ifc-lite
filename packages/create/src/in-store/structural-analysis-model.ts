@@ -32,7 +32,7 @@
 
 import type { StoreEditor } from '@ifc-lite/mutations';
 import type { SpatialAnchor } from './anchor.js';
-import { ownerHistoryRef, productGuid } from './_emit-helpers.js';
+import { ownerHistoryRef, productGuid, stepText } from './_emit-helpers.js';
 
 export type StructuralAnalysisModelType =
   | 'IN_PLANE_LOADING_2D' | 'OUT_PLANE_LOADING_2D' | 'LOADING_3D'
@@ -72,9 +72,9 @@ export function addStructuralAnalysisModelToStore(
   const analysisModelId = editor.addEntity('IfcStructuralAnalysisModel', [
     productGuid(params, anchor.guidRandom),
     ownerHistoryRef(anchor.ownerHistoryId),
-    params.Name ?? 'Structural Analysis Model',
-    params.Description ?? null,
-    params.ObjectType ?? null,
+    stepText(params.Name ?? 'Structural Analysis Model'),
+    stepText(params.Description),
+    stepText(params.ObjectType),
     `.${predefinedType}.`,
     null, // OrientationOf2DPlane
     loadGroupIds.length > 0 ? loadGroupIds.map((id) => `#${id}`) : null, // LoadedBy

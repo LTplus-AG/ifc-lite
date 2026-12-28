@@ -134,6 +134,22 @@ function superscript(mag: number): string {
   return String(mag).split('').map(c => SUPERSCRIPT_DIGITS[c] ?? c).join('');
 }
 
+/**
+ * Derive an omitted area (`power = 2`) or volume (`power = 3`) unit from the
+ * project's length unit (#14995). Mirrors `derived_length_power_unit` in
+ * `rust/core/src/project_units/symbols.rs`.
+ */
+export function derivedLengthPowerUnit(
+  length: { symbol: string; siScale: number },
+  power: 2 | 3,
+  defaultSymbol: string,
+): { symbol: string; siScale: number } | null {
+  if (length.siScale === 1 && length.symbol === 'm') return { symbol: defaultSymbol, siScale: 1.0 };
+  const siScale = length.siScale ** power;
+  if (!Number.isFinite(siScale) || siScale <= 0) return null;
+  return { symbol: length.symbol ? `${length.symbol}${superscript(power)}` : '', siScale };
+}
+
 /** Compose a derived-unit symbol from `(symbol, exponent)` pairs. */
 export function composeDerived(elements: Array<[string, number]>): string {
   const num: string[] = [];

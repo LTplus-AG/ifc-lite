@@ -57,10 +57,26 @@ export const parserCoreModules = [
   'schedule-task-products', 'schedule-types',
   'source-bytes-contract', 'source-bytes', 'source-compress', 'source-header',
   'step-entity-parameters', 'step-lexing', 'step-ref-attribute', 'step-trivia',
-  'synthetic-data-store', 'table-data-store-accessors', 'tabular-data-store',
+  'survey-length-units', 'synthetic-data-store', 'table-data-store-accessors', 'tabular-data-store',
   'unit-by-name', 'unit-extractor', 'unit-record-text', 'unit-record-type', 'wasm-source-limit',
 ] as const;
 export const parserCoreChunkGroup = packageCoreGroup('parser-core', 'parser', parserCoreModules);
+
+/** `.ifcZIP` extraction + ZIP preflight (statically imports `jszip`), loaded only when opening a zip archive. */
+export const ifczipExtractChunkGroup = {
+  name: 'ifczip-extract',
+  priority: 52,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/parser\/(?:src|dist)\/(?:ifczip-extract|zip-entry|zip-structure)\.(?:ts|js)$/,
+};
+
+/** Small georef/scan parser helpers (`lazy-by-type-scan`, `source-project-length-unit`) shared without pulling full `parser-lazy`. */
+export const parserGeorefHelpersChunkGroup = {
+  name: 'parser-georef-helpers',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/parser\/(?:src|dist)\/(?:lazy-by-type-scan|source-project-length-unit)\.(?:ts|js)$/,
+};
 
 /** Main-thread IFC parser and on-demand extractors not used before a model loads. */
 export const parserLazyChunkGroup = {
@@ -151,6 +167,8 @@ export const lazyBarrelCoreChunkGroups = [
 /** Lazy groups IN `bootDefersTo` that claim every non-core file of these packages. */
 export const lazyBarrelChunkGroups = [
   schemaTablesChunkGroup,
+  ifczipExtractChunkGroup,
+  parserGeorefHelpersChunkGroup,
   parserLazyChunkGroup,
   flowRuntimeChunkGroup,
   clashEngineChunkGroup,

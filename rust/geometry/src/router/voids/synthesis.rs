@@ -5,6 +5,7 @@
 //! Opening merge/extend and cutter-mesh synthesis. Classification is the
 //! owned opening program (`crate::program::openings`).
 
+mod cap_shape;
 mod exit_cap;
 mod exit_cap_far_field;
 mod extend;
@@ -190,13 +191,19 @@ impl GeometryRouter {
         host_mesh: &Mesh,
         dir: Vector3<f64>,
     ) -> Mesh {
+        // Validate raw buffers before `remove_internal_membrane` so an
+        // out-of-bounds index cannot panic during deseaming and a trailing
+        // partial triplet cannot be silently stripped before cap checks (#15465).
+        let Some((positions, tris)) = cap_shape::raw_mesh_valid(opening_mesh) else {
+            return opening_mesh.clone();
+        };
         // Weld out any internal cap membrane FIRST: an opening authored as two (or
         // more) extrusions glued cap-to-cap inside the host (e.g. the AC20 round
         // windows) leaves a back-to-back cap pair mid-cutter that the exact subtract
         // treats as a real boundary, leaving a solid plug at the seam. Deseaming here,
         // inside the one helper every void path funnels through, means no current or
         // future call site can forget it. No-op for ordinary single-solid openings.
-        let deseamed = Self::remove_internal_membrane(opening_mesh, dir);
+        let mut deseamed = Self::remove_internal_membrane(opening_mesh, dir);
 
         let len = dir.norm();
         if len < NORMALIZE_EPSILON {
@@ -206,19 +213,23 @@ impl GeometryRouter {
         // #6940: a corner the file authored once for the host and once for the
         // opening can reach this point one snap step apart. Make them one
         // vertex again before anything is pushed along `d`.
-        let deseamed = host_vertices::reconcile_with_host_vertices(deseamed, host_mesh, d);
-        let opening_mesh = &deseamed;
+        let moved =
+            host_vertices::reconcile_positions_with_host_vertices(&mut deseamed, host_mesh, d);
 
         // Cutter extents in the penetration frame, and which caps the opening
         // actually EXITS through. Growing a cap the opening does not exit
         // through removes host material no authored opening occupied (#3219),
         // so the decision lives behind one call in `exit_cap`.
-        let Some(frame) = exit_cap::CutterFrame::new(opening_mesh, d) else {
-            return opening_mesh.clone();
+        let Some(frame) = exit_cap::CutterFrame::new(&deseamed, d) else {
+            return deseamed;
         };
+        // Use the frame's own normalized axis for classification and vertex
+        // movement alike so a 1-ULP re-normalization gap cannot move a vertex
+        // that `shape_preserving_caps` treated as outside the ring (#15465).
+        let d = frame.depth();
         let open_span = frame.span();
         if open_span < NORMALIZE_EPSILON {
-            return opening_mesh.clone();
+            return deseamed;
         }
         let (omn, omx) = frame.caps();
         // `pad` is needed by the gate: the veto probes the interval the push
@@ -226,7 +237,7 @@ impl GeometryRouter {
         let pad = (open_span * 0.30).max(0.01);
         let caps = exit_cap::detect(host_mesh, &frame, pad);
         if !caps.any_moves() {
-            return opening_mesh.clone(); // no coincident cap => already transversal
+            return deseamed; // no coincident cap => already transversal
         }
 
         // Push each EXIT cap a clearance margin PAST its coincident host facet, so
@@ -261,13 +272,32 @@ impl GeometryRouter {
         // The floor never reaches half the span: past it the two bands overlap
         // and the first arm below shifts the far cap's ring the wrong way.
         let ring_band = (open_span * exit_cap::RING_BAND_FRACTION).max(1e-6_f64.min(open_span * 0.5));
-        let mut out = opening_mesh.clone();
+        // Reuse the checked slices unless that buffer changed. Reconciliation
+        // only copies finite host coordinates into existing vertex slots.
+        let positions = if moved {
+            deseamed.positions.as_chunks::<3>().0
+        } else {
+            positions
+        };
+        // Deseaming only removes complete triangles, so the survivors still
+        // index the same vertices. An empty remainder cannot move either cap.
+        let tris = if deseamed.indices.len() == opening_mesh.indices.len() {
+            tris
+        } else {
+            deseamed.indices.as_chunks::<3>().0
+        };
+        let (back, front) =
+            cap_shape::shape_preserving_caps(positions, tris, &frame, ring_band, &caps);
+        if !back && !front {
+            return deseamed;
+        }
+        let mut out = deseamed;
         for c in out.positions.chunks_exact_mut(3) {
             let p = Point3::new(c[0] as f64, c[1] as f64, c[2] as f64);
-            let s = p.x * d.x + p.y * d.y + p.z * d.z;
-            let shift = if caps.min_moves() && s <= omn + ring_band {
+            let s = p.coords.dot(&d);
+            let shift = if back && s <= omn + ring_band {
                 -push_back
-            } else if caps.max_moves() && s >= omx - ring_band {
+            } else if front && s >= omx - ring_band {
                 push_fwd
             } else {
                 0.0
@@ -285,3 +315,7 @@ impl GeometryRouter {
 #[cfg(test)]
 #[path = "synthesis_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "synthesis/cap_shape_tests.rs"]
+mod cap_shape_tests;

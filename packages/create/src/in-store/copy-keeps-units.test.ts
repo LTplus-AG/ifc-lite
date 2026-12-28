@@ -8,8 +8,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
-import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor, restoreOverlay, snapshotOverlay } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
+import { copiedUnits } from './copied-quantity-unit.js';
 import { copyProductInStore, createCopyContext } from './copy-product.js';
 import { cloneElementMetadata } from './edit/metadata-clone.js';
 
@@ -95,6 +96,32 @@ const EXPECTED = {
 } as const;
 
 describe.each(WAYS)('an element %s', how => {
+  it.each(['blind', 'restored'] as const)('keeps siblings of %s deletions without readers (#14977)', async mode => {
+    const { store, view: connected } = await open();
+    const view = new MutablePropertyView(null, 'm');
+    const edits = mode === 'blind' ? view : connected;
+    if (mode === 'blind') {
+      edits.setProperty(WALL, 'Pset_Own', 'Note', 'changed');
+      edits.setQuantity(WALL, 'Qto_Own', 'Holes', 9);
+    }
+    edits.deleteProperty(WALL, 'Pset_Own', 'Note');
+    edits.deleteQuantity(WALL, 'Qto_Own', 'Holes');
+    if (mode === 'restored') {
+      const hash = { sourceContentHash: 'a'.repeat(64) };
+      restoreOverlay(view, snapshotOverlay(connected, hash), hash);
+    }
+    const copy = HOW[how]({ store, view, editor: new StoreEditor(store, view) });
+    const saved = await parse(save({ store, view }).content);
+    for (const id of [WALL, copy]) {
+      const properties = extractPropertiesOnDemand(saved, id).flatMap(s => s.properties);
+      const quantities = extractQuantitiesOnDemand(saved, id).flatMap(s => s.quantities);
+      expect.soft(properties.map(p => p.name).sort()).toEqual(['Angle', 'Area', 'Courses', 'Length', 'Mass', 'Volume']);
+      expect.soft(quantities.map(q => q.name).sort()).toEqual(['Area', 'Courses', 'Length', 'Mass', 'Volume']);
+      expect.soft(properties.find(p => p.name === 'Length')).toMatchObject({ value: 30, unitSiScale: 0.001 });
+      expect.soft(quantities.find(q => q.name === 'Length')).toMatchObject({ value: 30, explicitUnitSiScale: 0.001 });
+    }
+  });
+
   it.each([true, false])('keeps the units of its sets (edited first: %s)', async edited => {
     const model = await open();
     if (edited) {
@@ -397,4 +424,16 @@ it.each([
     expect(quantities).toHaveLength(COUNT + 1);
     expect(quantities.filter(q => q.unit === unit)).toHaveLength(COUNT);
   }
+});
+
+it('knows a removed unit after the set was created again without a reader (#14735)', async () => {
+  const { store } = await open();
+  const view = new MutablePropertyView(null, 'm');
+  view.setQuantity(WALL, 'Qto_Own', 'Length', 3, QuantityType.Length, null);
+  view.createQuantitySet(WALL, 'Qto_Own', [{ name: 'Width', value: 5, quantityType: QuantityType.Length }]);
+  // A copy lists the sets of the file with the edits of the session on top.
+  const set = view.getQuantitiesForEntity(WALL, () => extractQuantitiesOnDemand(store, WALL)).find(({ name }) => name === 'Qto_Own')!;
+  const length = set.quantities.find(({ name }) => name === 'Length')!;
+  expect(length.value).toBe(3);
+  expect(copiedUnits(store, view, WALL).quantity(set, length)).toBeNull();
 });

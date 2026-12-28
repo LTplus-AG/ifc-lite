@@ -72,7 +72,7 @@ impl GeometryRouter {
         direction: Vector3<f64>,
     ) -> (Point3<f64>, Point3<f64>) {
         self.test_execution(|e| {
-            e.extend_opening_along_direction(min, max, wall_min, wall_max, direction)
+            e.extend_opening_along_direction(min, max, wall_min, wall_max, direction, || false)
         })
     }
 
@@ -84,6 +84,7 @@ impl GeometryRouter {
         mutated: &mut bool,
         clipper: &ClippingProcessor,
     ) {
-        self.test_execution(|e| e.coaxial_union_prepass(mesh, openings, consumed, mutated, clipper))
+        let unsplit = mesh.triangle_count();
+        self.test_execution(|e| e.coaxial_union_prepass(mesh, openings, consumed, mutated, unsplit, clipper))
     }
 }

@@ -24,6 +24,7 @@ import { readFile } from 'node:fs/promises';
 import type { DiffScope, EntityFingerprint } from '@ifc-lite/diff';
 import type { IfcAPI as WasmIfcAPI } from '@ifc-lite/wasm';
 import type { DiffRef } from './diff-engine.js';
+import { geometryBatches, type ProjectUnitColumns } from './diff-geometry-units.js';
 
 /** Quantization grid for the geometry hash, in metres — the wasm default
  *  (`DEFAULT_GEOM_HASH_TOLERANCE` in `@ifc-lite/geometry`), restated here so
@@ -109,6 +110,8 @@ interface PrePassResult {
   // Pre-pass tail (#4977 review): without these every chunk's fresh decoder
   // re-scans the file for IFCPROJECT / material colours.
   planeAngleToRadians?: number;
+  /** Only from a file whose projects use different units (#14634). */
+  projectUnits?: ProjectUnitColumns;
   materialElementIds?: Uint32Array;
   materialColorCounts?: Uint32Array;
   materialColors?: Uint8Array;
@@ -125,6 +128,7 @@ export interface GeometryPassResult {
   hashes: Map<DiffRef, bigint>;
   aabbs: Map<DiffRef, GeometryAabb>;
   volumes: Map<DiffRef, number>;
+  /** The first project's length unit in metres. */
   unitScale: number;
 }
 
@@ -142,10 +146,6 @@ export interface GeometryPassResult {
  * it is a fixed cap rather than the worker's targetMs-driven adaptive size.
  */
 const JOBS_PER_BATCH = 512;
-
-/** Uint32 slots per job in `PrePassResult.jobs` — see `prePass.jobs.slice(startJob
- *  * JOB_STRIDE, endJob * JOB_STRIDE)` in `@ifc-lite/geometry`'s `processStreamingBytes`. */
-const JOB_STRIDE = 3;
 
 /**
  * Run the wasm geometry pass over one file's bytes and collect per-entity
@@ -208,13 +208,12 @@ export function runGeometryPass(api: WasmIfcAPI, bytes: Uint8Array): GeometryPas
     const styleIds = pre.styleIds ?? new Uint32Array(0);
     const styleColors = pre.styleColors ?? new Uint8Array(0);
 
-    for (let startJob = 0; startJob < total; startJob += JOBS_PER_BATCH) {
-      const endJob = Math.min(startJob + JOBS_PER_BATCH, total);
-      const jobSlice = pre.jobs.slice(startJob * JOB_STRIDE, endJob * JOB_STRIDE);
+    const source = { ...pre, jobs: pre.jobs, totalJobs: total, unitScale };
+    for (const batch of geometryBatches(source, JOBS_PER_BATCH)) {
       const collection = useSource
         ? api.processGeometryBatchFromSource(
-            jobSlice,
-            pre.unitScale ?? 1,
+            batch.jobs,
+            batch.unitScale,
             rtcX,
             rtcY,
             rtcZ,
@@ -224,15 +223,15 @@ export function runGeometryPass(api: WasmIfcAPI, bytes: Uint8Array): GeometryPas
             voidValues,
             styleIds,
             styleColors,
-            pre.planeAngleToRadians,
+            batch.planeAngleToRadians,
             pre.materialElementIds,
             pre.materialColorCounts,
             pre.materialColors,
           )
         : api.processGeometryBatch(
             bytes,
-            jobSlice,
-            pre.unitScale ?? 1,
+            batch.jobs,
+            batch.unitScale,
             rtcX,
             rtcY,
             rtcZ,
@@ -242,7 +241,7 @@ export function runGeometryPass(api: WasmIfcAPI, bytes: Uint8Array): GeometryPas
             voidValues,
             styleIds,
             styleColors,
-            pre.planeAngleToRadians,
+            batch.planeAngleToRadians,
             pre.materialElementIds,
             pre.materialColorCounts,
             pre.materialColors,

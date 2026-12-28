@@ -4,16 +4,19 @@
 
 import type { MeshData } from './types.js';
 
-/** Legacy fallback for the native producer that has no authoritative frame. */
+/**
+ * Legacy fallback for a producer that has no authoritative frame: whether most
+ * meshes of `batch` start within `threshold` of the origin, in world coordinates.
+ */
 export function inferWasmRtcApplied(batch: MeshData[], threshold: number): boolean {
   let small = 0;
   let large = 0;
-  for (const { positions } of batch) {
+  for (const { positions, origin } of batch) {
     if (positions.length < 3) continue;
     const max = Math.max(
-      Math.abs(positions[0]),
-      Math.abs(positions[1]),
-      Math.abs(positions[2]),
+      Math.abs(positions[0] + (origin ? origin[0] : 0)),
+      Math.abs(positions[1] + (origin ? origin[1] : 0)),
+      Math.abs(positions[2] + (origin ? origin[2] : 0)),
     );
     if (max < threshold) small++;
     else large++;

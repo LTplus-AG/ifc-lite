@@ -3,7 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { QuantityType, type Quantity, type QuantitySet } from '@ifc-lite/data';
+import { replaceHistoryRow } from './indexed-mutation-history.js';
 import { findQuantityInBaseSets } from './base-qset-lookup.js';
+import { findNamedMember } from './overlay-member-index.js';
 import { ownUnitSize, sameUnitSize, symbolKeepsSize, type RecordedUnit } from './quantity-unit-size.js';
 import type { Mutation, QuantityMutation } from './types.js';
 
@@ -166,7 +168,7 @@ export function settlePendingQuantityUnits(
     if (rowScale !== undefined) row.unitSiScale = rowScale;
     else delete row.unitSiScale;
 
-    const authored = ctx.newQsets.get(entityId)?.get(qsetName)?.quantities.find(q => q.name === quantName);
+    const authored = findNamedMember(ctx.newQsets.get(entityId)?.get(qsetName)?.quantities, quantName);
     if (authored) authored.unit = unit;
 
     const m = latestHistory.get(targetKey(entityId, qsetName, quantName));
@@ -177,13 +179,13 @@ export function settlePendingQuantityUnits(
       const nextUnit = unit ?? inherited?.symbol;
       const nextSiScale = ownUnitSize(own, qType, nextUnit)
         ?? (nextUnit !== undefined && nextUnit === recorded.symbol ? recorded.siScale : undefined);
-      m.unit = nextUnit;
-      m.unitRemoved = unitRemoved;
-      if (inherited) m.unitFromFile = inherited.fromFile;
-      else if (fromFile) m.unitFromFile = recorded.symbol === undefined ? 'unused' : true;
-      else delete m.unitFromFile;
-      if (nextSiScale !== undefined) m.unitSiScale = nextSiScale;
-      else delete m.unitSiScale;
+      const updated: Mutation = { ...m, unit: nextUnit, unitRemoved };
+      if (inherited) updated.unitFromFile = inherited.fromFile;
+      else if (fromFile) updated.unitFromFile = recorded.symbol === undefined ? 'unused' : true;
+      else delete updated.unitFromFile;
+      if (nextSiScale !== undefined) updated.unitSiScale = nextSiScale;
+      else delete updated.unitSiScale;
+      replaceHistoryRow(history, updated);
     }
   }
 }

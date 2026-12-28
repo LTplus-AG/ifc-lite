@@ -39,7 +39,7 @@ describe('workspace placement persistence (#4226)', () => {
     assert.deepEqual(restoreWorkspacePlacements(disk, state('b')).get('b')?.translation, [0, 0, 0]);
   });
 
-  it('retains the current model when the saved frame already contains 1000 sources', () => {
+  it('refuses a new source without evicting a saved position at 1000 sources (#15032)', () => {
     const disk = storage(), old = state('old');
     old.models = new Map(Array.from({ length: 1000 }, (_, index) => {
       const id = `old-${index}`;
@@ -49,8 +49,12 @@ describe('workspace placement persistence (#4226)', () => {
     saveWorkspacePlacements(disk, old);
     const current = state('current', 'new-source');
     current.modelPlacement = importPlacements(current.modelPlacement, new Map([['current', { translation: [42.001, 0, 0], locked: false }]]));
-    saveWorkspacePlacements(disk, current);
-    assert.deepEqual(restoreWorkspacePlacements(disk, state('reloaded', 'new-source')).get('reloaded')?.translation, [42.001, 0, 0]);
+    const key = 'ifc-lite:placements:v1:' + placementFrameKey(old);
+    const original = disk.getItem(key);
+    assert.throws(() => saveWorkspacePlacements(disk, current), /1000/);
+    assert.ok(disk.getItem(key) === original);
+    assert.equal(restoreWorkspacePlacements(disk, state('reloaded', 'new-source')).size, 0);
+    assert.equal(restoreWorkspacePlacements(disk, state('last', 'old-999')).size, 1);
     assert.equal(restoreWorkspacePlacements(disk, state('old-again', 'old-0')).size, 1);
   });
 
@@ -74,7 +78,7 @@ describe('workspace placement persistence (#4226)', () => {
     const current = state('current', 'new-source');
     current.models.set('last', { ...fixtureModel('last'), sourceContentHash: 'old-999' });
     current.modelPlacement = importPlacements(current.modelPlacement, new Map([['current', { translation: [42, 0, 0], locked: false }]]));
-    saveWorkspacePlacements(disk, current);
+    assert.throws(() => saveWorkspacePlacements(disk, current), /1000/);
     assert.deepEqual(restoreWorkspacePlacements(disk, state('again', 'old-999')).get('again')?.translation, [1, 0, 0]);
   });
 
@@ -142,11 +146,23 @@ describe('workspace placement persistence (#4226)', () => {
   });
 });
 
-it('repairs corrupt storage on the next committed save (#4226)', () => {
+it('keeps malformed JSON until the user explicitly discards it (#4226, #15032)', () => {
   const disk = storage(), original = state('a');
   disk.setItem('ifc-lite:placements:v1:' + placementFrameKey(original), '{broken');
   original.modelPlacement = importPlacements(original.modelPlacement, new Map([['a', { translation: [12, 3, 4], locked: false }]]));
-  saveWorkspacePlacements(disk, original);
-  assert.deepEqual(restoreWorkspacePlacements(disk, state('b')).get('b'),
-    { translation: [12, 3, 4], rotation: { angle: 0, pivot: [0, 0, 0] }, locked: false });
+  assert.throws(() => saveWorkspacePlacements(disk, original), /unreadable/i);
+  assert.equal(disk.getItem('ifc-lite:placements:v1:' + placementFrameKey(original)), '{broken');
+});
+
+it('#15032 refuses a batch of 1001 moves without reporting any of them saved', () => {
+  const disk = storage(), batch = state('batch');
+  batch.models = new Map(Array.from({ length: 1001 }, (_, i) => {
+    const id = String(i);
+    return [id, { ...fixtureModel(id), sourceContentHash: id }];
+  }));
+  batch.modelPlacement = importPlacements(batch.modelPlacement, new Map(
+    [...batch.models.keys()].map(id => [id, { translation: [1, 0, 0], locked: false }]),
+  ));
+  assert.throws(() => saveWorkspacePlacements(disk, batch), /1000/);
+  assert.equal(disk.getItem('ifc-lite:placements:v1:' + placementFrameKey(batch)), null);
 });

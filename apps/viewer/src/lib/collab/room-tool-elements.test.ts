@@ -28,6 +28,7 @@ import { installScriptedMesher, settleRemesh } from '@/test/scripted-mesher';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { entityForPath, pathForEntity, registerStoreSlot } from './entity-paths.js';
 import { referencedExpressIds } from './entity-reference-wire.js';
+import { bindFileRecords } from './file-records.js';
 import { roomSlotRef } from './model-slot-ref.js';
 import { applyRemoteAttribute, attachRemoteApply, mirrorAttribute, mirrorEntityDelete } from './mutation-bridge.js';
 import { createRemoteOverlayEntity } from './remote-entity-create.js';
@@ -666,6 +667,8 @@ describe('someone who is already in the room (#14700)', () => {
     registerStoreSlot(store, SLOT);
     const view = new MutablePropertyView(store.properties, 'theirs'), doc = collab.createCollabDoc(), refused: string[] = [];
     roomYjs.applyUpdate(doc, roomYjs.encodeStateAsUpdate(room.doc));
+    // As the viewer does for whoever has the file: the room holds some of its records already (#14903).
+    bindFileRecords(doc, collab, SLOT, store, undefined);
     const detach = attachRemoteApply(docApi, fakeSession(doc), () => ({ modelId: MODEL, store }), {
       isLocallyDeleted: () => false, onRejectedWrite: (reason) => refused.push(reason),
       onProperty: () => {}, onPropertyDelete: () => {},
@@ -698,13 +701,14 @@ describe('a slot edit that reaches the room and then fails (#14700)', () => {
   it('leaves out what the room never had, and not the number the file has for it', async (t) => {
     t.mock.method(console, 'error', () => {});
     const room = await sharedRoom(), state = () => useViewerStore.getState(), mirror = state().mirrorAttributeEdit;
-    const storey = () => collab.entityToJSON(room.doc.getMap('entities').get(pathForEntity(room.store, STOREY)!) as never).attributes;
-    const before = structuredClone(storey());
-    assert.ok(!('bsi::ifc::prop::ObjectPlacement' in before));
+    // `#1` (IfcProject) holds `UnitsInContext = #9` in the file, which the room does not seed.
+    const project = () => collab.entityToJSON(room.doc.getMap('entities').get(pathForEntity(room.store, 1)!) as never).attributes;
+    const before = structuredClone(project());
+    assert.ok(!('bsi::ifc::prop::UnitsInContext' in before));
     for (const late of [false, true]) {
       useViewerStore.setState({ mirrorAttributeEdit: (...args) => { if (late) mirror(...args); throw new Error('offline'); } });
-      assert.throws(() => recordModellingCommit(useViewerStore, MODEL, (editor) => editor.setPositionalAttribute(STOREY, 5, null)));
-      assert.deepEqual(storey(), before, late ? 'sent and then failed' : 'never sent');
+      assert.throws(() => recordModellingCommit(useViewerStore, MODEL, (editor) => editor.setPositionalAttribute(1, 8, null)));
+      assert.deepEqual(project(), before, late ? 'sent and then failed' : 'never sent');
     }
   });
 });

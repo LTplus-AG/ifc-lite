@@ -168,8 +168,8 @@ export function dryRunAuthoring(
   view: import('@ifc-lite/mutations').MutablePropertyView,
   modelId: string,
   rows: readonly DryRunRow[],
-  splitScopes?: Parameters<typeof import('@ifc-lite/create').splitElementsInStore>[3],
-  readState?: NativeReadState,
+  splitScopes: Parameters<typeof import('@ifc-lite/create').splitElementsInStore>[3] | undefined,
+  readState: NativeReadState,
 ): Map<number, Refusal> {
   const refusals = new Map<number, Refusal>();
   if (rows.length === 0) return refusals;
@@ -200,8 +200,9 @@ export function writeNativeTypeDetach(op: Extract<AuthoringOp, { op: 'type.detac
   detachFromType(draft, dataStore, [resolved.target!]);
 }
 
-export function draftAuthoringOperation(batch: ModelAuthoringBatch, dataStore: IfcDataStore, modelId: string, draft: StoreEditor, row: DryRunRow, refs: Map<string, number>, splitScopes?: Parameters<typeof import('@ifc-lite/create').splitElementsInStore>[3], readState?: NativeReadState): void {
+export function draftAuthoringOperation(batch: ModelAuthoringBatch, dataStore: IfcDataStore, modelId: string, draft: StoreEditor, row: DryRunRow, refs: Map<string, number>, splitScopes: Parameters<typeof import('@ifc-lite/create').splitElementsInStore>[3] | undefined, readState: NativeReadState): void {
   const { op, resolved } = row;
+  const model = readState.models.get(modelId);
   switch (op.op) {
     case 'classification.add': {
       const outcome = addClassificationInDraft(dataStore, draft, resolved.target!, classificationInput(op, dataStore.schemaVersion));
@@ -209,18 +210,17 @@ export function draftAuthoringOperation(batch: ModelAuthoringBatch, dataStore: I
       return;
     }
     case 'material.layers':
-      if (!readState) throw new Error('The native layer source context is unavailable');
       writeReviewedLayers({ modelId, dataStore, view: draft.getMutationView(), editor: draft }, draft,
         draftMethods(dataStore, modelId, draft), resolved.layers!, op, batch.units, readState);
       return;
-    case 'element.replace': {const made=writeNativeReplacement(batch,dataStore,draft,resolved.target!,resolved.storey!,op);refs.set(op.ref,made.expressId);return;}
+    case 'element.replace': {const made=writeNativeReplacement(batch,dataStore,draft,resolved.target!,resolved.storey!,op, model);refs.set(op.ref,made.expressId);return;}
     case 'stair.resize': case 'stair.delete': case 'railing.delete': case 'stair.replace': case 'railing.replace': {
-      const result=writeStairLifecycle(dataStore,draft,batch,op,resolved.target!,resolved.storey);
+      const result=writeStairLifecycle(dataStore,draft,batch,op,resolved.target!,resolved.storey, model);
       if('ref' in op && result.root!==undefined)refs.set(op.ref,result.root);return;
     }
-    case 'curtainWall.create': { const made = writeCurtainWallCreation(dataStore, draft, batch, op, resolved.storey!); refs.set(op.ref, made.curtainWallId); return; }
+    case 'curtainWall.create': { const made = writeCurtainWallCreation(dataStore, draft, batch, op, resolved.storey!, model); refs.set(op.ref, made.curtainWallId); return; }
     case 'stair.create': case 'railing.create': {
-      const made = writeStairCreation(dataStore, draft, batch, op, resolved.storey!);
+      const made = writeStairCreation(dataStore, draft, batch, op, resolved.storey!, model);
       refs.set(op.ref, made.expressId);return;
     }
     case 'type.detach':
@@ -250,14 +250,14 @@ export function draftAuthoringOperation(batch: ModelAuthoringBatch, dataStore: I
       return;
     }
     case 'grid.create': case 'column.createOnGrid': {
-      const id = writeGridCreation(dataStore, draft, batch, op, resolved.storey!, resolved.grid, refs);
+      const id = writeGridCreation(dataStore, draft, batch, op, resolved.storey!, resolved.grid, refs, model);
       refs.set(op.ref, id);
       return;
     }
     case 'element.create': {
       const storey = resolved.storey!;
       const id = addOrdinaryElementInStore(draft, (d) => {
-        ensureStoreyPlacement(dataStore, d, storey);
+        ensureStoreyPlacement(dataStore, d, storey, model);
         return resolveSpatialAnchor(dataStore, storey, d.getMutationView());
       }, authoredElementOf(batch, op));
       refs.set(op.ref, id);

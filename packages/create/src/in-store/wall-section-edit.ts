@@ -8,6 +8,7 @@ import { reshapeWallsInStore, resolveWallJoinAnchor } from './wall-join-edit.js'
 import { toNativeLength } from './anchor.js';
 import { heightRefusal, hostBodyExtent, openingsOf, planCutRefit, type PositionalUpdate } from './edit/hosted-opening-refit.js';
 import { getModelLengthUnitScale } from './edit/length-unit-scale.js';
+import { elementUnitRefusal } from './edit/element-unit-guard.js';
 import { readWallMetres } from './wall-size-edit.js';
 import type { EditTarget } from './edit/target.js';
 
@@ -32,7 +33,7 @@ export function setWallSectionInStore(target: EditTarget, expressId: number, sec
   }
   const wall = readWallMetres(target, expressId);
   if (!target || !wall) {
-    return { ok: false, reason: 'Wall does not have a simple IfcRectangleProfileDef → IfcExtrudedAreaSolid representation' };
+    return { ok: false, reason: elementUnitRefusal(target.dataStore, target.view, expressId) ?? 'Wall does not have a simple IfcRectangleProfileDef → IfcExtrudedAreaSolid representation' };
   }
   const scale = getModelLengthUnitScale(target.dataStore);
   const unit = { lengthUnitScale: scale };

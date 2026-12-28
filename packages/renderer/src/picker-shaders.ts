@@ -12,6 +12,7 @@
 import { relativeToEyeWgsl } from './shaders/relative-to-eye.wgsl.js';
 import { sectionExclusionsWgsl } from './section-exclusions.js';
 import { extraClipWgsl } from './extra-clip-planes.js';
+import { pickSampleWgsl } from './pick-sample.js';
 
 /** Flat meshes: one dynamic-offset uniform slot per mesh, expressIds in a storage buffer. */
 export const flatPickShaderWgsl = `
@@ -86,12 +87,13 @@ export const instancedPickShaderWgsl = `
         ${relativeToEyeWgsl}
         ${extraClipWgsl}
         ${sectionExclusionsWgsl}
+        ${pickSampleWgsl}
         struct Uniforms {
           viewProj: mat4x4<f32>,
           clipBoxMin: vec4<f32>,   // xyz = min corner (world), w = pad
           clipBoxMax: vec4<f32>,   // xyz = max corner (world), w = pad
           sectionPlane: vec4<f32>, // xyz = plane normal, w = plane distance
-          clipFlags: vec4<u32>,    // x: bit0 sectionEnabled, bit1 flipped, bit2 clipBox
+          clipFlags: vec4<u32>,    // x: bit0 sectionEnabled, bit1 flipped, bit2 clipBox; z: whole ids (pick-sample.ts)
           cameraHigh: vec4<f32>,
           cameraLow: vec4<f32>,
         }
@@ -110,10 +112,9 @@ export const instancedPickShaderWgsl = `
         }
         struct VertexOutput {
           @builtin(position) position: vec4<f32>,
-          @location(0) @interpolate(flat) objectId: u32,
+          @location(0) @interpolate(flat) entityId: u32,
           @location(1) @interpolate(flat) instFlags: u32,
           @location(2) worldPos: vec3<f32>,
-          @location(3) @interpolate(flat) sectionEntityId: u32,
         }
         @vertex
         fn vs_main(input: VertexInput, inst: InstanceInput) -> VertexOutput {
@@ -123,18 +124,21 @@ export const instancedPickShaderWgsl = `
           let relative = rteWorldPosition(linear, RteDrawableUniform(inst.anchorHigh, inst.anchorLow)).xyz;
           output.position = uniforms.viewProj * vec4<f32>(relative, 1.0);
           output.worldPos = relative;
-          // bit 30 = instanced marker; express id in the low 30 bits.
-          output.objectId = 0x40000000u | (inst.instEntityId & 0x3FFFFFFFu);
-          output.sectionEntityId = inst.instEntityId;
+          output.entityId = inst.instEntityId;
           output.instFlags = inst.instFlags;
           return output;
         }
         @fragment
         fn fs_main(input: VertexOutput) -> @location(0) u32 {
-          let excluded = sectionExcluded(input.sectionEntityId);
+          let excluded = sectionExcluded(input.entityId);
           // Hidden occurrences (flags bit 1) are not pickable — mirror the render-pass
           // discard so a hidden instanced element can't be selected through the picker.
           if ((input.instFlags & 2u) != 0u) {
+            discard;
+          }
+          // The flag is the last frame's; the table is this request's own
+          // hide/isolate filter, which may differ from it (#15591).
+          if (!entityVisible(input.entityId)) {
             discard;
           }
           // Mirror the main render's section + crop-box discards for occurrences.
@@ -155,7 +159,7 @@ export const instancedPickShaderWgsl = `
               discard;
             }
           }
-          return input.objectId;
+          return entitySample(input.entityId, uniforms.clipFlags.z != 0u);
         }
       `;
 
@@ -176,13 +180,14 @@ export const lanePickShaderWgsl = `
         ${relativeToEyeWgsl}
         ${extraClipWgsl}
         ${sectionExclusionsWgsl}
+        ${pickSampleWgsl}
         struct Uniforms {
           viewProj: mat4x4<f32>, // translation-free RTE projection
           model: mat4x4<f32>,    // linear transform; translation lives in originHigh/Low
           clipBoxMin: vec4<f32>,
           clipBoxMax: vec4<f32>,
           sectionPlane: vec4<f32>,
-          clipFlags: vec4<u32>,    // x: bit0 section, bit1 flipped, bit2 clipBox; y: lane anchor
+          clipFlags: vec4<u32>,    // x: bit0 section, bit1 flipped, bit2 clipBox; y: lane anchor; z: whole ids
           originHigh: vec4<f32>,
           originLow: vec4<f32>,
           quantParams: vec4<f32>,  // xyz = lattice min, w = step (quantized batches only)
@@ -238,6 +243,6 @@ export const lanePickShaderWgsl = `
               discard;
             }
           }
-          return 0x40000000u | (input.entityId & 0x3FFFFFFFu);
+          return entitySample(input.entityId, uniforms.clipFlags.z != 0u);
         }
       `;

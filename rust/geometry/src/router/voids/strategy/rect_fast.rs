@@ -7,6 +7,7 @@
 
 use super::super::frame_snap::frame_snap_tolerance;
 use super::super::{CutterKind, VoidContext};
+use super::inner::HostPose;
 use crate::program::openings::execute::Execution;
 use crate::{Mesh, Point3};
 
@@ -25,21 +26,21 @@ pub(in crate::router::voids) fn try_cut(
     ctx: &VoidContext,
     element_id: u32,
     host_bounds: ((f32, f32, f32), (f32, f32, f32)),
-    turned: bool,
+    pose: &HostPose<'_>,
 ) -> Option<Mesh> {
     if !crate::rect_fast::enabled() {
         return None;
     }
     // A turned wall and its openings were rounded in the world before they came
     // into this frame. Any other wall still shows its rounding in its coordinates.
-    let world_rounding = if turned {
+    let world_rounding = if pose.turned {
         let (min, max) = host_bounds;
         let world = [min.0, min.1, min.2, max.0, max.1, max.2];
         frame_snap_tolerance(world.iter().fold(0.0, |m, v| f64::from(v.abs()).max(m)))
     } else {
         0.0
     };
-    let fast = execution.try_rect_fast(host, unwelded, ctx, world_rounding)?;
+    let fast = execution.try_rect_fast(host, unwelded, ctx, world_rounding, pose)?;
     // Same per-host cut-effect snapshot the exact path records, so
     // fast-path hosts aren't missing from the diagnostics.
     execution.record_host_cut_effect(
@@ -64,6 +65,7 @@ impl Execution {
         unwelded: &Mesh,
         ctx: &VoidContext,
         world_rounding: f64,
+        pose: &HostPose<'_>,
     ) -> Option<Mesh> {
         let (wmn, wmx) = host.bounds();
         let wall_min = Point3::new(wmn.x as f64, wmn.y as f64, wmn.z as f64);
@@ -75,7 +77,7 @@ impl Execution {
                 CutterKind::Rectangular(omn, omx, dir) => {
                     let (fmn, fmx) = match dir {
                         Some(d) => self.extend_opening_along_direction(
-                            *omn, *omx, wall_min, wall_max, *d,
+                            *omn, *omx, wall_min, wall_max, *d, || pose.lies_flat(),
                         ),
                         None => (*omn, *omx),
                     };

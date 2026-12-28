@@ -29,6 +29,7 @@ import { clearGpuScoutOwnership, getPrimaryLoadEpoch, isProvisionalScoutGeometry
 import { invalidateLandXmlGpuOwnershipAfterSceneClear } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { adoptedSceneOutlivesEmptyGeometry, directSnapshotOutlivesEmptyGeometry, restoreDirectSnapshotBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { captureScoutCameraRestore, userMovedCamera, type CameraFitSnapshot } from './streamingBounds.js';
+import { noteDrawnGeometry } from '@/lib/geometry-backing/drawn-geometry-version';
 import { activeLoadTrace } from '@/lib/perf/activeLoadTrace';
 
 export { applyFederationOffsetToShard } from './instancedFederationOffset.js';
@@ -301,6 +302,8 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       lastGeometryLengthRef, processedMeshIdsRef, ensureQueuePump,
     });
 
+    // A failed append leaves the length uncommitted. Streaming uploads can still be queued.
+    if (!uploadsAsStream && lastGeometryLengthRef.current === currentLength && !scene.hasQueuedMeshes()) noteDrawnGeometry(renderer, contentVersion);
     fitInitialStreamingCamera({
       renderer, scene, geometry, coordinateInfo, isStreaming, fitExcludedIds,
       isProvisionalScout, restoreScoutCamera, cameraFittedRef, robustFitAccRef,

@@ -27,6 +27,7 @@
 //! - `relation_splits`: the property relations an edit takes elements off;
 //! - `attrs` / `nominal` / `lines` / `readers` / `units`: the serializers and
 //!   text readers those phases call;
+//! - `reattach`: property sets deleted by name and attached again later;
 //! - `ledger`: the header's modification count;
 //! - `write`: the driver.
 
@@ -60,6 +61,7 @@ mod property_value;
 mod quantity_sources;
 mod quantity_unit_replay;
 mod readers;
+mod reattach;
 mod record;
 mod ref_lists;
 mod refilter;

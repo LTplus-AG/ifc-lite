@@ -171,7 +171,7 @@ fn prepare_overlay(log: &MutationLog) -> Result<(Overlay, HashSet<u32>), Unsuppo
     }
     let creation_ids: HashSet<u32> =
         log.active_mutations().filter(|m| m.kind == MutationKind::CreateEntity).map(|m| m.entity_id).collect();
-    o.pending_creates.clone_from(&creation_ids);
+    o.hold_creations(log);
     Ok((o, creation_ids))
 }
 
@@ -255,6 +255,7 @@ fn apply_named_attribute(
         }
     }
     o.set_attribute(e, attr, text);
+    o.note_attachment_write(base, m);
 }
 
 fn apply_positional_attribute(
@@ -363,6 +364,7 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
                 }
                 if let Some(value) = m.new_value.as_ref() {
                     apply_positional_attribute(&mut o, base, e, index as usize, value, &final_types, &mut earlier);
+                    o.note_attachment_write(base, m);
                 }
             }
             MutationKind::UpdateEntityType => {
@@ -377,11 +379,7 @@ pub(crate) fn replay(log: &MutationLog, base: &mut BaseSets<'_, '_>) -> Result<O
                 o.set_retype(e, trimmed.to_string(), m.predefined_type.clone());
             }
             MutationKind::CreateEntity => {
-                // The payload was restored for references and write order. Its
-                // relationships start affecting set ownership at this row.
-                // The property cache follows that visibility independently of
-                // the index of edited relationships, whose records are unchanged.
-                o.pending_creates.remove(&e);
+                o.begin_creation(base, m);
             }
             MutationKind::DeleteEntity => o.delete_entity(e),
             // Refused before the loop.

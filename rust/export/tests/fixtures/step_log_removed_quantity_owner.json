@@ -1,0 +1,11 @@
+{
+  "log": {
+    "modelId": "model",
+    "mutations": [
+      { "id": "m1", "timestamp": 0, "modelId": "model", "type": "UPDATE_POSITIONAL_ATTRIBUTE", "entityId": 40, "attributeName": "@4", "newValue": ["#2"] },
+      { "id": "m2", "timestamp": 0, "modelId": "model", "type": "CREATE_QUANTITY", "entityId": 1, "psetName": "Qto_C", "propName": "Added", "newValue": 7, "quantityType": 0 }
+    ],
+    "exportedAt": 0
+  },
+  "quantities": [["Length", 5], ["Height", 3], ["Added", 7]]
+}

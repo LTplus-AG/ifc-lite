@@ -15,7 +15,7 @@ import { getModelForRef } from '@/sdk/adapters/model-compat';
 import { ensureSourceRoomEntities } from '@/sdk/adapters/store-adapter-collab.js';
 import { StoreEditor } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
-import { isUnmirroredMutation, movedEntityOf } from './mutation-room-history.js';
+import { isUnmirroredMutation, movedEntityOf, publishedInSession } from './mutation-room-history.js';
 
 /** Give the room what it lacks of these records, and of all they refer to. Throws when it cannot take them. */
 export function shareRecords(state: ViewerState, modelId: string, store: IfcDataStore, view: MutablePropertyView, ids: Iterable<number>): void {
@@ -52,12 +52,16 @@ export function mirrorSlotStep(state: ViewerState, modelId: string, view: Mutabl
   }
 }
 
+type Membership = 'RelatedObjects' | 'RelatedElements';
+
 /** Refused text stays visible after Undo. Its predecessors are newest first (#15337). */
-function replayRelatedObjects(view: MutablePropertyView, id: number, source: unknown): unknown {
-  const named = view.getAttributeMutationsForEntity(id, true).find(edit => edit.name === 'RelatedObjects');
+function replayMembers(
+  view: MutablePropertyView, id: number, name: Membership, index: 4 | 5, source: unknown,
+): unknown {
+  const named = view.getAttributeMutationsForEntity(id, true).find(edit => edit.name === name);
   if (!named) {
     const positions = view.getPositionalMutationsForEntity(id);
-    return withStepReferences(positions?.has(5) ? positions.get(5) : source, true);
+    return withStepReferences(positions?.has(index) ? positions.get(index) : source, true);
   }
   for (const candidate of [named.value, ...(named.earlierLists ?? [])]) {
     if (typeof candidate === 'string') {
@@ -72,21 +76,29 @@ function replayRelatedObjects(view: MutablePropertyView, id: number, source: unk
   return withStepReferences(source, true);
 }
 
-/** #15350. An empty write identifies the relationship, but only the completed batch gives its value. */
+/** #15350. Only the completed batch gives the final list. Moving a wall between
+ * existing storeys can change both lists without ever emptying either. */
 export function prepareUnlinkReplay(
   state: ViewerState, modelId: string, store: IfcDataStore, view: MutablePropertyView, targets: Iterable<Mutation>,
 ): ((current: ViewerState) => void) | undefined {
   const session = state.collabSession, slot = roomSlotFor(state, modelId);
   if (!session || !slot || !state.canCollabEdit()) return;
-  const ids = new Set<number>(), local = new Set<number>();
+  const ids = new Map<number, Membership>();
+  const local = { RelatedObjects: new Set<number>(), RelatedElements: new Set<number>() };
   for (const mutation of targets) {
+    const { type, entityId, attributeName } = mutation;
     // Batches with additions already publish through mirrorSlotStep.
-    if (mutation.type === 'CREATE_ENTITY') return;
-    if (mutation.type === 'UPDATE_ATTRIBUTE' && mutation.attributeName === 'RelatedObjects'
-      && isUnmirroredMutation(mutation)) local.add(mutation.entityId);
-    if (mutation.type !== 'UPDATE_POSITIONAL_ATTRIBUTE' || mutation.attributeName !== '@5') continue;
-    if (isUnmirroredMutation(mutation) || movedEntityOf(mutation) !== undefined) local.add(mutation.entityId);
-    else if (Array.isArray(mutation.newValue) && mutation.newValue.length === 0) ids.add(mutation.entityId);
+    if (type === 'CREATE_ENTITY') return;
+    if (type === 'UPDATE_ATTRIBUTE' && (attributeName === 'RelatedObjects' || attributeName === 'RelatedElements')
+      && isUnmirroredMutation(mutation)) local[attributeName].add(entityId);
+    if (type !== 'UPDATE_POSITIONAL_ATTRIBUTE' || (attributeName !== '@4' && attributeName !== '@5')) continue;
+    const name = attributeName === '@4' ? 'RelatedElements' : 'RelatedObjects';
+    if (isUnmirroredMutation(mutation) || movedEntityOf(mutation) !== undefined) {
+      local[name].add(entityId);
+    } else if (name === 'RelatedElements' ? publishedInSession(mutation, session)
+      : Array.isArray(mutation.newValue) && mutation.newValue.length === 0) {
+      ids.set(entityId, name);
+    }
   }
   if (!ids.size) return;
   return current => {
@@ -94,13 +106,17 @@ export function prepareUnlinkReplay(
       || current.getMutationView(modelId) !== view || getModelForRef(current, modelId)?.ifcDataStore !== store) return;
     const restore: Array<() => void> = [];
     try {
-      for (const id of ids) {
-        if (local.has(id) || view.isDeleted(id)) continue;
+      for (const [id, name] of ids) {
+        if (local[name].has(id) || view.isDeleted(id)) continue;
         const record = view.getNewEntity(id) ?? store.getEntity?.(id);
-        if (!record || !/^(IFCRELAGGREGATES|IFCRELNESTS)$/i.test(record.type)
-          || attributeNamesForStore(store, record.type)[5] !== 'RelatedObjects') continue;
-        const value = replayRelatedObjects(view, id, record.attributes[5]);
-        if (!Array.isArray(value)) throw new Error(`Invalid #${id}.RelatedObjects`);
+        const index = name === 'RelatedElements' ? 4 : 5;
+        if (!record) continue;
+        const type = record.type.toUpperCase();
+        const matches = name === 'RelatedElements' ? type === 'IFCRELCONTAINEDINSPATIALSTRUCTURE'
+          : type === 'IFCRELAGGREGATES' || type === 'IFCRELNESTS';
+        if (!matches || attributeNamesForStore(store, record.type)[index] !== name) continue;
+        const value = replayMembers(view, id, name, index, record.attributes[index]);
+        if (!Array.isArray(value)) throw new Error(`Invalid #${id}.${name}`);
         // Joined records already have room paths. Never send an unresolved local id to the STEP owner.
         const encoded = encodeRoomAttributeValue(store, value, true, child => {
           const path = pathForEntity(store, child);
@@ -108,8 +124,8 @@ export function prepareUnlinkReplay(
           return path;
         });
         restore.push(rememberRoomAttributes(session, store, id));
-        if (current.mirrorAttributeEdit(modelId, id, 'bsi::ifc::prop::RelatedObjects', encoded) === false) {
-          throw new Error(`the room did not take #${id}.RelatedObjects`);
+        if (current.mirrorAttributeEdit(modelId, id, `bsi::ifc::prop::${name}`, encoded) === false) {
+          throw new Error(`the room did not take #${id}.${name}`);
         }
       }
     } catch (error) {

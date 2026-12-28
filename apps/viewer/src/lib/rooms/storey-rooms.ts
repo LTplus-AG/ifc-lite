@@ -34,7 +34,7 @@ import { type Pt } from '@/lib/rooms/plate-geometry';
 import { occupancyTest, spaceMeshTriangles } from './room-occupancy';
 import { clearRoomLayouts, DEFAULT_MIN_AREA, DEFAULT_WELD, layoutFaces, layoutVersion, undoHead } from './room-layout';
 import { floorToFloorHeight } from './floor-height';
-import { modelStoreys } from '@/lib/commands/modeling/workspace-storeys';
+import { modelStoreys, storeyHeight } from '@/lib/commands/modeling/workspace-storeys';
 import { displayedTranslation, placementFor } from '@/lib/model-placement/state';
 import { isZeroRotation, modelPointToWorkspacePoint } from '@/lib/model-placement/rotation';
 import { modelRotationBaker } from '@/lib/model-placement/rotation-bake';
@@ -105,15 +105,18 @@ function storeyPlan(s: ViewerState, modelId: string, storeyId: number, plane: Wo
   const storeys = modelStoreys(s, modelId);
   const storey = storeys.find((st) => st.expressId === storeyId);
   if (!storey) return null;
-  const floorToFloor = floorToFloorHeight(storeys.map((st) => ({ id: st.expressId, elev: st.elevation })), storeyId);
-  const shiftY = coord?.originShift?.y ?? 0;
+  const floorToFloor = floorToFloorHeight(storeys.map((st) => ({ id: st.expressId, elev: storeyHeight(st) })), storeyId);
+  // The floor the plane draws on (#15348), before the model's workspace move: the meshes do not hold that move.
+  const offset = plane.spec.kind === 'storey' ? plane.spec.offset : 0;
+  const floorY = plane.localToRender([0, 0, -offset])[1] - displayedTranslation(s.modelPlacement, modelId)[2];
   return {
     meshes: meshesOverride ?? model?.geometryResult?.meshes ?? [],
     coord,
-    elevation: storey.elevation,
+    /** The floor in the room frame, render + origin shift. */
+    elevation: floorY + (coord?.originShift?.y ?? 0),
     floorToFloor,
     /** Render-Y band of the storey, inset like the wall band. */
-    band: { lo: storey.elevation - shiftY + BAND_MARGIN, hi: storey.elevation + floorToFloor - shiftY - BAND_MARGIN },
+    band: { lo: floorY + BAND_MARGIN, hi: floorY + floorToFloor - BAND_MARGIN },
     toLocal: roomFrameToLocal(s, modelId, plane, coord),
   };
 }

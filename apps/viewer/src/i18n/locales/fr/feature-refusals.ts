@@ -228,6 +228,7 @@ export const featureRefusalsFr = {
   'featureRefusal.bcf.actionDenied': 'Le serveur n’autorise pas l’action « {action} » sur ce sujet.',
   'featureRefusal.bcf.confirmedAbsent': 'Le serveur ne garde aucune trace de cette écriture.',
   'featureRefusal.bcf.discarded': 'La mise à jour a été abandonnée, car le sujet avait été modifié sur le serveur.',
+  'featureRefusal.bcf.matchesRejected': 'Toutes les correspondances possibles ont été écartées : cette écriture est close. Rien n’a été renvoyé.',
   'featureRefusal.bcf.interrupted': 'La page a été fermée ou rechargée pendant l’envoi.',
   'featureRefusal.bcf.receiptId': 'La réponse du serveur BCF ne contient aucun identifiant valide.',
   'featureRefusal.bcf.receiptCredential': 'La réponse du serveur BCF contient des identifiants d’accès.',

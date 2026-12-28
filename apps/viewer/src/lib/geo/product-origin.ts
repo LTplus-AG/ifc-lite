@@ -117,12 +117,22 @@ export function resolveProductOriginMeters(
   return resolveProductPlacementMeters(store, productId, strictDirections)?.origin ?? null;
 }
 
-/** Keep the product's own Z alongside its origin after composing the parent placements. */
+/** A product's world origin beside its place in the placement it hangs from, in metres. */
+export interface ProductPlacement {
+  origin: Point3;
+  /** The product's own origin in the frame of `parentId`. */
+  local: Point3;
+  localZ: number;
+  /** `PlacementRelTo` of the product's placement; null when that is the world. */
+  parentId: number | null;
+}
+
+/** Keep the product's own origin and parent alongside its origin after composing the parent placements. */
 export function resolveProductPlacementMeters(
   store: IfcDataStore,
   productId: number,
   strictDirections = false,
-): { origin: Point3; localZ: number } | null {
+): ProductPlacement | null {
   const product = store.getEntity(productId);
   const placementId = entityRef(product?.attributes?.[5]);
   if (placementId === null) return null;
@@ -132,7 +142,7 @@ export function resolveProductPlacementMeters(
   const walked = walkPlacementChain(placementId, (id) => entityRef(store.getEntity(id)?.attributes?.[0]));
   if (walked.end === 'cycle') return null;
   let point: Point3 = { x: 0, y: 0, z: 0 };
-  let localZ = 0;
+  let local = point;
   for (const id of walked.ids) {
     const placement = store.getEntity(id);
     if (!placement || String(placement.type).toUpperCase() !== 'IFCLOCALPLACEMENT') return null;
@@ -141,12 +151,14 @@ export function resolveProductPlacementMeters(
     const resolved = applyRelativePlacement(store, relativePlacementId, point, strictDirections);
     if (!resolved) return null;
     point = resolved;
-    if (id === placementId) localZ = point.z;
+    if (id === placementId) local = point;
   }
 
   const scale = getIfcLengthUnitScale(store);
   return {
     origin: { x: point.x * scale, y: point.y * scale, z: point.z * scale },
-    localZ: localZ * scale,
+    local: { x: local.x * scale, y: local.y * scale, z: local.z * scale },
+    localZ: local.z * scale,
+    parentId: walked.ids[1] ?? null,
   };
 }

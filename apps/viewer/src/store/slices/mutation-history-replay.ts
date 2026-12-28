@@ -26,7 +26,7 @@ import { newMutationBatchId, withMutationBatchTags } from './mutation-batch-tags
 import { remeshForBatch } from '@/lib/remesh/remesh-registry.js';
 import { moveChangeSetEntries, recordHistory } from './mutation-history-record.js';
 import { isGeorefMutation } from './mutation-history-prune.js';
-import { applyMapConversionOrigin, getGeorefFieldOrigin, type MapConversionField } from './georef-explicit-notes.js';
+import { applyMapConversionOrigin, getGeorefFieldOrigin, previousGeorefValue, type MapConversionField } from './georef-explicit-notes.js';
 import { getModelForRef, isLegacyMutationRef } from '@/sdk/adapters/model-compat';
 import { transientMutationDenialReason } from '../mutation-permission.js';
 import { toast } from '@/components/ui/toast';
@@ -36,6 +36,7 @@ import { mirrorTreeMoves, storeySourcesBeforeReplay } from '@/lib/collab/room-tr
 import { treeBefore } from '@/lib/collab/tree-relations.js';
 import { ElementInUseError, PartsInUse } from './mutation-parts-in-use.js';
 import { mirrorSlotStep } from './mutation-room-slots.js';
+import { mirrorMetadataReplayStep } from '@/sdk/adapters/store-adapter-metadata.js';
 
 type Get = () => ViewerState;
 type Set = (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void;
@@ -72,10 +73,12 @@ function replayGeorefStep(set: Set, modelId: string, mutation: Mutation, directi
   set((s) => ({ ...moveTop(s, direction, modelId, [mutation]), ...georefPatch(s, modelId, mutation, direction) }));
 }
 
+const POSITION_FIELDS: readonly MapConversionField[] = ['eastings', 'northings', 'orthogonalHeight'];
+
 export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation, direction: Direction): Partial<ViewerState> {
   const [, entityKey, field] = mutation.attributeName!.split('.');
   const entity = entityKey as 'projectedCRS' | 'mapConversion';
-  const value = direction === 'undo' ? mutation.oldValue : mutation.newValue;
+  const value = direction === 'undo' ? previousGeorefValue(mutation) : mutation.newValue;
   const georefMutations = new Map(s.georefMutations);
   const modelMuts = { ...georefMutations.get(modelId) };
   const entityMuts = { ...modelMuts[entity] } as Record<string, unknown>;
@@ -87,8 +90,10 @@ export function georefPatch(s: ViewerState, modelId: string, mutation: Mutation,
     if (value === undefined || value === null) {
       applyMapConversionOrigin(modelMuts, mapField, 'none');
     } else if (note) {
+      // Only position fields downgrade `'none' -> 'implicit'` on undo (#15192: unstated 0 / geographic residue).
+      // Non-position fields such as an authored `scale` return to `note.prev` (`'none'`) so they are not treated as viewer-filled.
       const target = direction === 'undo'
-        ? (note.prev === 'none' && note.next === 'explicit' ? 'implicit' : note.prev)
+        ? (note.prev === 'none' && note.next === 'explicit' && POSITION_FIELDS.includes(mapField) ? 'implicit' : note.prev)
         : note.next;
       applyMapConversionOrigin(modelMuts, mapField, target);
     }
@@ -160,9 +165,11 @@ function replayStep(replay: Replay, mutation: Mutation, direction: Direction): b
     applyUndoToView(get, set, modelId, view, target, stash);
     // What the batch added is on its way out; only the records it edited go back to a value of their own.
     if (created && !created.has(target.entityId)) mirrorSlotStep(get(), modelId, view, target, created);
+    if (!created?.has(target.entityId)) mirrorMetadataReplayStep(get(), modelId, view, target);
   } else {
     applyRedoToView(get, set, modelId, view, target);
     if (created) mirrorSlotStep(get(), modelId, view, target, created);
+    mirrorMetadataReplayStep(get(), modelId, view, target);
   }
   return true;
 }

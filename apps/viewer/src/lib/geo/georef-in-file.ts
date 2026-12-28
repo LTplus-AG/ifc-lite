@@ -81,26 +81,40 @@ export function ifcxGeorefEdits(dataStore: IfcDataStore | null | undefined, pend
  */
 export function ifcxGeoreferencing(
   dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, mutationView: MutablePropertyView | null | undefined, changesOnly: boolean, applyMutations = true,
+  onOmittedRecord?: (entityId: number) => void,
 ): Ifc5Georeference {
   if (!dataStore) return { leftOut: [] };
   const applied = applyMutations ? { mutationView, georefMutations: ifcxGeorefEdits(dataStore, edits) } : {};
-  return resolveIfc5Georeference({ dataStore, ...applied, applyMutations, changesOnly });
+  return resolveIfc5Georeference({ dataStore, ...applied, applyMutations, changesOnly, onOmittedRecord });
 }
 
 /**
  * A model's pending georeferencing edits. `edited` is what the warnings before they are lost count, `written` whether
  * the model's own file gets any of them, and `leftOut` the note to show when it does not get all. One edit can do both:
  * a plain IfcMapConversion takes new Eastings but not the factors changed beside them (#14804).
+ * Raw STEP overrides already count as entity edits. In the changes review they also need the writer’s
+ * dependency check, even without a separate edit in the georeferencing panel.
  */
 export function pendingGeoreferencing(
   schemaVersion: string, dataStore: IfcDataStore | null | undefined, edits: GeorefMutationDataLike | undefined, view: MutablePropertyView | null | undefined,
-): { edited: boolean; written: boolean; leftOut: TranslationKey | null } {
-  if (!editsGeoreferencing(schemaVersion, dataStore, edits, view)) return { edited: false, written: false, leftOut: null };
-  if (schemaVersion === 'IFC5') {
-    const { value, cleared = false, leftOut } = ifcxGeoreferencing(dataStore, edits, view, true);
+  reviewRecords = false,
+): { edited: boolean; written: boolean; leftOut: TranslationKey | null; omittedGeorefRecords?: number } {
+  const edited = editsGeoreferencing(schemaVersion, dataStore, edits, view);
+  if (schemaVersion === 'IFC5' && (edited || (reviewRecords && view))) {
+    let omitted = 0;
+    const countOmission = () => { omitted++; };
+    const { value, cleared = false, leftOut } = ifcxGeoreferencing(
+      dataStore, edits, view, true, true, reviewRecords ? countOmission : undefined,
+    );
     // Neither written nor left out is an edit that says the same in metres: the model's own file has it already.
-    return { edited: true, written: cleared || value !== undefined, leftOut: ifcxGeorefNotes(leftOut)[0] ?? null };
+    return {
+      edited,
+      written: edited && (cleared || value !== undefined),
+      ...(omitted > 0 && { omittedGeorefRecords: omitted }),
+      leftOut: ifcxGeorefNotes(leftOut)[0] ?? (omitted > 0 ? 'exportDialog.ifcxGeoref.unusedRecords' : null),
+    };
   }
+  if (!edited) return { edited: false, written: false, leftOut: null };
   const written = writesGeoreferencing(dataStore, edits, view);
   const leftOut = !written || losesValues(schemaVersion, dataStore, edits, view);
   return { edited: true, written, leftOut: leftOut ? 'exportDialog.georefNotWrittenNote' : null };

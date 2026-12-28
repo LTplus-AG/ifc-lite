@@ -50,6 +50,18 @@ const ctx = () => getCommandRuntime().ctx as CommandContext;
 const doors = () => (s().mutationViews.get(MODEL_ID)?.getNewEntities() ?? []).filter((e) => e.type.toUpperCase() === 'IFCDOOR');
 const near = (actual: number, expected: number, message: string) => assert.ok(Math.abs(actual - expected) < 1e-3, `${message}: ${actual}, expected ${expected}`);
 
+/** The wall as a polygonal mesh of this outline, 2.5 m high. */
+async function openMeshWall(outline: P[]): Promise<void> {
+  const n = outline.length, bottom = outline.map((_, i) => i + 1), top = bottom.map((i) => i + n);
+  const faces = [[...bottom].reverse(), top, ...bottom.map((i) => [i, (i % n) + 1, (i % n) + 1 + n, i + n])];
+  const step = FZK.replace(/^#18672=[^;]*;/m, () => `#18672= IFCPOLYGONALFACESET(#99990001,.T.,(${faces.map((_, i) => `#${99990002 + i}`).join(',')}),$);\n`
+    + `#99990001= IFCCARTESIANPOINTLIST3D((${[0, 2.5].flatMap((z) => outline.map(([x, y]) => `(${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)})`)).join(',')}));\n`
+    + faces.map((face, i) => `#${99990002 + i}= IFCINDEXEDPOLYGONALFACE((${face.join(',')}));`).join('\n'));
+  assert.notEqual(step, FZK);
+  await seedModelingSession({ step });
+  assert.ok(s().enterModelWorkspace({ modelId: MODEL_ID, storeyId: GROUND }));
+  s().startCommand('door.place');
+}
 async function openWall(outline: P[]): Promise<void> {
   const step = FZK.replace(/^#18660=[^;]*;/m, () => `#18660= IFCPOLYLINE((${[...outline, outline[0]].map((_, i) => `#${99990001 + (i % outline.length)}`).join(',')}));\n`
     + outline.map(([x, y], i) => `#${99990001 + i}= IFCCARTESIANPOINT((${x.toFixed(4)},${y.toFixed(4)}));`).join('\n'));
@@ -77,8 +89,8 @@ afterEach(() => {
 });
 
 describe('hosted placement in a wall that is not a box (#15251)', () => {
-  it('an L-shaped wall: preview, cut and slide handle are in the wall at the pointer', async () => {
-    await openWall(L);
+  for (const [name, open] of [['wall', openWall], ['wall stored as a mesh (#15254)', openMeshWall]] as const) it(`an L-shaped ${name}: preview, cut and slide handle are in the wall at the pointer`, async () => {
+    await open(L);
     move(3.1);
     assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: true });
     near(previewDepth(), 0.26, 'the preview is as deep as the wall and 1 cm per side');
@@ -93,12 +105,13 @@ describe('hosted placement in a wall that is not a box (#15251)', () => {
     near(cut.max[1], 0.29, 'the cut ends 5 cm behind the wall');
   });
 
-  for (const [name, outline, x, reasonKey] of [
-    ['on the leg of an L-shaped wall', L, 0.8, 'hostedPlace.unevenWall'],
-    ['where a second leg lies in line', C, 3.1, 'hostedPlace.splitWall'],
+  for (const [name, outline, x, reasonKey, open] of [
+    ['on the leg of an L-shaped wall', L, 0.8, 'hostedPlace.unevenWall', openWall],
+    ['where a second leg lies in line', C, 3.1, 'hostedPlace.splitWall', openWall],
+    ['on the leg of an L-shaped mesh', L, 0.8, 'hostedPlace.unevenWall', openMeshWall],
   ] as const) {
     it(`${name}: says why, previews nothing and places nothing`, async () => {
-      await openWall(outline);
+      await open(outline);
       move(x);
       assert.equal(gesture().host?.expressId, WALL);
       assert.deepEqual(DOOR_PLACE.validate!(gesture(), ctx()), { ok: false, reasonKey });

@@ -221,6 +221,7 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
   });
 
   // Whether a file can hold a value is decided per value: one edit can be written in part.
+  // The project is in millimetres and the CRS names no map unit, so a new conversion also states METRE and Scale 0.001 (#14602).
   const X4X3 = (source: string): string => source.replace("'IFC4'", "'IFC4X3_ADD2'");
   const NO_CONVERSION = CONVERSION.replace(/#36=.*\n/, '');
   const SCALED = X4X3(CONVERSION).replace(/#36=.*\n/, '#36=IFCMAPCONVERSIONSCALED(#20,#35,2600000.,1200000.,400.,1.,0.,1.,1.,1.,1.);\n');
@@ -231,11 +232,11 @@ describe('Export modified IFC with georeferencing edits of an IFC5 model (#14804
     { name: 'Eastings and factors on a plain conversion of an IFC4X3 file', source: X4X3(CONVERSION), schema: 'IFC4X3', edits: { eastings: 2600005, ...factors(2) },
       note: true, record: /#36=IFCMAPCONVERSION\(#20,#35,2600005\./ },
     { name: 'factors on an IFC4 file without a conversion', source: NO_CONVERSION, schema: 'IFC4', edits: factors(2),
-      note: true, record: /=IFCMAPCONVERSION\(#20,#35,0\.,0\.,0\.,\$,\$,\$\);/ },
+      note: true, record: /=IFCMAPCONVERSION\(#20,#35,0\.,0\.,0\.,\$,\$,0\.001\);/ },
     { name: 'factors on an IFC4X3 file without a conversion', source: X4X3(NO_CONVERSION), schema: 'IFC4X3', edits: factors(2),
-      note: false, record: /=IFCMAPCONVERSIONSCALED\(#20,#35,0\.,0\.,0\.,\$,\$,\$,2\.,2\.,2\.\);/ },
+      note: false, record: /=IFCMAPCONVERSIONSCALED\(#20,#35,0\.,0\.,0\.,\$,\$,0\.001,2\.,2\.,2\.\);/ },
     { name: 'factors on an IFC4X3_RC4 file without a conversion, whose schema has no scaled one', source: NO_CONVERSION.replace("'IFC4'", "'IFC4X3_RC4'"), schema: 'IFC4X3', edits: factors(2),
-      note: true, record: /=IFCMAPCONVERSION\(#20,#35,0\.,0\.,0\.,\$,\$,\$\);/ },
+      note: true, record: /=IFCMAPCONVERSION\(#20,#35,0\.,0\.,0\.,\$,\$,0\.001\);/ },
     { name: 'Eastings and factors on a scaled conversion', source: SCALED, schema: 'IFC4X3', edits: { eastings: 2600005, ...factors(2) },
       note: false, record: /#36=IFCMAPCONVERSIONSCALED\(#20,#35,2600005\.,.*,2\.,2\.,2\.\);/ },
     { name: 'Eastings and one factor alone on a scaled conversion, which keeps the other two (#14852)', source: SCALED, schema: 'IFC4X3', edits: { eastings: 2600005, factorX: 2 },

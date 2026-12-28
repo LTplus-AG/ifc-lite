@@ -246,12 +246,16 @@ pub(super) fn apply_quantity_mutation(
     m: &LogMutation,
 ) -> Result<(), String> {
     let e = m.entity_id;
+    let sets = if o.deleted_qsets.contains(&(e, set.to_string())) {
+        Vec::new()
+    } else {
+        base.qsets(e)
+    };
     let current = m
         .quantity_type
         .is_none()
-        .then(|| find_quantity_in_sets(effective::qsets_for(o, base, e), set, name))
+        .then(|| find_quantity_in_sets(effective::qsets_for(o, &sets, e), set, name))
         .flatten();
-    let sets = if o.deleted_qsets.contains(&(e, set.to_string())) { Vec::new() } else { base.qsets(e) };
     let prev = previous_edit(o, base, &sets, e, set, name);
     let prev_active = prev.filter(|q| q.op == Op::Set);
     let ty = m.quantity_type.map(|t| t as u8)

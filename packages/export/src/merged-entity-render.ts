@@ -9,8 +9,8 @@
  */
 
 import type { IfcSourceBytes } from '@ifc-lite/parser';
-import { warningDetail, type ExportWarningDetail } from './export-warning-details.js';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { modelWarningDetails, warningDetail, type ExportWarningDetail } from './export-warning-details.js';
+import { filterHiddenRefsFromRelationshipLine, hostedFeatureExcludedWarnings } from './reference-collector.js';
 import { STYLE_RESCUE_TYPES } from './style-closure.js';
 import { finishMergedConversion } from './merged-header.js';
 import type { MergedUpgradePruning } from './schema-converter-unrooted-upgrade.js';
@@ -175,6 +175,16 @@ export function collectNormalizeCaveats(
   }
 }
 
+/** Adds the lines of one model that a selection left without their host to the warnings of the merge. */
+export function noteExcludedFeatures(
+  excludedIds: ReadonlySet<number> | undefined, model: MergeModelInput, label: string, warnings: Set<string>, warningDetails: ExportWarningDetail[],
+): void {
+  for (const detail of modelWarningDetails(label, hostedFeatureExcludedWarnings(excludedIds, model.dataStore))) {
+    warnings.add(detail.message);
+    warningDetails.push(detail);
+  }
+}
+
 /** Shared post-loop finalization for both sync `export()` and async `collectMergedDocument()`. */
 export function finishMergedEntityLines(
   allEntityLines: string[],
@@ -186,6 +196,7 @@ export function finishMergedEntityLines(
   sharedShapes: SharedProductShapes,
   guidToFinalId: MergedGuids,
   normalizeWarnings: Set<string>,
+  warningDetails: ExportWarningDetail[],
 ): string[] {
   listKeptContexts(
     allEntityLines,
@@ -194,16 +205,16 @@ export function finishMergedEntityLines(
   );
   setup.minted.appendTo(allEntityLines);
   enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
-  for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) {
+  for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims, warningDetails)) {
     normalizeWarnings.add(warning);
   }
-  const { warnings: pruned, quantityWarnings } = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId);
+  const { warnings: pruned, quantityWarnings } = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId, warningDetails);
   const retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped);
   for (const warning of [
-    ...movedStoreysWarning(setup.movedStoreys),
+    ...movedStoreysWarning(setup.movedStoreys, warningDetails),
     ...pruned,
-    ...sharedShapes.finish(allEntityLines),
-    ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped),
+    ...sharedShapes.finish(allEntityLines, warningDetails),
+    ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped, warningDetails),
   ]) {
     normalizeWarnings.add(warning);
   }
@@ -223,9 +234,10 @@ export function buildMergeStats(
   changedValueWarnings: readonly string[] = [],
   warningDetails: ExportWarningDetail[] = [],
 ): MergeExportResult['stats'] {
-  const warnings = [...unitWarnings.warnings(), ...normalizeWarnings, ...changedValueWarnings];
+  const unitDetails = unitWarnings.details();
+  const warnings = [...unitDetails.map(({ message }) => message), ...normalizeWarnings, ...changedValueWarnings];
   return {
     modelCount, totalEntityCount, fileSize,
-    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings, warningDetails,
+    federatedModelCount: unitWarnings.federatedCount, normalizedModelCount, droppedContainerCount, warnings, warningDetails: [...unitDetails, ...warningDetails],
   };
 }

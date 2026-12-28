@@ -124,9 +124,8 @@ pub(crate) fn bake(content: &[u8], opts: &StepOptions, log: &MutationLog, fresh_
 }
 
 /// [`export_step_with_log`], writing as it goes. The source is read, never
-/// copied: memory beyond the record index grows with the EDITS (the lines they
-/// change, the records they generate). Conversions requiring a whole-DATA
-/// adaptation hold the body until references or placements have been settled.
+/// copied. Deletions and conversions that need file-wide reference repair
+/// hold DATA until dependencies or placements have been settled.
 pub fn export_step_with_log_to_writer<W: Write>(
     content: &[u8],
     opts: &StepOptions,
@@ -258,6 +257,7 @@ fn emit<W: Write>(
         .map_err(|e| invalid(format!("export_step_with_log: {}", e.0)))?;
     let mut pass = Pass::new(&src, family, overlay);
     pass.fresh_set_global_ids = fresh_sets;
+    (pass.converting, pass.target_ifc2x3) = (converting, target_is_ifc2x3);
     pass.count_schema = crate::schema_convert::canon(merge_target.unwrap_or(&target));
     pass.whole_counts = super::counts::are_whole(pass.count_schema);
     // Of a deleted id no record is written, not even the last.
@@ -275,11 +275,9 @@ fn emit<W: Write>(
     // Count rewritten source lines before the header, using the stream’s filter so withheld lines nominate nothing.
     prepare::prepare_edited_lines(&mut pass, &src)?;
     report_edited(&mut pass);
+    prepare::prepare_split_relations(&mut pass, &src)?;
     generate(&mut pass, collected).map_err(unwritable)?;
     write_created(&mut pass).map_err(unwritable)?;
-    // A conversion can drop an attribute or a record, so there the finished file decides which rounded value is named.
-    let rounded = std::mem::take(&mut pass.rounded);
-    let mut out = Finished::new(out, if converting { rounded.iter().map(|c| c.record).collect() } else { HashSet::new() });
 
     let typed_properties = src.preserve_latin1 || (crate::schema_typed_properties::applies(&source_label, &target)
         && (!pass.overlay.retype_order.is_empty() || !pass.created_lines.is_empty()));
@@ -308,11 +306,21 @@ fn emit<W: Write>(
     let may_drop_assignment = omits_quantities || !pass.overlay.retypes.is_empty()
         && (!src.of_type("IFCRELDEFINESBYTYPE").is_empty() || !pass.omitted_type_assignments.is_empty()
             || pass.overlay.retypes.values().any(|(ty, _)| ty.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE")));
-    let delay_header = defer_varying || may_prune_upgrade.is_some() || may_drop_assignment;
-    let modified_count = pass.ledger.modified_count();
-    let header = |mut out: &mut dyn Write, created| write_header(&mut out, opts, content, converting, &target, modified_count + created);
-    if !delay_header { header(&mut out, new_entities)?; }
-    let mut body = crate::schema_ifc2x3_placements::Body::for_conversion(&mut out, target_is_ifc2x3, defer_varying || temporal_buffer || typed_properties || may_drop_assignment, may_prune_upgrade);
+    // A source record can be withheld after an earlier user has been written.
+    // Keep that decision out of the streaming filter so order cannot affect it.
+    let may_withhold = !pass.overlay.tombstones.is_empty() || !pass.withheld_created.is_empty()
+        || pass.mutated_lines.values().any(|(line, _)| line.is_err());
+    let delay_header = defer_varying || may_prune_upgrade.is_some() || may_drop_assignment || may_withhold;
+    let rounded = std::mem::take(&mut pass.rounded);
+    let check_values = converting || may_withhold || may_drop_assignment;
+    let wanted = if check_values { rounded.iter().map(|c| c.record).collect() } else { HashSet::new() };
+    let mut out = Finished::new(out, wanted);
+    let mut modified_count = pass.ledger.modified_count(&HashSet::new());
+    let header = |mut out: &mut dyn Write, edits| write_header(&mut out, opts, content, converting, &target, edits);
+    if !delay_header { header(&mut out, modified_count + new_entities)?; }
+    let mut body = crate::schema_ifc2x3_placements::Body::for_conversion(
+        &mut out, target_is_ifc2x3, delay_header || temporal_buffer || typed_properties, may_prune_upgrade,
+    );
     for &id in pass.left_out.iter().chain(&pass.withheld_created) { body.note_omitted(id); }
     let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(content, &source_label, &target); flatten.note_all(content, pass.mutated_lines.iter().filter_map(|(id, (t, _))| Some((*id, t.as_deref().ok()?)))
         .chain(pass.generated.iter().chain(&pass.rewritten_lines).chain(&pass.georef_lines).chain(&pass.created_lines).map(|(id, l)| (*id, l.as_str()))));
@@ -334,21 +342,25 @@ fn emit<W: Write>(
     body.prune_type_assignments(&target, pass.omitted_type_assignments);
     let (delta, deferred_entities) = checks.finish_with_header(body, target_is_ifc2x3.then_some(&mut slot_fill), pass.ids, &mut |out, varying, omitted| {
         if !delay_header { return Ok(()); }
-        new_entities -= pass.generated.iter().chain(&pass.georef_lines).chain(&pass.created_lines)
+        new_entities -= pass.generated.iter().chain(&pass.georef_lines).chain(&pass.created_lines).chain(pass.split_lines.values().flatten())
             .filter(|(id, _)| omitted.contains(id)).count();
-        header(out, new_entities + varying)
+        if !omitted.is_empty() {
+            modified_count = pass.ledger.modified_count(omitted);
+            pass.changed.retain(|change| !omitted.contains(&change.record));
+        }
+        header(out, modified_count + new_entities + varying)
     })?;
     written = written.checked_add_signed(delta).unwrap_or(written);
     out.write_all(b"ENDSEC;\nEND-ISO-10303-21;\n")?;
 
     let mut changed = std::mem::take(&mut pass.changed);
-    changed.extend(if converting { out.keep(rounded, &target) } else { rounded });
+    changed.extend(if check_values { out.keep(rounded, &target) } else { rounded });
     pass.warnings.extend(changed.iter().map(|c| c.message.clone()));
     let stats = prepare::build_export_stats(
         written,
         &src,
         new_entities + deferred_entities,
-        pass.ledger.modified_count(),
+        modified_count,
         std::mem::take(&mut pass.warnings),
         &slot_fill,
         &checks,

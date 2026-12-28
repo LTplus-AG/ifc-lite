@@ -147,6 +147,28 @@ describe('placements the scanner cannot follow', { skip }, () => {
     assert.deepEqual(reads, [0, WINDOW]);
   });
 
+  it('marks placement $ as unplaced without extra reads and keeps real origin placements (#14994)', async () => {
+    const noPlaceWall = (id: number) => `#${id}=IFCWALL($,$,'NoPlace ${id}',$,$,$,#9999,$);\n`;
+    const mixed = fileOf(
+      noPlaceWall(10) + wall(11, 100) + placement(120, '0.,0.,0.') + wall(12, 120),
+      placement(100, '50.,0.,0.'),
+    );
+    const { tile, at, lost, result } = await scan(mixed);
+    assert.equal(result.totalProducts, 3, 'absent-placement wall must not be dropped beside a waiting wall');
+    assert.deepEqual([...lost], [10]);
+    assert.equal(tile(10).unplaced, true);
+    assert.equal(tile(12).unplaced, undefined);
+    assert.deepEqual(at(12), [0, 0, 0], 'real placement at the origin keeps its position');
+    assert.deepEqual(at(11), [50, 0, 0]);
+
+    const many = Array.from({ length: 200 }, (_, i) => noPlaceWall(1000 + i)).join('');
+    const { reads, metered } = meter(fileOf(many, noPlaceWall(2000)));
+    const scanned = await scan(metered);
+    assert.equal(scanned.result.totalProducts, 201);
+    assert.equal(scanned.lost.size, 201);
+    assert.deepEqual(reads, [0, WINDOW], 'absent placements must trigger zero extra reads');
+  });
+
   it('stops reading at its limit and still hands out every product', async () => {
     const { EntityBlockIndex } = await import('./entity-block-index.js');
     const { LatePlacements } = await import('./unbounded-late-placements.js');

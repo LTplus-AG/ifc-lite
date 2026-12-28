@@ -19,9 +19,9 @@ use ifc_lite_core::slot;
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
 
-use super::base::{qty, PSet};
-use super::collect::Collected;
-use super::cow::{next_occurrence, ReuseByName};
+use super::base::qty;
+use super::collect::{Collected, RegeneratedPSetEntry};
+use super::cow::next_occurrence;
 use super::enumerated::enumerated_tokens;
 use super::jsval::JsVal;
 use super::ledger::Kind;
@@ -55,8 +55,8 @@ fn set_record(id: u32, guid: &str, owner: &str, class: &str, name: &str, text: &
 /// The generated property-set lines, and the ids of the sets written for a
 /// type object's own names.
 type PsetLines = (Vec<Line>, Vec<(String, u32)>);
-/// Generated quantity-set lines, and `(anchor_rel_id, line_offset)` pairs for in-place relation ordering.
-type QsetLines = (Vec<Line>, Vec<(u32, usize)>);
+/// Generated quantity-set lines and the source positions of their relationships.
+type QsetLines = (Vec<Line>, Vec<((u32, bool), usize)>);
 
 /// `HAS_PROPERTY_SETS_SLOT`.
 const HAS_PROPERTY_SETS_SLOT: usize = slot::IfcTypeObject::HAS_PROPERTY_SETS.index();
@@ -152,7 +152,7 @@ pub(super) fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
 /// for a type object's own (`HasPropertySets`) names.
 fn pset_lines(
     pass: &mut Pass<'_, '_>,
-    entry: &(u32, Vec<PSet>, ReuseByName, HashMap<String, String>),
+    entry: &RegeneratedPSetEntry,
     type_owned: &[String],
     claimed: &mut HashSet<u32>,
     units: &mut UnitWriter,
@@ -262,17 +262,20 @@ fn qset_lines(
             set_lines.push((id, format!("#{id}={entity}({},$,{unit},{value}{formula});", quoted(&q.name))));
             append_reference(&mut refs, id);
         }
-        let unit_lines = units.take_lines();
-        if refs.is_empty() { lines.extend(unit_lines); continue; }
+        lines.extend(units.take_lines());
+        if refs.is_empty() && !qset.preserve_empty_source {
+            continue;
+        }
         let set_id = pass.allocate()?;
         let kept = qset.replaces.as_ref().map(|(set, rels)| (*set, rels.as_slice()));
         let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
         set_lines.push(set_record(set_id, &guid, &owner, "IFCELEMENTQUANTITY", &qset.name, qset.text.as_deref().unwrap_or("$,$"), &refs));
         let rel_id = pass.allocate()?;
         let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
-        lines.extend(unit_lines);
         lines.extend(set_lines);
-        if let Some(anchor) = qset.anchor_rel.filter(|&a| pass.src.has(a)) { anchors.push((anchor, lines.len())); }
+        if let Some(anchor) = qset.anchor_rel.filter(|&(id, _)| pass.src.has(id)) {
+            anchors.push((anchor, lines.len()));
+        }
         lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
     }
     Ok((lines, anchors))

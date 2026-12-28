@@ -287,6 +287,95 @@ describe('streaming demand (#13165)', () => {
     }
   }
 
+  function emptyTile(tileId: number) {
+    return encodeTilePayload({
+      tileId, originYup: [0, 0, 0], boundsMin: [0, 0, 0], boundsMax: [0, 0, 0],
+      productIds: new Uint32Array(), productColors: new Uint32Array(), opaquePages: [], transparentPages: [],
+      prototypes: [], instancedGroups: [], flatTriangles: 0, instanceCount: 0,
+    });
+  }
+
+  for (const scenario of ['empty', 'resized', 'moved', 'zoomed', 'drawable', 'many']) {
+    it(`#15562 checks distant placed boxes before fitting the only unplaced wall (${scenario})`, async t => {
+      const controller = new AbortController(), visible = new Set([0]), warnings: Error[] = [];
+      t.after(() => controller.abort());
+      const boxes = Array.from({ length: scenario === 'many' ? 40 : 2 }, (_, i) => meta(i + 1, i % 2 ? 4000 : -4000));
+      const wall = { ...meta(boxes.length + 1, 0), unplaced: true, suppressHlod: true };
+      const first: number[] = [], checked: number[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const demand = new TileDemand([...boxes, wall], {
+        signal: controller.signal, layer: fakeLayer(visible), onWarning: e => warnings.push(e), onUpload() {},
+        onFirstPlace: bounds => first.push(bounds.boundsMin[0]),
+        cache: {
+          async readCachedTile(id) {
+            if (id === wall.tileId) return encoded(id, 1, 8000);
+            checked.push(id);
+            if (id === 1) await gate;
+            return scenario === 'drawable' ? encoded(id, 1, -4000) : emptyTile(id);
+          },
+          readTileProducts: async () => assert.fail('unexpected cache miss'), writeCachedTile: async () => true,
+        },
+        meshers: { mesh: async () => assert.fail('unexpected mesh') },
+      });
+      const lens = { up: [0, 1, 0] as const, fovY: Math.PI / 3, aspect: 1.5 }, forward = [1, 0, 0] as const;
+      const withLens = scenario === 'resized' || scenario === 'zoomed';
+      if (withLens) demand.update([0, 0, 0], 800, 0, forward, lens);
+      else demand.update([0, 0, 0], 800, 0);
+      await setImmediate();
+      assert.deepEqual(first, []);
+      if (withLens) assert.deepEqual(checked, [1], 'the first box is still being read');
+      if (scenario === 'resized') demand.update([0, 0, 0], 600, 200, forward, { ...lens, aspect: 2 });
+      if (scenario === 'moved') demand.update([50, 0, 0], 800, 200);
+      if (scenario === 'zoomed') demand.update([0, 0, 0], 800, 200, forward, { ...lens, fovY: Math.PI / 4 });
+      release();
+      await setImmediate();
+      const shouldFit = scenario === 'empty' || scenario === 'resized';
+      assert.deepEqual(first, shouldFit ? [8000] : []);
+      assert.deepEqual([...visible], [0], 'keep the preview while the wall is off screen');
+      if (shouldFit) {
+        assert.deepEqual(checked, [1, 2]);
+        demand.update([8000, 0, 0], 800, 400);
+        await setImmediate();
+        assert.deepEqual([...visible], [wall.tileId]);
+        assert.deepEqual(first, [8000]);
+      } else if (scenario === 'many') {
+        assert.ok(checked.length > 0 && checked.length <= 8, 'bounded discovery for a stationary view');
+      } else assert.deepEqual(checked, [1]);
+      assert.deepEqual(warnings, []);
+    });
+  }
+
+  it('#15562 retires complete empty boxes from draw and pick, keeping incomplete proxies and the index', async t => {
+    const controller = new AbortController(), visible = new Set([0]), warnings: Error[] = [];
+    t.after(() => controller.abort());
+    const boxes = [meta(1, 0), meta(2, 1), meta(3, 2)], origin = [50, 0, 0] as const;
+    let ids = boxes.map(box => box.tileId), redraws = 0;
+    const demand = new TileDemand([...boxes, { ...meta(4, 0), unplaced: true, suppressHlod: true }], {
+      signal: controller.signal, onWarning: e => warnings.push(e), onUpload() {},
+      hlod: { boxes, origin, redraw: () => { redraws++; } },
+      layer: { ...fakeLayer(visible), setHlodBoxes(next, at) {
+        assert.deepEqual(at, origin);
+        ids = next.map(box => box.tileId);
+      } },
+      cache: {
+        readCachedTile: async id => id === 1 ? emptyTile(id) : null,
+        readTileProducts: async id => Uint32Array.of(id + 200), writeCachedTile: async () => true,
+      },
+      meshers: { async mesh({ tileId }) {
+        return { buffer: tileId === 4 ? encoded(tileId, 1, 8000) : emptyTile(tileId),
+          missingDependencies: Number(tileId === 3), missingProducts: new Uint32Array(), failedProducts: new Uint32Array() };
+      } },
+    });
+    demand.update([0, 0, 0], 800, 0);
+    await setImmediate();
+    assert.deepEqual(ids, [3], 'both cached and freshly meshed complete boxes disappear');
+    assert.equal(redraws, 1);
+    assert.equal(warnings.length, 1);
+    assert.deepEqual([...visible], [0]);
+    assert.deepEqual(boxes.map(box => box.tileId), [1, 2, 3]);
+  });
+
   it('finds out in idle time where tiles without a position are, and none takes a place before that', async () => {
     const n = DEFAULT_MAX_RESIDENT_TILES, far = 2000;
     // Without a position a tile has the box of the model. Tile 1 turns out to be near, tile 2 far away.
@@ -552,7 +641,9 @@ describe('streaming demand (#13165)', () => {
      */
     function parts(
       tiles: UnboundedTileMeta[], products: Map<number, number[]>, mib: Map<number, number>, at = new Map<number, number>(),
-      { failing = {}, most = Infinity, unwritable = false }: { failing?: Record<string, number>; most?: number; unwritable?: boolean } = {},
+      { failing = {}, most = Infinity, unwritable = false, beforeMesh }: {
+        failing?: Record<string, number>; most?: number; unwritable?: boolean; beforeMesh?: (ids: Uint32Array) => Promise<void>;
+      } = {},
     ) {
       const visible = new Map<number, number[]>([[0, []]]), saved: number[] = [], warnings: Error[] = [], controller = new AbortController();
       let meshed = new Map<number, number[]>(), peak = 0, meshes = 0;
@@ -566,6 +657,7 @@ describe('streaming demand (#13165)', () => {
         meshers: {
           mesh: async ({ tileId, productIds }) => {
             meshes++;
+            if (beforeMesh) await beforeMesh(productIds);
             if (failing[productIds.join()]! > 0) { failing[productIds.join()]!--; throw new Error('The mesher stopped'); }
             if (productIds.reduce((sum, id) => sum + (mib.get(id) ?? 1), 0) > 32) throw new Error('RangeError: IFC tile mesh budget exceeded');
             meshed = new Map(meshed).set(tileId, [...productIds]);
@@ -579,7 +671,8 @@ describe('streaming demand (#13165)', () => {
       const shown = () => [...visible.values()].flat().sort((a, b) => a - b);
       /** Where the first tile is, along x. */
       const box = () => { const { min, max, unplaced } = demand['places'].tiles[0]!; return unplaced ? undefined : [min[0], max[0]]; };
-      return { demand, controller, visible, saved, warnings, settle, shown, box, meshes: () => meshes, peak: () => peak };
+      const measured = () => [...meshed.values()].flat();
+      return { demand, controller, visible, saved, warnings, settle, shown, box, measured, meshes: () => meshes, peak: () => peak };
     }
     const large = [11, 12, 13, 14, 15], mesh = new Map([[11, 18], [12, 18], [13, 1], [14, 40], [15, 9]]);
 
@@ -651,6 +744,29 @@ describe('streaming demand (#13165)', () => {
         assert.equal(meshes(), before, 'nothing is left to mesh');
         controller.abort();
       });
+
+      for (const delayed of [11, 12]) {
+        it(`#15562 keeps a failed sibling at rest when part ${delayed} finishes last`, async t => {
+          // Both parts are tried for placement, then for display. Delay the
+          // second read so the preview leaves before or after 11 rejects.
+          let first = 0, second = 0;
+          const { controller, demand, settle, shown, box, warnings } = parts(unplaced(), stored, mesh, at, {
+            failing: { 11: 2 },
+            async beforeMesh(group) {
+              if (group.length !== 1) return;
+              const attempt = group[0] === 11 ? ++first : ++second;
+              if (group[0] === delayed && attempt === 2) await setImmediate();
+            },
+          });
+          t.after(() => controller.abort());
+          demand.update([0, 0, 0], 800, 0);
+          await settle(60);
+          assert.deepEqual([first, second, warnings.length, shown(), box()], [2, 2, 2, [12], [90, 91]]);
+          demand.update([1, 0, 0], 800, 200);
+          await settle(60);
+          assert.deepEqual([first, second, shown(), box()], [3, 2, [11, 12], [40, 91]]);
+        });
+      }
 
       it('counts the parts of a part, too', async () => {
         const four = new Map([[1, [1, 2, 3, 4]]]), sizes = new Map([[1, 20], [2, 20], [3, 10], [4, 10]]);
@@ -733,6 +849,84 @@ describe('streaming demand (#13165)', () => {
       }
       assert.equal(warnings.length, 1, 'the product that is too large by itself');
       controller.abort();
+    });
+
+    it('#15562 retries a split part displaced during its first mesh in a still view', async t => {
+      const ids = Array.from({ length: 26 }, (_, i) => 10_000 + i);
+      const tiles = [{ ...meta(1, 0), productCount: ids.length }, ...full(2, 5).slice(0, 95)];
+      // The last four products split into A (40 MiB) and B (2 MiB) at slots 22 and 23.
+      const mib = new Map(ids.slice(0, 24).map(id => [id, 20]));
+      const at = new Map([[10_022, 200], [10_023, 200]]);
+      let release!: () => void, attempts = 0;
+      const children = new Promise<void>(resolve => { release = resolve; });
+      const { controller, demand, settle, shown, meshes, warnings, peak } = parts(tiles, stored(tiles).set(1, ids), mib, at, {
+        async beforeMesh(group) {
+          if (group[0] === 10_022 && group.length === 4) await setImmediate(); // let the first 22 settle
+          if (group[0] === 10_024 && ++attempts === 1) await setImmediate(); // B finishes after A splits
+          if (group.length === 1 && at.has(group[0]!)) await children;
+        },
+      });
+      t.after(() => { controller.abort(); release(); });
+      demand.update([0, 0, 0], 800, 0);
+      await settle();
+      assert.equal(attempts, 1);
+      assert.deepEqual(shown().filter(id => id >= 10_000), ids.slice(0, 22));
+      release(); // A's children measure below 12 px, so the still-unmeasured B returns.
+      await settle();
+      assert.equal(attempts, 2);
+      assert.ok(shown().includes(10_024) && shown().includes(10_025));
+      assert.ok(peak() <= DEFAULT_MAX_RESIDENT_TILES);
+      assert.deepEqual(warnings, []);
+      const idle = meshes();
+      await settle();
+      assert.equal(meshes(), idle);
+    });
+
+    for (const [count, neighbors] of [[30, 95], [200, 0]] as const) {
+      it(`#15562 fills the share of ${count} small split parts in one still view beside ${neighbors} tiles`, async t => {
+        const ids = Array.from({ length: count }, (_, i) => 10_000 + i);
+        const tiles = [meta(1, 0), ...full(2, 5).slice(0, neighbors)];
+        tiles[0]!.max = [202, 2, 2];
+        tiles[0]!.productCount = count;
+        // The placed root qualifies, but each measured leaf scores only 2 / 200 * 800 = 8 px.
+        const { controller, demand, settle, shown, meshes, peak, warnings } = parts(
+          tiles, stored(tiles).set(1, ids), new Map(ids.map(id => [id, 20])), new Map(ids.map(id => [id, 200])),
+        );
+        t.after(() => controller.abort());
+        demand.update([0, 0, 0], 800, 0);
+        await settle();
+        const expected = neighbors ? DEFAULT_MAX_RESIDENT_TILES / 4 : DEFAULT_MAX_RESIDENT_TILES;
+        assert.equal(shown().filter(id => id >= 10_000).length, expected);
+        assert.ok(shown().includes(10_000), 'the first leaf wins its place back when scores tie');
+        assert.equal(shown().length, DEFAULT_MAX_RESIDENT_TILES);
+        assert.equal(peak(), DEFAULT_MAX_RESIDENT_TILES);
+        assert.deepEqual(warnings, []);
+        const idle = meshes();
+        await settle();
+        assert.equal(meshes(), idle, 'no retries once the view settles');
+      });
+    }
+
+    it('#15562 promotes the 128th discovered part on a 40 km camera move without a probe', async t => {
+      const ids = Array.from({ length: 128 }, (_, i) => i + 1);
+      const root = { ...meta(1, 0), productCount: ids.length, unplaced: true, suppressHlod: true };
+      const { controller, demand, shown, settle, peak, warnings, measured } = parts(
+        [root], new Map([[1, ids]]), new Map(ids.map(id => [id, 20])), new Map([[128, 40_000]]),
+      );
+      t.after(() => controller.abort());
+      // Give idle discovery enough views to exhaust even the siblings beyond the resident limit.
+      for (let i = 0; i < 6; i++) {
+        demand.update([i, 0, 0], 800, i * 200);
+        await settle();
+      }
+      assert.ok(measured().includes(128), 'the distant leaf has already been located');
+      assert.equal(shown().length, DEFAULT_MAX_RESIDENT_TILES);
+      assert.ok(!shown().includes(128));
+      demand.update([40_000, 0, 5], 800, 1400, [0, 0, -1]);
+      await settle();
+      assert.ok(shown().includes(128), 'the nearby part must displace a distant sibling');
+      assert.equal(peak(), DEFAULT_MAX_RESIDENT_TILES);
+      assert.deepEqual(warnings, []);
     });
 
     it('leaves places for other tiles, however many parts one has', async () => {

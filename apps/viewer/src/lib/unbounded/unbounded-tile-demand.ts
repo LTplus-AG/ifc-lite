@@ -15,7 +15,7 @@ import type { EncodedTile, RecyclingMesherPool } from './unbounded-mesher-pool.j
 import { center, completeTile, isPermanentTileBudgetError } from './unbounded-tile-mesh.js';
 import { TilePlaces, type Bounds } from './unbounded-tile-places.js';
 import { TileSizes } from './unbounded-tile-sizes.js';
-import { awaitMemoryFreed, sameDemandView, TileStability } from './unbounded-tile-stability.js';
+import { awaitMemoryFreed, sameCamera, sameDemandView, TileStability } from './unbounded-tile-stability.js';
 import type { UnshownObjects } from './unbounded-unshown-objects.js';
 
 type Point = readonly [number, number, number];
@@ -79,6 +79,7 @@ export class TileDemand {
 
   update(eye: Point, height: number, now = performance.now(), forward?: Point, lens?: DemandLens): void {
     if (this.options.signal.aborted) return;
+    if (this.last && !sameCamera(this.last, eye, forward, lens)) this.places.cancelFit();
     this.replaceLost();
     const delay = 100 - (now - this.lastRefresh);
     if (delay > 0) {
@@ -114,7 +115,7 @@ export class TileDemand {
     });
     this.stability.updateOutside(view, ranked, this.parts);
     if (!this.parts.size) return ranked;
-    const parts = ranked.map(tile => this.partsOf(tile));
+    const parts = ranked.map(tile => this.places.rankParts(this.partsOf(tile), view));
     return [...parts.flatMap(some => some.slice(0, MAX_PARTS)), ...parts.flatMap(some => some.slice(MAX_PARTS))].slice(0, DEFAULT_MAX_RESIDENT_TILES);
   }
 
@@ -126,10 +127,7 @@ export class TileDemand {
     return this.parts.get(tile.tileId)?.find(part => this.split.get(part.tileId)?.includes(productId)) ?? tile;
   }
 
-  /** All parts rank as the tile does. With ids of their own they would come last among tiles that are equally near. */
-  private partsOf(tile: UnboundedTileMeta): UnboundedTileMeta[] {
-    return (this.parts.get(tile.tileId) ?? [tile]).filter(part => !this.excluded.has(part.tileId));
-  }
+  private partsOf(tile: UnboundedTileMeta): UnboundedTileMeta[] { return (this.parts.get(tile.tileId) ?? [tile]).filter(part => !this.excluded.has(part.tileId)); }
 
   /** Keep a requested probe tile first under the same read and residency budgets, and of its parts the one with the product. */
   setProbeTile(asked?: UnboundedTileMeta, productId?: number): void {
@@ -157,20 +155,15 @@ export class TileDemand {
   }
 
   /** The box of one product, which must have geometry. */
-  probeProductBounds(tile: UnboundedTileMeta, id: number, signal: AbortSignal): Promise<ProductBounds> {
-    return this.bounds.ofProduct(tile, id, signal);
-  }
+  probeProductBounds(tile: UnboundedTileMeta, id: number, signal: AbortSignal): Promise<ProductBounds> { return this.bounds.ofProduct(tile, id, signal); }
 
   /** The box around several products, also before their tiles are loaded (#14750). */
-  meshProductBounds(productIds: Uint32Array, originYup: Point, signal: AbortSignal): Promise<MeasuredBounds> {
-    return this.bounds.ofProducts(productIds, originYup, signal);
-  }
+  meshProductBounds(productIds: Uint32Array, originYup: Point, signal: AbortSignal): Promise<MeasuredBounds> { return this.bounds.ofProducts(productIds, originYup, signal); }
 
   private buildTargets(): UnboundedTileMeta[] {
     const framed = this.framedParts();
     if (!this.probeTile && !framed.length) { this.priorityIds.clear(); return this.cameraTargets; }
     const parts = this.probeTile ? this.partsOf(this.probeTile) : [], own = !this.probeTile || this.probeProduct === undefined ? undefined : this.partWith(this.probeTile, this.probeProduct).tileId;
-    // The part with the product first, then the others in their order.
     parts.sort((a, b) => Number(b.tileId === own) - Number(a.tileId === own));
     const first = new Map([...parts.slice(0, MAX_PARTS), ...framed].map(part => [part.tileId, part])), ofProbe = new Set(parts.map(part => part.tileId));
     this.priorityIds = new Set([...ofProbe, ...framed.map(part => part.tileId)]);
@@ -187,7 +180,9 @@ export class TileDemand {
 
   private rankAgain(): void {
     if (this.last) this.cameraTargets = this.rankCameraTargets(this.last);
+    const previous = this.targets;
     this.targets = this.buildTargets();
+    this.places.retryReturningParts(previous, this.targets, this.attempted, this.unread, this.split, this.running);
     this.stability.notifyRoomWaiters();
     const first = this.places.takeFirst();
     if (first) this.options.onFirstPlace?.(first);
@@ -234,7 +229,9 @@ export class TileDemand {
     this.missing.judge(this.last, this.places.known, this.running.size === Number(this.placing !== undefined),
       tile => this.partsOf(tile).some(({ tileId }) => !this.resident.has(tileId) && !this.unread.has(tileId)));
     if (signal.aborted || this.placing !== undefined || this.running.size + this.bounds.running >= DEFAULT_MAX_CONCURRENT_DEMAND) return;
-    const next = this.placedInVain < MAX_PLACED_IN_VAIN ? this.places.next(id => !this.running.has(id) && !this.attempted.has(id)) : undefined;
+    const ready = (id: number) => !this.running.has(id) && !this.attempted.has(id);
+    const boxes = !this.targets.length && this.options.onFirstPlace ? (root: UnboundedTileMeta) => this.partsOf(root) : undefined;
+    const next = this.placedInVain < MAX_PLACED_IN_VAIN ? this.places.next(ready, boxes) : undefined;
     if (!next) {
       if (!this.running.size && !this.bounds.running) this.proxies.settle(this.targets, this.attempted, this.unread, this.excluded);
       return;
@@ -263,7 +260,7 @@ export class TileDemand {
     });
   }
 
-  /** Mesh a tile only to learn where it is. From then on it counts by its distance like any other. */
+  /** Discover a position or check a sub-threshold box without displacing the preview. */
   private async place(tile: UnboundedTileMeta): Promise<void> {
     const { cache, signal } = this.options, ready = await this.fetch(tile, () => !signal.aborted);
     if (!ready || signal.aborted) return;
@@ -272,7 +269,6 @@ export class TileDemand {
     if (ready.save) await cache.writeCachedTile(tile.tileId, ready.save, true);
   }
 
-  /** The box of the whole tile grows with each part, so its other parts may deserve room now that was refused before. */
   private setPlace(tile: UnboundedTileMeta, payload: UnboundedTilePayload): void {
     const parts = this.parts.get(tile.tileId) ?? [tile];
     this.proxies.sample(tile, payload);
@@ -326,12 +322,14 @@ export class TileDemand {
     return done;
   }
 
-  /** Try all tiles again that this view needs less than `id`. Never `id` itself or a better one, so a still camera comes to rest. */
+  /** Room below this rank can change. A pending or failed split read did not run out of room. */
   private retryBelow(id: number): void {
-    for (const { tileId } of this.targets.slice(this.targets.findIndex(tile => tile.tileId === id) + 1)) this.attempted.delete(tileId);
+    for (const { tileId } of this.targets.slice(this.targets.findIndex(tile => tile.tileId === id) + 1)) {
+      if (this.split.has(tileId) && (this.running.has(tileId) || this.unread.has(tileId))) continue;
+      this.attempted.delete(tileId);
+    }
   }
 
-  /** The layer gives a tile up when the GPU reports later that its buffer failed. Others may fit now. */
   private replaceLost(): void {
     const lost = [...this.resident].filter(id => !this.options.layer.hasTile(id));
     for (const id of lost) {
@@ -343,15 +341,17 @@ export class TileDemand {
     if (lost.length) this.pump();
   }
 
-  private wanted(id: number): boolean {
-    return !this.options.signal.aborted && this.targets.some(t => t.tileId === id);
-  }
+  private wanted(id: number): boolean { return !this.options.signal.aborted && this.targets.some(t => t.tileId === id); }
 
   private async load(tile: UnboundedTileMeta): Promise<void> {
-    const { cache, signal, onUpload } = this.options, id = tile.tileId;
-    const ready = await this.fetch(tile, () => this.wanted(id));
-    if (!ready || !this.wanted(id)) return;
+    const { cache, signal, onUpload } = this.options, id = tile.tileId, ready = await this.fetch(tile, () => this.wanted(id));
+    if (!ready || !this.wanted(id)) {
+      if (!signal.aborted && this.split.has(id) && !this.excluded.has(id)) this.attempted.delete(id);
+      return;
+    }
     if (await this.upload(id, ready.payload)) onUpload(ready.payload);
+    else if (!signal.aborted && this.split.has(id) && !this.wanted(id) && !this.unread.has(id)) this.attempted.delete(id);
+    if (!signal.aborted && this.split.has(id) && this.places.drawable(tile, this.parts.get(id), ready.payload)) this.rankAgain();
     // Also without room, for the next view. decodeTilePayload owns its page data, so the encoded bytes can move.
     if (ready.save && !signal.aborted) await cache.writeCachedTile(id, ready.save, true);
   }
@@ -386,12 +386,15 @@ export class TileDemand {
     }
     // During discovery even a placed tile can have only fallback bounds. Keep the preview until a mesh draws.
     if (!payload.flatTriangles && !payload.instanceCount && this.places.hasUnplacedInIndex) {
+      this.proxies.completeEmpty(tile, this.parts.get(id));
       this.exclude(id);
       if (save && !signal.aborted) await cache.writeCachedTile(id, save, true);
       return;
     }
     this.sizes.set(id, this.productsIn(tile), tilePoolBytes(payload));
+    const measured = (!part || this.placing === id) && this.places.drawable(tile, this.parts.get(id), payload);
     if (this.places.isOpen(tile)) this.setPlace(tile, payload);
+    else if (measured) this.rankAgain();
     return { payload, save };
   }
 }

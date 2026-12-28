@@ -25,7 +25,7 @@ import {
   omittedPropertiesWarning,
   type SourcePropertySets,
 } from './room-step-export-properties';
-import { omitProperty } from './room-property-omissions';
+import { canShareProperty, hasUnsharedProperty, omitProperty, UNSHARED_NAME } from './room-property-omissions';
 
 export { omittedPropertiesWarning };
 
@@ -125,10 +125,9 @@ function reconcileOwnerProperties(
   for (const pset of originalPsets) {
     if ('predefined' in pset && pset.predefined) continue;
     if (isLegacyUnseededOwnSet(pset as { expressId?: number })) continue;
-    // step-seed.ts skips null/undefined property values, so never delete an
-    // unseeded property or a set that carried no seeded properties.
+    // A set with no seedable values is absent even without a deletion.
     if (!pset.properties.some((prop) => prop.value !== null && prop.value !== undefined)) continue;
-    const current = roomPsets[pset.name];
+    const current = Object.hasOwn(roomPsets, pset.name) ? roomPsets[pset.name] : undefined;
     if (legacyUnseededOwnNames?.has(pset.name)) {
       // Seeded related set sharing a name with an unseeded own set: deleting by name
       // would mask the unseeded own set, so keep it and report if the room removed it.
@@ -137,21 +136,25 @@ function reconcileOwnerProperties(
       } else {
         for (const prop of pset.properties) {
           if (prop.value === null || prop.value === undefined) continue;
-          if (!(prop.name in current)) {
+          if (!Object.hasOwn(current, prop.name)) {
             omitProperty(omittedProperties, sourceId, pset.name, LEGACY_ROOM_REASON, prop.name);
           }
         }
       }
       continue;
     }
-    if (!current) {
+    if (!current && !hasUnsharedProperty(originalPsets, pset.name)) {
       // The room only holds ordinary property sets; delete beside any same-named predefined set (#15360).
       view.deletePropertySet(sourceId, pset.name, { besidePredefined: true });
       continue;
     }
     for (const prop of pset.properties) {
       if (prop.value === null || prop.value === undefined) continue;
-      if (!(prop.name in current)) {
+      if (!canShareProperty(pset.name, prop.name)) {
+        omitProperty(omittedProperties, sourceId, pset.name, UNSHARED_NAME, prop.name);
+        continue;
+      }
+      if (!current || !Object.hasOwn(current, prop.name)) {
         if (isAmbiguousPropertyTarget(originalPsets, pset.name, prop.name)) {
           omitProperty(omittedProperties, sourceId, pset.name, DUPLICATE_PROP_REASON, prop.name);
           continue;

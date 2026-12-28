@@ -8,7 +8,8 @@ import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
 import { isTypeObjectEntity, typeOwnPropertySetIds, typeRelatedPropertyIds } from './current-property-sets.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { extractPsetsFromIds, extractTypeEntityOwnProperties } from './on-demand-extractors.js';
+import { getInheritanceChain, normalizeIfcTypeName } from './ifc-schema.js';
+import { extractPsetsFromIds, extractSourceTypeProperties } from './on-demand-extractors.js';
 import { setIdentityKey } from './property-set-merge.js';
 
 /** Whether the set can be passed over: its name is known without decoding it, and is not asked for. */
@@ -169,7 +170,13 @@ export function createSourceSetReader<K extends keyof SourceSets>(
 ): ((expressId: number, asked: string | ((setName: string) => boolean)) => SourceSets[K]) | undefined {
   if (!store.source?.length) return undefined;
   const sets = kind === 'propertySets' ? store.onDemandPropertyMap : store.onDemandQuantityMap;
-  if (!sets?.size) return undefined;
+  if (!sets?.size) {
+    // HasPropertySets has no occurrence-map entry. Leave the quantity map and lazy id buckets alone.
+    if (kind !== 'propertySets') return undefined;
+    // @raw-entity-enumeration-ok source-only reader checks class keys, never an overlay
+    if (!Array.from(store.entityIndex.byType.keys())
+      .some(type => getInheritanceChain(normalizeIfcTypeName(type)).includes('IfcTypeObject'))) return undefined;
+  }
   const extractor = new EntityExtractor(store.source);
   const decode = (setIds: number[], asked: (setName: string) => boolean) => (kind === 'propertySets'
     ? extractPsetsFromIds(store, extractor, setIds, undefined, true, asked)
@@ -182,9 +189,12 @@ export function createSourceSetReader<K extends keyof SourceSets>(
   return (expressId, asked) => {
     const matches = typeof asked === 'string' ? (name: string) => name === asked : asked;
     if (kind === 'propertySets' && isTypeObjectEntity(store, expressId)) {
-      return extractTypeEntityOwnProperties(store, expressId).filter((pset) => matches(pset.name)) as SourceSets[K];
+      // Ordinary sets check the name before reading members. Predefined sets
+      // derive their display name during extraction, so check those afterwards.
+      return extractSourceTypeProperties(store, expressId, true, matches)
+        .filter(pset => !pset.predefined || matches(pset.name)) as SourceSets[K];
     }
-    let setIds = sets.get(expressId) ?? [];
+    let setIds = sets?.get(expressId) ?? [];
     if (passedOver >= 0) setIds = setIds.filter((setId) => !hasOtherName(store, extractor, setId, matches) || count(false));
     return decode(setIds, (name) => count(matches(name)));
   };

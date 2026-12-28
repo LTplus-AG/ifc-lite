@@ -2,7 +2,34 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { PropertySet } from '@ifc-lite/data';
 import type { Mutation, PropertyPath } from '@ifc-lite/mutations';
+
+// A structured IFCX key cannot distinguish a literal delimiter from a namespace.
+export const UNSHARED_NAME = 'name contains "::" and cannot be shared, kept in the STEP file';
+
+export function canShareProperty(set: string, member: string): boolean {
+  return !set.includes('::') && !member.includes('::');
+}
+
+/** A by-name removal would also erase any unshared member of a namesake. */
+export function hasUnsharedProperty(sets: readonly PropertySet[], name: string, globalId?: string): boolean {
+  return sets.some(set => set.name === name && (globalId === undefined || set.globalId === globalId)
+    && !('predefined' in set && set.predefined)
+    && set.properties.some(prop => !canShareProperty(name, prop.name)));
+}
+
+// A detachment selects one source set. As in same-name-set-claims, an
+// existing member belongs to its first holder and a new one to the first set.
+export function detachedMembers(sets: readonly PropertySet[], name: string, globalId: string) {
+  const ordinary = sets.filter(set => set.name === name && !('predefined' in set && set.predefined));
+  if (ordinary.every(set => set.globalId === globalId)) return undefined;
+  const owners = new Map<string, PropertySet>();
+  for (const set of ordinary) for (const prop of set.properties) {
+    if (!owners.has(prop.name)) owners.set(prop.name, set);
+  }
+  return (member: string) => (owners.get(member) ?? ordinary[0])?.globalId === globalId;
+}
 
 type Rename = NonNullable<Mutation['renamedPath']>;
 const DEPENDENT_EDIT = 'depends on a skipped rename';

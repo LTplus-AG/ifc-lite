@@ -31,6 +31,7 @@ import type { ModelSlotRef, StepSeedEntity, StepSeedSource } from '@ifc-lite/col
 import { LEGACY_ROOM_SLOT, roomSlotPath } from './model-slot-ref';
 import { declarationForSeed } from './quantity-declaration';
 import { inUnitOfFile, roomUnitsOf } from './room-units';
+import { canShareProperty } from './room-property-omissions';
 import { ifcClassUri } from './schema-attribute-names';
 
 const PROPERTY_TYPE_NAMES: Record<number, string> = {
@@ -153,6 +154,7 @@ export function buildStepSeedSource(
   const storeyElevations = store.spatialHierarchy?.storeyElevations, units = roomUnitsOf(store);
 
   function* iterate(): Generator<StepSeedEntity> {
+    let skippedNames = 0;
     // @raw-entity-enumeration-ok owner-seed passes the mutation-materialized, reparsed share snapshot, whose source index is complete.
     for (const [expressId, ref] of store.entityIndex.byId.entries()) {
       // Resolve EVERYTHING root-attribute-shaped from the columnar entity
@@ -203,12 +205,14 @@ export function buildStepSeedSource(
         if (pset.predefined) continue;
         for (const prop of pset.properties) {
           if (prop.value === null || prop.value === undefined) continue;
+          if (!canShareProperty(pset.name, prop.name)) { skippedNames++; continue; }
           const values = psets[pset.name] ?? (psets[pset.name] = Object.create(null));
           const exact = unroundedPropertyValue(store, null, expressId, pset.name, prop);
           const value = Array.isArray(exact) ? JSON.stringify(exact) : exact;
           values[prop.name] = {
             type: prop.dataType ?? PROPERTY_TYPE_NAMES[prop.type] ?? 'IfcLabel',
             value,
+            ...(prop.unit !== undefined ? { unit: prop.unit } : {}),
           };
         }
       }
@@ -252,6 +256,7 @@ export function buildStepSeedSource(
         children: childrenByPath.get(roomSlotPath(slot, guid)),
       };
     }
+    if (skippedNames) console.warn('[collab] Skipped properties with "::" in a set or member name:', skippedNames);
   }
 
   return {

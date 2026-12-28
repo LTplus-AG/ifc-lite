@@ -96,6 +96,23 @@ describe('#15360 Seam 2: viewless on-demand readers include IfcTypeObject HasPro
     expect(store.onDemandPropertyMap?.size ?? 0).toBe(0);
     expect(store.getProperties(40).map((s) => s.name)).toEqual(['Pset_WallTypeOwn']);
     expect(store.getProperties(10)).toEqual([]);
+    const read = createSourceSetReader(store, 'propertySets');
+    expect(read?.(40, 'Pset_WallTypeOwn')[0]?.properties[0]?.value).toBe(0.24);
+    expect(read?.(10, 'Pset_WallTypeOwn')).toEqual([]);
+  });
+
+  it('skips unrequested type members before decoding them (#15360)', async () => {
+    const store = await parse(STEP_MIXED);
+    const get = store.entityIndex.byId.get.bind(store.entityIndex.byId);
+    const members: number[] = [];
+    store.entityIndex.byId.get = (id: number) => {
+      if (id === 30 || id === 32) members.push(id);
+      return get(id);
+    };
+    const read = createSourceSetReader(store, 'propertySets');
+    expect(read?.(40, name => name.endsWith('Rel'))[0]?.properties[0]?.value).toBe('Rw52');
+    expect(members).toContain(32);
+    expect(members).not.toContain(30);
   });
 
   it('reads the last HasPropertySets reference beyond the view limit on every source path (#15360)', async () => {

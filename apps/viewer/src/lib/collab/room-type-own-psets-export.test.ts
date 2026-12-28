@@ -145,7 +145,113 @@ async function exportStepFromRoom(
   }
 }
 
+const MIXED_STEP = STEP.replace('(#61,#73)', '(#61,#73,#111,#114)').replace('ENDSEC;\nEND-ISO', [
+  "#110=IFCPROPERTYSINGLEVALUE('Grade',$,IFCLABEL('A'),$);",
+  "#111=IFCPROPERTYSET('0pset60000000000000000',$,'Vendor::Spec',$,(#110));",
+  "#112=IFCPROPERTYSINGLEVALUE('U::Value',$,IFCREAL(0.24),$);",
+  "#113=IFCPROPERTYSINGLEVALUE('Visible',$,IFCLABEL('yes'),$);",
+  "#114=IFCPROPERTYSET('0pset70000000000000000',$,'Pset_Mixed',$,(#112,#113));",
+  'ENDSEC;', 'END-ISO',
+].join('\n'));
+
 describe('#15360 Commit 2: room STEP export preserves legacy type HasPropertySets and applies new deletions', () => {
+  it('shares a type with IFCX delimiters and retains the unshared names on STEP export (#15360)', async () => {
+    const { doc, blobs, slot } = await shareRoom(MIXED_STEP);
+    const path = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;
+    assert.equal(collab.getPropertyValue(doc, path, 'Pset_Mixed', 'Visible')?.value, 'yes');
+    const first = await exportStepFromRoom(doc, blobs, 'delimiters');
+    const original = first.psetsForGuid(WALL_TYPE_GUID);
+    assert.equal(original.find(s => s.name === 'Vendor::Spec')?.properties[0]?.value, 'A');
+    assert.equal(original.find(s => s.name === 'Pset_Mixed')?.properties.find(p => p.name === 'U::Value')?.value, 0.24);
+    assert.ok(first.omittedProperties.some(message => message.includes('Vendor::Spec')));
+    assert.ok(first.omittedProperties.some(message => message.includes('U::Value')));
+
+    const local = await exportStepFromRoom(doc, blobs, 'delimiters-local', (view, id) => {
+      view.deletePropertySet(id(WALL_TYPE_GUID), 'Pset_Mixed');
+    });
+    assert.ok(local.psetsForGuid(WALL_TYPE_GUID).some(s => s.properties.some(p => p.name === 'U::Value')));
+    assert.ok(local.omittedProperties.some(message => message.includes('Pset_Mixed (')));
+
+    // Removing the final visible sibling must not remove the hidden member.
+    assert.ok(collab.deletePropertyValue(doc, path, 'Pset_Mixed', 'Visible'));
+    const after = await exportStepFromRoom(doc, blobs, 'delimiters-after');
+    const mixed = after.psetsForGuid(WALL_TYPE_GUID).find(s => s.name === 'Pset_Mixed');
+    assert.deepEqual(mixed?.properties.map(p => [p.name, p.value]), [['U::Value', 0.24]]);
+  });
+
+  for (const action of ['edit then delete', 'add then delete', 'edit then rename']) {
+    it(`does not replay stale writes to a mixed set after ${action} (#15360)`, async () => {
+      const { doc, blobs, slot } = await shareRoom(MIXED_STEP);
+      const path = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;
+      const rename = action === 'edit then rename';
+      const saved = await exportStepFromRoom(doc, blobs, 'mixed-replay', (view, idOf) => {
+        const id = idOf(WALL_TYPE_GUID);
+        const member = action === 'add then delete' ? 'Added' : 'Visible';
+        view.setProperty(id, 'Pset_Mixed', member, 'no', PropertyValueType.Label);
+        // Keep both the live journal and the final structured room snapshot.
+        if (rename) {
+          view.renameProperty([id], { psetName: 'Pset_Mixed' }, { psetName: 'Pset_Fresh' });
+          collab.setPropertyValue(doc, path, 'Pset_Fresh', 'Visible', { type: 'IfcLabel', value: 'no' });
+        } else {
+          view.deletePropertySet(id, 'Pset_Mixed');
+        }
+        assert.ok(collab.deletePropertyValue(doc, path, 'Pset_Mixed', 'Visible'));
+      });
+      const sets = saved.psetsForGuid(WALL_TYPE_GUID);
+      const members = (name: string) => sets.filter(s => s.name === name).flatMap(s => s.properties.map(p => [p.name, p.value]));
+      assert.deepEqual(members('Pset_Mixed'), [['U::Value', 0.24]]);
+      assert.deepEqual(members('Pset_Fresh'), rename ? [['Visible', 'no']] : []);
+      assert.ok(saved.omittedProperties.some(message => message.includes('Pset_Mixed')));
+    });
+  }
+
+  it('keeps an edit on the other GlobalId when a mixed namesake cannot be detached (#15360)', async () => {
+    const { doc, blobs } = await shareRoom(STEP.replace("'SameKey',$,IFCLABEL('FromOwn')", "'U::Value',$,IFCLABEL('FromOwn')"));
+    const saved = await exportStepFromRoom(doc, blobs, 'mixed-detach', (view, idOf) => {
+      const id = idOf(WALL_TYPE_GUID);
+      view.setProperty(id, 'Pset_SharedName', 'PropA', 'Stale', PropertyValueType.Label);
+      view.setProperty(id, 'Pset_SharedName', 'PropB', 'Changed', PropertyValueType.Label);
+      view.applyMutations([{ id: 'detach', timestamp: 1, modelId: 'types', entityId: id,
+        type: 'DETACH_PROPERTY_SET', psetName: 'Pset_SharedName', setGlobalId: '0psets1000000000000000' }]);
+    });
+    assert.ok(saved.omittedProperties.some(message => message.includes('Pset_SharedName (')));
+    // The replay view retains the source GlobalIds used by the detachment selector.
+    const sets = saved.viewPsetsForSource(64);
+    const value = (guid: string, name: string) => sets.find(s => s.globalId === guid)?.properties.find(p => p.name === name)?.value;
+    assert.equal(value('0psets1000000000000000', 'U::Value'), 'FromOwn');
+    assert.equal(value('0psets1000000000000000', 'PropA'), 'FromOwn');
+    assert.equal(value('0psets2000000000000000', 'PropB'), 'Changed');
+
+    // Two source sets share the edited name, so the writer cannot reuse either GlobalId.
+    // Identify each reparsed set by its unique member and check its complete contents.
+    const written = saved.psetsForGuid(WALL_TYPE_GUID).filter(s => s.name === 'Pset_SharedName');
+    assert.equal(written.length, 2);
+    assert.equal(new Set(written.map(s => s.globalId)).size, 2);
+    const members = (marker: string) => written.find(s => s.properties.some(p => p.name === marker))
+      ?.properties.slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => [p.name, p.value]);
+    assert.deepEqual(members('PropA'), [['PropA', 'FromOwn'], ['U::Value', 'FromOwn']]);
+    assert.deepEqual(members('PropB'), [['PropB', 'Changed'], ['SameKey', 'FromRel']]);
+  });
+
+  it('delivers a type property in explicit millimetres in a metre project (#15360)', async () => {
+    const step = STEP.replace("#60=IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCREAL(0.24),$);",
+      "#110=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#60=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(250),#110);");
+    const { doc, blobs, slot } = await shareRoom(step);
+    const guest = joiner(doc, blobs, 'explicit-unit');
+    try {
+      await guest.reconstructor.reconstruct();
+      const model = guest.store.state().models.values().next().value;
+      assert.ok(model?.ifcDataStore);
+      const id = localIdOf(model, `${slot.pathPrefix}/${WALL_TYPE_GUID}`);
+      const width = model.ifcDataStore.getProperties(id).find(s => s.name === 'Pset_WallTypeOwn')
+        ?.properties.find(p => p.name === 'Width');
+      assert.equal(width?.value, 250);
+      assert.equal(width?.unit, 'mm');
+    } finally {
+      guest.reconstructor.teardown();
+    }
+  });
+
   it('legacy room seeded without type HasPropertySets preserves own sets on absence, partial edit (a), same-named related set (b), and related removal (c)', async () => {
     const { doc, blobs, slot } = await shareRoom();
     const wallTypePath = `${slot.pathPrefix}/${WALL_TYPE_GUID}`;

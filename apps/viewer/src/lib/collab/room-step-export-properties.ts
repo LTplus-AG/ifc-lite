@@ -12,7 +12,7 @@ import { roundedPropertyValue, type Property, type PropertyValue } from '@ifc-li
 import { PROPERTY_TYPE_NAMES } from '@ifc-lite/ifcx';
 import type { MutablePropertyView, Mutation } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { omissionKey, omitProperty, SkippedRenames } from './room-property-omissions';
+import { detachedMembers, hasUnsharedProperty, omissionKey, omitProperty, SkippedRenames, UNSHARED_NAME } from './room-property-omissions';
 
 export const DUPLICATE_PROP_REASON = 'the set or property name appears more than once';
 export const LEGACY_ROOM_REASON = 'the shared model is from an older version, kept as in the file';
@@ -114,6 +114,7 @@ function hasMultipleSetsWithName(originalPsets: SourcePropertySets, psetName: st
 function renameConflict(
   sets: SourcePropertySets, { from, to }: NonNullable<Mutation['renamedPath']>, touched?: string[],
 ): string | undefined {
+  if (from.propName === undefined && hasUnsharedProperty(sets, from.psetName)) return UNSHARED_NAME;
   if ([from, to].some(({ psetName, propName }) => hasMultipleSetsWithName(sets, psetName)
     || (propName !== undefined && isAmbiguousPropertyTarget(sets, psetName, propName)))
     || touched?.some(name => isAmbiguousPropertyTarget(sets, to.psetName, name))) {
@@ -207,20 +208,14 @@ function roomViewMatchesOriginal(
 }
 
 function cancelPriorQueued(
-  mutations: Mutation[],
-  sourceId: number,
-  psetName: string,
-  propName?: string,
+  mutations: Mutation[], sourceId: number, psetName: string, selects?: (member: string) => boolean,
 ): void {
   const dropRenameOps = new Set<string>();
   const matchesTarget = (m: Mutation): boolean => {
     if (m.entityId !== sourceId || m.psetName !== psetName) return false;
-    if (propName === undefined) {
-      return m.type === 'CREATE_PROPERTY' || m.type === 'UPDATE_PROPERTY'
-        || m.type === 'DELETE_PROPERTY' || m.type === 'CREATE_PROPERTY_SET';
-    }
+    if (m.type === 'CREATE_PROPERTY_SET') return !selects;
     return (m.type === 'CREATE_PROPERTY' || m.type === 'UPDATE_PROPERTY' || m.type === 'DELETE_PROPERTY')
-      && m.propName === propName;
+      && (!selects || (m.propName !== undefined && selects(m.propName)));
   };
   for (const m of mutations) {
     if (matchesTarget(m) && m.renamedPath) dropRenameOps.add(m.renamedPath.operation);
@@ -278,6 +273,16 @@ export function filterReplayedPropertyMutations(input: {
   const mutations: Mutation[] = [];
   const clearAfterReplay = new Map<string, { sourceId: number; psetName: string; propName: string }>();
   const clearKey = (sourceId: number, psetName: string, propName: string) => `${sourceId}\0${psetName}\0${propName}`;
+  // Cancel writes only. A snapshot deletion of the last shared member must survive.
+  const discardWrites = (id: number, name: string, selects?: (member: string) => boolean) => {
+    cancelPriorQueued(mutations, id, name, selects);
+    for (const prop of snapshotWrittenProps.get(`${id}:${name}`) ?? []) {
+      if (!selects || selects(prop)) view.removePropertyMutation(id, name, prop);
+    }
+    for (const [key, row] of clearAfterReplay) {
+      if (row.sourceId === id && row.psetName === name && (!selects || selects(row.propName))) clearAfterReplay.delete(key);
+    }
+  };
   for (const { setExpressId: _roomRecord, ...mutation } of rawEdits) {
     const roomId = mutation.entityId;
     const sourceId = sourceIdByRoomId.get(roomId)!;
@@ -292,19 +297,17 @@ export function filterReplayedPropertyMutations(input: {
       const reason = legacy?.has(rename.from.psetName) || legacy?.has(rename.to.psetName)
         ? LEGACY_ROOM_REASON
         : renameConflict(originalPsets, rename, created?.touched);
-      if (blocked.skipRename(sourceId, rename, reason, vacated.has(key), created?.written ?? [])) continue;
+      if (blocked.skipRename(sourceId, rename, reason, vacated.has(key), created?.written ?? [])) {
+        if (reason === UNSHARED_NAME && mutation.type === 'DELETE_PROPERTY_SET') discardWrites(sourceId, rename.from.psetName);
+        continue;
+      }
     } else if (blocked.skipEdit(sourceId, mutation)) {
       continue;
     }
 
     if (psetName && legacyProtectedNames.get(sourceId)?.has(psetName)) {
       if (mutation.type === 'DELETE_PROPERTY_SET') {
-        cancelPriorQueued(mutations, sourceId, psetName);
-        for (const prop of snapshotWrittenProps.get(`${sourceId}:${psetName}`) ?? []) {
-          view.removePropertyMutation(sourceId, psetName, prop);
-        }
-        const prefix = `${sourceId}\0${psetName}\0`;
-        for (const key of clearAfterReplay.keys()) if (key.startsWith(prefix)) clearAfterReplay.delete(key);
+        discardWrites(sourceId, psetName);
         omitProperty(omittedProperties, sourceId, psetName, LEGACY_ROOM_REASON);
         continue;
       }
@@ -316,7 +319,7 @@ export function filterReplayedPropertyMutations(input: {
         if (!inSource && hasPriorCreateSet) {
           // Removing a newly added member from a session-created set touches no base rows.
         } else {
-          cancelPriorQueued(mutations, sourceId, psetName, propName);
+          cancelPriorQueued(mutations, sourceId, psetName, name => name === propName);
           view.removePropertyMutation(sourceId, psetName, propName);
           if (hasPriorCreateSet) {
             // Replay of the earlier CREATE_PROPERTY_SET will re-apply this member; clear it right after replay.
@@ -363,6 +366,15 @@ export function filterReplayedPropertyMutations(input: {
         clearAfterReplay.delete(clearKey(sourceId, psetName, propName));
         omittedProperties.delete(omissionKey(sourceId, psetName, propName));
       }
+    }
+
+    // A local whole-set removal must not erase members that never reached the room.
+    if (psetName !== undefined && (mutation.type === 'DELETE_PROPERTY_SET' || mutation.type === 'DETACH_PROPERTY_SET')
+      && hasUnsharedProperty(originalPsets, psetName, mutation.type === 'DETACH_PROPERTY_SET' ? mutation.setGlobalId : undefined)) {
+      const selected = mutation.type === 'DETACH_PROPERTY_SET' ? mutation.setGlobalId : undefined;
+      discardWrites(sourceId, psetName, selected === undefined ? undefined : detachedMembers(originalPsets, psetName, selected));
+      omitProperty(omittedProperties, sourceId, psetName, UNSHARED_NAME);
+      continue;
     }
 
     // Only accepted removals change later ambiguity checks. A detachment

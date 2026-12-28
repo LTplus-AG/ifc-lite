@@ -13,8 +13,9 @@ const WALL = '/m0/wall';
 const storey = new Set([LOWER, UPPER, TOP, FOURTH]);
 const LIMIT = runtime.ROOM_STOREY_NOTICE_LIMIT ?? 256;
 
-function editor(options?: { maxNotes?: number; initialUpdate?: Uint8Array }) {
+function editor(options?: { maxNotes?: number; initialUpdate?: Uint8Array; clientId?: number }) {
   const doc = createCollabDoc();
+  if (options?.clientId !== undefined) doc.clientID = options.clientId;
   if (options?.initialUpdate) roomYjs.applyUpdate(doc, options.initialUpdate);
   const notices: Array<readonly string[]> = [];
   const events: Array<{ children: readonly string[]; details?: { readonly more?: boolean } }> = [];
@@ -525,6 +526,43 @@ for (const delivery of ['direct', 'folded']) {
       }
     }
   });
+}
+
+/** Client ids decide the order in which the peers of a trimmed bucket are read, so both ends are tested. */
+for (const [order, clientId] of [['lowest', 1], ['highest', 4_000_000_000]] as const) {
+  for (const unseen of [false, true]) {
+    const expected = unseen ? 'is warned about its unseen move' : 'stays silent while synced';
+    test(`#14789 the peer with the ${order} client id ${expected} after a fold of 17 peers`, () => {
+      const seed = createCollabDoc();
+      seed.clientID = 3_001;
+      const self = editor({ clientId });
+      let relay: ReturnType<typeof editor> | undefined;
+      try {
+        // Two trimmed edits whose authors saw each other, this peer and 14 more: 16 peers each, 17 once folded.
+        const known = Object.fromEntries([clientId, ...Array.from({ length: 14 }, (_, i) => 1_000 + i)].map(id => [id, 1]));
+        const others = Array.from({ length: 30 }, (_, i) => ({ s: i + 3, t: { 50: i + 1 }, w: { [clientId]: 1, 60: i + 1 } }));
+        seed.getMap<unknown>('ifclite::storeyMoveNotices').set('\0overflow\n2000', { s: 32, n: 1, b: [
+          { s: 1, t: { 2000: 1 }, w: { ...known, 2001: 1 } }, { s: 2, t: { 2001: 1 }, w: { ...known, 2000: 1 } }, ...others,
+        ] });
+        self.move(LOWER, UPPER);
+        relay = editor({ maxNotes: 1, clientId: 3_000, initialUpdate: roomYjs.encodeStateAsUpdate(seed) });
+        relay.receive(self);
+        // One more trimmed note makes 33 buckets, so the two oldest that fit are folded.
+        relay.move(LOWER, FOURTH, [`${WALL}-other`]);
+        const notes = relay.doc.getMap<{ b: Array<{ t: Record<string, number>; w: Record<string, number> }> }>('ifclite::storeyMoveNotices');
+        const folded = notes.get('\0overflow\n3000')?.b.find(({ t }) => t['2000'] && t['2001']);
+        assert.equal(Object.keys(folded?.w ?? {}).length, 17, 'premise: the fold keeps 17 peers');
+        assert.equal(folded?.w[clientId], 1);
+        if (unseen) self.move(LOWER, TOP, [`${WALL}-unseen`]);
+        self.receive(relay);
+        assert.deepEqual(self.events, unseen ? [{ children: [], details: { more: true } }] : []);
+      } finally {
+        relay?.dispose();
+        self.dispose();
+        seed.destroy();
+      }
+    });
+  }
 }
 
 const oracleRuns = Number(process.env.STOREY_NOTICE_RANDOM_RUNS ?? 250);

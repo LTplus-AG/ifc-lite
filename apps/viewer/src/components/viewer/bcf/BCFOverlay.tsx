@@ -133,12 +133,16 @@ export function BCFOverlay() {
   const models = useViewerStore((s) => s.models);
   const loading = useViewerStore((s) => s.loading);
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
+  const mutationViews = useViewerStore((s) => s.mutationViews);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
 
   // GlobalId → expressId lookup (delegates to shared utility)
   const globalIdToExpressId = useCallback(
-    (globalIdString: string) =>
-      globalIdToExpressIdLookup(globalIdString, models, ifcDataStore),
-    [models, ifcDataStore],
+    (globalIdString: string) => {
+      void mutationVersion;
+      return globalIdToExpressIdLookup(globalIdString, models, ifcDataStore, mutationViews);
+    },
+    [models, ifcDataStore, mutationViews, mutationVersion],
   );
 
   // Bounds lookup — queries the live renderer's Scene directly.

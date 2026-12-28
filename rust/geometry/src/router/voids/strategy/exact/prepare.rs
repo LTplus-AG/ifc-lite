@@ -13,6 +13,7 @@ use crate::router::voids::geom::{
     infer_box_penetration_dir, is_axis_aligned_direction, mesh_point, point_inside_mesh_agreed,
 };
 use crate::router::voids::malformed_opening_repair::opening_obb_if_malformed;
+use crate::router::voids::strategy::inner::HostPose;
 use crate::router::voids::{CutterKind, VoidContext};
 use crate::{GeometryRouter, Mesh, Point3, Vector3};
 
@@ -79,9 +80,9 @@ impl<'a> PreparedCutters<'a> {
 pub(in crate::router::voids) fn cutters<'a>(
     execution: &Execution,
     ctx: &'a VoidContext,
-    wall_min: Point3<f64>,
-    wall_max: Point3<f64>,
+    (wall_min, wall_max): (Point3<f64>, Point3<f64>),
     original_host: &Mesh,
+    pose: &HostPose<'_>,
 ) -> PreparedCutters<'a> {
     // UNIFIED EXACT PATH (PART B): every opening — axis-aligned RECTANGULAR
     // included — is now subtracted by the exact mesh kernel, NOT the legacy
@@ -116,14 +117,14 @@ pub(in crate::router::voids) fn cutters<'a>(
                 // through-host extension, not the box bounds).
                 let mut bounds = if extrusion_dir.is_some() {
                     execution.extend_opening_along_direction(
-                        *open_min, *open_max, wall_min, wall_max, dir,
+                        *open_min, *open_max, wall_min, wall_max, dir, || pose.lies_flat(),
                     )
                 } else {
                     (*open_min, *open_max)
                 };
                 let authored = (*open_min, *open_max);
                 if bounds != authored
-                    && weld_changes_rectangle_extension(execution, original_host, authored, dir)
+                    && weld_changes_rectangle_extension(execution, original_host, authored, dir, pose)
                 {
                     // Forgive half a grid step along the depth, as the #635
                     // fallback does: a wall turned by float noise tilts the
@@ -173,9 +174,10 @@ fn weld_changes_rectangle_extension(
     host: &Mesh,
     (min, max): (Point3<f64>, Point3<f64>),
     dir: Vector3<f64>,
+    pose: &HostPose<'_>,
 ) -> bool {
     let (host_min, host_max) = host.bounds();
-    execution.extend_opening_along_direction(min, max, host_min.cast(), host_max.cast(), dir)
+    execution.extend_opening_along_direction(min, max, host_min.cast(), host_max.cast(), dir, || pose.lies_flat())
         == (min, max)
 }
 

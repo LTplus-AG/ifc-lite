@@ -49,3 +49,27 @@ fn a_refused_container_without_guid_and_name_reaches_the_client_14718() {
     let ids = |column: &str| storeys.column_by_name(column).unwrap().as_any().downcast_ref::<UInt32Array>().unwrap().values().to_vec();
     assert_eq!((ids("element_id"), ids("spatial_id")), (vec![10], vec![2]));
 }
+
+#[test]
+fn unreadable_length_keeps_the_storey_but_omits_its_elevation_15025() {
+    let mm = include_str!("../../../../rust/processing/tests/fixtures/model_structure_mm.ifc");
+    let wide = mm.replace("(#20),#2);", &format!("(#20),#2{});", ",$".repeat(260)));
+    let derived = mm.replace("(#20),#2);", "(#20),*);");
+    let wrong = mm.replace("(#20),#2);", "(#20),#3);");
+    let empty = mm.replace("IFCUNITASSIGNMENT((#3))", "IFCUNITASSIGNMENT($)");
+    for (file, expected) in [
+        (mm, Some(3.0)), (wide.as_str(), None), (derived.as_str(), None),
+        (wrong.as_str(), None), (empty.as_str(), None),
+    ] {
+        let mut model = crate::services::data_model::extract_data_model(file.as_bytes());
+        // As above, the splitter expects a zero trailing project id.
+        model.spatial_hierarchy.project_id = 0;
+        let sections = split_sections(&serialize_data_model_to_parquet(&model).expect("serialize"));
+        let spatial = split_sections(&sections[4]);
+        let nodes = read_section(&spatial[0]);
+        let ids = nodes.column_by_name("entity_id").unwrap().as_any().downcast_ref::<UInt32Array>().unwrap();
+        let row = (0..nodes.num_rows()).find(|&i| ids.value(i) == 60).expect("storey retained");
+        let elevations = nodes.column_by_name("elevation").unwrap().as_any().downcast_ref::<Float64Array>().unwrap();
+        assert_eq!(elevations.is_valid(row).then(|| elevations.value(row)), expected);
+    }
+}

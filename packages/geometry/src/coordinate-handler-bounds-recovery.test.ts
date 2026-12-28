@@ -103,10 +103,9 @@ describe('CoordinateHandler bounds recovery (#5210)', () => {
   });
 
   it('does not count clean batches at UTM-scale world coordinates', () => {
-    // world = origin + position. A native producer (no setWasmMetadata) with
-    // metre-scale positions is inferred RTC-applied even though its world
-    // coordinates sit at real eastings/northings. A check against the 10 km
-    // threshold would count every batch here.
+    // world = origin + position. A producer without setWasmMetadata whose
+    // metre-scale positions have origins at real eastings/northings. A check
+    // against the 10 km threshold would count every batch here.
     const handler = new CoordinateHandler();
     const utm = (id: number, e: number, n: number) =>
       mesh(id, [0, 0, 0, 1, 1, 0, 2, 0, 0.5], [e, n, 0]);

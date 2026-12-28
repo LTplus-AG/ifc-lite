@@ -11,6 +11,7 @@ import { CARRY_KEY } from './placement-carry';
 import { attachQuantityTypesObserver, dispatchNewEntitySets, dispatchQuantitySets, dispatchSetEvent, hasEntitySets } from './remote-apply-sets';
 import { applyCreatedEntityData, reportRejectedUnits } from './remote-create-data';
 import { remoteEntityDefinition } from './remote-entity-definition';
+import { replayEarlier, wholeSetEvents, type RoomChangeEvent } from './remote-set-events';
 import { attemptNewElement, guardTombstonedWrites } from './remote-write-guard';
 import { RoomHosts } from './room-hosted';
 import type { CollabDocApi, RemoteApplyHandlers, RoomEntityResolver, RoomEntityTarget } from './mutation-bridge';
@@ -22,17 +23,16 @@ const HOST_ATTRIBUTES = ['bsi::ifc::prop::Representation', 'bsi::ifc::prop::Obje
  * Observe remote (non-local) Y.Doc edits and dispatch property/attribute
  * changes to `handlers`. Returns a teardown. Yjs deep-observe `path` is keyed
  * from the `entities` map root: `[entityPath, 'attributes']` for attributes and
- * `[entityPath, 'psets', psetName]` for property sets.
+ * `[entityPath, 'psets', psetName]` for property sets. `earlier`: what came before, applied first (#15607).
  */
 export function attachRemoteApply(
   api: CollabDocApi,
   session: Pick<CollabSession, 'doc'>,
   resolve: RoomEntityResolver,
   unguardedHandlers: RemoteApplyHandlers,
+  earlier: readonly RoomChangeEvent[] = [],
 ): () => void {
-  // Infer the observer type without importing yjs directly.
   const entities = session.doc.getMap('entities');
-  type DeepObserver = Parameters<typeof entities.observeDeep>[0];
   let dispatchedQuantitiesInTxn: Set<string> | null = null;
   let lastTxn: unknown = null;
   const noteDispatched = (txn: unknown, entityPath: string, qset: string, qty: string) => {
@@ -42,7 +42,7 @@ export function attachRemoteApply(
 
   const hosts = new RoomHosts(entities);
   hosts.refresh();
-  const observer: DeepObserver = (events, txn) => {
+  const apply = (events: readonly RoomChangeEvent[], txn: { readonly local: boolean }): void => {
     // A receive may create elements and edit others. The viewer has one
     // notice slot, so report their warnings together after both passes.
     const refused: string[] = [], rejectedUnits: string[] = [];
@@ -153,6 +153,11 @@ export function attachRemoteApply(
     if (refused.length) unguardedHandlers.onRejectedWrite(refused.join('\n'));
   };
 
+  // Our own transactions only refresh the held hosts, so they need no whole-set events.
+  const observer = (changes: readonly RoomChangeEvent[], txn: { readonly local: boolean }): void => {
+    apply(txn.local ? changes : wholeSetEvents(changes), txn);
+  };
+  replayEarlier(earlier, apply, (reason) => unguardedHandlers.onRejectedWrite(reason)); // These say already which sets went as a whole.
   entities.observeDeep(observer);
   const detachQuantityTypes = attachQuantityTypesObserver(api, session.doc, resolve, guardTombstonedWrites(unguardedHandlers),
     (txn, key) => txn === lastTxn && Boolean(dispatchedQuantitiesInTxn?.has(key)));

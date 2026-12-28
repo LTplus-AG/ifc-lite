@@ -23,7 +23,7 @@ type PropertyReplayTarget = {
     valueType?: PropertyValueType, unit?: string | null, skipHistory?: boolean, dataType?: string): unknown;
   deleteProperty(entityId: number, psetName: string, propName: string, skipHistory?: boolean): unknown;
   getPropertyMutation?(entityId: number, psetName: string, propName: string): Readonly<PropertyMutation> | undefined;
-  removePropertyMutation?(entityId: number, psetName: string, propName: string): unknown;
+  removePropertyMutation?(entityId: number, psetName: string, propName: string, skipHistory?: boolean): unknown;
   restoreRenamedRow?(mutation: Mutation, side: 'before' | 'after'): unknown;
   replayFileUnitProperty?(mutation: Mutation, skipHistory?: boolean): boolean;
   replayRecord?(record: Mutation, direction: 'undo' | 'redo', write: () => void): void;
@@ -126,7 +126,7 @@ export function replayFileUnitPropertyOverlay(
     ctx, entityId, psetName, propName, newValue, effectiveType,
     fromFile ? (unitRemoved ? null : undefined) : namedUnit,
     skipHistory, effectiveDataType, renamedFrom,
-    Boolean(sourceRow.renameDestination),
+    Boolean(sourceRow.renameDestination), sourceRow.blindRename === true, sourceRow.blindFrom, sourceRow.blindDetached,
   );
   if (!skipHistory) {
     // Replaying an edit of a deleted renamed property is an UPDATE_PROPERTY (not a rename-pair CREATE_PROPERTY);
@@ -189,7 +189,8 @@ function writeReplayed(target: PropertyReplayTarget, mutation: Mutation, directi
     return;
   }
   if (type === (undo ? 'CREATE_PROPERTY' : 'DELETE_PROPERTY')) {
-    target.deleteProperty(entityId, psetName, propName, skipHistory);
+    if (undo && skipHistory && target.removePropertyMutation) target.removePropertyMutation(entityId, psetName, propName, true);
+    else target.deleteProperty(entityId, psetName, propName, skipHistory);
     return;
   }
   // The type decides, not `oldValue === null`: a property can exist without a value (#1107).
@@ -214,13 +215,14 @@ function writeReplayed(target: PropertyReplayTarget, mutation: Mutation, directi
 
 /** Put the overlay row of a renamed property back as it was before or after an edit. Without one, nothing of the session is left there. */
 export function restorePropertyRow(ctx: PropertyOverlayContext, mutation: Mutation, side: 'before' | 'after'): void {
-  const { entityId, psetName, propName, rows } = mutation;
+  const { entityId, psetName, propName, rows, type, renamedPath } = mutation;
   const row = rows?.[side];
   if (row === undefined || !psetName || !propName) return;
   validatePropertyUnitMarks(mutation);
   if (row !== null) validateOverlayRowSiUnits(row);
   const key = overlayRowKey(entityId, psetName, propName);
-  if (row?.operation === 'SET') {
+  // A rename destination was not a visible member before the rename, so undoing it must not re-add a replaced member to `newPsets`.
+  if (row?.operation === 'SET' && !(side === 'before' && renamedPath !== undefined && type !== 'DELETE_PROPERTY')) {
     ctx.deletePropertyMutation(entityId, key);
     // Also writes the member of a set that was added in the session.
     writePropertyOverlay(ctx, entityId, psetName, propName, row.value ?? null, row.valueType ?? PropertyValueType.String, row.unit, true, row.dataType, row.renamedFrom);

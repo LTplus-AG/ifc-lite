@@ -178,18 +178,18 @@ export function reportOmittedTypeRecords(
 }
 
 /**
- * Tell the user that a model draws nothing because its length unit is unusable
- * (#7678). The geometry stream carries a `unitRefused` event instead of silently
- * completing empty. Properties, hierarchy and the other data panels still work:
- * the data model keeps its own scale, so only the 3D view is affected.
+ * The WASM event supplies only a boolean. A server can also identify the
+ * unreadable project or the record holding an unusable conversion factor.
  */
 export function reportRefusedLengthUnit(
   fileName: string,
   notify: (message: string) => void,
+  cause?: 'project' | 'factor',
 ): void {
-  console.warn(`[useIfc] ${fileName}: length unit is unusable; geometry was refused (#7678)`);
-  notify(
-    `"${fileName}" has an unusable length unit (zero, negative or non-numeric), so its 3D geometry was not drawn. ` +
-      'Its properties and hierarchy are still available.',
-  );
+  const params = { name: fileName };
+  const message = cause === 'project' ? resolve('loadReportPanel.unreadableLength', params)
+    : cause === 'factor' ? resolve('loadReportPanel.invalidLengthFactor', params)
+    : resolve('loadReportPanel.refusedLength', params);
+  console.warn('[useIfc]', message);
+  notify(message);
 }

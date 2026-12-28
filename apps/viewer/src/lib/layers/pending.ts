@@ -11,7 +11,8 @@
  * Models outside the composition (a STEP model added alongside) have
  * their own overlapping expressId space — resolving those ids through
  * the composition's path bridge would publish onto unrelated entities,
- * so only models sharing the composed data store contribute. Georef
+ * so only models sharing the composed data store contribute, whichever
+ * model is active. Georef
  * pseudo-mutations (entityId 0, georef.* attribute names) carry no
  * entity identity and are dropped.
  *
@@ -24,9 +25,10 @@ import { useViewerStore } from '@/store';
 
 export function pendingCompositionMutations(): Mutation[] {
   const state = useViewerStore.getState();
+  const composition = state.models.get(state.layerStackModelId ?? '')?.ifcDataStore ?? state.ifcDataStore;
   const out: Mutation[] = [];
   for (const [modelId, model] of state.models) {
-    if (model.ifcDataStore !== state.ifcDataStore) continue;
+    if (model.ifcDataStore !== composition) continue;
     for (const mutation of state.undoStacks.get(modelId) ?? []) {
       if (mutation.attributeName?.startsWith('georef.')) continue;
       out.push(mutation);

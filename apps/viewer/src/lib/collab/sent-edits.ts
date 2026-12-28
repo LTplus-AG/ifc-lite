@@ -209,7 +209,8 @@ export function unsentEdits(view: MutablePropertyView, reverted: ReadonlySet<str
 
 interface EditPlace { group: string; set?: string; name?: string }
 
-function placeOf(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): EditPlace {
+/** The attribute, property, quantity or set an edit writes. A whole set has no `name`. */
+export function placeOf(mutation: Mutation, view: MutablePropertyView, store: IfcDataStore): EditPlace {
   const { type, psetName: set, propName: name } = mutation;
   if (type.includes('QUANTITY')) return { group: 'quantity', set, name };
   if (type.includes('PROPERTY')) return { group: 'property', set, name };

@@ -27,6 +27,7 @@
  * in the eager bundle is compact-mesh.ts.
  */
 
+import { shiftMeshInPlace } from './coordinate-bounds.js';
 import { compactBounds, compactRow, compactStep, COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, type CompactPayload, type CompactRef, type CompactWireRef } from './compact-geometry.js';
 import { GEOMETRY_KEYS, materializeCompactMesh, noteCompactHydration } from './compact-mesh.js';
 import { decodeCompactPositions } from './compact-shell-decode.js';
@@ -265,6 +266,6 @@ export function processBatchBounds(handler: BatchBoundsHandler, meshes: MeshData
   for (const mesh of meshes) {
     if (!mesh.compact) continue;
     materializeCompactMesh(mesh);
-    handler.shiftPositions(mesh.positions, shift);
+    shiftMeshInPlace(mesh, shift, (positions, by) => handler.shiftPositions(positions, by));
   }
 }

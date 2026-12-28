@@ -2,10 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/**
- * MutablePropertyView uses these helpers for positional edits, IFC retyping,
- * change detection, restoring deleted creations, and clearing the overlay.
- */
+/** Positional edits, IFC retyping, change detection, restoring deleted creations,
+ * and clearing the overlay for MutablePropertyView. */
 
 import { copyOrder } from './list-edit-order.js';
 import type { DetachedSets } from './detached-sets.js';
@@ -32,6 +30,7 @@ export interface EntityOverlayStateRefs {
   attributeKeysByEntity: Map<number, Set<string>>;
   detachedSets: DetachedSets;
   deletedPsets: Set<string>;
+  blindPropertyEntities: Set<number>;
   deletedQsets: Set<string>;
   newPsets: Map<number, Map<string, PropertySet>>;
   newQsets: Map<number, Map<string, QuantitySet>>;
@@ -307,6 +306,7 @@ export function clearAllOverlayState(ctx: EntityOverlayStateRefs): void {
   ctx.attributeKeysByEntity.clear();
   ctx.detachedSets.clear();
   ctx.deletedPsets.clear();
+  ctx.blindPropertyEntities.clear();
   ctx.deletedQsets.clear();
   ctx.newPsets.clear();
   ctx.newQsets.clear();

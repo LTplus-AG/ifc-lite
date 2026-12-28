@@ -44,6 +44,13 @@ export const QUANTITY_MEASURE_TYPE: Partial<Record<QuantityType, string>> = {
   [QuantityType.Time]: 'IfcTimeMeasure',
 };
 
+/** Canonical physical dimension token for an IFC measure type (`LENGTHUNIT`, `AREAUNIT`, ..., or `MONETARY`), or `undefined` when dimensionless/untyped. */
+export function measureDimension(measureType: string | undefined): string | undefined {
+  const measure = measureType ? measureUnit(measureType) : undefined;
+  if (!measure || measure.kind === 'dimensionless') return undefined;
+  return measure.kind === 'typed' ? measure.unitType : 'MONETARY';
+}
+
 /** The project's display unit for IFC measure type `measureType`, if any. */
 export function projectUnitSymbol(store: IfcDataStore, measureType: string | undefined): string | undefined {
   if (!measureType) return undefined;

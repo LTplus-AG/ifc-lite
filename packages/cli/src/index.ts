@@ -226,6 +226,9 @@ async function main(): Promise<void> {
     case 'validate':
       await (await import('./commands/validate.js')).validateCommand(commandArgs);
       break;
+    case 'verify-receipt':
+      await (await import('./commands/verify-receipt.js')).verifyReceiptCommand(commandArgs);
+      break;
     case 'bsdd':
       await (await import('./commands/bsdd.js')).bsddCommand(commandArgs);
       break;

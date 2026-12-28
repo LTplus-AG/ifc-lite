@@ -1,0 +1,3134 @@
+{
+ "format": "ifc-certify-scoreboard/v1",
+ "method": {
+  "cpu": "AMD Ryzen 9 9900X3D 12-Core Processor",
+  "runs": 5,
+  "timing": "Time from process start to the end of output. Median of the runs, with a warm file cache.",
+  "release": "4cf7173ec75c3cd780f5653ee37256a817b00d3d",
+  "binaries": {
+   "ifc-scan": "eea4ab31fe5d3dfe1cacd829d86707279b4438ba5f9475f887e961e75640db1f",
+   "ifc-parse": "2d3fc0f32f5ad1217e8c28a846f117361565f3c65776c574ee65662483646544",
+   "ifc-bind": "0304e038354f3679b5eb2914aef7def6402d02fce0734393a0ac35470207bff7",
+   "ifc-audit": "855632c01695665aea8d6ffc441e2aa63ff225f3c0da61acc22c9715bdf695cc",
+   "typecli": "6192e6228cbad5d4301a2e0b2f632d3181a8967da1ff78852f1a828199a260d7"
+  }
+ },
+ "totals": {
+  "models": 102,
+  "bytes": 51102356,
+  "records": 668630,
+  "sameRecords": 102
+ },
+ "speed": {
+  "models": 66,
+  "bytes": 20275155,
+  "tools": [
+   {
+    "id": "ifc-parse",
+    "label": "Verified parser",
+    "scope": "Whole file: exchange structure and argument grammar",
+    "ms": 111.89,
+    "megabytesPerSecond": 181
+   },
+   {
+    "id": "ifc-audit",
+    "label": "Verified parser, ids and references",
+    "scope": "The same, plus unique ids and resolved references",
+    "ms": 110.8,
+    "megabytesPerSecond": 183
+   },
+   {
+    "id": "ifc-bind",
+    "label": "Verified field ledger",
+    "scope": "The same, plus header, entity and every attribute slot",
+    "ms": 237.92,
+    "megabytesPerSecond": 85
+   },
+   {
+    "id": "typecli",
+    "label": "Verified attribute types",
+    "scope": "The field ledger, plus the type of every value",
+    "ms": 379.33,
+    "megabytesPerSecond": 53
+   },
+   {
+    "id": "rust-parse",
+    "label": "IFClite parser (Rust, not verified)",
+    "scope": "Tokenizes and parses each record. No check of the file or the schema",
+    "ms": 130.64,
+    "megabytesPerSecond": 155
+   }
+  ]
+ },
+ "references": [
+  {
+   "model": "ara3d/AC20-FZK-Haus.ifc",
+   "sha256": "d42ab0dee01173106c16cd823b4614efe188fa15dd65195d95b9879bec59acc5",
+   "schema": "IFC4_ADD2_TC1",
+   "reference": "ifcopenshell.validate --rules, 0.9.0.post1",
+   "verified": 170,
+   "other": 170,
+   "matched": 170,
+   "breakdown": [
+    {
+     "rule": "IfcShapeModel.WR11",
+     "count": 140
+    },
+    {
+     "rule": "IfcQuantityLength.WR22",
+     "count": 9
+    },
+    {
+     "rule": "IfcPositiveRatioMeasure.WR1",
+     "count": 8
+    },
+    {
+     "rule": "IfcRelSpaceBoundary.RelatedBuildingElement is mandatory",
+     "count": 5
+    },
+    {
+     "rule": "IfcRelSpaceBoundary.CorrectPhysOrVirt",
+     "count": 5
+    },
+    {
+     "rule": "IfcTypeObject.NameRequired",
+     "count": 2
+    },
+    {
+     "rule": "IfcOwnerHistory.CorrectChangeAction",
+     "count": 1
+    }
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "id": "ifctranformertype",
+   "title": "A spelling mistake in the published IFC4 schema",
+   "kind": "Schema erratum",
+   "rule": "IfcTransformer.CorrectTypeAssigned",
+   "summary": "The rule asks whether the type of a transformer is an IFCTRANFORMERTYPE. No such type exists: the S is missing. Read literally, the rule rejects every IFC4 transformer that has a type, however correct the file is. IFC4X3 spells the name correctly.",
+   "evidence": {
+    "label": "IFC4_ADD2_TC1.exp",
+    "code": "CorrectTypeAssigned : (SIZEOF(IsTypedBy) = 0) OR\n  ('IFC4.IFCTRANFORMERTYPE' IN TYPEOF(SELF\\IfcObject.IsTypedBy[1].RelatingType));"
+   },
+   "verified": "Has no compiled program for the rule, because the name refers to nothing. The receipt lists it under skippedRules. This is the one rule missing from 652.",
+   "other": "ifcopenshell.validate 0.9.0.post1 applies the text as written and reports a correctly typed IfcTransformer as an error."
+  },
+  {
+   "id": "escaped-globalid",
+   "title": "Two spellings of one GlobalId",
+   "kind": "STEP string escapes",
+   "rule": "IfcRoot.UR1",
+   "summary": "STEP lets a writer escape any character, so '2xxx' and '\\X\\32xxx' are the same string. A check that compares the text in the file sees two different GlobalIds. The sample step21-strings.ifc contains this case.",
+   "evidence": {
+    "label": "step21-strings.ifc",
+    "code": "#42=IFCWALL('2xxxxxxxxxxxxxxxxxxxx8', ...);\n#60=IFCWALLSTANDARDCASE('\\X\\32xxxxxxxxxxxxxxxxxxxx8', ...);"
+   },
+   "verified": "Reports the duplicate, and in addition that the escaped spelling is not the 22-character form of a GlobalId.",
+   "other": "ifcopenshell.validate 0.9.0.post1 reports the duplicate. It decodes the text while reading, so it does not comment on the spelling."
+  },
+  {
+   "id": "dangling-reference",
+   "title": "A file that refers to a record it does not contain",
+   "kind": "Refused input",
+   "rule": "reference-integrity",
+   "summary": "One of the 102 files, 845_wall_elemented_case.ifc, has a shape definition #154 that refers to #161. There is no #161. A reader that tolerates this returns a model with a silent gap.",
+   "evidence": {
+    "label": "issues/845_wall_elemented_case.ifc",
+    "code": "#154 IfcProductDefinitionShape, bytes 8341 to 8390, refers to #161"
+   },
+   "verified": "Reports the reference and refuses all checks that need a complete graph. The result is a fail, never a pass with fewer checks.",
+   "other": "Both IFClite scanners read all 468 records, because they do not resolve references."
+  }
+ ],
+ "models": [
+  {
+   "name": "AB22.ifc",
+   "sha256": "b3665488720f1e4e74710c3e3dc26a0d1f07a56bb691a679751861a3697f76ec",
+   "schema": "IFC4X3_RC4",
+   "bytes": 225508,
+   "records": 2888,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.78
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.6
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.08
+    }
+   }
+  },
+  {
+   "name": "ara3d/duplex.ifc",
+   "sha256": "b347a2c8aa8fff6db896a4417a9c50c22ac0ccd7c5cfc22b99b8d29336c606ed",
+   "schema": "IFC2X3",
+   "bytes": 2380763,
+   "records": 38898,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 9.41
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 8.86
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 8.5
+    }
+   }
+  },
+  {
+   "name": "ara3d/example.ifc",
+   "sha256": "a493f3919d1e0ff5ab2a3a392829f47daf6314fa773815f1247475a11fff2e44",
+   "schema": "IFC2X3",
+   "bytes": 413749,
+   "records": 6488,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 2.37
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 2.14
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.4
+    }
+   }
+  },
+  {
+   "name": "ara3d/IfcOpenHouse_IFC4.ifc",
+   "sha256": "71c9466bf02306be58d45b77d738541a0e7410767960b5eed1cf85737dfa34c9",
+   "schema": "IFC4",
+   "bytes": 113264,
+   "records": 2885,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.28
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.1
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 2.85
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 4.16
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.4
+    }
+   }
+  },
+  {
+   "name": "ara3d/ISSUE_005_haus.ifc",
+   "sha256": "d42ab0dee01173106c16cd823b4614efe188fa15dd65195d95b9879bec59acc5",
+   "schema": "IFC4",
+   "bytes": 2526511,
+   "records": 44249,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 10.41
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 9.13
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 37.59
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 55.03
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 9.47
+    }
+   }
+  },
+  {
+   "name": "ara3d/ISSUE_021_Mini Project.ifc",
+   "sha256": "d06a1472b02076be8d8d08ed87e5111c2ddb9b1759996e4177628b71af708332",
+   "schema": "IFC2X3",
+   "bytes": 3306789,
+   "records": 49044,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 12.37
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 12.1
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 11.2
+    }
+   }
+  },
+  {
+   "name": "ara3d/ISSUE_034_HouseZ.ifc",
+   "sha256": "819247ffc8928c311696e011bae97bed77c90d2fec0ac847528758156f371bcd",
+   "schema": "IFC2X3",
+   "bytes": 5072788,
+   "records": 81806,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 19.79
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 16.47
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 16.83
+    }
+   }
+  },
+  {
+   "name": "ara3d/ISSUE_044_test_IFCCOMPOSITEPROFILEDEF.ifc",
+   "sha256": "fe243d8450063f0dd13e57748537eb441bb454bc6dbbbc1fec92287974838c6e",
+   "schema": "IFC2X3",
+   "bytes": 29677,
+   "records": 435,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.85
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.8
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.14
+    }
+   }
+  },
+  {
+   "name": "ara3d/ISSUE_102_M3D-CON.ifc",
+   "sha256": "b5fed839caf83c0f0e9abac29481694f1219a1f96487a431b7f06eead46b2144",
+   "schema": "IFC2X3",
+   "bytes": 6276472,
+   "records": 123282,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 25.7
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 21.74
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 20.4
+    }
+   }
+  },
+  {
+   "name": "ara3d/ISSUE_126_model.ifc",
+   "sha256": "cf1e47c4ec0ff2e9cfc09267caaf6cb4a54d0fce21bdeccd04ad1e7d3d17b479",
+   "schema": "IFC2X3",
+   "bytes": 4439637,
+   "records": 88876,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 19.24
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 16.2
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 15.96
+    }
+   }
+  },
+  {
+   "name": "ara3d/ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc",
+   "sha256": "349e073189b4524dabef7a13b2a022ec6a170f0b4adad220145b6d317f722305",
+   "schema": "IFC4",
+   "bytes": 253284,
+   "records": 4327,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.85
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.72
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 5.06
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 7.38
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.96
+    }
+   }
+  },
+  {
+   "name": "ara3d/KIT-Simple-Road-Test-Web-IFC4x3_RC2.ifc",
+   "sha256": "bf285110d47d69834ad529c172f4f7fdde772b75a1c339e03a1e609ce01d1a3c",
+   "schema": "IFC4X3_RC2",
+   "bytes": 388157,
+   "records": 6500,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 2.29
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 2.19
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.24
+    }
+   }
+  },
+  {
+   "name": "ara3d/Office_A_20110811.ifc",
+   "sha256": "3c8e362068a68fb54d0d170d2c12ede3b97608a7be0ad88f2edd5c7364e41b59",
+   "schema": "IFC2X3",
+   "bytes": 4036369,
+   "records": 62930,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 14.58
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 13.3
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 12.95
+    }
+   }
+  },
+  {
+   "name": "ara3d/Sample_entities.ifc",
+   "sha256": "a117ed9edc29f130145b21c7b63ef10124e356a9529afe07ddff2dcd71a34649",
+   "schema": "IFC2X3",
+   "bytes": 28760,
+   "records": 466,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.84
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.84
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.12
+    }
+   }
+  },
+  {
+   "name": "ara3d/tested_sample_project.ifc",
+   "sha256": "1e6a7c10fb2ce79f28d9bef7e4cd4e2529ad6fc625c0807281eac18f03dbf710",
+   "schema": "IFC2X3",
+   "bytes": 710108,
+   "records": 14119,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 3.57
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 3.22
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 3.26
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/advanced-geometric-shape/basin-advanced-brep.ifc",
+   "sha256": "e947de66cadaefe167e77da75eaaeca864cfcc47f7d1ed197b760b466ae081a9",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 10073,
+   "records": 152,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.78
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.96
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.38
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.03
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/advanced-geometric-shape/basin-faceted-brep.ifc",
+   "sha256": "d2bdf9d5f485ff77ce9723a24ceb75a5532b51d1788b9a5f3f5145944d32065f",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 32713,
+   "records": 692,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.84
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.87
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.33
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.93
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.16
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/advanced-geometric-shape/basin-tessellation.ifc",
+   "sha256": "466944a98ab0208bd4266d096678233007520915b80bcc14532e64345a1968ef",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 11877,
+   "records": 35,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.78
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.78
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.93
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.43
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/advanced-geometric-shape/bath-csg-solid.ifc",
+   "sha256": "4592f3029faa12625494ada734fcfe46e4fc91a33d001198e9e3144721870b95",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 3313,
+   "records": 48,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.89
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.29
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.98
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/advanced-geometric-shape/cube-advanced-brep.ifc",
+   "sha256": "40b50cd0dada3fc1032a9d78741df36a65bbe0f8c000c2c4e21de6f59a577dc1",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 10729,
+   "records": 182,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.85
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.78
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.96
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.49
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.97
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/basic-geometric-shape/brep-model.ifc",
+   "sha256": "b247026e85ef163acd5a165177d8293e606e7b8f83348a9897a3a04967fe4fc1",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 6186,
+   "records": 61,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.71
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.88
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.29
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/basic-geometric-shape/csg-primitive.ifc",
+   "sha256": "5f366df723fba68cb5d0ecac4efb549912f4107e292c7323a1cd100b3e8032eb",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 5101,
+   "records": 37,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.7
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.87
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.34
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.93
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/basic-geometric-shape/extruded-solid.ifc",
+   "sha256": "c488f0367106a17289468409531b1b687f72c25cea8e1b46924f59972ad7a8e9",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 5428,
+   "records": 36,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.69
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.87
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.23
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/basic-geometric-shape/surface-model.ifc",
+   "sha256": "2b53f45bca8b2f98b624afbe74da16590076a902a64d54574fce11bfbda3f942",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 6221,
+   "records": 61,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.75
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.88
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.27
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.95
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/basic-geometric-shape/triangulated-item.ifc",
+   "sha256": "935acf08d1f1c93035c9f2454928f8ff7ba89378f60e6560fcc07c82f7eb8fd1",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 5295,
+   "records": 35,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.7
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.88
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.24
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/mapped-geometric-shape/mapped-shape-with-multiple-items.ifc",
+   "sha256": "83fc89342d05dc9682f661f4ae6f0053b0832c830ba71da34c70191f04ca6ad7",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 7906,
+   "records": 55,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.9
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.32
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/mapped-geometric-shape/mapped-shape-with-transformation.ifc",
+   "sha256": "92b95e00e087b6a5ff5d3662a20861874f47932aa5d816ac1e558730b98099f9",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 6748,
+   "records": 45,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.89
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.26
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/mapped-geometric-shape/mapped-shape-without-transformation.ifc",
+   "sha256": "2f5b3eb441d06d11e9465d6f5be865765c6086de2c0230a8359f99486c259bec",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 6676,
+   "records": 44,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.7
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.87
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.35
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.95
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/tessellated-shape-with-style/tessellation-with-blob-texture.ifc",
+   "sha256": "a9984558b52629d8507f01a23aba1d62a84cc7257f8159ac4ae4ac06f71b20fd",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 23562,
+   "records": 60,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.8
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.77
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.01
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.51
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.07
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/tessellated-shape-with-style/tessellation-with-image-texture.ifc",
+   "sha256": "eeec637c7c870c289460c5eec18995ec2c2d41af0c26382f32e453a58773c0a6",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 10337,
+   "records": 60,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.79
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.94
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.44
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.04
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/tessellated-shape-with-style/tessellation-with-individual-colors.ifc",
+   "sha256": "49a003e142dce4b047f6c420a804aad68e30c7e4f5af3f7e2db2f9f32560e8a5",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 2657,
+   "records": 29,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.68
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.88
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.25
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.94
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/tessellated-shape-with-style/tessellation-with-pixel-texture.ifc",
+   "sha256": "522788afc44ba467730e2b8b521d4baa334df299598a6595ffd430c16a0f7e5e",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 796767,
+   "records": 60,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 2.67
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 2.85
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 4.15
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 5.98
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.94
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/tessellated-shape/beam-curved-i-shape-tessellated.ifc",
+   "sha256": "aaf49fa0c33cb7d19d53b9d5f6e8a3f2d7c79356238eff3b973a10f2cfff0fd7",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 356818,
+   "records": 30,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.85
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.96
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 2.74
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 4.97
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.73
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/tessellated-shape/beam-straight-i-shape-tessellated.ifc",
+   "sha256": "14cfed0af4bf0aa84901552311738c545079b3a827a1e94f45cb13f0da3fcc27",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 5438,
+   "records": 21,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.9
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.34
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.98
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/tessellated-shape/column-straight-rectangle-tessellation.ifc",
+   "sha256": "c65f0a5e7339ff654b39e63349ed4cdff22b15a7ff25c2fef4e896385dd1f310",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 4417,
+   "records": 26,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.89
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.19
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/tessellated-shape/polygonal-face-tessellation.ifc",
+   "sha256": "b6ef01ef5c35a1da1955ab2c41191c5baf9f78e334f9d70e38d675fc49dad0cb",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 4176,
+   "records": 52,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.7
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.89
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.25
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/annex_e/tessellated-shape/slab-tessellated-unique-vertices.ifc",
+   "sha256": "b1611154ea511526e5de5a58ea90e6cfb5abb2d8a6294d8c5f63cd6e297e912b",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 5060,
+   "records": 29,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.77
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.85
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.24
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.97
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/basin-tessellation.ifc",
+   "sha256": "7278769ec5ef35d388819d2f197519061c7f0f68dd43a733f333ddeb74578121",
+   "schema": "IFC4",
+   "bytes": 12131,
+   "records": 44,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.81
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.97
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.31
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.05
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/Building-Architecture.ifc",
+   "sha256": "3ff9b10bd00c7b96dded51e7ca5a6b69efbea38b049adcdd05fcd247de7e70d5",
+   "schema": "IFC4",
+   "bytes": 225635,
+   "records": 444,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.53
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.6
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 2.42
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 4.22
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.91
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/Building-Hvac.ifc",
+   "sha256": "11a8552bc555fa44dfdc49374d1ab2da0a16104c10f086af509f500ce03fa2b3",
+   "schema": "IFC4",
+   "bytes": 179727,
+   "records": 156,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.3
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.44
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.87
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 3.3
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.76
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/Building-Landscaping.ifc",
+   "sha256": "56258ede9b92936f6f2dfc5319a497e1528810c69a3fe5ad5ebf39687539ecd1",
+   "schema": "IFC4",
+   "bytes": 1467652,
+   "records": 158,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 4.53
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 5.09
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 7.63
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 15.88
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 5.22
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/Building-Structural.ifc",
+   "sha256": "68be722391e7aaa53bb9278645a02aa4b6382f13cc07548a1612e9b1dc3def67",
+   "schema": "IFC4",
+   "bytes": 296640,
+   "records": 407,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.66
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.81
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 2.66
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 4.74
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.14
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/column-straight-rectangle-tessellation.ifc",
+   "sha256": "58bb9b2cae96edf2c368de95f526650f3f282e4e7fc37c0065c501bdbeed00a1",
+   "schema": "IFC4",
+   "bytes": 4594,
+   "records": 26,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.79
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.69
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.84
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.17
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.98
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/Infra-Bridge.ifc",
+   "sha256": "3d1273bb60bda11373e0bcbd8a73c409f49c097b98867573c9493888d8626fcc",
+   "schema": "IFC4",
+   "bytes": 1889294,
+   "records": 953,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 5.71
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 6.42
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 9.75
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 20.4
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 7.44
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/Infra-Landscaping.ifc",
+   "sha256": "c401a32de2fde4913e6041292dcda816a4c7c174c161c0be99827b34606a6290",
+   "schema": "IFC4",
+   "bytes": 3087021,
+   "records": 1488,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 8.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 9.89
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 15.65
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 33.67
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 10.06
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/Infra-Plumbing.ifc",
+   "sha256": "5ceef54dde974f745256ba21ac23f90fe25347da656a20e6f36a49228d556e60",
+   "schema": "IFC4",
+   "bytes": 524740,
+   "records": 440,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 2.3
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 2.51
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 3.65
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 7.12
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.81
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/Infra-Rail.ifc",
+   "sha256": "9b6f29679aa928d29c04090cb1239e2d97f5c4a7114c1f55717171c1a7194e8d",
+   "schema": "IFC4",
+   "bytes": 244773,
+   "records": 728,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.45
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.58
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 2.44
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 4.32
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.87
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/Infra-Road.ifc",
+   "sha256": "b0f842b07a41490274f3d8485dd59b9818941b804d1b85f8afd0bb7969a66502",
+   "schema": "IFC4",
+   "bytes": 438949,
+   "records": 1186,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 2.18
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 2.23
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 3.98
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 6.87
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.58
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/tessellated-item.ifc",
+   "sha256": "758974f7d558f11b8d8121816954179def32594ed7eafcd1faae70ee0a8e5946",
+   "schema": "IFC4",
+   "bytes": 5199,
+   "records": 29,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.7
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.84
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.18
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.94
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/tessellation-with-individual-colors.ifc",
+   "sha256": "3ab1290207d8538da9d8ebc14826b769eeb79fce7d75aaa85c35ed7a5a8dbd92",
+   "schema": "IFC4",
+   "bytes": 2593,
+   "records": 32,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.75
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.69
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.86
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.14
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "buildingsmart/wall-with-opening-and-window.ifc",
+   "sha256": "73b0e45d931d5dc13bfee5fdc7bd80f796526445458b2de74c4168d209097832",
+   "schema": "IFC4",
+   "bytes": 12492,
+   "records": 127,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.79
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.96
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.29
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.02
+    }
+   }
+  },
+  {
+   "name": "cost/buildingsmart-cost-composition.ifc",
+   "sha256": "31ad577a5bf502e3d35a70185e5ae1f44b0d60bfb772c7a08c03b56421c3786c",
+   "schema": "IFC4",
+   "bytes": 2505,
+   "records": 29,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.85
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.23
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.93
+    }
+   }
+  },
+  {
+   "name": "ifc5/Domestic_Hot_Water_domestic-hot-water.ifc",
+   "sha256": "d35813d893ef6516c213aaf7cae26707cd26520b21102b5a878a49266b80db75",
+   "schema": "IFC4",
+   "bytes": 70501,
+   "records": 1117,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.97
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.94
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 2.75
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.26
+    }
+   }
+  },
+  {
+   "name": "ifc5/Georeferencing_georeferenced-bridge-deck.ifc",
+   "sha256": "6b1de724ceb436759d9cdbe7ce7f4c71734065dfde8cc8786b6239de347de1b1",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 1919,
+   "records": 33,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.69
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.86
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.24
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.94
+    }
+   }
+  },
+  {
+   "name": "ifc5/Hello_Wall_hello-wall.ifc",
+   "sha256": "0ab20f4ea355ea9aa4fade7264b97ee9f9929addfa3961b2437c4381bd674014",
+   "schema": "IFC4",
+   "bytes": 79592,
+   "records": 1045,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.03
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.05
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.85
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 2.71
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.26
+    }
+   }
+  },
+  {
+   "name": "ifc5/Railway_Railway_project_simple_IFC4X3.ifc",
+   "sha256": "1937d5697ce796a9b0ac8c836fbfa42867e970b22b3a3adf0dafe371886a533b",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 1729916,
+   "records": 16266,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 6.13
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 5.64
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 17.34
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 26.91
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 6.69
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/1019-column.ifc",
+   "sha256": "c5ee15218372a75a061070dbee5242eb8aa5dd0cefc5b765d048722ea5e996ee",
+   "schema": "IFC2X3",
+   "bytes": 6636,
+   "records": 126,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.8
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/1030-sphere.ifc",
+   "sha256": "0e1233abe55e091da29b4c7abad7895cda31df11a73e64a15d42bb5d2e02a2ab",
+   "schema": "IFC2X3",
+   "bytes": 1814,
+   "records": 29,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.71
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.95
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/1032-curve.ifc",
+   "sha256": "5d6b889949978c3f39d2684ec3200728e2187f01460178ea6a9ef3bb30e13e4a",
+   "schema": "IFC2X3",
+   "bytes": 1763,
+   "records": 28,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.71
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.68
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.94
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/1269--Project_IfcDuctFitting.ifc",
+   "sha256": "09d6c14b08f66a9237191623435a4ec95e14975c8e19821d7f233249c62af776",
+   "schema": "IFC4",
+   "bytes": 16053,
+   "records": 235,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.09
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.48
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.03
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/452--line-segment--curved.ifc",
+   "sha256": "f7d99a455fb2c63247eac45b4b0b28f5e88d28c64d5d290d6946a4c41a1042f4",
+   "schema": "IFC2X3",
+   "bytes": 7951,
+   "records": 156,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.77
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.99
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/452--line-segment-straight.ifc",
+   "sha256": "38f198180776fe763f2e495981f022f4d6f61222eb355543e19465649847efee",
+   "schema": "IFC2X3",
+   "bytes": 1874,
+   "records": 33,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.69
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.94
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/567--cylinder--wrong-geometry--augmented.ifc",
+   "sha256": "73995b5360947d542ad771484cfd7f4b4e0e4897c88c47f810bcaf87c8b44ca2",
+   "schema": "IFC2X3",
+   "bytes": 4017,
+   "records": 66,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.7
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.93
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/764--column--no-materials-or-surface-styles-found--augmented.ifc",
+   "sha256": "428e419c477ba4cf88b746fc75332df6a3114591990583c342cd97ba27b1cb33",
+   "schema": "IFC2X3",
+   "bytes": 4930,
+   "records": 89,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.75
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.7
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.95
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/928-column.ifc",
+   "sha256": "2917ec436a17fd7111fa2450556a6605b245261dfbb8b10b43527c7e2d26ee04",
+   "schema": "IFC2X3",
+   "bytes": 6239,
+   "records": 120,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.77
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.94
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/advanced_brep.ifc",
+   "sha256": "cbb92a7d952c2acf6d614f4634652446c70934d3c90277d8c76e8dd6e930a861",
+   "schema": "IFC4",
+   "bytes": 10707,
+   "records": 182,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.81
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.97
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.41
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.98
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/cylinders.ifc",
+   "sha256": "815ddbfb8d413970379d348a3416181ae5b4b87a01bd56001283c04ad78311c6",
+   "schema": "IFC2X3",
+   "bytes": 4178,
+   "records": 88,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.99
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/faceted_brep_csg.ifc",
+   "sha256": "64a86e3637cf92960329ac268812c839958a9da620d1a3d1f2fb49a95b4dc08f",
+   "schema": "IFC2X3",
+   "bytes": 7639,
+   "records": 149,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/faceted_brep.ifc",
+   "sha256": "956cf7338f65a352c584678a8c800637be7e9265923403799793e4156444fed7",
+   "schema": "IFC2X3",
+   "bytes": 14810,
+   "records": 331,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.8
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.78
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.07
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/generated_structural_edge_curve.ifc",
+   "sha256": "1b62e23aa9d099688c89d1c0cb1c5d7be40d3ceac52b48f543298b8af1290b70",
+   "schema": "IFC4",
+   "bytes": 1516,
+   "records": 25,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.92
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.18
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/generated_structural_surface_member.ifc",
+   "sha256": "6bd71081d0ea360535c16040b8ccd0a944f1df925e05b26b12ed0216403ddbae",
+   "schema": "IFC4",
+   "bytes": 1643,
+   "records": 28,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.87
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.18
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.01
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/single-circle-compcurve.ifc",
+   "sha256": "b7c836ac174d282e68152923883672ec3fad4d330ad5ad78cf16a41cd6e2a7fb",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 1629,
+   "records": 28,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.75
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.85
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.27
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.95
+    }
+   }
+  },
+  {
+   "name": "ifcopenshell/structural_analysis_curve.ifc",
+   "sha256": "aeb03f9a49a1d019f4de5c85064c426e1dc481f19ceb335a1f0079d1d791f36e",
+   "schema": "IFC4",
+   "bytes": 14951,
+   "records": 188,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.79
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.77
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.04
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.46
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.05
+    }
+   }
+  },
+  {
+   "name": "issues/218_IFC-test-lite.ifc",
+   "sha256": "b0930f29bb27ecbee346d47b5cd6dae227735de452a49aab277696b1e4792964",
+   "schema": "IFC4",
+   "bytes": 257513,
+   "records": 3098,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.74
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.66
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 3.83
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 5.62
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2
+    }
+   }
+  },
+  {
+   "name": "issues/424_frame.ifc",
+   "sha256": "aba6c898b1a6aedc83bd34a23b65dd34c8262cf29fa647bf2ca1a6bbd277c2e8",
+   "schema": "IFC4",
+   "bytes": 12318,
+   "records": 176,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.78
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.78
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.03
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.41
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.01
+    }
+   }
+  },
+  {
+   "name": "issues/819_IFC4TessellationComplex.ifc",
+   "sha256": "c643aff8db0a5e7dc63bbb015578b4362be35b3947df8c41dff6b06e98f5b001",
+   "schema": "IFC4",
+   "bytes": 168422,
+   "records": 143,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.44
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.41
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.92
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 3.33
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.8
+    }
+   }
+  },
+  {
+   "name": "issues/820_RadianValuesOverPI.ifc",
+   "sha256": "ff5675d14797aeba61e5530bc431de219491c04c4a187bb31ba71b020d8541ed",
+   "schema": "IFC2X3",
+   "bytes": 10901,
+   "records": 151,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.8
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.99
+    }
+   }
+  },
+  {
+   "name": "issues/821_TallBuilding.ifc",
+   "sha256": "9f180a7148bb7bcf43dd80800068553f1c8b189ebe0dc84b6c498061832960d1",
+   "schema": "IFC2X3",
+   "bytes": 616509,
+   "records": 9925,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 3.11
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 2.95
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.97
+    }
+   }
+  },
+  {
+   "name": "issues/828_sectioned-solid.ifc",
+   "sha256": "1bed1c2308ea6f6af3555d4c2087f06fffe3be526a86f25f04bacd16a19d09a4",
+   "schema": "IFC4X1",
+   "bytes": 56594,
+   "records": 628,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.93
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.93
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.18
+    }
+   }
+  },
+  {
+   "name": "issues/832_opening_representations.ifc",
+   "sha256": "0a81eda40a3b575fbcab02db37f1cea7cf9c5dd1d099099a1bb5a5f9f4c64868",
+   "schema": "IFC4X3",
+   "bytes": 11355,
+   "records": 251,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.75
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.03
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.47
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.99
+    }
+   }
+  },
+  {
+   "name": "issues/841_house_stack_overflow.ifc",
+   "sha256": "d62967b2620113689c84e855d1adbab6cca3243dcd43ca3f31ca325a128fa54d",
+   "schema": "IFC2X3",
+   "bytes": 1426789,
+   "records": 25225,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 5.9
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 5.18
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 5.55
+    }
+   }
+  },
+  {
+   "name": "issues/842_rational_bspline_surface.ifc",
+   "sha256": "14733d6b1767496544e21aa2fe8b9c492bd206febd8435d28d02d20c28e3ea91",
+   "schema": "IFC4",
+   "bytes": 5852,
+   "records": 106,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.71
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.9
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.25
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1
+    }
+   }
+  },
+  {
+   "name": "issues/844_terrain_and_alignment.ifc",
+   "sha256": "f6124170e390ed865120985dbd0e6fd38d5c9caae97dd41082031d3246e6a096",
+   "schema": "IFC4X1",
+   "bytes": 543228,
+   "records": 192,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 2.5
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 2.61
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 3.57
+    }
+   }
+  },
+  {
+   "name": "issues/845_wall_elemented_case.ifc",
+   "sha256": "a1740b28b2b61dfd13905cb33a0a45aac3c91beab8fdb86e0b566a8fc34eeb96",
+   "schema": "IFC4",
+   "bytes": 25503,
+   "records": 468,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.81
+    },
+    "ifc-audit": {
+     "outcome": "refused"
+    },
+    "ifc-bind": {
+     "outcome": "refused"
+    },
+    "typecli": {
+     "outcome": "refused"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.06
+    }
+   }
+  },
+  {
+   "name": "issues/846_revolved_beam.ifc",
+   "sha256": "69c2ddfa79087eb24ccd7ba8b8be7fff9135b09251934022959723da5e88c578",
+   "schema": "IFC4",
+   "bytes": 4394,
+   "records": 68,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.78
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.71
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.9
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.21
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.95
+    }
+   }
+  },
+  {
+   "name": "issues/853_slab_pocket.ifc",
+   "sha256": "736a4aad0f03ac6512d486e7d1e5e94e68cfe8b5916c7e9e6d14b0215e26ac62",
+   "schema": "IFC4",
+   "bytes": 4348,
+   "records": 63,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.77
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.75
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.03
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.24
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.99
+    }
+   }
+  },
+  {
+   "name": "issues/854_air_terminal_hollow_fillet.ifc",
+   "sha256": "0ae00c7883d10a5df32646efba3e4ce70886746e17ac507e649801e11ca3161a",
+   "schema": "IFC4",
+   "bytes": 14476,
+   "records": 159,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.82
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.8
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.1
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.61
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.17
+    }
+   }
+  },
+  {
+   "name": "issues/856_wall_decode_failed.ifc",
+   "sha256": "5f8a7eda3e63b0e3d4c5f0c986aeb4e8bbfeb9c84f6ccc42845bc5c704ef4849",
+   "schema": "IFC4",
+   "bytes": 18659,
+   "records": 246,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.81
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 1.14
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.5
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1
+    }
+   }
+  },
+  {
+   "name": "issues/858_indexed_colour_map.ifc",
+   "sha256": "2b48006569d06b9d8f77535cc72ee6c21cbe93cfe87704319a7b1934263d81ba",
+   "schema": "IFC4",
+   "bytes": 2629,
+   "records": 29,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.72
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.71
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.89
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.15
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.98
+    }
+   }
+  },
+  {
+   "name": "issues/859_linear_placement_of_signal.ifc",
+   "sha256": "5f2f1b1bf14ddef048a49f4136189e83469a9b15db43b1708bb4c42d0494de13",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 228220,
+   "records": 3085,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.66
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.61
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 3.86
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 5.77
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.83
+    }
+   }
+  },
+  {
+   "name": "issues/860_solid_stratum.ifc",
+   "sha256": "e2ac9a2382866c5cc3ac021d0143f0fe4e264253d905f1b33340dd36b13813de",
+   "schema": "IFC4X3_RC1",
+   "bytes": 67104,
+   "records": 42,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.01
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.98
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.33
+    }
+   }
+  },
+  {
+   "name": "issues/953_trimmed_curve_cartesian_arc.ifc",
+   "sha256": "1740106fe498b12e36b09a4d752d4de538559fbbfadb5aa339e3150ffaf19592",
+   "schema": "IFC2X3",
+   "bytes": 129717,
+   "records": 2370,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.31
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.18
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.46
+    }
+   }
+  },
+  {
+   "name": "issues/960_house_segmented_roof_clip.ifc",
+   "sha256": "09cea73157338088f0fb1d2b5d341e45e4b91f4f0035adcf8c45e73f5434238f",
+   "schema": "IFC2X3",
+   "bytes": 96960,
+   "records": 1410,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.06
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.01
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.26
+    }
+   }
+  },
+  {
+   "name": "issues/964_slab_arbitrary_profile_voids.ifc",
+   "sha256": "525d01150923b5a50277fd5ad3ba0dac7df3c27e76c0fbd87edcf110e2c8c674",
+   "schema": "IFC4",
+   "bytes": 682646,
+   "records": 8189,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 3.09
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 3.05
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 10.42
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 15.84
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 3.25
+    }
+   }
+  },
+  {
+   "name": "landxml/federation/bonsai-topo-control-v1/terrain.ifc",
+   "sha256": "7053713e2ec0cf052b576126b675daa1c9614f2bd3ed90b33984ad9c9b26da47",
+   "schema": "IFC4X3_ADD2",
+   "bytes": 1471,
+   "records": 19,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.79
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.89
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.3
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "structural/ifc_structuralanalysisview/E1--1-Allplan-Arch-Export.ifc",
+   "sha256": "a2bb623c147b0472774dbd77f65521d84be4b0af67ca2eee8d60be350cba2f8e",
+   "schema": "IFC2X3",
+   "bytes": 18265,
+   "records": 297,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.78
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.76
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.04
+    }
+   }
+  },
+  {
+   "name": "various/02_BIMcollab_Example_STR_random_C_ebkp.ifc",
+   "sha256": "5349b25dc8df079b20252b8b59f380c93db681b0ec86c480c9ca940e66ff3e1a",
+   "schema": "IFC2X3",
+   "bytes": 458277,
+   "records": 7958,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 2.39
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 2.26
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 2.46
+    }
+   }
+  },
+  {
+   "name": "various/issue-604-door.ifc",
+   "sha256": "d0a4ea586c2ae1cd247d1026c8967a6a33055df261d71af57be2ed2312a12ad0",
+   "schema": "IFC4",
+   "bytes": 116741,
+   "records": 2449,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 1.33
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 1.17
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 2.92
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 4.34
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 1.45
+    }
+   }
+  },
+  {
+   "name": "various/revit-walls-3.ifc",
+   "sha256": "67fd60b6db9591f870a159f57a9960fd873b501d98a95adffd292b21bdc3737f",
+   "schema": "IFC4",
+   "bytes": 3954,
+   "records": 56,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.73
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.71
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 0.9
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 1.19
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.94
+    }
+   }
+  },
+  {
+   "name": "various/rvt01.ifc",
+   "sha256": "a83e9aacb43c7f82955ee3ba650ec66dc24af552924ec058e1b0c49a76180ee6",
+   "schema": "IFC4",
+   "bytes": 4199228,
+   "records": 46048,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 14.07
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 13.26
+    },
+    "ifc-bind": {
+     "outcome": "accepted",
+     "ms": 51.17
+    },
+    "typecli": {
+     "outcome": "accepted",
+     "ms": 77.09
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 14.29
+    }
+   }
+  },
+  {
+   "name": "various/test-colors.ifc",
+   "sha256": "eba83ebe3d1abf6ea476d29c205857f90ff18d3ac32518d8a9f5c581487f906a",
+   "schema": "IFC2X3",
+   "bytes": 3787,
+   "records": 71,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.75
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.96
+    }
+   }
+  },
+  {
+   "name": "various/test.ifc",
+   "sha256": "0be01f34e24ce536c533efd68034df057c08b7dbe59c03837cbcc12e0c00eaba",
+   "schema": "IFC2X3",
+   "bytes": 2939,
+   "records": 56,
+   "sameRecords": true,
+   "checks": {
+    "ifc-parse": {
+     "outcome": "accepted",
+     "ms": 0.74
+    },
+    "ifc-audit": {
+     "outcome": "accepted",
+     "ms": 0.7
+    },
+    "ifc-bind": {
+     "outcome": "unsupported"
+    },
+    "typecli": {
+     "outcome": "unsupported"
+    },
+    "rust-parse": {
+     "outcome": "accepted",
+     "ms": 0.97
+    }
+   }
+  }
+ ]
+}

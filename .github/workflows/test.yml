@@ -614,6 +614,8 @@ jobs:
               # PR that edits it. COST: a page edit runs the full frontend lane.
               - 'apps/landing/**'
               - 'apps/report-service/**'
+              - 'apps/certify-service/**'
+              - 'apps/certify-web/**'
               - 'apps/queue-bot/**'
               # apps/queue-bot's tests parse this policy file strictly, so a
               # policy-only PR has to run them.

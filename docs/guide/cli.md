@@ -1504,6 +1504,26 @@ Exit codes:
 
 ---
 
+### `verify-receipt` - Verify a Signed Receipt
+
+Check that a receipt from [certify.ifclite.dev](https://certify.ifclite.dev) is genuine and belongs to your file:
+
+```bash
+ifc-lite verify-receipt model.receipt.json model.ifc
+ifc-lite verify-receipt model.receipt.json model.ifc --json
+ifc-lite verify-receipt model.receipt.json model.ifc --pubkey ifc-certify-keys.json
+```
+
+The command hashes the file on your computer and sends nothing. Without `--pubkey` it downloads the public keys, and only from `certify.ifclite.dev` or `certify.ifclite.com`. With `--pubkey` it works offline and accepts any issuer whose key you pass. The value is a file or a key: PEM, JWK, a key set or base64url.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The receipt is genuine and is about this exact file |
+| `1` | The receipt was changed, has another signer, or is about another file |
+| `2` | No answer: a file cannot be read, the keys cannot be loaded, or the command is wrong |
+
+Exit code `0` does not mean that the model passed. Read the verdict in the output: `pass`, `fail`, `incomplete` or `unsupported`.
+
 ### `bsdd` — buildingSMART Data Dictionary
 
 Query the bSDD API for IFC class information, property sets, and search.
@@ -2291,6 +2311,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `git-setup` | Print (or with --write, apply) Git .gitattributes & diff.ifc.command setup for .ifc files |
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks (--express: IFC EXPRESS schema rules) |
+| `verify-receipt` | Check a signed receipt of certify.ifclite.dev against the IFC file (exit 0 genuine / 1 not genuine / 2 no answer) |
 | `bsdd` | buildingSMART Data Dictionary lookup |
 | `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
 | `lca` | Life cycle assessment (GWP, UBP, primary energy) via KBOB from lcadata.ch |

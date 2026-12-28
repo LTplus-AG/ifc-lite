@@ -1,0 +1,63 @@
+{
+  "references": [
+    {
+      "model": "ara3d/AC20-FZK-Haus.ifc",
+      "sha256": "d42ab0dee01173106c16cd823b4614efe188fa15dd65195d95b9879bec59acc5",
+      "schema": "IFC4_ADD2_TC1",
+      "reference": "ifcopenshell.validate --rules, 0.9.0.post1",
+      "verified": 170,
+      "other": 170,
+      "matched": 170,
+      "breakdown": [
+        { "rule": "IfcShapeModel.WR11", "count": 140 },
+        { "rule": "IfcQuantityLength.WR22", "count": 9 },
+        { "rule": "IfcPositiveRatioMeasure.WR1", "count": 8 },
+        { "rule": "IfcRelSpaceBoundary.RelatedBuildingElement is mandatory", "count": 5 },
+        { "rule": "IfcRelSpaceBoundary.CorrectPhysOrVirt", "count": 5 },
+        { "rule": "IfcTypeObject.NameRequired", "count": 2 },
+        { "rule": "IfcOwnerHistory.CorrectChangeAction", "count": 1 }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "ifctranformertype",
+      "title": "A spelling mistake in the published IFC4 schema",
+      "kind": "Schema erratum",
+      "rule": "IfcTransformer.CorrectTypeAssigned",
+      "summary": "The rule asks whether the type of a transformer is an IFCTRANFORMERTYPE. No such type exists: the S is missing. Read literally, the rule rejects every IFC4 transformer that has a type, however correct the file is. IFC4X3 spells the name correctly.",
+      "evidence": {
+        "label": "IFC4_ADD2_TC1.exp",
+        "code": "CorrectTypeAssigned : (SIZEOF(IsTypedBy) = 0) OR\n  ('IFC4.IFCTRANFORMERTYPE' IN TYPEOF(SELF\\IfcObject.IsTypedBy[1].RelatingType));"
+      },
+      "verified": "Has no compiled program for the rule, because the name refers to nothing. The receipt lists it under skippedRules. This is the one rule missing from 652.",
+      "other": "ifcopenshell.validate 0.9.0.post1 applies the text as written and reports a correctly typed IfcTransformer as an error."
+    },
+    {
+      "id": "escaped-globalid",
+      "title": "Two spellings of one GlobalId",
+      "kind": "STEP string escapes",
+      "rule": "IfcRoot.UR1",
+      "summary": "STEP lets a writer escape any character, so '2xxx' and '\\X\\32xxx' are the same string. A check that compares the text in the file sees two different GlobalIds. The sample step21-strings.ifc contains this case.",
+      "evidence": {
+        "label": "step21-strings.ifc",
+        "code": "#42=IFCWALL('2xxxxxxxxxxxxxxxxxxxx8', ...);\n#60=IFCWALLSTANDARDCASE('\\X\\32xxxxxxxxxxxxxxxxxxxx8', ...);"
+      },
+      "verified": "Reports the duplicate, and in addition that the escaped spelling is not the 22-character form of a GlobalId.",
+      "other": "ifcopenshell.validate 0.9.0.post1 reports the duplicate. It decodes the text while reading, so it does not comment on the spelling."
+    },
+    {
+      "id": "dangling-reference",
+      "title": "A file that refers to a record it does not contain",
+      "kind": "Refused input",
+      "rule": "reference-integrity",
+      "summary": "One of the 102 files, 845_wall_elemented_case.ifc, has a shape definition #154 that refers to #161. There is no #161. A reader that tolerates this returns a model with a silent gap.",
+      "evidence": {
+        "label": "issues/845_wall_elemented_case.ifc",
+        "code": "#154 IfcProductDefinitionShape, bytes 8341 to 8390, refers to #161"
+      },
+      "verified": "Reports the reference and refuses all checks that need a complete graph. The result is a fail, never a pass with fewer checks.",
+      "other": "Both IFClite scanners read all 468 records, because they do not resolve references."
+    }
+  ]
+}

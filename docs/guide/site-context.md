@@ -49,6 +49,7 @@ A detailed regional source is used where the model declares the same height syst
 |---|---|---|---|
 | Netherlands | 3DBAG LoD2.2 | AHN4 via PDOK, gaps under buildings and on water up to 100 m interpolated | NAP (EPSG:5709) |
 | Mainland France | IGN BD TOPO | IGN RGE ALTI | IGN69 (EPSG:5720) |
+| Austria | worldwide source | BEV airborne laser scanning, 1 m to 4 m | Trieste heights (EPSG:5778), Wiener Null in Vienna (EPSG:8881) or EVRF2000 Austria (EPSG:9274) |
 | Berlin, radius up to 300 m | LoD2 | DGM1 | DHHN2016 (EPSG:7837) |
 | England, radius up to 300 m | worldwide source | Environment Agency LiDAR | ODN (EPSG:5701) |
 | Helsinki, radius up to 300 m | worldwide source | elevation model 2021 | N2000 (EPSG:3900) |
@@ -62,6 +63,13 @@ estimates missing heights, **Source heights** raises only buildings with a recor
 height, and **Flat 2D** draws outlines. Footprints that cannot be placed vertically
 are left out and reported.
 
+- Austrian projects mostly use the Trieste heights (EPSG:5778) or, in Vienna, Wiener Null (EPSG:8881). The BEV
+  publishes its terrain in EVRF2000 heights, up to half a metre away. For such a project the terrain, never the
+  model, is converted with the BEV's official height grid (Höhen-Grid, stated accuracy 5 cm); the panel says so beside
+  the layer and credits the grid. Ground outside the grid stays open. Without the grid the worldwide terrain stands in,
+  marked as approximate.
+- An Austrian project that names no height system is offered all three to declare, Wiener Null only in Vienna. Declare
+  the one its heights already use; it is written to the exported IFC.
 - Under **Data**, each detailed source names the one that is asked if it fails, before you
   load. Where the site or a source is placed with a national datum grid, the panel credits
   that grid below **Load site context**.

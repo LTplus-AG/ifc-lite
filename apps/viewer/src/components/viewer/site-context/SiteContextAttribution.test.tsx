@@ -6,6 +6,7 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
+import { WORLDWIDE_CONTEXT_CATALOG } from '@ifc-lite/site-context';
 import { useViewerStore } from '@/store';
 import { cleanup, render } from '@/test/render';
 import { fixtureModel } from '@/test/store-fixture';
@@ -35,6 +36,22 @@ test('the image credit is in the viewport for as long as the images are', () => 
   assert.equal(credit()?.textContent, IMAGE_CREDIT.text);
   hideImagery(id);
   assert.equal(credit(), null);
+});
+
+test('the credit of the Austrian terrain links to its official page and to its licence', () => {
+  const attribution = WORLDWIDE_CONTEXT_CATALOG.datasets.find(dataset => dataset.datasetId === 'als-dtm-1m-trieste')?.attribution;
+  assert.ok(attribution);
+  const terrain = { ...fixtureModel('terrain'), visible: true };
+  useViewerStore.setState({ models: new Map([[terrain.id, terrain]]) });
+  useViewerStore.getState().registerSiteContextModel(terrain.id, {
+    kind: 'terrain', attribution, issues: [], complete: true, origin: [0, 0, 0],
+  });
+  const root = render(<><ViewportHud /><SiteContextAttribution /></>);
+  const credit = root.querySelector('[data-testid="site-context-attribution"]');
+  assert.equal(credit?.textContent, 'Bundesamt für Eich- und Vermessungswesen (BEV), ALS DTM 15.09.2025 · CC BY 4.0'
+    + ' · Bundesamt für Eich- und Vermessungswesen (BEV), Höhen-Grid 07.02.2012 · CC BY 4.0', 'the terrain, and the grid that converts its heights');
+  assert.deepEqual([...credit?.querySelectorAll('a') ?? []].map(link => link.getAttribute('href')),
+    [attribution[0].termsUrl, 'https://creativecommons.org/licenses/by/4.0/', attribution[1].termsUrl, 'https://creativecommons.org/licenses/by/4.0/']);
 });
 
 test('messages in the viewport stay above the credits, at any height of theirs, and come down when they go', () => {

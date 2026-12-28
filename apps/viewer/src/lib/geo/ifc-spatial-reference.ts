@@ -51,6 +51,9 @@ const VERTICAL_DATUM_ALIASES: Record<string, string> = {
   'IGN69': 'EPSG:5720', 'NGF-IGN69': 'EPSG:5720',
   'DHHN2016': 'EPSG:7837',
   'WIENER NULL': 'EPSG:8881',
+  'GHA HEIGHT': 'EPSG:5778', 'GEBRAUCHSHÖHEN ADRIA': 'EPSG:5778',
+  // Not the Austrian heights in everyday use (EPSG:5778), which lie up to half a metre off (0.47 m in Vienna).
+  'EVRF2000 AUSTRIA': 'EPSG:9274', 'EVRF2000 AUSTRIA HEIGHT': 'EPSG:9274',
   'N2000': 'EPSG:3900',
   // Switzerland: LN02 (levelling network 1902, what swissALTI3D and the
   // cadastral survey use) and LHN95 (the 1995 orthometric height network).

@@ -2,10 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
-  for (let bit = 0; bit < 8; bit++) index = (index >>> 1) ^ ((index & 1) ? 0xedb88320 : 0);
-  return index;
-});
+import { inflateMember } from '../zip-member.js';
 
 /** Berlin serves one deflated member per tile. Accept only that ZIP profile. */
 export async function* inflateBerlinTile(zip: Uint8Array, name: string | RegExp, maxExpanded: number, signal: AbortSignal) {
@@ -30,37 +27,5 @@ export async function* inflateBerlinTile(zip: Uint8Array, name: string | RegExp,
     || new TextDecoder().decode(zip.subarray(directory + 46, directory + 46 + u16(directory + 28))) !== member) {
     throw new Error('Berlin ZIP member identity or expanded byte budget refused');
   }
-  const compressed = zip.subarray(start, directory);
-  let offset = 0;
-  const input = new ReadableStream<Uint8Array<ArrayBuffer>>({
-    pull(controller) {
-      signal.throwIfAborted();
-      if (offset === compressed.length) return controller.close();
-      const chunk = compressed.slice(offset, offset + 16 * 1024);
-      offset += chunk.length;
-      controller.enqueue(chunk);
-    },
-  });
-  const reader = input.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
-  const cancel = () => { void reader.cancel().catch(() => { /* swallow-ok: the read loop throws the abort reason */ }); };
-  signal.addEventListener('abort', cancel, { once: true });
-  let expanded = 0;
-  let crc = 0xffffffff;
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const { done, value } = await reader.read();
-      if (done) break;
-      expanded += value.length;
-      if (expanded > size) throw new Error('Berlin ZIP exceeded declared expanded size');
-      for (const byte of value) crc = CRC_TABLE[(crc ^ byte) & 255] ^ (crc >>> 8);
-      yield value;
-    }
-    signal.throwIfAborted();
-    if (expanded !== size || ((crc ^ 0xffffffff) >>> 0) !== u32(14)) throw new Error('Berlin ZIP member failed integrity check');
-  } finally {
-    signal.removeEventListener('abort', cancel);
-    await reader.cancel().catch(() => { /* swallow-ok: cleanup only; an error from the read itself is already on its way */ });
-    reader.releaseLock();
-  }
+  yield* inflateMember({ compressed: zip.subarray(start, directory), size, checksum: u32(14) }, 'Berlin', signal);
 }

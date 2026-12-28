@@ -753,6 +753,35 @@ test('a Dutch project with NAP heights gets the Dutch terrain at every radius, a
   assert.ok(heightless.heightReferences?.includes('EPSG:5709'), 'NAP is offered to declare');
 });
 
+test('an Austrian project gets the Austrian terrain in its own heights at every radius, and the worldwide one behind it', async t => {
+  restoreAfter(t);
+  // St. Stephen's, and a site at the edge between two of the published files; both also by PROJ in EPSG:3035.
+  const systems = [['EPSG:9274', 'als-dtm-1m'], ['EPSG:5778', 'als-dtm-1m-trieste'], ['Wiener Null', 'als-dtm-1m-vienna']] as const;
+  for (const [datum, dataset] of systems) for (const [at, [e, n]] of [[[602012.63, 5340385.84], [4794226, 2808768]], [[607947.47, 5342615.43], [4800000, 2811400]]] satisfies [Point, Point][]) {
+    for (const radius of [100, 200, 300, 500]) {
+      const { layers, unavailable } = await planFor(placedModel('austria', 'EPSG:25833', at, datum), radius);
+      const terrain = layers.find(layer => layer.kind === 'terrain');
+      assert.deepEqual([terrain?.dataset.datasetId, terrain?.fallback?.dataset.datasetId], [dataset, 'copernicus-dsm-30m'], `${datum}, ${radius} m`);
+      assert.deepEqual(unavailable, []);
+      assert.ok(terrain?.bounds, `${radius} m has an area`);
+      const [west, south, east, north] = terrain.bounds;
+      assert.ok(west <= e - radius && east >= e + radius && south <= n - radius && north >= n + radius, `${radius} m is covered`);
+      assert.ok(Math.max(east - west, north - south) <= 1200, `${radius} m is an area the source serves`);
+    }
+  }
+});
+
+test('Austrian terrain is never put under a project with foreign heights or none, or with Wiener Null outside Vienna, but its own height system can be declared', async t => {
+  restoreAfter(t);
+  const [vienna, graz]: Point[] = [[625810.29, 483168.60], [557300, 356200]];
+  for (const [at, datum] of [[vienna, 'EPSG:3855'], [vienna, undefined], [graz, 'Wiener Null']] as const) {
+    const planned = await planFor(placedModel('austria', 'EPSG:3416', at, datum), 200);
+    assert.deepEqual(summary(planned), APPROXIMATE_ONLY, `${datum}`);
+    assert.deepEqual(planned.unavailable, []);
+    if (!datum) assert.deepEqual(planned.heightReferences, ['EPSG:5778', 'EPSG:8881', 'EPSG:9274', 'EPSG:3855']);
+  }
+});
+
 test('Copernicus and Overture stay marked as approximate behind an operator service', async t => {
   restoreAfter(t);
   t.after(() => Object.assign(import.meta.env, { VITE_ELEVATION_SERVICE_URL: undefined, VITE_FOOTPRINT_SERVICE_URL: undefined }));

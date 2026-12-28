@@ -225,6 +225,65 @@ fn exported(source: &str) -> (String, Vec<String>) {
 
 const SCHEMAS: [&str; 2] = ["IFC4", "IFC4X3_ADD2"];
 
+/// IFC2X3 has no `IfcQuantityNumber`, so the quantity set `#32` is omitted with its only quantity. The relation
+/// is written cut to its first set until the merge settles it: its other set must stay taken in either order.
+#[test]
+fn an_omitted_sibling_set_does_not_free_a_live_set_for_an_override_14665() {
+    let opts = MergedOptions {
+        schema: Some("IFC2X3".into()),
+        ..Default::default()
+    };
+    let shared = guid('S', 22);
+    let b = model_with(
+        "IFC2X3",
+        'B',
+        &guid('B', 12),
+        &shared,
+        "#21=IFCPROPERTYSINGLEVALUE('Other',$,IFCLABEL('override'),$);\n",
+        "#22",
+    )
+    .replace("IFCRELDEFINESBYPROPERTIES", "IFCRELOVERRIDESPROPERTIES")
+    .replace("(#1,#2),#22);", "(#1),#22,(#21));");
+    for pair in ["(#32,#22)", "(#22,#32)"] {
+        let a = model_with(
+            "IFC4X3_ADD2",
+            'A',
+            &guid('A', 12),
+            &shared,
+            "",
+            &format!("IFCPROPERTYSETDEFINITIONSET({pair})"),
+        )
+        .replace(
+            "IFCQUANTITYLENGTH('Length',$,$,5.,$)",
+            "IFCQUANTITYNUMBER('Count',$,$,5.,$)",
+        );
+        let (out, stats) = export_merged_with_stats(&[a.as_bytes(), b.as_bytes()], &opts);
+        assert_valid_ifc2x3_relations(&out);
+        assert!(!out.contains(&guid('A', 32)), "{pair}: {out}");
+        assert!(
+            !out.contains("=IFCRELOVERRIDESPROPERTIES("),
+            "{pair}: {out}"
+        );
+        let written = relations(&out);
+        assert_eq!(written.len(), 1, "{pair}: {out}");
+        assert_eq!(written[0].set, format!("#{}", id_of(&out, &shared)));
+        assert_eq!(
+            written[0].related,
+            [id_of(&out, &guid('A', 1)), id_of(&out, &guid('A', 2))],
+            "{pair}: {out}"
+        );
+        // Model A ends at #53, so the override #40 of model B is #93.
+        let refused =
+            |w: &&String| w.contains("merged id #93") && w.contains("could not take the 1 other");
+        assert_eq!(
+            stats.warnings.iter().filter(refused).count(),
+            1,
+            "{pair}: {:?}",
+            stats.warnings
+        );
+    }
+}
+
 #[test]
 fn the_plain_writer_writes_one_relation_per_set_14665() {
     for schema in SCHEMAS {

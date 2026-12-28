@@ -163,7 +163,7 @@ export function writesOf(overlay: Overlay, record: Mutation): Write[] {
         : record.oldQuantityType === undefined ? set(oldValue ?? null) : set(oldValue, record.oldQuantityType, record.oldUnitFromFile ? undefined : record.oldUnit ?? undefined, taken(record.oldUnitRemoved)),
     after: type.startsWith('DELETE') ? ABSENT
       : kind === 'quantity' ? set(newValue, record.quantityType, record.unitFromFile ? undefined : record.unit, taken(record.unitRemoved))
-        : set(newValue ?? null, record.valueType, record.unit, record.dataType),
+        : set(newValue ?? null, record.valueType, record.unitFromFile ? undefined : record.unit, record.dataType),
     file: record.oldFromFile,
     ...(rows && { rows: { before: propertyState(rows.before ?? undefined), after: propertyState(rows.after ?? undefined) } }),
   }];

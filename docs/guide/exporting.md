@@ -832,6 +832,23 @@ together.
 
 #### Warnings in another language
 
+Match each entry in `stats.warningDetails` to its `stats.warnings` line by
+`message`. For repeated lines take the entries in order. Two different quantities
+can produce the same English sentence if their names contain the connecting words.
+Use `params.name`, `params.holder` and `params.owner` when present to display the
+original names. Never split a warning into fields.
+
+The current writer also supplies details for omitted `IfcQuantityNumber` values
+(`quantityAlone`, `quantityHeld`, `quantityOwned`, `quantityShared`), unwritten
+units (`unwrittenUnit`, `unreadableUnit`), and type property sets it could not
+update (`typeSetNoSlot`, `typeSetNoSource`). Structural conversion codes begin
+with `struct`. Their `total` gives the number of records. A merged export can
+report `mergeTaskFields` or `mergeScheduleFields` with the affected IFC attribute
+names in `attributes`. Keep the original line for any code the application
+does not recognize or any warning without details.
+
+##### Reading warnings from earlier versions
+
 The lines in `stats.warnings` are English. `stats.warningDetails` says which
 warning a line is, so that an application can write it in its own language. Each
 entry has the line as `message`, a `code`, and the values in it as `params`, such as
@@ -855,6 +872,20 @@ number, and `units` lists `length`, `plane angle`, `area` or `volume`, separated
 `mergeUnitsNotConverted` means that models were merged although units such as `MASSUNIT`
 differ; its `units` lists those IFC unit types. All other lines have no entry, such as the
 reasons why `normalizeMapGeometry` left a model as it is. Show the English line for them.
+
+Besides these, lines about single edits and records have an entry: values written rounded
+or left out (`propertyRounded`, `attributeNotWhole`), schedule records IFC4 has no place
+for (`scheduleNotConverted`, `scheduleAsTask`), edits a delta cannot carry
+(`deltaAttributes`), and relationships that lost an element or a name (`typeAssignmentLost`,
+`relationEditDropped`).
+
+In `exportAnonymizedSubset`, codes for warnings specific to anonymization start with
+`anonymize`. The function also appends any entries from `exportResult.stats.warningDetails`
+to `stats.warningDetails`. Those entries keep their regular export warning codes.
+
+A value whose name ends in `En` holds English words for the English line,
+and another value gives the same without words. The lines about quantities left out have no
+entry, nor have the lines about schedule records in a merged export.
 
 #### Editing the coordinate reference system in STEP
 

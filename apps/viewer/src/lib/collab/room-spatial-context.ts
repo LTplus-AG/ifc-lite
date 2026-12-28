@@ -11,6 +11,7 @@ import { positionCompletion } from '@/lib/geo/complete-position';
 import { foreignPositionFields, getEffectiveGeoreference, getIfcLengthUnitScale, inferMapUnitScale, type GeorefMutationDataLike } from '@/lib/geo/effective-georef';
 import { markGeoreferenceStated, markGeoreferenceUnstated } from '@/lib/geo/georef-edit-refusal';
 import { collabNotice, isRoomNoticeError, roomNoticeError } from './collab-notices';
+import { roomSymbolicSource } from './room-symbolic-source';
 
 // Older snapshots omit the marker. Never infer authorship from a numeric unit ratio.
 type RoomGeoreference = GeoreferenceInfo & { implicitScale?: boolean };
@@ -381,7 +382,15 @@ export function applyRoomSpatialContext(payload: ViewerModelPayload, slot: { spa
       return;
     }
     restoreRoomSpatialFacts(payload.dataStore, context);
-    if (context.coordinateInfo) payload.geometryResult.coordinateInfo = context.coordinateInfo;
+    if (context.coordinateInfo) {
+      payload.geometryResult.coordinateInfo = context.coordinateInfo;
+      const symbolic = roomSymbolicSource(payload.dataStore);
+      if (symbolic) {
+        symbolic.rtcFrame = context.coordinateInfo.wasmRtcFrame;
+        symbolic.originShift = context.coordinateInfo.originShift;
+        symbolic.legacyRtcOffset = context.coordinateInfo.wasmRtcFrame ? undefined : context.coordinateInfo.wasmRtcOffset;
+      }
+    }
   } catch (error) {
     // Also with the file attached: the owner may have changed its position since.
     markGeoreferenceUnstated(payload.dataStore);

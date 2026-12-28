@@ -23,6 +23,7 @@ import { listAttributeSlotsForStore, roomAttributeEntityType, roomSlotAttributeV
 import { decodeRoomSlotValue } from './entity-reference-wire';
 import { refusedReferenceListText, rememberRoomList, roomAttributeEdit } from './attribute-edit-wire';
 import { attemptNewElement, guardTombstonedWrites, type TombstoneGuardHandlers } from './remote-write-guard';
+import type { ReplacedSetValues } from './remote-set-delete';
 import {
   isSameIfcClassAttribute,
   isUnchangedRemoteAttribute,
@@ -252,16 +253,15 @@ export interface RemoteApplyHandlers extends TombstoneGuardHandlers {
   /** Returns what writes the attributes, run once every new entity is there: they refer to each other in any order. */
   onEntityCreate?(target: RoomEntityTarget, entityPath: string, ifcClass: string,
     attributes: Readonly<Record<string, unknown>>, sourceExpressId?: number): (() => void) | null;
-  /** The whole Pset vanished. Property names are unavailable by design: Yjs
-   *  detaches the map before the event is observed, so `forEach` yields 0
-   *  entries. The consumer drops the entire set for (entityId, pset). */
-  onPsetDelete?(modelId: string, entityId: number, pset: string): void;
+  /** The whole Pset vanished (or was replaced in one txn); `kept` carries
+   *  replacement values when replaced so unchanged unsent edits do not emit a false loss notice. */
+  onPsetDelete?(modelId: string, entityId: number, pset: string, kept?: ReplacedSetValues): void;
   /** Apply a remote quantity write with its room declaration, if any (#14971). */
   onQuantity?(modelId: string, entityId: number, qset: string, qty: string, value: number, declaration?: QuantityDeclaration): void;
   /** Apply a remote quantity deletion (#14971). */
   onQuantityDelete?(modelId: string, entityId: number, qset: string, qty: string): void;
-  /** The whole quantity set vanished (#14971). */
-  onQsetDelete?(modelId: string, entityId: number, qset: string): void;
+  /** The whole quantity set vanished (or was replaced in one txn) (#14971, #15110). */
+  onQsetDelete?(modelId: string, entityId: number, qset: string, kept?: ReplacedSetValues): void;
 }
 
 /** The model an inbound room path resolved to: its viewer id and its store. */

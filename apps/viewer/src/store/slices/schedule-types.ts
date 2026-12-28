@@ -50,6 +50,16 @@ export interface ScheduleTimeRange {
   synthetic: boolean;
 }
 
+export interface ScheduleTransactionState {
+  active: boolean;
+  label: string;
+  pushedAt: number;
+  /** Pre-transaction snapshot held outside undo history until a change commits (#15623). */
+  snapshot?: ScheduleFullSnapshot | null;
+  /** True once an edit inside this transaction mutates schedule state (#15623). */
+  dirty?: boolean;
+}
+
 export interface ScheduleSlice {
   // ── Data ──────────────────────────────────────────────
   scheduleData: ScheduleExtraction | null;
@@ -68,7 +78,7 @@ export interface ScheduleSlice {
   scheduleIsEdited: boolean;
   scheduleUndoStack: ScheduleSnapshot[];
   scheduleRedoStack: ScheduleSnapshot[];
-  scheduleTransaction: { active: boolean; label: string; pushedAt: number };
+  scheduleTransaction: ScheduleTransactionState;
 
   // ── Actions ──────────────────────────────────────────
   setScheduleData: (data: ScheduleExtraction | null) => void;

@@ -116,6 +116,7 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
     }
   }
   const rows: Rows = new Map(had), edits: Rows = new Map();
+  const localMembers = new Map<string, PropertyMutation>();
   const created = after.created && ('properties' in after.created ? after.created.properties : after.created.quantities);
   const members = new Set(created?.map(member => from + member.name));
   // The target's own rows first, then the recorded ones in their order.
@@ -127,7 +128,9 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
     // Any other was left alone and is the target's own: another value, or none, as for
     // the rows of `Q:Extra` that earlier versions recorded for `Q` too.
     const leftAlone = unchanged.has(key) && !(deletion ? row.operation === 'DELETE' : members.has(key));
-    const kept = leftAlone ? had.get(local) : after.entityId !== entityId && namesRecord(row) ? own.get(local) : row;
+    const useLocal = !leftAlone && after.entityId !== entityId && namesRecord(row);
+    const kept = leftAlone ? had.get(local) : useLocal ? own.get(local) : row;
+    if (useLocal && kept?.operation === 'SET' && members.has(key)) localMembers.set(member, kept);
     if (kept) rows.set(local, kept);
     if (kept && !leftAlone) edits.set(member, kept);
   }
@@ -137,6 +140,21 @@ export function replaySetOverlay(target: SetReplayTarget, mutation: Mutation, re
     created: after.created ?? (before.created ? null : editedSet(start.created, listed || deletion ? null : live.after.created, edits)),
     entries: [...rows],
   }) as SetOverlaySnapshot;
+  // Renumbering discards file-specific rename origins. Use the selected row's units
+  // without overwriting values adjusted after the copy or changing the recorded side (#15349).
+  if (localMembers.size && next.kind === 'property' && next.created) {
+    for (const member of next.created.properties) {
+      const row = localMembers.get(member.name);
+      if (!row) continue;
+      const { unit, unitSiScale, unitSiOffset } = overlayProperty(member.name, row);
+      if (unit === undefined) delete member.unit;
+      else member.unit = unit;
+      if (unitSiScale === undefined) delete member.unitSiScale;
+      else member.unitSiScale = unitSiScale;
+      if (unitSiOffset === undefined) delete member.unitSiOffset;
+      else member.unitSiOffset = unitSiOffset;
+    }
+  }
   live.after = next; // Undo, redo and a further export read the same state.
   const { before: earlier, after: later } = recorded.recorded;
   // A large journal replayed onto new elements must not store every set twice.

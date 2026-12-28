@@ -216,7 +216,7 @@ export function finishMergedEntityLines(
     normalizeWarnings.add(warning);
   }
   // Split multi-set IFC2X3 relations before omission pruning so each set has its own relation (#14665).
-  splits.finish(allEntityLines, setup.nextAvailableId, normalizeWarnings);
+  splits.finish(allEntityLines, setup.nextAvailableId, normalizeWarnings, warningDetails);
   const { warnings: pruned, quantityWarnings } = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId, warningDetails);
   const retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped);
   for (const warning of [

@@ -259,7 +259,10 @@ export function splitRelationsForIfc2x3(
       && (options.deltaOnly !== true || pass.isOverlayCreated(relId))));
     return inFileOrder(pass, written).map(({ relId, relation }) => before.get(relId) ?? { relId, groups: [relation] });
   }, wanted => assignSets(merged, wanted));
-  for (const { message, elements } of warnings) warnAboutElements(pass, elements, message);
+  for (const { detail, elements } of warnings) {
+    warnAboutElements(pass, elements, detail.message);
+    pass.warningDetails.push(detail);
+  }
 
   const mint = splitRelationIds(pass, ctx);
   for (const [relId, relation] of settled) {
@@ -269,7 +272,10 @@ export function splitRelationsForIfc2x3(
       pass.skipRelationshipIds.add(relId);
       const dropped = droppedRelationEditWarning(ctx, relId);
       // The relation itself is not in the file: the line is of use while one of its elements is.
-      if (dropped !== null) warnAboutRecords(pass, relation.related, dropped);
+      if (dropped !== null) {
+        warnAboutRecords(pass, relation.related, dropped.message);
+        pass.warningDetails.push(dropped);
+      }
       continue;
     }
     const listed = new Set(relation.related);

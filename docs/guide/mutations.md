@@ -118,6 +118,8 @@ GlobalId later leaves it detached even if another set takes the old values.
 Readers without native record IDs rely on the selector and cannot follow
 arbitrary identity edits. Use a full STEP export for this operation. Name-based layer
 components cannot express a selective removal, so `changeSetToOps` rejects it.
+A set that was deleted by name and then written again gives a `tombstone-component`
+and after it a `set-component`: apply the ops in the order given.
 
 ### Changing a property's declared IFC type
 
@@ -196,6 +198,8 @@ The adapter's own `undo()` and `redo()` still return `false`.
 
 Single-property edits also record `oldFromFile: true` for the first edit or deletion of the file's own property, otherwise `oldValueType`, `oldDataType` and `oldUnit` of the edit before. Hosts replay these records with `replayPropertyMutation(view, mutation, 'undo' | 'redo', skipHistory)`. It undoes a first edit with `view.removePropertyMutation(…)`, so that the file's own property shows and is saved again. Older entries without these fields come back with the type of the edit.
 
+When an edit of a renamed property inherits its unit from the file, the journal records `unitFromFile: true`. This also covers properties whose unit comes from the project. For example, if you rename a gap measured in millimetres, set it to 5 and later undo a change to 8 centimetres, replay restores 5 millimetres. For an explicitly named unit, `unitSiScale` and `unitSiOffset` carry the known conversion. A record marked `unitUnscaled: true` keeps the unit label without borrowing a conversion from another edit.
+
 Single-quantity edits record `oldQuantityType` and `oldUnit` alongside the old value, so Undo restores the previous quantity class and unit and Redo uses the recorded new metadata. `oldUnit: null` records a previously absent unit. Passing `null` as the unit to `setQuantity` explicitly clears a source unit; omitting it retains the existing source inheritance behavior. Quantity overlays and history use `unitRemoved: true` to distinguish an explicitly removed unit from an older overlay that inherits its source unit. Hosts can replay single-quantity edits through `replayQuantityMutation(view, mutation, 'undo' | 'redo', skipHistory)`; undoing a `CREATE_QUANTITY` removes the quantity, and a quantity of the file that was deleted before is deleted again; forward `view.applyMutations` uses the same metadata rules. Older history entries did not capture prior metadata: Undo restores their old value while retaining the currently effective class and unit, because a historical type change cannot be reconstructed. Write-only replay targets can omit the optional quantity reader; legacy forward records without a recorded type keep the existing Count fallback. Generated quantity export resolves supported unit names through the same existing unit resolver as properties; unresolved units remain `$`.
 
 For a quantity with its own unit in the file, `oldUnitFromFile` and `unitFromFile` say that no edit had named or removed a unit before or after the edit, with the symbol of the file's unit in `oldUnit` and `unit`, and its SI size in `oldUnitSiScale` and `unitSiScale`; Undo gives the quantity that unit again. `setQuantityInFileUnit` writes a value in the file's unit. On a file without that unit, a replay writes the symbol as a named unit, or throws if it would mean another size. When a journal is loaded (or `setQuantityInFileUnit` runs) before `setQuantityExtractor` connects a file, the overlay row records the deferred check on `QuantityMutation.pendingUnit` (`symbol`, optional `siScale`, optional `named`). Calling `setQuantityExtractor` validates all pending rows atomically before attaching the extractor, leaving the view disconnected on refusal; calling `getQuantitiesForEntity(id, baseProvider)` validates pending rows against that provider (including an explicit empty `() => []`), while truly disconnected reads without a provider stay usable. If a pending or early file-unit edit settles onto a file that lacks that unit, `QuantityMutation.unitSiScale` retains its recorded SI scale when the current file cannot supply one, so subsequent `exportMutations()` re-imports still reject a differently sized target unit. Overwriting a pending or settled row carries `pendingUnit` or `unitSiScale` into the recorded history's `oldUnitFromFile` / `oldUnit` / `oldUnitSiScale` / `oldUnitRemoved` fields, so undoing through `replayQuantityMutation` restores the deferred check or recorded SI scale rather than dropping it. `snapshotOverlay` and `restoreOverlay` preserve and validate both optional fields.
@@ -207,6 +211,8 @@ A generated property or quantity keeps the unit of the member it replaces. A uni
 Whole-set edits (`createPropertySet`, `deletePropertySet`, `createQuantitySet`, `deleteQuantitySet`, `deleteQuantity`) record the set's overlay rows before and after the edit on the returned mutation's `setOverlay`. A host with its own undo history reverts or re-applies one of them with `view.restoreSetOverlay(mutation.setOverlay.before)` / `(...after)`, which is what the viewer does. A set creation or property set deletion that `applyMutations` or `importMutations` replayed onto a set with another state also carries `setOverlay.recorded`, the state its first session recorded; quantity deletions do not. Keep it when you store or pass on the journal; undo and redo do not use it. A set `Q` with the member `X:A` and a set `Q:X` with `A` are edited, undone and saved separately. The row keys in `setOverlay` are the same text for both, so `ownRows: true` says that all rows belong to the set the record names; keep that field too. Records of versions before it can also hold rows of the other set. Opening a session decides from its journal, edit by edit, which set last wrote such a row; where the journal does not say, the row stays with the named set. Earlier versions can show, change or lose values of two such sets in a session or journal that this version saved, sometimes without a message. Open such work with this version or a later one.
 
 `view.getQuantityMutation(entityId, qsetName, quantityName)` reads the current quantity override, including `unitRemoved`, `unitSiScale`, and `pendingUnit`, without relying on the append-only journal. It also reflects edits made with `skipHistory` and current Undo/Redo state. A reader preserving a source quantity’s explicit unit must withhold that unit once this override explicitly removes it.
+
+Attach the file's readers (`setOnDemandExtractor`, `setQuantityExtractor`) before you load edits with `applyMutations` or `importMutations`. Only a reader tells whether the file has a set that the edits create again. If it has, earlier edits of that set stay; if not, the new set replaces them. Edits loaded first are not replayed when a reader is attached later, so an edit that was replaced can show again, and a quantity can be found by lookup that the list does not show. A view that never gets a reader cannot tell either: after `createPropertySet` or `createQuantitySet` over a set added in the session, it lists only the new members, but `getPropertyValue`, `getPropertyMutation` and `getQuantityMutation` still find the replaced ones, and `changeSetToOps` publishes them.
 
 ### Enumerating the live entity set
 
@@ -1563,6 +1569,15 @@ logical rows, created entities in creation order, forgotten creation rows, the
 allocator and the mutation journal. It includes edits made with `skipHistory`.
 Source tables, extractors, derived indices, GPU meshes and Revert registries are
 not persisted. Restore rebuilds class and reference indices.
+
+New V1 snapshots mark `state.propertyRows` as `aligned`. When opening an older
+snapshot, restore can recover a missing member row from the matching set rename
+and missing SI scale and offset from a copied property's recorded origin. This
+preserves the values visible when the session was saved. Conflicting units still
+fail validation. Editing a sibling leaves recovery of a matching member intact.
+Resetting an override reveals the original file property if its set is unmasked.
+For a member supplied only by a set creation or rename, removal records a
+deletion so journal replay also leaves it out.
 
 ```ts
 import { MutablePropertyView, snapshotOverlay, restoreOverlay } from '@ifc-lite/mutations';

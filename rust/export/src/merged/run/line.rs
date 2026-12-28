@@ -161,9 +161,7 @@ impl<'r> MergeRun<'r> {
         let final_text = self.reconcile_guid(setup, pass, id, ty, final_text);
         if let Some(cut) = multi {
             let rel = id.saturating_add(offset);
-            for &set in &cut.sets {
-                self.parents.split_sets.entry(set).or_insert(rel);
-            }
+            self.parents.split_sets.reserve(rel, &final_text, &cut.sets);
             self.multi_sets.insert(rel, cut.sets);
         }
 

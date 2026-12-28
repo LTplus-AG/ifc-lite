@@ -10,11 +10,12 @@
  *
  *   - `if (isLocalTxn) return` — our own mirror writes must not re-enter the
  *     slice as if they were a peer's, or every local edit would echo.
- *   - `if (a.remote && !remote.has(id)) ctx.removeRemote(id)` — only a
- *     PEER-authored pin missing from the room is treated as deleted. Drop the
- *     `a.remote &&` half and a locally-authored pin that hasn't round-tripped
- *     into the room's Y.Doc yet (the documented "brief CRDT lag") gets wiped
- *     out from under the author while they're still looking at it.
+ *   - `if (!remote.has(id) && (a.remote || before.has(id)))` — a pin missing
+ *     from the room was deleted there if a peer wrote it, or if the room had it
+ *     until this change (#15610). Drop the second half and the author keeps, and
+ *     later sends again, a pin a peer deleted. Drop the condition and a
+ *     locally-authored pin that hasn't reached the room's Y.Doc yet (the
+ *     documented "brief CRDT lag") gets wiped out from under the author.
  *
  * These tests drive the real `Y.Doc` (`createCollabDoc`) and the real
  * annotation CRDT helpers (`createAnnotation` / `deleteAnnotation` /
@@ -34,7 +35,7 @@ import {
   annotationsMap,
 } from '@ifc-lite/collab';
 import type { CollabSession } from '@ifc-lite/collab';
-import type { Annotation } from '@/store/slices/annotationsSlice';
+import { createAnnotationsSlice, type Annotation, type AnnotationsSlice } from '@/store/slices/annotationsSlice';
 import {
   attachAnnotationInbound,
   annotationToCrdtFields,
@@ -236,5 +237,96 @@ describe('attachAnnotationInbound — delete vs. absence, two principals', () =>
     assert.equal(upserts.length, 1, 'attach does an initial pull, not just future changes');
     assert.equal(upserts[0].id, 'existing');
     teardown();
+  });
+});
+
+describe('attachAnnotationInbound: a peer deletes a pin I wrote (#15610)', () => {
+  it('removes it once the room had it, and leaves my other pins', () => {
+    const doc = createCollabDoc();
+    const session = fakeSession(doc);
+    const shared = localAnnotation({ id: 'shared' });
+    const unsent = localAnnotation({ id: 'unsent' });
+    const { ctx, local, removes } = makeCtx('me', [shared, unsent]);
+
+    const teardown = attachAnnotationInbound(session, api, ctx);
+    session.transact(() => api.createAnnotation(doc, 'shared', annotationToCrdtFields(shared)));
+    applyAsRemoteEdit(doc, (remote) => deleteAnnotation(remote, 'shared'));
+
+    assert.deepEqual(removes, ['shared']);
+    assert.deepEqual([...local.keys()], ['unsent'], 'a pin the room never had is not a deleted one');
+    teardown();
+  });
+
+  it('also when the pin was already in the room as I joined', () => {
+    const doc = createCollabDoc();
+    const pin = localAnnotation({ id: 'earlier' });
+    createAnnotation(doc, 'earlier', annotationToCrdtFields(pin));
+    const { ctx, removes } = makeCtx('me', [pin]);
+
+    const teardown = attachAnnotationInbound(fakeSession(doc), api, ctx);
+    applyAsRemoteEdit(doc, (remote) => deleteAnnotation(remote, 'earlier'));
+
+    assert.deepEqual(removes, ['earlier']);
+    teardown();
+  });
+
+  it('a pin a peer deletes and restores comes back as mine', () => {
+    const doc = createCollabDoc();
+    const pin = localAnnotation({ id: 'back' });
+    createAnnotation(doc, 'back', annotationToCrdtFields(pin));
+    const { ctx, local, removes } = makeCtx('me', [pin]);
+
+    const teardown = attachAnnotationInbound(fakeSession(doc), api, ctx);
+    applyAsRemoteEdit(doc, (remote) => deleteAnnotation(remote, 'back'));
+    applyAsRemoteEdit(doc, (remote) => createAnnotation(remote, 'back', annotationToCrdtFields(pin)));
+
+    assert.deepEqual(removes, ['back']);
+    assert.equal(local.get('back')?.remote, false);
+    teardown();
+  });
+
+  it('takes it out of the store and localStorage, and a later edit does not send it again', () => {
+    const doc = createCollabDoc();
+    const session = fakeSession(doc);
+    const stored = new Map<string, string>();
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => { stored.set(key, value); },
+    } });
+    try {
+      let state = {} as AnnotationsSlice;
+      const set = (partial: Partial<AnnotationsSlice> | ((s: AnnotationsSlice) => Partial<AnnotationsSlice>)) => {
+        state = { ...state, ...(typeof partial === 'function' ? partial(state) : partial) };
+      };
+      state = {
+        collabIdentity: { id: 'me', name: 'Me', color: '#111' },
+        mirrorAnnotationUpsert: (a: Annotation) =>
+          session.transact(() => { api.createAnnotation(doc, a.id, annotationToCrdtFields(a)); }),
+        ...createAnnotationsSlice(set as never, (() => state) as never, {} as never),
+      } as AnnotationsSlice;
+      const teardown = attachAnnotationInbound(session, api, {
+        myId: () => 'me',
+        getLocal: () => state.annotations,
+        upsertRemote: (a) => state.upsertRemoteAnnotation(a),
+        removeRemote: (id) => state.removeRemoteAnnotation(id),
+      });
+
+      state.beginDraft({ x: 1, y: 2, z: 3 }, null, null);
+      const id = state.commitDraft('mine')!;
+      const inStorage = () => [...stored.values()].some((text) => text.includes(id));
+      assert.ok(annotationsMap(doc).has(id) && inStorage(), 'the pin is in the room and saved here');
+
+      applyAsRemoteEdit(doc, (remote) => deleteAnnotation(remote, id));
+      assert.equal(state.annotations.has(id), false);
+      assert.equal(inStorage(), false, 'a reload must not bring it back');
+
+      state.updateAnnotation(id, 'typed into the open note');
+      assert.equal(annotationsMap(doc).has(id), false, 'the room keeps it deleted');
+      teardown();
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    }
   });
 });

@@ -151,6 +151,12 @@ pub struct LogMutation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_removed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_from_file: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit_si_scale: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribute_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entity_type: Option<String>,
@@ -183,6 +189,9 @@ impl LogMutation {
             data_type: None,
             quantity_type: None,
             unit: None,
+            unit_removed: None,
+            unit_from_file: None,
+            unit_si_scale: None,
             attribute_name: None,
             entity_type: None,
             predefined_type: None,

@@ -28,6 +28,7 @@ import { readLeadingGuid } from './merged-guid.js';
 import { withoutComments } from './step-comment-skip.js';
 import { stepRecordId } from './step-record-frame.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
+import type { ExportWarningDetail } from './export-warning-details.js';
 
 const RELATION = 'IFCRELDEFINESBYPROPERTIES';
 const GLOBAL_ID = 0;
@@ -52,12 +53,13 @@ interface BodyRelation {
 const groupsOf = (related: readonly number[], setIds: readonly number[]): DefinedRelation[] =>
   setIds.map(setId => ({ related, setIds: [setId] }));
 
+/** The kind and name of a set, in the form `swapWarnings` splits: `property Pset_WallCommon`. */
 function readSetLabel(type: string, rawName: string | undefined): string | null {
   if (rawName === undefined) return null;
   const clean = withoutComments(rawName).trim();
   if (clean.length < 2 || !clean.startsWith("'") || !clean.endsWith("'")) return null;
   const decoded = decodeStepStringLiteral(clean.slice(1, -1));
-  return `${type === 'IFCELEMENTQUANTITY' ? 'quantity' : 'property'} sets named "${decoded}"`;
+  return `${type === 'IFCELEMENTQUANTITY' ? 'quantity' : 'property'} ${decoded}`;
 }
 
 export class MergedRelationSplits {
@@ -99,7 +101,7 @@ export class MergedRelationSplits {
    * sharing a set with it, rewriting `lines` in place so split relations appear
    * immediately after their original and each set is named by at most one relation.
    */
-  finish(lines: string[], firstAvailableId: number, warnings: Set<string>): void {
+  finish(lines: string[], firstAvailableId: number, warnings: Set<string>, warningDetails: ExportWarningDetail[]): void {
     if (this.multiSets.size === 0) return;
     let maxId = firstAvailableId - 1;
     const usedGuids = new Set<string>();
@@ -193,7 +195,10 @@ export class MergedRelationSplits {
       () => rels.map(rel => ({ relId: rel.relId, groups: groupsOf(rel.related, rel.setIds) })),
       wanted => assignSets(merged, wanted),
     );
-    for (const { message } of swapWarnings) warnings.add(message);
+    for (const { detail } of swapWarnings) {
+      warnings.add(detail.message);
+      warningDetails.push(detail);
+    }
 
     const replacements = new Map<number, string[]>();
     for (const rel of candidates) {

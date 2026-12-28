@@ -14,7 +14,8 @@
  */
 
 import { IFC_ENTITY_NAMES } from '@ifc-lite/data';
-import { changedValueMessage, isGivenValue, type ChangedValue } from './changed-integer-values.js';
+import { changedValue, givenText, isGivenValue, isNotFinite, type ChangedValue } from './changed-integer-values.js';
+import { warningDetail } from './export-warning-details.js';
 import { lookupEntityInfo } from './retype.js';
 import { schemaAttributeNames } from './schema-attribute-names.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -79,11 +80,12 @@ export function noteRoundedRecord(pass: ExportPass, id: number, type: string, ro
   for (const [index, values] of rounded) {
     if (values instanceof Error) throw values;
     const attribute = names[index] ?? String(index);
-    const where = `Attribute ${attribute} of #${id} (${IFC_ENTITY_NAMES[type.toUpperCase()] ?? type})`;
+    const record = { attribute, id, type: IFC_ENTITY_NAMES[type.toUpperCase()] ?? type };
     for (const { given, digits } of values) {
-      pass.roundedValues.push({
-        entityId: id, recordId: id, attribute, written: digits, message: changedValueMessage(where, given, digits, 'attribute'),
-      });
+      const at = { ...record, value: givenText(given) };
+      pass.roundedValues.push(changedValue({ entityId: id, recordId: id, attribute, written: digits },
+        digits !== null ? warningDetail('attributeRounded', { ...at, written: digits })
+          : warningDetail(isNotFinite(given) ? 'attributeNotFinite' : 'attributeNotWhole', at)));
     }
   }
 }

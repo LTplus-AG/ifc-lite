@@ -17,6 +17,9 @@ import { BufferWriter, BufferReader } from '../utils/buffer-utils.js';
  */
 let listParseWarningShown = false;
 
+/** `StringTable.NULL_INDEX` as a `Uint32Array` holds it. */
+const NULL_SLOT = 0xffffffff;
+
 /** @internal test seam — reset the once-per-process list-parse warning latch. */
 export function __resetListParseWarningLatch(): void {
   listParseWarningShown = false;
@@ -92,6 +95,9 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
   const psetIndex = readIndex(reader, count, 'psetIndex');
   const propIndex = readIndex(reader, count, 'propIndex');
 
+  // As in the live table: a Real or Integer row without a value (#15629).
+  const isNullNumber = (idx: number) => valueString[idx] === NULL_SLOT && Number.isNaN(valueReal[idx]);
+
   const getPropertyValue = (idx: number): PropertyValue => {
     const type = propType[idx];
     switch (type) {
@@ -107,6 +113,7 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
         return si >= 0 && si < strings.count ? strings.get(si) : null;
       }
       case PropertyValueType.Real: {
+        if (isNullNumber(idx)) return null;
         // As in the live table, NaN plus display text marks a bounded Real.
         const si = valueString[idx];
         if (Number.isNaN(valueReal[idx]) && si > 0 && si < strings.count) return strings.get(si);
@@ -114,7 +121,7 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
         return digits ?? valueReal[idx];
       }
       case PropertyValueType.Integer:
-        return readIntegerColumns({ valueInt, valueReal, valueString }, idx, strings);
+        return isNullNumber(idx) ? null : readIntegerColumns({ valueInt, valueReal, valueString }, idx, strings);
       case PropertyValueType.Boolean:
       case PropertyValueType.Logical:
         const boolVal = valueBool[idx];
@@ -175,11 +182,11 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
 
     getPropertyValue: (id, pset, prop) => {
       const rowIndices = entityIndex.get(id) || [];
-      const psetIdx = strings.indexOf(pset);
-      const propIdx = strings.indexOf(prop);
+      const psetSlots = strings.slotsOf(pset);
+      const propSlots = strings.slotsOf(prop);
 
       for (const idx of rowIndices) {
-        if (psetName[idx] === psetIdx && propName[idx] === propIdx) {
+        if (psetSlots.includes(psetName[idx]) && propSlots.includes(propName[idx])) {
           return getPropertyValue(idx);
         }
       }
@@ -188,19 +195,15 @@ export function readProperties(reader: BufferReader, strings: StringTable): Prop
     },
 
     findByProperty: (prop, operator, value, pset) => {
-      const propIdx = strings.indexOf(prop);
-      if (propIdx < 0) return [];
-
       // When a property-set is named, only rows in that pset match; a same-named
       // property in another pset must not. An unknown pset name matches nothing.
-      const psetIdx = pset === undefined ? -1 : strings.indexOf(pset);
-      if (pset !== undefined && psetIdx < 0) return [];
+      const psetSlots = pset === undefined ? undefined : strings.slotsOf(pset);
+      if (psetSlots?.length === 0) return [];
 
-      const rowIndices = propIndex.get(propIdx) || [];
       const results: number[] = [];
 
-      for (const idx of rowIndices) {
-        if (psetIdx >= 0 && psetName[idx] !== psetIdx) continue;
+      for (const idx of strings.rowsOf(propIndex, prop)) {
+        if (psetSlots && !psetSlots.includes(psetName[idx])) continue;
         const propValue = getPropertyValue(idx);
         if (comparePropertyValues(propValue, operator, value, propType[idx])) {
           results.push(entityId[idx]);

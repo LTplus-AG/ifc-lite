@@ -30,6 +30,9 @@ export function executeList(
   modelId = 'default',
   capturedExpressIds?: ReadonlySet<number>,
 ): ListResult {
+  if ((definition.unreadableConditions?.length ?? 0) > 0) {
+    throw new Error('This saved list has unreadable conditions and cannot run until they are removed.');
+  }
   if (definition.groups.some((group) => group.rules.length > 0))
     throw new Error('executeList requires Rules groups to be evaluated before provider-only execution');
   const startTime = performance.now();
@@ -42,7 +45,7 @@ export function executeList(
   // resolve `values[i]`, so display-unit conversion downstream (issue #1573)
   // knows what unit-KIND a raw numeric cell is in without re-deriving it.
   let rows: ListRow[] = new Array(matchedIds.length);
-  const columnMeta: ColumnMeta[] = definition.columns.map(() => ({}));
+  const columnMeta: ColumnMeta[] = definition.columns.map((c) => (c.mixedDimensions ? { mixedDimensions: true } : {}));
   const materialLayers = Boolean(definition.materialLayers);
   const setReaders = columnSetReaders(definition.columns, provider, materialLayers);
 
@@ -62,16 +65,32 @@ export function executeList(
     }
   }
 
-  const { groups, summary } = summariseListRows(definition, rows);
-
-  // Merge the derived unit metadata onto the columns returned to the caller.
+  // Merge the derived unit metadata onto the columns returned to the caller
+  // BEFORE summarising so mixed-dimension columns are excluded from totals.
   // `definition.columns` (the persisted authoring schema) is left untouched —
   // only the RESULT's columns carry the execution-time annotation.
-  const columns = columnMeta.some((m) => m.quantityType !== undefined || m.dataType !== undefined)
-    ? definition.columns.map((c, i) => (columnMeta[i].quantityType !== undefined || columnMeta[i].dataType !== undefined)
-        ? { ...c, ...columnMeta[i] }
-        : c)
+  const columns = columnMeta.some((m) => m.quantityType !== undefined || m.dataType !== undefined || m.mixedDimensions)
+    ? definition.columns.map((c, i) => {
+        const { quantityType, dataType, mixedDimensions } = columnMeta[i];
+        if (mixedDimensions) {
+          const next = { ...c, mixedDimensions: true };
+          delete next.quantityType;
+          delete next.dataType;
+          return next;
+        }
+        if (quantityType === undefined && dataType === undefined) return c;
+        return {
+          ...c,
+          ...(quantityType !== undefined ? { quantityType } : {}),
+          ...(dataType !== undefined ? { dataType } : {}),
+        };
+      })
     : definition.columns;
+
+  const { groups, summary } = summariseListRows(
+    columns === definition.columns ? definition : { ...definition, columns },
+    rows,
+  );
 
   return {
     columns,

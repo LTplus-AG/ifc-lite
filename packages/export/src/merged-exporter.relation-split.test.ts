@@ -296,6 +296,29 @@ describe('#14665 cross-model unified sets settled to SET [0:1] in IFC2X3 merges'
     expect(rels.find(r => r.set === `#${idOf(text, sharedB)}`)?.related).toEqual([...wallsA, ...wallsB]);
   });
 
+  it('names two sets of one name that change places, with the detail an interface translates', async () => {
+    // Walls 1 and 2 read #13 before #23, wall 3 the other way round: one relation per set cannot keep both orders.
+    const extra = [
+      `#3=IFCWALL('${guid('A', 3)}',#9,'Wall 3',$,$,$,$,$,$);`,
+      `#13=IFCPROPERTYSET('${guid('A', 13)}',#9,'Twice',$,(#10));`,
+      `#23=IFCPROPERTYSET('${guid('A', 23)}',#9,'Twice',$,(#20));`,
+      `#41=IFCRELDEFINESBYPROPERTIES('${guid('A', 41)}',#9,'defs',$,(#1,#2),(#13,#23));`,
+      `#42=IFCRELDEFINESBYPROPERTIES('${guid('A', 42)}',#9,'defs',$,(#3),(#23,#13));`,
+    ];
+    const models = [await modelWith('a', 'IFC4', 'A', guid('A', 12), guid('A', 22), '#12', false, false, [], extra)];
+    for (const { content, stats } of [
+      new MergedExporter(models).export({ schema: 'IFC2X3' }),
+      await new MergedExporter(models).exportAsync({ schema: 'IFC2X3' }),
+    ]) {
+      expectValidIfc2x3Relations(decode(content));
+      const swapped = stats.warnings.filter(w => w.includes('changed places'));
+      expect(swapped).toEqual([expect.stringContaining('the property sets named "Twice" changed places on #3.')]);
+      expect(stats.warningDetails?.filter(({ code }) => code === 'propertySetsSwapped')).toEqual([
+        { code: 'propertySetsSwapped', message: swapped[0], params: expect.objectContaining({ name: 'Twice', ids: '#3' }) },
+      ]);
+    }
+  });
+
   it('drops redundant bare multi-set relation while keeping both models attached to both sets', async () => {
     const text = merge([
       await modelWith('a', 'IFC4', 'A', sharedA, sharedB, '(#12,#22)'),

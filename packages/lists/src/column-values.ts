@@ -10,12 +10,9 @@ import { openingDimensionQuantity } from './opening-dimension.js';
 import { getAttributeValue } from './entity-attributes.js';
 import { classificationRefsInSystem } from './classification-system.js';
 import type { ListDataProvider, ListPropertySet, CellValue, ColumnDefinition } from './types.js';
+import { recordPropertyDimension, recordQuantityType, type ColumnMeta } from './column-dimensions.js';
 
-/** Per-column derived unit metadata, keyed by column index (see `executeList`). */
-export interface ColumnMeta {
-  quantityType?: number;
-  dataType?: string;
-}
+export type { ColumnMeta };
 
 /**
  * `zone` column/condition modes that carry a VOLUME rather than a name.
@@ -200,7 +197,7 @@ export function extractColumnValues(
         let prop = findPropertyEntry(psets?.(col.psetName ?? '') ?? [], col.psetName ?? '', col.propertyName);
         if (!prop) prop = findPropertyEntry(getTypePsets(), col.psetName ?? '', col.propertyName);
         values[i] = prop ? resolvePropertyValue(roundedPropertyValue(prop)) : null;
-        if (prop?.dataType && columnMeta[i].dataType === undefined) columnMeta[i].dataType = prop.dataType;
+        if (prop) recordPropertyDimension(columnMeta[i], prop.dataType, values[i]);
         break;
       }
       case 'quantity': {
@@ -208,7 +205,7 @@ export function extractColumnValues(
         let quant = findQuantityEntry(qsets?.(col.psetName ?? '') ?? [], col.psetName ?? '', col.propertyName);
         if (!quant) quant = findQuantityEntry(getTypeQsets(), col.psetName ?? '', col.propertyName) ?? openingDimensionQuantity(entityId, col.psetName ?? '', col.propertyName, provider);
         values[i] = quant ? formatQuantityValue(quant) : null;
-        if (quant && columnMeta[i].quantityType === undefined) columnMeta[i].quantityType = quant.type;
+        if (quant) recordQuantityType(columnMeta[i], quant.type);
         break;
       }
       case 'material': {
@@ -227,8 +224,8 @@ export function extractColumnValues(
       case 'model': values[i] = provider.getModelName?.() || null; break;
       case 'zone':
         values[i] = getZoneValue(entityId, col.psetName ?? '', col.propertyName, provider);
-        if (isZoneVolumeMode(col.propertyName) && columnMeta[i].quantityType === undefined) {
-          columnMeta[i].quantityType = VOLUME_QUANTITY_TYPE;
+        if (isZoneVolumeMode(col.propertyName)) {
+          recordQuantityType(columnMeta[i], VOLUME_QUANTITY_TYPE);
         }
         break;
       case 'geometry':

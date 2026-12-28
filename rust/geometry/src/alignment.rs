@@ -16,11 +16,15 @@ use crate::gradient::GradientProfile;
 use crate::profiles::ProfileProcessor;
 use crate::{Error, Result, TessellationQuality};
 
+mod authored_length;
 mod parse;
 mod segments;
+pub(crate) mod station;
+mod station_map;
 
 use parse::{parse_horizontal, parse_vertical, t_alignment_curve};
 use segments::{h_cum_start, h_eval, h_length, v_eval, v_length, v_start, HSeg, TransitionKind, VSeg};
+use station::StationCurve;
 
 /// Cross-section placement frame at a station.
 #[derive(Debug, Clone, Copy)]
@@ -49,30 +53,18 @@ pub struct AlignmentCurve {
 }
 
 impl AlignmentCurve {
-    /// Parse `IfcAlignmentCurve` (or any directrix we can reduce to a
-    /// piecewise alignment). Recognised cases:
-    ///
-    /// - `IfcAlignmentCurve` — horizontal + (optional) vertical parsing.
-    /// - `IfcPolyline` — synthesised as a chain of line segments. Each
-    ///   polyline edge becomes one `HSeg::Line` (in XY) and one
-    ///   `VSeg::Line` (with gradient = dz / horizontal length). This
-    ///   covers the relatively rare case of a sectioned-solid authored
-    ///   with a polyline directrix, which is spec-allowed but uncommon.
-    ///
-    /// - `IfcGradientCurve` (IFC4x3) — see [`Self::from_gradient_curve`].
-    ///
-    /// Returns `Ok(None)` for any other directrix so the caller can
-    /// fall back to a straight-line sweep. Errors only on malformed
-    /// recognised input (e.g. an `IfcAlignmentCurve` missing
-    /// `Horizontal`).
+    /// Parse an alignment, gradient, composite or polyline. Each polyline
+    /// edge supplies a horizontal line and a vertical grade. A gradient
+    /// uses its horizontal base and a separate vertical profile.
+    /// `Ok(None)` means the caller must resolve the directrix separately.
     pub fn parse(directrix: &DecodedEntity, decoder: &mut EntityDecoder) -> Result<Option<Self>> {
-        Self::parse_with_policy(directrix, decoder, false)
+        Ok(StationCurve::parse(directrix, decoder)?.map(|parsed| parsed.curve))
     }
 
     pub(crate) fn parse_for_sampling(
         directrix: &DecodedEntity,
         decoder: &mut EntityDecoder,
-    ) -> Result<Option<Self>> {
+    ) -> Result<Option<StationCurve>> {
         Self::parse_with_policy(directrix, decoder, true)
     }
 
@@ -80,9 +72,9 @@ impl AlignmentCurve {
         directrix: &DecodedEntity,
         decoder: &mut EntityDecoder,
         strict: bool,
-    ) -> Result<Option<Self>> {
+    ) -> Result<Option<StationCurve>> {
         if directrix.ifc_type == IfcType::IfcPolyline {
-            return Self::from_polyline(directrix, decoder, strict).map(Some);
+            return Self::from_polyline(directrix, decoder, strict).map(|curve| Some(curve.into()));
         }
         if directrix.ifc_type == IfcType::IfcGradientCurve {
             if strict {
@@ -127,7 +119,7 @@ impl AlignmentCurve {
             _ => Vec::new(),
         };
 
-        Ok(Some(Self { horizontal, vertical, gradient: None }))
+        Ok(Some(Self { horizontal, vertical, gradient: None }.into()))
     }
 
     pub(crate) fn uses_approximation(&self) -> bool {
@@ -154,22 +146,7 @@ impl AlignmentCurve {
     /// Stations where the elevation derivative may change abruptly. Arc
     /// length integration must split here, including polyline corners.
     pub(crate) fn station_breaks(&self) -> Vec<f64> {
-        let mut breaks = vec![0.0, self.horizontal_length()];
-        for seg in &self.horizontal {
-            breaks.push(h_cum_start(seg));
-            breaks.push(h_cum_start(seg) + h_length(seg));
-        }
-        for seg in &self.vertical {
-            breaks.push(v_start(seg));
-            breaks.push(v_start(seg) + v_length(seg));
-        }
-        if let Some(profile) = &self.gradient {
-            breaks.extend(profile.station_breaks().map(|s| s - profile.first_station()));
-        }
-        breaks.retain(|s| s.is_finite() && *s >= 0.0 && *s <= self.horizontal_length());
-        breaks.sort_by(f64::total_cmp);
-        breaks.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
-        breaks
+        self.breaks_until(self.horizontal_length(), None)
     }
 
     /// Build an alignment from an `IfcPolyline` directrix.
@@ -209,7 +186,7 @@ impl AlignmentCurve {
     fn from_gradient_curve(
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
-    ) -> Result<Option<Self>> {
+    ) -> Result<Option<StationCurve>> {
         let Some(profile) = GradientProfile::from_curve(curve, decoder) else {
             return Ok(None);
         };
@@ -229,14 +206,17 @@ impl AlignmentCurve {
         let mut alignment = Self::from_points(&pts)?;
         alignment.vertical.clear();
         alignment.gradient = Some(profile);
-        Ok(Some(alignment))
+        // A varying-Z base's spatial length is not a horizontal station.
+        let horizontal = station::authored_sampled_lengths(&base, &samples, decoder)?.horizontal;
+        let authored = station::AuthoredLengths { horizontal, arc_3d: None };
+        Ok(Some(StationCurve { curve: alignment, authored }))
     }
 
     /// Any other curve the shared sampler understands (e.g. IFC4x3 `IfcCompositeCurve`).
     fn from_sampled_curve(
         curve: &DecodedEntity,
         decoder: &mut EntityDecoder,
-    ) -> Result<Option<Self>> {
+    ) -> Result<Option<StationCurve>> {
         let samples = ProfileProcessor::new(IfcSchema::new()).get_curve_points(
             curve,
             decoder,
@@ -246,7 +226,10 @@ impl AlignmentCurve {
             return Ok(None);
         }
         let pts: Vec<(f64, f64, f64)> = samples.iter().map(|p| (p.x, p.y, p.z)).collect();
-        Self::from_points(&pts).map(Some)
+        Ok(Some(StationCurve {
+            curve: Self::from_points(&pts)?,
+            authored: station::authored_sampled_lengths(curve, &samples, decoder)?,
+        }))
     }
 
     /// One horizontal + one vertical Line segment per edge of a 3D point chain.
@@ -293,8 +276,12 @@ impl AlignmentCurve {
     /// distance along the horizontal alignment, in file length units).
     /// Extrapolates linearly past either end.
     pub fn evaluate(&self, station: f64) -> AlignmentFrame {
-        let (x, y, heading) = self.evaluate_horizontal(station);
-        let (z, slope) = self.evaluate_vertical_frame(station);
+        self.frame_at(station, station)
+    }
+
+    fn frame_at(&self, horizontal: f64, vertical: f64) -> AlignmentFrame {
+        let (x, y, heading) = self.evaluate_horizontal(horizontal);
+        let (z, slope) = self.evaluate_vertical_frame(vertical);
         let cos_h = heading.cos();
         let sin_h = heading.sin();
         let right = Vector3::new(sin_h, -cos_h, 0.0);
@@ -337,7 +324,7 @@ impl AlignmentCurve {
         for seg in &self.vertical {
             let start = v_start(seg);
             let length = v_length(seg);
-            if station >= start - 1e-9 && station <= start + length + 1e-9 {
+            if station >= start && station <= start + length {
                 let local = (station - start).max(0.0).min(length);
                 return v_eval(seg, local);
             }
@@ -370,9 +357,10 @@ impl AlignmentCurve {
         if self.horizontal.is_empty() {
             return (0.0, 0.0, 0.0);
         }
+        // Match the basis sampler: the incoming edge owns the exact knot only.
         let index = self
             .horizontal
-            .partition_point(|seg| !(station <= h_cum_start(seg) + h_length(seg) + 1e-9));
+            .partition_point(|seg| !(station <= h_cum_start(seg) + h_length(seg)));
         if let Some(seg) = self.horizontal.get(index) {
             let len = h_length(seg);
             let local = (station - h_cum_start(seg)).max(0.0).min(len);

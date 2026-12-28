@@ -75,7 +75,7 @@ pub struct StreamMeta {
     pub frame: MeshFrame,
     /// Z-rotation of the `IfcSite` placement, if any.
     pub building_rotation: Option<f64>,
-    /// The declared length-unit factor geometry must refuse (#7678, see
+    /// The unreadable project or unusable factor geometry refuses (see
     /// `UnitScales::length_unit_refused`). `length_unit_scale` is then `1.0`,
     /// a placeholder no mesh may use: every router built from this meta must
     /// call `GeometryRouter::refuse_length_unit`, and the wasm wire sends

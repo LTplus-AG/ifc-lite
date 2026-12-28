@@ -32,14 +32,12 @@ interface IterableMap {
 /** True when a newly created remote entity carries at least one pset or quantity set. */
 export function hasEntitySets(entity: unknown): boolean {
   const map = entity as IterableMap | undefined;
-  const psets = map?.get?.('psets') as IterableMap | undefined;
-  const quantities = map?.get?.('quantities') as IterableMap | undefined;
-  if ((psets?.size ?? 0) > 0) return true;
-  if (quantities?.size === 1) {
-    const space = quantities.get?.('Qto_SpaceBaseQuantities');
-    if (space && typeof space === 'object' && 'size' in space && space.size === 0) return false;
+  // An emptied set keeps its map (#15606), so only one that has members counts.
+  let filled = false;
+  for (const bucket of ['psets', 'quantities']) {
+    (map?.get?.(bucket) as IterableMap | undefined)?.forEach?.((set) => { filled ||= ((set as IterableMap | undefined)?.size ?? 0) > 0; });
   }
-  return (quantities?.size ?? 0) > 0;
+  return filled;
 }
 
 /** Validate and forward one remote property entry. */
@@ -222,7 +220,7 @@ export function parseQuantityTypeKey(key: string): readonly [path: string, set: 
 }
 
 interface KeyChanges {
-  keys: Map<string, { action: 'add' | 'update' | 'delete' }>;
+  readonly keys: ReadonlyMap<string, { readonly action: 'add' | 'update' | 'delete' }>;
 }
 
 /** Dispatch remote `psets` and `quantities` map events (`path.length` 2 or 3). */
@@ -263,13 +261,6 @@ export function dispatchSetEvent(
     }
   } else if (path[1] === 'quantities' && path.length === 3 && typeof path[2] === 'string') {
     const qsetName = path[2];
-    // Space sets keep their shared map after the last deletion. Preserve
-    // the whole-set mask on a source-backed peer until a member returns.
-    if (qsetName === 'Qto_SpaceBaseQuantities' && target.size === 0 && handlers.onQsetDelete
-      && [...changes.keys.values()].some(change => change.action === 'delete')) {
-      handlers.onQsetDelete(modelId, entityId, qsetName);
-      return;
-    }
     for (const [qty, change] of changes.keys) {
       if (change.action === 'delete') { handlers.onQuantityDelete?.(modelId, entityId, qsetName, qty); continue; }
       noteQuantity(entityPath, qsetName, qty);

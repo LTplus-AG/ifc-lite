@@ -173,7 +173,7 @@ pub(crate) fn merge_abutting_components(comps: Vec<Vec<Tri>>) -> Vec<Vec<Tri>> {
 
 /// Two components can only abut when their AABBs, each inflated by one lattice
 /// cell, still overlap on all three axes.
-fn abut_candidates(a: &Aabb, b: &Aabb) -> bool {
+pub(super) fn abut_candidates(a: &Aabb, b: &Aabb) -> bool {
     (0..3).all(|k| a.0[k] - SNAP_GRID <= b.1[k] && b.0[k] - SNAP_GRID <= a.1[k])
 }
 

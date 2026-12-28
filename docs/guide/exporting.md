@@ -378,7 +378,8 @@ await saveFile('quantities.parquet', quantsParquet);
 
 Pass a `MutablePropertyView` as the third constructor argument to export live
 entity, relationship, property, and quantity rows, including sets on created
-entities. Geometry rows still come from the supplied geometry result; use STEP
+entities. `exportBOS` copies the view when it is called, so edits you make while
+it runs are in none of its tables. Geometry rows still come from the supplied geometry result; use STEP
 or IFC5 export when geometry payload edits must be included.
 
 For large integer literals in `IfcNumericMeasure` properties, use `ValueString`
@@ -427,6 +428,8 @@ erDiagram
         string QuantityName
         string QuantityType
         float64 Value
+        string Unit
+        float64 UnitSiScale
         string Formula
     }
 
@@ -442,6 +445,13 @@ erDiagram
     ENTITIES ||--o{ RELATIONSHIPS : from
     ENTITIES ||--o{ RELATIONSHIPS : to
 ```
+
+`Value` in `QUANTITIES` is the number the model states, in the quantity's own unit
+or in that of the project. `Unit` names that unit, and `Value * UnitSiScale` is
+the size in SI units (m, m², m³, kg, s). Use it before you add or compare rows:
+two walls can have the length 3, one in metres and one in millimetres. Both columns
+are null when the unit cannot be read. A count or a plain number has no `Unit`
+and the scale 1. The Rust `.bos` writer does not write these two columns.
 
 ### Using Parquet with Python
 
@@ -459,11 +469,12 @@ wall_areas = (
     .filter(pl.col('Type').str.contains('IfcWall'))
     .join(quantities, left_on='ExpressId', right_on='EntityId')
     .filter(pl.col('QuantityName') == 'NetSideArea')
+    .with_columns((pl.col('Value') * pl.col('UnitSiScale')).alias('area_m2'))
     .group_by('Type')
     .agg([
         pl.count('ExpressId').alias('count'),
-        pl.sum('Value').alias('total_area'),
-        pl.mean('Value').alias('avg_area')
+        pl.sum('area_m2').alias('total_area'),
+        pl.mean('area_m2').alias('avg_area')
     ])
 )
 print(wall_areas)
@@ -1551,6 +1562,12 @@ complete current `IfcRelAggregates`, `IfcRelNests`, and
 relationshipType }` records. This replaces the parsed `spatialHierarchy` for
 child links, so containment edits appear in the IFCX file. The writer reports
 an error if it detects an edited spatial relationship without these edges.
+
+`IfcxWriter` writes each property as `user::<Set>::<Name>`. The set name ends at
+the first `::`, so a property name may hold any text. A set name that contains
+`::`, ends in `:` or is empty follows a further `::`, with `:` as `%3A` and `%`
+as `%25`: property `C` of the set `A::B` is `user::::A%3A%3AB::C`. `parseUserKey`
+reads both forms, and the set opens as `User <Set>`.
 
 ### IFCX with parametric products to IFC4 or IFC4.3
 

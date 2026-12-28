@@ -8419,6 +8419,7 @@
     "parseIfcxJson: function",
     "parseIfcxLayerJson: function",
     "parsePath: function",
+    "parseUserKey: function",
     "parseV5aKey: function",
     "readExportScene: function",
     "readProvenance: function",

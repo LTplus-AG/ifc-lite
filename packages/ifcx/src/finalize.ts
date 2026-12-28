@@ -38,6 +38,7 @@ import type { AttributeOpinions } from './opinions.js';
 import { embeddedDefinitionReader } from './param/embedded-definitions.js';
 import type { ParamDiagnostic } from './param/evaluator.js';
 import { evaluateOccurrences } from './param/evaluate-occurrences.js';
+import { parseUserKey } from './user-key.js';
 
 /**
  * Extract entities, properties, geometry, hierarchy, relationships and
@@ -327,7 +328,7 @@ function buildQuantities(
       if (mirrored.has(key) || !routesToQuantityTable(key, value)) continue;
 
       const v5a = parseV5aKey(key);
-      const propName = v5a?.name ?? key.split('::').pop() ?? '';
+      const propName = (v5a ?? parseUserKey(key))?.name ?? key.split('::').pop() ?? '';
       const effective = isTypedPropertyValue(value) ? value.value : value;
 
       builder.add({

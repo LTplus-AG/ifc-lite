@@ -135,7 +135,7 @@ export function useIfcFederation(
       // builds the spatial index, and registers the model via addModel. loadFile
       // awaits that finalize, so on return the model is already in the map.
       const target = { kind: 'federated', modelId, name: options?.name, visible: options?.visible, collapsed: options?.collapsed, loadedAt } as const;
-      const loadOptions: ModelLoadOptions = { siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.model = hideUntilConverged(modelId); } };
+      const loadOptions: ModelLoadOptions = { ifcxOverlays: options?.ifcxOverlays, holdLayerStack: options?.holdLayerStack, siteContextArrival: options?.siteContextArrival, sourceHandle: options?.sourceHandle, retryOperation: options?.retryOperation, workflowOwner: options?.workflowOwner, gaussianPlacement: options?.gaussianPlacement, gaussianUpAxis: options?.gaussianUpAxis, gaussianAttribution: options?.gaussianAttribution, gaussianReplacingModelId: options?.gaussianReplacingModelId, onGaussianBudgetReserved: options?.onGaussianBudgetReserved, onGaussianLoadSettled: options?.onGaussianLoadSettled, onLoadError: options?.onError, onModelRegistered: () => { thisAdd.model = hideUntilConverged(modelId); } };
       if (source.file) await loadFile(source.file, target, loadOptions);
       else await (loadProcessedModel ?? refuseProcessedModel)({ name: source.name, ...source.processedModel }, target, loadOptions);
 
@@ -230,11 +230,12 @@ export function useIfcFederation(
    * Add IFCX overlay files to existing federated model
    * Re-composes all layers including new overlays
    * Also handles adding overlays to a single IFCX file that wasn't loaded via federated loading
+   * With `keepOtherModels`, other open models stay open (#14633)
    */
   const addIfcxOverlays = useCallback(
     (files: File[], options: IfcxOverlayAddOptions = {}): Promise<CompositionOutcome> =>
-      addIfcxOverlayFiles(loadFile, files, options),
-    [loadFile],
+      addIfcxOverlayFiles(loadFile, files, options, addModel),
+    [loadFile, addModel],
   );
 
   // Both resolvers below go through the store's canonical

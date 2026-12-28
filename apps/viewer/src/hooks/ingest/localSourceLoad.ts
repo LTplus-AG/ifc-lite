@@ -308,7 +308,7 @@ export async function loadLocalSource(ctx: LocalLoadContext): Promise<void> {
   // IFCX files must be parsed client-side (server only supports IFC4 STEP)
   if (b.format === 'ifcx') {
     const { loadIfcxModel } = await import('./ifcxModelLoad.js'); if (isStale()) return;
-    await loadIfcxModel({ ...branch, buffer, overlays: target.kind === 'primary' ? options?.ifcxOverlays : undefined, describeSession });
+    await loadIfcxModel({ ...branch, buffer, overlays: options?.ifcxOverlays, holdLayerStack: options?.holdLayerStack, describeSession });
     return;
   }
 

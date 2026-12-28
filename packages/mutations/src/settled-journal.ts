@@ -16,6 +16,7 @@
  */
 
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
+import { keepDeletion } from './blind-property-edits.js';
 import type { EntityOverlayStateRefs } from './entity-overlay-ops.js';
 import { historyBefore, historyForEntity, historyForMember, historyRow, liveHistoryAfter, replaceHistoryRow } from './indexed-mutation-history.js';
 import { effectiveNamedScale, validatePropertyUnitMarks } from './property-replay.js';
@@ -104,6 +105,8 @@ function markShownAgain(
 /** The record whose undo or redo is being written: its writes are not compared with the journal. */
 export interface Replaying {
   undo?: Mutation;
+  redoDelete?: Mutation;
+  readonly hasPropertyBase: () => boolean;
   id: string | null;
   readonly revision: () => number;
   attributeLayout(entityId: number): readonly string[] | undefined;
@@ -115,6 +118,15 @@ export interface Replaying {
  * or show a member that the session does not. `context` is built only when an earlier edit may show again: an undo
  * of many edits asks for each of them (#15033). */
 export function replayRecorded<T>(
+  journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T, replaying: Replaying,
+): T {
+  const result = settleReplay(journal, context, record, direction, write, replaying);
+  if (direction === 'undo' && replaying.id === null && scopeOf(record)?.[0] === 'property'
+    && (!replaying.hasPropertyBase() || record.type === 'CREATE_PROPERTY')) keepDeletion(journal(), context, record, record);
+  return result;
+}
+
+function settleReplay<T>(
   journal: () => Mutation[], context: () => Overlay, record: Mutation, direction: 'undo' | 'redo', write: (known?: boolean) => T, replaying: Replaying,
 ): T {
   if (replaying.id === record.id) return write(true);
@@ -135,7 +147,15 @@ export function replayRecorded<T>(
   let result: T;
   replaying.id = record.id;
   if (undo) replaying.undo = before;
-  try { result = write(true); } finally { replaying.id = null; replaying.undo = undefined; }
+  // A redo restores a retained deletion only when the matching deleteProperty actually runs (#14977).
+  else if (record.type === 'DELETE_PROPERTY' && !record.rows && !replaying.hasPropertyBase()) replaying.redoDelete = record;
+  try {
+    result = write(true);
+  } finally {
+    replaying.id = null;
+    replaying.undo = undefined;
+    replaying.redoDelete = undefined;
+  }
   if (replaying.revision() === revision) return result; // refused, or nothing to do
   const history = journal(), row = known(before);
   if (!row) return result;

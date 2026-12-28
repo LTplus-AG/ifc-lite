@@ -37,6 +37,7 @@ export * from './types.js';
 export { QUANTITY_TYPE_NAMES } from './quantity-records.js';
 export { storedBakeDiagnostics } from './param/stored-bake-diagnostics.js';
 export { EXPORTED_VALUES_PREFIX, isQuantityProperty } from './integer-json-constants.js';
+export { parseUserKey } from './user-key.js';
 export { IDENTITY_NAMESPACE } from './param/generated-use.js';
 export { readExportScene } from './param/export-scene.js';
 export { parseBakedName } from './param/export-meshes.js';

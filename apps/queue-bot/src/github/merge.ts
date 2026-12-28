@@ -70,6 +70,7 @@ interface PullRequest {
   base: { ref: string };
   draft?: boolean;
   labels?: Array<{ name?: string } | null>;
+  stack?: { id?: number; number?: number; position?: number; size?: number } | null;
 }
 
 interface GitRef {
@@ -119,6 +120,17 @@ export async function mergeEntry(client: GitHubClient, input: MergeEntryInput): 
     const hold = input.deferOnHoldOrDraft.holdLabel;
     const reason = holdOrDraftReason(pull, hold);
     if (reason !== null) return { kind: 'deferred', pr, detail: `PR #${pr} is ${reason}; deferred to fresh planning` };
+  }
+  if (pull.stack != null) {
+    return {
+      kind: 'rejected',
+      pr,
+      status: 403,
+      message: 'Merging stacked PRs via this endpoint is not supported (PR belongs to a GitHub stack).',
+    };
+  }
+  if (input.deferOnHoldOrDraft) {
+    const hold = input.deferOnHoldOrDraft.holdLabel;
     for (const sib of input.siblingPrs ?? []) {
       const sibPull = (await client.get<PullRequest>(`${base}/pulls/${sib.pr}`, { cache: false })).data;
       const sibReason =

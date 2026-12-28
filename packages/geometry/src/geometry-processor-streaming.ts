@@ -8,6 +8,7 @@
  */
 
 import { yieldForPaint } from '@ifc-lite/data';
+import { CoordinateHandler } from './coordinate-handler.js';
 import { withBuildingRotation } from './geometry-coordinate.js';
 import { streamNativeGeometry } from './geometry-native.js';
 import { processParallel, type ProcessParallelOptions } from './geometry-parallel.js';
@@ -26,6 +27,7 @@ import { canRunWorkerPool, hasWorkerMemory } from './worker-count.js';
 export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
   private async *processStreamingBytes(
     buffer: Uint8Array,
+    coordinates: CoordinateHandler,
     batchConfig: number | DynamicBatchConfig,
     // Federation RTC origin, overriding the pre-pass's per-model detection so
     // every model shares one coordinate space — mirrors `geometry-parallel.ts`.
@@ -33,7 +35,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
   ): AsyncGenerator<StreamingGeometryEvent> {
     yield* processStreamingBytes(
       this.bridge,
-      this.coordinateHandler,
+      coordinates,
       this.gpuParametric ? this.gpuParametricClassMask ?? true : false,
       buffer,
       batchConfig,
@@ -92,7 +94,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
   ): AsyncGenerator<StreamingGeometryEvent> {
     const releaseWasmOperation = this.isNative
       ? null
-      : acquireWasmStreamingOperation('processStreaming');
+      : acquireWasmStreamingOperation('processStreaming', this.bridge);
 
     try {
       yield* this.processStreamingUnlocked(buffer, batchConfig, sharedRtcOffset, signal);
@@ -116,8 +118,8 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
       await this.init();
     }
 
-    // Reset coordinate handler for new file
-    this.coordinateHandler.reset();
+    // This load's own coordinate state: another load must not change its frame (#15632).
+    const coordinates = new CoordinateHandler();
 
     if (this.isNative && this.platformBridge) {
       // NATIVE PATH — Tauri streaming. This used to carry its own near-identical
@@ -133,11 +135,11 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
         yield* streamNativeGeometry(
           (options) => this.platformBridge!.processGeometryStreaming(buffer, options),
           buffer.length / 1000,
-          this.coordinateHandler,
+          coordinates,
           (stats) => { this.lastNativeStats = stats; },
           {
             coalesce: false,
-            processMeshes: (meshes) => this.coordinateHandler.processMeshesIncremental(meshes),
+            processMeshes: (meshes) => coordinates.processMeshesIncremental(meshes),
           },
         );
       } finally {
@@ -163,7 +165,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
         throw new Error('WASM bridge not initialized');
       }
 
-      yield* this.processStreamingBytes(buffer, batchConfig, sharedRtcOffset);
+      yield* this.processStreamingBytes(buffer, coordinates, batchConfig, sharedRtcOffset);
     }
   }
 
@@ -189,7 +191,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
     yield* streamNativeGeometry(
       (options) => this.platformBridge!.processGeometryStreamingPath!(path, options, cacheKey),
       estimatedBytes > 0 ? estimatedBytes / 1000 : 0,
-      this.coordinateHandler,
+      new CoordinateHandler(),
       (stats) => { this.lastNativeStats = stats; },
     );
   }
@@ -210,7 +212,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
     yield* streamNativeGeometry(
       (options) => this.platformBridge!.processGeometryStreamingCache!(cacheKey, options),
       0,
-      this.coordinateHandler,
+      new CoordinateHandler(),
       (stats) => { this.lastNativeStats = stats; },
     );
   }
@@ -268,7 +270,7 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
     }
     // Initialize main-thread bridge unless caller explicitly opted into deferring it.
     if (!this.deferMainThreadInit && !this.bridge?.isInitialized()) await this.init();
-    yield* processParallel(buffer, this.coordinateHandler, sharedRtcOffset, existingSab, {
+    yield* processParallel(buffer, new CoordinateHandler(), sharedRtcOffset, existingSab, {
       onEntityIndex,
       sourceFingerprint,
       signal,
@@ -311,8 +313,8 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
       await this.init();
     }
 
-    // Reset coordinate handler for new file
-    this.coordinateHandler.reset();
+    // This load's own coordinate state: another load must not change its frame (#15632).
+    const coordinates = new CoordinateHandler();
 
     // Small files: Load all at once (sync)
     if (effectiveBytes < sizeThreshold) {
@@ -336,13 +338,13 @@ export abstract class GeometryProcessorStreaming extends GeometryProcessorCore {
         console.timeEnd('[GeometryProcessor] native-adaptive-sync');
       } else {
         // WASM PATH — Family-A pre-pass + job batches (SAB-safe, bytes in).
-        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords } = this.collectMeshesViaPrePass(syncBuffer, options.sharedRtcOffset));
+        ({ meshes: allMeshes, buildingRotation, omittedTypeRecords } = this.collectMeshesViaPrePass(syncBuffer, coordinates, options.sharedRtcOffset));
       }
 
       // Process coordinate shifts
-      this.coordinateHandler.processMeshesIncremental(allMeshes);
+      coordinates.processMeshesIncremental(allMeshes);
       const coordinateInfo = withBuildingRotation(
-        this.coordinateHandler.getFinalCoordinateInfo(),
+        coordinates.getFinalCoordinateInfo(),
         buildingRotation,
       );
 

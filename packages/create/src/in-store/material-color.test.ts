@@ -1088,16 +1088,20 @@ END-ISO-10303-21;`;
       "#53=IFCMATERIAL('Other',$,$);",
       '#54=IFCMATERIALDEFINITIONREPRESENTATION(.0.,$,(#55),#53);',
       "#55=IFCSTYLEDREPRESENTATION(#7,'Style','Material',(#52));",
+      "#56=IFCMATERIAL('Kept',$,$);",
+      '#57=IFCMATERIALDEFINITIONREPRESENTATION(.0.,$,(#24),#56);',
     ].join('\n'));
-    editor.setAttribute(52, 'Name', 'Renamed');
-    editor.setAttribute(54, 'Name', 'Renamed');
+    for (const id of [52, 54, 57]) editor.setAttribute(id, 'Name', 'Renamed');
     expect(applyStylesInStore(editor, store, [])).toEqual([]);
     setMaterialColorInStore(editor, store, 20, '#0f0');
     const reopened = (await open(save())).store;
     expect(appearance(reopened, 20).rgb).toEqual([0, 1, 0]);
     expect(appearance(reopened, 21).rgb).toEqual([1, 0, 0]);
-    expect(reopened.getEntity(52)).toBeNull();
-    expect(reopened.getEntity(54)?.attributes[0]).toBe('.0.');
+    // The unreadable style #52 is withheld. It was the only item of #55, and #55 the only representation of #54 (#15065).
+    for (const id of [52, 54, 55]) expect(reopened.getEntity(id), `#${id}`).toBeNull();
+    expect(reopened.getEntity(53)?.attributes[0]).toBe('Other');
+    // An unreadable definition that loses nothing stays as the file wrote it, without the rename.
+    expect(reopened.getEntity(57)?.attributes[0]).toBe('.0.');
   });
 
   it('#13360 code review round 11 finding 1 refuses recolouring when the target definition or layer source record does not scan', async () => {

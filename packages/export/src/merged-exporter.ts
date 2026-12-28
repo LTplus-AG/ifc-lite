@@ -33,7 +33,7 @@ import { UnitWarnings } from './merged-unit-verdict.js';
 import { MergedGuids } from './merged-content-guids.js';
 import { fileSchemaIdentifier, validateStepTargetSchema, yieldForPaint } from '@ifc-lite/data';
 import { parseStepAttributeToken } from './merged-spatial-unify.js';
-import { buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, noteExcludedFeatures, renderMergedEntity } from './merged-entity-render.js';
+import { buildMergeStats, collectNormalizeCaveats, finishMergedEntityLines, noteExcludedFeatures, renderMergedEntity, settleMergedVisibilityWithheld } from './merged-entity-render.js';
 import { MergedRelationSplits } from './merged-relation-splits.js';
 import { applyContainerDrops, buildMergeSetup, claimModelParents, planMergedContainerDrops, planMergedModel, resolveModelMode } from './merged-model-plan.js';
 import type { MergeBlobExportResult, MergeExportOptions, MergeExportResult, MergeModelInput, MergeStoreAccess, ModelVisibility } from './merged-exporter-types.js';
@@ -146,12 +146,13 @@ export class MergedExporter {
       styleFlatten?.retainGrids(written);
       const warningLabel = mergeWarningLabel(model, this.models);
 
+      const withheldIds = visibility ? new Map<number, string>() : undefined;
       for (const [expressId, entityRef] of plan.order) {
         if (!written(expressId)) continue;
         const line = renderMergedEntity(
           expressId, entityRef, source, offset, plan, sourceSchema, schema, guidToFinalId, mode,
           visibility?.hiddenProductIds ?? null, completeIndex, visibility?.included ?? null,
-          slotFill, ifc4Slots, enums, splits, styleFlatten,
+          slotFill, ifc4Slots, enums, splits, styleFlatten, withheldIds,
         );
         if (line !== null) {
           allEntityLines.push(line);
@@ -160,6 +161,7 @@ export class MergedExporter {
           upgradePruning.noteOmitted(expressId + offset);
         }
       }
+      if (withheldIds?.size) settleMergedVisibilityWithheld(allEntityLines, modelStart, offset, withheldIds, schema, setup.parentClaims, guidToFinalId, normalizeWarnings, warningDetails, warningLabel);
       if (model !== models.at(-1)) {
         upgradePruning.forgetOmittedGuids(allEntityLines, modelStart, guidToFinalId, setup.parentClaims);
       }
@@ -295,12 +297,13 @@ export class MergedExporter {
       const warningLabel = mergeWarningLabel(model, this.models);
 
       let entityCount = 0;
+      const withheldIds = visibility ? new Map<number, string>() : undefined;
       for (const [expressId, entityRef] of plan.order) {
         if (!written(expressId)) continue;
         const line = renderMergedEntity(
           expressId, entityRef, source, offset, plan, sourceSchema, schema, guidToFinalId, mode,
           visibility?.hiddenProductIds ?? null, completeIndex, visibility?.included ?? null,
-          slotFill, ifc4Slots, enums, splits, styleFlatten,
+          slotFill, ifc4Slots, enums, splits, styleFlatten, withheldIds,
         );
         if (line !== null) {
           allEntityLines.push(line);
@@ -321,6 +324,7 @@ export class MergedExporter {
           await yieldForPaint();
         }
       }
+      if (withheldIds?.size) settleMergedVisibilityWithheld(allEntityLines, modelStart, offset, withheldIds, schema, setup.parentClaims, guidToFinalId, normalizeWarnings, baked.warningDetails, warningLabel);
       if (model !== models.at(-1)) {
         upgradePruning.forgetOmittedGuids(allEntityLines, modelStart, guidToFinalId, setup.parentClaims);
       }

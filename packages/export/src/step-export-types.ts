@@ -333,6 +333,9 @@ export interface ExportPass {
 
   // ---- indexes and ledgers ----
   readonly omittedTypeAssignments: Set<number>;
+  /** IDs lost to reference filtering, and generated source splits counted outside the appended ranges. */
+  readonly withheldRecordIds: Set<number>;
+  readonly sourceSplitIds: Set<number>;
   readonly filterRetypedAssignment?: RetypedAssignmentFilter;
   readonly effective: EffectiveEntityIndex;
   readonly modifications: ModificationLedger;

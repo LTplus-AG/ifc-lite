@@ -28,43 +28,43 @@ export class Materials {
   constructor(private readonly materials: ExportScene['materials'], private readonly report: Report) {}
 
   /** The materials of the parts of the body, else that of the element, else that of its type. */
-  of(element: ExportElement, shapes: ReturnType<typeof shapesOf>, type: ExportType | undefined): MaterialUse[] {
+  of(element: ExportElement, shapes: ReturnType<typeof shapesOf>, type: ExportType | undefined, report: Report): MaterialUse[] {
     for (const { identifier, parts } of shapes) {
       if (identifier === 'Body') continue;
-      for (const { mesh } of parts) if (mesh.material !== undefined) this.lose(mesh.path, `The material of ${mesh.name} is not written, since only a body is made of one`);
+      for (const { mesh } of parts) if (mesh.material !== undefined) report(mesh.path, `The material of ${mesh.name} is not written, since only a body is made of one`);
     }
     const parts = shapes.filter(({ identifier }) => identifier === 'Body').flatMap(shape => shape.parts)
-      .map(({ mesh, part }) => ({ mesh, use: { part, path: this.usable(mesh.path, mesh.material) } }));
-    const own = this.usable(element.path, element.material);
+      .map(({ mesh, part }) => ({ mesh, use: { part, path: this.usable(mesh.path, mesh.material, report) } }));
+    const own = this.usable(element.path, element.material, report);
     if (!parts.some(({ use }) => use.path !== undefined)) {
       for (const { mesh: { path, name, ownMaterial } } of parts) {
-        if (ownMaterial === 'possible') this.lose(path, `${name} may have the material of a child, which the file does not name`);
-        if (ownMaterial === 'stated') this.lose(path, `${name} gets no material, since the file does not name the one that it was made with`);
+        if (ownMaterial === 'possible') report(path, `${name} may have the material of a child, which the file does not name`);
+        if (ownMaterial === 'stated') report(path, `${name} gets no material, since the file does not name the one that it was made with`);
       }
       if (parts.some(({ mesh }) => mesh.ownMaterial === 'stated')) {
-        if (own !== undefined) this.loseOwn(element.path, own);
+        if (own !== undefined) this.loseOwn(element.path, own, report);
         return [];
       }
-      const path = own ?? this.usable(type?.path, type?.material);
+      const path = own ?? this.usable(type?.path, type?.material, report);
       return path === undefined ? [] : [{ part: undefined, path }];
     }
     for (const { mesh, use } of parts) {
-      if (use.path === undefined) this.lose(mesh.path, `${mesh.part ?? mesh.name} names no material, and gets none beside the other parts`);
+      if (use.path === undefined) report(mesh.path, `${mesh.part ?? mesh.name} names no material, and gets none beside the other parts`);
     }
     if (own !== undefined && !parts.every(({ use }) => use.path === own)) {
-      this.loseOwn(element.path, own);
+      this.loseOwn(element.path, own, report);
     }
     return parts.map(({ use }) => use);
   }
 
-  private loseOwn(path: string, material: string): void {
-    this.lose(path, `Its material ${this.name(material)} is not written, since its parts have materials of their own`);
+  private loseOwn(path: string, material: string, report: Report): void {
+    report(path, `Its material ${this.name(material)} is not written, since its parts have materials of their own`);
   }
 
   /** The material a node names, `undefined` when that is none an entity can have. */
-  usable(path: string | undefined, material: string | undefined): string | undefined {
+  usable(path: string | undefined, material: string | undefined, report?: Report): string | undefined {
     if (path === undefined || material === undefined || this.materials.get(material)?.code !== undefined) return material;
-    this.lose(path, `The material ${material} is not written, since it is no material or has no code`);
+    report?.(path, `The material ${material} is not written, since it is no material or has no code`);
     return undefined;
   }
 
@@ -83,7 +83,8 @@ export class Materials {
     for (const path of this.materials.keys()) if (!written.has(path)) this.lose(path, 'The material is not written, since nothing in the export is made of it');
   }
 
-  private lose(path: string, message: string): void {
+  /** Record a material loss once across every entity that shares a mesh or type. */
+  lose(path: string, message: string): void {
     // A mesh serves every element that shows it.
     const key = `${path} ${message}`;
     if (!this.reported.has(key)) this.report(path, message);

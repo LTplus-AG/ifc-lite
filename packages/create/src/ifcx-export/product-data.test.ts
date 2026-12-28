@@ -448,7 +448,9 @@ describe('classification and library', () => {
     const entry = { system: 'ETIM', version: '9', code: 'EC1', uri: 'https://example.org/EC1' };
     const file = await exported(plant({ type: { 'ifcxparam::classification': [entry, { ...entry, version: '10' }, entry, { code: 'no system' }] } }));
     expect(file.of('IfcClassification').map(({ attributes }) => attributes.slice(1, 4))).toEqual([['9', null, 'ETIM'], ['10', null, 'ETIM']]);
-    expect(file.of('IfcClassificationReference').map(({ attributes }) => attributes.slice(0, 2))).toEqual([['https://example.org/EC1', 'EC1'], ['https://example.org/EC1', 'EC1']]);
+    expect(file.of('IfcClassificationReference').map(({ attributes }) => [...attributes.slice(0, 2), file.get(attributes[3] as number).attributes[1]])).toEqual([
+      ['https://example.org/EC1', 'EC1', '9'], ['https://example.org/EC1', 'EC1', '10'],
+    ]);
     expect(file.of('IfcRelAssociatesClassification')).toHaveLength(3);
     expect(messages(file, 'valveType')).toContainEqual('loss: Classification 3 names no system or no code');
   });
@@ -497,5 +499,56 @@ describe('an error in one entity', () => {
     }));
     expect(dropped(file)).toEqual(['v1 stringLength', 'handle notInProject']);
     expect(file.of('IfcRelDefinesByType').map(({ attributes }) => attributes[4])).toEqual([[file.named('IfcValve', 'V2').id]]);
+    const typeRel = file.of('IfcRelAssociatesMaterial').filter(({ attributes }) => (attributes[4] as number[]).includes(file.named('IfcValveType', 'T').id));
+    expect(typeRel).toHaveLength(1);
+    expect(file.get(typeRel[0].attributes[5]).attributes[0]).toBe('STEEL');
+    expect(messages(file, 'valveType')).toEqual([]);
+  });
+
+  it('recomputes a type material after its occurrences are dropped with their host', async () => {
+    const copper = node('copper', undefined, { attributes: { 'bsi::ifc::material': { code: 'COPPER' } } });
+    const ceramic = node('ceramic', undefined, { attributes: { 'bsi::ifc::material': { code: 'CERAMIC' } } });
+    const hosted = (typeMaterial: string) => baked(model([
+      node(PROJECT, 'IfcProject', { children: { Level: 'storey' } }),
+      node('storey', 'IfcBuildingStorey', { children: { Host: 'host' } }),
+      node('host', 'IfcWall', { mesh: true, inherits: { material: 'long' }, children: { V: 'v' } }),
+      node('v', 'IfcValve', { mesh: true, inherits: { valveType: 'valveType', material: 'ceramic' } }),
+      node('valveType', 'IfcValve', { inherits: { material: typeMaterial }, attributes: { 'bsi::ifc::prop::TypeName': 'T' } }),
+      longMaterial, copper, ceramic,
+    ]), { valveType: { id: 'example.org/thing', version: '1.0.0', inputs: {} } });
+
+    const kept = await exported(hosted('copper'));
+    expect(dropped(kept)).toEqual(['host stringLength', 'v notInProject']);
+    const [rel] = kept.of('IfcRelAssociatesMaterial');
+    expect(rel.attributes[4]).toEqual([kept.named('IfcValveType', 'T').id]);
+    expect(kept.get(rel.attributes[5]).attributes[0]).toBe('COPPER');
+    expect(messages(kept, 'valveType')).toEqual([]);
+
+    const gone = await exported(hosted('long'));
+    expect(dropped(gone)).toEqual(['host stringLength', 'v notInProject', 'valveType stringLength']);
+    expect(gone.of('IfcValveType')).toEqual([]);
+    expect(gone.content).not.toContain(LONG);
+  });
+
+  it('emits no loss reports for occurrences or types dropped during material checks', async () => {
+    const file = await exported(plant({
+      v1: { inherits: { material: 'long' }, attributes: { 'ifcxparam::ifc': { occurrence: { UnknownAttr: 'x' } } } },
+      ports: { p: { ...port, system: 'MOBILENETWORK' } }, otherPorts: { p: port },
+      nodes: [longMaterial],
+    }));
+    expect(dropped(file)).toEqual(['v1 stringLength']);
+    expect(file.issues.filter(({ path }) => path === 'v1').map(({ effect }) => effect)).toEqual(['dropped']);
+
+    const badType = await exported(plant({
+      inputs: { size: { type: 'length', ifcProperty: { set: 'Pset_ValveTypeCommon', name: 'Size' } } },
+      type: { [input('size')]: 0 },
+      typeInherits: { material: 'long' },
+      v1: { attributes: { 'ifcxparam::ifc': { occurrence: { UnknownAttr: 'x' } } } },
+      nodes: [longMaterial],
+    }));
+    expect(dropped(badType)).toEqual(['valveType stringLength', 'v1 typeNotWritten', 'v2 typeNotWritten']);
+    for (const path of ['valveType', 'v1', 'v2']) {
+      expect(badType.issues.filter(issue => issue.path === path).map(({ effect }) => effect)).toEqual(['dropped']);
+    }
   });
 });

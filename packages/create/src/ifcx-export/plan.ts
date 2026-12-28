@@ -57,21 +57,21 @@ export interface Plan {
 
 export function planExport(scene: ExportScene, schema: TargetSchema, standards: StandardSets): Plan {
   const drop = (path: string, { code, message }: Fault): void => { scene.issues.push({ path, code, message, effect: 'dropped' }); };
-  const lose = (path: string, code: ExportIssue['code'], message: string): void => { scene.issues.push({ path, code, message, effect: 'loss' }); };
-  const materials = new Materials(scene.materials, (path, message) => lose(path, 'notMapped', message));
+  const materials = new Materials(scene.materials, (path, message) => { scene.issues.push({ path, code: 'notMapped', message, effect: 'loss' }); });
 
-  /** Report what a written type or occurrence has not, or has as something else than the file states. */
-  const settle = (path: string, className: string, { skipped, deprecated }: AttributeResult, unfit: readonly string[]): void => {
+  /** Collect what a written type or occurrence has not, or has as something else than the file states. */
+  const settle = (issues: ExportIssue[], path: string, className: string, { skipped, deprecated }: AttributeResult, unfit: readonly string[]): void => {
     const as = schema.writtenForDeprecated(className);
     const written = [...as === undefined ? [] : [{ name: className, as: as === className ? undefined : as }], ...deprecated];
     for (const { name, as: other } of written) {
-      scene.issues.push({ path, code: 'deprecated', message: `${name} is deprecated in ${schema.name} and written as ${other ?? 'it is'}`, effect: other === undefined ? 'notice' : 'loss' });
+      issues.push({ path, code: 'deprecated', message: `${name} is deprecated in ${schema.name} and written as ${other ?? 'it is'}`, effect: other === undefined ? 'notice' : 'loss' });
     }
-    for (const message of skipped) lose(path, 'attribute', message);
+    for (const message of skipped) issues.push({ path, code: 'attribute', message, effect: 'loss' });
     // The value is in the output, though not where the definition puts it.
-    for (const message of unfit) lose(path, 'value', message);
+    for (const message of unfit) issues.push({ path, code: 'value', message, effect: 'loss' });
   };
 
+  const typeIssues = new Map<WrittenType, ExportIssue[]>();
   const planType = (type: ExportType): WrittenType | Fault => {
     const { className, catalog, row } = type;
     const entity = schema.typeEntity(className);
@@ -88,13 +88,16 @@ export function planExport(scene: ExportScene, schema: TargetSchema, standards: 
     const problem = stated.fault ?? (long === undefined ? undefined : { code: 'stringLength', message: `${long} has more than 255 characters` } as const)
       ?? fault ?? referenceFault(type.library, type.classifications);
     if (problem) return problem;
-    settle(type.path, className, stated, [...catalogLosses, ...unfit]);
-    return {
+    const issues: ExportIssue[] = [];
+    settle(issues, type.path, className, stated, [...catalogLosses, ...unfit]);
+    const planned: WrittenType = {
       type, entityName: entity.name, attributes: { ...typeDefaults(schema, entity.name), ...stated.values }, sets, occurrences: [], mapped: false, ported: false, materials: undefined,
       accessories: catalog.accessories.map(({ id, articleNumber, gtin, text }) =>
         ({ id, articleNumber, sets: catalogSets({ manufacturer: catalog.manufacturer, articleNumber, gtin, text }, undefined, schema.name,
-          message => lose(type.path, 'value', `Accessory ${id}: ${message}`)) })),
+          message => issues.push({ path: type.path, code: 'value', message: `Accessory ${id}: ${message}`, effect: 'loss' })) })),
     };
+    typeIssues.set(planned, issues);
+    return planned;
   };
 
   const types = new Map<string, WrittenType>();
@@ -105,6 +108,8 @@ export function planExport(scene: ExportScene, schema: TargetSchema, standards: 
   }
 
   const written = new Map<ExportElement, Occurrence>();
+  const occurrenceIssues = new Map<Occurrence, ExportIssue[]>();
+  const occurrenceMaterialLosses = new Map<Occurrence, [string, string][]>();
   for (const element of scene.elements) {
     const { path, className, typePath } = element;
     const host = element.host && written.get(element.host);
@@ -133,20 +138,24 @@ export function planExport(scene: ExportScene, schema: TargetSchema, standards: 
       if (problem) drop(path, problem);
       continue;
     }
-    settle(path, className, stated, settled.unfit);
-    for (const message of ports.lost) lose(path, 'port', message);
-    const shapes = shapesOf(element, (code, message) => lose(path, code, message));
+    const issues: ExportIssue[] = [];
+    const materialLosses: [string, string][] = [];
+    settle(issues, path, className, stated, settled.unfit);
+    for (const message of ports.lost) issues.push({ path, code: 'port', message, effect: 'loss' });
+    const shapes = shapesOf(element, (code, message) => issues.push({ path, code, message, effect: 'loss' }));
     const occurrence: Occurrence = {
       element, entityName: entity.name, host, type, frame, attributes: stated.values, shapes, sets: settled.sets, ports: ports.ports,
-      materials: materials.of(element, shapes, type?.type),
+      materials: materials.of(element, shapes, type?.type, (at, message) => materialLosses.push([at, message])),
     };
     written.set(element, occurrence);
+    occurrenceIssues.set(occurrence, issues);
+    occurrenceMaterialLosses.set(occurrence, materialLosses);
     type?.occurrences.push(occurrence);
   }
 
   const faulty = new Map<ExportElement, Fault>();
   for (const [path, planned] of types) {
-    const fault = shareMaterials(planned, materials, message => lose(path, 'notMapped', message));
+    const fault = shareMaterials(planned, materials);
     if (!fault) continue;
     drop(path, fault);
     types.delete(path);
@@ -160,27 +169,41 @@ export function planExport(scene: ExportScene, schema: TargetSchema, standards: 
     drop(element.path, fault);
     written.delete(element);
   }
-  for (const type of types.values()) {
+  for (const [path, type] of types) {
     type.occurrences = type.occurrences.filter(({ element }) => written.has(element));
+    type.materials = undefined;
+    const materialLosses: [string, string][] = [];
+    const fault = shareMaterials(type, materials, (at, message) => materialLosses.push([at, message]));
+    if (fault) {
+      drop(path, fault);
+      types.delete(path);
+      continue;
+    }
+    scene.issues.push(...typeIssues.get(type) ?? []);
+    for (const [at, message] of materialLosses) materials.lose(at, message);
     const [first] = type.occurrences;
     const isSame = (key: (occurrence: Occurrence) => string): boolean =>
       type.occurrences.every(occurrence => !occurrence.frame.mirrored && key(occurrence) === key(first));
     type.mapped = !!first?.shapes.length && isSame(({ shapes }) => shapesKey(shapes));
     type.ported = !!first?.ports.length && isSame(({ ports }) => JSON.stringify(ports));
   }
+  for (const occurrence of written.values()) {
+    scene.issues.push(...occurrenceIssues.get(occurrence) ?? []);
+    for (const [at, message] of occurrenceMaterialLosses.get(occurrence) ?? []) materials.lose(at, message);
+  }
   return { types: [...types.values()], occurrences: [...written.values()], materials };
 }
 
 /** Give the type what all its occurrences are made of. Returns why the type may then not be written. */
-function shareMaterials(planned: WrittenType, materials: Materials, lose: (message: string) => void): Fault | undefined {
+function shareMaterials(planned: WrittenType, materials: Materials, lose?: (path: string, message: string) => void): Fault | undefined {
   const { type, occurrences } = planned;
-  const own = materials.usable(type.path, type.material);
+  const own = materials.usable(type.path, type.material, lose);
   const [first] = occurrences;
   const key = (uses: readonly MaterialUse[]): string => JSON.stringify(uses.map(({ part, path }) => [part, path]));
   if (!first) planned.materials = own === undefined ? [] : [{ part: undefined, path: own }];
   else if (occurrences.every(occurrence => key(occurrence.materials) === key(first.materials))) planned.materials = first.materials;
   if (first && own !== undefined && !occurrences.every(({ materials: uses }) => uses.length && uses.every(({ path }) => path === own))) {
-    lose(`Its material ${materials.name(own)} is not written, since not everything of its occurrences is made of it`);
+    lose?.(type.path, `Its material ${materials.name(own)} is not written, since not everything of its occurrences is made of it`);
   }
   return planned.materials && materials.fault(planned.materials);
 }
